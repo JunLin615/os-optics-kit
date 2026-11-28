@@ -255,6 +255,78 @@ def test_overlapping_work_and_out_dirs_are_refused_and_contents_kept(area, capsy
     assert _snapshot(area) == before
 
 
+def _spelled(path: Path, form: str) -> str:
+    """PATH written another way that names the same place on Windows: an extended-length path or a UNC path through
+    the administrative share of its drive."""
+    if form == "extended":
+        return "\\\\?\\" + str(path)
+    drive, rest = os.path.splitdrive(str(path))
+    return "\\\\localhost\\" + drive.rstrip(":") + "$" + rest
+
+
+def _skip_unless_spelling_works(path: Path, form: str) -> None:
+    if not os.path.isdir(_spelled(path, form)):
+        pytest.skip(f"{form} spelling of {path} is not reachable here")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="extended-length and administrative-share spellings are Windows paths")
+@pytest.mark.parametrize("form", ["extended", "admin-share"])
+@pytest.mark.parametrize("spelled", ["work", "out"])
+@pytest.mark.parametrize("layout", ["same-new", "out-inside-work", "work-inside-out", "both-new-out-inside-work"])
+def test_new_work_and_out_dirs_spelled_another_way_are_refused(area, capsys, form, spelled, layout):
+    # Neither directory exists yet, so neither has a file identity of its own and the names differ: the overlap is
+    # found through the deepest existing ancestor (kit #68 review: \\?\ and \\localhost\X$ were accepted).
+    base = area / "runs"
+    base.mkdir()
+    (base / "sentinel.txt").write_text("runs sentinel\n", encoding="utf-8")
+    _skip_unless_spelling_works(base, form)
+    if layout == "out-inside-work":
+        (base / "w").mkdir()  # an existing, empty work directory; the evidence directory inside it is new
+    out, work = {
+        "same-new": (base / "nz", base / "nz"),
+        "out-inside-work": (base / "w" / "evidence", base / "w"),
+        "work-inside-out": (base / "nz", base / "nz" / "work"),
+        "both-new-out-inside-work": (base / "nw" / "evidence", base / "nw"),
+    }[layout]
+    argv_out, argv_work = (str(out), _spelled(work, form)) if spelled == "work" else (_spelled(out, form), str(work))
+    before = _snapshot(area)
+
+    message = _refused(capsys, [argv_out, "--work-dir", argv_work])
+
+    assert "overlap (the same directory or one inside the other)" in message, message
+    assert _snapshot(area) == before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="extended-length and administrative-share spellings are Windows paths")
+@pytest.mark.parametrize("form", ["extended", "admin-share"])
+@pytest.mark.parametrize("choice", ["checkout", "new-inside", "parent"])
+def test_checkout_spelled_another_way_is_refused(area, capsys, form, choice):
+    checkout = rvc.REPO_ROOT
+    _skip_unless_spelling_works(checkout, form)
+    out = {"checkout": checkout, "new-inside": checkout / "new" / "evidence", "parent": area}[choice]
+    before = _snapshot(area)
+
+    message = _refused(capsys, [_spelled(out, form), "--work-dir", str(area.parent / "work")])
+
+    assert " is the checkout " in message or " contains the checkout " in message, message
+    assert _snapshot(area) == before
+    assert not (area.parent / "work").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="extended-length spellings are Windows paths")
+def test_new_dirs_spelled_another_way_but_apart_are_accepted(area, capsys, monkeypatch):
+    # The ancestor comparison only refuses real overlap: siblings under the same existing parent stay apart.
+    _accepting(monkeypatch)
+    base = area / "runs"
+    base.mkdir()
+    out = base / "evidence"
+
+    record = _accepted(capsys, [_spelled(out, "extended"), "--work-dir", str(base / "evidence-work")])
+
+    assert record["evidence_dir"]["was"] == "new"
+    assert (base / "evidence-work").is_dir() and (out / "released-viewer-check.json").is_file()
+
+
 def test_populated_work_dir_is_refused_and_kept(area, capsys):
     work = area / "work"
     (work / "case").mkdir(parents=True)
