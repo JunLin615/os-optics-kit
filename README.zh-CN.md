@@ -52,6 +52,8 @@ os-optics-kit summary run
 （`SKILLS_DIR`）。案例随软件包一起安装，因此 `cases copy` 和 `cases verify` 无需克隆仓库；`verify`
 重新运行案例，并将运行状态和每个目标判定与记录结果比较。`os-optics-kit <命令> --help` 说明每个命令。
 
+使用包含处方文件读取功能的引擎，可以通过 `os-optics-kit import-prescription objective.zmx` 将顺序光学处方（`.zmx`、`.seq` 或 `.len`）转换为 `objective.project.json`。运行 `os-optics project check objective.project.json` 检查生成的 Project。[处方导入步骤（英文）](docs/workflow-recipes.md#import-a-sequential-prescription)说明如何指定玻璃目录并追迹导入的设计。
+
 ## 本地实时查看器
 
 `os-optics-kit view` 会在默认浏览器中打开一个绑定本机回环地址的只读页面，实时跟随原生 Project JSON 或已保存运行目录的变化，

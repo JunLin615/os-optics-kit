@@ -72,6 +72,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "viewer_tool",
         "local read-only live viewer for a native Project JSON or saved run directory",
     ),
+    "import-prescription": ("import_prescription", "convert a .zmx, .seq or .len prescription to a native Project"),
     "cases": ("cases", "list, show, copy and verify the engine-reproducible cases"),
     "skills": ("skills", "list, show and install the vendor-neutral agent skills"),
     "contrib": ("contrib", "prepare a case or tool contribution as a PR-ready patch or bundle"),

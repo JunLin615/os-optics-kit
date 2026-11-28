@@ -1,8 +1,7 @@
 # Agent guide
 
-os-optics-kit: tools, engine-reproducible cases and skills for the OS Optics engine (`os-optics`).
-Install with `python -m pip install "os-optics[protected]" os-optics-kit` (Python 3.11+); kit 0.5.x
-requires `os-optics>=0.14,<0.15`. Engine guide:
+Install `python -m pip install "os-optics[protected]" os-optics-kit` (Python 3.11+).
+Kit 0.5.x requires `os-optics>=0.14,<0.15`. See the
 [os-optics AGENT_GUIDE](https://github.com/JunLin615/os-optics/blob/main/AGENT_GUIDE.md).
 
 ## Load the skills
@@ -21,6 +20,7 @@ Read a skill before its command; `skills show NAME PAGE` prints subpages; `skill
 | --- | --- |
 | Start from a worked design | `run-case`: `cases list --class lens --tag mtf` (values: `cases vocabulary`), `cases copy NAME --dest .`, `cases verify NAME` |
 | Case images / system view (no browser) | `os-optics view RUN --no-browser --snapshot DIR --views iso`; lens section `--section ALL`; kit checkout: `cases images NAME` |
+| Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]` |
 | Read a run's outcome | `summary RUN` |
 | Live read-only viewer (no extras) | `view PATH` (`--run DIR`, `--evaluate`); follows edits on loopback |
 | Discover IDs, units, axes; edit by ID | `edit P.json --describe --ids ID`; `edit P.json --edits OPS.json --out NEW.json --run RUN` |

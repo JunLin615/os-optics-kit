@@ -58,6 +58,8 @@ directory of your agent host (`SKILLS_DIR`). The cases ship inside the package, 
 work without a clone; `verify` reruns the case and compares the run status and every target assessment with the
 recorded outcome. `os-optics-kit <command> --help` describes every command.
 
+With an Engine build that includes the sequential prescription readers, `os-optics-kit import-prescription objective.zmx` writes `objective.project.json`. The command accepts `.zmx`, `.seq` and `.len` files. Inspect the Project with `os-optics project check objective.project.json`. The [prescription import recipe](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md#import-a-sequential-prescription) covers glass catalogs and tracing the saved design.
+
 ## Local live viewer
 
 `os-optics-kit view` opens a small read-only page on loopback in your default browser and follows edits to a native

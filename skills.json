@@ -98,6 +98,17 @@
       "sha256": "757e5de8fe3cb435ef18e0964f4e2db92ff51994b577b281468a309b83ef4856"
     },
     {
+      "name": "import-prescription",
+      "kind": "tool",
+      "description": "Convert a sequential .zmx, .seq or .len prescription to a native Project and inspect or trace it with OS Optics.",
+      "version": "0.1.0",
+      "command": "os-optics-kit import-prescription",
+      "requires": "os-optics>=0.14,<0.15",
+      "path": "skills/import-prescription/SKILL.md",
+      "tokens": 464,
+      "sha256": "ef10b22614d02c95d182108fef891622e7819e045522ea0da2d0c1be8417c788"
+    },
+    {
       "name": "measurements",
       "kind": "tool",
       "description": "Subtract backgrounds from detector CSV data, optionally normalize by a reference channel, and fit a straight line with residuals, a plot and a provenance record; the input file is never modified. Use it to analyze a measured response curve.",
