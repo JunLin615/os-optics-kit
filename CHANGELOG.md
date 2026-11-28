@@ -51,6 +51,9 @@ that are not in a release yet come first, under "Unreleased".
   outside the checkout, a saved run, a Project edit and a re-run followed in one Chrome page; the page, `/api/snapshot`
   and the engine's `results` commands compared at each step, with a JSON record of every check (pass, fail or a
   known defect of the release) and a screenshot per revision. `--kit-source DIR` checks a build of a branch.
+  `OUT_DIR` must be new, empty or one the script wrote before (only the entries of its
+  `released-viewer-check-files.json` index are removed); `OUT_DIR` and `--work-dir` must not overlap each other,
+  the checkout or `--kit-source` (links, junctions and letter case resolved); anything else exits 4 untouched.
 
 ### Changed
 

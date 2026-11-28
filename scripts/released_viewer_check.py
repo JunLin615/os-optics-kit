@@ -26,6 +26,13 @@ pass, fail, known_defect (a failure of a check that covers a defect listed with 
 from PyPI has kit#45-V1 and kit#45-V2 by default) or not_applicable. OUT_DIR receives released-viewer-check.json,
 one full-page PNG per revision, the engine outputs and the viewer's log.
 
+OUT_DIR and --work-dir must be outside the checkout (and outside --kit-source), neither inside the other nor the
+same directory; links, junctions, relative paths and (on Windows) letter case are resolved before they are compared.
+OUT_DIR must be new or empty, or a directory this script wrote before: it keeps an index of every file and
+directory it writes there (released-viewer-check-files.json), and a later run into it removes exactly those entries
+and nothing else. A directory holding anything the index does not list is refused, as is a --work-dir that exists
+and is not empty. A refused path is reported with exit status 4 before anything is removed or written.
+
 Exit status: 0 when no check failed (known defects do not fail the record), 1 when one did, 4 for a setup error.
 The script needs only the standard library; it runs itself again inside the harness environment for the browser part.
 """
@@ -42,6 +49,7 @@ import queue
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -119,6 +127,196 @@ def inside(path: Path, root: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+# ------------------------------------------------------------------------------------------- output directory rule
+# Nothing is removed or written before both directories are validated (validate_paths). The evidence directory keeps
+# an index of what this script wrote into it; a later run removes exactly the entries of that index.
+
+EVIDENCE_INDEX = "released-viewer-check-files.json"
+EVIDENCE_INDEX_STAGED = EVIDENCE_INDEX + ".tmp"
+EVIDENCE_INDEX_SCHEMA = "os-optics-kit.released_viewer_check.evidence_files"
+_REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: a symbolic link or a junction on Windows
+
+
+class PathRefused(SetupError):
+    """An evidence or work directory this script must not use (reported before anything is removed or written)."""
+
+
+def real_path(path: str | os.PathLike) -> Path:
+    """Absolute, with '..', symbolic links, junctions and (on Windows) the letter case resolved as far as it exists."""
+    return Path(os.path.abspath(os.fspath(path))).resolve()
+
+
+def _same_place(a: Path, b: Path) -> bool:
+    if os.path.normcase(str(a)) == os.path.normcase(str(b)):
+        return True
+    try:  # another name of the same directory (a substituted drive, a bind mount, an 8.3 name)
+        return a.exists() and b.exists() and os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def within(path: Path, root: Path) -> bool:
+    """PATH (resolved) is ROOT (resolved) or below it, comparing each ancestor by name and by file identity."""
+    return any(_same_place(candidate, root) for candidate in (path, *path.parents))
+
+
+def _is_link(path: Path) -> bool:
+    """A symbolic link, a junction or another reparse point (never followed, never removed through)."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
+def _tree(root: Path) -> list[tuple[str, str]]:
+    """(relative POSIX path, 'file' | 'dir' | 'link' | 'other') of every entry below ROOT; links are not followed."""
+    entries = []
+    pending = [("", root)]
+    while pending:
+        prefix, directory = pending.pop()
+        with os.scandir(directory) as listing:
+            for entry in listing:
+                rel = prefix + entry.name
+                path = Path(entry.path)
+                if _is_link(path):
+                    entries.append((rel, "link"))
+                elif entry.is_dir(follow_symlinks=False):
+                    entries.append((rel, "dir"))
+                    pending.append((rel + "/", path))
+                elif entry.is_file(follow_symlinks=False):
+                    entries.append((rel, "file"))
+                else:
+                    entries.append((rel, "other"))
+    return sorted(entries)
+
+
+def _index_entry_ok(rel) -> bool:
+    """A relative POSIX path of plain names (no '.', '..', drive, separator or the index itself)."""
+    if not isinstance(rel, str) or rel in ("", EVIDENCE_INDEX, EVIDENCE_INDEX_STAGED):
+        return False
+    return all(part not in ("", ".", "..") and not any(c in part for c in "\\:") for part in rel.split("/"))
+
+
+def _read_index(out: Path) -> dict | None:
+    """The index of an evidence directory this script wrote, or None when there is none (or it is not one)."""
+    try:
+        document = json.loads((out / EVIDENCE_INDEX).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(document, dict) or document.get("schema") != EVIDENCE_INDEX_SCHEMA:
+        return None
+    files, dirs = document.get("files"), document.get("dirs")
+    if not isinstance(files, list) or not isinstance(dirs, list) or not all(map(_index_entry_ok, files + dirs)):
+        return None
+    return {"files": set(files), "dirs": set(dirs)}
+
+
+def inspect_evidence_dir(out: Path) -> dict:
+    """How OUT (resolved) may be used: 'new', 'empty' or 'reuse' (with exactly the entries to remove). Raises
+    PathRefused for anything else. Removes and writes nothing."""
+    if not os.path.lexists(out):
+        return {"state": "new"}
+    if _is_link(out) or not out.is_dir():
+        raise PathRefused(f"OUT_DIR {out} exists and is not a directory")
+    entries = _tree(out)
+    if not entries:
+        return {"state": "empty"}
+    index = _read_index(out)
+    if index is None:
+        shown = ", ".join(rel for rel, _ in entries[:5]) + (", ..." if len(entries) > 5 else "")
+        raise PathRefused(f"OUT_DIR {out} is not empty and holds no evidence index of this script ({shown}); "
+                          "choose a new or empty directory")
+    own = {EVIDENCE_INDEX, EVIDENCE_INDEX_STAGED}
+    foreign = [rel for rel, kind in entries
+               if not ((kind == "file" and (rel in index["files"] or rel in own))
+                       or (kind == "dir" and rel in index["dirs"]))]
+    if foreign:
+        shown = ", ".join(foreign[:5]) + (", ..." if len(foreign) > 5 else "")
+        raise PathRefused(f"OUT_DIR {out} holds entries this script did not write ({shown}); nothing was removed")
+    present = {rel for rel, _ in entries}
+    return {"state": "reuse", "files": sorted(index["files"] & present),
+            "dirs": sorted(index["dirs"] & present, key=lambda rel: (-rel.count("/"), rel))}
+
+
+def validate_paths(out: Path, work: Path | None, checkout: Path, kit_source: Path | None) -> dict:
+    """Refuse (PathRefused) an evidence or work directory that is, contains or lies inside the checkout or the kit
+    source, evidence and work directories that overlap, a populated evidence directory this script did not write and
+    a populated work directory. All paths are resolved (real_path). Removes and writes nothing."""
+    protected = [("the checkout", checkout)] + ([("--kit-source", kit_source)] if kit_source else [])
+    for label, path in (("OUT_DIR", out), ("--work-dir", work)):
+        if path is None:
+            continue
+        for name, root in protected:
+            if within(path, root):
+                raise PathRefused(f"{label} {path} is {name} {root} or inside it")
+            if within(root, path):
+                raise PathRefused(f"{label} {path} contains {name} {root}")
+    if work is not None:
+        if within(out, work) or within(work, out):
+            raise PathRefused(f"OUT_DIR {out} and --work-dir {work} overlap (the same directory or one inside the "
+                              "other)")
+        if os.path.lexists(work) and (_is_link(work) or not work.is_dir() or any(os.scandir(work))):
+            raise PathRefused(f"--work-dir {work} exists and is not an empty directory")
+    return inspect_evidence_dir(out)
+
+
+class Evidence:
+    """The evidence directory: every file (and new directory) is entered in its index before it is written."""
+
+    def __init__(self, root: Path):
+        index = _read_index(root)
+        if index is None:
+            raise SetupError(f"{root} holds no evidence index")
+        self.root, self.files, self.dirs = root, index["files"], index["dirs"]
+
+    @classmethod
+    def prepare(cls, out: Path, plan: dict) -> Evidence:
+        """Create (new), adopt (empty) or clear (reuse: exactly the indexed entries) OUT; then a fresh index."""
+        if plan["state"] == "reuse":
+            for rel in plan["files"]:
+                (out / rel).unlink()
+            for rel in plan["dirs"]:
+                (out / rel).rmdir()  # empty: only indexed files were below it
+        else:
+            out.mkdir(parents=True, exist_ok=True)
+            if any(os.scandir(out)):  # populated by something else since it was inspected
+                raise PathRefused(f"OUT_DIR {out} is no longer empty")
+        cls._write_index(out, set(), set())
+        return cls(out)
+
+    @staticmethod
+    def _write_index(root: Path, files: set, dirs: set) -> None:
+        staged = root / EVIDENCE_INDEX_STAGED
+        staged.write_text(json.dumps({"schema": EVIDENCE_INDEX_SCHEMA, "schema_version": 1,
+                                      "written_by": "scripts/released_viewer_check.py",
+                                      "files": sorted(files), "dirs": sorted(dirs)}, indent=1) + "\n",
+                          encoding="utf-8")
+        os.replace(staged, root / EVIDENCE_INDEX)
+
+    def path(self, rel: str) -> Path:
+        """ROOT/REL to write, entered in the index (with its parent directories) before it exists."""
+        if not _index_entry_ok(rel):
+            raise SetupError(f"not an evidence path: {rel!r}")
+        index = _read_index(self.root)  # the browser harness (another process) adds entries too
+        if index is None:
+            raise SetupError(f"the evidence index of {self.root} is missing or damaged")
+        self.files, self.dirs = index["files"] | self.files, index["dirs"] | self.dirs
+        parts = rel.split("/")
+        parents = ["/".join(parts[:depth]) for depth in range(1, len(parts))]
+        for parent in parents:
+            if _is_link(self.root / parent) or (self.root / parent).is_file():
+                raise SetupError(f"evidence path {rel!r}: {parent} is not a directory of this script")
+        self.dirs.update(parents)
+        self.files.add(rel)
+        self._write_index(self.root, self.files, self.dirs)
+        target = self.root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if _is_link(target) or target.is_dir():
+            raise SetupError(f"evidence path {rel!r} is not a file of this script")
+        return target
 
 
 def find_browser(explicit: str | None) -> str | None:
@@ -231,8 +429,14 @@ def setup_harness(work: Path, args, record: dict) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("out_dir", nargs="?", help="evidence directory (created; its previous content is replaced)")
+    paragraphs = __doc__.split("\n\n")
+    parser = argparse.ArgumentParser(
+        description=paragraphs[0], formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="\n\n".join(p for p in paragraphs if p.startswith(("OUT_DIR and --work-dir", "Exit status"))))
+    parser.add_argument("out_dir", nargs="?",
+                        help="evidence directory outside the checkout: new or empty, or one this script wrote before "
+                             "(only the entries of its index, released-viewer-check-files.json, are removed); any "
+                             "other populated directory is refused")
     parser.add_argument("--engine-version", default="0.14.0")
     parser.add_argument("--kit-version", default="0.5.0",
                         help="the os-optics-kit release from PyPI (with --kit-source: the version the build reports)")
@@ -241,7 +445,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="case:NAME (a case shipped in the kit wheel) or example:KIND (os-optics project example)")
     parser.add_argument("--browser", help="Chrome/Chromium executable (default: a local Chrome or Chromium)")
     parser.add_argument("--python", help="interpreter the environments are created from (default: this one)")
-    parser.add_argument("--work-dir", help="directory for the environments and inputs (outside the checkout)")
+    parser.add_argument("--work-dir", help="new or empty directory for the environments and inputs, outside the "
+                                           "checkout and not overlapping OUT_DIR (default: a new temporary directory, "
+                                           "removed at the end)")
     parser.add_argument("--keep-work", action="store_true", help="keep the work directory")
     parser.add_argument("--known-defect", action="append", default=None, choices=sorted(KNOWN_DEFECTS),
                         help="a defect expected in the kit under test (repeatable); default: those of the PyPI release")
@@ -255,10 +461,24 @@ def main(argv: list[str] | None = None) -> int:
     if not args.out_dir:
         parser.error("OUT_DIR is required")
 
-    out = Path(args.out_dir).resolve()
-    work = Path(args.work_dir).resolve() if args.work_dir else Path(tempfile.mkdtemp(prefix="released-viewer-"))
-    if inside(work, REPO_ROOT):
-        print(json.dumps({"status": "SETUP_ERROR", "message": f"--work-dir must be outside the checkout {REPO_ROOT}"}))
+    # Every path is resolved and validated before anything is removed or written (validate_paths).
+    try:
+        out = real_path(args.out_dir)
+        kit_source = real_path(args.kit_source) if args.kit_source else None
+        work = real_path(args.work_dir) if args.work_dir else None
+        out_plan = validate_paths(out, work, real_path(REPO_ROOT), kit_source)
+        if work is None:
+            work = real_path(tempfile.mkdtemp(prefix="released-viewer-"))
+            try:
+                validate_paths(out, work, real_path(REPO_ROOT), kit_source)
+            except PathRefused:
+                work.rmdir()  # the new, empty directory just made
+                raise
+        else:
+            work.mkdir(parents=True, exist_ok=True)
+        evidence = Evidence.prepare(out, out_plan)
+    except (PathRefused, OSError) as exc:
+        print(json.dumps({"status": "SETUP_ERROR", "message": str(exc)}, ensure_ascii=False))
         return SETUP_ERROR
     if args.no_known_defects:
         known: list[str] = []
@@ -266,10 +486,6 @@ def main(argv: list[str] | None = None) -> int:
         known = sorted(set(args.known_defect))
     else:
         known = [] if args.kit_source else list(RELEASE_KNOWN_DEFECTS.get(args.kit_version, ()))
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
-    work.mkdir(parents=True, exist_ok=True)
     record: dict = {
         "schema": SCHEMA,
         "schema_version": SCHEMA_VERSION,
@@ -277,6 +493,8 @@ def main(argv: list[str] | None = None) -> int:
         "request": {"engine_version": args.engine_version, "kit_version": args.kit_version,
                     "kit_source": bool(args.kit_source), "input": args.input},
         "known_defects": {key: KNOWN_DEFECTS[key] for key in known},
+        "evidence_dir": {"was": out_plan["state"], "removed_from_earlier_run": len(out_plan.get("files", ())),
+                         "index": EVIDENCE_INDEX},
         "environment": {"os": platform.platform(), "system": platform.system(), "machine": platform.machine(),
                         "python": platform.python_version(),
                         "github_run": (f"{os.environ.get('GITHUB_SERVER_URL')}/{os.environ.get('GITHUB_REPOSITORY')}"
@@ -301,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
         done = subprocess.run([harness["python"], "-I", str(Path(__file__).resolve()), "--drive", str(plan_path)],
                               cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=args.timeout * 6 + 600)
-        (out / "harness.log").write_text(done.stdout + "\n--- stderr ---\n" + done.stderr, encoding="utf-8")
+        evidence.path("harness.log").write_text(done.stdout + "\n--- stderr ---\n" + done.stderr, encoding="utf-8")
         if not result_path.is_file():
             raise SetupError(f"the browser harness wrote no result (exit {done.returncode}); see harness.log")
         record.update(json.loads(result_path.read_text(encoding="utf-8")))
@@ -312,8 +530,8 @@ def main(argv: list[str] | None = None) -> int:
         record["setup_error"] = str(exc)
         record["verdict"] = {"outcome": "setup_error"}
     finally:
-        (out / "released-viewer-check.json").write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n",
-                                                        encoding="utf-8")
+        evidence.path("released-viewer-check.json").write_text(
+            json.dumps(record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         if not args.keep_work and not args.work_dir:
             shutil.rmtree(work, ignore_errors=True)
     print(json.dumps({"verdict": record.get("verdict"), "record": (out / "released-viewer-check.json").as_posix(),
@@ -444,7 +662,7 @@ def format_power(watts) -> str:
 
 def drive(plan_path: Path) -> int:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    work, out = Path(plan["work"]), Path(plan["out"])
+    work, out = Path(plan["work"]), Evidence(Path(plan["out"]))
     result: dict = {"checks": [], "revisions": {}}
     try:
         _drive(plan, work, out, result)
@@ -464,12 +682,10 @@ def _product_env(work: Path) -> dict:
     return env
 
 
-def _engine_json(plan: dict, case: Path, out: Path, name: str, *args: str) -> dict:
+def _engine_json(plan: dict, case: Path, out: Evidence, name: str, *args: str) -> dict:
     done = run([plan["product"]["os_optics"], *args], cwd=case, env=_product_env(Path(plan["work"])), check=False,
                timeout=600)
-    engine_dir = out / "engine"
-    engine_dir.mkdir(exist_ok=True)
-    (engine_dir / f"{name}.json").write_text(done.stdout, encoding="utf-8")
+    out.path(f"engine/{name}.json").write_text(done.stdout, encoding="utf-8")
     try:
         document = json.loads(done.stdout)
     except json.JSONDecodeError:
@@ -514,7 +730,7 @@ def _edit_project(project: Path) -> dict:
     return {"operation": "source power_w x3", "changed": changed, "sha256": sha256_file(project)}
 
 
-def _run_project(plan: dict, case: Path, out: Path, name: str) -> dict:
+def _run_project(plan: dict, case: Path, out: Evidence, name: str) -> dict:
     """os-optics project run project.json --out-dir run (retried on a Windows file lock held by the watcher)."""
     attempts = []
     for attempt in range(1, 4):
@@ -523,8 +739,7 @@ def _run_project(plan: dict, case: Path, out: Path, name: str) -> dict:
         attempts.append({"attempt": attempt, "exit": done.returncode, "stderr": done.stderr[-1500:]})
         # exit 0/1/2: the calculation completed (requirements met / unmet / undetermined); 3: it did not
         if done.returncode in (0, 1, 2) and (case / "run" / "manifest.json").is_file():
-            (out / "engine").mkdir(exist_ok=True)
-            (out / "engine" / f"{name}.json").write_text(done.stdout, encoding="utf-8")
+            out.path(f"engine/{name}.json").write_text(done.stdout, encoding="utf-8")
             return {"exit": done.returncode, "attempts": attempts, "file": f"engine/{name}.json"}
         time.sleep(1.0)
     raise SetupError(f"'os-optics project run' failed: {attempts}")
@@ -676,8 +891,8 @@ def _same_camera(pose: dict | None, ref: dict | None) -> tuple[bool, dict]:
     return ok, facts
 
 
-def _shot(page, out: Path, name: str) -> dict:
-    path = out / f"{name}.png"
+def _shot(page, out: Evidence, name: str) -> dict:
+    path = out.path(f"{name}.png")
     page.screenshot(path=str(path), full_page=True)
     return {"file": path.name, "sha256": sha256_file(path)}
 
@@ -736,13 +951,11 @@ def _dom_checks(step: str, observed: dict, api: dict, *, computed: bool, previou
     return checks
 
 
-def _drive(plan: dict, work: Path, out: Path, result: dict) -> None:
+def _drive(plan: dict, work: Path, out: Evidence, result: dict) -> None:
     from playwright.sync_api import sync_playwright
 
     case = work / "case"
-    if case.exists():
-        shutil.rmtree(case)
-    case.mkdir()
+    case.mkdir()  # the work directory was new or empty
     timeout = float(plan["timeout"])
     result["catalog"] = _engine_json(plan, case, out, "catalog-status", "catalog", "status")
     result["catalog"].pop("stderr", None)
@@ -758,7 +971,7 @@ def _drive(plan: dict, work: Path, out: Path, result: dict) -> None:
                                     "--project", "project.json")}
     run_digest_1 = _dir_digest(case / "run")
     unchanged: dict = {}
-    viewer = Viewer(plan, case, out / "viewer.log")
+    viewer = Viewer(plan, case, out.path("viewer.log"))
     stop_info = None
     try:
         ready = viewer.ready(timeout)
