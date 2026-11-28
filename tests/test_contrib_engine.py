@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+from importlib.metadata import version
 import json
 import os
 import shutil
@@ -152,7 +153,14 @@ class CaseFlowTests(unittest.TestCase):
                           "beam-expander, parameter-sweep"))
         self.assertEqual((front["catalog"], front["tools"], front["license"]), ("none", "summary", "MIT"))
         self.assertLessEqual(fm.token_estimate((case_dir / "CASE.md").read_text(encoding="utf-8")), 700)
-        self.assertEqual(doc["warnings"], [])
+        installed = version("os-optics")
+        self.assertEqual(doc["baseline"]["engine"], installed)
+        baseline = json.loads((self.repo / "baseline.json").read_text(encoding="utf-8"))["engine"]["verified_version"]
+        warnings = []
+        if installed.split(".")[:2] != baseline.split(".")[:2]:
+            warnings.append(f"ENGINE_DIFFERS_FROM_KIT_BASELINE: verified with os-optics {installed}, "
+                            f"the kit baseline is {baseline}")
+        self.assertEqual(doc["warnings"], warnings)
         listing = C.relative_listing(out)
         self.assertFalse([p for p in listing if p.endswith(".glb") or p.endswith("manifest.json")])
 

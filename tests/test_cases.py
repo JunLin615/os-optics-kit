@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
 from importlib import import_module
+from importlib.metadata import version
 from importlib.util import find_spec, module_from_spec, spec_from_file_location
 import io
 import json
@@ -657,9 +658,13 @@ class VerifyTests(unittest.TestCase):
                            "catalog": expected["catalog"], "run_status": "WARNING"}), [])
             document = C.verify(["interop-diffraction"], out=Path(tmp) / "runs2", root=root, update_expected=True)
             self.assertEqual(document["cases"][0]["updated"], ["project.json", "expected.json", "CASE.md"])
-            self.assertEqual(load(case / "expected.json"), expected)
+            self.assertEqual(document["cases"][0]["engine"], {"expected": expected["engine"], "run": version("os-optics")})
+            self.assertEqual(load(case / "expected.json"), {**expected, "engine": version("os-optics")})
             self.assertEqual((case / "project.json").read_bytes(),
                              (CASES / "interop-diffraction" / "project.json").read_bytes())
+            # Refresh the images from the same Engine that just updated the case baseline.
+            code, _, err = call(["images", "interop-diffraction", "--root", str(root.parent)])
+            self.assertEqual(code, 0, err)
             self.assertEqual(C.check_case(case), [])
 
     def test_images_run_identity_is_compared(self):
