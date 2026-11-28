@@ -53,7 +53,8 @@ that are not in a release yet come first, under "Unreleased".
   known defect of the release) and a screenshot per revision. `--kit-source DIR` checks a build of a branch.
   `OUT_DIR` must be new, empty or one the script wrote before (only the entries of its
   `released-viewer-check-files.json` index are removed); `OUT_DIR` and `--work-dir` must not overlap each other,
-  the checkout or `--kit-source` (links, junctions and letter case resolved); anything else exits 4 untouched.
+  the checkout or `--kit-source` (links, junctions and letter case resolved, and a directory not created yet compared
+  through its deepest existing ancestor); anything else exits 4 untouched.
 
 ### Changed
 

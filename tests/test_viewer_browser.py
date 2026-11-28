@@ -35,6 +35,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Callable
@@ -1254,7 +1255,8 @@ def _released_check_module():
     return module
 
 
-def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browser_env, tmp_path, monkeypatch, capsys):
+def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browser_env, tmp_path, monkeypatch, capsys,
+                                                                         request):
     import os_optics
     import os_optics_kit
 
@@ -1283,10 +1285,21 @@ def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browse
 
     monkeypatch.setattr(rvc, "setup_product", this_environment)
     monkeypatch.setattr(rvc, "setup_harness", this_harness)
-    (tmp_path / "sibling.txt").write_text("sibling sentinel\n", encoding="utf-8")
-    out = tmp_path / "new" / "evidence"
+    # The script refuses an evidence or work directory inside the checkout, and CI puts pytest's basetemp there
+    # (--basetemp=run-alignment/viewer-proof): then the run goes to a new temporary directory outside the checkout.
+    area = tmp_path
+    if rvc.within(rvc.real_path(tmp_path), rvc.real_path(rvc.REPO_ROOT)):
+        area = Path(tempfile.mkdtemp(prefix="released-viewer-check-e2e-"))
+        request.addfinalizer(lambda: shutil.rmtree(area, ignore_errors=True))
+        assert not rvc.within(rvc.real_path(area), rvc.real_path(rvc.REPO_ROOT)), area
+        # the refusal itself, in this layout: nothing is created inside the checkout or outside it
+        assert rvc.main([str(tmp_path / "in-checkout"), "--work-dir", str(area / "refused-work")]) == rvc.SETUP_ERROR
+        assert "is the checkout" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])["message"]
+        assert not (tmp_path / "in-checkout").exists() and not (area / "refused-work").exists()
+    (area / "sibling.txt").write_text("sibling sentinel\n", encoding="utf-8")
+    out = area / "new" / "evidence"
 
-    status = rvc.main([str(out), "--work-dir", str(tmp_path / "work"), "--browser", browser_path,
+    status = rvc.main([str(out), "--work-dir", str(area / "work"), "--browser", browser_path,
                        "--engine-version", os_optics.__version__, "--kit-version", os_optics_kit.__version__,
                        "--input", "example:focus", "--no-known-defects"])
 
@@ -1312,4 +1325,4 @@ def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browse
     written = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()
                      and p.name != rvc.EVIDENCE_INDEX)
     assert sorted(index["files"]) == written and index["dirs"] == ["engine"], (index, written)
-    assert (tmp_path / "sibling.txt").read_text(encoding="utf-8") == "sibling sentinel\n"
+    assert (area / "sibling.txt").read_text(encoding="utf-8") == "sibling sentinel\n"

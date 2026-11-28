@@ -26,8 +26,10 @@ pass, fail, known_defect (a failure of a check that covers a defect listed with 
 from PyPI has kit#45-V1 and kit#45-V2 by default) or not_applicable. OUT_DIR receives released-viewer-check.json,
 one full-page PNG per revision, the engine outputs and the viewer's log.
 
-OUT_DIR and --work-dir must be outside the checkout (and outside --kit-source), neither inside the other nor the
-same directory; links, junctions, relative paths and (on Windows) letter case are resolved before they are compared.
+OUT_DIR and --work-dir must not be, contain or lie inside the checkout (or --kit-source), and must not be the same
+directory or one inside the other; links, junctions, relative paths and (on Windows) letter case are resolved before
+they are compared, and a directory that does not exist yet is compared through its deepest existing ancestor, so
+another spelling of the same place (a \\\\?\\ prefix, an administrative share) is recognised too.
 OUT_DIR must be new or empty, or a directory this script wrote before: it keeps an index of every file and
 directory it writes there (released-viewer-check-files.json), and a later run into it removes exactly those entries
 and nothing else. A directory holding anything the index does not list is refused, as is a --work-dir that exists
@@ -157,9 +159,29 @@ def _same_place(a: Path, b: Path) -> bool:
         return False
 
 
+def _existing_anchor(path: Path) -> tuple[Path, tuple[str, ...]]:
+    """The deepest ancestor of PATH (or PATH itself) that exists, and the (normcased) names of PATH below it."""
+    tail: list[str] = []
+    current = path
+    while not current.exists() and current.parent != current:
+        tail.append(os.path.normcase(current.name))
+        current = current.parent
+    return current, tuple(reversed(tail))
+
+
 def within(path: Path, root: Path) -> bool:
-    """PATH (resolved) is ROOT (resolved) or below it, comparing each ancestor by name and by file identity."""
-    return any(_same_place(candidate, root) for candidate in (path, *path.parents))
+    """PATH (resolved) is ROOT (resolved) or below it, comparing each ancestor by name and by file identity.
+
+    A ROOT that does not exist yet has no file identity, and another spelling of it (a \\\\?\\ prefix, an
+    administrative share) does not compare equal by name: then the deepest existing ancestors of both are compared
+    by file identity, and the names below them by name."""
+    if any(_same_place(candidate, root) for candidate in (path, *path.parents)):
+        return True
+    root_anchor, root_tail = _existing_anchor(root)
+    if not root_tail:  # ROOT exists: the identity comparison above was complete
+        return False
+    path_anchor, path_tail = _existing_anchor(path)
+    return path_tail[:len(root_tail)] == root_tail and _same_place(path_anchor, root_anchor)
 
 
 def _is_link(path: Path) -> bool:
@@ -434,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
         description=paragraphs[0], formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="\n\n".join(p for p in paragraphs if p.startswith(("OUT_DIR and --work-dir", "Exit status"))))
     parser.add_argument("out_dir", nargs="?",
-                        help="evidence directory outside the checkout: new or empty, or one this script wrote before "
+                        help="evidence directory that neither is, contains nor lies inside the checkout: new or empty, or one this script wrote before "
                              "(only the entries of its index, released-viewer-check-files.json, are removed); any "
                              "other populated directory is refused")
     parser.add_argument("--engine-version", default="0.14.0")
@@ -445,8 +467,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="case:NAME (a case shipped in the kit wheel) or example:KIND (os-optics project example)")
     parser.add_argument("--browser", help="Chrome/Chromium executable (default: a local Chrome or Chromium)")
     parser.add_argument("--python", help="interpreter the environments are created from (default: this one)")
-    parser.add_argument("--work-dir", help="new or empty directory for the environments and inputs, outside the "
-                                           "checkout and not overlapping OUT_DIR (default: a new temporary directory, "
+    parser.add_argument("--work-dir", help="new or empty directory for the environments and inputs that neither "
+                                           "is, contains nor lies inside the checkout, and does not overlap OUT_DIR (default: a new temporary directory, "
                                            "removed at the end)")
     parser.add_argument("--keep-work", action="store_true", help="keep the work directory")
     parser.add_argument("--known-defect", action="append", default=None, choices=sorted(KNOWN_DEFECTS),
