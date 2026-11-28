@@ -246,7 +246,7 @@ verified engine is not on PyPI fails to build.
 1. Release the current kit minor, if it has unreleased changes, while it still requires the previous engine minor.
 2. Prepare the move on a branch: the files above, the new kit minor version and its changelog section, verified
    against the local engine wheel.
-3. For Kit 0.6.0, merge Engine #123, #124 and #125 in order and publish Engine 0.15.0 from the integrated tree.
+3. For Kit 0.6.0, publish Engine 0.15.0 after the three prescription readers reach `main` together in [Engine #125](https://github.com/JunLin615/os-optics/pull/125).
 4. Re-run CI against the published Engine. Once the full case verification succeeds, promote `candidate_version` to `verified_version`, remove the candidate entry, and merge the verified Kit change.
 5. Tag the merge commit and publish the kit release.
 
