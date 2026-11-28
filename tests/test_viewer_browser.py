@@ -1109,10 +1109,42 @@ def _assert_same_pose(pose: dict, ref: dict, label: str) -> None:
     assert abs(pose["zoom"] - ref["zoom"]) <= 1e-9, (label, pose, ref)
 
 
+def _assert_displayed_revision(page, server_url: str, pose: dict, *, revision: int, traced_mw: str | None) -> None:
+    """The frame on screen, the power ledger and the status badges all show revision REVISION, as /api/snapshot does:
+    traced rays with TRACED_MW of input power and "Power conserved", or (TRACED_MW None) the stale run's geometry only,
+    with the ledger withheld and the conserved badge cleared (hidden, empty, aria-hidden)."""
+    words = _STRINGS["en"]
+    state = page.evaluate(_HIDDEN_STATE_JS)
+    api = _snapshot_api(page, server_url)
+    assert api["revision"] == revision, api["revision"]
+    assert state["attrs"]["data-snapshot-id"] == api["snapshot_id"] == pose["frame_snapshot_id"], (state, pose)
+    _assert_attrs_match_api(state, api)
+    assert state["hidden_with_text"] == [], state["hidden_with_text"]
+    if traced_mw is not None:
+        assert api["result_mode"] == "computed_run" and api["power_ledger"]["conserved"] is True, api
+        assert pose["beams"] > 0, pose
+        assert f"{traced_mw} mW" in state["power_text"], state["power_text"]
+        _assert_shown_pill(state["conserved"], words["conserved"], "#badge-conserved")
+        _assert_shown_pill(state["freshness"], words["current"], "#badge-freshness")
+        _assert_shown_pill(state["mode"], words["computed_mode"], "#badge-mode")
+        _assert_hidden_pill_empty(state["geom_only"], "#badge-geom-only")
+    else:
+        assert api["result_mode"] == "stale_run" and api["power_ledger"]["available"] is False, api
+        assert pose["beams"] == 0, pose
+        assert "mW" not in state["power_text"], state["power_text"]
+        _assert_hidden_pill_empty(state["conserved"], "#badge-conserved")
+        _assert_shown_pill(state["freshness"], words["historical"], "#badge-freshness")
+        _assert_shown_pill(state["mode"], words["stale_mode"], "#badge-mode")
+        _assert_shown_pill(state["geom_only"], words["geom_only"], "#badge-geom-only")
+        assert words["conserved"] not in state["body_text"] and words["not_conserved"] not in state["body_text"]
+
+
 @pytest.mark.parametrize("moved", [False, True], ids=["auto-framed", "user-moved"])
 def test_camera_pose_survives_rays_to_geometry_only_and_back(stale_env, tmp_path, moved):
     """Kit #45 V1: the camera the reader looks through is kept when the view goes from traced rays (computed run) to
-    geometry only (stale run) and back (re-run), whether the reader moved it or left the engine's framing."""
+    geometry only (stale run) and back (re-run), whether the reader moved it or left the engine's framing. At each
+    revision the rays, the power ledger and the status shown are those of the displayed revision: the conserved badge
+    of the traced run is cleared on the stale one and comes back with the re-run's 3 mW."""
     from playwright.sync_api import expect, sync_playwright
 
     browser_path, run_a, hash_a, run_3mw, hash_3mw = stale_env
@@ -1136,6 +1168,7 @@ def test_camera_pose_survives_rays_to_geometry_only_and_back(stale_env, tmp_path
                     expect(page.locator("#app")).to_have_attribute("data-status", "ok", timeout=10000)
                     pose1 = page.evaluate(_CAMERA_JS)
                     assert pose1 is not None and pose1["beams"] > 0, pose1
+                    _assert_displayed_revision(page, server.url, pose1, revision=1, traced_mw="1")
 
                     if moved:
                         # Orbit like a reader: a real drag on the 3D view (OrbitControls), then a wheel zoom.
@@ -1151,6 +1184,7 @@ def test_camera_pose_survives_rays_to_geometry_only_and_back(stale_env, tmp_path
                         moved_pose = page.evaluate(_CAMERA_JS)
                         assert not moved_pose["auto_framed"], moved_pose
                         assert _max_diff(moved_pose["position"], pose1["position"]) > 1.0, (moved_pose, pose1)
+                        assert _max_diff(_direction(moved_pose), _direction(pose1)) > 1e-3, (moved_pose, pose1)
                         reference = moved_pose
                     else:
                         reference = pose1
@@ -1158,16 +1192,21 @@ def test_camera_pose_survives_rays_to_geometry_only_and_back(stale_env, tmp_path
                     # rev 2: geometry only (stale run).
                     _write_json_from_subprocess(project, _fixture_a_power(0.003))
                     expect(page.locator("#app")).to_have_attribute("data-revision", "2", timeout=20000)
+                    expect(page.locator("#app")).to_have_attribute("data-status", "ok", timeout=10000)
                     pose2 = page.evaluate(_CAMERA_JS)
                     assert pose2["beams"] == 0 and pose2["frame_snapshot_id"] != pose1["frame_snapshot_id"], pose2
+                    _assert_displayed_revision(page, server.url, pose2, revision=2, traced_mw=None)
                     _assert_same_pose(pose2, reference, "rays -> geometry only")
                     assert pose2["auto_framed"] == (not moved), pose2
 
                     # rev 3: traced rays again (re-run).
                     _replace_dir_from_subprocess(run_3mw, run_dir)
                     expect(page.locator("#app")).to_have_attribute("data-revision", "3", timeout=20000)
+                    expect(page.locator("#app")).to_have_attribute("data-status", "ok", timeout=10000)
                     pose3 = page.evaluate(_CAMERA_JS)
                     assert pose3["beams"] > 0, pose3
+                    _assert_displayed_revision(page, server.url, pose3, revision=3, traced_mw="3")
+                    assert "1 mW" not in page.evaluate(_HIDDEN_STATE_JS)["power_text"]
                     _assert_same_pose(pose3, reference, "geometry only -> rays")
 
                     # A resize keeps the line of sight: an auto-framed camera is framed again on the same box, a camera
@@ -1199,3 +1238,78 @@ def test_camera_pose_survives_rays_to_geometry_only_and_back(stale_env, tmp_path
                     assert console_errors == [], f"unexpected browser console errors: {console_errors}"
                 finally:
                     browser.close()
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# scripts/released_viewer_check.py end to end in this environment (its package setup replaced; the published-wheel
+# run is the "Released viewer check" workflow): a fresh evidence directory receives the record and the screenshots.
+
+
+def _released_check_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("released_viewer_check_e2e", ROOT / "scripts" / "released_viewer_check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browser_env, tmp_path, monkeypatch, capsys):
+    import os_optics
+    import os_optics_kit
+
+    browser_path = browser_env[0]
+    rvc = _released_check_module()
+    bindir = Path(sys.executable).parent
+    tools = {name: shutil.which(name, path=str(bindir)) for name in ("os-optics", "os-optics-kit")}
+    if not all(tools.values()):
+        if REQUIRE_BROWSER:
+            pytest.fail(f"the os-optics and os-optics-kit commands are required next to {sys.executable}: {tools}")
+        pytest.skip("the os-optics and os-optics-kit commands are not installed next to this interpreter")
+
+    def this_environment(work, args, record):  # instead of the PyPI wheels: the engine and kit under test here
+        record["packages"] = {"kit_from": "test-environment", "wheels": [], "freeze": [],
+                              "os_optics_version_output": "", "os_optics_kit_version_output": "",
+                              "imported": {"os_optics": os_optics.__file__, "os_optics_kit": os_optics_kit.__file__,
+                                           "engine_version": os_optics.__version__,
+                                           "kit_version": os_optics_kit.__version__},
+                              "imported_from_product_venv": False}
+        return {"venv": sys.prefix, "python": sys.executable, "os_optics": tools["os-optics"],
+                "os_optics_kit": tools["os-optics-kit"]}
+
+    def this_harness(work, args, record):
+        record["harness"] = {"venv": sys.prefix, "playwright": None, "engine_importable": True, "kit_importable": True}
+        return {"venv": sys.prefix, "python": sys.executable}
+
+    monkeypatch.setattr(rvc, "setup_product", this_environment)
+    monkeypatch.setattr(rvc, "setup_harness", this_harness)
+    (tmp_path / "sibling.txt").write_text("sibling sentinel\n", encoding="utf-8")
+    out = tmp_path / "new" / "evidence"
+
+    status = rvc.main([str(out), "--work-dir", str(tmp_path / "work"), "--browser", browser_path,
+                       "--engine-version", os_optics.__version__, "--kit-version", os_optics_kit.__version__,
+                       "--input", "example:focus", "--no-known-defects"])
+
+    printed = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    record = json.loads((out / "released-viewer-check.json").read_text(encoding="utf-8"))
+    assert status in (0, 1) and record.get("setup_error") is None, (printed, record.get("setup_error"))
+    assert record["evidence_dir"]["was"] == "new"
+    # the setup checks are about the PyPI wheels and the isolated harness, which this run replaces
+    drive_checks = {c["id"]: c["outcome"] for c in record["checks"] if c["step"] != "setup"}
+    assert drive_checks.get("D.sequence_completed") == "pass", record["checks"]
+    assert all(outcome in ("pass", "not_applicable") for outcome in drive_checks.values()), [
+        (c["id"], c["outcome"], c["details"]) for c in record["checks"] if c["step"] != "setup"
+        and c["outcome"] not in ("pass", "not_applicable")]
+    assert {"R1.rays_ledger_status_together", "R2.stale_withheld", "R3.rays_ledger_status_together",
+            "R2.camera_kept", "R3.camera_kept", "W.one_page_load"} <= set(drive_checks)
+    screenshots = {rev: record["revisions"][rev]["screenshot"] for rev in ("rev1", "rev2", "rev3")}
+    assert [shot["file"] for shot in screenshots.values()] == [
+        "rev1-saved-run.png", "rev2-project-edit-stale.png", "rev3-rerun-current.png"]
+    for shot in screenshots.values():
+        assert (out / shot["file"]).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        assert rvc.sha256_file(out / shot["file"]) == shot["sha256"]
+    index = json.loads((out / rvc.EVIDENCE_INDEX).read_text(encoding="utf-8"))
+    written = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()
+                     and p.name != rvc.EVIDENCE_INDEX)
+    assert sorted(index["files"]) == written and index["dirs"] == ["engine"], (index, written)
+    assert (tmp_path / "sibling.txt").read_text(encoding="utf-8") == "sibling sentinel\n"
