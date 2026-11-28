@@ -518,6 +518,9 @@ def check_baseline(root: Path, problems: Problems) -> dict:
                                        f"pyproject.toml os-optics dependency {specifiers}")
     verified = engine.get("verified_version")
     candidate = engine.get("candidate_version")
+    revision = engine.get("prescription_revision")
+    if revision is not None and not re.fullmatch(r"[0-9a-f]{40}", str(revision)):
+        problems.add("baseline", name, "engine.prescription_revision must be a full Engine commit SHA")
     try:
         if candidate is not None:
             # Transitional: the kit requires a candidate engine that has not been verified yet. The verified

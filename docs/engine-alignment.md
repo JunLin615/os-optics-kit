@@ -8,7 +8,8 @@ How os-optics-kit stays aligned with the os-optics engine and the optical catalo
 | --- | --- | --- |
 | Kit version | `tools/os_optics_kit/_version.py`, `baseline.json` `kit_version` | Independent semantic version of os-optics-kit; a release tag `vX.Y.Z` must name it |
 | Supported engine | `pyproject.toml` dependency, `baseline.json` `engine.requirement` | One engine minor series, e.g. `>=0.13,<0.14`; both files state the same range |
-| Verified engine | `baseline.json` `engine.verified_version` | The os-optics release the tests, tools and cases were verified with; inside the supported range |
+| Verified engine | `baseline.json` `engine.verified_version` | Last published Engine used for full case verification. While testing a new minor, `candidate_version` selects the Engine inside the supported range. |
+| Prescription fixtures and candidate source | `baseline.json` `engine.prescription_revision` | Full Engine commit SHA containing the three real input files and the integrated readers used before publication. |
 | Catalog snapshot | `baseline.json` `catalog` | The public catalog release the cases run on, with its schema version and SHA-256 |
 | Case baseline | each case's `CASE.md` (`engine`, `catalog`) and `expected.json` | The engine and catalog the case was verified with, and its verified execution outcome and target assessments |
 | CI Python versions | `baseline.json` `python` | Oldest supported and newest; the CI matrices read this list |
@@ -140,11 +141,13 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
 - **CI** (`.github/workflows/ci.yml`, every pull request, push to `main` and merge-queue run): the gate
   (`scripts/engine_gate.py`) selects the engine under test from `baseline.json`: `engine.candidate_version` while one
   is set, otherwise `engine.verified_version`; it must lie in `engine.requirement`. It resolves exactly
-  `os-optics==VERSION` on PyPI. When that release is not published yet, the job says so in its summary and passes
-  without running engine checks. When it is published, the job runs this runner on exactly that version
-  (`--engine VERSION`) with the catalog snapshot and `--skip cases-verify`; the step "Installed engine" writes the
-  installed version, wheel and SHA-256 to the job summary and fails with `ENGINE_INSTALLED_MISMATCH` unless they are
-  the gate's version and PyPI artifact. Then it verifies the cases in one step,
+  `os-optics==VERSION` on PyPI. While a candidate is awaiting publication, CI builds the pinned integrated Engine commit.
+  Both paths run the full Engine job, including the catalog, case, browser and presentation checks. The job installs the
+  built Kit wheel and source archive in separate empty environments and traces a real `.zmx`, `.len` and `.seq` through
+  the installed commands. For each archive, pip selects the Engine from the Kit's dependency metadata.
+  The alignment runner uses `--engine VERSION` with the catalog snapshot and `--skip cases-verify`. The step
+  "Installed engine" writes the selected version, wheel and SHA-256 to the job summary and checks them against
+  the PyPI artifact or the pinned build. Then it verifies the cases in one step,
   `os-optics-kit cases verify ... --jobs 4`, with the runner's environment and catalog store. The step writes
   `cases-verify.json` and one summary line (cases and MATCH/MISMATCH/ERROR counts, or why nothing was verified); any
   case that is not MATCH fails the job. The step fails on a non-zero `cases verify` exit code and also when the exit
@@ -165,7 +168,7 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
     not expired, comes from a run of this repository (not a fork), and its record names the same tree, every case
     MATCH, and the engine under test and catalog SHA-256 of `baseline.json`. Anything else, an API or download error
     included, means the cases are verified.
-- **Scheduled checks** (`.github/workflows/scheduled.yml`, weekly and on demand): the verified engine on Linux,
+- **Scheduled checks** (`.github/workflows/scheduled.yml`, weekly and on demand): the candidate Engine while one is set, otherwise the verified Engine, on Linux,
   Windows and macOS with every Python version in `baseline.json`, all cases through the default check
   `cases-verify` (never skipped by an earlier verification); and the newest engine release on PyPI
   as a candidate when it is newer than the verified one. On demand, a candidate version and optional checks can be
@@ -231,9 +234,9 @@ changed with the pull request.
 
 ### The engine job must have run
 
-While the engine under test of `baseline.json` is not installable from PyPI, the CI job "Engine checks (published
-os-optics)" runs nothing and says so in its summary; on a pull request that changes `engine.verified_version` or
-the `catalog` of `baseline.json` it fails with `BASELINE_MOVED_WITHOUT_ENGINE`. Merge such a pull request only
+While the Engine candidate is awaiting publication, CI runs the coupled checks on the pinned source-built wheel.
+Only published-wheel runs can record or reuse a prior case verification. A pull request that changes
+`engine.verified_version` or the catalog while the candidate is unpublished fails the publication gate. Merge such a pull request only
 after the engine release is on PyPI and a CI run of the final head shows the job ran: `baseline.json` changed, so every case
 is verified against the published release. The release workflow enforces the same rule: a kit release whose
 verified engine is not on PyPI fails to build.
@@ -243,8 +246,8 @@ verified engine is not on PyPI fails to build.
 1. Release the current kit minor, if it has unreleased changes, while it still requires the previous engine minor.
 2. Prepare the move on a branch: the files above, the new kit minor version and its changelog section, verified
    against the local engine wheel.
-3. The engine release is published on PyPI.
-4. Re-run CI on the pull request; the engine job runs against the published release. Merge.
+3. For Kit 0.6.0, merge Engine #123, #124 and #125 in order and publish Engine 0.15.0 from the integrated tree.
+4. Re-run CI against the published Engine. Once the full case verification succeeds, promote `candidate_version` to `verified_version`, remove the candidate entry, and merge the verified Kit change.
 5. Tag the merge commit and publish the kit release.
 
 Never publish the kit release before the engine release: `pip install os-optics-kit` would keep resolving the

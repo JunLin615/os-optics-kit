@@ -52,7 +52,7 @@ os-optics-kit summary run
 （`SKILLS_DIR`）。案例随软件包一起安装，因此 `cases copy` 和 `cases verify` 无需克隆仓库；`verify`
 重新运行案例，并将运行状态和每个目标判定与记录结果比较。`os-optics-kit <命令> --help` 说明每个命令。
 
-使用包含处方文件读取功能的引擎，可以通过 `os-optics-kit import-prescription objective.zmx` 将顺序光学处方（`.zmx`、`.seq` 或 `.len`）转换为 `objective.project.json`。运行 `os-optics project check objective.project.json` 检查生成的 Project。[处方导入步骤（英文）](docs/workflow-recipes.md#import-a-sequential-prescription)说明如何指定玻璃目录并追迹导入的设计。
+`os-optics-kit import-prescription objective.zmx` 使用随 Kit 安装的引擎，将顺序光学处方（`.zmx`、`.seq` 或 `.len`）转换为 `objective.project.json`。运行 `os-optics project check objective.project.json` 检查生成的 Project。[处方导入步骤（英文）](docs/workflow-recipes.md#import-a-sequential-prescription)说明如何指定玻璃目录并追迹导入的设计。
 
 ## 本地实时查看器
 
@@ -161,8 +161,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 
 ## 版本对应
 
-os-optics-kit 0.5.x 需要 `os-optics>=0.14,<0.15`。其案例已在 os-optics 0.14.0 和目录版本 2026-10-28.1 上验证
-（[`baseline.json`](baseline.json)）。Project 未声明环境时 os-optics 0.14 在标准空气中传播；最初在 os-optics 0.13.0 上记录的案例声明了其设计时的真空。每个案例记录验证时使用的引擎和目录版本。见
+os-optics-kit 0.6.x 需要 `os-optics>=0.15,<0.16`。引擎 0.15.0 是支持处方导入的候选版本。上一次案例基线已在 os-optics 0.14.0 和目录版本 2026-10-28.1 上验证（[基线记录](baseline.json)）。Project 未声明环境时，引擎在标准空气中传播；最初在 os-optics 0.13.0 上记录的案例声明了其设计时的真空。每个案例记录验证时使用的引擎和目录版本。见
 [案例格式（英文）](docs/case-format.md)和[引擎对齐（英文）](docs/engine-alignment.md)。
 各版本的变更见[更新日志（英文）](CHANGELOG.md)。
 

@@ -143,11 +143,8 @@ class PrescriptionCommandTests(unittest.TestCase):
 
     @requires_engine
     def test_saved_project_can_be_checked_described_and_traced(self):
-        from os_optics import prescription
         from os_optics.local import json_api, load_project, run_optical_project
 
-        if not hasattr(prescription, "read_prescription_project"):
-            self.skipTest("installed Engine predates sequential prescription file import")
         code, reply, err = self.call()
         self.assertEqual((code, err), (0, ""))
         project = load_project(self.output)

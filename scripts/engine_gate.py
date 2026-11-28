@@ -14,7 +14,8 @@ $GITHUB_OUTPUT; the engine job passes that version to check_alignment.py (``--en
 exactly the engine the gate reported, never the newest release of the range or the previous verified engine.
 
 When the version is not installable the gate prints ENGINE_CANDIDATE_NOT_PUBLISHED, writes a job-summary line and
-exits 0: the engine jobs are skipped visibly, every other job still runs. Exit 1 only when the gate itself cannot work
+exits 0 so CI can use the pinned wheel for a candidate. A verified release must resolve from the index.
+Exit 1 when the gate itself cannot work
 (an unreadable or inconsistent baseline.json, a pip failure other than "not found").
 """
 
@@ -134,8 +135,8 @@ def gate(args) -> int:
     role = {"candidate": f"engine.candidate_version; engine.verified_version is {selected['verified']}",
             "verified": "engine.verified_version"}.get(selected["role"], "requested")
     if found is None:
-        message = (f"{MARKER}: {selected['spec']} ({role}) is not installable from the configured index. Engine jobs "
-                   "are skipped; they run with no change once it is published.")
+        message = (f"{MARKER}: {selected['spec']} ({role}) is not installable from the configured index. "
+                   "CI builds the pinned Engine source for a candidate. A verified release must be published.")
         print(message, file=sys.stderr)
         _append(args.summary, message + "\n")
     else:

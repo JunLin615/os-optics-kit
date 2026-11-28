@@ -211,7 +211,7 @@ The two are different metrics and are not filed under each other's conditions. T
 
 1. **Metric.** A modulus per line against a complex-OTF sum of three lines; lateral colour and OTF phase are lost
    per line, so neither bounds the other.
-2. **Plane.** os-optics 0.14 puts each line's MTF on the plane normal to its image-space axis (14.4° from the sensor
+2. **Plane.** os-optics 0.14.0 puts each line's MTF on the plane normal to its image-space axis (14.4° from the sensor
    at 0.8); the record uses the sensor plane.
 3. **Reference point.** Each line's own centroid; the record combines about one common point.
 4. **Aiming.** One source per point, aimed for 587 nm (486 and 656 nm cross the stop 0.16 mm off centre at 0.8); the

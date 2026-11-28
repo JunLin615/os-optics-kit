@@ -589,7 +589,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("name: ${{ steps.record.outputs.name }}", upload)
         self.assertIn("scripts/changed_cases.py --event", self.step(engine, "Cases to verify"))
         # The token permission and the alignment check's cases-verify stay where they belong.
-        for job in ("setup", "engine-gate", "engine-skipped", "ruff", "mypy", "tests", "repository", "package", "dco"):
+        for job in ("setup", "engine-gate", "ruff", "mypy", "tests", "repository", "package", "dco"):
             with self.subTest(job=job):
                 self.assertNotIn("actions: read", self.job("ci.yml", job))
         # The scheduled runs keep verifying every case through the default check cases-verify.
@@ -629,13 +629,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(build.index("merge-base"), build.index("python -m build"))
 
     def test_a_pull_request_moving_the_verified_baseline_fails_without_the_engine(self):
-        gate = self.step(self.job("ci.yml", "engine"), "Engine candidate gate result")
-        self.assertIn("BASELINE_MOVED_WITHOUT_ENGINE", gate)
-        # the comparison runs before the step reports a skip, and its failure ends the step
-        self.assertLess(gate.index('python scripts/engine_gate.py moved "$BASE"; then'),
-                        gate.index("ENGINE_CANDIDATE_NOT_PUBLISHED"))
-        self.assertIn('engine_gate.py moved "$BASE"; then\n            echo "run=false" >> "$GITHUB_OUTPUT"\n'
-                      "            exit 1\n", gate)
+        gate = self.step(self.job("ci.yml", "engine"), "Select the Engine artifact for every coupled check")
+        # A pull request must pass the baseline guard before it can use a local wheel.
+        guard = 'if [[ "$EVENT" == pull_request ]]; then python scripts/engine_gate.py moved "$BASE"; fi'
+        self.assertLess(gate.index(guard), gate.index("python -m build --wheel"))
+        self.assertLess(gate.index('test "$ROLE" = candidate'), gate.index(guard))
         script = str(ROOT / "scripts" / "engine_gate.py")
         if shutil.which("git") is None:
             self.skipTest("git is not installed")

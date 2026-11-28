@@ -22,6 +22,7 @@ jobs:
     outputs:
       python: ${{ steps.baseline.outputs.python }}
       newest: ${{ steps.baseline.outputs.newest }}
+      prescription_revision: ${{ steps.baseline.outputs.prescription_revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,8 +35,10 @@ jobs:
           python3 - <<'PY'
           import json, os
           with open("baseline.json", encoding="utf-8") as source:
-              versions = json.load(source)["python"]
+              baseline = json.load(source)
+          versions = baseline["python"]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("prescription_revision=" + baseline["engine"]["prescription_revision"] + "\n")
               output.write("python=" + json.dumps(versions) + "\n")
               output.write("newest=" + versions[-1] + "\n")
           PY
@@ -65,27 +68,6 @@ jobs:
         # engine.candidate_version while one is set, else engine.verified_version; resolved exactly (==) with a
         # dry run, the index being pip's configuration. Missing -> ENGINE_CANDIDATE_NOT_PUBLISHED.
         run: python scripts/engine_gate.py
-
-  engine-skipped:
-    name: "Engine checks skipped: ENGINE_CANDIDATE_NOT_PUBLISHED"
-    needs: engine-gate
-    if: needs.engine-gate.outputs.engine_candidate == 'missing'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Report the engine checks that did not run
-        run: |
-          echo "ENGINE_CANDIDATE_NOT_PUBLISHED"
-          {
-            echo "### ENGINE_CANDIDATE_NOT_PUBLISHED"
-            echo "The engine under test of baseline.json is not installable from the configured index. Not run:"
-            echo "- engine tests and tools against the engine and the pinned catalog"
-            echo "- case verification"
-            echo "- render, viewer and presentation browser tests"
-            echo "- presentation demo"
-            echo "They run with no change once the engine is published."
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "::warning title=ENGINE_CANDIDATE_NOT_PUBLISHED::engine checks skipped: the engine is not on the configured index"
 
   ruff:
     name: Lint (ruff)
@@ -241,7 +223,7 @@ jobs:
   engine:
     # Required check: keep this name. The job always runs; the gate decides its steps.
     name: Engine checks (published os-optics)
-    needs: [setup, engine-gate]
+    needs: [setup, package, engine-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -256,43 +238,47 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ needs.setup.outputs.newest }}
-      - name: Engine candidate gate result
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JunLin615/os-optics
+          # Integrated Engine source and the three original files used to verify this Kit release.
+          ref: ${{ needs.setup.outputs.prescription_revision }}
+          path: paired-engine
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Select the Engine artifact for every coupled check
         id: gate
         env:
           CANDIDATE: ${{ needs.engine-gate.outputs.engine_candidate }}
           VERSION: ${{ needs.engine-gate.outputs.version }}
           ROLE: ${{ needs.engine-gate.outputs.role }}
+          PUBLISHED_SHA256: ${{ needs.engine-gate.outputs.sha256 }}
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ "$CANDIDATE" == "present" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Engine under test os-optics $VERSION (engine.${ROLE}_version) is installable; installing exactly it and running every engine check."
-            exit 0
+            echo "sha256=$PUBLISHED_SHA256" >> "$GITHUB_OUTPUT"
+          else
+            test "$ROLE" = candidate
+            if [[ "$EVENT" == pull_request ]]; then python scripts/engine_gate.py moved "$BASE"; fi
+            python -m pip install build
+            python -m build --wheel --outdir "$RUNNER_TEMP/engine-wheel" paired-engine
+            wheels=("$RUNNER_TEMP"/engine-wheel/*.whl)
+            test "${#wheels[@]}" -eq 1
+            test -f "${wheels[0]}"
+            echo "wheel=${wheels[0]}" >> "$GITHUB_OUTPUT"
+            echo "sha256=$(sha256sum "${wheels[0]}" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+            echo "Testing os-optics $VERSION from pinned Engine commit $(git -C paired-engine rev-parse HEAD)." >> "$GITHUB_STEP_SUMMARY"
           fi
-          # A pull request that moves the verified engine or the catalog of baseline.json needs this job to run
-          # (docs/engine-alignment.md, "The engine job must have run"): without the engine it fails with
-          # BASELINE_MOVED_WITHOUT_ENGINE, not passes.
-          if [[ "$EVENT" == "pull_request" ]] && ! python scripts/engine_gate.py moved "$BASE"; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-          echo "run=false" >> "$GITHUB_OUTPUT"
-          echo "ENGINE_CANDIDATE_NOT_PUBLISHED"
-          echo "::warning title=ENGINE_CANDIDATE_NOT_PUBLISHED::os-optics $VERSION, the engine under test of baseline.json, is not installable from the configured index; engine tests, case verification, browser tests and the presentation demo did not run"
-          {
-            echo "### ENGINE_CANDIDATE_NOT_PUBLISHED"
-            echo "Not run: engine tests and tools, case verification, render/viewer/presentation browser tests, presentation demo."
-            echo "They run with no change once the engine is installable."
-          } >> "$GITHUB_STEP_SUMMARY"
       - name: Chinese fonts for the figure tests
-        if: steps.gate.outputs.run == 'true'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
       - name: Cases to verify
         id: cases
-        if: steps.gate.outputs.run == 'true'
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -304,39 +290,39 @@ jobs:
           else
             python scripts/changed_cases.py --event "$EVENT"
           fi
-      - name: Tests and tools against the published engine and the pinned catalog
-        if: steps.gate.outputs.run == 'true'
+      - name: Tests and tools against the selected Engine and the pinned catalog
         # The cases are verified once, by the "Verify cases" step.
         env:
           # exactly the engine the gate selected and resolved, never baseline.json's previous verified engine
           ENGINE: ${{ needs.engine-gate.outputs.version }}
           # the fonts are installed above: a test that draws Chinese fails instead of skipping without one
           OS_OPTICS_KIT_REQUIRE_CJK_FONT: "1"
-        run: python scripts/check_alignment.py --engine "$ENGINE" --out run-alignment --skip cases-verify
+          WHEEL: ${{ steps.gate.outputs.wheel }}
+        run: |
+          options=()
+          if [[ -n "$WHEEL" ]]; then options=(--engine-wheel "$WHEEL"); fi
+          python scripts/check_alignment.py --engine "$ENGINE" --out run-alignment --skip cases-verify "${options[@]}"
       - name: Installed engine (version and wheel SHA-256)
         id: installed
-        if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         env:
           ENGINE: ${{ needs.engine-gate.outputs.version }}
-          ENGINE_SHA256: ${{ needs.engine-gate.outputs.sha256 }}
-        # Fails (ENGINE_INSTALLED_MISMATCH) unless the environment holds the gate's version and artifact from PyPI.
+          ENGINE_SHA256: ${{ steps.gate.outputs.sha256 }}
+        # Fails (ENGINE_INSTALLED_MISMATCH) unless the environment holds the gate's version and artifact selected above.
         run: |
           python scripts/engine_gate.py installed run-alignment/report.json --expect "$ENGINE" \
             --expect-sha256 "$ENGINE_SHA256"
-      - name: Render with published engine and Chrome
-        if: steps.gate.outputs.run == 'true'
+      - name: Render with the selected Engine and Chrome
         run: |
           run-alignment/.venv/bin/python -m pip install 'playwright>=1.50,<2'
           run-alignment/.venv/bin/python -c "from os_optics_kit.render_views import find_browser; assert find_browser(None), 'Chrome/Chromium is required'"
           run-alignment/.venv/bin/python -m pytest tests/test_render_browser.py --basetemp=run-alignment/render-proof --junitxml=run-alignment/render-tests.xml
-      - name: Local viewer with published engine and Chrome
-        if: steps.gate.outputs.run == 'true'
+      - name: Local viewer with the selected Engine and Chrome
         env:
           OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER: "1"
         run: |
           run-alignment/.venv/bin/python -m pytest tests/test_viewer_browser.py --basetemp=run-alignment/viewer-proof --junitxml=run-alignment/viewer-tests.xml
-      - name: Presentation with published engine, Chrome and MP4 encoder
-        if: steps.gate.outputs.run == 'true'
+      - name: Presentation with the selected Engine, Chrome and MP4 encoder
         env:
           # missing fonts, browser or media encoder fail these tests instead of skipping them
           OS_OPTICS_KIT_REQUIRE_PRESENTATION: "1"
@@ -346,8 +332,8 @@ jobs:
       - name: Look for a full verification of this tree
         id: verified
         if: >-
-          ${{ !cancelled() && steps.gate.outputs.run == 'true' && steps.cases.outcome == 'success'
-          && github.event_name != 'pull_request' }}
+          ${{ !cancelled() && steps.gate.outcome == 'success' && steps.cases.outcome == 'success'
+          && steps.gate.outputs.wheel == '' && github.event_name != 'pull_request' }}
         # Fail safe: if this step breaks, nothing is accepted and every case is verified.
         continue-on-error: true
         env:
@@ -361,7 +347,7 @@ jobs:
         id: verify
         # never on an environment that does not hold the engine the gate selected
         if: >-
-          ${{ !cancelled() && steps.gate.outputs.run == 'true' && steps.cases.outcome == 'success'
+          ${{ !cancelled() && steps.gate.outcome == 'success' && steps.cases.outcome == 'success'
           && steps.installed.outcome == 'success' }}
         env:
           ALL: ${{ steps.cases.outputs.all }}
@@ -399,7 +385,7 @@ jobs:
         id: record
         if: >-
           ${{ !cancelled() && steps.verify.outcome == 'success' && steps.cases.outputs.all == 'true'
-          && steps.verified.outputs.verified != 'true' }}
+          && steps.gate.outputs.wheel == '' && steps.verified.outputs.verified != 'true' }}
         env:
           TREE: ${{ steps.cases.outputs.tree }}
           EVENT: ${{ github.event_name }}
@@ -418,7 +404,7 @@ jobs:
           retention-days: 30
           overwrite: true
       - name: Presentation demo from the beam-expander case (review artifact)
-        if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         env:
           OPENSCI_CATALOG_DIR: ${{ github.workspace }}/run-alignment/.catalog
           OPENSCI_CATALOG_CHECK_INTERVAL: "0"
@@ -443,7 +429,7 @@ jobs:
           "$kit" present bundle talk --out talk-bundle.zip
           rm -rf results talk/.cache talk-zh-4k/.cache
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         with:
           name: presentation-demo
           path: run-alignment/presentation-demo/
@@ -451,7 +437,7 @@ jobs:
           retention-days: 14
       - name: Preserve reports, logs and runs
         id: artifact
-        if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: engine-checks
@@ -462,8 +448,16 @@ jobs:
             !run-alignment/presentation-demo/**
           if-no-files-found: warn
           retention-days: 14
+      - name: Install both Kit distributions and trace all three prescription formats
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        env:
+          WHEEL: ${{ steps.gate.outputs.wheel }}
+        run: |
+          options=()
+          if [[ -n "$WHEEL" ]]; then options=(--engine-wheel "$WHEEL"); fi
+          python scripts/check_prescription_dist.py --dist dist --fixtures paired-engine/tests/fixtures "${options[@]}"
       - name: Write job summary
-        if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}

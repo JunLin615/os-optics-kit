@@ -1,7 +1,7 @@
 # Agent guide
 
 Install `python -m pip install "os-optics[protected]" os-optics-kit` (Python 3.11+).
-Kit 0.5.x requires `os-optics>=0.14,<0.15`. See the
+Kit 0.5.x requires `os-optics>=0.15,<0.16`. See the
 [os-optics AGENT_GUIDE](https://github.com/JunLin615/os-optics/blob/main/AGENT_GUIDE.md).
 
 ## Load the skills

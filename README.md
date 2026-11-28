@@ -58,7 +58,7 @@ directory of your agent host (`SKILLS_DIR`). The cases ship inside the package, 
 work without a clone; `verify` reruns the case and compares the run status and every target assessment with the
 recorded outcome. `os-optics-kit <command> --help` describes every command.
 
-With an Engine build that includes the sequential prescription readers, `os-optics-kit import-prescription objective.zmx` writes `objective.project.json`. The command accepts `.zmx`, `.seq` and `.len` files. Inspect the Project with `os-optics project check objective.project.json`. The [prescription import recipe](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md#import-a-sequential-prescription) covers glass catalogs and tracing the saved design.
+`os-optics-kit import-prescription objective.zmx` uses the Engine installed with the Kit to write `objective.project.json`. The command accepts `.zmx`, `.seq` and `.len` files. Inspect the Project with `os-optics project check objective.project.json`. The [prescription import recipe](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md#import-a-sequential-prescription) covers glass catalogs and tracing the saved design.
 
 ## Local live viewer
 
@@ -172,9 +172,9 @@ importable (`import os_optics_kit`), and `python -m os_optics_kit <command>` run
 
 ## Version alignment
 
-os-optics-kit 0.5.x requires `os-optics>=0.14,<0.15`. Its cases were verified with os-optics 0.14.0 and catalog release
-2026-10-28.1 ([`baseline.json`](https://github.com/JunLin615/os-optics-kit/blob/main/baseline.json)). os-optics 0.14
-propagates in standard air when a Project states no environment; the cases first recorded on os-optics 0.13.0 state
+os-optics-kit 0.6.x requires `os-optics>=0.15,<0.16`. Engine 0.15.0 is the release candidate for prescription import.
+The previous case baseline was verified with os-optics 0.14.0 and catalog release 2026-10-28.1. [Baseline](https://github.com/JunLin615/os-optics-kit/blob/main/baseline.json)
+The Engine propagates in standard air when a Project states no environment; the cases first recorded on os-optics 0.13.0 state
 the vacuum they were designed in.
 Each case records the engine and catalog release it was verified with. See [case format](https://github.com/JunLin615/os-optics-kit/blob/main/docs/case-format.md) and [engine alignment](https://github.com/JunLin615/os-optics-kit/blob/main/docs/engine-alignment.md).
 What each release changed: [CHANGELOG.md](https://github.com/JunLin615/os-optics-kit/blob/main/CHANGELOG.md).

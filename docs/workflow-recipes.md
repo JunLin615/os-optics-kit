@@ -2,8 +2,8 @@
 
 [Agent guide](../AGENT_GUIDE.md). English-only reference for the kit's tools
 (`os-optics-kit <command>`) and the case workflows; read only the section the task needs.
-Each command's `--help` holds its complete specification. os-optics-kit 0.5.x requires
-`os-optics>=0.14,<0.15` ([installation](https://github.com/JunLin615/os-optics/blob/main/docs/en/installation.md));
+Each command's `--help` holds its complete specification. os-optics-kit 0.6.x requires
+`os-optics>=0.15,<0.16` ([installation](https://github.com/JunLin615/os-optics/blob/main/docs/en/installation.md));
 the quoted results come from os-optics 0.14.0 and catalog release `2026-10-28.1`. Human
 walkthrough: [English](en/workflows.md) · [简体中文](zh-CN/workflows.md).
 
@@ -78,7 +78,7 @@ quantity states and issues are in `run`.
 
 ## Import a sequential prescription
 
-Use an Engine build that provides `os_optics.prescription.read_prescription_project`. The Engine chooses the reader from the `.zmx`, `.seq` or `.len` extension. The Kit writes a native Project next to the source, or to the path given by `--out`.
+The Engine installed with the Kit chooses the reader from the `.zmx`, `.seq` or `.len` extension. The Kit writes a native Project next to the source, or to the path given by `--out`.
 
 ```bash
 os-optics-kit import-prescription objective.zmx

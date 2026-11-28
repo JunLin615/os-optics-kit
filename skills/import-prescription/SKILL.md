@@ -3,7 +3,7 @@ name: import-prescription
 description: Convert a sequential .zmx, .seq or .len prescription to a native Project and inspect or trace it with OS Optics.
 version: 0.1.0
 command: os-optics-kit import-prescription
-requires: os-optics>=0.14,<0.15
+requires: os-optics>=0.15,<0.16
 kind: tool
 ---
 
@@ -36,7 +36,7 @@ os-optics-kit summary run
 
 ## Limits
 
-Requires an Engine build with `os_optics.prescription.read_prescription_project`. Supported surface types, materials and file records depend on the Engine reader. Review the imported Project's source and observation definitions before using the simulation for a design decision.
+Supported surface types, materials and file records depend on the Engine reader. Review the imported Project's source and observation definitions before using the simulation for a design decision.
 
 ## Version
 

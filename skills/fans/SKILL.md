@@ -3,7 +3,7 @@ name: fans
 description: Ray fans of a saved os-optics run: transverse and longitudinal aberration and per-ray OPD across the pupil, per field point and wavelength, from the engine's published ray data, with the engine's spot and OPD numbers beside them.
 version: 0.1.0
 command: os-optics-kit fans
-requires: os-optics>=0.14,<0.15
+requires: os-optics>=0.15,<0.16
 kind: tool
 ---
 

@@ -225,9 +225,12 @@ class WorkflowGateTests(unittest.TestCase):
         # the required check keeps its exact name and is never skipped at job level
         self.assertIn("    name: Engine checks (published os-optics)\n", engine)
         self.assertNotRegex(engine.split("\n    steps:")[0], r"\n    if:")
-        self.assertIn("::warning title=ENGINE_CANDIDATE_NOT_PUBLISHED::", engine)
-        self.assertIn("echo \"run=false\" >> \"$GITHUB_OUTPUT\"", engine)
-        self.assertIn('name: "Engine checks skipped: ENGINE_CANDIDATE_NOT_PUBLISHED"', text)
+        self.assertNotIn('echo "run=false"', engine)
+        self.assertIn('test "$ROLE" = candidate', engine)
+        self.assertIn('python scripts/engine_gate.py moved "$BASE"', engine)
+        self.assertIn('python -m build --wheel', engine)
+        self.assertIn('python scripts/check_prescription_dist.py', engine)
+        self.assertIn('options=(--engine-wheel "$WHEEL")', engine)
         self.assertNotIn("pull_request_target", text)
         self.assertNotIn("self-hosted", text)
         self.assertNotIn("${{ secrets", text)
@@ -238,7 +241,7 @@ class WorkflowGateTests(unittest.TestCase):
     def test_the_engine_job_installs_exactly_the_gate_version(self):
         """Run 45676235040: the gate said 0.14.0, the alignment runner installed baseline's verified 0.13.0."""
         engine = _job(self.text, "engine")
-        commands = [line.strip()[len("run: "):] for line in engine.splitlines()
+        commands = [line.strip() for line in engine.splitlines()
                     if "scripts/check_alignment.py" in line]
         self.assertEqual(len(commands), 1)
         self.assertIn("ENGINE: ${{ needs.engine-gate.outputs.version }}", engine)
@@ -261,7 +264,8 @@ class WorkflowGateTests(unittest.TestCase):
         step = re.sub(r"\\\n\s+", "", step[:step.index("\n      - name:", 1)])  # join continued lines
         self.assertIn("id: installed", step)
         self.assertIn("!cancelled()", step)
-        self.assertIn("ENGINE_SHA256: ${{ needs.engine-gate.outputs.sha256 }}", step)
+        self.assertIn("ENGINE_SHA256: ${{ steps.gate.outputs.sha256 }}", step)
+        self.assertIn("PUBLISHED_SHA256: ${{ needs.engine-gate.outputs.sha256 }}", engine)
         self.assertIn('engine_gate.py installed run-alignment/report.json --expect "$ENGINE" --expect-sha256 '
                       '"$ENGINE_SHA256"', step)
         self.assertLess(engine.index("scripts/check_alignment.py"), engine.index("id: installed"))
