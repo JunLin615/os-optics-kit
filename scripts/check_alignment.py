@@ -567,10 +567,11 @@ class AlignmentCheck:
         python = self._python(venv)
         result = self.command(f"create-environment-env-{slug}", "setup", [sys.executable, "-m", "venv", str(venv)])
         if result["status"] == "PASS":
+            # Case requirements can pin the Kit with extras before its release is on PyPI.
+            result = self._install_kit(f"install-kit-env-{slug}", python)
+        if result["status"] == "PASS":
             result = self.command(f"install-env-{slug}", "package_api", self._pip_install(
                 python, self._engine_requirement(), "-r", str(self.root / requirements)), timeout=1200)
-        if result["status"] == "PASS":
-            result = self._install_kit(f"install-kit-env-{slug}", python)
         if result["status"] == "PASS":
             info = self._identity(f"installed-environment-env-{slug}", python, venv)
             if info is None:

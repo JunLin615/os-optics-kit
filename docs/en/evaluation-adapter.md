@@ -4,7 +4,7 @@
 
 `os_optics_kit.study.evaluation_adapter` turns a Project into a function of named parameters for an optimiser,
 a root finder or a scan you write yourself. Each call edits the Project, evaluates only what the declared quantities
-need on one `os_optics.local.EvaluationSession` (os-optics 0.14), and returns a fixed-length residual vector with
+need on one `os_optics.local.EvaluationSession` (os-optics 0.14.0), and returns a fixed-length residual vector with
 every value, margin and reason behind it. For a batch of independent Projects in worker processes, use the study
 executor instead ([Studies](studies.md#candidate-designs-and-external-search-code)). For a bounded local search
 with a history and the best feasible Project, use `os-optics-kit optimize` ([Optimization](optimize.md)), which runs

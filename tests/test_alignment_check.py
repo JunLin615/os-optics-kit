@@ -606,6 +606,8 @@ class AlignmentRunnerTests(unittest.TestCase):
         self.assertTrue(Path(install[0]).is_relative_to(self.out / "topic" / ".venv-topic"))
         self.assertIn("os-optics[protected]==0.6.1", install)
         self.assertEqual(rows["install-kit-env-topic"]["status"], "PASS")
+        names = [row["name"] for row in report["checks"]]
+        self.assertLess(names.index("install-kit-env-topic"), names.index("install-env-topic"))
         self.assertTrue(Path(rows["topic"]["command"][0]).is_relative_to(self.out / "topic" / ".venv-topic"))
         self.assertEqual(rows["installed-environment-env-topic"]["status"], "PASS")
         self.assertEqual(report["optional_checks"]["selected"], ["topic"])

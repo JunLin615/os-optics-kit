@@ -3,7 +3,7 @@ name: field-points
 description: Field points of a native Project at stated angles, object heights or real image heights: turned, stop-aimed sources; chief-ray hit point, height and angle; first-order comparison; optical MTF per line at a fixed plane with sampled field minima.
 version: 0.1.0
 command: os-optics-kit field-points
-requires: os-optics>=0.14,<0.15
+requires: os-optics>=0.15,<0.16
 kind: tool
 ---
 

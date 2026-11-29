@@ -7,7 +7,13 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+## 0.6.0
+
+Release in preparation. Kit requires `os-optics>=0.15,<0.16`. Engine 0.15.0 is the candidate for this release. The previous full case verification used Engine 0.14.0 and catalog 2026-10-28.1.
+
 ### Added
+
+- `os-optics-kit import-prescription FILE` opens sequential `.zmx`, `.len` and `.seq` prescriptions as native Projects. The distribution check installs the Kit wheel and source archive into separate clean environments and traces a real file of each format through the installed commands.
 
 - `os-optics-kit mtf RUN --monitor PLANE` (or `--imaging FILE [--run RUN]`): the engine's optical MTF per spectral
   line as `mtf.csv` (a status per value: `KNOWN`, `NOT_CONVERGED`, `BEYOND_NYQUIST`, the engine's state of a

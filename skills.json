@@ -1,7 +1,7 @@
 {
   "schema": "os-optics-kit.skills",
   "schema_version": 1,
-  "kit_version": "0.5.0",
+  "kit_version": "0.6.0",
   "token_estimate": "ceil(characters/4)",
   "budgets": {
     "SKILL.md": 900,
@@ -15,10 +15,10 @@
       "description": "Bounded table of public catalog products that pass explicit filters (category, form, wavelength, readiness, numeric ranges with units), sorted by closeness to a value or by a field. Use it to pick catalog parts for a requirement.",
       "version": "0.2.0",
       "command": "os-optics-kit candidates",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/candidates/SKILL.md",
       "tokens": 552,
-      "sha256": "7733fff108daf5a5070774781d38e2751dc88b095e1aa75615b74daa5a3dde6e"
+      "sha256": "168b503c191d03c94ae98f86f325de37dd9f5de517822befa84d7324f2a9e377"
     },
     {
       "name": "compare",
@@ -26,10 +26,10 @@
       "description": "Compare saved runs, or the samples of a sweep study, by target and observation-plane ID without rerunning; lists differing inputs, deltas to a reference run and, with a current Project, each run's freshness. Use it to explain what an edit changed.",
       "version": "0.2.0",
       "command": "os-optics-kit compare",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/compare/SKILL.md",
       "tokens": 595,
-      "sha256": "0f139a35c0ada0600906d6f0d4f59224a8a9f644e3fff886a038da482aa0cf9b"
+      "sha256": "bc7849376ae1870a94213384188cc05fa61ffb1b2d75f86b3808bb6df72dcb1a"
     },
     {
       "name": "contrib-case",
@@ -37,10 +37,10 @@
       "description": "Turn a finished os-optics design into a PR-ready kit case: verified project.json, classified CASE.md, English and Chinese READMEs with engine system views, expected outcome and a git patch. Use to share a design as a case.",
       "version": "0.3.0",
       "command": "os-optics-kit contrib case",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/contrib-case/SKILL.md",
       "tokens": 898,
-      "sha256": "8294bbd86d56bd8d97c7268844d7a3ba717dd31f97373b488fee0c3c262720c7"
+      "sha256": "c4b0a27a17f7f8dd6ee9fe766f8d29aadaca95e450b74ec9a97adaa6a0abe794"
     },
     {
       "name": "contrib-tool",
@@ -59,10 +59,10 @@
       "description": "List a Project's objects with editable values, units and frames, then apply edit operations by object ID with explicit units, checked by the engine and written atomically to a new file (optionally run). Use it to change a design reproducibly.",
       "version": "0.3.0",
       "command": "os-optics-kit edit",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/edit/SKILL.md",
       "tokens": 732,
-      "sha256": "bfb723445481945272eb393a975f14bebedf3c28f6f493b5b2c96e1a8c9e913c"
+      "sha256": "7832f403e1f4f55c2a58dc97a7c92ca8f55b7d266d239a45bc7c68b62185efea"
     },
     {
       "name": "fans",
@@ -70,10 +70,10 @@
       "description": "Ray fans of a saved os-optics run: transverse and longitudinal aberration and per-ray OPD across the pupil, per field point and wavelength, from the engine's published ray data, with the engine's spot and OPD numbers beside them.",
       "version": "0.1.0",
       "command": "os-optics-kit fans",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/fans/SKILL.md",
       "tokens": 900,
-      "sha256": "b46f3a5718b683dc4a066253b92db60235e45f1861211ed3ab41a10d7b0fb2ad"
+      "sha256": "0843751a1ea883036ec41a6a6dd9ab6135dc10e4282f2a12d95892d2cff4326a"
     },
     {
       "name": "field",
@@ -81,10 +81,10 @@
       "description": "Field curvature and distortion of a saved os-optics run per field point and wavelength, from the engine's published ray data, source poses and aperture stop: image height, distortion against EFL tan(theta) on one plane, tangential and sagittal focus, astigmatism, and each field without a row.",
       "version": "0.1.0",
       "command": "os-optics-kit field",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/field/SKILL.md",
       "tokens": 900,
-      "sha256": "583c4f4ce7a9981d79419828cac873df571fbd5ce8be64f2ac71f7736c6c1188"
+      "sha256": "91cd24b65c7bc99dd011c313ef23668b977f8ffa225897a62a8c09c65a8fa902"
     },
     {
       "name": "field-points",
@@ -92,10 +92,21 @@
       "description": "Field points of a native Project at stated angles, object heights or real image heights: turned, stop-aimed sources; chief-ray hit point, height and angle; first-order comparison; optical MTF per line at a fixed plane with sampled field minima.",
       "version": "0.1.0",
       "command": "os-optics-kit field-points",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/field-points/SKILL.md",
       "tokens": 896,
-      "sha256": "757e5de8fe3cb435ef18e0964f4e2db92ff51994b577b281468a309b83ef4856"
+      "sha256": "ee5775fb318696b65d8b50ead2d706375ff98cdad670797e6c2905efbce83443"
+    },
+    {
+      "name": "import-prescription",
+      "kind": "tool",
+      "description": "Convert a sequential .zmx, .seq or .len prescription to a native Project and inspect or trace it with OS Optics.",
+      "version": "0.1.0",
+      "command": "os-optics-kit import-prescription",
+      "requires": "os-optics>=0.15,<0.16",
+      "path": "skills/import-prescription/SKILL.md",
+      "tokens": 443,
+      "sha256": "f0b07f7807808b62c8c2f31925f03109a73822010bf105fe4aec856c5a99b133"
     },
     {
       "name": "measurements",
@@ -114,10 +125,10 @@
       "description": "Tangential and sagittal optical MTF of an os-optics imaging analysis per spectral line, with the diffraction limit and geometric MTF, as a CSV, a JSON document and one figure per line; declined curves keep their reason and are never drawn.",
       "version": "0.1.0",
       "command": "os-optics-kit mtf",
-      "requires": "os-optics>=0.14,<0.15; os-optics-kit[plot] for figures",
+      "requires": "os-optics>=0.15,<0.16; os-optics-kit[plot] for figures",
       "path": "skills/mtf/SKILL.md",
       "tokens": 847,
-      "sha256": "d95ecd3b85ad44337b9e76cd33adfc2e12101c3ec9aa9589db96fe18cdc050a6"
+      "sha256": "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155"
     },
     {
       "name": "optimize",
@@ -125,10 +136,10 @@
       "description": "Bounded local optimization of a Project from a JSON spec (trf least squares or SLSQP): named variables, objectives and constraints with margins, a hard evaluation budget, a full history and the best feasible Project, re-checked in a fresh session. Use it to refine a fixed layout.",
       "version": "0.1.0",
       "command": "os-optics-kit optimize",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/optimize/SKILL.md",
       "tokens": 800,
-      "sha256": "b155331aec7956e79fd0fa2bb27a2ab4621edfa08c519d0349cc73b6b44970c4"
+      "sha256": "73b2c2e950848386c44ac749eb435be1ad72bda623596070d202a3492487a3c4"
     },
     {
       "name": "plot",
@@ -136,10 +147,10 @@
       "description": "Draw standard PNG and SVG plots from saved results without simulating - sweep curves or two-parameter heatmaps with target bounds, the power distribution of a run, signed bar charts and histograms. Use it to show study or run results.",
       "version": "0.4.0",
       "command": "os-optics-kit plot",
-      "requires": "os-optics>=0.14,<0.15; os-optics-kit[plot]",
+      "requires": "os-optics>=0.15,<0.16; os-optics-kit[plot]",
       "path": "skills/plot/SKILL.md",
       "tokens": 725,
-      "sha256": "2aa4673fbf9bdd789ac3ea75532a9600ab71ae3b000b807c7137ea3ea8668e1a"
+      "sha256": "b3d8da9942cf90b2da2a39afb9b63a04b8d9e9d809ea5e6d1c0dc0aab152f810"
     },
     {
       "name": "present",
@@ -147,10 +158,10 @@
       "description": "Prepare slide-ready material from saved runs and studies - system views, plots, comparisons, animations, an offline gallery and a bundle - and restyle it (language, background, sizes) from a saved configuration without simulating.",
       "version": "0.2.1",
       "command": "os-optics-kit present",
-      "requires": "os-optics>=0.14,<0.15; os-optics-kit[plot]; os-optics-kit[render] for views and animations; os-optics-kit[media] for MP4",
+      "requires": "os-optics>=0.15,<0.16; os-optics-kit[plot]; os-optics-kit[render] for views and animations; os-optics-kit[media] for MP4",
       "path": "skills/present/SKILL.md",
       "tokens": 900,
-      "sha256": "978823f8d0bcd5a1af94fbdd4308487a15feac15ebfe2be2917ef3de83be2804"
+      "sha256": "d39ce93e134a918581bbad909bb073e5cbda3c9c88a9026191d59314a39f64c1"
     },
     {
       "name": "render",
@@ -158,10 +169,10 @@
       "description": "Render presentation-grade 3D figures with camera angles, roll, element framing and a manifest. Needs Chrome or Chromium; case images and plain system views come from the engine without a browser.",
       "version": "0.2.0",
       "command": "os-optics-kit render",
-      "requires": "os-optics>=0.14,<0.15; os-optics-kit[render]",
+      "requires": "os-optics>=0.15,<0.16; os-optics-kit[render]",
       "path": "skills/render/SKILL.md",
       "tokens": 880,
-      "sha256": "bed0dca240f11065711596bb8cb0080800b45cb2607181b0a8254241487d1c41"
+      "sha256": "438fb04f4b9dc0b953216c30a934dabcccd97c58d213dc22aefe00e21f19ec0a"
     },
     {
       "name": "report",
@@ -169,10 +180,10 @@
       "description": "Assemble a factual Markdown and JSON report from a sweep study or saved runs without rerunning - identity, inputs, edits, target outcomes, counts with denominators, diagnostics, freshness, plots and an artifact list with sha256. Use it to hand results to a person.",
       "version": "0.2.0",
       "command": "os-optics-kit report",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/report/SKILL.md",
       "tokens": 529,
-      "sha256": "f1fb77bbdfcb7509c5da17f07aac65f18f05a99008756d76077f9768b74a121e"
+      "sha256": "1e5eb463bd37c0096d1b4d42e6a4503a0d21ac911ca0bfe7230a2ef940c3807e"
     },
     {
       "name": "run-case",
@@ -180,10 +191,10 @@
       "description": "Find an engine-reproducible OS Optics case, copy it, run it, check it against its recorded outcome and adapt it. Use when a worked design close to the user's question exists or a known-good starting Project is needed.",
       "version": "0.3.0",
       "command": "os-optics-kit cases",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/run-case/SKILL.md",
       "tokens": 807,
-      "sha256": "99bd5dbdd1d1bf48d6ca93026f45c7d29310f427f175838151be7e69e1a53dda"
+      "sha256": "d1b7916b4f50333b2e2d829efad818170b27a131e5a97e7ca2039315c2d53513"
     },
     {
       "name": "sensitivity",
@@ -191,10 +202,10 @@
       "description": "Finite-difference sensitivity of selected targets to explicit design parameters, with two step sizes checked against each other and every sample saved; ranks parameters per target. Use it to find which positions, angles or values a target depends on most.",
       "version": "0.3.0",
       "command": "os-optics-kit sensitivity",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/sensitivity/SKILL.md",
       "tokens": 800,
-      "sha256": "a1f24e86448436dbc92ad235a4c4eccd39cb07327d510f551400a4c9e6f57a8b"
+      "sha256": "d73cbde8b1b771072ae2881c8a4d8bd6feea9144df3e9b45f9f407aae7cd7614"
     },
     {
       "name": "sfr",
@@ -213,10 +224,10 @@
       "description": "Run independent Engine evaluations as a resumable study, serially or in worker processes; plan, execute, aggregate and present as separate steps. Use it for sweeps, tolerance samples, candidate Projects and batches handed over by your own search code.",
       "version": "0.3.0",
       "command": "os-optics-kit study",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/study/SKILL.md",
       "tokens": 899,
-      "sha256": "a5580e9efbc990e125c8156a2bcc72f851e278d31b20d5fa2e7618ce2072d020"
+      "sha256": "e2765a66554746a2fd4cbccbb77824e700750846d04018e0ddcb9caf84d4d578"
     },
     {
       "name": "summary",
@@ -224,10 +235,10 @@
       "description": "Read a saved os-optics run directory into one compact JSON document (targets, assessments, power budget, issues, identity) with an exit code per requirement outcome. It returns the execution, every target's assessment and the integrity record of the run.",
       "version": "0.2.0",
       "command": "os-optics-kit summary",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/summary/SKILL.md",
       "tokens": 633,
-      "sha256": "946d916f289fb44416a56aab5282307dd49800dc14ff72ac0fc684e4c8b75761"
+      "sha256": "ebe8609b3e1ca326d1b958ab6bb54c0a460d85664979c263c1b40822cfbc2a1d"
     },
     {
       "name": "sweep",
@@ -235,10 +246,10 @@
       "description": "Run a bounded one- or two-parameter sweep of a Project from a JSON spec; every sample's Project and run are saved, counted by outcome, and ranked by an optional objective under constraints. Use it to explore a design parameter.",
       "version": "0.3.0",
       "command": "os-optics-kit sweep",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/sweep/SKILL.md",
       "tokens": 763,
-      "sha256": "2732e6c4c75a6b510fc84bd65a688c31a703947a72d2e9eb7ae45d80ad10cc0d"
+      "sha256": "eb1453a59fb168bad451b1cfa8024df02ffbc6caf91d0824c2ccfdf79415a56c"
     },
     {
       "name": "tolerance",
@@ -246,10 +257,10 @@
       "description": "Seeded tolerance study - draw independent offsets from declared uniform or truncated-normal distributions, save the sample set before any run, run and count every sample, and report target distributions, optionally after solving compensators. Use it to estimate how often a design meets its targets.",
       "version": "0.4.0",
       "command": "os-optics-kit tolerance",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/tolerance/SKILL.md",
       "tokens": 883,
-      "sha256": "8febdd10ccc3808bc2d486adc4f1182e2978376509cb3532795222cd78c812e2"
+      "sha256": "7f965992e85cb90bd96302e7b383d75bf74ad378be5da11023ce0218312f168b"
     },
     {
       "name": "view",
@@ -257,10 +268,10 @@
       "description": "Open a read-only local browser viewer for a native Project JSON or saved run directory and follow live updates.",
       "version": "0.1.0",
       "command": "os-optics-kit view",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/view/SKILL.md",
       "tokens": 608,
-      "sha256": "ba17b63fcc3df192ba81ab43c92f0c6f11cd5322ac29bc08a6f6c7788f0d89da"
+      "sha256": "731cbb608f82b7903247e69569ddede9e249ff6bc345ceebf5e7ffe28ad09142"
     },
     {
       "name": "zoom",
@@ -268,10 +279,10 @@
       "description": "Zoom study of a fixed prescription: solve two moving groups' positions per requested focal length with the focus held on a fixed image plane (engine paraxial analysis), write them as named configurations of one Project, report achieved EFL, focus error, travel and clearance per sample.",
       "version": "0.1.0",
       "command": "os-optics-kit zoom",
-      "requires": "os-optics>=0.14,<0.15",
+      "requires": "os-optics>=0.15,<0.16",
       "path": "skills/zoom/SKILL.md",
       "tokens": 898,
-      "sha256": "d3b4d5f1c4777a7710da64f334a81750e84577f8d41f6eabe4c15209a927f34c"
+      "sha256": "244d7702ddb6f3235495303e5c6401a763b51ac645e652167975ffcf72ddbb58"
     }
   ]
 }

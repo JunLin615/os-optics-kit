@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
+from importlib.metadata import version
 from importlib.util import find_spec
 import io
 import json
@@ -769,17 +770,27 @@ class ImagesCommandTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_ENGINE, "cases images runs the engine: os_optics is not importable")
 class ImagesEngineTests(unittest.TestCase):
+    def refresh_case(self, tree):
+        archived = tree.images()
+        verified = C.verify([NAME], root=tree.case.parent, update_expected=True)
+        self.assertEqual(verified["status"], "MATCH", verified)
+        self.assertEqual(verified["cases"][0]["engine"], {"expected": archived["run"]["engine"],
+                                                         "run": version("os-optics")})
+        self.assertEqual(tree.images(), archived)
+        return archived
+
     def test_render_the_reference_case(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {}, clear=False):
             tree = CaseTree(tmp)
-            committed = tree.images()
+            committed = self.refresh_case(tree)
             code, out, err = call(["images", NAME, "--root", str(tree.root), "--view", "iso", "--section", "ALL",
                                    "--frame", "scene"])
             self.assertEqual(code, 0, err)
             document = json.loads(out)
             record = tree.images()
             self.assertEqual([r["options"] for r in record["images"]], [r["options"] for r in committed["images"]])
-            for key in ("project_hash", "engine_input_hash", "engine", "catalog"):
+            self.assertEqual(record["run"]["engine"], version("os-optics"))
+            for key in ("project_hash", "engine_input_hash", "catalog"):
                 self.assertEqual(record["run"][key], committed["run"][key], key)
             for entry in record["images"]:
                 data = (tree.case / entry["file"]).read_bytes()
@@ -795,7 +806,7 @@ class ImagesEngineTests(unittest.TestCase):
         are not byte-identical across operating systems and font stacks; the sha256 is a file-integrity record."""
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {}, clear=False):
             tree = CaseTree(tmp)
-            committed = tree.images()
+            committed = self.refresh_case(tree)
             code, out, err = call(["images", NAME, "--root", str(tree.root)])
             self.assertEqual(code, 0, err)
             record = tree.images()
@@ -806,15 +817,16 @@ class ImagesEngineTests(unittest.TestCase):
                 self.assertTrue(data.startswith(C.PNG_SIGNATURE), entry["file"])
                 self.assertLessEqual(len(data), C.IMAGE_MAX_BYTES, entry["file"])
                 self.assertEqual(entry["sha256"], hashlib.sha256(data).hexdigest(), entry["file"])
-            # the run identity of the committed record and of the new one equal a fresh run of project.json
+            # Compare the new record to an independent run of the same project.
             run = Path(tmp) / "fresh-run"
             done = subprocess.run(C.engine_command() + ["project", "run", str(tree.case / "project.json"),
                                                         "--out-dir", str(run)], capture_output=True, text=True)
             self.assertIn(done.returncode, (0, 1, 2, 3), done.stderr)
             fresh = C.run_identity(json.loads((run / "manifest.json").read_text(encoding="utf-8")))
-            for key in ("project_hash", "engine_input_hash", "engine", "catalog"):
+            self.assertEqual(record["run"], fresh)
+            self.assertEqual(fresh["engine"], version("os-optics"))
+            for key in ("project_hash", "engine_input_hash", "catalog"):
                 self.assertEqual(committed["run"][key], fresh[key], key)
-                self.assertEqual(record["run"][key], fresh[key], key)
             self.assertEqual(record["project_sha256"], committed["project_sha256"])
             self.assertEqual((json.loads(out)["removed"], C.check_case(tree.case)), ([], []))
 

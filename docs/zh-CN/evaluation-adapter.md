@@ -3,7 +3,7 @@
 [os-optics-kit](../../README.zh-CN.md) · [English](../en/evaluation-adapter.md) · 简体中文
 
 `os_optics_kit.study.evaluation_adapter` 把一个 Project 变成以具名参数为自变量的函数，供你自己编写的优化器、
-求根器或扫描调用。每次调用编辑 Project，在同一个 `os_optics.local.EvaluationSession`（os-optics 0.14）上只评估
+求根器或扫描调用。每次调用编辑 Project，在同一个 `os_optics.local.EvaluationSession`（os-optics 0.14.0）上只评估
 所声明的量需要的部分，并返回定长残差向量，以及其背后的每个数值、裕量和原因。若要在工作进程中评估一批相互独立的
 Project，请改用研究执行器（[研究](studies.md#候选设计与外部搜索代码)）。若要做带历史记录、给出最佳可行 Project 的
 有界局部搜索，请用基于本适配器的 `os-optics-kit optimize`（[优化](optimize.md)）。

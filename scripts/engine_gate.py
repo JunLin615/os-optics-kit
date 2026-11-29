@@ -14,7 +14,8 @@ $GITHUB_OUTPUT; the engine job passes that version to check_alignment.py (``--en
 exactly the engine the gate reported, never the newest release of the range or the previous verified engine.
 
 When the version is not installable the gate prints ENGINE_CANDIDATE_NOT_PUBLISHED, writes a job-summary line and
-exits 0: the engine jobs are skipped visibly, every other job still runs. Exit 1 only when the gate itself cannot work
+exits 0 so CI can use the pinned wheel for a candidate. A verified release must resolve from the index.
+Exit 1 when the gate itself cannot work
 (an unreadable or inconsistent baseline.json, a pip failure other than "not found").
 """
 
@@ -134,8 +135,8 @@ def gate(args) -> int:
     role = {"candidate": f"engine.candidate_version; engine.verified_version is {selected['verified']}",
             "verified": "engine.verified_version"}.get(selected["role"], "requested")
     if found is None:
-        message = (f"{MARKER}: {selected['spec']} ({role}) is not installable from the configured index. Engine jobs "
-                   "are skipped; they run with no change once it is published.")
+        message = (f"{MARKER}: {selected['spec']} ({role}) is not installable from the configured index. "
+                   "CI builds the pinned Engine source for a candidate. A verified release must be published.")
         print(message, file=sys.stderr)
         _append(args.summary, message + "\n")
     else:
@@ -227,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--github-output", type=Path, default=os.environ.get("GITHUB_OUTPUT") or None)
     parser.add_argument("--summary", type=Path, default=os.environ.get("GITHUB_STEP_SUMMARY") or None)
     parser.add_argument("--requirement", help="resolve this specifier instead of the engine under test (local checks)")
+    parser.add_argument("--integration-base", help="compare this Kit revision with HEAD to select main or release verification")
     commands = parser.add_subparsers(dest="command")
     moved_parser = commands.add_parser("moved", help="does BASE..HEAD move the verified engine or the catalog?")
     moved_parser.add_argument("base")
@@ -245,6 +247,14 @@ def main(argv: list[str] | None = None) -> int:
         return installed(args)
     if args.command == "moved":
         return moved(args)
+    if args.integration_base:
+        baseline = read_baseline()
+        if not baseline_moves(_show(args.integration_base), baseline):
+            _append(args.github_output, "source=main\n")
+            return 0
+        _append(args.github_output, "source=pypi\n")
+        if baseline["engine"].get("candidate_version"):
+            parser.error("promote the published Engine to verified_version for a release baseline change")
     return gate(args)
 
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import csv
+from importlib.metadata import version
 import io
 import json
 import math
@@ -176,7 +177,7 @@ class ZoomEngineTests(unittest.TestCase):
         self.assertEqual(self.summary["status"], "PASS")
         self.assertEqual(self.summary["counts"], {"PASS": 15, "FAIL": 0, "INFEASIBLE": 0, "UNSOLVED": 0, "UNVERIFIED": 0})
         self.assertEqual(self.summary["coverage"]["covered_fraction"], 1.0)
-        self.assertEqual(self.summary["engine"]["engine_version"].split(".")[:2], ["0", "14"])
+        self.assertEqual(self.summary["engine"]["engine_version"], version("os-optics"))
 
     def test_reference_positions_at_the_three_configurations(self):
         for cid, (efl, x2, x3) in FIXTURE.items():

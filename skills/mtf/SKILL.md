@@ -3,7 +3,7 @@ name: mtf
 description: Tangential and sagittal optical MTF of an os-optics imaging analysis per spectral line, with the diffraction limit and geometric MTF, as a CSV, a JSON document and one figure per line; declined curves keep their reason and are never drawn.
 version: 0.1.0
 command: os-optics-kit mtf
-requires: os-optics>=0.14,<0.15; os-optics-kit[plot] for figures
+requires: os-optics>=0.15,<0.16; os-optics-kit[plot] for figures
 kind: tool
 ---
 

@@ -29,7 +29,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       python: ${{ steps.baseline.outputs.python }}
-      verified_run: ${{ steps.verified.outputs.run }}
+      engine_revision: ${{ steps.baseline.outputs.engine_revision }}
       candidate_run: ${{ steps.candidate.outputs.run }}
       candidate_version: ${{ steps.candidate.outputs.version }}
     steps:
@@ -42,17 +42,19 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Python versions from baseline.json
         id: baseline
+        shell: bash
         run: |
           python3 - <<'PY'
           import json, os
           with open("baseline.json", encoding="utf-8") as source:
-              versions = json.load(source)["python"]
+              baseline = json.load(source)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("python=" + json.dumps(versions) + "\n")
+              output.write("python=" + json.dumps(baseline["python"]) + "\n")
           PY
-      - name: Is the verified engine on PyPI?
-        id: verified
-        run: python3 scripts/engine_release.py
+          git ls-remote --exit-code https://github.com/JunLin615/os-optics.git refs/heads/main | awk '{print "engine_revision="$1}' >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
       - name: Is there a newer (or the requested) engine release?
         id: candidate
         env:
@@ -62,7 +64,6 @@ jobs:
   baseline:
     name: Baseline (${{ matrix.os }}, Python ${{ matrix.python }})
     needs: setup
-    if: needs.setup.outputs.verified_run == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     strategy:
@@ -80,6 +81,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JunLin615/os-optics
+          ref: ${{ needs.setup.outputs.engine_revision }}
+          path: paired-engine
+          persist-credentials: false
       # Windows and macOS include Chinese fonts (Microsoft YaHei; PingFang SC, Hiragino Sans GB, Songti SC), which
       # the kit must find on its own: they are not replaced by an installed one there.
       - name: Chinese fonts for the figure tests
@@ -87,13 +94,16 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
-      - name: Tests, tools and every case against the verified engine and the pinned catalog
+      - name: Tests, tools and every case against the selected Engine and pinned catalog
         env:
           OPTIONAL: ${{ inputs.optional || '' }}
           # every runner has a Chinese font: a test that draws Chinese fails instead of skipping without one
           OS_OPTICS_KIT_REQUIRE_CJK_FONT: "1"
         run: |
-          args=(--out run-alignment)
+          python -m pip install build
+          python -m build --wheel --outdir engine-wheel paired-engine
+          args=(--out run-alignment --engine-wheel engine-wheel/*.whl)
+          echo "Engine main at $(git -C paired-engine rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$OPTIONAL" ]]; then
             args+=(--optional "$OPTIONAL")
           fi

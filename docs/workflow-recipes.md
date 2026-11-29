@@ -2,8 +2,8 @@
 
 [Agent guide](../AGENT_GUIDE.md). English-only reference for the kit's tools
 (`os-optics-kit <command>`) and the case workflows; read only the section the task needs.
-Each command's `--help` holds its complete specification. os-optics-kit 0.5.x requires
-`os-optics>=0.14,<0.15` ([installation](https://github.com/JunLin615/os-optics/blob/main/docs/en/installation.md));
+Each command's `--help` holds its complete specification. os-optics-kit 0.6.x requires
+`os-optics>=0.15,<0.16` ([installation](https://github.com/JunLin615/os-optics/blob/main/docs/en/installation.md));
 the quoted results come from os-optics 0.14.0 and catalog release `2026-10-28.1`. Human
 walkthrough: [English](en/workflows.md) · [简体中文](zh-CN/workflows.md).
 
@@ -37,6 +37,7 @@ walkthrough: [English](en/workflows.md) · [简体中文](zh-CN/workflows.md).
 | Command | Exit 0 | 1 | 2 | 3 | 4 |
 | --- | --- | --- | --- | --- | --- |
 | `summary` | `PASS`, `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL`; a `PARTIAL` run | error, including a `FAILED` or `CANCELLED` run |
+| `import-prescription` | `IMPORTED` | | | | refused file, material or output |
 | `view` | `READY` (clean stop) or `--once` snapshot | | | | refused input, non-loopback host (`HOST_NOT_LOOPBACK`), missing engine |
 | `edit` | `EDITED`, `ALREADY_APPLIED`, `DESCRIBED`; with `--run` outcome `PASS` or `NOT_APPLICABLE` | outcome `FAIL` | outcome `UNKNOWN` | outcome `OUT_OF_MODEL`; a `PARTIAL` run | refused, `RUN_REFUSED` |
 | `sweep` | `COMPLETED`, `PLANNED` | `NO_FEASIBLE` (constraints given, none met) | | | refused |
@@ -74,6 +75,25 @@ runs feasible. A `FAILED` or `CANCELLED` run is `ERROR`, exit 4.
 
 `edit --run` exits by the outcome of its selected targets (3 for a partial run); execution, requirements,
 quantity states and issues are in `run`.
+
+## Import a sequential prescription
+
+The Engine installed with the Kit chooses the reader from the `.zmx`, `.seq` or `.len` extension. The Kit writes a native Project next to the source, or to the path given by `--out`.
+
+```bash
+os-optics-kit import-prescription objective.zmx
+os-optics project check objective.project.json
+os-optics-kit edit objective.project.json --describe
+os-optics project run objective.project.json --out-dir run
+os-optics-kit summary run
+os-optics-kit view objective.project.json --run run
+```
+
+`IMPORTED` confirms conversion. `project` in stdout gives the absolute output path and `next_command` gives the arguments for `os-optics project check`. The imported source for each field is a narrow Gaussian alignment probe. Its component description records the wavelength, aiming convention and assumed power. Read the component description in the Project JSON and inspect the probe pose and source model with `os-optics-kit edit objective.project.json --describe --ids SRC1` before interpreting a spot size or power value. A Project imported without requirements normally reports `NOT_APPLICABLE` after a completed run.
+
+For a zoom prescription with several configurations, use a `configuration_id` from the saved Project. For example, `os-optics project run zoom.project.json --configuration config-1 --out-dir zoom-run` writes that state's run to `zoom-run/configurations/config-1`. Read it with `os-optics-kit summary zoom-run/configurations/config-1` or `os-optics-kit view zoom-run --configuration config-1`.
+
+For historical glasses, point `--catalog` at an OS Optics public optical catalog JSON containing the glass data for that design. For example, `os-optics-kit import-prescription triplet.len --catalog historical-glasses.json --out triplet.json` copies the resolved materials into the Project. A refused prescription lists the Engine's problem codes and available source locations in `error.problems`. A failed import preserves an existing output, including with `--overwrite`.
 
 ## Outcome classes
 
