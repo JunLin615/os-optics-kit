@@ -156,6 +156,7 @@ Each case holds `project.json` (the Project with its targets), `CASE.md` (for ag
 | `candidates` | `os-optics-kit candidates` | List catalog products that pass explicit filters, sorted by closeness to a value |
 | `measurements` | `os-optics-kit measurements` | Subtract backgrounds, normalize by a reference channel and fit detector CSV data |
 | `sfr` | `os-optics-kit sfr` | Measure slanted-edge SFR (ISO 12233 e-SFR) of an image, optionally beside a design MTF |
+| `image` | `os-optics-kit image simulate` | Simulate an angular scene with full-pupil geometric PSFs and account for energy inside and outside the detector. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/image-simulation.md) |
 | `mtf` | `os-optics-kit mtf` | Write the optical MTF of a run's imaging analysis per spectral line as a CSV, a JSON document and one figure per line, each value with its engine status |
 | `field-points` | `os-optics-kit field-points` | Build field points of a Project at angles, object heights or real image heights (turned, stop-aimed sources): chief-ray hit, CRA, first-order comparison and per-line MTF with sampled field minima |
 | `run-case` | `os-optics-kit cases` | Find, copy, run, check and adapt a case |
