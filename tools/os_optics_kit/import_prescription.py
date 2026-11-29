@@ -86,12 +86,6 @@ def _save_project(output: Path, text: str, overwrite: bool) -> None:
         staged.unlink(missing_ok=True)
 
 
-def _warnings(project) -> list[str]:
-    """Codes of the import's warnings (``report["warnings"]``), sorted and deduplicated."""
-    report = getattr(project, "report", None) or {}
-    return sorted({warning.get("code") for warning in report.get("warnings") or () if warning.get("code")})
-
-
 def convert(source: Path, output: Path | None, *, catalog: Path | None = None, overwrite: bool = False) -> dict:
     output = (output or source.with_suffix(".project.json")).absolute()
     for path in (source,) if catalog is None else (source, catalog):
@@ -155,29 +149,34 @@ def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None =
         target = out_dir / name
         _save_project(target, wc.json_text(project.payload()), overwrite=True)  # prepare_output decided the policy
         claimed[name] = source.name
-        row.update({"status": "IMPORTED", "project": name, "warnings": _warnings(project)})
+        row.update({"status": "IMPORTED", "project": name})
         rows.append(row)
 
     imported = [row for row in rows if row["status"] == "IMPORTED"]
     refused = [row for row in rows if row["status"] != "IMPORTED"]
+    # What refused the batch, by the reader's own codes: a source counts once per distinct code it raised.
+    refusal_codes: dict[str, int] = {}
+    for row in refused:
+        error = row.get("error") or {}
+        codes = sorted({str(problem["code"]) for problem in error.get("problems") or ()
+                        if isinstance(problem, dict) and problem.get("code")})
+        if not codes and error.get("code"):
+            codes = [str(error["code"])]
+        for code in codes:
+            refusal_codes[code] = refusal_codes.get(code, 0) + 1
     wc.write_csv(out_dir / INDEX_NAME, imported, INDEX_COLUMNS)
-    warnings: dict[str, int] = {}
-    for row in imported:
-        for code in row.get("warnings") or ():
-            warnings[code] = warnings.get(code, 0) + 1
     report = {
         "schema": REPORT_SCHEMA, "schema_version": 1,
         "source_dir": source_dir.as_posix(), "out": out_dir.as_posix(),
-        "counts": {"sources": len(rows), "imported": len(imported), "refused": len(refused),
-                   "warnings": sum(len(row.get("warnings") or ()) for row in imported)},
+        "counts": {"sources": len(rows), "imported": len(imported), "refused": len(refused)},
+        "refusal_codes": dict(sorted(refusal_codes.items())),
         "formats": {suffix: sum(1 for source in found if source.suffix.lower() == suffix) for suffix in SOURCE_SUFFIXES},
-        "warning_codes": dict(sorted(warnings.items())),
         "sources": rows,
     }
     wc.write_json(out_dir / REPORT_NAME, report)
     return {
         "status": "IMPORTED" if not refused else "INCOMPLETE",
-        "counts": report["counts"], "warning_codes": report["warning_codes"],
+        "counts": report["counts"], "refusal_codes": report["refusal_codes"],
         "index": str(out_dir / INDEX_NAME), "report": str(out_dir / REPORT_NAME),
         "refused": wc.bounded([{"source": row["source"], "code": (row.get("error") or {}).get("code")}
                                for row in refused], 10),

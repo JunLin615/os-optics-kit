@@ -104,7 +104,7 @@ os-optics-kit import-prescription lens-library --out projects
 os-optics project check projects/objective.project.json
 ```
 
-`--out DIR` is the output directory (default `<directory>-projects` beside it). The command writes `import-index.csv` with the columns `source,project` for the sources it imported — the join between a source file and the Project it became, so a provenance list collected elsewhere can be matched to the Projects — and `import-report.json` with every source, its `status` (`IMPORTED` or `REFUSED`), its refusal code and problems, and the codes of the import warnings the Project carries.
+`--out DIR` is the output directory (default `<directory>-projects` beside it). The command writes `import-index.csv` with the columns `source,project` for the sources it imported — the join between a source file and the Project it became, so a provenance list collected elsewhere can be matched to the Projects — and and `import-report.json` with every source, its `status` (`IMPORTED` or `REFUSED`) and a refused source's code and problems. Both print `refusal_codes`: how many sources each of the reader's codes refused, which is what says whether a library fails for one reason or for ten.
 
 A refused source does not stop the batch, and the command is worth finishing for the sources that import: exit 0 is `IMPORTED` (every source), exit 2 is `INCOMPLETE` (at least one refused, all listed in `refused` on stdout and in the report). Two sources with one stem, such as `a.zmx` and `a.seq`, would become one Project name: the second is refused as `TARGET_NAME_CLASH`. The catalog is loaded once for the batch, and a catalog that cannot be read refuses the whole command before any file is written.
 

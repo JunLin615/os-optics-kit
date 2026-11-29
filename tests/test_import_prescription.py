@@ -164,10 +164,7 @@ class PrescriptionCommandTests(unittest.TestCase):
 
 
 class StubProject:
-    """What the tool reads from a PrescriptionImport: the payload and the import report's warnings."""
-
-    def __init__(self, *warnings):
-        self.report = {"warnings": [{"code": code} for code in warnings]}
+    """What the tool reads from the Engine's reader: the Project document's native payload."""
 
     def payload(self):
         return {"schema": "opensci.project", "project_schema_version": "2.0", "components": []}
@@ -188,7 +185,7 @@ class DirectoryImportTests(unittest.TestCase):
         if Path(source).name == "beta.seq":
             raise tool.wc.WorkflowError("GLASS_UNKNOWN", "the glass is not in the catalog", source=str(source),
                                         problems=[{"code": "GLASS_UNKNOWN", "message": "SF6"}])
-        return StubProject("CONVERSION_ROUNDED")
+        return StubProject()
 
     def call(self, *args):
         return invoke(cli.main, [COMMAND, str(self.sources), *map(str, args)])
@@ -201,8 +198,8 @@ class DirectoryImportTests(unittest.TestCase):
             code, reply, err = self.call("--out", self.out)
         self.assertEqual((code, err), (2, ""))
         self.assertEqual(reply["status"], "INCOMPLETE")
-        self.assertEqual(reply["counts"], {"sources": 3, "imported": 2, "refused": 1, "warnings": 2})
-        self.assertEqual(reply["warning_codes"], {"CONVERSION_ROUNDED": 2})
+        self.assertEqual(reply["counts"], {"sources": 3, "imported": 2, "refused": 1})
+        self.assertEqual(reply["refusal_codes"], {"GLASS_UNKNOWN": 1})
         self.assertEqual(reply["refused"], {"shown": [{"source": "beta.seq", "code": "GLASS_UNKNOWN"}],
                                            "omitted": 0, "total": 1})
         self.assertEqual(sorted(path.name for path in self.out.iterdir()),
@@ -213,7 +210,7 @@ class DirectoryImportTests(unittest.TestCase):
         report = self.report()
         self.assertEqual((report["schema"], report["counts"]), (tool.REPORT_SCHEMA, reply["counts"]))
         self.assertEqual([row["status"] for row in report["sources"]], ["IMPORTED", "REFUSED", "IMPORTED"])
-        self.assertEqual(report["sources"][0]["warnings"], ["CONVERSION_ROUNDED"])
+        self.assertEqual(report["sources"][0]["project"], "alpha.project.json")
         self.assertEqual(report["sources"][1]["error"]["problems"], [{"code": "GLASS_UNKNOWN", "message": "SF6"}])
         self.assertEqual(report["formats"], {".zmx": 1, ".seq": 1, ".len": 1})
         self.assertEqual([Path(call.args[0]).name for call in read.call_args_list], ["alpha.zmx", "beta.seq", "gamma.len"])
@@ -234,7 +231,7 @@ class DirectoryImportTests(unittest.TestCase):
             code, reply, err = invoke(cli.main, [COMMAND, str(self.sources)])
         out = self.sources.with_name("designs-projects")
         self.assertEqual((code, err, reply["status"]), (0, "", "IMPORTED"))
-        self.assertEqual(reply["counts"], {"sources": 2, "imported": 2, "refused": 0, "warnings": 0})
+        self.assertEqual(reply["counts"], {"sources": 2, "imported": 2, "refused": 0})
         self.assertEqual(Path(reply["index"]), out / tool.INDEX_NAME)
         self.assertEqual(reply["next_command"], ["os-optics", "project", "check", str(out / "alpha.project.json")])
         self.assertEqual(sorted(path.name for path in out.iterdir()),
@@ -247,6 +244,7 @@ class DirectoryImportTests(unittest.TestCase):
         self.assertEqual((code, err, reply["counts"]["imported"]), (2, "", 3))
         clash = [row for row in self.report()["sources"] if row["status"] == "REFUSED"]
         self.assertEqual([(row["source"], row["error"]["code"]) for row in clash], [("alpha.zmx", "TARGET_NAME_CLASH")])
+        self.assertEqual(reply["refusal_codes"], {"TARGET_NAME_CLASH": 1})  # no problems: the refusal's own code
         self.assertIn("alpha.seq", clash[0]["error"]["message"])
 
     def test_source_directory_rules(self):
