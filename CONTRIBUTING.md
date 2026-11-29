@@ -109,7 +109,7 @@ branch, run `git rebase --signoff main` and force-push the branch.
 | `skills.json` and `cases.json` match the skills and cases, and the README case tables match `cases.json` | every pull request |
 | Wheel and source build, `twine check`, contents check, clean `--no-deps` install and command smoke test | every pull request |
 | DCO sign-off of every commit | every pull request |
-| Full test suite, tool workflows and `cases verify` on the published os-optics release and catalog snapshot in `baseline.json`: the cases a pull request changes (all cases when it changes a file that `cases verify`, its environment or the CI selection depends on), all cases on `main` and in the merge queue unless the same tree already passed with every case MATCH ([details](docs/engine-alignment.md#in-ci)) | every pull request, push to `main` and merge-queue run, once that os-optics release is on PyPI |
+| Full test suite, tool workflows, distribution installs and case verification against Engine `main`. A release-baseline update runs these checks against the published Engine. See [Engine alignment](docs/engine-alignment.md#in-ci). | every pull request, push to `main` and merge-queue run |
 | Linux, Windows and macOS on every Python version, all cases, and the newest os-optics release as a candidate | weekly |
 | CodeQL | every pull request and weekly |
 

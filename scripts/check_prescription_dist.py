@@ -26,10 +26,15 @@ def check_distribution(archive: Path, fixtures: Path, engine_wheel: Path | None,
         if json_output:
             return json.loads(result.stdout)
 
-    # The wheelhouse is only a resolver source. Installing the Kit archive alone must pull in a compatible Engine.
+    # Select the integration build even when a published release shares its version.
+    # Installing Kit alone must still pull in the Engine through its dependency metadata.
     report = work / "install.json"
-    links = ["--find-links", str(engine_wheel.parent)] if engine_wheel else []
-    run("python", "-m", "pip", "install", "--report", str(report), *links, str(archive))
+    options = []
+    if engine_wheel:
+        constraint = work / "engine-constraint.txt"
+        constraint.write_text(f"os-optics @ {engine_wheel.as_uri()}\n", encoding="utf-8")
+        options = ["--constraint", str(constraint)]
+    run("python", "-m", "pip", "install", "--report", str(report), *options, str(archive))
     run("python", "-m", "pip", "check")
     installed = {item["metadata"]["name"]: item for item in json.loads(report.read_text("utf-8"))["install"]}
     kit = installed["os-optics-kit"]

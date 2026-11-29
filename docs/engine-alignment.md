@@ -9,7 +9,6 @@ How os-optics-kit stays aligned with the os-optics engine and the optical catalo
 | Kit version | `tools/os_optics_kit/_version.py`, `baseline.json` `kit_version` | Independent semantic version of os-optics-kit; a release tag `vX.Y.Z` must name it |
 | Supported engine | `pyproject.toml` dependency, `baseline.json` `engine.requirement` | One engine minor series, e.g. `>=0.13,<0.14`; both files state the same range |
 | Verified engine | `baseline.json` `engine.verified_version` | Last published Engine used for full case verification. While testing a new minor, `candidate_version` selects the Engine inside the supported range. |
-| Prescription fixtures and candidate source | `baseline.json` `engine.prescription_revision` | Full Engine commit SHA containing the three real input files and the integrated readers used before publication. |
 | Catalog snapshot | `baseline.json` `catalog` | The public catalog release the cases run on, with its schema version and SHA-256 |
 | Case baseline | each case's `CASE.md` (`engine`, `catalog`) and `expected.json` | The engine and catalog the case was verified with, and its verified execution outcome and target assessments |
 | CI Python versions | `baseline.json` `python` | Oldest supported and newest; the CI matrices read this list |
@@ -138,16 +137,14 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
 
 ## In CI
 
-- **CI** (`.github/workflows/ci.yml`, every pull request, push to `main` and merge-queue run): the gate
-  (`scripts/engine_gate.py`) selects the engine under test from `baseline.json`: `engine.candidate_version` while one
-  is set, otherwise `engine.verified_version`; it must lie in `engine.requirement`. It resolves exactly
-  `os-optics==VERSION` on PyPI. While a candidate is awaiting publication, CI builds the pinned integrated Engine commit.
+- **CI** (`.github/workflows/ci.yml`) checks ordinary Kit pull requests, merge groups and pushes against a wheel built from Engine `main`. Each run checks out Engine once, uses that checkout's fixtures and records the commit and wheel digest. This also applies when a compatible Engine is already on PyPI.
+  A change to the verified Engine or catalog baseline selects the published Engine and its release-tag fixtures for the full check.
   Both paths run the full Engine job, including the catalog, case, browser and presentation checks. The job installs the
   built Kit wheel and source archive in separate empty environments and traces a real `.zmx`, `.len` and `.seq` through
   the installed commands. For each archive, pip selects the Engine from the Kit's dependency metadata.
   The alignment runner uses `--engine VERSION` with the catalog snapshot and `--skip cases-verify`. The step
   "Installed engine" writes the selected version, wheel and SHA-256 to the job summary and checks them against
-  the PyPI artifact or the pinned build. Then it verifies the cases in one step,
+  the selected wheel. Then it verifies the cases in one step,
   `os-optics-kit cases verify ... --jobs 4`, with the runner's environment and catalog store. The step writes
   `cases-verify.json` and one summary line (cases and MATCH/MISMATCH/ERROR counts, or why nothing was verified); any
   case that is not MATCH fails the job. The step fails on a non-zero `cases verify` exit code and also when the exit
@@ -168,7 +165,7 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
     not expired, comes from a run of this repository (not a fork), and its record names the same tree, every case
     MATCH, and the engine under test and catalog SHA-256 of `baseline.json`. Anything else, an API or download error
     included, means the cases are verified.
-- **Scheduled checks** (`.github/workflows/scheduled.yml`, weekly and on demand): the candidate Engine while one is set, otherwise the verified Engine, on Linux,
+- **Scheduled checks** (`.github/workflows/scheduled.yml`, weekly and on demand): one Engine `main` revision per run on Linux,
   Windows and macOS with every Python version in `baseline.json`, all cases through the default check
   `cases-verify` (never skipped by an earlier verification); and the newest engine release on PyPI
   as a candidate when it is newer than the verified one. On demand, a candidate version and optional checks can be
@@ -197,9 +194,7 @@ A new engine minor moves the supported range; the next section is that procedure
 
 ## Move the kit to a new engine minor
 
-A kit release supports one engine minor, so moving to a new minor is one reviewed pull request that ends in a new
-kit minor release. The pull request can be prepared and verified before the engine release is on PyPI; it is
-merged and released only after.
+A Kit release supports one Engine minor. Feature PRs can merge into both repositories throughout development. When Kit needs new Engine functionality, merge the Engine change first and let Kit CI build the current Engine `main`. Keep `engine.verified_version` at the last verified public release until release preparation.
 
 ### Files that move together
 
@@ -232,28 +227,12 @@ The report records `engine_source.mode = local-wheel` and `publication_verified 
 works with that build, not with the published release. Re-verify every case on it and commit the outcomes that
 changed with the pull request.
 
-### The engine job must have run
+### Merge features and publish a release
 
-While the Engine candidate is awaiting publication, CI runs the coupled checks on the pinned source-built wheel.
-Only published-wheel runs can record or reuse a prior case verification. A pull request that changes
-`engine.verified_version` or the catalog while the candidate is unpublished fails the publication gate. Merge such a pull request only
-after the engine release is on PyPI and a CI run of the final head shows the job ran: `baseline.json` changed, so every case
-is verified against the published release. The release workflow enforces the same rule: a kit release whose
-verified engine is not on PyPI fails to build.
-
-### Order of publication
-
-1. Release the current kit minor, if it has unreleased changes, while it still requires the previous engine minor.
-2. Prepare the move on a branch: the files above, the new kit minor version and its changelog section, verified
-   against the local engine wheel.
-3. For Kit 0.6.0, publish Engine 0.15.0 after the three prescription readers reach `main` together in [Engine #125](https://github.com/JunLin615/os-optics/pull/125).
-4. Re-run CI against the published Engine. Once the full case verification succeeds, promote `candidate_version` to `verified_version`, remove the candidate entry, and merge the verified Kit change.
-5. Tag the merge commit and publish the kit release.
-
-Never publish the kit release before the engine release: `pip install os-optics-kit` would keep resolving the
-previous kit, and the new kit version could not be installed at all. Between steps 3 and 5 the latest kit holds the
-engine at the previous minor; finishing step 2 before step 3 keeps that window short. The weekly candidate check
-reports the new engine release as unverified until step 5.
+1. Merge reviewed features into the two `main` branches as their CI passes. If a new Engine minor is needed, set the Kit dependency range and `candidate_version` in the development PR. Multiple features can accumulate for one release.
+2. At the release window, select the Engine and Kit commits to ship. Publish Engine first if the Kit needs a new Engine release. A Kit-only release can use an existing compatible Engine.
+3. In a release-preparation PR, set `engine.verified_version` to the published version, clear `candidate_version`, and update the verified case records and indexes. CI resolves the public Engine wheel, checks its identity, runs all cases, and installs the Kit wheel and source archive in clean environments. Merge the baseline update after these checks pass.
+4. Tag the selected Kit release commit on `main` and publish its GitHub Release. The release workflow checks that the verified Engine is on PyPI. Ordinary merges leave the public packages at their previous versions.
 
 ### Study evaluation
 

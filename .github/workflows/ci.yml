@@ -22,7 +22,6 @@ jobs:
     outputs:
       python: ${{ steps.baseline.outputs.python }}
       newest: ${{ steps.baseline.outputs.newest }}
-      prescription_revision: ${{ steps.baseline.outputs.prescription_revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,7 +37,6 @@ jobs:
               baseline = json.load(source)
           versions = baseline["python"]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("prescription_revision=" + baseline["engine"]["prescription_revision"] + "\n")
               output.write("python=" + json.dumps(versions) + "\n")
               output.write("newest=" + versions[-1] + "\n")
           PY
@@ -48,14 +46,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      source: ${{ steps.gate.outputs.source }}
       engine_candidate: ${{ steps.gate.outputs.engine_candidate }}
       version: ${{ steps.gate.outputs.version }}
-      role: ${{ steps.gate.outputs.role }}
       sha256: ${{ steps.gate.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
           sparse-checkout: |
             baseline.json
             scripts/engine_gate.py
@@ -63,11 +62,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - name: Is the engine under test (baseline.json) installable from the configured index?
+      - name: Select Engine main or the published release for a baseline change
         id: gate
-        # engine.candidate_version while one is set, else engine.verified_version; resolved exactly (==) with a
-        # dry run, the index being pip's configuration. Missing -> ENGINE_CANDIDATE_NOT_PUBLISHED.
-        run: python scripts/engine_gate.py
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: python scripts/engine_gate.py --integration-base "$BASE"
 
   ruff:
     name: Lint (ruff)
@@ -241,8 +240,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: JunLin615/os-optics
-          # Integrated Engine source and the three original files used to verify this Kit release.
-          ref: ${{ needs.setup.outputs.prescription_revision }}
+          ref: ${{ needs.engine-gate.outputs.source == 'main' && 'main' || format('v{0}', needs.engine-gate.outputs.version) }}
           path: paired-engine
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -254,24 +252,25 @@ jobs:
         env:
           CANDIDATE: ${{ needs.engine-gate.outputs.engine_candidate }}
           VERSION: ${{ needs.engine-gate.outputs.version }}
-          ROLE: ${{ needs.engine-gate.outputs.role }}
+          SOURCE: ${{ needs.engine-gate.outputs.source }}
           PUBLISHED_SHA256: ${{ needs.engine-gate.outputs.sha256 }}
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [[ "$CANDIDATE" == "present" ]]; then
-            echo "sha256=$PUBLISHED_SHA256" >> "$GITHUB_OUTPUT"
-          else
-            test "$ROLE" = candidate
-            if [[ "$EVENT" == pull_request ]]; then python scripts/engine_gate.py moved "$BASE"; fi
+          if [[ "$SOURCE" == main ]]; then
             python -m pip install build
             python -m build --wheel --outdir "$RUNNER_TEMP/engine-wheel" paired-engine
             wheels=("$RUNNER_TEMP"/engine-wheel/*.whl)
             test "${#wheels[@]}" -eq 1
-            test -f "${wheels[0]}"
-            echo "wheel=${wheels[0]}" >> "$GITHUB_OUTPUT"
-            echo "sha256=$(sha256sum "${wheels[0]}" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-            echo "Testing os-optics $VERSION from pinned Engine commit $(git -C paired-engine rev-parse HEAD)." >> "$GITHUB_STEP_SUMMARY"
+            wheel=${wheels[0]}
+            filename=${wheel##*/}
+            version=${filename#os_optics-}
+            echo "version=${version%%-*}" >> "$GITHUB_OUTPUT"
+            echo "wheel=$wheel" >> "$GITHUB_OUTPUT"
+            echo "sha256=$(sha256sum "$wheel" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+            echo "Engine main at $(git -C paired-engine rev-parse HEAD), wheel $filename" >> "$GITHUB_STEP_SUMMARY"
+          else
+            test "$CANDIDATE" = present
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "sha256=$PUBLISHED_SHA256" >> "$GITHUB_OUTPUT"
           fi
       - name: Chinese fonts for the figure tests
         run: |
@@ -293,8 +292,7 @@ jobs:
       - name: Tests and tools against the selected Engine and the pinned catalog
         # The cases are verified once, by the "Verify cases" step.
         env:
-          # exactly the engine the gate selected and resolved, never baseline.json's previous verified engine
-          ENGINE: ${{ needs.engine-gate.outputs.version }}
+          ENGINE: ${{ steps.gate.outputs.version }}
           # the fonts are installed above: a test that draws Chinese fails instead of skipping without one
           OS_OPTICS_KIT_REQUIRE_CJK_FONT: "1"
           WHEEL: ${{ steps.gate.outputs.wheel }}
@@ -306,7 +304,7 @@ jobs:
         id: installed
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         env:
-          ENGINE: ${{ needs.engine-gate.outputs.version }}
+          ENGINE: ${{ steps.gate.outputs.version }}
           ENGINE_SHA256: ${{ steps.gate.outputs.sha256 }}
         # Fails (ENGINE_INSTALLED_MISMATCH) unless the environment holds the gate's version and artifact selected above.
         run: |

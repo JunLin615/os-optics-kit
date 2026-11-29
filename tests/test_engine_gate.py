@@ -214,7 +214,7 @@ def _job(text, name):
 
 
 class WorkflowGateTests(unittest.TestCase):
-    """ci.yml gates every engine job on the gate job, names the skip and installs the gate's engine."""
+    """CI builds Engine main for integration and checks the published wheel for baseline promotion."""
 
     text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
@@ -226,8 +226,9 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertIn("    name: Engine checks (published os-optics)\n", engine)
         self.assertNotRegex(engine.split("\n    steps:")[0], r"\n    if:")
         self.assertNotIn('echo "run=false"', engine)
-        self.assertIn('test "$ROLE" = candidate', engine)
-        self.assertIn('python scripts/engine_gate.py moved "$BASE"', engine)
+        self.assertIn('if [[ "$SOURCE" == main ]]', engine)
+        self.assertIn('test "$CANDIDATE" = present', engine)
+        self.assertIn("needs.engine-gate.outputs.source == 'main' && 'main'", engine)
         self.assertIn('python -m build --wheel', engine)
         self.assertIn('python scripts/check_prescription_dist.py', engine)
         self.assertIn('options=(--engine-wheel "$WHEEL")', engine)
@@ -235,7 +236,7 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertNotIn("self-hosted", text)
         self.assertNotIn("${{ secrets", text)
         gate = _job(text, "engine-gate")
-        for output in ("engine_candidate", "version", "role", "sha256"):
+        for output in ("engine_candidate", "version", "source", "sha256"):
             self.assertIn(f"      {output}: ${{{{ steps.gate.outputs.{output} }}}}\n", gate)
 
     def test_the_engine_job_installs_exactly_the_gate_version(self):
@@ -244,7 +245,7 @@ class WorkflowGateTests(unittest.TestCase):
         commands = [line.strip() for line in engine.splitlines()
                     if "scripts/check_alignment.py" in line]
         self.assertEqual(len(commands), 1)
-        self.assertIn("ENGINE: ${{ needs.engine-gate.outputs.version }}", engine)
+        self.assertIn("ENGINE: ${{ steps.gate.outputs.version }}", engine)
         gate_version = engine_gate.engine_under_test(baseline("0.13.0", "0.14.0"))["version"]
         argv = shlex.split(commands[0].replace("$ENGINE", gate_version))
         engine_arguments = [argv[index + 1] for index, value in enumerate(argv) if value in ("--engine", "--candidate")]

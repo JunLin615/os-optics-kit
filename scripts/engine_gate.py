@@ -228,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--github-output", type=Path, default=os.environ.get("GITHUB_OUTPUT") or None)
     parser.add_argument("--summary", type=Path, default=os.environ.get("GITHUB_STEP_SUMMARY") or None)
     parser.add_argument("--requirement", help="resolve this specifier instead of the engine under test (local checks)")
+    parser.add_argument("--integration-base", help="compare this Kit revision with HEAD to select main or release verification")
     commands = parser.add_subparsers(dest="command")
     moved_parser = commands.add_parser("moved", help="does BASE..HEAD move the verified engine or the catalog?")
     moved_parser.add_argument("base")
@@ -246,6 +247,14 @@ def main(argv: list[str] | None = None) -> int:
         return installed(args)
     if args.command == "moved":
         return moved(args)
+    if args.integration_base:
+        baseline = read_baseline()
+        if not baseline_moves(_show(args.integration_base), baseline):
+            _append(args.github_output, "source=main\n")
+            return 0
+        _append(args.github_output, "source=pypi\n")
+        if baseline["engine"].get("candidate_version"):
+            parser.error("promote the published Engine to verified_version for a release baseline change")
     return gate(args)
 
 

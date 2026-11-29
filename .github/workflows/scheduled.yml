@@ -29,10 +29,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       python: ${{ steps.baseline.outputs.python }}
-      engine_version: ${{ steps.gate.outputs.version }}
-      engine_available: ${{ steps.gate.outputs.engine_candidate }}
-      engine_role: ${{ steps.gate.outputs.role }}
-      prescription_revision: ${{ steps.baseline.outputs.prescription_revision }}
+      engine_revision: ${{ steps.baseline.outputs.engine_revision }}
       candidate_run: ${{ steps.candidate.outputs.run }}
       candidate_version: ${{ steps.candidate.outputs.version }}
     steps:
@@ -42,10 +39,10 @@ jobs:
           sparse-checkout: |
             baseline.json
             scripts/engine_release.py
-            scripts/engine_gate.py
           sparse-checkout-cone-mode: false
       - name: Python versions from baseline.json
         id: baseline
+        shell: bash
         run: |
           python3 - <<'PY'
           import json, os
@@ -53,14 +50,11 @@ jobs:
               baseline = json.load(source)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write("python=" + json.dumps(baseline["python"]) + "\n")
-              output.write("prescription_revision=" + baseline["engine"]["prescription_revision"] + "\n")
           PY
+          git ls-remote --exit-code https://github.com/JunLin615/os-optics.git refs/heads/main | awk '{print "engine_revision="$1}' >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - name: Select the compatible Engine for the matrix
-        id: gate
-        run: python scripts/engine_gate.py
       - name: Is there a newer (or the requested) engine release?
         id: candidate
         env:
@@ -88,10 +82,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.setup.outputs.engine_available == 'missing' && needs.setup.outputs.engine_role == 'candidate'
         with:
           repository: JunLin615/os-optics
-          ref: ${{ needs.setup.outputs.prescription_revision }}
+          ref: ${{ needs.setup.outputs.engine_revision }}
           path: paired-engine
           persist-credentials: false
       # Windows and macOS include Chinese fonts (Microsoft YaHei; PingFang SC, Hiragino Sans GB, Songti SC), which
@@ -103,20 +96,14 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
       - name: Tests, tools and every case against the selected Engine and pinned catalog
         env:
-          ENGINE: ${{ needs.setup.outputs.engine_version }}
-          AVAILABLE: ${{ needs.setup.outputs.engine_available }}
-          ROLE: ${{ needs.setup.outputs.engine_role }}
           OPTIONAL: ${{ inputs.optional || '' }}
           # every runner has a Chinese font: a test that draws Chinese fails instead of skipping without one
           OS_OPTICS_KIT_REQUIRE_CJK_FONT: "1"
         run: |
-          args=(--engine "$ENGINE" --out run-alignment)
-          if [[ "$AVAILABLE" == missing ]]; then
-            test "$ROLE" = candidate
-            python -m pip install build
-            python -m build --wheel --outdir engine-wheel paired-engine
-            args+=(--engine-wheel engine-wheel/*.whl)
-          fi
+          python -m pip install build
+          python -m build --wheel --outdir engine-wheel paired-engine
+          args=(--out run-alignment --engine-wheel engine-wheel/*.whl)
+          echo "Engine main at $(git -C paired-engine rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$OPTIONAL" ]]; then
             args+=(--optional "$OPTIONAL")
           fi

@@ -630,10 +630,9 @@ class WorkflowTests(unittest.TestCase):
 
     def test_a_pull_request_moving_the_verified_baseline_fails_without_the_engine(self):
         gate = self.step(self.job("ci.yml", "engine"), "Select the Engine artifact for every coupled check")
-        # A pull request must pass the baseline guard before it can use a local wheel.
-        guard = 'if [[ "$EVENT" == pull_request ]]; then python scripts/engine_gate.py moved "$BASE"; fi'
-        self.assertLess(gate.index(guard), gate.index("python -m build --wheel"))
-        self.assertLess(gate.index('test "$ROLE" = candidate'), gate.index(guard))
+        self.assertIn('if [[ "$SOURCE" == main ]]', gate)
+        self.assertIn('test "$CANDIDATE" = present', gate)
+        self.assertIn('scripts/engine_gate.py --integration-base "$BASE"', self.job("ci.yml", "engine-gate"))
         script = str(ROOT / "scripts" / "engine_gate.py")
         if shutil.which("git") is None:
             self.skipTest("git is not installed")

@@ -6,8 +6,7 @@
     "distribution": "os-optics",
     "requirement": ">=0.15,<0.16",
     "verified_version": "0.14.0",
-    "candidate_version": "0.15.0",
-    "prescription_revision": "2a255a7570336d23038acaa1f4db9a1da0e266a5"
+    "candidate_version": "0.15.0"
   },
   "catalog": {
     "version": "2026-10-28.1",
