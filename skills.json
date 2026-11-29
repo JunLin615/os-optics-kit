@@ -111,13 +111,13 @@
     {
       "name": "import-prescription",
       "kind": "tool",
-      "description": "Convert a sequential .zmx, .seq or .len prescription to a native Project and inspect or trace it with OS Optics.",
-      "version": "0.1.0",
+      "description": "Convert sequential .zmx, .seq or .len prescriptions (one file, or a directory of them) to native Projects, with an index table and a per-source report, and inspect or trace them with OS Optics.",
+      "version": "0.2.0",
       "command": "os-optics-kit import-prescription",
       "requires": "os-optics>=0.15,<0.16",
       "path": "skills/import-prescription/SKILL.md",
-      "tokens": 443,
-      "sha256": "f0b07f7807808b62c8c2f31925f03109a73822010bf105fe4aec856c5a99b133"
+      "tokens": 693,
+      "sha256": "5f1055f2f5ea8115beab87a43a277668836c35c7905e99a5cc7da337f14b9fcc"
     },
     {
       "name": "measurements",

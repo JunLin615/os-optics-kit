@@ -161,3 +161,146 @@ class PrescriptionCommandTests(unittest.TestCase):
         self.assertEqual(summary["outcome"]["execution"]["outcome"], "COMPLETED")
         self.assertTrue(summary["integrity"]["consistent"])
         self.assertTrue(summary["observations"])
+
+
+class StubProject:
+    """What the tool reads from a PrescriptionImport: the payload and the import report's warnings."""
+
+    def __init__(self, *warnings):
+        self.report = {"warnings": [{"code": code} for code in warnings]}
+
+    def payload(self):
+        return {"schema": "opensci.project", "project_schema_version": "2.0", "components": []}
+
+
+class DirectoryImportTests(unittest.TestCase):
+    """A directory of sources: one Project per source, an index table and a report, refused sources included."""
+
+    def setUp(self):
+        self.temp = self.enterContext(TempDir())
+        self.sources = self.temp / "designs"
+        self.sources.mkdir()
+        for name in ("alpha.zmx", "beta.seq", "gamma.len", "notes.txt", "index.csv"):
+            (self.sources / name).write_text("x", encoding="utf-8")
+        self.out = self.temp / "projects"
+
+    def refusing(self, source, materials):
+        if Path(source).name == "beta.seq":
+            raise tool.wc.WorkflowError("GLASS_UNKNOWN", "the glass is not in the catalog", source=str(source),
+                                        problems=[{"code": "GLASS_UNKNOWN", "message": "SF6"}])
+        return StubProject("CONVERSION_ROUNDED")
+
+    def call(self, *args):
+        return invoke(cli.main, [COMMAND, str(self.sources), *map(str, args)])
+
+    def report(self):
+        return json.loads((self.out / tool.REPORT_NAME).read_text(encoding="utf-8"))
+
+    def test_every_source_becomes_a_project_and_the_index_lists_the_imported_ones(self):
+        with patch.object(tool, "_import_project", side_effect=self.refusing) as read:
+            code, reply, err = self.call("--out", self.out)
+        self.assertEqual((code, err), (2, ""))
+        self.assertEqual(reply["status"], "INCOMPLETE")
+        self.assertEqual(reply["counts"], {"sources": 3, "imported": 2, "refused": 1, "warnings": 2})
+        self.assertEqual(reply["warning_codes"], {"CONVERSION_ROUNDED": 2})
+        self.assertEqual(reply["refused"], {"shown": [{"source": "beta.seq", "code": "GLASS_UNKNOWN"}],
+                                           "omitted": 0, "total": 1})
+        self.assertEqual(sorted(path.name for path in self.out.iterdir()),
+                         ["alpha.project.json", "gamma.project.json", tool.INDEX_NAME, tool.REPORT_NAME])
+        # the index is the join between a source and the Project it became: the refused source is in the report only
+        self.assertEqual((self.out / tool.INDEX_NAME).read_text(encoding="utf-8"),
+                         "source,project\nalpha.zmx,alpha.project.json\ngamma.len,gamma.project.json\n")
+        report = self.report()
+        self.assertEqual((report["schema"], report["counts"]), (tool.REPORT_SCHEMA, reply["counts"]))
+        self.assertEqual([row["status"] for row in report["sources"]], ["IMPORTED", "REFUSED", "IMPORTED"])
+        self.assertEqual(report["sources"][0]["warnings"], ["CONVERSION_ROUNDED"])
+        self.assertEqual(report["sources"][1]["error"]["problems"], [{"code": "GLASS_UNKNOWN", "message": "SF6"}])
+        self.assertEqual(report["formats"], {".zmx": 1, ".seq": 1, ".len": 1})
+        self.assertEqual([Path(call.args[0]).name for call in read.call_args_list], ["alpha.zmx", "beta.seq", "gamma.len"])
+
+    def test_the_catalog_is_loaded_once_for_the_whole_batch(self):
+        catalog = self.temp / "glasses.json"
+        catalog.write_text("{}", encoding="utf-8")
+        with patch.object(tool, "_materials", return_value="MATERIALS") as materials, \
+                patch.object(tool, "_import_project", return_value=StubProject()) as read:
+            code, reply, err = self.call("--out", self.out, "--catalog", catalog)
+        self.assertEqual((code, err), (0, ""))
+        materials.assert_called_once_with(catalog)
+        self.assertEqual({call.args[1] for call in read.call_args_list}, {"MATERIALS"})
+
+    def test_default_output_directory_and_a_clean_batch(self):
+        (self.sources / "beta.seq").unlink()
+        with patch.object(tool, "_import_project", return_value=StubProject()):
+            code, reply, err = invoke(cli.main, [COMMAND, str(self.sources)])
+        out = self.sources.with_name("designs-projects")
+        self.assertEqual((code, err, reply["status"]), (0, "", "IMPORTED"))
+        self.assertEqual(reply["counts"], {"sources": 2, "imported": 2, "refused": 0, "warnings": 0})
+        self.assertEqual(Path(reply["index"]), out / tool.INDEX_NAME)
+        self.assertEqual(reply["next_command"], ["os-optics", "project", "check", str(out / "alpha.project.json")])
+        self.assertEqual(sorted(path.name for path in out.iterdir()),
+                         ["alpha.project.json", "gamma.project.json", tool.INDEX_NAME, tool.REPORT_NAME])
+
+    def test_two_sources_that_would_share_a_project_name(self):
+        (self.sources / "alpha.seq").write_text("x", encoding="utf-8")
+        with patch.object(tool, "_import_project", return_value=StubProject()):
+            code, reply, err = self.call("--out", self.out)
+        self.assertEqual((code, err, reply["counts"]["imported"]), (2, "", 3))
+        clash = [row for row in self.report()["sources"] if row["status"] == "REFUSED"]
+        self.assertEqual([(row["source"], row["error"]["code"]) for row in clash], [("alpha.zmx", "TARGET_NAME_CLASH")])
+        self.assertIn("alpha.seq", clash[0]["error"]["message"])
+
+    def test_source_directory_rules(self):
+        with patch.object(tool, "_import_project", return_value=StubProject()):
+            empty = self.temp / "empty"
+            empty.mkdir()
+            code, reply, err = invoke(cli.main, [COMMAND, str(empty)])
+            self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "NO_SOURCES"))
+            code, reply, err = self.call("--out", self.sources)
+            self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "OUTPUT_IS_INPUT"))
+            code, reply, err = invoke(cli.main, [COMMAND, str(self.temp / "no-such-directory")])
+            self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "INPUT_NOT_FOUND"))
+        self.assertEqual((self.sources / "alpha.zmx").read_text(encoding="utf-8"), "x")
+
+    def test_output_directory_rules(self):
+        with patch.object(tool, "_import_project", return_value=StubProject()):
+            self.out.mkdir()
+            (self.out / "stale.project.json").write_text("{}", encoding="utf-8")
+            (self.out / "mine.txt").write_text("mine", encoding="utf-8")
+            code, reply, err = self.call("--out", self.out)
+            self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "OUTPUT_EXISTS"))
+            self.assertEqual(sorted(path.name for path in self.out.iterdir()), ["mine.txt", "stale.project.json"])
+            code, reply, err = self.call("--out", self.out, "--overwrite")
+            self.assertEqual((code, err), (0, ""))
+        self.assertFalse((self.out / "stale.project.json").exists())
+        self.assertEqual((self.out / "mine.txt").read_text(encoding="utf-8"), "mine")
+
+    def test_an_unreadable_catalog_refuses_the_batch_before_any_work(self):
+        code, reply, err = self.call("--out", self.out, "--catalog", self.temp / "missing.json")
+        self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "INPUT_NOT_FOUND"))
+        self.assertFalse(self.out.exists())
+
+    def test_help_states_the_directory_form(self):
+        done = run_blocked(["os_optics"], COMMAND, "--help")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("directory", done.stdout)
+        for text in (".zmx", "--out", "--catalog", "--overwrite"):
+            self.assertIn(text, done.stdout)
+
+    @requires_engine
+    def test_a_real_directory_imports_every_file_and_the_projects_check(self):
+        from os_optics.local import json_api
+
+        for name in ("alpha.zmx", "gamma.len"):
+            (self.sources / name).unlink()
+        for name in ("alpha.seq", "beta.seq", "gamma.seq"):
+            (self.sources / name).write_text(SINGLET, encoding="utf-8")
+        code, reply, err = self.call("--out", self.out)
+        self.assertEqual((code, err), (0, ""), err)
+        self.assertEqual(reply["counts"]["imported"], 3)
+        self.assertEqual((self.out / tool.INDEX_NAME).read_text(encoding="utf-8"),
+                         "source,project\nalpha.seq,alpha.project.json\nbeta.seq,beta.project.json\n"
+                         "gamma.seq,gamma.project.json\n")
+        for name in ("alpha", "beta", "gamma"):
+            project = json.loads((self.out / f"{name}.project.json").read_text(encoding="utf-8"))
+            check = json_api.check_project(project)
+            self.assertTrue(check["ok"], check)

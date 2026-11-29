@@ -7,6 +7,11 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- `os-optics-kit import-prescription DIR --out PROJECTS` imports every `.zmx`, `.seq` and `.len` in a directory, one
+  Project per source stem, and keeps going when a source is refused: exit 0 is `IMPORTED`, exit 2 is `INCOMPLETE`
+  with each refusal's code. It writes `import-index.csv` (`source,project`: the join between a source and the Project
+  it became) and `import-report.json` (every source with its status, refusal problems and the import's warning
+  codes). The catalog is loaded once for the batch.
 - `os-optics-kit image simulate` projects an angular PNG through field-dependent geometric PSFs. It writes
   floating-point detector weights, an exposure-controlled preview and a per-wavelength energy ledger.
 

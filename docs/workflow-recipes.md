@@ -37,7 +37,7 @@ walkthrough: [English](en/workflows.md) · [简体中文](zh-CN/workflows.md).
 | Command | Exit 0 | 1 | 2 | 3 | 4 |
 | --- | --- | --- | --- | --- | --- |
 | `summary` | `PASS`, `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL`; a `PARTIAL` run | error, including a `FAILED` or `CANCELLED` run |
-| `import-prescription` | `IMPORTED` | | | | refused file, material or output |
+| `import-prescription` | `IMPORTED` | | `INCOMPLETE` (a directory: some sources refused) | | refused file, material or output |
 | `view` | `READY` (clean stop) or `--once` snapshot | | | | refused input, non-loopback host (`HOST_NOT_LOOPBACK`), missing engine |
 | `edit` | `EDITED`, `ALREADY_APPLIED`, `DESCRIBED`; with `--run` outcome `PASS` or `NOT_APPLICABLE` | outcome `FAIL` | outcome `UNKNOWN` | outcome `OUT_OF_MODEL`; a `PARTIAL` run | refused, `RUN_REFUSED` |
 | `sweep` | `COMPLETED`, `PLANNED` | `NO_FEASIBLE` (constraints given, none met) | | | refused |
@@ -94,6 +94,19 @@ os-optics-kit view objective.project.json --run run
 For a zoom prescription with several configurations, use a `configuration_id` from the saved Project. For example, `os-optics project run zoom.project.json --configuration config-1 --out-dir zoom-run` writes that state's run to `zoom-run/configurations/config-1`. Read it with `os-optics-kit summary zoom-run/configurations/config-1` or `os-optics-kit view zoom-run --configuration config-1`.
 
 For historical glasses, point `--catalog` at an OS Optics public optical catalog JSON containing the glass data for that design. For example, `os-optics-kit import-prescription triplet.len --catalog historical-glasses.json --out triplet.json` copies the resolved materials into the Project. A refused prescription lists the Engine's problem codes and available source locations in `error.problems`. A failed import preserves an existing output, including with `--overwrite`.
+
+### A directory of prescriptions
+
+Give the command a directory to import every `.zmx`, `.seq` and `.len` file in it, one Project per source named after the file stem:
+
+```bash
+os-optics-kit import-prescription lens-library --out projects
+os-optics project check projects/objective.project.json
+```
+
+`--out DIR` is the output directory (default `<directory>-projects` beside it). The command writes `import-index.csv` with the columns `source,project` for the sources it imported — the join between a source file and the Project it became, so a provenance list collected elsewhere can be matched to the Projects — and `import-report.json` with every source, its `status` (`IMPORTED` or `REFUSED`), its refusal code and problems, and the codes of the import warnings the Project carries.
+
+A refused source does not stop the batch, and the command is worth finishing for the sources that import: exit 0 is `IMPORTED` (every source), exit 2 is `INCOMPLETE` (at least one refused, all listed in `refused` on stdout and in the report). Two sources with one stem, such as `a.zmx` and `a.seq`, would become one Project name: the second is refused as `TARGET_NAME_CLASH`. The catalog is loaded once for the batch, and a catalog that cannot be read refuses the whole command before any file is written.
 
 ## Outcome classes
 

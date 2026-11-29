@@ -20,7 +20,7 @@ Read a skill before its command; `skills show NAME PAGE` prints subpages; `skill
 | --- | --- |
 | Start from a worked design | `run-case`: `cases list --class lens --tag mtf` (values: `cases vocabulary`), `cases copy NAME --dest .`, `cases verify NAME` |
 | Case images / system view (no browser) | `os-optics view RUN --no-browser --snapshot DIR --views iso`; lens section `--section ALL`; kit checkout: `cases images NAME` |
-| Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]` |
+| Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]`; a directory: `import-prescription DIR --out PROJECTS` (index `source,project` + report) |
 | Read a run's outcome | `summary RUN` |
 | Live read-only viewer (no extras) | `view PATH` (`--run DIR`, `--evaluate`); follows edits on loopback |
 | Discover IDs, units, axes; edit by ID | `edit P.json --describe --ids ID`; `edit P.json --edits OPS.json --out NEW.json --run RUN` |

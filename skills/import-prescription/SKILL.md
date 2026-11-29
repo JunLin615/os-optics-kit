@@ -1,7 +1,7 @@
 ---
 name: import-prescription
-description: Convert a sequential .zmx, .seq or .len prescription to a native Project and inspect or trace it with OS Optics.
-version: 0.1.0
+description: Convert sequential .zmx, .seq or .len prescriptions (one file, or a directory of them) to native Projects, with an index table and a per-source report, and inspect or trace them with OS Optics.
+version: 0.2.0
 command: os-optics-kit import-prescription
 requires: os-optics>=0.15,<0.16
 kind: tool
@@ -11,7 +11,8 @@ kind: tool
 
 ## When to use
 
-Start from a sequential text prescription (`.zmx`, `.seq` or `.len`) and continue with native Project tools.
+Start from sequential text prescriptions (`.zmx`, `.seq` or `.len`) and continue with native Project tools. Give a
+directory when there are many of them and the batch is worth finishing for the ones that import.
 
 ## When not to use
 
@@ -19,18 +20,22 @@ Open an existing Project directly with `os-optics-kit edit PROJECT --describe` o
 
 ## Inputs
 
-Give the source path. If a glass is unresolved in the active catalog, use `--catalog FILE` with an OS Optics public catalog JSON containing the specified material. `--out FILE` selects the Project destination. The default is `<stem>.project.json` alongside the source. Use `--overwrite` to replace an earlier output after a successful import.
+Give the source path, a file or a directory. If a glass is unresolved in the active catalog, use `--catalog FILE` with an OS Optics public catalog JSON containing the specified material. `--out FILE` selects the Project destination. The default is `<stem>.project.json` alongside the source. Use `--overwrite` to replace an earlier output after a successful import.
+
+For a directory, `--out DIR` is the output directory (default: `<directory>-projects` beside it), and every `.zmx`, `.seq` and `.len` in it is imported as `<stem>.project.json`. A refused source does not stop the batch; two sources with one stem (`a.zmx` and `a.seq`) give the second `TARGET_NAME_CLASH`.
 
 ## Outputs
 
 Exit 0 writes the native Project and prints `status` (`IMPORTED`), `project` (absolute path) and `next_command` (an argument array for checking it). Exit 4 prints a JSON `error` on stderr. For a prescription refusal, inspect `error.problems` for the Engine's reason and source location when available.
+
+A directory prints `counts` (sources, imported, refused, warnings) and `refused` with each refusal's code. It writes `import-index.csv` (`source,project`, imported sources only: the join between a source and the Project it became) and `import-report.json` (every source with its status, error and warning codes). Exit 0 is `IMPORTED`, exit 2 is `INCOMPLETE`: some sources were refused and their reasons are in the report.
 
 ## Minimal example
 
 ```sh
 os-optics-kit import-prescription objective.zmx
 os-optics project check objective.project.json
-os-optics project run objective.project.json --out-dir run
+os-optics-kit import-prescription lens-library --out projects
 os-optics-kit summary run
 ```
 
@@ -40,4 +45,4 @@ Supported surface types, materials and file records depend on the Engine reader.
 
 ## Version
 
-0.1.0 adds prescription file import.
+0.2.0 adds the directory batch with its index and report. 0.1.0 adds prescription file import.
