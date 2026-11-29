@@ -36,7 +36,7 @@ def test_help_and_validation_work_without_engine(tmp_path, capsys):
     assert not (tmp_path / "out").exists()
 
 
-def test_engine_feature_refusal_is_actionable(monkeypatch):
+def test_engine_feature_refusal_is_actionable(monkeypatch, tmp_path, capsys):
     import builtins
 
     real_import = builtins.__import__
@@ -52,6 +52,10 @@ def test_engine_feature_refusal_is_actionable(monkeypatch):
         image._engine_api()
     assert caught.value.code == "ENGINE_FEATURE_UNAVAILABLE"
     assert caught.value.details["installed"] == "0.15.0"
+    output = tmp_path / "out"
+    assert cli.main(arguments(tmp_path / "scene.png", tmp_path / "run", output)) == 4
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == caught.value.code
+    assert not output.exists()
 
 
 @requires_image
@@ -139,7 +143,7 @@ def test_input_rejects_a_lossy_16_bit_or_transparency_conversion(tmp_path):
 
 
 @requires_image
-def test_saved_three_line_project_or_engine_feature_refusal(tmp_path, monkeypatch, capsys):
+def test_saved_three_line_project_writes_linear_image(tmp_path, monkeypatch, capsys):
     import numpy as np
     from PIL import Image
 
@@ -156,10 +160,7 @@ def test_saved_three_line_project_or_engine_feature_refusal(tmp_path, monkeypatc
         image._engine_api()
     except (DependencyError, WorkflowError) as exc:
         assert exc.code in {"ENGINE_UNSUPPORTED", "ENGINE_FEATURE_UNAVAILABLE"}
-        assert cli.main(argv) == 4
-        assert json.loads(capsys.readouterr().err)["error"]["code"] == exc.code
-        assert not output.exists()
-        return
+        pytest.skip(f"saved-run rendering needs a compatible Engine ({exc.code})")
 
     from os_optics.local import json_api
 
