@@ -7,6 +7,9 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- `os-optics-kit image simulate` projects an angular PNG through field-dependent geometric PSFs. It writes
+  floating-point detector weights, an exposure-controlled preview and a per-wavelength energy ledger.
+
 ## 0.6.0
 
 Release in preparation. Kit requires `os-optics>=0.15,<0.16`. Engine 0.15.0 is the candidate for this release. The previous full case verification used Engine 0.14.0 and catalog 2026-10-28.1.

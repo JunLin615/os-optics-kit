@@ -50,6 +50,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "field": ("field_aberrations", "field curvature and distortion per field and wavelength"),
     "sfr": ("sfr", "slanted-edge SFR (ISO 12233 e-SFR) of an image, optionally beside a design MTF"),
     "study": ("study_tool", "run, resume, inspect and aggregate planned studies, in parallel worker processes"),
+    "image": ("image_simulation", "simulate an angular scene with field-dependent geometric PSFs"),
     "mtf": ("mtf", "optical MTF curves of a run's imaging analysis: CSV, JSON and one figure per line"),
     "field-points": (
         "field_points",

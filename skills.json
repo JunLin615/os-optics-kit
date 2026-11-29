@@ -98,6 +98,17 @@
       "sha256": "ee5775fb318696b65d8b50ead2d706375ff98cdad670797e6c2905efbce83443"
     },
     {
+      "name": "image",
+      "kind": "tool",
+      "description": "Render an angular PNG through field-dependent geometric PSFs with floating-point detector weights and per-wavelength energy accounting.",
+      "version": "0.1.0",
+      "command": "os-optics-kit image",
+      "requires": "os-optics>=0.15,<0.16; os-optics-kit[image]",
+      "path": "skills/image/SKILL.md",
+      "tokens": 456,
+      "sha256": "11e3aff05edccc8bc5c1519a6ff5d539a7b9748904ab37490869a6ecbe06616d"
+    },
+    {
       "name": "import-prescription",
       "kind": "tool",
       "description": "Convert a sequential .zmx, .seq or .len prescription to a native Project and inspect or trace it with OS Optics.",

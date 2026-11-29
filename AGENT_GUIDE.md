@@ -38,6 +38,7 @@ Read a skill before its command; `skills show NAME PAGE` prints subpages; `skill
 | Catalog parts | `candidates --category ... --wavelength-nm ...` |
 | Detector CSV data | `measurements DATA.csv --x ... --signal ... --out DIR` |
 | Slanted-edge SFR vs design MTF | `sfr IMG --roi X,Y,W,H --out DIR`; `--design imaging.json --pixel-pitch-um P` |
+| Geometric image simulation | `image simulate RUN INPUT.png --help` |
 | Optical MTF per line | `mtf RUN --monitor P --out DIR` |
 | Field points, CRA, MTF | `field-points P.json --plane ID --angles-deg 0,5 --out DIR` |
 

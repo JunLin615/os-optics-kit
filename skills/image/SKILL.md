@@ -1,0 +1,49 @@
+---
+name: image
+description: Render an angular PNG through field-dependent geometric PSFs with floating-point detector weights and per-wavelength energy accounting.
+version: 0.1.0
+command: os-optics-kit image
+requires: os-optics>=0.15,<0.16; os-optics-kit[image]
+kind: tool
+---
+
+# image
+
+## When to use
+
+- Visualize how a saved prescription maps an angular scene onto an image plane, including wide geometric PSF tails.
+- Compare prescriptions with the same source image, angular extent, detector geometry and preview exposure.
+
+## When not to use
+
+- Diffraction, coherent illumination or stray-light ghost paths.
+- For optical MTF curves use `mtf`; for measured slanted-edge SFR use `sfr`.
+
+## Inputs
+
+- A saved run, source and monitoring plane IDs, and an opaque sRGB PNG.
+- Three existing source wavelengths in RGB order, full field width and height, detector size and pixel pitch.
+- A multi-configuration run needs `--configuration ID`. See `image simulate --help` for field sampling, pupil sampling and detector offset.
+
+## Outputs
+
+- `image-linear.npz`: floating-point detector weights, wavelengths and per-wavelength energy accounting.
+- `preview.png`: sRGB display preview with an explicit fixed exposure.
+- `image-simulation.json`: provenance and launched, transmitted, window-inside and window-outside weights.
+
+## Minimal example
+
+```bash
+os-optics-kit image simulate run chart.png --source SRC --monitor IMAGE \
+  --field-width-deg 8 --field-height-deg 6 --rgb-wavelengths-nm 656.3 546.1 486.1 \
+  --width 1800 --height 1200 --pixel-pitch-mm 0.008 --out image-result
+```
+
+## Limits
+
+- Direct geometric paths only. Increase field and pupil sampling and inspect the resulting image and energy sums to check convergence.
+- Use the float arrays for analysis and the PNG for viewing.
+
+## Version
+
+0.1.0 (unreleased).

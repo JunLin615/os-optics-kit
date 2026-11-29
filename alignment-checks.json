@@ -112,6 +112,12 @@
       "timeout": 600
     },
     {
+      "name": "geometric-image-simulation",
+      "description": "PNG and linear image simulation with the selected Engine, including older-build capability errors",
+      "argv": ["{python}", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_image_simulation.py"],
+      "timeout": 180
+    },
+    {
       "name": "cases-verify",
       "description": "Every case: project check, project run and results targets against expected.json",
       "argv": ["{python}", "-m", "os_optics_kit", "cases", "verify", "--all", "--out", "{runs}/cases"],

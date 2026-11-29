@@ -146,6 +146,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `candidates` | `os-optics-kit candidates` | 列出满足明确筛选条件的目录产品，按与给定值的接近程度排序 |
 | `measurements` | `os-optics-kit measurements` | 扣除背景、按参考通道归一化并拟合探测器 CSV 数据 |
 | `sfr` | `os-optics-kit sfr` | 按 ISO 12233 e-SFR 测量图像的斜边 SFR，可与设计 MTF 并列比较 |
+| `image` | `os-optics-kit image simulate` | 使用全瞳几何 PSF 对角域图像成像，核算探测器窗内外能量。[使用指南](docs/zh-CN/image-simulation.md) |
 | `mtf` | `os-optics-kit mtf` | 把运行的成像分析中每条谱线的光学 MTF 写成 CSV、JSON 文档和每条谱线一张图，每个值附引擎状态 |
 | `field-points` | `os-optics-kit field-points` | 按视场角、物高或实际像高在 Project 中建立视场点（转动并对准光阑的光源）：主光线落点、主光线角、一阶比较，以及逐谱线 MTF 和视场采样最小值 |
 | `run-case` | `os-optics-kit cases` | 查找、复制、运行、核对并修改案例 |
