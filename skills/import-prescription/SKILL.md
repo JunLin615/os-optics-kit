@@ -28,7 +28,7 @@ For a directory, `--out DIR` is the output directory (default: `<directory>-proj
 
 Exit 0 writes the native Project and prints `status` (`IMPORTED`), `project` (absolute path) and `next_command` (an argument array for checking it). Exit 4 prints a JSON `error` on stderr. For a prescription refusal, inspect `error.problems` for the Engine's reason and source location when available.
 
-A directory prints `counts` (sources, imported, refused), `refusal_codes` (how many sources each reader code refused) and `refused` with each refusal's code. It writes `import-index.csv` (`source,project`, imported sources only: the join between a source and the Project it became) and `import-report.json` (every source with its status, and a refused source's code and problems). Exit 0 is `IMPORTED`, exit 2 is `INCOMPLETE`: some sources were refused and their reasons are in the report.
+A directory prints `counts` (sources, imported, refused), `refusal_codes` (how many sources each reader code refused), `warning_codes` (how many imported sources each reader code was opened with a warning about) and `refused` with each refusal's code. It writes `import-index.csv` (`source,project,warnings`, imported sources only: the join between a source and the Project it became, plus the reader's codes for what it had to read differently) and `import-report.json` (every source with its status, a refused source's code and problems, and an imported source's `warnings`). Exit 0 is `IMPORTED`, exit 2 is `INCOMPLETE`: some sources were refused and their reasons are in the report. An imported source with `warnings` needs a look at the Project, not a re-import.
 
 ## Minimal example
 

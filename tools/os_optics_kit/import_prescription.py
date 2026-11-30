@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 from pathlib import Path
 import re
@@ -13,9 +14,10 @@ from . import _engine, workflow_common as wc
 SOURCE_SUFFIXES = (".zmx", ".seq", ".len")
 #: The Project this tool writes for a source named ``<stem>.<suffix>``.
 PROJECT_SUFFIX = ".project.json"
-#: The two-column table of a directory import: the source that was read and the Project it became.
+#: The table of a directory import: the source that was read, the Project it became, and the reader's codes for what it
+#: had to read differently to open it (empty when the file was read exactly as written).
 INDEX_NAME = "import-index.csv"
-INDEX_COLUMNS = ("source", "project")
+INDEX_COLUMNS = ("source", "project", "warnings")
 #: The per-source record of a directory import, including the sources it refused and why.
 REPORT_NAME = "import-report.json"
 REPORT_SCHEMA = "os-optics-kit.prescription-import"
@@ -49,10 +51,15 @@ def _materials(catalog: Path | None):
                                problems=[p.as_dict() for p in exc.problems]) from exc
 
 
-def _import_project(source: Path, catalog):
-    """The Engine's import of ``source`` with materials already loaded (``catalog``: catalog or None)."""
+def _import_project(source: Path, catalog, report: dict | None = None):
+    """The Engine's import of ``source`` with materials already loaded (``catalog``: catalog or None).
+
+    ``report`` is filled with the reader's own report when the installed Engine offers it (``read_prescription_project(
+    ..., report=)``): the warnings it raised, which is what says which Projects need a look."""
     prescription, reader = _reader()
     try:
+        if report is not None and "report" in inspect.signature(reader).parameters:
+            return reader(source, catalog=catalog, report=report)
         return reader(source, catalog=catalog)
     except prescription.PrescriptionImportError as exc:
         error = exc.as_dict()
@@ -138,8 +145,9 @@ def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None =
                 "message": f"{source.name} and {claimed[name]} would both become {name}; rename one of them"}})
             rows.append(row)
             continue
+        reader_report: dict = {}
         try:
-            project = _import_project(source, materials)
+            project = _import_project(source, materials, reader_report)
         except wc.WorkflowError as exc:
             if exc.code == "ENGINE_UNSUPPORTED":
                 raise
@@ -150,6 +158,12 @@ def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None =
         _save_project(target, wc.json_text(project.payload()), overwrite=True)  # prepare_output decided the policy
         claimed[name] = source.name
         row.update({"status": "IMPORTED", "project": name})
+        raised = sorted({str(warning["code"]) for warning in reader_report.get("warnings") or ()
+                         if isinstance(warning, dict) and warning.get("code")})
+        if raised:
+            # What the reader had to read differently to open the file: a warning is why a Project needs a look, and it
+            # is the part of the outcome a refusal used to hide.
+            row["warnings"] = raised
         rows.append(row)
 
     imported = [row for row in rows if row["status"] == "IMPORTED"]
@@ -164,12 +178,18 @@ def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None =
             codes = [str(error["code"])]
         for code in codes:
             refusal_codes[code] = refusal_codes.get(code, 0) + 1
+    # What the imported sources had to be read differently for, by the reader's own codes: a source counts once per code.
+    warning_codes: dict[str, int] = {}
+    for row in imported:
+        for code in row.get("warnings") or ():
+            warning_codes[code] = warning_codes.get(code, 0) + 1
     wc.write_csv(out_dir / INDEX_NAME, imported, INDEX_COLUMNS)
     report = {
-        "schema": REPORT_SCHEMA, "schema_version": 1,
+        "schema": REPORT_SCHEMA, "schema_version": 2,
         "source_dir": source_dir.as_posix(), "out": out_dir.as_posix(),
         "counts": {"sources": len(rows), "imported": len(imported), "refused": len(refused)},
         "refusal_codes": dict(sorted(refusal_codes.items())),
+        "warning_codes": dict(sorted(warning_codes.items())),
         "formats": {suffix: sum(1 for source in found if source.suffix.lower() == suffix) for suffix in SOURCE_SUFFIXES},
         "sources": rows,
     }
@@ -177,6 +197,7 @@ def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None =
     return {
         "status": "IMPORTED" if not refused else "INCOMPLETE",
         "counts": report["counts"], "refusal_codes": report["refusal_codes"],
+        "warning_codes": report["warning_codes"],
         "index": str(out_dir / INDEX_NAME), "report": str(out_dir / REPORT_NAME),
         "refused": wc.bounded([{"source": row["source"], "code": (row.get("error") or {}).get("code")}
                                for row in refused], 10),

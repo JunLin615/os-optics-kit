@@ -181,7 +181,7 @@ class DirectoryImportTests(unittest.TestCase):
             (self.sources / name).write_text("x", encoding="utf-8")
         self.out = self.temp / "projects"
 
-    def refusing(self, source, materials):
+    def refusing(self, source, materials, report=None):
         if Path(source).name == "beta.seq":
             raise tool.wc.WorkflowError("GLASS_UNKNOWN", "the glass is not in the catalog", source=str(source),
                                         problems=[{"code": "GLASS_UNKNOWN", "message": "SF6"}])
@@ -206,7 +206,7 @@ class DirectoryImportTests(unittest.TestCase):
                          ["alpha.project.json", "gamma.project.json", tool.INDEX_NAME, tool.REPORT_NAME])
         # the index is the join between a source and the Project it became: the refused source is in the report only
         self.assertEqual((self.out / tool.INDEX_NAME).read_text(encoding="utf-8"),
-                         "source,project\nalpha.zmx,alpha.project.json\ngamma.len,gamma.project.json\n")
+                         "source,project,warnings\nalpha.zmx,alpha.project.json,\ngamma.len,gamma.project.json,\n")
         report = self.report()
         self.assertEqual((report["schema"], report["counts"]), (tool.REPORT_SCHEMA, reply["counts"]))
         self.assertEqual([row["status"] for row in report["sources"]], ["IMPORTED", "REFUSED", "IMPORTED"])
@@ -214,6 +214,28 @@ class DirectoryImportTests(unittest.TestCase):
         self.assertEqual(report["sources"][1]["error"]["problems"], [{"code": "GLASS_UNKNOWN", "message": "SF6"}])
         self.assertEqual(report["formats"], {".zmx": 1, ".seq": 1, ".len": 1})
         self.assertEqual([Path(call.args[0]).name for call in read.call_args_list], ["alpha.zmx", "beta.seq", "gamma.len"])
+
+    def test_a_source_read_with_warnings_is_imported_and_says_what_it_was(self):
+        """A warning is the visible half of an import: the Project exists, and the report says what was read differently."""
+
+        def reading(source, materials, report=None):
+            self.assertIsNotNone(report, "the reader's report is what a batch review needs")
+            report.update({"warnings": [{"code": "GLASS_SUBSTITUTED", "message": "KF3 -> CDGM_F3"},
+                                        {"code": "APERTURE_VIGNETTING", "message": "83.2%"},
+                                        {"code": "GLASS_SUBSTITUTED", "message": "KF3 -> CDGM_F3"}]})
+            return StubProject()
+
+        with patch.object(tool, "_import_project", side_effect=reading):
+            code, reply, err = self.call("--out", self.out)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(reply["warning_codes"], {"APERTURE_VIGNETTING": 3, "GLASS_SUBSTITUTED": 3})
+        report = self.report()
+        self.assertEqual(report["schema_version"], 2)
+        self.assertEqual(report["sources"][0]["warnings"], ["APERTURE_VIGNETTING", "GLASS_SUBSTITUTED"])
+        self.assertEqual(report["warning_codes"], reply["warning_codes"])
+        # the index a reviewer opens first says which Projects need a look, without opening the report
+        self.assertEqual((self.out / tool.INDEX_NAME).read_text(encoding="utf-8").splitlines()[1],
+                         "alpha.zmx,alpha.project.json,APERTURE_VIGNETTING;GLASS_SUBSTITUTED")
 
     def test_the_catalog_is_loaded_once_for_the_whole_batch(self):
         catalog = self.temp / "glasses.json"
@@ -295,9 +317,10 @@ class DirectoryImportTests(unittest.TestCase):
         code, reply, err = self.call("--out", self.out)
         self.assertEqual((code, err), (0, ""), err)
         self.assertEqual(reply["counts"]["imported"], 3)
+        # a source read exactly as written leaves the warnings cell empty
         self.assertEqual((self.out / tool.INDEX_NAME).read_text(encoding="utf-8"),
-                         "source,project\nalpha.seq,alpha.project.json\nbeta.seq,beta.project.json\n"
-                         "gamma.seq,gamma.project.json\n")
+                         "source,project,warnings\nalpha.seq,alpha.project.json,\nbeta.seq,beta.project.json,\n"
+                         "gamma.seq,gamma.project.json,\n")
         for name in ("alpha", "beta", "gamma"):
             project = json.loads((self.out / f"{name}.project.json").read_text(encoding="utf-8"))
             check = json_api.check_project(project)
