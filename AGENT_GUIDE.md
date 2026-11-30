@@ -12,15 +12,15 @@ os-optics-kit skills show NAME [PAGE]
 os-optics-kit skills install --dest DIR
 ```
 
-Read a skill before its command; `skills show NAME PAGE` prints subpages; `skills install` copies them (`--force`).
+Read a skill before its command; `skills show NAME PAGE` prints subpages; `skills install` copies them.
 
 ## Route by task
 
 | Task | Skill / command |
 | --- | --- |
-| Start from a worked design | `run-case`: `cases list --class lens --tag mtf` (values: `cases vocabulary`), `cases copy NAME --dest .`, `cases verify NAME` |
+| Start from a worked design | `run-case`: `cases list --class lens` (values: `cases vocabulary`), `cases copy NAME --dest .`, `cases verify NAME` |
 | Case images / system view (no browser) | `os-optics view RUN --no-browser --snapshot DIR --views iso`; lens section `--section ALL`; kit checkout: `cases images NAME` |
-| Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]`; a directory: `import-prescription DIR --out PROJECTS` (index `source,project` + report) |
+| Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]`; a directory: the same command with a directory (`import-index.csv`, report) |
 | Read a run's outcome | `summary RUN` |
 | Live read-only viewer (no extras) | `view PATH` (`--run DIR`, `--evaluate`); follows edits on loopback |
 | Discover IDs, units, axes; edit by ID | `edit P.json --describe --ids ID`; `edit P.json --edits OPS.json --out NEW.json --run RUN` |
@@ -42,8 +42,8 @@ Read a skill before its command; `skills show NAME PAGE` prints subpages; `skill
 | Optical MTF per line | `mtf RUN --monitor P --out DIR` |
 | Field points, CRA, MTF | `field-points P.json --plane ID --angles-deg 0,5 --out DIR` |
 
-Prefix commands with `os-optics-kit` and use `--help` for options.
-`render` and `present` need `os-optics-kit[render]` and Chrome or Chromium; case images do not.
+Prefix commands with `os-optics-kit`, `--help` for options.
+`render`/`present` need `os-optics-kit[render]` and Chrome; case images do not.
 [Workflow recipes](docs/workflow-recipes.md) list specs, outputs and errors.
 
 ## What the outputs state
@@ -62,7 +62,7 @@ samples, `pass_fraction_among_evaluable` by PASS + FAIL; tolerance fractions cou
 
 `compare` and `os-optics results freshness RUN --project P` report `CURRENT`, `HISTORICAL` or
 `UNDETERMINED` with reasons (`PHYSICS_CHANGED`, `TARGETS_CHANGED`, ...); a historical result describes
-the earlier design. A study has one freshness record.
+the earlier design.
 
 Exit codes: 0 completed or PASS; 1 FAIL, `NO_FEASIBLE`, `NO_MATCH` or a case mismatch; 2 UNKNOWN or
 `INCOMPLETE`; 3 OUT_OF_MODEL, or a `PARTIAL` run whatever its class; 4 refused input (JSON error on
