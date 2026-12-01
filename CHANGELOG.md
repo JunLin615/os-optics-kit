@@ -7,6 +7,19 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- `os-optics-kit import-prescription DIR --out PROJECTS` imports every `.zmx`, `.seq` and `.len` in a directory, one
+  Project per source stem, and keeps going when a source is refused: exit 0 is `IMPORTED`, exit 2 is `INCOMPLETE`
+  with each refusal's code. It writes `import-index.csv` (`source,project,warnings`: the join between a source and the
+  Project it became, with the reader's codes for what it had to read differently) and `import-report.json` (every
+  source with its status, a refused source's code and problems, and an imported source's `warnings` codes), plus
+  `refusal_codes` and `warning_codes` counting sources per reader code. The
+  warnings are the part of an import that a refusal used to hide: the source opened, and the report says what the
+  reader had to read differently. `warnings_available` says whether the installed reader reports its warnings; with
+  a reader that has no `report=` parameter (Engine `main` today) it is `false`, `warning_codes` and each source's
+  `warnings` are `null`, and an empty `warnings` cell in the index means not reported rather than none. The
+  catalog is loaded once for the batch. A Project is never written over an existing file: names that the output
+  file system does not tell apart (`Demo.seq` and `demo.zmx` on Windows or macOS) give the second source
+  `TARGET_NAME_CLASH`, and the first Project keeps its contents.
 - `os-optics-kit image simulate` projects an angular PNG through field-dependent geometric PSFs. It writes
   floating-point detector weights, an exposure-controlled preview and a per-wavelength energy ledger.
 
