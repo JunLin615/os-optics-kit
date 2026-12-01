@@ -1,11 +1,13 @@
 """The Kit prescription entry point, output guarantees and downstream native Project workflow."""
 
 from concurrent.futures import ThreadPoolExecutor
+import errno
+import inspect
 import json
 import os
 from pathlib import Path
 import sys
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -90,6 +92,18 @@ class PrescriptionCommandTests(unittest.TestCase):
         self.assertEqual(winners, [int(self.output.read_text())])
         self.assertEqual(set(self.temp.iterdir()), {self.source, self.output})
 
+    @unittest.skipIf(os.name == "nt", "Windows publishes by rename, which has no hard-link requirement")
+    def test_a_file_system_without_hard_links_still_never_replaces(self):
+        """FAT, exFAT and some network shares refuse os.link: the name is claimed exclusively instead."""
+        refused = OSError(errno.EPERM, "Operation not permitted")
+        with patch.object(tool.os, "link", side_effect=refused):
+            tool._save_project(self.output, "first", overwrite=False)
+            with self.assertRaises(tool.wc.WorkflowError) as caught:
+                tool._save_project(self.output, "second", overwrite=False)
+        self.assertEqual(caught.exception.code, "OUTPUT_EXISTS")
+        self.assertEqual(self.output.read_text(encoding="utf-8"), "first")
+        self.assertEqual(set(self.temp.iterdir()), {self.source, self.output})
+
     def test_refuses_to_replace_any_input_even_by_alias(self):
         catalog = self.temp / "catalog.json"
         catalog.write_text("{}", encoding="utf-8")
@@ -166,8 +180,56 @@ class PrescriptionCommandTests(unittest.TestCase):
 class StubProject:
     """What the tool reads from the Engine's reader: the Project document's native payload."""
 
+    def __init__(self, source=None):
+        self.source = None if source is None else Path(source).name
+
     def payload(self):
-        return {"schema": "opensci.project", "project_schema_version": "2.0", "components": []}
+        return {"schema": "opensci.project", "project_schema_version": "2.0", "components": [],
+                **({} if self.source is None else {"name": self.source})}
+
+
+def case_insensitive_name(directory, name):
+    """The entry of ``directory`` that a case-insensitive file system would open for ``name``, if any."""
+    folded = name.casefold()
+    return next((entry for entry in Path(directory).iterdir() if entry.name.casefold() == folded), None)
+
+
+def case_insensitive(path):
+    """Whether the file system holding the directory ``path`` treats names that differ only in case as one name."""
+    probe = Path(path) / "Case-Probe"
+    probe.write_text("", encoding="utf-8")
+    try:
+        return (Path(path) / "case-probe").exists()
+    finally:
+        probe.unlink()
+
+
+class SimulatedCaseInsensitiveDestination:
+    """The two places where the import asks the destination file system about a name, answered as NTFS or a default
+    APFS volume would: publication refuses a name another case of which exists, and a name opens that entry."""
+
+    def __init__(self):
+        self.publish, self.file_id = tool._publish_new, tool._file_id
+
+    def _publish_new(self, staged, output):
+        if case_insensitive_name(output.parent, output.name) is not None:
+            raise FileExistsError(errno.EEXIST, "File exists", str(output))
+        self.publish(staged, output)
+
+    def _file_id(self, path):
+        entry = case_insensitive_name(path.parent, path.name)
+        return None if entry is None else self.file_id(entry)
+
+    def __enter__(self):
+        self.patches = [patch.object(tool, "_publish_new", self._publish_new),
+                        patch.object(tool, "_file_id", self._file_id)]
+        for item in self.patches:
+            item.start()
+        return self
+
+    def __exit__(self, *exc):
+        for item in self.patches:
+            item.stop()
 
 
 class DirectoryImportTests(unittest.TestCase):
@@ -180,6 +242,39 @@ class DirectoryImportTests(unittest.TestCase):
         for name in ("alpha.zmx", "beta.seq", "gamma.len", "notes.txt", "index.csv"):
             (self.sources / name).write_text("x", encoding="utf-8")
         self.out = self.temp / "projects"
+        # The tests that do not choose a reader use one that reports its warnings, whichever Engine is installed.
+        self.reports_warnings = patch.object(tool, "_reader_reports_warnings", return_value=True)
+        self.reports_warnings.start()
+        self.addCleanup(self.reports_warnings.stop)
+
+    def case_only_sources(self):
+        """The owner's reproduction: two sources whose stems differ only in case (Demo.seq is read first)."""
+        for path in list(self.sources.iterdir()):
+            path.unlink()
+        for name in ("demo.zmx", "Demo.seq"):
+            (self.sources / name).write_text("x", encoding="utf-8")
+
+    def assert_case_only_clash(self, code, reply, err):
+        self.assertEqual((code, err, reply["status"]), (2, "", "INCOMPLETE"))
+        self.assertEqual(reply["counts"], {"sources": 2, "imported": 1, "refused": 1})
+        self.assertEqual(reply["refusal_codes"], {"TARGET_NAME_CLASH": 1})
+        self.assertEqual(reply["refused"]["shown"], [{"source": "demo.zmx", "code": "TARGET_NAME_CLASH"}])
+        self.assertEqual(reply["next_command"], ["os-optics", "project", "check", str(self.out / "Demo.project.json")])
+        # one real Project, the first one published, with its own contents
+        self.assertEqual(sorted(path.name for path in self.out.iterdir()),
+                         ["Demo.project.json", tool.INDEX_NAME, tool.REPORT_NAME])
+        self.assertEqual(json.loads((self.out / "Demo.project.json").read_text(encoding="utf-8"))["name"], "Demo.seq")
+        self.assertEqual((self.out / tool.INDEX_NAME).read_text(encoding="utf-8"),
+                         "source,project,warnings\nDemo.seq,Demo.project.json,\n")
+        report = self.report()
+        self.assertEqual(report["counts"], reply["counts"])
+        self.assertEqual([(row["source"], row["status"]) for row in report["sources"]],
+                         [("Demo.seq", "IMPORTED"), ("demo.zmx", "REFUSED")])
+        self.assertEqual(report["sources"][0]["project"], "Demo.project.json")
+        error = report["sources"][1]["error"]
+        self.assertEqual(error["code"], "TARGET_NAME_CLASH")
+        self.assertIn("Demo.seq", error["message"])
+        self.assertNotIn("project", report["sources"][1])
 
     def refusing(self, source, materials, report=None):
         if Path(source).name == "beta.seq":
@@ -230,7 +325,8 @@ class DirectoryImportTests(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(reply["warning_codes"], {"APERTURE_VIGNETTING": 3, "GLASS_SUBSTITUTED": 3})
         report = self.report()
-        self.assertEqual(report["schema_version"], 2)
+        self.assertEqual((report["schema_version"], report["warnings_available"]), (3, True))
+        self.assertTrue(reply["warnings_available"])
         self.assertEqual(report["sources"][0]["warnings"], ["APERTURE_VIGNETTING", "GLASS_SUBSTITUTED"])
         self.assertEqual(report["warning_codes"], reply["warning_codes"])
         # the index a reviewer opens first says which Projects need a look, without opening the report
@@ -269,6 +365,181 @@ class DirectoryImportTests(unittest.TestCase):
         self.assertEqual(reply["refusal_codes"], {"TARGET_NAME_CLASH": 1})  # no problems: the refusal's own code
         self.assertIn("alpha.seq", clash[0]["error"]["message"])
 
+    def test_case_only_stems_on_a_case_insensitive_destination(self):
+        """Demo.seq and demo.zmx become one Project name on Windows: the second is refused, the first is kept."""
+        self.case_only_sources()
+        with SimulatedCaseInsensitiveDestination(), \
+                patch.object(tool, "_import_project", side_effect=lambda source, *_: StubProject(source)) as read:
+            code, reply, err = self.call("--out", self.out)
+        self.assert_case_only_clash(code, reply, err)
+        # the clash is known before the second source is read
+        self.assertEqual([Path(call.args[0]).name for call in read.call_args_list], ["Demo.seq"])
+
+    def test_case_only_stems_clash_when_publication_finds_the_name_taken(self):
+        """The publication itself is the authority: a name taken between the check and the write is not replaced."""
+        self.case_only_sources()
+        taken, checks = tool._taken, []
+
+        def checked_too_early(target, published, claimed):
+            checks.append(target.name)
+            return None if len(checks) <= 2 else taken(target, published, claimed)  # both run before a publication
+
+        with SimulatedCaseInsensitiveDestination(), \
+                patch.object(tool, "_import_project", side_effect=lambda source, *_: StubProject(source)), \
+                patch.object(tool, "_taken", side_effect=checked_too_early):
+            code, reply, err = self.call("--out", self.out)
+        self.assert_case_only_clash(code, reply, err)
+        self.assertEqual(checks, ["Demo.project.json", "demo.project.json", "demo.project.json"])
+
+    def test_case_only_stems_on_a_real_case_insensitive_destination(self):
+        self.case_only_sources()
+        self.out.mkdir()
+        if not case_insensitive(self.out):
+            self.skipTest("the temporary directory is case-sensitive here (Windows and macOS runners check this)")
+        with patch.object(tool, "_import_project", side_effect=lambda source, *_: StubProject(source)):
+            code, reply, err = self.call("--out", self.out)
+        self.assert_case_only_clash(code, reply, err)
+
+    def test_case_only_stems_stay_two_projects_on_a_case_sensitive_destination(self):
+        self.case_only_sources()
+        self.out.mkdir()
+        if case_insensitive(self.out):
+            self.skipTest("the temporary directory is case-insensitive here")
+        with patch.object(tool, "_import_project", side_effect=lambda source, *_: StubProject(source)):
+            code, reply, err = self.call("--out", self.out)
+        self.assertEqual((code, err, reply["status"]), (0, "", "IMPORTED"))
+        self.assertEqual(reply["counts"], {"sources": 2, "imported": 2, "refused": 0})
+        for stem, source in (("Demo", "Demo.seq"), ("demo", "demo.zmx")):
+            project = json.loads((self.out / f"{stem}.project.json").read_text(encoding="utf-8"))
+            self.assertEqual(project["name"], source)
+        self.assertEqual((self.out / tool.INDEX_NAME).read_text(encoding="utf-8"),
+                         "source,project,warnings\nDemo.seq,Demo.project.json,\ndemo.zmx,demo.project.json,\n")
+
+    def test_overwrite_never_replaces_another_spelling_of_the_index_or_the_report(self):
+        self.out.mkdir()
+        (self.out / "Import-Index.CSV").write_text("mine", encoding="utf-8")
+        lexists = os.path.lexists
+
+        def folding(path):  # what a case-insensitive file system answers for the index's name
+            return lexists(path) or case_insensitive_name(Path(path).parent, Path(path).name) is not None
+
+        with patch.object(tool, "_import_project", side_effect=lambda source, *_: StubProject(source)), \
+                patch.object(tool.os.path, "lexists", side_effect=folding):
+            code, reply, err = self.call("--out", self.out, "--overwrite")
+        error = json.loads(err)["error"]
+        self.assertEqual((code, error["code"]), (4, "OUTPUT_EXISTS"))
+        self.assertIn("Import-Index.CSV", error["message"])
+        self.assertEqual([path.name for path in self.out.iterdir()], ["Import-Index.CSV"])
+        self.assertEqual((self.out / "Import-Index.CSV").read_text(encoding="utf-8"), "mine")
+
+    def test_overwrite_keeps_a_link_to_the_previous_report(self):
+        """A link to an output is another entry, not another spelling: --overwrite replaces the output, not the link."""
+        with patch.object(tool, "_import_project", side_effect=lambda source, *_: StubProject(source)):
+            self.assertEqual(self.call("--out", self.out)[0], 0)
+            os.link(self.out / tool.REPORT_NAME, self.out / "run-1-report.json")
+            before = (self.out / "run-1-report.json").read_text(encoding="utf-8")
+            code, reply, err = self.call("--out", self.out, "--overwrite")
+        self.assertEqual((code, err, reply["status"]), (0, "", "IMPORTED"))
+        self.assertEqual((self.out / "run-1-report.json").read_text(encoding="utf-8"), before)
+
+    def test_sources_whose_names_differ_only_in_case_keep_one_order(self):
+        for name in ("demo.seq", "Demo.seq"):
+            (self.sources / name).write_text("x", encoding="utf-8")
+        if case_insensitive(self.sources):
+            self.skipTest("one file here")
+        listing = list(self.sources.iterdir())
+        for order in (sorted(listing), sorted(listing, reverse=True)):  # whatever order the directory lists them in
+            with patch.object(Path, "iterdir", return_value=iter(order)):
+                names = [path.name for path in tool.sources(self.sources)]
+            self.assertEqual(names, ["alpha.zmx", "beta.seq", "Demo.seq", "demo.seq", "gamma.len"])
+
+    def test_a_name_that_cannot_be_written_refuses_that_source_only(self):
+        save = tool._save_project
+
+        def saving(target, text, overwrite):
+            if target.name == "beta.project.json":
+                raise OSError(errno.ENAMETOOLONG, "File name too long")
+            save(target, text, overwrite)
+
+        with patch.object(tool, "_import_project", side_effect=lambda source, *_: StubProject(source)), \
+                patch.object(tool, "_save_project", side_effect=saving):
+            code, reply, err = self.call("--out", self.out)
+        self.assertEqual((code, err, reply["status"]), (2, "", "INCOMPLETE"))
+        self.assertEqual(reply["refused"]["shown"], [{"source": "beta.seq", "code": "OUTPUT_NOT_WRITABLE"}])
+        self.assertEqual(sorted(path.name for path in self.out.iterdir()),
+                         ["alpha.project.json", "gamma.project.json", tool.INDEX_NAME, tool.REPORT_NAME])
+
+    def test_a_clash_is_named_where_the_file_number_follows_the_spelling(self):
+        """Network shares and FUSE mounts can number one file differently by the name it is opened with."""
+        self.case_only_sources()
+        simulated = SimulatedCaseInsensitiveDestination()
+
+        def numbered_by_name(path):
+            entry = case_insensitive_name(path.parent, path.name)
+            return None if entry is None else (0, sum(map(ord, path.name)))
+
+        with simulated, patch.object(tool, "_file_id", side_effect=numbered_by_name), \
+                patch.object(tool, "_import_project", side_effect=lambda source, *_: StubProject(source)):
+            code, reply, err = self.call("--out", self.out)
+        self.assert_case_only_clash(code, reply, err)
+
+    def test_an_entry_the_batch_did_not_write_is_never_replaced(self):
+        """An entry that appears under a Project's name (another program, or a spelling --overwrite does not remove)."""
+
+        def reading(source, *_):
+            if Path(source).name == "alpha.zmx":
+                (self.out / "alpha.project.json").write_text("not ours", encoding="utf-8")
+            return StubProject(source)
+
+        with patch.object(tool, "_import_project", side_effect=reading):
+            code, reply, err = self.call("--out", self.out)
+        self.assertEqual((code, err, reply["status"]), (2, "", "INCOMPLETE"))
+        self.assertEqual(reply["refused"]["shown"], [{"source": "alpha.zmx", "code": "OUTPUT_EXISTS"}])
+        self.assertEqual((self.out / "alpha.project.json").read_text(encoding="utf-8"), "not ours")
+        self.assertEqual((self.out / tool.INDEX_NAME).read_text(encoding="utf-8").splitlines()[1:],
+                         ["beta.seq,beta.project.json,", "gamma.len,gamma.project.json,"])
+
+    def test_without_the_readers_own_report_warnings_are_unavailable_not_zero(self):
+        """The reader on Engine main opens the files but does not say what it read differently."""
+        self.reports_warnings.stop()
+        calls = []
+
+        def reader(path, *, catalog=None):
+            calls.append(path)
+            return StubProject(path)
+
+        engine = SimpleNamespace(PrescriptionImportError=type("PrescriptionImportError", (Exception,), {}))
+        with patch.object(tool, "_reader", return_value=(engine, reader)):
+            code, reply, err = self.call("--out", self.out)
+        self.assertEqual((code, err, reply["status"]), (0, "", "IMPORTED"))
+        self.assertEqual(len(calls), 3)
+        self.assertEqual((reply["warnings_available"], reply["warning_codes"]), (False, None))
+        report = self.report()
+        self.assertEqual((report["warnings_available"], report["warning_codes"]), (False, None))
+        self.assertEqual([row["warnings"] for row in report["sources"]], [None, None, None])  # not reported, not none
+        # the CSV keeps its columns; its empty cells mean "not reported" here, which the report states
+        self.assertEqual((self.out / tool.INDEX_NAME).read_text(encoding="utf-8"),
+                         "source,project,warnings\nalpha.zmx,alpha.project.json,\nbeta.seq,beta.project.json,\n"
+                         "gamma.len,gamma.project.json,\n")
+
+    def test_a_report_capable_reader_with_no_warnings_reports_zero(self):
+        self.reports_warnings.stop()
+
+        def reader(path, *, catalog=None, report=None):
+            report.update({"glasses": [], "members": [], "warnings": []})  # the Engine's report of a clean read
+            return StubProject(path)
+
+        engine = SimpleNamespace(PrescriptionImportError=type("PrescriptionImportError", (Exception,), {}))
+        with patch.object(tool, "_reader", return_value=(engine, reader)):
+            code, reply, err = self.call("--out", self.out)
+        self.assertEqual((code, err, reply["status"]), (0, "", "IMPORTED"))
+        self.assertEqual((reply["warnings_available"], reply["warning_codes"]), (True, {}))
+        report = self.report()
+        self.assertEqual((report["warnings_available"], report["warning_codes"]), (True, {}))
+        self.assertEqual([row["warnings"] for row in report["sources"]], [[], [], []])
+        self.assertEqual((self.out / tool.INDEX_NAME).read_text(encoding="utf-8").splitlines()[1],
+                         "alpha.zmx,alpha.project.json,")
+
     def test_source_directory_rules(self):
         with patch.object(tool, "_import_project", return_value=StubProject()):
             empty = self.temp / "empty"
@@ -277,6 +548,15 @@ class DirectoryImportTests(unittest.TestCase):
             self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "NO_SOURCES"))
             code, reply, err = self.call("--out", self.sources)
             self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "OUTPUT_IS_INPUT"))
+            aliases = [self.sources.with_name(self.sources.name.upper())] if case_insensitive(self.temp) else []
+            try:
+                (self.temp / "designs-link").symlink_to(self.sources, target_is_directory=True)
+                aliases.append(self.temp / "designs-link")
+            except OSError:  # Windows without the symlink privilege
+                pass
+            for alias in aliases:  # the same directory by another spelling: --overwrite would empty it of Projects
+                code, reply, err = self.call("--out", alias, "--overwrite")
+                self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "OUTPUT_IS_INPUT"), alias)
             code, reply, err = invoke(cli.main, [COMMAND, str(self.temp / "no-such-directory")])
             self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "INPUT_NOT_FOUND"))
         self.assertEqual((self.sources / "alpha.zmx").read_text(encoding="utf-8"), "x")
@@ -314,10 +594,16 @@ class DirectoryImportTests(unittest.TestCase):
             (self.sources / name).unlink()
         for name in ("alpha.seq", "beta.seq", "gamma.seq"):
             (self.sources / name).write_text(SINGLET, encoding="utf-8")
+        self.reports_warnings.stop()  # the installed Engine's reader decides
+        from os_optics.prescription import read_prescription_project
+
         code, reply, err = self.call("--out", self.out)
         self.assertEqual((code, err), (0, ""), err)
         self.assertEqual(reply["counts"]["imported"], 3)
-        # a source read exactly as written leaves the warnings cell empty
+        available = "report" in inspect.signature(read_prescription_project).parameters
+        self.assertEqual((reply["warnings_available"], reply["warning_codes"]), (available, {} if available else None))
+        self.assertEqual({str(row["warnings"]) for row in self.report()["sources"]}, {"[]" if available else "None"})
+        # empty warnings cells: read exactly as written (a reporting reader), or not reported (warnings_available false)
         self.assertEqual((self.out / tool.INDEX_NAME).read_text(encoding="utf-8"),
                          "source,project,warnings\nalpha.seq,alpha.project.json,\nbeta.seq,beta.project.json,\n"
                          "gamma.seq,gamma.project.json,\n")

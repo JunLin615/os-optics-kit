@@ -116,8 +116,8 @@
       "command": "os-optics-kit import-prescription",
       "requires": "os-optics>=0.15,<0.16",
       "path": "skills/import-prescription/SKILL.md",
-      "tokens": 779,
-      "sha256": "893ff0b78121892e698c6a82cf13bea690f728a83aa070f4ea91c80e713b48a7"
+      "tokens": 834,
+      "sha256": "46b3266dfc13523eed7a65ed75572deb3c6221907ae0352e2ee559e1890257f2"
     },
     {
       "name": "measurements",
