@@ -131,6 +131,17 @@
       "sha256": "6c66e2edd54bbc815033e42b1faebfa401880b9f96f299f79517c68b57ffff0e"
     },
     {
+      "name": "modulator",
+      "kind": "tool",
+      "description": "Generic LCOS phase and DMD device profiles as validated os-optics ModulatorModelV1 JSON, and generated drive patterns (blaze, gratings, vortex, lens, checkerboard) wrapped and quantized to levels, written as .npy with SHA-256 and the FILE pattern JSON.",
+      "version": "0.1.0",
+      "command": "os-optics-kit modulator",
+      "requires": "os-optics>=0.15,<0.16",
+      "path": "skills/modulator/SKILL.md",
+      "tokens": 838,
+      "sha256": "5ab65862fd4264d68793791353423168640881f37b8661853511a93eb24a6bdc"
+    },
+    {
       "name": "mtf",
       "kind": "tool",
       "description": "Tangential and sagittal optical MTF of an os-optics imaging analysis per spectral line, with the diffraction limit and geometric MTF, as a CSV, a JSON document and one figure per line; declined curves keep their reason and are never drawn.",
