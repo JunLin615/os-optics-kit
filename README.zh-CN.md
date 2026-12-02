@@ -149,6 +149,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `image` | `os-optics-kit image simulate` | 使用全瞳几何 PSF 对角域图像成像，核算探测器窗内外能量。[使用指南](docs/zh-CN/image-simulation.md) |
 | `mtf` | `os-optics-kit mtf` | 把运行的成像分析中每条谱线的光学 MTF 写成 CSV、JSON 文档和每条谱线一张图，每个值附引擎状态 |
 | `field-points` | `os-optics-kit field-points` | 按视场角、物高或实际像高在 Project 中建立视场点（转动并对准光阑的光源）：主光线落点、主光线角、一阶比较，以及逐谱线 MTF 和视场采样最小值 |
+| `modulator` | `os-optics-kit modulator` | 选用通用 LCOS 相位或 DMD 模板，得到校验过的 `MODULATOR` 模型，并生成驱动图样（闪耀光栅、二值光栅、涡旋、透镜、棋盘格），量化为灰阶后写成带 SHA-256 的 `.npy`。[使用指南](docs/zh-CN/modulator.md) |
 | `run-case` | `os-optics-kit cases` | 查找、复制、运行、核对并修改案例 |
 | `contrib-case` | `os-optics-kit contrib case` | 把完成的设计整理成可直接提交拉取请求的案例 |
 | `contrib-tool` | `os-optics-kit contrib tool` | 把辅助脚本打包为套件命令，附技能说明和测试 |

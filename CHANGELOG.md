@@ -7,6 +7,18 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- `os-optics-kit modulator` prepares spatial light modulators for os-optics `MODULATOR` devices. `profiles` lists
+  vendor-neutral templates (LCOS phase 1920 x 1200 and 1920 x 1080 at 8 um, 4K class 3840 x 2160 at 3.74 um; DMD
+  1920 x 1080 at 7.56 um and at 10.8 um, +/-12 deg about the diagonal) by mechanism, pitch, resolution and the
+  response at or nearest a wavelength, with no engine. `profile NAME` emits one as a `ModulatorModelV1` JSON
+  validated with the engine contract (status `DECLARED`, responses `ASSUMED`, the generic values listed in
+  `assumptions`). `pattern KIND` generates uniform, blaze, binary-grating/stripes, checkerboard, vortex, lens and
+  vortex-blaze patterns for the device grid in the engine convention (row 0 at +Y, column 0 at -X, field times
+  `exp(+i phase)`), wraps them, quantizes them through a LINEAR response or by inverting a TABLE (nearest phase
+  modulo 2 pi, with the error reported), and writes a pickle-free `.npy` with its SHA-256 and the
+  `ModulatorPatternV1` FILE JSON, plus an optional generic 8- or 16-bit grayscale PNG. `profiles` works without
+  the engine; `profile` and `pattern` need an os-optics build with the `MODULATOR` model (within
+  `os-optics>=0.15,<0.16`). Skill `modulator`, `docs/en/modulator.md`.
 - `os-optics-kit import-prescription DIR --out PROJECTS` imports every `.zmx`, `.seq` and `.len` in a directory, one
   Project per source stem, and keeps going when a source is refused: exit 0 is `IMPORTED`, exit 2 is `INCOMPLETE`
   with each refusal's code. It writes `import-index.csv` (`source,project,warnings`: the join between a source and the

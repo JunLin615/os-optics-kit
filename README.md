@@ -159,6 +159,7 @@ Each case holds `project.json` (the Project with its targets), `CASE.md` (for ag
 | `image` | `os-optics-kit image simulate` | Simulate an angular scene with full-pupil geometric PSFs and account for energy inside and outside the detector. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/image-simulation.md) |
 | `mtf` | `os-optics-kit mtf` | Write the optical MTF of a run's imaging analysis per spectral line as a CSV, a JSON document and one figure per line, each value with its engine status |
 | `field-points` | `os-optics-kit field-points` | Build field points of a Project at angles, object heights or real image heights (turned, stop-aimed sources): chief-ray hit, CRA, first-order comparison and per-line MTF with sampled field minima |
+| `modulator` | `os-optics-kit modulator` | Pick a generic LCOS phase or DMD profile as a validated `MODULATOR` model and generate drive patterns (blaze, gratings, vortex, lens, checkerboard), quantized to levels and written as `.npy` with SHA-256. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/modulator.md) |
 | `run-case` | `os-optics-kit cases` | Find, copy, run, check and adapt a case |
 | `contrib-case` | `os-optics-kit contrib case` | Turn a finished design into a pull-request-ready case |
 | `contrib-tool` | `os-optics-kit contrib tool` | Package a helper as a kit command with its skill page and tests |
