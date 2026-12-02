@@ -120,6 +120,17 @@
       "sha256": "46b3266dfc13523eed7a65ed75572deb3c6221907ae0352e2ee559e1890257f2"
     },
     {
+      "name": "infrared-design",
+      "kind": "guide",
+      "description": "Design or review an infrared lens or thermal imager (MWIR/LWIR, mid-wave or long-wave infrared). 红外镜头设计、中波红外、长波红外、热成像、冷光阑、材料通光预算。Use for layout, material choice, throughput, thermal focus or a supplied prescription.",
+      "version": "0.1.0",
+      "command": "none",
+      "requires": "os-optics>=0.15,<0.16",
+      "path": "skills/infrared-design/SKILL.md",
+      "tokens": 673,
+      "sha256": "3ae32f82be45d5e8780acc6146acb4f1998fec6c8aa341888d744e56b267c502"
+    },
+    {
       "name": "measurements",
       "kind": "tool",
       "description": "Subtract backgrounds from detector CSV data, optionally normalize by a reference channel, and fit a straight line with residuals, a plot and a provenance record; the input file is never modified. Use it to analyze a measured response curve.",

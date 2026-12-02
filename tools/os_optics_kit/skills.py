@@ -253,9 +253,19 @@ def skill_names(index):
 
 # --------------------------------------------------------------------------------------------- commands
 
+def _write_skill_text(text):
+    """Pipe the UTF-8 catalog or page intact, including on hosts with a legacy code page."""
+    stream = sys.stdout
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None and not stream.isatty():
+        buffer.write(text.encode("utf-8"))
+    else:
+        stream.write(text)
+
+
 def cmd_list(args):
     index = load_index(args.root)
-    print(json.dumps(index, ensure_ascii=False, separators=(",", ":")))
+    _write_skill_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")) + "\n")
     return EXIT_OK
 
 
@@ -269,7 +279,7 @@ def cmd_show(args):
     pages = sorted(p.name for p in folder.glob("*.md"))
     if page not in pages:
         raise SkillsError("PAGE_UNKNOWN", f"skill {args.name!r} has no page {page!r}", known=pages)
-    sys.stdout.write((folder / page).read_text(encoding="utf-8"))
+    _write_skill_text((folder / page).read_text(encoding="utf-8"))
     return EXIT_OK
 
 

@@ -1,7 +1,7 @@
 # Agent guide
 
 Install `python -m pip install "os-optics[protected]" os-optics-kit` (Python 3.11+).
-Kit 0.5.x requires `os-optics>=0.15,<0.16`. See the
+Requires `os-optics>=0.15,<0.16`. See the
 [os-optics AGENT_GUIDE](https://github.com/JunLin615/os-optics/blob/main/AGENT_GUIDE.md).
 
 ## Load the skills
@@ -12,12 +12,13 @@ os-optics-kit skills show NAME [PAGE]
 os-optics-kit skills install --dest DIR
 ```
 
-Read a skill before its command; `skills show NAME PAGE` prints subpages; `skills install` copies them.
+List/show pipe UTF-8. PAGE selects a subpage.
 
 ## Route by task
 
 | Task | Skill / command |
 | --- | --- |
+| MWIR / LWIR lens design | `skills show infrared-design` |
 | Start from a worked design | `run-case`: `cases list --class lens` (values: `cases vocabulary`), `cases copy NAME --dest .`, `cases verify NAME` |
 | Case images / system view (no browser) | `os-optics view RUN --no-browser --snapshot DIR --views iso`; lens section `--section ALL`; kit checkout: `cases images NAME` |
 | Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]`; a directory: the same command with a directory (`import-index.csv`, report) |

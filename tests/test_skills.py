@@ -99,6 +99,14 @@ class RepositorySkillsTests(unittest.TestCase):
                 self.assertLessEqual(len(entry["description"]), 300)
                 self.assertEqual(fm.parse(text)["version"], entry["version"])
 
+    def test_redirected_skill_discovery_and_page_are_utf8(self):
+        for args in (["list"], ["show", "infrared-design"]):
+            with self.subTest(args=args):
+                raw = io.BytesIO()
+                with io.TextIOWrapper(raw, encoding="ascii") as stream, redirect_stdout(stream):
+                    self.assertEqual(skills.main([*args, "--root", str(ROOT)]), 0)
+                    self.assertIn("红外镜头设计", raw.getvalue().decode("utf-8"))
+
     def test_template_is_well_formed(self):
         self.assertEqual(skills.check_template((ROOT / "templates" / "SKILL.md").read_text(encoding="utf-8")), [])
 
