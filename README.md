@@ -93,7 +93,7 @@ references installed earlier stay installed and untouched. `--dry-run` reports t
 in the destination that differs from every version the kit shipped refuses the install (`DEST_FILE_DIFFERS`)
 unless `--force`; a symbolic link inside `optical-design/` on the way to a planned file is refused.
 
-Kit 0.6.0 and earlier installed one folder per tool and `SKILLS_DIR/skills.json`. `skills install` removes such a
+Kit 0.5.0 and earlier installed one folder per tool and `SKILLS_DIR/skills.json`. `skills install` removes such a
 folder only when every file in it is a file the kit shipped, unmodified, and removes the old `skills.json` once none
 of its folders remains; a folder with a modified or foreign file is kept whole and reported (`legacy_kept`). Inside
 `optical-design/`, files the kit no longer ships are removed when unmodified and otherwise kept and reported.

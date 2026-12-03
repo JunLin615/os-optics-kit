@@ -65,5 +65,5 @@ The same steps on the real collection, with ids and outputs: `workflows/lens-sta
 
 ## Version
 
-0.1.0 (unreleased, after os-optics-kit 0.6.0): first version, verified with os-optics 0.15.0 and
-os-optics-lens built from `main`.
+0.1.0 (os-optics-kit 0.6.0): first version, verified with os-optics 0.15.0 and the source of
+os-optics-lens 0.2.0.

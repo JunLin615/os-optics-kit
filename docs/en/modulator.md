@@ -172,7 +172,7 @@ quantized through, `place` and `set-pattern` refuse the pattern (`RESPONSE_NOT_I
 a measured table:
 
 ```bash
-os-optics-kit modulator place base.json --instance-id SLM --profile lcos-phase-1920x1200-8um   --pattern vortex --charge 5 --response measured_table.json --wavelength-nm 532 --out project.json
+os-optics-kit modulator place base.json --instance-id SLM --profile lcos-phase-1920x1200-8um \n  --pattern vortex --charge 5 --response measured_table.json --wavelength-nm 532 --out project.json
 os-optics project run project.json --out-dir run
 os-optics-kit modulator analyze run --device SLM --fourier-lens-mm 100 --half-extent-mm 0.15
 ```

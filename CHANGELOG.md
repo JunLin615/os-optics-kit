@@ -43,7 +43,7 @@ Kit requires `os-optics>=0.15,<0.16`, verified with os-optics 0.15.0 and catalog
     ones (`kept`). A planned file that differs from every version the kit shipped refuses the install
     (`DEST_FILE_DIFFERS`) unless `--force`; a symbolic link inside `DIR/optical-design/` on the way to a planned
     file refuses it, and so does a `DIR` inside an installed skill folder (`DEST_IS_SKILL_FOLDER`).
-  - Upgrading an install of kit 0.6.0 or earlier: an old per-tool folder `DIR/<name>/` is removed only when every file
+  - Upgrading an install of kit 0.5.0 or earlier: an old per-tool folder `DIR/<name>/` is removed only when every file
     in it is an unmodified kit file (`legacy_removed`), otherwise kept whole (`legacy_kept`, warning
     `LEGACY_SKILL_KEPT`); the old `DIR/skills.json` (schema version 1) is removed once none of the folders it lists
     remains, otherwise kept (`legacy_kept`, warning `LEGACY_INDEX_KEPT`). `--only` on such an install also writes

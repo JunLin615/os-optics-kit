@@ -82,7 +82,7 @@ os-optics-kit skills show tolerance compensation.md       # 参考页的子页�
 不一致，安装会被整体拒绝（`DEST_FILE_DIFFERS`），除非使用 `--force`；若 `optical-design/` 内某个待写入文件的路径
 上有符号链接，安装会被拒绝。
 
-套件 0.6.0 及更早版本为每个工具安装一个文件夹，并写入 `SKILLS_DIR/skills.json`。只有当这样的文件夹中每个文件都是
+套件 0.5.0 及更早版本为每个工具安装一个文件夹，并写入 `SKILLS_DIR/skills.json`。只有当这样的文件夹中每个文件都是
 套件发布且未被修改的文件时，`skills install` 才会删除它；旧的 `skills.json` 在它列出的文件夹都已不存在后删除；含有
 被修改或外来文件的文件夹整体保留并在输出中报告（`legacy_kept`）。在 `optical-design/` 内，套件不再提供的文件未被
 修改时删除，否则保留并报告。
