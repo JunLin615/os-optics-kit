@@ -34,8 +34,8 @@ contract: `to_modulator_model(...)` a `ModulatorModelV1` (`LCOS_PHASE`) for `pla
 through the placed model's own response, so quantize against the table of the model you place
 (`quantization.response_in_model` true), or write `--content PHASE_RAD`. The tables are for normal incidence on the
 modulated axis; oblique-incidence and full Jones results stay inside os-optics-lc. They have `data_kind`
-`INDEPENDENTLY_COMPUTED`: computed for the declared cell, not measured on a product. os-optics-lc is not on PyPI
-yet; install it from GitHub beside os-optics:
+`INDEPENDENTLY_COMPUTED`: computed for the declared cell, not measured on a product. Install os-optics-lc beside
+os-optics, for example from its source repository:
 
 ```bash
 python -m pip install "os-optics-lc @ git+https://github.com/JunLin615/os-optics-lc"

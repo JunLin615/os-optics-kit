@@ -33,9 +33,9 @@ library computes the response; the kit and engine use it as above:
 The handoff tables are for normal incidence on the modulated axis; oblique-incidence and full Jones results stay
 inside os-optics-lc and do not enter a Project run.
 
-os-optics-lc is unreleased: install it from GitHub
-(`python -m pip install "os-optics-lc @ git+https://github.com/JunLin615/os-optics-lc"`) beside os-optics. Its
-guide, with the cell inputs and the handoff conventions:
+Install os-optics-lc beside os-optics, for example from its source repository
+(`python -m pip install "os-optics-lc @ git+https://github.com/JunLin615/os-optics-lc"`). Its guide, with the cell
+inputs and the handoff conventions:
 https://github.com/JunLin615/os-optics-lc#using-with-os-optics
 
 Its tables are `INDEPENDENTLY_COMPUTED` for the declared cell: report them so, not as a measured product response.

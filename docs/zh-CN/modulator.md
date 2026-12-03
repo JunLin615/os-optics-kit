@@ -31,8 +31,8 @@ os-optics-lc 是一个独立的库。它的适配器 `os_optics_lc.engine` 返�
 `to_phase_response(...)` 返回一个 `TabulatedPhaseResponseV1`，用于 `pattern --response FILE`。引擎按所放置
 模型自身的响应读取 `LEVELS` 图样，所以请按要放置的模型中的响应表量化（`quantization.response_in_model` 为 true），
 或写成 `--content PHASE_RAD`。这些响应表对应调制轴方向的正入射；斜入射和完整 Jones 结果只留在 os-optics-lc 内部。
-它们的 `data_kind` 为 `INDEPENDENTLY_COMPUTED`：是对所声明液晶盒的计算结果，不是产品实测值。os-optics-lc 尚未发布到
-PyPI，请从 GitHub 安装到 os-optics 所在的环境：
+它们的 `data_kind` 为 `INDEPENDENTLY_COMPUTED`：是对所声明液晶盒的计算结果，不是产品实测值。请把 os-optics-lc
+安装到 os-optics 所在的环境，例如从其源代码仓库安装：
 
 ```bash
 python -m pip install "os-optics-lc @ git+https://github.com/JunLin615/os-optics-lc"
