@@ -1,6 +1,6 @@
 # os-optics-kit
 
-**Tools, engine-reproducible cases and agent skills for OS Optics.**
+**Tools, engine-reproducible cases and an agent skill for OS Optics.**
 
 English · [简体中文](https://github.com/JunLin615/os-optics-kit/blob/main/README.zh-CN.md)
 
@@ -13,15 +13,16 @@ presentation-grade 3D figures, estimate sensitivity and tolerance, run independe
 parallel worker processes, select catalog parts, analyze detector measurements, measure slanted-edge SFR and prepare
 presentation material; a
 collection of cases, designs
-that rerun on the engine and compare with their recorded outcome; and a vendor-neutral skill page for each tool,
-which any coding agent can load.
+that rerun on the engine and compare with their recorded outcome; and one vendor-neutral agent skill,
+`optical-design`, that any coding agent can load: an entry page that routes to a compact reference for each tool and
+to worked workflows.
 
 | Name | Where | Contents |
 | --- | --- | --- |
 | [`os-optics`](https://pypi.org/project/os-optics/) | PyPI | The engine: optical catalog, simulation, results and 3D view |
-| [`os-optics-kit`](https://pypi.org/project/os-optics-kit/) | PyPI | Tools, cases and agent skills built on the engine |
+| [`os-optics-kit`](https://pypi.org/project/os-optics-kit/) | PyPI | Tools, cases and the agent skill built on the engine |
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | Engine source, tests, documentation and discussions |
-| [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | This repository: tools, cases, skills and contributions |
+| [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | This repository: tools, cases, the agent skill and contributions |
 
 **[Agent guide](https://github.com/JunLin615/os-optics-kit/blob/main/AGENT_GUIDE.md) · [Local viewer](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/viewer.md) · [Design studies](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/workflows.md) · [Zoom studies](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/zoom.md) · [Measurements](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/measurements.md) · [SFR](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/sfr.md) · [Presentation](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/presentation.md) · [External tools](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/interop.md) · [Workflow recipes](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md) · [Contributing](https://github.com/JunLin615/os-optics-kit/blob/main/CONTRIBUTING.md)**
 
@@ -53,12 +54,39 @@ os-optics project run project.json --out-dir run
 os-optics-kit summary run
 ```
 
-`skills list` prints the skill index as compact JSON; `skills install` copies the skill pages into the skills
-directory of your agent host (`SKILLS_DIR`). The cases ship inside the package, so `cases copy` and `cases verify`
-work without a clone; `verify` reruns the case and compares the run status and every target assessment with the
-recorded outcome. `os-optics-kit <command> --help` describes every command.
+`skills list` prints the index of the agent skill and its references as compact JSON; `skills install` installs the
+skill into the skills directory of your agent host (`SKILLS_DIR`, see [Agent skill](#agent-skill)). The cases ship
+inside the package, so `cases copy` and `cases verify` work without a clone; `verify` reruns the case and compares
+the run status and every target assessment with the recorded outcome. `os-optics-kit <command> --help` describes
+every command.
 
 `os-optics-kit import-prescription objective.zmx` uses the Engine installed with the Kit to write `objective.project.json`. The command accepts `.zmx`, `.seq` and `.len` files. Inspect the Project with `os-optics project check objective.project.json`. The [prescription import recipe](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md#import-a-sequential-prescription) covers glass catalogs and tracing the saved design.
+
+## Agent skill
+
+The kit installs as one agent skill, `optical-design`. Its entry page, `SKILL.md`, covers optical design, lens
+design, optical path design and simulation in English and Chinese (镜头设计、光学设计、光路设计、光路仿真), and
+routes the agent to a compact reference for each command and to worked workflows, read only when a task needs them.
+
+```bash
+os-optics-kit skills install --dest SKILLS_DIR --dry-run  # what would be written, upgraded, removed or kept
+os-optics-kit skills install --dest SKILLS_DIR
+os-optics-kit skills show                                 # the entry, SKILL.md
+os-optics-kit skills show sweep                           # one reference, tools/sweep.md
+os-optics-kit skills show tolerance compensation.md       # a page of a reference
+```
+
+`skills install` writes one folder, `SKILLS_DIR/optical-design/`, and nothing else at the top of `SKILLS_DIR`:
+`SKILL.md` (the only file of that name), `commands.md`, the command references under `tools/`, workflows under
+`workflows/`, contribution pages under `contrib/`, domain guides under `guides/`, and `index.json`, which records
+the installed files and their hashes. `--only sweep,plot` installs a subset of the references under the same entry
+(references installed earlier stay); `--dry-run` reports the plan and writes nothing. A file in the destination
+that differs from every version the kit shipped refuses the install (`DEST_FILE_DIFFERS`) unless `--force`.
+
+Kit 0.6.0 and earlier installed one folder per tool and `SKILLS_DIR/skills.json`. `skills install` removes such a
+folder only when every file in it is a file the kit shipped, unmodified, and removes the old `skills.json` once none
+of its folders remains; a folder with a modified or foreign file is kept whole and reported (`legacy_kept`). Inside
+`optical-design/`, files the kit no longer ships are removed when unmodified and otherwise kept and reported.
 
 ## Local live viewer
 
@@ -138,36 +166,44 @@ Each case holds `project.json` (the Project with its targets), `CASE.md` (for ag
 `os-optics-kit cases vocabulary` lists the values. See the
 [case format](https://github.com/JunLin615/os-optics-kit/blob/main/docs/case-format.md).
 
-## Tools and skills
+## Tools and references
 
-| Skill | Command | Use it to |
+| Reference | Command | Use it to |
 | --- | --- | --- |
-| `summary` | `os-optics-kit summary` | Read a saved run into one compact JSON document with an exit code per outcome |
-| `view` | `os-optics-kit view` | Open a read-only local browser viewer for a Project or saved run and follow live updates (no extras) |
-| `edit` | `os-optics-kit edit` | List a Project's objects and apply edits by ID, checked by the engine and written atomically |
-| `sweep` | `os-optics-kit sweep` | Run a parameter grid sweep, every sample saved and counted |
-| `compare` | `os-optics-kit compare` | Compare saved runs or sweep samples by target and plane ID, with freshness |
-| `plot` | `os-optics-kit plot` | Draw sweep curves, heatmaps, power distributions, bar charts and histograms |
-| `report` | `os-optics-kit report` | Assemble a Markdown and JSON report with counts, diagnostics and artifact hashes |
-| `render` | `os-optics-kit render` | Render presentation-grade 3D figures of a run at chosen camera angles, with element framing and a manifest (needs Chrome or Chromium) |
-| `present` | `os-optics-kit present` | Build themed views, plots, comparisons and animations from saved results, with a gallery and bundle |
-| `sensitivity` | `os-optics-kit sensitivity` | Rank design parameters by finite-difference sensitivity at two step sizes |
-| `tolerance` | `os-optics-kit tolerance` | Run a seeded tolerance study under declared distributions |
-| `optimize` | `os-optics-kit optimize` | Refine a Project's parameters within bounds (trf least squares or SLSQP) against objectives and constraints; history, margins and the best feasible Project, re-checked in a fresh session |
-| `study` | `os-optics-kit study` | Run, resume, inspect and aggregate a planned study, serially or in worker processes; plan candidate Projects |
-| `candidates` | `os-optics-kit candidates` | List catalog products that pass explicit filters, sorted by closeness to a value |
-| `measurements` | `os-optics-kit measurements` | Subtract backgrounds, normalize by a reference channel and fit detector CSV data |
-| `sfr` | `os-optics-kit sfr` | Measure slanted-edge SFR (ISO 12233 e-SFR) of an image, optionally beside a design MTF |
-| `image` | `os-optics-kit image simulate` | Simulate an angular scene with full-pupil geometric PSFs and account for energy inside and outside the detector. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/image-simulation.md) |
-| `mtf` | `os-optics-kit mtf` | Write the optical MTF of a run's imaging analysis per spectral line as a CSV, a JSON document and one figure per line, each value with its engine status |
-| `field-points` | `os-optics-kit field-points` | Build field points of a Project at angles, object heights or real image heights (turned, stop-aimed sources): chief-ray hit, CRA, first-order comparison and per-line MTF with sampled field minima |
-| `modulator` | `os-optics-kit modulator` | Pick a generic LCOS phase or DMD profile as a validated `MODULATOR` model and generate drive patterns (blaze, gratings, vortex, lens, checkerboard), quantized to levels and written as `.npy` with SHA-256; place the device in a Project facing its beam and summarize the engine's focal ring, orders or collected power. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/modulator.md) |
-| `run-case` | `os-optics-kit cases` | Find, copy, run, check and adapt a case |
-| `contrib-case` | `os-optics-kit contrib case` | Turn a finished design into a pull-request-ready case |
-| `contrib-tool` | `os-optics-kit contrib tool` | Package a helper as a kit command with its skill page and tests |
+| `tools/summary.md` | `os-optics-kit summary` | Read a saved run into one compact JSON document with an exit code per outcome |
+| `tools/view.md` | `os-optics-kit view` | Open a read-only local browser viewer for a Project or saved run and follow live updates (no extras) |
+| `tools/edit.md` | `os-optics-kit edit` | List a Project's objects and apply edits by ID, checked by the engine and written atomically |
+| `tools/sweep.md` | `os-optics-kit sweep` | Run a parameter grid sweep, every sample saved and counted |
+| `tools/compare.md` | `os-optics-kit compare` | Compare saved runs or sweep samples by target and plane ID, with freshness |
+| `tools/plot.md` | `os-optics-kit plot` | Draw sweep curves, heatmaps, power distributions, bar charts and histograms |
+| `tools/report.md` | `os-optics-kit report` | Assemble a Markdown and JSON report with counts, diagnostics and artifact hashes |
+| `tools/render.md` | `os-optics-kit render` | Render presentation-grade 3D figures of a run at chosen camera angles, with element framing and a manifest (needs Chrome or Chromium) |
+| `tools/present.md` | `os-optics-kit present` | Build themed views, plots, comparisons and animations from saved results, with a gallery and bundle |
+| `tools/sensitivity.md` | `os-optics-kit sensitivity` | Rank design parameters by finite-difference sensitivity at two step sizes |
+| `tools/tolerance.md` | `os-optics-kit tolerance` | Run a seeded tolerance study under declared distributions |
+| `tools/optimize.md` | `os-optics-kit optimize` | Refine a Project's parameters within bounds (trf least squares or SLSQP) against objectives and constraints; history, margins and the best feasible Project, re-checked in a fresh session |
+| `tools/study.md` | `os-optics-kit study` | Run, resume, inspect and aggregate a planned study, serially or in worker processes; plan candidate Projects |
+| `tools/zoom.md` | `os-optics-kit zoom` | Solve two moving groups' positions per focal length with the focus held on a fixed image plane, as named Projects, optionally as a study. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/zoom.md) |
+| `tools/candidates.md` | `os-optics-kit candidates` | List catalog products that pass explicit filters, sorted by closeness to a value |
+| `tools/import-prescription.md` | `os-optics-kit import-prescription` | Convert sequential `.zmx`, `.seq` and `.len` prescriptions, one file or a directory, to native Projects with an index table and a report |
+| `tools/measurements.md` | `os-optics-kit measurements` | Subtract backgrounds, normalize by a reference channel and fit detector CSV data |
+| `tools/sfr.md` | `os-optics-kit sfr` | Measure slanted-edge SFR (ISO 12233 e-SFR) of an image, optionally beside a design MTF |
+| `tools/image.md` | `os-optics-kit image simulate` | Simulate an angular scene with full-pupil geometric PSFs and account for energy inside and outside the detector. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/image-simulation.md) |
+| `tools/mtf.md` | `os-optics-kit mtf` | Write the optical MTF of a run's imaging analysis per spectral line as a CSV, a JSON document and one figure per line, each value with its engine status |
+| `tools/field-points.md` | `os-optics-kit field-points` | Build field points of a Project at angles, object heights or real image heights (turned, stop-aimed sources): chief-ray hit, CRA, first-order comparison and per-line MTF with sampled field minima |
+| `tools/field.md` | `os-optics-kit field` | Read field curvature and distortion of a saved run per field point and wavelength |
+| `tools/fans.md` | `os-optics-kit fans` | Read ray fans of a saved run: transverse and longitudinal aberration and OPD across the pupil per field point and wavelength |
+| `tools/modulator.md` | `os-optics-kit modulator` | Pick a generic LCOS phase or DMD profile as a validated `MODULATOR` model and generate drive patterns (blaze, gratings, vortex, lens, checkerboard), quantized to levels and written as `.npy` with SHA-256; place the device in a Project facing its beam and summarize the engine's focal ring, orders or collected power. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/modulator.md) |
+| `workflows/lens-starting-point.md` | `os-optics-lens` and `os-optics project check` | Start a lens design from a published reference layout, or study one, recording its source and the brief's own targets (needs `os-optics-lens`) |
+| `workflows/run-case.md` | `os-optics-kit cases` | Find, copy, run, check and adapt a case |
+| `contrib/contrib-case.md` | `os-optics-kit contrib case` | Turn a finished design into a pull-request-ready case |
+| `contrib/contrib-tool.md` | `os-optics-kit contrib tool` | Package a helper as a kit command with its reference page and tests |
 
-`os-optics-kit skills show NAME` prints a skill page; [`skills.json`](https://github.com/JunLin615/os-optics-kit/blob/main/skills.json) indexes them. Tools are also
-importable (`import os_optics_kit`), and `python -m os_optics_kit <command>` runs the same commands.
+Each reference lives in the `optical-design` skill under `skills/optical-design/`, and its name is the file stem.
+`os-optics-kit skills show NAME` prints it (`skills show sweep`, `skills show run-case`) and `skills show NAME PAGE`
+one of its pages; [`skills.json`](https://github.com/JunLin615/os-optics-kit/blob/main/skills.json) indexes the
+skill, its references and their files. Tools are also importable (`import os_optics_kit`), and
+`python -m os_optics_kit <command>` runs the same commands.
 
 `sweep`, `sensitivity`, `tolerance` and `study candidates` plan every evaluation before running it, take
 `--workers N` (worker processes; the results equal one worker's), `--resume` and `--plan-only`, and write files that
@@ -185,11 +221,12 @@ What each release changed: [CHANGELOG.md](https://github.com/JunLin615/os-optics
 
 ## Contributing
 
-Cases, tools, skills and documentation are welcome as pull requests. An agent contributes with the user's own
-GitHub account: `os-optics-kit contrib case` and `os-optics-kit contrib tool` verify the contribution and open the
-pull request, or stop at a bundle with the patch to submit later. See [CONTRIBUTING.md](https://github.com/JunLin615/os-optics-kit/blob/main/CONTRIBUTING.md) and
-[contributing with an agent](https://github.com/JunLin615/os-optics-kit/blob/main/docs/contributing-with-an-agent.md). Engine questions and bug reports go to the
-[os-optics issue tracker](https://github.com/JunLin615/os-optics/issues).
+Cases, tools, skill references, domain guides and documentation are welcome as pull requests. An agent contributes
+with the user's own GitHub account: `os-optics-kit contrib case` and `os-optics-kit contrib tool` verify the
+contribution and open the pull request, or stop at a bundle with the patch to submit later. See
+[CONTRIBUTING.md](https://github.com/JunLin615/os-optics-kit/blob/main/CONTRIBUTING.md) and
+[contributing with an agent](https://github.com/JunLin615/os-optics-kit/blob/main/docs/contributing-with-an-agent.md). Engine questions
+and bug reports go to the [os-optics issue tracker](https://github.com/JunLin615/os-optics/issues).
 
 ## License
 

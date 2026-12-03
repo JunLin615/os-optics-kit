@@ -101,7 +101,8 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
 
 ## 手工构造视场点的四个陷阱
 
-技能页面 `skills/field-points/traps.md` 逐条给出症状；Engine 侧的问题见
+参考页 `skills/optical-design/tools/field-points/traps.md`（`os-optics-kit skills show field-points traps.md`）
+逐条给出症状；Engine 侧的问题见
 [os-optics#87](https://github.com/JunLin615/os-optics/issues/87)。
 
 1. **平移而非转动**：运行正常完成，像点仍在轴附近而入射角变化，或出现模型范围提示；没有任何信息说明

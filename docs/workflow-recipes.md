@@ -671,7 +671,7 @@ DIR holds `spec.json` (reruns as is), `history.jsonl` (every engine evaluation, 
 included), `result.json` and, when a candidate is feasible, `best-project.json`. Read
 `status`, then `best.active_constraints`, `best.worst_residual.conditions`,
 `infeasible_reasons` / `closest`, and `verification.reproduction.status`. Guide:
-[Optimization](en/optimize.md); skill pages `skills show optimize spec.md`, `interpret.md`.
+[Optimization](en/optimize.md); reference pages `skills show optimize spec.md`, `interpret.md`.
 
 ## Design workflows
 

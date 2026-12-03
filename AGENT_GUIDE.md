@@ -1,26 +1,24 @@
 # Agent guide
 
 Install `python -m pip install "os-optics[protected]" os-optics-kit` (Python 3.11+).
-Kit 0.5.x requires `os-optics>=0.15,<0.16`. See the
+Kit 0.6.x requires `os-optics>=0.15,<0.16`. See the
 [os-optics AGENT_GUIDE](https://github.com/JunLin615/os-optics/blob/main/AGENT_GUIDE.md).
 
-## Load the skills
+## Load the skill
 
-```bash
-os-optics-kit skills list
-os-optics-kit skills show NAME [PAGE]
-os-optics-kit skills install --dest DIR
-```
-
-Read a skill before its command; `skills show NAME PAGE` prints subpages; `skills install` copies them.
+`os-optics-kit skills install --dest SKILLS_DIR [--only a,b] [--dry-run]` installs one skill,
+`SKILLS_DIR/optical-design/`: `SKILL.md` routes to references (`tools/NAME.md`, `workflows/`, `contrib/`,
+`guides/`); read one before its command. `skills show [NAME [PAGE]]` prints the entry, a reference or a subpage;
+`skills list` the index. Upgrades remove unmodified old per-tool folders and keep edited ones.
 
 ## Route by task
 
-| Task | Skill / command |
+| Task | Reference / command |
 | --- | --- |
 | Start from a worked design | `run-case`: `cases list --class lens` (values: `cases vocabulary`), `cases copy NAME --dest .`, `cases verify NAME` |
 | Case images / system view (no browser) | `os-optics view RUN --no-browser --snapshot DIR --views iso`; lens section `--section ALL`; kit checkout: `cases images NAME` |
-| Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]`; a directory: the same command with a directory (`import-index.csv`, report) |
+| Lens starting point (`os-optics-lens`) | `workflows/lens-starting-point.md`: `os-optics-lens search`, `compare`/`inspect`, `project ID --out P.json`; `os-optics project check P.json` |
+| Import .zmx, .seq or .len | `import-prescription FILE|DIR [--out P.json]` (a directory: `import-index.csv`, report) |
 | Read a run's outcome | `summary RUN` |
 | Live read-only viewer (no extras) | `view PATH` (`--run DIR`, `--evaluate`); follows edits on loopback |
 | Discover IDs, units, axes; edit by ID | `edit P.json --describe --ids ID`; `edit P.json --edits OPS.json --out NEW.json --run RUN` |
@@ -28,13 +26,10 @@ Read a skill before its command; `skills show NAME PAGE` prints subpages; `skill
 | Explain what an edit changed | `compare RUN_A RUN_B --project CURRENT.json --out CMP` |
 | Plots and a report | `plot sweep STUDY --y target:ID`; `report STUDY --project CURRENT.json` |
 | Presentation-grade 3D figures (Chrome) | `render RUN --out FIGURES --camera 55,22 --background transparent` |
-| Presentation material | `present` skill: `present init RUN STUDY --out DIR`; `present build DIR/presentation.json` |
-| Restyle; compare saved runs | `present build DIR/presentation.json --set theme.language=zh-CN`; `present init RUN_A RUN_B --labels A,B --out DIR` |
-| Gallery or bundle handoff | `present list DIR`; `present bundle DIR --out X.zip --only ID,...` |
-| Orbit, detail move, sample playback | `present init ... --animate`; fields: `present settings` |
-| Sensitivity, tolerance, optimization | `sensitivity SPEC.json --out DIR`; `tolerance SPEC.json --out DIR`; `optimize SPEC.json --out DIR` |
+| Presentation material | `present init RUN STUDY --out DIR` (`RUN_A RUN_B --labels A,B`, `--animate`); `present build DIR/presentation.json [--set theme.language=zh-CN]`; `present list DIR`; `present bundle DIR --out X.zip`; `present settings` |
+| Sensitivity, tolerance, optimization | `sensitivity`, `tolerance` or `optimize` `SPEC.json --out DIR` |
 | Zoom positions, fixed image plane | `zoom SPEC.json --out DIR [--study]` |
-| Parallel, resumable runs | `study` skill: `sweep SPEC.json --out S --workers 4`; `study run S --resume`; `study candidates P1.json P2.json --out C` |
+| Parallel, resumable runs | `sweep SPEC.json --out S --workers 4`; `study run S --resume`; `study candidates P1.json P2.json --out C` |
 | Catalog parts | `candidates --category ... --wavelength-nm ...` |
 | Detector CSV data | `measurements DATA.csv --x ... --signal ... --out DIR` |
 | Slanted-edge SFR vs design MTF | `sfr IMG --roi X,Y,W,H --out DIR`; `--design imaging.json --pixel-pitch-um P` |
@@ -43,15 +38,14 @@ Read a skill before its command; `skills show NAME PAGE` prints subpages; `skill
 | Field points, CRA, MTF | `field-points P.json --plane ID --angles-deg 0,5 --out DIR` |
 
 Prefix commands with `os-optics-kit`, `--help` for options.
-`render`/`present` need `os-optics-kit[render]` and Chrome; case images do not.
+`render`/`present` need `os-optics-kit[render]` and Chrome.
 [Workflow recipes](docs/workflow-recipes.md) list specs, outputs and errors.
 
 ## What the outputs state
 
-A run states separate facts: `outcome.execution` (`COMPLETED`, or `PARTIAL` with the budgets it
-reached), each quantity's state (a `BOUNDED` quantity is an interval), each target's assessment
-(`MET`, `UNMET`, `INDETERMINATE`, `NOT_APPLICABLE`) and `integrity` (whether its files match their
-hashes). A Project without targets assesses no requirement.
+A run states separate facts: `outcome.execution` (`COMPLETED`, or `PARTIAL` with the budgets it reached), each
+quantity's state (a `BOUNDED` quantity is an interval), each target's assessment (`MET`, `UNMET`, `INDETERMINATE`,
+`NOT_APPLICABLE`) and `integrity` (files match their hashes). A Project without targets assesses no requirement.
 
 A sample's class (`PASS`, `FAIL`, `OUT_OF_MODEL`, `UNKNOWN`, `NOT_APPLICABLE`, `ERROR`) follows
 its selected targets' assessments; a `PARTIAL` run did not complete and is never `PASS` or
@@ -75,10 +69,10 @@ Establish wavelength (nm), power (W), Gaussian 1/e² intensity radius and positi
 poses and the user's actual target bounds. Coordinates are right-handed; quaternions are
 `[w, x, y, z]`. Read `local_axes` before moving along a local axis.
 
-Inputs are never modified; an existing output is refused (`OUTPUT_EXISTS`) unless `--overwrite`.
-Invalid edits fail atomically; identical `edit` returns `already_applied`; `--expect-base-hash` guards the base.
-`max_evaluations` caps runs; Project budget caps each run. Size `--workers N` from a pilot (`skills show study recipe.md`),
-with `--time-limit-s` / `--max-memory-mib` and workers x threads <= CPUs.
+Inputs are never modified; an existing output is refused (`OUTPUT_EXISTS`) unless `--overwrite`. Invalid edits fail
+atomically; identical `edit` returns `already_applied`; `--expect-base-hash` guards the base. `max_evaluations` caps
+runs; Project budget caps each run. Size `--workers N` from a pilot (`skills show study recipe.md`); workers x
+threads <= CPUs.
 
 ## Contribute a case
 

@@ -21,6 +21,22 @@ out in a file (outside `tests/`, `scripts/` and `CHANGELOG.md`) differs from `en
 A kit release supports one engine minor series. When a new engine minor is released, a reviewed pull request moves
 the range, the verified version and, if the cases need it, the catalog snapshot; then the kit gets a new release.
 
+### Development and release tracks
+
+Development and release are separate tracks.
+
+- **Development** aligns GitHub `main` with `main`. Kit, Engine and, for the workflows that use it, Lens
+  (`os-optics-lens`) are built from their `origin/main` source in isolated environments; the CI engine job builds
+  Engine `main` for every pull request and runs the lens starting-point workflow on Lens `main` ([In CI](#in-ci)). When catalog data is needed, a development check
+  uses a catalog fixture from the Engine checkout or the pinned snapshot of `baseline.json` (below). A development
+  check never pins or downgrades a package to a published PyPI version to pass, and never takes the live online
+  catalog as its acceptance baseline.
+- **Release**: the PyPI packages, the official website and the online catalog form their own coordinated release
+  and deployment track, run by the maintainers. `os-optics-lens` 0.1.0 is on PyPI as its own release; the Kit does
+  not depend on it. The runner's PyPI modes (the verified engine, `--engine VERSION`, `--engine latest`), the
+  release-baseline path of CI and the scheduled release candidate check published packages for that track; see
+  [Merge features and publish a release](#merge-features-and-publish-a-release).
+
 ## Deterministic catalog snapshot
 
 Cases and catalog tests never use "whatever release is current". The runner prepares the snapshot in
@@ -144,7 +160,10 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
   the installed commands. For each archive, pip selects the Engine from the Kit's dependency metadata.
   The alignment runner uses `--engine VERSION` with the catalog snapshot and `--skip cases-verify`. The step
   "Installed engine" writes the selected version, wheel and SHA-256 to the job summary and checks them against
-  the selected wheel. Then it verifies the cases in one step,
+  the selected wheel. The step "Lens starting-point workflow on os-optics-lens main" builds a wheel from Lens `main`,
+  installs it into the runner's environment, records the Lens commit and wheel SHA-256 in the job summary and runs
+  `scripts/lens_workflow_smoke.py` (the worked example of `workflows/lens-starting-point.md`); a moved collection fact
+  fails it by name. Then it verifies the cases in one step,
   `os-optics-kit cases verify ... --jobs 4`, with the runner's environment and catalog store. The step writes
   `cases-verify.json` and one summary line (cases and MATCH/MISMATCH/ERROR counts, or why nothing was verified); any
   case that is not MATCH fails the job. The step fails on a non-zero `cases verify` exit code and also when the exit
@@ -203,7 +222,7 @@ A Kit release supports one Engine minor. Feature PRs can merge into both reposit
 | --- | --- | --- |
 | Engine requirement | `pyproject.toml` (the `os-optics` dependency), `tools/os_optics_kit/_engine.py` (`ENGINE_REQUIREMENT`), `baseline.json` (`engine.requirement`, `engine.verified_version`) | `check_repo.py` (`baseline`) |
 | Kit version | `tools/os_optics_kit/_version.py`, `baseline.json` `kit_version`, a new `CHANGELOG.md` section, `cases.json` and `skills.json` (`cases index --write`, `skills index --write`) | `check_repo.py` (`baseline`, `changelog`), `cases index --check`, `skills index --check` |
-| Skill pages | the `requires:` line of every skill that needs the engine, and `templates/SKILL.md` | `skills index --check`, `check_repo.py` (`ranges`) |
+| Skill references | the `requires:` line of every reference page under `skills/optical-design/` that needs the engine, and `templates/reference.md` | `skills index --check`, `check_repo.py` (`ranges`) |
 | Ranges written out | recovery messages, docstrings, guides, the engine line of the case requirement files | `check_repo.py` (`ranges`) |
 | Exact pins | documents and case requirement files that pin `os-optics==` or `os-optics-kit==` | `check_repo.py` (`pins`) |
 | Cases | each case's `CASE.md` (`engine`, the baseline sentence), `expected.json`, the verified-with lines of its READMEs, recorded data that names the engine build, images whose outcome changed | `cases verify --all` |

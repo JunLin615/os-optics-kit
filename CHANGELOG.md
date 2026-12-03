@@ -7,6 +7,33 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- The kit is one agent skill, `optical-design` (#62). `skills/optical-design/SKILL.md` is a vendor-neutral English
+  and Chinese entry (镜头设计、光学设计、光路设计、光路仿真) that routes to compact references: `commands.md`, one
+  command reference per tool under `tools/` (the former `skills/<name>/SKILL.md` with their subpages), workflows
+  under `workflows/`, the contribution pages under `contrib/` and domain guides under `guides/`. Every tool page,
+  subpage and CLI behaviour is kept; the wheel holds one `SKILL.md`.
+  - Breaking: `skills.json` and `skills list` have `schema_version` 2 with `skill` (the entry), `references` (name,
+    kind, description, version, command, requires, path, pages, tokens, sha256) and `files`; the `skills` array is
+    gone, so scripts that read `skills list` `.skills` read `.references` instead.
+  - `skills show` prints the entry, `skills show NAME [PAGE]` a reference or its subpage
+    (`skills show tolerance compensation.md` still works), `skills show PATH` an indexed file such as `commands.md`.
+  - `skills install --dest DIR` writes only `DIR/optical-design/` with `index.json` (the installed references and
+    file hashes, `installed_by`); `--only` installs a subset of references under the same entry and keeps those
+    installed before; `--dry-run` prints the plan (status `PLANNED`) and writes nothing. An upgrade replaces files
+    the kit shipped, removes unmodified files it no longer ships and keeps modified or foreign ones (`kept`); a
+    file that differs from every shipped version refuses the install (`DEST_FILE_DIFFERS`) unless `--force`.
+  - Upgrading an install of kit 0.6.0 or earlier: an old per-tool folder `DIR/<name>/` is removed only when every file
+    in it is an unmodified kit file (`legacy_removed`), otherwise kept whole (`legacy_kept`, warning
+    `LEGACY_SKILL_KEPT`); the old `DIR/skills.json` is removed once none of the folders it lists remains. The hashes
+    of every shipped version live in `os_optics_kit/skill_history.json`.
+  - `skills index --check` also checks the single `SKILL.md`, the entry's front matter and triggers, entry-relative
+    links and that every page is reachable from the entry. `templates/SKILL.md` is now `templates/reference.md`;
+    `contrib tool` writes `skills/optical-design/tools/<name>.md` and adds its line to `commands.md`.
+- Workflow `lens-starting-point` (#46): start a lens design from a published reference layout, or study one, with
+  `os-optics-lens` (`search`, `compare`/`inspect`, `project ID --out P.json`), then `os-optics project check` and a
+  baseline run; records the source record and revision and never claims the brief's targets without a run that
+  assesses them. Needs `os-optics-lens`.
+
 - `os-optics-kit modulator` prepares spatial light modulators for os-optics `MODULATOR` devices. `profiles` lists
   vendor-neutral templates (LCOS phase 1920 x 1200 and 1920 x 1080 at 8 um, 4K class 3840 x 2160 at 3.74 um; DMD
   1920 x 1080 at 7.56 um and at 10.8 um, +/-12 deg about the diagonal) by mechanism, pitch, resolution and the
