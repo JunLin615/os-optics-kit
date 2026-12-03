@@ -32,7 +32,8 @@ kind: tool
   `--position X,Y,Z`, `--quaternion` or `--face-beam DX,DY,DZ --aoi-deg A --tilt-axis-deg T`,
   `--pattern KIND` + pattern options, `--pattern-file`, `--out`.
 - `set-pattern PROJECT --instance-id ID --pattern KIND ...`.
-- `analyze RUN --device ID (--fourier-lens-mm F | --orders PX,PY | --collection OBS | --request R.json)`.
+- `analyze RUN --device ID (--fourier-lens-mm F | --orders PX,PY [--max-order N|P,Q] | --collection OBS |
+  --request R.json)`.
 
 ## Outputs
 

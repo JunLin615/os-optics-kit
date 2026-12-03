@@ -138,8 +138,8 @@
       "command": "os-optics-kit modulator",
       "requires": "os-optics>=0.15,<0.16",
       "path": "skills/modulator/SKILL.md",
-      "tokens": 868,
-      "sha256": "1ade4f9c403cee3a2e1d6098fdd6d7c161b0468a2ba7f209908dc5f3712f465f"
+      "tokens": 874,
+      "sha256": "06ec67b764081917e17dc674bf5935f7c34c3f57466068af46b8bc2f40c114f1"
     },
     {
       "name": "mtf",

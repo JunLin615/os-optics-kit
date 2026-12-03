@@ -154,7 +154,7 @@ Project 之后才替换旧文件：被拒绝的编辑不改动任何文件。即
 
 ```bash
 os-optics-kit modulator analyze run --device SLM --fourier-lens-mm 100 --half-extent-mm 0.15
-os-optics-kit modulator analyze run --device DMD --orders 8,1 --max-order 40 --top 5
+os-optics-kit modulator analyze run --device DMD --orders 8,1 --max-order 40,6 --top 5
 os-optics-kit modulator analyze run --device DMD --collection C --out collection.json
 ```
 
@@ -163,7 +163,10 @@ os-optics-kit modulator analyze run --device DMD --collection C --out collection
 
 - `--fourier-lens-mm F`（`FOURIER_LENS`）：理想透镜后焦面上的场，在 `±--half-extent-mm` 范围内取 `--samples`
   个点；
-- `--orders PX,PY`（`ORDERS`）：以像素计周期的图样的衍射级次，直到 `--max-order`；
+- `--orders PX,PY`（`ORDERS`）：以像素计周期的图样的衍射级次，直到 `--max-order`（`N` 表示两个轴相同，`P,Q` 分轴
+  给出；默认 3）。级次表的方向格点过多时引擎拒绝（`MODULATOR_FIELD_GRID_TOO_LARGE`），所以每个轴只取所需的级次：
+  周期为 P 的轴上，相邻级次相隔 λ/(P·间距)。`dmd-diffraction-orders` 的 8 列条纹用 `--max-order 40,6`：
+  两个轴共用一个足以包含 p = 32 的上限会被拒绝（`--max-order 40`），更小的上限又会漏掉最强级次 (32, −4)；
 - `--collection OBS`（`COLLECTION`）：通过运行中某个平面有效区域的功率；
 - `--request R.json`：任意引擎请求；以上都不给时为器件平面。
 

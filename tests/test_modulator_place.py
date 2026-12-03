@@ -6,10 +6,12 @@ MODULATOR model (os-optics 0.15)."""
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import math
 from pathlib import Path
+import shlex
 import shutil
 import unittest
 
@@ -20,6 +22,7 @@ from tests.workflow_fixtures import TempDir, invoke, requires_engine, requires_n
 
 ROOT = Path(__file__).resolve().parents[1]
 SLM_CASE = ROOT / "cases" / "slm-vortex-fourier"
+DMD_CASE = ROOT / "cases" / "dmd-diffraction-orders"
 DMD_PROFILE = "dmd-1920x1080-7.56um"
 LCOS_PROFILE = "lcos-phase-1920x1200-8um"
 
@@ -108,6 +111,112 @@ class PatternsFileTests(unittest.TestCase):
         self.assertIn("declares none", self.problems()[0][1])
         self.document["components"] = [c for c in self.document["components"] if c["instance_id"] != "SLM"]
         self.assertEqual(self.problems(), [])
+
+
+ANALYZE = "os-optics-kit modulator analyze "
+#: where commands are documented: the guides, the cases, the skills and the top-level pages
+DOCUMENTED = ("docs", "cases", "skills", "README.md", "README.zh-CN.md", "AGENT_GUIDE.md")
+
+
+def documented_analyze_commands():
+    """Every ``os-optics-kit modulator analyze`` command line of the Markdown pages: (page, argv after the tool)."""
+    commands = []
+    for entry in DOCUMENTED:
+        path = ROOT / entry
+        for page in sorted(path.rglob("*.md")) if path.is_dir() else [path]:
+            for line in page.read_text(encoding="utf-8").splitlines():
+                if line.strip().startswith(ANALYZE):
+                    argv = shlex.split(line.strip()[len("os-optics-kit modulator "):], comments=True)
+                    commands.append((page.relative_to(ROOT).as_posix(), argv))
+    return commands
+
+
+def analysis_request_of(argv):
+    """The engine request ``modulator analyze`` sends for ``argv`` (the CLI parser and request mapping)."""
+    return M._analysis_request(M.build_parser().parse_args(argv))
+
+
+def case_orders_request():
+    """The ``ORDERS`` request of the case's check_orders.py, read from its source (no NumPy or engine needed)."""
+    tree = ast.parse((DMD_CASE / "check_orders.py").read_text(encoding="utf-8"))
+    constants: dict = {}
+
+    class Constants(ast.NodeTransformer):
+        def visit_Name(self, node):
+            return ast.copy_location(ast.Constant(constants[node.id]), node)
+
+    for node in tree.body:
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
+            continue
+        target = node.targets[0]
+        if isinstance(target, ast.Name) and target.id == "ORDERS":
+            return ast.literal_eval(Constants().visit(node.value))
+        try:
+            value = ast.literal_eval(node.value)
+        except (ValueError, TypeError, SyntaxError):
+            continue
+        if isinstance(target, ast.Name):
+            constants[target.id] = value
+        elif isinstance(target, ast.Tuple) and all(isinstance(e, ast.Name) for e in target.elts):
+            constants.update(zip((e.id for e in target.elts), value))
+    raise AssertionError("check_orders.py defines no ORDERS request")
+
+
+def case_analyze_commands():
+    """The documented commands of the DMD case: its own pages', and the guides' order analysis of a DMD."""
+    return [(page, argv) for page, argv in documented_analyze_commands()
+            if page.startswith("cases/dmd-diffraction-orders/") or ("--orders" in argv and "DMD" in argv)]
+
+
+class AnalyzeMaxOrderTests(unittest.TestCase):
+    """``--max-order`` is N or P,Q, mapped to the engine ORDERS request's ``max_order`` (one value or [p, q])."""
+
+    def request(self, *extra):
+        return analysis_request_of(["analyze", "run", "--device", "DMD", "--orders", "8,1", *extra])
+
+    def test_one_value_or_a_pair(self):
+        self.assertEqual(self.request(), {"output": {"kind": "ORDERS", "period_px": [8, 1], "max_order": 3}})
+        self.assertEqual(self.request("--max-order", "40")["output"]["max_order"], 40)
+        self.assertEqual(self.request("--max-order", "0")["output"]["max_order"], 0)
+        self.assertEqual(self.request("--max-order", "40,6"),
+                         {"output": {"kind": "ORDERS", "period_px": [8, 1], "max_order": [40, 6]}})
+        self.assertEqual(self.request("--max-order", " 40, 6 ")["output"]["max_order"], [40, 6])
+        self.assertEqual(self.request("--max-order", "40,6", "--wavelength-nm", "532"),
+                         {"output": {"kind": "ORDERS", "period_px": [8, 1], "max_order": [40, 6]},
+                          "wavelength_nm": 532.0})
+
+    def test_bad_input_is_refused(self):
+        for text in ("40,x", "1,2,3", "-1", "4,-1", "1.5", "", ",", "40,", "a"):
+            code, document, err = invoke(M.main, ["analyze", "run", "--device", "DMD", "--orders", "8,1",
+                                                  "--max-order", text])
+            self.assertEqual((code, document), (4, None), text)
+            error = json.loads(err)["error"]
+            self.assertEqual(error["code"], "BAD_ARGUMENT", text)
+            self.assertIn("--max-order", error["message"])
+            self.assertIn("N or P,Q", error["message"])
+
+
+class DocumentedAnalyzeCommandTests(unittest.TestCase):
+    """Every documented ``modulator analyze`` command parses; the DMD case's commands send its check's request."""
+
+    def test_every_documented_command_parses(self):
+        commands = documented_analyze_commands()
+        self.assertGreaterEqual(len(commands), 6)
+        for page, argv in commands:
+            with self.subTest(page=page, command=" ".join(argv)):
+                analysis_request_of(argv)
+
+    def test_the_case_commands_send_the_request_of_check_orders(self):
+        expected = case_orders_request()
+        self.assertEqual(expected, {"output": {"kind": "ORDERS", "period_px": [8, 1], "max_order": [40, 6]}})
+        commands = case_analyze_commands()
+        self.assertEqual(sorted({page for page, _argv in commands}),
+                         ["cases/dmd-diffraction-orders/CASE.md", "cases/dmd-diffraction-orders/README.md",
+                          "cases/dmd-diffraction-orders/README.zh-CN.md", "docs/en/modulator.md",
+                          "docs/zh-CN/modulator.md"])
+        for page, argv in commands:
+            with self.subTest(page=page, command=" ".join(argv)):
+                self.assertEqual(analysis_request_of(argv), expected)
 
 
 @requires_numpy
@@ -343,6 +452,34 @@ class CasePatternsAndAnalyzeTests(unittest.TestCase):
             self.assertEqual([d["field"] for d in entry["differences"]], ["patterns.slm-vortex.npy"])
             self.assertIn("ulp", entry["differences"][0]["reason"])
             self.assertFalse((tmp / "runs" / "slm-vortex-fourier" / "run").exists())
+
+
+@requires_engine
+class DmdCaseDocumentedAnalyzeTests(unittest.TestCase):
+    def test_documented_order_analysis_runs_on_the_case_run(self):
+        """The documented commands run on a run of the case and give its strongest orders (check_orders.py's
+        reference: (32, -4) 0.20720, the engine 0.20716); one bound for both axes is refused."""
+        with TempDir() as tmp:
+            _entries, differences = C.materialize_patterns(DMD_CASE, tmp / "p")
+            self.assertEqual(differences, [])
+            run = tmp / "run"
+            code, _summary, stderr = C.run_project(DMD_CASE / "project.json", run, None, pattern_dir=tmp / "p")
+            self.assertIn(code, (0, 1, 2, 3), stderr)
+            for argv in sorted({tuple(argv) for _page, argv in case_analyze_commands()}):
+                self.assertEqual(argv[:2], ("analyze", "run"))
+                with self.subTest(command=" ".join(argv)):
+                    code, document, err = invoke(M.main, ["analyze", str(run), *argv[2:]])
+                    self.assertEqual((code, document["status"]), (0, "COMPLETED"), err)
+                    summary = document["summary"]
+                    self.assertEqual((summary["output"], summary["model_scope"]),
+                                     ("ORDERS", {"state": "IN_MODEL_SCOPE"}))
+                    orders = {(o["p"], o["q"]): o["relative_power"] for o in summary["orders"]}
+                    self.assertEqual((summary["orders"][0]["p"], summary["orders"][0]["q"]), (32, -4))
+                    self.assertAlmostEqual(orders[(32, -4)], 0.20716, delta=5e-5)
+                    self.assertAlmostEqual(orders[(33, -4)], 0.08998, delta=5e-5)
+            code, _document, err = invoke(M.main, ["analyze", str(run), "--device", "DMD", "--orders", "8,1",
+                                                   "--max-order", "40"])
+            self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "MODULATOR_FIELD_GRID_TOO_LARGE"))
 
 
 if __name__ == "__main__":

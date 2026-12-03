@@ -31,6 +31,11 @@ that are not in a release yet come first, under "Unreleased".
   the focal-plane peak and ring diameter, the strongest orders, or the collected power, with bounded powers and
   their reasons, and the model scope (`OUT_OF_MODEL_SCOPE` reasons and failed validity checks). Grating and stripe
   angles that are multiples of 90 deg turn the lattice exactly. Skill `modulator` 0.2.0.
+- `modulator analyze --max-order` takes `N` or `P,Q` per axis, as the engine's `ORDERS` request takes `max_order`;
+  bad input is `BAD_ARGUMENT`. The documented order analysis of `dmd-diffraction-orders` is now `--orders 8,1
+  --max-order 40,6`, the request `check_orders.py` sends (strongest order (32, -4) at 0.20716; the case also checks (33, -4) at 0.08998):
+  `--max-order 40` was refused (`MODULATOR_FIELD_GRID_TOO_LARGE`) and one bound small enough to run missed (32, -4).
+  A test parses every documented `modulator analyze` command and runs the case's commands on a run of the case.
 - Cases can bind modulator pattern files without committing them. `patterns.json` holds each file's recipe;
   `cases patterns NAME --dest DIR` writes the files. `cases verify` and `cases images` regenerate them (a catalog
   product's model from the case's `--catalog`), and

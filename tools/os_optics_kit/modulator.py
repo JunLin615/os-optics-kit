@@ -9,8 +9,8 @@ usage:
                                 [--position X,Y,Z] [--quaternion W,X,Y,Z | --face-beam DX,DY,DZ [--aoi-deg A]
                                 [--tilt-axis-deg T]] [--reflectance R] [--pattern KIND [options]] [--out NEW.json]
   os-optics-kit modulator set-pattern PROJECT --instance-id ID --pattern KIND [options] [--out NEW.json]
-  os-optics-kit modulator analyze RUN --device ID [--request R.json | --fourier-lens-mm F | --orders PX,PY |
-                                  --collection OBS] [--out ANALYSIS.json]
+  os-optics-kit modulator analyze RUN --device ID [--request R.json | --fourier-lens-mm F |
+                                  --orders PX,PY [--max-order N|P,Q] | --collection OBS] [--out ANALYSIS.json]
 
 Profiles are vendor-neutral device templates (an LCOS phase modulator or a DMD of a common pixel grid). ``profile``
 emits the template as an os-optics ``ModulatorModelV1`` JSON, validated with the installed engine's contract, with
@@ -58,7 +58,10 @@ generate the ``.npy`` beside the output Project and bind it (``FILE`` + SHA-256)
 value; without ``--pattern`` the device shows phase 0 / every mirror on. ``set-pattern`` changes the pattern of a
 placed device (engine ``set_value``). ``analyze`` runs the engine's ``results modulator`` analysis of a run and
 summarizes it: the power basis, incident and delivered power, the focal-plane peak and ring diameter, the strongest
-orders or the collected power.
+orders or the collected power. ``--max-order`` is one largest order for both axes or ``P,Q`` per axis (columns, rows):
+the engine refuses an order table of too many direction bins (``MODULATOR_FIELD_GRID_TOO_LARGE``), so bound each
+axis by the orders it needs: orders along an axis of period P are lambda / (P pitch) apart, and 8-column stripes take
+``--orders 8,1 --max-order 40,6``.
 
 Exit codes: 0 COMPLETED / EDITED, 2 INCOMPLETE (an analysis a budget stopped), 4 refused (``PROFILE_UNKNOWN``, ``PATTERN_KIND_UNSUPPORTED``, ``PARAMETER_MISSING``,
 ``RESPONSE_NOT_AT_WAVELENGTH``, ``OUTPUT_EXISTS``, ``ENGINE_FEATURE_UNAVAILABLE``, ...).
@@ -822,6 +825,22 @@ def _pair_int(text: str) -> tuple:
     return _numbers(text, 2, int)
 
 
+def _max_order(text: str) -> int | list[int]:
+    """``--max-order``: ``N`` (the same largest order along both axes) or ``P,Q`` (columns, rows), as the engine's
+    ``ORDERS`` request takes ``max_order`` (one value or ``[p, q]``; the engine bounds it)."""
+    import argparse
+
+    parts = text.split(",")
+    try:
+        values = [int(part.strip()) for part in parts]
+    except ValueError:
+        values = []
+    if len(parts) not in (1, 2) or len(values) != len(parts) or min(values, default=-1) < 0:
+        raise argparse.ArgumentTypeError(f"expected N or P,Q (non-negative integers: the largest |p| and |q|), "
+                                         f"got {text!r}")
+    return values[0] if len(values) == 1 else values
+
+
 def _pattern_options(parser) -> None:
     """The pattern options shared by ``pattern``, ``place`` and ``set-pattern``."""
     parser.add_argument("--value", type=float, help="uniform: phase in rad (LCOS) or 0/1 (DMD)")
@@ -951,7 +970,8 @@ def build_parser():
     what.add_argument("--collection", help="COLLECTION: an observation id of the run")
     analysis.add_argument("--half-extent-mm", type=float, default=0.5, help="FOURIER_LENS half width (default 0.5)")
     analysis.add_argument("--samples", type=int, default=201, help="FOURIER_LENS points per axis (default 201)")
-    analysis.add_argument("--max-order", type=int, default=3, help="ORDERS largest |p|, |q| (default 3)")
+    analysis.add_argument("--max-order", type=_max_order, default=3,
+                          help="ORDERS largest |p| and |q|: N, or P,Q per axis (default 3)")
     analysis.add_argument("--wavelength-nm", type=float, help="the wavelength analysed (default: the only one)")
     analysis.add_argument("--top", type=int, default=TOP_ORDERS_DEFAULT, help="orders listed (default 10)")
     analysis.add_argument("--out", type=Path, help="also write the engine's analysis document here")
