@@ -1,0 +1,210 @@
+{
+  "components": [
+    {
+      "custom_part": {
+        "custom_part_key": "declared-532nm-tem00",
+        "description": "532 nm TEM00 source"
+      },
+      "instance_id": "LASER",
+      "nominal_pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          100.0
+        ],
+        "quaternion_wxyz": [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "optical_role": "source",
+      "retained_dofs": [],
+      "selected_parameters": [],
+      "source_model": {
+        "m2": 1.0,
+        "model_kind": "GAUSSIAN_BEAM",
+        "polarization": {
+          "angle_deg": 0.0,
+          "kind": "LINEAR"
+        },
+        "power_w": 0.001,
+        "waist_position_mm": 100.0,
+        "waist_radius_mm": 0.5,
+        "wavelength_nm": 532.0
+      }
+    },
+    {
+      "custom_part": {
+        "custom_part_key": "lcos",
+        "description": "Reflective LCOS phase modulator, 1920 x 1200 pixels, 8 um pitch (native component modulator.lcos_phase)"
+      },
+      "instance_id": "SLM",
+      "modulator_pattern": {
+        "content": "LEVELS",
+        "file_name": "slm-vortex.npy",
+        "kind": "FILE",
+        "sha256": "c05faf45347776055ec961a5054e9eae4c320f0cc5797b785fc53615d4f6add8"
+      },
+      "nominal_pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "optical_model_id": "lcos",
+      "optical_role": "other_optical",
+      "retained_dofs": [],
+      "selected_parameters": []
+    }
+  ],
+  "design_intent": "OPTICAL_SYSTEM",
+  "environment": {
+    "air_model": "EDLEN_1953_OPTICSTUDIO",
+    "pressure_pa": "0",
+    "temperature_c": "20"
+  },
+  "materials": [],
+  "observations": [
+    {
+      "absorbing": false,
+      "aperture": {
+        "center_offset_mm": [
+          0.0,
+          0.0
+        ],
+        "obstruction_radius_mm": 0.0,
+        "radius_mm": 25.0,
+        "shape": "circle"
+      },
+      "medium": "air",
+      "observation_id": "OUT",
+      "pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          150.0
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  ],
+  "optical_models": [
+    {
+      "design_geometry": {
+        "center_mm": [
+          "0",
+          "0",
+          "-1"
+        ],
+        "half_extents_mm": [
+          "7.68",
+          "4.8",
+          "1"
+        ],
+        "kind": "BOX",
+        "status": "NOMINAL"
+      },
+      "display_name": "Reflective LCOS phase modulator, 1920 x 1200 pixels, 8 um pitch",
+      "frame": {
+        "nominal_propagation": "REFLECTED_ABOUT_+Z",
+        "optical_axis": "+Z",
+        "origin": "REFLECTING_FACE_CENTER",
+        "reference_axis": "FACE_NORMAL",
+        "symmetry": "NONE"
+      },
+      "model": {
+        "edge_half_widths_mm": [
+          "7.68",
+          "4.8"
+        ],
+        "fill_factor": "0.9555",
+        "mechanism": "LCOS_PHASE",
+        "model_kind": "MODULATOR",
+        "model_version": "1",
+        "modulated_polarization_angle_deg": "0",
+        "phase_responses": [
+          {
+            "data_kind": "ASSUMED",
+            "kind": "LINEAR",
+            "levels": 256,
+            "source": "os-optics-kit generic template: a 2 pi calibration over 256 levels assumed, not measured",
+            "stroke_rad": "6.283185307179586",
+            "wavelength_nm": "450"
+          },
+          {
+            "data_kind": "ASSUMED",
+            "kind": "LINEAR",
+            "levels": 256,
+            "source": "os-optics-kit generic template: a 2 pi calibration over 256 levels assumed, not measured",
+            "stroke_rad": "6.283185307179586",
+            "wavelength_nm": "532"
+          },
+          {
+            "data_kind": "ASSUMED",
+            "kind": "LINEAR",
+            "levels": 256,
+            "source": "os-optics-kit generic template: a 2 pi calibration over 256 levels assumed, not measured",
+            "stroke_rad": "6.283185307179586",
+            "wavelength_nm": "808"
+          }
+        ],
+        "pitch_mm": [
+          "0.008",
+          "0.008"
+        ],
+        "pixel_count": [
+          1920,
+          1200
+        ],
+        "plane_z_mm": "0",
+        "status": "DESIGN_BASIS"
+      },
+      "model_id": "lcos"
+    }
+  ],
+  "project_schema_version": "2.0",
+  "schema": "opensci.project",
+  "targets": [
+    {
+      "maximum": 0.001,
+      "metric": "direction_cosine_u",
+      "minimum": -0.001,
+      "observation_id": "OUT",
+      "parameters": [],
+      "target_id": "reflected_direction_u",
+      "unit": "1"
+    },
+    {
+      "maximum": 0.001,
+      "metric": "direction_cosine_v",
+      "minimum": -0.001,
+      "observation_id": "OUT",
+      "parameters": [],
+      "target_id": "reflected_direction_v",
+      "unit": "1"
+    },
+    {
+      "maximum": 0.001,
+      "metric": "power_W",
+      "minimum": 0.0009,
+      "observation_id": "OUT",
+      "parameters": [],
+      "target_id": "reflected_power",
+      "unit": "W"
+    }
+  ]
+}

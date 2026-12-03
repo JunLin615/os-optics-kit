@@ -1,0 +1,223 @@
+{
+  "components": [
+    {
+      "custom_part": {
+        "custom_part_key": "declared-532nm-tem00",
+        "description": "532 nm TEM00 source"
+      },
+      "instance_id": "LASER",
+      "nominal_pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          100.0
+        ],
+        "quaternion_wxyz": [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "optical_role": "source",
+      "retained_dofs": [],
+      "selected_parameters": [],
+      "source_model": {
+        "m2": 1.0,
+        "model_kind": "GAUSSIAN_BEAM",
+        "polarization": {
+          "angle_deg": 0.0,
+          "kind": "LINEAR"
+        },
+        "power_w": 0.001,
+        "waist_position_mm": 100.0,
+        "waist_radius_mm": 0.2,
+        "wavelength_nm": 532.0
+      }
+    },
+    {
+      "custom_part": {
+        "custom_part_key": "dmd",
+        "description": "Digital micromirror device, 1920 x 1080 mirrors, 7.56 um pitch, +/-12 deg diagonal tilt (native component modulator.dmd_tilt)"
+      },
+      "instance_id": "DMD",
+      "modulator_pattern": {
+        "content": "BINARY",
+        "file_name": "dmd-stripes.npy",
+        "kind": "FILE",
+        "sha256": "7800125782dda10a26b27087676ec71e7d2fcfbbb1312d1f5c16863d365c867c"
+      },
+      "nominal_pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "quaternion_wxyz": [
+          0.978147600733806,
+          -0.147015766465199,
+          -0.147015766465199,
+          0.0
+        ]
+      },
+      "optical_model_id": "dmd",
+      "optical_role": "other_optical",
+      "retained_dofs": [],
+      "selected_parameters": []
+    }
+  ],
+  "design_intent": "OPTICAL_SYSTEM",
+  "environment": {
+    "air_model": "EDLEN_1953_OPTICSTUDIO",
+    "pressure_pa": "0",
+    "temperature_c": "20"
+  },
+  "materials": [],
+  "observations": [
+    {
+      "absorbing": false,
+      "aperture": {
+        "center_offset_mm": [
+          0.0,
+          0.0
+        ],
+        "obstruction_radius_mm": 0.0,
+        "radius_mm": 5.0,
+        "shape": "circle"
+      },
+      "medium": "air",
+      "observation_id": "ON",
+      "pose": {
+        "position_mm": [
+          -28.760623848,
+          28.760623848,
+          91.354545764
+        ],
+        "quaternion_wxyz": [
+          0.978147600734,
+          -0.147015766465,
+          -0.147015766465,
+          0.0
+        ]
+      }
+    },
+    {
+      "absorbing": false,
+      "aperture": {
+        "center_offset_mm": [
+          0.0,
+          0.0
+        ],
+        "obstruction_radius_mm": 0.0,
+        "radius_mm": 5.0,
+        "shape": "circle"
+      },
+      "medium": "air",
+      "observation_id": "OFF",
+      "pose": {
+        "position_mm": [
+          -67.249851196,
+          67.249851196,
+          30.901699437
+        ],
+        "quaternion_wxyz": [
+          0.805147395653,
+          -0.454241468641,
+          -0.373036447253,
+          0.079032705005
+        ]
+      }
+    }
+  ],
+  "optical_models": [
+    {
+      "design_geometry": {
+        "center_mm": [
+          "0",
+          "0",
+          "-1"
+        ],
+        "half_extents_mm": [
+          "7.2576",
+          "4.0824",
+          "1"
+        ],
+        "kind": "BOX",
+        "status": "NOMINAL"
+      },
+      "display_name": "Digital micromirror device, 1920 x 1080 mirrors, 7.56 um pitch, +/-12 deg diagonal tilt",
+      "frame": {
+        "nominal_propagation": "REFLECTED_ABOUT_+Z",
+        "optical_axis": "+Z",
+        "origin": "REFLECTING_FACE_CENTER",
+        "reference_axis": "FACE_NORMAL",
+        "symmetry": "NONE"
+      },
+      "model": {
+        "edge_half_widths_mm": [
+          "7.2576",
+          "4.0824"
+        ],
+        "fill_factor": "0.92",
+        "mechanism": "DMD_BINARY_TILT",
+        "mirror_reflectance": "0.88",
+        "model_kind": "MODULATOR",
+        "model_version": "1",
+        "off_tilt_deg": "-12",
+        "on_tilt_deg": "12",
+        "pitch_mm": [
+          "0.00756",
+          "0.00756"
+        ],
+        "pixel_count": [
+          1920,
+          1080
+        ],
+        "plane_z_mm": "0",
+        "status": "DESIGN_BASIS",
+        "tilt_axis_angle_deg": "45"
+      },
+      "model_id": "dmd"
+    }
+  ],
+  "project_schema_version": "2.0",
+  "schema": "opensci.project",
+  "targets": [
+    {
+      "maximum": 1e-06,
+      "metric": "direction_cosine_u",
+      "minimum": -1e-06,
+      "observation_id": "ON",
+      "parameters": [],
+      "target_id": "on_direction_u",
+      "unit": "1"
+    },
+    {
+      "maximum": 1e-06,
+      "metric": "direction_cosine_v",
+      "minimum": -1e-06,
+      "observation_id": "ON",
+      "parameters": [],
+      "target_id": "on_direction_v",
+      "unit": "1"
+    },
+    {
+      "maximum": 1e-06,
+      "metric": "direction_cosine_u",
+      "minimum": -1e-06,
+      "observation_id": "OFF",
+      "parameters": [],
+      "target_id": "off_direction_u",
+      "unit": "1"
+    },
+    {
+      "maximum": 1e-06,
+      "metric": "direction_cosine_v",
+      "minimum": -1e-06,
+      "observation_id": "OFF",
+      "parameters": [],
+      "target_id": "off_direction_v",
+      "unit": "1"
+    }
+  ]
+}

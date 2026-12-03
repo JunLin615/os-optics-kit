@@ -36,6 +36,7 @@ EXPECTED_SCALE = {
     "achromatic-imaging": ("small", 1, 1, 0), "aspheric-lens": ("medium", 5, 9, 0),
     "beam-expander": ("small", 2, 1, 0), "bounded-aberration-correction": ("small", 2, 1, 0),
     "cylindrical-light-sheet": ("small", 1, 1, 0), "detector-measurements": ("medium", 1, 1, 1),
+    "dmd-diffraction-orders": ("small", 1, 1, 0), "slm-vortex-fourier": ("small", 1, 1, 0),
     "expansion-focus": ("small", 3, 1, 0), "focus-requirement": ("small", 1, 1, 0),
     "ideal-lens-focus": ("small", 1, 1, 0), "interop-diffraction": ("small", 1, 1, 0),
     "interop-metasurface": ("small", 1, 1, 0), "interop-optimization": ("small", 2, 1, 0),
@@ -359,7 +360,9 @@ class FrontMatterTests(unittest.TestCase):
                 "beam-expander, optimization, sensitivity, interop, scipy, optuna, salib",
                 "aperture-stop, handoff, interop, lightpipes, prysm, poppy",
                 "beam-splitter, hong-ou-mandel, linear-optical-network, interop, perceval, piquasso",
-                "optimization, handoff, interop", "phase-mask, flat-top, handoff, interop"]
+                "optimization, handoff, interop", "phase-mask, flat-top, handoff, interop",
+                "spatial-light-modulator, vortex-beam, independent-reference, model-validation, scipy",
+                "dmd, spatial-light-modulator, independent-reference, model-validation, edit-by-id"]
         for tags in rows:
             self.assertEqual(self.codes(tags=tags), [], tags)
 
@@ -587,7 +590,7 @@ class VerifyOfflineTests(unittest.TestCase):
 
         active, peak, lock = [0], [0], threading.Lock()
 
-        def fake(name, out_dir, env, *, root=None, update_expected=False, overwrite=False):
+        def fake(name, out_dir, env, *, root=None, update_expected=False, overwrite=False, catalog=None):
             with lock:
                 active[0] += 1
                 peak[0] = max(peak[0], active[0])

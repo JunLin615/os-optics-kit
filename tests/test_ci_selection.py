@@ -100,7 +100,9 @@ class SelectionTests(unittest.TestCase):
             "scripts/engine_gate.py", "scripts/requirements-alignment.txt", "tools/os_optics_kit/__init__.py",
             "tools/os_optics_kit/__main__.py", "tools/os_optics_kit/_version.py", "tools/os_optics_kit/cli.py",
             "tools/os_optics_kit/cases.py", "tools/os_optics_kit/case_taxonomy.py", "tools/os_optics_kit/_engine.py",
-            "tools/os_optics_kit/_frontmatter.py", "tools/os_optics_kit/_resources.py"})
+            "tools/os_optics_kit/_frontmatter.py", "tools/os_optics_kit/_resources.py",
+            "tools/os_optics_kit/modulator_place.py", "tools/os_optics_kit/modulator.py",
+            "tools/os_optics_kit/workflow_common.py"})
         for path in sorted(changed_cases.EVERY_CASE):
             with self.subTest(path=path):
                 self.assertEqual(changed_cases.select_cases(["docs/en/x.md", path], self.existing),

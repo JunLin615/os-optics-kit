@@ -109,6 +109,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | [beam-expander](https://github.com/JunLin615/os-optics-kit/tree/main/cases/beam-expander) | 目录扩束器 | 高斯光束 | 小 | 是 |
 | [bounded-aberration-correction](https://github.com/JunLin615/os-optics-kit/tree/main/cases/bounded-aberration-correction) | 仅用强度反馈的像差校正 | 波前控制、衍射 | 小 | 否 |
 | [detector-measurements](https://github.com/JunLin615/os-optics-kit/tree/main/cases/detector-measurements) | 探测器线性度与参考通道归一化 | 辐射度量 | 中 | 否 |
+| [dmd-diffraction-orders](https://github.com/JunLin615/os-optics-kit/tree/main/cases/dmd-diffraction-orders) | 通用微镜器件的衍射级次 | 衍射、光束指向 | 小 | 否 |
 | [expansion-focus](https://github.com/JunLin615/os-optics-kit/tree/main/cases/expansion-focus) | 扩束与聚焦 | 高斯光束 | 小 | 否 |
 | [focus-requirement](https://github.com/JunLin615/os-optics-kit/tree/main/cases/focus-requirement) | 在固定工作面上验证的聚焦要求 | 高斯光束 | 小 | 否 |
 | [interop-diffraction](https://github.com/JunLin615/os-optics-kit/tree/main/cases/interop-diffraction) | 声明光阑处的衍射 | 衍射、高斯光束 | 小 | 否 |
@@ -117,6 +118,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | [mirror-alignment](https://github.com/JunLin615/os-optics-kit/tree/main/cases/mirror-alignment) | 折返镜后的光束位置与指向 | 光束指向 | 小 | 否 |
 | [phase-only-flat-top](https://github.com/JunLin615/os-optics-kit/tree/main/cases/phase-only-flat-top) | 圆形平顶光整形与入射束宽敏感性 | 光束整形、衍射 | 小 | 否 |
 | [polarization-control](https://github.com/JunLin615/os-optics-kit/tree/main/cases/polarization-control) | 用半波片与偏振器控制偏振 | 偏振 | 小 | 否 |
+| [slm-vortex-fourier](https://github.com/JunLin615/os-optics-kit/tree/main/cases/slm-vortex-fourier) | 通用 LCOS 相位调制器上的 +5 阶涡旋 | 衍射、光束整形 | 小 | 否 |
 
 类别、领域和标签由 `os-optics-kit cases vocabulary` 列出，定义见[案例格式（英文）](https://github.com/JunLin615/os-optics-kit/blob/main/docs/case-format.md)。
 <!-- cases:end -->
@@ -149,6 +151,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `image` | `os-optics-kit image simulate` | 使用全瞳几何 PSF 对角域图像成像，核算探测器窗内外能量。[使用指南](docs/zh-CN/image-simulation.md) |
 | `mtf` | `os-optics-kit mtf` | 把运行的成像分析中每条谱线的光学 MTF 写成 CSV、JSON 文档和每条谱线一张图，每个值附引擎状态 |
 | `field-points` | `os-optics-kit field-points` | 按视场角、物高或实际像高在 Project 中建立视场点（转动并对准光阑的光源）：主光线落点、主光线角、一阶比较，以及逐谱线 MTF 和视场采样最小值 |
+| `modulator` | `os-optics-kit modulator` | 选用通用 LCOS 相位或 DMD 模板，得到校验过的 `MODULATOR` 模型，并生成驱动图样（闪耀光栅、二值光栅、涡旋、透镜、棋盘格），量化为灰阶后写成带 SHA-256 的 `.npy`；把器件朝向光束放进 Project，并汇总引擎给出的焦面环、衍射级次或收集功率。[使用指南](docs/zh-CN/modulator.md) |
 | `run-case` | `os-optics-kit cases` | 查找、复制、运行、核对并修改案例 |
 | `contrib-case` | `os-optics-kit contrib case` | 把完成的设计整理成可直接提交拉取请求的案例 |
 | `contrib-tool` | `os-optics-kit contrib tool` | 把辅助脚本打包为套件命令，附技能说明和测试 |

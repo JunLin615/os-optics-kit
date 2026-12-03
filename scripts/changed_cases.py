@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # A change to any of these files can change the result of `cases verify` for every case, or which cases CI verifies:
 # the selection and the step summary, the engine engine_gate.py selects, the environment and catalog store
 # check_alignment.py builds for the step (with the default requirements), the command path `python -m os_optics_kit cases verify` takes to its exit code
-# (__main__.py, __init__.py, _version.py, cli.py) and the modules cases.py uses.
+# (__main__.py, __init__.py, _version.py, cli.py) and the modules cases.py uses (modulator_place.py, modulator.py and
+# workflow_common.py regenerate the modulator pattern files a case binds).
 EVERY_CASE = frozenset({
     "baseline.json",
     "pyproject.toml",
@@ -41,6 +42,9 @@ EVERY_CASE = frozenset({
     "tools/os_optics_kit/_engine.py",
     "tools/os_optics_kit/_frontmatter.py",
     "tools/os_optics_kit/_resources.py",
+    "tools/os_optics_kit/modulator_place.py",
+    "tools/os_optics_kit/modulator.py",
+    "tools/os_optics_kit/workflow_common.py",
 })
 EVENTS = ("pull_request", "push", "merge_group")
 

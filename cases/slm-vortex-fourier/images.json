@@ -1,0 +1,32 @@
+{
+  "images": [
+    {
+      "file": "images/iso.png",
+      "kind": "system-view",
+      "options": [
+        "--views",
+        "iso",
+        "--size",
+        "960x540"
+      ],
+      "sha256": "2e87e13cf9c6140c583b008c5fba566dc42a2412a5e060842445543a01c1ed25",
+      "view": "iso"
+    },
+    {
+      "file": "images/focal-ring.png",
+      "kind": "figure",
+      "script": "check_vortex.py",
+      "sha256": "034ebdef508d7de1202b70c0342372635764e8028c7fbbfd5077ba155486bad3"
+    }
+  ],
+  "project_sha256": "118d6b662fdc21dd26b6bd9dfdfc5a7335a18ea09e01cfbefdd5678f21336123",
+  "run": {
+    "catalog": null,
+    "engine": "0.15.0",
+    "engine_input_hash": "a47c73621fcde1bfb5d1f74563c68e28061300716de49bf2e0cd038ca0eb5f5f",
+    "project_hash": "e2ec22b7f8dc07e92de52b8591228744caf3ddf5a80985ac3ea8744cc46687ee",
+    "scene_content_hash": "32909be055282dd2903d5aee3187d09f49466c99f5c09783f8b7bf23d5869476"
+  },
+  "schema": "os-optics-kit.case-images",
+  "schema_version": 1
+}

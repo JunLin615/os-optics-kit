@@ -15,10 +15,40 @@ in `cases/<name>/` (kebab-case) and ship inside the `os-optics-kit` wheel, so `o
 | `images/*.png` | The system views and figures, each at most 400 KiB, recorded in `images.json`. |
 | `images.json` | The record of the images: options, SHA-256 and the run they were drawn from. |
 | `expected.json` | The verified outcome: execution outcome and every target assessment. |
+| `patterns.json` | Only when `project.json` binds modulator pattern files: the recipe of each (see [Pattern files](#pattern-files)). |
 | optional | Case scripts (`workflow.py` or other `*.py`, importing only `os_optics`, `os_optics_kit` and their own pinned requirements), `studies/*.json`, `data/`, `requirements-*.txt`. |
 
 No other file is larger than 1 MiB. Run directories, GLB scenes, CSV dumps and the catalog are never committed, and
 no case file holds a machine-local absolute path.
+
+### Pattern files
+
+A component's `modulator_pattern` of kind `FILE` binds a `.npy` file by its SHA-256. Pattern arrays are never
+committed (`.npy` and `.npz` files are refused). `patterns.json` holds how to generate each one with the
+`os-optics-kit modulator` pattern code:
+
+```json
+{
+  "patterns": [
+    {"component": "SLM", "file_name": "slm-vortex.npy", "kind": "vortex",
+     "params": {"charge": 5, "wavelength_nm": 532.0}, "response": "model"}
+  ],
+  "schema": "os-optics-kit.case-patterns",
+  "schema_version": 1
+}
+```
+
+An entry has `component`, `file_name` and `kind`, and optionally `params`, `levels`, `response`, `wrap` and
+`content`: the options of `os-optics-kit modulator pattern`, the same `recipe` that `modulator place` prints. The
+entries are exactly the (component, file) pairs that `project.json` binds. `os-optics-kit cases patterns NAME --dest
+DIR` writes the files and reports each SHA-256 against `project.json` (`WRITTEN`, or `MISMATCH` with exit 1).
+A modulator that is a catalog product takes its model from the catalog the case runs with: `cases verify --catalog
+FILE` and `cases images --catalog FILE` regenerate the patterns with that release, `cases patterns --catalog FILE`
+likewise; without `--catalog`, the active catalog, as the run.
+Integer content (`LEVELS`, `BINARY`) is preferred: its bytes do not depend on the platform. A level computed from a
+float phase can still change when `atan2` or a rounding step lands within one ulp of a level boundary.
+`cases index --check` reports `PATTERNS`, without the engine, for a committed `.npy`/`.npz` file, a
+`patterns.json` that is malformed, and entries that differ from the FILE patterns `project.json` binds.
 
 ## CASE.md
 
@@ -58,7 +88,7 @@ refused by `cases index --check`.
 | `provenance` | `literature`, `patent`, `manufacturer-file`, `customer-task`, `self-built` |
 | `publication` | `own-work` (written for the kit, MIT), `open-license` (third-party material under an open license, attributed), `permission` (the rights holder's written permission), `public-domain` |
 | `source` | Citation of the third-party origin, at most 200 characters. |
-| `tags` | technique: `sensitivity`, `tolerance`, `parameter-sweep`, `optimization`, `edit-by-id`, `lens-swap`, `design-comparison`, `requirement-check`, `placement-tolerance`, `alignment`, `measurements`, `calibration`, `handoff`, `interop`, `model-validation`, `independent-reference`, `mtf`, `python-api`, `report`; component: `achromat`, `aspheric`, `beam-expander`, `ideal-lens`, `fold-mirror`, `waveplate`, `polarizer`, `beam-splitter`, `detector`, `aperture-stop`, `metasurface`, `tabulated-thin-lens`, `cylindrical-lens`, `phase-mask`; application: `focusing`, `wide-field`, `mid-infrared`, `manufacturability`, `light-sheet`, `flat-top`, `hong-ou-mandel`, `linear-optical-network`, `rcwa`, `full-aperture`; external tool: `scipy`, `optuna`, `salib`, `lightpipes`, `prysm`, `poppy`, `diffractio`, `grcwa`, `perceval`, `piquasso` |
+| `tags` | technique: `sensitivity`, `tolerance`, `parameter-sweep`, `optimization`, `edit-by-id`, `lens-swap`, `design-comparison`, `requirement-check`, `placement-tolerance`, `alignment`, `measurements`, `calibration`, `handoff`, `interop`, `model-validation`, `independent-reference`, `mtf`, `python-api`, `report`; component: `achromat`, `aspheric`, `beam-expander`, `ideal-lens`, `fold-mirror`, `waveplate`, `polarizer`, `beam-splitter`, `detector`, `aperture-stop`, `metasurface`, `tabulated-thin-lens`, `cylindrical-lens`, `phase-mask`, `spatial-light-modulator`, `dmd`; application: `focusing`, `wide-field`, `mid-infrared`, `manufacturability`, `light-sheet`, `flat-top`, `hong-ou-mandel`, `linear-optical-network`, `rcwa`, `full-aperture`, `vortex-beam`; external tool: `scipy`, `optuna`, `salib`, `lightpipes`, `prysm`, `poppy`, `diffractio`, `grcwa`, `perceval`, `piquasso` |
 
 Cross-field rules: `provenance: self-built` goes with `publication: own-work` and no `source`; any other provenance
 needs `source` and a publication basis other than `own-work`. Domains and tags are distinct. A tag never repeats a
@@ -242,6 +272,12 @@ and exits 0 when every case matches, 1 on a mismatch and 4 when the request is r
 in `DIR/NAME/run`; an earlier run there is refused (`OUTPUT_EXISTS`) unless `--overwrite`, which replaces only that
 run. `--catalog FILE` imports a catalog release file into a private store under the output directory before
 running, leaving the default store untouched.
+
+A case with `patterns.json` has its pattern files regenerated into `DIR/NAME/patterns` before the run, and the run
+reads them from there (`--pattern-dir`); `cases images` does the same. A regenerated file whose SHA-256 differs from
+the one `project.json` binds makes the case a mismatch before any run:
+`{"field": "patterns.FILE", "expected", "actual", "reason"}`. A recipe the generator refuses is an error at stage
+`patterns`.
 
 ## Index
 

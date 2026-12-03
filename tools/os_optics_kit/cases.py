@@ -24,6 +24,13 @@ Subcommands (compact JSON on stdout, except ``show``):
                                    without a view option, the views recorded in images.json are rendered again
   images NAME --figure images/X.png --script SCRIPT.py
                                    record or refresh one figure drawn by a case script
+  patterns NAME --dest DIR         regenerate the case's modulator pattern files (patterns.json) into DIR
+
+A case whose project.json binds modulator pattern files (a component's ``modulator_pattern`` of kind ``FILE``)
+declares how to generate each in ``patterns.json`` (the ``os-optics-kit modulator`` pattern recipe): the arrays are
+never committed. ``verify`` and ``images`` regenerate them into the work directory and run with ``--pattern-dir``;
+a regenerated file whose SHA-256 is not the one project.json binds makes the case a MISMATCH (field
+``patterns.<file>``), reported before any run.
 
 Case images need no browser: system views are the engine's own snapshots,
 ``os-optics view RUN --no-browser --snapshot DIR --views iso`` (3D) and ``--section ALL`` (2D lens section), and
@@ -69,6 +76,11 @@ EXECUTIONS = ("COMPLETED", "PARTIAL")
 IMAGES_SCHEMA = "os-optics-kit.case-images"
 IMAGES_SCHEMA_VERSION = 1
 IMAGES_FILE = "images.json"
+PATTERNS_FILE = "patterns.json"
+PATTERNS_SCHEMA = "os-optics-kit.case-patterns"
+PATTERNS_SCHEMA_VERSION = 1
+#: keys of one patterns.json entry: the component and file it generates, and the modulator pattern recipe
+PATTERN_ENTRY_KEYS = ("component", "file_name", "kind", "params", "levels", "response", "wrap", "content")
 #: required front matter keys, in the order CASE.md states them; ``source`` is optional and follows ``publication``
 FRONT_MATTER_KEYS = ("name", "title", "summary", "class", "domain", "provenance", "publication", "engine", "catalog",
                      "project", "tools", "tags", "license")
@@ -697,6 +709,57 @@ def check_images(path, meta, files):
     return problems
 
 
+def bound_patterns(document):
+    """``{file_name: {"component", "sha256", "content"}}`` of the FILE modulator patterns a Project binds."""
+    bound = {}
+    for component in (document or {}).get("components") or ():
+        pattern = component.get("modulator_pattern") if isinstance(component, dict) else None
+        if isinstance(pattern, dict) and pattern.get("kind") == "FILE":
+            bound[pattern.get("file_name")] = {"component": component.get("instance_id"),
+                                               "sha256": pattern.get("sha256"), "content": pattern.get("content")}
+    return bound
+
+
+def read_patterns(path):
+    """The entries of a case's patterns.json (``[]`` when it has none); ``ValueError`` when it is malformed."""
+    file = Path(path) / PATTERNS_FILE
+    if not file.is_file():
+        return []
+    document = json.loads(file.read_text(encoding="utf-8"))
+    if not isinstance(document, dict) or document.get("schema") != PATTERNS_SCHEMA \
+            or document.get("schema_version") != PATTERNS_SCHEMA_VERSION or set(document) != {
+                "schema", "schema_version", "patterns"} or not isinstance(document["patterns"], list):
+        raise ValueError(f"{PATTERNS_FILE} is {{schema: {PATTERNS_SCHEMA}, schema_version: "
+                         f"{PATTERNS_SCHEMA_VERSION}, patterns: [...]}}")
+    for entry in document["patterns"]:
+        if not isinstance(entry, dict) or not {"component", "file_name", "kind"} <= set(entry) \
+                or set(entry) - set(PATTERN_ENTRY_KEYS):
+            raise ValueError(f"each {PATTERNS_FILE} entry has component, file_name and kind, and only the keys "
+                             f"{', '.join(PATTERN_ENTRY_KEYS)}")
+    return document["patterns"]
+
+
+def check_patterns(path, document, files):
+    """PATTERNS: every FILE modulator pattern project.json binds has exactly one patterns.json entry for its
+    component and file (no other entry), and no pattern array is committed -> list of (code, message)."""
+    problems = []
+    for name in files:
+        if name.endswith((".npy", ".npz")):
+            problems.append(("PATTERNS", f"{name}: pattern arrays are generated from {PATTERNS_FILE}, never "
+                                         "committed"))
+    try:
+        entries = read_patterns(path)
+    except (OSError, ValueError) as exc:
+        return problems + [("PATTERNS", str(exc))]
+    bound = bound_patterns(document)
+    declared = [(e["component"], e["file_name"]) for e in entries]
+    wanted = sorted((b["component"], name) for name, b in bound.items())
+    if sorted(declared) != wanted:
+        problems.append(("PATTERNS", f"{PATTERNS_FILE} must declare exactly the FILE patterns project.json binds "
+                                     f"(component, file): {wanted or 'none'}; it declares {sorted(declared) or 'none'}"))
+    return problems
+
+
 def check_readme_pair(path):
     """README_PAIR: README.md links README.zh-CN.md and README.zh-CN.md links README.md (a Markdown link or an
     HTML ``<a href>`` outside fenced code and HTML comments) -> list of (code, message)."""
@@ -761,6 +824,8 @@ def check_case(path):
             for code, message in check_expected(expected, target_ids, meta):
                 add(code, message)
     files = case_files(path)
+    for code, message in check_patterns(path, document, files):
+        add(code, message)
     for code, message in check_images(path, meta, files):
         add(code, message)
     for code, message in check_readme_pair(path):
@@ -838,6 +903,54 @@ def filter_cases(cases, filters):
 
 # ----------------------------------------------------------------------------------------------- verify
 
+def materialize_patterns(path, dest, document=None, catalog=None):
+    """Regenerate the pattern files of the case at ``path`` into ``dest`` from its patterns.json (the
+    ``os-optics-kit modulator`` pattern code; needs the engine and NumPy). Returns ``(entries, differences)``: one
+    entry per file (component, file, expected and generated SHA-256, MATCH or MISMATCH) and the MISMATCH
+    differences. A recipe the generator refuses raises CaseError PATTERN_FAILED. ``catalog``: the catalog release
+    file the case runs with (``--catalog``), so a component that is a catalog product resolves its model from the
+    same release as the run; without it the active catalog, as the run's."""
+    from . import modulator_place as mp
+    from . import workflow_common as wc
+
+    path, dest = Path(path), Path(dest)
+    if document is None:
+        document = json.loads((path / "project.json").read_text(encoding="utf-8"))
+    bound = bound_patterns(document)
+    try:
+        entries = read_patterns(path)
+    except ValueError as exc:
+        raise CaseError("PATTERN_FAILED", str(exc)) from None
+    results, differences = [], []
+    for entry in entries:
+        name = entry["file_name"]
+        recipe = {k: v for k, v in entry.items() if k != "component"}
+        try:
+            model = mp.device_model(document, entry["component"], catalog)
+            generated, _document = mp.write_pattern(recipe, model, dest, overwrite=True)
+        except wc.WorkflowError as exc:
+            raise CaseError("PATTERN_FAILED", f"{PATTERNS_FILE} {name}: {exc.code}: {exc}") from None
+        expected = (bound.get(name) or {}).get("sha256")
+        actual = generated.get("sha256")
+        result = "MATCH" if actual == expected else "MISMATCH"
+        results.append({"component": entry["component"], "file_name": name, "expected": expected,
+                        "actual": actual, "result": result})
+        if result == "MISMATCH":
+            differences.append({"field": f"patterns.{name}", "expected": expected, "actual": actual,
+                                "reason": f"the pattern regenerated from {PATTERNS_FILE} does not have the SHA-256 "
+                                          "project.json binds: the recipe, the kit's pattern code or NumPy changed "
+                                          "the array (a float phase may differ by one ulp across platforms)"})
+    return results, differences
+
+
+def write_case_patterns(name, dest, *, root=None, catalog=None):
+    """``cases patterns NAME --dest DIR [--catalog FILE]``: the case's pattern files regenerated into DIR."""
+    path = case_dir(name, root)
+    entries, differences = materialize_patterns(path, dest, catalog=catalog)
+    return {"status": "MISMATCH" if differences else "WRITTEN", "case": name, "dest": Path(dest).as_posix(),
+            "patterns": entries, "differences": differences}
+
+
 def engine_command():
     """argv prefix of the engine CLI installed with this kit (same interpreter); refuses an engine outside the
     kit's supported range (ENGINE_NOT_INSTALLED / ENGINE_UNSUPPORTED, with the install command)."""
@@ -865,11 +978,13 @@ def _engine(argv, env, *, json_out=True, cwd=None):
 PROJECT_REFUSED_EXIT = 65
 
 
-def run_project(project_file, run_dir, env, *, cwd=None):
+def run_project(project_file, run_dir, env, *, cwd=None, pattern_dir=None):
     """One ``os-optics project run PROJECT --out-dir RUN`` process (the Engine validates the Project itself):
     ``(exit code, the printed run summary or refusal document, stderr tail)``. Exit 65: the Project was refused, the
-    document holds the Engine's ``problems``; exits 0-3: the run completed and the document is its summary."""
-    return _engine(["project", "run", str(project_file), "--out-dir", str(run_dir)], env, cwd=cwd)
+    document holds the Engine's ``problems``; exits 0-3: the run completed and the document is its summary.
+    ``pattern_dir``: where the Project's modulator pattern files are (``--pattern-dir``)."""
+    extra = [] if pattern_dir is None else ["--pattern-dir", str(pattern_dir)]
+    return _engine(["project", "run", str(project_file), "--out-dir", str(run_dir), *extra], env, cwd=cwd)
 
 
 def actual_outcome(summary):
@@ -916,7 +1031,7 @@ def compare_images_run(recorded, manifest):
             for key in ("project_hash", "engine_input_hash") if recorded.get(key) != actual[key]]
 
 
-def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwrite=False):
+def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwrite=False, catalog=None):
     path = case_dir(name, root)
     if update_expected:
         _require_checkout(path)
@@ -928,11 +1043,24 @@ def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwri
             raise CaseError("OUTPUT_EXISTS", f"{work} is not empty; choose another --out directory, or give "
                                              "--overwrite to replace the run there")
         shutil.rmtree(run_dir, ignore_errors=True)  # this command's own output; other files stay
+        shutil.rmtree(work / "patterns", ignore_errors=True)
     work.mkdir(parents=True, exist_ok=True)
     entry = {"name": name, "result": "ERROR", "expected": {"execution": expected.get("execution"),
                                                           "targets": expected["targets"]},
              "actual": None, "differences": [], "run": run_dir.as_posix()}
-    code, summary, stderr = run_project(path / "project.json", run_dir, env)
+    pattern_dir = None
+    if (path / PATTERNS_FILE).is_file():
+        pattern_dir = work / "patterns"
+        try:
+            entry["patterns"], differences = materialize_patterns(path, pattern_dir, catalog=catalog)
+        except CaseError as exc:
+            entry["error"] = {"stage": "patterns", "code": exc.code, "message": str(exc)}
+            return entry
+        if differences:
+            entry["differences"] = differences
+            entry["result"] = "MISMATCH"
+            return entry
+    code, summary, stderr = run_project(path / "project.json", run_dir, env, pattern_dir=pattern_dir)
     if code == PROJECT_REFUSED_EXIT:
         entry["error"] = {"stage": "project run", "exit": code, "status": (summary or {}).get("status"),
                           "problems": (summary or {}).get("problems"), "stderr": stderr or None}
@@ -1017,7 +1145,8 @@ def verify(names, *, out=None, catalog=None, root=None, update_expected=False, o
             catalog_info = _catalog_env(catalog, out / ".catalog-store", env)
 
         def one(name):
-            return verify_case(name, out, env, root=root, update_expected=update_expected, overwrite=overwrite)
+            return verify_case(name, out, env, root=root, update_expected=update_expected, overwrite=overwrite,
+                               catalog=catalog)
 
         if jobs == 1 or len(names) < 2:
             results = [one(name) for name in names]
@@ -1138,7 +1267,7 @@ def _render_view(run_dir, work, view, argument, sizes, frame, env):
                                        f"({'; '.join(tried)}); give a smaller --size")
 
 
-def _prepare_run(path, run, work, env):
+def _prepare_run(path, run, work, env, catalog=None):
     """A run of the case's project.json: the given RUN (checked) or a fresh ``project run`` under ``work``."""
     if run is not None:
         run = Path(run)
@@ -1150,8 +1279,14 @@ def _prepare_run(path, run, work, env):
             raise CaseError("RUN_NOT_FROM_CASE", f"{run.as_posix()} has no manifest.json: not a run directory")
         return run
     run = work / "run"
-    code, _document, stderr = _engine(["project", "run", str(path / "project.json"), "--out-dir", str(run)], env,
-                                      json_out=False)
+    extra = []
+    if (path / PATTERNS_FILE).is_file():
+        _entries, differences = materialize_patterns(path, work / "patterns", catalog=catalog)
+        if differences:
+            raise CaseError("PATTERN_MISMATCH", f"regenerated patterns differ from project.json: {differences}")
+        extra = ["--pattern-dir", str(work / "patterns")]
+    code, _document, stderr = _engine(["project", "run", str(path / "project.json"), "--out-dir", str(run), *extra],
+                                      env, json_out=False)
     if code not in (0, 1, 2, 3) or not (run / "manifest.json").is_file():
         raise CaseError("ENGINE_FAILED", f"os-optics project run failed (exit {code}): {stderr}")
     return run
@@ -1252,7 +1387,7 @@ def render_case_images(name, *, run=None, snapshots=None, section=None, size=Non
         work = Path(tmp)
         if catalog is not None:
             _catalog_env(catalog, work / ".catalog-store", env)
-        run_dir = _prepare_run(path, run, work, env)
+        run_dir = _prepare_run(path, run, work, env, catalog)
         manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
         rendered = []
         for view, argument, sizes, view_frame in plan:
@@ -1422,6 +1557,13 @@ def _parser():
                        help="verify up to N cases at once (default 1); the output keeps the given order")
     check.add_argument("--update-expected", action="store_true",
                        help="write the runs' outcomes to expected.json and CASE.md (kit checkout only)")
+    patterns = sub.add_parser("patterns", parents=[common], help="regenerate a case's modulator pattern files "
+                                                                 "(patterns.json) into DEST")
+    patterns.add_argument("name")
+    patterns.add_argument("--dest", type=Path, required=True, help="directory for the .npy files (for example the "
+                                                                   "copied case directory)")
+    patterns.add_argument("--catalog", type=Path, help="resolve a catalog-product modulator's model from this catalog "
+                                                       "release file instead of the active catalog")
     index = sub.add_parser("index", parents=[common], help="generate (--write) or validate (--check) cases.json and "
                                                            "every case")
     mode = index.add_mutually_exclusive_group(required=True)
@@ -1498,6 +1640,11 @@ def run(argv):
     if args.command == "images":
         _emit(_images_command(args))
         return EXIT_OK
+    if args.command == "patterns":
+        engine_command()
+        document = write_case_patterns(args.name, args.dest, catalog=args.catalog)
+        _emit(document)
+        return EXIT_OK if document["status"] == "WRITTEN" else EXIT_DIFFERENT
     if args.command == "verify":
         if bool(args.all) == bool(args.names):
             raise CaseError("BAD_ARGUMENT", "give case names or --all")
