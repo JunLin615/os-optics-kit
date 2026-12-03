@@ -69,10 +69,12 @@ os-optics-kit skills show tolerance compensation.md       # 参考页的子页�
 ```
 
 `skills install` 只写入一个文件夹 `SKILLS_DIR/optical-design/`，不在 `SKILLS_DIR` 顶层写入其他内容：`SKILL.md`
-（唯一一个以此命名的文件）、`commands.md`、`tools/` 下的命令参考页、`workflows/` 下的工作流程、`contrib/` 下的
-贡献说明、`guides/` 下的领域指南，以及记录已安装文件及其哈希的 `index.json`。`--only sweep,plot` 只在同一个入口下
-安装部分参考页（之前安装的参考页保留）；`--dry-run` 只报告计划，不写入任何文件。若目标目录中已有的某个文件与套件
-发布过的所有版本都不一致，安装会被整体拒绝（`DEST_FILE_DIFFERS`），除非使用 `--force`。
+（唯一一个以此命名的文件）、`commands.md` 和 `contributed.md`（`contrib tool` 新增的命令）、`tools/` 下的命令
+参考页、`workflows/` 下的工作流程、`contrib/` 下的贡献说明，以及记录已安装文件及其哈希的 `index.json`。领域指南
+若有发布，将位于 `guides/`；目前尚无。`--only sweep,plot` 只在同一个入口下检查并写入指定的参考页，之前安装的其他
+参考页保留且不被改动；`--dry-run` 只报告计划，不写入任何文件。若目标目录中已有的某个文件与套件发布过的所有版本都
+不一致，安装会被整体拒绝（`DEST_FILE_DIFFERS`），除非使用 `--force`；若 `optical-design/` 内某个待写入文件的路径
+上有符号链接，安装会被拒绝。
 
 套件 0.6.0 及更早版本为每个工具安装一个文件夹，并写入 `SKILLS_DIR/skills.json`。只有当这样的文件夹中每个文件都是
 套件发布且未被修改的文件时，`skills install` 才会删除它；旧的 `skills.json` 在它列出的文件夹都已不存在后删除；含有

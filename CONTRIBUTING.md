@@ -141,7 +141,8 @@ A tool is accepted when:
   compact JSON and using the kit's exit codes;
 - `os-optics-kit <command> --help` works without the engine installed (the engine is imported inside functions);
 - it comes with a reference page of the same name, `skills/optical-design/tools/<name>.md` (at most 900 tokens),
-  linked from `skills/optical-design/commands.md`, and tests under `tests/`.
+  linked from `skills/optical-design/contributed.md` (the contributed-commands page that `commands.md` links under
+  "Contributed commands"; `contributed-2.md`, ... continue it when it is full), and with tests under `tests/`.
 
 
 ## Add a reference or a domain guide
@@ -162,15 +163,18 @@ A reference follows `templates/reference.md`: flat front matter (`name` equal to
 `requires`; `kind`), then the sections When to use, When not to use, Inputs, Outputs, Minimal example, Limits and
 Version, in this order; no host-specific API; at most 900 tokens (`ceil(characters / 4)`). Longer material goes
 to free-form pages in `<area>/<name>/<page>.md`, each also at most 900 tokens. `os-optics-kit contrib tool` writes
-`tools/<name>.md` and its line in `commands.md` for a new tool.
+`tools/<name>.md` and its line in `contributed.md` for a new tool.
 
 A new domain guide (infrared design, for example) follows the same pattern:
 
 1. Write `skills/optical-design/guides/<name>.md` from `templates/reference.md` with `kind: guide` and
    `command: none` (or the kit command the guide centres on), and optional subpages `guides/<name>/<page>.md`.
-2. Link it from the route table of `skills/optical-design/SKILL.md`, or from `commands.md`, and link its subpages
-   from it. Links are backticked paths relative to the entry folder (`` `guides/<name>.md` ``,
-   `` `tools/sweep.md` ``); every page must be reachable from `SKILL.md`.
+2. Link it from a "Domain guides" section of `skills/optical-design/commands.md` (add the section before
+   "Contributed commands" when it is missing) with one line in the page's form (page — command — use), and
+   link its subpages from the guide. The entry `SKILL.md` has little of its 900-token budget left: a route row
+   there is only for a guide that warrants one, and only while the entry stays within budget. Links are backticked
+   paths relative to the entry folder (`` `guides/<name>.md` ``, `` `tools/sweep.md` ``); every page must be
+   reachable from `SKILL.md`.
 3. Run `os-optics-kit skills index --write`, then `os-optics-kit skills index --check`, and commit `skills.json`
    and `tools/os_optics_kit/skill_history.json` with the pages.
 

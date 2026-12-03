@@ -23,17 +23,17 @@ kind: workflow
 
 ## Inputs
 
-- A case name from `os-optics-kit cases list` (compact JSON: name, title, summary, classification, engine,
-  catalog, tools, tags, images). Filters, combined: `--class`, `--domain`, `--provenance`, `--publication`,
-  `--scale`, `--tag`, `--catalog RELEASE|none`; `cases vocabulary` lists the allowed values with English and
-  Chinese labels.
+- A case name from `os-optics-kit cases list` (compact JSON: name, title, summary, class, domain, provenance,
+  publication, scale, engine, catalog, tools, tags, images). Filters, combined: `--class`, `--domain`,
+  `--provenance`, `--publication`, `--scale`, `--tag`, `--catalog RELEASE|none`; `cases vocabulary` lists the
+  allowed values with English and Chinese labels.
 - A destination directory for the copy.
 - For catalog cases, the catalog release named in the case (`os-optics catalog status`).
 
 ## Outputs
 
 - `DEST/NAME/`: project.json, CASE.md, both READMEs, expected.json, images.json, images and any case scripts
-  or data. A system view of your own run needs no browser: `os-optics view run --no-browser --snapshot DIR`.
+  or data. Your own run's system view needs no browser: `os-optics view run --no-browser --snapshot DIR`.
 - `cases verify`: compact JSON per case with `result` MATCH, MISMATCH or ERROR and the differing fields;
   exit 0 when all match, 1 on a mismatch, 4 on refusal.
 
@@ -51,14 +51,14 @@ os-optics-kit cases verify ideal-lens-focus        # the same check, automated
 ```
 
 Adapt: edit the copy by ID (`os-optics-kit edit project.json --edits ops.json --out mine.json --run mine-run`),
-rerun, and read the new assessments; the case's expected.json no longer applies to the edited design.
+rerun and read the new assessments; expected.json no longer applies to the edited design.
 
 ## Limits
 
 - Cases record one engine version and one catalog release (`engine`, `catalog` in CASE.md). Another catalog
   release may change catalog cases; `os-optics project update-catalog` re-pins a Project to the active release.
 - Interop cases need the pinned third-party packages in their `requirements-*.txt`, in a separate environment.
-- Case scripts write into the directory given by `--out`; choose a new one per run.
+- Case scripts write into their `--out` directory; choose a new one per run.
 - A case with `patterns.json` commits no pattern arrays: `os-optics-kit cases patterns NAME --dest .` writes them
   (SHA-256 checked against project.json) before `project run`; `cases verify` regenerates them itself.
 

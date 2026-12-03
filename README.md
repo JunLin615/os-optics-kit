@@ -77,11 +77,13 @@ os-optics-kit skills show tolerance compensation.md       # a page of a referenc
 ```
 
 `skills install` writes one folder, `SKILLS_DIR/optical-design/`, and nothing else at the top of `SKILLS_DIR`:
-`SKILL.md` (the only file of that name), `commands.md`, the command references under `tools/`, workflows under
-`workflows/`, contribution pages under `contrib/`, domain guides under `guides/`, and `index.json`, which records
-the installed files and their hashes. `--only sweep,plot` installs a subset of the references under the same entry
-(references installed earlier stay); `--dry-run` reports the plan and writes nothing. A file in the destination
-that differs from every version the kit shipped refuses the install (`DEST_FILE_DIFFERS`) unless `--force`.
+`SKILL.md` (the only file of that name), `commands.md` and `contributed.md` (commands added with `contrib tool`),
+the command references under `tools/`, workflows under `workflows/`, contribution pages under `contrib/`, and
+`index.json`, which records the installed files and their hashes. Domain guides, when any ship, go under
+`guides/`; none ships yet. `--only sweep,plot` checks and writes only the named references under the same entry;
+references installed earlier stay installed and untouched. `--dry-run` reports the plan and writes nothing. A file
+in the destination that differs from every version the kit shipped refuses the install (`DEST_FILE_DIFFERS`)
+unless `--force`; a symbolic link inside `optical-design/` on the way to a planned file is refused.
 
 Kit 0.6.0 and earlier installed one folder per tool and `SKILLS_DIR/skills.json`. `skills install` removes such a
 folder only when every file in it is a file the kit shipped, unmodified, and removes the old `skills.json` once none

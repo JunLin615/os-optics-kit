@@ -26,11 +26,12 @@ the range, the verified version and, if the cases need it, the catalog snapshot;
 Development and release are separate tracks.
 
 - **Development** aligns GitHub `main` with `main`. Kit, Engine and, for the workflows that use it, Lens
-  (`os-optics-lens`) are built from their `origin/main` source in isolated environments; the CI engine job builds
-  Engine `main` for every pull request and runs the lens starting-point workflow on Lens `main` ([In CI](#in-ci)). When catalog data is needed, a development check
-  uses a catalog fixture from the Engine checkout or the pinned snapshot of `baseline.json` (below). A development
-  check never pins or downgrades a package to a published PyPI version to pass, and never takes the live online
-  catalog as its acceptance baseline.
+  (`os-optics-lens`) are built from their `origin/main` source in isolated environments. The CI engine job builds
+  Engine `main` for ordinary pull requests; a change to the verified Engine or catalog baseline uses the published
+  Engine instead ([In CI](#in-ci)). Its lens starting-point step always uses Lens `main`, on both paths. When
+  catalog data is needed, a development check uses a catalog fixture from the Engine checkout or the pinned
+  snapshot of `baseline.json` (below). A development check never pins or downgrades a package to a published PyPI
+  version to pass, and never takes the live online catalog as its acceptance baseline.
 - **Release**: the PyPI packages, the official website and the online catalog form their own coordinated release
   and deployment track, run by the maintainers. `os-optics-lens` 0.1.0 is on PyPI as its own release; the Kit does
   not depend on it. The runner's PyPI modes (the verified engine, `--engine VERSION`, `--engine latest`), the
@@ -160,10 +161,15 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
   the installed commands. For each archive, pip selects the Engine from the Kit's dependency metadata.
   The alignment runner uses `--engine VERSION` with the catalog snapshot and `--skip cases-verify`. The step
   "Installed engine" writes the selected version, wheel and SHA-256 to the job summary and checks them against
-  the selected wheel. The step "Lens starting-point workflow on os-optics-lens main" builds a wheel from Lens `main`,
-  installs it into the runner's environment, records the Lens commit and wheel SHA-256 in the job summary and runs
-  `scripts/lens_workflow_smoke.py` (the worked example of `workflows/lens-starting-point.md`); a moved collection fact
-  fails it by name. Then it verifies the cases in one step,
+  the selected wheel. The step "Lens starting-point workflow on os-optics-lens main" always builds a wheel from
+  Lens `main` (also on the published-Engine path), installs it into the runner's environment, records the Lens
+  commit and wheel SHA-256 in the job summary and runs `scripts/lens_workflow_smoke.py` (the worked example of
+  `workflows/lens-starting-point.md`) into `run-alignment/lens-workflow/` (every command's output and
+  `transcript.jsonl`) and `run-alignment/lens-workflow.json`, both kept in the `engine-checks` artifact, also when
+  the step fails. The smoke fails, naming the fact, when a command fails or a fact tied to a fixed record revision moves: the chosen
+  record is no longer listed, or its native Project SHA-256, its paraxial EFL, its focus target (no longer `MET`)
+  or the reference record's revision or publication changed. Facts that depend on the collection, such as search
+  totals and a record's rank, are only reported as drift. Then it verifies the cases in one step,
   `os-optics-kit cases verify ... --jobs 4`, with the runner's environment and catalog store. The step writes
   `cases-verify.json` and one summary line (cases and MATCH/MISMATCH/ERROR counts, or why nothing was verified); any
   case that is not MATCH fails the job. The step fails on a non-zero `cases verify` exit code and also when the exit

@@ -345,11 +345,13 @@ jobs:
           run-alignment/.venv/bin/python -m pip install --no-deps "${wheels[0]}"
           echo "os-optics-lens main at $(git -C paired-lens rev-parse HEAD), wheel SHA-256" \
             "$(sha256sum "${wheels[0]}" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
-          # no pipe: the step's default shell has no pipefail, so the smoke's exit code must stay the step's
+          # no pipe: the step's default shell has no pipefail, so the smoke's exit code must stay the step's.
+          # Under run-alignment/ (a new directory; the smoke refuses an existing one) so that the engine-checks
+          # artifact keeps its steps/, transcript.jsonl and summary, also when the step fails.
           status=0
-          run-alignment/.venv/bin/python scripts/lens_workflow_smoke.py "$RUNNER_TEMP/lens-workflow" \
-            > "$RUNNER_TEMP/lens-workflow.json" || status=$?
-          cat "$RUNNER_TEMP/lens-workflow.json"
+          run-alignment/.venv/bin/python scripts/lens_workflow_smoke.py run-alignment/lens-workflow \
+            > run-alignment/lens-workflow.json || status=$?
+          cat run-alignment/lens-workflow.json
           exit "$status"
       - name: Render with the selected Engine and Chrome
         run: |
