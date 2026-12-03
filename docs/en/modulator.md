@@ -168,7 +168,7 @@ give `--pattern-dir DIR`. The run copies them into the run directory, so `run/pr
 
 ```bash
 os-optics-kit modulator analyze run --device SLM --fourier-lens-mm 100 --half-extent-mm 0.15
-os-optics-kit modulator analyze run --device DMD --orders 8,1 --max-order 40 --top 5
+os-optics-kit modulator analyze run --device DMD --orders 8,1 --max-order 40,6 --top 5
 os-optics-kit modulator analyze run --device DMD --collection C --out collection.json
 ```
 
@@ -178,7 +178,11 @@ prints a short summary. The output is one of:
 - `--fourier-lens-mm F` (`FOURIER_LENS`): the field in the back focal plane of an ideal lens, `--samples` points
   over `±--half-extent-mm`;
 - `--orders PX,PY` (`ORDERS`): the diffraction orders of a pattern with that period in pixels, up to
-  `--max-order`;
+  `--max-order` (`N` for both axes, or `P,Q` per axis; default 3). The engine refuses an order table of too many
+  direction bins (`MODULATOR_FIELD_GRID_TOO_LARGE`), so bound each axis by the orders it needs: orders along an
+  axis of period P are λ/(P·pitch) apart. The 8-column stripes of `dmd-diffraction-orders` take
+  `--max-order 40,6`: one bound for both axes large enough for p = 32 is refused (`--max-order 40`), and a smaller
+  one misses the strongest order (32, −4);
 - `--collection OBS` (`COLLECTION`): the power through the active area of a plane of the run;
 - `--request R.json`: any engine request; with none of these, the device plane.
 

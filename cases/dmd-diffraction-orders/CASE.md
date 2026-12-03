@@ -32,7 +32,7 @@ os-optics-kit cases copy dmd-diffraction-orders --dest .
 cd dmd-diffraction-orders
 os-optics-kit cases patterns dmd-diffraction-orders --dest .
 os-optics project run project.json --out-dir run
-os-optics-kit modulator analyze run --device DMD --orders 8,1 --max-order 40
+os-optics-kit modulator analyze run --device DMD --orders 8,1 --max-order 40,6
 python check_orders.py check --out checks
 ```
 
