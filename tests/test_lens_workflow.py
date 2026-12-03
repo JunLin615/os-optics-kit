@@ -37,14 +37,25 @@ SUBPAGES = ("brief.md", "example.md", "reference-layout.md", "start-design.md")
 SCRIPT = ROOT / "scripts" / "lens_workflow_smoke.py"
 #: the os-optics-lens subcommands the pages may quote: each was run while writing them (os-optics-lens main 8c911d8e)
 LENS_SUBCOMMANDS = {"info", "facets", "fields", "search", "compare", "inspect", "project", "help"}
-#: a command at the start of a code line or code span: global options, then the subcommand
-LENS_COMMAND = re.compile(r"^os-optics-lens((?:\s+--[a-z-]+(?:\s+(?!-)\S+)?)*)\s+([a-z][a-z-]*)")
+SUBCOMMAND = re.compile(r"[a-z][a-z-]*")
 KIT_COMMAND = re.compile(r"^os-optics-kit\s+([a-z][a-z-]*)")
 FENCE = re.compile(r"^\s*```")
 SPAN = re.compile(r"`([^`\n]+)`")
 REQUIRE_LENS = os.environ.get("OS_OPTICS_KIT_REQUIRE_LENS") == "1"
 HAS_LENS = all(importlib.util.find_spec(name) is not None for name in ("os_optics_lens", "os_optics"))
 JSON_BLOCK = re.compile(r"```json\n(.*?)```", re.S)
+
+
+def _lens_subcommand(line):
+    """The subcommand of an `os-optics-lens` command at the start of a code line or span (after its global options,
+    each optionally followed by one value), or None. Token parsing, not a regular expression with nested repeats."""
+    words = line.split()
+    if not words or words[0] != "os-optics-lens":
+        return None
+    i = 1
+    while i < len(words) and words[i].startswith("--"):
+        i += 2 if i + 2 < len(words) and not words[i + 1].startswith("-") else 1
+    return words[i] if i < len(words) and SUBCOMMAND.fullmatch(words[i]) else None
 
 
 def _smoke():
@@ -124,7 +135,8 @@ class LensWorkflowPages(unittest.TestCase):
         lens, kit = [], []
         for path in _pages():
             for line in _code(path.read_text(encoding="utf-8")):
-                lens += [(path.name, m.group(2)) for m in LENS_COMMAND.finditer(line)]
+                subcommand = _lens_subcommand(line)
+                lens += [(path.name, subcommand)] if subcommand else []
                 kit += [(path.name, m.group(1)) for m in KIT_COMMAND.finditer(line)]
         self.assertGreaterEqual(len(lens), 10)
         self.assertEqual([c for c in lens if c[1] not in LENS_SUBCOMMANDS], [])
