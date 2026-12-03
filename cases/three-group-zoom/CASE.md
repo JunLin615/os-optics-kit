@@ -6,7 +6,7 @@ class: lens
 domain: imaging
 provenance: self-built
 publication: own-work
-engine: 0.14.0
+engine: 0.15.0
 catalog: none
 project: project.json
 tools: zoom, sweep, compare, plot, report, view
@@ -48,7 +48,7 @@ Zoom study (29 samples, 35-105 mm, step 2.5 mm): every sample PASS, largest |EFL
 
 ## Baseline
 
-os-optics 0.14.0, no catalog: run status PASS (`expected.json`).
+os-optics 0.15.0, no catalog: run status PASS (`expected.json`).
 `os-optics-kit cases verify three-group-zoom` repeats the run and compares it.
 
 ## Files

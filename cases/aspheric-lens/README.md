@@ -57,7 +57,7 @@ S10 to R = −794 mm. The aspheric version keeps every radius between −96 mm a
 
 ## Reading the engine's verdict
 
-Verified with os-optics 0.14.0: every target and imaging quantity equals its os-optics 0.13.0 value. The Project
+Verified with os-optics 0.15.0: every target and imaging quantity equals its os-optics 0.13.0 value. The Project
 states vacuum (`environment.pressure_pa` 0) and lossless glass (`absorption_coefficient_per_mm` 0), the medium and
 glass of that first record; os-optics 0.14 would otherwise use standard air and leave the power through the glass
 unknown. The execution is COMPLETED: os-optics 0.14 no longer lets the untraced-light probe, which still runs out
