@@ -211,6 +211,28 @@ class PatternConventionTests(unittest.TestCase):
         self.assertEqual(sorted(set(phase[0].tolist())), [0.0, math.pi])
         self.assertTrue(np.all(M.generate("uniform", DMD, value=1) == 1))
 
+    def test_stripes_turned_by_quarter_turns_stay_exact(self):
+        """cos(180 deg) and sin(180 deg) carry a last-digit residue; times a pixel index it moved exact period
+        boundaries across mod 1, so 180 / 270 deg stripes drifted by a column from row to row (on-fraction 0.4999986
+        and 0.4997 on a full-size DMD). The reference is integer arithmetic on the lattice index."""
+        import numpy as np
+
+        full = {**DMD, "pixel_count": [1920, 1080]}
+        column = np.arange(1920)[None, :] + np.zeros((1080, 1), dtype=int)
+        row = np.arange(1080)[:, None] + np.zeros((1, 1920), dtype=int)
+        lattice = {0: column, 90: -row, 180: -column, 270: row}  # u = c along +X, v = -r along +Y
+        for angle in (0, 90, 180, 270, -90, -180, -270, 360, 450, 720):
+            with self.subTest(angle=angle):
+                states = M.generate("stripes", full, period_px=8, angle_deg=angle)
+                expected = (np.mod(lattice[angle % 360], 8) < 4).astype(np.uint8)
+                np.testing.assert_array_equal(states, expected)
+                self.assertEqual(float(states.mean()), 0.5)
+        slm = {**LCOS, "pixel_count": [1920, 1080]}
+        np.testing.assert_array_equal(M.generate("blaze", slm, period_px=8, angle_deg=180),
+                                      -M.generate("blaze", slm, period_px=8))
+        self.assertEqual(M._turn(-90.0), (0.0, -1.0))
+        self.assertEqual(M._turn(30.0), (math.cos(math.radians(30.0)), math.sin(math.radians(30.0))))
+
     def test_unsupported_and_missing(self):
         with self.assertRaises(M.wc.WorkflowError) as caught:
             M.generate("vortex", DMD, charge=1)

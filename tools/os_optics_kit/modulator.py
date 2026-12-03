@@ -357,9 +357,22 @@ def _positive(params: dict, key: str, kind: str) -> float:
     return value
 
 
+def _turn(angle_deg: float) -> tuple[float, float]:
+    """``(cos, sin)`` of ``angle_deg``, exact (0 or +-1) on a multiple of 90 deg: cos(pi) and sin(pi) are not, and
+    their last-digit residue times a pixel index pushes the exact period boundaries of a binary grating across
+    ``mod 1``, so stripes at 180 or 270 deg would drift by a column from row to row."""
+    if not math.isfinite(angle_deg):
+        raise wc.WorkflowError("BAD_ARGUMENT", "angle_deg is finite")
+    quarter, rest = divmod(angle_deg, 90.0)
+    if rest == 0.0:
+        return ((1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0))[int(quarter) % 4]
+    angle = math.radians(angle_deg)
+    return math.cos(angle), math.sin(angle)
+
+
 def _lattice(u_px, v_px, params: dict) -> Any:
-    angle = math.radians(float(params.get("angle_deg") or 0.0))
-    return math.cos(angle) * u_px + math.sin(angle) * v_px
+    cos, sin = _turn(float(params.get("angle_deg") or 0.0))
+    return cos * u_px + sin * v_px
 
 
 def _binary(kind: str, u_px, v_px, params: dict):
