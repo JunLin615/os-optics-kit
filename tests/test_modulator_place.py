@@ -110,6 +110,39 @@ class PatternsFileTests(unittest.TestCase):
         self.assertEqual(self.problems(), [])
 
 
+def analysis_request_of(argv):
+    """The engine request ``modulator analyze`` sends for ``argv`` (the CLI parser and request mapping)."""
+    return M._analysis_request(M.build_parser().parse_args(argv))
+
+
+class AnalyzeMaxOrderTests(unittest.TestCase):
+    """``--max-order`` is N or P,Q, mapped to the engine ORDERS request's ``max_order`` (one value or [p, q])."""
+
+    def request(self, *extra):
+        return analysis_request_of(["analyze", "run", "--device", "DMD", "--orders", "8,1", *extra])
+
+    def test_one_value_or_a_pair(self):
+        self.assertEqual(self.request(), {"output": {"kind": "ORDERS", "period_px": [8, 1], "max_order": 3}})
+        self.assertEqual(self.request("--max-order", "40")["output"]["max_order"], 40)
+        self.assertEqual(self.request("--max-order", "0")["output"]["max_order"], 0)
+        self.assertEqual(self.request("--max-order", "40,6"),
+                         {"output": {"kind": "ORDERS", "period_px": [8, 1], "max_order": [40, 6]}})
+        self.assertEqual(self.request("--max-order", " 40, 6 ")["output"]["max_order"], [40, 6])
+        self.assertEqual(self.request("--max-order", "40,6", "--wavelength-nm", "532"),
+                         {"output": {"kind": "ORDERS", "period_px": [8, 1], "max_order": [40, 6]},
+                          "wavelength_nm": 532.0})
+
+    def test_bad_input_is_refused(self):
+        for text in ("40,x", "1,2,3", "-1", "4,-1", "1.5", "", ",", "40,", "a"):
+            code, document, err = invoke(M.main, ["analyze", "run", "--device", "DMD", "--orders", "8,1",
+                                                  "--max-order", text])
+            self.assertEqual((code, document), (4, None), text)
+            error = json.loads(err)["error"]
+            self.assertEqual(error["code"], "BAD_ARGUMENT", text)
+            self.assertIn("--max-order", error["message"])
+            self.assertIn("N or P,Q", error["message"])
+
+
 @requires_numpy
 class FocalSummaryTests(unittest.TestCase):
     def test_ring_and_spot(self):
