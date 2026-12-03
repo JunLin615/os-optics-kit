@@ -84,7 +84,7 @@ reported:
 | power at the image plane | 0.00094 W, every line `conserved: true` |
 
 The main beams are traced in full: all nine sources are `DETECTED`, all nine targets are MET.
-Raising `max_paths` only lengthens the run; it does not change the answer. Verified with os-optics 0.14.0, in
+Raising `max_paths` only lengthens the run; it does not change the answer. Verified with os-optics 0.15.0, in
 vacuum (`environment.pressure_pa` 0) with lossless glass (`absorption_coefficient_per_mm` 0), the medium and glass
 of the first record: every target and imaging quantity equals its os-optics 0.13.0 value.
 

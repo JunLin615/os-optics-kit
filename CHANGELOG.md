@@ -59,6 +59,10 @@ that are not in a release yet come first, under "Unreleased".
   `TARGET_NAME_CLASH`, and the first Project keeps its contents.
 - `os-optics-kit image simulate` projects an angular PNG through field-dependent geometric PSFs. It writes
   floating-point detector weights, an exposure-controlled preview and a per-wavelength energy ledger.
+- The cases are re-verified on os-optics 0.15.0 (Engine `main`, the candidate engine of `baseline.json`). Its Engine
+  schema 1.13.0 changes every Engine input hash, so each `images.json` records the new run identity, and
+  `expected.json`, `cases.json`, `CASE.md` and the README verified-with lines name 0.15.0. Outcomes, target values
+  and images are unchanged.
 
 ## 0.6.0
 
