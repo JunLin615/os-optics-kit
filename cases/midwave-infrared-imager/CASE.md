@@ -6,7 +6,7 @@ class: lens
 domain: imaging, diffraction
 provenance: self-built
 publication: own-work
-engine: 0.14.0
+engine: 0.15.0
 catalog: none
 project: project.json
 tools: summary
@@ -45,7 +45,7 @@ Every target is `spot_rms_mm` on `image_plane`, bounded at 0.05 mm, one per fiel
 
 ## Baseline
 
-os-optics 0.14.0, vacuum and lossless glass, as on 0.13.0; execution COMPLETED (0.13.0: PARTIAL).
+os-optics 0.15.0, vacuum and lossless glass, as on 0.13.0; execution COMPLETED (0.13.0: PARTIAL).
 EFL 99.9878 mm (target 100), F/2 by the 25 mm stop semi-diameter, half field 3°.
 Strehl 0.908-0.982 at 4 and 5 µm, 0.315-0.514 at 3 µm. On axis at 4 µm the MTF is 0.561 at
 10.3 cycles/mm against a limit of 0.571.
