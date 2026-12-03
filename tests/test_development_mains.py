@@ -53,7 +53,9 @@ class DevelopmentMainsJob(unittest.TestCase):
         triggers = CI[CI.index("\non:\n"):CI.index("\npermissions:")]
         self.assertIn("\n  pull_request:\n  push:\n    branches: [main]\n  merge_group:\n", triggers)
         header = self.job.split("\n    steps:")[0]
-        self.assertNotRegex(header, r"\n    if:")
+        # no job-level condition anywhere in the job, and no step whose failure would leave the check green
+        self.assertNotRegex(self.job, r"(?m)^    if:")
+        self.assertNotIn("continue-on-error", self.job)
         self.assertIn("    name: Development mains (Kit, Engine and Lens built from source)\n", header)
         self.assertIn("    needs: setup\n", header)
         # nothing in the job is gated on the event: the pull request and main run the same check
@@ -202,6 +204,12 @@ class MainsProvenance(unittest.TestCase):
         self.assertEqual((kit["role"], kit["distribution"], kit["version"]), ("kit", "os-optics-kit", "0.6.0"))
         self.assertEqual(kit["sha256"], hashlib.sha256(b"wheel os_optics_kit").hexdigest())
         self.assertTrue(kit["url"].startswith("file://"))
+        # as pip records it: a symbolic link on the way is kept, not resolved
+        link = self.tmp / "link"
+        link.symlink_to(self.tmp, target_is_directory=True)
+        linked = mains_provenance.wheel(link / self.wheels["os_optics_kit"].name)
+        self.assertEqual(linked["url"], (link / self.wheels["os_optics_kit"].name).as_uri())
+        self.assertEqual(linked["sha256"], kit["sha256"])
         self.assertEqual(self.described("os_optics")["role"], "engine")
         self.assertEqual(self.described("os_optics_lens")["distribution"], "os-optics-lens")
         other = self.tmp / "numpy-2.3.0-cp314-cp314-linux_x86_64.whl"

@@ -111,6 +111,7 @@ branch, run `git rebase --signoff main` and force-push the branch.
 | Wheel and source build, `twine check`, contents check, clean `--no-deps` install and command smoke test | every pull request |
 | DCO sign-off of every commit | every pull request |
 | Full test suite, tool workflows, distribution installs and case verification against Engine `main`. A release-baseline update runs these checks against the published Engine. See [Engine alignment](docs/engine-alignment.md#in-ci). | every pull request, push to `main` and merge-queue run |
+| Development mains: the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment; records the three commit SHAs and runs the complete lens starting-point example and its tests with no catalog service, independent of the engine gate, PyPI and tags. See [Engine alignment](docs/engine-alignment.md#in-ci). | every pull request, push to `main` and merge-queue run |
 | Linux, Windows and macOS on every Python version, all cases, and the newest os-optics release as a candidate | weekly |
 | CodeQL | every pull request and weekly |
 

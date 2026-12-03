@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -73,9 +74,10 @@ def wheel(path: Path) -> dict:
     if not match or match["name"] not in WHEELS:
         raise Refused("WHEEL_UNKNOWN", f"{path.name} is not a wheel of {', '.join(sorted(WHEELS))}")
     role, distribution = WHEELS[match["name"]]
-    resolved = path.resolve()
+    # the URL pip records for a file requirement: absolute and normalised, symbolic links kept
+    absolute = Path(os.path.normpath(os.path.abspath(path)))
     return {"role": role, "distribution": distribution, "file": path.name, "version": match["version"],
-            "sha256": sha256(resolved), "url": resolved.as_uri()}
+            "sha256": sha256(absolute), "url": absolute.as_uri()}
 
 
 def installed(distribution: str) -> dict | None:
