@@ -12,6 +12,10 @@
 
 图样由命令生成，不保存在仓库中：同一条命令得到相同的字节和相同的 SHA-256。
 
+随后用 `place`、`set-pattern` 和 `analyze` 把器件放进 Project、改变它显示的图样，并汇总引擎对一次运行的场分析
+（见[放置器件](#放置器件)与[分析](#分析)）。这三个命令需要 os-optics 0.15 或更新版本，即第一个带 `MODULATOR`
+模型的引擎。
+
 ## 模板
 
 ```bash
@@ -103,6 +107,87 @@ LINEAR 响应中，灰阶 `g` 的相位为 `stroke * g / levels`。默认情况�
   器件专用的位打包。
 - 文件已存在时拒绝写入（`OUTPUT_EXISTS`），除非给出 `--overwrite`。
 
+## 放置器件
+
+```bash
+os-optics-kit modulator place project.json --instance-id SLM --profile lcos-phase-1920x1200-8um \
+  --pattern vortex --charge 5 --response model --wavelength-nm 532 --pattern-file slm-vortex.npy
+os-optics-kit modulator place base.json --instance-id DMD --profile dmd-1920x1080-7.56um --reflectance 0.88 \
+  --face-beam 0,0,-1 --aoi-deg 24 --tilt-axis-deg 45 --pattern stripes --period-px 8 --out project.json
+```
+
+`place` 通过引擎自己的 Project 操作（`add_optical_model`、`add_component`）添加调制器元件，并在写出任何文件之前
+连同图样文件一起检查结果。器件来源三选一：
+
+- `--profile NAME`：kit 模板，用引擎的原生类（`modulator.lcos_phase` 或 `modulator.dmd_tilt`）构建。Project
+  得到一个声明模型（`optical_models`，id 为 `lcos` 或 `dmd`，或由 `--model-id` 指定）和一个带 `custom_part`
+  的元件。
+- `--model MODEL.json`：一个 `ModulatorModelV1` JSON，按原样作为声明模型加入。
+- `--sku SKU`：目录产品，用当前目录或 `--catalog FILE` 解析；`--catalog-version` 固定发布版本。
+
+`--reflectance R` 为模板或模型声明 LCOS 反射率或 DMD 镜面反射率。不声明时，引擎对器件之后的所有绝对功率只给出
+界限（`REFLECTANCE_NOT_STATED`）；相对功率仍然已知。
+
+位姿为 `--position X,Y,Z`，加上 `--quaternion W,X,Y,Z` 或 `--face-beam DX,DY,DZ` 之一。`--face-beam` 让器件面
+朝向沿该设计方向传播的光。`--aoi-deg A` 再把它倾斜，使光以偏离面法线 `A` 的角度到达，转轴是器件面内、与其 +X
+成 `--tilt-axis-deg T` 的轴（0：绕 X，90：绕 Y，45：对角线）。器件 +X 在面允许的范围内尽量贴近设计 +X。对通用
+DMD（绕 45° 对角线 +12°），`--aoi-deg 24 --tilt-axis-deg 45` 让 on 态光沿面法线射出。对 DMD，输出还给出
+`mirror_directions`：on 态和 off 态光的出射方向及其与法线的夹角。
+
+图样选项就是上面 `pattern` 的选项，由 `--pattern KIND` 指定种类。`.npy` 文件以 `--pattern-file`（默认
+`ID-KIND.npy`）写在输出 Project 旁边，并以 SHA-256 绑定（`FILE`）。`--pattern uniform --value V` 则声明一个
+`UNIFORM` 图样，不写文件。不给 `--pattern` 时，LCOS 显示相位 0，DMD 全部微镜为 on。输出 Project 为 `--out`
+（默认就地修改输入）。输出还给出位姿、`recipe`（图样请求，即案例 `patterns.json` 中的一项）、引擎操作，以及新
+Project 与引擎输入的哈希。
+
+`set-pattern PROJECT --instance-id ID --pattern KIND ...` 通过引擎在 `components/ID/modulator_pattern` 上的
+`set_value` 操作，改变已放置器件显示的图样。
+
+同名图样文件已存在且字节不同时会被拒绝（`OUTPUT_EXISTS`），除非给出 `--overwrite`。运行 Project 时把图样文件
+放在它旁边：`os-optics project run project.json --out-dir run` 会在那里找到它们，也可以用 `--pattern-dir DIR`
+指定。运行会把它们复制进运行目录，所以 `run/project.json` 可以再次运行。
+
+## 分析
+
+```bash
+os-optics-kit modulator analyze run --device SLM --fourier-lens-mm 100 --half-extent-mm 0.15
+os-optics-kit modulator analyze run --device DMD --orders 8,1 --max-order 40 --top 5
+os-optics-kit modulator analyze run --device DMD --collection C --out collection.json
+```
+
+`analyze` 对运行中的一个器件执行引擎的调制器场分析（`os-optics results modulator`），并打印简短汇总。输出为
+以下之一：
+
+- `--fourier-lens-mm F`（`FOURIER_LENS`）：理想透镜后焦面上的场，在 `±--half-extent-mm` 范围内取 `--samples`
+  个点；
+- `--orders PX,PY`（`ORDERS`）：以像素计周期的图样的衍射级次，直到 `--max-order`；
+- `--collection OBS`（`COLLECTION`）：通过运行中某个平面有效区域的功率；
+- `--request R.json`：任意引擎请求；以上都不给时为器件平面。
+
+汇总给出功率基准（相对功率除以的量）、入射到阵列上的功率、输出的相对功率与功率，然后按输出给出：
+
+- `FOURIER_LENS`：峰值、质心，以及中心为暗时 `shape` 为 `RING`，并给出沿 u、v 的环直径（质心两侧最亮点的距离）；
+- `ORDERS`：最强的 `--top` 个级次（p、q、方向余弦、相对功率）以及所列级次的功率；
+- `COLLECTION`：收集到的相对功率与功率。
+
+绝对功率为 `KNOWN`，或为 `BOUNDED` 并附区间和原因。`--out FILE` 另外写出引擎的完整分析文档。预算使分析中止时
+状态为 `INCOMPLETE`（退出码 2）。
+
+## 案例
+
+两个案例使用这些命令，各自由案例脚本对照独立参考检查：
+
+- [slm-vortex-fourier](../../cases/slm-vortex-fourier/README.zh-CN.md)：1920 x 1200 LCOS 上的 +5 阶涡旋。焦面环
+  与 Hankel 积分相差 0.04 % 以内，缠绕数为 +5（反向为 -5），8 像素闪耀光栅的一级落在其符号所指的一侧。
+- [dmd-diffraction-orders](../../cases/dmd-diffraction-orders/README.zh-CN.md)：7.56 µm DMD 在 24° 入射下显示
+  4 on/4 off 条纹。on 态和 off 态光遵循反射定律，级次与阵列因子乘微镜包络的结果相差 1 % 以内，移动的孔径依次
+  收集到一个级次、什么也没有、下一个级次。
+
+案例不提交图样文件。`patterns.json` 保存图样配方，`project.json` 绑定每个文件的 SHA-256。
+`os-optics-kit cases patterns NAME --dest DIR` 重新写出它们。`cases verify` 会重新生成它们，把每个 SHA-256 与
+`project.json` 比较，并在任何运行之前把差异报告为 `MISMATCH`。整数图样（`LEVELS`、`BINARY`）在各平台上字节相同。
+由浮点相位算出的灰阶仍可能不同：当 `atan2` 或某个取整步骤落在灰阶边界一个 ulp 以内时。
+
 ## Python
 
 ```python
@@ -116,8 +201,20 @@ data = M.npy_bytes(levels, "LEVELS")
 
 `quantize` 和 `npy_bytes` 也接受你自己计算的相位，例如 Gerchberg-Saxton 全息图。
 
+```python
+from os_optics_kit import modulator_place as mp
+
+recipe = mp.pattern_recipe("vortex", params={"charge": 5, "wavelength_nm": 532}, response="model",
+                           file_name="slm-vortex.npy")
+mp.place("project.json", "SLM", profile="lcos-phase-1920x1200-8um", pattern=recipe)
+pose = mp.facing_pose((0, 0, -1), aoi_deg=24, tilt_axis_deg=45)  # 四元数、轴、镜面反射方向
+summary = mp.analyze("run", "SLM", {"output": {"kind": "FOURIER_LENS", "focal_length_mm": 100}})["summary"]
+```
+
 ## 退出码
 
-0 为 `COMPLETED`；4 为拒绝，例如 `PROFILE_UNKNOWN`、`PATTERN_KIND_UNSUPPORTED`、`PARAMETER_MISSING`、
-`RESPONSE_NOT_AT_WAVELENGTH`、`LEVELS_MISMATCH`、`PATTERN_INVALID`、`OUTPUT_EXISTS` 或
-`ENGINE_FEATURE_UNAVAILABLE`（已安装的引擎没有 `MODULATOR` 模型）。
+0 为 `COMPLETED` 或 `EDITED`；2 为 `INCOMPLETE`（分析被预算中止）；4 为拒绝。拒绝代码包括 `PROFILE_UNKNOWN`、
+`PATTERN_KIND_UNSUPPORTED`、`PARAMETER_MISSING`、`RESPONSE_NOT_AT_WAVELENGTH`、`LEVELS_MISMATCH`、
+`PATTERN_INVALID`、`OUTPUT_EXISTS`、`DUPLICATE_ID`、`MODEL_NOT_RESOLVED`、`NOT_A_MODULATOR`、`PROJECT_REJECTED`、
+引擎分析拒绝（例如 `MODULATOR_FIELD_COLLECTION_OBSTRUCTED`），以及 `ENGINE_FEATURE_UNAVAILABLE`（已安装的引擎
+没有 `MODULATOR` 模型）。

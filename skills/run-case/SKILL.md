@@ -1,7 +1,7 @@
 ---
 name: run-case
 description: Find an engine-reproducible OS Optics case, copy it, run it, check it against its recorded outcome and adapt it. Use when a worked design close to the user's question exists or a known-good starting Project is needed.
-version: 0.3.0
+version: 0.4.0
 command: os-optics-kit cases
 requires: os-optics>=0.15,<0.16
 kind: guide
@@ -13,7 +13,7 @@ kind: guide
 
 - The user's design resembles a listed case: a lens (imaging, aspheres, infrared, telephoto, light sheet,
   metasurface) or a free-space path (focusing, beam expansion, polarization, alignment, detector calibration,
-  external optimization, diffraction, quantum-optics export, beam shaping).
+  external optimization, diffraction, quantum-optics export, beam shaping, LCOS/DMD modulators).
 - A known-good Project is needed as a starting point, or the installed engine must be checked against recorded runs.
 
 ## When not to use
@@ -59,8 +59,11 @@ rerun, and read the new assessments; the case's expected.json no longer applies 
   release may change catalog cases; `os-optics project update-catalog` re-pins a Project to the active release.
 - Interop cases need the pinned third-party packages in their `requirements-*.txt`, in a separate environment.
 - Case scripts write into the directory given by `--out`; choose a new one per run.
+- A case with `patterns.json` commits no pattern arrays: `os-optics-kit cases patterns NAME --dest .` writes them
+  (SHA-256 checked against project.json) before `project run`; `cases verify` regenerates them itself.
 
 ## Version
 
+0.4.0 (os-optics-kit 0.6.0): modulator cases and `cases patterns`.
 0.3.0 (os-optics-kit 0.4.0): classification filters and vocabulary.
 0.2.0 (os-optics-kit 0.2.0): cases verified with os-optics 0.13.0, catalog 2026-10-28.1.

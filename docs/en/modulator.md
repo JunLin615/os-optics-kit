@@ -13,6 +13,10 @@ LCOS phase modulator and a digital micromirror device (DMD). It gives you two th
 
 Patterns are generated, not stored: the same command gives the same bytes and the same SHA-256.
 
+`place`, `set-pattern` and `analyze` then put the device into a Project, change what it shows and summarize the
+engine's field analysis of a run (see [Placing a device](#placing-a-device) and [Analysis](#analysis)). They need
+os-optics 0.15 or newer, the first engine with the `MODULATOR` model.
+
 ## Profiles
 
 ```bash
@@ -111,6 +115,97 @@ phases of the chosen levels. An unquantized LCOS pattern is `PHASE_RAD` (float64
   writes 0 or full scale. There is no device-specific bit packing.
 - An existing file is refused (`OUTPUT_EXISTS`) unless you pass `--overwrite`.
 
+## Placing a device
+
+```bash
+os-optics-kit modulator place project.json --instance-id SLM --profile lcos-phase-1920x1200-8um \
+  --pattern vortex --charge 5 --response model --wavelength-nm 532 --pattern-file slm-vortex.npy
+os-optics-kit modulator place base.json --instance-id DMD --profile dmd-1920x1080-7.56um --reflectance 0.88 \
+  --face-beam 0,0,-1 --aoi-deg 24 --tilt-axis-deg 45 --pattern stripes --period-px 8 --out project.json
+```
+
+`place` adds a modulator component through the engine's own Project operations (`add_optical_model`,
+`add_component`) and checks the result with the pattern file before it writes anything. The device is one of:
+
+- `--profile NAME`: a kit profile, built with the engine's native class (`modulator.lcos_phase` or
+  `modulator.dmd_tilt`). The Project gets a declared model (`optical_models`, id `lcos` or `dmd`, or `--model-id`)
+  and a component with a `custom_part`.
+- `--model MODEL.json`: a `ModulatorModelV1` JSON, added as a declared model as given.
+- `--sku SKU`: a catalog product, resolved with the active catalog or `--catalog FILE`; `--catalog-version` pins
+  the release.
+
+`--reflectance R` states the LCOS reflectance or the DMD mirror reflectance of a profile or model. Without it, the
+engine bounds every absolute power behind the device (`REFLECTANCE_NOT_STATED`); relative powers stay known.
+
+The pose is `--position X,Y,Z` with either `--quaternion W,X,Y,Z` or `--face-beam DX,DY,DZ`. `--face-beam` turns
+the face toward light travelling along that design direction. `--aoi-deg A` then tilts it so the light arrives `A`
+off the face normal, about the device's in-plane axis at `--tilt-axis-deg T` from its +X (0: about X, 90: about Y,
+45: the diagonal). The device +X stays as close to the design +X as the face allows. On the generic DMD
+(+12 deg about the 45 deg diagonal), `--aoi-deg 24 --tilt-axis-deg 45` sends the on light along the face normal.
+For a DMD the output also gives `mirror_directions`: where the on and off light leave, and their angle from the
+normal.
+
+The pattern options are the `pattern` options above, with `--pattern KIND` naming the kind. The `.npy` file is
+written beside the output Project as `--pattern-file` (default `ID-KIND.npy`) and bound by SHA-256 (`FILE`).
+`--pattern uniform --value V` states a `UNIFORM` pattern instead, with no file. Without `--pattern`, an LCOS shows
+phase 0 and a DMD has every mirror on. The output Project is `--out` (default: the input, edited in place). It
+also gives the pose, the `recipe` (the pattern request, as a case's `patterns.json` entry), the engine operations
+and the new Project and engine input hashes.
+
+`set-pattern PROJECT --instance-id ID --pattern KIND ...` changes what a placed device shows, through the engine's
+`set_value` operation at `components/ID/modulator_pattern`.
+
+A pattern file that exists with other bytes is refused (`OUTPUT_EXISTS`) unless you pass `--overwrite`. Run the
+Project with the pattern files beside it: `os-optics project run project.json --out-dir run` finds them there, or
+give `--pattern-dir DIR`. The run copies them into the run directory, so `run/project.json` runs again.
+
+## Analysis
+
+```bash
+os-optics-kit modulator analyze run --device SLM --fourier-lens-mm 100 --half-extent-mm 0.15
+os-optics-kit modulator analyze run --device DMD --orders 8,1 --max-order 40 --top 5
+os-optics-kit modulator analyze run --device DMD --collection C --out collection.json
+```
+
+`analyze` runs the engine's modulator field analysis of one device of a run (`os-optics results modulator`) and
+prints a short summary. The output is one of:
+
+- `--fourier-lens-mm F` (`FOURIER_LENS`): the field in the back focal plane of an ideal lens, `--samples` points
+  over `±--half-extent-mm`;
+- `--orders PX,PY` (`ORDERS`): the diffraction orders of a pattern with that period in pixels, up to
+  `--max-order`;
+- `--collection OBS` (`COLLECTION`): the power through the active area of a plane of the run;
+- `--request R.json`: any engine request; with none of these, the device plane.
+
+The summary gives the power basis (what the relative powers divide by), the power incident on the array, the
+delivered relative power and power, and then, per output:
+
+- `FOURIER_LENS`: the peak, the centroid and, for a dark centre, `shape` `RING` with the ring diameter along u and
+  v (the brightest point on each side of the centroid);
+- `ORDERS`: the `--top` strongest orders (p, q, direction cosines, relative power) and the power in the listed
+  orders;
+- `COLLECTION`: the collected relative power and power.
+
+An absolute power is `KNOWN` or `BOUNDED` with its interval and reason. `--out FILE` also writes the engine's full
+analysis document. The status is `INCOMPLETE` (exit 2) when a budget stopped the analysis.
+
+## Cases
+
+Two cases use these commands, each checked by its own script against an independent reference:
+
+- [slm-vortex-fourier](../../cases/slm-vortex-fourier/README.md): a charge +5 vortex on the 1920 x 1200 LCOS. The
+  focal ring is within 0.04 % of a Hankel integral, the winding is +5 (and -5 reversed), and an 8-pixel blaze puts
+  its first order on the side its sign says.
+- [dmd-diffraction-orders](../../cases/dmd-diffraction-orders/README.md): 4-on/4-off stripes on the 7.56 um DMD at
+  24 deg. On and off light follow the law of reflection, the orders match an array factor times the mirror
+  envelope within 1 %, and a moved aperture collects one order, then nothing, then the next.
+
+A case does not commit its pattern files. Its `patterns.json` holds the pattern recipes, and `project.json` binds
+the SHA-256 of each file. `os-optics-kit cases patterns NAME --dest DIR` writes them again. `cases verify`
+regenerates them, compares each SHA-256 with `project.json` and reports a difference as a `MISMATCH` before any
+run. Integer patterns (`LEVELS`, `BINARY`) give the same bytes on every platform. A level computed from a float
+phase can still differ if `atan2` or a rounding step lands within one ulp of a level boundary.
+
 ## Python
 
 ```python
@@ -124,8 +219,20 @@ data = M.npy_bytes(levels, "LEVELS")
 
 `quantize` and `npy_bytes` also take a phase you compute yourself, for example a Gerchberg-Saxton hologram.
 
+```python
+from os_optics_kit import modulator_place as mp
+
+recipe = mp.pattern_recipe("vortex", params={"charge": 5, "wavelength_nm": 532}, response="model",
+                           file_name="slm-vortex.npy")
+mp.place("project.json", "SLM", profile="lcos-phase-1920x1200-8um", pattern=recipe)
+pose = mp.facing_pose((0, 0, -1), aoi_deg=24, tilt_axis_deg=45)  # quaternion, axes, specular direction
+summary = mp.analyze("run", "SLM", {"output": {"kind": "FOURIER_LENS", "focal_length_mm": 100}})["summary"]
+```
+
 ## Exit codes
 
-0 `COMPLETED`; 4 refused, for example `PROFILE_UNKNOWN`, `PATTERN_KIND_UNSUPPORTED`, `PARAMETER_MISSING`,
-`RESPONSE_NOT_AT_WAVELENGTH`, `LEVELS_MISMATCH`, `PATTERN_INVALID`, `OUTPUT_EXISTS`, or `ENGINE_FEATURE_UNAVAILABLE`
-(the installed engine has no `MODULATOR` model).
+0 `COMPLETED` or `EDITED`; 2 `INCOMPLETE` (an analysis a budget stopped); 4 refused. Refusal codes include
+`PROFILE_UNKNOWN`, `PATTERN_KIND_UNSUPPORTED`, `PARAMETER_MISSING`, `RESPONSE_NOT_AT_WAVELENGTH`, `LEVELS_MISMATCH`,
+`PATTERN_INVALID`, `OUTPUT_EXISTS`, `DUPLICATE_ID`, `MODEL_NOT_RESOLVED`, `NOT_A_MODULATOR`, `PROJECT_REJECTED`, an
+engine analysis refusal such as `MODULATOR_FIELD_COLLECTION_OBSTRUCTED`, and `ENGINE_FEATURE_UNAVAILABLE` (the
+installed engine has no `MODULATOR` model).

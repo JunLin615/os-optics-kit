@@ -133,13 +133,13 @@
     {
       "name": "modulator",
       "kind": "tool",
-      "description": "Generic LCOS phase and DMD device profiles as validated os-optics ModulatorModelV1 JSON, and generated drive patterns (blaze, gratings, vortex, lens, checkerboard) wrapped and quantized to levels, written as .npy with SHA-256 and the FILE pattern JSON.",
-      "version": "0.1.0",
+      "description": "Generic LCOS phase and DMD profiles as os-optics ModulatorModelV1 JSON, generated drive patterns (blaze, gratings, vortex, lens, checkerboard) quantized to levels as .npy with SHA-256, placing a device into a Project with its pattern bound, and a summary of the engine's modulator field analysis.",
+      "version": "0.2.0",
       "command": "os-optics-kit modulator",
       "requires": "os-optics>=0.15,<0.16",
       "path": "skills/modulator/SKILL.md",
-      "tokens": 838,
-      "sha256": "5ab65862fd4264d68793791353423168640881f37b8661853511a93eb24a6bdc"
+      "tokens": 868,
+      "sha256": "1ade4f9c403cee3a2e1d6098fdd6d7c161b0468a2ba7f209908dc5f3712f465f"
     },
     {
       "name": "mtf",
@@ -211,12 +211,12 @@
       "name": "run-case",
       "kind": "guide",
       "description": "Find an engine-reproducible OS Optics case, copy it, run it, check it against its recorded outcome and adapt it. Use when a worked design close to the user's question exists or a known-good starting Project is needed.",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "command": "os-optics-kit cases",
       "requires": "os-optics>=0.15,<0.16",
       "path": "skills/run-case/SKILL.md",
-      "tokens": 807,
-      "sha256": "d1b7916b4f50333b2e2d829efad818170b27a131e5a97e7ca2039315c2d53513"
+      "tokens": 884,
+      "sha256": "03945c41f0b54dc498e81ca59249b288e07285e04697dbb4b9c9184b3b100157"
     },
     {
       "name": "sensitivity",
