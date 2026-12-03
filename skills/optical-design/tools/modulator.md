@@ -11,7 +11,7 @@ kind: tool
 
 ## When to use
 
-- Which route: DMD or LCOS, and when os-optics-lc applies (LCOS cell physics only): `tools/modulator/lcos-dmd.md`.
+- Route (DMD, LCOS, measured TABLE, os-optics-lc only for cell physics): `tools/modulator/lcos-dmd.md`.
 - An SLM for a Project: a vendor-neutral template by mechanism, pitch, resolution or wavelength.
 - A drive pattern for its exact grid, quantized through a LINEAR or TABLE response, bound by SHA-256.
 - Placing the device (pose, or facing a beam at an angle of incidence) and reading a run's focal ring,
@@ -42,7 +42,7 @@ Stdout JSON. `pattern`: `file.sha256`, `modulator_pattern` (FILE JSON), `quantiz
 pose, `facing`, `mirror_directions` (DMD on/off), `modulator_pattern`, `recipe`, `project_hash`. `analyze`:
 `power_basis`, delivered power, focal `shape`/`ring_diameter_um`, top `orders`, `collected_power_W`; a power is
 `KNOWN` or `BOUNDED` with its reason. Exit 0 COMPLETED/EDITED, 2 INCOMPLETE, 4 refused (`OUTPUT_EXISTS`,
-`DUPLICATE_ID`, `NOT_A_MODULATOR`, `ENGINE_FEATURE_UNAVAILABLE`, engine analysis codes).
+`DUPLICATE_ID`, `NOT_A_MODULATOR`, `RESPONSE_NOT_IN_MODEL`, `ENGINE_FEATURE_UNAVAILABLE`, engine codes).
 
 ## Minimal example
 
@@ -57,7 +57,7 @@ os-optics-kit modulator analyze run --device SLM --fourier-lens-mm 100 --half-ex
 - Arrays `[row][column]`, row 0 at +Y, column 0 at -X, field times `exp(+i phase)`: +L vortices wind
   counterclockwise seen from +Z. Device-side flips are yours.
 - Templates: status `DECLARED`, responses `ASSUMED`, reflectance unstated (absolute powers then bounded).
-- Levels need the model's response at exactly the light's wavelength.
+- Levels are quantized through the model's response at the light's wavelength.
 - Pattern files sit beside the Project (or `--pattern-dir`); cases keep recipes in `patterns.json`.
 - Needs an engine with the MODULATOR model, except `profiles`.
 
