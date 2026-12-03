@@ -41,6 +41,12 @@ that are not in a release yet come first, under "Unreleased".
   `os-optics-lens` (`search`, `compare`/`inspect`, `project ID --out P.json`), then `os-optics project check` and a
   baseline run; records the source record and revision and never claims the brief's targets without a run that
   assesses them. Needs `os-optics-lens`.
+- CI: new check "Development mains (Kit, Engine and Lens built from source)" on every pull request, push to `main`
+  and merge group. The Kit tree under test, os-optics `main` and os-optics-lens `main` are built as wheels into one
+  new environment, `scripts/mains_provenance.py` records the three commit SHAs and checks the environment holds those
+  wheels, and the complete lens starting-point example (`scripts/lens_workflow_smoke.py`) and
+  `tests/test_lens_workflow.py` run with no catalog service. It does not use the engine gate, PyPI, tags or the
+  online catalog; the release-baseline engine job no longer installs os-optics-lens.
 
 - `os-optics-kit modulator` prepares spatial light modulators for os-optics `MODULATOR` devices. `profiles` lists
   vendor-neutral templates (LCOS phase 1920 x 1200 and 1920 x 1080 at 8 um, 4K class 3840 x 2160 at 3.74 um; DMD
