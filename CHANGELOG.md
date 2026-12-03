@@ -25,12 +25,15 @@ that are not in a release yet come first, under "Unreleased".
   `--face-beam` with `--aoi-deg` and `--tilt-axis-deg`: the face turned toward a beam at a given angle of incidence
   about a chosen in-plane axis, and for a DMD the on and off directions. The pattern options generate the `.npy`
   beside the Project and bind it by SHA-256 (or state a `UNIFORM` pattern). The result is checked with the pattern
-  files before it is written. `set-pattern` changes a placed device's pattern (engine `set_value`). `analyze RUN
+  files before it is written; a new pattern file replaces an old one only after the engine accepts the edit, and
+  never one the input Project still binds when the edit goes to another file. `set-pattern` changes a placed device's pattern (engine `set_value`). `analyze RUN
   --device ID` summarizes the engine's modulator field analysis: the power basis, incident and delivered power,
   the focal-plane peak and ring diameter, the strongest orders, or the collected power, with bounded powers and
-  their reasons. Skill `modulator` 0.2.0.
+  their reasons, and the model scope (`OUT_OF_MODEL_SCOPE` reasons and failed validity checks). Grating and stripe
+  angles that are multiples of 90 deg turn the lattice exactly. Skill `modulator` 0.2.0.
 - Cases can bind modulator pattern files without committing them. `patterns.json` holds each file's recipe;
-  `cases patterns NAME --dest DIR` writes the files. `cases verify` and `cases images` regenerate them, and
+  `cases patterns NAME --dest DIR` writes the files. `cases verify` and `cases images` regenerate them (a catalog
+  product's model from the case's `--catalog`), and
   `verify` reports a SHA-256 that differs from `project.json` as a `MISMATCH` (`patterns.FILE`, with the reason)
   before the run. `cases index --check` reports `PATTERNS` for a committed array or entries that do not match the
   bound files. Skill `run-case` 0.4.0.
@@ -39,9 +42,11 @@ that are not in a release yet come first, under "Unreleased".
   1920 x 1200 LCOS: the focal ring of an ideal f = 100 mm lens is 183.49 um against a 183.56 um Hankel integral,
   the winding is +5 (-5 reversed), an 8-pixel blaze puts its first order at +/-0.830 mm (lambda f / P =
   0.831 mm), and the 1920 x 1080 device stays a distinct profile. The second checks 4-on/4-off stripes on the
-  generic DMD at 24 deg: on and off light against the law of reflection, the order directions and powers against
-  an independent array factor times the mirror envelope (within 1 %), an aperture moved across two orders, and
-  the reflectance removed (absolute powers bounded, relative powers equal). Both rerun `RUN/project.json` with
+  generic DMD at 24 deg: on and off light against the law of reflection, a half-on/half-off split (each mirror
+  state's cluster 0.46), the order directions and powers against an independent array factor times the mirror
+  envelope with per-state flux conservation (within 1 %), an aperture moved across two orders in the far field
+  (the near-field geometry out of scope), the trace's upper bounds on the on and off planes against the diffraction
+  analysis, and the reflectance removed (absolute powers bounded, relative powers equal). Both rerun `RUN/project.json` with
   identical hashes and switch to a synthetic test catalog product (`OS-OPT-TEST-*`, built in code) with the same
   physics and power accounting.
 - `os-optics-kit import-prescription DIR --out PROJECTS` imports every `.zmx`, `.seq` and `.len` in a directory, one
