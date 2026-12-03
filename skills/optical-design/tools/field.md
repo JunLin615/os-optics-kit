@@ -11,11 +11,11 @@ kind: tool
 
 ## When to use
 
-- A run with several field points exists and you need distortion and field curvature at an image plane.
+- A run with several field points: distortion and field curvature at an image plane.
 
 ## When not to use
 
-- For ray-fan curves of one field: use `fans`. For MTF: `mtf`; PSF: `os-optics results imaging`.
+- Ray-fan curves of one field: `fans`. MTF: `mtf`; PSF: `os-optics results imaging`.
 - To create field points in a Project: use `field-points`.
 
 ## Inputs
@@ -46,7 +46,8 @@ Exit 0, or 4 with a JSON error (`BAD_ARGUMENT`, `EFL_NOT_STATED`, `AXIS_FIELD_MI
 ## Conventions
 
 - Chief ray: a source's beam-centre ray, `WITHIN_STOP_TOLERANCE` of the stop opening's centre, else null
-  distortion and focus with the reason (`tools/field/stop.md`). `NO_APERTURE_STOP`: aim sources at the entrance-pupil centre.
+  distortion and focus with the reason (`tools/field/stop.md`). `NO_APERTURE_STOP`: aim sources at the
+  entrance-pupil centre.
 - Field angle: between a source's emission axis and that of the on-axis source.
 - Distortion: (h - EFL tan(theta)) / (EFL tan(theta)), in percent, both on one plane. Default: h where the chief
   ray, continued in a straight line, meets the paraxial rear focal plane, from the axis; the plane's defocus does not
@@ -64,8 +65,8 @@ os-optics-kit field run --monitor image_plane
 
 - Geometric optics; one plane crossing. Focus: the innermost sampled zone, not a paraxial trace.
 - Assumes no image rotation and a rotationally symmetric reference (EFL tan(theta)).
-- Reflected paths (a mirror, internal reflection) are unsupported, even with `--efl`:
-  refused with `REFLECTED_PATH_UNSUPPORTED` (`tools/field/stop.md`).
+- Reflected paths (a mirror, internal reflection) are refused, even with `--efl`: `REFLECTED_PATH_UNSUPPORTED`
+  (`tools/field/stop.md`).
 - The default EFL needs the elements on one straight axis, else `--efl`.
 
 ## Version

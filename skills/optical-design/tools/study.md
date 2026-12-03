@@ -14,7 +14,7 @@ kind: tool
 - Many independent evaluations: sweep points, tolerance samples, candidate Projects, a multistart or an
   optimiser's independent batch; `--workers N` when a pilot shows it pays.
 - Resume a study (`--resume`); aggregate and present saved samples without rerunning the Engine.
-- Agent recipe (pilot, worker budget, refinement): `skills show study recipe.md`.
+- Agent recipe (pilot, worker budget, refinement): `tools/study/recipe.md`.
 
 ## When not to use
 
@@ -44,7 +44,7 @@ samples `CANCELLED`, the rest `NOT_RUN`).
 
 ## Minimal example
 
-`sweep.json`: see `skills show sweep`.
+`sweep.json`: see `tools/sweep.md`.
 
 ```
 os-optics project example --kind focus > project.json

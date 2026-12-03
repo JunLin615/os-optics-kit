@@ -29,12 +29,12 @@ kind: tool
   `{"kind": "uniform", "low", "high"}` or `{"kind": "normal", "sigma", "mean_offset"?, "truncate_sigma" | "bounds"}`
   (offsets from nominal, parameter unit). Optional `value_use` (`exact` default, or `reported`).
 - Optional `compensation`: compensators solved for every sample, with as-built and compensated results
-  (spec, checks, states, runs): `skills show tolerance compensation.md`.
+  (spec, checks, states, runs): `tools/tolerance/compensation.md`.
 
 Options: `--out STUDY_DIR`, `--seed N`, `--samples N`, `--zero-tolerance` (all offsets 0),
 `--draw-only` (write the sample set and stop; not with `--plan-only`), `--verify-seed STUDY_DIR`,
 `--overwrite`, `--no-plots`, `--no-report`, `--no-compensation` (same samples, as-built only).
-Execution (`study` skill): `--workers N|auto` (worker processes, same results as one), `--resume`
+Execution (`tools/study.md`): `--workers N|auto` (worker processes, same results as one), `--resume`
 (continue a planned or interrupted study), `--plan-only` (then run the printed `next` command),
 `--time-limit-s`, `--max-memory-mib` (per evaluation), `--ray-data summary`. A larger `--samples` with `--resume` keeps
 the samples already run.

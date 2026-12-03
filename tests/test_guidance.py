@@ -12,10 +12,20 @@ from os_optics_kit.contrib import _common as C
 from tests.workflow_fixtures import ROOT
 
 ENGINE_SNAPSHOT = "os-optics view RUN --no-browser --snapshot"
+ENTRY = Path("skills") / "optical-design"
+AREAS = ("tools", "contrib", "workflows", "guides")
 
 
-def read(rel: str) -> str:
+def read(rel: str | Path) -> str:
     return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def page(name: str, subpage: str | None = None) -> Path:
+    """The repository path of reference ``name`` (``<area>/<name>.md`` under the entry folder), or of its subpage."""
+    found = [ENTRY / area / f"{name}.md" for area in AREAS if (ROOT / ENTRY / area / f"{name}.md").is_file()]
+    if len(found) != 1:
+        raise AssertionError(f"reference {name!r}: expected one page, found {[p.as_posix() for p in found]}")
+    return found[0] if subpage is None else found[0].with_suffix("") / subpage
 
 
 def section(text: str, heading: str) -> str:
@@ -69,7 +79,7 @@ class SkillSplitTests(unittest.TestCase):
     def test_render_and_contrib_case_state_the_split(self):
         for name in ("render", "contrib-case"):
             with self.subTest(skill=name):
-                text = read(f"skills/{name}/SKILL.md")
+                text = read(page(name))
                 self.assertIn(ENGINE_SNAPSHOT, text)
                 self.assertRegex(text, r"[Cc]ase images (and plain system views )?(need no browser|come from the engine)")
                 self.assertIn("no `render` extra", text)
@@ -78,10 +88,10 @@ class SkillSplitTests(unittest.TestCase):
     def test_present_and_plot_route_system_views_to_the_engine(self):
         for name in ("present", "plot"):
             with self.subTest(skill=name):
-                self.assertIn("os-optics view RUN --no-browser --snapshot", read(f"skills/{name}/SKILL.md"))
+                self.assertIn("os-optics view RUN --no-browser --snapshot", read(page(name)))
 
     def test_run_case_uses_the_catalog_filter(self):
-        text = read("skills/run-case/SKILL.md")
+        text = read(page("run-case"))
         self.assertNotIn("catalog-free", text)
         for needle in ("--catalog RELEASE|none", "--class", "cases vocabulary"):
             self.assertIn(needle, text)
@@ -123,11 +133,11 @@ def page_links(text: str) -> list[str]:
 
 
 class StudyDiscoveryTests(unittest.TestCase):
-    """The evaluation adapter, tolerance compensation and zoom studies are reachable from the study skill and the
+    """The evaluation adapter, tolerance compensation and zoom studies are reachable from the study reference and the
     study and workflow guides, in both languages."""
 
     def test_study_skill_names_the_adapter_where_a_sequential_optimiser_looks(self):
-        text = read("skills/study/SKILL.md")
+        text = read(page("study"))
         not_to_use = section(text, "When not to use")
         self.assertIn("sequential optimiser", not_to_use)
         self.assertIn(ADAPTER_MODULE, not_to_use)
@@ -135,7 +145,7 @@ class StudyDiscoveryTests(unittest.TestCase):
         python = next(line for line in section(text, "Inputs").split("\n- ") if line.startswith("Python:"))
         self.assertIn("evaluation_adapter", python)
         self.assertIn("`zoom --study`", section(text, "Inputs"))
-        self.assertIn(ADAPTER_MODULE, read("skills/study/recipe.md"))
+        self.assertIn(ADAPTER_MODULE, read(page("study", "recipe.md")))
 
     def test_named_guide_and_module_exist(self):
         self.assertTrue((ROOT / ADAPTER_GUIDE).is_file())
@@ -159,8 +169,8 @@ class StudyDiscoveryTests(unittest.TestCase):
                                f"--evaluator {compensation.EVALUATOR}", "--plan-only", "--no-compensation",
                                "NOT_EVALUATED", "COMPENSATION_NOT_RUN", "compensated:*"):
                     self.assertIn(needle, body)
-        # the page it points to is the tolerance skill's own reference page
-        self.assertTrue((ROOT / "skills" / "tolerance" / "compensation.md").is_file())
+        # the page it points to is the tolerance reference's own subpage
+        self.assertTrue((ROOT / page("tolerance", "compensation.md")).is_file())
         self.assertTrue((ROOT / "cases" / "expansion-focus" / "studies" / "tolerance_expander_refocus.json").is_file())
 
     def test_study_and_workflow_guides_link_zoom(self):

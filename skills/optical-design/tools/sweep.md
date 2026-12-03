@@ -32,7 +32,7 @@ kind: tool
   Columns: `param:<name>`, `target:<id>` (with `:value_kind`), `derived:<name>`.
 
 Options: `--out STUDY_DIR` (new or empty), `--overwrite`.
-Execution (`study` skill): `--workers N|auto` (worker processes, same results as one), `--resume`
+Execution (`tools/study.md`): `--workers N|auto` (worker processes, same results as one), `--resume`
 (continue a planned or interrupted study), `--plan-only` (then `os-optics-kit study run DIR`),
 `--time-limit-s`, `--max-memory-mib` (per evaluation), `--ray-data summary`.
 

@@ -1,10 +1,10 @@
 ---
 name: run-case
 description: Find an engine-reproducible OS Optics case, copy it, run it, check it against its recorded outcome and adapt it. Use when a worked design close to the user's question exists or a known-good starting Project is needed.
-version: 0.4.0
+version: 0.5.0
 command: os-optics-kit cases
 requires: os-optics>=0.15,<0.16
-kind: guide
+kind: workflow
 ---
 
 # run-case
@@ -18,15 +18,15 @@ kind: guide
 
 ## When not to use
 
-- Building a design from scratch with no similar case: start from `os-optics project example` instead.
+- No similar case: a lens starting point (`workflows/lens-starting-point.md`) or `os-optics project example`.
 - Changing a case's recorded outcome to match a different engine result without a rerun.
 
 ## Inputs
 
-- A case name from `os-optics-kit cases list` (compact JSON: name, title, summary, class, domain, provenance,
-  publication, scale, engine, catalog, tools, tags, images). Filters, combined: `--class`, `--domain`,
-  `--provenance`, `--publication`, `--scale`, `--tag`, `--catalog RELEASE|none`; `cases vocabulary` lists the
-  allowed values with English and Chinese labels.
+- A case name from `os-optics-kit cases list` (compact JSON: name, title, summary, classification, engine,
+  catalog, tools, tags, images). Filters, combined: `--class`, `--domain`, `--provenance`, `--publication`,
+  `--scale`, `--tag`, `--catalog RELEASE|none`; `cases vocabulary` lists the allowed values with English and
+  Chinese labels.
 - A destination directory for the copy.
 - For catalog cases, the catalog release named in the case (`os-optics catalog status`).
 
@@ -64,6 +64,7 @@ rerun, and read the new assessments; the case's expected.json no longer applies 
 
 ## Version
 
+0.5.0 (os-optics-kit 0.6.0): kind workflow; routes to lens starting points.
 0.4.0 (os-optics-kit 0.6.0): modulator cases and `cases patterns`.
 0.3.0 (os-optics-kit 0.4.0): classification filters and vocabulary.
 0.2.0 (os-optics-kit 0.2.0): cases verified with os-optics 0.13.0, catalog 2026-10-28.1.
