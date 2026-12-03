@@ -73,7 +73,8 @@ search`, then `os-optics-lens project ID --out P.json`; `os-optics-kit skills sh
 
 The kit installs as one agent skill, `optical-design`. Its entry page, `SKILL.md`, covers optical design, lens
 design, optical path design and simulation, and spatial light modulators (SLM, LCOS, DMD) in English and Chinese
-(镜头设计、光学设计、光路设计、光路仿真、空间光调制器), and routes the agent to a compact reference for each command and to worked workflows, read only when a task needs them.
+(镜头设计、光学设计、光路设计、光路仿真、空间光调制器), and routes the agent to a compact reference for each command
+and to worked workflows, read only when a task needs them.
 
 ```bash
 os-optics-kit skills install --dest SKILLS_DIR --dry-run  # what would be written, upgraded, removed or kept

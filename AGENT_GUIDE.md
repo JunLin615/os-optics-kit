@@ -34,7 +34,7 @@ read one before its command. `skills show [NAME [PAGE]]` prints the entry, a ref
 | Detector CSV data | `measurements DATA.csv --x ... --signal ... --out DIR` |
 | Slanted-edge SFR vs design MTF | `sfr IMG --roi X,Y,W,H --out DIR`; `--design imaging.json --pixel-pitch-um P` |
 | Image simulation | `image simulate --help` |
-| SLM: LCOS or DMD | `modulator place`/`analyze`; optional os-optics-lc: `skills show modulator lcos-dmd.md` |
+| SLM: LCOS or DMD | `modulator place`/`analyze`; LCOS cell physics (os-optics-lc): `skills show modulator lcos-dmd.md` |
 | Optical MTF per line | `mtf RUN --monitor P --out DIR` |
 | Field points, CRA, MTF | `field-points P.json --plane ID --angles-deg 0,5 --out DIR` |
 
@@ -67,7 +67,7 @@ details stay in files.
 ## Inputs and recovery
 
 Establish wavelength (nm), power (W), Gaussian 1/e² intensity radius and positions (mm), object IDs,
-poses and the user's actual target bounds. Coordinates are right-handed; quaternions are
+poses and the user's target bounds. Coordinates are right-handed; quaternions are
 `[w, x, y, z]`. Read `local_axes` before moving along a local axis.
 
 Inputs are never modified; an existing output is refused (`OUTPUT_EXISTS`) unless `--overwrite`. Invalid edits fail

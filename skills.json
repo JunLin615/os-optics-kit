@@ -470,8 +470,8 @@
     },
     {
       "path": "tools/modulator/lcos-dmd.md",
-      "sha256": "64d3b4a45acf922c33f921137b38e6d909016eb8826a2f0f22c15153d5047ccd",
-      "tokens": 546
+      "sha256": "b9b4b9ede390de387ec36e3332543ca001138c800d7ce7ba171da2d4aa1bda7e",
+      "tokens": 654
     },
     {
       "path": "tools/mtf.md",

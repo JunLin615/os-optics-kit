@@ -63,9 +63,8 @@ os-optics-kit summary run
 ## Agent 技能
 
 套件作为一个 Agent 技能安装：`optical-design`。它的入口页面 `SKILL.md` 用中英文说明适用的任务——镜头设计、光学设计、
-光路设计、光路仿真和空间光调制器（SLM、LCOS、DMD）（optical design、lens design、optical path design and
-simulation、spatial light modulators），并把 Agent 引导到每个命令的
-精简参考页和完整的工作流程；只有任务需要时才读取这些页面。
+光路设计、光路仿真和空间光调制器（optical design、lens design、optical path design and simulation、spatial light
+modulators：SLM、LCOS、DMD），并把 Agent 引导到每个命令的精简参考页和完整的工作流程；只有任务需要时才读取这些页面。
 
 ```bash
 os-optics-kit skills install --dest SKILLS_DIR --dry-run  # 预览将写入、升级、删除或保留的文件

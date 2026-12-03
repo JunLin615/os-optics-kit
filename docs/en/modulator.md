@@ -26,11 +26,14 @@ and the question:
 | --- | --- |
 | DMD (mirrors tilting between two states): patterns, placement, diffraction orders, collected power | The engine and `os-optics-kit modulator`. A DMD holds no liquid crystal, so os-optics-lc never applies. Case `dmd-diffraction-orders` |
 | LCOS with a known response: a template's LINEAR response, a catalog product (`--sku`), or a TABLE from a datasheet or measurement that you state (`--response FILE`, `--model`) | The engine and `os-optics-kit modulator`. Case `slm-vortex-fourier` |
-| LCOS when the task explicitly needs the liquid-crystal cell: director profile, voltage or gray level to phase, retardance, polarization, oblique incidence, fitting a cell to stated strokes | Optionally [os-optics-lc](https://github.com/JunLin615/os-optics-lc#using-with-os-optics) computes the response table; the engine and this command then take it like any other |
+| LCOS when the task explicitly needs the liquid-crystal cell: director profile, voltage or gray level to phase, the cell's retardance and polarization behaviour, fitting a cell to stated strokes | Optionally [os-optics-lc](https://github.com/JunLin615/os-optics-lc#using-with-os-optics) computes the response table; the engine and this command then take it like any other |
 
 os-optics-lc is a separate library. Its adapter `os_optics_lc.engine` returns JSON documents of the engine's
 contract: `to_modulator_model(...)` a `ModulatorModelV1` (`LCOS_PHASE`) for `place --model`, and
-`to_phase_response(...)` a `TabulatedPhaseResponseV1` for `pattern --response FILE`. Its tables have `data_kind`
+`to_phase_response(...)` one `TabulatedPhaseResponseV1` for `pattern --response FILE`. A `LEVELS` pattern is read
+through the placed model's own response, so quantize against the table of the model you place
+(`quantization.response_in_model` true), or write `--content PHASE_RAD`. The tables are for normal incidence on the
+modulated axis; oblique-incidence and full Jones results stay inside os-optics-lc. They have `data_kind`
 `INDEPENDENTLY_COMPUTED`: computed for the declared cell, not measured on a product. os-optics-lc is not on PyPI
 yet; install it from GitHub beside os-optics:
 
@@ -71,8 +74,9 @@ Project declares. Every response has `data_kind` `ASSUMED`. `assumptions` names 
 - the DMD tilt geometry;
 - the unstated reflectance. Without a stated reflectance, every power behind the device is an upper bound.
 
-Replace these values with a product's measured ones when you have them, or with a response computed from a
-liquid-crystal cell (see [Which package](#which-package)).
+Replace these values with a product's measured ones when you have them. When a task explicitly needs an LCOS
+response from a declared liquid-crystal cell, see [Which package](#which-package); that response is computed, not
+measured.
 
 ## Patterns
 
