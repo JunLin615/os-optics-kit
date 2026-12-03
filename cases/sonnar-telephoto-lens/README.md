@@ -107,7 +107,7 @@ The power ledger balances: `conserved true`, residual 2.1e-16 W. Each uncoated g
 interface reflects its Fresnel share, which the engine records as a sink rather than following, and
 the imaging quantities are weighted by the amplitude those interfaces transmit.
 
-Verified with os-optics 0.14.0, in vacuum (`environment.pressure_pa` 0) with lossless glass
+Verified with os-optics 0.15.0, in vacuum (`environment.pressure_pa` 0) with lossless glass
 (`absorption_coefficient_per_mm` 0),
 the medium and glass of the first record: every target, imaging quantity and ledger entry equals its os-optics 0.13.0
 value.

@@ -52,7 +52,7 @@ S10 被推到 R = −794 mm。非球面版的每个半径都落在 −96 mm 到 
 
 ## 怎么读引擎的判定
 
-已用 os-optics 0.14.0 验证：每个目标与成像量都与 os-optics 0.13.0 的数值相同。Project 声明了其 os-optics 0.13.0 记录隐含的两条假设：真空（`environment.pressure_pa` 为 0）与无吸收玻璃
+已用 os-optics 0.15.0 验证：每个目标与成像量都与 os-optics 0.13.0 的数值相同。Project 声明了其 os-optics 0.13.0 记录隐含的两条假设：真空（`environment.pressure_pa` 为 0）与无吸收玻璃
 （`absorption_coefficient_per_mm` 为 0）；否则 os-optics 0.14 在标准空气中传播，并把穿过未声明损耗的玻璃的功率记为未知。执行结果为 COMPLETED（os-optics 0.13.0 为 PARTIAL）：未追踪光探针仍会耗尽路径预算（`budgets.exhausted` 为
 `max_paths`，阶段 `untraced_light`），但 os-optics 0.14 不再因该探针把运行判为 PARTIAL；它是独立于已追踪光束的模型。
 
