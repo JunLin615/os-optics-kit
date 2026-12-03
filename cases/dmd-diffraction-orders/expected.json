@@ -6,8 +6,8 @@
   "schema_version": 2,
   "targets": {
     "off_direction_u": "MET",
-    "off_power": "MET",
+    "off_direction_v": "MET",
     "on_direction_u": "MET",
-    "on_power": "MET"
+    "on_direction_v": "MET"
   }
 }

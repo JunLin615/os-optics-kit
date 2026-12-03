@@ -381,7 +381,7 @@
     {
       "name": "dmd-diffraction-orders",
       "title": "Diffraction orders of a generic micromirror device",
-      "summary": "A 532 nm beam meets a generic 1920 x 1080, 7.56 µm, ±12° DMD at 24° along its tilt diagonal. On and off light follow the law of reflection; the orders of 4-on/4-off stripes match an independent array-factor computation, and a moved aperture collects them.",
+      "summary": "A 532 nm beam meets a generic 1920 x 1080, 7.56 µm, ±12° DMD at 24° along its tilt diagonal. On and off light follow the law of reflection; the orders of 4-on/4-off stripes match an independent array-factor computation, and a moved far-field aperture collects them.",
       "path": "cases/dmd-diffraction-orders",
       "class": "free-space",
       "domain": [
@@ -432,7 +432,7 @@
         "patterns.json",
         "project.json"
       ],
-      "project_sha256": "be99326b63b8cf69c811f824c0d6f036548a4eb4b6f276d72e86d8508e26fda2"
+      "project_sha256": "dcb8ea87f8ca65257d457ef3281f1494ab7ffa2cd6cb3446764dd2d66b38f676"
     },
     {
       "name": "expansion-focus",

@@ -87,7 +87,7 @@
     },
     {
       "name": "dmd-diffraction-orders",
-      "description": "DMD on/off reflection, order directions and powers against an array factor, moved aperture",
+      "description": "DMD on/off reflection, per-state flux split, order powers against an array factor, far-field aperture, trace bounds",
       "argv": ["{python}", "cases/dmd-diffraction-orders/check_orders.py", "check", "--out", "{runs}/dmd-diffraction-orders"],
       "expected_status": "PASS",
       "timeout": 600

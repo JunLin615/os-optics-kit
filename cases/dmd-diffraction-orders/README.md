@@ -34,39 +34,66 @@ python check_orders.py check --out checks
 ## What the checks show
 
 `check_orders.py` compares the engine with an independent plane-wave array factor × tilted-mirror envelope (a
-square mirror of side pitch·√fill), normalized so the propagating orders hold the fill factor.
+square mirror of side pitch·√fill). Flux is conserved per mirror state: each state alone sends into the propagating
+orders the light its mirrors receive (fill × its share of the columns), the two states add coherently, and the
+propagating orders hold the fill factor.
 
 | Check | Engine | Reference | Outcome |
 | --- | --- | --- | --- |
 | All mirrors on: direction | along the normal | law of reflection | within 1e-13° |
-| All mirrors on: power | 0.8096 mW | 1 mW × 0.92 × 0.88 | equal |
+| All mirrors on: power on `ON` | at most 0.8096 mW (an upper bound) | 1 mW × 0.92 × 0.88 | equal bound |
 | All mirrors off: direction | 48.000° from the normal | law of reflection | within 1e-13° |
-| Strongest order (32, −4) | 0.24998 | 0.25002 | within 1 % (here 0.02 %) |
-| Next order (33, −4) | 0.10860 | 0.10862 | within 1 % |
+| Left half on, right half off, 0.05 mm beam on the boundary | on cluster 0.4591, off cluster 0.4609 | 0.46 each (0.5 × fill) | within the 0.0052 the uniform patterns leak across |
+| Strongest order (32, −4) | 0.20716 | 0.20720 | within 1 % (here 0.02 %) |
+| Next order (33, −4) | 0.08998 | 0.09000 | within 1 % (here 0.02 %) |
 | Ten strongest orders: directions | grating equation | — | within 1e-9 |
-| 0.3 mm aperture at 120 mm on (32, −4) | 0.24998 | the order's power | within 0.1 % |
-| Aperture halfway to (33, −4) | 3.1e-7 | between orders | below 0.1 % of the order |
-| Aperture on (33, −4) | 0.10860 | the order's power | within 0.1 % |
+| 9 mm aperture at 3000 mm (10.6 Rayleigh ranges) on (32, −4) | 0.207164 | the order's power | within 0.1 %, `KNOWN` |
+| Aperture halfway to (33, −4) | 7.2e-5 | between orders | below 0.1 % of the order |
+| Aperture on (33, −4) | 0.089983 | the order's power | within 0.1 % |
+| 0.3 mm aperture at 120 mm (inside the Rayleigh range) | — | near field | `OUT_OF_MODEL_SCOPE` (`COLLECTION_NOT_FAR_FIELD`) |
 | Absorbing plane in the collected path | refused | — | `MODULATOR_FIELD_COLLECTION_OBSTRUCTED` |
-| Reflectance removed (`set_value` to null) | relative powers unchanged; listed orders ≤ 0.8826 mW, bounded | 0.7766 mW / 0.88 | `REFLECTANCE_NOT_STATED` |
+| `ON` / `OFF` moved to 3000 mm (same 0.05 angular radius) | collected ≤ the trace's bound | trace upper bound | see below |
+| Reflectance removed (`set_value` to null) | relative powers unchanged; listed orders ≤ 0.8847 mW, bounded | 0.7786 mW / 0.88 | `REFLECTANCE_NOT_STATED` |
+| Rebuild with `modulator place` | equal `project.json` | — | numbers within 1e-9 |
 | Rerun of `run/project.json` | identical hashes | — | equal |
 | Switch to synthetic product `OS-OPT-TEST-DMD-1920X1080-7P56UM` | identical orders and power budget | — | provenance names the product |
 
-Powers in the order rows are relative to the power incident on the array.
+Powers in the order rows are relative to the power incident on the array. The collection projects each direction
+straight to the plane, which holds only in the far field of the beam on the device (Rayleigh range about 283 mm
+along the footprint): there the engine bounds the error by 0.0043, under its limit 0.01.
+
+## Trace and diffraction
+
+The ray trace follows one on beam and one off beam and states their powers only as upper bounds (share of the spot
+× fill × reflectance; reason `MODULATOR_DIFFRACTION_IN_ANALYSIS`): the mirror lattice is a blazed grating that
+sends the light into orders the trace does not follow. The diffraction analysis computes them. With `ON` and `OFF`
+moved along their axes to 3000 mm:
+
+| Pattern | Plane | Trace upper bound | Collected (diffraction) |
+| --- | --- | --- | --- |
+| all on | `ON` | 0.8096 mW | 0.7291 mW |
+| all off | `OFF` | 0.8096 mW | 4.7e-13 W |
+| stripes | `ON` | 0.4048 mW | 0.3535 mW |
+| stripes | `OFF` | 0.4048 mW | 0.0850 mW |
+
+With every mirror off, the trace's off beam points at `OFF`, but the strongest lattice order (−3, 3) leaves 3.1° from
+it, outside the plane: the bound is not a lower bound. Where the trace sends no beam the analysis finds only
+lattice side lobes, below 1e-6 of the light. At 100 mm, where `ON` and `OFF` sit in the Project, the planes are
+in the beam's near field and the collection is `OUT_OF_MODEL_SCOPE`.
 
 ## Results
 
 | Target | Value | Bound | Assessment |
 | --- | --- | --- | --- |
-| `on_power` | 0.4048 mW | ≥ 0.4008 mW | MET |
-| `off_power` | 0.4048 mW | ≥ 0.4008 mW | MET |
-| `on_direction_u` | 0 | ± 1e-6 | MET |
-| `off_direction_u` | 0 | ± 1e-6 | MET |
+| `on_direction_u`, `on_direction_v` | 0 | ± 1e-6 | MET |
+| `off_direction_u`, `off_direction_v` | 0 | ± 1e-6 | MET |
 
-Light that falls between the mirrors, or that the mirrors absorb, has no stated fate in the model, so the power on a
-plane is a lower bound: a target with only a minimum is decided, one with a maximum would stay INDETERMINATE. With
-the reflectance removed, the two power targets turn INDETERMINATE and the direction targets stay MET.
+The targets are directions only. A power target on a plane cannot be decided: the trace bounds each beam's power
+from above and leaves the light it does not deliver without a stated fate, so even a maximum stays INDETERMINATE.
+The diffraction analysis gives the powers (above). With the reflectance removed the direction targets stay MET.
 
 Verified with os-optics 0.15.0 (no catalog); execution COMPLETED. The model is scalar Fraunhofer diffraction from a
 pixelated device with each mirror a flat tilted facet: no mirror edge diffraction beyond the facet aperture and no
-polarization dependence. The pattern holds integers, so its SHA-256 is the same on every platform.
+polarization dependence. The pattern holds integers, so its SHA-256 is the same on every platform. The plane poses
+come from `math.sin` / `math.cos` and are rounded (positions to 1e-9 mm, quaternions to 12 decimals); the rebuild
+check compares numbers within 1e-9, since the last digit of those functions may differ between platforms.

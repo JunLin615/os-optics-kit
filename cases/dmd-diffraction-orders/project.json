@@ -89,14 +89,14 @@
       "observation_id": "ON",
       "pose": {
         "position_mm": [
-          -28.760623847595262,
-          28.760623847595255,
-          91.35454576425998
+          -28.760623848,
+          28.760623848,
+          91.354545764
         ],
         "quaternion_wxyz": [
-          0.978147600733805,
-          -0.147015766465199,
-          -0.147015766465199,
+          0.978147600734,
+          -0.147015766465,
+          -0.147015766465,
           0.0
         ]
       }
@@ -116,15 +116,15 @@
       "observation_id": "OFF",
       "pose": {
         "position_mm": [
-          -67.24985119639581,
-          67.24985119639581,
-          30.9016994374945
+          -67.249851196,
+          67.249851196,
+          30.901699437
         ],
         "quaternion_wxyz": [
-          0.805147395653124,
-          -0.454241468641053,
-          -0.373036447253277,
-          0.079032705005359
+          0.805147395653,
+          -0.454241468641,
+          -0.373036447253,
+          0.079032705005
         ]
       }
     }
@@ -184,14 +184,6 @@
   "schema": "opensci.project",
   "targets": [
     {
-      "metric": "power_W",
-      "minimum": 0.000400752,
-      "observation_id": "ON",
-      "parameters": [],
-      "target_id": "on_power",
-      "unit": "W"
-    },
-    {
       "maximum": 1e-06,
       "metric": "direction_cosine_u",
       "minimum": -1e-06,
@@ -201,12 +193,13 @@
       "unit": "1"
     },
     {
-      "metric": "power_W",
-      "minimum": 0.000400752,
-      "observation_id": "OFF",
+      "maximum": 1e-06,
+      "metric": "direction_cosine_v",
+      "minimum": -1e-06,
+      "observation_id": "ON",
       "parameters": [],
-      "target_id": "off_power",
-      "unit": "W"
+      "target_id": "on_direction_v",
+      "unit": "1"
     },
     {
       "maximum": 1e-06,
@@ -215,6 +208,15 @@
       "observation_id": "OFF",
       "parameters": [],
       "target_id": "off_direction_u",
+      "unit": "1"
+    },
+    {
+      "maximum": 1e-06,
+      "metric": "direction_cosine_v",
+      "minimum": -1e-06,
+      "observation_id": "OFF",
+      "parameters": [],
+      "target_id": "off_direction_v",
       "unit": "1"
     }
   ]
