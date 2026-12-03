@@ -235,6 +235,23 @@ def _recipe(pattern: dict | None) -> dict | None:
     return {k: v for k, v in pattern.items() if v is not None}
 
 
+def _refuse_unapplied(levels, response) -> None:
+    """Refuse ``--levels`` or a supplied response beside a ``UNIFORM`` pattern: its value is stated as it is, so they
+    would be neither applied nor checked. ``"model"`` supplies nothing: the placed model's response is the one read."""
+    if levels is None and response in (None, "model"):
+        return
+    raise wc.WorkflowError(
+        "BAD_ARGUMENT",
+        "a uniform pattern states its --value as it is: --levels and a --response file would not be applied or "
+        "checked; nothing was written. Without them, '--pattern uniform --content LEVELS --value N' is a level of the "
+        "placed model's own response. To use a measured table, place the profile with it under a generated pattern, "
+        "'modulator place BASE.json --instance-id ID --profile NAME --pattern blaze --period-px 8 --response "
+        "TABLE.json --wavelength-nm W --out NEW.json', then 'modulator set-pattern NEW.json --instance-id ID "
+        "--pattern uniform --content LEVELS --value N'; or put the TABLE in your model's phase_responses and use "
+        "'modulator place BASE.json --instance-id ID --model M.json --pattern uniform --content LEVELS --value N'. "
+        "A DMD takes neither option.")
+
+
 def uniform_pattern(model: dict, value, content: str | None = None) -> dict:
     """A ``UNIFORM`` pattern JSON for ``model``: PHASE_RAD (LCOS) or BINARY (DMD) unless ``content`` says LEVELS."""
     mechanism = model["mechanism"]
@@ -324,6 +341,7 @@ def stage_pattern(recipe: dict, model: dict, directory, *, default_name: str = "
     destination before ``StagedPattern.commit``."""
     recipe = _recipe(recipe) or {}
     if recipe["kind"] == "uniform":
+        _refuse_unapplied(recipe.get("levels"), recipe.get("response"))
         return uniform_pattern(model, recipe.get("value", 0), recipe.get("content")), None
     name = recipe.get("file_name") or default_name
     directory = Path(directory)
@@ -363,6 +381,7 @@ def pattern_recipe(kind: str | None = None, *, value=None, params: dict | None =
     if kind is None:
         return None
     if kind == "uniform":
+        _refuse_unapplied(levels, response)
         return _recipe({"kind": "uniform", "value": 0 if value is None else value, "content": content})
     return _recipe({"kind": kind, "params": {k: v for k, v in (params or {}).items() if v is not None} or None,
                     "levels": levels, "response": response, "wrap": wrap, "content": content, "file_name": file_name})

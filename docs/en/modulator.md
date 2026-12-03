@@ -202,7 +202,8 @@ normal.
 The pattern options are the `pattern` options above, with `--pattern KIND` naming the kind. The `.npy` file is
 written beside the output Project as `--pattern-file` (default `ID-KIND.npy`) and bound by SHA-256 (`FILE`).
 `--pattern uniform --value V` states a `UNIFORM` pattern instead, with no file. Without `--pattern`, an LCOS shows
-phase 0 and a DMD has every mirror on. The output Project is `--out` (default: the input, edited in place). It
+phase 0 and a DMD has every mirror on. `--levels` or a `--response` file without `--pattern`, or beside `uniform`,
+would not be applied and is refused (`BAD_ARGUMENT`). The output Project is `--out` (default: the input, edited in place). It
 also gives the pose, the `recipe` (the pattern request, as a case's `patterns.json` entry), the engine operations
 and the new Project and engine input hashes.
 

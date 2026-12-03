@@ -18,6 +18,10 @@ Kit requires `os-optics>=0.15,<0.16`, verified with os-optics 0.15.0 and catalog
   wrong without any error (a focal spot instead of a vortex ring). With `place --profile`, a `--response FILE` is now
   the placed device's response: it replaces the template's assumed `phase_responses` in the declared model
   (`device.supplied_response`, recipe `"response": "model"`). The standalone `pattern` command is unchanged.
+- `modulator place` and `set-pattern` refuse `--levels` or a `--response` file that they would not apply: without
+  `--pattern`, or beside `--pattern uniform` (also in a Python recipe), the supplied table was silently discarded and
+  the edit reported `EDITED`, even for a file that does not exist. Both are now `BAD_ARGUMENT` with the working
+  command, and nothing is written.
 - The kit is one agent skill, `optical-design` (#62). `skills/optical-design/SKILL.md` is a vendor-neutral English
   and Chinese entry (镜头设计、光学设计、光路设计、光路仿真) that routes to compact references: `commands.md`, one
   command reference per tool under `tools/` (the former `skills/<name>/SKILL.md` with their subpages), workflows

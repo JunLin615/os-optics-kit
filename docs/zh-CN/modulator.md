@@ -182,7 +182,8 @@ DMD（绕 45° 对角线 +12°），`--aoi-deg 24 --tilt-axis-deg 45` 让 on 态
 
 图样选项就是上面 `pattern` 的选项，由 `--pattern KIND` 指定种类。`.npy` 文件以 `--pattern-file`（默认
 `ID-KIND.npy`）写在输出 Project 旁边，并以 SHA-256 绑定（`FILE`）。`--pattern uniform --value V` 则声明一个
-`UNIFORM` 图样，不写文件。不给 `--pattern` 时，LCOS 显示相位 0，DMD 全部微镜为 on。输出 Project 为 `--out`
+`UNIFORM` 图样，不写文件。不给 `--pattern` 时，LCOS 显示相位 0，DMD 全部微镜为 on。不给 `--pattern` 或使用
+`uniform` 时，`--levels` 和 `--response` 文件不会被应用，因此拒绝（`BAD_ARGUMENT`）。输出 Project 为 `--out`
 （默认就地修改输入）。输出还给出位姿、`recipe`（图样请求，即案例 `patterns.json` 中的一项）、引擎操作，以及新
 Project 与引擎输入的哈希。
 

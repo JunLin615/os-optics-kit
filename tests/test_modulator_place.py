@@ -391,6 +391,57 @@ class PlaceTests(unittest.TestCase):
         shown = mp.set_pattern(placed, "SLM", {**vortex, "response": str(table), "content": "PHASE_RAD"})
         self.assertEqual(shown["modulator_pattern"]["content"], "PHASE_RAD")
 
+    def test_levels_or_a_response_that_would_be_discarded_are_refused(self):
+        """Without --pattern, or beside a uniform pattern, nothing applies a supplied table: refused, even for a file
+        that does not exist, and nothing is written."""
+        placed = self.tmp / "placed.json"
+        mp.place(self.project, "SLM", profile=LCOS_PROFILE, out=placed)
+        before = placed.read_bytes()
+        out = self.tmp / "refused" / "project.json"
+        missing = str(self.tmp / "no-such-table.json")
+        place = ["place", str(self.project), "--instance-id", "SLM", "--profile", LCOS_PROFILE, "--out", str(out)]
+        change = ["set-pattern", str(placed), "--instance-id", "SLM"]
+        uniform = ["--pattern", "uniform", "--content", "LEVELS", "--value", "3"]
+        for argv in ([*place, "--response", missing], [*place, "--levels", "16"], [*place, "--response", "model"],
+                     [*place, *uniform, "--response", missing], [*place, *uniform, "--levels", "16"],
+                     [*place, "--pattern", "uniform", "--response", missing],
+                     [*change, "--response", missing], [*change, *uniform, "--response", missing],
+                     [*change, *uniform, "--levels", "256", "--response", "model"]):
+            with self.subTest(argv=argv[4:]):
+                code, _document, err = invoke(M.main, argv)
+                error = json.loads(err)["error"]
+                self.assertEqual((code, error["code"]), (4, "BAD_ARGUMENT"), err)
+                self.assertIn("modulator place BASE.json --instance-id ID --profile NAME --pattern", error["message"])
+        recipe = {"kind": "uniform", "content": "LEVELS", "value": 3, "response": missing}
+        self.assertEqual(self.place_error(self.project, "SLM", profile=LCOS_PROFILE, pattern=recipe, out=out),
+                         "BAD_ARGUMENT")
+        self.assertEqual(placed.read_bytes(), before)
+        self.assertFalse(out.parent.exists())
+
+    def test_the_commands_the_uniform_refusal_names_apply_the_table(self):
+        table = self.tmp / "measured.json"
+        table.write_text(json.dumps(self.measured_table()), encoding="utf-8")
+        placed = self.tmp / "placed.json"
+        uniform = ["--pattern", "uniform", "--content", "LEVELS", "--value", "3"]
+        for argv in (["place", str(self.project), "--instance-id", "SLM", "--profile", LCOS_PROFILE, "--pattern",
+                      "blaze", "--period-px", "8", "--response", str(table), "--wavelength-nm", "532", "--out",
+                      str(placed)],
+                     ["set-pattern", str(placed), "--instance-id", "SLM", *uniform],
+                     # "model" supplies no table: the level is read through the placed model's own response
+                     ["set-pattern", str(placed), "--instance-id", "SLM", *uniform, "--response", "model",
+                      "--wavelength-nm", "532"]):
+            code, _document, err = invoke(M.main, argv)
+            self.assertEqual(code, 0, err)
+        model = mp.device_model(mp.read_project(placed), "SLM")
+        self.assertEqual([r["kind"] for r in model["phase_responses"]], ["TABLE"])
+        own = self.tmp / "own" / "project.json"
+        model_file = self.tmp / "model.json"
+        model_file.write_text(json.dumps(model), encoding="utf-8")
+        code, document, err = invoke(M.main, ["place", str(self.project), "--instance-id", "SLM", "--model",
+                                              str(model_file), *uniform, "--out", str(own)])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(document["modulator_pattern"], {"kind": "UNIFORM", "content": "LEVELS", "value": "3"})
+
     def test_the_same_level_phases_pass_with_another_provenance_or_kind(self):
         model = M.profile(LCOS_PROFILE)["model"]
         stated = next(r for r in model["phase_responses"] if r["wavelength_nm"] == "532")
