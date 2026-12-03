@@ -55,7 +55,8 @@ pose is ``--position`` plus ``--quaternion``, or ``--face-beam``: the face turne
 direction, arriving ``--aoi-deg`` off the normal about the device's in-plane axis at ``--tilt-axis-deg`` from +X (on
 the generic DMD, ``--aoi-deg 24 --tilt-axis-deg 45`` sends the on light along the face normal). The pattern options
 generate the ``.npy`` beside the output Project and bind it (``FILE`` + SHA-256); ``uniform`` states a ``UNIFORM``
-value; without ``--pattern`` the device shows phase 0 / every mirror on. The engine reads a ``LEVELS`` file through the
+value; without ``--pattern`` the device shows phase 0 / every mirror on. ``place`` and ``set-pattern`` refuse
+``--levels`` or a ``--response`` file without ``--pattern`` or beside ``uniform`` (``BAD_ARGUMENT``). The engine reads a ``LEVELS`` file through the
 placed model's own response, so ``place`` and ``set-pattern`` refuse one quantized through other level phases
 (``RESPONSE_NOT_IN_MODEL``); ``place --profile NAME --response FILE`` states FILE as the placed device's response in
 place of the template's. ``set-pattern`` changes the pattern of a
@@ -877,6 +878,14 @@ def _recipe_of(args) -> dict | None:
     from . import modulator_place as mp
 
     if args.pattern is None:
+        if args.levels is not None or args.response is not None:
+            raise wc.WorkflowError(
+                "BAD_ARGUMENT",
+                "--levels and --response quantize a pattern, and none is named (--pattern KIND): they would be "
+                "discarded; nothing was written. Name the pattern: for a measured table, 'modulator place BASE.json "
+                "--instance-id ID --profile NAME --pattern KIND ... --response TABLE.json --wavelength-nm W --out "
+                "NEW.json' (KIND such as vortex or blaze, with its options); to quantize through the placed model's "
+                "own response, '--pattern KIND ... --response model --wavelength-nm W'. A DMD takes neither option.")
         return None
     params = {name: getattr(args, name) for name in PATTERN_PARAMETERS
               if name != "value" and getattr(args, name) is not None}
