@@ -78,13 +78,14 @@ def git(*args: str, cwd: Path) -> str:
 
 
 def make_kit_repo(where: Path) -> Path:
-    """A small os-optics-kit checkout: the package's top-level modules, the skills and their index, the templates,
-    pyproject and baseline, both top READMEs with their case tables and scripts/case_tables.py, no cases yet; one
-    commit."""
+    """A small os-optics-kit checkout: the package's top-level modules and its install history, the skill and its
+    index, the templates, pyproject and baseline, both top READMEs with their case tables and scripts/case_tables.py,
+    no cases yet; one commit."""
     repo = where / "kit"
     package = repo / "tools" / "os_optics_kit"
     package.mkdir(parents=True)
-    for module in (ROOT / "tools" / "os_optics_kit").glob("*.py"):
+    source = ROOT / "tools" / "os_optics_kit"
+    for module in [*source.glob("*.py"), *source.glob("*.json")]:
         shutil.copyfile(module, package / module.name)
     for folder in ("skills", "templates"):
         shutil.copytree(ROOT / folder, repo / folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -210,14 +211,14 @@ class TemplateTests(unittest.TestCase):
             repo = Path(tmp)
             (repo / "templates").mkdir()
             warnings: list[str] = []
-            packaged = C.render_template(None, "SKILL.md", SKILL_VALUES, warnings)
-            self.assertEqual(C.render_template(repo, "SKILL.md", SKILL_VALUES, warnings), packaged)
-            (repo / "templates" / "SKILL.md").write_text("<!-- guide -->\nrepo {{name}}\n", encoding="utf-8")
-            self.assertEqual(C.render_template(repo, "SKILL.md", SKILL_VALUES, warnings), "repo hello\n")
-            (repo / "templates" / "SKILL.md").write_text("repo {{unknown_key}}", encoding="utf-8")
-            self.assertEqual(C.render_template(repo, "SKILL.md", SKILL_VALUES, warnings), packaged)
+            packaged = C.render_template(None, "reference.md", SKILL_VALUES, warnings)
+            self.assertEqual(C.render_template(repo, "reference.md", SKILL_VALUES, warnings), packaged)
+            (repo / "templates" / "reference.md").write_text("<!-- guide -->\nrepo {{name}}\n", encoding="utf-8")
+            self.assertEqual(C.render_template(repo, "reference.md", SKILL_VALUES, warnings), "repo hello\n")
+            (repo / "templates" / "reference.md").write_text("repo {{unknown_key}}", encoding="utf-8")
+            self.assertEqual(C.render_template(repo, "reference.md", SKILL_VALUES, warnings), packaged)
             self.assertEqual(len(warnings), 1)
-            self.assertTrue(warnings[0].startswith("TEMPLATE_NOT_USED: templates/SKILL.md"))
+            self.assertTrue(warnings[0].startswith("TEMPLATE_NOT_USED: templates/reference.md"))
             with self.assertRaises(C.ContribError) as ctx:
                 C.render_template(repo, "NOPE.md", SKILL_VALUES, warnings)
             self.assertEqual(ctx.exception.code, "TEMPLATE_MISSING")
@@ -275,7 +276,7 @@ class TemplateTests(unittest.TestCase):
             self.assertEqual(kit_cases.shown_images(empty), [])
             self.assertIn("os-optics-kit contrib case --refresh BUNDLE", empty)
             self.assertTrue(case_mod.PLACEHOLDER_LINE.fullmatch(empty))
-        skill = C.render_template(None, "SKILL.md", SKILL_VALUES, [])
+        skill = C.render_template(None, tool_mod.TEMPLATE, SKILL_VALUES, [])
         front, body = fm.split(skill)
         self.assertEqual(front["kind"], "tool")
         self.assertEqual(fm.check_sections(body, tool_mod.REQUIRED_SECTIONS), [])
@@ -408,17 +409,42 @@ class ValidationTests(unittest.TestCase):
 
     def test_skill_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "SKILL.md"
-            path.write_text(C.render_template(None, "SKILL.md", SKILL_VALUES, []), encoding="utf-8")
+            path = Path(tmp) / "tools" / "hello.md"
+            C.write_text(path, C.render_template(None, tool_mod.TEMPLATE, SKILL_VALUES, []))
+            # the new command is not in this process's CLI yet: that check is left to the clone's skills index
             self.assertEqual(tool_mod.validate_skill(path, "hello", "hello"), [])
             problems = "\n".join(tool_mod.validate_skill(path, "other", "other"))
-            self.assertIn("directory is 'other'", problems)
+            self.assertIn("tools/hello.md: the page of reference 'other' is other.md", problems)
             self.assertIn("expected 'os-optics-kit other'", problems)
+            # the skill's own page check: kind of the area, vendor-neutral text, sections, budget
+            self.assertIn("must be 'contribution'", "\n".join(tool_mod.validate_skill(path, "hello", "hello",
+                                                                                     kind="contribution")))
+            C.write_text(path, path.read_text(encoding="utf-8").replace("- w", "- w with Claude"))
+            self.assertIn("vendor-neutral", "\n".join(tool_mod.validate_skill(path, "hello", "hello")))
             path.write_text(path.read_text(encoding="utf-8").replace("## Limits", "## Notes") + "x" * 4000,
                             encoding="utf-8")
             problems = "\n".join(tool_mod.validate_skill(path, "hello", "hello"))
             self.assertIn("missing section '## Limits'", problems)
             self.assertIn("budget 900", problems)
+            self.assertIn("no such page", "\n".join(tool_mod.validate_skill(path.with_name("x.md"), "x", "x")))
+
+    def test_route_line_in_commands_md(self):
+        page = ("# optical-design: commands\n\n## Contribute\n\n- `contrib/contrib-tool.md` — `contrib tool` — x."
+                "\n\n## Contributed commands\n\n`contrib tool` appends one line per new command here.\n")
+        once = tool_mod.add_route(page, "hello-kit", "hello-kit", "print a greeting for a name")
+        self.assertTrue(once.endswith("here.\n\n- `tools/hello-kit.md` — `hello-kit` — print a greeting for a "
+                                      "name.\n"), once)
+        self.assertEqual(tool_mod.add_route(once, "hello-kit", "hello-kit", "other words"), once)  # idempotent
+        twice = tool_mod.add_route(once, "second", "second", "another tool.")
+        self.assertTrue(twice.endswith("name.\n- `tools/second.md` — `second` — another tool.\n"), twice)
+        # the section is created when missing; a following section stays after the new line
+        bare = tool_mod.add_route("# commands\n\n## Edit\n\n- `tools/edit.md` — `edit` — x.\n", "a", "a", "b")
+        self.assertTrue(bare.endswith("x.\n\n## Contributed commands\n\n- `tools/a.md` — `a` — b.\n"), bare)
+        middle = tool_mod.add_route("## Contributed commands\n\n## Later\n\ntext\n", "a", "a", "b")
+        self.assertEqual(middle, "## Contributed commands\n\n- `tools/a.md` — `a` — b.\n\n## Later\n\ntext\n")
+        long = tool_mod.route_line("a" * 40, "a" * 40, "word " * 30)
+        self.assertTrue(all(len(line) <= 120 for line in long.split("\n")))
+        self.assertTrue(long.split("\n")[1].startswith("  "))
 
     def test_bundle_target(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -441,8 +467,8 @@ class OwnSkillTests(unittest.TestCase):
     def test_contribution_skills_meet_the_format(self):
         for name, command in (("contrib-case", "contrib case"), ("contrib-tool", "contrib tool")):
             with self.subTest(name=name):
-                path = ROOT / "skills" / name / "SKILL.md"
-                self.assertEqual(tool_mod.validate_skill(path, name, command), [])
+                path = ROOT / "skills" / "optical-design" / "contrib" / f"{name}.md"
+                self.assertEqual(tool_mod.validate_skill(path, name, command, kind="contribution"), [])
                 front, _ = fm.split(path.read_text(encoding="utf-8"))
                 self.assertEqual(front["kind"], "contribution")
                 self.assertLessEqual(len(front["description"]), 300)
@@ -904,16 +930,28 @@ class PatchTests(unittest.TestCase):
             self.assertEqual(doc["pr"]["reason"], "DRY_RUN")
             self.assertEqual(doc["verification"]["tests"]["result"], "OK")
             self.assertEqual(doc["requires"], "none")
-            self.assertEqual(sorted(doc["files"]), ["skills.json", "skills/hello-kit/SKILL.md", "tests/test_hello_kit.py",
-                                                    "tools/os_optics_kit/cli.py", "tools/os_optics_kit/hello_kit.py"])
+            page = "skills/optical-design/tools/hello-kit.md"
+            commands = "skills/optical-design/commands.md"
+            self.assertEqual(sorted(doc["files"]), ["skills.json", commands, page, "tests/test_hello_kit.py",
+                                                    "tools/os_optics_kit/cli.py", "tools/os_optics_kit/hello_kit.py",
+                                                    "tools/os_optics_kit/skill_history.json"])
             self.assertEqual(doc["verification"]["skills_index"], "regenerated by os-optics-kit skills index --write")
             self.assertEqual(doc["warnings"], [])
+            self.assertIn(page, doc["next_step"])
             manifest = json.loads((out / "bundle.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["commands_entry"], {"hello-kit": ["hello_kit", "print a greeting for a name"]})
             self.assertNotIn(str(tmp), json.dumps(manifest))  # no machine-local paths in the bundle manifest
-            skill = (out / "tool" / "skills" / "hello-kit" / "SKILL.md").read_text(encoding="utf-8")
+            # the bundle mirrors the repository paths under tool/
+            self.assertEqual(sorted(item["path"] for item in manifest["files"]),
+                             [commands, page, "tests/test_hello_kit.py", "tools/os_optics_kit/hello_kit.py"])
+            self.assertEqual(C.relative_listing(out / "tool"), sorted(item["path"] for item in manifest["files"]))
+            skill = (out / "tool" / page).read_text(encoding="utf-8")
             self.assertIn("usage: os-optics-kit hello-kit", skill)
             self.assertIn("Writes one line to standard output.", skill)
+            self.assertNotIn("<!--", skill)
+            self.assertIn("- `tools/hello-kit.md` — `hello-kit` — print a greeting for a name.",
+                          (out / "tool" / commands).read_text(encoding="utf-8"))
+            self.assertIn(page, (out / "PR_BODY.md").read_text(encoding="utf-8"))
 
             applied = fresh_clone(repo, tmp)
             git("am", str(out / manifest["patch"]), cwd=applied)
@@ -927,17 +965,35 @@ class PatchTests(unittest.TestCase):
             self.assertEqual(ran.stdout.strip(), "hello world")
             indexed = subprocess.run([sys.executable, "-m", "os_optics_kit", "skills", "index", "--check"],
                                      cwd=applied, env=env, capture_output=True, text=True)
-            self.assertEqual(indexed.returncode, 0, indexed.stdout + indexed.stderr)
-            self.assertIn("hello-kit", (applied / "skills.json").read_text(encoding="utf-8"))
+            self.assertEqual(indexed.returncode, 0, indexed.stdout + indexed.stderr)  # skills.json and history
+            index = json.loads((applied / "skills.json").read_text(encoding="utf-8"))
+            self.assertIn({"name": "hello-kit", "path": "tools/hello-kit.md", "kind": "tool",
+                           "command": "os-optics-kit hello-kit"},
+                          [{key: ref[key] for key in ("name", "path", "kind", "command")}
+                           for ref in index["references"]])
+            history = json.loads((applied / "tools/os_optics_kit/skill_history.json").read_text(encoding="utf-8"))
+            self.assertIn("tools/hello-kit.md", history["entry"])
+            self.assertEqual([p.relative_to(applied).as_posix() for p in (applied / "skills").rglob("SKILL.md")],
+                             ["skills/optical-design/SKILL.md"])  # still one skill
+            shown = subprocess.run([sys.executable, "-m", "os_optics_kit", "skills", "show", "hello-kit"],
+                                   cwd=applied, env=dict(env, OS_OPTICS_KIT_ROOT=str(applied)), capture_output=True,
+                                   text=True)
+            self.assertEqual(shown.returncode, 0, shown.stderr)
+            self.assertIn("usage: os-optics-kit hello-kit", shown.stdout)
 
-            # an edited skill page is kept by --refresh and lands in the new patch
-            skill_path = out / "tool" / "skills" / "hello-kit" / "SKILL.md"
+            # an edited reference page and route line are kept by --refresh, which adds no second line
+            skill_path = out / "tool" / page
             skill_path.write_text(skill.replace("- What the options above state; exit code 0 on success.",
                                                 "- One line on standard output."), encoding="utf-8")
+            routes = out / "tool" / commands
+            routes.write_text(routes.read_text(encoding="utf-8").replace("print a greeting for a name.",
+                                                                         "greet a name."), encoding="utf-8")
             code, doc = call(["tool", "--refresh", str(out), "--repo", str(repo), "--dry-run"])
             self.assertEqual(code, 0, doc)
-            self.assertIn("One line on standard output.",
-                          (out / json.loads((out / "bundle.json").read_text("utf-8"))["patch"]).read_text("utf-8"))
+            patch_text = (out / json.loads((out / "bundle.json").read_text("utf-8"))["patch"]).read_text("utf-8")
+            self.assertIn("One line on standard output.", patch_text)
+            self.assertIn("+- `tools/hello-kit.md` — `hello-kit` — greet a name.", patch_text)
+            self.assertEqual(routes.read_text(encoding="utf-8").count("`tools/hello-kit.md`"), 1)
 
     def test_tool_refusals_with_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -950,7 +1006,15 @@ class PatchTests(unittest.TestCase):
             helper = tmp / "summary_like.py"
             helper.write_text(HELPER, encoding="utf-8")
             code, doc = call(["tool", str(helper), "--name", "summary", "--repo", str(repo), "--out", str(tmp / "o")])
-            self.assertEqual((code, doc["error"]["code"]), (4, "TOOL_EXISTS"))  # skills/summary exists
+            self.assertEqual((code, doc["error"]["code"]), (4, "TOOL_EXISTS"))  # tools/summary.md exists
+            code, doc = call(["tool", str(helper), "--name", "run-case", "--repo", str(repo), "--out", str(tmp / "o")])
+            self.assertEqual((code, doc["error"]["code"]), (4, "TOOL_EXISTS"))  # a workflow of that name
+            code, doc = call(["tool", str(helper), "--name", "optical-design", "--repo", str(repo),
+                              "--out", str(tmp / "o")])
+            self.assertEqual((code, doc["error"]["code"]), (4, "NAME_INVALID"))
+            code, doc = call(["tool", str(helper), "--name", "my-tool", "--command", "my-other", "--repo", str(repo),
+                              "--out", str(tmp / "o")])
+            self.assertEqual((code, doc["error"]["code"]), (4, "NAME_DIFFERS_FROM_COMMAND"))
             code, doc = call(["tool", str(helper), "--name", "my-summary", "--command", "summary", "--repo", str(repo),
                               "--out", str(tmp / "o")])
             self.assertEqual((code, doc["error"]["code"]), (4, "COMMAND_EXISTS"))
@@ -962,6 +1026,12 @@ class PatchTests(unittest.TestCase):
             self.assertEqual((code, doc["error"]["code"]), (1, "HELP_FAILED"))
             code, doc = call(["tool", str(helper), "--name", "hello", "--repo", str(tmp), "--out", str(tmp / "o")])
             self.assertEqual((code, doc["error"]["code"]), (4, "REPO_INVALID"))
+            # a checkout from before the single optical-design skill is refused before any work
+            git("rm", "--quiet", "-r", "skills/optical-design/SKILL.md", cwd=repo)
+            git("commit", "--quiet", "-m", "old layout", cwd=repo)
+            code, doc = call(["tool", str(helper), "--name", "hello", "--repo", str(repo), "--out", str(tmp / "o")])
+            self.assertEqual((code, doc["error"]["code"]), (4, "REPO_OUTDATED"))
+            self.assertFalse((tmp / "o").exists())
 
     def test_tool_without_checkout_builds_files_only(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -976,6 +1046,11 @@ class PatchTests(unittest.TestCase):
             self.assertIsNone(doc["patch"])
             self.assertTrue(any(w.startswith("NO_KIT_CHECKOUT") for w in doc["warnings"]))
             self.assertTrue((tmp / "b" / "tool" / "tests" / "test_hello_kit.py").is_file())
+            self.assertTrue((tmp / "b" / "tool" / "skills" / "optical-design" / "tools" / "hello-kit.md").is_file())
+            self.assertFalse(list((tmp / "b").rglob("SKILL.md")))
+            commands = tmp / "b" / "tool" / "skills" / "optical-design" / "commands.md"
+            if commands.is_file():  # the installed skill's commands.md, with the new line
+                self.assertIn("`tools/hello-kit.md`", commands.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

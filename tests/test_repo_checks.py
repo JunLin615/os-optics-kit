@@ -379,7 +379,7 @@ class DistributionCheckTests(unittest.TestCase):
         with zipfile.ZipFile(path, "w") as archive:
             for name in check_dist.WHEEL_REQUIRED:
                 archive.writestr(name, "x")
-            archive.writestr("os_optics_kit/_data/skills/summary/SKILL.md", "---\n")
+            archive.writestr("os_optics_kit/_data/skills/optical-design/tools/summary.md", "---\n")
             archive.writestr("os_optics_kit-0.1.0.dist-info/METADATA",
                              f"Metadata-Version: 2.4\nName: os-optics-kit\nVersion: {metadata_version}\n"
                              f"Requires-Dist: {requirement}\nRequires-Dist: matplotlib<4,>=3.10; extra == 'plot'\n")
@@ -417,6 +417,54 @@ class DistributionCheckTests(unittest.TestCase):
             self.assertIn(fragment, problems)
         self.assertEqual(result["status"], "FAIL")
         self.assertEqual(check_dist.run(self.dist, "0.2.0", None)["status"], "FAIL")
+
+    def test_the_wheel_holds_exactly_one_skill_entry(self):
+        self.assertIn("os_optics_kit/_data/skills/optical-design/SKILL.md", check_dist.WHEEL_REQUIRED)
+        self.assertIn("os_optics_kit/_data/templates/reference.md", check_dist.WHEEL_REQUIRED)
+        self.assertIn("os_optics_kit/skill_history.json", check_dist.WHEEL_REQUIRED)
+        self.assertIn("skills/optical-design/SKILL.md", check_dist.SDIST_REQUIRED)
+        self.assertNotIn("os_optics_kit/_data/templates/SKILL.md", check_dist.WHEEL_REQUIRED)
+        self.sdist()
+        for extra, fragment in (
+                ([("os_optics_kit/_data/skills/summary/SKILL.md", "---\n")], "_data/skills/summary/SKILL.md"),
+                ([("os_optics_kit/_data/templates/SKILL.md", "---\n")], "_data/templates/SKILL.md"),
+                ([("os_optics_kit/_data/skills/optical-design/guides/ir/SKILL.md", "---\n")], "guides/ir/SKILL.md")):
+            with self.subTest(extra=extra[0][0]):
+                self.wheel(extra=extra)
+                result = check_dist.run(self.dist, "0.1.0", None)
+                problems = result["distributions"][0]["problems"]
+                self.assertEqual(result["status"], "FAIL")
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("members named SKILL.md", problems[0])
+                self.assertIn(fragment, problems[0])
+
+    def test_a_wheel_or_source_without_the_entry_fails(self):
+        self.wheel()
+        path = self.dist / "os_optics_kit-0.1.0-py3-none-any.whl"
+        moved = self.dist / "moved.whl"
+        with zipfile.ZipFile(path) as source, zipfile.ZipFile(moved, "w") as target:
+            for info in source.infolist():
+                name = info.filename
+                if name.endswith("optical-design/SKILL.md"):
+                    name = "os_optics_kit/_data/skills/summary/SKILL.md"  # the 0.6.0 layout
+                if name != "os_optics_kit/skill_history.json":
+                    target.writestr(name, source.read(info))
+        moved.replace(path)
+        self.sdist()
+        result = check_dist.run(self.dist, "0.1.0", None)
+        problems = " ".join(result["distributions"][0]["problems"])
+        for fragment in ("missing os_optics_kit/_data/skills/optical-design/SKILL.md",
+                         "missing os_optics_kit/skill_history.json", "_data/skills/summary/SKILL.md"):
+            self.assertIn(fragment, problems)
+        (self.dist / "os_optics_kit-0.1.0.tar.gz").unlink()
+        with tarfile.open(self.dist / "os_optics_kit-0.1.0.tar.gz", "w:gz") as archive:
+            for name in check_dist.SDIST_REQUIRED:
+                if name != "skills/optical-design/SKILL.md":
+                    info = tarfile.TarInfo("os_optics_kit-0.1.0/" + name)
+                    info.size = 1
+                    archive.addfile(info, io.BytesIO(b"x"))
+        result = check_dist.run(self.dist, "0.1.0", None)
+        self.assertIn("missing skills/optical-design/SKILL.md", result["distributions"][1]["problems"])
 
     def test_missing_distribution_kinds_fail(self):
         self.wheel()

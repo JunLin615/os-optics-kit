@@ -7,15 +7,20 @@ requires: {{requires}}
 kind: {{kind}}
 ---
 
-<!-- Skill page template. `os-optics-kit contrib tool` fills it from the helper's docstring and --help and drops
-these comments; by hand, copy it to skills/<name>/SKILL.md, replace every {{...}} value, delete the comments, then
-run `os-optics-kit skills index --write` and `os-optics-kit skills index --check`.
-Front matter: flat `key: value` lines only. `name` equals the directory name (kebab-case, at most 40 characters).
-`description`: what the command does and when to use it, at most 300 characters. `version` is the skill's own
-MAJOR.MINOR.PATCH. `command` is the CLI entry (`os-optics-kit <command>`), or `none` for a guide. `requires` lists
-what must be installed besides the kit, items separated by `; `, or `none`; an engine requirement equals the kit's
-(os-optics>=0.15,<0.16). `kind` is `tool`, `contribution` or `guide`.
-Budget: at most 900 tokens, estimated as ceil(characters / 4). Name no agent host or host protocol. -->
+<!-- Reference page template: one page of the kit's one agent skill, under skills/optical-design/ (never a
+second SKILL.md). `os-optics-kit contrib tool` fills it from the helper's docstring and --help, writes
+tools/<name>.md, adds its line to commands.md and drops these comments. By hand, copy it to
+skills/optical-design/<area>/<name>.md (tools/, workflows/, contrib/ or guides/), replace every {{...}} value, delete
+the comments, link the page from SKILL.md or commands.md as `<area>/<name>.md`, then run
+`os-optics-kit skills index --write` and `os-optics-kit skills index --check`.
+Front matter: flat `key: value` lines only. `name` equals the file name without .md (kebab-case, at most 40
+characters, unique across the areas). `description`: what the command does and when to use it, at most 300
+characters. `version` is the page's own MAJOR.MINOR.PATCH. `command` is the CLI entry (`os-optics-kit <command>`),
+or `none` for a workflow or guide. `requires` lists what must be installed besides the kit, items separated by `; `,
+or `none`; an engine requirement equals the kit's (os-optics>=0.15,<0.16). `kind` is the kind of the area: `tool`
+(tools/), `workflow` (workflows/), `contribution` (contrib/) or `guide` (guides/).
+Longer material goes to free-form pages <area>/<name>/<page>.md, linked from this page.
+Budget: at most 900 tokens per page, estimated as ceil(characters / 4). Name no agent host or host protocol. -->
 
 # {{name}}
 

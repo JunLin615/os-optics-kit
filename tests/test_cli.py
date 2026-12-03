@@ -104,7 +104,14 @@ class LazyImportTests(unittest.TestCase):
     def test_skills_without_the_engine(self):
         done = run_blocked(["os_optics"], "skills", "list")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(json.loads(done.stdout)["schema"], "os-optics-kit.skills")
+        index = json.loads(done.stdout)
+        self.assertEqual(index["schema"], "os-optics-kit.skills")
+        self.assertEqual(index["skill"]["name"], "optical-design")  # one skill; its pages are references
+        done = run_blocked(["os_optics"], "skills", "show")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(done.stdout.startswith("---\nname: optical-design\n"))
+        done = run_blocked(["os_optics"], "skills", "show", "tolerance", "compensation.md")
+        self.assertEqual(done.returncode, 0, done.stderr)
         done = run_blocked(["os_optics"], "skills", "index", "--check")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
