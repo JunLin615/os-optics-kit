@@ -1,0 +1,14 @@
+{
+  "patterns": [
+    {
+      "component": "DMD",
+      "file_name": "dmd-stripes.npy",
+      "kind": "binary-grating",
+      "params": {
+        "period_px": 8
+      }
+    }
+  ],
+  "schema": "os-optics-kit.case-patterns",
+  "schema_version": 1
+}

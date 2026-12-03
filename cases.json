@@ -379,6 +379,62 @@
       "project_sha256": "6e994324258538a2870721d770707c0ff08ad815f7f312e7e805283f7bf351c2"
     },
     {
+      "name": "dmd-diffraction-orders",
+      "title": "Diffraction orders of a generic micromirror device",
+      "summary": "A 532 nm beam meets a generic 1920 x 1080, 7.56 µm, ±12° DMD at 24° along its tilt diagonal. On and off light follow the law of reflection; the orders of 4-on/4-off stripes match an independent array-factor computation, and a moved aperture collects them.",
+      "path": "cases/dmd-diffraction-orders",
+      "class": "free-space",
+      "domain": [
+        "diffraction",
+        "beam-steering"
+      ],
+      "provenance": "self-built",
+      "publication": "own-work",
+      "scale": {
+        "band": "small",
+        "elements": 1,
+        "sources": 1,
+        "branches": 0
+      },
+      "engine": "0.15.0",
+      "catalog": null,
+      "tools": [
+        "modulator"
+      ],
+      "tags": [
+        "dmd",
+        "spatial-light-modulator",
+        "independent-reference",
+        "model-validation",
+        "edit-by-id"
+      ],
+      "images": [
+        {
+          "file": "images/iso.png",
+          "kind": "system-view",
+          "view": "iso"
+        },
+        {
+          "file": "images/order-map.png",
+          "kind": "figure",
+          "script": "check_orders.py"
+        }
+      ],
+      "files": [
+        "CASE.md",
+        "README.md",
+        "README.zh-CN.md",
+        "check_orders.py",
+        "expected.json",
+        "images.json",
+        "images/iso.png",
+        "images/order-map.png",
+        "patterns.json",
+        "project.json"
+      ],
+      "project_sha256": "be99326b63b8cf69c811f824c0d6f036548a4eb4b6f276d72e86d8508e26fda2"
+    },
+    {
       "name": "expansion-focus",
       "title": "Beam expansion and focusing workflow",
       "summary": "A Keplerian expander (ideal thin lenses f = 50 mm and 150 mm) and a 100 mm focusing lens take a 780 nm, 0.5 mm waist beam to a 1.5 mm expanded radius and a focus below 20 um. The workflow studies gap error, focal length, wavelength and waist one at a time against a complex-q reference.",
@@ -1036,6 +1092,62 @@
         "workflow.py"
       ],
       "project_sha256": "11c5eafdddba0c2aa4599b2d4c2ad9d9d5754e2b19a22d0d9f8bc72d44dbf4cd"
+    },
+    {
+      "name": "slm-vortex-fourier",
+      "title": "Charge +5 vortex on a generic LCOS phase modulator",
+      "summary": "A 532 nm Gaussian beam on a generic 1920 x 1200, 8 µm LCOS showing an l = +5 vortex as drive levels; the engine's Fourier-lens analysis gives the focal ring, its winding and the blaze side, checked against a Hankel integral.",
+      "path": "cases/slm-vortex-fourier",
+      "class": "free-space",
+      "domain": [
+        "diffraction",
+        "beam-shaping"
+      ],
+      "provenance": "self-built",
+      "publication": "own-work",
+      "scale": {
+        "band": "small",
+        "elements": 1,
+        "sources": 1,
+        "branches": 0
+      },
+      "engine": "0.15.0",
+      "catalog": null,
+      "tools": [
+        "modulator"
+      ],
+      "tags": [
+        "spatial-light-modulator",
+        "vortex-beam",
+        "independent-reference",
+        "model-validation",
+        "scipy"
+      ],
+      "images": [
+        {
+          "file": "images/iso.png",
+          "kind": "system-view",
+          "view": "iso"
+        },
+        {
+          "file": "images/focal-ring.png",
+          "kind": "figure",
+          "script": "check_vortex.py"
+        }
+      ],
+      "files": [
+        "CASE.md",
+        "README.md",
+        "README.zh-CN.md",
+        "check_vortex.py",
+        "expected.json",
+        "images.json",
+        "images/focal-ring.png",
+        "images/iso.png",
+        "patterns.json",
+        "project.json"
+      ],
+      "project_sha256": "118d6b662fdc21dd26b6bd9dfdfc5a7335a18ea09e01cfbefdd5678f21336123"
     },
     {
       "name": "sonnar-telephoto-lens",

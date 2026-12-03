@@ -117,6 +117,7 @@ fonts, comparisons, animations and handoff.
 | [beam-expander](https://github.com/JunLin615/os-optics-kit/tree/main/cases/beam-expander) | Catalog beam expander | Gaussian beams | Small | yes |
 | [bounded-aberration-correction](https://github.com/JunLin615/os-optics-kit/tree/main/cases/bounded-aberration-correction) | Intensity-only aberration correction | Wavefront control, Diffraction | Small | no |
 | [detector-measurements](https://github.com/JunLin615/os-optics-kit/tree/main/cases/detector-measurements) | Detector linearity and reference-channel normalization | Radiometry | Medium | no |
+| [dmd-diffraction-orders](https://github.com/JunLin615/os-optics-kit/tree/main/cases/dmd-diffraction-orders) | Diffraction orders of a generic micromirror device | Diffraction, Beam steering | Small | no |
 | [expansion-focus](https://github.com/JunLin615/os-optics-kit/tree/main/cases/expansion-focus) | Beam expansion and focusing | Gaussian beams | Small | no |
 | [focus-requirement](https://github.com/JunLin615/os-optics-kit/tree/main/cases/focus-requirement) | A focusing requirement verified at a fixed work plane | Gaussian beams | Small | no |
 | [interop-diffraction](https://github.com/JunLin615/os-optics-kit/tree/main/cases/interop-diffraction) | Diffraction at a declared stop | Diffraction, Gaussian beams | Small | no |
@@ -125,6 +126,7 @@ fonts, comparisons, animations and handoff.
 | [mirror-alignment](https://github.com/JunLin615/os-optics-kit/tree/main/cases/mirror-alignment) | Beam position and pointing after a fold mirror | Beam steering | Small | no |
 | [phase-only-flat-top](https://github.com/JunLin615/os-optics-kit/tree/main/cases/phase-only-flat-top) | Circular flat-top shaping and input-width sensitivity | Beam shaping, Diffraction | Small | no |
 | [polarization-control](https://github.com/JunLin615/os-optics-kit/tree/main/cases/polarization-control) | Polarization control with a half-wave plate and a polarizer | Polarization | Small | no |
+| [slm-vortex-fourier](https://github.com/JunLin615/os-optics-kit/tree/main/cases/slm-vortex-fourier) | Charge +5 vortex on a generic LCOS phase modulator | Diffraction, Beam shaping | Small | no |
 
 The classes, domains and tags are listed by `os-optics-kit cases vocabulary` and defined in the [case format](https://github.com/JunLin615/os-optics-kit/blob/main/docs/case-format.md).
 <!-- cases:end -->
@@ -159,7 +161,7 @@ Each case holds `project.json` (the Project with its targets), `CASE.md` (for ag
 | `image` | `os-optics-kit image simulate` | Simulate an angular scene with full-pupil geometric PSFs and account for energy inside and outside the detector. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/image-simulation.md) |
 | `mtf` | `os-optics-kit mtf` | Write the optical MTF of a run's imaging analysis per spectral line as a CSV, a JSON document and one figure per line, each value with its engine status |
 | `field-points` | `os-optics-kit field-points` | Build field points of a Project at angles, object heights or real image heights (turned, stop-aimed sources): chief-ray hit, CRA, first-order comparison and per-line MTF with sampled field minima |
-| `modulator` | `os-optics-kit modulator` | Pick a generic LCOS phase or DMD profile as a validated `MODULATOR` model and generate drive patterns (blaze, gratings, vortex, lens, checkerboard), quantized to levels and written as `.npy` with SHA-256. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/modulator.md) |
+| `modulator` | `os-optics-kit modulator` | Pick a generic LCOS phase or DMD profile as a validated `MODULATOR` model and generate drive patterns (blaze, gratings, vortex, lens, checkerboard), quantized to levels and written as `.npy` with SHA-256; place the device in a Project facing its beam and summarize the engine's focal ring, orders or collected power. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/modulator.md) |
 | `run-case` | `os-optics-kit cases` | Find, copy, run, check and adapt a case |
 | `contrib-case` | `os-optics-kit contrib case` | Turn a finished design into a pull-request-ready case |
 | `contrib-tool` | `os-optics-kit contrib tool` | Package a helper as a kit command with its skill page and tests |

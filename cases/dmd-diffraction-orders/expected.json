@@ -1,0 +1,13 @@
+{
+  "catalog": null,
+  "engine": "0.15.0",
+  "execution": "COMPLETED",
+  "schema": "os-optics-kit.case-expected",
+  "schema_version": 2,
+  "targets": {
+    "off_direction_u": "MET",
+    "off_power": "MET",
+    "on_direction_u": "MET",
+    "on_power": "MET"
+  }
+}

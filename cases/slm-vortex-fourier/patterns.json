@@ -1,0 +1,16 @@
+{
+  "patterns": [
+    {
+      "component": "SLM",
+      "file_name": "slm-vortex.npy",
+      "kind": "vortex",
+      "params": {
+        "charge": 5,
+        "wavelength_nm": 532.0
+      },
+      "response": "model"
+    }
+  ],
+  "schema": "os-optics-kit.case-patterns",
+  "schema_version": 1
+}

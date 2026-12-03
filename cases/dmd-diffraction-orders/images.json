@@ -1,0 +1,32 @@
+{
+  "images": [
+    {
+      "file": "images/iso.png",
+      "kind": "system-view",
+      "options": [
+        "--views",
+        "iso",
+        "--size",
+        "960x540"
+      ],
+      "sha256": "639d658ca758f75fb144c5a091c7ffdfaf3097310dd10f817b337197dd29e9e0",
+      "view": "iso"
+    },
+    {
+      "file": "images/order-map.png",
+      "kind": "figure",
+      "script": "check_orders.py",
+      "sha256": "a2b1d5ae1575efba7ba0d731115522f2c513e12ba6e7ada41ae869e532d3efec"
+    }
+  ],
+  "project_sha256": "be99326b63b8cf69c811f824c0d6f036548a4eb4b6f276d72e86d8508e26fda2",
+  "run": {
+    "catalog": null,
+    "engine": "0.15.0",
+    "engine_input_hash": "2260eb39820b5a567716ca23510e9f6e73ee15a6fe5f4925c909abdbcf660241",
+    "project_hash": "f1fc83938bfe75f1472eb2efd5b4e54ae7b36c7a31b7bd1ba51436375ea5c0b3",
+    "scene_content_hash": "4be5508ad90ea9d34cc5721f53559dde4bffbe37b8f4e016824166838152c5bf"
+  },
+  "schema": "os-optics-kit.case-images",
+  "schema_version": 1
+}

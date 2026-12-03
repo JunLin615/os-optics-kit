@@ -79,6 +79,20 @@
       "timeout": 180
     },
     {
+      "name": "slm-vortex-fourier",
+      "description": "LCOS vortex ring against a Hankel integral, winding, blaze sides, rerun and catalog switch",
+      "argv": ["{python}", "cases/slm-vortex-fourier/check_vortex.py", "check", "--out", "{runs}/slm-vortex-fourier"],
+      "expected_status": "PASS",
+      "timeout": 600
+    },
+    {
+      "name": "dmd-diffraction-orders",
+      "description": "DMD on/off reflection, order directions and powers against an array factor, moved aperture",
+      "argv": ["{python}", "cases/dmd-diffraction-orders/check_orders.py", "check", "--out", "{runs}/dmd-diffraction-orders"],
+      "expected_status": "PASS",
+      "timeout": 600
+    },
+    {
       "name": "kit-cli",
       "description": "Installed command lists its subcommands",
       "argv": ["{python}", "-m", "os_optics_kit", "--help"]
