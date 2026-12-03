@@ -153,6 +153,20 @@ class PlaceTests(unittest.TestCase):
         error = self.place_error(out, "SLM", profile=LCOS_PROFILE)
         self.assertEqual(error, "DUPLICATE_ID")
 
+    def test_a_placed_profile_is_the_template_with_design_basis_status(self):
+        """The native class records a placed profile as an engine design value (docs/en/modulator.md): status
+        DESIGN_BASIS instead of the template's DECLARED, plus the array's edge half widths; nothing else differs."""
+        for name in M.PROFILES:
+            with self.subTest(profile=name):
+                out = self.tmp / name / "project.json"
+                mp.place(self.project, "DEV", profile=name, out=out)
+                placed = mp.device_model(mp.read_project(out), "DEV")
+                template = M.profile(name)["model"]
+                self.assertEqual((template["status"], placed["status"]), ("DECLARED", "DESIGN_BASIS"))
+                self.assertEqual(sorted(set(placed) - set(template)), ["edge_half_widths_mm"])
+                self.assertEqual({k: v for k, v in placed.items() if k not in ("status", "edge_half_widths_mm")},
+                                 {k: v for k, v in template.items() if k != "status"})
+
     def place_error(self, project, instance_id, **options):
         with self.assertRaises(mp.wc.WorkflowError) as caught:
             mp.place(project, instance_id, **options)

@@ -121,7 +121,8 @@ os-optics-kit modulator place base.json --instance-id DMD --profile dmd-1920x108
 
 - `--profile NAME`：kit 模板，用引擎的原生类（`modulator.lcos_phase` 或 `modulator.dmd_tilt`）构建。Project
   得到一个声明模型（`optical_models`，id 为 `lcos` 或 `dmd`，或由 `--model-id` 指定）和一个带 `custom_part`
-  的元件。
+  的元件。原生类把模型记为引擎的设计取值：状态为 `DESIGN_BASIS`（而非模板的 `DECLARED`），并加上阵列的
+  `edge_half_widths_mm`；其余取值与模板相同。
 - `--model MODEL.json`：一个 `ModulatorModelV1` JSON，按原样作为声明模型加入。
 - `--sku SKU`：目录产品，用当前目录或 `--catalog FILE` 解析；`--catalog-version` 固定发布版本。
 

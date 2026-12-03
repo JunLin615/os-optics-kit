@@ -8,7 +8,8 @@ pattern files before anything is written.
 Device sources:
 
 * ``profile``: a kit profile, built with the engine's native class (``modulator.lcos_phase`` / ``modulator.dmd_tilt``):
-  a declared optical model (``optical_models``) and a component with a ``custom_part``;
+  a declared optical model (``optical_models``) and a component with a ``custom_part``; the native class records the
+  model with status ``DESIGN_BASIS`` (the template says ``DECLARED``) and adds ``edge_half_widths_mm``;
 * ``model``: a ``ModulatorModelV1`` JSON, added as a declared optical model as given;
 * ``sku``: a catalog product (``optical_sku``), resolved with the active catalog or ``catalog`` (a catalog file).
 

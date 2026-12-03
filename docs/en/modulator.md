@@ -129,7 +129,9 @@ os-optics-kit modulator place base.json --instance-id DMD --profile dmd-1920x108
 
 - `--profile NAME`: a kit profile, built with the engine's native class (`modulator.lcos_phase` or
   `modulator.dmd_tilt`). The Project gets a declared model (`optical_models`, id `lcos` or `dmd`, or `--model-id`)
-  and a component with a `custom_part`.
+  and a component with a `custom_part`. The native class records the model as an engine design value: status
+  `DESIGN_BASIS` instead of the template's `DECLARED`, and the array's `edge_half_widths_mm`; every other value is
+  the template's.
 - `--model MODEL.json`: a `ModulatorModelV1` JSON, added as a declared model as given.
 - `--sku SKU`: a catalog product, resolved with the active catalog or `--catalog FILE`; `--catalog-version` pins
   the release.
