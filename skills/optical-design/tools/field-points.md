@@ -58,7 +58,7 @@ os-optics-kit field-points project.json --plane image_plane --out fp --angles-de
 - Centred imaging systems, one plane crossing; the chief ray is aimed at the stop centre (`aim_tolerance_mm`).
 - MTF is per spectral line; `per_line_minimum` is not a weighted multispectral MTF.
 - Fast or wide lenses need a larger `--launch-grid` (else `PUPIL_UNDERSAMPLED`).
-- The four ways a hand-made field point goes wrong: `traps.md`. Lens records: `lens.md`.
+- The four ways a hand-made field point goes wrong: `tools/field-points/traps.md`. Lens records: `tools/field-points/lens.md`.
 
 ## Version
 

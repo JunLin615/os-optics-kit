@@ -19,11 +19,11 @@ kind: tool
 ## When not to use
 
 - Rank parameters or check a converged optimum: `sensitivity`. Independent batches: `study`.
-- Compare alternative assemblies: one spec per assembly, then `compare` (see `interpret.md`).
+- Compare alternative assemblies: one spec per assembly, then `compare` (see `tools/optimize/interpret.md`).
 
 ## Inputs
 
-`SPEC.json` (`os-optics-kit.optimize-spec` v1; full example: `spec.md`):
+`SPEC.json` (`os-optics-kit.optimize-spec` v1; full example: `tools/optimize/spec.md`):
 
 - `project` (path relative to the spec, or inline), `configuration` for a configurations Project.
 - `variables`: `{name, unit?, ops, bounds, nominal?, scale?}`; `ops` are `edit` ops with
@@ -45,7 +45,7 @@ CLI: `--out DIR`, `--method`, `--max-evaluations`, `--overwrite`. Python: `os_op
 finite-difference probes included), `result.json`, `best-project.json` (only when feasible).
 Stdout: status, termination, counts, best candidate with active constraints and worst residual.
 Exit 0 `CONVERGED`, 1 `NO_FEASIBLE`, 2 `STOPPED` (budget, iteration cap, or `trf` converged outside an active constraint), 4 refused spec, 130
-interrupted. Reading `result.json`: `interpret.md`.
+interrupted. Reading `result.json`: `tools/optimize/interpret.md`.
 
 ## Minimal example
 

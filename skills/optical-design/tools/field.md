@@ -35,7 +35,7 @@ kind: tool
 - `references` per wavelength: `efl_mm`, `basis`, `distortion_plane`, `rear_focal_point_mm`,
   `paraxial_focus_from_plane_mm` (positive behind the plane; null with `--efl`).
 - `fields` rows: `path_id`, `wavelength_nm`, `field_angle_deg`, `image_height_mm` (at the plane), `chief_ray`
-  (`stop.md`), `distortion_height_mm`, `reference_height_mm`, `distortion_pct`,
+  (`tools/field/stop.md`), `distortion_height_mm`, `reference_height_mm`, `distortion_pct`,
   `tangential_focus_mm`, `sagittal_focus_mm`, `astigmatism_mm`; a `*_reason` beside each null.
 - `unreached_fields`: each declared source or path without a row (`source_id`, `path_id`, `termination`, `reason`,
   `message`): `NO_COUNTED_RAYS_AT_MONITOR`, `NO_RAYS_AT_MONITOR`, a `fans` refusal code, or `NO_PATH_IN_RUN`.
@@ -46,7 +46,7 @@ Exit 0, or 4 with a JSON error (`BAD_ARGUMENT`, `EFL_NOT_STATED`, `AXIS_FIELD_MI
 ## Conventions
 
 - Chief ray: a source's beam-centre ray, `WITHIN_STOP_TOLERANCE` of the stop opening's centre, else null
-  distortion and focus with the reason (`stop.md`). `NO_APERTURE_STOP`: aim sources at the entrance-pupil centre.
+  distortion and focus with the reason (`tools/field/stop.md`). `NO_APERTURE_STOP`: aim sources at the entrance-pupil centre.
 - Field angle: between a source's emission axis and that of the on-axis source.
 - Distortion: (h - EFL tan(theta)) / (EFL tan(theta)), in percent, both on one plane. Default: h where the chief
   ray, continued in a straight line, meets the paraxial rear focal plane, from the axis; the plane's defocus does not
@@ -65,7 +65,7 @@ os-optics-kit field run --monitor image_plane
 - Geometric optics; one plane crossing. Focus: the innermost sampled zone, not a paraxial trace.
 - Assumes no image rotation and a rotationally symmetric reference (EFL tan(theta)).
 - Reflected paths (a mirror, internal reflection) are unsupported, even with `--efl`:
-  refused with `REFLECTED_PATH_UNSUPPORTED` (`stop.md`).
+  refused with `REFLECTED_PATH_UNSUPPORTED` (`tools/field/stop.md`).
 - The default EFL needs the elements on one straight axis, else `--efl`.
 
 ## Version
