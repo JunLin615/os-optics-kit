@@ -5,7 +5,11 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
-## Unreleased
+## 0.6.0
+
+Kit requires `os-optics>=0.15,<0.16`, verified with os-optics 0.15.0 and catalog release 2026-10-28.1.
+
+### One skill, spatial light modulators and Lens starting points
 
 - The kit is one agent skill, `optical-design` (#62). `skills/optical-design/SKILL.md` is a vendor-neutral English
   and Chinese entry (镜头设计、光学设计、光路设计、光路仿真) that routes to compact references: `commands.md`, one
@@ -126,10 +130,6 @@ that are not in a release yet come first, under "Unreleased".
   `expected.json`, `cases.json`, `CASE.md` and the README verified-with lines name 0.15.0. Outcomes, target values
   and system views are unchanged; the two three-group-zoom study figures are redrawn because their titles name the
   engine.
-
-## 0.6.0
-
-Release in preparation. Kit requires `os-optics>=0.15,<0.16`. Engine 0.15.0 is the candidate for this release. The previous full case verification used Engine 0.14.0 and catalog 2026-10-28.1.
 
 ### Added
 

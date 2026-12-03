@@ -16,7 +16,7 @@ and can run the solved configurations as a study.
 python -m pip install "os-optics[protected]" "os-optics-kit[plot]"
 ```
 
-os-optics-kit 0.6.x requires `os-optics>=0.15,<0.16`; the numbers below come from os-optics 0.14.0 and, for catalog
+os-optics-kit 0.6.x requires `os-optics>=0.15,<0.16`; the numbers below come from os-optics 0.15.0 and, for catalog
 designs, catalog release `2026-10-28.1`. Each section copies a case with `os-optics-kit cases copy NAME --dest .`
 and runs its commands inside the case directory. Sections 1–3 use catalog components and need
 `os-optics catalog sync`; sections 4 and 5 use catalog-free ideal elements. Read each new run's own identities and
@@ -275,8 +275,8 @@ python workflow.py --out wf-synthetic --no-studies --mirror-tilt-local-y-mrad 1 
   reports positions and the two-plane pointing angle 1000·atan(Δ / 300 mm) in mrad.
 - **Studies:** a 0.25 mrad mirror tilt moves the beam 0.05 mm on `near` (`PASS`) and 0.20 mm on `far` (`FAIL`), with
   0.5 mrad pointing; at 15 mrad the beam reaches the edge of the far plane (`INCOMPLETE_ENVELOPE`); at 60 mrad it
-  misses the far plane, which reports `OBSERVATION_NOT_REACHED` and no values, so that sample is `UNKNOWN`. A pure
-  0.15 mm source offset shifts both planes equally and leaves the pointing at 0.
+  misses the far plane, which reports `OBSERVATION_NOT_REACHED` and no values; its far targets are `UNMET` and the
+  sample is `FAIL`. A pure 0.15 mm source offset shifts both planes equally and leaves the pointing at 0.
 - **Synthetic-measurement example:** the second command adds planes at 100–400 mm, takes the engine's beam
   positions, adds invented residuals and an invented 0.05 mm camera zero, and labels every row `SYNTHETIC` in
   `wf-synthetic/synthetic/synthetic_measurements.csv`. The [measurements tool](measurements.md) fits a pointing of

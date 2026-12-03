@@ -121,7 +121,7 @@ written). Refusals exit 4 with a JSON error on stderr: `BAD_ARGUMENT`,
 
 ## Verification
 
-Recorded with os-optics 0.14.0. The sonnar-telephoto-lens case (85 mm, f/2.4,
+Recorded with os-optics 0.15.0. The sonnar-telephoto-lens case (85 mm, f/2.4,
 0°, 7° and 14° fields at 587.56 nm, the case's request):
 
 | Line | Direction | MTF 20 | MTF 40 | MTF 100 | Diffraction limit 40 | Geometric MTF |

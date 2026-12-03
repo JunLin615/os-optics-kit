@@ -35,10 +35,10 @@ through the placed model's own response, so quantize against the table of the mo
 (`quantization.response_in_model` true), or write `--content PHASE_RAD`. The tables are for normal incidence on the
 modulated axis; oblique-incidence and full Jones results stay inside os-optics-lc. They have `data_kind`
 `INDEPENDENTLY_COMPUTED`: computed for the declared cell, not measured on a product. Install os-optics-lc beside
-os-optics, for example from its source repository:
+os-optics from PyPI:
 
 ```bash
-python -m pip install "os-optics-lc @ git+https://github.com/JunLin615/os-optics-lc"
+python -m pip install os-optics-lc
 os-optics-kit modulator place project.json --instance-id SLM --model lc_model.json \
   --pattern vortex --charge 5 --response model --wavelength-nm 532
 ```

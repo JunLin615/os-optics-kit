@@ -19,7 +19,7 @@ Agent 技能 `optical-design`，任何编程 Agent 都可以加载：它的入�
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | 引擎源代码、测试、文档与社区讨论 |
 | [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | 本仓库：工具、案例、Agent 技能与贡献 |
 | [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | GitHub、PyPI | 已发表的镜头处方，作为镜头设计的初始结构（`python -m pip install os-optics-lens`）；见技能中的 `workflows/lens-starting-point.md` |
-| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub | 可选：LCOS 相位调制器的液晶盒物理，为 `os-optics-kit modulator` 计算响应表。一般的 SLM 任务不需要它，DMD 永远不用它。[选用哪个包](docs/zh-CN/modulator.md#选用哪个包) |
+| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub, PyPI | 可选：LCOS 相位调制器的液晶盒物理（`python -m pip install os-optics-lc`），为 `os-optics-kit modulator` 计算响应表。一般的 SLM 任务不需要它，DMD 永远不用它。[选用哪个包](docs/zh-CN/modulator.md#选用哪个包) |
 
 **[Agent 指南（英文）](AGENT_GUIDE.md) · [本地查看器](docs/zh-CN/viewer.md) · [设计研究](docs/zh-CN/workflows.md) · [变焦研究](docs/zh-CN/zoom.md) · [测量数据](docs/zh-CN/measurements.md) · [斜边 SFR](docs/zh-CN/sfr.md) · [演示材料](docs/zh-CN/presentation.md) · [外部工具](docs/zh-CN/interop.md) · [工作流程步骤（英文）](docs/workflow-recipes.md) · [参与贡献（英文）](CONTRIBUTING.md)**
 
@@ -205,7 +205,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 
 ## 版本对应
 
-os-optics-kit 0.6.x 需要 `os-optics>=0.15,<0.16`。引擎 0.15.0 是支持处方导入的候选版本。上一次案例基线已在 os-optics 0.14.0 和目录版本 2026-10-28.1 上验证（[基线记录](baseline.json)）。Project 未声明环境时，引擎在标准空气中传播；最初在 os-optics 0.13.0 上记录的案例声明了其设计时的真空。每个案例记录验证时使用的引擎和目录版本。见
+os-optics-kit 0.6.x 需要 `os-optics>=0.15,<0.16`。案例已在 os-optics 0.15.0 和目录版本 2026-10-28.1 上验证（[基线记录](baseline.json)）。Project 未声明环境时，引擎在标准空气中传播；最初在 os-optics 0.13.0 上记录的案例声明了其设计时的真空。每个案例记录验证时使用的引擎和目录版本。见
 [案例格式（英文）](docs/case-format.md)和[引擎对齐（英文）](docs/engine-alignment.md)。
 各版本的变更见[更新日志（英文）](CHANGELOG.md)。
 

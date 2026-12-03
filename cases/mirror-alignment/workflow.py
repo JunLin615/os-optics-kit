@@ -24,7 +24,7 @@ and whether each plane was reached.
 
 Default studies (12 samples): mirror_tilt_local_y_mrad -1..60 (0.25 mrad misses the far position tolerance while the
 near plane passes; 1 mrad misses both and the pointing tolerance; 15 mrad adds INCOMPLETE_ENVELOPE; at 60 mrad the
-beam misses the 12.5 mm far plane: OBSERVATION_NOT_REACHED, outcome UNKNOWN, no far values), source_offset_z_mm
+beam misses the 12.5 mm far plane: OBSERVATION_NOT_REACHED, no far values, far targets UNMET), source_offset_z_mm
 0.05 / 0.15 (a pure offset: 0.15 mm misses the position tolerance on both planes, pointing stays 0) and
 mirror_tilt_local_x_mrad -0.25 / 0.1 / 0.5 (out of the plane of incidence: 2 theta cos 45 deg).
 
