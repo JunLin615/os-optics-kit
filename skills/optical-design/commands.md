@@ -55,4 +55,4 @@ options. Read the page before its command.
 
 ## Contributed commands
 
-`contrib tool` appends one line per new command here, in the same form.
+Commands added with `contrib tool`: `contributed.md`.

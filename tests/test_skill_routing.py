@@ -2,7 +2,8 @@
 
 These tests read Markdown only. They check that the entry's description carries the English and Chinese trigger
 terms, that representative user requests share a keyword with the route-table row that names the expected page,
-that every reference page and subpage is reachable from SKILL.md by links, and that the entry is the only SKILL.md.
+that every reference page and subpage is reachable from SKILL.md by links, that every reference is listed on
+commands.md or the contributed-commands pages it links, and that the entry is the only SKILL.md.
 They state what the documentation offers an agent; they do not measure how any model routes a request.
 """
 
@@ -157,14 +158,45 @@ class ReachabilityTests(unittest.TestCase):
         self.assertIn("commands.md", seen)
 
     def test_commands_page_lists_every_reference(self):
-        text = (ENTRY / "commands.md").read_text(encoding="utf-8")
+        """Every reference is listed on commands.md or on the contributed-commands pages it links (contributed.md,
+        then contributed-2.md, ... each linked from the previous page's last line)."""
+        commands = (ENTRY / "commands.md").read_text(encoding="utf-8")
+        chain = contributed_chain()
+        listed = commands + "".join(text for _page, text in chain)
         references = sorted(page.relative_to(ENTRY).as_posix() for area in AREAS
                             for page in (ENTRY / area).glob("*.md"))
         self.assertTrue(references)
         for path in references:
             with self.subTest(path=path):
-                self.assertIn(f"`{path}`", text)
-        self.assertIn("\n## Contributed commands\n", text)
+                self.assertIn(f"`{path}`", listed)
+        # commands.md ends with the section that links the first contributed-commands page
+        section = commands.rsplit("\n## ", 1)[-1]
+        self.assertTrue(section.startswith("Contributed commands\n"), section)
+        self.assertIn("`contributed.md`", section)
+        self.assertIn("\n## Contributed commands\n", commands)
+
+    def test_contributed_pages_form_a_chain(self):
+        chain = contributed_chain()
+        self.assertEqual(chain[0][0], "contributed.md")
+        stray = sorted(page.name for page in ENTRY.glob("contributed*.md")
+                       if page.name not in {name for name, _ in chain})
+        self.assertEqual(stray, [], "contributed pages not linked from the previous page")
+        for name, text in chain:
+            with self.subTest(page=name):
+                self.assertTrue(text.startswith("# optical-design: contributed commands\n"), name)
+                self.assertLessEqual(fm.token_estimate(text), 900)
+
+
+def contributed_chain() -> list[tuple[str, str]]:
+    """``(name, text)`` of contributed.md and each next page its last line links (contributed-N.md)."""
+    chain, name = [], "contributed.md"
+    while name is not None and (ENTRY / name).is_file():
+        text = (ENTRY / name).read_text(encoding="utf-8")
+        chain.append((name, text))
+        last = text.rstrip("\n").rsplit("\n", 1)[-1]
+        found = re.findall(r"`(contributed-[0-9]+\.md)`", last)
+        name = found[0] if found else None
+    return chain
 
 
 class SingleEntryTests(unittest.TestCase):

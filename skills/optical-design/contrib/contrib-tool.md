@@ -13,8 +13,8 @@ kind: contribution
 
 - A helper that reads, transforms, exports or checks os-optics Projects or run results and serves more than one
   design; it becomes `os-optics-kit COMMAND` for every kit user.
-- After editing a tool bundle's reference page or tests: `--refresh BUNDLE` re-runs the checks and rebuilds the
-  patch.
+- After editing a bundle's reference page, route line or tests: `--refresh BUNDLE` re-runs the checks and rebuilds
+  the patch on the checkout's current pages, keeping the bundle's route line.
 
 ## When not to use
 
@@ -28,22 +28,21 @@ kind: contribution
   module level, so `--help` works without the engine.
 - `--name` (kebab-case reference name and command; `--command`, if given, must equal it), optional `--module`,
   `--description` (at most 300 characters; default: the docstring's first sentence), `--base REF`, `--out BUNDLE`.
-- `--repo`: a kit clone (default: the clone around the current directory; without one, the installed package is used
-  for the tests and no patch is written).
-- `--dry-run`: nothing leaves the device. `--open-pr`: fork, push and open the pull request with the user's `gh` login.
+- `--repo`: a kit clone (default: the one around the current directory; without one, the tests use the installed
+  package and no patch is written).
+- `--dry-run`: nothing leaves the device. `--open-pr`: fork, push and open the PR with the user's `gh` login.
 
 ## Outputs
 
 One JSON object on stdout: `status`, `bundle`, `patch`, `files`, `requires`, `verification` (`--help` with and
 without the engine, test count and result, skills index), `warnings`, `next_step`.
 
-The bundle directory: `tool/tools/os_optics_kit/MODULE.py`, `tool/skills/optical-design/tools/NAME.md` (the reference
-page, from `templates/reference.md`), `tool/skills/optical-design/commands.md` (with its route line),
-`tool/tests/test_MODULE.py`, `0001-feat-tools-add-the-COMMAND-command.patch`
-(one signed-off commit that also registers the command in `cli.py`, adds its line to the kit's `commands.md` and
-regenerates `skills.json` and the install history), `PR_BODY.md`, `bundle.json`.
-The kit stays one skill: the new command is a reference page under the `optical-design` entry, never a second
-SKILL.md.
+The bundle mirrors the repository under `tool/`: `tools/os_optics_kit/MODULE.py`,
+`skills/optical-design/tools/NAME.md` (from `templates/reference.md`), the route line in
+`skills/optical-design/contributed.md` (a full page links a new contributed-2.md, ...; each changed page is
+bundled), `tests/test_MODULE.py`; plus `0001-feat-tools-add-the-COMMAND-command.patch` (one signed-off commit that
+also registers the command in `cli.py` and regenerates `skills.json` and the install history), `PR_BODY.md`,
+`bundle.json`. The kit stays one skill: no second SKILL.md.
 
 Exit codes: 0 ready, 1 `--help` or the tests failed, 4 refusal (`error.code`, `error.problems`, `error.hint`).
 
@@ -67,5 +66,5 @@ os-optics-kit contrib tool --refresh contrib-tool-power-budget-csv --open-pr
 
 ## Version
 
-0.2.0 (os-optics-kit 0.6.0): the page goes to `tools/NAME.md` under the one `optical-design` skill.
+0.2.0 (os-optics-kit 0.6.0): `tools/NAME.md` under the one `optical-design` skill, routed from `contributed.md`.
 0.1.0: first version (os-optics-kit 0.1.0).

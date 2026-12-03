@@ -3,13 +3,14 @@
 HELPER.py must define ``main(argv) -> int`` (argparse ``--help`` included). It becomes
 ``tools/os_optics_kit/MODULE.py`` and ``os-optics-kit COMMAND``, with the reference page
 ``skills/optical-design/tools/NAME.md`` (from templates/reference.md and its ``--help``), a line for it in
-``skills/optical-design/commands.md`` (so the skill's entry reaches it) and ``tests/test_MODULE.py`` (import,
-registration, ``--help`` with and without the engine, doctests). The kit stays one skill: the page is a reference
-under the optical-design entry, never a second SKILL.md. The tests and ``skills index --write`` (skills.json and the
-install history) run in a temporary clone of your kit checkout before the patch is written. The bundle mirrors the
-repository paths under BUNDLE/tool/; edit its reference page and tests, then ``--refresh BUNDLE`` re-runs the checks
-and rebuilds the patch. ``--open-pr`` opens the pull request with your own ``gh`` login; ``--dry-run`` stays on this
-device.
+``skills/optical-design/contributed.md`` (linked from commands.md, so the skill's entry reaches it; a full page
+links a next one, contributed-2.md, ...) and ``tests/test_MODULE.py`` (import, registration, ``--help`` with and
+without the engine, doctests). The kit stays one skill: the page is a reference under the optical-design entry,
+never a second SKILL.md. The tests and ``skills index --write`` (skills.json and the install history) run in a
+temporary clone of your kit checkout before the patch is written. The bundle mirrors the repository paths under
+BUNDLE/tool/; edit its reference page, route line and tests, then ``--refresh BUNDLE`` re-runs the checks and
+rebuilds the patch (on the checkout's current route pages, keeping your line). ``--open-pr`` opens the pull request
+with your own ``gh`` login; ``--dry-run`` stays on this device.
 
 Exit codes: 0 bundle ready (or PR opened), 1 a check or the generated tests failed, 4 usage error or refusal (JSON
 with status ERROR on stdout).
@@ -41,9 +42,20 @@ KINDS = set(kit_skills.KINDS)
 TEMPLATE = Path(kit_skills.TEMPLATE).name
 ENTRY_DIR = kit_skills.ENTRY_DIR
 TOOLS_AREA = kit_skills.AREAS["tool"]
-#: the entry-root page that lists every command; contributed tools get a line in its last section
-COMMANDS_PAGE = f"{ENTRY_DIR}/commands.md"
+#: the entry-root page that lists every command; its last section links the contributed-commands pages
+COMMANDS_FILE = "commands.md"
+COMMANDS_PAGE = f"{ENTRY_DIR}/{COMMANDS_FILE}"
 CONTRIBUTED_HEADING = "## Contributed commands"
+#: the entry-root pages that hold one route line per contributed tool: contributed.md, then contributed-2.md, ...
+#: (each page links the next from its last line, so the chain is reachable from SKILL.md through commands.md)
+CONTRIBUTED_FILE = "contributed.md"
+CONTRIBUTED_HEADER = ("# optical-design: contributed commands\n\nCommands added with `contrib tool`, one line each: "
+                      "page — command — use. Read the page before its command.\n")
+#: the note of a contributed-commands page without lines (the shipped contributed.md); the first line replaces it
+CONTRIBUTED_EMPTY = "No contributed commands yet."
+#: the commands.md line that links the first contributed-commands page
+CONTRIBUTED_LINK = f"Commands added with `contrib tool`: `{CONTRIBUTED_FILE}`."
+NEXT_PAGE = "More contributed commands: `{page}`."
 HISTORY = f"tools/os_optics_kit/{kit_skills.HISTORY_FILE}"
 
 
@@ -181,7 +193,8 @@ def skill_values(name: str, command: str, description: str, facts: dict, require
 
 def virtual_checkout(workdir: Path) -> C.Clone:
     """Without a kit checkout: a copy of the installed package, to register and test the helper (no patch), with the
-    installed skill's commands.md (when there is one) for the new route line."""
+    installed skill's route pages (commands.md and the contributed-commands pages, when there are any) for the new
+    route line."""
     import os_optics_kit
     root = workdir / "kit"
     shutil.copytree(Path(os_optics_kit.__file__).resolve().parent, root / "tools" / "os_optics_kit",
@@ -190,11 +203,11 @@ def virtual_checkout(workdir: Path) -> C.Clone:
     (root / ENTRY_DIR / TOOLS_AREA).mkdir(parents=True)
     try:
         from .._resources import data_root
-        installed = data_root() / COMMANDS_PAGE
+        installed = read_route_pages(data_root() / ENTRY_DIR)
     except FileNotFoundError:
-        installed = None
-    if installed is not None and installed.is_file():
-        shutil.copyfile(installed, root / COMMANDS_PAGE)
+        installed = {}
+    for page, text in installed.items():
+        C.write_text(root / ENTRY_DIR / page, text)
     return C.Clone(path=root, base="", branch="", identity=("", ""))
 
 
@@ -221,30 +234,156 @@ def existing_references(repo: Path | None, base: str | None) -> set[str]:
 
 
 def route_line(name: str, command: str, summary: str) -> str:
-    """The commands.md line of a contributed tool, in the page's form: page — command — use (wrapped at 120)."""
+    """The route line of a contributed tool, in the form of commands.md: page — command — use (wrapped at 120)."""
     line = f"- `{TOOLS_AREA}/{name}.md` — `{command}` — {summary.rstrip('.')}."
     return "\n".join(textwrap.wrap(line, width=118, subsequent_indent="  ", break_long_words=False,
                                    break_on_hyphens=False))
 
 
-def add_route(text: str, name: str, command: str, summary: str) -> str:
-    """commands.md ``text`` with the tool's line appended to its "Contributed commands" section (created at the end
-    when missing). Idempotent: a page that already links ``tools/NAME.md`` is returned unchanged, so an edited line
-    survives ``--refresh``."""
-    if f"`{TOOLS_AREA}/{name}.md`" in text:
+def contributed_page(number: int) -> str:
+    """The entry-relative name of contributed-commands page ``number`` (1: contributed.md, 2: contributed-2.md)."""
+    return CONTRIBUTED_FILE if number == 1 else f"contributed-{number}.md"
+
+
+def read_route_pages(entry: Path) -> dict[str, str]:
+    """Entry-relative name -> text of the route pages in the skill folder ``entry``: commands.md and the
+    contributed-commands pages (contributed.md, contributed-2.md, ... while each exists)."""
+    pages = {}
+    if (entry / COMMANDS_FILE).is_file():
+        pages[COMMANDS_FILE] = (entry / COMMANDS_FILE).read_text(encoding="utf-8")
+    number = 1
+    while (entry / contributed_page(number)).is_file():
+        pages[contributed_page(number)] = (entry / contributed_page(number)).read_text(encoding="utf-8")
+        number += 1
+    return pages
+
+
+def bundled_route_pages(entry: Path) -> dict[str, str]:
+    """The route pages a bundle holds under ``entry`` (only the ones its contribution changed, so the chain may
+    start at any page), in page order."""
+    found = [p.name for p in entry.glob("*.md") if p.is_file() and is_route_page(p.name)] if entry.is_dir() else []
+    return {page: (entry / page).read_text(encoding="utf-8") for page in sorted(found, key=_page_order)}
+
+
+CONTRIBUTED_RE = re.compile(r"contributed(?:-([2-9]|[1-9][0-9]+))?\.md")
+
+
+def is_route_page(page: str) -> bool:
+    """commands.md or a contributed-commands page (contributed.md, contributed-N.md for N >= 2)."""
+    return page == COMMANDS_FILE or CONTRIBUTED_RE.fullmatch(page) is not None
+
+
+def _page_order(page: str) -> int:
+    """Sort key of route pages: commands.md (0), then the contributed-commands chain in order (1, 2, ...)."""
+    match = CONTRIBUTED_RE.fullmatch(page)
+    return int(match.group(1) or 1) if match else 0
+
+
+def _chain(pages: dict[str, str]) -> list[str]:
+    chain: list[str] = []
+    while contributed_page(len(chain) + 1) in pages:
+        chain.append(contributed_page(len(chain) + 1))
+    return chain
+
+
+def _route_span(text: str, name: str) -> tuple[int, int] | None:
+    """Line indexes ``(start, end)`` of the route line linking ``tools/NAME.md`` with its continuation lines."""
+    token = f"`{TOOLS_AREA}/{name}.md`"
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if token in line:
+            start = index
+            while start > 0 and lines[start].startswith("  "):
+                start -= 1
+            end = index + 1
+            while end < len(lines) and lines[end].startswith("  "):
+                end += 1
+            return start, end
+    return None
+
+
+def route_block(pages: dict[str, str], name: str) -> str | None:
+    """The route line (with its continuation lines) that links ``tools/NAME.md`` on any of ``pages``, else None."""
+    for text in pages.values():
+        span = _route_span(text, name)
+        if span is not None:
+            return "\n".join(text.split("\n")[span[0]:span[1]])
+    return None
+
+
+def _append_line(text: str, block: str) -> str:
+    """``text`` with ``block`` as the last item of its list (the empty-page note dropped)."""
+    lines = [line for line in text.rstrip("\n").split("\n") if line.strip() != CONTRIBUTED_EMPTY]
+    while lines and not lines[-1].strip():
+        lines.pop()
+    gap = [] if lines and lines[-1].startswith(("- ", "  ")) else [""]
+    return "\n".join(lines + gap + block.split("\n")) + "\n"
+
+
+def _append_paragraph(text: str, paragraph: str) -> str:
+    return text.rstrip("\n") + "\n\n" + paragraph + "\n"
+
+
+def link_contributed(text: str) -> str:
+    """commands.md ``text`` whose "Contributed commands" section (created at the end when missing) links
+    contributed.md; unchanged when the page already links it."""
+    if f"`{CONTRIBUTED_FILE}`" in text:
         return text
     lines = text.rstrip("\n").split("\n")
-    line = route_line(name, command, summary)
     if CONTRIBUTED_HEADING not in lines:
-        return "\n".join(lines + ["", CONTRIBUTED_HEADING, "", line]) + "\n"
+        return "\n".join(lines + ["", CONTRIBUTED_HEADING, "", CONTRIBUTED_LINK]) + "\n"
     start = lines.index(CONTRIBUTED_HEADING)
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     while end > start + 1 and not lines[end - 1].strip():
         end -= 1
-    # the line continues the section's list; after the heading or its prose it starts one (a blank line first)
-    gap = [] if end - 1 > start and lines[end - 1].startswith(("- ", "  ")) else [""]
     rest = lines[end:]
-    return "\n".join(lines[:end] + gap + [line] + ([""] + rest if rest and rest[0].strip() else rest)) + "\n"
+    while rest and not rest[0].strip():
+        rest.pop(0)
+    return "\n".join(lines[:end] + ["", CONTRIBUTED_LINK] + ([""] + rest if rest else [])) + "\n"
+
+
+def add_route(pages: dict[str, str], name: str, line: str, *,
+              budget: int = kit_skills.PAGE_BUDGET) -> dict[str, str]:
+    """The route pages (entry-relative name -> new text) that change when tool ``name``'s ``line`` is added.
+
+    ``pages`` are commands.md and the contributed-commands chain (``read_route_pages``). The line goes to the last
+    page of the chain. When it would leave that page no room for the link to a next page within ``budget`` tokens
+    (``ceil(characters/4)``, measured on the exact text), the last page instead links a new page
+    ``contributed-N.md`` from its last line, and the line goes there under the same header. Without
+    contributed.md, the chain starts and commands.md links it. Idempotent: when any of ``pages`` already links
+    ``tools/NAME.md``, nothing changes (``{}``)."""
+    if any(f"`{TOOLS_AREA}/{name}.md`" in text for text in pages.values()):
+        return {}
+    changed: dict[str, str] = {}
+    chain = _chain(pages)
+    if chain:
+        last, text = chain[-1], pages[chain[-1]]
+    else:
+        last, text = CONTRIBUTED_FILE, CONTRIBUTED_HEADER
+        chain = [last]
+        if COMMANDS_FILE in pages and link_contributed(pages[COMMANDS_FILE]) != pages[COMMANDS_FILE]:
+            changed[COMMANDS_FILE] = link_contributed(pages[COMMANDS_FILE])
+    following = contributed_page(len(chain) + 1)
+    link = NEXT_PAGE.format(page=following)
+    appended = _append_line(text, line)
+    if fm.token_estimate(_append_paragraph(appended, link)) <= budget:
+        changed[last] = appended
+    else:
+        changed[last] = _append_paragraph(text, link)
+        changed[following] = _append_line(CONTRIBUTED_HEADER, line)
+    return changed
+
+
+def place_route(pages: dict[str, str], name: str, line: str) -> dict[str, str]:
+    """The route pages that change so that tool ``name``'s route reads ``line``: an existing line for
+    ``tools/NAME.md`` (with its continuation lines) is replaced in place, else ``add_route``."""
+    for page, text in pages.items():
+        span = _route_span(text, name)
+        if span is not None:
+            lines = text.split("\n")
+            updated = "\n".join(lines[:span[0]] + line.split("\n") + lines[span[1]:])
+            return {} if updated == text else {page: updated}
+    return add_route(pages, name, line)
 
 
 def help_text(clone: C.Clone, command: str, *, without_engine: bool = False):
@@ -413,7 +552,6 @@ def contribute_tool(args) -> dict:
 
         skill_path = clone.path / page_rel
         pages_rel = f"{ENTRY_DIR}/{TOOLS_AREA}/{name}"
-        commands_path = clone.path / COMMANDS_PAGE
         test_path = clone.path / "tests" / f"test_{module}.py"
         if args.refresh:
             C.write_text(skill_path, bundled_page.read_text(encoding="utf-8"))
@@ -423,8 +561,6 @@ def contribute_tool(args) -> dict:
                     target = clone.path / pages_rel / item.relative_to(extra)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(item, target)
-            if (out / "tool" / COMMANDS_PAGE).is_file():
-                C.write_text(commands_path, (out / "tool" / COMMANDS_PAGE).read_text(encoding="utf-8"))
             C.write_text(test_path, (out / "tool" / "tests" / f"test_{module}.py").read_text(encoding="utf-8"))
         else:
             values = skill_values(name, command, description, facts, requires, requirement,
@@ -437,11 +573,25 @@ def contribute_tool(args) -> dict:
             C.write_text(skill_path, C.render_template(repo, TEMPLATE, values, warnings))
             C.write_text(test_path, T.TOOL_TEST_PY.format(command=command, module=module,
                                                           class_name=class_name(module)))
-        if commands_path.is_file():
-            C.write_text(commands_path, add_route(commands_path.read_text(encoding="utf-8"), name, command, summary))
-        else:
+        # the route line: start from the clone's own route pages (never the bundle's copies, which may predate
+        # the base); --refresh keeps the bundle's (possibly edited) line for this tool, in place or appended
+        entry = clone.path / ENTRY_DIR
+        route_pages = read_route_pages(entry)
+        line = route_line(name, command, summary)
+        bundled_line = route_block(bundled_route_pages(out / "tool" / ENTRY_DIR), name) if args.refresh else None
+        routes: dict[str, str] = {}
+        if COMMANDS_FILE not in route_pages and CONTRIBUTED_FILE not in route_pages:
             warnings.append(f"NO_COMMANDS_PAGE: no {COMMANDS_PAGE} to link the page from; link `{TOOLS_AREA}/"
-                            f"{name}.md` from it in a kit checkout")
+                            f"{name}.md` from {ENTRY_DIR}/{CONTRIBUTED_FILE} in a kit checkout")
+        elif bundled_line is not None:
+            routes = place_route(route_pages, name, bundled_line)
+        else:
+            routes = add_route(route_pages, name, line)
+        for route_page, text in routes.items():
+            C.write_text(entry / route_page, text)
+        routes_rel = [f"{ENTRY_DIR}/{route_page}" for route_page in sorted(routes, key=_page_order)]
+        listed_in = next((f"{ENTRY_DIR}/{route_page}" for route_page, text in read_route_pages(entry).items()
+                          if _route_span(text, name) is not None), None)
 
         problems = validate_skill(skill_path, name, command)
         if problems:
@@ -456,14 +606,15 @@ def contribute_tool(args) -> dict:
                 raise C.ContribError("SKILLS_INDEX_FAILED", "os-optics-kit skills index --write refused the skill "
                                      "with the new reference page",
                                      problems=[C._tail(indexed.stdout or indexed.stderr)],
-                                     hint=f"edit BUNDLE/tool/{page_rel} (or tool/{COMMANDS_PAGE}) and run --refresh")
+                                     hint=f"edit BUNDLE/tool/{page_rel} (or its route line in tool/{ENTRY_DIR}/"
+                                          f"{CONTRIBUTED_FILE}) and run --refresh")
             skills_index = "regenerated by os-optics-kit skills index --write"
         else:
             skills_index = "not regenerated: no kit checkout (run 'os-optics-kit skills index --write' in one)"
 
         staged = [f"tools/os_optics_kit/{module}.py", page_rel]
         staged += [pages_rel] if (clone.path / pages_rel).is_dir() else []
-        staged += [COMMANDS_PAGE] if commands_path.is_file() else []
+        staged += routes_rel
         staged += [f"tests/test_{module}.py"]
         patch, committed = None, []
         subject = f"feat(tools): add the {command} command"
@@ -473,7 +624,8 @@ def contribute_tool(args) -> dict:
             paths = staged + ["tools/os_optics_kit/cli.py"] + [rel for rel in ("skills.json", HISTORY)
                                                                  if (clone.path / rel).exists()]
             message = (f"{subject}\n\n{description}\n\nos-optics-kit {command} -> os_optics_kit.{module}.main; "
-                       f"reference page {page_rel}, listed in {COMMANDS_PAGE}; tests: {tests['ran']} passed. "
+                       f"reference page {page_rel}, listed in {listed_in or 'no route page'}; "
+                       f"tests: {tests['ran']} passed. "
                        f"Requires: {requires}.")
             patch = C.commit_and_format_patch(clone, paths, message, patch_dir)
             committed = C.committed_files(clone)
@@ -491,7 +643,7 @@ def contribute_tool(args) -> dict:
             checklist="\n".join(f"- {item}" for item in [
                 "[x] `main(argv) -> int`, registered in `COMMANDS`",
                 f"[x] reference page `{page_rel}`: front matter and sections complete, within 900 tokens, "
-                f"listed in `{COMMANDS_PAGE}`; no second `SKILL.md`",
+                f"listed in `{listed_in or COMMANDS_PAGE}`; no second `SKILL.md`",
                 "[x] generated tests pass",
                 "[x] commit signed off (DCO)" if repo else "[ ] commit signed off (DCO): no patch in this bundle",
             ]),
