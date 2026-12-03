@@ -128,6 +128,21 @@ class FocalSummaryTests(unittest.TestCase):
         self.assertNotIn("ring_diameter_um", spot)
 
 
+class ModelScopeTests(unittest.TestCase):
+    def test_out_of_scope_quantities_and_failed_validity(self):
+        failed = {"parameter": "beam_radius_pitches", "minimum": 4.0, "observed": 2.0, "within": False,
+                  "code": "BEAM_BELOW_PIXEL_SCALE"}
+        ok = {"parameter": "pitch_over_wavelength_x", "minimum": 1.0, "observed": 15.0, "within": True}
+        inside = {"models": [{"validity": [ok]}], "quantities": [{"quantity_id": "a", "state": "KNOWN"}]}
+        self.assertEqual(mp.model_scope(inside), {"state": "IN_MODEL_SCOPE"})
+        outside = {"models": [{"validity": [ok, failed]}], "quantities": [
+            {"quantity_id": "b", "state": "OUT_OF_MODEL_SCOPE", "reason": "BEAM_BELOW_PIXEL_SCALE",
+             "value_basis": {"validity": [failed]}}, {"quantity_id": "a", "state": "KNOWN"}]}
+        self.assertEqual(mp.model_scope(outside), {"state": "OUT_OF_MODEL_SCOPE", "reasons": ["BEAM_BELOW_PIXEL_SCALE"],
+                                                   "quantities": ["b"], "failed_validity": [failed]})
+        self.assertEqual(mp.summarize(outside)["model_scope"]["state"], "OUT_OF_MODEL_SCOPE")
+
+
 @requires_engine
 class PlaceTests(unittest.TestCase):
     def setUp(self):
@@ -264,6 +279,17 @@ class CasePatternsAndAnalyzeTests(unittest.TestCase):
             self.assertAlmostEqual(summary["focal_plane"]["ring_diameter_um"], 183.5, delta=183.5 * 0.02)
             self.assertEqual(summary["delivered_power_W"]["state"], "BOUNDED")
             self.assertEqual(summary["delivered_power_W"]["reason"], "REFLECTANCE_NOT_STATED")
+            self.assertEqual((summary["model_scope"], summary["focal_plane"]["state"]),
+                             ({"state": "IN_MODEL_SCOPE"}, "KNOWN"))
+            # a 2 mm lens over +-0.5 mm: beyond the scalar limit; the ring numbers say so next to them
+            code, document, err = invoke(M.main, ["analyze", str(run), "--device", "SLM", "--fourier-lens-mm", "2",
+                                                  "--half-extent-mm", "0.5", "--samples", "61"])
+            self.assertEqual(code, 0, err)
+            scope = document["summary"]["model_scope"]
+            self.assertEqual((scope["state"], scope["reasons"]), ("OUT_OF_MODEL_SCOPE", ["NA_ABOVE_SCALAR_LIMIT"]))
+            self.assertEqual([c["code"] for c in scope["failed_validity"]], ["NA_ABOVE_SCALAR_LIMIT"])
+            self.assertEqual((document["summary"]["focal_plane"]["state"], document["summary"]["focal_plane"]["reason"]),
+                             ("OUT_OF_MODEL_SCOPE", "NA_ABOVE_SCALAR_LIMIT"))
             code, _document, err = invoke(M.main, ["analyze", str(run), "--device", "LASER"])
             self.assertEqual(code, 4, err)
 

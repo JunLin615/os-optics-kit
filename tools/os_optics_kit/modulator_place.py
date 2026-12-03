@@ -683,6 +683,27 @@ def focal_summary(focal: dict) -> dict:
     return summary
 
 
+def model_scope(document: dict) -> dict:
+    """Whether the analysis stays inside its model: ``OUT_OF_MODEL_SCOPE`` when any quantity is, with their
+    reasons and every validity check that failed (the model's and the quantities' own), else ``IN_MODEL_SCOPE``."""
+    failed: list[dict] = []
+    for check in [*(v for m in document.get("models") or () for v in m.get("validity") or ()),
+                  *(v for q in document.get("quantities") or () for v in (q.get("value_basis") or {}).get("validity")
+                    or ())]:
+        if isinstance(check, dict) and check.get("within") is False and check not in failed:
+            failed.append(check)
+    out = sorted({str(q.get("reason")) for q in document.get("quantities") or ()
+                  if q.get("state") == "OUT_OF_MODEL_SCOPE"})
+    scope: dict[str, Any] = {"state": "OUT_OF_MODEL_SCOPE" if out or failed else "IN_MODEL_SCOPE"}
+    if out:
+        scope["reasons"] = out
+        scope["quantities"] = sorted(q["quantity_id"] for q in document.get("quantities") or ()
+                                     if q.get("state") == "OUT_OF_MODEL_SCOPE")
+    if failed:
+        scope["failed_validity"] = failed
+    return scope
+
+
 def summarize(document: dict, top: int = TOP_ORDERS) -> dict:
     """The human summary of a ``MODULATOR_FIELD`` analysis document (module docstring of ``analyze``)."""
     quantities = _quantities(document)
@@ -699,10 +720,14 @@ def summarize(document: dict, top: int = TOP_ORDERS) -> dict:
         "delivered_power_W": _power(quantities.get("delivered_power_W")),
         "reference_direction": summary_block.get("reference_direction"),
         "roi": summary_block.get("roi"),
+        "model_scope": model_scope(document),
     }
     kind = output.get("kind")
     if kind == "FOURIER_LENS" and "focal_plane" in arrays:
         result["focal_plane"] = focal_summary(arrays["focal_plane"])
+        # the peak and ring come from the map: they carry its state (OUT_OF_MODEL_SCOPE beyond the model's limits)
+        result["focal_plane"].update({k: v for k, v in (_power(quantities.get("focal_plane_relative_irradiance"))
+                                                        or {}).items() if k in ("state", "reason")})
         result["grid_relative_power"] = _power(quantities.get("grid_relative_power"))
         result["grid_power_W"] = _power(quantities.get("grid_power_W"))
     elif kind == "ORDERS" and "orders" in arrays:
@@ -758,5 +783,5 @@ def analyze(run, device: str, request: dict | None = None, *, out=None, overwrit
 
 __all__ = ["ANALYSIS_SCHEMA", "NATIVE_CLASSES", "PLACE_SCHEMA", "START_PATTERNS", "TEST_CATALOG_VERSION",
            "TEST_PRODUCTS", "analysis_document", "analyze", "device_model", "facing_pose", "focal_summary",
-           "mirror_directions", "native_parameters", "pattern_recipe", "place", "project_text", "quaternion_of",
-           "set_pattern", "stage_pattern", "summarize", "test_catalog", "uniform_pattern", "write_pattern"]
+           "mirror_directions", "model_scope", "native_parameters", "pattern_recipe", "place", "project_text",
+           "quaternion_of", "set_pattern", "stage_pattern", "summarize", "test_catalog", "uniform_pattern", "write_pattern"]

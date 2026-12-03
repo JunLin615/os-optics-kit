@@ -191,8 +191,10 @@ delivered relative power and power, and then, per output:
   orders;
 - `COLLECTION`: the collected relative power and power.
 
-An absolute power is `KNOWN` or `BOUNDED` with its interval and reason. `--out FILE` also writes the engine's full
-analysis document. The status is `INCOMPLETE` (exit 2) when a budget stopped the analysis.
+An absolute power is `KNOWN` or `BOUNDED` with its interval and reason. `model_scope` says whether the analysis stays
+inside its model: `OUT_OF_MODEL_SCOPE` with the reasons (for example `NA_ABOVE_SCALAR_LIMIT`,
+`COLLECTION_NOT_FAR_FIELD`) and the failed validity checks, else `IN_MODEL_SCOPE`; the focal-plane peak and ring
+carry the state of the map they come from. `--out FILE` also writes the engine's full analysis document. The status is `INCOMPLETE` (exit 2) when a budget stopped the analysis.
 
 ## Cases
 

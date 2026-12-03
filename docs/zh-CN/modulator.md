@@ -173,7 +173,9 @@ os-optics-kit modulator analyze run --device DMD --collection C --out collection
 - `ORDERS`：最强的 `--top` 个级次（p、q、方向余弦、相对功率）以及所列级次的功率；
 - `COLLECTION`：收集到的相对功率与功率。
 
-绝对功率为 `KNOWN`，或为 `BOUNDED` 并附区间和原因。`--out FILE` 另外写出引擎的完整分析文档。预算使分析中止时
+绝对功率为 `KNOWN`，或为 `BOUNDED` 并附区间和原因。`model_scope` 说明分析是否在模型范围内：超出时为
+`OUT_OF_MODEL_SCOPE`，附原因（例如 `NA_ABOVE_SCALAR_LIMIT`、`COLLECTION_NOT_FAR_FIELD`）和未通过的有效性检查，否则为
+`IN_MODEL_SCOPE`；焦面峰值和环带带有其所来自的光强图的状态。`--out FILE` 另外写出引擎的完整分析文档。预算使分析中止时
 状态为 `INCOMPLETE`（退出码 2）。
 
 ## 案例
