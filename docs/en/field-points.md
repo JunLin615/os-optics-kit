@@ -176,7 +176,7 @@ every change from the committed Project.
 
 ## Verification
 
-Verified with os-optics 0.14.0:
+Verified with os-optics 0.15.0:
 
 - **aspheric-lens case** (stop in front of five elements, EFL 49.9967 mm at
   587.5618 nm): the 12.5° chief ray lands 11.0997738 mm from the axis, the height of
@@ -188,7 +188,7 @@ Verified with os-optics 0.14.0:
 - **lenslibrary-528155** (Dagor, f/8, EFL 239.8934 mm): aimed chief rays at 5°,
   17.7° and 26.6° land at 20.98841, 76.58583 and 120.25078 mm, within 0.11 % of
   f tan(theta), on a plane widened from its declared 19.6045 mm radius. The same 5°
-  source turned about its own origin and not aimed (`--pivot-mm -100,0,0`) crosses
+  source turned about its own origin and not aimed (`--pivot-mm=-100,0,0`) crosses
   the stop 8.91 mm from its centre and lands at 20.8662 mm (-0.58 %): an unaimed
   chief ray reads as distortion.
 - **Yutong P2b** (`--source F0W1`, eleven real image heights 0 to 0.8 of 21.635 mm
@@ -200,6 +200,12 @@ Verified with os-optics 0.14.0:
 
 The Lens record's MTF evidence (engine 0.13.0) is a weighted multispectral MTF; `field-points` reports the
 MTF of each spectral line. At 40 cycles/mm on the same eleven heights (launch grid 64, refined to 128):
+
+The comparison is the record of the os-optics 0.14.0 run. On os-optics 0.15.0 only the 0.8 height was analysed
+again (`--chief-ray-wavelength-nm 587 --wavelengths-nm 486,587,656`): its 0.697 sagittal value at 486 nm, its
+tangential 0.832 / 0.878 / 0.827 and the stop offsets of item 4 are reproduced. The other ten heights were not
+analysed again, so the minimum over all of them, the count of exact samples and the convergence findings at 0.55
+and 0.6 are the 0.14.0 results.
 
 | | value | where |
 | --- | --- | --- |
@@ -215,7 +221,7 @@ The two are different metrics and are not filed under each other's conditions. T
 2. **Plane.** os-optics 0.14.0 puts each line's MTF on the plane normal to its image-space axis (14.4° from the sensor
    at 0.8); the record uses the sensor plane.
 3. **Reference point.** Each line's own centroid; the record combines about one common point.
-4. **Aiming.** One source per point, aimed for 587 nm (486 and 656 nm cross the stop 0.16 mm off centre at 0.8); the
+4. **Aiming.** One source per point, aimed for 587 nm (486 and 656 nm cross the stop 0.16 and 0.07 mm off centre at 0.8); the
    record aims every line.
 5. **Weights.** No weighting across lines; the record states equal incident weights.
 6. **Sampling and version.** The 0.55 and 0.6 fields are not converged at grid 128, and 0.6 at 486 nm is
