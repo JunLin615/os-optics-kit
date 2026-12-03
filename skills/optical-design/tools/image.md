@@ -46,4 +46,4 @@ os-optics-kit image simulate run chart.png --source SRC --monitor IMAGE \
 
 ## Version
 
-0.1.0 (unreleased).
+0.1.0 (os-optics-kit 0.6.0).
