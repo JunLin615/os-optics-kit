@@ -52,9 +52,10 @@ python check_vortex.py check --out checks
 | `reflected_direction_v` | 0 | ± 0.001 | MET |
 | `reflected_power` | 有界，≤ 0.9555 mW | 0.9–1 mW | INDETERMINATE |
 
-器件没有声明反射率，所以引擎把反射功率报告为一个已证明的区间（0 到填充因子乘入射功率，原因
-`REFLECTANCE_NOT_STATED`），而不是编造一个值；功率目标因此按设计为 INDETERMINATE。相对功率
-（0.9555 的输出比例、焦面分布）是已知的。
+功率目标按设计为 INDETERMINATE，原因有二。光线追迹只把它从器件跟踪出的光束功率给成上界 0.9555 mW
+（填充因子乘入射功率；原因 `MODULATOR_DIFFRACTION_IN_ANALYSIS`）：像素晶格（填充因子小于 1）和涡旋把光散到
+光线追迹不跟踪的方向。并且器件没有声明反射率，所以衍射分析把输出功率报告为一个已证明的区间（0 到 0.9555 mW，
+原因 `REFLECTANCE_NOT_STATED`），而不是编造一个值。相对功率（0.9555 的输出比例、焦面分布）是已知的。
 
 用 os-optics 0.15.0 验证（无 catalog）；执行状态 COMPLETED。模型是像素化器件的标量 Fraunhofer
 衍射：不含像素串扰（边缘场效应），不含偏振依赖。图案保存整数驱动电平，因此其 SHA-256 在各平台上

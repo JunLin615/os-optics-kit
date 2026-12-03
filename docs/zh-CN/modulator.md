@@ -185,8 +185,9 @@ os-optics-kit modulator analyze run --device DMD --collection C --out collection
 - [slm-vortex-fourier](../../cases/slm-vortex-fourier/README.zh-CN.md)：1920 x 1200 LCOS 上的 +5 阶涡旋。焦面环
   与 Hankel 积分相差 0.04 % 以内，缠绕数为 +5（反向为 -5），8 像素闪耀光栅的一级落在其符号所指的一侧。
 - [dmd-diffraction-orders](../../cases/dmd-diffraction-orders/README.zh-CN.md)：7.56 µm DMD 在 24° 入射下显示
-  4 on/4 off 条纹。on 态和 off 态光遵循反射定律，级次与阵列因子乘微镜包络的结果相差 1 % 以内，移动的孔径依次
-  收集到一个级次、什么也没有、下一个级次。
+  4 on/4 off 条纹。on 态和 off 态光遵循反射定律，每个微镜状态送出其微镜接收的光，级次与阵列因子乘微镜包络的
+  结果相差 1 % 以内，在远场移动的孔径依次收集到一个级次、什么也没有、下一个级次。光线追迹只把微镜之后的功率给成
+  上界（晶格把光衍射到光线追迹不跟踪的级次中）；案例把它们与衍射分析对比。
 
 案例不提交图样文件。`patterns.json` 保存图样配方，`project.json` 绑定每个文件的 SHA-256。
 `os-optics-kit cases patterns NAME --dest DIR` 重新写出它们。`cases verify` 会重新生成它们，把每个 SHA-256 与

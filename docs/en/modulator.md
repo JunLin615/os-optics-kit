@@ -204,8 +204,11 @@ Two cases use these commands, each checked by its own script against an independ
   focal ring is within 0.04 % of a Hankel integral, the winding is +5 (and -5 reversed), and an 8-pixel blaze puts
   its first order on the side its sign says.
 - [dmd-diffraction-orders](../../cases/dmd-diffraction-orders/README.md): 4-on/4-off stripes on the 7.56 um DMD at
-  24 deg. On and off light follow the law of reflection, the orders match an array factor times the mirror
-  envelope within 1 %, and a moved aperture collects one order, then nothing, then the next.
+  24 deg. On and off light follow the law of reflection, each mirror state sends out the light its mirrors receive,
+  the orders match an array factor times the mirror envelope within 1 %, and an aperture moved in the far field
+  collects one order, then nothing, then the next. The trace states the powers behind the mirrors only as upper
+  bounds (the lattice diffracts the light into orders the trace does not follow); the case compares them with the
+  diffraction analysis.
 
 A case does not commit its pattern files. Its `patterns.json` holds the pattern recipes, and `project.json` binds
 the SHA-256 of each file. `os-optics-kit cases patterns NAME --dest DIR` writes them again. `cases verify`

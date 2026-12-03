@@ -54,9 +54,12 @@ as a separate profile rather than relabelling the 1920 × 1200 device.
 | `reflected_direction_v` | 0 | ± 0.001 | MET |
 | `reflected_power` | bounded, ≤ 0.9555 mW | 0.9–1 mW | INDETERMINATE |
 
-The device states no reflectance, so the engine reports the reflected power as a proven interval (0 to the fill
-factor times the incident power, reason `REFLECTANCE_NOT_STATED`) rather than inventing a value; the power target is
-therefore INDETERMINATE by design. Relative powers (the 0.9555 delivered fraction, the focal map) are known.
+The power target is INDETERMINATE by design, for two reasons. The ray trace states the power of the beam it follows
+from the device only as an upper bound, 0.9555 mW (the fill factor times the incident power; reason
+`MODULATOR_DIFFRACTION_IN_ANALYSIS`): the pixel lattice (fill factor below 1) and the vortex spread the light into
+directions the trace does not follow. And the device states no reflectance, so the diffraction analysis reports the
+delivered power as a proven interval (0 to 0.9555 mW, reason `REFLECTANCE_NOT_STATED`) rather than inventing a
+value. Relative powers (the 0.9555 delivered fraction, the focal map) are known.
 
 Verified with os-optics 0.15.0 (no catalog); execution COMPLETED. The model is scalar Fraunhofer diffraction from a
 pixelated device: no pixel crosstalk (fringing field) and no polarization dependence. The pattern holds integer drive

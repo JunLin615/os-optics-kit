@@ -42,7 +42,9 @@ python check_vortex.py check --out checks
 | `reflected_direction_u`, `_v` | direction cosines | ± 0.001 | 0, MET |
 | `reflected_power` | `power_W` | 0.9–1 mW | bounded ≤ 0.9555 mW, INDETERMINATE |
 
-No reflectance is stated, so the engine bounds the reflected power instead of inventing it.
+The trace states the beam's power only as an upper bound (the pixel lattice and the vortex diffract it:
+`MODULATOR_DIFFRACTION_IN_ANALYSIS`) and no reflectance is stated (`REFLECTANCE_NOT_STATED` in the analysis), so the
+power stays bounded instead of invented.
 
 ## Baseline
 
