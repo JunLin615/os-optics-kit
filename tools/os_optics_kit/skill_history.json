@@ -311,11 +311,16 @@
     ],
     "tools/modulator.md": [
       "06ec67b764081917e17dc674bf5935f7c34c3f57466068af46b8bc2f40c114f1",
+      "be62412e4da3685c23976584989da3fe6b6c5d0fbaa8cb5a6c964f5cf3ba8a74",
       "defd3166e8df74c824f9bc4373a4e3b2846ea0488b226660fae2ba76a74c3af8"
     ],
     "tools/modulator/lcos-dmd.md": [
+      "2c549bf49c5aac7fc5a787dba9d4e915950da3cd4a9fd621a3d1ccd37c67b4b1",
       "a69130e3c0ac49d9dd4c4457cab8611b3d4579b7c0383b225c633cd69c24a7e7",
       "dea6a4609752eb45368a8730fd7bab93d4ad7949cfb1324dec7647145e8be094"
+    ],
+    "tools/modulator/measured-table.md": [
+      "757fbee761c2fa8914ea9ab46dcc0582130fdcf28f618e6527f89a433f1b3bad"
     ],
     "tools/mtf.md": [
       "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155"

@@ -128,8 +128,8 @@ phase is wrapped to the device stroke.
 
 `quantization.error_rad` reports the rms, maximum and mean of the shown phase minus the target, wrapped to
 `[-pi, pi)`. For an ideal LINEAR 2 pi response the rms is `(2 pi / N) / sqrt(12)`. `response_in_model` says
-whether the device model holds the same response at that wavelength. The engine needs that response to read a
-`LEVELS` pattern; a `PHASE_RAD` pattern needs none.
+whether the device model holds the same response at that wavelength. The engine reads a `LEVELS` pattern through
+that response; a `PHASE_RAD` pattern needs none.
 
 The file holds levels (`LEVELS`: uint8 up to 256 levels, else uint16) unless `--content PHASE_RAD` asks for the
 phases of the chosen levels. An unquantized LCOS pattern is `PHASE_RAD` (float64). A DMD pattern is `BINARY`
@@ -165,6 +165,28 @@ os-optics-kit modulator place base.json --instance-id DMD --profile dmd-1920x108
 - `--model MODEL.json`: a `ModulatorModelV1` JSON, added as a declared model as given.
 - `--sku SKU`: a catalog product, resolved with the active catalog or `--catalog FILE`; `--catalog-version` pins
   the release.
+
+The engine reads a `LEVELS` file through the placed model's own response. If the model states a response at the
+quantization wavelength whose level count or level phases (modulo 2 pi) differ from the response the levels were
+quantized through, `place` and `set-pattern` refuse the pattern (`RESPONSE_NOT_IN_MODEL`) and write nothing. To use
+a measured table:
+
+```bash
+os-optics-kit modulator place base.json --instance-id SLM --profile lcos-phase-1920x1200-8um   --pattern vortex --charge 5 --response measured_table.json --wavelength-nm 532 --out project.json
+os-optics project run project.json --out-dir run
+os-optics-kit modulator analyze run --device SLM --fourier-lens-mm 100 --half-extent-mm 0.15
+```
+
+- With `--profile`, a `--response FILE` is the placed device's response: it replaces the template's assumed
+  `phase_responses` in the declared model, which then states the file's wavelength only (light of another wavelength
+  is refused for a `LEVELS` pattern). The output names it in `device.supplied_response`, and the `recipe` says
+  `"response": "model"`. Every other template value stays an assumption.
+- With your own model, put the TABLE in its `phase_responses` and use `--model M.json --response model`.
+  `set-pattern` and a catalog product (`--sku`) never change a model: use `--response model`, or write the phases of
+  another response's levels with `--content PHASE_RAD`.
+
+A table file holds one phase in radians per drive level, level 0 first:
+`{"kind": "TABLE", "wavelength_nm": "532", "data_kind": "MEASURED", "source": "...", "phase_rad": ["0", "0.0246", ...]}`.
 
 `--reflectance R` states the LCOS reflectance or the DMD mirror reflectance of a profile or model. Without it, the
 engine bounds every absolute power behind the device (`REFLECTANCE_NOT_STATED`); relative powers stay known.
@@ -277,6 +299,6 @@ summary = mp.analyze("run", "SLM", {"output": {"kind": "FOURIER_LENS", "focal_le
 
 0 `COMPLETED` or `EDITED`; 2 `INCOMPLETE` (an analysis a budget stopped); 4 refused. Refusal codes include
 `PROFILE_UNKNOWN`, `PATTERN_KIND_UNSUPPORTED`, `PARAMETER_MISSING`, `RESPONSE_NOT_AT_WAVELENGTH`, `LEVELS_MISMATCH`,
-`PATTERN_INVALID`, `OUTPUT_EXISTS`, `DUPLICATE_ID`, `MODEL_NOT_RESOLVED`, `NOT_A_MODULATOR`, `PROJECT_REJECTED`, an
+`RESPONSE_NOT_IN_MODEL`, `PATTERN_INVALID`, `OUTPUT_EXISTS`, `DUPLICATE_ID`, `MODEL_NOT_RESOLVED`, `NOT_A_MODULATOR`, `PROJECT_REJECTED`, an
 engine analysis refusal such as `MODULATOR_FIELD_COLLECTION_OBSTRUCTED`, and `ENGINE_FEATURE_UNAVAILABLE` (the
 installed engine has no `MODULATOR` model).

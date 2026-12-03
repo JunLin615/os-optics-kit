@@ -351,6 +351,84 @@ class PlaceTests(unittest.TestCase):
         self.assertNotEqual(bound.read_bytes(), before)
         self.assertFalse([p for p in self.tmp.iterdir() if p.name.startswith(".pattern-")])
 
+    def measured_table(self, wavelength="532", levels=256) -> dict:
+        """A nonlinear drive-to-phase table, far from the profiles' LINEAR 2 pi calibration."""
+        return {"kind": "TABLE", "wavelength_nm": wavelength, "data_kind": "MEASURED", "source": "test table",
+                "phase_rad": [repr(round(2.15 * math.pi * (g / (levels - 1)) ** 1.8, 9)) for g in range(levels)]}
+
+    def test_levels_quantized_against_another_response_are_refused(self):
+        """The engine reads a LEVELS file through the placed model's response: place and set-pattern refuse levels
+        quantized through other level phases or another level count, and write nothing."""
+        table = self.tmp / "measured.json"
+        table.write_text(json.dumps(self.measured_table()), encoding="utf-8")
+        model = M.profile(LCOS_PROFILE)["model"]
+        vortex = {"kind": "vortex", "params": {"charge": 5, "wavelength_nm": 532}}
+        out = self.tmp / "refused" / "project.json"
+        for recipe in ({**vortex, "response": str(table)}, {**vortex, "levels": 16}):
+            with self.subTest(recipe=recipe), self.assertRaises(mp.wc.WorkflowError) as caught:
+                mp.place(self.project, "SLM", model=model, pattern=recipe, out=out)
+            self.assertEqual(caught.exception.code, "RESPONSE_NOT_IN_MODEL")
+            for route in ("--response model", "--content PHASE_RAD", "--profile NAME"):
+                self.assertIn(route, str(caught.exception))
+        self.assertEqual([p for p in out.parent.rglob("*")], [])
+        # a profile placed with levels of another calibration (no response supplied) is refused as well
+        self.assertEqual(self.place_error(self.project, "SLM", profile=LCOS_PROFILE, pattern={**vortex, "levels": 16},
+                                          out=out), "RESPONSE_NOT_IN_MODEL")
+        catalog = self.tmp / "catalog.json"
+        catalog.write_text(json.dumps(mp.test_catalog([LCOS_PROFILE])), encoding="utf-8")
+        self.assertEqual(self.place_error(self.project, "SLM", sku=mp.TEST_PRODUCTS[LCOS_PROFILE], catalog=catalog,
+                                          catalog_version=mp.TEST_CATALOG_VERSION, out=out,
+                                          pattern={**vortex, "response": str(table)}), "RESPONSE_NOT_IN_MODEL")
+        placed = self.tmp / "placed.json"
+        mp.place(self.project, "SLM", profile=LCOS_PROFILE, out=placed)
+        before = placed.read_bytes()
+        code, _document, err = invoke(M.main, ["set-pattern", str(placed), "--instance-id", "SLM", "--pattern",
+                                               "vortex", "--charge", "5", "--response", str(table)])
+        self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "RESPONSE_NOT_IN_MODEL"), err)
+        self.assertEqual(placed.read_bytes(), before)
+        self.assertFalse((self.tmp / "SLM-vortex.npy").exists())
+        # the phases of the table's levels need no response in the model
+        shown = mp.set_pattern(placed, "SLM", {**vortex, "response": str(table), "content": "PHASE_RAD"})
+        self.assertEqual(shown["modulator_pattern"]["content"], "PHASE_RAD")
+
+    def test_the_same_level_phases_pass_with_another_provenance_or_kind(self):
+        model = M.profile(LCOS_PROFILE)["model"]
+        stated = next(r for r in model["phase_responses"] if r["wavelength_nm"] == "532")
+        same = [{**stated, "data_kind": "MEASURED", "source": "a calibration that confirms the template"},
+                {"kind": "TABLE", "wavelength_nm": "532.0", "data_kind": "MEASURED",
+                 "phase_rad": [repr(float(v)) for v in M.level_phases(stated)]}]
+        for index, response in enumerate(same):
+            with self.subTest(kind=response["kind"]):
+                result = mp.place(self.project, "SLM", model=model, out=self.tmp / f"s{index}" / "project.json",
+                                  pattern={"kind": "blaze", "params": {"period_px": 8}, "response": response})
+                self.assertEqual(result["status"], "EDITED")
+                self.assertFalse(result["pattern"]["quantization"]["response_in_model"])
+
+    def test_a_response_file_placed_with_a_profile_is_the_devices_response(self):
+        table = self.tmp / "measured.json"
+        table.write_text(json.dumps(self.measured_table(levels=200)), encoding="utf-8")
+        out = self.tmp / "measured" / "project.json"
+        code, document, err = invoke(M.main, [
+            "place", str(self.project), "--instance-id", "SLM", "--profile", LCOS_PROFILE, "--pattern", "vortex",
+            "--charge", "5", "--response", str(table), "--wavelength-nm", "532", "--out", str(out)])
+        self.assertEqual(code, 0, err)
+        model = mp.device_model(mp.read_project(out), "SLM")
+        self.assertEqual([(r["kind"], r["data_kind"], len(r["phase_rad"])) for r in model["phase_responses"]],
+                         [("TABLE", "MEASURED", 200)])
+        self.assertTrue(document["pattern"]["quantization"]["response_in_model"])
+        self.assertEqual((document["device"]["supplied_response"]["levels"], document["recipe"]["response"]),
+                         (200, "model"))
+        # the recipe regenerates the same file from the placed model, without the table file
+        again, staged = mp.stage_pattern({k: v for k, v in document["recipe"].items() if k != "component"}, model,
+                                         self.tmp / "again")
+        staged.discard()
+        self.assertEqual(again["sha256"], document["modulator_pattern"]["sha256"])
+        # a table at another wavelength than the light leaves no assumed response to read the levels through
+        table.write_text(json.dumps(self.measured_table(wavelength="633")), encoding="utf-8")
+        self.assertEqual(self.place_error(self.project, "SLM", profile=LCOS_PROFILE,
+                                          pattern={"kind": "vortex", "params": {"charge": 5}, "response": str(table)},
+                                          out=self.tmp / "w" / "project.json"), "PROJECT_REJECTED")
+
     def test_test_catalog_product_resolves_to_the_profile_model(self):
         catalog = self.tmp / "catalog.json"
         catalog.write_text(json.dumps(mp.test_catalog([LCOS_PROFILE])), encoding="utf-8")
@@ -452,6 +530,33 @@ class CasePatternsAndAnalyzeTests(unittest.TestCase):
             self.assertEqual([d["field"] for d in entry["differences"]], ["patterns.slm-vortex.npy"])
             self.assertIn("ulp", entry["differences"][0]["reason"])
             self.assertFalse((tmp / "runs" / "slm-vortex-fourier" / "run").exists())
+
+
+@requires_engine
+class MeasuredTableRouteTests(unittest.TestCase):
+    def test_a_measured_table_with_a_profile_shows_the_vortex_ring(self):
+        """The documented measured-table route, run and analysed: the case's focal ring (183.5 um), not the spot the
+        table's levels give when read through the template's LINEAR response."""
+        with TempDir() as tmp:
+            project = tmp / "base.json"
+            project.write_text(mp.project_text(base_project()), encoding="utf-8")
+            table = tmp / "measured_table.json"
+            table.write_text(json.dumps(PlaceTests.measured_table(None)), encoding="utf-8")
+            out = tmp / "project.json"
+            code, _document, err = invoke(M.main, [
+                "place", str(project), "--instance-id", "SLM", "--profile", LCOS_PROFILE, "--pattern", "vortex",
+                "--charge", "5", "--response", str(table), "--wavelength-nm", "532", "--out", str(out)])
+            self.assertEqual(code, 0, err)
+            run = tmp / "run"
+            code, _summary, stderr = C.run_project(out, run, None, pattern_dir=tmp)
+            self.assertIn(code, (0, 1, 2, 3), stderr)
+            code, document, err = invoke(M.main, ["analyze", str(run), "--device", "SLM", "--fourier-lens-mm", "100",
+                                                  "--half-extent-mm", "0.15", "--samples", "61"])
+            self.assertEqual(code, 0, err)
+            focal = document["summary"]["focal_plane"]
+            self.assertEqual(focal["shape"], "RING")
+            self.assertAlmostEqual(focal["ring_diameter_um"], 183.5, delta=183.5 * 0.02)
+            self.assertLess(focal["centre_to_peak"], 0.01)
 
 
 @requires_engine

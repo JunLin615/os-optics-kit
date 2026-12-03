@@ -24,6 +24,12 @@ Pattern recipe (the ``pattern`` argument, and one entry of a case's ``patterns.j
 V, "content"?}`` for a ``UNIFORM`` pattern, else ``{"kind", "params", "levels"?, "response"?, "wrap"?, "content"?,
 "file_name"?}`` with the ``modulator pattern`` options (``modulator.pattern``); the ``.npy`` is written beside the
 output Project and bound by its SHA-256 (``FILE``).
+
+The engine reads a ``LEVELS`` file through the device model's own phase response, so a placed model that states one at
+the quantization wavelength must give every level the same phase (``RESPONSE_NOT_IN_MODEL`` otherwise). With
+``profile``, a supplied LCOS response (a ``response`` file or object) is the placed device's: it replaces the template's
+assumed responses in the declared model, and the recipe states ``"response": "model"``. A ``model`` or catalog device,
+and ``set_pattern``, keep their model as it is.
 """
 
 from __future__ import annotations
@@ -49,6 +55,8 @@ START_PATTERNS = {"LCOS_PHASE": {"kind": "UNIFORM", "content": "PHASE_RAD", "val
                   "DMD_BINARY_TILT": {"kind": "UNIFORM", "content": "BINARY", "value": "1"}}
 RECIPE_KEYS = ("kind", "params", "levels", "response", "wrap", "content", "file_name", "value")
 TOP_ORDERS = 10
+#: Two responses show the same levels when every level's phase agrees modulo 2 pi within this (rad).
+SAME_PHASE_RAD = 1e-9
 #: Synthetic catalog for tests and case scripts only: SIMULATION_ONLY test products, never product data.
 TEST_CATALOG_VERSION = "2000-01-01.1"
 TEST_PRODUCTS = {"lcos-phase-1920x1200-8um": "OS-OPT-TEST-SLM-1920X1200-8UM",
@@ -265,12 +273,55 @@ class StagedPattern:
         shutil.rmtree(self.staged.parent, ignore_errors=True)
 
 
+def _check_read_through(document: dict, model: dict) -> None:
+    """Refuse a ``LEVELS`` file quantized through a response whose level phases differ from those the device model
+    states at that wavelength: the engine reads the levels through the model's. A model with no response there is
+    left to the engine's check of the Project."""
+    quantization = document.get("quantization")
+    if document["content"] != "LEVELS" or quantization is None:
+        return
+    used = quantization["response"]
+    wavelength = float(used["wavelength_nm"])
+    for stated in model.get("phase_responses") or ():
+        if float(stated["wavelength_nm"]) != wavelength:
+            continue
+        ours, theirs = mod.level_phases(used), mod.level_phases(stated)
+        if ours.size == theirs.size and float(abs(mod.wrapped_error(ours, theirs)).max()) <= SAME_PHASE_RAD:
+            return
+        raise wc.WorkflowError(
+            "RESPONSE_NOT_IN_MODEL",
+            f"the levels were quantized through a response ({ours.size} levels) whose level phases differ from the "
+            f"one the device model states at {used['wavelength_nm']} nm ({theirs.size} levels); the engine reads a "
+            "LEVELS file through the model's, so the simulated phase would be wrong; nothing was written. Either put "
+            "your response in the model and quantize with --response model: for a kit profile, 'modulator place "
+            "BASE.json --instance-id ID --profile NAME --pattern KIND ... --response TABLE.json --out NEW.json' "
+            "places the profile with that response; for your own model, put the TABLE in its phase_responses at "
+            "that wavelength and use 'modulator place BASE.json --instance-id ID --model M.json --pattern KIND ... "
+            f"--response model --wavelength-nm {used['wavelength_nm']}'. Or write the phases of your response's "
+            "levels instead of levels: repeat this command with --content PHASE_RAD.",
+            wavelength_nm=wavelength, quantization_levels=int(ours.size), model_levels=int(theirs.size))
+
+
+def _supplied_response(recipe: dict | None, device: dict) -> tuple[dict | None, dict, dict | None]:
+    """For an LCOS profile placed with a response file (or object) in its pattern recipe: that response is the
+    device's. It replaces the template's assumed ``phase_responses`` and the recipe quantizes through ``"model"`` at
+    its wavelength: ``(recipe, device, the response or None)``."""
+    if (recipe is None or recipe["kind"] == "uniform" or device["mechanism"] != "LCOS_PHASE"
+            or recipe.get("response") in (None, "model")):
+        return recipe, device, None
+    params = dict(recipe.get("params") or {})
+    chosen = mod._response_for(device, recipe["response"], recipe.get("levels"), params.get("wavelength_nm"))
+    params.setdefault("wavelength_nm", float(chosen["wavelength_nm"]))
+    return {**recipe, "params": params, "response": "model"}, {**device, "phase_responses": [chosen]}, chosen
+
+
 def stage_pattern(recipe: dict, model: dict, directory, *, default_name: str = "pattern.npy",
                   overwrite: bool = False) -> tuple[dict, StagedPattern | None]:
     """Generate the pattern of ``recipe`` for ``model`` into a staging directory inside ``directory`` (``FILE``) or
-    state it (``uniform``): ``(modulator_pattern JSON, the staged file or None)``. An existing destination with the
-    same bytes is kept; one with other bytes is refused (``OUTPUT_EXISTS``) unless ``overwrite``. Nothing replaces
-    the destination before ``StagedPattern.commit``."""
+    state it (``uniform``): ``(modulator_pattern JSON, the staged file or None)``. A ``LEVELS`` file the model would
+    read through other level phases is refused (``RESPONSE_NOT_IN_MODEL``). An existing destination with the same
+    bytes is kept; one with other bytes is refused (``OUTPUT_EXISTS``) unless ``overwrite``. Nothing replaces the
+    destination before ``StagedPattern.commit``."""
     recipe = _recipe(recipe) or {}
     if recipe["kind"] == "uniform":
         return uniform_pattern(model, recipe.get("value", 0), recipe.get("content")), None
@@ -282,6 +333,7 @@ def stage_pattern(recipe: dict, model: dict, directory, *, default_name: str = "
         document = mod.pattern(recipe["kind"], staging / name, model=model, params=dict(recipe.get("params") or {}),
                                levels=recipe.get("levels"), response=recipe.get("response"), wrap=recipe.get("wrap"),
                                content=recipe.get("content"))
+        _check_read_through(document, model)
         final = directory / name
         if final.exists() and not overwrite and final.read_bytes() != (staging / name).read_bytes():
             raise wc.WorkflowError("OUTPUT_EXISTS", f"{final.as_posix()} exists with other content; use --overwrite "
@@ -440,7 +492,8 @@ def place(project, instance_id: str, *, profile: str | None = None, model=None, 
           face_beam=None, aoi_deg: float = 0.0, tilt_axis_deg: float = 0.0, pattern: dict | None = None,
           out=None, overwrite: bool = False) -> dict:
     """Add a modulator component ``instance_id`` to the Project file ``project`` (module docstring) and write the
-    Project to ``out`` (default: ``project`` itself), its pattern file beside it. Returns the stdout document."""
+    Project to ``out`` (default: ``project`` itself), its pattern file beside it. With ``profile``, a response file in
+    ``pattern`` becomes the placed device's phase response. Returns the stdout document."""
     from os_optics.local import json_api
 
     project = Path(project)
@@ -466,6 +519,7 @@ def place(project, instance_id: str, *, profile: str | None = None, model=None, 
 
     ops: list[dict] = []
     origin: dict[str, Any]
+    recipe = _recipe(pattern)
     if sku is not None:
         product = {"optical_sku": sku}
         if catalog_version is not None:
@@ -481,6 +535,7 @@ def place(project, instance_id: str, *, profile: str | None = None, model=None, 
     else:
         if profile is not None:
             device = _with_reflectance(mod.profile(profile)["model"], reflectance)
+            recipe, device, supplied = _supplied_response(recipe, device)
             model_id = model_id or profile.split("-")[0]
             name = display_name or mod.PROFILES[profile]["title"]
             built = json_api.build_native_model(NATIVE_CLASSES[device["mechanism"]],
@@ -491,6 +546,10 @@ def place(project, instance_id: str, *, profile: str | None = None, model=None, 
             optical_model = built["optical_model"]
             component = copy.deepcopy(built["component_template"])
             origin = {"source": "PROFILE", "profile": profile, "native_class": built["class_id"]}
+            if supplied is not None:
+                origin["supplied_response"] = {"kind": supplied["kind"], "wavelength_nm": supplied["wavelength_nm"],
+                                               "levels": int(mod.level_phases(supplied).size),
+                                               "replaces": "the profile's assumed phase_responses"}
         else:
             device, _ = mod._load_model(None, model)
             device = _with_reflectance(device, reflectance)
@@ -510,7 +569,6 @@ def place(project, instance_id: str, *, profile: str | None = None, model=None, 
 
     if out != project and out.exists() and not overwrite:
         raise wc.WorkflowError("OUTPUT_EXISTS", f"{out.as_posix()} exists; use --overwrite to replace it")
-    recipe = _recipe(pattern)
     staged = None
     if recipe is None:
         shown = copy.deepcopy(START_PATTERNS[device["mechanism"]])

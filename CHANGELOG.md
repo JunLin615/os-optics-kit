@@ -11,6 +11,13 @@ Kit requires `os-optics>=0.15,<0.16`, verified with os-optics 0.15.0 and catalog
 
 ### One skill, spatial light modulators and Lens starting points
 
+- `modulator place` and `set-pattern` refuse a `LEVELS` pattern quantized through a response whose level count or
+  level phases differ from the one the placed model states at that wavelength (`RESPONSE_NOT_IN_MODEL`; nothing is
+  written). The engine reads the levels through the model's response, so before this a measured TABLE given as
+  `place --profile ... --response FILE` was placed on the template's LINEAR 2 pi response and the simulated phase was
+  wrong without any error (a focal spot instead of a vortex ring). With `place --profile`, a `--response FILE` is now
+  the placed device's response: it replaces the template's assumed `phase_responses` in the declared model
+  (`device.supplied_response`, recipe `"response": "model"`). The standalone `pattern` command is unchanged.
 - The kit is one agent skill, `optical-design` (#62). `skills/optical-design/SKILL.md` is a vendor-neutral English
   and Chinese entry (镜头设计、光学设计、光路设计、光路仿真) that routes to compact references: `commands.md`, one
   command reference per tool under `tools/` (the former `skills/<name>/SKILL.md` with their subpages), workflows
