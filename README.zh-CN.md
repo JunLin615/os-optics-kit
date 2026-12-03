@@ -39,6 +39,7 @@ os-optics doctor
 
 ```bash
 os-optics-kit skills list
+os-optics-kit skills show infrared-design     # 中波、长波红外镜头设计
 os-optics-kit skills install --dest SKILLS_DIR
 os-optics-kit cases list
 os-optics-kit cases copy ideal-lens-focus --dest .
