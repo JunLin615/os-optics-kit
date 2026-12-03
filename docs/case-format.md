@@ -42,6 +42,9 @@ An entry has `component`, `file_name` and `kind`, and optionally `params`, `leve
 `content`: the options of `os-optics-kit modulator pattern`, the same `recipe` that `modulator place` prints. The
 entries are exactly the (component, file) pairs that `project.json` binds. `os-optics-kit cases patterns NAME --dest
 DIR` writes the files and reports each SHA-256 against `project.json` (`WRITTEN`, or `MISMATCH` with exit 1).
+A modulator that is a catalog product takes its model from the catalog the case runs with: `cases verify --catalog
+FILE` and `cases images --catalog FILE` regenerate the patterns with that release, `cases patterns --catalog FILE`
+likewise; without `--catalog`, the active catalog, as the run.
 Integer content (`LEVELS`, `BINARY`) is preferred: its bytes do not depend on the platform. A level computed from a
 float phase can still change when `atan2` or a rounding step lands within one ulp of a level boundary.
 `cases index --check` reports `PATTERNS`, without the engine, for a committed `.npy`/`.npz` file, a

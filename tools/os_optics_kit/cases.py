@@ -903,11 +903,13 @@ def filter_cases(cases, filters):
 
 # ----------------------------------------------------------------------------------------------- verify
 
-def materialize_patterns(path, dest, document=None):
+def materialize_patterns(path, dest, document=None, catalog=None):
     """Regenerate the pattern files of the case at ``path`` into ``dest`` from its patterns.json (the
     ``os-optics-kit modulator`` pattern code; needs the engine and NumPy). Returns ``(entries, differences)``: one
     entry per file (component, file, expected and generated SHA-256, MATCH or MISMATCH) and the MISMATCH
-    differences. A recipe the generator refuses raises CaseError PATTERN_FAILED."""
+    differences. A recipe the generator refuses raises CaseError PATTERN_FAILED. ``catalog``: the catalog release
+    file the case runs with (``--catalog``), so a component that is a catalog product resolves its model from the
+    same release as the run; without it the active catalog, as the run's."""
     from . import modulator_place as mp
     from . import workflow_common as wc
 
@@ -924,7 +926,7 @@ def materialize_patterns(path, dest, document=None):
         name = entry["file_name"]
         recipe = {k: v for k, v in entry.items() if k != "component"}
         try:
-            model = mp.device_model(document, entry["component"])
+            model = mp.device_model(document, entry["component"], catalog)
             generated, _document = mp.write_pattern(recipe, model, dest, overwrite=True)
         except wc.WorkflowError as exc:
             raise CaseError("PATTERN_FAILED", f"{PATTERNS_FILE} {name}: {exc.code}: {exc}") from None
@@ -941,10 +943,10 @@ def materialize_patterns(path, dest, document=None):
     return results, differences
 
 
-def write_case_patterns(name, dest, *, root=None):
-    """``cases patterns NAME --dest DIR``: the case's pattern files regenerated into DIR."""
+def write_case_patterns(name, dest, *, root=None, catalog=None):
+    """``cases patterns NAME --dest DIR [--catalog FILE]``: the case's pattern files regenerated into DIR."""
     path = case_dir(name, root)
-    entries, differences = materialize_patterns(path, dest)
+    entries, differences = materialize_patterns(path, dest, catalog=catalog)
     return {"status": "MISMATCH" if differences else "WRITTEN", "case": name, "dest": Path(dest).as_posix(),
             "patterns": entries, "differences": differences}
 
@@ -1029,7 +1031,7 @@ def compare_images_run(recorded, manifest):
             for key in ("project_hash", "engine_input_hash") if recorded.get(key) != actual[key]]
 
 
-def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwrite=False):
+def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwrite=False, catalog=None):
     path = case_dir(name, root)
     if update_expected:
         _require_checkout(path)
@@ -1050,7 +1052,7 @@ def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwri
     if (path / PATTERNS_FILE).is_file():
         pattern_dir = work / "patterns"
         try:
-            entry["patterns"], differences = materialize_patterns(path, pattern_dir)
+            entry["patterns"], differences = materialize_patterns(path, pattern_dir, catalog=catalog)
         except CaseError as exc:
             entry["error"] = {"stage": "patterns", "code": exc.code, "message": str(exc)}
             return entry
@@ -1143,7 +1145,8 @@ def verify(names, *, out=None, catalog=None, root=None, update_expected=False, o
             catalog_info = _catalog_env(catalog, out / ".catalog-store", env)
 
         def one(name):
-            return verify_case(name, out, env, root=root, update_expected=update_expected, overwrite=overwrite)
+            return verify_case(name, out, env, root=root, update_expected=update_expected, overwrite=overwrite,
+                               catalog=catalog)
 
         if jobs == 1 or len(names) < 2:
             results = [one(name) for name in names]
@@ -1264,7 +1267,7 @@ def _render_view(run_dir, work, view, argument, sizes, frame, env):
                                        f"({'; '.join(tried)}); give a smaller --size")
 
 
-def _prepare_run(path, run, work, env):
+def _prepare_run(path, run, work, env, catalog=None):
     """A run of the case's project.json: the given RUN (checked) or a fresh ``project run`` under ``work``."""
     if run is not None:
         run = Path(run)
@@ -1278,7 +1281,7 @@ def _prepare_run(path, run, work, env):
     run = work / "run"
     extra = []
     if (path / PATTERNS_FILE).is_file():
-        _entries, differences = materialize_patterns(path, work / "patterns")
+        _entries, differences = materialize_patterns(path, work / "patterns", catalog=catalog)
         if differences:
             raise CaseError("PATTERN_MISMATCH", f"regenerated patterns differ from project.json: {differences}")
         extra = ["--pattern-dir", str(work / "patterns")]
@@ -1384,7 +1387,7 @@ def render_case_images(name, *, run=None, snapshots=None, section=None, size=Non
         work = Path(tmp)
         if catalog is not None:
             _catalog_env(catalog, work / ".catalog-store", env)
-        run_dir = _prepare_run(path, run, work, env)
+        run_dir = _prepare_run(path, run, work, env, catalog)
         manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
         rendered = []
         for view, argument, sizes, view_frame in plan:
@@ -1559,6 +1562,8 @@ def _parser():
     patterns.add_argument("name")
     patterns.add_argument("--dest", type=Path, required=True, help="directory for the .npy files (for example the "
                                                                    "copied case directory)")
+    patterns.add_argument("--catalog", type=Path, help="resolve a catalog-product modulator's model from this catalog "
+                                                       "release file instead of the active catalog")
     index = sub.add_parser("index", parents=[common], help="generate (--write) or validate (--check) cases.json and "
                                                            "every case")
     mode = index.add_mutually_exclusive_group(required=True)
@@ -1637,7 +1642,7 @@ def run(argv):
         return EXIT_OK
     if args.command == "patterns":
         engine_command()
-        document = write_case_patterns(args.name, args.dest)
+        document = write_case_patterns(args.name, args.dest, catalog=args.catalog)
         _emit(document)
         return EXIT_OK if document["status"] == "WRITTEN" else EXIT_DIFFERENT
     if args.command == "verify":

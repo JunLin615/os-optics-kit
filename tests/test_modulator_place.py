@@ -253,6 +253,41 @@ class CasePatternsAndAnalyzeTests(unittest.TestCase):
             code, _document, err = invoke(M.main, ["analyze", str(run), "--device", "LASER"])
             self.assertEqual(code, 4, err)
 
+    def test_patterns_of_a_catalog_product_resolve_with_the_cases_catalog(self):
+        """A case whose modulator is a catalog product regenerates its pattern with the model of the catalog the case
+        runs with (--catalog), not the kit process's active catalog (here an empty store, which knows no product)."""
+        import os
+
+        with TempDir() as tmp:
+            catalog = tmp / "catalog.json"
+            catalog.write_text(json.dumps(mp.test_catalog([DMD_PROFILE])), encoding="utf-8")
+            base = tmp / "base.json"
+            base.write_text(mp.project_text(base_project()), encoding="utf-8")
+            case = tmp / "case"
+            recipe = {"kind": "binary-grating", "params": {"period_px": 8}, "file_name": "dmd-stripes.npy"}
+            mp.place(base, "DMD", sku=mp.TEST_PRODUCTS[DMD_PROFILE], catalog_version=mp.TEST_CATALOG_VERSION,
+                     catalog=catalog, pattern=recipe, out=case / "project.json")
+            (case / "patterns.json").write_text(C.normalized_json({
+                "patterns": [{"component": "DMD", **recipe}], "schema": C.PATTERNS_SCHEMA,
+                "schema_version": 1}), encoding="utf-8", newline="\n")
+            saved = {k: os.environ.get(k) for k in ("OPENSCI_CATALOG_DIR", "OPENSCI_CATALOG_CHECK_INTERVAL")}
+            os.environ.update({"OPENSCI_CATALOG_DIR": str(tmp / "empty-store"), "OPENSCI_CATALOG_CHECK_INTERVAL": "0"})
+            try:
+                with self.assertRaises(C.CaseError) as caught:
+                    C.materialize_patterns(case, tmp / "active")
+                self.assertEqual(caught.exception.code, "PATTERN_FAILED")
+                self.assertIn("MODEL_NOT_RESOLVED", str(caught.exception))
+                entries, differences = C.materialize_patterns(case, tmp / "with-catalog", catalog=catalog)
+            finally:
+                for key, value in saved.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+            self.assertEqual((differences, entries[0]["result"]), ([], "MATCH"))
+            self.assertEqual((tmp / "with-catalog" / "dmd-stripes.npy").read_bytes(),
+                             (case / "dmd-stripes.npy").read_bytes())
+
     def test_verify_reports_a_regenerated_pattern_mismatch_before_the_run(self):
         with TempDir() as tmp:
             (tmp / "kit" / "cases").mkdir(parents=True)
