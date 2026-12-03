@@ -1,6 +1,6 @@
 {
   "schema": "os-optics-kit.skills",
-  "schema_version": 1,
+  "schema_version": 2,
   "kit_version": "0.6.0",
   "token_estimate": "ceil(characters/4)",
   "budgets": {
@@ -8,7 +8,15 @@
     "AGENT_GUIDE.md": 1500,
     "CASE.md": 700
   },
-  "skills": [
+  "skill": {
+    "name": "optical-design",
+    "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化。",
+    "dir": "skills/optical-design",
+    "path": "SKILL.md",
+    "tokens": 887,
+    "sha256": "597e267333dea674c75e920bcaf60af738ee606af135fcfe4ee5267de115362a"
+  },
+  "references": [
     {
       "name": "candidates",
       "kind": "tool",
@@ -16,7 +24,8 @@
       "version": "0.2.0",
       "command": "os-optics-kit candidates",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/candidates/SKILL.md",
+      "path": "tools/candidates.md",
+      "pages": [],
       "tokens": 552,
       "sha256": "168b503c191d03c94ae98f86f325de37dd9f5de517822befa84d7324f2a9e377"
     },
@@ -27,7 +36,8 @@
       "version": "0.2.0",
       "command": "os-optics-kit compare",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/compare/SKILL.md",
+      "path": "tools/compare.md",
+      "pages": [],
       "tokens": 595,
       "sha256": "bc7849376ae1870a94213384188cc05fa61ffb1b2d75f86b3808bb6df72dcb1a"
     },
@@ -38,20 +48,22 @@
       "version": "0.3.0",
       "command": "os-optics-kit contrib case",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/contrib-case/SKILL.md",
+      "path": "contrib/contrib-case.md",
+      "pages": [],
       "tokens": 898,
       "sha256": "c4b0a27a17f7f8dd6ee9fe766f8d29aadaca95e450b74ec9a97adaa6a0abe794"
     },
     {
       "name": "contrib-tool",
       "kind": "contribution",
-      "description": "Package a helper script as an os-optics-kit command with its skill page and tests, verified and exported as a PR-ready git patch. Use when a helper is useful beyond one design or case.",
-      "version": "0.1.0",
+      "description": "Package a helper script as an os-optics-kit command with its reference page and tests, verified and exported as a PR-ready git patch. Use when a helper is useful beyond one design or case.",
+      "version": "0.2.0",
       "command": "os-optics-kit contrib tool",
       "requires": "none",
-      "path": "skills/contrib-tool/SKILL.md",
-      "tokens": 752,
-      "sha256": "b385204579f1b32bb50efb58998a44004d69b87e1a97fbb3b8ce06625d258729"
+      "path": "contrib/contrib-tool.md",
+      "pages": [],
+      "tokens": 870,
+      "sha256": "3402269b2d619918e098d2bff3d9c897861fa35227d6fc7630f0713f75f0ce64"
     },
     {
       "name": "edit",
@@ -60,7 +72,8 @@
       "version": "0.3.0",
       "command": "os-optics-kit edit",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/edit/SKILL.md",
+      "path": "tools/edit.md",
+      "pages": [],
       "tokens": 732,
       "sha256": "7832f403e1f4f55c2a58dc97a7c92ca8f55b7d266d239a45bc7c68b62185efea"
     },
@@ -71,7 +84,8 @@
       "version": "0.1.0",
       "command": "os-optics-kit fans",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/fans/SKILL.md",
+      "path": "tools/fans.md",
+      "pages": [],
       "tokens": 900,
       "sha256": "0843751a1ea883036ec41a6a6dd9ab6135dc10e4282f2a12d95892d2cff4326a"
     },
@@ -82,9 +96,12 @@
       "version": "0.1.0",
       "command": "os-optics-kit field",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/field/SKILL.md",
-      "tokens": 900,
-      "sha256": "91cd24b65c7bc99dd011c313ef23668b977f8ffa225897a62a8c09c65a8fa902"
+      "path": "tools/field.md",
+      "pages": [
+        "tools/field/stop.md"
+      ],
+      "tokens": 898,
+      "sha256": "61b65d8ae3469b05796aece60e621b9e50a4981631c53b7273a3525c82f43694"
     },
     {
       "name": "field-points",
@@ -93,9 +110,13 @@
       "version": "0.1.0",
       "command": "os-optics-kit field-points",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/field-points/SKILL.md",
-      "tokens": 896,
-      "sha256": "ee5775fb318696b65d8b50ead2d706375ff98cdad670797e6c2905efbce83443"
+      "path": "tools/field-points.md",
+      "pages": [
+        "tools/field-points/lens.md",
+        "tools/field-points/traps.md"
+      ],
+      "tokens": 898,
+      "sha256": "a61cc4780d30f78c5684a7f74413a93bae2aa455bf8d814cb72c1480aac93e96"
     },
     {
       "name": "image",
@@ -104,7 +125,8 @@
       "version": "0.1.0",
       "command": "os-optics-kit image",
       "requires": "os-optics>=0.15,<0.16; os-optics-kit[image]",
-      "path": "skills/image/SKILL.md",
+      "path": "tools/image.md",
+      "pages": [],
       "tokens": 456,
       "sha256": "11e3aff05edccc8bc5c1519a6ff5d539a7b9748904ab37490869a6ecbe06616d"
     },
@@ -115,9 +137,27 @@
       "version": "0.2.0",
       "command": "os-optics-kit import-prescription",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/import-prescription/SKILL.md",
+      "path": "tools/import-prescription.md",
+      "pages": [],
       "tokens": 834,
       "sha256": "46b3266dfc13523eed7a65ed75572deb3c6221907ae0352e2ee559e1890257f2"
+    },
+    {
+      "name": "lens-starting-point",
+      "kind": "workflow",
+      "description": "Turn a lens brief into an os-optics-lens query with units, hard constraints, targets and preferences; compare and inspect candidates; retrieve a native Project, check it with os-optics and hand an editable copy with its source record to the kit; or study a reference layout.",
+      "version": "0.1.0",
+      "command": "none",
+      "requires": "os-optics-lens; os-optics>=0.15,<0.16",
+      "path": "workflows/lens-starting-point.md",
+      "pages": [
+        "workflows/lens-starting-point/brief.md",
+        "workflows/lens-starting-point/example.md",
+        "workflows/lens-starting-point/reference-layout.md",
+        "workflows/lens-starting-point/start-design.md"
+      ],
+      "tokens": 897,
+      "sha256": "8c4674cbc2c4fb84f9225eaa4798dcf20d35bd54b7807964802648094fb6bde9"
     },
     {
       "name": "measurements",
@@ -126,7 +166,8 @@
       "version": "0.1.0",
       "command": "os-optics-kit measurements",
       "requires": "os-optics-kit[plot]",
-      "path": "skills/measurements/SKILL.md",
+      "path": "tools/measurements.md",
+      "pages": [],
       "tokens": 582,
       "sha256": "6c66e2edd54bbc815033e42b1faebfa401880b9f96f299f79517c68b57ffff0e"
     },
@@ -137,7 +178,8 @@
       "version": "0.2.0",
       "command": "os-optics-kit modulator",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/modulator/SKILL.md",
+      "path": "tools/modulator.md",
+      "pages": [],
       "tokens": 874,
       "sha256": "06ec67b764081917e17dc674bf5935f7c34c3f57466068af46b8bc2f40c114f1"
     },
@@ -148,7 +190,8 @@
       "version": "0.1.0",
       "command": "os-optics-kit mtf",
       "requires": "os-optics>=0.15,<0.16; os-optics-kit[plot] for figures",
-      "path": "skills/mtf/SKILL.md",
+      "path": "tools/mtf.md",
+      "pages": [],
       "tokens": 847,
       "sha256": "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155"
     },
@@ -159,9 +202,13 @@
       "version": "0.1.0",
       "command": "os-optics-kit optimize",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/optimize/SKILL.md",
-      "tokens": 800,
-      "sha256": "73b2c2e950848386c44ac749eb435be1ad72bda623596070d202a3492487a3c4"
+      "path": "tools/optimize.md",
+      "pages": [
+        "tools/optimize/interpret.md",
+        "tools/optimize/spec.md"
+      ],
+      "tokens": 812,
+      "sha256": "4b6db714fb97039390671809ae14e1bcac7a3d40d2f792e0508433235ab9ba69"
     },
     {
       "name": "plot",
@@ -170,7 +217,8 @@
       "version": "0.4.0",
       "command": "os-optics-kit plot",
       "requires": "os-optics>=0.15,<0.16; os-optics-kit[plot]",
-      "path": "skills/plot/SKILL.md",
+      "path": "tools/plot.md",
+      "pages": [],
       "tokens": 725,
       "sha256": "b3d8da9942cf90b2da2a39afb9b63a04b8d9e9d809ea5e6d1c0dc0aab152f810"
     },
@@ -181,9 +229,14 @@
       "version": "0.2.1",
       "command": "os-optics-kit present",
       "requires": "os-optics>=0.15,<0.16; os-optics-kit[plot]; os-optics-kit[render] for views and animations; os-optics-kit[media] for MP4",
-      "path": "skills/present/SKILL.md",
-      "tokens": 900,
-      "sha256": "d39ce93e134a918581bbad909bb073e5cbda3c9c88a9026191d59314a39f64c1"
+      "path": "tools/present.md",
+      "pages": [
+        "tools/present/animate.md",
+        "tools/present/compare.md",
+        "tools/present/handoff.md"
+      ],
+      "tokens": 896,
+      "sha256": "0c2448dd2c9ba6c171dd8e908d61fec21ecaa86d6b02d5563923bb8e6f3b1e00"
     },
     {
       "name": "render",
@@ -192,7 +245,8 @@
       "version": "0.2.0",
       "command": "os-optics-kit render",
       "requires": "os-optics>=0.15,<0.16; os-optics-kit[render]",
-      "path": "skills/render/SKILL.md",
+      "path": "tools/render.md",
+      "pages": [],
       "tokens": 880,
       "sha256": "438fb04f4b9dc0b953216c30a934dabcccd97c58d213dc22aefe00e21f19ec0a"
     },
@@ -203,20 +257,22 @@
       "version": "0.2.0",
       "command": "os-optics-kit report",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/report/SKILL.md",
+      "path": "tools/report.md",
+      "pages": [],
       "tokens": 529,
       "sha256": "1e5eb463bd37c0096d1b4d42e6a4503a0d21ac911ca0bfe7230a2ef940c3807e"
     },
     {
       "name": "run-case",
-      "kind": "guide",
+      "kind": "workflow",
       "description": "Find an engine-reproducible OS Optics case, copy it, run it, check it against its recorded outcome and adapt it. Use when a worked design close to the user's question exists or a known-good starting Project is needed.",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "command": "os-optics-kit cases",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/run-case/SKILL.md",
-      "tokens": 884,
-      "sha256": "03945c41f0b54dc498e81ca59249b288e07285e04697dbb4b9c9184b3b100157"
+      "path": "workflows/run-case.md",
+      "pages": [],
+      "tokens": 897,
+      "sha256": "6ad10fee049717f7ab93dc73ade74e2b14197ec34b8afd88712596865983fc31"
     },
     {
       "name": "sensitivity",
@@ -225,9 +281,10 @@
       "version": "0.3.0",
       "command": "os-optics-kit sensitivity",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/sensitivity/SKILL.md",
-      "tokens": 800,
-      "sha256": "d73cbde8b1b771072ae2881c8a4d8bd6feea9144df3e9b45f9f407aae7cd7614"
+      "path": "tools/sensitivity.md",
+      "pages": [],
+      "tokens": 801,
+      "sha256": "698ec34dfaa573c0eb0bdf9c33fe911f55b9c88dd0b432e700a43fa7341f79da"
     },
     {
       "name": "sfr",
@@ -236,7 +293,8 @@
       "version": "0.1.0",
       "command": "os-optics-kit sfr",
       "requires": "os-optics-kit[plot] for PNG/TIFF and plots",
-      "path": "skills/sfr/SKILL.md",
+      "path": "tools/sfr.md",
+      "pages": [],
       "tokens": 773,
       "sha256": "1f7e179ed4a7d3f41decee83263111afb4d6aa9db390c69edb907fe756178746"
     },
@@ -247,9 +305,12 @@
       "version": "0.3.0",
       "command": "os-optics-kit study",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/study/SKILL.md",
-      "tokens": 899,
-      "sha256": "e2765a66554746a2fd4cbccbb77824e700750846d04018e0ddcb9caf84d4d578"
+      "path": "tools/study.md",
+      "pages": [
+        "tools/study/recipe.md"
+      ],
+      "tokens": 897,
+      "sha256": "4f969038e72156d535f5a8440017ccdb236b69a91c60b84d49336074841fde9e"
     },
     {
       "name": "summary",
@@ -258,7 +319,8 @@
       "version": "0.2.0",
       "command": "os-optics-kit summary",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/summary/SKILL.md",
+      "path": "tools/summary.md",
+      "pages": [],
       "tokens": 633,
       "sha256": "ebe8609b3e1ca326d1b958ab6bb54c0a460d85664979c263c1b40822cfbc2a1d"
     },
@@ -269,9 +331,10 @@
       "version": "0.3.0",
       "command": "os-optics-kit sweep",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/sweep/SKILL.md",
-      "tokens": 763,
-      "sha256": "eb1453a59fb168bad451b1cfa8024df02ffbc6caf91d0824c2ccfdf79415a56c"
+      "path": "tools/sweep.md",
+      "pages": [],
+      "tokens": 764,
+      "sha256": "db802f69ba81533b64e689079d815c078bc7df40dba69730df15fbb57b0d7f38"
     },
     {
       "name": "tolerance",
@@ -280,9 +343,12 @@
       "version": "0.4.0",
       "command": "os-optics-kit tolerance",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/tolerance/SKILL.md",
-      "tokens": 883,
-      "sha256": "7f965992e85cb90bd96302e7b383d75bf74ad378be5da11023ce0218312f168b"
+      "path": "tools/tolerance.md",
+      "pages": [
+        "tools/tolerance/compensation.md"
+      ],
+      "tokens": 882,
+      "sha256": "f07dcbcdb81f51171c68680b9227fcc3c3556d847082b2f887b19d35841700d9"
     },
     {
       "name": "view",
@@ -291,7 +357,8 @@
       "version": "0.1.0",
       "command": "os-optics-kit view",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/view/SKILL.md",
+      "path": "tools/view.md",
+      "pages": [],
       "tokens": 608,
       "sha256": "731cbb608f82b7903247e69569ddede9e249ff6bc345ceebf5e7ffe28ad09142"
     },
@@ -302,9 +369,232 @@
       "version": "0.1.0",
       "command": "os-optics-kit zoom",
       "requires": "os-optics>=0.15,<0.16",
-      "path": "skills/zoom/SKILL.md",
+      "path": "tools/zoom.md",
+      "pages": [],
       "tokens": 898,
       "sha256": "244d7702ddb6f3235495303e5c6401a763b51ac645e652167975ffcf72ddbb58"
+    }
+  ],
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "597e267333dea674c75e920bcaf60af738ee606af135fcfe4ee5267de115362a",
+      "tokens": 887
+    },
+    {
+      "path": "commands.md",
+      "sha256": "86026ec4aa7b101e313cde246dca3402b9eb8767a601e9349e3dcce23943eaea",
+      "tokens": 728
+    },
+    {
+      "path": "contrib/contrib-case.md",
+      "sha256": "c4b0a27a17f7f8dd6ee9fe766f8d29aadaca95e450b74ec9a97adaa6a0abe794",
+      "tokens": 898
+    },
+    {
+      "path": "contrib/contrib-tool.md",
+      "sha256": "3402269b2d619918e098d2bff3d9c897861fa35227d6fc7630f0713f75f0ce64",
+      "tokens": 870
+    },
+    {
+      "path": "tools/candidates.md",
+      "sha256": "168b503c191d03c94ae98f86f325de37dd9f5de517822befa84d7324f2a9e377",
+      "tokens": 552
+    },
+    {
+      "path": "tools/compare.md",
+      "sha256": "bc7849376ae1870a94213384188cc05fa61ffb1b2d75f86b3808bb6df72dcb1a",
+      "tokens": 595
+    },
+    {
+      "path": "tools/edit.md",
+      "sha256": "7832f403e1f4f55c2a58dc97a7c92ca8f55b7d266d239a45bc7c68b62185efea",
+      "tokens": 732
+    },
+    {
+      "path": "tools/fans.md",
+      "sha256": "0843751a1ea883036ec41a6a6dd9ab6135dc10e4282f2a12d95892d2cff4326a",
+      "tokens": 900
+    },
+    {
+      "path": "tools/field-points.md",
+      "sha256": "a61cc4780d30f78c5684a7f74413a93bae2aa455bf8d814cb72c1480aac93e96",
+      "tokens": 898
+    },
+    {
+      "path": "tools/field-points/lens.md",
+      "sha256": "95b9d8fd133b38e126d0a0d612fc7189cafdcbe5e286acdff24fc23dec9ca656",
+      "tokens": 507
+    },
+    {
+      "path": "tools/field-points/traps.md",
+      "sha256": "1af748d712023d033ad658ac80f1856c658601a3701d58025ae472a02300cba0",
+      "tokens": 626
+    },
+    {
+      "path": "tools/field.md",
+      "sha256": "61b65d8ae3469b05796aece60e621b9e50a4981631c53b7273a3525c82f43694",
+      "tokens": 898
+    },
+    {
+      "path": "tools/field/stop.md",
+      "sha256": "83e8cad7d8822e3ac3e688a977675c42584afaf788b85e1da681ec572eaf996a",
+      "tokens": 619
+    },
+    {
+      "path": "tools/image.md",
+      "sha256": "11e3aff05edccc8bc5c1519a6ff5d539a7b9748904ab37490869a6ecbe06616d",
+      "tokens": 456
+    },
+    {
+      "path": "tools/import-prescription.md",
+      "sha256": "46b3266dfc13523eed7a65ed75572deb3c6221907ae0352e2ee559e1890257f2",
+      "tokens": 834
+    },
+    {
+      "path": "tools/measurements.md",
+      "sha256": "6c66e2edd54bbc815033e42b1faebfa401880b9f96f299f79517c68b57ffff0e",
+      "tokens": 582
+    },
+    {
+      "path": "tools/modulator.md",
+      "sha256": "06ec67b764081917e17dc674bf5935f7c34c3f57466068af46b8bc2f40c114f1",
+      "tokens": 874
+    },
+    {
+      "path": "tools/mtf.md",
+      "sha256": "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155",
+      "tokens": 847
+    },
+    {
+      "path": "tools/optimize.md",
+      "sha256": "4b6db714fb97039390671809ae14e1bcac7a3d40d2f792e0508433235ab9ba69",
+      "tokens": 812
+    },
+    {
+      "path": "tools/optimize/interpret.md",
+      "sha256": "e4b82a4b8890b1a1c526d059929c891765d854e8ccd1b09c2a31ba3e69025624",
+      "tokens": 672
+    },
+    {
+      "path": "tools/optimize/spec.md",
+      "sha256": "eaa2ee165e586f0edec451b2552dc7ff28ae77026348ee6d2a8204aa37816b9d",
+      "tokens": 879
+    },
+    {
+      "path": "tools/plot.md",
+      "sha256": "b3d8da9942cf90b2da2a39afb9b63a04b8d9e9d809ea5e6d1c0dc0aab152f810",
+      "tokens": 725
+    },
+    {
+      "path": "tools/present.md",
+      "sha256": "0c2448dd2c9ba6c171dd8e908d61fec21ecaa86d6b02d5563923bb8e6f3b1e00",
+      "tokens": 896
+    },
+    {
+      "path": "tools/present/animate.md",
+      "sha256": "49041ee2271d82faf8ef889c2fa600eac7572687a328a6bdd0cb2445609bc446",
+      "tokens": 681
+    },
+    {
+      "path": "tools/present/compare.md",
+      "sha256": "7c24256f10796fe0354c7287a11dadfac381983f1a0dc517979c861be47dc8f2",
+      "tokens": 708
+    },
+    {
+      "path": "tools/present/handoff.md",
+      "sha256": "a0fa3a806e800e5834a81c670697ad27ff5c21d053d449745d95c38af252e6b8",
+      "tokens": 603
+    },
+    {
+      "path": "tools/render.md",
+      "sha256": "438fb04f4b9dc0b953216c30a934dabcccd97c58d213dc22aefe00e21f19ec0a",
+      "tokens": 880
+    },
+    {
+      "path": "tools/report.md",
+      "sha256": "1e5eb463bd37c0096d1b4d42e6a4503a0d21ac911ca0bfe7230a2ef940c3807e",
+      "tokens": 529
+    },
+    {
+      "path": "tools/sensitivity.md",
+      "sha256": "698ec34dfaa573c0eb0bdf9c33fe911f55b9c88dd0b432e700a43fa7341f79da",
+      "tokens": 801
+    },
+    {
+      "path": "tools/sfr.md",
+      "sha256": "1f7e179ed4a7d3f41decee83263111afb4d6aa9db390c69edb907fe756178746",
+      "tokens": 773
+    },
+    {
+      "path": "tools/study.md",
+      "sha256": "4f969038e72156d535f5a8440017ccdb236b69a91c60b84d49336074841fde9e",
+      "tokens": 897
+    },
+    {
+      "path": "tools/study/recipe.md",
+      "sha256": "3e05728d6e9081e5c68a29bbe51e4ebb57cc00d20f2d6ca7a16ec3aca99241ce",
+      "tokens": 900
+    },
+    {
+      "path": "tools/summary.md",
+      "sha256": "ebe8609b3e1ca326d1b958ab6bb54c0a460d85664979c263c1b40822cfbc2a1d",
+      "tokens": 633
+    },
+    {
+      "path": "tools/sweep.md",
+      "sha256": "db802f69ba81533b64e689079d815c078bc7df40dba69730df15fbb57b0d7f38",
+      "tokens": 764
+    },
+    {
+      "path": "tools/tolerance.md",
+      "sha256": "f07dcbcdb81f51171c68680b9227fcc3c3556d847082b2f887b19d35841700d9",
+      "tokens": 882
+    },
+    {
+      "path": "tools/tolerance/compensation.md",
+      "sha256": "363117954c1b92090a8bbc0b435c0e5425d6940fb07fbe7f0a25748fcb38ded6",
+      "tokens": 866
+    },
+    {
+      "path": "tools/view.md",
+      "sha256": "731cbb608f82b7903247e69569ddede9e249ff6bc345ceebf5e7ffe28ad09142",
+      "tokens": 608
+    },
+    {
+      "path": "tools/zoom.md",
+      "sha256": "244d7702ddb6f3235495303e5c6401a763b51ac645e652167975ffcf72ddbb58",
+      "tokens": 898
+    },
+    {
+      "path": "workflows/lens-starting-point.md",
+      "sha256": "8c4674cbc2c4fb84f9225eaa4798dcf20d35bd54b7807964802648094fb6bde9",
+      "tokens": 897
+    },
+    {
+      "path": "workflows/lens-starting-point/brief.md",
+      "sha256": "f8b68c6d84f48cd2add572638722ec6dfc0a5336ffe79fc317fd84df2708e6fc",
+      "tokens": 829
+    },
+    {
+      "path": "workflows/lens-starting-point/example.md",
+      "sha256": "c23b47db715792932d18053340571cb6df7e298193306b18edbf7a8e688763fc",
+      "tokens": 855
+    },
+    {
+      "path": "workflows/lens-starting-point/reference-layout.md",
+      "sha256": "71e762c09dcbf366d25bedb3e717ba701b4ee07edabd1d5ff8249f98031aace5",
+      "tokens": 783
+    },
+    {
+      "path": "workflows/lens-starting-point/start-design.md",
+      "sha256": "3269e27f7e0f95d7ec95307383bcf8775c0687c98096d7880a39ca7d8155c6f2",
+      "tokens": 730
+    },
+    {
+      "path": "workflows/run-case.md",
+      "sha256": "6ad10fee049717f7ab93dc73ade74e2b14197ec34b8afd88712596865983fc31",
+      "tokens": 897
     }
   ]
 }

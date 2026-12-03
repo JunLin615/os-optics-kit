@@ -1,4 +1,4 @@
-"""``os-optics-kit``: one command for the tools, the case collection and the agent skills.
+"""``os-optics-kit``: one command for the tools, the case collection and the optical-design agent skill.
 
 Every subcommand is a module of this package with ``main(argv) -> int``; it is imported only when it runs, so
 ``os-optics-kit --help``, ``skills`` and ``cases list`` work without importing the engine.
@@ -34,7 +34,8 @@ def _engine_refusal(exc: BaseException) -> dict | None:
                        f"Upgrade with: {upgrade}",
             "requirement": requirement, "installed": installed, "upgrade": upgrade}
 
-# subcommand: (module, one-line summary). Keep in step with skills.json (each tool has a skill of the same name).
+# subcommand: (module, one-line summary). Keep in step with skills.json (each tool has a reference page
+# skills/optical-design/tools/<command>.md).
 COMMANDS: dict[str, tuple[str, str]] = {
     "summary": ("result_summary", "compact JSON summary of a run directory, with an exit code per outcome"),
     "edit": ("edit_project", "describe a Project's objects and apply edits by ID, atomically"),
@@ -76,7 +77,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "import-prescription": ("import_prescription", "convert a .zmx, .seq or .len prescription to a native Project"),
     "modulator": ("modulator", "generic SLM/DMD profiles and drive patterns (.npy + SHA-256) for MODULATOR devices"),
     "cases": ("cases", "list, show, copy and verify the engine-reproducible cases"),
-    "skills": ("skills", "list, show and install the vendor-neutral agent skills"),
+    "skills": ("skills", "show and install the vendor-neutral optical-design agent skill and its references"),
     "contrib": ("contrib", "prepare a case or tool contribution as a PR-ready patch or bundle"),
 }
 
@@ -86,8 +87,8 @@ def _usage() -> str:
     lines = [
         f"usage: os-optics-kit <command> [args]   (os-optics-kit {__version__})",
         "",
-        "Tools, cases and agent skills for OS Optics. 'os-optics-kit <command> --help' for details;",
-        "'os-optics-kit skills list' for the skill index an agent loads first.",
+        "Tools, cases and an agent skill for OS Optics. 'os-optics-kit <command> --help' for details;",
+        "'os-optics-kit skills show' prints the optical-design skill an agent reads first.",
         "",
         "commands:",
     ]

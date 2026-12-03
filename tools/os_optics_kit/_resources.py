@@ -1,4 +1,4 @@
-"""Locate the packaged data: skills, cases and their indexes.
+"""Locate the packaged data: the optical-design skill, the cases and their indexes.
 
 An installed wheel carries them under ``os_optics_kit/_data``; a source checkout (editable install, tests) reads them
 from the repository root.
@@ -15,8 +15,9 @@ _PACKAGE_DIR = Path(__file__).resolve().parent
 
 
 def data_root() -> Path:
-    """Directory holding ``skills/``, ``cases/``, ``skills.json``, ``cases.json`` and ``baseline.json``: the checkout
-    named by ``OS_OPTICS_KIT_ROOT`` when set, else the installed data, else the source checkout of this package."""
+    """Directory holding ``skills/optical-design/``, ``cases/``, ``skills.json``, ``cases.json`` and
+    ``baseline.json``: the checkout named by ``OS_OPTICS_KIT_ROOT`` when set, else the installed data, else the
+    source checkout of this package."""
     override = os.environ.get(ROOT_ENV)
     if override:
         return Path(override)
