@@ -155,8 +155,9 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
     `scripts/changed_cases.py`, `scripts/verified_tree.py`, `scripts/check_alignment.py`, `scripts/engine_gate.py`
     and `scripts/requirements-alignment.txt` (they select the engine and build the step's environment and catalog
     store), and `__init__.py`, `__main__.py`, `_version.py`, `cli.py` (the command's entry point and exit code),
-    `cases.py`, `case_taxonomy.py`, `_engine.py`, `_frontmatter.py`, `_resources.py` under `tools/os_optics_kit/`. A push to
-    `main` and the merge queue verify every case.
+    `cases.py`, `case_taxonomy.py`, `_engine.py`, `_frontmatter.py`, `_resources.py`, and `modulator_place.py`,
+    `modulator.py`, `workflow_common.py` (they regenerate the modulator pattern files a case binds) under
+    `tools/os_optics_kit/`. A push to `main` and the merge queue verify every case.
   - Once per tree (`scripts/verified_tree.py`): a run that verified every case with every case MATCH uploads the
     artifact `cases-verified-TREE` (TREE is `git rev-parse HEAD^{tree}` of the checked-out commit; for a pull
     request that is the merge commit, the tree `main` gets when the up-to-date pull request merges). Before

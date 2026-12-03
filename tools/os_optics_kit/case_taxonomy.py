@@ -154,6 +154,8 @@ TAGS: tuple[Tag, ...] = (
         ("tabulated-thin-lens", "Tabulated thin lens", "表格化薄透镜"),
         ("cylindrical-lens", "Cylindrical lens", "柱面透镜"),
         ("phase-mask", "Phase mask", "相位掩模"),
+        ("spatial-light-modulator", "Spatial light modulator", "空间光调制器"),
+        ("dmd", "Digital micromirror device", "数字微镜器件"),
     ))
     + _tags("application", (
         ("focusing", "Focusing", "聚焦"),
@@ -166,6 +168,7 @@ TAGS: tuple[Tag, ...] = (
         ("linear-optical-network", "Linear optical network", "线性光学网络"),
         ("rcwa", "RCWA", "RCWA"),
         ("full-aperture", "Full aperture", "全孔径"),
+        ("vortex-beam", "Vortex beam", "涡旋光束"),
     ))
     + _tags("external-tool", (
         ("scipy", "SciPy", "SciPy"),
