@@ -590,7 +590,7 @@ class VerifyOfflineTests(unittest.TestCase):
 
         active, peak, lock = [0], [0], threading.Lock()
 
-        def fake(name, out_dir, env, *, root=None, update_expected=False, overwrite=False):
+        def fake(name, out_dir, env, *, root=None, update_expected=False, overwrite=False, catalog=None):
             with lock:
                 active[0] += 1
                 peak[0] = max(peak[0], active[0])
