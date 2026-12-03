@@ -2,8 +2,9 @@
 
 os-optics-kit grows through pull requests on GitHub. Two commands prepare a contribution on your own device, so
 the agent you already work with can do the whole job: `os-optics-kit contrib case` turns a finished design into a
-case, `os-optics-kit contrib tool` turns a helper script into a kit command. Their skill pages are what the agent
-reads first:
+case, `os-optics-kit contrib tool` turns a helper script into a kit command. Their reference pages in the kit's
+agent skill (`contrib/contrib-case.md` and `contrib/contrib-tool.md` under `skills/optical-design/`) are what the
+agent reads first:
 
 ```sh
 os-optics-kit skills show contrib-case
@@ -68,13 +69,42 @@ A tool is a helper used beyond one design. It needs `main(argv) -> int` with an 
 `os_optics` inside the functions that use it.
 
 1. `os-optics-kit contrib tool my_helper.py --name my-helper --dry-run` copies it to
-   `tools/os_optics_kit/my_helper.py`, registers `os-optics-kit my-helper`, writes `skills/my-helper/SKILL.md`
-   from its `--help` and `tests/test_my_helper.py`, and runs those tests in a temporary clone.
-2. The agent completes the skill page (when not to use, outputs, a real example) and adds tests of the helper's
+   `tools/os_optics_kit/my_helper.py`, registers `os-optics-kit my-helper`, writes the reference page
+   `skills/optical-design/tools/my-helper.md` from `templates/reference.md` and its `--help`, adds a line for it
+   to `skills/optical-design/contributed.md` (linked from `commands.md`, so the entry reaches it; a full page
+   continues on `contributed-2.md`, ...), writes `tests/test_my_helper.py`, regenerates
+   `skills.json` and `tools/os_optics_kit/skill_history.json` (`os-optics-kit skills index --write`) and runs the
+   tests in a temporary clone.
+2. The agent completes the reference page (when not to use, outputs, a real example) and adds tests of the helper's
    behaviour under `tool/tests/`.
 3. `os-optics-kit contrib tool --refresh contrib-tool-my-helper` re-runs the tests and rebuilds the patch.
 
 Logic that belongs to one case stays in that case directory.
+
+## Contribute a reference page or a domain guide
+
+The kit installs as one agent skill, `optical-design`; `skills/optical-design/SKILL.md` is its entry and the only
+`SKILL.md`. A contribution never adds a second `SKILL.md`: it adds a reference page under the entry. A tool's page
+comes from `contrib tool` (above); a workflow goes to `workflows/<name>.md`; a domain guide, such as a guide to
+infrared design, goes to `guides/<name>.md`. For a domain guide, the agent:
+
+1. Copies `templates/reference.md` to `skills/optical-design/guides/<name>.md` and fills it: front matter `name`
+   (the file stem), `description` (at most 300 characters), `version`, `command: none` or the kit command the guide
+   centres on, `requires`, `kind: guide`; the seven sections When to use, When not to use, Inputs, Outputs, Minimal
+   example, Limits and Version; at most 900 tokens. Details go to subpages `guides/<name>/<page>.md`, at most 900
+   tokens each.
+2. Links the guide from a "Domain guides" section of `skills/optical-design/commands.md` (added before
+   "Contributed commands" when missing), one line in the page's form (page — command — use), and its subpages
+   from the guide, as backticked paths relative to the entry folder (`` `guides/<name>.md` ``,
+   `` `guides/<name>/<page>.md` ``). Every page must be reachable from `SKILL.md`. The entry `SKILL.md` has
+   little of its 900-token budget left: it gets a route row only for a guide that warrants one, and only while
+   it stays within budget (`skills index --check` measures it).
+3. Runs `os-optics-kit skills index --write`, then `os-optics-kit skills index --check`, and commits the pages with
+   `skills.json` and `tools/os_optics_kit/skill_history.json`.
+
+Work that was started as a separate skill, `skills/<name>/SKILL.md`, moves its pages to
+`skills/optical-design/guides/<name>.md` and `guides/<name>/` with `kind: guide`; `skills index --check` refuses a
+second `SKILL.md`. See [CONTRIBUTING.md](../CONTRIBUTING.md#add-a-reference-or-a-domain-guide).
 
 ## Submit
 

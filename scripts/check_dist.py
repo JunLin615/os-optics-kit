@@ -3,9 +3,11 @@
 python scripts/check_dist.py dist [--version 0.4.0]
 
 For every wheel and source archive in the directory: the version matches (default: tools/os_optics_kit/_version.py),
-the wheel carries the package, the skills, the cases, their indexes, the contributor templates and baseline.json, it declares the os-optics
-requirement of baseline.json, the source archive carries CHANGELOG.md, and no member is a run output, 3D scene, key, catalog release, file over 1 MiB or
-image over 400 KiB. Prints one compact JSON document; exit 0 when clean, 1 otherwise.
+the wheel carries the package, the skill, the cases, their indexes, the skill's install history, the contributor
+templates and baseline.json, and declares the os-optics requirement of baseline.json; the kit is one agent skill, so
+the wheel holds exactly one member named SKILL.md, its entry os_optics_kit/_data/skills/optical-design/SKILL.md; the
+source archive carries CHANGELOG.md and the skill's entry; no member is a run output, 3D scene, key, catalog release,
+file over 1 MiB or image over 400 KiB. Prints one compact JSON document; exit 0 when clean, 1 otherwise.
 """
 
 from __future__ import annotations
@@ -24,14 +26,18 @@ except ImportError:  # pragma: no cover - exercised by the command line
     import check_repo  # type: ignore[no-redef]
 
 ROOT = Path(__file__).resolve().parents[1]
+#: the entry of the kit's one agent skill: the only member named SKILL.md in the wheel
+WHEEL_SKILL = "os_optics_kit/_data/skills/optical-design/SKILL.md"
 WHEEL_REQUIRED = ("os_optics_kit/__init__.py", "os_optics_kit/__main__.py", "os_optics_kit/cli.py",
-                  "os_optics_kit/_version.py", "os_optics_kit/_resources.py", "os_optics_kit/_data/skills.json",
-                  "os_optics_kit/_data/cases.json", "os_optics_kit/_data/baseline.json",
-                  "os_optics_kit/_data/templates/CASE.md", "os_optics_kit/_data/templates/README.case.md",
-                  "os_optics_kit/_data/templates/SKILL.md")
+                  "os_optics_kit/_version.py", "os_optics_kit/_resources.py", "os_optics_kit/skill_history.json",
+                  "os_optics_kit/_data/skills.json", "os_optics_kit/_data/cases.json",
+                  "os_optics_kit/_data/baseline.json", WHEEL_SKILL, "os_optics_kit/_data/templates/CASE.md",
+                  "os_optics_kit/_data/templates/README.case.md", "os_optics_kit/_data/templates/reference.md")
 WHEEL_FORBIDDEN_TOP = ("tests/", "scripts/", ".github/", "docs/", "tools/")
 SDIST_REQUIRED = ("pyproject.toml", "LICENSE", "README.md", "CHANGELOG.md", "baseline.json",
-                  "tools/os_optics_kit/cli.py", "templates/CASE.md", "scripts/check_repo.py")
+                  "tools/os_optics_kit/cli.py", "tools/os_optics_kit/skill_history.json",
+                  "skills/optical-design/SKILL.md", "templates/CASE.md", "templates/reference.md",
+                  "scripts/check_repo.py")
 
 
 def member_problems(name: str, size: int) -> list[str]:
@@ -66,8 +72,10 @@ def check_wheel(path: Path, version: str, requirement: str | None) -> list[str]:
         for required in WHEEL_REQUIRED:
             if required not in names:
                 problems.append(f"missing {required}")
-        if not any(name.startswith("os_optics_kit/_data/skills/") and name.endswith("/SKILL.md") for name in names):
-            problems.append("no skills/<name>/SKILL.md under os_optics_kit/_data")
+        skill_files = sorted(name for name in names if PurePosixPath(name).name == "SKILL.md")
+        if skill_files and skill_files != [WHEEL_SKILL]:
+            problems.append(f"members named SKILL.md: {', '.join(skill_files)}; the kit is one skill and ships "
+                            f"exactly one, {WHEEL_SKILL}")
         metadata_name = f"os_optics_kit-{version}.dist-info/METADATA"
         if metadata_name not in names:
             problems.append(f"missing {metadata_name} (wheel version differs from {version}?)")

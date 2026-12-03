@@ -91,8 +91,8 @@ def split_list(value: str | None) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------------- templates
-# The contributor templates are the files templates/CASE.md, templates/README.case.md and templates/SKILL.md: of the
-# kit checkout being patched, else of the installed package (os_optics_kit/_data/templates). They are ``{{key}}``
+# The contributor templates are the files templates/CASE.md, templates/README.case.md and templates/reference.md: of
+# the kit checkout being patched, else of the installed package (os_optics_kit/_data/templates). They are ``{{key}}``
 # templates; HTML comments in them are guidance for people filling them by hand and are dropped when filled.
 
 COMMENT_RE = re.compile(r"[ \t]*<!--.*?-->[ \t]*\n?", re.S)

@@ -21,6 +21,25 @@ out in a file (outside `tests/`, `scripts/` and `CHANGELOG.md`) differs from `en
 A kit release supports one engine minor series. When a new engine minor is released, a reviewed pull request moves
 the range, the verified version and, if the cases need it, the catalog snapshot; then the kit gets a new release.
 
+### Development and release tracks
+
+Development and release are separate tracks.
+
+- **Development** aligns GitHub `main` with `main`. Kit, Engine and, for the workflows that use it, Lens
+  (`os-optics-lens`) are built from their `origin/main` source in isolated environments. The CI job "Development
+  mains" does exactly that on every pull request, push to `main` and merge group: the Kit tree under test, Engine
+  `main` and Lens `main`, each built as a wheel into one new environment, run the lens starting-point workflow,
+  independent of the engine gate, PyPI, tags and the catalog service ([In CI](#in-ci)). The CI engine job builds
+  Engine `main` for ordinary pull requests; a change to the verified Engine or catalog baseline uses the published
+  Engine instead. When catalog data is needed, a development check uses a catalog fixture from the Engine checkout or the pinned
+  snapshot of `baseline.json` (below). A development check never pins or downgrades a package to a published PyPI
+  version to pass, and never takes the live online catalog as its acceptance baseline.
+- **Release**: the PyPI packages, the official website and the online catalog form their own coordinated release
+  and deployment track, run by the maintainers. `os-optics-lens` 0.1.0 is on PyPI as its own release; the Kit does
+  not depend on it. The runner's PyPI modes (the verified engine, `--engine VERSION`, `--engine latest`), the
+  release-baseline path of CI and the scheduled release candidate check published packages for that track; see
+  [Merge features and publish a release](#merge-features-and-publish-a-release).
+
 ## Deterministic catalog snapshot
 
 Cases and catalog tests never use "whatever release is current". The runner prepares the snapshot in
@@ -137,6 +156,28 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
 
 ## In CI
 
+- **Development mains** (job `development-mains` of `.github/workflows/ci.yml`, check "Development mains (Kit,
+  Engine and Lens built from source)") runs on every pull request, push to `main` and merge group, with no condition.
+  It checks out the Kit tree under test (on a pull request GitHub's merge commit of the pull request into `main`; on a
+  push the `main` commit), `JunLin615/os-optics` `main` and `JunLin615/os-optics-lens` `main`, builds each as a wheel
+  (`python -m build --wheel`) and installs the three wheel files together into one new environment; only third-party
+  dependencies come from the package index. It never reads the engine gate or `baseline.json`'s engine selection,
+  never installs an OpenSci package from PyPI and uses no tag or release. `scripts/mains_provenance.py` then records
+  the three commit SHAs (and, for a merge commit, its base and pull-request-head parents) with each wheel's file name,
+  version and SHA-256 in the job summary and `run-mains/sources.json`, and fails unless each of the three
+  distributions in the environment was installed from that very wheel (PEP 610 `direct_url.json`: the `file://` URL
+  and the SHA-256). The environment then runs `scripts/lens_workflow_smoke.py`, the complete worked example of
+  `workflows/lens-starting-point.md` (20 commands of `os-optics-lens`, `os-optics` and `os-optics-kit`), with an
+  empty catalog store, `OPENSCI_CATALOG_CHECK_INTERVAL=0` and a catalog service URL nothing listens on
+  (`http://127.0.0.1:9`), and fails when the store is no longer empty afterwards, so the example can neither use nor
+  fetch the online catalog. The smoke fails, naming the fact, when a command fails or a fact tied to a fixed record
+  revision moves: the chosen record is no longer listed, or its native Project SHA-256, its paraxial EFL, its focus
+  target (no longer `MET`) or the reference record's revision or publication changed. Facts that depend on the
+  collection, such as the snapshot, search totals and a record's rank, are only reported as drift. Then
+  `tests/test_lens_workflow.py` runs in the same environment with `OS_OPTICS_KIT_REQUIRE_LENS=1`. The artifact
+  `development-mains` keeps `run-mains/` (`sources.json`, `lens-workflow.json`, `lens-workflow/` with every
+  command's output and `transcript.jsonl`, the test report), also when a step fails. The release-baseline engine
+  job does not install Lens.
 - **CI** (`.github/workflows/ci.yml`) checks ordinary Kit pull requests, merge groups and pushes against a wheel built from Engine `main`. Each run checks out Engine once, uses that checkout's fixtures and records the commit and wheel digest. This also applies when a compatible Engine is already on PyPI.
   A change to the verified Engine or catalog baseline selects the published Engine and its release-tag fixtures for the full check.
   Both paths run the full Engine job, including the catalog, case, browser and presentation checks. The job installs the
@@ -203,7 +244,7 @@ A Kit release supports one Engine minor. Feature PRs can merge into both reposit
 | --- | --- | --- |
 | Engine requirement | `pyproject.toml` (the `os-optics` dependency), `tools/os_optics_kit/_engine.py` (`ENGINE_REQUIREMENT`), `baseline.json` (`engine.requirement`, `engine.verified_version`) | `check_repo.py` (`baseline`) |
 | Kit version | `tools/os_optics_kit/_version.py`, `baseline.json` `kit_version`, a new `CHANGELOG.md` section, `cases.json` and `skills.json` (`cases index --write`, `skills index --write`) | `check_repo.py` (`baseline`, `changelog`), `cases index --check`, `skills index --check` |
-| Skill pages | the `requires:` line of every skill that needs the engine, and `templates/SKILL.md` | `skills index --check`, `check_repo.py` (`ranges`) |
+| Skill references | the `requires:` line of every reference page under `skills/optical-design/` that needs the engine, and `templates/reference.md` | `skills index --check`, `check_repo.py` (`ranges`) |
 | Ranges written out | recovery messages, docstrings, guides, the engine line of the case requirement files | `check_repo.py` (`ranges`) |
 | Exact pins | documents and case requirement files that pin `os-optics==` or `os-optics-kit==` | `check_repo.py` (`pins`) |
 | Cases | each case's `CASE.md` (`engine`, the baseline sentence), `expected.json`, the verified-with lines of its READMEs, recorded data that names the engine build, images whose outcome changed | `cases verify --all` |

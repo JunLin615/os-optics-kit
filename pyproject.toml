@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "os-optics-kit"
 dynamic = ["version"]
-description = "Tools, engine-reproducible cases and vendor-neutral agent skills for OS Optics (os-optics)."
+description = "Tools, engine-reproducible cases and the vendor-neutral optical-design agent skill for OS Optics (os-optics)."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "OpenSci" }]
-keywords = ["optics", "optical design", "os-optics", "agent skills", "parameter sweep", "tolerance analysis"]
+keywords = ["optics", "optical design", "os-optics", "agent skill", "parameter sweep", "tolerance analysis"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Science/Research",

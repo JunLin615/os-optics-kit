@@ -1,11 +1,16 @@
-"""``os-optics-kit contrib tool``: package a helper script as a kit command with its skill page and tests.
+"""``os-optics-kit contrib tool``: package a helper script as a kit command with its reference page and tests.
 
 HELPER.py must define ``main(argv) -> int`` (argparse ``--help`` included). It becomes
-``tools/os_optics_kit/MODULE.py`` and ``os-optics-kit COMMAND``, with ``skills/NAME/SKILL.md`` (from its ``--help``)
-and ``tests/test_MODULE.py`` (import, registration, ``--help`` with and without the engine, doctests). The tests run
-in a temporary clone of your kit checkout before the patch is written. Edit the bundle's SKILL.md and tests, then
-``--refresh BUNDLE`` re-runs them and rebuilds the patch. ``--open-pr`` opens the pull request with your own ``gh``
-login; ``--dry-run`` stays on this device.
+``tools/os_optics_kit/MODULE.py`` and ``os-optics-kit COMMAND``, with the reference page
+``skills/optical-design/tools/NAME.md`` (from templates/reference.md and its ``--help``), a line for it in
+``skills/optical-design/contributed.md`` (linked from commands.md, so the skill's entry reaches it; a full page
+links a next one, contributed-2.md, ...) and ``tests/test_MODULE.py`` (import, registration, ``--help`` with and
+without the engine, doctests). The kit stays one skill: the page is a reference under the optical-design entry,
+never a second SKILL.md. The tests and ``skills index --write`` (skills.json and the install history) run in a
+temporary clone of your kit checkout before the patch is written. The bundle mirrors the repository paths under
+BUNDLE/tool/; edit its reference page, route line and tests, then ``--refresh BUNDLE`` re-runs the checks and
+rebuilds the patch (on the checkout's current route pages, keeping your line). ``--open-pr`` opens the pull request
+with your own ``gh`` login; ``--dry-run`` stays on this device.
 
 Exit codes: 0 bundle ready (or PR opened), 1 a check or the generated tests failed, 4 usage error or refusal (JSON
 with status ERROR on stdout).
@@ -19,6 +24,7 @@ import re
 import shutil
 import sys
 import tempfile
+import textwrap
 from pathlib import Path
 
 from .. import _frontmatter as fm
@@ -32,6 +38,25 @@ REQUIRED_SECTIONS = list(kit_skills.SECTIONS)
 RESERVED_MODULES = {"cli", "contrib", "skills", "cases", "_resources", "_version", "_engine", "_frontmatter",
                     "__init__", "__main__"}
 KINDS = set(kit_skills.KINDS)
+#: the contributor template of a reference page (templates/reference.md)
+TEMPLATE = Path(kit_skills.TEMPLATE).name
+ENTRY_DIR = kit_skills.ENTRY_DIR
+TOOLS_AREA = kit_skills.AREAS["tool"]
+#: the entry-root page that lists every command; its last section links the contributed-commands pages
+COMMANDS_FILE = "commands.md"
+COMMANDS_PAGE = f"{ENTRY_DIR}/{COMMANDS_FILE}"
+CONTRIBUTED_HEADING = "## Contributed commands"
+#: the entry-root pages that hold one route line per contributed tool: contributed.md, then contributed-2.md, ...
+#: (each page links the next from its last line, so the chain is reachable from SKILL.md through commands.md)
+CONTRIBUTED_FILE = "contributed.md"
+CONTRIBUTED_HEADER = ("# optical-design: contributed commands\n\nCommands added with `contrib tool`, one line each: "
+                      "page — command — use. Read the page before its command.\n")
+#: the note of a contributed-commands page without lines (the shipped contributed.md); the first line replaces it
+CONTRIBUTED_EMPTY = "No contributed commands yet."
+#: the commands.md line that links the first contributed-commands page
+CONTRIBUTED_LINK = f"Commands added with `contrib tool`: `{CONTRIBUTED_FILE}`."
+NEXT_PAGE = "More contributed commands: `{page}`."
+HISTORY = f"tools/os_optics_kit/{kit_skills.HISTORY_FILE}"
 
 
 class _Parser(argparse.ArgumentParser):
@@ -43,7 +68,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="os-optics-kit contrib tool", description=__doc__,
                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("helper", nargs="?", help="the helper script (defines main(argv) -> int)")
-    parser.add_argument("--name", help="skill name, kebab-case (skills/NAME); also the command unless --command")
+    parser.add_argument("--name", help="reference name, kebab-case (skills/optical-design/tools/NAME.md); also the "
+                                       "command unless --command")
     parser.add_argument("--command", help="os-optics-kit subcommand (default: NAME)")
     parser.add_argument("--module", help="module name under os_optics_kit (default: from the file name)")
     parser.add_argument("--description", help="what it does and when to use it, at most 300 characters "
@@ -150,7 +176,7 @@ def inputs_text(help_text: str) -> str:
 
 def skill_values(name: str, command: str, description: str, facts: dict, requires: str, requirement: str,
                  kit_version: str) -> dict[str, str]:
-    """Values of the ``{{key}}`` placeholders of templates/SKILL.md (``inputs`` is added from ``--help``)."""
+    """Values of the ``{{key}}`` placeholders of templates/reference.md (``inputs`` is added from ``--help``)."""
     return {
         "name": name, "description": description, "kind": "tool",
         "command": f"os-optics-kit {command}", "requires": requires, "kit_version": kit_version,
@@ -166,14 +192,198 @@ def skill_values(name: str, command: str, description: str, facts: dict, require
 # -------------------------------------------------------------------------------------------------- checkout
 
 def virtual_checkout(workdir: Path) -> C.Clone:
-    """Without a kit checkout: a copy of the installed package, to register and test the helper (no patch)."""
+    """Without a kit checkout: a copy of the installed package, to register and test the helper (no patch), with the
+    installed skill's route pages (commands.md and the contributed-commands pages, when there are any) for the new
+    route line."""
     import os_optics_kit
     root = workdir / "kit"
     shutil.copytree(Path(os_optics_kit.__file__).resolve().parent, root / "tools" / "os_optics_kit",
                     ignore=shutil.ignore_patterns("__pycache__", "_data"))
     (root / "tests").mkdir()
-    (root / "skills").mkdir()
+    (root / ENTRY_DIR / TOOLS_AREA).mkdir(parents=True)
+    try:
+        from .._resources import data_root
+        installed = read_route_pages(data_root() / ENTRY_DIR)
+    except FileNotFoundError:
+        installed = {}
+    for page, text in installed.items():
+        C.write_text(root / ENTRY_DIR / page, text)
     return C.Clone(path=root, base="", branch="", identity=("", ""))
+
+
+def reference_path(name: str) -> str:
+    """The repository path of tool ``name``'s reference page."""
+    return f"{ENTRY_DIR}/{TOOLS_AREA}/{name}.md"
+
+
+def existing_references(repo: Path | None, base: str | None) -> set[str]:
+    """Reference names (file stems of ``<area>/<name>.md`` in any area) of the checkout at ``base``, else of the
+    installed skill's index (empty when it cannot be read)."""
+    if repo is not None and base:
+        listed = C.run(["git", "-C", str(repo), "ls-tree", "-r", "--name-only", base, "--", ENTRY_DIR])
+        names = set()
+        for line in listed.stdout.decode("utf-8", "replace").splitlines():
+            parts = line[len(ENTRY_DIR) + 1:].split("/")
+            if len(parts) == 2 and parts[0] in kit_skills.AREA_KINDS and parts[1].endswith(".md"):
+                names.add(parts[1][:-3])
+        return names
+    try:
+        return set(kit_skills.reference_names(kit_skills.load_index()))
+    except (kit_skills.SkillsError, OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
+def route_line(name: str, command: str, summary: str) -> str:
+    """The route line of a contributed tool, in the form of commands.md: page — command — use (wrapped at 120)."""
+    line = f"- `{TOOLS_AREA}/{name}.md` — `{command}` — {summary.rstrip('.')}."
+    return "\n".join(textwrap.wrap(line, width=118, subsequent_indent="  ", break_long_words=False,
+                                   break_on_hyphens=False))
+
+
+def contributed_page(number: int) -> str:
+    """The entry-relative name of contributed-commands page ``number`` (1: contributed.md, 2: contributed-2.md)."""
+    return CONTRIBUTED_FILE if number == 1 else f"contributed-{number}.md"
+
+
+def read_route_pages(entry: Path) -> dict[str, str]:
+    """Entry-relative name -> text of the route pages in the skill folder ``entry``: commands.md and the
+    contributed-commands pages (contributed.md, contributed-2.md, ... while each exists)."""
+    pages = {}
+    if (entry / COMMANDS_FILE).is_file():
+        pages[COMMANDS_FILE] = (entry / COMMANDS_FILE).read_text(encoding="utf-8")
+    number = 1
+    while (entry / contributed_page(number)).is_file():
+        pages[contributed_page(number)] = (entry / contributed_page(number)).read_text(encoding="utf-8")
+        number += 1
+    return pages
+
+
+def bundled_route_pages(entry: Path) -> dict[str, str]:
+    """The route pages a bundle holds under ``entry`` (only the ones its contribution changed, so the chain may
+    start at any page), in page order."""
+    found = [p.name for p in entry.glob("*.md") if p.is_file() and is_route_page(p.name)] if entry.is_dir() else []
+    return {page: (entry / page).read_text(encoding="utf-8") for page in sorted(found, key=_page_order)}
+
+
+CONTRIBUTED_RE = re.compile(r"contributed(?:-([2-9]|[1-9][0-9]+))?\.md")
+
+
+def is_route_page(page: str) -> bool:
+    """commands.md or a contributed-commands page (contributed.md, contributed-N.md for N >= 2)."""
+    return page == COMMANDS_FILE or CONTRIBUTED_RE.fullmatch(page) is not None
+
+
+def _page_order(page: str) -> int:
+    """Sort key of route pages: commands.md (0), then the contributed-commands chain in order (1, 2, ...)."""
+    match = CONTRIBUTED_RE.fullmatch(page)
+    return int(match.group(1) or 1) if match else 0
+
+
+def _chain(pages: dict[str, str]) -> list[str]:
+    chain: list[str] = []
+    while contributed_page(len(chain) + 1) in pages:
+        chain.append(contributed_page(len(chain) + 1))
+    return chain
+
+
+def _route_span(text: str, name: str) -> tuple[int, int] | None:
+    """Line indexes ``(start, end)`` of the route line linking ``tools/NAME.md`` with its continuation lines."""
+    token = f"`{TOOLS_AREA}/{name}.md`"
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if token in line:
+            start = index
+            while start > 0 and lines[start].startswith("  "):
+                start -= 1
+            end = index + 1
+            while end < len(lines) and lines[end].startswith("  "):
+                end += 1
+            return start, end
+    return None
+
+
+def route_block(pages: dict[str, str], name: str) -> str | None:
+    """The route line (with its continuation lines) that links ``tools/NAME.md`` on any of ``pages``, else None."""
+    for text in pages.values():
+        span = _route_span(text, name)
+        if span is not None:
+            return "\n".join(text.split("\n")[span[0]:span[1]])
+    return None
+
+
+def _append_line(text: str, block: str) -> str:
+    """``text`` with ``block`` as the last item of its list (the empty-page note dropped)."""
+    lines = [line for line in text.rstrip("\n").split("\n") if line.strip() != CONTRIBUTED_EMPTY]
+    while lines and not lines[-1].strip():
+        lines.pop()
+    gap = [] if lines and lines[-1].startswith(("- ", "  ")) else [""]
+    return "\n".join(lines + gap + block.split("\n")) + "\n"
+
+
+def _append_paragraph(text: str, paragraph: str) -> str:
+    return text.rstrip("\n") + "\n\n" + paragraph + "\n"
+
+
+def link_contributed(text: str) -> str:
+    """commands.md ``text`` whose "Contributed commands" section (created at the end when missing) links
+    contributed.md; unchanged when the page already links it."""
+    if f"`{CONTRIBUTED_FILE}`" in text:
+        return text
+    lines = text.rstrip("\n").split("\n")
+    if CONTRIBUTED_HEADING not in lines:
+        return "\n".join(lines + ["", CONTRIBUTED_HEADING, "", CONTRIBUTED_LINK]) + "\n"
+    start = lines.index(CONTRIBUTED_HEADING)
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    rest = lines[end:]
+    while rest and not rest[0].strip():
+        rest.pop(0)
+    return "\n".join(lines[:end] + ["", CONTRIBUTED_LINK] + ([""] + rest if rest else [])) + "\n"
+
+
+def add_route(pages: dict[str, str], name: str, line: str, *,
+              budget: int = kit_skills.PAGE_BUDGET) -> dict[str, str]:
+    """The route pages (entry-relative name -> new text) that change when tool ``name``'s ``line`` is added.
+
+    ``pages`` are commands.md and the contributed-commands chain (``read_route_pages``). The line goes to the last
+    page of the chain. When it would leave that page no room for the link to a next page within ``budget`` tokens
+    (``ceil(characters/4)``, measured on the exact text), the last page instead links a new page
+    ``contributed-N.md`` from its last line, and the line goes there under the same header. Without
+    contributed.md, the chain starts and commands.md links it. Idempotent: when any of ``pages`` already links
+    ``tools/NAME.md``, nothing changes (``{}``)."""
+    if any(f"`{TOOLS_AREA}/{name}.md`" in text for text in pages.values()):
+        return {}
+    changed: dict[str, str] = {}
+    chain = _chain(pages)
+    if chain:
+        last, text = chain[-1], pages[chain[-1]]
+    else:
+        last, text = CONTRIBUTED_FILE, CONTRIBUTED_HEADER
+        chain = [last]
+        if COMMANDS_FILE in pages and link_contributed(pages[COMMANDS_FILE]) != pages[COMMANDS_FILE]:
+            changed[COMMANDS_FILE] = link_contributed(pages[COMMANDS_FILE])
+    following = contributed_page(len(chain) + 1)
+    link = NEXT_PAGE.format(page=following)
+    appended = _append_line(text, line)
+    if fm.token_estimate(_append_paragraph(appended, link)) <= budget:
+        changed[last] = appended
+    else:
+        changed[last] = _append_paragraph(text, link)
+        changed[following] = _append_line(CONTRIBUTED_HEADER, line)
+    return changed
+
+
+def place_route(pages: dict[str, str], name: str, line: str) -> dict[str, str]:
+    """The route pages that change so that tool ``name``'s route reads ``line``: an existing line for
+    ``tools/NAME.md`` (with its continuation lines) is replaced in place, else ``add_route``."""
+    for page, text in pages.items():
+        span = _route_span(text, name)
+        if span is not None:
+            lines = text.split("\n")
+            updated = "\n".join(lines[:span[0]] + line.split("\n") + lines[span[1]:])
+            return {} if updated == text else {page: updated}
+    return add_route(pages, name, line)
 
 
 def help_text(clone: C.Clone, command: str, *, without_engine: bool = False):
@@ -186,34 +396,36 @@ def help_text(clone: C.Clone, command: str, *, without_engine: bool = False):
 def fit_help(text: str, render) -> str:
     """The full ``--help`` when the skill page stays within its budget, else its usage paragraph."""
     full = text.strip()
-    if fm.token_estimate(render(full)) <= fm.BUDGETS["SKILL.md"]:
+    if fm.token_estimate(render(full)) <= kit_skills.PAGE_BUDGET:
         return full
     return re.split(r"\n\s*\n", full, maxsplit=1)[0]
 
 
-def validate_skill(path: Path, name: str, command: str) -> list[str]:
-    text = path.read_text(encoding="utf-8")
+def validate_skill(path: Path, name: str, command: str, *, kind: str = "tool") -> list[str]:
+    """Problems of the reference page at ``path`` for reference ``name`` of command ``os-optics-kit COMMAND``: the
+    skill's own page check (``skills.check_reference``: front matter, sections, kind of the area, budget, LF, UTF-8,
+    vendor-neutral), the expected file name and command, and no unfilled placeholder. Links and reachability are
+    checked by ``skills index --write`` in the clone, against the clone's own CLI."""
+    path = Path(path)
+    label = f"{kit_skills.AREAS.get(kind, kind)}/{path.name}"
+    expected = f"os-optics-kit {command}"
+    _reference, found = kit_skills.check_reference(path, area_kind=kind)
+    # the new command is registered in the clone's cli.py only, not in the CLI running this check
+    new_command = f"{label}: command {expected!r} must be 'none' or "
+    problems = [p for p in found if not p.startswith(new_command)]
+    if path.stem != name:
+        problems.append(f"{label}: the page of reference {name!r} is {name}.md")
+    if not path.is_file():
+        return problems
+    text = path.read_bytes().decode("utf-8", "replace")
     try:
-        front, body = fm.split(text)
-    except fm.FrontMatterError as exc:
-        return [f"SKILL.md: {exc}"]
-    problems = [f"SKILL.md: front matter key '{key}' missing or empty" for key in REQUIRED_KEYS if not front.get(key)]
-    if front.get("name") and front["name"] != name:
-        problems.append(f"SKILL.md: name is {front['name']!r}, the directory is {name!r}")
-    if front.get("command") and front["command"] != f"os-optics-kit {command}":
-        problems.append(f"SKILL.md: command is {front['command']!r}, expected 'os-optics-kit {command}'")
-    if len(front.get("description", "")) > 300:
-        problems.append("SKILL.md: description longer than 300 characters")
-    if front.get("kind") and front["kind"] not in KINDS:
-        problems.append(f"SKILL.md: kind {front['kind']!r} is not one of {', '.join(sorted(KINDS))}")
-    if front.get("version") and not re.match(r"^\d+\.\d+\.\d+$", front["version"]):
-        problems.append("SKILL.md: version is not semver (MAJOR.MINOR.PATCH)")
-    problems += [f"SKILL.md: {p}" for p in fm.check_sections(body, REQUIRED_SECTIONS)]
-    tokens = fm.token_estimate(text)
-    if tokens > fm.BUDGETS["SKILL.md"]:
-        problems.append(f"SKILL.md: about {tokens} tokens, budget {fm.BUDGETS['SKILL.md']} ({fm.TOKEN_ESTIMATE})")
+        front, _body = fm.split(text)
+    except fm.FrontMatterError:
+        return problems
+    if front.get("command") and front["command"] != expected:
+        problems.append(f"{label}: command is {front['command']!r}, expected {expected!r}")
     if C.PLACEHOLDER_RE.search(text):
-        problems.append("SKILL.md: unfilled {{...}} placeholder")
+        problems.append(f"{label}: unfilled {{{{...}}}} placeholder")
     return problems
 
 
@@ -247,7 +459,10 @@ def contribute_tool(args) -> dict:
         if not args.helper or not args.name:
             raise C.ContribError("USAGE", "HELPER.py and --name are required (or --refresh BUNDLE)",
                                  hint="os-optics-kit contrib tool my_helper.py --name my-helper --dry-run")
-        name = C.check_name(args.name, what="skill name")
+        name = C.check_name(args.name, what="reference name")
+        if name == kit_skills.ENTRY_NAME:
+            raise C.ContribError("NAME_INVALID", f"{name!r} is the skill's own name; a reference needs another",
+                                 hint="pass --name COMMAND")
         command = C.check_name(args.command or name, what="command")
         helper_path = Path(args.helper)
         module = args.module or helper_path.stem.lower().replace("-", "_")
@@ -258,19 +473,30 @@ def contribute_tool(args) -> dict:
         C.check_bundle_target(out, "tool", name, force=args.force)
     if not helper_path.is_file() or helper_path.suffix != ".py":
         raise C.ContribError("HELPER_MISSING", f"{helper_path} is not a Python file")
-    if name != command:
-        warnings.append(f"NAME_DIFFERS_FROM_COMMAND: the kit names each tool's skill after its command ({command})")
 
     repo = C.resolve_repo(args.repo)
     base = C.resolve_base(repo, args.base or (previous or {}).get("base_commit")) if repo else None
-    if repo is not None:
-        for rel in (f"tools/os_optics_kit/{module}.py", f"skills/{name}", f"tests/test_{module}.py"):
+    page_rel = reference_path(name)
+    if repo is not None and base is not None:
+        if C.run(["git", "-C", str(repo), "cat-file", "-e", f"{base}:{ENTRY_DIR}/{kit_skills.SKILL_FILE}"]).returncode:
+            raise C.ContribError("REPO_OUTDATED", f"the checkout at {base[:12]} has no {ENTRY_DIR}/"
+                                 f"{kit_skills.SKILL_FILE}: it predates the kit's single optical-design skill",
+                                 hint="update the checkout (git pull) or pass --base with a newer commit")
+        for rel in (f"tools/os_optics_kit/{module}.py", f"tests/test_{module}.py"):
             if C.run(["git", "-C", str(repo), "cat-file", "-e", f"{base}:{rel}"]).returncode == 0:
                 raise C.ContribError("TOOL_EXISTS", f"{rel} already exists in the kit",
                                      hint="choose another --name / --module")
+    if not args.refresh and name in existing_references(repo, base):
+        raise C.ContribError("TOOL_EXISTS", f"the optical-design skill already has a reference named {name!r}",
+                             hint="choose another --name (reference names are unique across tools/, workflows/, "
+                                  "contrib/ and guides/)")
     if command in C.kit_commands(repo):
         raise C.ContribError("COMMAND_EXISTS", f"os-optics-kit already has a {command!r} command",
                              hint="choose another --command")
+    if name != command:
+        raise C.ContribError("NAME_DIFFERS_FROM_COMMAND", f"a tool's reference page is {TOOLS_AREA}/COMMAND.md: "
+                             f"--name {name!r} differs from the command {command!r}",
+                             hint="leave out --command, or pass the same value as --name")
 
     workdir = Path(tempfile.mkdtemp(prefix="os-optics-kit-contrib-"))
     try:
@@ -290,8 +516,18 @@ def contribute_tool(args) -> dict:
         requirement = (baseline.get("engine") or {}).get("requirement") or ENGINE_REQUIREMENT
         requires = f"os-optics{requirement}" if facts["engine"] else "none"
 
+        bundled_page = out / "tool" / page_rel
+        if args.refresh and not bundled_page.is_file():
+            legacy_page = out / "tool" / "skills" / name / kit_skills.SKILL_FILE
+            if not legacy_page.is_file():
+                raise C.ContribError("BUNDLE_INVALID", f"{out} has no tool/{page_rel}")
+            # a bundle of kit <= 0.6.0 kept the page as skills/NAME/SKILL.md: move it to the reference path
+            bundled_page.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(legacy_page, bundled_page)
+            warnings.append(f"BUNDLE_LAYOUT_MIGRATED: tool/skills/{name}/{kit_skills.SKILL_FILE} is now "
+                            f"tool/{page_rel}")
         if args.refresh:
-            skill_front, _ = fm.split((out / "tool" / "skills" / name / "SKILL.md").read_text("utf-8"))
+            skill_front, _ = fm.split(bundled_page.read_text("utf-8"))
             description = skill_front.get("description", "")
         else:
             description = re.sub(r"\s+", " ", args.description or first_sentence(facts["docstring"])).strip()
@@ -314,14 +550,15 @@ def contribute_tool(args) -> dict:
                                  hint="import os_optics inside the functions that use it, not at module level",
                                  exit_code=C.EXIT_VERIFICATION)
 
-        skill_path = clone.path / "skills" / name / "SKILL.md"
+        skill_path = clone.path / page_rel
+        pages_rel = f"{ENTRY_DIR}/{TOOLS_AREA}/{name}"
         test_path = clone.path / "tests" / f"test_{module}.py"
         if args.refresh:
-            C.write_text(skill_path, (out / "tool" / "skills" / name / "SKILL.md").read_text(encoding="utf-8"))
-            extra = out / "tool" / "skills" / name
-            for item in extra.rglob("*"):
-                if item.is_file() and item.name != "SKILL.md":
-                    target = skill_path.parent / item.relative_to(extra)
+            C.write_text(skill_path, bundled_page.read_text(encoding="utf-8"))
+            extra = out / "tool" / pages_rel  # the reference's own subpages, tools/NAME/PAGE.md
+            for item in (sorted(extra.rglob("*")) if extra.is_dir() else []):
+                if item.is_file():
+                    target = clone.path / pages_rel / item.relative_to(extra)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(item, target)
             C.write_text(test_path, (out / "tool" / "tests" / f"test_{module}.py").read_text(encoding="utf-8"))
@@ -330,38 +567,66 @@ def contribute_tool(args) -> dict:
                                   C.kit_version_of(clone.path))
 
             def render(help_text: str) -> str:
-                return C.render_template(repo, "SKILL.md", {**values, "inputs": inputs_text(help_text)}, [])
+                return C.render_template(repo, TEMPLATE, {**values, "inputs": inputs_text(help_text)}, [])
 
             values["inputs"] = inputs_text(fit_help(shown.stdout.decode("utf-8", "replace"), render))
-            C.write_text(skill_path, C.render_template(repo, "SKILL.md", values, warnings))
+            C.write_text(skill_path, C.render_template(repo, TEMPLATE, values, warnings))
             C.write_text(test_path, T.TOOL_TEST_PY.format(command=command, module=module,
                                                           class_name=class_name(module)))
+        # the route line: start from the clone's own route pages (never the bundle's copies, which may predate
+        # the base); --refresh keeps the bundle's (possibly edited) line for this tool, in place or appended
+        entry = clone.path / ENTRY_DIR
+        route_pages = read_route_pages(entry)
+        line = route_line(name, command, summary)
+        bundled_line = route_block(bundled_route_pages(out / "tool" / ENTRY_DIR), name) if args.refresh else None
+        routes: dict[str, str] = {}
+        if COMMANDS_FILE not in route_pages and CONTRIBUTED_FILE not in route_pages:
+            warnings.append(f"NO_COMMANDS_PAGE: no {COMMANDS_PAGE} to link the page from; link `{TOOLS_AREA}/"
+                            f"{name}.md` from {ENTRY_DIR}/{CONTRIBUTED_FILE} in a kit checkout")
+        elif bundled_line is not None:
+            routes = place_route(route_pages, name, bundled_line)
+        else:
+            routes = add_route(route_pages, name, line)
+        for route_page, text in routes.items():
+            C.write_text(entry / route_page, text)
+        routes_rel = [f"{ENTRY_DIR}/{route_page}" for route_page in sorted(routes, key=_page_order)]
+        listed_in = next((f"{ENTRY_DIR}/{route_page}" for route_page, text in read_route_pages(entry).items()
+                          if _route_span(text, name) is not None), None)
 
         problems = validate_skill(skill_path, name, command)
         if problems:
-            raise C.ContribError("SKILL_INVALID", "the skill page does not meet the SKILL.md format", problems=problems,
-                                 hint="edit BUNDLE/tool/skills/NAME/SKILL.md and run --refresh")
+            raise C.ContribError("SKILL_INVALID", f"the reference page does not meet the format of "
+                                 f"{kit_skills.TEMPLATE}", problems=problems,
+                                 hint=f"edit BUNDLE/tool/{page_rel} and run --refresh")
         tests = run_tests(clone, module)
 
         if repo is not None:
             indexed = clone.kit("skills", "index", "--write")
             if indexed.returncode != 0:
-                raise C.ContribError("SKILLS_INDEX_FAILED", "os-optics-kit skills index --write refused the skill",
-                                     problems=[C._tail(indexed.stdout or indexed.stderr)])
+                raise C.ContribError("SKILLS_INDEX_FAILED", "os-optics-kit skills index --write refused the skill "
+                                     "with the new reference page",
+                                     problems=[C._tail(indexed.stdout or indexed.stderr)],
+                                     hint=f"edit BUNDLE/tool/{page_rel} (or its route line in tool/{ENTRY_DIR}/"
+                                          f"{CONTRIBUTED_FILE}) and run --refresh")
             skills_index = "regenerated by os-optics-kit skills index --write"
         else:
             skills_index = "not regenerated: no kit checkout (run 'os-optics-kit skills index --write' in one)"
 
-        staged = [f"tools/os_optics_kit/{module}.py", f"skills/{name}", f"tests/test_{module}.py"]
+        staged = [f"tools/os_optics_kit/{module}.py", page_rel]
+        staged += [pages_rel] if (clone.path / pages_rel).is_dir() else []
+        staged += routes_rel
+        staged += [f"tests/test_{module}.py"]
         patch, committed = None, []
         subject = f"feat(tools): add the {command} command"
         if repo is not None:
             patch_dir = workdir / "patch"
             patch_dir.mkdir()
-            paths = staged + ["tools/os_optics_kit/cli.py"] + (["skills.json"] if (clone.path / "skills.json").exists()
-                                                                 else [])
+            paths = staged + ["tools/os_optics_kit/cli.py"] + [rel for rel in ("skills.json", HISTORY)
+                                                                 if (clone.path / rel).exists()]
             message = (f"{subject}\n\n{description}\n\nos-optics-kit {command} -> os_optics_kit.{module}.main; "
-                       f"skill skills/{name}; tests: {tests['ran']} passed. Requires: {requires}.")
+                       f"reference page {page_rel}, listed in {listed_in or 'no route page'}; "
+                       f"tests: {tests['ran']} passed. "
+                       f"Requires: {requires}.")
             patch = C.commit_and_format_patch(clone, paths, message, patch_dir)
             committed = C.committed_files(clone)
 
@@ -377,7 +642,8 @@ def contribute_tool(args) -> dict:
             skills_index=skills_index, requires=requires,
             checklist="\n".join(f"- {item}" for item in [
                 "[x] `main(argv) -> int`, registered in `COMMANDS`",
-                "[x] `SKILL.md` front matter and sections complete, within 900 tokens",
+                f"[x] reference page `{page_rel}`: front matter and sections complete, within 900 tokens, "
+                f"listed in `{listed_in or COMMANDS_PAGE}`; no second `SKILL.md`",
                 "[x] generated tests pass",
                 "[x] commit signed off (DCO)" if repo else "[ ] commit signed off (DCO): no patch in this bundle",
             ]),
@@ -429,7 +695,7 @@ def contribute_tool(args) -> dict:
     elif args.refresh:
         next_step = C.submission_hint(out, bundle_patch)
     else:
-        next_step = (f"edit {out / 'tool' / 'skills' / name / 'SKILL.md'} (When not to use, Outputs, Minimal "
+        next_step = (f"edit {out / 'tool' / page_rel} (When not to use, Outputs, Minimal "
                      f"example) and add tests to tool/tests/test_{module}.py, then run "
                      f"'os-optics-kit contrib tool --refresh {out}'; " + C.submission_hint(out, bundle_patch))
     return {

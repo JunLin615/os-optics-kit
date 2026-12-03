@@ -149,10 +149,15 @@ class TextAndCameraTests(unittest.TestCase):
         from os_optics_kit import skills
 
         for page in ("compare.md", "handoff.md", "animate.md"):
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                self.assertEqual(skills.main(["show", "present", page]), 0)
-            self.assertTrue(out.getvalue().startswith("# present:"), page)
+            # the subpages live under the one entry folder, linked from the present reference page
+            rel = f"tools/present/{page}"
+            self.assertTrue((ROOT / "skills" / "optical-design" / rel).is_file(), rel)
+            self.assertIn(f"`{rel}`", (ROOT / "skills" / "optical-design" / "tools" / "present.md").read_text("utf-8"))
+            for argv in (["show", "present", page], ["show", rel]):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(skills.main(argv), 0, argv)
+                self.assertTrue(out.getvalue().startswith("# present:"), argv)
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             self.assertEqual(skills.main(["show", "present", "nope.md"]), 4)

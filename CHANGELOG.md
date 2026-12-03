@@ -7,6 +7,47 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- The kit is one agent skill, `optical-design` (#62). `skills/optical-design/SKILL.md` is a vendor-neutral English
+  and Chinese entry (镜头设计、光学设计、光路设计、光路仿真) that routes to compact references: `commands.md`, one
+  command reference per tool under `tools/` (the former `skills/<name>/SKILL.md` with their subpages), workflows
+  under `workflows/` and the contribution pages under `contrib/`. Domain guides go under `guides/`, linked from
+  `commands.md`; none ships yet. Every tool page, subpage and CLI behaviour is kept; the wheel holds one `SKILL.md`.
+  - Breaking: `skills.json` and `skills list` have `schema_version` 2 with `skill` (the entry), `references` (name,
+    kind, description, version, command, requires, path, pages, tokens, sha256) and `files`; the `skills` array is
+    gone, so scripts that read `skills list` `.skills` read `.references` instead.
+  - Breaking: the `skills install` result has no `skills` list either. It holds `status`, `dest`, `skill`
+    (`optical-design`), `entry`, `references` and the lists `written`, `upgraded`, `unchanged`, `overwritten`,
+    `removed`, `kept`, `legacy_removed`, `legacy_kept` and `warnings`.
+  - `skills show` prints the entry, `skills show NAME [PAGE]` a reference or its subpage
+    (`skills show tolerance compensation.md` still works), `skills show PATH` an indexed file such as `commands.md`.
+  - `skills install --dest DIR` writes only `DIR/optical-design/` with `index.json` (the installed references and
+    file hashes, `installed_by`); `--dry-run` prints the plan (status `PLANNED`) and writes nothing. `--only` checks
+    and writes only the named references; references installed before stay listed in `index.json`, and their
+    files are left untouched and unreported, also with `--force`. An upgrade replaces each planned file that is an
+    unmodified version the kit shipped, removes unmodified files it no longer ships and keeps modified or foreign
+    ones (`kept`). A planned file that differs from every version the kit shipped refuses the install
+    (`DEST_FILE_DIFFERS`) unless `--force`; a symbolic link inside `DIR/optical-design/` on the way to a planned
+    file refuses it, and so does a `DIR` inside an installed skill folder (`DEST_IS_SKILL_FOLDER`).
+  - Upgrading an install of kit 0.6.0 or earlier: an old per-tool folder `DIR/<name>/` is removed only when every file
+    in it is an unmodified kit file (`legacy_removed`), otherwise kept whole (`legacy_kept`, warning
+    `LEGACY_SKILL_KEPT`); the old `DIR/skills.json` (schema version 1) is removed once none of the folders it lists
+    remains, otherwise kept (`legacy_kept`, warning `LEGACY_INDEX_KEPT`). `--only` on such an install also writes
+    the references it migrates. The hashes of every shipped version live in `os_optics_kit/skill_history.json`.
+  - `skills index --check` also checks the single `SKILL.md`, the entry's front matter and triggers, entry-relative
+    links and that every page is reachable from the entry. `templates/SKILL.md` is now `templates/reference.md`;
+    `contrib tool` writes `skills/optical-design/tools/<name>.md` and adds its line to `contributed.md` (then
+    `contributed-2.md`, ...), which `commands.md` links under "Contributed commands".
+- Workflow `lens-starting-point` (#46): start a lens design from a published reference layout, or study one, with
+  `os-optics-lens` (`search`, `compare`/`inspect`, `project ID --out P.json`), then `os-optics project check` and a
+  baseline run; records the source record and revision and never claims the brief's targets without a run that
+  assesses them. Needs `os-optics-lens`.
+- CI: new check "Development mains (Kit, Engine and Lens built from source)" on every pull request, push to `main`
+  and merge group. The Kit tree under test, os-optics `main` and os-optics-lens `main` are built as wheels into one
+  new environment, `scripts/mains_provenance.py` records the three commit SHAs and checks the environment holds those
+  wheels, and the complete lens starting-point example (`scripts/lens_workflow_smoke.py`) and
+  `tests/test_lens_workflow.py` run with no catalog service. It does not use the engine gate, PyPI, tags or the
+  online catalog; the release-baseline engine job no longer installs os-optics-lens.
+
 - `os-optics-kit modulator` prepares spatial light modulators for os-optics `MODULATOR` devices. `profiles` lists
   vendor-neutral templates (LCOS phase 1920 x 1200 and 1920 x 1080 at 8 um, 4K class 3840 x 2160 at 3.74 um; DMD
   1920 x 1080 at 7.56 um and at 10.8 um, +/-12 deg about the diagonal) by mechanism, pitch, resolution and the

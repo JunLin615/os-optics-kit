@@ -1,4 +1,4 @@
-"""Flat front matter of SKILL.md and CASE.md files, and the documented token estimate.
+"""Flat front matter of the skill's pages (SKILL.md and reference pages) and of CASE.md, and the token estimate.
 
 Format: the file starts with a line ``---``, then one ``key: value`` line per key, then a line ``---``; the body
 follows. Keys are lower-case identifiers (``[a-z][a-z0-9_]*``), each given once; values are single-line text, never

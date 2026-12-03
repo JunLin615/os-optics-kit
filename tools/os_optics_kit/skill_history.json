@@ -1,0 +1,395 @@
+{
+  "schema": "os-optics-kit.skill-history",
+  "schema_version": 1,
+  "legacy": {
+    "candidates/SKILL.md": [
+      "093a430e5b9a44ed35ba7e918e34d7055bf660cd2901d1170a81826663f9ce26",
+      "166b2d86b09cf9dfc31aca1da6196ed63b637e6e3d361691f26cd47a4ae97335",
+      "168b503c191d03c94ae98f86f325de37dd9f5de517822befa84d7324f2a9e377",
+      "7733fff108daf5a5070774781d38e2751dc88b095e1aa75615b74daa5a3dde6e"
+    ],
+    "compare/SKILL.md": [
+      "0f139a35c0ada0600906d6f0d4f59224a8a9f644e3fff886a038da482aa0cf9b",
+      "0f3293254999fc4845742e22440ae0c91629971c0086493704244f0f46cc837c",
+      "466a70aea357e41eb7032259edbe77bcdb95fc4834ccbe50f58f96182b1b9925",
+      "7a26feb61835cb83f92fbed33f85a0518dfd7aaccce1a45850deafec21813024",
+      "bc42b5bce4ef0fda4b4a42c34aabc6d4ae305bd25dd324e955d7d9e8b1ca2946",
+      "bc7849376ae1870a94213384188cc05fa61ffb1b2d75f86b3808bb6df72dcb1a",
+      "bd5a54019e9e5322f28267d6115299037cd6d0bd843a2a94865796c05de61175"
+    ],
+    "contrib-case/SKILL.md": [
+      "528aad311ee17dfddbe032567b4943363ef8b20a8693e39a7801dba80c0a7281",
+      "7eb38847ccf062ac588c261ffad040bd2fdacb2be9379b6842efedfc5ffe9a4e",
+      "8294bbd86d56bd8d97c7268844d7a3ba717dd31f97373b488fee0c3c262720c7",
+      "8ffb4530871580cf45c11e6b11c298f1e9ee062a7bdc22ee46e93a2a1f69b3c1",
+      "c4b0a27a17f7f8dd6ee9fe766f8d29aadaca95e450b74ec9a97adaa6a0abe794",
+      "e5e0fd29b90c8bfb3d999d1c058093ee6fa818b60e4e96356bf53096adcea128"
+    ],
+    "contrib-tool/SKILL.md": [
+      "6d27664b98efc42dd537a2e44b46678517c17d952619f10a6d8b64eb0f18a373",
+      "b385204579f1b32bb50efb58998a44004d69b87e1a97fbb3b8ce06625d258729"
+    ],
+    "edit/SKILL.md": [
+      "2ffcbef281eae5bbb116cabd6f9f96b9b9d368ca857576958eaeab2571a6fe56",
+      "7832f403e1f4f55c2a58dc97a7c92ca8f55b7d266d239a45bc7c68b62185efea",
+      "8a6257b84a6789c1efcd71761dcee540e19dc67bf0613254c3343714cf083599",
+      "aee47ded8e410f74f735fbd6491f18575835a7455cbd968cbcb24a53fd2e2cc1",
+      "bfb723445481945272eb393a975f14bebedf3c28f6f493b5b2c96e1a8c9e913c",
+      "eb44e33513fe1313ac80705b88c51eb97f3447a2d45c1d7f352c8a4a1e791252"
+    ],
+    "fans/SKILL.md": [
+      "0214e404f68b39965288ec181b6f22995ea915cb852913cae4114dc7b9e54e8a",
+      "0843751a1ea883036ec41a6a6dd9ab6135dc10e4282f2a12d95892d2cff4326a",
+      "35ce5c3c7d8b7aa867237a9d56e7fcd828ca0e48be53b8a8d52e5cf40e05eead",
+      "a3e12bf00e8d218855d7a779dc964962103f092172c1b5f2b6a61a1d195404c3",
+      "b46f3a5718b683dc4a066253b92db60235e45f1861211ed3ab41a10d7b0fb2ad"
+    ],
+    "field-points/SKILL.md": [
+      "757e5de8fe3cb435ef18e0964f4e2db92ff51994b577b281468a309b83ef4856",
+      "eaa48e0d9ddbf0fc850dee76ff6f2a569f3c8995d05ff67194583afc0ecce747",
+      "ee5775fb318696b65d8b50ead2d706375ff98cdad670797e6c2905efbce83443",
+      "f86c9a5d32458f7033a608da0cb27f1ee63edae53a1b4b44b14c0465256c6352"
+    ],
+    "field-points/lens.md": [
+      "95b9d8fd133b38e126d0a0d612fc7189cafdcbe5e286acdff24fc23dec9ca656"
+    ],
+    "field-points/traps.md": [
+      "1af748d712023d033ad658ac80f1856c658601a3701d58025ae472a02300cba0"
+    ],
+    "field/SKILL.md": [
+      "0677d4f554a32b65987ae6249b5b3b4ce51c96bf0f9ef1bf7ac7e47e61163cbf",
+      "3c26e412fca2a140812ddc13cd3e483cfec482b88059cd2b7abfc9f3de80a5f7",
+      "583c4f4ce7a9981d79419828cac873df571fbd5ce8be64f2ac71f7736c6c1188",
+      "91cd24b65c7bc99dd011c313ef23668b977f8ffa225897a62a8c09c65a8fa902",
+      "bce437091c99b0f5715f822a87316589e95ae889e30cab811ef425774b9755fe",
+      "c6bfef0101989f278c78bef12c650ec0c008d4f86cc72b63849835274d2851e3"
+    ],
+    "field/stop.md": [
+      "83e8cad7d8822e3ac3e688a977675c42584afaf788b85e1da681ec572eaf996a"
+    ],
+    "image/SKILL.md": [
+      "11e3aff05edccc8bc5c1519a6ff5d539a7b9748904ab37490869a6ecbe06616d"
+    ],
+    "import-prescription/SKILL.md": [
+      "46b3266dfc13523eed7a65ed75572deb3c6221907ae0352e2ee559e1890257f2",
+      "5f1055f2f5ea8115beab87a43a277668836c35c7905e99a5cc7da337f14b9fcc",
+      "606edc6cc3f7e1af3bd59e6dfb5a5677e7b64341c39ca01143854ed3f94317c0",
+      "893ff0b78121892e698c6a82cf13bea690f728a83aa070f4ea91c80e713b48a7",
+      "ef10b22614d02c95d182108fef891622e7819e045522ea0da2d0c1be8417c788",
+      "f0b07f7807808b62c8c2f31925f03109a73822010bf105fe4aec856c5a99b133"
+    ],
+    "measurements/SKILL.md": [
+      "4bd2593b9ac141c5b66d55c18d3dff8c0524e9e7db14ca6a7a5f5a8bf2f12061",
+      "6c66e2edd54bbc815033e42b1faebfa401880b9f96f299f79517c68b57ffff0e"
+    ],
+    "modulator/SKILL.md": [
+      "06ec67b764081917e17dc674bf5935f7c34c3f57466068af46b8bc2f40c114f1",
+      "1ade4f9c403cee3a2e1d6098fdd6d7c161b0468a2ba7f209908dc5f3712f465f",
+      "5ab65862fd4264d68793791353423168640881f37b8661853511a93eb24a6bdc"
+    ],
+    "mtf/SKILL.md": [
+      "234c7cc1bc3e5f8fb5243a070cfe81ac2e9790dd86174fb87b6c29865deb2f64",
+      "38f8271c84f31818022a82def85ef07b2d49934983ec4470602a3545bec56753",
+      "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155",
+      "d95ecd3b85ad44337b9e76cd33adfc2e12101c3ec9aa9589db96fe18cdc050a6"
+    ],
+    "optimize/SKILL.md": [
+      "73b2c2e950848386c44ac749eb435be1ad72bda623596070d202a3492487a3c4",
+      "96e5b440478271215cd0aa9916173fe95f33b35c8e8e352f36f1a0b2d2843bcc",
+      "98fb9b36f845e25f6b74bb101f50c491ad7a00fd043efd0a835ad638bb0eee8b",
+      "b155331aec7956e79fd0fa2bb27a2ab4621edfa08c519d0349cc73b6b44970c4",
+      "fff349fa535ab31caab369008e603c073a2ecc8771ec072b5b15387dd4df861d"
+    ],
+    "optimize/interpret.md": [
+      "882bd32f8d6e30984e22f23e70fcad853596727844e3d41b574a9be77244a55e",
+      "e4b82a4b8890b1a1c526d059929c891765d854e8ccd1b09c2a31ba3e69025624"
+    ],
+    "optimize/spec.md": [
+      "eaa2ee165e586f0edec451b2552dc7ff28ae77026348ee6d2a8204aa37816b9d"
+    ],
+    "plot/SKILL.md": [
+      "0c448c6b1cb793469d63ed406fe2eed139c6e221b46a6dcb6b4d8acf82451d96",
+      "0ee9af6a75a6a091c4394003ed2610768f03572ecd8b811d99a5d255b13cad87",
+      "1d99784f4b865b48030489256263fed96f33f91e9a0b1cab3e447cc5ba14cab7",
+      "2aa4673fbf9bdd789ac3ea75532a9600ab71ae3b000b807c7137ea3ea8668e1a",
+      "7ceee6dedfa34b1d0beadb78313d22c10477435dca7489d8e01cc869254277f8",
+      "869f3867e0a8a3cb4bdc90b8c604220c6fa879c35619a5fe23fb29d820d4817a",
+      "9c98e6d7aaba45f97965d453ab6e315e627a5c68de8c7b224b77986dc683a5f8",
+      "b3d8da9942cf90b2da2a39afb9b63a04b8d9e9d809ea5e6d1c0dc0aab152f810",
+      "e0202f1256d8838170e4c2b670ee36076d428931c8176efae787f2b71ab2f197"
+    ],
+    "present/SKILL.md": [
+      "1ec24321187cb0ff97d95d9cc26d0d3191cff0cfee1ac22cb263aec70ceef362",
+      "77c2fd97fc0a40c66a3bbbdc94c47d1c83cb667519c244980ac3a5f0bb834868",
+      "978823f8d0bcd5a1af94fbdd4308487a15feac15ebfe2be2917ef3de83be2804",
+      "a53f630cf94ca21e1911a904aa96bc197892ba562d5cc065bb5596e41f726b40",
+      "b26b4ffa48b833bd72db704b585c5faff31bc197f055169d7769cfea4309c6c2",
+      "ca32677a1514926860b64247c5f5762f9dec6d75a85212bf963fe0cee321f68a",
+      "d04e2da8ff162573f6b61a2cff38422fdef29b2278b65e20a2d5aca6e6a705ab",
+      "d39ce93e134a918581bbad909bb073e5cbda3c9c88a9026191d59314a39f64c1",
+      "e7f932ccf2ccbd4111b306ab8abdb06f5d02e63d18b0bc1c8708d4208c37ec33"
+    ],
+    "present/animate.md": [
+      "3481286f066546a28f679512962b15671b56f5013a7ff810671a5ac77c797fc0",
+      "49041ee2271d82faf8ef889c2fa600eac7572687a328a6bdd0cb2445609bc446",
+      "d74d41fc8f5932eb88cc8a92aa622c7d2bd496bf867714cd93e1672810a5af0f"
+    ],
+    "present/compare.md": [
+      "7c24256f10796fe0354c7287a11dadfac381983f1a0dc517979c861be47dc8f2",
+      "81b50b8277cfc0b1e78629503582a9c9d92b07d12a50ae28e107bde18ca38100",
+      "d99404d90fb99652546baa0650df114f7192a4364b97c537b3466f42b692f2fc"
+    ],
+    "present/handoff.md": [
+      "61cd931b3a2b5938131d6c9c0c8ff9ef4154fdf8c4cfdbf62c62a68205e91c56",
+      "a0fa3a806e800e5834a81c670697ad27ff5c21d053d449745d95c38af252e6b8"
+    ],
+    "render/SKILL.md": [
+      "438fb04f4b9dc0b953216c30a934dabcccd97c58d213dc22aefe00e21f19ec0a",
+      "8c561c6bbff87a2ec7c6a864d00741339384ac3f0dca04f818302d568bf670fc",
+      "97f1d5c2f4939d15e543279ed2af233758410615c5be211eb79fbc99eb1abb9f",
+      "b41934c287d05832eccaa296539309d6323f482426bbac42ebfc805b56cd0a45",
+      "bed0dca240f11065711596bb8cb0080800b45cb2607181b0a8254241487d1c41",
+      "cab457541a0604c2a8969cd650e142d418d921c92238c1455be31874c3f11e95",
+      "e285cafca807d9215d7ca91c5690acaa16a842c0cfdee35fac858484142fa1c7",
+      "e2e8a8cc03350ac4596ac71709b52cf2a67855a2abd83cfe0ae619566133d330"
+    ],
+    "report/SKILL.md": [
+      "1e5eb463bd37c0096d1b4d42e6a4503a0d21ac911ca0bfe7230a2ef940c3807e",
+      "8d1314a364ffb3f73e18fdc8028e29f12bd0176b4b00b8e46cdb713c5e85049b",
+      "a2fe9a58fce876f5fb1ced06fadbcc239312d32a434a722acbc1fc750d97e788",
+      "e5bdc62951466a356b2336d3d2dca1242b7d9978938a20ea365bb7ad1adc7671",
+      "f1fb77bbdfcb7509c5da17f07aac65f18f05a99008756d76077f9768b74a121e"
+    ],
+    "run-case/SKILL.md": [
+      "03945c41f0b54dc498e81ca59249b288e07285e04697dbb4b9c9184b3b100157",
+      "0de68f32fa9f47def371c0673147c53c171905e38b3e08c195881ae94e943b0d",
+      "1329bc6a32b7673c35223a1af47f03f2efcb00ea16e1612129662f4303d3a6d9",
+      "2796722ba9e0ad381c6dca7c7bd2e62df7be281fec29e1fa2f5f4925acb9da78",
+      "3924e1480eb309fc841f192cf5274fa5c1d4424f5e6e580828bbc32ea0a2ced3",
+      "99bd5dbdd1d1bf48d6ca93026f45c7d29310f427f175838151be7e69e1a53dda",
+      "d1b7916b4f50333b2e2d829efad818170b27a131e5a97e7ca2039315c2d53513",
+      "dbcc59a28d98b1445b51997b9f2a5dbe0671baff45c1d705e427cc4bc16313ab"
+    ],
+    "sensitivity/SKILL.md": [
+      "0186eb6ba59ee92649bb00178067d53bf47761b71c22c2bd73e8141c8e0aedc4",
+      "3415d3db4447df0463fc4bd44a1abc5570c64fbfe4aa127c13183e73f4a027fb",
+      "3c51edd99ed6d929c23246dccd983ae771e4e4aec478e1d20a5e131b24b1b42f",
+      "578fecc457d9288082c448e833fb693a2e43539354812a15003bcd6a02665c52",
+      "840e436f31a9da2904d52488ff2cec9d3a59c47fa1d38dc29da760ae2a7add7f",
+      "a1f24e86448436dbc92ad235a4c4eccd39cb07327d510f551400a4c9e6f57a8b",
+      "a22099f51ff5d0aeda2d05de0b164da980c807781a9517b922faf608b48db379",
+      "bb0edcc7e0346c558e451e07c2c38052c7c34ee0cf93916f1fcf9605a59064f2",
+      "d73cbde8b1b771072ae2881c8a4d8bd6feea9144df3e9b45f9f407aae7cd7614"
+    ],
+    "sfr/SKILL.md": [
+      "1f7e179ed4a7d3f41decee83263111afb4d6aa9db390c69edb907fe756178746",
+      "7f429554b8aeff495e2ad63c6b4e38323a26777ce006807554f4da01334242f9"
+    ],
+    "study/SKILL.md": [
+      "00477846a7fdb6972673cc816e3f0f3a10a49dfadb33e46d3f7b7fb353ecd7d9",
+      "02872d297085f4f5687dc107fa1d6e5669c44656153ea52e3df8513d05b89b36",
+      "770521a1dd44e9a875bde17d90d9e43923fa1801e03ef1f45eda8a4de0fb1fdc",
+      "a5580e9efbc990e125c8156a2bcc72f851e278d31b20d5fa2e7618ce2072d020",
+      "a91d2963fd610236a1e8daa193e19b0f6ead1ecaa6e8f308838f8f80783878fa",
+      "b8a2239f01e16e380396174909e6bb19fba62e127e80265c36780dd09c713006",
+      "e2765a66554746a2fd4cbccbb77824e700750846d04018e0ddcb9caf84d4d578",
+      "e43ad05a59a876fc31bbdba6cb5427cd2aea3202fbe08a46b515ea274298b726"
+    ],
+    "study/recipe.md": [
+      "3e05728d6e9081e5c68a29bbe51e4ebb57cc00d20f2d6ca7a16ec3aca99241ce",
+      "3e40053876344729135c09c86f523a23e0497710e54b1c3ee981ef4e734bc0ec",
+      "b5d1212b12815aefcdf8b0f3fbbe8cb6dc2c7edb589bd217161a4ddc608be4e8",
+      "c984f33be84fee5e0195bf2fe95938bfceaf7d89320ae657a0ffe1a5670d4889",
+      "f55db53425fd9c0021069441b000a8f52c34f0e9bf068082b1f83213d8397e72",
+      "f6b14690869e1908c9fe293f45295aec82bc97d4be6e93c5f9fc44c47a3c61c4"
+    ],
+    "summary/SKILL.md": [
+      "13ffbfcd4f6270010d13c391f6f4b950a34459e26668b96d6bd1b3d8c85ac6c8",
+      "703b6f396d5e484ab086ba2d34e0643870cbd192fef7de017f91dc6312013e53",
+      "8508a89fc3f41b661d3f8cccb96ad3de23a9a02d092327bfca66227c65720c64",
+      "946d916f289fb44416a56aab5282307dd49800dc14ff72ac0fc684e4c8b75761",
+      "98b0b2b5234168ff07ad461d4429de5f5dc87c268861c62c386d3ba05a385567",
+      "a23840555cbac20dcb66539d39bd0682e54ec357e4beb131f94e7d7e1f5062b6",
+      "a708c6ea9ec6c3786d8e88708545a1a7d6f36fee92551c57b274be85a9ba779e",
+      "d0713eb0f528a99d0feebbd3a70683b7c4e72ca0e39180779cd8bc8f7ead7c51",
+      "ebe8609b3e1ca326d1b958ab6bb54c0a460d85664979c263c1b40822cfbc2a1d",
+      "f1a08c875f51d2de2e57c45367cfd220ba07bd250d6001a7e3f19b0460a14361",
+      "fb10f58f78ba37de54f81ef3c6db05f31b4102e8ffcc3655a73b13c649ca2445"
+    ],
+    "sweep/SKILL.md": [
+      "0c47008118b47383c7abaf04c5855737eff33dfe85d31c1e7b9f074dcd8645ef",
+      "2732e6c4c75a6b510fc84bd65a688c31a703947a72d2e9eb7ae45d80ad10cc0d",
+      "394081c13fd94772499bb4ec0f8d4d85f718df907512c8d09c230db3ea8f5700",
+      "5755c9cb1a52cdd2a845befd6354c50b20207827dc1aa79eaa2c78c46eb44791",
+      "90e7e6d82700b8cb24dc2db9c68ea816205c75148a00f2077e02a5a76e45fc7d",
+      "d164e5262fe3bbf8500cfdbf3e3b8b136d99963d36bbbd1db4803f3b3bafbc98",
+      "eb1453a59fb168bad451b1cfa8024df02ffbc6caf91d0824c2ccfdf79415a56c",
+      "f5927339dcd03db69d1cc2885fa4e4b58f6e6a3f223cf876508194bd7bbb08c9"
+    ],
+    "tolerance/SKILL.md": [
+      "1cc8ae28f378d7a700c83baf22bb0b8fd327c80ce9c9723edeeba18ac4be42a2",
+      "1fba852fb40b6400e637174eb57c271cde984b73c2a2c1909a3fee30bceeb7f1",
+      "2df089f1f95ee0622853ca4da5f309412bc4822c3806dcdd9fa9978682f3f2a9",
+      "52b81fa4c7b063d7862e71edbcc63dc1b1598d6d74ed96e1d291b1e8566a5b0c",
+      "63c552cfd9b16a11633a94ab1b13721d033b4292b8d68fc666aa3e6689dc6f02",
+      "7049dd791a26a4eb8e6d5d04c30f443ec9e7cf68113f6d1bbaac24f3fd03766b",
+      "7f965992e85cb90bd96302e7b383d75bf74ad378be5da11023ce0218312f168b",
+      "8febdd10ccc3808bc2d486adc4f1182e2978376509cb3532795222cd78c812e2",
+      "cab364adec393f47b1663836a7a41bcce5f5c29c12131e008c1fa0110deea01c",
+      "cf47fa92dbfa93db025f84b29453012df3f0dd698042ad5e7c7245a7d177d1ae"
+    ],
+    "tolerance/compensation.md": [
+      "363117954c1b92090a8bbc0b435c0e5425d6940fb07fbe7f0a25748fcb38ded6",
+      "4748b6bf56faed8dc7682d3ccc4a8963c8d4715bb71a956e754028fce4888be9"
+    ],
+    "view/SKILL.md": [
+      "731cbb608f82b7903247e69569ddede9e249ff6bc345ceebf5e7ffe28ad09142",
+      "ba17b63fcc3df192ba81ab43c92f0c6f11cd5322ac29bc08a6f6c7788f0d89da",
+      "d171310b5170fa78f4d3952075ba90cce247a5bf94c8954e86e12a04735ae2d1"
+    ],
+    "zoom/SKILL.md": [
+      "244d7702ddb6f3235495303e5c6401a763b51ac645e652167975ffcf72ddbb58",
+      "4f4489a8325c84a445f22e41a33ad1a402fd44b407a11ea07be7e685b58eecde",
+      "bfae138c8f9ee6b25337444e1fb90267671937842e285a977a6b31d7c03adba7",
+      "d18d7a000d9e947b15b647658350d42aa29be398adb45195652d726012aad406",
+      "d3b4d5f1c4777a7710da64f334a81750e84577f8d41f6eabe4c15209a927f34c"
+    ]
+  },
+  "entry": {
+    "SKILL.md": [
+      "bcb85ef6e7397f4e8a147ad0d0227fb9a9edbbad6685746e69cce7cd0777d0c3"
+    ],
+    "commands.md": [
+      "1823d226ec3bc75a3c7345e5387b1f1896bcfbdcee4cb2c33b009a5d137f9940"
+    ],
+    "contrib/contrib-case.md": [
+      "c4b0a27a17f7f8dd6ee9fe766f8d29aadaca95e450b74ec9a97adaa6a0abe794"
+    ],
+    "contrib/contrib-tool.md": [
+      "57e20cb7afe8427b35ae9b76fe0b076681645df1f5e37c89dbe8dce5b4f3a6c9"
+    ],
+    "contributed.md": [
+      "c52fa6abc41a66fc92ea809dfede3d9f496d9e623a33fcbf48ac866bfb24e5bf"
+    ],
+    "tools/candidates.md": [
+      "168b503c191d03c94ae98f86f325de37dd9f5de517822befa84d7324f2a9e377"
+    ],
+    "tools/compare.md": [
+      "bc7849376ae1870a94213384188cc05fa61ffb1b2d75f86b3808bb6df72dcb1a"
+    ],
+    "tools/edit.md": [
+      "7832f403e1f4f55c2a58dc97a7c92ca8f55b7d266d239a45bc7c68b62185efea"
+    ],
+    "tools/fans.md": [
+      "0843751a1ea883036ec41a6a6dd9ab6135dc10e4282f2a12d95892d2cff4326a"
+    ],
+    "tools/field-points.md": [
+      "a61cc4780d30f78c5684a7f74413a93bae2aa455bf8d814cb72c1480aac93e96"
+    ],
+    "tools/field-points/lens.md": [
+      "95b9d8fd133b38e126d0a0d612fc7189cafdcbe5e286acdff24fc23dec9ca656"
+    ],
+    "tools/field-points/traps.md": [
+      "1af748d712023d033ad658ac80f1856c658601a3701d58025ae472a02300cba0"
+    ],
+    "tools/field.md": [
+      "61b65d8ae3469b05796aece60e621b9e50a4981631c53b7273a3525c82f43694"
+    ],
+    "tools/field/stop.md": [
+      "83e8cad7d8822e3ac3e688a977675c42584afaf788b85e1da681ec572eaf996a"
+    ],
+    "tools/image.md": [
+      "11e3aff05edccc8bc5c1519a6ff5d539a7b9748904ab37490869a6ecbe06616d"
+    ],
+    "tools/import-prescription.md": [
+      "46b3266dfc13523eed7a65ed75572deb3c6221907ae0352e2ee559e1890257f2"
+    ],
+    "tools/measurements.md": [
+      "6c66e2edd54bbc815033e42b1faebfa401880b9f96f299f79517c68b57ffff0e"
+    ],
+    "tools/modulator.md": [
+      "06ec67b764081917e17dc674bf5935f7c34c3f57466068af46b8bc2f40c114f1"
+    ],
+    "tools/mtf.md": [
+      "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155"
+    ],
+    "tools/optimize.md": [
+      "4b6db714fb97039390671809ae14e1bcac7a3d40d2f792e0508433235ab9ba69"
+    ],
+    "tools/optimize/interpret.md": [
+      "e4b82a4b8890b1a1c526d059929c891765d854e8ccd1b09c2a31ba3e69025624"
+    ],
+    "tools/optimize/spec.md": [
+      "eaa2ee165e586f0edec451b2552dc7ff28ae77026348ee6d2a8204aa37816b9d"
+    ],
+    "tools/plot.md": [
+      "b3d8da9942cf90b2da2a39afb9b63a04b8d9e9d809ea5e6d1c0dc0aab152f810"
+    ],
+    "tools/present.md": [
+      "0c2448dd2c9ba6c171dd8e908d61fec21ecaa86d6b02d5563923bb8e6f3b1e00"
+    ],
+    "tools/present/animate.md": [
+      "49041ee2271d82faf8ef889c2fa600eac7572687a328a6bdd0cb2445609bc446"
+    ],
+    "tools/present/compare.md": [
+      "7c24256f10796fe0354c7287a11dadfac381983f1a0dc517979c861be47dc8f2"
+    ],
+    "tools/present/handoff.md": [
+      "a0fa3a806e800e5834a81c670697ad27ff5c21d053d449745d95c38af252e6b8"
+    ],
+    "tools/render.md": [
+      "438fb04f4b9dc0b953216c30a934dabcccd97c58d213dc22aefe00e21f19ec0a"
+    ],
+    "tools/report.md": [
+      "1e5eb463bd37c0096d1b4d42e6a4503a0d21ac911ca0bfe7230a2ef940c3807e"
+    ],
+    "tools/sensitivity.md": [
+      "698ec34dfaa573c0eb0bdf9c33fe911f55b9c88dd0b432e700a43fa7341f79da"
+    ],
+    "tools/sfr.md": [
+      "1f7e179ed4a7d3f41decee83263111afb4d6aa9db390c69edb907fe756178746"
+    ],
+    "tools/study.md": [
+      "4f969038e72156d535f5a8440017ccdb236b69a91c60b84d49336074841fde9e"
+    ],
+    "tools/study/recipe.md": [
+      "3e05728d6e9081e5c68a29bbe51e4ebb57cc00d20f2d6ca7a16ec3aca99241ce"
+    ],
+    "tools/summary.md": [
+      "ebe8609b3e1ca326d1b958ab6bb54c0a460d85664979c263c1b40822cfbc2a1d"
+    ],
+    "tools/sweep.md": [
+      "db802f69ba81533b64e689079d815c078bc7df40dba69730df15fbb57b0d7f38"
+    ],
+    "tools/tolerance.md": [
+      "f07dcbcdb81f51171c68680b9227fcc3c3556d847082b2f887b19d35841700d9"
+    ],
+    "tools/tolerance/compensation.md": [
+      "363117954c1b92090a8bbc0b435c0e5425d6940fb07fbe7f0a25748fcb38ded6"
+    ],
+    "tools/view.md": [
+      "731cbb608f82b7903247e69569ddede9e249ff6bc345ceebf5e7ffe28ad09142"
+    ],
+    "tools/zoom.md": [
+      "244d7702ddb6f3235495303e5c6401a763b51ac645e652167975ffcf72ddbb58"
+    ],
+    "workflows/lens-starting-point.md": [
+      "8c4674cbc2c4fb84f9225eaa4798dcf20d35bd54b7807964802648094fb6bde9"
+    ],
+    "workflows/lens-starting-point/brief.md": [
+      "65121b0c768c3c359e93c0bf818d9b6329d454bae954d0e0cf387ffd73f73e60"
+    ],
+    "workflows/lens-starting-point/example.md": [
+      "0dba68e924d31035f7910658f8e9ccc8d4866be034db406a5be7e262ecf09742"
+    ],
+    "workflows/lens-starting-point/reference-layout.md": [
+      "a4e140eba07e76428a15079c12745c008013ee0ad9b761a6d1b1509eeec466ac"
+    ],
+    "workflows/lens-starting-point/start-design.md": [
+      "3269e27f7e0f95d7ec95307383bcf8775c0687c98096d7880a39ca7d8155c6f2"
+    ],
+    "workflows/run-case.md": [
+      "67b0ec3d1da5bf30f58a2738e001aa1a5fd14364e60cdb419e9442b91d5122ba"
+    ]
+  }
+}

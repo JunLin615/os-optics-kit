@@ -1,0 +1,210 @@
+"""Documentation checks of the optical-design entry skill's routing (no agent runs here).
+
+These tests read Markdown only. They check that the entry's description carries the English and Chinese trigger
+terms, that representative user requests share a keyword with the route-table row that names the expected page,
+that every reference page and subpage is reachable from SKILL.md by links, that every reference is listed on
+commands.md or the contributed-commands pages it links, and that the entry is the only SKILL.md.
+They state what the documentation offers an agent; they do not measure how any model routes a request.
+"""
+
+from collections import deque
+from pathlib import Path
+import re
+import unittest
+
+from os_optics_kit import _frontmatter as fm
+from tests.workflow_fixtures import ROOT
+
+ENTRY = ROOT / "skills" / "optical-design"
+AREAS = ("tools", "contrib", "workflows", "guides")
+#: a backticked link the skills validator checks: a path under an area folder, or an entry-root page
+LINK = re.compile(r"`([a-z0-9-]+(?:/[a-z0-9-]+)*\.md)`")
+
+EN_TRIGGERS = ("lens design", "optical design", "optical layout", "optical path design", "ray tracing",
+               "optical simulation", "beam expander", "gaussian beam", "mtf", "tolerance", "optimization",
+               "catalog parts", "starting point", "prescription")
+ZH_TRIGGERS = ("镜头设计", "光学设计", "光路设计", "光路仿真", "光学仿真", "初始结构")
+
+#: route-table rows, named by the first page they link, with the keywords (lower case, matched as substrings, so
+#: "trac" covers "trace" and "tracing") that the row's own text must contain
+ROW_KEYWORDS = {
+    "workflows/run-case.md": ("beam expander", "光学设计", "光路设计", "扩束"),
+    "workflows/lens-starting-point.md": ("lens design", "starting point", "prescription", "镜头设计", "初始结构"),
+    "tools/import-prescription.md": (".zmx", ".seq", "import", "导入"),
+    "tools/edit.md": ("edit", "修改"),
+    "tools/summary.md": ("trac", "spot", "光路仿真", "光线追迹", "光斑"),
+    "tools/sweep.md": ("sweep", "tolerance", "sensitivity", "扫描", "公差"),
+    "tools/optimize.md": ("optimiz", "zoom", "优化", "变焦"),
+    "tools/mtf.md": ("mtf", "distortion", "sfr", "像质", "畸变"),
+    "tools/candidates.md": ("catalog", "选型", "目录"),
+    "tools/plot.md": ("plot", "report", "slides", "作图", "报告", "演示"),
+    "tools/measurements.md": ("measurement", "测量数据"),
+    "tools/modulator.md": ("lcos", "dmd", "调制器"),
+    "contrib/contrib-case.md": ("contribute", "贡献"),
+}
+
+#: representative requests and the page the entry should route each to (half of them in Chinese)
+REQUESTS = (
+    ("design a 532 nm beam expander", "workflows/run-case.md"),
+    ("optimize a multi-element imaging lens", "tools/optimize.md"),
+    ("trace rays through my optical layout", "tools/summary.md"),
+    ("find a starting point for a 50 mm f/2 lens", "workflows/lens-starting-point.md"),
+    ("import this .zmx prescription", "tools/import-prescription.md"),
+    ("tolerance analysis of my doublet", "tools/tolerance.md"),
+    ("MTF of my lens", "tools/mtf.md"),
+    ("edit the thickness of L1 and rerun", "tools/edit.md"),
+    ("pick catalog parts for a 780 nm focusing lens", "tools/candidates.md"),
+    ("make slides and a report of the sweep", "tools/present.md"),
+    ("simulate a DMD pattern", "tools/modulator.md"),
+    ("帮我做镜头设计", "workflows/lens-starting-point.md"),
+    ("做一个光学设计", "workflows/run-case.md"),
+    ("光路设计：把激光扩束到 10 mm", "workflows/run-case.md"),
+    ("光路仿真 看一下光斑", "tools/summary.md"),
+    ("找一个镜头初始结构", "workflows/lens-starting-point.md"),
+    ("对这个双胶合透镜做公差分析", "tools/tolerance.md"),
+    ("优化这个成像镜头", "tools/optimize.md"),
+    ("看看镜头的像质和畸变", "tools/field.md"),
+    ("从目录里选型一个平凸透镜", "tools/candidates.md"),
+    ("分析探测器的测量数据", "tools/measurements.md"),
+    ("把我的设计贡献成一个案例", "contrib/contrib-case.md"),
+)
+
+
+def entry_text() -> str:
+    return (ENTRY / "SKILL.md").read_text(encoding="utf-8")
+
+
+def route_rows() -> list[str]:
+    """The rows of the entry's "Route by task" table (header and rule excluded)."""
+    match = re.search(r"^## Route by task\n(.*?)(?=^## |\Z)", entry_text(), re.M | re.S)
+    assert match, "SKILL.md has no '## Route by task' section"
+    rows = [line for line in match.group(1).splitlines() if line.startswith("| ")]
+    return [row for row in rows[1:] if not re.fullmatch(r"[|\- ]+", row)]
+
+
+def row_linking(path: str) -> str:
+    rows = [row for row in route_rows() if f"`{path}`" in row]
+    assert len(rows) == 1, f"{path}: linked from {len(rows)} route rows, expected one"
+    return rows[0]
+
+
+def links(page: Path) -> list[str]:
+    """The checked links of a page: tokens under an area folder or without a folder, relative to the entry."""
+    return [link for link in LINK.findall(page.read_text(encoding="utf-8"))
+            if "/" not in link or link.split("/", 1)[0] in AREAS]
+
+
+class EntryTriggerTests(unittest.TestCase):
+    def test_description_carries_english_and_chinese_triggers(self):
+        fields, _ = fm.split(entry_text())
+        self.assertEqual(fields["name"], "optical-design")
+        description = fields["description"]
+        self.assertLessEqual(len(description), 1024)
+        for term in EN_TRIGGERS + ZH_TRIGGERS:
+            with self.subTest(term=term):
+                self.assertIn(term, description.lower())
+
+
+class RouteTableTests(unittest.TestCase):
+    """For each request: the expected page is linked from the route table, and its row shares a keyword with the
+    request. This checks the documentation an agent reads, not the agent's choice."""
+
+    def test_keywords_are_in_their_rows(self):
+        for first, keywords in ROW_KEYWORDS.items():
+            row = row_linking(first).lower()
+            for keyword in keywords:
+                with self.subTest(row=first, keyword=keyword):
+                    self.assertIn(keyword, row)
+
+    def test_requests_route_to_their_pages(self):
+        self.assertGreaterEqual(len(REQUESTS), 16)
+        chinese = [request for request, _ in REQUESTS if re.search(r"[一-鿿]", request)]
+        self.assertGreaterEqual(2 * len(chinese), len(REQUESTS))
+        rows = {first: row_linking(first) for first in ROW_KEYWORDS}
+        for request, path in REQUESTS:
+            with self.subTest(request=request):
+                row = row_linking(path)
+                first = next(name for name, text in rows.items() if text == row)
+                shared = [keyword for keyword in ROW_KEYWORDS[first] if keyword in request.lower()]
+                self.assertTrue(shared, f"{request!r} shares no keyword with the row of {path}")
+
+    def test_every_row_has_keywords(self):
+        named = {row_linking(first) for first in ROW_KEYWORDS}
+        for row in route_rows():
+            with self.subTest(row=row):
+                self.assertIn(row, named)
+
+
+class ReachabilityTests(unittest.TestCase):
+    def test_every_route_path_exists(self):
+        for row in route_rows():
+            for path in LINK.findall(row):
+                with self.subTest(path=path):
+                    self.assertTrue((ENTRY / path).is_file(), f"{path} is not in the entry folder")
+
+    def test_every_page_is_reachable_from_the_entry(self):
+        seen, queue, broken = {"SKILL.md"}, deque(["SKILL.md"]), []
+        while queue:
+            current = queue.popleft()
+            for link in links(ENTRY / current):
+                if not (ENTRY / link).is_file():
+                    broken.append(f"{current} -> {link}")
+                elif link not in seen:
+                    seen.add(link)
+                    queue.append(link)
+        self.assertEqual(broken, [])
+        pages = {page.relative_to(ENTRY).as_posix() for page in ENTRY.rglob("*.md")}
+        self.assertEqual(sorted(pages - seen), [], "pages not reachable from SKILL.md")
+        self.assertIn("commands.md", seen)
+
+    def test_commands_page_lists_every_reference(self):
+        """Every reference is listed on commands.md or on the contributed-commands pages it links (contributed.md,
+        then contributed-2.md, ... each linked from the previous page's last line)."""
+        commands = (ENTRY / "commands.md").read_text(encoding="utf-8")
+        chain = contributed_chain()
+        listed = commands + "".join(text for _page, text in chain)
+        references = sorted(page.relative_to(ENTRY).as_posix() for area in AREAS
+                            for page in (ENTRY / area).glob("*.md"))
+        self.assertTrue(references)
+        for path in references:
+            with self.subTest(path=path):
+                self.assertIn(f"`{path}`", listed)
+        # commands.md ends with the section that links the first contributed-commands page
+        section = commands.rsplit("\n## ", 1)[-1]
+        self.assertTrue(section.startswith("Contributed commands\n"), section)
+        self.assertIn("`contributed.md`", section)
+        self.assertIn("\n## Contributed commands\n", commands)
+
+    def test_contributed_pages_form_a_chain(self):
+        chain = contributed_chain()
+        self.assertEqual(chain[0][0], "contributed.md")
+        stray = sorted(page.name for page in ENTRY.glob("contributed*.md")
+                       if page.name not in {name for name, _ in chain})
+        self.assertEqual(stray, [], "contributed pages not linked from the previous page")
+        for name, text in chain:
+            with self.subTest(page=name):
+                self.assertTrue(text.startswith("# optical-design: contributed commands\n"), name)
+                self.assertLessEqual(fm.token_estimate(text), 900)
+
+
+def contributed_chain() -> list[tuple[str, str]]:
+    """``(name, text)`` of contributed.md and each next page its last line links (contributed-N.md)."""
+    chain, name = [], "contributed.md"
+    while name is not None and (ENTRY / name).is_file():
+        text = (ENTRY / name).read_text(encoding="utf-8")
+        chain.append((name, text))
+        last = text.rstrip("\n").rsplit("\n", 1)[-1]
+        found = re.findall(r"`(contributed-[0-9]+\.md)`", last)
+        name = found[0] if found else None
+    return chain
+
+
+class SingleEntryTests(unittest.TestCase):
+    def test_the_entry_is_the_only_skill_file(self):
+        found = sorted(path.relative_to(ROOT).as_posix() for folder in ("skills", "templates")
+                       if (ROOT / folder).is_dir() for path in (ROOT / folder).rglob("SKILL.md"))
+        self.assertEqual(found, ["skills/optical-design/SKILL.md"])
+
+
+if __name__ == "__main__":
+    unittest.main()

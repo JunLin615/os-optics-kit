@@ -138,7 +138,8 @@ misses an element, or is reflected): it lies beyond the system's field.
 
 ## Four traps of hand-made field points
 
-The skill page `skills/field-points/traps.md` states each with its symptom; the
+The reference page `skills/optical-design/tools/field-points/traps.md` (`os-optics-kit skills show field-points
+traps.md`) states each with its symptom; the
 Engine-side issue is [os-optics#87](https://github.com/JunLin615/os-optics/issues/87).
 
 1. **Shifted, not turned**: the run completes, the image stays near the axis while

@@ -78,13 +78,14 @@ def git(*args: str, cwd: Path) -> str:
 
 
 def make_kit_repo(where: Path) -> Path:
-    """A small os-optics-kit checkout: the package's top-level modules, the skills and their index, the templates,
-    pyproject and baseline, both top READMEs with their case tables and scripts/case_tables.py, no cases yet; one
-    commit."""
+    """A small os-optics-kit checkout: the package's top-level modules and its install history, the skill and its
+    index, the templates, pyproject and baseline, both top READMEs with their case tables and scripts/case_tables.py,
+    no cases yet; one commit."""
     repo = where / "kit"
     package = repo / "tools" / "os_optics_kit"
     package.mkdir(parents=True)
-    for module in (ROOT / "tools" / "os_optics_kit").glob("*.py"):
+    source = ROOT / "tools" / "os_optics_kit"
+    for module in [*source.glob("*.py"), *source.glob("*.json")]:
         shutil.copyfile(module, package / module.name)
     for folder in ("skills", "templates"):
         shutil.copytree(ROOT / folder, repo / folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -210,14 +211,14 @@ class TemplateTests(unittest.TestCase):
             repo = Path(tmp)
             (repo / "templates").mkdir()
             warnings: list[str] = []
-            packaged = C.render_template(None, "SKILL.md", SKILL_VALUES, warnings)
-            self.assertEqual(C.render_template(repo, "SKILL.md", SKILL_VALUES, warnings), packaged)
-            (repo / "templates" / "SKILL.md").write_text("<!-- guide -->\nrepo {{name}}\n", encoding="utf-8")
-            self.assertEqual(C.render_template(repo, "SKILL.md", SKILL_VALUES, warnings), "repo hello\n")
-            (repo / "templates" / "SKILL.md").write_text("repo {{unknown_key}}", encoding="utf-8")
-            self.assertEqual(C.render_template(repo, "SKILL.md", SKILL_VALUES, warnings), packaged)
+            packaged = C.render_template(None, "reference.md", SKILL_VALUES, warnings)
+            self.assertEqual(C.render_template(repo, "reference.md", SKILL_VALUES, warnings), packaged)
+            (repo / "templates" / "reference.md").write_text("<!-- guide -->\nrepo {{name}}\n", encoding="utf-8")
+            self.assertEqual(C.render_template(repo, "reference.md", SKILL_VALUES, warnings), "repo hello\n")
+            (repo / "templates" / "reference.md").write_text("repo {{unknown_key}}", encoding="utf-8")
+            self.assertEqual(C.render_template(repo, "reference.md", SKILL_VALUES, warnings), packaged)
             self.assertEqual(len(warnings), 1)
-            self.assertTrue(warnings[0].startswith("TEMPLATE_NOT_USED: templates/SKILL.md"))
+            self.assertTrue(warnings[0].startswith("TEMPLATE_NOT_USED: templates/reference.md"))
             with self.assertRaises(C.ContribError) as ctx:
                 C.render_template(repo, "NOPE.md", SKILL_VALUES, warnings)
             self.assertEqual(ctx.exception.code, "TEMPLATE_MISSING")
@@ -275,7 +276,7 @@ class TemplateTests(unittest.TestCase):
             self.assertEqual(kit_cases.shown_images(empty), [])
             self.assertIn("os-optics-kit contrib case --refresh BUNDLE", empty)
             self.assertTrue(case_mod.PLACEHOLDER_LINE.fullmatch(empty))
-        skill = C.render_template(None, "SKILL.md", SKILL_VALUES, [])
+        skill = C.render_template(None, tool_mod.TEMPLATE, SKILL_VALUES, [])
         front, body = fm.split(skill)
         self.assertEqual(front["kind"], "tool")
         self.assertEqual(fm.check_sections(body, tool_mod.REQUIRED_SECTIONS), [])
@@ -408,17 +409,109 @@ class ValidationTests(unittest.TestCase):
 
     def test_skill_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "SKILL.md"
-            path.write_text(C.render_template(None, "SKILL.md", SKILL_VALUES, []), encoding="utf-8")
+            path = Path(tmp) / "tools" / "hello.md"
+            C.write_text(path, C.render_template(None, tool_mod.TEMPLATE, SKILL_VALUES, []))
+            # the new command is not in this process's CLI yet: that check is left to the clone's skills index
             self.assertEqual(tool_mod.validate_skill(path, "hello", "hello"), [])
             problems = "\n".join(tool_mod.validate_skill(path, "other", "other"))
-            self.assertIn("directory is 'other'", problems)
+            self.assertIn("tools/hello.md: the page of reference 'other' is other.md", problems)
             self.assertIn("expected 'os-optics-kit other'", problems)
+            # the skill's own page check: kind of the area, vendor-neutral text, sections, budget
+            self.assertIn("must be 'contribution'", "\n".join(tool_mod.validate_skill(path, "hello", "hello",
+                                                                                     kind="contribution")))
+            C.write_text(path, path.read_text(encoding="utf-8").replace("- w", "- w with Claude"))
+            self.assertIn("vendor-neutral", "\n".join(tool_mod.validate_skill(path, "hello", "hello")))
             path.write_text(path.read_text(encoding="utf-8").replace("## Limits", "## Notes") + "x" * 4000,
                             encoding="utf-8")
             problems = "\n".join(tool_mod.validate_skill(path, "hello", "hello"))
             self.assertIn("missing section '## Limits'", problems)
             self.assertIn("budget 900", problems)
+            self.assertIn("no such page", "\n".join(tool_mod.validate_skill(path.with_name("x.md"), "x", "x")))
+
+    def test_route_line_goes_to_the_contributed_page(self):
+        commands = ("# optical-design: commands\n\n## Contribute\n\n- `contrib/contrib-tool.md` — `contrib tool` — x."
+                    "\n\n## Contributed commands\n\n" + tool_mod.CONTRIBUTED_LINK + "\n")
+        empty = tool_mod.CONTRIBUTED_HEADER + "\n" + tool_mod.CONTRIBUTED_EMPTY + "\n"
+        pages = {"commands.md": commands, "contributed.md": empty}
+        line = tool_mod.route_line("hello-kit", "hello-kit", "print a greeting for a name")
+        once = tool_mod.add_route(pages, "hello-kit", line)
+        self.assertEqual(list(once), ["contributed.md"])  # commands.md is never touched
+        self.assertEqual(once["contributed.md"], tool_mod.CONTRIBUTED_HEADER +
+                         "\n- `tools/hello-kit.md` — `hello-kit` — print a greeting for a name.\n")
+        pages.update(once)
+        # idempotent: any route page that already links tools/NAME.md, commands.md included
+        self.assertEqual(tool_mod.add_route(pages, "hello-kit", "- `tools/hello-kit.md` — other words."), {})
+        self.assertEqual(tool_mod.add_route({**pages, "commands.md": commands + "`tools/edit-x.md`\n"}, "edit-x",
+                                            "- `tools/edit-x.md`"), {})
+        twice = tool_mod.add_route(pages, "second", tool_mod.route_line("second", "second", "another tool."))
+        self.assertTrue(twice["contributed.md"].endswith("name.\n- `tools/second.md` — `second` — another tool.\n"))
+        long = tool_mod.route_line("a" * 40, "a" * 40, "word " * 30)
+        self.assertTrue(all(len(line) <= 120 for line in long.split("\n")))
+        self.assertTrue(long.split("\n")[1].startswith("  "))
+
+    def test_a_checkout_without_contributed_md_starts_the_chain(self):
+        line = "- `tools/a.md` — `a` — b."
+        old = "# commands\n\n## Edit\n\n- `tools/edit.md` — `edit` — x.\n"
+        changed = tool_mod.add_route({"commands.md": old}, "a", line)
+        self.assertEqual(changed["commands.md"], old + "\n## Contributed commands\n\n" + tool_mod.CONTRIBUTED_LINK + "\n")
+        self.assertEqual(changed["contributed.md"], tool_mod.CONTRIBUTED_HEADER + "\n" + line + "\n")
+        # a section that already exists gets the link at its end, before a following section
+        middle = tool_mod.link_contributed("## Contributed commands\n\n- `tools/x.md` — x.\n\n## Later\n\ntext\n")
+        self.assertEqual(middle, "## Contributed commands\n\n- `tools/x.md` — x.\n\n" + tool_mod.CONTRIBUTED_LINK +
+                         "\n\n## Later\n\ntext\n")
+        self.assertEqual(tool_mod.link_contributed(middle), middle)
+
+    def test_a_full_page_links_the_next_one(self):
+        budget = tool_mod.kit_skills.PAGE_BUDGET
+        pages = {"commands.md": "## Contributed commands\n\n" + tool_mod.CONTRIBUTED_LINK + "\n",
+                 "contributed.md": tool_mod.CONTRIBUTED_HEADER + "\n" + tool_mod.CONTRIBUTED_EMPTY + "\n"}
+        names = [f"probe-tool-{i:02d}-" + "x" * 24 for i in range(60)]
+        for name in names:
+            line = tool_mod.route_line(name, name, "a contributed command with a summary of typical length")
+            changed = tool_mod.add_route(pages, name, line)
+            self.assertNotIn("commands.md", changed)
+            for page, text in changed.items():
+                self.assertLessEqual(fm.token_estimate(text), budget, page)  # measured exactly, ceil(chars/4)
+            pages.update(changed)
+        chain = [page for page in pages if page != "commands.md"]
+        self.assertGreaterEqual(len(chain), 3)
+        self.assertEqual(chain, [tool_mod.contributed_page(n) for n in range(1, len(chain) + 1)])
+        self.assertEqual(tool_mod.contributed_page(2), "contributed-2.md")
+        for number, page in enumerate(chain, start=1):
+            text = pages[page]
+            self.assertTrue(text.startswith(tool_mod.CONTRIBUTED_HEADER), page)
+            self.assertNotIn(tool_mod.CONTRIBUTED_EMPTY, text)
+            if number < len(chain):  # the last line links the next page
+                self.assertTrue(text.endswith(f"\n\nMore contributed commands: `contributed-{number + 1}.md`.\n"))
+            else:
+                self.assertNotIn("More contributed commands", text)
+        listed = "".join(pages[page] for page in chain)
+        for name in names:
+            self.assertEqual(listed.count(f"`tools/{name}.md`"), 1, name)
+        # a line that would leave no room for the next-page link starts a new page
+        tight = {"contributed.md": tool_mod.CONTRIBUTED_HEADER + "\n- `tools/x.md` — x.\n"}
+        linked = tight["contributed.md"] + "\nMore contributed commands: `contributed-2.md`.\n"
+        budget = fm.token_estimate(linked)  # room for the link only
+        changed = tool_mod.add_route(tight, "y", "- `tools/y.md` — y.", budget=budget)
+        self.assertEqual(changed, {"contributed.md": linked,
+                                   "contributed-2.md": tool_mod.CONTRIBUTED_HEADER + "\n- `tools/y.md` — y.\n"})
+        self.assertEqual(sorted(tool_mod.add_route(tight, "y", "- `tools/y.md` — y.", budget=budget + 5)),
+                         ["contributed.md"])
+
+    def test_place_route_replaces_only_the_tools_line(self):
+        pages = {"commands.md": "## Contributed commands\n\n" + tool_mod.CONTRIBUTED_LINK + "\n",
+                 "contributed.md": tool_mod.CONTRIBUTED_HEADER + "\n- `tools/other.md` — `other` — o.\n"
+                                   "- `tools/mine.md` — `mine` — generated\n  continued.\n- `tools/z.md` — z.\n"}
+        edited = "- `tools/mine.md` — `mine` — my own words."
+        changed = tool_mod.place_route(pages, "mine", edited)
+        self.assertEqual(changed, {"contributed.md": tool_mod.CONTRIBUTED_HEADER + "\n- `tools/other.md` — `other` — o.\n"
+                                   + edited + "\n- `tools/z.md` — z.\n"})
+        self.assertEqual(tool_mod.place_route({**pages, **changed}, "mine", edited), {})
+        # a line the pages do not have yet is appended
+        added = tool_mod.place_route(pages, "new", "- `tools/new.md` — n.")
+        self.assertTrue(added["contributed.md"].endswith("- `tools/z.md` — z.\n- `tools/new.md` — n.\n"))
+        self.assertEqual(tool_mod.route_block(pages, "mine"), "- `tools/mine.md` — `mine` — generated\n  continued.")
+        self.assertIsNone(tool_mod.route_block(pages, "absent"))
 
     def test_bundle_target(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -441,11 +534,22 @@ class OwnSkillTests(unittest.TestCase):
     def test_contribution_skills_meet_the_format(self):
         for name, command in (("contrib-case", "contrib case"), ("contrib-tool", "contrib tool")):
             with self.subTest(name=name):
-                path = ROOT / "skills" / name / "SKILL.md"
-                self.assertEqual(tool_mod.validate_skill(path, name, command), [])
+                path = ROOT / "skills" / "optical-design" / "contrib" / f"{name}.md"
+                self.assertEqual(tool_mod.validate_skill(path, name, command, kind="contribution"), [])
                 front, _ = fm.split(path.read_text(encoding="utf-8"))
                 self.assertEqual(front["kind"], "contribution")
                 self.assertLessEqual(len(front["description"]), 300)
+
+    def test_shipped_route_pages_match_contrib_tool(self):
+        entry = ROOT / "skills" / "optical-design"
+        pages = tool_mod.read_route_pages(entry)
+        self.assertEqual(pages["contributed.md"],
+                         tool_mod.CONTRIBUTED_HEADER + "\n" + tool_mod.CONTRIBUTED_EMPTY + "\n")
+        self.assertTrue(pages["commands.md"].endswith(
+            f"\n{tool_mod.CONTRIBUTED_HEADING}\n\n{tool_mod.CONTRIBUTED_LINK}\n"))
+        self.assertEqual(tool_mod.link_contributed(pages["commands.md"]), pages["commands.md"])
+        changed = tool_mod.add_route(pages, "probe", tool_mod.route_line("probe", "probe", "a probe"))
+        self.assertEqual(list(changed), ["contributed.md"])  # the first line replaces the "none yet" note
 
     def test_doc_names_both_commands(self):
         text = (ROOT / "docs" / "contributing-with-an-agent.md").read_text(encoding="utf-8")
@@ -904,16 +1008,28 @@ class PatchTests(unittest.TestCase):
             self.assertEqual(doc["pr"]["reason"], "DRY_RUN")
             self.assertEqual(doc["verification"]["tests"]["result"], "OK")
             self.assertEqual(doc["requires"], "none")
-            self.assertEqual(sorted(doc["files"]), ["skills.json", "skills/hello-kit/SKILL.md", "tests/test_hello_kit.py",
-                                                    "tools/os_optics_kit/cli.py", "tools/os_optics_kit/hello_kit.py"])
+            page = "skills/optical-design/tools/hello-kit.md"
+            commands = "skills/optical-design/contributed.md"  # the route line's page; commands.md links it
+            self.assertEqual(sorted(doc["files"]), ["skills.json", commands, page, "tests/test_hello_kit.py",
+                                                    "tools/os_optics_kit/cli.py", "tools/os_optics_kit/hello_kit.py",
+                                                    "tools/os_optics_kit/skill_history.json"])
             self.assertEqual(doc["verification"]["skills_index"], "regenerated by os-optics-kit skills index --write")
             self.assertEqual(doc["warnings"], [])
+            self.assertIn(page, doc["next_step"])
             manifest = json.loads((out / "bundle.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["commands_entry"], {"hello-kit": ["hello_kit", "print a greeting for a name"]})
             self.assertNotIn(str(tmp), json.dumps(manifest))  # no machine-local paths in the bundle manifest
-            skill = (out / "tool" / "skills" / "hello-kit" / "SKILL.md").read_text(encoding="utf-8")
+            # the bundle mirrors the repository paths under tool/
+            self.assertEqual(sorted(item["path"] for item in manifest["files"]),
+                             [commands, page, "tests/test_hello_kit.py", "tools/os_optics_kit/hello_kit.py"])
+            self.assertEqual(C.relative_listing(out / "tool"), sorted(item["path"] for item in manifest["files"]))
+            skill = (out / "tool" / page).read_text(encoding="utf-8")
             self.assertIn("usage: os-optics-kit hello-kit", skill)
             self.assertIn("Writes one line to standard output.", skill)
+            self.assertNotIn("<!--", skill)
+            self.assertIn("- `tools/hello-kit.md` — `hello-kit` — print a greeting for a name.",
+                          (out / "tool" / commands).read_text(encoding="utf-8"))
+            self.assertIn(page, (out / "PR_BODY.md").read_text(encoding="utf-8"))
 
             applied = fresh_clone(repo, tmp)
             git("am", str(out / manifest["patch"]), cwd=applied)
@@ -927,17 +1043,141 @@ class PatchTests(unittest.TestCase):
             self.assertEqual(ran.stdout.strip(), "hello world")
             indexed = subprocess.run([sys.executable, "-m", "os_optics_kit", "skills", "index", "--check"],
                                      cwd=applied, env=env, capture_output=True, text=True)
-            self.assertEqual(indexed.returncode, 0, indexed.stdout + indexed.stderr)
-            self.assertIn("hello-kit", (applied / "skills.json").read_text(encoding="utf-8"))
+            self.assertEqual(indexed.returncode, 0, indexed.stdout + indexed.stderr)  # skills.json and history
+            index = json.loads((applied / "skills.json").read_text(encoding="utf-8"))
+            self.assertIn({"name": "hello-kit", "path": "tools/hello-kit.md", "kind": "tool",
+                           "command": "os-optics-kit hello-kit"},
+                          [{key: ref[key] for key in ("name", "path", "kind", "command")}
+                           for ref in index["references"]])
+            history = json.loads((applied / "tools/os_optics_kit/skill_history.json").read_text(encoding="utf-8"))
+            self.assertIn("tools/hello-kit.md", history["entry"])
+            self.assertEqual([p.relative_to(applied).as_posix() for p in (applied / "skills").rglob("SKILL.md")],
+                             ["skills/optical-design/SKILL.md"])  # still one skill
+            shown = subprocess.run([sys.executable, "-m", "os_optics_kit", "skills", "show", "hello-kit"],
+                                   cwd=applied, env=dict(env, OS_OPTICS_KIT_ROOT=str(applied)), capture_output=True,
+                                   text=True)
+            self.assertEqual(shown.returncode, 0, shown.stderr)
+            self.assertIn("usage: os-optics-kit hello-kit", shown.stdout)
 
-            # an edited skill page is kept by --refresh and lands in the new patch
-            skill_path = out / "tool" / "skills" / "hello-kit" / "SKILL.md"
+            self.assertNotIn("skills/optical-design/commands.md", doc["files"])
+            # an edited reference page and route line are kept by --refresh, which adds no second line
+            skill_path = out / "tool" / page
             skill_path.write_text(skill.replace("- What the options above state; exit code 0 on success.",
                                                 "- One line on standard output."), encoding="utf-8")
+            routes = out / "tool" / commands
+            routes.write_text(routes.read_text(encoding="utf-8").replace("print a greeting for a name.",
+                                                                         "greet a name."), encoding="utf-8")
             code, doc = call(["tool", "--refresh", str(out), "--repo", str(repo), "--dry-run"])
             self.assertEqual(code, 0, doc)
-            self.assertIn("One line on standard output.",
-                          (out / json.loads((out / "bundle.json").read_text("utf-8"))["patch"]).read_text("utf-8"))
+            patch_text = (out / json.loads((out / "bundle.json").read_text("utf-8"))["patch"]).read_text("utf-8")
+            self.assertIn("One line on standard output.", patch_text)
+            self.assertIn("+- `tools/hello-kit.md` — `hello-kit` — greet a name.", patch_text)
+            self.assertEqual(routes.read_text(encoding="utf-8").count("`tools/hello-kit.md`"), 1)
+
+    def _contribute(self, repo: Path, tmp: Path, name: str, *, apply: bool = True) -> tuple[Path, dict]:
+        """``contrib tool`` of a small helper named ``name`` (--dry-run); its patch applied to ``repo`` with git am."""
+        module = name.replace("-", "_")
+        helper = tmp / f"{module}.py"
+        helper.write_text(HELPER.replace("Print a greeting for a name.", f"Print the {name} greeting for a name."),
+                          encoding="utf-8")
+        out = tmp / f"bundle-{name}"
+        code, doc = call(["tool", str(helper), "--name", name, "--repo", str(repo), "--out", str(out), "--dry-run"])
+        self.assertEqual(code, 0, doc)
+        if apply:
+            git("am", "--quiet", str(out / json.loads((out / "bundle.json").read_text("utf-8"))["patch"]), cwd=repo)
+        return out, doc
+
+    def _index_check(self, repo: Path) -> None:
+        env = dict(os.environ, PYTHONPATH=str(repo / "tools"))
+        checked = subprocess.run([sys.executable, "-m", "os_optics_kit", "skills", "index", "--check"], cwd=repo,
+                                 env=env, capture_output=True, text=True)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+    def test_ten_consecutive_contributions_pass_the_skill_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            repo = make_kit_repo(tmp)
+            entry = repo / "skills" / "optical-design"
+            commands = (entry / "commands.md").read_bytes()
+            names = [f"probe-tool-{i}" for i in range(1, 11)]
+            for name in names:
+                with self.subTest(name=name):
+                    _out, doc = self._contribute(repo, tmp, name)
+                    self.assertEqual(doc["verification"]["skills_index"],
+                                     "regenerated by os-optics-kit skills index --write")
+                    self._index_check(repo)
+            self.assertEqual((entry / "commands.md").read_bytes(), commands)  # never grows
+            pages = tool_mod.read_route_pages(entry)
+            listed = "".join(text for page, text in pages.items() if page != "commands.md")
+            self.assertEqual([name for name in names if listed.count(f"`tools/{name}.md`") == 1], names)
+            for page, text in pages.items():
+                self.assertLessEqual(fm.token_estimate(text), tool_mod.kit_skills.PAGE_BUDGET, page)
+
+    def test_contributions_roll_over_to_a_next_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            repo = make_kit_repo(tmp)
+            entry = repo / "skills" / "optical-design"
+            first = entry / "contributed.md"
+            # a nearly full first page: room for one more route line and the link to a next page
+            filler = ("Notes kept by the maintainers about contributed commands and their review. " * 60)[:3260]
+            C.write_text(first, first.read_text("utf-8").replace(tool_mod.CONTRIBUTED_EMPTY, filler))
+            git("commit", "--quiet", "-am", "a nearly full contributed.md", cwd=repo)
+            _out, doc = self._contribute(repo, tmp, "probe-one")
+            self.assertIn("skills/optical-design/contributed.md", doc["files"])
+            self.assertNotIn("skills/optical-design/contributed-2.md", doc["files"])
+            _out, doc = self._contribute(repo, tmp, "probe-two")
+            self.assertIn("skills/optical-design/contributed.md", doc["files"])  # its last line links page 2
+            self.assertIn("skills/optical-design/contributed-2.md", doc["files"])
+            self._index_check(repo)
+            self.assertTrue(first.read_text("utf-8").endswith("More contributed commands: `contributed-2.md`.\n"))
+            second = (entry / "contributed-2.md").read_text("utf-8")
+            self.assertTrue(second.startswith(tool_mod.CONTRIBUTED_HEADER))
+            self.assertIn("`tools/probe-two.md`", second)
+            self._contribute(repo, tmp, "probe-three")
+            self.assertIn("`tools/probe-three.md`", (entry / "contributed-2.md").read_text("utf-8"))
+            self._index_check(repo)
+            index = json.loads((repo / "skills.json").read_text(encoding="utf-8"))
+            self.assertIn("contributed-2.md", [item["path"] for item in index["files"]])
+
+    def test_refresh_on_a_newer_base_keeps_the_bases_route_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            repo = make_kit_repo(tmp)
+            entry = repo / "skills" / "optical-design"
+            routes = "skills/optical-design/contributed.md"
+            # two bundles made on the old base; then another contributor's tool is merged into the base
+            bundles = {edited: self._contribute(repo, tmp, name, apply=False)[0]
+                       for edited, name in ((False, "hello-kit"), (True, "hello-two"))}
+            self._contribute(repo, tmp, "other-tool")
+            for edited, bundle in bundles.items():
+                name = "hello-two" if edited else "hello-kit"
+                generated = f"print the {name} greeting for a name."
+                with self.subTest(edited_line=edited):
+                    path = bundle / "tool" / routes
+                    self.assertNotIn("`tools/other-tool.md`", path.read_text("utf-8"))  # the bundle's stale copy
+                    if edited:  # the contributor rewrote the bundle's route line
+                        C.write_text(path, path.read_text("utf-8").replace(generated, "greet a name, twice."))
+                    code, doc = call(["tool", "--refresh", str(bundle), "--repo", str(repo), "--base", "HEAD",
+                                      "--dry-run"])
+                    self.assertEqual(code, 0, doc)
+                    self.assertIn(routes, doc["files"])
+                    bundled = path.read_text("utf-8")
+                    self.assertIn("`tools/other-tool.md`", bundled)  # the base's page, not the bundle's old copy
+                    self.assertEqual(bundled.count(f"`tools/{name}.md`"), 1)
+                    self.assertIn("greet a name, twice." if edited else generated, bundled)
+                    self.assertEqual(bundled.count(generated), 0 if edited else 1)
+                    applied = tmp / f"applied-{name}"
+                    git("clone", "--quiet", str(repo), str(applied), cwd=tmp)
+                    git("config", "user.name", "Reviewer", cwd=applied)
+                    git("config", "user.email", "reviewer@example.com", cwd=applied)
+                    patch = json.loads((bundle / "bundle.json").read_text("utf-8"))["patch"]
+                    git("am", "--quiet", str(bundle / patch), cwd=applied)
+                    self._index_check(applied)
+                    text = (applied / routes).read_text("utf-8")
+                    self.assertIn("`tools/other-tool.md`", text)
+                    self.assertIn(f"`tools/{name}.md`", text)
+            self.assertEqual((entry / "commands.md").read_text("utf-8").count("`contributed.md`"), 1)
 
     def test_tool_refusals_with_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -950,7 +1190,15 @@ class PatchTests(unittest.TestCase):
             helper = tmp / "summary_like.py"
             helper.write_text(HELPER, encoding="utf-8")
             code, doc = call(["tool", str(helper), "--name", "summary", "--repo", str(repo), "--out", str(tmp / "o")])
-            self.assertEqual((code, doc["error"]["code"]), (4, "TOOL_EXISTS"))  # skills/summary exists
+            self.assertEqual((code, doc["error"]["code"]), (4, "TOOL_EXISTS"))  # tools/summary.md exists
+            code, doc = call(["tool", str(helper), "--name", "run-case", "--repo", str(repo), "--out", str(tmp / "o")])
+            self.assertEqual((code, doc["error"]["code"]), (4, "TOOL_EXISTS"))  # a workflow of that name
+            code, doc = call(["tool", str(helper), "--name", "optical-design", "--repo", str(repo),
+                              "--out", str(tmp / "o")])
+            self.assertEqual((code, doc["error"]["code"]), (4, "NAME_INVALID"))
+            code, doc = call(["tool", str(helper), "--name", "my-tool", "--command", "my-other", "--repo", str(repo),
+                              "--out", str(tmp / "o")])
+            self.assertEqual((code, doc["error"]["code"]), (4, "NAME_DIFFERS_FROM_COMMAND"))
             code, doc = call(["tool", str(helper), "--name", "my-summary", "--command", "summary", "--repo", str(repo),
                               "--out", str(tmp / "o")])
             self.assertEqual((code, doc["error"]["code"]), (4, "COMMAND_EXISTS"))
@@ -962,6 +1210,12 @@ class PatchTests(unittest.TestCase):
             self.assertEqual((code, doc["error"]["code"]), (1, "HELP_FAILED"))
             code, doc = call(["tool", str(helper), "--name", "hello", "--repo", str(tmp), "--out", str(tmp / "o")])
             self.assertEqual((code, doc["error"]["code"]), (4, "REPO_INVALID"))
+            # a checkout from before the single optical-design skill is refused before any work
+            git("rm", "--quiet", "-r", "skills/optical-design/SKILL.md", cwd=repo)
+            git("commit", "--quiet", "-m", "old layout", cwd=repo)
+            code, doc = call(["tool", str(helper), "--name", "hello", "--repo", str(repo), "--out", str(tmp / "o")])
+            self.assertEqual((code, doc["error"]["code"]), (4, "REPO_OUTDATED"))
+            self.assertFalse((tmp / "o").exists())
 
     def test_tool_without_checkout_builds_files_only(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -976,6 +1230,11 @@ class PatchTests(unittest.TestCase):
             self.assertIsNone(doc["patch"])
             self.assertTrue(any(w.startswith("NO_KIT_CHECKOUT") for w in doc["warnings"]))
             self.assertTrue((tmp / "b" / "tool" / "tests" / "test_hello_kit.py").is_file())
+            self.assertTrue((tmp / "b" / "tool" / "skills" / "optical-design" / "tools" / "hello-kit.md").is_file())
+            self.assertFalse(list((tmp / "b").rglob("SKILL.md")))
+            commands = tmp / "b" / "tool" / "skills" / "optical-design" / "contributed.md"
+            if commands.is_file():  # the installed skill's contributed-commands page, with the new line
+                self.assertIn("`tools/hello-kit.md`", commands.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # os-optics-kit
 
-**OS Optics 的工具、可由引擎复现的案例和 Agent 技能。**
+**OS Optics 的工具、可由引擎复现的案例和一个 Agent 技能。**
 
 [English](README.md) · 简体中文
 
@@ -9,15 +9,15 @@
 
 os-optics-kit 基于 [OS Optics](https://github.com/JunLin615/os-optics) 引擎，提供一个命令 `os-optics-kit`：
 其中的工具可以按标识修改 Project、扫描参数、比较已保存的运行、绘图、生成报告、渲染演示级三维图、估计灵敏度和公差、
-以可续跑的研究形式在并行工作进程中运行相互独立的评估、挑选目录元件、分析探测器测量数据、测量斜边 SFR 以及制作演示材料；一组案例，即可在引擎上重新运行并与记录结果比较的设计；以及每个工具
-对应的一份与厂商无关的技能说明，任何编程 Agent 都可以加载。
+以可续跑的研究形式在并行工作进程中运行相互独立的评估、挑选目录元件、分析探测器测量数据、测量斜边 SFR 以及制作演示材料；一组案例，即可在引擎上重新运行并与记录结果比较的设计；以及一个与厂商无关的
+Agent 技能 `optical-design`，任何编程 Agent 都可以加载：它的入口页面把 Agent 引导到每个工具的精简参考页和完整的工作流程。
 
 | 名称 | 位置 | 内容 |
 | --- | --- | --- |
 | [`os-optics`](https://pypi.org/project/os-optics/) | PyPI | 引擎：光学元件目录、仿真、结果与三维视图 |
 | [`os-optics-kit`](https://pypi.org/project/os-optics-kit/) | PyPI | 基于引擎的工具、案例和 Agent 技能 |
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | 引擎源代码、测试、文档与社区讨论 |
-| [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | 本仓库：工具、案例、技能与贡献 |
+| [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | 本仓库：工具、案例、Agent 技能与贡献 |
 
 **[Agent 指南（英文）](AGENT_GUIDE.md) · [本地查看器](docs/zh-CN/viewer.md) · [设计研究](docs/zh-CN/workflows.md) · [变焦研究](docs/zh-CN/zoom.md) · [测量数据](docs/zh-CN/measurements.md) · [斜边 SFR](docs/zh-CN/sfr.md) · [演示材料](docs/zh-CN/presentation.md) · [外部工具](docs/zh-CN/interop.md) · [工作流程步骤（英文）](docs/workflow-recipes.md) · [参与贡献（英文）](CONTRIBUTING.md)**
 
@@ -48,11 +48,38 @@ os-optics project run project.json --out-dir run
 os-optics-kit summary run
 ```
 
-`skills list` 以紧凑 JSON 输出技能索引；`skills install` 把技能说明复制到 Agent 宿主的技能目录
-（`SKILLS_DIR`）。案例随软件包一起安装，因此 `cases copy` 和 `cases verify` 无需克隆仓库；`verify`
+`skills list` 以紧凑 JSON 输出 Agent 技能及其参考页的索引；`skills install` 把技能安装到 Agent 宿主的技能目录
+（`SKILLS_DIR`，见下文“Agent 技能”）。案例随软件包一起安装，因此 `cases copy` 和 `cases verify` 无需克隆仓库；`verify`
 重新运行案例，并将运行状态和每个目标判定与记录结果比较。`os-optics-kit <命令> --help` 说明每个命令。
 
 `os-optics-kit import-prescription objective.zmx` 使用随 Kit 安装的引擎，将顺序光学处方（`.zmx`、`.seq` 或 `.len`）转换为 `objective.project.json`。运行 `os-optics project check objective.project.json` 检查生成的 Project。[处方导入步骤（英文）](docs/workflow-recipes.md#import-a-sequential-prescription)说明如何指定玻璃目录并追迹导入的设计。
+
+## Agent 技能
+
+套件作为一个 Agent 技能安装：`optical-design`。它的入口页面 `SKILL.md` 用中英文说明适用的任务——镜头设计、光学设计、
+光路设计、光路仿真（optical design、lens design、optical path design and simulation），并把 Agent 引导到每个命令的
+精简参考页和完整的工作流程；只有任务需要时才读取这些页面。
+
+```bash
+os-optics-kit skills install --dest SKILLS_DIR --dry-run  # 预览将写入、升级、删除或保留的文件
+os-optics-kit skills install --dest SKILLS_DIR
+os-optics-kit skills show                                 # 入口页面 SKILL.md
+os-optics-kit skills show sweep                           # 一份参考页：tools/sweep.md
+os-optics-kit skills show tolerance compensation.md       # 参考页的子页面
+```
+
+`skills install` 只写入一个文件夹 `SKILLS_DIR/optical-design/`，不在 `SKILLS_DIR` 顶层写入其他内容：`SKILL.md`
+（唯一一个以此命名的文件）、`commands.md` 和 `contributed.md`（`contrib tool` 新增的命令）、`tools/` 下的命令
+参考页、`workflows/` 下的工作流程、`contrib/` 下的贡献说明，以及记录已安装文件及其哈希的 `index.json`。领域指南
+若有发布，将位于 `guides/`；目前尚无。`--only sweep,plot` 只在同一个入口下检查并写入指定的参考页，之前安装的其他
+参考页保留且不被改动；`--dry-run` 只报告计划，不写入任何文件。若目标目录中已有的某个文件与套件发布过的所有版本都
+不一致，安装会被整体拒绝（`DEST_FILE_DIFFERS`），除非使用 `--force`；若 `optical-design/` 内某个待写入文件的路径
+上有符号链接，安装会被拒绝。
+
+套件 0.6.0 及更早版本为每个工具安装一个文件夹，并写入 `SKILLS_DIR/skills.json`。只有当这样的文件夹中每个文件都是
+套件发布且未被修改的文件时，`skills install` 才会删除它；旧的 `skills.json` 在它列出的文件夹都已不存在后删除；含有
+被修改或外来文件的文件夹整体保留并在输出中报告（`legacy_kept`）。在 `optical-design/` 内，套件不再提供的文件未被
+修改时删除，否则保留并报告。
 
 ## 本地实时查看器
 
@@ -128,35 +155,42 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 自己的脚本、研究规格或数据。`os-optics-kit cases list --class lens` 可按类别、领域、来源、发布依据、规模、标签或目录筛选；
 `os-optics-kit cases vocabulary` 列出可用的取值。见[案例格式（英文）](docs/case-format.md)。
 
-## 工具与技能
+## 工具与参考页
 
-| 技能 | 命令 | 用途 |
+| 参考页 | 命令 | 用途 |
 | --- | --- | --- |
-| `summary` | `os-optics-kit summary` | 把已保存的运行读成一个紧凑 JSON 文档，并按结果给出退出码 |
-| `view` | `os-optics-kit view` | 在本机浏览器中打开只读实时查看器，跟随 Project 或运行目录更新（无需额外扩展） |
-| `edit` | `os-optics-kit edit` | 列出 Project 中的对象，按标识修改，由引擎检查并原子写入 |
-| `sweep` | `os-optics-kit sweep` | 运行参数网格扫描，保存并统计每个样本 |
-| `compare` | `os-optics-kit compare` | 按目标和平面标识比较已保存的运行或扫描样本，并给出时效 |
-| `plot` | `os-optics-kit plot` | 绘制扫描曲线、热图、功率分布、条形图和直方图 |
-| `report` | `os-optics-kit report` | 生成 Markdown 和 JSON 报告，含计数、诊断信息和产物哈希 |
-| `render` | `os-optics-kit render` | 按指定相机角度渲染运行的演示级三维图，可对准单个元件，并输出清单文件（需要 Chrome 或 Chromium） |
-| `present` | `os-optics-kit present` | 依据已保存的结果生成带主题的视图、结果图、比较图和动画，附图库和材料包 |
-| `sensitivity` | `os-optics-kit sensitivity` | 以两种步长的有限差分灵敏度对设计参数排序 |
-| `tolerance` | `os-optics-kit tolerance` | 在声明的分布下运行带种子的公差研究 |
-| `optimize` | `os-optics-kit optimize` | 在边界内（trf 最小二乘或 SLSQP）按目标量与约束细化 Project 参数；给出历史、裕量和在新会话中复核的最佳可行 Project |
-| `study` | `os-optics-kit study` | 串行或在工作进程中运行、续跑、查看和汇总已规划的研究；规划候选 Project 研究 |
-| `candidates` | `os-optics-kit candidates` | 列出满足明确筛选条件的目录产品，按与给定值的接近程度排序 |
-| `measurements` | `os-optics-kit measurements` | 扣除背景、按参考通道归一化并拟合探测器 CSV 数据 |
-| `sfr` | `os-optics-kit sfr` | 按 ISO 12233 e-SFR 测量图像的斜边 SFR，可与设计 MTF 并列比较 |
-| `image` | `os-optics-kit image simulate` | 使用全瞳几何 PSF 对角域图像成像，核算探测器窗内外能量。[使用指南](docs/zh-CN/image-simulation.md) |
-| `mtf` | `os-optics-kit mtf` | 把运行的成像分析中每条谱线的光学 MTF 写成 CSV、JSON 文档和每条谱线一张图，每个值附引擎状态 |
-| `field-points` | `os-optics-kit field-points` | 按视场角、物高或实际像高在 Project 中建立视场点（转动并对准光阑的光源）：主光线落点、主光线角、一阶比较，以及逐谱线 MTF 和视场采样最小值 |
-| `modulator` | `os-optics-kit modulator` | 选用通用 LCOS 相位或 DMD 模板，得到校验过的 `MODULATOR` 模型，并生成驱动图样（闪耀光栅、二值光栅、涡旋、透镜、棋盘格），量化为灰阶后写成带 SHA-256 的 `.npy`；把器件朝向光束放进 Project，并汇总引擎给出的焦面环、衍射级次或收集功率。[使用指南](docs/zh-CN/modulator.md) |
-| `run-case` | `os-optics-kit cases` | 查找、复制、运行、核对并修改案例 |
-| `contrib-case` | `os-optics-kit contrib case` | 把完成的设计整理成可直接提交拉取请求的案例 |
-| `contrib-tool` | `os-optics-kit contrib tool` | 把辅助脚本打包为套件命令，附技能说明和测试 |
+| `tools/summary.md` | `os-optics-kit summary` | 把已保存的运行读成一个紧凑 JSON 文档，并按结果给出退出码 |
+| `tools/view.md` | `os-optics-kit view` | 在本机浏览器中打开只读实时查看器，跟随 Project 或运行目录更新（无需额外扩展） |
+| `tools/edit.md` | `os-optics-kit edit` | 列出 Project 中的对象，按标识修改，由引擎检查并原子写入 |
+| `tools/sweep.md` | `os-optics-kit sweep` | 运行参数网格扫描，保存并统计每个样本 |
+| `tools/compare.md` | `os-optics-kit compare` | 按目标和平面标识比较已保存的运行或扫描样本，并给出时效 |
+| `tools/plot.md` | `os-optics-kit plot` | 绘制扫描曲线、热图、功率分布、条形图和直方图 |
+| `tools/report.md` | `os-optics-kit report` | 生成 Markdown 和 JSON 报告，含计数、诊断信息和产物哈希 |
+| `tools/render.md` | `os-optics-kit render` | 按指定相机角度渲染运行的演示级三维图，可对准单个元件，并输出清单文件（需要 Chrome 或 Chromium） |
+| `tools/present.md` | `os-optics-kit present` | 依据已保存的结果生成带主题的视图、结果图、比较图和动画，附图库和材料包 |
+| `tools/sensitivity.md` | `os-optics-kit sensitivity` | 以两种步长的有限差分灵敏度对设计参数排序 |
+| `tools/tolerance.md` | `os-optics-kit tolerance` | 在声明的分布下运行带种子的公差研究 |
+| `tools/optimize.md` | `os-optics-kit optimize` | 在边界内（trf 最小二乘或 SLSQP）按目标量与约束细化 Project 参数；给出历史、裕量和在新会话中复核的最佳可行 Project |
+| `tools/study.md` | `os-optics-kit study` | 串行或在工作进程中运行、续跑、查看和汇总已规划的研究；规划候选 Project 研究 |
+| `tools/zoom.md` | `os-optics-kit zoom` | 在固定像面上保持对焦，按每个焦距求解两个移动组元的位置并写成带名称的 Project，也可作为研究运行。[使用指南](docs/zh-CN/zoom.md) |
+| `tools/candidates.md` | `os-optics-kit candidates` | 列出满足明确筛选条件的目录产品，按与给定值的接近程度排序 |
+| `tools/import-prescription.md` | `os-optics-kit import-prescription` | 把顺序光学处方（`.zmx`、`.seq`、`.len`，单个文件或整个目录）转换为原生 Project，附索引表和报告 |
+| `tools/measurements.md` | `os-optics-kit measurements` | 扣除背景、按参考通道归一化并拟合探测器 CSV 数据 |
+| `tools/sfr.md` | `os-optics-kit sfr` | 按 ISO 12233 e-SFR 测量图像的斜边 SFR，可与设计 MTF 并列比较 |
+| `tools/image.md` | `os-optics-kit image simulate` | 使用全瞳几何 PSF 对角域图像成像，核算探测器窗内外能量。[使用指南](docs/zh-CN/image-simulation.md) |
+| `tools/mtf.md` | `os-optics-kit mtf` | 把运行的成像分析中每条谱线的光学 MTF 写成 CSV、JSON 文档和每条谱线一张图，每个值附引擎状态 |
+| `tools/field-points.md` | `os-optics-kit field-points` | 按视场角、物高或实际像高在 Project 中建立视场点（转动并对准光阑的光源）：主光线落点、主光线角、一阶比较，以及逐谱线 MTF 和视场采样最小值 |
+| `tools/field.md` | `os-optics-kit field` | 按视场点和波长读取已保存运行的场曲与畸变 |
+| `tools/fans.md` | `os-optics-kit fans` | 读取已保存运行的光线扇图：按视场点和波长给出整个光瞳上的横向、纵向像差和 OPD |
+| `tools/modulator.md` | `os-optics-kit modulator` | 选用通用 LCOS 相位或 DMD 模板，得到校验过的 `MODULATOR` 模型，并生成驱动图样（闪耀光栅、二值光栅、涡旋、透镜、棋盘格），量化为灰阶后写成带 SHA-256 的 `.npy`；把器件朝向光束放进 Project，并汇总引擎给出的焦面环、衍射级次或收集功率。[使用指南](docs/zh-CN/modulator.md) |
+| `workflows/lens-starting-point.md` | `os-optics-lens` 与 `os-optics project check` | 从已发表的参考镜头结构开始一个镜头设计，或研究一个参考结构，并记录其来源和设计需求自身的指标（需要 `os-optics-lens`） |
+| `workflows/run-case.md` | `os-optics-kit cases` | 查找、复制、运行、核对并修改案例 |
+| `contrib/contrib-case.md` | `os-optics-kit contrib case` | 把完成的设计整理成可直接提交拉取请求的案例 |
+| `contrib/contrib-tool.md` | `os-optics-kit contrib tool` | 把辅助脚本打包为套件命令，附参考页和测试 |
 
-`os-optics-kit skills show NAME` 输出一份技能说明；[`skills.json`](skills.json) 是技能索引。工具也可以
+每份参考页都属于 `optical-design` 技能，位于 `skills/optical-design/` 下，参考页名即文件名（不含扩展名）。
+`os-optics-kit skills show NAME` 输出该参考页（`skills show sweep`、`skills show run-case`），`skills show NAME PAGE`
+输出它的子页面；[`skills.json`](skills.json) 索引技能、参考页及其文件。工具也可以
 在 Python 中导入（`import os_optics_kit`），`python -m os_optics_kit <命令>` 运行同样的命令。
 
 `sweep`、`sensitivity`、`tolerance` 和 `study candidates` 在运行前先规划全部评估，支持 `--workers N`（工作进程，结果与
@@ -171,7 +205,7 @@ os-optics-kit 0.6.x 需要 `os-optics>=0.15,<0.16`。引擎 0.15.0 是支持处�
 
 ## 参与贡献
 
-欢迎以拉取请求提交案例、工具、技能和文档。Agent 使用用户自己的 GitHub 账号贡献：
+欢迎以拉取请求提交案例、工具、技能参考页、领域指南和文档。Agent 使用用户自己的 GitHub 账号贡献：
 `os-optics-kit contrib case` 和 `os-optics-kit contrib tool` 验证贡献内容并打开拉取请求，或生成含补丁的
 文件包，供之后提交。见 [CONTRIBUTING.md](CONTRIBUTING.md) 和[用 Agent 参与贡献（英文）](docs/contributing-with-an-agent.md)。
 引擎相关的问题和缺陷报告请提交到 [os-optics 问题反馈](https://github.com/JunLin615/os-optics/issues)。

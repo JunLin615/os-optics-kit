@@ -1,6 +1,6 @@
 # Contributing to os-optics-kit
 
-os-optics-kit collects tools, engine-reproducible cases and agent skills for
+os-optics-kit collects tools, engine-reproducible cases and an agent skill for
 [OS Optics](https://github.com/JunLin615/os-optics). Contributions are welcome as pull requests to this
 repository. You open them from your own fork with your own GitHub account, by hand or through your agent.
 
@@ -13,8 +13,8 @@ Write issues and pull requests in Chinese or English. An issue states:
 
 - **Remaining work**: what is still to be done, in a few sentences. An optional **Background** section can
   explain why.
-- **Where the work lives**: the tool, case, skill or presentation path the change touches, for example
-  `tools/os_optics_kit/<module>.py`, `cases/<name>/` or `skills/<name>/SKILL.md`.
+- **Where the work lives**: the tool, case, skill reference or presentation path the change touches, for example
+  `tools/os_optics_kit/<module>.py`, `cases/<name>/` or `skills/optical-design/tools/<name>.md`.
 - **Acceptance**, as the last section: checks anyone can run to see the work is done, such as a given input and
   its expected output, a command and its result, or a test that fails before the change and passes after it.
 
@@ -24,7 +24,8 @@ Write issues and pull requests in Chinese or English. An issue states:
 | --- | --- | --- |
 | Case: a design that runs on the verified engine and catalog, with its expected outcomes | `cases/<name>/` | `os-optics-kit contrib case` or [the case format](docs/case-format.md) |
 | Tool: a shared helper, exposed as an `os-optics-kit` command | `tools/os_optics_kit/` | `os-optics-kit contrib tool` |
-| Skill: the page an agent reads to use a tool or follow a workflow | `skills/<name>/SKILL.md` | `templates/SKILL.md` |
+| Skill reference: the page an agent reads to use a tool or follow a workflow | `skills/optical-design/<area>/<name>.md` | `templates/reference.md` (`os-optics-kit contrib tool` for a tool) |
+| Domain guide: how to approach a field of optical design with the kit's commands | `skills/optical-design/guides/<name>.md` | `templates/reference.md` and [Add a reference or a domain guide](#add-a-reference-or-a-domain-guide) |
 | Documentation, fixes, CI | anywhere | an issue or a pull request |
 
 A helper that only one case uses stays in that case's directory; tools never depend on cases.
@@ -75,7 +76,7 @@ agent, are in [Contributing with an agent](docs/contributing-with-an-agent.md).
    ruff check .
    mypy
    python -m pytest
-   os-optics-kit skills index --check     # after changing skills: --write, then commit skills.json
+   os-optics-kit skills index --check     # after changing skills/: --write, commit skills.json and skill_history.json
    os-optics-kit cases index --check      # after changing cases:  --write, then commit cases.json
    python scripts/case_tables.py --check  # after changing cases:  --write, then commit README.md and README.zh-CN.md
    os-optics-kit cases verify my-case     # for every case you added or changed
@@ -106,10 +107,11 @@ branch, run `git rebase --signoff main` and force-push the branch.
 | Lint (`ruff`) and types (`mypy`) | every pull request |
 | Unit tests without the engine, on each Python version in `baseline.json` | every pull request |
 | `scripts/check_repo.py`: Markdown links resolve, no file over 1 MiB and no image over 400 KiB, no run outputs, no machine-specific paths or secrets, JSON parses, `baseline.json` agrees with the package, English and Simplified Chinese pages come in pairs | every pull request |
-| `skills.json` and `cases.json` match the skills and cases, and the README case tables match `cases.json` | every pull request |
+| `skills.json` and `cases.json` match the skill and the cases (`skills index --check` also validates every page, its links and its budget), and the README case tables match `cases.json` | every pull request |
 | Wheel and source build, `twine check`, contents check, clean `--no-deps` install and command smoke test | every pull request |
 | DCO sign-off of every commit | every pull request |
 | Full test suite, tool workflows, distribution installs and case verification against Engine `main`. A release-baseline update runs these checks against the published Engine. See [Engine alignment](docs/engine-alignment.md#in-ci). | every pull request, push to `main` and merge-queue run |
+| Development mains: the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment; records the three commit SHAs and runs the complete lens starting-point example and its tests with no catalog service, independent of the engine gate, PyPI and tags. See [Engine alignment](docs/engine-alignment.md#in-ci). | every pull request, push to `main` and merge-queue run |
 | Linux, Windows and macOS on every Python version, all cases, and the newest os-optics release as a candidate | weekly |
 | CodeQL | every pull request and weekly |
 
@@ -139,10 +141,47 @@ A tool is accepted when:
 - it is a module of `tools/os_optics_kit/` with `main(argv) -> int`, registered in the command table, printing
   compact JSON and using the kit's exit codes;
 - `os-optics-kit <command> --help` works without the engine installed (the engine is imported inside functions);
-- it comes with a skill page of the same name (at most 900 tokens) and tests under `tests/`.
+- it comes with a reference page of the same name, `skills/optical-design/tools/<name>.md` (at most 900 tokens),
+  linked from `skills/optical-design/contributed.md` (the contributed-commands page that `commands.md` links under
+  "Contributed commands"; `contributed-2.md`, ... continue it when it is full), and with tests under `tests/`.
 
-A skill page follows `templates/SKILL.md`: the required front matter and sections, no host-specific API, at most
-900 tokens.
+
+## Add a reference or a domain guide
+
+The kit is one agent skill, `optical-design`: `skills/optical-design/SKILL.md` is its entry and the only file named
+`SKILL.md` in the repository, the wheel and an installation. Never add a second `SKILL.md`; every page is a
+reference under the entry, in the folder of its kind:
+
+| Kind | Page | Command |
+| --- | --- | --- |
+| `tool` | `skills/optical-design/tools/<name>.md` | `os-optics-kit <name>` |
+| `workflow` | `skills/optical-design/workflows/<name>.md` | `none` or a kit command |
+| `contribution` | `skills/optical-design/contrib/<name>.md` | `os-optics-kit contrib ...` |
+| `guide` | `skills/optical-design/guides/<name>.md` | `none` or a kit command |
+
+A reference follows `templates/reference.md`: flat front matter (`name` equal to the file stem, kebab-case, at most
+40 characters and unique across the folders; `description` at most 300 characters; `version`; `command`;
+`requires`; `kind`), then the sections When to use, When not to use, Inputs, Outputs, Minimal example, Limits and
+Version, in this order; no host-specific API; at most 900 tokens (`ceil(characters / 4)`). Longer material goes
+to free-form pages in `<area>/<name>/<page>.md`, each also at most 900 tokens. `os-optics-kit contrib tool` writes
+`tools/<name>.md` and its line in `contributed.md` for a new tool.
+
+A new domain guide (infrared design, for example) follows the same pattern:
+
+1. Write `skills/optical-design/guides/<name>.md` from `templates/reference.md` with `kind: guide` and
+   `command: none` (or the kit command the guide centres on), and optional subpages `guides/<name>/<page>.md`.
+2. Link it from a "Domain guides" section of `skills/optical-design/commands.md` (add the section before
+   "Contributed commands" when it is missing) with one line in the page's form (page — command — use), and
+   link its subpages from the guide. The entry `SKILL.md` has little of its 900-token budget left: a route row
+   there is only for a guide that warrants one, and only while the entry stays within budget. Links are backticked
+   paths relative to the entry folder (`` `guides/<name>.md` ``, `` `tools/sweep.md` ``); every page must be
+   reachable from `SKILL.md`.
+3. Run `os-optics-kit skills index --write`, then `os-optics-kit skills index --check`, and commit `skills.json`
+   and `tools/os_optics_kit/skill_history.json` with the pages.
+
+A branch that still adds `skills/<name>/SKILL.md` as a separate skill moves its pages to
+`skills/optical-design/guides/<name>.md` (and `guides/<name>/`) and its front matter to `kind: guide`;
+`skills index --check` refuses a second `SKILL.md`.
 
 ## Versions
 
