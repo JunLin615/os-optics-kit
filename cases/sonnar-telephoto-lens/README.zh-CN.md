@@ -97,7 +97,7 @@ f/2.4、85 mm 镜头的入瞳半径是 17.7 mm。工程里带的是 2 mm 腰斑�
 功率账本守恒：`conserved true`，残差 2.1e-16 W。每个未镀膜的玻璃-空气界面都会反射其菲涅耳份额，
 引擎把它记为 sink 而不继续追；而成像量按这些界面实际透过的振幅加权。
 
-已用 os-optics 0.14.0 验证，光路处于真空中（`environment.pressure_pa` 为 0），玻璃无吸收（`absorption_coefficient_per_mm` 为 0），
+已用 os-optics 0.15.0 验证，光路处于真空中（`environment.pressure_pa` 为 0），玻璃无吸收（`absorption_coefficient_per_mm` 为 0），
 与最初记录的介质和玻璃相同：每个目标、成像量与功率账本条目都与 os-optics 0.13.0 的数值相同。
 
 ## 复现

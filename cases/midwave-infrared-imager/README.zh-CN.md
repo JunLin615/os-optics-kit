@@ -72,7 +72,7 @@ COMPLETED，运行状态 PASS；os-optics 0.13.0 报告 PARTIAL 与 WARNING）�
 | 像面处功率 | 0.00094 W，每一行 `conserved: true` |
 
 主光束被完整追迹：九个光源全部 `DETECTED`，九条目标全部 MET。把 `max_paths` 调大只会让运行更久，
-不会改变答案。已用 os-optics 0.14.0 验证，光路处于真空中（`environment.pressure_pa` 为 0），玻璃无吸收
+不会改变答案。已用 os-optics 0.15.0 验证，光路处于真空中（`environment.pressure_pa` 为 0），玻璃无吸收
 （`absorption_coefficient_per_mm` 为 0），与最初记录的介质和玻璃相同：每个目标与成像量都与 os-optics 0.13.0 的数值相同。
 
 **为什么这里有 89.5% 的功率未被追迹，以及它为什么不会使像产生偏差。** 这些表面都未镀膜，而中波
