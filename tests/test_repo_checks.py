@@ -227,18 +227,33 @@ class RepositoryCheckTests(RepositoryTree):
             ("pins", "cases/demo/requirements-demo.txt", 2),
             ("pins", "docs/en/guide.md", 2), ("pins", "docs/en/guide.md", 3), ("pins", "docs/en/guide.md", 3)])
 
-    def test_engine_ranges_must_equal_the_baseline_requirement(self):
-        self.write("docs/en/guide.md", 'Requires `os-optics>=0.12,<0.13`; "os-optics[protected] >= 0.12, < 0.14";\n'
-                                       "the kit range os-optics-kit>=0.2,<0.3 is not an engine range;\n"
-                                       'os-optics==0.12.0 is a pin; ["os-optics<0.13,>=0.12"]\n'
-                                       "recover with python -m pip install \"os-optics>=0.11,<0.12\"\n")
-        self.write("tests/test_x.py", '"os-optics>=0.6,<0.7"\n')
-        self.write("scripts/x.py", '"os-optics>=0.7,<0.8"\n')
+    def test_engine_ranges_are_checked_in_inputs_a_program_reads_not_in_prose(self):
+        # Prose describes the source: a range in the README, AGENT_GUIDE, a guide or a skill page body is not
+        # compared with baseline.json, also when it differs.
+        stale = 'Requires `os-optics>=0.11,<0.12`; pip install "os-optics[protected] >= 0.14, < 0.15"\n'
+        self.write("README.md", "# Kit\n\n[中文](README.zh-CN.md)\n\n"
+                                "os-optics-kit 0.0.x requires `os-optics>=0.11,<0.12`.\n")
+        self.write("README.zh-CN.md", "# 工具包\n\nos-optics-kit 0.0.x 需要 `os-optics>=0.11,<0.12`。\n")
+        self.write("AGENT_GUIDE.md", stale)
+        self.write("docs/en/guide.md", stale)
+        self.write("skills/optical-design/tools/demo.md",
+                   "---\nname: demo\nrequires: os-optics>=0.12,<0.13\n---\n\n# demo\n\n" + stale)
         self.write("CHANGELOG.md", "# Changelog\n\n## 0.1.0\n\nRequires `os-optics>=0.12,<0.13`.\n\n"
                                    "## 0.0.9\n\nRequires `os-optics>=0.11,<0.12`.\n")
-        self.assertEqual(self.problems("ranges"), [("ranges", "docs/en/guide.md", 1),
-                                                   ("ranges", "docs/en/guide.md", 4)])
-        self.assertEqual(self.problems(), [("ranges", "docs/en/guide.md", 1), ("ranges", "docs/en/guide.md", 4)])
+        self.write("tests/test_x.py", '"os-optics>=0.6,<0.7"\n')
+        self.write("scripts/requirements-x.txt", "os-optics>=0.7,<0.8\n")
+        self.assertEqual(self.problems(), [])
+        # A case's requirement file, skill metadata and the package source are read by pip, the skill index and
+        # the kit itself: there a range that differs from engine.requirement fails.
+        self.write("cases/demo/requirements-demo.txt", "numpy==2.0.0\nos-optics[protected]>=0.11,<0.12\n")
+        self.write("cases/demo/expected.json", '{"requires": "os-optics<0.13,>=0.12"}\n')
+        self.write("skills.json", '{"skills": [{"requires": "os-optics>=0.11,<0.12; os-optics-kit[plot]"}]}\n')
+        self.write("skills/optical-design/tools/demo.md",
+                   "---\nname: demo\nrequires: os-optics>=0.11,<0.12\n---\n\n# demo\n\n" + stale)
+        self.write("tools/os_optics_kit/x.py", 'UPGRADE = "python -m pip install os-optics>=0.11,<0.12"\n')
+        self.assertEqual(self.problems(), [
+            ("ranges", "cases/demo/requirements-demo.txt", 2), ("ranges", "skills.json", 1),
+            ("ranges", "skills/optical-design/tools/demo.md", 3), ("ranges", "tools/os_optics_kit/x.py", 1)])
 
     def test_changelog_has_a_section_for_the_kit_version_newest_first(self):
         for text, fragment in (

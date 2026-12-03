@@ -15,10 +15,12 @@ How os-optics-kit stays aligned with the os-optics engine and the optical catalo
 
 `python scripts/check_repo.py` fails when `baseline.json`, `pyproject.toml` and `_version.py` disagree, when a
 file under `cases/` (README install lines, requirement files) pins `os-optics==` / `os-optics-kit==` to anything
-other than the baseline, when an engine range written out in a file (outside `tests/`, `scripts/` and
-`CHANGELOG.md`) differs from `engine.requirement`, or when `CHANGELOG.md` has no section for `kit_version` as its
-newest release. It does not compare the README, guides or skill pages with `baseline.json`: they describe the
-source and are written once in the feature pull request
+other than the baseline, when an engine range in an input a program reads (`pyproject.toml`, `skills.json`, the
+front matter of a skill page, a requirement file, a case's JSON, TOML or text file, the package source under
+`tools/`) differs from `engine.requirement`, or when `CHANGELOG.md` has no section for `kit_version` as its newest
+release. It does not compare prose with `baseline.json`, a range written out in it included: the README,
+`AGENT_GUIDE.md`, `CONTRIBUTING.md`, the guides and the bodies of the skill pages describe the source and are
+written once in the feature pull request
 ([Documentation follows the source](../CONTRIBUTING.md#documentation-follows-the-source)).
 
 A kit release supports one engine minor series. When a new engine minor is released, a reviewed pull request moves
@@ -248,12 +250,19 @@ A Kit release supports one Engine minor. Feature PRs can merge into both reposit
 | --- | --- | --- |
 | Engine requirement | `pyproject.toml` (the `os-optics` dependency), `tools/os_optics_kit/_engine.py` (`ENGINE_REQUIREMENT`), `baseline.json` (`engine.requirement`, `engine.verified_version`) | `check_repo.py` (`baseline`) |
 | Kit version | `tools/os_optics_kit/_version.py`, `baseline.json` `kit_version`, a new `CHANGELOG.md` section, `cases.json` and `skills.json` (`cases index --write`, `skills index --write`) | `check_repo.py` (`baseline`, `changelog`), `cases index --check`, `skills index --check` |
-| Skill references | the `requires:` line of every reference page under `skills/optical-design/` that needs the engine, and `templates/reference.md` | `skills index --check`, `check_repo.py` (`ranges`) |
-| Ranges written out | recovery messages, docstrings, guides, the engine line of the case requirement files | `check_repo.py` (`ranges`) |
+| Skill references | the `requires:` line of every reference page under `skills/optical-design/` that needs the engine, the `compatibility:` line of `SKILL.md`, and `skills.json` (`skills index --write`) | `skills index --check`, `check_repo.py` (`ranges`) |
+| Ranges a program reads | recovery messages and docstrings under `tools/`, the engine line of the case requirement files | `check_repo.py` (`ranges`) |
 | Exact pins | case READMEs and case requirement files that pin `os-optics==` or `os-optics-kit==` | `check_repo.py` (`pins`) |
 | Cases | each case's `CASE.md` (`engine`, the baseline sentence), `expected.json`, the verified-with lines of its READMEs, recorded data that names the engine build, images whose outcome changed | `cases verify --all` |
-| Guides | `README.md`, `README.zh-CN.md`, `AGENT_GUIDE.md`, the guides under `docs/` and the skill pages: the compatibility line (kit series and written-out engine range) moves, and `check_repo.py` checks the range; any other stale version number is deleted, not updated | `check_repo.py` (`ranges`) |
 | Tests | tests that state the requirement or skip with it | the test suite |
+
+Guides are not in this list. `README.md`, `README.zh-CN.md`, `AGENT_GUIDE.md`, `CONTRIBUTING.md`, the guides under
+`docs/` and the bodies of the skill pages have no release step: no check compares a range or version in them with
+`baseline.json`, and the README points at the package metadata instead of copying the supported range. A version
+they name as an example, a provenance or a feature's first engine ("the numbers below come from os-optics 0.14.0",
+"os-optics 0.15 or newer, the first engine with the `MODULATOR` model") stays as written. A version or range that no
+longer holds, such as a copied supported range after the range moved, is corrected, pointed at the package metadata
+or deleted in an ordinary pull request, not as a release step.
 
 A new engine minor can change every engine input hash: runs made with the previous minor then read as not current,
 and the changelog section says so ("run the Project again").

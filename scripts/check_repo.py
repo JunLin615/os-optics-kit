@@ -14,7 +14,10 @@ Checks every tracked or new (not ignored) file:
   pins        exact os-optics / os-optics-kit pins inside a case (cases/: README install lines, requirement
               files) equal the baseline; no pin of the retired engine name, no retired host. Guides, the README
               and skill pages describe the source and are not compared with baseline.json
-  ranges      every os-optics range written out (os-optics>=A,<B) equals the baseline's engine.requirement
+  ranges      every os-optics range (os-optics>=A,<B) in an input a program reads equals the baseline's
+              engine.requirement: pyproject.toml, skills.json, skill page front matter, requirement files, a
+              case's JSON/TOML/text files and the package source under tools/. Prose (the README, AGENT_GUIDE,
+              CONTRIBUTING, guides, skill page bodies, the changelog) is not compared with baseline.json
   cases       each case's CASE.md front matter and expected.json record engine.verified_version (or, while one
               is set, engine.candidate_version: a case that needs the candidate engine, recorded on it in both)
               and the same catalog (catalog.version, or none); its Baseline line and "Verified with" text name those
@@ -94,8 +97,17 @@ VERIFIED_ENGINE = re.compile(r"(?:(?i:verified\s+with|come\s+from|recorded\s+wit
 CASE_BASELINE_LINE = re.compile(r"^os-optics\s+(\d+\.\d+\.\d+),", re.M)
 CATALOG_RELEASE = re.compile(r"(?<![\w.-])(20\d\d-\d\d-\d\d\.\d+)(?!\w|\.\d)")
 CHANGELOG = "CHANGELOG.md"
-# The changelog records the ranges of earlier releases; it is the one document allowed to state another range.
-RANGE_EXEMPT = (CHANGELOG,)
+# Engine ranges are compared with baseline.json only where a program reads them: the package metadata, the skill
+# index, skill page front matter (the skill index check reads it), requirement files (pip reads them), a case's
+# data files, and the package source (recovery messages). Prose is not compared: it describes the source and is
+# not re-stamped per release.
+RANGE_FILES = ("pyproject.toml", "skills.json")
+RANGE_SOURCE = "tools/"
+RANGE_CASE_SUFFIXES = {".json", ".toml", ".txt"}
+REQUIREMENT_FILE = re.compile(r"requirements[\w.-]*\.txt")
+# A skill page's front matter as tools/os_optics_kit/_frontmatter.py reads it: a first line "---", flat "key: value"
+# lines, a closing "---" (LF or CRLF). A page without it (a free-form page) has no range a program reads.
+SKILL_FRONT_MATTER = re.compile(r"\ufeff?---\r?\n(?:[a-z0-9_]+: [^\r\n]*\r?\n)+---\r?(?=\n|\Z)")
 RELEASE_HEADING = re.compile(r"^## (\S+)[ \t]*$", re.M)
 UNRELEASED = "Unreleased"
 RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+|\.post\d+|\.dev\d+)?")
@@ -243,11 +255,27 @@ def check_pins(name: str, text: str, baseline: dict, problems: Problems) -> None
                      line_of(text, match.start()))
 
 
+def range_input(name: str, text: str) -> str | None:
+    """The part of a file whose engine ranges a program reads (a prefix, so line numbers hold), or None for prose."""
+    path = PurePosixPath(name)
+    if name in RANGE_FILES or REQUIREMENT_FILE.fullmatch(path.name):
+        return text
+    if name.startswith(RANGE_SOURCE) and path.suffix == ".py":
+        return text
+    if name.startswith(CASE_PIN_SCOPE) and path.suffix in RANGE_CASE_SUFFIXES:
+        return text
+    if name.startswith("skills/") and path.suffix == ".md":
+        found = SKILL_FRONT_MATTER.match(text)
+        return found.group(0) if found else None
+    return None
+
+
 def check_ranges(name: str, text: str, baseline: dict, problems: Problems) -> None:
     requirement = (baseline.get("engine") or {}).get("requirement")
-    if not isinstance(requirement, str) or name in RANGE_EXEMPT:
+    scoped = range_input(name, text)
+    if not isinstance(requirement, str) or scoped is None:
         return
-    for match in ENGINE_RANGE.finditer(text):
+    for match in ENGINE_RANGE.finditer(scoped):
         if specifier_clauses(match.group(1)) != specifier_clauses(requirement):
             stated = re.sub(r"\s+", "", match.group(1))
             problems.add("ranges", name, f"os-optics range {stated} differs from baseline.json engine.requirement "

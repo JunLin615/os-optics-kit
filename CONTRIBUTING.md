@@ -203,7 +203,9 @@ that moves `baseline.json`.
   repository's source and gives the source install it needs.
 - Real version constraints live in `pyproject.toml` (kept equal to `_engine.py` and `baseline.json`) and the
   release configuration. Case records, consumer verification and fixture guards live in the cases, their checks
-  and CI.
+  and CI. A range or version written in the prose of these documents (everything but a skill page's front
+  matter) is not compared with `baseline.json`; to name the supported engine range, point at the package metadata
+  rather than copying it.
 - Version histories are release notes, not release status: the `## Unreleased` section of `CHANGELOG.md` and an
   unreleased entry in a skill page's `## Version` section are stamped with the released version in the
   release-preparation pull request.
