@@ -11,6 +11,7 @@ kind: tool
 
 ## When to use
 
+- Which route: DMD or LCOS, and when os-optics-lc applies (LCOS cell physics only): `tools/modulator/lcos-dmd.md`.
 - An SLM for a Project: a vendor-neutral template by mechanism, pitch, resolution or wavelength.
 - A drive pattern for its exact grid, quantized through a LINEAR or TABLE response, bound by SHA-256.
 - Placing the device (pose, or facing a beam at an angle of incidence) and reading a run's focal ring,
@@ -62,4 +63,4 @@ os-optics-kit modulator analyze run --device SLM --fourier-lens-mm 100 --half-ex
 
 ## Version
 
-0.2.0 (os-optics-kit 0.6.0): place, set-pattern, analyze. 0.1.0: profiles, patterns, quantization, .npy and PNG.
+0.2.0 (os-optics-kit 0.6.0): place, set-pattern, analyze. 0.1.0: profiles and patterns.

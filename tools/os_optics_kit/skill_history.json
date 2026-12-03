@@ -257,10 +257,12 @@
   },
   "entry": {
     "SKILL.md": [
+      "b4ba444e57693ab6a74586879647c7ec3c0dc4d699f4569282173bc69146f924",
       "bcb85ef6e7397f4e8a147ad0d0227fb9a9edbbad6685746e69cce7cd0777d0c3"
     ],
     "commands.md": [
-      "1823d226ec3bc75a3c7345e5387b1f1896bcfbdcee4cb2c33b009a5d137f9940"
+      "1823d226ec3bc75a3c7345e5387b1f1896bcfbdcee4cb2c33b009a5d137f9940",
+      "1d3a6dbd87d0cf60da2e4e007049dd1a4ece8c1b1748f1afb197feca549bda49"
     ],
     "contrib/contrib-case.md": [
       "c4b0a27a17f7f8dd6ee9fe766f8d29aadaca95e450b74ec9a97adaa6a0abe794"
@@ -308,7 +310,11 @@
       "6c66e2edd54bbc815033e42b1faebfa401880b9f96f299f79517c68b57ffff0e"
     ],
     "tools/modulator.md": [
-      "06ec67b764081917e17dc674bf5935f7c34c3f57466068af46b8bc2f40c114f1"
+      "06ec67b764081917e17dc674bf5935f7c34c3f57466068af46b8bc2f40c114f1",
+      "defd3166e8df74c824f9bc4373a4e3b2846ea0488b226660fae2ba76a74c3af8"
+    ],
+    "tools/modulator/lcos-dmd.md": [
+      "a69130e3c0ac49d9dd4c4457cab8611b3d4579b7c0383b225c633cd69c24a7e7"
     ],
     "tools/mtf.md": [
       "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155"

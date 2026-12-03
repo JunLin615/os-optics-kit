@@ -46,7 +46,8 @@ options. Read the page before its command.
 ## Measurements and devices
 
 - `tools/measurements.md` — `measurements DATA.csv` — background, fit, residuals of detector data.
-- `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — LCOS and DMD models and patterns.
+- `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — SLM: LCOS and DMD models and patterns;
+  which package (DMD, LCOS, optional liquid-crystal cell physics): `tools/modulator/lcos-dmd.md`.
 
 ## Contribute
 

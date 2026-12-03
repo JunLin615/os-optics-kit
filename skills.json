@@ -10,11 +10,11 @@
   },
   "skill": {
     "name": "optical-design",
-    "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化。",
+    "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 822,
-    "sha256": "bcb85ef6e7397f4e8a147ad0d0227fb9a9edbbad6685746e69cce7cd0777d0c3"
+    "tokens": 881,
+    "sha256": "b4ba444e57693ab6a74586879647c7ec3c0dc4d699f4569282173bc69146f924"
   },
   "references": [
     {
@@ -179,9 +179,11 @@
       "command": "os-optics-kit modulator",
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/modulator.md",
-      "pages": [],
-      "tokens": 874,
-      "sha256": "06ec67b764081917e17dc674bf5935f7c34c3f57466068af46b8bc2f40c114f1"
+      "pages": [
+        "tools/modulator/lcos-dmd.md"
+      ],
+      "tokens": 896,
+      "sha256": "defd3166e8df74c824f9bc4373a4e3b2846ea0488b226660fae2ba76a74c3af8"
     },
     {
       "name": "mtf",
@@ -378,13 +380,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "bcb85ef6e7397f4e8a147ad0d0227fb9a9edbbad6685746e69cce7cd0777d0c3",
-      "tokens": 822
+      "sha256": "b4ba444e57693ab6a74586879647c7ec3c0dc4d699f4569282173bc69146f924",
+      "tokens": 881
     },
     {
       "path": "commands.md",
-      "sha256": "1823d226ec3bc75a3c7345e5387b1f1896bcfbdcee4cb2c33b009a5d137f9940",
-      "tokens": 723
+      "sha256": "1d3a6dbd87d0cf60da2e4e007049dd1a4ece8c1b1748f1afb197feca549bda49",
+      "tokens": 749
     },
     {
       "path": "contrib/contrib-case.md",
@@ -463,8 +465,13 @@
     },
     {
       "path": "tools/modulator.md",
-      "sha256": "06ec67b764081917e17dc674bf5935f7c34c3f57466068af46b8bc2f40c114f1",
-      "tokens": 874
+      "sha256": "defd3166e8df74c824f9bc4373a4e3b2846ea0488b226660fae2ba76a74c3af8",
+      "tokens": 896
+    },
+    {
+      "path": "tools/modulator/lcos-dmd.md",
+      "sha256": "a69130e3c0ac49d9dd4c4457cab8611b3d4579b7c0383b225c633cd69c24a7e7",
+      "tokens": 657
     },
     {
       "path": "tools/mtf.md",

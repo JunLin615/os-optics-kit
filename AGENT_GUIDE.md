@@ -9,7 +9,7 @@ Kit 0.6.x requires `os-optics>=0.15,<0.16`. See the
 `os-optics-kit skills install --dest SKILLS_DIR [--only a,b] [--dry-run]` installs one skill,
 `SKILLS_DIR/optical-design/`: `SKILL.md` routes to references (`tools/NAME.md`, `workflows/`, `contrib/`);
 read one before its command. `skills show [NAME [PAGE]]` prints the entry, a reference or a subpage;
-`skills list` the index. Upgrades remove unmodified old per-tool folders; edited ones stay.
+`skills list` the index.
 
 ## Route by task
 
@@ -34,6 +34,7 @@ read one before its command. `skills show [NAME [PAGE]]` prints the entry, a ref
 | Detector CSV data | `measurements DATA.csv --x ... --signal ... --out DIR` |
 | Slanted-edge SFR vs design MTF | `sfr IMG --roi X,Y,W,H --out DIR`; `--design imaging.json --pixel-pitch-um P` |
 | Image simulation | `image simulate --help` |
+| SLM: LCOS or DMD | `modulator place`/`analyze`; LCOS cell physics (os-optics-lc): `skills show modulator lcos-dmd.md` |
 | Optical MTF per line | `mtf RUN --monitor P --out DIR` |
 | Field points, CRA, MTF | `field-points P.json --plane ID --angles-deg 0,5 --out DIR` |
 
@@ -66,13 +67,13 @@ details stay in files.
 ## Inputs and recovery
 
 Establish wavelength (nm), power (W), Gaussian 1/e² intensity radius and positions (mm), object IDs,
-poses and the user's actual target bounds. Coordinates are right-handed; quaternions are
+poses and the user's target bounds. Coordinates are right-handed; quaternions are
 `[w, x, y, z]`. Read `local_axes` before moving along a local axis.
 
 Inputs are never modified; an existing output is refused (`OUTPUT_EXISTS`) unless `--overwrite`. Invalid edits fail
 atomically; identical `edit` returns `already_applied`; `--expect-base-hash` guards the base. `max_evaluations` caps
 runs; Project budget caps each run. Size `--workers N` from a pilot (`skills show study recipe.md`) with
-`--time-limit-s` / `--max-memory-mib`; workers x threads <= CPUs.
+`--time-limit-s`/`--max-memory-mib`; workers x threads <= CPUs.
 
 ## Contribute a case
 
@@ -81,4 +82,4 @@ runs; Project budget caps each run. Size `--workers N` from a pilot (`skills sho
 By hand: `cases images NAME` records the views README.md and README.zh-CN.md show; `cases index --write`,
 `python scripts/case_tables.py --write`, `cases index --check`. Values: `cases vocabulary`.
 `--open-pr` opens the PR from the user's GitHub account; else a bundle holds the patch.
-A helper script: `contrib-tool`; future domain guides (none yet): `guides/`. See [contributing with an agent](docs/contributing-with-an-agent.md).
+A helper script: `contrib-tool`. See [contributing with an agent](docs/contributing-with-an-agent.md).

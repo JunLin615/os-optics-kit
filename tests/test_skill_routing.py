@@ -22,8 +22,8 @@ LINK = re.compile(r"`([a-z0-9-]+(?:/[a-z0-9-]+)*\.md)`")
 
 EN_TRIGGERS = ("lens design", "optical design", "optical layout", "optical path design", "ray tracing",
                "optical simulation", "beam expander", "gaussian beam", "mtf", "tolerance", "optimization",
-               "catalog parts", "starting point", "prescription")
-ZH_TRIGGERS = ("镜头设计", "光学设计", "光路设计", "光路仿真", "光学仿真", "初始结构")
+               "catalog parts", "starting point", "prescription", "spatial light modulator", "slm", "lcos", "dmd")
+ZH_TRIGGERS = ("镜头设计", "光学设计", "光路设计", "光路仿真", "光学仿真", "初始结构", "空间光调制器")
 
 #: route-table rows, named by the first page they link, with the keywords (lower case, matched as substrings, so
 #: "trac" covers "trace" and "tracing") that the row's own text must contain
@@ -39,7 +39,7 @@ ROW_KEYWORDS = {
     "tools/candidates.md": ("catalog", "选型", "目录"),
     "tools/plot.md": ("plot", "report", "slides", "作图", "报告", "演示"),
     "tools/measurements.md": ("measurement", "测量数据"),
-    "tools/modulator.md": ("lcos", "dmd", "调制器"),
+    "tools/modulator.md": ("slm", "lcos", "dmd", "空间光调制器", "调制器"),
     "contrib/contrib-case.md": ("contribute", "贡献"),
 }
 
@@ -56,6 +56,7 @@ REQUESTS = (
     ("pick catalog parts for a 780 nm focusing lens", "tools/candidates.md"),
     ("make slides and a report of the sweep", "tools/present.md"),
     ("simulate a DMD pattern", "tools/modulator.md"),
+    ("vortex phase on an LCOS SLM", "tools/modulator.md"),
     ("帮我做镜头设计", "workflows/lens-starting-point.md"),
     ("做一个光学设计", "workflows/run-case.md"),
     ("光路设计：把激光扩束到 10 mm", "workflows/run-case.md"),
@@ -67,6 +68,7 @@ REQUESTS = (
     ("从目录里选型一个平凸透镜", "tools/candidates.md"),
     ("分析探测器的测量数据", "tools/measurements.md"),
     ("把我的设计贡献成一个案例", "contrib/contrib-case.md"),
+    ("在空间光调制器上生成涡旋相位", "tools/modulator.md"),
 )
 
 
@@ -197,6 +199,42 @@ def contributed_chain() -> list[tuple[str, str]]:
         found = re.findall(r"`(contributed-[0-9]+\.md)`", last)
         name = found[0] if found else None
     return chain
+
+
+class ModulatorRouteTests(unittest.TestCase):
+    """SLM work routes to the engine and the kit's modulator command; os-optics-lc is the optional source of an LCOS
+    response from liquid-crystal cell physics, never a DMD route, linked by a URL that works from an installed
+    skill (no checkout)."""
+
+    PAGE = "tools/modulator/lcos-dmd.md"
+    LC_GUIDE = "https://github.com/JunLin615/os-optics-lc#using-with-os-optics"
+
+    def sections(self) -> dict[str, str]:
+        text = (ENTRY / self.PAGE).read_text(encoding="utf-8")
+        parts = re.split(r"^## (.+)$", text, flags=re.M)
+        return {title: body for title, body in zip(parts[1::2], parts[2::2])}
+
+    def test_route_row_and_reference_link_the_page(self):
+        self.assertIn(f"`{self.PAGE}`", row_linking("tools/modulator.md"))
+        self.assertIn(f"`{self.PAGE}`", (ENTRY / "tools" / "modulator.md").read_text(encoding="utf-8"))
+
+    def test_dmd_and_known_lcos_use_engine_and_kit(self):
+        sections = self.sections()
+        dmd = next(body for title, body in sections.items() if title.startswith("DMD"))
+        known = next(body for title, body in sections.items() if "known response" in title)
+        for body in (dmd, known):
+            self.assertIn("Engine + kit", body)
+        self.assertIn("never applies", dmd)
+        self.assertNotIn("pip install", dmd + known)
+
+    def test_lc_is_optional_and_linked_absolutely(self):
+        sections = self.sections()
+        physics = [body for title, body in sections.items() if "liquid-crystal" in title and "(optional)" in title]
+        self.assertEqual(len(physics), 1)
+        self.assertIn("explicitly", physics[0])
+        self.assertIn(self.LC_GUIDE, physics[0])
+        for needle in ("to_modulator_model", "--model", "to_phase_response", "--response"):
+            self.assertIn(needle, physics[0])
 
 
 class SingleEntryTests(unittest.TestCase):

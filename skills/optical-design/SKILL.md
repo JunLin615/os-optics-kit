@@ -1,8 +1,8 @@
 ---
 name: optical-design
-description: Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化。
+description: Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、空间光调制器、数字微镜。
 license: MIT
-compatibility: Python 3.11+; os-optics>=0.15,<0.16 with os-optics-kit; os-optics-lens for lens starting points.
+compatibility: Python 3.11+; os-optics>=0.15,<0.16 with os-optics-kit; os-optics-lens for lens starting points; os-optics-lc only for optional LCOS cell physics.
 ---
 
 # optical-design
@@ -15,7 +15,8 @@ tracer. Not for non-optical work (CAD, electronics, purchasing) or a formula wit
 1. Check the install: `os-optics doctor`, `os-optics capabilities`, `os-optics-kit --help`.
 2. Fix units (wavelength nm, power W, lengths mm), object IDs and the user's target bounds; record every
    assumption.
-3. Start from a worked case, a lens starting point, an imported prescription or `os-optics project example`.
+3. Start from a worked kit case, an os-optics-lens starting point, an imported prescription or
+   `os-optics project example`.
 4. Loop: `os-optics project check P.json`, `project run P.json --out-dir RUN`, `os-optics-kit summary RUN`,
    edit by ID, rerun or study.
 
@@ -34,7 +35,7 @@ tracer. Not for non-optical work (CAD, electronics, purchasing) or a formula wit
 | Catalog parts (选型、目录) | `tools/candidates.md` |
 | Plots, report, figures, slides (作图、报告、演示) | `tools/plot.md`, `tools/report.md`, `tools/render.md`, `tools/present.md` |
 | Detector measurements (测量数据) | `tools/measurements.md` |
-| LCOS, DMD modulators (调制器) | `tools/modulator.md` |
+| SLM, LCOS, DMD: patterns, placement, orders (空间光调制器、调制器) | `tools/modulator.md`; which package, optional liquid-crystal cell physics: `tools/modulator/lcos-dmd.md` |
 | Contribute a case or tool (贡献) | `contrib/contrib-case.md`, `contrib/contrib-tool.md` |
 
 All commands: `commands.md`. Read a page before its command. Paths are relative to this folder, else

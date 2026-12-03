@@ -18,6 +18,8 @@ Agent 技能 `optical-design`，任何编程 Agent 都可以加载：它的入�
 | [`os-optics-kit`](https://pypi.org/project/os-optics-kit/) | PyPI | 基于引擎的工具、案例和 Agent 技能 |
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | 引擎源代码、测试、文档与社区讨论 |
 | [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | 本仓库：工具、案例、Agent 技能与贡献 |
+| [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | GitHub、PyPI | 已发表的镜头处方，作为镜头设计的初始结构（`python -m pip install os-optics-lens`）；见技能中的 `workflows/lens-starting-point.md` |
+| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub | 可选：LCOS 相位调制器的液晶盒物理，为 `os-optics-kit modulator` 计算响应表。一般的 SLM 任务不需要它，DMD 永远不用它。[选用哪个包](docs/zh-CN/modulator.md#选用哪个包) |
 
 **[Agent 指南（英文）](AGENT_GUIDE.md) · [本地查看器](docs/zh-CN/viewer.md) · [设计研究](docs/zh-CN/workflows.md) · [变焦研究](docs/zh-CN/zoom.md) · [测量数据](docs/zh-CN/measurements.md) · [斜边 SFR](docs/zh-CN/sfr.md) · [演示材料](docs/zh-CN/presentation.md) · [外部工具](docs/zh-CN/interop.md) · [工作流程步骤（英文）](docs/workflow-recipes.md) · [参与贡献（英文）](CONTRIBUTING.md)**
 
@@ -54,11 +56,15 @@ os-optics-kit summary run
 
 `os-optics-kit import-prescription objective.zmx` 使用随 Kit 安装的引擎，将顺序光学处方（`.zmx`、`.seq` 或 `.len`）转换为 `objective.project.json`。运行 `os-optics project check objective.project.json` 检查生成的 Project。[处方导入步骤（英文）](docs/workflow-recipes.md#import-a-sequential-prescription)说明如何指定玻璃目录并追迹导入的设计。
 
+设计从哪里开始：需要完整、已验证的 Project 时用案例（`os-optics-kit cases list`、`cases copy`）；需要已发表的镜头处方作初始结构时用
+[os-optics-lens](https://github.com/JunLin615/os-optics-lens)（`os-optics-lens search`，再 `os-optics-lens project ID --out P.json`；
+`os-optics-kit skills show lens-starting-point`）；手上有 .zmx、.seq 或 .len 文件时用 `import-prescription`。
+
 ## Agent 技能
 
 套件作为一个 Agent 技能安装：`optical-design`。它的入口页面 `SKILL.md` 用中英文说明适用的任务——镜头设计、光学设计、
-光路设计、光路仿真（optical design、lens design、optical path design and simulation），并把 Agent 引导到每个命令的
-精简参考页和完整的工作流程；只有任务需要时才读取这些页面。
+光路设计、光路仿真和空间光调制器（optical design、lens design、optical path design and simulation、spatial light
+modulators：SLM、LCOS、DMD），并把 Agent 引导到每个命令的精简参考页和完整的工作流程；只有任务需要时才读取这些页面。
 
 ```bash
 os-optics-kit skills install --dest SKILLS_DIR --dry-run  # 预览将写入、升级、删除或保留的文件
@@ -182,7 +188,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `tools/field-points.md` | `os-optics-kit field-points` | 按视场角、物高或实际像高在 Project 中建立视场点（转动并对准光阑的光源）：主光线落点、主光线角、一阶比较，以及逐谱线 MTF 和视场采样最小值 |
 | `tools/field.md` | `os-optics-kit field` | 按视场点和波长读取已保存运行的场曲与畸变 |
 | `tools/fans.md` | `os-optics-kit fans` | 读取已保存运行的光线扇图：按视场点和波长给出整个光瞳上的横向、纵向像差和 OPD |
-| `tools/modulator.md` | `os-optics-kit modulator` | 选用通用 LCOS 相位或 DMD 模板，得到校验过的 `MODULATOR` 模型，并生成驱动图样（闪耀光栅、二值光栅、涡旋、透镜、棋盘格），量化为灰阶后写成带 SHA-256 的 `.npy`；把器件朝向光束放进 Project，并汇总引擎给出的焦面环、衍射级次或收集功率。[使用指南](docs/zh-CN/modulator.md) |
+| `tools/modulator.md` | `os-optics-kit modulator` | 选用通用 LCOS 相位或 DMD 模板，得到校验过的 `MODULATOR` 模型，并生成驱动图样（闪耀光栅、二值光栅、涡旋、透镜、棋盘格），量化为灰阶后写成带 SHA-256 的 `.npy`；把器件朝向光束放进 Project，并汇总引擎给出的焦面环、衍射级次或收集功率。只需引擎和套件；LCOS 的响应可选地由 os-optics-lc 按液晶盒物理计算，DMD 永远不用它。[使用指南](docs/zh-CN/modulator.md) |
 | `workflows/lens-starting-point.md` | `os-optics-lens` 与 `os-optics project check` | 从已发表的参考镜头结构开始一个镜头设计，或研究一个参考结构，并记录其来源和设计需求自身的指标（需要 `os-optics-lens`） |
 | `workflows/run-case.md` | `os-optics-kit cases` | 查找、复制、运行、核对并修改案例 |
 | `contrib/contrib-case.md` | `os-optics-kit contrib case` | 把完成的设计整理成可直接提交拉取请求的案例 |

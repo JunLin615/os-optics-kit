@@ -41,6 +41,17 @@ that are not in a release yet come first, under "Unreleased".
   `os-optics-lens` (`search`, `compare`/`inspect`, `project ID --out P.json`), then `os-optics project check` and a
   baseline run; records the source record and revision and never claims the brief's targets without a run that
   assesses them. Needs `os-optics-lens`.
+- Spatial light modulator routing. The `optical-design` description (空间光调制器、数字微镜) and route table
+  (空间光调制器) name SLM, LCOS and DMD and route them to `tools/modulator.md`; `compatibility` names os-optics-lc as
+  optional, for LCOS cell physics only, and "Start here" names kit cases and os-optics-lens starting points. The new
+  subpage `tools/modulator/lcos-dmd.md` (`skills show modulator lcos-dmd.md`, linked from the route table,
+  `tools/modulator.md` and `commands.md`) states the routes: a DMD and an LCOS with a known response use the engine
+  and the kit only; the separate os-optics-lc library is the optional source of an LCOS response computed from
+  liquid-crystal cell physics (`place --model`, or `pattern --response` with the same model), never a DMD route,
+  linked by its GitHub guide. The modulator guide has the same "Which package" section in both languages; the READMEs
+  list os-optics-lens (lens starting points) and os-optics-lc, and say where a design starts (a case, an
+  os-optics-lens prescription or an imported file). AGENT_GUIDE.md has an SLM row; its upgrade note and `guides/`
+  aside moved out for budget (the README keeps both).
 - CI: new check "Development mains (Kit, Engine and Lens built from source)" on every pull request, push to `main`
   and merge group. The Kit tree under test, os-optics `main` and os-optics-lens `main` are built as wheels into one
   new environment, `scripts/mains_provenance.py` records the three commit SHAs and checks the environment holds those
