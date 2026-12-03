@@ -13,8 +13,8 @@
     "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 887,
-    "sha256": "597e267333dea674c75e920bcaf60af738ee606af135fcfe4ee5267de115362a"
+    "tokens": 822,
+    "sha256": "bcb85ef6e7397f4e8a147ad0d0227fb9a9edbbad6685746e69cce7cd0777d0c3"
   },
   "references": [
     {
@@ -62,8 +62,8 @@
       "requires": "none",
       "path": "contrib/contrib-tool.md",
       "pages": [],
-      "tokens": 870,
-      "sha256": "3402269b2d619918e098d2bff3d9c897861fa35227d6fc7630f0713f75f0ce64"
+      "tokens": 874,
+      "sha256": "57e20cb7afe8427b35ae9b76fe0b076681645df1f5e37c89dbe8dce5b4f3a6c9"
     },
     {
       "name": "edit",
@@ -271,8 +271,8 @@
       "requires": "os-optics>=0.15,<0.16",
       "path": "workflows/run-case.md",
       "pages": [],
-      "tokens": 897,
-      "sha256": "6ad10fee049717f7ab93dc73ade74e2b14197ec34b8afd88712596865983fc31"
+      "tokens": 900,
+      "sha256": "67b0ec3d1da5bf30f58a2738e001aa1a5fd14364e60cdb419e9442b91d5122ba"
     },
     {
       "name": "sensitivity",
@@ -378,13 +378,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "597e267333dea674c75e920bcaf60af738ee606af135fcfe4ee5267de115362a",
-      "tokens": 887
+      "sha256": "bcb85ef6e7397f4e8a147ad0d0227fb9a9edbbad6685746e69cce7cd0777d0c3",
+      "tokens": 822
     },
     {
       "path": "commands.md",
-      "sha256": "86026ec4aa7b101e313cde246dca3402b9eb8767a601e9349e3dcce23943eaea",
-      "tokens": 728
+      "sha256": "1823d226ec3bc75a3c7345e5387b1f1896bcfbdcee4cb2c33b009a5d137f9940",
+      "tokens": 723
     },
     {
       "path": "contrib/contrib-case.md",
@@ -393,8 +393,13 @@
     },
     {
       "path": "contrib/contrib-tool.md",
-      "sha256": "3402269b2d619918e098d2bff3d9c897861fa35227d6fc7630f0713f75f0ce64",
-      "tokens": 870
+      "sha256": "57e20cb7afe8427b35ae9b76fe0b076681645df1f5e37c89dbe8dce5b4f3a6c9",
+      "tokens": 874
+    },
+    {
+      "path": "contributed.md",
+      "sha256": "c52fa6abc41a66fc92ea809dfede3d9f496d9e623a33fcbf48ac866bfb24e5bf",
+      "tokens": 45
     },
     {
       "path": "tools/candidates.md",
@@ -573,18 +578,18 @@
     },
     {
       "path": "workflows/lens-starting-point/brief.md",
-      "sha256": "f8b68c6d84f48cd2add572638722ec6dfc0a5336ffe79fc317fd84df2708e6fc",
-      "tokens": 829
+      "sha256": "65121b0c768c3c359e93c0bf818d9b6329d454bae954d0e0cf387ffd73f73e60",
+      "tokens": 881
     },
     {
       "path": "workflows/lens-starting-point/example.md",
-      "sha256": "c23b47db715792932d18053340571cb6df7e298193306b18edbf7a8e688763fc",
-      "tokens": 855
+      "sha256": "0dba68e924d31035f7910658f8e9ccc8d4866be034db406a5be7e262ecf09742",
+      "tokens": 899
     },
     {
       "path": "workflows/lens-starting-point/reference-layout.md",
-      "sha256": "71e762c09dcbf366d25bedb3e717ba701b4ee07edabd1d5ff8249f98031aace5",
-      "tokens": 783
+      "sha256": "a4e140eba07e76428a15079c12745c008013ee0ad9b761a6d1b1509eeec466ac",
+      "tokens": 899
     },
     {
       "path": "workflows/lens-starting-point/start-design.md",
@@ -593,8 +598,8 @@
     },
     {
       "path": "workflows/run-case.md",
-      "sha256": "6ad10fee049717f7ab93dc73ade74e2b14197ec34b8afd88712596865983fc31",
-      "tokens": 897
+      "sha256": "67b0ec3d1da5bf30f58a2738e001aa1a5fd14364e60cdb419e9442b91d5122ba",
+      "tokens": 900
     }
   ]
 }
