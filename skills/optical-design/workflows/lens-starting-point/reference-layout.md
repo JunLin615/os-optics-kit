@@ -14,8 +14,9 @@ os-optics-lens inspect ID --provenance                 # source, publication, at
 ```
 
 A member with three surfaces is a cemented doublet; a surface with `aspheric_coefficients` is aspheric; an
-`APERTURE_STOP` member marks the stop. Members before the stop form the front group, those after it the rear
-group. Facts the record does not state stay unknown; the Project's own planes are not record facts.
+`APERTURE_STOP` member marks a stop. A record may have two (`retrofocus-35-f1`: `STOP`, `MOUNT`): name the system
+stop by member id; members before it are the front group, after it the rear group. Facts the record does not state
+stay unknown; the Project's own planes are not record facts.
 
 ## Record template
 
@@ -42,11 +43,14 @@ Filled for the worked example (`workflows/lens-starting-point/example.md`):
  "native_project_sha256": "27b4733d42f8fbaf51b0bcaa0f5949ce4bca35f17e07f96d9a2cc57121609cc6",
  "configurations": [null],
  "structure": "L1-L5, STOP, L6-L12; cemented L5, L7, L11; aspheric L3, L6, L9, L12",
- "facts": {"efl_mm": 35.06, "entrance_pupil_f_number": 1.30, "vertex_to_sensor_mm": 17.72,
-           "total_track_mm": 125.79},
- "informs": "stop after a five-element front group; rear group with three aspheres; 17.7 mm back focus",
+ "facts": [["first_order.effective_focal_length_mm", 35.0635, "mm", "ENGINE_COMPUTED", "587.72 nm, infinite object"],
+   ["aperture.entrance_pupil_f_number", 1.3034, "1", "PROJECT_DERIVED", "on axis, 587.72 nm"],
+   ["first_order.final_powered_vertex_to_sensor_mm", 17.7164, "mm", "PROJECT_DERIVED", "cover glass excluded"],
+   ["first_order.total_track_mm", 125.7864, "mm", "PROJECT_DERIVED", "first vertex to image plane"]],
+ "informs": "stop after a five-element front group; three rear aspheres; 17.7 mm back focus, no cover glass",
  "brief": "35 mm (33-37), f/2 or faster, F-d-C sampled, image circle >= 43.27 mm",
- "differences": ["samples 587.72 nm only, not F-d-C", "title says f/1.24, the computed f-number is 1.30"],
+ "differences": ["samples 587.72 nm only, not F-d-C", "title says f/1.24, the computed f-number is 1.30",
+   "back focus without cover glass; the chosen 18.77 mm has it: not comparable"],
  "unknowns": ["image circle: no record fact"]}
 ```
 

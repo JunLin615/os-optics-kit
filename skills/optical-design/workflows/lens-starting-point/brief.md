@@ -25,7 +25,8 @@ that answer it first. Check it after retrieval instead and note it as unknown. `
 
 - `--mode specification`: hard `constraints` only; does a record meet the brief as stated?
 - `--mode starting_point`: `targets` (`{fact, target, tolerance}`) rank near matches by normalized deviation;
-  hard constraints still drop a `DOES_NOT_MATCH` record. `preferences` break ties; an unknown ranks last.
+  hard constraints still drop a `DOES_NOT_MATCH` record (keep the brief's hard range there too: a target alone lets
+  a 28 mm record `MATCH`). `preferences` break ties; an unknown ranks last.
 
 Quick flags (`--where 'FACT OP VALUE'`, `--target FACT=VALUE~TOL`, `--prefer FACT:desc`, `--filter FACET=V`)
 suit short queries; a request file holds tolerances and conditions:
@@ -33,7 +34,9 @@ suit short queries; a request file holds tolerances and conditions:
 ```json
 {"mode": "starting_point",
  "filters": {"facets": {"design_type": ["camera_lens"], "image_format": ["full_frame"]}},
- "constraints": [{"id": "fno", "fact": "aperture.entrance_pupil_f_number", "op": "lte", "value": 2.0},
+ "constraints": [{"id": "efl_hard", "fact": "first_order.effective_focal_length_mm", "op": "between_inclusive",
+    "value": [33, 37]},
+   {"id": "fno", "fact": "aperture.entrance_pupil_f_number", "op": "lte", "value": 2.0},
    {"id": "fdc", "fact": "spectrum.sampling_wavelengths_nm", "op": "includes_all",
     "value": [486.1, 587.6, 656.3], "tolerance": 0.5}],
  "targets": [{"id": "efl", "fact": "first_order.effective_focal_length_mm", "target": 35, "tolerance": 2}],
