@@ -23,6 +23,8 @@ to worked workflows.
 | [`os-optics-kit`](https://pypi.org/project/os-optics-kit/) | PyPI | Tools, cases and the agent skill built on the engine |
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | Engine source, tests, documentation and discussions |
 | [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | This repository: tools, cases, the agent skill and contributions |
+| [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | GitHub, PyPI | Published lens prescriptions as starting points for a lens design (`python -m pip install os-optics-lens`); the skill's `workflows/lens-starting-point.md` |
+| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub | Optional liquid-crystal cell physics for an LCOS phase modulator: a computed response table for `os-optics-kit modulator`. Not needed for typical SLM work, never for a DMD. [Which package](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/modulator.md#which-package) |
 
 **[Agent guide](https://github.com/JunLin615/os-optics-kit/blob/main/AGENT_GUIDE.md) · [Local viewer](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/viewer.md) · [Design studies](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/workflows.md) · [Zoom studies](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/zoom.md) · [Measurements](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/measurements.md) · [SFR](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/sfr.md) · [Presentation](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/presentation.md) · [External tools](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/interop.md) · [Workflow recipes](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md) · [Contributing](https://github.com/JunLin615/os-optics-kit/blob/main/CONTRIBUTING.md)**
 
@@ -62,11 +64,16 @@ every command.
 
 `os-optics-kit import-prescription objective.zmx` uses the Engine installed with the Kit to write `objective.project.json`. The command accepts `.zmx`, `.seq` and `.len` files. Inspect the Project with `os-optics project check objective.project.json`. The [prescription import recipe](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md#import-a-sequential-prescription) covers glass catalogs and tracing the saved design.
 
+Where a design starts: a worked case for a complete, verified Project (`os-optics-kit cases list`, `cases copy`);
+[os-optics-lens](https://github.com/JunLin615/os-optics-lens) for a published lens prescription (`os-optics-lens
+search`, then `os-optics-lens project ID --out P.json`; `os-optics-kit skills show lens-starting-point`); or your own
+.zmx, .seq or .len file with `import-prescription`.
+
 ## Agent skill
 
 The kit installs as one agent skill, `optical-design`. Its entry page, `SKILL.md`, covers optical design, lens
-design, optical path design and simulation in English and Chinese (镜头设计、光学设计、光路设计、光路仿真), and
-routes the agent to a compact reference for each command and to worked workflows, read only when a task needs them.
+design, optical path design and simulation, and spatial light modulators (SLM, LCOS, DMD) in English and Chinese
+(镜头设计、光学设计、光路设计、光路仿真、空间光调制器), and routes the agent to a compact reference for each command and to worked workflows, read only when a task needs them.
 
 ```bash
 os-optics-kit skills install --dest SKILLS_DIR --dry-run  # what would be written, upgraded, removed or kept
@@ -195,7 +202,7 @@ Each case holds `project.json` (the Project with its targets), `CASE.md` (for ag
 | `tools/field-points.md` | `os-optics-kit field-points` | Build field points of a Project at angles, object heights or real image heights (turned, stop-aimed sources): chief-ray hit, CRA, first-order comparison and per-line MTF with sampled field minima |
 | `tools/field.md` | `os-optics-kit field` | Read field curvature and distortion of a saved run per field point and wavelength |
 | `tools/fans.md` | `os-optics-kit fans` | Read ray fans of a saved run: transverse and longitudinal aberration and OPD across the pupil per field point and wavelength |
-| `tools/modulator.md` | `os-optics-kit modulator` | Pick a generic LCOS phase or DMD profile as a validated `MODULATOR` model and generate drive patterns (blaze, gratings, vortex, lens, checkerboard), quantized to levels and written as `.npy` with SHA-256; place the device in a Project facing its beam and summarize the engine's focal ring, orders or collected power. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/modulator.md) |
+| `tools/modulator.md` | `os-optics-kit modulator` | Pick a generic LCOS phase or DMD profile as a validated `MODULATOR` model and generate drive patterns (blaze, gratings, vortex, lens, checkerboard), quantized to levels and written as `.npy` with SHA-256; place the device in a Project facing its beam and summarize the engine's focal ring, orders or collected power. Engine and kit only; an LCOS response from liquid-crystal cell physics can optionally come from os-optics-lc, never for a DMD. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/modulator.md) |
 | `workflows/lens-starting-point.md` | `os-optics-lens` and `os-optics project check` | Start a lens design from a published reference layout, or study one, recording its source and the brief's own targets (needs `os-optics-lens`) |
 | `workflows/run-case.md` | `os-optics-kit cases` | Find, copy, run, check and adapt a case |
 | `contrib/contrib-case.md` | `os-optics-kit contrib case` | Turn a finished design into a pull-request-ready case |

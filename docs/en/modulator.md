@@ -17,6 +17,31 @@ Patterns are generated, not stored: the same command gives the same bytes and th
 engine's field analysis of a run (see [Placing a device](#placing-a-device) and [Analysis](#analysis)). They need
 os-optics 0.15 or newer, the first engine with the `MODULATOR` model.
 
+## Which package
+
+Typical spatial light modulator (SLM) work needs only the os-optics engine and this command. Choose by the device
+and the question:
+
+| Device and question | Use |
+| --- | --- |
+| DMD (mirrors tilting between two states): patterns, placement, diffraction orders, collected power | The engine and `os-optics-kit modulator`. A DMD holds no liquid crystal, so os-optics-lc never applies. Case `dmd-diffraction-orders` |
+| LCOS with a known response: a template's LINEAR response, a catalog product (`--sku`), or a TABLE from a datasheet or measurement that you state (`--response FILE`, `--model`) | The engine and `os-optics-kit modulator`. Case `slm-vortex-fourier` |
+| LCOS when the task explicitly needs the liquid-crystal cell: director profile, voltage or gray level to phase, retardance, polarization, oblique incidence, fitting a cell to stated strokes | Optionally [os-optics-lc](https://github.com/JunLin615/os-optics-lc#using-with-os-optics) computes the response table; the engine and this command then take it like any other |
+
+os-optics-lc is a separate library. Its adapter `os_optics_lc.engine` returns JSON documents of the engine's
+contract: `to_modulator_model(...)` a `ModulatorModelV1` (`LCOS_PHASE`) for `place --model`, and
+`to_phase_response(...)` a `TabulatedPhaseResponseV1` for `pattern --response FILE`. Its tables have `data_kind`
+`INDEPENDENTLY_COMPUTED`: computed for the declared cell, not measured on a product. os-optics-lc is not on PyPI
+yet; install it from GitHub beside os-optics:
+
+```bash
+python -m pip install "os-optics-lc @ git+https://github.com/JunLin615/os-optics-lc"
+os-optics-kit modulator place project.json --instance-id SLM --model lc_model.json \
+  --pattern vortex --charge 5 --response model --wavelength-nm 532
+```
+
+The agent skill states the same routes: `os-optics-kit skills show modulator lcos-dmd.md`.
+
 ## Profiles
 
 ```bash
@@ -46,7 +71,8 @@ Project declares. Every response has `data_kind` `ASSUMED`. `assumptions` names 
 - the DMD tilt geometry;
 - the unstated reflectance. Without a stated reflectance, every power behind the device is an upper bound.
 
-Replace these values with a product's measured ones when you have them.
+Replace these values with a product's measured ones when you have them, or with a response computed from a
+liquid-crystal cell (see [Which package](#which-package)).
 
 ## Patterns
 

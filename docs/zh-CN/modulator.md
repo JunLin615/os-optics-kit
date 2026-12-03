@@ -16,6 +16,30 @@
 （见[放置器件](#放置器件)与[分析](#分析)）。这三个命令需要 os-optics 0.15 或更新版本，即第一个带 `MODULATOR`
 模型的引擎。
 
+## 选用哪个包
+
+一般的空间光调制器（SLM）任务只需要 os-optics 引擎和本命令。按器件和问题选择：
+
+| 器件与问题 | 使用 |
+| --- | --- |
+| DMD（在两个状态间偏转的微镜）：图样、放置、衍射级次、收集功率 | 引擎和 `os-optics-kit modulator`。DMD 中没有液晶，所以 os-optics-lc 永远不适用。案例 `dmd-diffraction-orders` |
+| 响应已知的 LCOS：模板的 LINEAR 响应、目录产品（`--sku`），或你自己给出的、来自规格书或实测的 TABLE（`--response FILE`、`--model`） | 引擎和 `os-optics-kit modulator`。案例 `slm-vortex-fourier` |
+| 任务明确需要液晶盒物理的 LCOS：指向矢分布、电压或灰阶到相位、相位延迟、偏振、斜入射、按给定相位行程拟合液晶盒 | 可选：由 [os-optics-lc](https://github.com/JunLin615/os-optics-lc#using-with-os-optics) 计算响应表，引擎和本命令再像使用其他响应一样使用它 |
+
+os-optics-lc 是一个独立的库。它的适配器 `os_optics_lc.engine` 返回符合引擎契约的 JSON 文档：
+`to_modulator_model(...)` 返回 `ModulatorModelV1`（`LCOS_PHASE`），用于 `place --model`；
+`to_phase_response(...)` 返回 `TabulatedPhaseResponseV1`，用于 `pattern --response FILE`。它的响应表
+`data_kind` 为 `INDEPENDENTLY_COMPUTED`：是对所声明液晶盒的计算结果，不是产品实测值。os-optics-lc 尚未发布到
+PyPI，请从 GitHub 安装到 os-optics 所在的环境：
+
+```bash
+python -m pip install "os-optics-lc @ git+https://github.com/JunLin615/os-optics-lc"
+os-optics-kit modulator place project.json --instance-id SLM --model lc_model.json \
+  --pattern vortex --charge 5 --response model --wavelength-nm 532
+```
+
+Agent 技能给出同样的选择：`os-optics-kit skills show modulator lcos-dmd.md`。
+
 ## 模板
 
 ```bash
@@ -45,7 +69,7 @@ os-optics-kit modulator profile lcos-phase-1920x1200-8um --out slm.json
 - DMD 的偏转几何；
 - 未给出的反射率。没有给出反射率时，器件之后的所有功率都只是上限。
 
-有实测数据时，请用产品的实测值替换这些值。
+有实测数据时，请用产品的实测值替换这些值；也可以换成由液晶盒计算出的响应（见[选用哪个包](#选用哪个包)）。
 
 ## 图样
 
