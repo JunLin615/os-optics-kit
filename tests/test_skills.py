@@ -132,6 +132,14 @@ def fake_kit(root, pages=None, **changes):
     return root
 
 
+def symlink(test, target, link, directory=False):
+    """``link`` -> ``target``, or skip the test where symbolic links are not available."""
+    try:
+        os.symlink(target, link, target_is_directory=directory)
+    except (OSError, NotImplementedError) as exc:
+        test.skipTest(f"symbolic links are not available here: {exc}")
+
+
 def call(argv):
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
@@ -210,6 +218,8 @@ class RepositorySkillsTests(unittest.TestCase):
         code, out, _err = call(["show", "tolerance", "compensation.md"])
         self.assertEqual((code, out), (0, (ROOT / skills.ENTRY_DIR / "tools/tolerance/compensation.md").read_text(
             encoding="utf-8")))
+        code, out, _err = call(["show", "tolerance", "SKILL.md"])  # the kit <= 0.6.0 form: the reference page
+        self.assertEqual((code, out), (0, (ROOT / skills.ENTRY_DIR / "tools/tolerance.md").read_text(encoding="utf-8")))
 
     def test_usage_errors_exit_4(self):
         for argv in ([], ["index"], ["index", "--check", "--write"], ["install"], ["nope"]):
@@ -333,8 +343,63 @@ class ValidatorTests(unittest.TestCase):
         self.assertProblem("tools/sweep/recipe.md is not reachable from SKILL.md",
                            tools__sweep_md=reference("sweep"))
         self.assertProblem("extra.md is not reachable from SKILL.md", extra_md="# extra\n")
-        self.assertProblem("tools/plot.md is not reachable from SKILL.md",
+        self.assertProblem("tools/plot.md is not reachable from SKILL.md: link it as `tools/plot.md` from commands.md "
+                           "(or another page reached from SKILL.md)",
                            commands_md=default_pages()["commands.md"].replace("- `tools/plot.md`\n", ""))
+
+    def test_page_names_are_kebab_case(self):
+        linked = reference("sweep", extra="\n- the grid: `tools/sweep/recipe.md`\n- notes: `tools/sweep/my_notes.md`")
+        self.assertEqual(self.problems(tools__sweep_md=linked), [])  # `tools/sweep/my_notes.md` is not a link token
+        for path in ("tools/sweep/my_notes.md", "tools/sweep/Notes.md", "tools/Sweep2/x.md", "workflows/Run.md",
+                     "Contributed.md"):
+            with self.subTest(path=path):
+                shutil.rmtree(self.root / "skills", ignore_errors=True)
+                fake_kit(self.root, tools__sweep_md=linked)
+                write(self.root / skills.ENTRY_DIR / path, "# notes\n")
+                found = skills.collect(self.root)[1]
+                self.assertIn(f"{path}: page and folder names are kebab-case ([a-z0-9] words joined by '-', pages "
+                              "end in .md), so that a backticked link can reach the page; rename it", found)
+                self.assertFalse(any(p.startswith(f"{path} is not reachable") for p in found), found)
+
+    def test_hidden_files_and_links_are_not_pages(self):
+        fake_kit(self.root)
+        folder = self.root / skills.ENTRY_DIR / "tools" / "sweep"
+        write(folder / ".draft.md", "# draft\n")
+        self.assertEqual(skills.collect(self.root)[1], [])
+        reference_record, _problems = skills.check_reference(folder.with_suffix(".md"))
+        self.assertEqual(reference_record["pages"], ["tools/sweep/recipe.md"])
+        self.assertEqual(call(["index", "--write", "--root", str(self.root)])[0], 0)
+        index = json.loads((self.root / "skills.json").read_text(encoding="utf-8"))
+        sweep = next(item for item in index["references"] if item["name"] == "sweep")
+        self.assertEqual(sweep["pages"], ["tools/sweep/recipe.md"])
+        result = skills.install(self.root / "host", root=self.root, history=skills.empty_history())
+        self.assertNotIn("optical-design/tools/sweep/.draft.md", result["written"])
+        self.assertFalse((self.root / "host" / "optical-design" / "tools" / "sweep" / ".draft.md").exists())
+        symlink(self, folder / "recipe.md", folder / "linked.md")
+        reference_record, _problems = skills.check_reference(folder.with_suffix(".md"))
+        self.assertEqual(reference_record["pages"], ["tools/sweep/recipe.md"])
+        self.assertIn("tools/sweep/linked.md: a symbolic link; the skill folder holds regular files only",
+                      skills.collect(self.root)[1])
+
+    def test_contributed_pages_are_entry_root_pages(self):
+        commands = default_pages()["commands.md"].replace("- `tools/plot.md`\n", "").replace("- `tools/zoom.md`\n", "")
+        commands += "\n## Contributed commands\n\n- `contributed.md`\n"
+        contributed = "# Contributed commands\n\n- `tools/plot.md`\n- more: `contributed-2.md`\n"
+        second = "# Contributed commands (2)\n\n- `tools/zoom.md`\n"
+        self.assertEqual(self.problems(commands_md=commands, contributed_md=contributed, contributed_2_md=second), [])
+        self.assertProblem("contributed-2.md is 901 tokens", commands_md=commands, contributed_md=contributed,
+                           contributed_2_md=second + "x" * (3601 - len(second)))
+        self.assertProblem("contributed-2.md names the agent host", commands_md=commands, contributed_md=contributed,
+                           contributed_2_md=second + "Copilot\n")
+        self.assertProblem("tools/zoom.md is not reachable from SKILL.md", commands_md=commands,
+                           contributed_md=contributed.replace("- more: `contributed-2.md`\n", ""),
+                           contributed_2_md=second)
+        self.assertEqual(self.problems(commands_md=commands, contributed_md=contributed, contributed_2_md=second), [])
+        self.assertEqual(call(["index", "--write", "--root", str(self.root)])[0], 0)
+        result = skills.install(self.root / "host", root=self.root, only=["sweep"], history=skills.empty_history())
+        self.assertIn("optical-design/contributed.md", result["written"])
+        self.assertIn("optical-design/contributed-2.md", result["written"])
+        self.assertEqual(result["references"], ["sweep"])
 
     def test_layout(self):
         self.assertProblem("skills/optical-design/tools/sweep/SKILL.md: a second SKILL.md",
@@ -492,7 +557,10 @@ class ShowTests(unittest.TestCase):
                  (("sweep", "tools/sweep/recipe.md"), "tools/sweep/recipe.md"),
                  (("commands.md",), "commands.md"), (("workflows/run-case.md",), "workflows/run-case.md"),
                  (("tools/sweep/recipe.md",), "tools/sweep/recipe.md"),
-                 (("optical-design", "commands.md"), "commands.md"), (("contrib-tool",), "contrib/contrib-tool.md")]
+                 (("optical-design", "commands.md"), "commands.md"), (("contrib-tool",), "contrib/contrib-tool.md"),
+                 (("sweep", "SKILL.md"), "tools/sweep.md"), (("sweep", "sweep.md"), "tools/sweep.md"),
+                 (("sweep", "tools/sweep.md"), "tools/sweep.md"),
+                 (("contrib-tool", "SKILL.md"), "contrib/contrib-tool.md")]
         for argv, path in forms:
             with self.subTest(argv=argv):
                 self.assertEqual(self.show(*argv), (0, self.page(path), None))
@@ -580,7 +648,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.entry_files(), ["SKILL.md", "commands.md", "index.json", "tools/sweep.md",
                                               "tools/sweep/recipe.md"])
         result = self.install(only=["plot", "plot"])
-        self.assertEqual(result["references"], ["plot", "sweep"])
+        self.assertEqual(result["references"], ["plot"])  # only what was named is written and reported
         self.assertEqual(result["written"], ["optical-design/tools/plot.md"])
         self.assertEqual(result["upgraded"], ["optical-design/index.json"])
         index = json.loads((self.dest / "optical-design" / "index.json").read_text(encoding="utf-8"))
@@ -591,6 +659,110 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.entry_files(), sorted([*default_pages(), "index.json"]))
         exc = self.refused(only=["sweep", "nope"])
         self.assertEqual((exc.code, exc.details["known"][0]), ("SKILL_UNKNOWN", "candidates"))
+
+    def test_only_never_touches_unnamed_references(self):
+        self.install()
+        sweep = self.dest / "optical-design" / "tools" / "sweep.md"
+        write(sweep, sweep.read_text(encoding="utf-8") + "my tweak\n")
+        write(self.dest / "optical-design" / "tools" / "sweep" / "mine.md", "my notes\n")
+        before = tree(self.dest)
+        for force in (False, True):
+            with self.subTest(force=force):
+                result = self.install(only=["tolerance"], force=force)
+                self.assertEqual((result["status"], result["references"]), ("UNCHANGED", ["tolerance"]))
+                self.assertEqual((result["overwritten"], result["kept"], result["removed"]), ([], [], []))
+                self.assertFalse(any("sweep" in label for key in ("written", "upgraded", "unchanged") for label in
+                                     result[key]), result)
+                self.assertEqual(tree(self.dest), before)
+        # the edited reference is still recorded as the kit wrote it: a full install refuses to overwrite it
+        exc = self.refused()
+        self.assertEqual(exc.details["paths"], ["optical-design/tools/sweep.md"])
+
+    def test_only_carries_earlier_references_across_kit_versions(self):
+        v1 = self.kit("v1b", tools__sweep__old_md="# old\n",
+                      commands_md=default_pages()["commands.md"] + "`tools/sweep/old.md`\n")
+        self.install(v1, only=["sweep", "plot"])
+        v1_index = json.loads((self.dest / "optical-design" / "index.json").read_text(encoding="utf-8"))
+        v2 = self.kit("v2", tools__sweep_md=reference("sweep", extra="\n- new: `tools/sweep/recipe.md`"),
+                      tools__plot_md=reference("plot", extra="\n- v2"))
+        result = self.install(v2, only=["plot"])
+        self.assertEqual(result["references"], ["plot"])
+        self.assertEqual(result["upgraded"], ["optical-design/commands.md", "optical-design/tools/plot.md",
+                                              "optical-design/index.json"])
+        self.assertEqual(result["removed"], [])
+        # sweep (installed earlier, not named) keeps its v1 files, including the subpage v2 dropped
+        for path in ("tools/sweep.md", "tools/sweep/old.md"):
+            self.assertEqual((self.dest / "optical-design" / path).read_bytes(),
+                             (v1 / skills.ENTRY_DIR / path).read_bytes())
+        index = json.loads((self.dest / "optical-design" / "index.json").read_text(encoding="utf-8"))
+        self.assertEqual([item["name"] for item in index["references"]], ["plot", "sweep"])
+        old_sweep = next(item for item in v1_index["references"] if item["name"] == "sweep")
+        self.assertIn(old_sweep, index["references"])
+        recorded = {item["path"]: item for item in index["files"]}
+        for item in v1_index["files"]:
+            if item["path"].startswith("tools/sweep"):
+                self.assertEqual(recorded[item["path"]], item)
+        self.assertEqual([item["path"] for item in index["files"]], sorted(recorded))
+        # a full install then upgrades sweep (its v1 files are kit-owned per the carried records)
+        result = self.install(v2)
+        self.assertIn("optical-design/tools/sweep.md", result["upgraded"])
+        self.assertEqual(result["removed"], ["optical-design/tools/sweep/old.md"])
+
+    def test_dest_inside_an_installed_skill_is_refused(self):
+        self.install()
+        here = Path.cwd()
+        try:
+            entry = self.dest / "optical-design"
+            for folder, relative in ((entry, "."), (entry / "tools", ".."), (entry / "tools", "."),
+                                     (self.dest, "optical-design/tools/../tools")):
+                with self.subTest(folder=folder, dest=relative):
+                    os.chdir(folder)
+                    before = tree(self.dest)
+                    for dry_run in (True, False):
+                        with self.assertRaises(skills.SkillsError) as caught:
+                            skills.install(relative, root=self.root, history=self.history, dry_run=dry_run)
+                        self.assertEqual(caught.exception.code, "DEST_IS_SKILL_FOLDER")
+                    self.assertEqual(tree(self.dest), before)
+        finally:
+            os.chdir(here)
+        self.assertEqual(sorted(p.relative_to(self.dest).as_posix() for p in self.dest.rglob("SKILL.md")),
+                         ["optical-design/SKILL.md"])
+
+    def test_links_inside_the_skill_folder_are_never_followed(self):
+        self.install()
+        elsewhere = self.tmp / "elsewhere"
+        tools = self.dest / "optical-design" / "tools"
+        shutil.copytree(tools, elsewhere / "tools")
+        shutil.rmtree(tools)
+        symlink(self, elsewhere / "tools", tools, directory=True)
+        outside = tree(elsewhere)
+        before = tree(self.dest)
+        for options in ({}, {"force": True}, {"dry_run": True}, {"only": ["sweep"]}):
+            with self.subTest(**options):
+                exc = self.refused(**options)
+                self.assertEqual(exc.code, "DEST_PATH_NOT_A_DIRECTORY")
+                self.assertIn("is a symbolic link, a junction or not a directory", str(exc))
+                self.assertEqual((tree(elsewhere), tree(self.dest)), (outside, before))
+        # a dangling link to a subpage folder: refused before anything is written
+        tools.unlink()
+        shutil.copytree(elsewhere / "tools", tools)
+        shutil.rmtree(tools / "sweep")
+        symlink(self, self.tmp / "missing", tools / "sweep", directory=True)
+        before = tree(self.dest)
+        self.assertEqual(self.refused().code, "DEST_PATH_NOT_A_DIRECTORY")
+        self.assertEqual(self.refused(dry_run=True).code, "DEST_PATH_NOT_A_DIRECTORY")
+        self.assertEqual(tree(self.dest), before)
+        # --only plot does not pass through tools/sweep: it proceeds and leaves the link alone
+        result = self.install(only=["plot"])
+        self.assertEqual(result["kept"], [])
+        self.assertTrue((tools / "sweep").is_symlink())
+        # the entry folder itself as a link
+        shutil.rmtree(self.dest)
+        self.dest.mkdir()
+        (elsewhere / "entry").mkdir()
+        symlink(self, elsewhere / "entry", self.dest / "optical-design", directory=True)
+        self.assertEqual(self.refused().code, "DEST_PATH_NOT_A_DIRECTORY")
+        self.assertEqual(list((elsewhere / "entry").iterdir()), [])
 
     def test_modified_kit_file_is_refused_without_force(self):
         self.install()
@@ -732,6 +904,45 @@ class InstallTests(unittest.TestCase):
         result = self.install()
         self.assertEqual((result["status"], result["legacy_removed"]), ("UNCHANGED", []))
         self.assertTrue((self.dest / "skills.json").is_file())
+
+    def test_only_on_a_legacy_install_keeps_its_references(self):
+        self.legacy()
+        write(self.dest / "skills.json", json.dumps({"schema": "os-optics-kit.skills", "schema_version": 1,
+                                                     "skills": [{"name": "sweep"}, {"name": "plot"},
+                                                                {"name": "view"}]}))
+        result = self.install(only=["tolerance"])
+        # sweep (removed), plot and zoom (kept) and view (listed) migrate; edit is a foreign skill
+        self.assertEqual(result["references"], ["plot", "sweep", "tolerance", "view", "zoom"])
+        self.assertEqual(result["legacy_removed"], ["sweep"])
+        self.assertEqual(self.entry_files(), ["SKILL.md", "commands.md", "index.json", "tools/plot.md",
+                                              "tools/sweep.md", "tools/sweep/recipe.md", "tools/tolerance.md",
+                                              "tools/view.md", "tools/zoom.md"])
+        # with the entry's index.json in place, --only adds to it again
+        result = self.install(only=["edit"])
+        self.assertEqual(result["references"], ["edit"])
+        index = json.loads((self.dest / "optical-design" / "index.json").read_text(encoding="utf-8"))
+        self.assertEqual([item["name"] for item in index["references"]],
+                         ["edit", "plot", "sweep", "tolerance", "view", "zoom"])
+
+    def test_only_a_kit_060_skills_json_is_a_legacy_index(self):
+        current = (self.root / "skills.json").read_text(encoding="utf-8")  # schema_version 2: never touched
+        for text in (current, '{"schema": "os-optics-kit.skills", "schema_version": 1}\n',
+                     '{"schema": "os-optics-kit.skills", "schema_version": 3, "skills": []}\n',
+                     '{"schema": "os-optics-kit.skills", "schema_version": true, "skills": []}\n',
+                     '{"schema": "os-optics-kit.skills", "skills": {"sweep": 1}}\n'):
+            with self.subTest(text=text[:60]):
+                shutil.rmtree(self.dest, ignore_errors=True)
+                write(self.dest / "skills.json", text)
+                for dry_run in (True, False):
+                    result = self.install(dry_run=dry_run)
+                    self.assertEqual((result["legacy_removed"], result["legacy_kept"], result["warnings"]),
+                                     ([], [], []))
+                self.assertEqual((self.dest / "skills.json").read_text(encoding="utf-8"), text)
+        # a schema_version-less document with a skills list is a kit <= 0.6.0 index
+        shutil.rmtree(self.dest)
+        write(self.dest / "skills.json", '{"schema": "os-optics-kit.skills", "skills": [{"name": "sweep"}]}\n')
+        self.assertEqual(self.install()["legacy_removed"], ["skills.json"])
+        self.assertFalse((self.dest / "skills.json").exists())
 
     def test_destination_errors(self):
         exc = self.refused(only=["nope"])
