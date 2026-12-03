@@ -183,6 +183,36 @@ class PlaceTests(unittest.TestCase):
                                                DMD_PROFILE, "--aoi-deg", "10"])
         self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "BAD_ARGUMENT"))
 
+    def test_overwrite_never_destroys_a_pattern_file_the_input_project_still_binds(self):
+        """The new pattern is staged and replaces the old file only once the engine accepts the edited Project: a
+        refused edit (here LEVELS on a model without phase responses) leaves the bound file as it was, and a Project
+        written to another file in the same directory may not replace a file the input Project binds."""
+        model = {k: v for k, v in M.profile(LCOS_PROFILE)["model"].items() if k != "phase_responses"}
+        project = self.tmp / "p.json"
+        mp.place(self.project, "SLM", model=model, out=project,
+                 pattern={"kind": "blaze", "params": {"period_px": 8}, "file_name": "SLM-blaze.npy"})
+        bound = self.tmp / "SLM-blaze.npy"
+        before, project_before = bound.read_bytes(), project.read_bytes()
+        refused = {"kind": "blaze", "params": {"period_px": 16, "wavelength_nm": 532}, "levels": 8,
+                   "file_name": "SLM-blaze.npy"}
+        with self.assertRaises(mp.wc.WorkflowError) as caught:
+            mp.set_pattern(project, "SLM", refused, overwrite=True)
+        self.assertEqual(caught.exception.code, "PROJECT_REJECTED")
+        self.assertEqual((bound.read_bytes(), project.read_bytes()), (before, project_before))
+        period_16 = {"kind": "blaze", "params": {"period_px": 16}, "file_name": "SLM-blaze.npy"}
+        with self.assertRaises(mp.wc.WorkflowError) as caught:
+            mp.set_pattern(project, "SLM", period_16, out=self.tmp / "p16.json", overwrite=True)
+        self.assertEqual((caught.exception.code, caught.exception.details["bound_by"]), ("OUTPUT_EXISTS", "SLM"))
+        self.assertEqual(bound.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["SLM-blaze.npy", "base.json", "p.json"])
+        # another file name, or the edit written over the input Project, is fine
+        other = mp.set_pattern(project, "SLM", {**period_16, "file_name": "SLM-blaze-16.npy"}, out=self.tmp / "p16.json")
+        self.assertEqual((bound.read_bytes(), other["modulator_pattern"]["file_name"]), (before, "SLM-blaze-16.npy"))
+        replaced = mp.set_pattern(project, "SLM", period_16, overwrite=True)
+        self.assertEqual(hashlib.sha256(bound.read_bytes()).hexdigest(), replaced["modulator_pattern"]["sha256"])
+        self.assertNotEqual(bound.read_bytes(), before)
+        self.assertFalse([p for p in self.tmp.iterdir() if p.name.startswith(".pattern-")])
+
     def test_test_catalog_product_resolves_to_the_profile_model(self):
         catalog = self.tmp / "catalog.json"
         catalog.write_text(json.dumps(mp.test_catalog([LCOS_PROFILE])), encoding="utf-8")

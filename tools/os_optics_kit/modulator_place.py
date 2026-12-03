@@ -245,11 +245,31 @@ def uniform_pattern(model: dict, value, content: str | None = None) -> dict:
     return pattern
 
 
-def write_pattern(recipe: dict, model: dict, directory, *, default_name: str = "pattern.npy",
-                  overwrite: bool = False) -> tuple[dict, dict | None]:
-    """Generate the pattern of ``recipe`` for ``model`` into ``directory`` (``FILE``) or state it (``uniform``):
-    ``(modulator_pattern JSON, the 'modulator pattern' document or None)``. An existing file with the same bytes is
-    kept; one with other bytes is refused (``OUTPUT_EXISTS``) unless ``overwrite``."""
+class StagedPattern:
+    """A generated pattern file held in a staging directory beside its destination until ``commit``: an edit the
+    engine refuses leaves the destination (and any file a Project still binds there) untouched."""
+
+    def __init__(self, staged: Path, final: Path, pattern: dict, document: dict):
+        self.staged, self.final, self.pattern, self.document = staged, final, pattern, document
+
+    @property
+    def data(self) -> bytes:
+        return self.staged.read_bytes()
+
+    def commit(self) -> None:
+        self.staged.replace(self.final)
+        self.discard()
+
+    def discard(self) -> None:
+        shutil.rmtree(self.staged.parent, ignore_errors=True)
+
+
+def stage_pattern(recipe: dict, model: dict, directory, *, default_name: str = "pattern.npy",
+                  overwrite: bool = False) -> tuple[dict, StagedPattern | None]:
+    """Generate the pattern of ``recipe`` for ``model`` into a staging directory inside ``directory`` (``FILE``) or
+    state it (``uniform``): ``(modulator_pattern JSON, the staged file or None)``. An existing destination with the
+    same bytes is kept; one with other bytes is refused (``OUTPUT_EXISTS``) unless ``overwrite``. Nothing replaces
+    the destination before ``StagedPattern.commit``."""
     recipe = _recipe(recipe) or {}
     if recipe["kind"] == "uniform":
         return uniform_pattern(model, recipe.get("value", 0), recipe.get("content")), None
@@ -262,15 +282,25 @@ def write_pattern(recipe: dict, model: dict, directory, *, default_name: str = "
                                levels=recipe.get("levels"), response=recipe.get("response"), wrap=recipe.get("wrap"),
                                content=recipe.get("content"))
         final = directory / name
-        data = (staging / name).read_bytes()
-        if final.exists() and not overwrite and final.read_bytes() != data:
+        if final.exists() and not overwrite and final.read_bytes() != (staging / name).read_bytes():
             raise wc.WorkflowError("OUTPUT_EXISTS", f"{final.as_posix()} exists with other content; use --overwrite "
                                    "to replace it, or name another --pattern-file", out=final.as_posix())
-        (staging / name).replace(final)
-    finally:
+    except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
+        raise
     document["file"]["path"] = final.as_posix()
-    return document["modulator_pattern"], document
+    return document["modulator_pattern"], StagedPattern(staging / name, final, document["modulator_pattern"], document)
+
+
+def write_pattern(recipe: dict, model: dict, directory, *, default_name: str = "pattern.npy",
+                  overwrite: bool = False) -> tuple[dict, dict | None]:
+    """``stage_pattern`` and commit at once: ``(modulator_pattern JSON, the 'modulator pattern' document or
+    None)``."""
+    shown, staged = stage_pattern(recipe, model, directory, default_name=default_name, overwrite=overwrite)
+    if staged is None:
+        return shown, None
+    staged.commit()
+    return shown, staged.document
 
 
 def pattern_recipe(kind: str | None = None, *, value=None, params: dict | None = None, levels: int | None = None,
@@ -365,17 +395,37 @@ def _pattern_files(document: dict, *directories: Path) -> dict[str, bytes]:
     return files
 
 
-def _finish(document: dict, project: Path, out: Path, pattern_doc: dict | None, catalog, written_before: bool) -> dict:
-    """Check the edited Project with every pattern file it binds and write it to ``out``; the patterns of other
-    components found beside the input Project are copied beside ``out``. A refused Project removes a pattern file
-    this command created and writes nothing."""
+def _bound_elsewhere(document: dict, project: Path, out: Path, staged: StagedPattern | None) -> None:
+    """Refuse to replace a pattern file the input Project still binds with other bytes when the edited Project goes
+    to another file in the same directory (the input Project would no longer match its SHA-256)."""
+    if staged is None or out.resolve() == project.resolve() or staged.final.parent.resolve() != project.parent.resolve():
+        return
+    for component in document.get("components") or ():
+        pattern = component.get("modulator_pattern") if isinstance(component, dict) else None
+        if (isinstance(pattern, dict) and pattern.get("kind") == "FILE" and pattern.get("file_name") == staged.final.name
+                and pattern.get("sha256") != staged.pattern.get("sha256")):
+            staged.discard()
+            raise wc.WorkflowError("OUTPUT_EXISTS", f"{staged.final.as_posix()} is bound by "
+                                   f"{project.as_posix()} (component {component.get('instance_id')!r}) with another "
+                                   "SHA-256; name another --pattern-file, or write the edit over the input Project",
+                                   out=staged.final.as_posix(), bound_by=component.get("instance_id"))
+
+
+def _finish(document: dict, project: Path, out: Path, staged: StagedPattern | None, catalog) -> dict:
+    """Check the edited Project with every pattern file it binds (the staged one in place of any file of its name)
+    and write it to ``out``, committing the staged pattern first; the patterns of other components found beside the
+    input Project are copied beside ``out``. A refused Project discards the staged file and writes nothing."""
     files = _pattern_files(document, out.parent, project.parent)
     try:
+        if staged is not None:
+            files[staged.final.name] = staged.data
         check = _check(document, files, catalog)
-    except wc.WorkflowError:
-        if pattern_doc is not None and not written_before:
-            Path(pattern_doc["file"]["path"]).unlink(missing_ok=True)
+    except BaseException:
+        if staged is not None:
+            staged.discard()
         raise
+    if staged is not None:
+        staged.commit()
     for name, data in files.items():
         if not (out.parent / name).is_file():
             (out.parent / name).write_bytes(data)
@@ -460,17 +510,23 @@ def place(project, instance_id: str, *, profile: str | None = None, model=None, 
     if out != project and out.exists() and not overwrite:
         raise wc.WorkflowError("OUTPUT_EXISTS", f"{out.as_posix()} exists; use --overwrite to replace it")
     recipe = _recipe(pattern)
-    written_before = False
+    staged = None
     if recipe is None:
-        shown, pattern_doc = copy.deepcopy(START_PATTERNS[device["mechanism"]]), None
+        shown = copy.deepcopy(START_PATTERNS[device["mechanism"]])
     else:
-        target = out.parent / (recipe.get("file_name") or f"{instance_id}-{recipe['kind']}.npy")
-        written_before = target.exists()
-        shown, pattern_doc = write_pattern(recipe, device, out.parent, default_name=target.name, overwrite=overwrite)
+        name = recipe.get("file_name") or f"{instance_id}-{recipe['kind']}.npy"
+        shown, staged = stage_pattern(recipe, device, out.parent, default_name=name, overwrite=overwrite)
+    _bound_elsewhere(document, project, out, staged)
     component["modulator_pattern"] = shown
     ops.append({"op": "add_component", "component": component})
-    edited = _engine_update(document, ops)
-    check = _finish(edited, project, out, pattern_doc, catalog, written_before)
+    try:
+        edited = _engine_update(document, ops)
+    except BaseException:
+        if staged is not None:
+            staged.discard()
+        raise
+    check = _finish(edited, project, out, staged, catalog)
+    pattern_doc = None if staged is None else staged.document
     result = {"schema": PLACE_SCHEMA, "schema_version": SCHEMA_VERSION, "status": "EDITED", "project": out.as_posix(),
               "instance_id": instance_id, "device": {**origin, "mechanism": device["mechanism"],
                                                      "pixel_count": list(device["pixel_count"]),
@@ -498,12 +554,18 @@ def set_pattern(project, instance_id: str, pattern: dict | None, *, out=None, ca
         raise wc.WorkflowError("BAD_ARGUMENT", "set-pattern needs a pattern (--pattern KIND)")
     if out != project and out.exists() and not overwrite:
         raise wc.WorkflowError("OUTPUT_EXISTS", f"{out.as_posix()} exists; use --overwrite to replace it")
-    target = out.parent / (recipe.get("file_name") or f"{instance_id}-{recipe['kind']}.npy")
-    written_before = target.exists()
-    shown, pattern_doc = write_pattern(recipe, device, out.parent, default_name=target.name, overwrite=overwrite)
-    edited = _engine_update(document, [{"op": "set_value", "address": f"components/{instance_id}/modulator_pattern",
-                                        "value": shown}])
-    check = _finish(edited, project, out, pattern_doc, catalog, written_before)
+    name = recipe.get("file_name") or f"{instance_id}-{recipe['kind']}.npy"
+    shown, staged = stage_pattern(recipe, device, out.parent, default_name=name, overwrite=overwrite)
+    _bound_elsewhere(document, project, out, staged)
+    try:
+        edited = _engine_update(document, [{"op": "set_value", "address": f"components/{instance_id}/modulator_pattern",
+                                            "value": shown}])
+    except BaseException:
+        if staged is not None:
+            staged.discard()
+        raise
+    check = _finish(edited, project, out, staged, catalog)
+    pattern_doc = None if staged is None else staged.document
     return {"schema": PLACE_SCHEMA, "schema_version": SCHEMA_VERSION, "status": "EDITED", "project": out.as_posix(),
             "instance_id": instance_id, "modulator_pattern": shown,
             "recipe": {"component": instance_id, **recipe,
@@ -696,4 +758,4 @@ def analyze(run, device: str, request: dict | None = None, *, out=None, overwrit
 __all__ = ["ANALYSIS_SCHEMA", "NATIVE_CLASSES", "PLACE_SCHEMA", "START_PATTERNS", "TEST_CATALOG_VERSION",
            "TEST_PRODUCTS", "analysis_document", "analyze", "device_model", "facing_pose", "focal_summary",
            "mirror_directions", "native_parameters", "pattern_recipe", "place", "project_text", "quaternion_of",
-           "set_pattern", "summarize", "test_catalog", "uniform_pattern", "write_pattern"]
+           "set_pattern", "stage_pattern", "summarize", "test_catalog", "uniform_pattern", "write_pattern"]

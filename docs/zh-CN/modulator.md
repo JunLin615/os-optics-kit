@@ -143,9 +143,11 @@ Project 与引擎输入的哈希。
 `set-pattern PROJECT --instance-id ID --pattern KIND ...` 通过引擎在 `components/ID/modulator_pattern` 上的
 `set_value` 操作，改变已放置器件显示的图样。
 
-同名图样文件已存在且字节不同时会被拒绝（`OUTPUT_EXISTS`），除非给出 `--overwrite`。运行 Project 时把图样文件
-放在它旁边：`os-optics project run project.json --out-dir run` 会在那里找到它们，也可以用 `--pattern-dir DIR`
-指定。运行会把它们复制进运行目录，所以 `run/project.json` 可以再次运行。
+同名图样文件已存在且字节不同时会被拒绝（`OUTPUT_EXISTS`），除非给出 `--overwrite`。新文件只在引擎接受编辑后的
+Project 之后才替换旧文件：被拒绝的编辑不改动任何文件。即使给出 `--overwrite`，写到另一个 Project 文件（`--out`）
+的编辑也不能替换输入 Project 仍以不同字节绑定的图样文件（`OUTPUT_EXISTS`，`bound_by`）；请另取 `--pattern-file`。
+运行 Project 时把图样文件放在它旁边：`os-optics project run project.json --out-dir run` 会在那里找到它们，也可以用
+`--pattern-dir DIR` 指定。运行会把它们复制进运行目录，所以 `run/project.json` 可以再次运行。
 
 ## 分析
 

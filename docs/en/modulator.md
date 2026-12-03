@@ -155,7 +155,10 @@ and the new Project and engine input hashes.
 `set-pattern PROJECT --instance-id ID --pattern KIND ...` changes what a placed device shows, through the engine's
 `set_value` operation at `components/ID/modulator_pattern`.
 
-A pattern file that exists with other bytes is refused (`OUTPUT_EXISTS`) unless you pass `--overwrite`. Run the
+A pattern file that exists with other bytes is refused (`OUTPUT_EXISTS`) unless you pass `--overwrite`. The new file
+replaces the old one only after the engine accepts the edited Project: a refused edit leaves every file as it was.
+Even with `--overwrite`, an edit written to another Project file (`--out`) may not replace a pattern file the input
+Project still binds with other bytes (`OUTPUT_EXISTS`, `bound_by`); name another `--pattern-file`. Run the
 Project with the pattern files beside it: `os-optics project run project.json --out-dir run` finds them there, or
 give `--pattern-dir DIR`. The run copies them into the run directory, so `run/project.json` runs again.
 
