@@ -14,7 +14,7 @@ How os-optics-kit stays aligned with the os-optics engine and the optical catalo
 | CI Python versions | `baseline.json` `python` | Oldest supported and newest; the CI matrices read this list |
 
 `python scripts/check_repo.py` fails when `baseline.json`, `pyproject.toml` and `_version.py` disagree, when a
-case (a README install line or requirement file under `cases/`) pins `os-optics==` / `os-optics-kit==` to anything
+file under `cases/` (README install lines, requirement files) pins `os-optics==` / `os-optics-kit==` to anything
 other than the baseline, when an engine range written out in a file (outside `tests/`, `scripts/` and
 `CHANGELOG.md`) differs from `engine.requirement`, or when `CHANGELOG.md` has no section for `kit_version` as its
 newest release. It does not compare the README, guides or skill pages with `baseline.json`: they describe the
@@ -252,7 +252,7 @@ A Kit release supports one Engine minor. Feature PRs can merge into both reposit
 | Ranges written out | recovery messages, docstrings, guides, the engine line of the case requirement files | `check_repo.py` (`ranges`) |
 | Exact pins | case READMEs and case requirement files that pin `os-optics==` or `os-optics-kit==` | `check_repo.py` (`pins`) |
 | Cases | each case's `CASE.md` (`engine`, the baseline sentence), `expected.json`, the verified-with lines of its READMEs, recorded data that names the engine build, images whose outcome changed | `cases verify --all` |
-| Guides | `README.md`, `README.zh-CN.md`, `AGENT_GUIDE.md`, the guides under `docs/` and the skill pages: only a written-out engine range moves; a stale version number is deleted, not updated | `check_repo.py` (`ranges`) |
+| Guides | `README.md`, `README.zh-CN.md`, `AGENT_GUIDE.md`, the guides under `docs/` and the skill pages: the compatibility line (kit series and written-out engine range) moves, and `check_repo.py` checks the range; any other stale version number is deleted, not updated | `check_repo.py` (`ranges`) |
 | Tests | tests that state the requirement or skip with it | the test suite |
 
 A new engine minor can change every engine input hash: runs made with the previous minor then read as not current,

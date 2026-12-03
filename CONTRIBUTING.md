@@ -204,8 +204,11 @@ that moves `baseline.json`.
 - Real version constraints live in `pyproject.toml` (kept equal to `_engine.py` and `baseline.json`) and the
   release configuration. Case records, consumer verification and fixture guards live in the cases, their checks
   and CI.
-- The release workflow verifies the actual distributions and records its evidence in the workflow run and the
-  GitHub Release. A release needs no wording-only follow-up pull request.
+- Version histories are release notes, not release status: the `## Unreleased` section of `CHANGELOG.md` and an
+  unreleased entry in a skill page's `## Version` section are stamped with the released version in the
+  release-preparation pull request.
+- The release workflow verifies the actual distributions and records its evidence in its workflow run; the GitHub
+  Release carries the release notes. A release needs no wording-only follow-up pull request.
 - A stale version number in documentation is deleted rather than updated. A link that points at the wrong feature,
   or an example that does not run, is a defect worth an issue.
 
