@@ -5,6 +5,12 @@ usage:
                                    [--resolution COLSxROWS]
   os-optics-kit modulator profile NAME [--wavelength-nm W] [--out MODEL.json] [--overwrite]
   os-optics-kit modulator pattern KIND (--profile NAME | --model MODEL.json) --out FILE.npy [options]
+  os-optics-kit modulator place PROJECT --instance-id ID (--profile NAME | --model MODEL.json | --sku SKU)
+                                [--position X,Y,Z] [--quaternion W,X,Y,Z | --face-beam DX,DY,DZ [--aoi-deg A]
+                                [--tilt-axis-deg T]] [--reflectance R] [--pattern KIND [options]] [--out NEW.json]
+  os-optics-kit modulator set-pattern PROJECT --instance-id ID --pattern KIND [options] [--out NEW.json]
+  os-optics-kit modulator analyze RUN --device ID [--request R.json | --fourier-lens-mm F | --orders PX,PY |
+                                  --collection OBS] [--out ANALYSIS.json]
 
 Profiles are vendor-neutral device templates (an LCOS phase modulator or a DMD of a common pixel grid). ``profile``
 emits the template as an os-optics ``ModulatorModelV1`` JSON, validated with the installed engine's contract, with
@@ -42,11 +48,24 @@ ties to the lowest level); ``--wrap stroke`` instead takes ``round(phase N / str
 ``quantization.error_rad`` states the wrapped error of the shown phase. The file holds levels (``LEVELS``, uint8 up
 to 256 levels, else uint16) unless ``--content PHASE_RAD`` asks for the phases of the chosen levels.
 
-Exit codes: 0 COMPLETED, 4 refused (``PROFILE_UNKNOWN``, ``PATTERN_KIND_UNSUPPORTED``, ``PARAMETER_MISSING``,
+Placing (``place``) adds the device the normal way, through engine Project operations checked with the pattern
+files: a profile through the engine's native class (``modulator.lcos_phase`` / ``modulator.dmd_tilt``: a declared
+model and a ``custom_part`` component), a model file as a declared model, or a catalog product by ``optical_sku``. The
+pose is ``--position`` plus ``--quaternion``, or ``--face-beam``: the face turned toward light travelling along that
+direction, arriving ``--aoi-deg`` off the normal about the device's in-plane axis at ``--tilt-axis-deg`` from +X (on
+the generic DMD, ``--aoi-deg 24 --tilt-axis-deg 45`` sends the on light along the face normal). The pattern options
+generate the ``.npy`` beside the output Project and bind it (``FILE`` + SHA-256); ``uniform`` states a ``UNIFORM``
+value; without ``--pattern`` the device shows phase 0 / every mirror on. ``set-pattern`` changes the pattern of a
+placed device (engine ``set_value``). ``analyze`` runs the engine's ``results modulator`` analysis of a run and
+summarizes it: the power basis, incident and delivered power, the focal-plane peak and ring diameter, the strongest
+orders or the collected power.
+
+Exit codes: 0 COMPLETED / EDITED, 2 INCOMPLETE (an analysis a budget stopped), 4 refused (``PROFILE_UNKNOWN``, ``PATTERN_KIND_UNSUPPORTED``, ``PARAMETER_MISSING``,
 ``RESPONSE_NOT_AT_WAVELENGTH``, ``OUTPUT_EXISTS``, ``ENGINE_FEATURE_UNAVAILABLE``, ...).
 
 Python: ``profiles(...)``, ``profile(NAME)``, ``generate(KIND, MODEL, **params)``, ``quantize(PHASE, RESPONSE)``,
-``npy_bytes(ARRAY)``, ``png_bytes(ARRAY, CONTENT)``, ``pattern(KIND, OUT, ...)``.
+``npy_bytes(ARRAY)``, ``png_bytes(ARRAY, CONTENT)``, ``pattern(KIND, OUT, ...)``; ``modulator_place.place(...)``,
+``set_pattern(...)``, ``analyze(RUN, DEVICE, REQUEST)``, ``facing_pose(...)``.
 """
 
 from __future__ import annotations
@@ -69,7 +88,7 @@ PROFILES_SCHEMA = "os-optics-kit.modulator-profiles"
 PROFILE_SCHEMA = "os-optics-kit.modulator-profile"
 PATTERN_SCHEMA = "os-optics-kit.modulator-pattern"
 SCHEMA_VERSION = 1
-EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "COMPLETED": 0}
+EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "COMPLETED": 0, "EDITED": 0, "INCOMPLETE": 2}
 TWO_PI_TEXT = "6.283185307179586"
 TWO_PI = 2.0 * math.pi
 PITCH_TOLERANCE = 0.005  # relative: a --pitch-um request matches a profile within 0.5 %
@@ -763,6 +782,97 @@ def _pair(text: str) -> tuple[float, float]:
     raise ValueError(f"expected X,Y, got {text!r}")
 
 
+TOP_ORDERS_DEFAULT = 10
+
+
+def _numbers(text: str, count: int, cast=float) -> tuple:
+    parts = text.split(",")
+    try:
+        if len(parts) == count:
+            values = tuple(cast(p) for p in parts)
+            if all(math.isfinite(v) for v in values):
+                return values
+    except ValueError:
+        pass
+    raise ValueError(f"expected {count} comma-separated numbers, got {text!r}")
+
+
+def _triple(text: str) -> tuple:
+    return _numbers(text, 3)
+
+
+def _quad(text: str) -> tuple:
+    return _numbers(text, 4)
+
+
+def _pair_int(text: str) -> tuple:
+    return _numbers(text, 2, int)
+
+
+def _pattern_options(parser) -> None:
+    """The pattern options shared by ``pattern``, ``place`` and ``set-pattern``."""
+    parser.add_argument("--value", type=float, help="uniform: phase in rad (LCOS) or 0/1 (DMD)")
+    parser.add_argument("--period-px", type=float, help="grating period in pixels")
+    parser.add_argument("--angle-deg", type=float, help="grating direction from +X toward +Y (default 0)")
+    parser.add_argument("--sign", type=int, choices=(1, -1), help="blaze direction (default 1: rising along the angle)")
+    parser.add_argument("--duty", type=float, help="binary grating: fraction of the period at 1 (default 0.5)")
+    parser.add_argument("--depth-rad", type=float, help="LCOS binary grating / checkerboard phase of 1 (default pi)")
+    parser.add_argument("--cell-px", type=int, help="checkerboard cell in pixels (default 1)")
+    parser.add_argument("--charge", type=int, help="vortex topological charge")
+    parser.add_argument("--centre-mm", type=_pair, help="vortex / lens centre X,Y in mm (default 0,0)")
+    parser.add_argument("--focal-length-mm", type=float, help="lens focal length (> 0 focuses)")
+    parser.add_argument("--wavelength-nm", type=float, help="lens design wavelength; response wavelength")
+    parser.add_argument("--levels", type=int, help="quantize to N drive levels")
+    parser.add_argument("--response", help="LINEAR/TABLE response JSON file, or 'model' (the device's response)")
+    parser.add_argument("--wrap", choices=("2pi", "stroke", "none"), help="phase wrap (default 2pi)")
+    parser.add_argument("--content", choices=CONTENTS, help="file content (default LEVELS when quantized)")
+
+
+def _placement_pattern(parser) -> None:
+    parser.add_argument("--pattern", choices=sorted(set(LCOS_KINDS)),
+                        help="the pattern kind shown (default: uniform phase 0 / all mirrors on)")
+    parser.add_argument("--pattern-file", help="the .npy file name beside the Project (default ID-KIND.npy)")
+    parser.add_argument("--out", type=Path, help="write the edited Project here (default: edit PROJECT in place)")
+    parser.add_argument("--overwrite", action="store_true", help="replace an existing --out or pattern file")
+    _pattern_options(parser)
+
+
+def _recipe_of(args) -> dict | None:
+    from . import modulator_place as mp
+
+    if args.pattern is None:
+        return None
+    params = {name: getattr(args, name) for name in PATTERN_PARAMETERS
+              if name != "value" and getattr(args, name) is not None}
+    if params.get("centre_mm") is not None:
+        params["centre_mm"] = list(params["centre_mm"])
+    return mp.pattern_recipe("binary-grating" if args.pattern == "stripes" else args.pattern, value=args.value,
+                             params=params, levels=args.levels, response=args.response, wrap=args.wrap,
+                             content=args.content, file_name=args.pattern_file)
+
+
+def _analysis_request(args) -> dict | None:
+    if args.request is not None:
+        try:
+            return wc.read_json(args.request)
+        except (OSError, ValueError) as exc:
+            raise wc.WorkflowError("REQUEST_UNREADABLE", f"cannot read the request: {exc}") from None
+    if args.fourier_lens_mm is not None:
+        output = {"kind": "FOURIER_LENS", "focal_length_mm": args.fourier_lens_mm,
+                  "half_extent_mm": args.half_extent_mm, "samples": args.samples}
+    elif args.orders is not None:
+        output = {"kind": "ORDERS", "period_px": list(args.orders), "max_order": args.max_order}
+    elif args.collection is not None:
+        output = {"kind": "COLLECTION", "observation_id": args.collection}
+    else:
+        return None if args.wavelength_nm is None else {"wavelength_nm": args.wavelength_nm,
+                                                        "output": {"kind": "DEVICE_PLANE"}}
+    request: dict = {"output": output}
+    if args.wavelength_nm is not None:
+        request["wavelength_nm"] = args.wavelength_nm
+    return request
+
+
 def build_parser():
     import argparse
 
@@ -785,28 +895,78 @@ def build_parser():
     device.add_argument("--model", type=Path, help="ModulatorModelV1 JSON (or the stdout of 'modulator profile')")
     make.add_argument("--out", type=Path, required=True, help="the .npy file to write (a bare .npy file name)")
     make.add_argument("--overwrite", action="store_true", help="replace existing --out / --png files")
-    make.add_argument("--value", type=float, help="uniform: phase in rad (LCOS) or 0/1 (DMD)")
-    make.add_argument("--period-px", type=float, help="grating period in pixels")
-    make.add_argument("--angle-deg", type=float, help="grating direction from +X toward +Y (default 0)")
-    make.add_argument("--sign", type=int, choices=(1, -1), help="blaze direction (default 1: rising along the angle)")
-    make.add_argument("--duty", type=float, help="binary grating: fraction of the period at 1 (default 0.5)")
-    make.add_argument("--depth-rad", type=float, help="LCOS binary grating / checkerboard phase of 1 (default pi)")
-    make.add_argument("--cell-px", type=int, help="checkerboard cell in pixels (default 1)")
-    make.add_argument("--charge", type=int, help="vortex topological charge")
-    make.add_argument("--centre-mm", type=_pair, help="vortex / lens centre X,Y in mm (default 0,0)")
-    make.add_argument("--focal-length-mm", type=float, help="lens focal length (> 0 focuses)")
-    make.add_argument("--wavelength-nm", type=float, help="lens design wavelength; response wavelength")
-    make.add_argument("--levels", type=int, help="quantize to N drive levels")
-    make.add_argument("--response", help="LINEAR/TABLE response JSON file, or 'model' (the device's response)")
-    make.add_argument("--wrap", choices=("2pi", "stroke", "none"), help="phase wrap (default 2pi)")
-    make.add_argument("--content", choices=CONTENTS, help="file content (default LEVELS when quantized)")
+    _pattern_options(make)
     make.add_argument("--png", type=Path, help="also write a grayscale PNG for a display upload")
     make.add_argument("--png-bits", type=int, choices=(8, 16), default=8, help="PNG bit depth (default 8)")
+
+    place = commands.add_parser("place", help="add a modulator component to a Project, with the pattern it shows")
+    place.add_argument("project", type=Path, help="the Project JSON to edit")
+    place.add_argument("--instance-id", required=True, help="the new component's id")
+    source = place.add_mutually_exclusive_group(required=True)
+    source.add_argument("--profile", help="a kit profile, built with the engine's native class")
+    source.add_argument("--model", type=Path, help="a ModulatorModelV1 JSON, added as a declared model")
+    source.add_argument("--sku", help="a catalog product (optical_sku)")
+    place.add_argument("--catalog-version", help="pin the product's catalog release (--sku)")
+    place.add_argument("--catalog", type=Path, help="a catalog file to resolve --sku with (default: the active one)")
+    place.add_argument("--model-id", help="declared model id (default: lcos or dmd)")
+    place.add_argument("--display-name", help="declared model display name")
+    place.add_argument("--reflectance", type=float,
+                       help="state the LCOS reflectance / DMD mirror reflectance (profile or model)")
+    place.add_argument("--position", type=_triple, default=(0.0, 0.0, 0.0), help="X,Y,Z in mm (default 0,0,0)")
+    orientation = place.add_mutually_exclusive_group()
+    orientation.add_argument("--quaternion", type=_quad, help="W,X,Y,Z orientation")
+    orientation.add_argument("--face-beam", type=_triple, help="DX,DY,DZ: turn the face toward light travelling "
+                             "along this direction")
+    place.add_argument("--aoi-deg", type=float, default=0.0, help="with --face-beam: angle of incidence")
+    place.add_argument("--tilt-axis-deg", type=float, default=0.0,
+                       help="with --face-beam: in-plane axis of the AOI turn from +X (0 X, 90 Y, 45 diagonal)")
+    _placement_pattern(place)
+
+    change = commands.add_parser("set-pattern", help="change the pattern a placed modulator shows")
+    change.add_argument("project", type=Path, help="the Project JSON to edit")
+    change.add_argument("--instance-id", required=True, help="the modulator component's id")
+    change.add_argument("--catalog", type=Path, help="a catalog file for a catalog component's model")
+    _placement_pattern(change)
+
+    analysis = commands.add_parser("analyze", help="summarize the engine's modulator field analysis of a run")
+    analysis.add_argument("run", type=Path, help="a run directory")
+    analysis.add_argument("--device", required=True, help="the modulator's component id")
+    what = analysis.add_mutually_exclusive_group()
+    what.add_argument("--request", type=Path, help="a modulator-field-request JSON")
+    what.add_argument("--fourier-lens-mm", type=float, help="FOURIER_LENS: focal length of the ideal lens")
+    what.add_argument("--orders", type=_pair_int, help="ORDERS: pattern period PX,PY in pixels")
+    what.add_argument("--collection", help="COLLECTION: an observation id of the run")
+    analysis.add_argument("--half-extent-mm", type=float, default=0.5, help="FOURIER_LENS half width (default 0.5)")
+    analysis.add_argument("--samples", type=int, default=201, help="FOURIER_LENS points per axis (default 201)")
+    analysis.add_argument("--max-order", type=int, default=3, help="ORDERS largest |p|, |q| (default 3)")
+    analysis.add_argument("--wavelength-nm", type=float, help="the wavelength analysed (default: the only one)")
+    analysis.add_argument("--top", type=int, default=TOP_ORDERS_DEFAULT, help="orders listed (default 10)")
+    analysis.add_argument("--out", type=Path, help="also write the engine's analysis document here")
+    analysis.add_argument("--overwrite", action="store_true", help="replace an existing --out file")
     return parser
 
 
 PATTERN_PARAMETERS = ("value", "period_px", "angle_deg", "sign", "duty", "depth_rad", "cell_px", "charge",
                       "centre_mm", "focal_length_mm", "wavelength_nm")
+
+
+def _edit_command(args) -> dict:
+    from . import modulator_place as mp
+
+    if args.command == "analyze":
+        return mp.analyze(args.run, args.device, _analysis_request(args), out=args.out, overwrite=args.overwrite,
+                          top=args.top)
+    recipe = _recipe_of(args)
+    if args.command == "set-pattern":
+        return mp.set_pattern(args.project, args.instance_id, recipe, out=args.out, catalog=args.catalog,
+                              overwrite=args.overwrite)
+    if args.face_beam is None and (args.aoi_deg or args.tilt_axis_deg):
+        raise wc.WorkflowError("BAD_ARGUMENT", "--aoi-deg and --tilt-axis-deg turn a --face-beam orientation")
+    return mp.place(args.project, args.instance_id, profile=args.profile, model=args.model, sku=args.sku,
+                    catalog_version=args.catalog_version, catalog=args.catalog, model_id=args.model_id,
+                    display_name=args.display_name, reflectance=args.reflectance, position_mm=args.position,
+                    quaternion_wxyz=args.quaternion, face_beam=args.face_beam, aoi_deg=args.aoi_deg,
+                    tilt_axis_deg=args.tilt_axis_deg, pattern=recipe, out=args.out, overwrite=args.overwrite)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -830,6 +990,8 @@ def main(argv: list[str] | None = None) -> int:
                 _write_new(args.out, text.encode("utf-8"), args.overwrite)
                 document["out"] = args.out.as_posix()
             return document
+        if args.command in ("place", "set-pattern", "analyze"):
+            return _edit_command(args)
         params = {name: getattr(args, name) for name in PATTERN_PARAMETERS if getattr(args, name) is not None}
         return pattern(args.kind, args.out, profile_name=args.profile, model=args.model, params=params,
                        levels=args.levels, response=args.response, wrap=args.wrap, content=args.content,
