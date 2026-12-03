@@ -222,11 +222,10 @@ skill, its references and their files. Tools are also importable (`import os_opt
 
 ## Version alignment
 
-os-optics-kit 0.6.x requires `os-optics>=0.15,<0.16`. Engine 0.15.0 is the release candidate for prescription import.
-The previous case baseline was verified with os-optics 0.14.0 and catalog release 2026-10-28.1. [Baseline](https://github.com/JunLin615/os-optics-kit/blob/main/baseline.json)
+os-optics-kit 0.6.x requires `os-optics>=0.15,<0.16`.
 The Engine propagates in standard air when a Project states no environment; the cases first recorded on os-optics 0.13.0 state
 the vacuum they were designed in.
-Each case records the engine and catalog release it was verified with. See [case format](https://github.com/JunLin615/os-optics-kit/blob/main/docs/case-format.md) and [engine alignment](https://github.com/JunLin615/os-optics-kit/blob/main/docs/engine-alignment.md).
+Each case records the engine and catalog release it was verified with ([baseline](https://github.com/JunLin615/os-optics-kit/blob/main/baseline.json)). See [case format](https://github.com/JunLin615/os-optics-kit/blob/main/docs/case-format.md) and [engine alignment](https://github.com/JunLin615/os-optics-kit/blob/main/docs/engine-alignment.md).
 What each release changed: [CHANGELOG.md](https://github.com/JunLin615/os-optics-kit/blob/main/CHANGELOG.md).
 
 ## Contributing

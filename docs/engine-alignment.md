@@ -14,9 +14,12 @@ How os-optics-kit stays aligned with the os-optics engine and the optical catalo
 | CI Python versions | `baseline.json` `python` | Oldest supported and newest; the CI matrices read this list |
 
 `python scripts/check_repo.py` fails when `baseline.json`, `pyproject.toml` and `_version.py` disagree, when a
-document pins `os-optics==` / `os-optics-kit==` to anything other than the baseline, when an engine range written
-out in a file (outside `tests/`, `scripts/` and `CHANGELOG.md`) differs from `engine.requirement`, or when
-`CHANGELOG.md` has no section for `kit_version` as its newest release.
+case (a README install line or requirement file under `cases/`) pins `os-optics==` / `os-optics-kit==` to anything
+other than the baseline, when an engine range written out in a file (outside `tests/`, `scripts/` and
+`CHANGELOG.md`) differs from `engine.requirement`, or when `CHANGELOG.md` has no section for `kit_version` as its
+newest release. It does not compare the README, guides or skill pages with `baseline.json`: they describe the
+source and are written once in the feature pull request
+([Documentation follows the source](../CONTRIBUTING.md#documentation-follows-the-source)).
 
 A kit release supports one engine minor series. When a new engine minor is released, a reviewed pull request moves
 the range, the verified version and, if the cases need it, the catalog snapshot; then the kit gets a new release.
@@ -229,7 +232,8 @@ Identical observations (same version, status and failed checks) share one issue,
 2. Re-verify every case on the new baseline. A case whose outcome changes gets a new `expected.json`, its
    `CASE.md` `engine`/`catalog` fields and, if they changed, new images.
 3. In one reviewed pull request, update `baseline.json` (and the `pyproject.toml` range for a new engine minor),
-   the cases, the indexes (`os-optics-kit cases index --write`) and every document `check_repo.py` reports.
+   the cases, the indexes (`os-optics-kit cases index --write`) and every file `check_repo.py` reports. Guides are
+   not re-stamped with the new version.
 4. Release the kit with a new version once the pull request is merged.
 
 A new engine minor moves the supported range; the next section is that procedure in full.
@@ -246,9 +250,9 @@ A Kit release supports one Engine minor. Feature PRs can merge into both reposit
 | Kit version | `tools/os_optics_kit/_version.py`, `baseline.json` `kit_version`, a new `CHANGELOG.md` section, `cases.json` and `skills.json` (`cases index --write`, `skills index --write`) | `check_repo.py` (`baseline`, `changelog`), `cases index --check`, `skills index --check` |
 | Skill references | the `requires:` line of every reference page under `skills/optical-design/` that needs the engine, and `templates/reference.md` | `skills index --check`, `check_repo.py` (`ranges`) |
 | Ranges written out | recovery messages, docstrings, guides, the engine line of the case requirement files | `check_repo.py` (`ranges`) |
-| Exact pins | documents and case requirement files that pin `os-optics==` or `os-optics-kit==` | `check_repo.py` (`pins`) |
+| Exact pins | case READMEs and case requirement files that pin `os-optics==` or `os-optics-kit==` | `check_repo.py` (`pins`) |
 | Cases | each case's `CASE.md` (`engine`, the baseline sentence), `expected.json`, the verified-with lines of its READMEs, recorded data that names the engine build, images whose outcome changed | `cases verify --all` |
-| Guides | the version statements of `README.md`, `README.zh-CN.md`, `AGENT_GUIDE.md` and the guides under `docs/` | review (`check_repo.py` reports the ranges and pins among them) |
+| Guides | `README.md`, `README.zh-CN.md`, `AGENT_GUIDE.md`, the guides under `docs/` and the skill pages: only a written-out engine range moves; a stale version number is deleted, not updated | `check_repo.py` (`ranges`) |
 | Tests | tests that state the requirement or skip with it | the test suite |
 
 A new engine minor can change every engine input hash: runs made with the previous minor then read as not current,
@@ -274,7 +278,7 @@ changed with the pull request.
 1. Merge reviewed features into the two `main` branches as their CI passes. If a new Engine minor is needed, set the Kit dependency range and `candidate_version` in the development PR. Multiple features can accumulate for one release.
 2. At the release window, select the Engine and Kit commits to ship. Publish Engine first if the Kit needs a new Engine release. A Kit-only release can use an existing compatible Engine.
 3. In a release-preparation PR, set `engine.verified_version` to the published version, clear `candidate_version`, and update the verified case records and indexes. CI resolves the public Engine wheel, checks its identity, runs all cases, and installs the Kit wheel and source archive in clean environments. Merge the baseline update after these checks pass.
-4. Tag the selected Kit release commit on `main` and publish its GitHub Release. The release workflow checks that the verified Engine is on PyPI. Ordinary merges leave the public packages at their previous versions.
+4. Tag the selected Kit release commit on `main` and publish its GitHub Release. The release workflow checks that the verified Engine is on PyPI. Ordinary merges leave the public packages at their previous versions. Guides already describe the released source, so a release needs no wording-only follow-up pull request.
 
 ### Study evaluation
 

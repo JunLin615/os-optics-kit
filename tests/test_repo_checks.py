@@ -93,37 +93,24 @@ class RepositoryCheckTests(RepositoryTree):
         self.assertEqual(sorted(self.problems("forbidden")), [("forbidden", "ROUND_LOG.md", None),
                                                               ("forbidden", "docs/round_log.md", None)])
 
-    def test_version_and_catalog_statements_follow_the_baseline(self):
-        # BASELINE: requirement >=0.12,<0.13, verified 0.12.0, kit 0.1.0, catalog 2026-10-28.1
+    def test_guides_may_name_other_versions_while_case_records_and_links_still_fail(self):
+        # Guides describe the source: release status, another engine, an unpinned install or a catalog release
+        # named in prose are not compared with baseline.json (BASELINE: verified 0.12.0, kit 0.1.0).
         self.write("docs/en/guide.md", "\n".join([
-            "os-optics-kit 0.1.x works with os-optics 0.12; verified with os-optics 0.12.0 and catalog release",
-            "`2026-10-28.1`. Use OS Optics 0.12 and os-optics-kit 0.1.",
-            "os-optics-kit 0.1.x works with os-optics 0.11.",  # 3: series outside the requirement
-            "These recipes use OS Optics 0.13 with os-optics-kit 0.0.",  # 4: engine series, kit series
-            "The numbers below come from os-optics 0.11.0 and catalog release `2026-11-24.1`.",  # 5: both
-            "A benchmark on os-optics 0.11.0 keeps the version it ran on; os-optics.local is a module.",
-            "Was verified with os-optics",
-            "0.11.0 across a line break.",  # 7
+            "os-optics-kit 0.0.x works with os-optics 0.11; verified with os-optics 0.11.0 and catalog release",
+            "`2026-11-24.1`. Use OS Optics 0.13 with os-optics-kit 0.0.",
+            'pip install "os-optics==0.13.0" "os-optics-kit[plot]==0.0.9" or pip install os-optics-kit',
         ]) + "\n")
-        self.write("docs/zh-CN/guide.md", "os-optics-kit 0.1.x 与 os-optics 0.11 配合使用；已在 os-optics 0.11.0 和"
-                                          "目录版本 2026-10-15.1 上验证；下文数值来自 os-optics 0.12.0。\n")
-        self.write("CHANGELOG.md", "# Changelog\n\n## 0.1.0\n\nVerified with os-optics 0.11.0 and catalog "
-                                   "release 2026-10-15.1 (history is not checked).\n")
-        self.write("cases/demo/README.md", "Recorded with os-optics 0.11.0.\n")  # a case states its own
-        self.assertEqual(sorted(self.problems("statements")), [
-            ("statements", "docs/en/guide.md", 3), ("statements", "docs/en/guide.md", 4),
-            ("statements", "docs/en/guide.md", 4), ("statements", "docs/en/guide.md", 5),
-            ("statements", "docs/en/guide.md", 5), ("statements", "docs/en/guide.md", 7),
-            ("statements", "docs/zh-CN/guide.md", 1), ("statements", "docs/zh-CN/guide.md", 1),
-            ("statements", "docs/zh-CN/guide.md", 1)])
-        # a candidate engine is required but not verified: the series is the candidate's, verification the last one
-        engine = dict(BASELINE["engine"], requirement=">=0.13,<0.14", verified_version="0.12.0",
-                      candidate_version="0.13.0")
-        self.write("baseline.json", json.dumps(dict(BASELINE, engine=engine)))
-        self.write("docs/en/guide.md", "os-optics-kit 0.1.x requires os-optics 0.13; verified with os-optics 0.12.0.\n")
-        self.write("docs/zh-CN/guide.md", "os-optics-kit 0.1.x 与 os-optics 0.12 配合使用。\n")
-        self.write("CHANGELOG.md", "# Changelog\n\n## 0.1.0\n")
-        self.assertEqual(self.problems("statements"), [("statements", "docs/zh-CN/guide.md", 1)])
+        self.write("docs/zh-CN/guide.md", "已在 os-optics 0.11.0 和目录版本 2026-10-15.1 上验证。\n")
+        self.write("README.md", "# Kit\n\n[中文](README.zh-CN.md) and [Guide](docs/en/guide.md)\n\n"
+                                'pip install "os-optics-kit==0.0.9"\n')
+        self.assertEqual(self.problems(), [])
+        # a case pin that differs from the baseline, a retired host and a broken link still fail
+        self.write("cases/demo/requirements-demo.txt", "os-optics[protected]==0.11.0\n")
+        self.write("docs/zh-CN/guide.md", f"见 https://{RETIRED}/ 与[缺失](missing.md)。\n")
+        self.assertEqual(sorted(self.problems()), [("links", "docs/zh-CN/guide.md", 1),
+                                                   ("pins", "cases/demo/requirements-demo.txt", 1),
+                                                   ("pins", "docs/zh-CN/guide.md", 1)])
 
     def test_cases_record_the_baseline_engine_and_catalog(self):
         case = ("---\nname: demo\nengine: {engine}\ncatalog: {catalog}\n---\n## Baseline\n\n"
@@ -224,16 +211,21 @@ class RepositoryCheckTests(RepositoryTree):
         self.write("cases/demo/expected.json", "{not json")
         self.assertEqual(self.problems("json"), [("json", "cases/demo/expected.json", None)])
 
-    def test_pins_must_match_the_baseline_outside_tests_and_scripts(self):
-        self.write("docs/en/guide.md", 'pip install "os-optics==0.11.0" "os-optics-kit[plot]==0.0.9"\n'
-                                       "os-optics>=0.12 is a range, not a pin\n" + "opensci-" + "engine==0.9.0\n"
+    def test_case_pins_must_match_the_baseline_and_retired_names_fail_everywhere(self):
+        self.write("cases/demo/README.md", 'pip install "os-optics==0.11.0" "os-optics-kit[plot]==0.0.9"\n'
+                                           'pip install "os-optics[protected]==0.12.0" "os-optics-kit==0.1.0"\n'
+                                           "os-optics>=0.12 is a range, not a pin\n")
+        self.write("cases/demo/requirements-demo.txt", "os-optics[protected]==0.12.0\nos-optics-kit[plot]==0.2.0\n")
+        self.write("docs/en/guide.md", 'pip install "os-optics==0.11.0" is not a case\n'
+                                       "opensci-" + "engine==0.9.0\n"
                                        f"https://{RETIRED}/ and "
                                        f"https://img.shields.io/badge/x-{RETIRED.replace('-', '--')}-1\n")
         self.write("tests/test_x.py", '"os-optics[protected]==0.6.1"\n')
         self.write("scripts/x.py", '"os-optics==0.7.0"\n')
-        self.assertEqual(self.problems("pins"), [("pins", "docs/en/guide.md", 1), ("pins", "docs/en/guide.md", 1),
-                                                 ("pins", "docs/en/guide.md", 3), ("pins", "docs/en/guide.md", 4),
-                                                 ("pins", "docs/en/guide.md", 4)])
+        self.assertEqual(sorted(self.problems("pins")), [
+            ("pins", "cases/demo/README.md", 1), ("pins", "cases/demo/README.md", 1),
+            ("pins", "cases/demo/requirements-demo.txt", 2),
+            ("pins", "docs/en/guide.md", 2), ("pins", "docs/en/guide.md", 3), ("pins", "docs/en/guide.md", 3)])
 
     def test_engine_ranges_must_equal_the_baseline_requirement(self):
         self.write("docs/en/guide.md", 'Requires `os-optics>=0.12,<0.13`; "os-optics[protected] >= 0.12, < 0.14";\n'
@@ -357,7 +349,7 @@ class RepositoryStateTests(unittest.TestCase):
     def test_this_repository_has_no_size_path_secret_json_or_baseline_problems(self):
         problems = [item for item in check_repo.run_checks(ROOT)["problems"]
                     if item["check"] in {"size", "forbidden", "paths", "secrets", "json", "baseline", "pins",
-                                         "ranges", "statements", "cases", "changelog"}]
+                                         "ranges", "cases", "changelog"}]
         self.assertEqual(problems, [])
 
     def test_the_source_archive_carries_the_changelog(self):
