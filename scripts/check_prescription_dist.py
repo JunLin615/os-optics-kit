@@ -1,4 +1,13 @@
-"""Install each Kit distribution in a fresh venv and trace all three real sequential formats."""
+"""Install each Kit distribution in a fresh venv and trace all three real sequential formats.
+
+python scripts/check_prescription_dist.py --dist DIST --fixtures FIXTURES
+    # pip takes os-optics from the Kit's dependency range (what a user gets from that range)
+python scripts/check_prescription_dist.py ... --engine-version VERSION --engine-sha256 DIGEST
+    # the selected published Engine: pip installs exactly os-optics==VERSION through the Kit's dependency metadata,
+    # and the job fails unless pip's install report has that version and the SHA-256 the CI gate resolved
+python scripts/check_prescription_dist.py ... --engine-wheel WHEEL [--engine-version VERSION --engine-sha256 DIGEST]
+    # a candidate wheel (Engine main in CI), selected by a direct-URL constraint and compared with its own digest
+"""
 
 from __future__ import annotations
 
@@ -7,12 +16,78 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import venv
 
+VERSION = re.compile(r"\d+(?:\.\d+)+(?:a\d+|b\d+|rc\d+|\.post\d+|\.dev\d+)?")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
-def check_distribution(archive: Path, fixtures: Path, engine_wheel: Path | None, work: Path) -> None:
+
+def engine_constraint(engine_wheel: Path | None, engine_version: str | None) -> str | None:
+    """The constraint that selects the Engine without requesting it: the candidate wheel, else the exact release."""
+    if engine_wheel:
+        return f"os-optics @ {engine_wheel.as_uri()}\n"
+    if engine_version:
+        return f"os-optics=={engine_version}\n"
+    return None
+
+
+def installed_digest(item: dict) -> str | None:
+    """The SHA-256 of the artifact pip installed, from its --report entry (direct URL or index download)."""
+    archive = (item.get("download_info") or {}).get("archive_info") or {}
+    digest = (archive.get("hashes") or {}).get("sha256")
+    if not digest and str(archive.get("hash") or "").startswith("sha256="):
+        digest = archive["hash"].split("=", 1)[1]
+    return digest if isinstance(digest, str) and SHA256.fullmatch(digest) else None
+
+
+def engine_problems(engine: dict, *, version: str | None, sha256: str | None) -> list[str]:
+    """Why the Engine pip installed is not the selected one: another version or another artifact."""
+    problems = []
+    installed = engine["metadata"]["version"]
+    if version and installed != version:
+        problems.append(f"pip installed os-optics {installed}, the selected Engine is {version}")
+    if sha256:
+        digest = installed_digest(engine)
+        if digest != sha256:
+            problems.append(f"pip installed an os-optics artifact with SHA-256 {digest or 'unknown'}, the selected "
+                            f"Engine has {sha256}")
+    return problems
+
+
+def install(run, work: Path, archive: Path, engine_wheel: Path | None, engine_version: str | None,
+            engine_sha256: str | None) -> tuple[dict, dict]:
+    """Install one Kit distribution; the Engine comes through its dependency metadata, pinned when one is selected."""
+    # Select the integration build even when a published release shares its version, and the selected release even
+    # when the index has a newer one in the Kit's range. Installing Kit alone must still pull in the Engine through
+    # its dependency metadata.
+    report = work / "install.json"
+    options = []
+    constraint = engine_constraint(engine_wheel, engine_version)
+    if constraint:
+        path = work / "engine-constraint.txt"
+        path.write_text(constraint, encoding="utf-8")
+        options = ["--constraint", str(path)]
+    run("python", "-m", "pip", "install", "--report", str(report), *options, str(archive))
+    run("python", "-m", "pip", "check")
+    installed = {item["metadata"]["name"]: item for item in json.loads(report.read_text("utf-8"))["install"]}
+    kit = installed["os-optics-kit"]
+    engine = installed["os-optics"]
+    if engine["requested"] or not kit["requested"]:
+        raise RuntimeError("The Engine must be installed through the Kit distribution's dependency metadata")
+    if engine_wheel:
+        if installed_digest(engine) != hashlib.sha256(engine_wheel.read_bytes()).hexdigest():
+            raise RuntimeError("pip resolved a different Engine artifact than the supplied candidate wheel")
+    problems = engine_problems(engine, version=engine_version, sha256=engine_sha256)
+    if problems:
+        raise RuntimeError(f"{archive.name}: not the selected Engine: " + "; ".join(problems))
+    return kit, engine
+
+
+def check_distribution(archive: Path, fixtures: Path, engine_wheel: Path | None, work: Path,
+                       engine_version: str | None = None, engine_sha256: str | None = None) -> None:
     environment = work / "venv"
     venv.EnvBuilder(with_pip=True).create(environment)
     scripts = environment / ("Scripts" if os.name == "nt" else "bin")
@@ -26,26 +101,9 @@ def check_distribution(archive: Path, fixtures: Path, engine_wheel: Path | None,
         if json_output:
             return json.loads(result.stdout)
 
-    # Select the integration build even when a published release shares its version.
-    # Installing Kit alone must still pull in the Engine through its dependency metadata.
-    report = work / "install.json"
-    options = []
-    if engine_wheel:
-        constraint = work / "engine-constraint.txt"
-        constraint.write_text(f"os-optics @ {engine_wheel.as_uri()}\n", encoding="utf-8")
-        options = ["--constraint", str(constraint)]
-    run("python", "-m", "pip", "install", "--report", str(report), *options, str(archive))
-    run("python", "-m", "pip", "check")
-    installed = {item["metadata"]["name"]: item for item in json.loads(report.read_text("utf-8"))["install"]}
-    kit = installed["os-optics-kit"]
-    engine = installed["os-optics"]
-    if engine["requested"] or not kit["requested"]:
-        raise RuntimeError("The Engine must be installed through the Kit distribution's dependency metadata")
-    if engine_wheel:
-        digest = engine["download_info"]["archive_info"]["hashes"]["sha256"]
-        if digest != hashlib.sha256(engine_wheel.read_bytes()).hexdigest():
-            raise RuntimeError("pip resolved a different Engine artifact than the supplied candidate wheel")
-    print(f"{archive.name}: installed Kit {kit['metadata']['version']} and Engine {engine['metadata']['version']}", flush=True)
+    kit, engine = install(run, work, archive, engine_wheel, engine_version, engine_sha256)
+    print(f"{archive.name}: installed Kit {kit['metadata']['version']} and Engine {engine['metadata']['version']} "
+          f"(SHA-256 {installed_digest(engine) or 'unknown'})", flush=True)
 
     for filename, catalog, diameter_mm, arrivals in (
         ("zmx/Keck_f13.zmx", None, 10949.0, 2),
@@ -76,17 +134,32 @@ def check_distribution(archive: Path, fixtures: Path, engine_wheel: Path | None,
         print(f"{filename}: {arrivals} image arrivals in reopened Project", flush=True)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dist", type=Path, required=True, help="directory containing one Kit wheel and one Kit sdist")
     parser.add_argument("--fixtures", type=Path, required=True, help="Engine tests/fixtures at the paired revision")
     parser.add_argument("--engine-wheel", type=Path, help="candidate wheel to make available to the normal resolver")
-    args = parser.parse_args()
+    parser.add_argument("--engine-version", help="the selected Engine version: without --engine-wheel pip installs "
+                        "exactly os-optics==VERSION; the installed Engine must have this version")
+    parser.add_argument("--engine-sha256", help="the SHA-256 of the selected Engine artifact: the installed Engine "
+                        "must have it; an empty value (a selection without a digest) fails")
+    args = parser.parse_args(argv)
+    if args.engine_version is not None and not VERSION.fullmatch(args.engine_version):
+        parser.error("--engine-version takes a release version such as 0.15.0")
+    if args.engine_sha256 is not None:
+        if not SHA256.fullmatch(args.engine_sha256):
+            parser.error("--engine-sha256 takes 64 lower-case hexadecimal characters (the selected Engine has none)")
+        if not (args.engine_version or args.engine_wheel):
+            parser.error("--engine-sha256 needs --engine-version or --engine-wheel")
+    engine_wheel = args.engine_wheel.resolve() if args.engine_wheel else None
+    if engine_wheel and args.engine_sha256 and hashlib.sha256(engine_wheel.read_bytes()).hexdigest() != (
+            args.engine_sha256):
+        parser.error("--engine-wheel differs from --engine-sha256")
     for pattern in ("os_optics_kit-*.whl", "os_optics_kit-*.tar.gz"):
         archive, = args.dist.resolve().glob(pattern)
         with tempfile.TemporaryDirectory(prefix="prescription-dist-") as directory:
-            check_distribution(archive, args.fixtures.resolve(), args.engine_wheel.resolve() if args.engine_wheel else None,
-                               Path(directory))
+            check_distribution(archive, args.fixtures.resolve(), engine_wheel, Path(directory),
+                               args.engine_version, args.engine_sha256)
 
 
 if __name__ == "__main__":
