@@ -91,11 +91,10 @@ class PlanTests(unittest.TestCase):
 
     def test_markdown_selects_by_its_changed_code_not_its_prose(self):
         page = "docs/en/studies.md"
-        text = self.repo.text(page)
-        prose = text.replace("\n\n", "\n\nA new sentence.\n\n", 1)
+        text = "# Studies\n\nSome prose.\n\n```python\nvalue = 1\n```\n"
+        prose = text.replace("Some prose.", "Some prose. A new sentence.")
         self.assertEqual(ci_plan.changed_code(prose, text), [])
-        block = text.index("```python") + len("```python\n")
-        example = text[:block] + "# a changed example\n" + text[block:]
+        example = text.replace("value = 1", "value = 2")
         with patch.object(self.repo, "text", lambda rel: example if rel == page else ci_plan.Repository.text(self.repo, rel)):
             result = self.plan(page, base_texts={page: text})
         self.assertEqual(self.files_of(result), {"tests/test_docs_examples.py"})
