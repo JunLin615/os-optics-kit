@@ -205,7 +205,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 
 ## 版本对应
 
-os-optics-kit 0.6.x 需要 `os-optics>=0.15,<0.16`。案例已在 os-optics 0.15.0 和目录版本 2026-10-28.1 上验证（[基线记录](baseline.json)）。Project 未声明环境时，引擎在标准空气中传播；最初在 os-optics 0.13.0 上记录的案例声明了其设计时的真空。每个案例记录验证时使用的引擎和目录版本。见
+支持的 os-optics 版本范围即工具包的 `os-optics` 依赖（[pyproject.toml](pyproject.toml)）；pip 安装工具包时会一并安装匹配的引擎。Project 未声明环境时，引擎在标准空气中传播；最初在 os-optics 0.13.0 上记录的案例声明了其设计时的真空。每个案例记录验证时使用的引擎和目录版本（[基线记录](baseline.json)）。见
 [案例格式（英文）](docs/case-format.md)和[引擎对齐（英文）](docs/engine-alignment.md)。
 各版本的变更见[更新日志（英文）](CHANGELOG.md)。
 

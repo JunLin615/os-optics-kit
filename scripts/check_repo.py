@@ -11,12 +11,13 @@ Checks every tracked or new (not ignored) file:
   json        every JSON file parses
   baseline    baseline.json matches pyproject.toml, tools/os_optics_kit/_version.py and the engine requirement
               of tools/os_optics_kit/_engine.py
-  pins        exact os-optics / os-optics-kit pins in documents equal the baseline; no retired host or name
-  ranges      every os-optics range written out (os-optics>=A,<B) equals the baseline's engine.requirement
-  statements  README.md, README.zh-CN.md, AGENT_GUIDE.md, CONTRIBUTING.md and docs/: every os-optics series
-              named ("os-optics 0.14", "OS Optics 0.14") is inside engine.requirement, every os-optics-kit series
-              ("os-optics-kit 0.4.x") is the kit_version's, every "verified with os-optics X.Y.Z" (and its
-              Chinese forms) names engine.verified_version, and every catalog release named is catalog.version
+  pins        exact os-optics / os-optics-kit pins inside a case (cases/: README install lines, requirement
+              files) equal the baseline; no pin of the retired engine name, no retired host. Guides, the README
+              and skill pages describe the source and are not compared with baseline.json
+  ranges      every os-optics range (os-optics>=A,<B) in an input a program reads equals the baseline's
+              engine.requirement: pyproject.toml, skills.json, skill page front matter, requirement files, a
+              case's JSON/TOML/text files and the package source under tools/. Prose (the README, AGENT_GUIDE,
+              CONTRIBUTING, guides, skill page bodies, the changelog) is not compared with baseline.json
   cases       each case's CASE.md front matter and expected.json record engine.verified_version (or, while one
               is set, engine.candidate_version: a case that needs the candidate engine, recorded on it in both)
               and the same catalog (catalog.version, or none); its Baseline line and "Verified with" text name those
@@ -86,19 +87,27 @@ RETIRED_PIN = re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, RETIRED_NAME
 # kit's own "os-optics-kit>=...", not an exact "==" pin, which ENGINE_PIN checks).
 ENGINE_RANGE = re.compile(r"(?<![\w-])os-optics(?:\[[\w,\s-]+\])?\s*((?:>=|<=|~=|!=|>|<)\s*\d[\w.]*"
                           r"(?:\s*,\s*(?:>=|<=|~=|!=|==|>|<)\s*\d[\w.]*)*)")
-# Install pins are checked everywhere except here: tests and these scripts use made-up versions on purpose.
+# Pins and ranges are checked everywhere except here: tests and these scripts use made-up versions on purpose.
 PIN_EXEMPT = ("tests/", "scripts/")
-# Version and catalog statements in the kit's own documents (cases record their own; skills keep their history).
-STATEMENT_DOCUMENTS = ("README.md", "README.zh-CN.md", "AGENT_GUIDE.md", "CONTRIBUTING.md")
-ENGINE_SERIES = re.compile(r"(?<![\w-])(?:os-optics|OS Optics)\s+(\d+\.\d+)(?:\.x)?(?!\w|\.\d)")
-KIT_SERIES = re.compile(r"(?<![\w-])os-optics-kit\s+(\d+\.\d+)(?:\.x)?(?!\w|\.\d)")
+# An exact install pin is fixture identity only inside a case: it names the engine and kit the case is recorded on.
+# Elsewhere (README, guides, skill pages) an exact version is not compared with baseline.json.
+CASE_PIN_SCOPE = ("cases/",)
 VERIFIED_ENGINE = re.compile(r"(?:(?i:verified\s+with|come\s+from|recorded\s+with)\s+|(?:已在|来自|已用|上用)\s*)"
                              r"(?:os-optics|OS Optics)\s+(\d+\.\d+\.\d+)(?!\w|\.\d)")
 CASE_BASELINE_LINE = re.compile(r"^os-optics\s+(\d+\.\d+\.\d+),", re.M)
 CATALOG_RELEASE = re.compile(r"(?<![\w.-])(20\d\d-\d\d-\d\d\.\d+)(?!\w|\.\d)")
 CHANGELOG = "CHANGELOG.md"
-# The changelog records the ranges of earlier releases; it is the one document allowed to state another range.
-RANGE_EXEMPT = (CHANGELOG,)
+# Engine ranges are compared with baseline.json only where a program reads them: the package metadata, the skill
+# index, skill page front matter (the skill index check reads it), requirement files (pip reads them), a case's
+# data files, and the package source (recovery messages). Prose is not compared: it describes the source and is
+# not re-stamped per release.
+RANGE_FILES = ("pyproject.toml", "skills.json")
+RANGE_SOURCE = "tools/"
+RANGE_CASE_SUFFIXES = {".json", ".toml", ".txt"}
+REQUIREMENT_FILE = re.compile(r"requirements[\w.-]*\.txt")
+# A skill page's front matter as tools/os_optics_kit/_frontmatter.py reads it: a first line "---", flat "key: value"
+# lines, a closing "---" (LF or CRLF). A page without it (a free-form page) has no range a program reads.
+SKILL_FRONT_MATTER = re.compile(r"\ufeff?---\r?\n(?:[a-z0-9_]+: [^\r\n]*\r?\n)+---\r?(?=\n|\Z)")
 RELEASE_HEADING = re.compile(r"^## (\S+)[ \t]*$", re.M)
 UNRELEASED = "Unreleased"
 RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+|\.post\d+|\.dev\d+)?")
@@ -231,68 +240,47 @@ def in_pin_scope(name: str) -> bool:
 
 
 def check_pins(name: str, text: str, baseline: dict, problems: Problems) -> None:
-    # While a candidate engine is being verified, install pins name the candidate (the kit requires it).
-    stated = baseline.get("engine") or {}
-    engine = stated.get("candidate_version") or stated.get("verified_version")
-    kit = baseline.get("kit_version")
-    for pattern, expected, label in ((ENGINE_PIN, engine, "os-optics"), (KIT_PIN, kit, "os-optics-kit")):
-        for match in pattern.finditer(text):
-            if expected and match.group(1) != expected:
-                problems.add("pins", name, f"{label} pin {match.group(1)} differs from baseline.json {expected}",
-                             line_of(text, match.start()))
+    if name.startswith(CASE_PIN_SCOPE):
+        # While a candidate engine is being verified, case pins name the candidate (the kit requires it).
+        stated = baseline.get("engine") or {}
+        engine = stated.get("candidate_version") or stated.get("verified_version")
+        kit = baseline.get("kit_version")
+        for pattern, expected, label in ((ENGINE_PIN, engine, "os-optics"), (KIT_PIN, kit, "os-optics-kit")):
+            for match in pattern.finditer(text):
+                if expected and match.group(1) != expected:
+                    problems.add("pins", name, f"{label} pin {match.group(1)} differs from baseline.json {expected}",
+                                 line_of(text, match.start()))
     for match in RETIRED_PIN.finditer(text):
         problems.add("pins", name, "pin of the former engine distribution name; use os-optics",
                      line_of(text, match.start()))
 
 
+def range_input(name: str, text: str) -> str | None:
+    """The part of a file whose engine ranges a program reads (a prefix, so line numbers hold), or None for prose."""
+    path = PurePosixPath(name)
+    if name in RANGE_FILES or REQUIREMENT_FILE.fullmatch(path.name):
+        return text
+    if name.startswith(RANGE_SOURCE) and path.suffix == ".py":
+        return text
+    if name.startswith(CASE_PIN_SCOPE) and path.suffix in RANGE_CASE_SUFFIXES:
+        return text
+    if name.startswith("skills/") and path.suffix == ".md":
+        found = SKILL_FRONT_MATTER.match(text)
+        return found.group(0) if found else None
+    return None
+
+
 def check_ranges(name: str, text: str, baseline: dict, problems: Problems) -> None:
     requirement = (baseline.get("engine") or {}).get("requirement")
-    if not isinstance(requirement, str) or name in RANGE_EXEMPT:
+    scoped = range_input(name, text)
+    if not isinstance(requirement, str) or scoped is None:
         return
-    for match in ENGINE_RANGE.finditer(text):
+    for match in ENGINE_RANGE.finditer(scoped):
         if specifier_clauses(match.group(1)) != specifier_clauses(requirement):
             stated = re.sub(r"\s+", "", match.group(1))
             problems.add("ranges", name, f"os-optics range {stated} differs from baseline.json engine.requirement "
                                          f"{requirement}",
                          line_of(text, match.start()))
-
-
-def in_statement_scope(name: str) -> bool:
-    return name in STATEMENT_DOCUMENTS or (name.startswith("docs/") and name.endswith(".md"))
-
-
-def check_statements(name: str, text: str, baseline: dict, problems: Problems) -> None:
-    """Version and catalog statements of the kit's own documents agree with baseline.json (``statements``)."""
-    engine = baseline.get("engine") or {}
-    requirement, verified = engine.get("requirement"), engine.get("verified_version")
-    kit = baseline.get("kit_version")
-    catalog = (baseline.get("catalog") or {}).get("version")
-    if isinstance(requirement, str):
-        for match in ENGINE_SERIES.finditer(text):
-            try:
-                inside = satisfies(match.group(1), requirement)
-            except ValueError:
-                inside = False
-            if not inside:
-                problems.add("statements", name, f"names os-optics {match.group(1)}, outside baseline.json "
-                                                  f"engine.requirement {requirement}", line_of(text, match.start()))
-    if isinstance(kit, str):
-        series = ".".join(kit.split(".")[:2])
-        for match in KIT_SERIES.finditer(text):
-            if match.group(1) != series:
-                problems.add("statements", name, f"names os-optics-kit {match.group(1)}; baseline.json kit_version "
-                                                  f"is {kit}", line_of(text, match.start()))
-    if isinstance(verified, str):
-        for match in VERIFIED_ENGINE.finditer(text):
-            if match.group(1) != verified:
-                problems.add("statements", name, f"states verification with os-optics {match.group(1)}; "
-                                                  f"baseline.json engine.verified_version is {verified}",
-                             line_of(text, match.start()))
-    if isinstance(catalog, str):
-        for match in CATALOG_RELEASE.finditer(text):
-            if match.group(1) != catalog:
-                problems.add("statements", name, f"names catalog release {match.group(1)}; baseline.json "
-                                                  f"catalog.version is {catalog}", line_of(text, match.start()))
 
 
 def front_matter(text: str) -> dict[str, str]:
@@ -581,8 +569,6 @@ def run_checks(root: Path) -> dict:
         if in_pin_scope(name):
             check_pins(name, text, baseline, problems)
             check_ranges(name, text, baseline, problems)
-        if in_statement_scope(name):
-            check_statements(name, text, baseline, problems)
     check_cases(root, names, baseline, problems)
     check_changelog(root, baseline, problems)
     check_pairs(names, problems)

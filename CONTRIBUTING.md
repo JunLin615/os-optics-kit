@@ -184,6 +184,29 @@ its `expected.json`, `CASE.md` and images (`os-optics-kit cases images NAME`) ar
 that moves `baseline.json`.
 [Engine alignment](docs/engine-alignment.md) describes the checks behind this.
 
+## Documentation follows the source
+
+- `README.md`, `README.zh-CN.md`, `AGENT_GUIDE.md`, the guides under `docs/` and the skill pages describe the source
+  on `main`. A feature pull request writes their final text once, in that pull request, in both languages where a
+  language pair exists.
+- Do not write release status ("unpublished", "last published", "release candidate", "not yet on PyPI"), copy the
+  kit's own exact version into install commands, or add placeholder links whose only purpose is a later release
+  update. A feature that uses another repository's interface that is on its `main` but not yet published links that
+  repository's source and gives the source install it needs.
+- Real version constraints live in `pyproject.toml` (kept equal to `_engine.py` and `baseline.json`) and the
+  release configuration. Case records, consumer verification and fixture guards live in the cases, their checks
+  and CI. A range or version written in the prose of these documents (everything but a skill page's front
+  matter) is not compared with `baseline.json`; to name the supported engine range, point at the package metadata
+  rather than copying it.
+- Version histories are release notes, not release status: the `## Unreleased` section of `CHANGELOG.md` and an
+  unreleased entry in a skill page's `## Version` section are stamped with the released version in the
+  release-preparation pull request.
+- Releases follow [Merge features and publish a release](docs/engine-alignment.md#merge-features-and-publish-a-release):
+  the release runs the release workflow and confirms that it succeeded. The GitHub Release carries the release
+  notes; a release needs no wording-only follow-up pull request.
+- A stale version number in documentation is deleted rather than updated. A link that points at the wrong feature,
+  or an example that does not run, is a defect worth an issue.
+
 ## Conduct and license
 
 Participation follows the [Code of Conduct](CODE_OF_CONDUCT.md). Contributions are released under the

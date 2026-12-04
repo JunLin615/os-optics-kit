@@ -17,8 +17,8 @@ Front matter: flat `key: value` lines only. `name` equals the file name without 
 characters, unique across the areas). `description`: what the command does and when to use it, at most 300
 characters. `version` is the page's own MAJOR.MINOR.PATCH. `command` is the CLI entry (`os-optics-kit <command>`),
 or `none` for a workflow or guide. `requires` lists what must be installed besides the kit, items separated by `; `,
-or `none`; an engine requirement equals the kit's (os-optics>=0.15,<0.16). `kind` is the kind of the area: `tool`
-(tools/), `workflow` (workflows/), `contribution` (contrib/) or `guide` (guides/).
+or `none`; an engine requirement equals the kit's (the `os-optics` dependency in pyproject.toml). `kind` is the
+kind of the area: `tool` (tools/), `workflow` (workflows/), `contribution` (contrib/) or `guide` (guides/).
 Longer material goes to free-form pages <area>/<name>/<page>.md, linked from this page.
 Budget: at most 900 tokens per page, estimated as ceil(characters / 4). Name no agent host or host protocol. -->
 
