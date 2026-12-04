@@ -11,11 +11,5 @@
 
 ## Checks
 
-- [ ] `python scripts/check_repo.py`, `ruff check .`, `mypy` and `python -m pytest` pass locally.
-- [ ] Changed skills or cases: `os-optics-kit skills index --write` / `os-optics-kit cases index --write` were run
-      and the indexes are committed.
-- [ ] Changed cases: `os-optics-kit cases verify NAME` passes on the os-optics version and catalog release in
-      `baseline.json`.
-- [ ] Changed tutorials: the English and Simplified Chinese pages say the same thing.
-
-<!-- Versions used for the checks above (os-optics-kit --version, os-optics --version, catalog release). -->
+<!-- The checks this change selects (CONTRIBUTING.md, "Choose the checks") and their results, with the os-optics
+version they ran on where it matters. A prose-only change needs none. -->

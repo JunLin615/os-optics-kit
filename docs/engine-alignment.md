@@ -34,11 +34,13 @@ Development and release are separate tracks.
   (`os-optics-lens`) are built from their `origin/main` source in isolated environments. The CI job "Development
   mains" does exactly that on every pull request, push to `main` and merge group: the Kit tree under test, Engine
   `main` and Lens `main`, each built as a wheel into one new environment, run the lens starting-point workflow,
-  independent of the engine gate, PyPI, tags and the catalog service ([In CI](#in-ci)). The CI engine job builds
-  Engine `main` for ordinary pull requests; a change to the verified Engine or catalog baseline uses the published
-  Engine instead. When catalog data is needed, a development check uses a catalog fixture from the Engine checkout or the pinned
-  snapshot of `baseline.json` (below). A development check never pins or downgrades a package to a published PyPI
-  version to pass, and never takes the live online catalog as its acceptance baseline.
+  independent of the engine gate, PyPI, tags and the catalog service ([In CI](#in-ci)). It checks the interface the
+  lens workflow uses across the three repositories and is not a required check; other Kit changes need no Lens and no
+  local build of another repository's `main` ([Choose the checks](../CONTRIBUTING.md#choose-the-checks)). The CI
+  engine job builds Engine `main` for ordinary pull requests; a change to the verified Engine or catalog baseline uses
+  the published Engine instead. When catalog data is needed, a development check uses a catalog fixture from the
+  Engine checkout or the pinned snapshot of `baseline.json` (below). A development check never pins or downgrades a
+  package to a published PyPI version to pass, and never takes the live online catalog as its acceptance baseline.
 - **Release**: the PyPI packages, the official website and the online catalog form their own coordinated release
   and deployment track, run by the maintainers. `os-optics-lens` is on PyPI as its own release; the Kit does
   not depend on it. The runner's PyPI modes (the verified engine, `--engine VERSION`, `--engine latest`), the
@@ -161,6 +163,9 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
 
 ## In CI
 
+The workflows do not select jobs by changed files yet: every pull request and push to `main` runs every job of
+`ci.yml`. Which of their results a change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
+
 - **Development mains** (job `development-mains` of `.github/workflows/ci.yml`, check "Development mains (Kit,
   Engine and Lens built from source)") runs on every pull request, push to `main` and merge group, with no condition.
   It checks out the Kit tree under test (on a pull request GitHub's merge commit of the pull request into `main`; on a
@@ -181,8 +186,7 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
   collection, such as the snapshot, search totals and a record's rank, are only reported as drift. Then
   `tests/test_lens_workflow.py` runs in the same environment with `OS_OPTICS_KIT_REQUIRE_LENS=1`. The artifact
   `development-mains` keeps `run-mains/` (`sources.json`, `lens-workflow.json`, `lens-workflow/` with every
-  command's output and `transcript.jsonl`, the test report), also when a step fails. The release-baseline engine
-  job does not install Lens.
+  command's output and `transcript.jsonl`, the test report), also when a step fails. No other job installs Lens.
 - **CI** (`.github/workflows/ci.yml`) checks ordinary Kit pull requests, merge groups and pushes against a wheel built from Engine `main`. Each run checks out Engine once, uses that checkout's fixtures and records the commit and wheel digest. This also applies when a compatible Engine is already on PyPI.
   A change to the verified Engine or catalog baseline selects the published Engine and its release-tag fixtures for the full check.
   Both paths run the full Engine job, including the catalog, case, browser and presentation checks. The job installs the
@@ -204,14 +208,15 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
     `cases.py`, `case_taxonomy.py`, `_engine.py`, `_frontmatter.py`, `_resources.py`, and `modulator_place.py`,
     `modulator.py`, `workflow_common.py` (they regenerate the modulator pattern files a case binds) under
     `tools/os_optics_kit/`. A push to `main` and the merge queue verify every case.
-  - Once per tree (`scripts/verified_tree.py`): a run that verified every case with every case MATCH uploads the
-    artifact `cases-verified-TREE` (TREE is `git rev-parse HEAD^{tree}` of the checked-out commit; for a pull
-    request that is the merge commit, the tree `main` gets when the up-to-date pull request merges). Before
-    verifying, a push to `main` or a merge-queue run looks for that artifact with the job's read-only token
-    (`actions: read`) and skips verification, naming the verifying run in its summary, only when the artifact is
-    not expired, comes from a run of this repository (not a fork), and its record names the same tree, every case
-    MATCH, and the engine under test and catalog SHA-256 of `baseline.json`. Anything else, an API or download error
-    included, means the cases are verified.
+  - Once per tree (`scripts/verified_tree.py`), only when the Engine is the published release (a change to the Engine
+    baseline and the push that merges it), not for a wheel built from Engine `main`: a run that verified every case
+    with every case MATCH uploads the artifact `cases-verified-TREE` (TREE is `git rev-parse HEAD^{tree}` of the
+    checked-out commit; for a pull request that is the merge commit, the tree `main` gets when the up-to-date pull
+    request merges). Before verifying, a push to `main` or a merge-queue run looks for that artifact with the job's
+    read-only token (`actions: read`) and skips verification, naming the verifying run in its summary, only when the
+    artifact is not expired, comes from a run of this repository (not a fork), and its record names the same tree,
+    every case MATCH, and the engine under test and catalog SHA-256 of `baseline.json`. Anything else, an API or
+    download error included, means the cases are verified.
 - **Scheduled checks** (`.github/workflows/scheduled.yml`, weekly and on demand): one Engine `main` revision per run on Linux,
   Windows and macOS with every Python version in `baseline.json`, all cases through the default check
   `cases-verify` (never skipped by an earlier verification); and the newest engine release on PyPI

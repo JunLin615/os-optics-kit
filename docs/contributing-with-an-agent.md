@@ -120,5 +120,5 @@ refusals have `status: ERROR` with `error.code`, `error.problems` and `error.hin
 ## Review
 
 The pull request is where review, discussion and changes happen; its history is the record of the contribution.
-The repository's checks run on it, and maintainers may ask for edits: make them on the pull request's branch in
-your fork.
+The repository's checks run on it ([Choose the checks](../CONTRIBUTING.md#choose-the-checks) says which of them the
+contribution needs), and maintainers may ask for edits: make them on the pull request's branch in your fork.

@@ -295,7 +295,8 @@ name, with domain, scale and catalog), `--check` exits 1 when they are stale.
 ## Catalog snapshot in CI
 
 Catalog cases run on the release named in `baseline.json`. CI fetches that release from the public catalog service
-and checks its digest before verifying:
+and checks its digest before verifying the cases a pull request changes, or all of them after a change they all
+depend on ([In CI](engine-alignment.md#in-ci)). By hand:
 
 ```bash
 os-optics catalog sync --release 2026-10-28.1
