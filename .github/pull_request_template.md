@@ -11,7 +11,6 @@
 
 ## Checks
 
-- [ ] Every commit is signed off (`git commit -s`).
 - [ ] `python scripts/check_repo.py`, `ruff check .`, `mypy` and `python -m pytest` pass locally.
 - [ ] Changed skills or cases: `os-optics-kit skills index --write` / `os-optics-kit cases index --write` were run
       and the indexes are committed.

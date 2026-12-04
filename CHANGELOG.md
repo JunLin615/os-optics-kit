@@ -5,6 +5,11 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
+## Unreleased
+
+- The DCO sign-off requirement is removed (repository owner's decision): commits need no `Signed-off-by` line, the
+  CI check and `scripts/check_dco.py` are gone, and `contrib case` and `contrib tool` no longer sign off their patch.
+
 ## 0.6.0
 
 Kit requires `os-optics>=0.15,<0.16`, verified with os-optics 0.15.0 and catalog release 2026-10-28.1.

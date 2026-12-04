@@ -13,7 +13,7 @@ from unittest.mock import patch
 import urllib.error
 import zipfile
 
-from scripts import changed_cases, check_dco, check_dist, check_repo, engine_release
+from scripts import changed_cases, check_dist, check_repo, engine_release
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -471,40 +471,6 @@ class DistributionCheckTests(unittest.TestCase):
         self.assertEqual(check_dist.run(self.dist, "0.1.0", None)["missing"], ["sdist"])
 
 
-class DcoTests(unittest.TestCase):
-    def commit(self, message, name="Ada Lovelace", email="ada@example.org", parents=("a",)):
-        return {"sha": "f" * 40, "parents": list(parents), "author_name": name, "author_email": email,
-                "message": message}
-
-    def test_sign_off_must_match_the_author(self):
-        signed = "feat: x\n\nSigned-off-by: Ada Lovelace <ADA@example.org>\n"
-        self.assertIsNone(check_dco.commit_problem(self.commit(signed)))
-        self.assertIn("no Signed-off-by", check_dco.commit_problem(self.commit("feat: x\n")))
-        other = "feat: x\n\nSigned-off-by: Someone Else <else@example.org>\n"
-        self.assertIn("does not match", check_dco.commit_problem(self.commit(other)))
-        self.assertIsNone(check_dco.commit_problem(self.commit("Merge x", parents=("a", "b"))))
-        self.assertIsNone(check_dco.commit_problem(self.commit(
-            "build(deps): bump", name="dependabot[bot]", email="49699333+dependabot[bot]@users.noreply.github.com")))
-
-    def test_range_in_a_real_repository(self):
-        if shutil.which("git") is None:
-            self.skipTest("git is not installed")
-        with tempfile.TemporaryDirectory() as temporary:
-            def git(*args):
-                return subprocess.run(["git", "-C", temporary, "-c", "user.name=Ada Lovelace",
-                                       "-c", "user.email=ada@example.org", "-c", "commit.gpgsign=false", *args],
-                                      capture_output=True, check=True, text=True).stdout.strip()
-            git("init", "-q")
-            git("commit", "-q", "--allow-empty", "-m", "base")
-            base = git("rev-parse", "HEAD")
-            git("commit", "-q", "--allow-empty", "-s", "-m", "signed")
-            git("commit", "-q", "--allow-empty", "-m", "unsigned")
-            head = git("rev-parse", "HEAD")
-            commits = check_dco.read_commits(base, head, cwd=temporary)
-            self.assertEqual([commit["message"].splitlines()[0] for commit in commits], ["unsigned", "signed"])
-            self.assertEqual([bool(check_dco.commit_problem(commit)) for commit in commits], [True, False])
-
-
 class ChangedCaseTests(unittest.TestCase):
     def test_changed_cases_and_baseline_changes(self):
         existing = {"beam-expander", "ideal-lens-focus"}
@@ -637,7 +603,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("name: ${{ steps.record.outputs.name }}", upload)
         self.assertIn("scripts/changed_cases.py --event", self.step(engine, "Cases to verify"))
         # The token permission and the alignment check's cases-verify stay where they belong.
-        for job in ("setup", "engine-gate", "ruff", "mypy", "tests", "repository", "package", "dco"):
+        for job in ("setup", "engine-gate", "ruff", "mypy", "tests", "repository", "package"):
             with self.subTest(job=job):
                 self.assertNotIn("actions: read", self.job("ci.yml", job))
         # The scheduled runs keep verifying every case through the default check cases-verify.
@@ -647,7 +613,7 @@ class WorkflowTests(unittest.TestCase):
     def test_required_check_names_and_the_case_table_check(self):
         text = self.workflows()["ci.yml"]
         for name in ("Read baseline", "Lint (ruff)", "Types (mypy)", "Unit tests (Python ${{ matrix.python }}, no engine)",
-                     "Repository, skills and cases", "Build and install the package", "DCO sign-off",
+                     "Repository, skills and cases", "Build and install the package",
                      "Engine candidate gate",
                      "Engine checks (published os-optics)"):
             with self.subTest(name=name):

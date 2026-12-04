@@ -845,7 +845,7 @@ class PullRequestBodyTests(unittest.TestCase):
         verified = {"engine": "0.13.0", "catalog": None, "status": "PASS", "execution": "COMPLETED",
                     "check": {"status": "ACCEPTED"}, "targets": {"targets": []}}
         figure = {"file": "images/mtf.png", "kind": "figure", "script": "figures.py", "sha256": "0" * 64}
-        body = case_mod.case_pr_body(front, verified, None, {"files": []}, ["cases/demo-case/CASE.md"], True,
+        body = case_mod.case_pr_body(front, verified, None, {"files": []}, ["cases/demo-case/CASE.md"],
                                      "regenerated", [ISO_RECORD, SECTION_RECORD, figure])
         for needle in ("| Class | `lens` |", "| Domain | `imaging`, `diffraction` |", "| Tags | `achromat`, `mtf` |",
                        "| Provenance | `literature` |", "| Publication | `public-domain` |",
@@ -855,14 +855,14 @@ class PullRequestBodyTests(unittest.TestCase):
                        "- `images/mtf.png`: figure drawn by `figures.py`",
                        "[x] 2 system views rendered by `os-optics view --no-browser --snapshot` and 1 figures",
                        "[x] `README.md` and `README.zh-CN.md` link each other and show the recorded images in order",
-                       "[x] regenerated", "[x] commit signed off (DCO)"):
+                       "[x] regenerated"):
             self.assertIn(needle, body)
         self.assertLess(body.index("images/iso.png"), body.index("images/section.png"))
         bare = case_mod.case_pr_body({**front, "provenance": "self-built", "publication": "own-work",
-                                      "source": ""}, verified, None, {"files": []}, [], False, None, [])
+                                      "source": ""}, verified, None, {"files": []}, [], None, [])
         self.assertNotIn("| Source |", bare)
         self.assertIn("[ ] 0 system views", bare)
-        self.assertIn("[ ] commit signed off (DCO): no patch in this bundle", bare)
+        self.assertNotIn("DCO", body + bare)
         self.assertIn("[ ] `cases.json` and the README case tables: the entry is in bundle.json; in a kit checkout "
                       "run `os-optics-kit cases index --write` and `python scripts/case_tables.py --write`", bare)
 
@@ -939,7 +939,7 @@ class PatchTests(unittest.TestCase):
             patches.mkdir()
             patch = C.commit_and_format_patch(clone, paths, "feat(cases): add demo-case", patches)
             text = patch.read_text(encoding="utf-8")
-            self.assertIn("Signed-off-by: Kit Contributor <contributor@example.com>", text)
+            self.assertNotIn("Signed-off-by", text)
             self.assertIn("GIT binary patch", text)
             self.assertEqual(git("status", "--porcelain", cwd=repo), "")  # the contributor's checkout is untouched
             applied = fresh_clone(repo, tmp)

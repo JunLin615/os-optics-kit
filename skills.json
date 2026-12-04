@@ -50,8 +50,8 @@
       "requires": "os-optics>=0.15,<0.16",
       "path": "contrib/contrib-case.md",
       "pages": [],
-      "tokens": 898,
-      "sha256": "c4b0a27a17f7f8dd6ee9fe766f8d29aadaca95e450b74ec9a97adaa6a0abe794"
+      "tokens": 895,
+      "sha256": "53a99f2ac7b642112266a49c1302bcebdccf5f451175f6da71c6f11af5472637"
     },
     {
       "name": "contrib-tool",
@@ -62,8 +62,8 @@
       "requires": "none",
       "path": "contrib/contrib-tool.md",
       "pages": [],
-      "tokens": 874,
-      "sha256": "57e20cb7afe8427b35ae9b76fe0b076681645df1f5e37c89dbe8dce5b4f3a6c9"
+      "tokens": 871,
+      "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb"
     },
     {
       "name": "edit",
@@ -391,13 +391,13 @@
     },
     {
       "path": "contrib/contrib-case.md",
-      "sha256": "c4b0a27a17f7f8dd6ee9fe766f8d29aadaca95e450b74ec9a97adaa6a0abe794",
-      "tokens": 898
+      "sha256": "53a99f2ac7b642112266a49c1302bcebdccf5f451175f6da71c6f11af5472637",
+      "tokens": 895
     },
     {
       "path": "contrib/contrib-tool.md",
-      "sha256": "57e20cb7afe8427b35ae9b76fe0b076681645df1f5e37c89dbe8dce5b4f3a6c9",
-      "tokens": 874
+      "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb",
+      "tokens": 871
     },
     {
       "path": "contributed.md",
