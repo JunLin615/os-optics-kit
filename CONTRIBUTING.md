@@ -201,8 +201,10 @@ that moves `baseline.json`.
 - Version histories are release notes, not release status: the `## Unreleased` section of `CHANGELOG.md` and an
   unreleased entry in a skill page's `## Version` section are stamped with the released version in the
   release-preparation pull request.
-- The release workflow verifies the actual distributions and records its evidence in its workflow run; the GitHub
-  Release carries the release notes. A release needs no wording-only follow-up pull request.
+- Releases follow [Merge features and publish a release](docs/engine-alignment.md#merge-features-and-publish-a-release):
+  the release-preparation pull request's CI checks the kit against the selected engine, and the release runs the
+  release workflow and confirms that it succeeded. The GitHub Release carries the release notes; a release needs no
+  wording-only follow-up pull request.
 - A stale version number in documentation is deleted rather than updated. A link that points at the wrong feature,
   or an example that does not run, is a defect worth an issue.
 

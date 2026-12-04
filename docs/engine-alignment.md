@@ -286,8 +286,8 @@ changed with the pull request.
 
 1. Merge reviewed features into the two `main` branches as their CI passes. If a new Engine minor is needed, set the Kit dependency range and `candidate_version` in the development PR. Multiple features can accumulate for one release.
 2. At the release window, select the Engine and Kit commits to ship. Publish Engine first if the Kit needs a new Engine release. A Kit-only release can use an existing compatible Engine.
-3. In a release-preparation PR, set `engine.verified_version` to the published version, clear `candidate_version`, and update the verified case records and indexes. CI resolves the public Engine wheel, checks its identity, runs all cases, and installs the Kit wheel and source archive in clean environments. Merge the baseline update after these checks pass.
-4. Tag the selected Kit release commit on `main` and publish its GitHub Release. The release workflow checks that the verified Engine is on PyPI. Ordinary merges leave the public packages at their previous versions. Guides already describe the released source, so a release needs no wording-only follow-up pull request.
+3. In a release-preparation PR, set `engine.verified_version` to the published version, clear `candidate_version`, stamp the unreleased version-history entries, and update the verified case records and indexes. This PR's CI is where the Kit is checked against the selected Engine: it resolves the public Engine wheel, checks its identity, runs all cases, and installs the Kit wheel and source archive in clean environments. Merge the baseline update after these checks pass.
+4. Tag the selected Kit release commit on `main` and publish its GitHub Release. That starts the release workflow, which runs its built-in checks (**Release** under [In CI](#in-ci)) and publishes; confirm that the run succeeded. The release repeats no integration testing. Ordinary merges leave the public packages at their previous versions. Guides already describe the released source, so a release needs no wording-only follow-up pull request.
 
 ### Study evaluation
 
