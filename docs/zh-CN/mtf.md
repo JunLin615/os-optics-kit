@@ -102,7 +102,7 @@ os-optics-kit mtf --imaging imaging.json --run run --out mtf
 
 ## 验证
 
-以 os-optics 0.14.0 记录。sonnar-telephoto-lens 案例（85 mm，f/2.4，0°、7°、14° 视场，587.56 nm，
+以 os-optics 0.15.0 记录。sonnar-telephoto-lens 案例（85 mm，f/2.4，0°、7°、14° 视场，587.56 nm，
 使用案例自己的请求）：
 
 | 谱线 | 方向 | MTF 20 | MTF 40 | MTF 100 | 40 处衍射极限 | 几何 MTF |

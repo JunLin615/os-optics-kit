@@ -24,7 +24,7 @@ to worked workflows.
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | Engine source, tests, documentation and discussions |
 | [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | This repository: tools, cases, the agent skill and contributions |
 | [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | GitHub, PyPI | Published lens prescriptions as starting points for a lens design (`python -m pip install os-optics-lens`); the skill's `workflows/lens-starting-point.md` |
-| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub | Optional liquid-crystal cell physics for an LCOS phase modulator: a computed response table for `os-optics-kit modulator`. Not needed for typical SLM work, never for a DMD. [Which package](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/modulator.md#which-package) |
+| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub, PyPI | Optional liquid-crystal cell physics for an LCOS phase modulator (`python -m pip install os-optics-lc`): a computed response table for `os-optics-kit modulator`. Not needed for typical SLM work, never for a DMD. [Which package](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/modulator.md#which-package) |
 
 **[Agent guide](https://github.com/JunLin615/os-optics-kit/blob/main/AGENT_GUIDE.md) · [Local viewer](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/viewer.md) · [Design studies](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/workflows.md) · [Zoom studies](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/zoom.md) · [Measurements](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/measurements.md) · [SFR](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/sfr.md) · [Presentation](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/presentation.md) · [External tools](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/interop.md) · [Workflow recipes](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md) · [Contributing](https://github.com/JunLin615/os-optics-kit/blob/main/CONTRIBUTING.md)**
 
@@ -93,7 +93,7 @@ references installed earlier stay installed and untouched. `--dry-run` reports t
 in the destination that differs from every version the kit shipped refuses the install (`DEST_FILE_DIFFERS`)
 unless `--force`; a symbolic link inside `optical-design/` on the way to a planned file is refused.
 
-Kit 0.6.0 and earlier installed one folder per tool and `SKILLS_DIR/skills.json`. `skills install` removes such a
+Kit 0.5.0 and earlier installed one folder per tool and `SKILLS_DIR/skills.json`. `skills install` removes such a
 folder only when every file in it is a file the kit shipped, unmodified, and removes the old `skills.json` once none
 of its folders remains; a folder with a modified or foreign file is kept whole and reported (`legacy_kept`). Inside
 `optical-design/`, files the kit no longer ships are removed when unmodified and otherwise kept and reported.
@@ -222,8 +222,8 @@ skill, its references and their files. Tools are also importable (`import os_opt
 
 ## Version alignment
 
-os-optics-kit 0.6.x requires `os-optics>=0.15,<0.16`. Engine 0.15.0 is the release candidate for prescription import.
-The previous case baseline was verified with os-optics 0.14.0 and catalog release 2026-10-28.1. [Baseline](https://github.com/JunLin615/os-optics-kit/blob/main/baseline.json)
+os-optics-kit 0.6.x requires `os-optics>=0.15,<0.16`. The cases are verified with os-optics 0.15.0 and catalog
+release 2026-10-28.1. [Baseline](https://github.com/JunLin615/os-optics-kit/blob/main/baseline.json)
 The Engine propagates in standard air when a Project states no environment; the cases first recorded on os-optics 0.13.0 state
 the vacuum they were designed in.
 Each case records the engine and catalog release it was verified with. See [case format](https://github.com/JunLin615/os-optics-kit/blob/main/docs/case-format.md) and [engine alignment](https://github.com/JunLin615/os-optics-kit/blob/main/docs/engine-alignment.md).

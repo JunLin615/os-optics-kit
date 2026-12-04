@@ -74,8 +74,8 @@
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/edit.md",
       "pages": [],
-      "tokens": 732,
-      "sha256": "7832f403e1f4f55c2a58dc97a7c92ca8f55b7d266d239a45bc7c68b62185efea"
+      "tokens": 727,
+      "sha256": "288c738203d76831f6f8cca68fc2e6df0afe72624b6f1b0c25a1ab9860d25eac"
     },
     {
       "name": "fans",
@@ -127,8 +127,8 @@
       "requires": "os-optics>=0.15,<0.16; os-optics-kit[image]",
       "path": "tools/image.md",
       "pages": [],
-      "tokens": 456,
-      "sha256": "11e3aff05edccc8bc5c1519a6ff5d539a7b9748904ab37490869a6ecbe06616d"
+      "tokens": 459,
+      "sha256": "0410e7ad76dcacf2fb78524602a2ce37818acd8b68d39ab7cc16fd15fe4967c1"
     },
     {
       "name": "import-prescription",
@@ -156,8 +156,8 @@
         "workflows/lens-starting-point/reference-layout.md",
         "workflows/lens-starting-point/start-design.md"
       ],
-      "tokens": 897,
-      "sha256": "8c4674cbc2c4fb84f9225eaa4798dcf20d35bd54b7807964802648094fb6bde9"
+      "tokens": 893,
+      "sha256": "75162f782fa4d14de83664cacbb36cb3d796e0830ab1bbc28d9d67cb1c13422f"
     },
     {
       "name": "measurements",
@@ -180,10 +180,11 @@
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/modulator.md",
       "pages": [
-        "tools/modulator/lcos-dmd.md"
+        "tools/modulator/lcos-dmd.md",
+        "tools/modulator/measured-table.md"
       ],
-      "tokens": 896,
-      "sha256": "defd3166e8df74c824f9bc4373a4e3b2846ea0488b226660fae2ba76a74c3af8"
+      "tokens": 900,
+      "sha256": "be62412e4da3685c23976584989da3fe6b6c5d0fbaa8cb5a6c964f5cf3ba8a74"
     },
     {
       "name": "mtf",
@@ -194,8 +195,8 @@
       "requires": "os-optics>=0.15,<0.16; os-optics-kit[plot] for figures",
       "path": "tools/mtf.md",
       "pages": [],
-      "tokens": 847,
-      "sha256": "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155"
+      "tokens": 842,
+      "sha256": "df57a775773f6d715d8f0f7eeeb70c33951825b79101b2b24bd2e3e8b709a69f"
     },
     {
       "name": "optimize",
@@ -209,8 +210,8 @@
         "tools/optimize/interpret.md",
         "tools/optimize/spec.md"
       ],
-      "tokens": 812,
-      "sha256": "4b6db714fb97039390671809ae14e1bcac7a3d40d2f792e0508433235ab9ba69"
+      "tokens": 807,
+      "sha256": "90af57716e524b0a27d3ed8e14c870383e1bf1f826082633f5e8fbef8ceb9197"
     },
     {
       "name": "plot",
@@ -415,8 +416,8 @@
     },
     {
       "path": "tools/edit.md",
-      "sha256": "7832f403e1f4f55c2a58dc97a7c92ca8f55b7d266d239a45bc7c68b62185efea",
-      "tokens": 732
+      "sha256": "288c738203d76831f6f8cca68fc2e6df0afe72624b6f1b0c25a1ab9860d25eac",
+      "tokens": 727
     },
     {
       "path": "tools/fans.md",
@@ -450,8 +451,8 @@
     },
     {
       "path": "tools/image.md",
-      "sha256": "11e3aff05edccc8bc5c1519a6ff5d539a7b9748904ab37490869a6ecbe06616d",
-      "tokens": 456
+      "sha256": "0410e7ad76dcacf2fb78524602a2ce37818acd8b68d39ab7cc16fd15fe4967c1",
+      "tokens": 459
     },
     {
       "path": "tools/import-prescription.md",
@@ -465,23 +466,28 @@
     },
     {
       "path": "tools/modulator.md",
-      "sha256": "defd3166e8df74c824f9bc4373a4e3b2846ea0488b226660fae2ba76a74c3af8",
-      "tokens": 896
+      "sha256": "be62412e4da3685c23976584989da3fe6b6c5d0fbaa8cb5a6c964f5cf3ba8a74",
+      "tokens": 900
     },
     {
       "path": "tools/modulator/lcos-dmd.md",
-      "sha256": "a69130e3c0ac49d9dd4c4457cab8611b3d4579b7c0383b225c633cd69c24a7e7",
-      "tokens": 657
+      "sha256": "2c549bf49c5aac7fc5a787dba9d4e915950da3cd4a9fd621a3d1ccd37c67b4b1",
+      "tokens": 753
+    },
+    {
+      "path": "tools/modulator/measured-table.md",
+      "sha256": "757fbee761c2fa8914ea9ab46dcc0582130fdcf28f618e6527f89a433f1b3bad",
+      "tokens": 598
     },
     {
       "path": "tools/mtf.md",
-      "sha256": "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155",
-      "tokens": 847
+      "sha256": "df57a775773f6d715d8f0f7eeeb70c33951825b79101b2b24bd2e3e8b709a69f",
+      "tokens": 842
     },
     {
       "path": "tools/optimize.md",
-      "sha256": "4b6db714fb97039390671809ae14e1bcac7a3d40d2f792e0508433235ab9ba69",
-      "tokens": 812
+      "sha256": "90af57716e524b0a27d3ed8e14c870383e1bf1f826082633f5e8fbef8ceb9197",
+      "tokens": 807
     },
     {
       "path": "tools/optimize/interpret.md",
@@ -580,8 +586,8 @@
     },
     {
       "path": "workflows/lens-starting-point.md",
-      "sha256": "8c4674cbc2c4fb84f9225eaa4798dcf20d35bd54b7807964802648094fb6bde9",
-      "tokens": 897
+      "sha256": "75162f782fa4d14de83664cacbb36cb3d796e0830ab1bbc28d9d67cb1c13422f",
+      "tokens": 893
     },
     {
       "path": "workflows/lens-starting-point/brief.md",
