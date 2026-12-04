@@ -220,7 +220,8 @@ jobs:
           retention-days: 7
 
   engine:
-    # Required check: keep this name. The job always runs; the gate decides its steps.
+    # Required check: keep this name. The job always runs; the gate decides its steps. An ordinary pull request
+    # tests Engine main (a development check); a change to baseline.json tests the published release it names.
     name: Engine checks (published os-optics)
     needs: [setup, package, engine-gate]
     runs-on: ubuntu-latest
@@ -310,22 +311,30 @@ jobs:
         run: |
           python scripts/engine_gate.py installed run-alignment/report.json --expect "$ENGINE" \
             --expect-sha256 "$ENGINE_SHA256"
-      - name: Render with the selected Engine and Chrome
+      - name: Browser and MP4 encoder test dependencies
+        id: testdeps
+        # Its own step, so the render, viewer and presentation tests and the presentation demo each have what they
+        # need even when an earlier test step fails.
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: |
-          run-alignment/.venv/bin/python -m pip install 'playwright>=1.50,<2'
+          run-alignment/.venv/bin/python -m pip install 'playwright>=1.50,<2' 'imageio-ffmpeg>=0.5,<1'
           run-alignment/.venv/bin/python -c "from os_optics_kit.render_views import find_browser; assert find_browser(None), 'Chrome/Chromium is required'"
+      - name: Render with the selected Engine and Chrome
+        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
+        run: |
           run-alignment/.venv/bin/python -m pytest tests/test_render_browser.py --basetemp=run-alignment/render-proof --junitxml=run-alignment/render-tests.xml
       - name: Local viewer with the selected Engine and Chrome
+        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
         env:
           OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER: "1"
         run: |
           run-alignment/.venv/bin/python -m pytest tests/test_viewer_browser.py --basetemp=run-alignment/viewer-proof --junitxml=run-alignment/viewer-tests.xml
       - name: Presentation with the selected Engine, Chrome and MP4 encoder
+        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
         env:
           # missing fonts, browser or media encoder fail these tests instead of skipping them
           OS_OPTICS_KIT_REQUIRE_PRESENTATION: "1"
         run: |
-          run-alignment/.venv/bin/python -m pip install 'imageio-ffmpeg>=0.5,<1'
           run-alignment/.venv/bin/python -m pytest tests/test_present.py tests/test_present_gallery.py             tests/test_present_compose.py tests/test_present_animate.py             --basetemp=run-alignment/present-proof --junitxml=run-alignment/present-tests.xml
       - name: Look for a full verification of this tree
         id: verified
@@ -402,7 +411,7 @@ jobs:
           retention-days: 30
           overwrite: true
       - name: Presentation demo from the beam-expander case (review artifact)
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
         env:
           OPENSCI_CATALOG_DIR: ${{ github.workspace }}/run-alignment/.catalog
           OPENSCI_CATALOG_CHECK_INTERVAL: "0"
