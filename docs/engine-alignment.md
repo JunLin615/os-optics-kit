@@ -199,10 +199,12 @@ change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
   Engine `main`, also when a compatible Engine is already on PyPI. A change to the verified Engine or catalog baseline
   selects the published Engine and its release-tag fixtures instead. "Engine candidate gate" reads `baseline.json`;
   "Engine under test" checks out Engine once (`main`, or the release tag), records the commit and, for `main`, builds
-  one wheel, shared with every Engine job as the artifact `engine-wheel` with its SHA-256. Each job below installs
-  that wheel (or the published version, from PyPI) into a new environment with the alignment runner and fails unless
-  `scripts/engine_gate.py installed` finds exactly the selected version and SHA-256; the step "Installed engine"
-  writes both to the job summary.
+  one wheel, shared with every Engine job as the artifact `engine-wheel` with its SHA-256. Each job below except
+  "Kit distributions" installs that wheel (or the published version, from PyPI) into a new environment with the
+  alignment runner and fails unless `scripts/engine_gate.py installed` finds exactly the selected version and
+  SHA-256; the step "Installed engine" writes both to the job summary. A selection without a SHA-256 fails rather
+  than comparing the version alone (`ENGINE_SHA256_MISSING`): the gate refuses a published release the index lists
+  without one, and the check fails on an empty digest.
   - "Engine tests (group N)": the runner's check `offline-tests` (the test suite with an empty catalog store,
     catalog tests skip themselves) on one group of test files (`--ignore`, and `--deselect` for a class another
     group runs). `TEST_GROUPS` in `scripts/ci_plan.py` assigns files, or single classes of a long file, to groups by

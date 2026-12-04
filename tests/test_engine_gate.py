@@ -104,18 +104,24 @@ class ResolveTests(unittest.TestCase):
 
 
 class GateMainTests(unittest.TestCase):
-    def run_main(self, document, pip):
+    def run_main(self, document, pip, base=None):
+        """Run the gate on ``document``; with ``base`` (the base revision's baseline.json), as CI runs it."""
         with tempfile.TemporaryDirectory() as tmp:
             output, summary = Path(tmp) / "out", Path(tmp) / "summary"
             out, err = io.StringIO(), io.StringIO()
-            original_read, original_resolve = engine_gate.read_baseline, engine_gate.resolve
+            original = engine_gate.read_baseline, engine_gate.resolve, engine_gate._show
+            original_resolve = original[1]
             engine_gate.read_baseline = lambda root=None: document
             engine_gate.resolve = lambda spec: original_resolve(spec, pip)
+            engine_gate._show = lambda ref: base
+            arguments = ["--github-output", str(output), "--summary", str(summary)]
+            if base is not None:
+                arguments += ["--integration-base", "BASE"]
             try:
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    code = engine_gate.main(["--github-output", str(output), "--summary", str(summary)])
+                    code = engine_gate.main(arguments)
             finally:
-                engine_gate.read_baseline, engine_gate.resolve = original_read, original_resolve
+                engine_gate.read_baseline, engine_gate.resolve, engine_gate._show = original
             outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines()) \
                 if output.exists() else {}
             return (code, outputs, summary.read_text(encoding="utf-8") if summary.exists() else "", err.getvalue(),
@@ -141,6 +147,23 @@ class GateMainTests(unittest.TestCase):
                          ("missing", "0.14.1", ""))
         self.assertIn(engine_gate.MARKER, err)
         self.assertIn(engine_gate.MARKER, summary)
+
+    def test_a_baseline_change_pins_the_published_release_by_its_sha256(self):
+        # #59: the published release every Engine job installs is pinned by the digest the gate resolved
+        code, outputs, _, _, _ = self.run_main(baseline("0.14.0"), fake_pip("0.14.0"), base=baseline("0.13.0"))
+        self.assertEqual(code, 0)
+        self.assertEqual((outputs["source"], outputs["engine_candidate"], outputs["sha256"]), ("pypi", "present", SHA))
+        # an index that lists the release without a SHA-256 fails the gate instead of selecting it by version only
+        code, outputs, _, _, out = self.run_main(baseline("0.14.0"), fake_pip("0.14.0", sha256=None),
+                                                 base=baseline("0.13.0"))
+        self.assertEqual(code, 1)
+        self.assertNotIn("engine_candidate", outputs)
+        self.assertIn(engine_gate.NO_SHA256, json.loads(out)["error"])
+        # an ordinary change tests Engine main and resolves nothing; a local check still reports the version alone
+        self.assertEqual(self.run_main(baseline("0.14.0"), fake_pip("0.14.0", sha256=None),
+                                       base=baseline("0.14.0"))[:2], (0, {"source": "main"}))
+        code, outputs, _, _, _ = self.run_main(baseline("0.14.0"), fake_pip("0.14.0", sha256=None))
+        self.assertEqual((code, outputs["engine_candidate"], outputs["sha256"]), (0, "present", ""))
 
     def test_a_resolution_to_another_version_or_an_inconsistent_baseline_fails_the_gate(self):
         for document, pip in ((baseline("0.14.0"), fake_pip("0.14.3")), (baseline("0.13.0"), fake_pip("0.13.0"))):
@@ -192,6 +215,18 @@ class InstalledTests(unittest.TestCase):
                 code, summary, _ = self.run_installed(report, "--expect", "0.14.0", "--expect-sha256", expect_sha)
                 self.assertEqual(code, 1)
                 self.assertIn(engine_gate.MISMATCH, summary)
+
+
+    def test_a_pin_without_a_digest_fails_and_a_version_only_check_still_passes(self):
+        # #59: the Engine jobs pass the selected digest; an empty one is a pin with nothing to compare, not a pass
+        code, summary, out = self.run_installed(self.report("0.14.0"), "--expect", "0.14.0", "--expect-sha256", "")
+        self.assertEqual(code, 1)
+        self.assertIn(engine_gate.NO_SHA256, summary)
+        self.assertIn(f"::error title={engine_gate.MISMATCH}::{engine_gate.NO_SHA256}", out)
+        # without --expect-sha256 the check compares the version and the PyPI evidence only
+        code, summary, _ = self.run_installed(self.report("0.14.0", OTHER_SHA), "--expect", "0.14.0")
+        self.assertEqual(code, 0)
+        self.assertNotIn(engine_gate.MISMATCH, summary)
 
 
 class BaselineMovesTests(unittest.TestCase):

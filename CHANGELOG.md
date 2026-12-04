@@ -17,6 +17,10 @@ that are not in a release yet come first, under "Unreleased".
 - `tests/test_documented_commands.py` parses every documented `os-optics-kit` command (without running it) and
   compiles every Python example in the Markdown pages. It found a broken line continuation in the measured-table
   example of `docs/en/modulator.md`, now fixed.
+- The Engine jobs no longer accept the installed Engine by version alone when the selection has no SHA-256 (#59):
+  for a baseline change the gate refuses a published release the index lists without one, and
+  `scripts/engine_gate.py installed --expect-sha256 ""` fails (`ENGINE_SHA256_MISSING`). Without `--expect-sha256`
+  the check still compares the version only.
 
 ## 0.6.0
 

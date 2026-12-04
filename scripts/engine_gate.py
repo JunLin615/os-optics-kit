@@ -3,7 +3,8 @@
 python scripts/engine_gate.py                       # pick the engine under test from baseline.json, resolve it exactly
 python scripts/engine_gate.py moved BASE_REF        # exit 1 when BASE_REF..HEAD moves the verified engine or catalog
 python scripts/engine_gate.py installed REPORT --expect VERSION [--expect-sha256 DIGEST]
-                                                    # the engine check_alignment.py installed, in the job summary
+                                                    # the engine check_alignment.py installed, in the job summary;
+                                                    # --expect-sha256 "" (a pin with no digest) fails
 
 The engine under test is ``engine.candidate_version`` of baseline.json while one is set (a required engine that is
 being verified before ``engine.verified_version`` moves to it), otherwise ``engine.verified_version``. It must lie in
@@ -14,7 +15,10 @@ $GITHUB_OUTPUT; the engine job passes that version to check_alignment.py (``--en
 exactly the engine the gate reported, never the newest release of the range or the previous verified engine.
 
 When the version is not installable the gate prints ENGINE_CANDIDATE_NOT_PUBLISHED, writes a job-summary line and
-exits 0 so CI can use the pinned wheel for a candidate. A verified release must resolve from the index.
+exits 0 so CI can use the pinned wheel for a candidate. A verified release must resolve from the index. With
+--integration-base, a baseline change selects the published release; the Engine jobs that check it with
+``installed`` compare it with the SHA-256 the gate resolved, so a release the index lists without one fails the gate
+(ENGINE_SHA256_MISSING).
 Exit 1 when the gate itself cannot work
 (an unreadable or inconsistent baseline.json, a pip failure other than "not found").
 """
@@ -34,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MARKER = "ENGINE_CANDIDATE_NOT_PUBLISHED"
 MOVED = "BASELINE_MOVED_WITHOUT_ENGINE"
 MISMATCH = "ENGINE_INSTALLED_MISMATCH"
+NO_SHA256 = "ENGINE_SHA256_MISSING"
 VERSION = re.compile(r"\d+(?:\.\d+)+(?:a\d+|b\d+|rc\d+|\.post\d+|\.dev\d+)?")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -114,7 +119,8 @@ def _append(path: Path | None, text: str) -> None:
             handle.write(text)
 
 
-def gate(args) -> int:
+def gate(args, pin: bool = False) -> int:
+    """Select and resolve the engine under test; ``pin``: the selection must carry the artifact's SHA-256."""
     try:
         if args.requirement:
             selected = {"spec": args.requirement, "version": None, "role": "requested", "verified": None,
@@ -124,6 +130,9 @@ def gate(args) -> int:
         found = resolve(selected["spec"])
         if found and selected["version"] and found["version"] != selected["version"]:
             raise RuntimeError(f"pip resolved {selected['spec']} to {found['version']}")
+        if pin and found and not found["sha256"]:
+            raise RuntimeError(f"{NO_SHA256}: the index lists no SHA-256 for {found.get('filename') or selected['spec']}"
+                               "; the Engine jobs cannot pin the release they install")
     except (OSError, KeyError, ValueError, RuntimeError) as exc:
         print(json.dumps({"status": "ERROR", "error": f"{type(exc).__name__}: {exc}"}))
         return 1
@@ -191,7 +200,10 @@ def installed_problems(report: dict, expect: str, expect_sha256: str | None) -> 
     if report.get("installed_version") != expect:
         problems.append(f"installed os-optics {report.get('installed_version') or 'nothing'}, the gate selected "
                         f"{expect}")
-    if expect_sha256 and source.get("sha256") != expect_sha256:
+    if expect_sha256 == "":
+        problems.append(f"{NO_SHA256}: no SHA-256 was selected for os-optics {expect}, so the installed artifact "
+                        "cannot be compared with the selection")
+    elif expect_sha256 and source.get("sha256") != expect_sha256:
         problems.append(f"installed artifact SHA-256 {source.get('sha256') or 'unknown'}, the gate resolved "
                         f"{expect_sha256}")
     if source.get("mode", "pypi") == "pypi" and not source.get("publication_verified"):
@@ -236,14 +248,14 @@ def main(argv: list[str] | None = None) -> int:
     installed_parser = commands.add_parser("installed", help="report and check the engine check_alignment installed")
     installed_parser.add_argument("report", type=Path)
     installed_parser.add_argument("--expect", required=True, help="the version the gate selected")
-    installed_parser.add_argument("--expect-sha256", help="the artifact SHA-256 the gate resolved")
+    installed_parser.add_argument("--expect-sha256", help="the artifact SHA-256 the gate resolved; an empty value "
+                                  "(a pin without a digest) fails; omit it to compare the version only")
     args = parser.parse_args(argv)
     if args.command == "installed":
         if not VERSION.fullmatch(args.expect):
             parser.error("--expect takes an exact version")
-        if args.expect_sha256 is not None and args.expect_sha256 != "" and not SHA256.fullmatch(args.expect_sha256):
+        if args.expect_sha256 not in (None, "") and not SHA256.fullmatch(args.expect_sha256):
             parser.error("--expect-sha256 takes 64 lower-case hexadecimal characters")
-        args.expect_sha256 = args.expect_sha256 or None
         return installed(args)
     if args.command == "moved":
         return moved(args)
@@ -255,6 +267,7 @@ def main(argv: list[str] | None = None) -> int:
         _append(args.github_output, "source=pypi\n")
         if baseline["engine"].get("candidate_version"):
             parser.error("promote the published Engine to verified_version for a release baseline change")
+        return gate(args, pin=True)
     return gate(args)
 
 

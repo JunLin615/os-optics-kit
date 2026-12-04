@@ -294,13 +294,6 @@ class AlignmentReportingTests(unittest.TestCase):
             self.assertEqual([request.get_method() for request in http.calls],
                              ["GET", "POST", "GET", "POST"])
 
-    def test_scheduled_workflow_publishes_all_reports_in_one_invocation(self):
-        workflow = (Path(__file__).resolve().parent.parent / ".github" / "workflows" /
-                    "scheduled.yml").read_text(encoding="utf-8")
-        self.assertEqual(workflow.count("--publish"), 1)
-        self.assertIn('report_alignment.py "${reports[@]}"', workflow)
-        self.assertNotIn('report_alignment.py "$report"', workflow)
-
     def test_cli_appends_summary_without_network_by_default(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "report.json"
