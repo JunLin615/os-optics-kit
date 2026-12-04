@@ -202,7 +202,8 @@ change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
   one wheel, shared with every Engine job as the artifact `engine-wheel` with its SHA-256. Each job below except
   "Kit distributions" installs that wheel (or the published version, from PyPI) into a new environment with the
   alignment runner and fails unless `scripts/engine_gate.py installed` finds exactly the selected version and
-  SHA-256; the step "Installed engine" writes both to the job summary. A selection without a SHA-256 fails rather
+  SHA-256; the step "Installed engine" writes both to the job summary. "Kit distributions" compares the same
+  version and SHA-256 with pip's install report (`scripts/check_prescription_dist.py`). A selection without a SHA-256 fails rather
   than comparing the version alone (`ENGINE_SHA256_MISSING`): the gate refuses a published release the index lists
   without one, and the check fails on an empty digest.
   - "Engine tests (group N)": the runner's check `offline-tests` (the test suite with an empty catalog store,
@@ -227,7 +228,11 @@ change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
     `presentation-demo`).
   - "Kit distributions with the selected Engine": installs the built Kit wheel and source archive (from "Build and
     install the package") in separate empty environments and traces a real `.zmx`, `.len` and `.seq` through the
-    installed commands. For each archive, pip selects the Engine from the Kit's dependency metadata.
+    installed commands. For each archive, pip installs the Engine through the Kit's dependency metadata, held to the
+    selected Engine by a constraint: the shared wheel, or for a published release exactly `os-optics==VERSION`, so a
+    newer release of the Kit's range on PyPI is not installed. The job fails unless pip's install report has the
+    selected version and SHA-256 (`--engine-version`, `--engine-sha256`). Run without these options, the script
+    tests what pip takes from the Kit's range.
   - Case selection (`scripts/changed_cases.py`, for pull requests, merge groups and pushes alike): the case
     directories the diff touches outside their Markdown pages, which `cases verify` does not read (a deleted case is
     not verified), or every case when it changes a file that

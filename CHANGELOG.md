@@ -21,6 +21,12 @@ that are not in a release yet come first, under "Unreleased".
   for a baseline change the gate refuses a published release the index lists without one, and
   `scripts/engine_gate.py installed --expect-sha256 ""` fails (`ENGINE_SHA256_MISSING`). Without `--expect-sha256`
   the check still compares the version only.
+- "Kit distributions with the selected Engine" installs the selected Engine on the published-release path too (#109):
+  for a change to the Engine baseline it constrained nothing, so pip took the newest `os-optics` of the Kit's range
+  while the job traced the selected release's fixtures. `scripts/check_prescription_dist.py --engine-version VERSION
+  --engine-sha256 DIGEST` constrains pip to `os-optics==VERSION` (or to `--engine-wheel`) and fails unless pip's
+  install report has that version and SHA-256; CI passes the version and digest of "Engine under test". Without
+  these options the script still installs from the Kit's range.
 
 ## 0.6.0
 
