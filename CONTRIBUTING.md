@@ -15,7 +15,7 @@ Write issues and pull requests in Chinese or English. An issue states:
   explain why.
 - **Where the work lives**: the tool, case, skill reference or presentation path the change touches, for example
   `tools/os_optics_kit/<module>.py`, `cases/<name>/` or `skills/optical-design/tools/<name>.md`.
-- **Acceptance**: checks anyone can run to see the work is done, such as a given input and
+- **Acceptance**, as the last section: checks anyone can run to see the work is done, such as a given input and
   its expected output, a command and its result, or a test that fails before the change and passes after it.
 
 ## What you can contribute
@@ -73,13 +73,13 @@ agent, are in [Contributing with an agent](docs/contributing-with-an-agent.md).
    each title (`English · [简体中文](README.zh-CN.md)` and `[English](README.md) · 简体中文`). Then regenerate the
    case index and the README case tables (`os-optics-kit cases index --write` and
    `python scripts/case_tables.py --write`, then commit `cases.json`, `README.md` and `README.zh-CN.md`) and run the
-   checks your change selects ([Choose the checks](#choose-the-checks)), from these:
+   checks your change selects ([Choose the checks](#choose-the-checks)): the tests of what you changed
+   (`python -m pytest` with their files; without files for a broad change) and, from these, the ones that apply:
 
    ```bash
    python scripts/check_repo.py
    ruff check .
    mypy
-   python -m pytest tests/test_MODULE.py  # the tests of what you changed; the whole suite for a broad change
    os-optics-kit skills index --check     # after changing skills/: --write, commit skills.json and skill_history.json
    os-optics-kit cases index --check      # after changing cases:  --write, then commit cases.json
    python scripts/case_tables.py --check  # after changing cases:  --write, then commit README.md and README.zh-CN.md
@@ -110,7 +110,7 @@ reaches that far.
 | A skill page under `skills/` (shipped in the wheel and indexed) | `os-optics-kit skills index --write`, then `--check`; run its example when you change it. |
 | One case, `cases/NAME/` | `os-optics-kit cases verify NAME`, `cases index --check`, `python scripts/case_tables.py --check` and `python scripts/check_repo.py`. |
 | Kit tool source under `tools/os_optics_kit/` | `ruff check .`, `mypy` and the tests of the module and of the commands that use it; the browser tests above for `render` or `present`. A module that `cases verify` uses (listed under [In CI](docs/engine-alignment.md#in-ci)) also verifies every case, and a module many commands import (`_engine.py`, `workflow_common.py`) runs the whole suite. |
-| The Engine baseline: `engine.verified_version` or `catalog` in `baseline.json` | Everything: CI tests the published Engine, every case and the distribution installs. |
+| The Engine baseline: `engine.verified_version` or `catalog` in `baseline.json` | The published Engine and catalog it names: `python scripts/check_alignment.py --out run-alignment` installs that Engine from PyPI, syncs that catalog and runs the alignment checks and every case (the CI Engine job switches to the same release); the records of cases whose outcome changes are updated ([Versions](#versions)); `python scripts/check_repo.py` (the baseline agrees with the package). A change of the supported range also installs the Kit wheel and source archive against it (`scripts/check_prescription_dist.py`, in the Engine job). |
 | A cross-repository interface: Kit code that uses Engine functionality only on Engine `main`, or the lens starting-point workflow and the `os-optics-lens` commands it calls | The Engine job, which tests Engine `main` for an ordinary pull request; for the lens workflow also "Development mains" (Kit, Engine and Lens `main` built from source). Other changes need no other repository's `main` and no Engine built from source. |
 | CI, packaging or a repository script | The job or script it changes; `pyproject.toml` and the packaged data also the package build. |
 
