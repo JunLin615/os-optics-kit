@@ -15,7 +15,7 @@ Write issues and pull requests in Chinese or English. An issue states:
   explain why.
 - **Where the work lives**: the tool, case, skill reference or presentation path the change touches, for example
   `tools/os_optics_kit/<module>.py`, `cases/<name>/` or `skills/optical-design/tools/<name>.md`.
-- **Acceptance**, as the last section: checks anyone can run to see the work is done, such as a given input and
+- **Acceptance**: checks anyone can run to see the work is done, such as a given input and
   its expected output, a command and its result, or a test that fails before the change and passes after it.
 
 ## What you can contribute
@@ -50,16 +50,20 @@ agent, are in [Contributing with an agent](docs/contributing-with-an-agent.md).
 ## By hand
 
 1. Fork the repository and create a branch.
-2. Set up an environment with the engine version in [`baseline.json`](baseline.json):
+2. Set up an environment. Without the engine it is the environment of the CI unit tests, and the tests that need
+   the engine skip themselves:
 
    ```bash
    python -m venv .venv
    . .venv/bin/activate            # Windows: .venv\Scripts\activate
    python -m pip install --upgrade pip
-   python -m pip install "os-optics[protected]>=0.15,<0.16" matplotlib
    python -m pip install --no-deps -e .
    python -m pip install --group dev
    ```
+
+   Add the published engine when a check you select runs it ([Choose the checks](#choose-the-checks)): `cases images`,
+   `cases verify`, an engine example or the tests that skip without it.
+   `python -m pip install "os-optics[protected]>=0.15,<0.16" matplotlib` installs it.
 
 3. Make the change. For a case, render and record its images with the engine (no browser needed):
    `os-optics-kit cases images my-case` writes the system views and `images.json` (a new case gets `iso`, plus
@@ -69,13 +73,13 @@ agent, are in [Contributing with an agent](docs/contributing-with-an-agent.md).
    each title (`English · [简体中文](README.zh-CN.md)` and `[English](README.md) · 简体中文`). Then regenerate the
    case index and the README case tables (`os-optics-kit cases index --write` and
    `python scripts/case_tables.py --write`, then commit `cases.json`, `README.md` and `README.zh-CN.md`) and run the
-   checks CI runs:
+   checks your change selects ([Choose the checks](#choose-the-checks)), from these:
 
    ```bash
    python scripts/check_repo.py
    ruff check .
    mypy
-   python -m pytest
+   python -m pytest tests/test_MODULE.py  # the tests of what you changed; the whole suite for a broad change
    os-optics-kit skills index --check     # after changing skills/: --write, commit skills.json and skill_history.json
    os-optics-kit cases index --check      # after changing cases:  --write, then commit cases.json
    python scripts/case_tables.py --check  # after changing cases:  --write, then commit README.md and README.zh-CN.md
@@ -89,23 +93,59 @@ For changes to `render` or `present` (presentation-grade figures; case images ne
 The presentation tests (`tests/test_present*.py`) also draw Chinese figures and encode MP4: install `".[plot,render,media]"` and a CJK font (on Linux
 `fonts-noto-cjk`; Windows and macOS include one). With `OS_OPTICS_KIT_REQUIRE_PRESENTATION=1` a missing
 font, browser or encoder fails these tests instead of skipping them; `OS_OPTICS_KIT_REQUIRE_CJK_FONT=1` (set by the
-scheduled checks) does so for the font alone. These catalog-free tests check actual PNG
+CI Engine job and the scheduled checks) does so for the font alone. These catalog-free tests check actual PNG
 pixels, camera matrices, labels and capture errors. They skip when optional dependencies are missing;
-the published-engine CI job runs them with those dependencies installed.
+the CI Engine job runs them with those dependencies installed.
 
-## What CI checks
+## Choose the checks
 
-| Check | Runs on |
+Run the checks that read what you changed and the checks of the code that uses it (`rg -l FILE tests tools scripts`
+finds that code). The whole test suite, every case or another repository's `main` is needed only when the change
+reaches that far.
+
+| You changed | Checks |
 | --- | --- |
-| Lint (`ruff`) and types (`mypy`) | every pull request |
-| Unit tests without the engine, on each Python version in `baseline.json` | every pull request |
-| `scripts/check_repo.py`: Markdown links resolve, no file over 1 MiB and no image over 400 KiB, no run outputs, no machine-specific paths or secrets, JSON parses, `baseline.json` agrees with the package, English and Simplified Chinese pages come in pairs | every pull request |
-| `skills.json` and `cases.json` match the skill and the cases (`skills index --check` also validates every page, its links and its budget), and the README case tables match `cases.json` | every pull request |
-| Wheel and source build, `twine check`, contents check, clean `--no-deps` install and command smoke test | every pull request |
-| Full test suite, tool workflows, distribution installs and case verification against Engine `main`. A release-baseline update runs these checks against the published Engine. See [Engine alignment](docs/engine-alignment.md#in-ci). | every pull request, push to `main` and merge-queue run |
-| Development mains: the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment; records the three commit SHAs and runs the complete lens starting-point example and its tests with no catalog service, independent of the engine gate, PyPI and tags. See [Engine alignment](docs/engine-alignment.md#in-ci). | every pull request, push to `main` and merge-queue run |
-| Linux, Windows and macOS on every Python version, all cases, and the newest os-optics release as a candidate | weekly |
-| CodeQL | every pull request and weekly |
+| Ordinary prose (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, pages under `docs/`, comments) with no command, install line or example changed | None. Review the diff as text; no separate approval or sign-off. Give a `README.md` or `docs/en/` change the same meaning in its Simplified Chinese page. |
+| A command, install line or code example in a document | Run it as written. `tests/test_docs_examples.py` runs the Python block of `docs/en/studies.md` with the engine and requires the same block in `docs/zh-CN/studies.md`. |
+| A skill page under `skills/` (shipped in the wheel and indexed) | `os-optics-kit skills index --write`, then `--check`; run its example when you change it. |
+| One case, `cases/NAME/` | `os-optics-kit cases verify NAME`, `cases index --check`, `python scripts/case_tables.py --check` and `python scripts/check_repo.py`. |
+| Kit tool source under `tools/os_optics_kit/` | `ruff check .`, `mypy` and the tests of the module and of the commands that use it; the browser tests above for `render` or `present`. A module that `cases verify` uses (listed under [In CI](docs/engine-alignment.md#in-ci)) also verifies every case, and a module many commands import (`_engine.py`, `workflow_common.py`) runs the whole suite. |
+| The Engine baseline: `engine.verified_version` or `catalog` in `baseline.json` | Everything: CI tests the published Engine, every case and the distribution installs. |
+| A cross-repository interface: Kit code that uses Engine functionality only on Engine `main`, or the lens starting-point workflow and the `os-optics-lens` commands it calls | The Engine job, which tests Engine `main` for an ordinary pull request; for the lens workflow also "Development mains" (Kit, Engine and Lens `main` built from source). Other changes need no other repository's `main` and no Engine built from source. |
+| CI, packaging or a repository script | The job or script it changes; `pyproject.toml` and the packaged data also the package build. |
+
+Use the results that exist. A check that passed on the same tree and Engine, such as the pull request's CI run, is
+not repeated by hand. A pull request is judged by the checks it selects: a failure the change cannot cause, such as a
+browser start-up timeout in the Engine job of a prose change, is rerun or filed as an issue, not fixed in that pull
+request. Checks guard what a program reads or a user copies; do not add approval records, checklists, recurring
+evidence jobs or tests of the wording, order or history of guidance.
+
+A job that takes more than 15 minutes, setup included, is a reason to look at it: remove obsolete or repeated work,
+narrow it, or split it by measured cost. Heavy work stays in one job only when an indivisible operation takes longer
+than 15 minutes. The limit is a diagnostic, not a timeout or a gate.
+
+### What CI runs today
+
+The workflows do not select by changed files yet: every pull request and every push to `main` runs every job of
+`ci.yml` and CodeQL below, prose-only pull requests included; the scheduled checks run weekly. Only the Engine job
+selects: its Engine by the `baseline.json` change and its cases by the changed files
+([In CI](docs/engine-alignment.md#in-ci)). A merge needs the required checks, "Read baseline" among them, to pass on
+a branch that is up to date with `main`. Some of them still read prose: `scripts/check_repo.py` (links, language
+pairs) and tests in `tests/test_guidance.py` and `tests/test_contrib.py` that look for headings and command names in
+the guidance. The Engine job also needs "Engine candidate gate", which is not required: when the gate fails, the
+Engine job is skipped rather than failed ([#32](https://github.com/JunLin615/os-optics-kit/issues/32)), so check
+that it ran.
+
+| Check | Required | Runs on |
+| --- | --- | --- |
+| Lint (`ruff`) and types (`mypy`) | yes | every pull request and push to `main` |
+| Unit tests without the engine, on each Python version in `baseline.json` | yes | every pull request and push to `main` |
+| "Repository, skills and cases": `scripts/check_repo.py` (Markdown links resolve, no file over 1 MiB and no image over 400 KiB, no run outputs, no machine-specific paths or secrets, JSON parses, `baseline.json` agrees with the package, English and Simplified Chinese pages come in pairs), `skills.json` and `cases.json` match the skill and the cases (`skills index --check` also validates every page, its links and its budget), and the README case tables match `cases.json` | yes | every pull request and push to `main` |
+| Wheel and source build, `twine check`, contents check, clean `--no-deps` install and command smoke test | yes | every pull request and push to `main` |
+| "Engine checks (published os-optics)": full test suite, tool workflows, browser and presentation tests, distribution installs and the selected cases against a wheel built from Engine `main`; a change to the Engine baseline uses the published Engine instead. See [Engine alignment](docs/engine-alignment.md#in-ci). | yes | every pull request and push to `main` |
+| "Development mains": the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment run the complete lens starting-point example and its tests with no catalog service. See [Engine alignment](docs/engine-alignment.md#in-ci). | no | every pull request and push to `main` |
+| CodeQL | yes | every pull request, push to `main` and weekly |
+| Linux, Windows and macOS on every Python version, all cases, and the newest os-optics release as a candidate | no | weekly |
 
 ## Acceptance criteria
 
