@@ -168,6 +168,8 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
 
 ## In CI
 
+THROWAWAY (#32 evidence, never merged): a prose-only line.
+
 The job "Plan checks" (`scripts/ci_plan.py`) of `.github/workflows/ci.yml` selects, from the files a pull request,
 merge group or push to `main` changes, the jobs, Engine test files and cases below; "CI result" accepts the run only
 when every selected job succeeded ([What CI runs today](../CONTRIBUTING.md#what-ci-runs-today)). Which results a
