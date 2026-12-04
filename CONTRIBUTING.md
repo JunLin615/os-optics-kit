@@ -202,9 +202,8 @@ that moves `baseline.json`.
   unreleased entry in a skill page's `## Version` section are stamped with the released version in the
   release-preparation pull request.
 - Releases follow [Merge features and publish a release](docs/engine-alignment.md#merge-features-and-publish-a-release):
-  the release-preparation pull request's CI checks the kit against the selected engine, and the release runs the
-  release workflow and confirms that it succeeded. The GitHub Release carries the release notes; a release needs no
-  wording-only follow-up pull request.
+  the release runs the release workflow and confirms that it succeeded. The GitHub Release carries the release
+  notes; a release needs no wording-only follow-up pull request.
 - A stale version number in documentation is deleted rather than updated. A link that points at the wrong feature,
   or an example that does not run, is a defect worth an issue.
 

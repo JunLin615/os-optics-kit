@@ -221,7 +221,8 @@ jobs:
 
   engine:
     # Required check: keep this name. The job always runs; the gate decides its steps. An ordinary pull request
-    # tests Engine main (a development check); a change to baseline.json tests the published release it names.
+    # tests Engine main (a development check); a change to the verified engine or catalog in baseline.json tests the
+    # published release it names.
     name: Engine checks (published os-optics)
     needs: [setup, package, engine-gate]
     runs-on: ubuntu-latest
