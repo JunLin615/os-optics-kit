@@ -16,8 +16,9 @@ exactly the engine the gate reported, never the newest release of the range or t
 
 When the version is not installable the gate prints ENGINE_CANDIDATE_NOT_PUBLISHED, writes a job-summary line and
 exits 0 so CI can use the pinned wheel for a candidate. A verified release must resolve from the index. With
---integration-base, a baseline change selects the published release, which every Engine job pins by the SHA-256 the
-gate resolved: a release the index lists without one fails the gate (ENGINE_SHA256_MISSING).
+--integration-base, a baseline change selects the published release; the Engine jobs that check it with
+``installed`` compare it with the SHA-256 the gate resolved, so a release the index lists without one fails the gate
+(ENGINE_SHA256_MISSING).
 Exit 1 when the gate itself cannot work
 (an unreadable or inconsistent baseline.json, a pip failure other than "not found").
 """
