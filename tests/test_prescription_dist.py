@@ -102,6 +102,25 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "different Engine artifact than the supplied candidate wheel"):
             self.install(FakePip("0.16.0.dev0", SHA), engine_wheel=wheel, version="0.16.0.dev0", sha256=digest)
 
+    def test_a_candidate_wheel_of_another_version_fails(self):
+        wheel = self.work / "os_optics-0.16.0.dev0-py3-none-any.whl"
+        wheel.write_bytes(b"candidate")
+        digest = hashlib.sha256(b"candidate").hexdigest()
+        with self.assertRaisesRegex(RuntimeError, r"os-optics 0\.16\.0\.dev0, the selected Engine is 0\.15\.0"):
+            self.install(FakePip("0.16.0.dev0", digest, engine_url=wheel.as_uri()), engine_wheel=wheel,
+                         version="0.15.0", sha256=digest)
+
+    def test_the_distribution_check_installs_with_the_selection(self):
+        # the traced environment is the one install() pinned: check_distribution hands the selection on
+        class Installed(Exception):
+            pass
+
+        with mock.patch.object(dist.venv, "EnvBuilder"), \
+                mock.patch.object(dist, "install", side_effect=Installed) as install:
+            with self.assertRaises(Installed):
+                dist.check_distribution(self.archive, self.work, None, self.work, "0.15.0", SHA)
+        self.assertEqual(install.call_args.args[2:], (self.archive, None, "0.15.0", SHA))
+
     def test_the_engine_must_come_through_the_kit_metadata(self):
         with self.assertRaisesRegex(RuntimeError, "dependency metadata"):
             self.install(FakePip(engine_requested=True), version="0.15.0", sha256=SHA)

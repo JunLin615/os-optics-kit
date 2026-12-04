@@ -695,7 +695,8 @@ jobs:
           path: ${{ runner.temp }}/engine-wheel
       - name: Install both Kit distributions and trace all three prescription formats
         # pip installs the selected Engine through each distribution's dependency metadata: the shared wheel (Engine
-        # main), else exactly the published release os-optics==VERSION; either must have the gate's SHA-256.
+        # main), else exactly the published release os-optics==VERSION; either must have the version and SHA-256 of
+        # "Engine under test".
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
