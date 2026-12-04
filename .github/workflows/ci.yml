@@ -14,35 +14,41 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# "Plan checks" selects the jobs from the files the change touches (scripts/ci_plan.py; CONTRIBUTING.md, "Choose the
+# checks"). Every other job runs only when selected, and "CI result" accepts the run only when every selected job
+# succeeded. Every job below is listed in the needs of "CI result".
 jobs:
-  setup:
-    name: Read baseline
+  plan:
+    name: Plan checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      python: ${{ steps.baseline.outputs.python }}
-      newest: ${{ steps.baseline.outputs.newest }}
+      python: ${{ steps.plan.outputs.python }}
+      newest: ${{ steps.plan.outputs.newest }}
+      run: ${{ steps.plan.outputs.run }}
+      test_groups: ${{ steps.plan.outputs.test_groups }}
+      test_files: ${{ steps.plan.outputs.test_files }}
+      cases_all: ${{ steps.plan.outputs.cases_all }}
+      cases: ${{ steps.plan.outputs.cases }}
+      tree: ${{ steps.plan.outputs.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: baseline.json
-          sparse-checkout-cone-mode: false
-      - name: Python versions from baseline.json
-        id: baseline
-        run: |
-          python3 - <<'PY'
-          import json, os
-          with open("baseline.json", encoding="utf-8") as source:
-              baseline = json.load(source)
-          versions = baseline["python"]
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("python=" + json.dumps(versions) + "\n")
-              output.write("newest=" + versions[-1] + "\n")
-          PY
+          # the base and head of the change, for git diff
+          fetch-depth: 0
+      - name: Select the jobs from the changed files
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+        run: python3 scripts/ci_plan.py plan --event "$EVENT" "$BASE" "$HEAD"
 
   engine-gate:
     name: Engine candidate gate
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.run).engine }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -70,7 +76,8 @@ jobs:
 
   ruff:
     name: Lint (ruff)
-    needs: setup
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.run).lint }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -79,7 +86,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ needs.setup.outputs.newest }}
+          python-version: ${{ needs.plan.outputs.newest }}
       - name: Install the development tools
         run: |
           python -m pip install --upgrade pip
@@ -88,7 +95,8 @@ jobs:
 
   mypy:
     name: Types (mypy)
-    needs: setup
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.run).types }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -97,7 +105,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ needs.setup.outputs.newest }}
+          python-version: ${{ needs.plan.outputs.newest }}
       - name: Install the development tools
         run: |
           python -m pip install --upgrade pip
@@ -106,13 +114,14 @@ jobs:
 
   tests:
     name: Unit tests (Python ${{ matrix.python }}, no engine)
-    needs: setup
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.run).unit }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        python: ${{ fromJSON(needs.setup.outputs.python) }}
+        python: ${{ fromJSON(needs.plan.outputs.python) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,7 +143,8 @@ jobs:
 
   repository:
     name: Repository, skills and cases
-    needs: setup
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.run).repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -143,7 +153,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ needs.setup.outputs.newest }}
+          python-version: ${{ needs.plan.outputs.newest }}
       - name: Links, file sizes, paths, secrets, JSON, baseline, pins and language pairs
         run: python scripts/check_repo.py
       - name: Install the kit without the engine
@@ -161,7 +171,8 @@ jobs:
 
   package:
     name: Build and install the package
-    needs: setup
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.run).package }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -170,7 +181,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ needs.setup.outputs.newest }}
+          python-version: ${{ needs.plan.outputs.newest }}
       - name: Build the wheel and source archive
         run: |
           python -m pip install --upgrade pip
@@ -220,43 +231,39 @@ jobs:
           retention-days: 7
 
   engine:
-    # Required check: keep this name. The job always runs; the gate decides its steps. An ordinary pull request
-    # tests Engine main (a development check); a change to the verified engine or catalog in baseline.json tests the
-    # published release it names.
-    name: Engine checks (published os-optics)
-    needs: [setup, package, engine-gate]
+    # The one Engine every Engine job installs. An ordinary change tests a wheel built once here from Engine main
+    # (a development check); a change to the verified engine or catalog in baseline.json tests the published release
+    # it names, which each job installs from PyPI and compares with the SHA-256 the gate resolved.
+    name: Engine under test
+    needs: [plan, engine-gate]
+    if: ${{ fromJSON(needs.plan.outputs.run).engine }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      contents: read
-      # Read this repository's artifacts: a tree already verified in full is not verified again.
-      actions: read
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.select.outputs.version }}
+      sha256: ${{ steps.select.outputs.sha256 }}
+      wheel: ${{ steps.select.outputs.wheel }}
+      commit: ${{ steps.select.outputs.commit }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ needs.setup.outputs.newest }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: JunLin615/os-optics
           ref: ${{ needs.engine-gate.outputs.source == 'main' && 'main' || format('v{0}', needs.engine-gate.outputs.version) }}
           path: paired-engine
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          name: dist
-          path: dist
+          python-version: ${{ needs.plan.outputs.newest }}
       - name: Select the Engine artifact for every coupled check
-        id: gate
+        id: select
         env:
           CANDIDATE: ${{ needs.engine-gate.outputs.engine_candidate }}
           VERSION: ${{ needs.engine-gate.outputs.version }}
           SOURCE: ${{ needs.engine-gate.outputs.source }}
           PUBLISHED_SHA256: ${{ needs.engine-gate.outputs.sha256 }}
         run: |
+          commit=$(git -C paired-engine rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
           if [[ "$SOURCE" == main ]]; then
             python -m pip install build
             python -m build --wheel --outdir "$RUNNER_TEMP/engine-wheel" paired-engine
@@ -266,103 +273,224 @@ jobs:
             filename=${wheel##*/}
             version=${filename#os_optics-}
             echo "version=${version%%-*}" >> "$GITHUB_OUTPUT"
-            echo "wheel=$wheel" >> "$GITHUB_OUTPUT"
+            echo "wheel=$filename" >> "$GITHUB_OUTPUT"
             echo "sha256=$(sha256sum "$wheel" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-            echo "Engine main at $(git -C paired-engine rev-parse HEAD), wheel $filename" >> "$GITHUB_STEP_SUMMARY"
+            echo "Engine main at $commit, wheel $filename" >> "$GITHUB_STEP_SUMMARY"
           else
             test "$CANDIDATE" = present
             echo "version=$VERSION" >> "$GITHUB_OUTPUT"
             echo "sha256=$PUBLISHED_SHA256" >> "$GITHUB_OUTPUT"
+            echo "Published os-optics $VERSION (tag v$VERSION at $commit) from PyPI" >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Share the wheel with the Engine jobs
+        if: ${{ steps.select.outputs.wheel != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-wheel
+          path: ${{ runner.temp }}/engine-wheel/${{ steps.select.outputs.wheel }}
+          if-no-files-found: error
+          retention-days: 7
+
+  engine-tests:
+    # The whole test suite with the Engine installed and an empty catalog store (catalog tests skip themselves), in
+    # groups of similar measured duration (scripts/ci_plan.py, TEST_GROUPS); a change that reaches only some test
+    # files runs those.
+    name: Engine tests (group ${{ matrix.group }})
+    needs: [plan, engine]
+    if: ${{ fromJSON(needs.plan.outputs.run).tests }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.test_groups) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ needs.plan.outputs.newest }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ needs.engine.outputs.wheel != '' }}
+        with:
+          name: engine-wheel
+          path: ${{ runner.temp }}/engine-wheel
       - name: Chinese fonts for the figure tests
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
-      - name: Cases to verify
-        id: cases
+      - name: Test group ${{ matrix.group }} against the selected Engine
         env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          # A pull request verifies the cases it changes, or all of them; main and the merge queue verify all.
-          if [[ "$EVENT" == "pull_request" ]]; then
-            python scripts/changed_cases.py --event pull_request "$BASE" "$HEAD"
-          else
-            python scripts/changed_cases.py --event "$EVENT"
-          fi
-      - name: Tests and tools against the selected Engine and the pinned catalog
-        # The cases are verified once, by the "Verify cases" step.
-        env:
-          ENGINE: ${{ steps.gate.outputs.version }}
+          ENGINE: ${{ needs.engine.outputs.version }}
+          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+          WHEEL: ${{ needs.engine.outputs.wheel }}
+          GROUP: ${{ matrix.group }}
+          TEST_FILES: ${{ needs.plan.outputs.test_files }}
           # the fonts are installed above: a test that draws Chinese fails instead of skipping without one
           OS_OPTICS_KIT_REQUIRE_CJK_FONT: "1"
-          WHEEL: ${{ steps.gate.outputs.wheel }}
         run: |
           options=()
-          if [[ -n "$WHEEL" ]]; then options=(--engine-wheel "$WHEEL"); fi
-          python scripts/check_alignment.py --engine "$ENGINE" --out run-alignment --skip cases-verify "${options[@]}"
+          if [[ -n "$WHEEL" ]]; then
+            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
+          fi
+          # PYTEST_ADDOPTS reaches the runner's offline-tests check: --ignore every test file outside this group
+          PYTEST_ADDOPTS="$(python scripts/ci_plan.py pytest-args --group "$GROUP" --files "$TEST_FILES")"
+          export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --junitxml=$PWD/run-tests/tests.xml"
+          python scripts/check_alignment.py --engine "$ENGINE" --out run-tests --only offline-tests "${options[@]}"
       - name: Installed engine (version and wheel SHA-256)
-        id: installed
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         env:
-          ENGINE: ${{ steps.gate.outputs.version }}
-          ENGINE_SHA256: ${{ steps.gate.outputs.sha256 }}
-        # Fails (ENGINE_INSTALLED_MISMATCH) unless the environment holds the gate's version and artifact selected above.
+          ENGINE: ${{ needs.engine.outputs.version }}
+          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+        run: |
+          python scripts/engine_gate.py installed run-tests/report.json --expect "$ENGINE" --expect-sha256 "$ENGINE_SHA256"
+      - name: Preserve the report, logs and test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-tests-${{ matrix.group }}
+          path: |
+            run-tests/
+            !run-tests/.venv*/**
+            !run-tests/.catalog/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  engine-tools:
+    name: Engine tools and pinned catalog
+    needs: [plan, engine]
+    if: ${{ fromJSON(needs.plan.outputs.run).tools }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ needs.plan.outputs.newest }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ needs.engine.outputs.wheel != '' }}
+        with:
+          name: engine-wheel
+          path: ${{ runner.temp }}/engine-wheel
+      - name: Chinese fonts for the figure tests
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
+      - name: Tools against the selected Engine and the pinned catalog
+        # The test suite runs in "Engine tests" and the cases in "Verify cases".
+        env:
+          ENGINE: ${{ needs.engine.outputs.version }}
+          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+          WHEEL: ${{ needs.engine.outputs.wheel }}
+          OS_OPTICS_KIT_REQUIRE_CJK_FONT: "1"
+        run: |
+          options=()
+          if [[ -n "$WHEEL" ]]; then
+            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
+          fi
+          python scripts/check_alignment.py --engine "$ENGINE" --out run-alignment --skip offline-tests,cases-verify \
+            "${options[@]}"
+      - name: Installed engine (version and wheel SHA-256)
+        if: ${{ !cancelled() }}
+        env:
+          ENGINE: ${{ needs.engine.outputs.version }}
+          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
         run: |
           python scripts/engine_gate.py installed run-alignment/report.json --expect "$ENGINE" \
             --expect-sha256 "$ENGINE_SHA256"
-      - name: Browser and MP4 encoder test dependencies
-        id: testdeps
-        # Its own step, so the render, viewer and presentation tests and the presentation demo each have what they
-        # need even when an earlier test step fails.
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
-        run: |
-          run-alignment/.venv/bin/python -m pip install 'playwright>=1.50,<2' 'imageio-ffmpeg>=0.5,<1'
-          run-alignment/.venv/bin/python -c "from os_optics_kit.render_views import find_browser; assert find_browser(None), 'Chrome/Chromium is required'"
-      - name: Render with the selected Engine and Chrome
-        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
-        run: |
-          run-alignment/.venv/bin/python -m pytest tests/test_render_browser.py --basetemp=run-alignment/render-proof --junitxml=run-alignment/render-tests.xml
-      - name: Local viewer with the selected Engine and Chrome
-        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
+      - name: Preserve reports, logs and runs
+        id: artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-checks
+          path: |
+            run-alignment/
+            !run-alignment/.venv*/**
+            !run-alignment/.catalog/**
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Write job summary
+        if: ${{ !cancelled() }}
         env:
-          OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER: "1"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
         run: |
-          run-alignment/.venv/bin/python -m pytest tests/test_viewer_browser.py --basetemp=run-alignment/viewer-proof --junitxml=run-alignment/viewer-tests.xml
-      - name: Presentation with the selected Engine, Chrome and MP4 encoder
-        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
-        env:
-          # missing fonts, browser or media encoder fail these tests instead of skipping them
-          OS_OPTICS_KIT_REQUIRE_PRESENTATION: "1"
-        run: |
-          run-alignment/.venv/bin/python -m pytest tests/test_present.py tests/test_present_gallery.py             tests/test_present_compose.py tests/test_present_animate.py             --basetemp=run-alignment/present-proof --junitxml=run-alignment/present-tests.xml
+          python scripts/report_alignment.py run-alignment/report.json \
+            --summary "$GITHUB_STEP_SUMMARY" --run-url "$RUN_URL" --artifact-url "$ARTIFACT_URL"
+
+  engine-cases:
+    # A pull request verifies the cases it changes, or every case after a change cases verify depends on
+    # (scripts/changed_cases.py, EVERY_CASE); a push and a merge group select the same way from their own diff.
+    name: Verify cases
+    needs: [plan, engine]
+    if: ${{ fromJSON(needs.plan.outputs.run).cases }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # Read this repository's artifacts: a tree already verified in full is not verified again.
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ needs.plan.outputs.newest }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ needs.engine.outputs.wheel != '' }}
+        with:
+          name: engine-wheel
+          path: ${{ runner.temp }}/engine-wheel
       - name: Look for a full verification of this tree
         id: verified
-        if: >-
-          ${{ !cancelled() && steps.gate.outcome == 'success' && steps.cases.outcome == 'success'
-          && steps.gate.outputs.wheel == '' && github.event_name != 'pull_request' }}
+        if: ${{ needs.engine.outputs.wheel == '' && github.event_name != 'pull_request' && needs.plan.outputs.cases_all == 'true' }}
         # Fail safe: if this step breaks, nothing is accepted and every case is verified.
         continue-on-error: true
         env:
           # The only step that gets the token (actions: read); the case runs never see it.
           GITHUB_TOKEN: ${{ github.token }}
-          TREE: ${{ steps.cases.outputs.tree }}
+          TREE: ${{ needs.plan.outputs.tree }}
           REPOSITORY: ${{ github.repository }}
           REPOSITORY_ID: ${{ github.repository_id }}
         run: python scripts/verified_tree.py lookup --tree "$TREE" --repository "$REPOSITORY" --repository-id "$REPOSITORY_ID"
+      - name: Environment and pinned catalog with the selected Engine
+        id: setup
+        if: ${{ steps.verified.outputs.verified != 'true' }}
+        env:
+          ENGINE: ${{ needs.engine.outputs.version }}
+          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+          WHEEL: ${{ needs.engine.outputs.wheel }}
+        run: |
+          options=()
+          if [[ -n "$WHEEL" ]]; then
+            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
+          fi
+          python scripts/check_alignment.py --engine "$ENGINE" --out run-cases --setup-only "${options[@]}"
+      - name: Installed engine (version and wheel SHA-256)
+        id: installed
+        if: ${{ !cancelled() && steps.setup.outcome != 'skipped' }}
+        env:
+          ENGINE: ${{ needs.engine.outputs.version }}
+          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+        # Fails (ENGINE_INSTALLED_MISMATCH) unless the environment holds the version and artifact selected above.
+        run: |
+          python scripts/engine_gate.py installed run-cases/report.json --expect "$ENGINE" \
+            --expect-sha256 "$ENGINE_SHA256"
       - name: Verify cases
         id: verify
         # never on an environment that does not hold the engine the gate selected
-        if: >-
-          ${{ !cancelled() && steps.gate.outcome == 'success' && steps.cases.outcome == 'success'
-          && steps.installed.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.verified.outputs.verified == 'true' || steps.installed.outcome == 'success') }}
         env:
-          ALL: ${{ steps.cases.outputs.all }}
-          CASES: ${{ steps.cases.outputs.cases }}
+          ALL: ${{ needs.plan.outputs.cases_all }}
+          CASES: ${{ needs.plan.outputs.cases }}
           VERIFIED: ${{ steps.verified.outputs.verified }}
           VERIFIED_RUN_URL: ${{ steps.verified.outputs.run_url }}
-          OPENSCI_CATALOG_DIR: ${{ github.workspace }}/run-alignment/.catalog
+          OPENSCI_CATALOG_DIR: ${{ github.workspace }}/run-cases/.catalog
           OPENSCI_CATALOG_CHECK_INTERVAL: "0"
         run: |
           if [[ "$VERIFIED" == "true" ]]; then
@@ -381,36 +509,113 @@ jobs:
             fi
           fi
           status=0
-          run-alignment/.venv/bin/python -m os_optics_kit cases verify "${names[@]}" --jobs 4 \
-            --out run-alignment/cases > run-alignment/cases-verify.json || status=$?
+          run-cases/.venv/bin/python -m os_optics_kit cases verify "${names[@]}" --jobs 4 \
+            --out run-cases/cases > run-cases/cases-verify.json || status=$?
           # The summary also fails (exit 1) when the exit code is 0 but cases-verify.json is missing or not MATCH.
           summary=0
-          python scripts/verified_tree.py summary --selection "$selection" --verify run-alignment/cases-verify.json \
+          python scripts/verified_tree.py summary --selection "$selection" --verify run-cases/cases-verify.json \
             --exit "$status" || summary=$?
           if (( status == 0 )); then status=$summary; fi
           exit "$status"
       - name: Record the full verification of this tree
         id: record
         if: >-
-          ${{ !cancelled() && steps.verify.outcome == 'success' && steps.cases.outputs.all == 'true'
-          && steps.gate.outputs.wheel == '' && steps.verified.outputs.verified != 'true' }}
+          ${{ !cancelled() && steps.verify.outcome == 'success' && needs.plan.outputs.cases_all == 'true'
+          && needs.engine.outputs.wheel == '' && steps.verified.outputs.verified != 'true' }}
         env:
-          TREE: ${{ steps.cases.outputs.tree }}
+          TREE: ${{ needs.plan.outputs.tree }}
           EVENT: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          python scripts/verified_tree.py record --verify run-alignment/cases-verify.json \
-            --report run-alignment/report.json --tree "$TREE" --commit "$(git rev-parse HEAD)" --event "$EVENT" \
-            --run-id "$RUN_ID" --out run-alignment/verified-tree/verified-tree.json
+          python scripts/verified_tree.py record --verify run-cases/cases-verify.json \
+            --report run-cases/report.json --tree "$TREE" --commit "$(git rev-parse HEAD)" --event "$EVENT" \
+            --run-id "$RUN_ID" --out run-cases/verified-tree/verified-tree.json
       - name: Upload the verified-tree record
         if: ${{ !cancelled() && steps.record.outputs.recorded == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.record.outputs.name }}
-          path: run-alignment/verified-tree/verified-tree.json
+          path: run-cases/verified-tree/verified-tree.json
           if-no-files-found: error
           retention-days: 30
           overwrite: true
+      - name: Preserve the report, logs and case runs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-cases
+          path: |
+            run-cases/
+            !run-cases/.venv*/**
+            !run-cases/.catalog/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  engine-browser:
+    name: Browser, viewer and presentation
+    needs: [plan, engine]
+    if: ${{ fromJSON(needs.plan.outputs.run).browser }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ needs.plan.outputs.newest }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ needs.engine.outputs.wheel != '' }}
+        with:
+          name: engine-wheel
+          path: ${{ runner.temp }}/engine-wheel
+      - name: Chinese fonts for the figure tests
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
+      - name: Environment and pinned catalog with the selected Engine
+        env:
+          ENGINE: ${{ needs.engine.outputs.version }}
+          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+          WHEEL: ${{ needs.engine.outputs.wheel }}
+        run: |
+          options=()
+          if [[ -n "$WHEEL" ]]; then
+            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
+          fi
+          python scripts/check_alignment.py --engine "$ENGINE" --out run-alignment --setup-only "${options[@]}"
+      - name: Installed engine (version and wheel SHA-256)
+        env:
+          ENGINE: ${{ needs.engine.outputs.version }}
+          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+        run: |
+          python scripts/engine_gate.py installed run-alignment/report.json --expect "$ENGINE" \
+            --expect-sha256 "$ENGINE_SHA256"
+      - name: Browser and MP4 encoder test dependencies
+        id: testdeps
+        run: |
+          run-alignment/.venv/bin/python -m pip install 'playwright>=1.50,<2' 'imageio-ffmpeg>=0.5,<1'
+          run-alignment/.venv/bin/python -c "from os_optics_kit.render_views import find_browser; assert find_browser(None), 'Chrome/Chromium is required'"
+      # Each test step runs even when an earlier one fails.
+      - name: Render with the selected Engine and Chrome
+        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
+        run: |
+          run-alignment/.venv/bin/python -m pytest tests/test_render_browser.py --basetemp=run-alignment/render-proof --junitxml=run-alignment/render-tests.xml
+      - name: Local viewer with the selected Engine and Chrome
+        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
+        env:
+          OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER: "1"
+        run: |
+          run-alignment/.venv/bin/python -m pytest tests/test_viewer_browser.py --basetemp=run-alignment/viewer-proof --junitxml=run-alignment/viewer-tests.xml
+      - name: Presentation with the selected Engine, Chrome and MP4 encoder
+        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
+        env:
+          # missing fonts, browser or media encoder fail these tests instead of skipping them
+          OS_OPTICS_KIT_REQUIRE_PRESENTATION: "1"
+        run: |
+          run-alignment/.venv/bin/python -m pytest tests/test_present.py tests/test_present_gallery.py \
+            tests/test_present_compose.py tests/test_present_animate.py \
+            --basetemp=run-alignment/present-proof --junitxml=run-alignment/present-tests.xml
       - name: Presentation demo from the beam-expander case (review artifact)
         if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
         env:
@@ -437,18 +642,17 @@ jobs:
           "$kit" present bundle talk --out talk-bundle.zip
           rm -rf results talk/.cache talk-zh-4k/.cache
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         with:
           name: presentation-demo
           path: run-alignment/presentation-demo/
           if-no-files-found: warn
           retention-days: 14
-      - name: Preserve reports, logs and runs
-        id: artifact
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+      - name: Preserve the test reports and proofs
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: engine-checks
+          name: engine-browser
           path: |
             run-alignment/
             !run-alignment/.venv*/**
@@ -456,22 +660,46 @@ jobs:
             !run-alignment/presentation-demo/**
           if-no-files-found: warn
           retention-days: 14
+
+  engine-dist:
+    name: Kit distributions with the selected Engine
+    needs: [plan, package, engine]
+    if: ${{ fromJSON(needs.plan.outputs.run).dist }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/check_prescription_dist.py
+          sparse-checkout-cone-mode: false
+      # the fixtures of the very Engine commit the selected wheel or release was built from
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JunLin615/os-optics
+          ref: ${{ needs.engine.outputs.commit }}
+          path: paired-engine
+          persist-credentials: false
+          sparse-checkout: tests/fixtures
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ needs.plan.outputs.newest }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ needs.engine.outputs.wheel != '' }}
+        with:
+          name: engine-wheel
+          path: ${{ runner.temp }}/engine-wheel
       - name: Install both Kit distributions and trace all three prescription formats
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         env:
-          WHEEL: ${{ steps.gate.outputs.wheel }}
+          WHEEL: ${{ needs.engine.outputs.wheel }}
         run: |
           options=()
-          if [[ -n "$WHEEL" ]]; then options=(--engine-wheel "$WHEEL"); fi
+          if [[ -n "$WHEEL" ]]; then options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL"); fi
           python scripts/check_prescription_dist.py --dist dist --fixtures paired-engine/tests/fixtures "${options[@]}"
-      - name: Write job summary
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
-        env:
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
-        run: |
-          python scripts/report_alignment.py run-alignment/report.json \
-            --summary "$GITHUB_STEP_SUMMARY" --run-url "$RUN_URL" --artifact-url "$ARTIFACT_URL"
 
   development-mains:
     # Development alignment, GitHub main to main. The Kit tree under test (the pull-request merge commit; main on a
@@ -479,8 +707,11 @@ jobs:
     # installed together into one new environment, which runs the complete lens starting-point workflow example.
     # Independent of the engine gate, PyPI releases, tags, the deployed catalog service and the website: no step
     # reads baseline.json's engine selection, installs an OpenSci package from an index or reaches a catalog service.
+    # Selected for the lens starting-point interface (scripts/ci_plan.py, MAINS_INPUTS and the Kit modules its commands
+    # import); when selected, "CI result" requires it.
     name: Development mains (Kit, Engine and Lens built from source)
-    needs: setup
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.run).mains }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -507,7 +738,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ needs.setup.outputs.newest }}
+          python-version: ${{ needs.plan.outputs.newest }}
       - name: Build the Kit, Engine and Lens wheels from their checkouts
         run: |
           python -m pip install build
@@ -593,3 +824,27 @@ jobs:
           path: run-mains/
           if-no-files-found: warn
           retention-days: 14
+
+  result:
+    # The one required check of this workflow: it accepts the run only when "Plan checks" succeeded and every job the
+    # plan selected succeeded (scripts/ci_plan.py result). always(): a failed, skipped or cancelled job, or a cancelled
+    # run, still reaches this job and fails it instead of skipping it.
+    name: CI result
+    if: ${{ always() }}
+    needs: [plan, engine-gate, ruff, mypy, tests, repository, package, engine, engine-tests, engine-tools, engine-cases,
+            engine-browser, engine-dist, development-mains]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci_plan.py
+            scripts/changed_cases.py
+          sparse-checkout-cone-mode: false
+      - name: Every selected job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RUN: ${{ needs.plan.outputs.run }}
+        run: python3 scripts/ci_plan.py result

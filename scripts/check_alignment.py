@@ -6,6 +6,7 @@ python scripts/check_alignment.py --engine-wheel os_optics-X.Y.Z-py3-none-any.wh
     --out run-local
 python scripts/check_alignment.py --kit-wheel dist/os_optics_kit-0.4.0-py3-none-any.whl --out run-kit-wheel
 python scripts/check_alignment.py --optional all --out run-alignment-full
+python scripts/check_alignment.py --setup-only --out run-setup
 
 The engine comes from PyPI (the verified version in baseline.json, an exact version, or latest) or from a local wheel;
 the kit comes from this checkout or from a built wheel. The catalog snapshot is synchronized by release from the
@@ -351,7 +352,8 @@ IDENTITY = (
 
 class AlignmentCheck:
     def __init__(self, root, out, engine=None, *, engine_wheel=None, engine_sha256=None, kit_wheel=None,
-                 catalog_file=None, catalog_release=None, catalog_sha256=None, optional=(), only=(), skip=()):
+                 catalog_file=None, catalog_release=None, catalog_sha256=None, optional=(), only=(), skip=(),
+                 setup_only=False):
         self.root = Path(root).resolve()
         self.out = Path(out).resolve()
         # Never overwrite earlier evidence or environments.
@@ -371,6 +373,8 @@ class AlignmentCheck:
         self.catalog_release = catalog_release
         self.catalog_sha256 = catalog_sha256
         self.optional, self.only, self.skip_names = list(optional or ()), list(only or ()), list(skip or ())
+        # Prepare the default environment and the catalog for commands run afterwards; run no check.
+        self.setup_only = bool(setup_only)
         self.report = {
             "schema_version": 1, "baseline_version": None,
             "requested_version": engine or "baseline", "candidate_version": None,
@@ -383,7 +387,8 @@ class AlignmentCheck:
                                "file": str(self.catalog_file) if self.catalog_file else None,
                                "release_requested": catalog_release},
             "optional_checks": {"requested": self.optional, "selected": [], "not_selected": []},
-            "selection": {"only": self.only, "skip": self.skip_names, "left_out": []},
+            "selection": {"only": self.only, "skip": self.skip_names, "setup_only": self.setup_only,
+                          "left_out": []},
             "artifact_directory": str(self.out),
         }
         self.rows = {}
@@ -725,7 +730,11 @@ class AlignmentCheck:
             self.record("check-definitions", "setup", "FAIL", [], error=f"{type(exc).__name__}: {exc}")
             return
         try:
-            selected = select_checks(definitions["checks"], self.optional, self.only, self.skip_names)
+            if self.setup_only and (self.optional or self.only or self.skip_names):
+                raise ValueError("--setup-only runs no check; it cannot be combined with --optional, --only or "
+                                 "--skip")
+            selected = set() if self.setup_only else select_checks(definitions["checks"], self.optional,
+                                                                   self.only, self.skip_names)
         except ValueError as exc:
             self.record("check-selection", "setup", "FAIL", [], error=str(exc))
             return
@@ -734,13 +743,18 @@ class AlignmentCheck:
             selected=[check["name"] for check in checks if check["optional"]],
             not_selected=[check["name"] for check in definitions["checks"]
                           if check["optional"] and check["name"] not in selected])
-        if self.only or self.skip_names:
+        if self.only or self.skip_names or self.setup_only:
             self.report["selection"]["left_out"] = [check["name"] for check in definitions["checks"]
                                                     if not check["optional"] and check["name"] not in selected]
         if not self._artifacts(self.report["requested_version"]):
             return
         blocker = self._default_environment(definitions["default_requirements"])
         default = None if blocker else self.environments[None]
+        if self.setup_only:
+            if not blocker:
+                # Prepared as for a check that needs the catalog; a failed row fails the report.
+                self.catalog(default["python"], baseline)
+            return
         runs = self.out / "runs"
         for check in checks:
             needed = [self.rows[name] for name in check["needs"] if self.rows[name]["status"] != "PASS"]
@@ -836,6 +850,8 @@ def main(argv=None):
                         help="Run only these checks and the checks they need (repeatable)")
     parser.add_argument("--skip", action="append", default=[], metavar="NAME[,NAME]",
                         help="Leave out these checks and the checks that need them (repeatable)")
+    parser.add_argument("--setup-only", action="store_true",
+                        help="Run no check: only create the environment and prepare the catalog for later commands")
     parser.add_argument("--out", type=Path, default=Path("run-alignment"),
                         help="New directory for reports, logs and runs")
     args = parser.parse_args(argv)
@@ -853,12 +869,14 @@ def main(argv=None):
                                             or not SHA256.fullmatch(args.catalog_sha256)):
         parser.error("--catalog-sha256 needs --catalog-file or --catalog-release and 64 lower-case hexadecimal "
                      "characters")
+    if args.setup_only and (args.only or args.skip or args.optional):
+        parser.error("--setup-only cannot be combined with --only, --skip or --optional")
     try:
         report = AlignmentCheck(ROOT, args.out, args.engine, engine_wheel=args.engine_wheel,
                                 engine_sha256=args.engine_sha256, kit_wheel=args.kit_wheel,
                                 catalog_file=args.catalog_file, catalog_release=args.catalog_release,
                                 catalog_sha256=args.catalog_sha256, optional=args.optional, only=args.only,
-                                skip=args.skip).run()
+                                skip=args.skip, setup_only=args.setup_only).run()
     except OSError as exc:
         parser.exit(1, f"Cannot create a fresh output directory: {exc}\n")
     print(json.dumps({"status": report["status"], "baseline_version": report["baseline_version"],

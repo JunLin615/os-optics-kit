@@ -400,6 +400,18 @@ class AlignmentReportingTests(unittest.TestCase):
         self.assertIn("| Kit | 0.1.0 from source checkout |", render_summary(read_back(source)))
         self.assertIn("--out run-alignment\n```", render_summary(read_back(source)))
 
+    def test_setup_only_report_says_no_check_ran_and_reproduces_the_flag(self):
+        prepared = report()
+        prepared["checks"][0]["name"] = "catalog-identity"
+        prepared.update(selection={"only": [], "skip": [], "setup_only": True, "left_out": ["kit-cli"]},
+                        optional_checks={"requested": [], "selected": [], "not_selected": ["topic"]})
+        summary = render_summary(read_back(prepared))
+        self.assertIn("## Engine alignment setup: PASS", summary)
+        self.assertIn("no check from alignment-checks.json ran", summary)
+        self.assertNotIn("left out by --only/--skip", summary)
+        self.assertNotIn("Optional checks not selected", summary)
+        self.assertIn("--setup-only\n```", summary)
+
     def test_new_report_fields_do_not_change_the_fingerprint(self):
         original = report("0.8.0", failed=True)
         extended = deepcopy(original)

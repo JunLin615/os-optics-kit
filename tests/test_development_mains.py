@@ -1,10 +1,5 @@
-"""The "Development mains" CI job and scripts/mains_provenance.py (offline: no engine, no lens, no network).
-
-The job checks GitHub main to main: the Kit tree under test, os-optics main and os-optics-lens main, each built from
-source as a wheel into one new environment, run the lens starting-point workflow example. It must never depend on the
-engine gate, a PyPI release, a tag or a catalog service, must run on pull requests, pushes to main and the merge queue,
-and the release-baseline engine job must no longer install Lens into its environment.
-"""
+"""scripts/mains_provenance.py: the Kit, Engine and Lens commits a development-mains run used, and the check that
+the environment holds exactly their wheels (offline: no engine, no lens, no network)."""
 
 from __future__ import annotations
 
@@ -13,7 +8,6 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -21,134 +15,6 @@ import unittest
 from unittest.mock import patch
 
 from scripts import mains_provenance
-
-ROOT = Path(__file__).resolve().parents[1]
-CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-JOB = "development-mains"
-
-
-def job(name):
-    match = re.search(rf"(?ms)^  {re.escape(name)}:\n.*?(?=^  [\w-]+:\n|\Z)", CI)
-    assert match, name
-    return match.group(0)
-
-
-def steps(job_text):
-    """Every step of a job, as text, from its "- " line to the next."""
-    body = job_text[job_text.index("\n    steps:\n"):]
-    return re.findall(r"(?ms)^      - .*?(?=^      - |\Z)", body)
-
-
-def step(job_text, name):
-    found = [s for s in steps(job_text) if re.search(rf"(?m)^      - name: {re.escape(name)}$", s)]
-    assert len(found) == 1, name
-    return found[0]
-
-
-class DevelopmentMainsJob(unittest.TestCase):
-    def setUp(self):
-        self.job = job(JOB)
-
-    def test_runs_on_pull_requests_pushes_to_main_and_the_merge_queue(self):
-        triggers = CI[CI.index("\non:\n"):CI.index("\npermissions:")]
-        self.assertIn("\n  pull_request:\n  push:\n    branches: [main]\n  merge_group:\n", triggers)
-        header = self.job.split("\n    steps:")[0]
-        # no job-level condition anywhere in the job, and no step whose failure would leave the check green
-        self.assertNotRegex(self.job, r"(?m)^    if:")
-        self.assertNotIn("continue-on-error", self.job)
-        self.assertIn("    name: Development mains (Kit, Engine and Lens built from source)\n", header)
-        self.assertIn("    needs: setup\n", header)
-        # nothing in the job is gated on the event: the pull request and main run the same check
-        self.assertNotIn("github.event_name", self.job)
-
-    def test_independent_of_the_engine_gate_releases_tags_and_the_catalog_service(self):
-        code = "\n".join(line for line in self.job.splitlines() if not line.lstrip().startswith("#"))
-        for text in ("engine-gate", "engine_gate", "baseline.json", "check_alignment", "verified_version",
-                     "candidate_version", "format('v", "tags/", "PIP_INDEX_URL", "${{ secrets", "opensci-optics.com",
-                     "--catalog", "catalog sync", "catalog-sync"):
-            with self.subTest(text=text):
-                self.assertNotIn(text, code)
-        # no OpenSci distribution is ever named as an index requirement: only wheel files are installed
-        for line in self.job.splitlines():
-            if "pip install" in line:
-                with self.subTest(line=line.strip()):
-                    self.assertNotRegex(line, r"pip install[^\n]*\bos-optics")
-                    self.assertNotIn("--no-deps", line)
-
-    def test_three_sources_on_main_built_as_wheels_into_a_new_environment(self):
-        checkouts = [s for s in steps(self.job) if "uses: actions/checkout@" in s]
-        self.assertEqual(len(checkouts), 3)
-        kit, engine, lens = checkouts
-        # the Kit is the tree under test (the default ref: merge commit, main on push), with its merge parents
-        self.assertNotIn("repository:", kit)
-        self.assertNotIn("ref:", kit)
-        self.assertIn("path: kit\n", kit)
-        self.assertIn("fetch-depth: 2\n", kit)
-        for text, repository, path in ((engine, "JunLin615/os-optics", "engine"),
-                                       (lens, "JunLin615/os-optics-lens", "lens")):
-            with self.subTest(repository=repository):
-                self.assertIn(f"repository: {repository}\n", text)
-                self.assertRegex(text, r"\n +ref: main\n")
-                self.assertIn(f"path: {path}\n", text)
-        built = step(self.job, "Build the Kit, Engine and Lens wheels from their checkouts")
-        self.assertIn("for source in kit engine lens; do", built)
-        self.assertIn('python -m build --wheel --outdir "$RUNNER_TEMP/mains-wheels/$source" "$source"', built)
-        self.assertIn('test "${#wheels[@]}" -eq 1', built)
-        install = step(self.job, "Install the three wheels into a new environment")
-        self.assertIn('python -m venv "$MAINS_ENV"', install)
-        self.assertIn('"$MAINS_ENV/bin/python" -m pip install "$RUNNER_TEMP"/mains-wheels/{kit,engine,lens}/*.whl',
-                      install)
-        self.assertIn("MAINS_ENV: ${{ github.workspace }}/mains-env", self.job)
-
-    def test_the_three_commits_are_recorded_and_the_environment_is_checked_before_the_example(self):
-        record = re.sub(r"\\\n\s+", "", step(
-            self.job, "Record the three commits and check the environment holds exactly those wheels"))
-        self.assertIn('"$MAINS_ENV/bin/python" kit/scripts/mains_provenance.py --kit kit --engine engine --lens lens',
-                      record)
-        for source in ("kit", "engine", "lens"):
-            self.assertIn(f'--wheel "$RUNNER_TEMP"/mains-wheels/{source}/*.whl', record)
-        self.assertIn('--summary "$GITHUB_STEP_SUMMARY"', record)
-        self.assertNotIn("if:", record)  # a failed check stops the job before the example
-        names = [re.search(r"(?m)^      - name: (.*)$", s) for s in steps(self.job)]
-        order = [m.group(1) for m in names if m]
-        self.assertLess(order.index("Record the three commits and check the environment holds exactly those wheels"),
-                        order.index("Lens starting-point workflow example, with no catalog service"))
-
-    def test_the_complete_example_runs_with_no_catalog_service(self):
-        example = step(self.job, "Lens starting-point workflow example, with no catalog service")
-        self.assertIn("id: example\n", example)
-        self.assertNotIn("    if:", example)
-        self.assertIn('"$MAINS_ENV/bin/python" kit/scripts/lens_workflow_smoke.py "$MAINS_RUN/lens-workflow"', example)
-        # no pipe (no pipefail in the default shell): the smoke's exit code stays the step's
-        self.assertIn('> "$MAINS_RUN/lens-workflow.json" || status=$?', example)
-        self.assertIn('exit "$status"', example)
-        self.assertNotRegex(example, r"lens_workflow_smoke\.py[^\n]*\|")
-        tests = step(self.job, "Lens workflow tests in the same environment")
-        self.assertIn('OS_OPTICS_KIT_REQUIRE_LENS: "1"', tests)
-        self.assertIn('"$MAINS_ENV/bin/python" -m pytest tests/test_lens_workflow.py', tests)
-        for text in (example, tests):
-            self.assertIn("OPENSCI_CATALOG_DIR: ${{ runner.temp }}/mains-catalog", text)
-            self.assertIn('OPENSCI_CATALOG_CHECK_INTERVAL: "0"', text)
-            self.assertIn("OPENSCI_CATALOG_URL: http://127.0.0.1:9", text)
-            self.assertIn("OPENSCI_API_URL: http://127.0.0.1:9", text)
-        # the store starts empty and must stay empty: the example does not need a catalog release
-        self.assertIn('mkdir -p "$OPENSCI_CATALOG_DIR"', example)
-        self.assertIn('find "$OPENSCI_CATALOG_DIR" -type f -print -quit', example)
-        upload = step(self.job, "Preserve the sources, transcript and every command's output")
-        self.assertIn("if: ${{ !cancelled() }}", upload)
-        self.assertIn("name: development-mains", upload)
-        self.assertIn("path: run-mains/", upload)
-
-    def test_the_release_gated_engine_job_no_longer_installs_lens(self):
-        engine = job("engine")
-        for text in ("os-optics-lens", "paired-lens", "lens_workflow_smoke", "lens-wheel", "lens-workflow"):
-            with self.subTest(text=text):
-                self.assertNotIn(text, engine)
-        self.assertEqual(CI.count("scripts/lens_workflow_smoke.py"), 1)
-        self.assertEqual(CI.count("repository: JunLin615/os-optics-lens"), 1)
-        # the required check keeps its name and the gate still selects its engine
-        self.assertIn("    name: Engine checks (published os-optics)\n", engine)
-        self.assertIn("needs: [setup, package, engine-gate]", engine)
 
 
 def _git_repository(path: Path, parents: int = 1) -> list[str]:

@@ -122,8 +122,9 @@ def kit_text(source, version):
 
 
 def render_summary(report, run_url="", artifact_url=""):
+    selection = report.get("selection") or {}
     lines = [
-        "## Engine alignment: " + report["status"],
+        "## Engine alignment" + (" setup" if selection.get("setup_only") else "") + ": " + report["status"],
         "",
         "| Version | Value |",
         "| --- | --- |",
@@ -165,12 +166,16 @@ def render_summary(report, run_url="", artifact_url=""):
         lines.append("| " + " | ".join(cell(value) for value in (
             check["name"], check["category"], status, check.get("exit_code"))) + " |")
     optional = (report.get("optional_checks") or {}).get("not_selected") or []
-    if optional:
-        lines += ["", "Optional checks not selected (`--optional NAME` or `--optional all`): "
-                  + cell(", ".join(optional))]
-    left_out = (report.get("selection") or {}).get("left_out") or []
-    if left_out:
-        lines += ["", "Default checks left out by --only/--skip: " + cell(", ".join(left_out))]
+    left_out = selection.get("left_out") or []
+    if selection.get("setup_only"):
+        lines += ["", "Setup only (--setup-only): the environment and the catalog were prepared; no check from "
+                  "alignment-checks.json ran."]
+    else:
+        if optional:
+            lines += ["", "Optional checks not selected (`--optional NAME` or `--optional all`): "
+                      + cell(", ".join(optional))]
+        if left_out:
+            lines += ["", "Default checks left out by --only/--skip: " + cell(", ".join(left_out))]
 
     for check in failed_checks(report):
         lines += ["", "### Failed check: " + cell(check["name"]), ""]
@@ -209,8 +214,10 @@ def render_summary(report, run_url="", artifact_url=""):
     for name in (report.get("optional_checks") or {}).get("requested") or []:
         reproduction += ["--optional", name]
     for option in ("only", "skip"):
-        for name in (report.get("selection") or {}).get(option) or []:
+        for name in selection.get(option) or []:
             reproduction += ["--" + option, name]
+    if selection.get("setup_only"):
+        reproduction.append("--setup-only")
     lines += ["", "### Reproduce", "", code_block(shlex.join(reproduction)), ""]
     return "\n".join(lines)
 

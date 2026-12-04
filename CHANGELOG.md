@@ -9,6 +9,11 @@ that are not in a release yet come first, under "Unreleased".
 
 - The DCO sign-off requirement is removed (repository owner's decision): commits need no `Signed-off-by` line, the
   CI check and `scripts/check_dco.py` are gone, and `contrib case` and `contrib tool` no longer sign off their patch.
+- CI selects its jobs from the changed files (`scripts/ci_plan.py`): ordinary prose runs no job, and the single
+  Engine job is split into an Engine build shared as one wheel, about three test groups, the tools and catalog
+  checks, case verification, the browser and presentation tests and the distribution installs. "CI result"
+  accepts a run only when every selected job succeeded. `scripts/check_alignment.py --setup-only` prepares the
+  environment and catalog without running a check.
 
 ## 0.6.0
 

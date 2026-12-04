@@ -31,10 +31,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # the base and head of a pull request, for git diff
+          fetch-depth: 0
+      # The job always runs, so its required check always reports. A pull request that changes no file of this
+      # language skips the analysis (scripts/ci_plan.py codeql); a push to main and the weekly run always analyze.
+      - name: Does this change hold ${{ matrix.language }} code?
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          LANGUAGE: ${{ matrix.language }}
+        run: python3 scripts/ci_plan.py codeql --language "$LANGUAGE" --event "$EVENT" "$BASE" "$HEAD"
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: ${{ steps.select.outputs.analyze == 'true' }}
         with:
           languages: ${{ matrix.language }}
           build-mode: none
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: ${{ steps.select.outputs.analyze == 'true' }}
         with:
           category: /language:${{ matrix.language }}
