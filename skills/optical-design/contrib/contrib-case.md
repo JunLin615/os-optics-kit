@@ -40,7 +40,7 @@ One JSON object: `status` (`READY`, `PR_OPENED`, `INCOMPLETE`, `ERROR`), `bundle
 
 - `case/`: `project.json` (engine-normalized), `CASE.md`, both READMEs, `expected.json`, `images.json`,
   `images/` (iso, plus section for a lens)
-- `0001-feat-cases-add-NAME.patch`: one signed-off commit (case, `cases.json`, README case tables)
+- `0001-feat-cases-add-NAME.patch`: one commit (case, `cases.json`, README case tables)
 - `PR_BODY.md`, `bundle.json`
 
 Exit 0 ready, 1 run not completed or a view not rendered (`INCOMPLETE`), 4 refusal (`error`).

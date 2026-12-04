@@ -40,7 +40,7 @@ without the engine, test count and result, skills index), `warnings`, `next_step
 The bundle mirrors the repository under `tool/`: `tools/os_optics_kit/MODULE.py`,
 `skills/optical-design/tools/NAME.md` (from `templates/reference.md`), the route line in
 `skills/optical-design/contributed.md` (a full page links a new contributed-2.md, ...; each changed page is
-bundled), `tests/test_MODULE.py`; plus `0001-feat-tools-add-the-COMMAND-command.patch` (one signed-off commit that
+bundled), `tests/test_MODULE.py`; plus `0001-feat-tools-add-the-COMMAND-command.patch` (one commit that
 also registers the command in `cli.py` and regenerates `skills.json` and the install history), `PR_BODY.md`,
 `bundle.json`. The kit stays one skill: no second SKILL.md.
 

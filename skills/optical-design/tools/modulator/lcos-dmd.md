@@ -14,9 +14,19 @@ Worked case: `os-optics-kit cases copy dmd-diffraction-orders --dest .`.
 ## LCOS phase modulator with a known response
 
 Engine + kit. A template's LINEAR response, a catalog product (`--sku`) or a response you state yourself (a
-`TabulatedPhaseResponseV1` TABLE from a datasheet or measurement, `--response FILE`, or a `ModulatorModelV1`,
-`--model`) is all the engine needs to quantize levels, place the device and analyze the run. Worked case:
+`TabulatedPhaseResponseV1` TABLE from a datasheet or measurement, or a `ModulatorModelV1`, `--model`) is all the
+engine needs to quantize levels, place the device and analyze the run. Worked case:
 `os-optics-kit cases copy slm-vortex-fourier --dest .`.
+
+A measured TABLE file is placed with a profile as the device's response (format, run, check, other devices:
+`tools/modulator/measured-table.md`):
+
+```
+os-optics-kit modulator place base.json --instance-id SLM --profile lcos-phase-1920x1200-8um --pattern vortex --charge 5 --response measured_table.json --wavelength-nm 532 --out project.json
+```
+
+The engine reads `LEVELS` through the placed model's response; levels quantized through another are refused
+(`RESPONSE_NOT_IN_MODEL`).
 
 ## LCOS from liquid-crystal cell physics (optional)
 
@@ -33,8 +43,8 @@ library computes the response; the kit and engine use it as above:
 The handoff tables are for normal incidence on the modulated axis; oblique-incidence and full Jones results stay
 inside os-optics-lc and do not enter a Project run.
 
-Install os-optics-lc beside os-optics, for example from its source repository
-(`python -m pip install "os-optics-lc @ git+https://github.com/JunLin615/os-optics-lc"`). Its guide, with the cell
+Install os-optics-lc beside os-optics from PyPI
+(`python -m pip install os-optics-lc`). Its guide, with the cell
 inputs and the handoff conventions:
 https://github.com/JunLin615/os-optics-lc#using-with-os-optics
 

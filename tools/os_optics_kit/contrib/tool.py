@@ -645,7 +645,6 @@ def contribute_tool(args) -> dict:
                 f"[x] reference page `{page_rel}`: front matter and sections complete, within 900 tokens, "
                 f"listed in `{listed_in or COMMANDS_PAGE}`; no second `SKILL.md`",
                 "[x] generated tests pass",
-                "[x] commit signed off (DCO)" if repo else "[ ] commit signed off (DCO): no patch in this bundle",
             ]),
             kit_version=C.kit_version_of(clone.path),
         )

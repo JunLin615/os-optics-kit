@@ -825,7 +825,7 @@ def contribute_case(args) -> dict:
 
         baseline = C.read_baseline(repo)
         pr_body = case_pr_body(front, verified, baseline, entry, committed or [f"cases/{name}/{f}" for f in entry["files"]],
-                               patch is not None, index_note, images["images"])
+                               index_note, images["images"])
 
         # write the bundle
         if args.refresh:
@@ -984,7 +984,7 @@ def image_list(records: list[dict]) -> str:
 
 
 def case_pr_body(front: dict, verified: dict, baseline: dict | None, entry: dict, files: list[str],
-                 patched: bool, index_note: str | None, images: list[dict]) -> str:
+                 index_note: str | None, images: list[dict]) -> str:
     kit = _kit_baseline(baseline) or {}
     views = [r for r in images if r.get("kind") == taxonomy.SYSTEM_VIEW_KIND]
     checklist = [
@@ -995,7 +995,6 @@ def case_pr_body(front: dict, verified: dict, baseline: dict | None, entry: dict
         f"and {len(images) - len(views)} figures, recorded in `images.json`, each within 400 KiB",
         "[x] `README.md` and `README.zh-CN.md` link each other and show the recorded images in order",
         "[x] no run directories, GLB files or bulk outputs",
-        "[x] commit signed off (DCO)" if patched else "[ ] commit signed off (DCO): no patch in this bundle",
         f"[x] {index_note}" if index_note else
         "[ ] `cases.json` and the README case tables: the entry is in bundle.json; in a kit checkout run "
         "`os-optics-kit cases index --write` and `python scripts/case_tables.py --write`",

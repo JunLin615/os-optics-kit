@@ -210,7 +210,7 @@ class CaseFlowTests(unittest.TestCase):
         self.assertEqual(tables.returncode, 0, tables.stdout + tables.stderr)
         self.assertIn("cases/ideal-expander", (applied / "README.md").read_text(encoding="utf-8"))
         self.assertIn("README case tables regenerated", pr_body)
-        self.assertIn("Signed-off-by: Kit Contributor <contributor@example.com>", git("log", "-1", cwd=applied))
+        self.assertNotIn("Signed-off-by", git("log", "-1", cwd=applied))
 
         # the agent edits the prose; --refresh re-verifies and rebuilds the patch with it
         case_md = case_dir / "CASE.md"

@@ -15,7 +15,7 @@
 python -m pip install "os-optics[protected]" "os-optics-kit[plot]"
 ```
 
-os-optics-kit 0.6.x 需要 `os-optics>=0.15,<0.16`；下文数值来自 os-optics 0.14.0，涉及目录元件的设计采用
+os-optics-kit 0.6.x 需要 `os-optics>=0.15,<0.16`；下文数值来自 os-optics 0.15.0，涉及目录元件的设计采用
 目录版本 `2026-10-28.1`。每一节先用 `os-optics-kit cases copy NAME --dest .` 复制一个案例，再在案例
 目录中运行命令。第 1–3 节使用目录元件，需要 `os-optics catalog sync`；第 4、5 节使用无需目录的理想
 元件。每次新运行仍应读取其实际标识与目标判定：引擎或目录改变时，目录内容和结果标识可能不同。
@@ -258,7 +258,7 @@ python workflow.py --out wf-synthetic --no-studies --mirror-tilt-local-y-mrad 1 
   各平面位置和两平面指向角 1000·atan(Δ / 300 mm)（mrad）。
 - **研究：** 0.25 mrad 的反射镜倾斜使光束在 `near` 上移动 0.05 mm（`PASS`），在 `far` 上移动 0.20 mm
   （`FAIL`），指向角 0.5 mrad；15 mrad 时光束到达远平面边缘（`INCOMPLETE_ENVELOPE`）；60 mrad 时光束未
-  到达远平面，该平面报告 `OBSERVATION_NOT_REACHED` 且没有数值，因此该样本为 `UNKNOWN`。单纯 0.15 mm 的
+  到达远平面，该平面报告 `OBSERVATION_NOT_REACHED` 且没有数值；其远平面目标判为 `UNMET`，该样本为 `FAIL`。单纯 0.15 mm 的
   光源偏移使两个平面上的位置同样偏移，指向角仍为 0。
 - **合成测量示例：** 第二条命令在 100–400 mm 处增加观测平面，取引擎给出的光束位置，叠加人为设定的残差
   和 0.05 mm 的人为相机零点，并在 `wf-synthetic/synthetic/synthetic_measurements.csv` 中把每一行标记为

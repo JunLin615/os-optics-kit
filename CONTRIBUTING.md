@@ -82,7 +82,7 @@ agent, are in [Contributing with an agent](docs/contributing-with-an-agent.md).
    os-optics-kit cases verify my-case     # for every case you added or changed
    ```
 
-4. Commit with a sign-off (`git commit -s`), push to your fork and open a pull request.
+4. Commit, push to your fork and open a pull request.
 
 For changes to `render` or `present` (presentation-grade figures; case images never use them), also install
 `python -m pip install -e ".[render]"` and Chrome/Chromium, then run `python -m pytest tests/test_render_browser.py`.
@@ -93,13 +93,6 @@ scheduled checks) does so for the font alone. These catalog-free tests check act
 pixels, camera matrices, labels and capture errors. They skip when optional dependencies are missing;
 the published-engine CI job runs them with those dependencies installed.
 
-## Sign-off (DCO)
-
-Every commit needs a `Signed-off-by:` line with your name and the email of the commit author. It certifies the
-[Developer Certificate of Origin](https://developercertificate.org/): you wrote the change or have the right to
-submit it under the project's license. `git commit -s` adds the line. To sign off commits you already made on a
-branch, run `git rebase --signoff main` and force-push the branch.
-
 ## What CI checks
 
 | Check | Runs on |
@@ -109,7 +102,6 @@ branch, run `git rebase --signoff main` and force-push the branch.
 | `scripts/check_repo.py`: Markdown links resolve, no file over 1 MiB and no image over 400 KiB, no run outputs, no machine-specific paths or secrets, JSON parses, `baseline.json` agrees with the package, English and Simplified Chinese pages come in pairs | every pull request |
 | `skills.json` and `cases.json` match the skill and the cases (`skills index --check` also validates every page, its links and its budget), and the README case tables match `cases.json` | every pull request |
 | Wheel and source build, `twine check`, contents check, clean `--no-deps` install and command smoke test | every pull request |
-| DCO sign-off of every commit | every pull request |
 | Full test suite, tool workflows, distribution installs and case verification against Engine `main`. A release-baseline update runs these checks against the published Engine. See [Engine alignment](docs/engine-alignment.md#in-ci). | every pull request, push to `main` and merge-queue run |
 | Development mains: the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment; records the three commit SHAs and runs the complete lens starting-point example and its tests with no catalog service, independent of the engine gate, PyPI and tags. See [Engine alignment](docs/engine-alignment.md#in-ci). | every pull request, push to `main` and merge-queue run |
 | Linux, Windows and macOS on every Python version, all cases, and the newest os-optics release as a candidate | weekly |

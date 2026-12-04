@@ -40,7 +40,7 @@ Development and release are separate tracks.
   snapshot of `baseline.json` (below). A development check never pins or downgrades a package to a published PyPI
   version to pass, and never takes the live online catalog as its acceptance baseline.
 - **Release**: the PyPI packages, the official website and the online catalog form their own coordinated release
-  and deployment track, run by the maintainers. `os-optics-lens` 0.1.0 is on PyPI as its own release; the Kit does
+  and deployment track, run by the maintainers. `os-optics-lens` is on PyPI as its own release; the Kit does
   not depend on it. The runner's PyPI modes (the verified engine, `--engine VERSION`, `--engine latest`), the
   release-baseline path of CI and the scheduled release candidate check published packages for that track; see
   [Merge features and publish a release](#merge-features-and-publish-a-release).

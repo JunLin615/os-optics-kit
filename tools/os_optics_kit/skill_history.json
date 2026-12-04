@@ -265,10 +265,12 @@
       "1d3a6dbd87d0cf60da2e4e007049dd1a4ece8c1b1748f1afb197feca549bda49"
     ],
     "contrib/contrib-case.md": [
+      "53a99f2ac7b642112266a49c1302bcebdccf5f451175f6da71c6f11af5472637",
       "c4b0a27a17f7f8dd6ee9fe766f8d29aadaca95e450b74ec9a97adaa6a0abe794"
     ],
     "contrib/contrib-tool.md": [
-      "57e20cb7afe8427b35ae9b76fe0b076681645df1f5e37c89dbe8dce5b4f3a6c9"
+      "57e20cb7afe8427b35ae9b76fe0b076681645df1f5e37c89dbe8dce5b4f3a6c9",
+      "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb"
     ],
     "contributed.md": [
       "c52fa6abc41a66fc92ea809dfede3d9f496d9e623a33fcbf48ac866bfb24e5bf"
@@ -280,6 +282,7 @@
       "bc7849376ae1870a94213384188cc05fa61ffb1b2d75f86b3808bb6df72dcb1a"
     ],
     "tools/edit.md": [
+      "288c738203d76831f6f8cca68fc2e6df0afe72624b6f1b0c25a1ab9860d25eac",
       "7832f403e1f4f55c2a58dc97a7c92ca8f55b7d266d239a45bc7c68b62185efea"
     ],
     "tools/fans.md": [
@@ -301,6 +304,7 @@
       "83e8cad7d8822e3ac3e688a977675c42584afaf788b85e1da681ec572eaf996a"
     ],
     "tools/image.md": [
+      "0410e7ad76dcacf2fb78524602a2ce37818acd8b68d39ab7cc16fd15fe4967c1",
       "11e3aff05edccc8bc5c1519a6ff5d539a7b9748904ab37490869a6ecbe06616d"
     ],
     "tools/import-prescription.md": [
@@ -311,16 +315,24 @@
     ],
     "tools/modulator.md": [
       "06ec67b764081917e17dc674bf5935f7c34c3f57466068af46b8bc2f40c114f1",
+      "be62412e4da3685c23976584989da3fe6b6c5d0fbaa8cb5a6c964f5cf3ba8a74",
       "defd3166e8df74c824f9bc4373a4e3b2846ea0488b226660fae2ba76a74c3af8"
     ],
     "tools/modulator/lcos-dmd.md": [
-      "a69130e3c0ac49d9dd4c4457cab8611b3d4579b7c0383b225c633cd69c24a7e7"
+      "2c549bf49c5aac7fc5a787dba9d4e915950da3cd4a9fd621a3d1ccd37c67b4b1",
+      "a69130e3c0ac49d9dd4c4457cab8611b3d4579b7c0383b225c633cd69c24a7e7",
+      "dea6a4609752eb45368a8730fd7bab93d4ad7949cfb1324dec7647145e8be094"
+    ],
+    "tools/modulator/measured-table.md": [
+      "757fbee761c2fa8914ea9ab46dcc0582130fdcf28f618e6527f89a433f1b3bad"
     ],
     "tools/mtf.md": [
-      "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155"
+      "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155",
+      "df57a775773f6d715d8f0f7eeeb70c33951825b79101b2b24bd2e3e8b709a69f"
     ],
     "tools/optimize.md": [
-      "4b6db714fb97039390671809ae14e1bcac7a3d40d2f792e0508433235ab9ba69"
+      "4b6db714fb97039390671809ae14e1bcac7a3d40d2f792e0508433235ab9ba69",
+      "90af57716e524b0a27d3ed8e14c870383e1bf1f826082633f5e8fbef8ceb9197"
     ],
     "tools/optimize/interpret.md": [
       "e4b82a4b8890b1a1c526d059929c891765d854e8ccd1b09c2a31ba3e69025624"
@@ -380,6 +392,7 @@
       "244d7702ddb6f3235495303e5c6401a763b51ac645e652167975ffcf72ddbb58"
     ],
     "workflows/lens-starting-point.md": [
+      "75162f782fa4d14de83664cacbb36cb3d796e0830ab1bbc28d9d67cb1c13422f",
       "8c4674cbc2c4fb84f9225eaa4798dcf20d35bd54b7807964802648094fb6bde9"
     ],
     "workflows/lens-starting-point/brief.md": [

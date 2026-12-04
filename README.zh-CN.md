@@ -19,7 +19,7 @@ Agent 技能 `optical-design`，任何编程 Agent 都可以加载：它的入�
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | 引擎源代码、测试、文档与社区讨论 |
 | [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | 本仓库：工具、案例、Agent 技能与贡献 |
 | [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | GitHub、PyPI | 已发表的镜头处方，作为镜头设计的初始结构（`python -m pip install os-optics-lens`）；见技能中的 `workflows/lens-starting-point.md` |
-| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub | 可选：LCOS 相位调制器的液晶盒物理，为 `os-optics-kit modulator` 计算响应表。一般的 SLM 任务不需要它，DMD 永远不用它。[选用哪个包](docs/zh-CN/modulator.md#选用哪个包) |
+| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub, PyPI | 可选：LCOS 相位调制器的液晶盒物理（`python -m pip install os-optics-lc`），为 `os-optics-kit modulator` 计算响应表。一般的 SLM 任务不需要它，DMD 永远不用它。[选用哪个包](docs/zh-CN/modulator.md#选用哪个包) |
 
 **[Agent 指南（英文）](AGENT_GUIDE.md) · [本地查看器](docs/zh-CN/viewer.md) · [设计研究](docs/zh-CN/workflows.md) · [变焦研究](docs/zh-CN/zoom.md) · [测量数据](docs/zh-CN/measurements.md) · [斜边 SFR](docs/zh-CN/sfr.md) · [演示材料](docs/zh-CN/presentation.md) · [外部工具](docs/zh-CN/interop.md) · [工作流程步骤（英文）](docs/workflow-recipes.md) · [参与贡献（英文）](CONTRIBUTING.md)**
 
@@ -82,7 +82,7 @@ os-optics-kit skills show tolerance compensation.md       # 参考页的子页�
 不一致，安装会被整体拒绝（`DEST_FILE_DIFFERS`），除非使用 `--force`；若 `optical-design/` 内某个待写入文件的路径
 上有符号链接，安装会被拒绝。
 
-套件 0.6.0 及更早版本为每个工具安装一个文件夹，并写入 `SKILLS_DIR/skills.json`。只有当这样的文件夹中每个文件都是
+套件 0.5.0 及更早版本为每个工具安装一个文件夹，并写入 `SKILLS_DIR/skills.json`。只有当这样的文件夹中每个文件都是
 套件发布且未被修改的文件时，`skills install` 才会删除它；旧的 `skills.json` 在它列出的文件夹都已不存在后删除；含有
 被修改或外来文件的文件夹整体保留并在输出中报告（`legacy_kept`）。在 `optical-design/` 内，套件不再提供的文件未被
 修改时删除，否则保留并报告。

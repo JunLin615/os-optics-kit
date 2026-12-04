@@ -55,7 +55,11 @@ pose is ``--position`` plus ``--quaternion``, or ``--face-beam``: the face turne
 direction, arriving ``--aoi-deg`` off the normal about the device's in-plane axis at ``--tilt-axis-deg`` from +X (on
 the generic DMD, ``--aoi-deg 24 --tilt-axis-deg 45`` sends the on light along the face normal). The pattern options
 generate the ``.npy`` beside the output Project and bind it (``FILE`` + SHA-256); ``uniform`` states a ``UNIFORM``
-value; without ``--pattern`` the device shows phase 0 / every mirror on. ``set-pattern`` changes the pattern of a
+value; without ``--pattern`` the device shows phase 0 / every mirror on. ``place`` and ``set-pattern`` refuse
+``--levels`` or a ``--response`` file without ``--pattern`` or beside ``uniform`` (``BAD_ARGUMENT``). The engine reads a ``LEVELS`` file through the
+placed model's own response, so ``place`` and ``set-pattern`` refuse one quantized through other level phases
+(``RESPONSE_NOT_IN_MODEL``); ``place --profile NAME --response FILE`` states FILE as the placed device's response in
+place of the template's. ``set-pattern`` changes the pattern of a
 placed device (engine ``set_value``). ``analyze`` runs the engine's ``results modulator`` analysis of a run and
 summarizes it: the power basis, incident and delivered power, the focal-plane peak and ring diameter, the strongest
 orders or the collected power. ``--max-order`` is one largest order for both axes or ``P,Q`` per axis (columns, rows):
@@ -64,7 +68,7 @@ axis by the orders it needs: orders along an axis of period P are lambda / (P pi
 ``--orders 8,1 --max-order 40,6``.
 
 Exit codes: 0 COMPLETED / EDITED, 2 INCOMPLETE (an analysis a budget stopped), 4 refused (``PROFILE_UNKNOWN``, ``PATTERN_KIND_UNSUPPORTED``, ``PARAMETER_MISSING``,
-``RESPONSE_NOT_AT_WAVELENGTH``, ``OUTPUT_EXISTS``, ``ENGINE_FEATURE_UNAVAILABLE``, ...).
+``RESPONSE_NOT_AT_WAVELENGTH``, ``RESPONSE_NOT_IN_MODEL``, ``OUTPUT_EXISTS``, ``ENGINE_FEATURE_UNAVAILABLE``, ...).
 
 Python: ``profiles(...)``, ``profile(NAME)``, ``generate(KIND, MODEL, **params)``, ``quantize(PHASE, RESPONSE)``,
 ``npy_bytes(ARRAY)``, ``png_bytes(ARRAY, CONTENT)``, ``pattern(KIND, OUT, ...)``; ``modulator_place.place(...)``,
@@ -855,7 +859,8 @@ def _pattern_options(parser) -> None:
     parser.add_argument("--focal-length-mm", type=float, help="lens focal length (> 0 focuses)")
     parser.add_argument("--wavelength-nm", type=float, help="lens design wavelength; response wavelength")
     parser.add_argument("--levels", type=int, help="quantize to N drive levels")
-    parser.add_argument("--response", help="LINEAR/TABLE response JSON file, or 'model' (the device's response)")
+    parser.add_argument("--response", help="LINEAR/TABLE response JSON file, or 'model' (the device's response); "
+                        "with place --profile, the file is the placed device's response")
     parser.add_argument("--wrap", choices=("2pi", "stroke", "none"), help="phase wrap (default 2pi)")
     parser.add_argument("--content", choices=CONTENTS, help="file content (default LEVELS when quantized)")
 
@@ -873,6 +878,14 @@ def _recipe_of(args) -> dict | None:
     from . import modulator_place as mp
 
     if args.pattern is None:
+        if args.levels is not None or args.response is not None:
+            raise wc.WorkflowError(
+                "BAD_ARGUMENT",
+                "--levels and --response quantize a pattern, and none is named (--pattern KIND): they would be "
+                "discarded; nothing was written. Name the pattern: for a measured table, 'modulator place BASE.json "
+                "--instance-id ID --profile NAME --pattern KIND ... --response TABLE.json --wavelength-nm W --out "
+                "NEW.json' (KIND such as vortex or blaze, with its options); to quantize through the placed model's "
+                "own response, '--pattern KIND ... --response model --wavelength-nm W'. A DMD takes neither option.")
         return None
     params = {name: getattr(args, name) for name in PATTERN_PARAMETERS
               if name != "value" and getattr(args, name) is not None}

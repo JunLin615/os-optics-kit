@@ -32,10 +32,10 @@ os-optics-lc 是一个独立的库。它的适配器 `os_optics_lc.engine` 返�
 模型自身的响应读取 `LEVELS` 图样，所以请按要放置的模型中的响应表量化（`quantization.response_in_model` 为 true），
 或写成 `--content PHASE_RAD`。这些响应表对应调制轴方向的正入射；斜入射和完整 Jones 结果只留在 os-optics-lc 内部。
 它们的 `data_kind` 为 `INDEPENDENTLY_COMPUTED`：是对所声明液晶盒的计算结果，不是产品实测值。请把 os-optics-lc
-安装到 os-optics 所在的环境，例如从其源代码仓库安装：
+从 PyPI 安装到 os-optics 所在的环境：
 
 ```bash
-python -m pip install "os-optics-lc @ git+https://github.com/JunLin615/os-optics-lc"
+python -m pip install os-optics-lc
 os-optics-kit modulator place project.json --instance-id SLM --model lc_model.json \
   --pattern vortex --charge 5 --response model --wavelength-nm 532
 ```
@@ -118,8 +118,8 @@ LINEAR 响应中，灰阶 `g` 的相位为 `stroke * g / levels`。默认情况�
 改用 `round(phase * levels / stroke) mod levels`，即把相位折叠到器件的相位行程。
 
 `quantization.error_rad` 给出显示相位减目标相位（折叠到 `[-pi, pi)`）的均方根、最大值和平均值。理想 LINEAR
-2 pi 响应的均方根为 `(2 pi / N) / sqrt(12)`。`response_in_model` 说明器件模型在该波长是否包含同一响应。引擎读取
-`LEVELS` 图样需要这个响应；`PHASE_RAD` 图样不需要。
+2 pi 响应的均方根为 `(2 pi / N) / sqrt(12)`。`response_in_model` 说明器件模型在该波长是否包含同一响应。引擎通过
+这个响应读取 `LEVELS` 图样；`PHASE_RAD` 图样不需要。
 
 文件默认保存灰阶（`LEVELS`：不超过 256 级为 uint8，否则为 uint16）；`--content PHASE_RAD` 改为保存所选灰阶
 对应的相位。未量化的 LCOS 图样为 `PHASE_RAD`（float64），DMD 图样为 `BINARY`（uint8 的 0/1）。
@@ -152,6 +152,25 @@ os-optics-kit modulator place base.json --instance-id DMD --profile dmd-1920x108
 - `--model MODEL.json`：一个 `ModulatorModelV1` JSON，按原样作为声明模型加入。
 - `--sku SKU`：目录产品，用当前目录或 `--catalog FILE` 解析；`--catalog-version` 固定发布版本。
 
+引擎按所放置模型自身的响应读取 `LEVELS` 文件。如果模型在量化波长处声明的响应，与量化所用响应的灰阶数或各灰阶相位
+（模 2 pi）不同，`place` 和 `set-pattern` 会拒绝该图样（`RESPONSE_NOT_IN_MODEL`），不写任何文件。使用实测响应表：
+
+```bash
+os-optics-kit modulator place base.json --instance-id SLM --profile lcos-phase-1920x1200-8um \
+  --pattern vortex --charge 5 --response measured_table.json --wavelength-nm 532 --out project.json
+os-optics project run project.json --out-dir run
+os-optics-kit modulator analyze run --device SLM --fourier-lens-mm 100 --half-extent-mm 0.15
+```
+
+- 配合 `--profile` 时，`--response FILE` 就是所放置器件的响应：它替换声明模型中模板假定的 `phase_responses`，
+  模型随后只声明该文件的波长（其他波长的光下 `LEVELS` 图样会被拒绝）。输出在 `device.supplied_response` 中注明，
+  `recipe` 记为 `"response": "model"`。模板的其他取值仍是假定值。
+- 使用自己的模型时，把 TABLE 写入其 `phase_responses`，再用 `--model M.json --response model`。`set-pattern`
+  和目录产品（`--sku`）从不改变模型：使用 `--response model`，或用 `--content PHASE_RAD` 写出另一响应各灰阶的相位。
+
+响应表文件按灰阶给出以弧度计的相位，从灰阶 0 开始：
+`{"kind": "TABLE", "wavelength_nm": "532", "data_kind": "MEASURED", "source": "...", "phase_rad": ["0", "0.0246", ...]}`。
+
 `--reflectance R` 为模板或模型声明 LCOS 反射率或 DMD 镜面反射率。不声明时，引擎对器件之后的所有绝对功率只给出
 界限（`REFLECTANCE_NOT_STATED`）；相对功率仍然已知。
 
@@ -163,7 +182,8 @@ DMD（绕 45° 对角线 +12°），`--aoi-deg 24 --tilt-axis-deg 45` 让 on 态
 
 图样选项就是上面 `pattern` 的选项，由 `--pattern KIND` 指定种类。`.npy` 文件以 `--pattern-file`（默认
 `ID-KIND.npy`）写在输出 Project 旁边，并以 SHA-256 绑定（`FILE`）。`--pattern uniform --value V` 则声明一个
-`UNIFORM` 图样，不写文件。不给 `--pattern` 时，LCOS 显示相位 0，DMD 全部微镜为 on。输出 Project 为 `--out`
+`UNIFORM` 图样，不写文件。不给 `--pattern` 时，LCOS 显示相位 0，DMD 全部微镜为 on。不给 `--pattern` 或使用
+`uniform` 时，`--levels` 和 `--response` 文件不会被应用，因此拒绝（`BAD_ARGUMENT`）。输出 Project 为 `--out`
 （默认就地修改输入）。输出还给出位姿、`recipe`（图样请求，即案例 `patterns.json` 中的一项）、引擎操作，以及新
 Project 与引擎输入的哈希。
 
@@ -250,6 +270,6 @@ summary = mp.analyze("run", "SLM", {"output": {"kind": "FOURIER_LENS", "focal_le
 
 0 为 `COMPLETED` 或 `EDITED`；2 为 `INCOMPLETE`（分析被预算中止）；4 为拒绝。拒绝代码包括 `PROFILE_UNKNOWN`、
 `PATTERN_KIND_UNSUPPORTED`、`PARAMETER_MISSING`、`RESPONSE_NOT_AT_WAVELENGTH`、`LEVELS_MISMATCH`、
-`PATTERN_INVALID`、`OUTPUT_EXISTS`、`DUPLICATE_ID`、`MODEL_NOT_RESOLVED`、`NOT_A_MODULATOR`、`PROJECT_REJECTED`、
+`RESPONSE_NOT_IN_MODEL`、`PATTERN_INVALID`、`OUTPUT_EXISTS`、`DUPLICATE_ID`、`MODEL_NOT_RESOLVED`、`NOT_A_MODULATOR`、`PROJECT_REJECTED`、
 引擎分析拒绝（例如 `MODULATOR_FIELD_COLLECTION_OBSTRUCTED`），以及 `ENGINE_FEATURE_UNAVAILABLE`（已安装的引擎
 没有 `MODULATOR` 模型）。

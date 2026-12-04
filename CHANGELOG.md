@@ -7,6 +7,26 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- The DCO sign-off requirement is removed (repository owner's decision): commits need no `Signed-off-by` line, the
+  CI check and `scripts/check_dco.py` are gone, and `contrib case` and `contrib tool` no longer sign off their patch.
+
+## 0.6.0
+
+Kit requires `os-optics>=0.15,<0.16`, verified with os-optics 0.15.0 and catalog release 2026-10-28.1.
+
+### One skill, spatial light modulators and Lens starting points
+
+- `modulator place` and `set-pattern` refuse a `LEVELS` pattern quantized through a response whose level count or
+  level phases differ from the one the placed model states at that wavelength (`RESPONSE_NOT_IN_MODEL`; nothing is
+  written). The engine reads the levels through the model's response, so before this a measured TABLE given as
+  `place --profile ... --response FILE` was placed on the template's LINEAR 2 pi response and the simulated phase was
+  wrong without any error (a focal spot instead of a vortex ring). With `place --profile`, a `--response FILE` is now
+  the placed device's response: it replaces the template's assumed `phase_responses` in the declared model
+  (`device.supplied_response`, recipe `"response": "model"`). The standalone `pattern` command is unchanged.
+- `modulator place` and `set-pattern` refuse `--levels` or a `--response` file that they would not apply: without
+  `--pattern`, or beside `--pattern uniform` (also in a Python recipe), the supplied table was silently discarded and
+  the edit reported `EDITED`, even for a file that does not exist. Both are now `BAD_ARGUMENT` with the working
+  command, and nothing is written.
 - The kit is one agent skill, `optical-design` (#62). `skills/optical-design/SKILL.md` is a vendor-neutral English
   and Chinese entry (镜头设计、光学设计、光路设计、光路仿真) that routes to compact references: `commands.md`, one
   command reference per tool under `tools/` (the former `skills/<name>/SKILL.md` with their subpages), workflows
@@ -28,7 +48,7 @@ that are not in a release yet come first, under "Unreleased".
     ones (`kept`). A planned file that differs from every version the kit shipped refuses the install
     (`DEST_FILE_DIFFERS`) unless `--force`; a symbolic link inside `DIR/optical-design/` on the way to a planned
     file refuses it, and so does a `DIR` inside an installed skill folder (`DEST_IS_SKILL_FOLDER`).
-  - Upgrading an install of kit 0.6.0 or earlier: an old per-tool folder `DIR/<name>/` is removed only when every file
+  - Upgrading an install of kit 0.5.0 or earlier: an old per-tool folder `DIR/<name>/` is removed only when every file
     in it is an unmodified kit file (`legacy_removed`), otherwise kept whole (`legacy_kept`, warning
     `LEGACY_SKILL_KEPT`); the old `DIR/skills.json` (schema version 1) is removed once none of the folders it lists
     remains, otherwise kept (`legacy_kept`, warning `LEGACY_INDEX_KEPT`). `--only` on such an install also writes
@@ -126,10 +146,6 @@ that are not in a release yet come first, under "Unreleased".
   `expected.json`, `cases.json`, `CASE.md` and the README verified-with lines name 0.15.0. Outcomes, target values
   and system views are unchanged; the two three-group-zoom study figures are redrawn because their titles name the
   engine.
-
-## 0.6.0
-
-Release in preparation. Kit requires `os-optics>=0.15,<0.16`. Engine 0.15.0 is the candidate for this release. The previous full case verification used Engine 0.14.0 and catalog 2026-10-28.1.
 
 ### Added
 
