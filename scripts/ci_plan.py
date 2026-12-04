@@ -1,7 +1,7 @@
 """CI plan: which jobs of .github/workflows/ci.yml a change selects, and whether a run is accepted.
 
 python scripts/ci_plan.py plan --event pull_request BASE HEAD    # the "Plan checks" job (also push, merge_group)
-python scripts/ci_plan.py paths PATH [PATH ...]                   # the plan for these changed paths, as JSON
+python scripts/ci_plan.py paths [--base REV] PATH [PATH ...]      # the plan for changed paths (vs HEAD), as JSON
 python scripts/ci_plan.py pytest-args --group N [--files all|"tests/test_a.py tests/test_b.py"]
 python scripts/ci_plan.py codeql --language python|actions --event EVENT BASE HEAD
 python scripts/ci_plan.py result                                  # the "CI result" job: NEEDS and RUN from the env
@@ -28,6 +28,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+from collections import Counter
 import sys
 
 try:
@@ -57,16 +58,16 @@ JOBS = {
 ENGINE_JOBS = frozenset({"tests", "tools", "cases", "browser", "dist"})
 
 # The installed-Engine test suite runs in len(TEST_GROUPS) + 1 jobs: one per tuple and a last group with every other
-# test file, so each file runs in exactly one group; a new test file joins the last group. Assigned by file from
-# the measured durations of the whole suite with Engine 0.15 (one local run, 2196 s): about 731 s, 677 s and 662 s.
+# test file, so each test runs in exactly one group; a new test file joins the last group. An entry FILE::CLASS runs
+# that class there and the rest of the file in the group that lists the file (else the last group). Assigned from the
+# hosted durations of run 47382214806 (Engine 0.15): RayFansOfARealLensTurnedAboutItsAxis is 117 s of the 604 s of
+# test_ray_fans_engine.py, which a whole-file split could not shorten; about 486 s, 440 s and 506 s.
 TEST_GROUPS: tuple[tuple[str, ...], ...] = (
     ("tests/test_ray_fans_engine.py",),
     (
         "tests/test_field_aberrations_refractive_engine.py",
         "tests/test_field_aberrations_known_mapping_engine.py",
-        "tests/test_contrib_engine.py",
-        "tests/test_zoom_engine.py",
-        "tests/test_field_aberrations_stop_engine.py",
+        "tests/test_ray_fans_engine.py::RayFansOfARealLensTurnedAboutItsAxis",
     ),
 )
 # The browser job runs these with Chrome, the MP4 encoder and the CJK font required; no test group runs them.
@@ -92,6 +93,15 @@ MAINS_INPUTS = (
     "skills/optical-design/workflows/lens-starting-point.md",
     "skills/optical-design/workflows/lens-starting-point/",
 )
+# A test file that names one of these has tests that skip in the unit job (no Engine, catalog, Lens, NumPy, SciPy or
+# Matplotlib there); the Engine jobs install them. A file without one passes completely in the unit job.
+ENGINE_MARKERS = re.compile(
+    r"\bHAS_(?:ENGINE|NUMPY|SCIPY|MATPLOTLIB|LENS|PIL)\w*|\brequires_(?:engine|numpy|scipy|matplotlib|lens)\w*"
+    r"|ENGINE_MISSING|engine_supported|catalog_available|importorskip"
+    r"|find_spec\(\s*['\"](?:os_optics(?!_kit)|numpy|scipy|matplotlib|PIL|imageio)"
+    r"|\b(?:import|from) (?:os_optics(?!_kit)|numpy|scipy|matplotlib)\b")
+# Kit modules loaded by a name no import states (importlib): a change to one runs every consumer.
+DYNAMIC: frozenset[str] = frozenset()
 # Tests that read every case (or the case index) rather than one case by name.
 CASE_READERS = (
     "tests/test_cases.py", "tests/test_case_images.py", "tests/test_case_tables.py",
@@ -105,7 +115,7 @@ SKILL_READERS = (
 
 # A change to one of these reaches every job.
 SHARED = frozenset({
-    "baseline.json", "pyproject.toml", ".gitattributes", ".github/workflows/ci.yml", "scripts/ci_plan.py",
+    "pyproject.toml", ".gitattributes", ".github/workflows/ci.yml", "scripts/ci_plan.py",
     "scripts/changed_cases.py",  # the planner imports it
 })
 # The alignment runner and what it installs: every job that builds the runner's environment.
@@ -134,8 +144,21 @@ DOC_EXAMPLES = {
     "docs/en/studies.md": "tests/test_docs_examples.py",
     "docs/zh-CN/studies.md": "tests/test_docs_examples.py",
 }
-# A Markdown file holding this command is read by the test that parses every such line.
+# A changed Markdown code line starting with this command is read by the test that runs such lines with the Engine.
 COMMAND_LINES = {"os-optics-kit modulator analyze": "tests/test_modulator_place.py"}
+# Documented Kit commands and Python examples (tests/test_documented_commands.py parses and compiles every one) and
+# install lines (scripts/check_repo.py checks pins and retired names).
+KIT_COMMAND = ("os-optics-kit ", "python -m os_optics_kit ")
+INSTALL = re.compile(r"\b(?:pip|uv)\b.*\binstall\b|\buv add\b")
+# The fields of baseline.json and the jobs that read them when only that field changes (scripts/engine_gate.py
+# selects the published Engine when engine.verified_version or catalog moves). Any other change selects every job.
+BASELINE_CHECKS = ("unit", "repository", "package")
+BASELINE_FIELDS: dict[str, tuple[str, ...]] = {
+    "schema": (), "schema_version": (), "kit_version": (), "python": (),
+    "engine.distribution": (), "engine.requirement": (), "engine.candidate_version": (),
+    "engine.verified_version": ("tests", "tools", "cases", "browser", "dist"),
+    "catalog": ("tools", "cases", "browser"),
+}
 
 
 class Plan:
@@ -177,6 +200,10 @@ class Repository:
         self._texts: dict[str, str] = {}
         self._graph: dict[str, set[str]] | None = None
         self._closures: dict[tuple, set[str]] = {}
+        self._python: list[str] | None = None
+        self._checks: set[str] | None = None
+        self._import_cache: dict[str, set[str]] = {}
+        self._reach: dict[str, set[str]] = {}
 
     def text(self, rel: str) -> str:
         if rel not in self._texts:
@@ -257,9 +284,16 @@ class Repository:
             module = self.module_of(rel)
             assert module is not None
             package = module if path.name == "__init__.py" else module.rpartition(".")[0]
-            graph[module] = self._imports(self.text(rel), package)
+            text = self.text(rel)  # imports, and modules loaded by a name in a string (workers, evaluators)
+            graph[module] = self._imports(text, package) | (_named_modules(text) - {module})
         self._graph = graph
         return graph
+
+    def imports_of(self, rel: str) -> set[str]:
+        """The Kit modules a file outside the package imports (absolute imports, at any level)."""
+        if rel not in self._import_cache:
+            self._import_cache[rel] = self._imports(self.text(rel), "")
+        return self._import_cache[rel]
 
     @staticmethod
     def _imports(source: str, package: str) -> set[str]:
@@ -301,8 +335,111 @@ class Repository:
                     pending.extend(graph[name])
         return seen | {""}
 
-    def test_imports(self, rel: str) -> set[str]:
-        return self._imports(self.text(rel), "")
+    def needs_engine(self, rel: str) -> bool:
+        """Does the test file hold a test that needs the Engine or the catalog (it skips without them)?"""
+        return bool(ENGINE_MARKERS.search(self.text(rel)))
+
+    def tests_reaching(self, modules) -> set[str]:
+        """The test files that reach any of the modules (the browser job runs its own)."""
+        modules = set(modules)
+        return {rel for rel in self.test_files() if rel not in BROWSER_TESTS and self.reach(rel) & modules}
+
+    def check_reach(self) -> set[str]:
+        """The modules the default alignment checks of the tools job reach (not offline-tests or cases-verify)."""
+        if self._checks is None:
+            reached: set[str] = set()
+            try:
+                checks = json.loads(self.text("alignment-checks.json"))["checks"]
+            except (ValueError, KeyError, TypeError):
+                checks = None
+            if checks is None:
+                self._checks = set(self.graph()) | {""}  # unreadable: every module
+                return self._checks
+            commands = self.commands()
+            for check in checks:
+                if check.get("optional") or check.get("name") in ("offline-tests", "cases-verify"):
+                    continue
+                argv = [word for word in check.get("argv", []) if not word.startswith("{")]
+                if argv[:2] == ["-m", "os_optics_kit"]:
+                    reached |= self.closure({"cli", "__main__", commands.get(argv[2], "") if len(argv) > 2 else ""})
+                elif argv[:2] == ["-m", "pytest"]:
+                    for word in argv[2:]:
+                        if word.startswith("tests/"):
+                            reached |= self.reach(word.split("::")[0])
+                elif argv[:1] == ["-m"] and len(argv) > 1:
+                    reached |= self.reach(argv[1].replace(".", "/") + ".py")
+                elif argv and argv[0].endswith(".py"):
+                    reached |= self.reach(argv[0])
+            self._checks = reached
+        return self._checks
+
+    def python_files(self) -> list[str]:
+        """The repository's Python files outside the package: tests, their helpers, scripts and case scripts."""
+        if self._python is None:
+            self._python = sorted(path.relative_to(self.root).as_posix()
+                                  for top in ("tests", "scripts", "cases") for path in (self.root / top).rglob("*.py")
+                                  if "__pycache__" not in path.parts)
+        return self._python
+
+    def reach(self, rel: str) -> set[str]:
+        """The Kit modules a test, helper or script reaches (transitively): what it imports, also inside code strings
+        (`-c`); the commands it runs through the CLI (a command name among its strings, every command when it
+        iterates COMMANDS); every module when it walks the package's files; the helpers it imports and the scripts it
+        loads or runs by path or by name."""
+        if rel in self._reach:
+            return self._reach[rel]
+        self._reach[rel] = set()  # a cycle adds nothing
+        text = self.text(rel)
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            tree = ast.parse("")
+        strings = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+        roots = self.imports_of(rel) | {name for value in strings for name in _named_modules(value)}
+        commands = self.commands()
+        runs_cli = roots & {"cli", "__main__"} or any("os_optics_kit" in value or "os-optics-kit" in value
+                                                     for value in strings)
+        if runs_cli:
+            roots |= {"cli", "__main__"} | {commands[word] for value in strings for word in _WORD.findall(value)
+                                             if word in commands}
+            if any(isinstance(node, (ast.For, ast.comprehension)) and any(
+                    isinstance(part, (ast.Attribute, ast.Name)) and "COMMANDS" in (getattr(part, "attr", None),
+                                                                                  getattr(part, "id", None))
+                    for part in ast.walk(node.iter)) for node in ast.walk(tree)):
+                roots |= set(commands.values())  # it runs every command
+        if runs_cli and strings & {"*.py", "**/*.py"}:  # it reads or copies every module of the package
+            roots |= set(self.graph())
+        files = set()
+        here = PurePosixPath(rel).parent
+        for node in ast.walk(tree):  # helpers next to the file or under tests/ and scripts/
+            names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                     else [node.module or ""] + [f"{node.module}.{alias.name}" if node.module else alias.name
+                                                  for alias in node.names] if isinstance(node, ast.ImportFrom) else [])
+            for name in names:
+                parts = name.split(".")
+                files |= {(here / f"{parts[-1]}.py").as_posix(), "/".join(parts) + ".py"}
+        python = self.python_files()
+        for value in strings:  # files loaded or run by path ("cases/x/workflow.py", "workflow.py") or case scripts by name
+            name = value.lstrip("./")
+            if value.endswith(".py"):
+                files |= {path for path in python if path == name or path.endswith("/" + name)}
+                roots |= {module for path in self.package_files() if path.endswith("/" + name)
+                          for module in [self.module_of(path)] if module is not None}
+            elif _STEM.fullmatch(value):
+                files |= {path for path in python if path.startswith("cases/") and PurePosixPath(path).stem == value}
+        reached = self.closure(roots)
+        for other in sorted(files & set(python) - {rel}):
+            if PurePosixPath(other).name.startswith("test_") and other.startswith("tests/"):
+                # a helper taken from another test file: what it imports, not what that file's tests run
+                reached |= self.closure(self.imports_of(other))
+            else:
+                reached |= self.reach(other)
+        self._reach[rel] = reached
+        return reached
+
+    def package_files(self) -> list[str]:
+        return [f"{PACKAGE}{module.replace('.', '/') or '__init__'}.py" for module in self.graph()] + [
+            path.relative_to(self.root).as_posix() for path in (self.root / PACKAGE).rglob("__init__.py")]
 
     def command_closure(self, commands, tests=()) -> set[str]:
         """The modules the given commands and test files reach through the CLI and their imports."""
@@ -310,10 +447,22 @@ class Repository:
         if key not in self._closures:
             table = self.commands()
             roots = {"cli", "__main__"} | {table.get(name) for name in commands} - {None}
+            closure = self.closure(roots)
             for rel in tests:
-                roots |= self.test_imports(rel)
-            self._closures[key] = self.closure(roots)
+                closure |= self.reach(rel)
+            self._closures[key] = closure
         return self._closures[key]
+
+
+_WORD = re.compile(r"[A-Za-z][\w-]*")
+_STEM = re.compile(r"[a-z][a-z0-9_]*")
+_MODULE_NAME = re.compile(r"\bos_optics_kit((?:\.\w+)*)")
+
+
+def _named_modules(text: str) -> set[str]:
+    """Kit modules a string names: an import in a code string, "os_optics_kit.study.evaluators:run_project" (a
+    worker or evaluator loaded by name). "" is the package."""
+    return {match.group(1).lstrip(".") for match in _MODULE_NAME.finditer(text)}
 
 
 def _names(path: str) -> tuple[list[str], list[re.Pattern]]:
@@ -326,10 +475,72 @@ def _names(path: str) -> tuple[list[str], list[re.Pattern]]:
     return tokens, patterns
 
 
-def _command_readers(repo: Repository, path: str, base_text: str | None) -> list[str]:
-    """The tests that parse a command this Markdown file holds now or held at the base."""
-    texts = [repo.text(path), base_text or ""]
-    return sorted({test for needle, test in COMMAND_LINES.items() if any(needle in text for text in texts)})
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_SPAN = re.compile(r"`([^`\n]+)`")
+
+
+def _code(text: str) -> list[tuple[str, str]]:
+    """The copyable parts of a Markdown text: (info string, body) of each fenced block, ("`", text) of each span."""
+    found, block, fence, info = [], [], None, ""
+    for line in text.splitlines():
+        match = _FENCE.match(line)
+        if fence is None:
+            if match:
+                fence, info, block = match.group(1), match.group(2).strip(), []
+            else:
+                found.extend(("`", span) for span in _SPAN.findall(line))
+        elif match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) and not match.group(2).strip():
+            found.append((info, "\n".join(block)))
+            fence = None
+        else:
+            block.append(line)
+    if fence is not None:
+        found.append((info, "\n".join(block)))
+    return found
+
+
+def _code_lines(text: str) -> list[tuple[str, str]]:
+    """(info string, logical line) of every fenced line, continuations joined, and ("`", text) of every span."""
+    found = []
+    for info, body in _code(text):
+        if info == "`":
+            found.append((info, body))
+            continue
+        pending = ""
+        for line in body.splitlines():
+            line = f"{pending} {line.strip()}" if pending else line.strip()
+            if line.endswith("\\"):
+                pending = line[:-1].strip()
+                continue
+            pending = ""
+            if line:
+                found.append((info, line))
+        if pending:
+            found.append((info, pending))
+    return found
+
+
+def changed_code(text: str, base_text: str | None) -> list[tuple[str, str]]:
+    """The code lines and spans a Markdown change adds or removes; a file with no known base counts all of them.
+    Prose around them selects nothing."""
+    head, base = Counter(_code_lines(text)), Counter(_code_lines(base_text or ""))
+    return sorted(((head - base) + (base - head)).elements())
+
+
+def _examples(plan: Plan, path: str, code: list[tuple[str, str]], why: str) -> None:
+    """Route the changed code of a Markdown file to the checks that read or run such code."""
+    lines = [line.removeprefix("$ ").strip() for _info, line in code]
+    if any(info != "`" for info, _line in code):  # a fenced example: Kit commands parse, Python compiles
+        plan.add("unit", why + " (a changed example: tests/test_documented_commands.py)")
+    for needle, test in COMMAND_LINES.items():
+        if any(line.startswith(needle) for line in lines):
+            plan.add("unit", why)
+            plan.add_tests([test], why)
+    if path in DOC_EXAMPLES and any(info.split()[:1] == ["python"] for info, _line in code):
+        plan.add("unit", why)
+        plan.add_tests([DOC_EXAMPLES[path]], why)
+    if any(INSTALL.search(line) for line in lines):
+        plan.add("repository", why + " (an install line: pins and retired names)")
 
 
 def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_request", base_texts=None) -> Plan:
@@ -352,15 +563,13 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
             continue
         if path.endswith(".py"):
             plan.add("lint", why)
+        if path == "baseline.json":
+            _baseline(plan, repo.text(path), base_texts.get(path), why)
+            continue
         markdown = pure.suffix == ".md"
         if markdown:
-            for test in _command_readers(repo, path, base_texts.get(path)):
-                plan.add("unit", why)
-                plan.add_tests([test], why)
+            _examples(plan, path, changed_code(repo.text(path), base_texts.get(path)), why)
         if path in PROSE or path.startswith(PROSE_DIRS):
-            if path in DOC_EXAMPLES:
-                plan.add("unit", why)
-                plan.add_tests([DOC_EXAMPLES[path]], why)
             continue
         if path == "AGENT_GUIDE.md":  # its token budget and anchors are tested
             plan.add("unit", why)
@@ -412,6 +621,8 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
             if name is None:
                 plan.everything(why)
                 continue
+            if markdown:  # CASE.md and the READMEs: the case index and repository checks, not `cases verify`
+                continue
             selected = select_cases([path], case_names, event=event)
             if selected["cases"]:
                 plan.add("cases", why)
@@ -424,11 +635,12 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
             continue
         if top == "skills":
             plan.add("package", why)
-            relative = PurePosixPath(*pure.parts[2:]).as_posix() if len(pure.parts) > 2 else pure.name
-            readers = repo.mentions([relative, pure.name]) | set(SKILL_READERS)
-            plan.add_tests(readers - BROWSER_TESTS, why)
-            if readers & BROWSER_TESTS:
-                plan.add("browser", why)
+            if not markdown:
+                relative = PurePosixPath(*pure.parts[2:]).as_posix() if len(pure.parts) > 2 else pure.name
+                readers = repo.mentions([relative, pure.name]) | set(SKILL_READERS)
+                plan.add_tests(readers - BROWSER_TESTS, why)
+                if readers & BROWSER_TESTS:
+                    plan.add("browser", why)
             if any(path == prefix or (prefix.endswith("/") and path.startswith(prefix)) for prefix in MAINS_INPUTS):
                 plan.add("mains", why)
             continue
@@ -440,27 +652,63 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
                 plan.add("browser", why)
             continue
         if path.startswith(PACKAGE):
-            module = repo.module_of(path)
-            modules = repo.readers_of(path) or [module]
-            for key in ("types", "package", "tools"):
-                if key != "types" or path.endswith(".py"):
-                    plan.add(key, why)
-            plan.all_tests(why)
+            modules = repo.readers_of(path) or [repo.module_of(path)]
+            if path.endswith(".py"):
+                plan.add("types", why)
+            plan.add("package", why)
+            if DYNAMIC & set(modules):  # loaded by a name no import states: every consumer
+                plan.all_tests(why)
+                plan.add("tools", why)
+            else:
+                plan.add_tests(repo.tests_reaching(modules), why)
+                if set(modules) & repo.check_reach():
+                    plan.add("tools", why)
             if path in EVERY_CASE:
                 plan.add("cases", why)
                 plan.cases_all = True
             if browser_closure is None:
                 browser_closure = repo.command_closure(BROWSER_COMMANDS, sorted(BROWSER_TESTS))
-            if any(name in browser_closure or name == "" for name in modules):
+            if set(modules) & browser_closure:
                 plan.add("browser", why)
-            if any(name in repo.command_closure(DIST_COMMANDS) or name == "" for name in modules):
+            if set(modules) & repo.command_closure(DIST_COMMANDS):
                 plan.add("dist", why)
-            mains = repo.command_closure(MAINS_COMMANDS, ["tests/test_lens_workflow.py"])
-            if any(name in mains or name == "" for name in modules):
+            if set(modules) & repo.command_closure(MAINS_COMMANDS, ["tests/test_lens_workflow.py"]):
                 plan.add("mains", why)
             continue
         plan.everything(why)  # no rule knows this file
     return plan
+
+
+def _fields(document) -> dict[str, object] | None:
+    """baseline.json by field: engine.* one by one, catalog as one object (as the gate compares it), python and the
+    newest Python (every job's interpreter) apart; None when it is not the known shape."""
+    if not isinstance(document, dict) or not isinstance(document.get("engine"), dict) or not isinstance(
+            document.get("catalog"), dict) or not isinstance(document.get("python"), list) or not document["python"]:
+        return None
+    fields = {key: value for key, value in document.items() if key != "engine"}
+    fields.update({f"engine.{key}": value for key, value in document["engine"].items()})
+    fields["python.newest"] = document["python"][-1]
+    return fields
+
+
+def _baseline(plan: Plan, text: str, base_text: str | None, why: str) -> None:
+    try:
+        head, base = _fields(json.loads(text)), _fields(json.loads(base_text or ""))
+    except ValueError:
+        head = base = None
+    changed = None if head is None or base is None else {
+        key for key in head.keys() | base.keys() if head.get(key) != base.get(key)}
+    if changed is None or changed - set(BASELINE_FIELDS):  # unknown shape or field, the newest Python: everything
+        plan.everything(why)
+        return
+    for field in sorted(changed):
+        reason = f"{why}: {field}"
+        for key in BASELINE_CHECKS + BASELINE_FIELDS[field]:
+            plan.add(key, reason)
+        if "tests" in BASELINE_FIELDS[field]:
+            plan.all_tests(reason)
+        if "cases" in BASELINE_FIELDS[field]:
+            plan.cases_all = True
 
 
 def _test_file(plan: Plan, repo: Repository, path: str, why: str) -> None:
@@ -488,12 +736,28 @@ def _by_mention(plan: Plan, repo: Repository, path: str, why: str) -> None:
         plan.add("mains", why)
 
 
-def groups(repo: Repository) -> list[list[str]]:
-    """The installed-Engine test groups: TEST_GROUPS, then every other test file except the browser job's."""
+def group_entries(repo: Repository) -> list[list[str]]:
+    """The installed-Engine test groups as entries (FILE or FILE::CLASS): TEST_GROUPS, then every other test file
+    except the browser job's (a file split by class whose rest no group lists also goes there)."""
     files = [rel for rel in repo.test_files() if rel not in BROWSER_TESTS]
-    named = [[rel for rel in group if rel in files] for group in TEST_GROUPS]
-    taken = {rel for group in TEST_GROUPS for rel in group}
-    return named + [[rel for rel in files if rel not in taken]]
+    named = [[entry for entry in group if entry.split("::")[0] in files] for group in TEST_GROUPS]
+    whole = {entry for group in TEST_GROUPS for entry in group if "::" not in entry}
+    return named + [[rel for rel in files if rel not in whole]]
+
+
+def groups(repo: Repository) -> list[list[str]]:
+    """The test files each group runs (all or part of each)."""
+    return [sorted({entry.split("::")[0] for entry in group}) for group in group_entries(repo)]
+
+
+def _top_level_nodes(repo: Repository, rel: str) -> list[str]:
+    """The node ids pytest collects at the top of a test file: its classes and test functions."""
+    try:
+        tree = ast.parse(repo.text(rel))
+    except SyntaxError:
+        return []
+    return [f"{rel}::{node.name}" for node in tree.body if isinstance(node, ast.ClassDef) or (
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"))]
 
 
 def outputs(plan: Plan, repo: Repository, *, event: str, paths) -> dict:
@@ -507,7 +771,8 @@ def outputs(plan: Plan, repo: Repository, *, event: str, paths) -> dict:
         test_files = "all"
         selected_groups = [index + 1 for index, group in enumerate(all_groups) if group]
     else:
-        existing = {rel for group in all_groups for rel in group}
+        # A file with no test that needs the Engine runs in the unit job already.
+        existing = {rel for group in all_groups for rel in group if repo.needs_engine(rel)}
         chosen = sorted(plan.tests & existing)
         test_files = " ".join(chosen)
         selected_groups = [index + 1 for index, group in enumerate(all_groups) if set(group) & set(chosen)]
@@ -519,7 +784,9 @@ def outputs(plan: Plan, repo: Repository, *, event: str, paths) -> dict:
     if plan.cases_all:
         cases = {"all": True, "cases": sorted(case_names)}
     else:
-        cases = select_cases(paths or [], case_names, event=event)
+        # baseline.json and case Markdown were judged above (by field; not read by `cases verify`)
+        cases = select_cases([path for path in paths or [] if path != "baseline.json" and not (
+            path.startswith("cases/") and path.endswith(".md"))], case_names, event=event)
     if "cases" in jobs and not cases["all"] and not cases["cases"]:
         jobs.pop("cases")
         if not jobs.keys() & ENGINE_JOBS:
@@ -558,7 +825,7 @@ def changed_paths(root: Path, base: str | None, head: str | None) -> list[str] |
 def _base_texts(root: Path, base: str | None, paths) -> dict:
     texts = {}
     for path in paths or ():
-        if path.endswith(".md") and base:
+        if (path.endswith(".md") or path == "baseline.json") and base:
             try:
                 texts[path] = _git(root, "show", f"{base}:{path}")
             except (subprocess.CalledProcessError, OSError, UnicodeDecodeError):
@@ -615,23 +882,33 @@ def command_plan(args) -> int:
 
 def command_paths(args) -> int:
     repo = Repository()
-    result = outputs(plan_paths(args.paths, repo, event=args.event), repo, event=args.event, paths=args.paths)
+    base_texts = _base_texts(repo.root, args.base, args.paths) if args.base else None
+    result = outputs(plan_paths(args.paths, repo, event=args.event, base_texts=base_texts), repo, event=args.event,
+                     paths=args.paths)
     print(json.dumps(result, indent=1))
     return 0
 
 
 def pytest_args(group: int, files: str, repo: Repository | None = None) -> list[str]:
-    """--ignore options that leave exactly the selected files of one group for ``pytest tests``."""
+    """--ignore and --deselect options that leave exactly the selected tests of one group for ``pytest tests``."""
     repo = repo or Repository()
-    all_groups = groups(repo)
-    if not 1 <= group <= len(all_groups):
-        raise ValueError(f"group {group} does not exist; there are {len(all_groups)}")
-    keep = set(all_groups[group - 1])
+    entries = group_entries(repo)
+    if not 1 <= group <= len(entries):
+        raise ValueError(f"group {group} does not exist; there are {len(entries)}")
+    mine = entries[group - 1]
+    keep = {entry.split("::")[0] for entry in mine}
     if files.strip() != "all":
         keep &= set(files.split())
     if not keep:
         raise ValueError(f"group {group} has none of the selected test files")
-    return [f"--ignore={rel}" for rel in repo.test_files() if rel not in keep]
+    args = [f"--ignore={rel}" for rel in repo.test_files() if rel not in keep]
+    elsewhere = {entry for index, group_ in enumerate(entries) if index != group - 1 for entry in group_ if "::" in entry}
+    for rel in sorted(keep):
+        if rel in mine:  # the whole file but the classes other groups run
+            args += [f"--deselect={node}" for node in sorted(elsewhere) if node.startswith(rel + "::")]
+        else:  # only the listed classes
+            args += [f"--deselect={node}" for node in _top_level_nodes(repo, rel) if node not in mine]
+    return args
 
 
 def command_pytest_args(args) -> int:
@@ -644,7 +921,8 @@ def command_pytest_args(args) -> int:
 
 
 def codeql_needed(language: str, event: str, paths) -> bool:
-    if event != "pull_request" or paths is None:
+    """Pull requests and pushes analyze a language their diff touches; the weekly run and an unknown diff, always."""
+    if event not in ("pull_request", "push") or paths is None:
         return True
     if any(path == ".github/workflows/codeql.yml" for path in paths):
         return True
@@ -655,12 +933,12 @@ def codeql_needed(language: str, event: str, paths) -> bool:
 
 
 def command_codeql(args) -> int:
-    paths = changed_paths(ROOT, args.base, args.head) if args.event == "pull_request" else None
+    paths = changed_paths(ROOT, args.base, args.head) if args.event in ("pull_request", "push") else None
     needed = codeql_needed(args.language, args.event, paths)
     _append("GITHUB_OUTPUT", f"analyze={'true' if needed else 'false'}\n")
     if not needed:
-        _append("GITHUB_STEP_SUMMARY", f"No {args.language} file changed: this pull request has nothing new to "
-                                       f"analyze for {args.language}; the analysis of the base branch stands.\n")
+        _append("GITHUB_STEP_SUMMARY", f"No {args.language} file changed: nothing new to analyze for "
+                                       f"{args.language}; the last analysis of main stands.\n")
     print(json.dumps({"language": args.language, "analyze": needed}))
     return 0
 
@@ -716,11 +994,13 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("head", nargs="?")
     paths = sub.add_parser("paths", help="the plan for these changed paths")
     paths.add_argument("--event", choices=EVENTS, default="pull_request")
+    paths.add_argument("--base", default="HEAD", help="the revision the working tree's Markdown and baseline.json "
+                                                     "are compared with ('' for none: all their code counts)")
     paths.add_argument("paths", nargs="*")
     pytest = sub.add_parser("pytest-args", help="--ignore options for one installed-Engine test group")
     pytest.add_argument("--group", type=int, required=True)
     pytest.add_argument("--files", default="all", help="'all' or the selected test files, space-separated")
-    codeql = sub.add_parser("codeql", help="does a pull request need this CodeQL language analysed?")
+    codeql = sub.add_parser("codeql", help="does this pull request or push need this CodeQL language analysed?")
     codeql.add_argument("--language", choices=("python", "actions"), required=True)
     codeql.add_argument("--event", required=True)
     codeql.add_argument("base", nargs="?")

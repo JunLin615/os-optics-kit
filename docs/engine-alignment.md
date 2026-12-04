@@ -204,10 +204,12 @@ change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
   `scripts/engine_gate.py installed` finds exactly the selected version and SHA-256; the step "Installed engine"
   writes both to the job summary.
   - "Engine tests (group N)": the runner's check `offline-tests` (the test suite with an empty catalog store,
-    catalog tests skip themselves) on one group of test files. `TEST_GROUPS` in `scripts/ci_plan.py` assigns files to
-    groups by measured duration; the last group holds every other file, so each test file runs in exactly one group
-    and a new file needs no entry. A change to the Kit package runs every group; a change that reaches only some test
-    files (a test, a case, a skill page, a template, a script) runs the groups holding them, with only those files.
+    catalog tests skip themselves) on one group of test files (`--ignore`, and `--deselect` for a class another
+    group runs). `TEST_GROUPS` in `scripts/ci_plan.py` assigns files, or single classes of a long file, to groups by
+    measured duration; the last group holds every other file, so each test runs in exactly one group and a new file
+    needs no entry. A change runs the groups holding the test files it reaches (for a Kit module: the files that
+    import it, run a command that imports it or load a script that does), with only those files, and only files
+    with tests that need the Engine (the others pass completely in the unit job).
   - "Engine tools and pinned catalog": every other default check of the runner with the pinned catalog
     (`--skip offline-tests,cases-verify`), such as the catalog-dependent tests, the tool workflows and the installed
     command, with the report in the artifact `engine-checks`.
@@ -225,8 +227,10 @@ change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
     install the package") in separate empty environments and traces a real `.zmx`, `.len` and `.seq` through the
     installed commands. For each archive, pip selects the Engine from the Kit's dependency metadata.
   - Case selection (`scripts/changed_cases.py`, for pull requests, merge groups and pushes alike): the case
-    directories the diff touches (a deleted case is not verified), or every case when it changes a file that
-    `cases verify` or the selection depends on: `baseline.json`, `pyproject.toml`, `alignment-checks.json`,
+    directories the diff touches outside their Markdown pages, which `cases verify` does not read (a deleted case is
+    not verified), or every case when it changes a file that
+    `cases verify` or the selection depends on: `engine.verified_version` or `catalog` in `baseline.json`,
+    `pyproject.toml`, `alignment-checks.json`,
     `.github/workflows/ci.yml`, `scripts/ci_plan.py`, `scripts/changed_cases.py`, `scripts/verified_tree.py`,
     `scripts/check_alignment.py`, `scripts/engine_gate.py` and `scripts/requirements-alignment.txt` (they select the
     engine and build the step's environment and catalog store), and `__init__.py`, `__main__.py`, `_version.py`,

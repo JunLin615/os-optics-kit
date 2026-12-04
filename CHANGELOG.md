@@ -14,6 +14,9 @@ that are not in a release yet come first, under "Unreleased".
   checks, case verification, the browser and presentation tests and the distribution installs. "CI result"
   accepts a run only when every selected job succeeded. `scripts/check_alignment.py --setup-only` prepares the
   environment and catalog without running a check.
+- `tests/test_documented_commands.py` parses every documented `os-optics-kit` command (without running it) and
+  compiles every Python example in the Markdown pages. It found a broken line continuation in the measured-table
+  example of `docs/en/modulator.md`, now fixed.
 
 ## 0.6.0
 

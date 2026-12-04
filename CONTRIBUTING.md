@@ -106,10 +106,10 @@ reaches that far.
 | You changed | Checks |
 | --- | --- |
 | Ordinary prose (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, pages under `docs/`, comments) with no command, install line or example changed | None. Review the diff as text; no separate approval or sign-off. Give a `README.md` or `docs/en/` change the same meaning in its Simplified Chinese page. |
-| A command, install line or code example in a document | Run it as written. `tests/test_docs_examples.py` runs the Python block of `docs/en/studies.md` with the engine and requires the same block in `docs/zh-CN/studies.md`. |
+| A command, install line or code example in a document | Run it as written. `tests/test_documented_commands.py` parses every fenced `os-optics-kit` command without running it and compiles every fenced Python block; `tests/test_docs_examples.py` runs the Python block of `docs/en/studies.md` with the engine and requires the same block in `docs/zh-CN/studies.md`; `scripts/check_repo.py` checks pinned install lines. |
 | A skill page under `skills/` (shipped in the wheel and indexed) | `os-optics-kit skills index --write`, then `--check`; run its example when you change it. |
 | One case, `cases/NAME/` | `os-optics-kit cases verify NAME`, `cases index --check`, `python scripts/case_tables.py --check` and `python scripts/check_repo.py`. |
-| Kit tool source under `tools/os_optics_kit/` | `ruff check .`, `mypy` and the tests of the module and of the commands that use it; the browser tests above for `render` or `present`. A module that `cases verify` uses (listed under [In CI](docs/engine-alignment.md#in-ci)) also verifies every case, and a module many commands import (`_engine.py`, `workflow_common.py`) runs the whole suite. |
+| Kit tool source under `tools/os_optics_kit/` | `ruff check .`, `mypy` and the tests of the module and of the commands that use it; the browser tests above for `render` or `present`. The tests of a module are the test files that import it, run a command that imports it or load a script that does (`python scripts/ci_plan.py paths FILE` lists them); a module that `cases verify` uses (listed under [In CI](docs/engine-alignment.md#in-ci)) also verifies every case. |
 | The Engine baseline: `engine.verified_version` or `catalog` in `baseline.json` | The published Engine and catalog it names: `python scripts/check_alignment.py --out run-alignment` installs that Engine from PyPI, syncs that catalog and runs the alignment checks and every case (CI selects the same release for every Engine job); the records of cases whose outcome changes are updated ([Versions](#versions)); `python scripts/check_repo.py` (the baseline agrees with the package). A change of the supported range also installs the Kit wheel and source archive against it (`scripts/check_prescription_dist.py`, CI job "Kit distributions with the selected Engine"). |
 | A cross-repository interface: Kit code that uses Engine functionality only on Engine `main`, or the lens starting-point workflow and the `os-optics-lens` commands it calls | The Engine jobs, which test Engine `main` for an ordinary pull request; for the lens workflow also "Development mains" (Kit, Engine and Lens `main` built from source). Other changes need no other repository's `main` and no Engine built from source. |
 | CI, packaging or a repository script | The job or script it changes; `pyproject.toml` and the packaged data also the package build. |
@@ -130,9 +130,21 @@ The first job of `ci.yml`, "Plan checks" (`scripts/ci_plan.py`), lists the files
 --name-only` from the base of the pull request, the merge group or the push) and applies the table above to them: it
 selects the jobs, the Engine test files and the cases the change reaches, and writes each selected job with the file
 that selected it to its summary. `python scripts/ci_plan.py paths FILE...` shows the same selection for files you
-name. A change to ordinary prose selects no job. A change to `baseline.json`, `pyproject.toml`, `ci.yml` or the
-planner, a file no rule knows, a push whose base commit is unknown and a change that cannot be listed select
-every job, every Engine test and every case. Pushes to `main` and merge groups select by their diff in the same way.
+name (`--base REV`, default `HEAD`, for the Markdown and `baseline.json` comparison). In detail:
+
+- A change to ordinary prose selects no job. In any Markdown page only changed code counts: a changed fenced line
+  selects the unit job (`tests/test_documented_commands.py`), a changed install line the repository checks, a changed
+  `os-optics-kit modulator analyze` line or `studies.md` example the Engine test that runs it; prose around code,
+  case pages and skill pages run no Engine job (skill pages and case pages still run the repository checks).
+- A Kit module selects the test files that reach it (imports, the commands they run, the scripts they load), the
+  jobs whose commands or checks import it and, for a module `cases verify` uses, every case. A test file that passes
+  completely without the Engine runs only in the unit job.
+- `baseline.json` selects by field: `engine.verified_version` the published Engine for every Engine job, every test
+  and every case; `catalog` the published Engine with the tools, case and browser jobs and every case; the other
+  known fields the unit, repository and package jobs. A new field or a new newest Python selects every job.
+- `pyproject.toml`, `ci.yml`, the planner, a file no rule knows, a push whose base commit is unknown and a change that
+  cannot be listed select every job, every Engine test and every case. Pushes to `main` and merge groups select by
+  their diff in the same way.
 
 The last job, "CI result", reads the plan and the result of every job: it fails when a selected job failed, was
 cancelled or did not run, and when the plan itself did not succeed. A merge needs "CI result" and both CodeQL
@@ -143,17 +155,17 @@ that selects them ([In CI](docs/engine-alignment.md#in-ci)).
 | Job | Selected by |
 | --- | --- |
 | Lint (`ruff`) and types (`mypy`) | Python files; `mypy` for the Kit package |
-| Unit tests without the engine, on each Python version in `baseline.json` | every file except ordinary prose; also `AGENT_GUIDE.md` and a document with a runnable example |
-| "Repository, skills and cases": `scripts/check_repo.py` (Markdown links resolve, no file over 1 MiB and no image over 400 KiB, no run outputs, no machine-specific paths or secrets, JSON parses, `baseline.json` agrees with the package, English and Simplified Chinese pages come in pairs), `skills.json` and `cases.json` match the skill and the cases (`skills index --check` also validates every page, its links and its budget), and the README case tables match `cases.json` | every file except ordinary prose |
+| Unit tests without the engine, on each Python version in `baseline.json` | every file except ordinary prose; also `AGENT_GUIDE.md` and a document whose fenced code changed |
+| "Repository, skills and cases": `scripts/check_repo.py` (Markdown links resolve, no file over 1 MiB and no image over 400 KiB, no run outputs, no machine-specific paths or secrets, JSON parses, `baseline.json` agrees with the package, English and Simplified Chinese pages come in pairs), `skills.json` and `cases.json` match the skill and the cases (`skills index --check` also validates every page, its links and its budget), and the README case tables match `cases.json` | every file except ordinary prose; also a document whose install line changed |
 | "Build and install the package": wheel and source build, `twine check`, contents check, clean `--no-deps` install and command smoke test | the Kit package, cases, skills, templates and packaging files |
 | "Engine candidate gate" and "Engine under test": select Engine `main` (built once into one wheel shared by every Engine job) or, for a change to the Engine baseline, the published release | any Engine job below |
-| "Engine tests (group N)": the test suite with the Engine installed, in groups of similar measured duration; a change that reaches only some test files runs those | the Kit package (whole suite), a test file or the files that mention a changed case, skill, template or script |
+| "Engine tests (group N)": the test suite with the Engine installed, in groups of similar measured duration; a change that reaches only some test files runs those | a Kit module (the test files that reach it), a test file, or the files that mention a changed case, template or script; only files with tests that need the Engine |
 | "Engine tools and pinned catalog": the tool workflows and catalog-dependent checks of the alignment runner | the Kit package, the runner, a case the runner reads |
 | "Verify cases": `cases verify` of the changed cases, or of every case after a change they all depend on | a case, or a file `cases verify` depends on |
 | "Browser, viewer and presentation": render, viewer and presentation tests with Chrome, the MP4 encoder and the CJK font, and the presentation demo | the Kit modules the `edit`, `sweep`, `present` and `view` commands import, the browser tests, the `beam-expander` case |
 | "Kit distributions with the selected Engine": the built wheel and source archive installed in empty environments trace a `.zmx`, `.len` and `.seq` | the Kit modules `import-prescription` and `summary` import, `scripts/check_prescription_dist.py` |
 | "Development mains": the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment run the complete lens starting-point example and its tests with no catalog service | the lens starting-point workflow, its smoke script and tests, and the Kit modules its commands import |
-| CodeQL "Analyze (python)" and "Analyze (actions)" | every push to `main` and weekly; on a pull request the analysis of a language runs when a file of that language (Python; workflows and actions) or `codeql.yml` changed, and otherwise reports success without analyzing |
+| CodeQL "Analyze (python)" and "Analyze (actions)" | weekly; on a pull request or push to `main` the analysis of a language runs when a file of that language (Python; workflows and actions) or `codeql.yml` changed, and otherwise reports success without analyzing |
 | Linux, Windows and macOS on every Python version, all cases, and the newest os-optics release as a candidate | weekly (`scheduled.yml`) |
 
 Every Engine job installs the Engine the gate and "Engine under test" selected and checks its version and SHA-256
