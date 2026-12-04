@@ -553,7 +553,8 @@ class AlignmentRunnerTests(unittest.TestCase):
         self.assertEqual(report["status"], "PASS")
         self.assertNotIn("cases-verify", self.rows(report))
         self.assertFalse(self.calls(commands, "cases verify"))
-        self.assertEqual(report["selection"], {"only": [], "skip": ["cases-verify"], "left_out": ["cases-verify"]})
+        self.assertEqual(report["selection"], {"only": [], "skip": ["cases-verify"], "setup_only": False,
+                                               "left_out": ["cases-verify"]})
         with patch.object(alignment.subprocess, "run", side_effect=self.fake_processes()) as commands:
             report = alignment.AlignmentCheck(self.root, self.out / "only", only=["kit-cli"]).run()
         self.assertEqual([row["name"] for row in report["checks"] if row["name"] in
@@ -563,6 +564,75 @@ class AlignmentRunnerTests(unittest.TestCase):
             report = alignment.AlignmentCheck(self.root, self.out / "unknown", only=["missing"]).run()
         command.assert_not_called()
         self.assertEqual(report["checks"][-1]["name"], "check-selection")
+
+    def assert_only_setup_ran(self, report, commands):
+        """Every row is a runner step and every command belongs to one: no check from the list ran."""
+        rows = report["checks"]
+        self.assertEqual([row["name"] for row in rows if not alignment.RESERVED.fullmatch(row["name"])], [])
+        self.assertEqual(commands.call_count, len([row for row in rows if row["command"]]))
+
+    def test_setup_only_prepares_the_environment_and_catalog_without_running_checks(self):
+        with patch.object(alignment.subprocess, "run", side_effect=self.fake_processes()) as commands:
+            report = alignment.AlignmentCheck(self.root, self.out, setup_only=True).run()
+        self.assertEqual(report["status"], "PASS", [row for row in report["checks"] if row["status"] == "FAIL"])
+        self.assert_only_setup_ran(report, commands)
+        rows = self.rows(report)
+        for name in ("install-engine", "install-kit", "install-default-requirements", "installed-environment",
+                     "dependency-consistency", "catalog-sync", "catalog-identity"):
+            with self.subTest(name=name):
+                self.assertEqual(rows[name]["status"], "PASS")
+        self.assertEqual(len(self.calls(commands, "catalog sync")), 1)
+        self.assertEqual(len(self.calls(commands, "catalog status")), 1)
+        self.assertEqual(report["selection"], {"only": [], "skip": [], "setup_only": True,
+                                               "left_out": [check["name"] for check in default_checks()]})
+        self.assertEqual((report["installed_version"], report["engine_source"]["publication_verified"]),
+                         ("0.6.1", True))
+        self.assertEqual((report["catalog_source"]["catalog_version"], report["catalog_source"]["active_sha256"]),
+                         (CATALOG_VERSION, self.catalog_sha256))
+        self.assertEqual(json.loads((self.out / "report.json").read_text())["status"], "PASS")
+
+    def test_setup_only_imports_a_catalog_file_instead_of_syncing(self):
+        runner = alignment.AlignmentCheck(self.root, self.out, catalog_file=self.catalog, setup_only=True)
+        with patch.object(alignment.subprocess, "run", side_effect=self.fake_processes()) as commands:
+            report = runner.run()
+        self.assertEqual(report["status"], "PASS")
+        self.assert_only_setup_ran(report, commands)
+        self.assertFalse(self.calls(commands, "catalog sync"))
+        rows = self.rows(report)
+        self.assertEqual([rows[name]["status"] for name in ("catalog-file", "catalog-import", "catalog-identity")],
+                         ["PASS"] * 3)
+
+    def test_setup_only_fails_when_the_catalog_cannot_be_prepared(self):
+        status = {"active": {"catalog_version": CATALOG_VERSION, "sha256": "f" * 64}, "service": {}}
+        for index, (fakes, failed) in enumerate((({"sync_error": "CATALOG_SERVICE_UNREACHABLE"}, "catalog-sync"),
+                                                 ({"status": status}, "catalog-identity"))):
+            with self.subTest(failed=failed):
+                runner = alignment.AlignmentCheck(self.root, self.out / str(index), setup_only=True)
+                with patch.object(alignment.subprocess, "run", side_effect=self.fake_processes(**fakes)) as commands:
+                    report = runner.run()
+                self.assertEqual(report["status"], "FAIL")
+                self.assert_only_setup_ran(report, commands)
+                self.assertEqual(report["checks"][-1]["name"], failed)
+                self.assertEqual(report["checks"][-1]["status"], "FAIL")
+                self.assertEqual(json.loads((runner.out / "report.json").read_text())["status"], "FAIL")
+
+    def test_setup_only_blocked_setup_does_not_prepare_the_catalog(self):
+        with patch.object(alignment.subprocess, "run", side_effect=self.fake_processes(version="0.6.0")) as commands:
+            report = alignment.AlignmentCheck(self.root, self.out, setup_only=True).run()
+        self.assertEqual(report["status"], "FAIL")
+        self.assert_only_setup_ran(report, commands)
+        self.assertEqual(report["checks"][-1]["name"], "installed-version-match")
+        self.assertFalse(self.calls(commands, "catalog"))
+        self.assertFalse({"catalog-sync", "catalog-identity"} & set(self.rows(report)))
+
+    def test_setup_only_rejects_a_check_selection(self):
+        for index, selection in enumerate(({"only": ["kit-cli"]}, {"skip": ["cases-verify"]},
+                                           {"optional": ["all"]})):
+            with self.subTest(selection=selection), patch.object(alignment.subprocess, "run") as commands:
+                report = alignment.AlignmentCheck(self.root, self.out / str(index), setup_only=True,
+                                                  **selection).run()
+            commands.assert_not_called()
+            self.assertEqual((report["status"], report["checks"][-1]["name"]), ("FAIL", "check-selection"))
 
     def test_added_check_runs_without_code_changes(self):
         checks = default_checks() + [{
@@ -718,7 +788,9 @@ class AlignmentRunnerTests(unittest.TestCase):
         for extra in (["--catalog-sha256", "0" * 64], ["--engine-sha256", "0" * 64],
                       ["--engine", "latest", "--engine-wheel", "os_optics-0.6.1-py3-none-any.whl"],
                       ["--engine", ">=0.6"], ["--catalog-release", "current"],
-                      ["--catalog-file", "a.json", "--catalog-release", "2026-10-15.1"]):
+                      ["--catalog-file", "a.json", "--catalog-release", "2026-10-15.1"],
+                      ["--setup-only", "--only", "kit-cli"], ["--setup-only", "--skip", "cases-verify"],
+                      ["--setup-only", "--optional", "all"]):
             with self.subTest(extra=extra), patch("sys.stderr", io.StringIO()), \
                     self.assertRaises(SystemExit) as raised:
                 alignment.main(["--out", str(self.out)] + extra)

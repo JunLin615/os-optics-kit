@@ -1,12 +1,14 @@
-"""Cases CI verifies: every case, or on a pull request the cases it changes.
+"""Cases CI verifies: the cases a change touches, or every case.
 
 python scripts/changed_cases.py --event pull_request BASE HEAD
-python scripts/changed_cases.py --event push
+python scripts/changed_cases.py --event push BASE HEAD
 
-A push and a merge-queue run select every case. A pull request selects every case directory with a file changed by
-``git diff BASE...HEAD`` (a deleted case is not selected), or every case when it changes a file that ``cases verify``
-or this selection depends on (EVERY_CASE). Writes ``all=true|false``, ``cases=name name ...`` and ``tree=SHA`` (the
-checked-out tree) to $GITHUB_OUTPUT when set, and prints one compact JSON document.
+A pull request, a push and a merge-queue run select alike: every case directory with a file changed by
+``git diff BASE...HEAD`` (a deleted case is not selected), or every case when the change touches a file that
+``cases verify`` or this selection depends on (EVERY_CASE). A change that cannot be listed (a push or merge-queue run
+without BASE and HEAD, an all-zero BASE, or a commit ``git diff`` does not know) selects every case. Writes
+``all=true|false``, ``cases=name name ...`` and ``tree=SHA`` (the checked-out tree) to $GITHUB_OUTPUT when set, and
+prints one compact JSON document.
 """
 
 from __future__ import annotations
@@ -19,16 +21,19 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 # A change to any of these files can change the result of `cases verify` for every case, or which cases CI verifies:
-# the selection and the step summary, the engine engine_gate.py selects, the environment and catalog store
-# check_alignment.py builds for the step (with the default requirements), the command path `python -m os_optics_kit cases verify` takes to its exit code
-# (__main__.py, __init__.py, _version.py, cli.py) and the modules cases.py uses (modulator_place.py, modulator.py and
-# workflow_common.py regenerate the modulator pattern files a case binds).
+# the selection (this file and ci_plan.py, which computes it in CI) and the step summary, the engine engine_gate.py
+# selects, the environment and catalog store check_alignment.py builds for the step (with the default requirements),
+# the command path `python -m os_optics_kit cases verify` takes to its exit code (__main__.py, __init__.py,
+# _version.py, cli.py) and the modules cases.py imports, directly or through another of them (modulator_place.py,
+# modulator.py and workflow_common.py regenerate the modulator pattern files a case binds; workflow_common.py imports
+# result_summary.py).
 EVERY_CASE = frozenset({
     "baseline.json",
     "pyproject.toml",
     "alignment-checks.json",
     ".github/workflows/ci.yml",
     "scripts/changed_cases.py",
+    "scripts/ci_plan.py",
     "scripts/verified_tree.py",
     "scripts/check_alignment.py",
     "scripts/engine_gate.py",
@@ -45,15 +50,19 @@ EVERY_CASE = frozenset({
     "tools/os_optics_kit/modulator_place.py",
     "tools/os_optics_kit/modulator.py",
     "tools/os_optics_kit/workflow_common.py",
+    "tools/os_optics_kit/result_summary.py",
 })
 EVENTS = ("pull_request", "push", "merge_group")
 
 
-def select_cases(paths: list[str], existing: set[str], *, event: str = "pull_request") -> dict:
-    """The cases to verify for ``event``, given the changed ``paths`` (pull requests only) and the existing cases."""
+def select_cases(paths: list[str] | None, existing: set[str], *, event: str = "pull_request") -> dict:
+    """The cases to verify for ``event``, given the changed ``paths`` (None: unknown) and the existing cases.
+
+    Every event selects by ``paths`` alike; ``event`` is only validated.
+    """
     if event not in EVENTS:
         raise ValueError(f"unknown event {event!r}; expected one of {', '.join(EVENTS)}")
-    if event != "pull_request" or any(path in EVERY_CASE for path in paths):
+    if paths is None or any(path in EVERY_CASE for path in paths):
         return {"all": True, "cases": sorted(existing)}
     names = set()
     for path in paths:
@@ -73,19 +82,29 @@ def _git(*args: str) -> str:
     return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, check=True, text=True).stdout
 
 
+def _changed_paths(base: str, head: str) -> list[str]:
+    # --no-renames: a file moved out of a case also selects the case it left.
+    return [path for path in _git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}").split("\0") if path]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--event", choices=EVENTS, default="pull_request")
-    parser.add_argument("base", nargs="?", help="pull request base commit")
-    parser.add_argument("head", nargs="?", help="pull request head commit")
+    parser.add_argument("base", nargs="?", help="base commit (the pull request base, or the commit before a push)")
+    parser.add_argument("head", nargs="?", help="head commit")
     args = parser.parse_args(argv)
-    paths: list[str] = []
+    paths: list[str] | None
     if args.event == "pull_request":
         if not (args.base and args.head):
             parser.error("a pull request needs BASE and HEAD")
-        # --no-renames: a file moved out of a case also selects the case it left.
-        paths = [path for path in _git("diff", "--name-only", "--no-renames", "-z",
-                                       f"{args.base}...{args.head}").split("\0") if path]
+        paths = _changed_paths(args.base, args.head)
+    elif not (args.base and args.head) or set(args.base) == {"0"}:
+        paths = None  # a new branch or no base: the change cannot be listed
+    else:
+        try:
+            paths = _changed_paths(args.base, args.head)
+        except subprocess.CalledProcessError:
+            paths = None  # a commit git does not know (a force-push, a shallow clone)
     result = select_cases(paths, existing_cases(ROOT), event=args.event)
     result["tree"] = _git("rev-parse", "HEAD^{tree}").strip()
     output = os.environ.get("GITHUB_OUTPUT")

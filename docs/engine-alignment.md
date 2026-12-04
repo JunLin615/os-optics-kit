@@ -32,13 +32,13 @@ Development and release are separate tracks.
 
 - **Development** aligns GitHub `main` with `main`. Kit, Engine and, for the workflows that use it, Lens
   (`os-optics-lens`) are built from their `origin/main` source in isolated environments. The CI job "Development
-  mains" does exactly that on every pull request, push to `main` and merge group: the Kit tree under test, Engine
+  mains" does exactly that for a change that reaches the lens starting-point workflow: the Kit tree under test, Engine
   `main` and Lens `main`, each built as a wheel into one new environment, run the lens starting-point workflow,
   independent of the engine gate, PyPI, tags and the catalog service ([In CI](#in-ci)). It checks the interface the
-  lens workflow uses across the three repositories and is not a required check; other Kit changes need no Lens and no
-  local build of another repository's `main` ([Choose the checks](../CONTRIBUTING.md#choose-the-checks)). The CI
-  engine job builds Engine `main` for ordinary pull requests; a change to the verified Engine or catalog baseline uses
-  the published Engine instead. When catalog data is needed, a development check uses a catalog fixture from the
+  lens workflow uses across the three repositories; other Kit changes need no Lens and no local build of another
+  repository's `main` ([Choose the checks](../CONTRIBUTING.md#choose-the-checks)). The CI Engine jobs test a wheel
+  built from Engine `main` for ordinary pull requests; a change to the verified Engine or catalog baseline uses the
+  published Engine instead. When catalog data is needed, a development check uses a catalog fixture from the
   Engine checkout or the pinned snapshot of `baseline.json` (below). A development check never pins or downgrades a
   package to a published PyPI version to pass, and never takes the live online catalog as its acceptance baseline.
 - **Release**: the PyPI packages, the official website and the online catalog form their own coordinated release
@@ -75,6 +75,7 @@ python scripts/check_alignment.py --kit-wheel dist/os_optics_kit-0.4.0-py3-none-
 python scripts/check_alignment.py --optional all --out run-full           # include the optional checks
 python scripts/check_alignment.py --only spec-be-report --out run-flow    # one check and what it needs
 python scripts/check_alignment.py --skip cases-verify --out run-no-cases  # leave a check out
+python scripts/check_alignment.py --setup-only --out run-setup            # environment and catalog, no check
 ```
 
 Every output directory must be new. The engine comes from PyPI unless `--engine-wheel` is given; the kit comes
@@ -82,6 +83,10 @@ from this checkout (installed, not editable) unless `--kit-wheel` is given. The 
 so the engine under test stays installed even outside the supported range; `dependency-consistency` (`pip check`)
 then reports the mismatch. The runner removes `PYTHONPATH`/`PYTHONHOME`, disables user site-packages and checks
 that `os_optics` and `os_optics_kit` are the requested versions and load from the new environment.
+
+`--setup-only` creates the environment and prepares the pinned catalog, then stops: a later command (such as
+`cases verify` with the environment's Python) uses them. It cannot be combined with `--only`, `--skip` or
+`--optional`.
 
 A local engine wheel is recorded as `engine_source.mode = local-wheel`, `publication_verified = false`: it shows
 the kit works with that build, not that the release on PyPI does.
@@ -96,8 +101,8 @@ the kit works with that build, not that the release on PyPI does.
 - `beam-summary`, `saved-run-summary`: a catalog beam expander run and its saved-result summary.
 - `catalog-tests`: the catalog-dependent test classes with `OS_OPTICS_KIT_REQUIRE_CATALOG=1`, so a missing
   catalog fails them instead of skipping.
-- `cases-verify`: `os-optics-kit cases verify --all` (the CI engine job skips it and verifies the cases in its own
-  step, see [In CI](#in-ci)).
+- `cases-verify`: `os-optics-kit cases verify --all` (CI verifies the cases in its own job, "Verify cases", see
+  [In CI](#in-ci)).
 - The design workflows of the expansion-focus, polarization-control and mirror-alignment cases, one parameter
   sweep, one sensitivity and one tolerance study, and the catalog tool chain (candidates, edit, sweep, move,
   compare, plot, report) of the beam-expander studies.
@@ -163,12 +168,15 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
 
 ## In CI
 
-The workflows do not select jobs by changed files yet: every pull request and push to `main` runs every job of
-`ci.yml`. Which of their results a change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
+The job "Plan checks" (`scripts/ci_plan.py`) of `.github/workflows/ci.yml` selects, from the files a pull request,
+merge group or push to `main` changes, the jobs, Engine test files and cases below; "CI result" accepts the run only
+when every selected job succeeded ([What CI runs today](../CONTRIBUTING.md#what-ci-runs-today)). Which results a
+change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
 
 - **Development mains** (job `development-mains` of `.github/workflows/ci.yml`, check "Development mains (Kit,
-  Engine and Lens built from source)") runs on every pull request, push to `main` and merge group, with no condition.
-  It checks out the Kit tree under test (on a pull request GitHub's merge commit of the pull request into `main`; on a
+  Engine and Lens built from source)") runs when the change reaches the lens starting-point workflow: the workflow
+  pages, `scripts/lens_workflow_smoke.py`, `scripts/mains_provenance.py`, `tests/test_lens_workflow.py` and the Kit
+  modules that the `field-points` and `edit` commands import (or a change that selects every job). It checks out the Kit tree under test (on a pull request GitHub's merge commit of the pull request into `main`; on a
   push the `main` commit), `JunLin615/os-optics` `main` and `JunLin615/os-optics-lens` `main`, builds each as a wheel
   (`python -m build --wheel`) and installs the three wheel files together into one new environment; only third-party
   dependencies come from the package index. It never reads the engine gate or `baseline.json`'s engine selection,
@@ -187,35 +195,57 @@ The workflows do not select jobs by changed files yet: every pull request and pu
   `tests/test_lens_workflow.py` runs in the same environment with `OS_OPTICS_KIT_REQUIRE_LENS=1`. The artifact
   `development-mains` keeps `run-mains/` (`sources.json`, `lens-workflow.json`, `lens-workflow/` with every
   command's output and `transcript.jsonl`, the test report), also when a step fails. No other job installs Lens.
-- **CI** (`.github/workflows/ci.yml`) checks ordinary Kit pull requests, merge groups and pushes against a wheel built from Engine `main`. Each run checks out Engine once, uses that checkout's fixtures and records the commit and wheel digest. This also applies when a compatible Engine is already on PyPI.
-  A change to the verified Engine or catalog baseline selects the published Engine and its release-tag fixtures for the full check.
-  Both paths run the full Engine job, including the catalog, case, browser and presentation checks. The job installs the
-  built Kit wheel and source archive in separate empty environments and traces a real `.zmx`, `.len` and `.seq` through
-  the installed commands. For each archive, pip selects the Engine from the Kit's dependency metadata.
-  The alignment runner uses `--engine VERSION` with the catalog snapshot and `--skip cases-verify`. The step
-  "Installed engine" writes the selected version, wheel and SHA-256 to the job summary and checks them against
-  the selected wheel. Then it verifies the cases in one step,
-  `os-optics-kit cases verify ... --jobs 4`, with the runner's environment and catalog store. The step writes
-  `cases-verify.json` and one summary line (cases and MATCH/MISMATCH/ERROR counts, or why nothing was verified); any
-  case that is not MATCH fails the job. The step fails on a non-zero `cases verify` exit code and also when the exit
-  code is 0 but `cases-verify.json` is missing or its status is not MATCH.
-  - Selection (`scripts/changed_cases.py`): a pull request verifies the case directories its diff touches (a deleted
-    case is not verified), or every case when it changes a file that `cases verify` or the selection depends on:
-    `baseline.json`, `pyproject.toml`, `alignment-checks.json`, `.github/workflows/ci.yml`,
-    `scripts/changed_cases.py`, `scripts/verified_tree.py`, `scripts/check_alignment.py`, `scripts/engine_gate.py`
-    and `scripts/requirements-alignment.txt` (they select the engine and build the step's environment and catalog
-    store), and `__init__.py`, `__main__.py`, `_version.py`, `cli.py` (the command's entry point and exit code),
-    `cases.py`, `case_taxonomy.py`, `_engine.py`, `_frontmatter.py`, `_resources.py`, and `modulator_place.py`,
-    `modulator.py`, `workflow_common.py` (they regenerate the modulator pattern files a case binds) under
-    `tools/os_optics_kit/`. A push to `main` and the merge queue verify every case.
+- **Engine jobs** of `ci.yml` check ordinary Kit pull requests, merge groups and pushes against a wheel built from
+  Engine `main`, also when a compatible Engine is already on PyPI. A change to the verified Engine or catalog baseline
+  selects the published Engine and its release-tag fixtures instead. "Engine candidate gate" reads `baseline.json`;
+  "Engine under test" checks out Engine once (`main`, or the release tag), records the commit and, for `main`, builds
+  one wheel, shared with every Engine job as the artifact `engine-wheel` with its SHA-256. Each job below installs
+  that wheel (or the published version, from PyPI) into a new environment with the alignment runner and fails unless
+  `scripts/engine_gate.py installed` finds exactly the selected version and SHA-256; the step "Installed engine"
+  writes both to the job summary.
+  - "Engine tests (group N)": the runner's check `offline-tests` (the test suite with an empty catalog store,
+    catalog tests skip themselves) on one group of test files (`--ignore`, and `--deselect` for a class another
+    group runs). `TEST_GROUPS` in `scripts/ci_plan.py` assigns files, or single classes of a long file, to groups by
+    measured duration; the last group holds every other file, so each test runs in exactly one group and a new file
+    needs no entry. A change runs the groups holding the test files it reaches (for a Kit module: the files that
+    import it, run a command that imports it or load a script that does), with only those files, and only files
+    with tests that need the Engine (the others pass completely in the unit job).
+  - "Engine tools and pinned catalog": every other default check of the runner with the pinned catalog
+    (`--skip offline-tests,cases-verify`), such as the catalog-dependent tests, the tool workflows and the installed
+    command, with the report in the artifact `engine-checks`.
+  - "Verify cases": the runner's environment and catalog store (`--setup-only`), then the selected cases in one step,
+    `os-optics-kit cases verify ... --jobs 4`. The step writes `cases-verify.json` and one summary line (cases and
+    MATCH/MISMATCH/ERROR counts, or why nothing was verified); any case that is not MATCH fails the job. The step
+    fails on a non-zero `cases verify` exit code and also when the exit code is 0 but `cases-verify.json` is missing
+    or its status is not MATCH.
+  - "Browser, viewer and presentation": the render, local viewer and presentation tests (`tests/test_render_browser.py`,
+    `tests/test_viewer_browser.py`, `tests/test_present*.py`; no test group runs them) with Chrome, the MP4 encoder
+    and the CJK font required rather than skipped (`OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1`,
+    `OS_OPTICS_KIT_REQUIRE_PRESENTATION=1`), then the presentation demo from the beam-expander case (artifact
+    `presentation-demo`).
+  - "Kit distributions with the selected Engine": installs the built Kit wheel and source archive (from "Build and
+    install the package") in separate empty environments and traces a real `.zmx`, `.len` and `.seq` through the
+    installed commands. For each archive, pip selects the Engine from the Kit's dependency metadata.
+  - Case selection (`scripts/changed_cases.py`, for pull requests, merge groups and pushes alike): the case
+    directories the diff touches outside their Markdown pages, which `cases verify` does not read (a deleted case is
+    not verified), or every case when it changes a file that
+    `cases verify` or the selection depends on: `engine.verified_version` or `catalog` in `baseline.json`,
+    `pyproject.toml`, `alignment-checks.json`,
+    `.github/workflows/ci.yml`, `scripts/ci_plan.py`, `scripts/changed_cases.py`, `scripts/verified_tree.py`,
+    `scripts/check_alignment.py`, `scripts/engine_gate.py` and `scripts/requirements-alignment.txt` (they select the
+    engine and build the step's environment and catalog store), and `__init__.py`, `__main__.py`, `_version.py`,
+    `cli.py` (the command's entry point and exit code), `cases.py`, `case_taxonomy.py`, `_engine.py`,
+    `_frontmatter.py`, `_resources.py`, `result_summary.py`, and `modulator_place.py`, `modulator.py`,
+    `workflow_common.py` (they regenerate the modulator pattern files a case binds) under `tools/os_optics_kit/`. A
+    push or merge group whose base commit is unknown, or whose diff cannot be listed, verifies every case.
   - Once per tree (`scripts/verified_tree.py`), only when the Engine is the published release (a change to the Engine
     baseline and the push that merges it), not for a wheel built from Engine `main`: a run that verified every case
     with every case MATCH uploads the artifact `cases-verified-TREE` (TREE is `git rev-parse HEAD^{tree}` of the
     checked-out commit; for a pull request that is the merge commit, the tree `main` gets when the up-to-date pull
-    request merges). Before verifying, a push to `main` or a merge-queue run looks for that artifact with the job's
-    read-only token (`actions: read`) and skips verification, naming the verifying run in its summary, only when the
-    artifact is not expired, comes from a run of this repository (not a fork), and its record names the same tree,
-    every case MATCH, and the engine under test and catalog SHA-256 of `baseline.json`. Anything else, an API or
+    request merges). Before verifying every case, a push to `main` or a merge-queue run looks for that artifact with
+    the job's read-only token (`actions: read`) and skips verification, naming the verifying run in its summary, only
+    when the artifact is not expired, comes from a run of this repository (not a fork), and its record names the same
+    tree, every case MATCH, and the engine under test and catalog SHA-256 of `baseline.json`. Anything else, an API or
     download error included, means the cases are verified.
 - **Scheduled checks** (`.github/workflows/scheduled.yml`, weekly and on demand): one Engine `main` revision per run on Linux,
   Windows and macOS with every Python version in `baseline.json`, all cases through the default check

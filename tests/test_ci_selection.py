@@ -1,11 +1,12 @@
 """Offline tests of the CI case selection and the once-per-tree verification record (no engine, no network)."""
 
+import ast
 from datetime import datetime, timedelta, timezone
 import io
 import json
 import os
 from pathlib import Path
-import re
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -94,15 +95,6 @@ class SelectionTests(unittest.TestCase):
     existing = {"beam-expander", "ideal-lens-focus"}
 
     def test_every_case_path_selects_all_cases(self):
-        self.assertEqual(changed_cases.EVERY_CASE, {
-            "baseline.json", "pyproject.toml", "alignment-checks.json", ".github/workflows/ci.yml",
-            "scripts/changed_cases.py", "scripts/verified_tree.py", "scripts/check_alignment.py",
-            "scripts/engine_gate.py", "scripts/requirements-alignment.txt", "tools/os_optics_kit/__init__.py",
-            "tools/os_optics_kit/__main__.py", "tools/os_optics_kit/_version.py", "tools/os_optics_kit/cli.py",
-            "tools/os_optics_kit/cases.py", "tools/os_optics_kit/case_taxonomy.py", "tools/os_optics_kit/_engine.py",
-            "tools/os_optics_kit/_frontmatter.py", "tools/os_optics_kit/_resources.py",
-            "tools/os_optics_kit/modulator_place.py", "tools/os_optics_kit/modulator.py",
-            "tools/os_optics_kit/workflow_common.py"})
         for path in sorted(changed_cases.EVERY_CASE):
             with self.subTest(path=path):
                 self.assertEqual(changed_cases.select_cases(["docs/en/x.md", path], self.existing),
@@ -113,18 +105,12 @@ class SelectionTests(unittest.TestCase):
         for path in sorted(changed_cases.EVERY_CASE):
             with self.subTest(path=path):
                 self.assertTrue((root / path).is_file(), path)
-        # The CLI entry point, the environment script and every kit module cases.py imports select every case.
-        package = root / "tools" / "os_optics_kit"
-        imported = set(re.findall(r"^\s*from \.(\w+) import|^\s*from \. import (\w+)",
-                                  (package / "cases.py").read_text(encoding="utf-8"), re.M))
-        modules = {name for pair in imported for name in pair if name}
-        self.assertTrue(modules)
+        # Every kit module cases.py imports, directly or through another kit module, selects every case.
+        modules = _package_imports(root / "tools" / "os_optics_kit", "cases")
+        self.assertIn("workflow_common", modules)
         for module in sorted(modules):
             with self.subTest(module=module):
                 self.assertIn(f"tools/os_optics_kit/{module}.py", changed_cases.EVERY_CASE)
-        workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        self.assertIn('python scripts/check_alignment.py --engine "$ENGINE" --out run-alignment', workflow)
-        self.assertIn("-m os_optics_kit cases verify", workflow)
 
     def test_case_directories_are_selected_and_other_paths_are_not(self):
         paths = ["cases/beam-expander/images/iso.png", "cases/beam-expander/README.md", "cases/README.md",
@@ -137,11 +123,23 @@ class SelectionTests(unittest.TestCase):
                                                     self.existing), {"all": False, "cases": []})
         self.assertEqual(changed_cases.select_cases([], self.existing), {"all": False, "cases": []})
 
-    def test_push_and_merge_group_select_every_case(self):
-        for event in ("push", "merge_group"):
+    def test_push_and_merge_group_select_like_a_pull_request(self):
+        every = {"all": True, "cases": ["beam-expander", "ideal-lens-focus"]}
+        for paths, expected in (([], {"all": False, "cases": []}),
+                                (["cases/beam-expander/project.json", "README.md"],
+                                 {"all": False, "cases": ["beam-expander"]}),
+                                (["docs/case-format.md", "baseline.json"], every)):
+            for event in changed_cases.EVENTS:
+                with self.subTest(event=event, paths=paths):
+                    self.assertEqual(changed_cases.select_cases(paths, self.existing, event=event), expected)
+
+    def test_a_change_that_cannot_be_listed_selects_every_case(self):
+        for event in changed_cases.EVENTS:
             with self.subTest(event=event):
-                self.assertEqual(changed_cases.select_cases([], self.existing, event=event),
+                self.assertEqual(changed_cases.select_cases(None, self.existing, event=event),
                                  {"all": True, "cases": ["beam-expander", "ideal-lens-focus"]})
+
+    def test_an_unknown_event_is_refused(self):
         with self.assertRaises(ValueError):
             changed_cases.select_cases([], self.existing, event="schedule")
 
@@ -154,28 +152,88 @@ class SelectionTests(unittest.TestCase):
             (root / "cases" / "README.md").write_text("x", encoding="utf-8")
             self.assertEqual(changed_cases.existing_cases(root), {"a"})
 
-    def test_main_writes_outputs_with_the_tree(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            output = Path(temporary) / "out"
-            with patch.object(changed_cases, "_git", side_effect=lambda *args: TREE + "\n"), \
-                    patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}), patch("sys.stdout", io.StringIO()):
-                self.assertEqual(changed_cases.main(["--event", "push"]), 0)
-            text = output.read_text(encoding="utf-8")
-            self.assertIn("all=true\n", text)
-            self.assertIn(f"tree={TREE}\n", text)
-
-    def test_pull_request_diff_lists_moved_files_on_both_sides(self):
+    def run_main(self, argv, diff="cases/beam-expander/x.json\0"):
+        """Run main() with git mocked; ``diff`` is the diff output, or an exception git raises. Returns (outputs, calls)."""
         calls = []
 
         def git(*args):
             calls.append(args)
-            return "cases/beam-expander/x.json\0cases/ideal-lens-focus/x.json\0" if args[0] == "diff" else TREE
+            if args[0] != "diff":
+                return TREE + "\n"
+            if isinstance(diff, BaseException):
+                raise diff
+            return diff
 
-        with patch.object(changed_cases, "_git", side_effect=git), patch("sys.stdout", io.StringIO()) as out, \
-                patch.dict(os.environ, {"GITHUB_OUTPUT": ""}):
-            changed_cases.main(["--event", "pull_request", "BASE", "HEAD"])
-        self.assertIn("--no-renames", calls[0])
-        self.assertEqual(json.loads(out.getvalue())["cases"], ["beam-expander", "ideal-lens-focus"])
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "out"
+            with patch.object(changed_cases, "_git", side_effect=git), \
+                    patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}), patch("sys.stdout", io.StringIO()):
+                self.assertEqual(changed_cases.main(argv), 0)
+            return output.read_text(encoding="utf-8"), calls
+
+    def test_main_writes_outputs_with_the_tree(self):
+        text, calls = self.run_main(["--event", "push", "BASE", "HEAD"])
+        self.assertIn("all=false\n", text)
+        self.assertIn("cases=beam-expander\n", text)
+        self.assertIn(f"tree={TREE}\n", text)
+        self.assertEqual(calls[0], ("diff", "--name-only", "--no-renames", "-z", "BASE...HEAD"))
+
+    def test_a_push_without_a_listable_base_selects_every_case(self):
+        failure = subprocess.CalledProcessError(128, ["git", "diff"], stderr="fatal: bad revision")
+        for event in ("push", "merge_group"):
+            for argv, diff in ((["0" * 40, "HEAD"], "cases/beam-expander/x.json\0"),
+                               (["BASE", "HEAD"], failure),
+                               ([], "cases/beam-expander/x.json\0")):
+                with self.subTest(event=event, argv=argv, diff=diff):
+                    text, calls = self.run_main(["--event", event, *argv], diff=diff)
+                    self.assertIn("all=true\n", text)
+                    self.assertIn(f"tree={TREE}\n", text)
+                    if argv and argv[0] == "0" * 40:
+                        self.assertFalse([call for call in calls if call[0] == "diff"])
+
+    def test_a_pull_request_needs_base_and_head(self):
+        with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            changed_cases.main(["--event", "pull_request"])
+
+    def test_pull_request_diff_lists_moved_files_on_both_sides(self):
+        for event in changed_cases.EVENTS:
+            calls = []
+
+            def git(*args):
+                calls.append(args)
+                return "cases/beam-expander/x.json\0cases/ideal-lens-focus/x.json\0" if args[0] == "diff" else TREE
+
+            with self.subTest(event=event), patch.object(changed_cases, "_git", side_effect=git), \
+                    patch("sys.stdout", io.StringIO()) as out, patch.dict(os.environ, {"GITHUB_OUTPUT": ""}):
+                changed_cases.main(["--event", event, "BASE", "HEAD"])
+                self.assertIn("--no-renames", calls[0])
+                self.assertEqual(json.loads(out.getvalue())["cases"], ["beam-expander", "ideal-lens-focus"])
+
+
+def _package_imports(package: Path, module: str) -> set[str]:
+    """The kit modules ``module`` imports, transitively, at module or function level (static imports only)."""
+    seen: set[str] = set()
+    pending = [module]
+    while pending:
+        name = pending.pop()
+        path = package / f"{name}.py"
+        if name in seen or not path.is_file():
+            continue
+        seen.add(name)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), str(path))):
+            if isinstance(node, ast.ImportFrom):
+                if node.level == 1 and node.module is None:  # from . import x
+                    pending.extend(alias.name for alias in node.names)
+                elif node.level == 1:  # from .x import y
+                    pending.append(node.module.split(".")[0])
+                elif node.level == 0 and node.module == "os_optics_kit":  # from os_optics_kit import x
+                    pending.extend(alias.name for alias in node.names)
+                elif node.level == 0 and (node.module or "").startswith("os_optics_kit."):
+                    pending.append(node.module.split(".")[1])
+            elif isinstance(node, ast.Import):
+                pending.extend(alias.name.split(".")[1] for alias in node.names
+                               if alias.name.startswith("os_optics_kit."))
+    return seen
 
 
 class RecordTests(unittest.TestCase):

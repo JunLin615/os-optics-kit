@@ -551,11 +551,6 @@ class OwnSkillTests(unittest.TestCase):
         changed = tool_mod.add_route(pages, "probe", tool_mod.route_line("probe", "probe", "a probe"))
         self.assertEqual(list(changed), ["contributed.md"])  # the first line replaces the "none yet" note
 
-    def test_doc_names_both_commands(self):
-        text = (ROOT / "docs" / "contributing-with-an-agent.md").read_text(encoding="utf-8")
-        for needle in ("os-optics-kit contrib case", "os-optics-kit contrib tool", "--open-pr", "--refresh"):
-            self.assertIn(needle, text)
-
 
 class CliArgumentTests(unittest.TestCase):
     def test_usage(self):

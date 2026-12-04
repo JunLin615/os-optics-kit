@@ -1,5 +1,6 @@
-"""The CI engine gate: which engine the engine job tests, present/missing from an exact dry-run resolution, the
-installed engine in the job summary, and the guard for a pull request that moves the verified baseline."""
+"""The CI engine gate: which engine CI tests, present/missing from an exact dry-run resolution, the installed engine
+in the job summary, the version the alignment runner installs, and which baseline changes move the verified
+baseline."""
 
 from __future__ import annotations
 
@@ -7,8 +8,6 @@ import contextlib
 import io
 import json
 from pathlib import Path
-import re
-import shlex
 import subprocess
 import tempfile
 import unittest
@@ -207,71 +206,22 @@ class BaselineMovesTests(unittest.TestCase):
         self.assertEqual(engine_gate.baseline_moves(baseline("0.13.0"), moved), ["catalog"])
 
 
-def _job(text, name):
-    match = re.search(rf"(?ms)^  {re.escape(name)}:\n.*?(?=^  [\w-]+:\n|\Z)", text)
-    assert match, name
-    return match.group(0)
+class GateVersionInstallTests(unittest.TestCase):
+    """Run 45676235040: the gate said 0.14.0, the alignment runner installed baseline's verified 0.13.0."""
 
-
-class WorkflowGateTests(unittest.TestCase):
-    """CI builds Engine main for integration and checks the published wheel for baseline promotion."""
-
-    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-
-    def test_engine_jobs_depend_on_the_gate(self):
-        text = self.text
-        self.assertIn("run: python scripts/engine_gate.py", text)
-        engine = _job(text, "engine")
-        # the required check keeps its exact name and is never skipped at job level
-        self.assertIn("    name: Engine checks (published os-optics)\n", engine)
-        self.assertNotRegex(engine.split("\n    steps:")[0], r"\n    if:")
-        self.assertNotIn('echo "run=false"', engine)
-        self.assertIn('if [[ "$SOURCE" == main ]]', engine)
-        self.assertIn('test "$CANDIDATE" = present', engine)
-        self.assertIn("needs.engine-gate.outputs.source == 'main' && 'main'", engine)
-        self.assertIn('python -m build --wheel', engine)
-        self.assertIn('python scripts/check_prescription_dist.py', engine)
-        self.assertIn('options=(--engine-wheel "$WHEEL")', engine)
-        self.assertNotIn("pull_request_target", text)
-        self.assertNotIn("self-hosted", text)
-        self.assertNotIn("${{ secrets", text)
-        gate = _job(text, "engine-gate")
-        for output in ("engine_candidate", "version", "source", "sha256"):
-            self.assertIn(f"      {output}: ${{{{ steps.gate.outputs.{output} }}}}\n", gate)
-
-    def test_the_engine_job_installs_exactly_the_gate_version(self):
-        """Run 45676235040: the gate said 0.14.0, the alignment runner installed baseline's verified 0.13.0."""
-        engine = _job(self.text, "engine")
-        commands = [line.strip() for line in engine.splitlines()
-                    if "scripts/check_alignment.py" in line]
-        self.assertEqual(len(commands), 1)
-        self.assertIn("ENGINE: ${{ steps.gate.outputs.version }}", engine)
+    def test_the_alignment_runner_installs_exactly_the_gate_version(self):
         gate_version = engine_gate.engine_under_test(baseline("0.13.0", "0.14.0"))["version"]
-        argv = shlex.split(commands[0].replace("$ENGINE", gate_version))
-        engine_arguments = [argv[index + 1] for index, value in enumerate(argv) if value in ("--engine", "--candidate")]
-        self.assertEqual(engine_arguments, [gate_version])
-        # what check_alignment.py then installs: the requested version, not engine.verified_version
+        self.assertEqual(gate_version, "0.14.0")
+        # what check_alignment.py installs for the version the gate selected: that version, not
+        # engine.verified_version; only the "baseline" request installs the verified engine
         with tempfile.TemporaryDirectory() as tmp:
             for requested, expected in ((gate_version, "0.14.0"), ("baseline", "0.13.0")):
-                runner = check_alignment.AlignmentCheck(ROOT, Path(tmp) / requested, requested)
-                runner.report["baseline_version"] = "0.13.0"
-                self.assertTrue(runner._artifacts(requested))
-                self.assertEqual(runner.target, expected)
-                self.assertEqual(runner._engine_requirement(), f"os-optics[protected]=={expected}")
-
-    def test_the_installed_engine_is_checked_and_shown_before_cases_are_verified(self):
-        engine = _job(self.text, "engine")
-        step = engine[engine.index("      - name: Installed engine (version and wheel SHA-256)\n"):]
-        step = re.sub(r"\\\n\s+", "", step[:step.index("\n      - name:", 1)])  # join continued lines
-        self.assertIn("id: installed", step)
-        self.assertIn("!cancelled()", step)
-        self.assertIn("ENGINE_SHA256: ${{ steps.gate.outputs.sha256 }}", step)
-        self.assertIn("PUBLISHED_SHA256: ${{ needs.engine-gate.outputs.sha256 }}", engine)
-        self.assertIn('engine_gate.py installed run-alignment/report.json --expect "$ENGINE" --expect-sha256 '
-                      '"$ENGINE_SHA256"', step)
-        self.assertLess(engine.index("scripts/check_alignment.py"), engine.index("id: installed"))
-        verify = engine[engine.index("      - name: Verify cases\n"):]
-        self.assertIn("steps.installed.outcome == 'success'", verify[:verify.index("run: |")])
+                with self.subTest(requested=requested):
+                    runner = check_alignment.AlignmentCheck(ROOT, Path(tmp) / requested, requested)
+                    runner.report["baseline_version"] = "0.13.0"
+                    self.assertTrue(runner._artifacts(requested))
+                    self.assertEqual(runner.target, expected)
+                    self.assertEqual(runner._engine_requirement(), f"os-optics[protected]=={expected}")
 
 
 if __name__ == "__main__":

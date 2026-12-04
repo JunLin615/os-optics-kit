@@ -1,0 +1,441 @@
+"""Offline tests of the CI plan (scripts/ci_plan.py): the jobs a change selects and the run it accepts (no engine)."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from scripts import ci_plan, changed_cases
+
+ROOT = Path(__file__).resolve().parents[1]
+KEYS = tuple(ci_plan.JOBS)
+PROSE_PATHS = ("README.md", "CONTRIBUTING.md", "CHANGELOG.md", "docs/engine-alignment.md",
+               ".github/pull_request_template.md", ".github/ISSUE_TEMPLATE/x.yml")
+UNKNOWN_PATHS = ("new-top-level.toml", "conftest.py", "cases/README.md", ".github/actions/setup/action.yml",
+                 "scripts/run.sh")
+
+
+def _selected(result) -> set:
+    return {key for key, runs in result["run"].items() if runs}
+
+
+def _git_available() -> bool:
+    return shutil.which("git") is not None
+
+
+class PlanTests(unittest.TestCase):
+    """plan_paths + outputs on this checkout: what a change selects."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.repo = ci_plan.Repository(ROOT)
+        cls.groups = ci_plan.groups(cls.repo)
+
+    def plan(self, *paths, base_texts=None):
+        paths = list(paths)
+        plan = ci_plan.plan_paths(paths, self.repo, base_texts=base_texts)
+        return ci_plan.outputs(plan, self.repo, event="pull_request", paths=paths)
+
+    def files_of(self, result):
+        return set(result["test_files"].split())
+
+    def assert_everything(self, result):
+        self.assertTrue(all(result["run"].values()), result["run"])
+        self.assertEqual(result["test_files"], "all")
+        self.assertTrue(result["cases_all"])
+
+    def test_ordinary_prose_selects_no_job(self):
+        unchanged_code = {path: self.repo.text(path) for path in PROSE_PATHS}  # prose edits around the same code
+        self.assertEqual(_selected(self.plan(*PROSE_PATHS, base_texts=unchanged_code)), set())
+        self.assertEqual(_selected(self.plan()), set())
+
+    def test_shared_inputs_unknown_files_and_an_unlisted_change_select_everything(self):
+        for path in sorted(ci_plan.SHARED) + list(UNKNOWN_PATHS):
+            with self.subTest(path=path):
+                self.assert_everything(self.plan(path))
+        plan = ci_plan.plan_paths(None, self.repo)
+        self.assert_everything(ci_plan.outputs(plan, self.repo, event="push", paths=None))
+
+    def test_a_kit_module_selects_every_engine_test_file_that_imports_it(self):
+        """Soundness floor: a test file importing a module (directly) is among the files a change to it runs, unless
+        it passes completely in the unit job."""
+        for path in sorted((ROOT / ci_plan.PACKAGE).rglob("*.py")):
+            rel = path.relative_to(ROOT).as_posix()
+            module = self.repo.module_of(rel)
+            importers = {test for test in self.repo.test_files() if test not in ci_plan.BROWSER_TESTS
+                         and module in self.repo.closure(self.repo.imports_of(test))
+                         and self.repo.needs_engine(test)}
+            if not importers:
+                continue
+            with self.subTest(module=rel):
+                result = self.plan(rel)
+                self.assertTrue(result["test_files"] == "all" or importers <= self.files_of(result),
+                                importers - self.files_of(result))
+
+    def test_an_isolated_module_runs_its_tests_not_the_whole_suite(self):
+        result = self.plan("tools/os_optics_kit/sfr.py")
+        self.assertIn("tests/test_sfr.py", self.files_of(result))
+        self.assertNotIn("tests/test_ray_fans_engine.py", self.files_of(result))
+        self.assertFalse(result["cases_all"] or result["cases"])
+
+    def test_a_file_that_passes_without_the_engine_runs_only_in_the_unit_job(self):
+        result = self.plan("tests/test_skills.py")
+        self.assertIn("unit", _selected(result))
+        self.assertNotIn("tests", _selected(result))
+
+    def test_markdown_selects_by_its_changed_code_not_its_prose(self):
+        page = "docs/en/studies.md"
+        text = "# Studies\n\nSome prose.\n\n```python\nvalue = 1\n```\n"
+        prose = text.replace("Some prose.", "Some prose. A new sentence.")
+        self.assertEqual(ci_plan.changed_code(prose, text), [])
+        example = text.replace("value = 1", "value = 2")
+        with patch.object(self.repo, "text", lambda rel: example if rel == page else ci_plan.Repository.text(self.repo, rel)):
+            result = self.plan(page, base_texts={page: text})
+        self.assertEqual(self.files_of(result), {"tests/test_docs_examples.py"})
+        with patch.object(self.repo, "text", lambda rel: prose if rel == page else ci_plan.Repository.text(self.repo, rel)):
+            self.assertEqual(_selected(self.plan(page, base_texts={page: text})), set())
+
+    def test_the_baseline_selects_by_the_fields_that_changed(self):
+        base = json.loads(self.repo.text("baseline.json"))
+
+        def changed(edit):
+            head = json.loads(json.dumps(base))
+            edit(head)
+            text = json.dumps(head, indent=2)
+            with patch.object(self.repo, "text", lambda rel: text if rel == "baseline.json"
+                              else ci_plan.Repository.text(self.repo, rel)):
+                return self.plan("baseline.json", base_texts={"baseline.json": json.dumps(base, indent=2)})
+
+        catalog = changed(lambda d: d["catalog"].update(version="2099-01-01.1"))
+        self.assertTrue(catalog["cases_all"] and catalog["run"]["tools"])
+        self.assertFalse(catalog["run"]["tests"] or catalog["run"]["mains"] or catalog["run"]["lint"])
+        engine = changed(lambda d: d["engine"].update(verified_version="9.9.9"))
+        self.assertEqual(engine["test_files"], "all")
+        self.assertFalse(engine["run"]["mains"])
+        self.assertEqual(_selected(changed(lambda d: d.update(kit_version="9.9.9"))), {"unit", "repository", "package"})
+        self.assert_everything(changed(lambda d: d.update(python=[*d["python"][:-1], "3.99"])))
+        self.assert_everything(changed(lambda d: d.update(new_field=1)))
+
+
+class GroupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.repo = ci_plan.Repository(ROOT)
+        cls.groups = ci_plan.groups(cls.repo)
+
+    def test_every_test_runs_in_exactly_one_place(self):
+        """Each top-level class or test function of every test file runs in one group, or in the browser job."""
+        files = self.repo.test_files()
+        nodes = {node for rel in files for node in ci_plan._top_level_nodes(self.repo, rel)}
+        placed = [node for rel in sorted(ci_plan.BROWSER_TESTS & set(files))
+                  for node in ci_plan._top_level_nodes(self.repo, rel)]
+        for index in range(len(self.groups)):
+            args = ci_plan.pytest_args(index + 1, "all", self.repo)
+            ignored = {arg.removeprefix("--ignore=") for arg in args if arg.startswith("--ignore=")}
+            deselected = {arg.removeprefix("--deselect=") for arg in args if arg.startswith("--deselect=")}
+            placed += [node for rel in files if rel not in ignored
+                       for node in ci_plan._top_level_nodes(self.repo, rel) if node not in deselected]
+        self.assertEqual(sorted(placed), sorted(nodes))
+        self.assertEqual(len(self.groups), len(ci_plan.TEST_GROUPS) + 1)
+
+    def test_a_class_named_in_a_group_exists(self):
+        for entry in (entry for group in ci_plan.TEST_GROUPS for entry in group if "::" in entry):
+            with self.subTest(entry=entry):
+                self.assertIn(entry, ci_plan._top_level_nodes(self.repo, entry.split("::")[0]))
+
+    def test_pytest_args_with_files_keeps_only_those_of_the_group(self):
+        last = len(self.groups)
+        chosen = sorted(self.groups[-1])[:2]
+        other = self.groups[0][0]
+        args = ci_plan.pytest_args(last, " ".join(chosen + [other]), self.repo)
+        kept = set(self.repo.test_files()) - {arg.removeprefix("--ignore=") for arg in args}
+        self.assertEqual(kept, set(chosen))
+
+    def test_pytest_args_rejects_an_empty_selection_and_a_missing_group(self):
+        with self.assertRaises(ValueError):
+            ci_plan.pytest_args(1, " ".join(self.groups[-1]), self.repo)
+        with self.assertRaises(ValueError):
+            ci_plan.pytest_args(1, "", self.repo)
+        for group in (0, len(self.groups) + 1, -1):
+            with self.subTest(group=group), self.assertRaises(ValueError):
+                ci_plan.pytest_args(group, "all", self.repo)
+
+    def test_the_pytest_args_command_fails_for_a_missing_group(self):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(ci_plan.main(["pytest-args", "--group", str(len(self.groups) + 1)]), 1)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ci_plan.main(["pytest-args", "--group", "1"]), 0)
+        self.assertEqual(out.getvalue().split(), ci_plan.pytest_args(1, "all", self.repo))
+
+
+class CodeQLTests(unittest.TestCase):
+    def test_the_weekly_run_and_unlisted_changes_always_analyze(self):
+        for language in ("python", "actions"):
+            for event in ("schedule", "workflow_dispatch"):
+                with self.subTest(language=language, event=event):
+                    self.assertTrue(ci_plan.codeql_needed(language, event, ["README.md"]))
+            for event in ("pull_request", "push"):
+                self.assertTrue(ci_plan.codeql_needed(language, event, None))
+
+    def test_a_push_selects_like_a_pull_request(self):
+        self.assertFalse(ci_plan.codeql_needed("python", "push", ["README.md"]))
+        self.assertTrue(ci_plan.codeql_needed("python", "push", ["tools/os_optics_kit/sfr.py"]))
+
+    def test_a_pull_request_analyzes_python_only_for_python_files(self):
+        self.assertTrue(ci_plan.codeql_needed("python", "pull_request", ["README.md", "tools/os_optics_kit/sfr.py"]))
+        self.assertTrue(ci_plan.codeql_needed("python", "pull_request", ["tools/os_optics_kit/stub.pyi"]))
+        self.assertFalse(ci_plan.codeql_needed("python", "pull_request", ["README.md", ".github/workflows/ci.yml"]))
+        self.assertFalse(ci_plan.codeql_needed("python", "pull_request", []))
+
+    def test_a_pull_request_analyzes_actions_only_for_workflows_and_actions(self):
+        self.assertTrue(ci_plan.codeql_needed("actions", "pull_request", [".github/workflows/ci.yml"]))
+        self.assertTrue(ci_plan.codeql_needed("actions", "pull_request", [".github/actions/setup/action.yml"]))
+        self.assertTrue(ci_plan.codeql_needed("actions", "pull_request", ["action.yaml"]))
+        self.assertFalse(ci_plan.codeql_needed("actions", "pull_request", ["tools/os_optics_kit/sfr.py"]))
+
+    def test_a_change_to_the_codeql_workflow_analyzes_both_languages(self):
+        for language in ("python", "actions"):
+            with self.subTest(language=language):
+                self.assertTrue(ci_plan.codeql_needed(language, "pull_request", [".github/workflows/codeql.yml"]))
+
+    def test_the_codeql_command_writes_its_decision(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "output"
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": ""}), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ci_plan.main(["codeql", "--language", "python", "--event", "schedule"]), 0)
+            self.assertEqual(output.read_text(encoding="utf-8"), "analyze=true\n")
+
+
+def _needs(run, result="success", **overrides):
+    needs = {"plan": {"result": "success", "outputs": {}}}
+    for key, jobs in ci_plan.JOBS.items():
+        for job in jobs:
+            needs[job] = {"result": result if run[key] else "skipped", "outputs": {}}
+    for job, value in overrides.items():
+        if value is None:
+            needs.pop(job.replace("_", "-"), None)
+        else:
+            needs[job.replace("_", "-")] = {"result": value, "outputs": {}}
+    return needs
+
+
+class ProblemsTests(unittest.TestCase):
+    selection = {key: key in ("lint", "unit", "repository", "engine", "tests") for key in ci_plan.JOBS}
+
+    def assert_names(self, found, job):
+        self.assertTrue(any(problem.startswith(f"{job}:") for problem in found), found)
+
+    def test_selected_jobs_that_succeeded_and_unselected_skipped_jobs_are_accepted(self):
+        self.assertEqual(ci_plan.problems(_needs(self.selection), self.selection), [])
+        everything = dict.fromkeys(ci_plan.JOBS, True)
+        self.assertEqual(ci_plan.problems(_needs(everything), everything), [])
+        nothing = dict.fromkeys(ci_plan.JOBS, False)
+        self.assertEqual(ci_plan.problems(_needs(nothing), nothing), [])
+
+    def test_an_unselected_job_that_ran_and_succeeded_is_accepted(self):
+        self.assertEqual(ci_plan.problems(_needs(self.selection, package="success"), self.selection), [])
+
+    def test_a_plan_that_did_not_succeed_rejects_the_run(self):
+        for result in ("failure", "cancelled", "skipped", None):
+            with self.subTest(result=result):
+                needs = _needs(self.selection)
+                if result is None:
+                    needs.pop("plan")
+                else:
+                    needs["plan"]["result"] = result
+                found = ci_plan.problems(needs, self.selection)
+                self.assertTrue(found)
+                self.assert_names(found, "plan")
+
+    def test_an_unreadable_selection_rejects_the_run(self):
+        missing_key = {key: value for key, value in self.selection.items() if key != "mains"}
+        extra_key = dict(self.selection, other=True)
+        for run in (None, "", [], {}, missing_key, extra_key):
+            with self.subTest(run=run):
+                found = ci_plan.problems(_needs(self.selection), run)
+                self.assertTrue(found)
+                self.assert_names(found, "plan")
+
+    def test_a_selected_job_that_did_not_succeed_rejects_the_run(self):
+        for job in ("ruff", "tests", "repository", "engine-gate", "engine", "engine-tests"):
+            for result in ("skipped", "cancelled", "failure", None):
+                with self.subTest(job=job, result=result):
+                    needs = _needs(self.selection, **{job: result})
+                    found = ci_plan.problems(needs, self.selection)
+                    self.assertTrue(found)
+                    self.assert_names(found, job)
+
+    def test_an_unselected_job_that_failed_rejects_the_run(self):
+        for job in ("engine-browser", "package", "development-mains"):
+            for result in ("failure", "cancelled"):
+                with self.subTest(job=job, result=result):
+                    found = ci_plan.problems(_needs(self.selection, **{job: result}), self.selection)
+                    self.assertTrue(found)
+                    self.assert_names(found, job)
+
+    def test_another_job_that_failed_rejects_the_run(self):
+        needs = _needs(self.selection)
+        needs["extra-job"] = {"result": "failure"}
+        self.assert_names(ci_plan.problems(needs, self.selection), "extra-job")
+        needs["extra-job"] = {"result": "skipped"}
+        self.assertEqual(ci_plan.problems(needs, self.selection), [])
+
+    def test_the_combined_result_of_a_matrix_job(self):
+        # GitHub reports one result for a matrix job: failure when any of its runs failed.
+        run = dict(self.selection)
+        self.assertEqual(ci_plan.problems(_needs(run, engine_tests="success"), run), [])
+        for result in ("failure", "cancelled", "skipped"):
+            with self.subTest(result=result):
+                self.assert_names(ci_plan.problems(_needs(run, engine_tests=result), run), "engine-tests")
+
+    def test_every_problem_is_reported(self):
+        found = ci_plan.problems(_needs(self.selection, ruff="failure", tests="cancelled", package="failure"), self.selection)
+        for job in ("ruff", "tests", "package"):
+            self.assert_names(found, job)
+
+
+class ResultCommandTests(unittest.TestCase):
+    selection = {key: key in ("unit", "repository") for key in ci_plan.JOBS}
+
+    def result(self, needs, run):
+        with tempfile.TemporaryDirectory() as folder:
+            summary, output = Path(folder) / "summary.md", Path(folder) / "output"
+            env = {"NEEDS": needs if isinstance(needs, str) else json.dumps(needs),
+                   "RUN": run if isinstance(run, str) else json.dumps(run),
+                   "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output)}
+            out = io.StringIO()
+            with patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+                code = ci_plan.main(["result"])
+            self.assertTrue(summary.read_text(encoding="utf-8").strip())
+        document = json.loads(out.getvalue().strip().splitlines()[-1])
+        self.assertEqual(document["accepted"], code == 0)
+        self.assertEqual(document["accepted"], not document["problems"])
+        return code
+
+    def test_an_accepted_run_exits_zero(self):
+        self.assertEqual(self.result(_needs(self.selection), self.selection), 0)
+
+    def test_a_rejected_run_exits_one(self):
+        self.assertEqual(self.result(_needs(self.selection, repository="failure"), self.selection), 1)
+        self.assertEqual(self.result(_needs(self.selection, tests="skipped"), self.selection), 1)
+
+    def test_an_unreadable_environment_exits_one(self):
+        self.assertEqual(self.result("not json", self.selection), 1)
+        self.assertEqual(self.result(_needs(self.selection), "not json"), 1)
+        self.assertEqual(self.result(_needs(self.selection), ""), 1)
+
+
+@unittest.skipUnless(_git_available(), "git is not installed")
+class ChangedPathsTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.git("init", "-q")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.org",
+                               "-c", "commit.gpgsign=false", *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def test_a_change_that_cannot_be_listed_is_none(self):
+        self.write("README.md", "x\n")
+        head = self.commit("first")
+        for base in (None, "", "0" * 40, "f" * 40, "no-such-ref"):
+            with self.subTest(base=base):
+                self.assertIsNone(ci_plan.changed_paths(self.root, base, head))
+        self.assertIsNone(ci_plan.changed_paths(self.root, head, None))
+
+    def test_a_move_lists_both_sides_and_a_deletion_its_path(self):
+        self.write("cases/a/data.json", '{"value": 1, "padding": "' + "x" * 200 + '"}\n')
+        self.write("tests/test_old.py", "def test_x():\n    pass\n")
+        self.write("README.md", "x\n")
+        base = self.commit("base")
+        (self.root / "cases/b").mkdir()
+        self.git("mv", "cases/a/data.json", "cases/b/data.json")
+        self.git("rm", "-q", "tests/test_old.py")
+        self.write("docs/en/new page.md", "y\n")
+        head = self.commit("move")
+        self.assertEqual(sorted(ci_plan.changed_paths(self.root, base, head)),
+                         ["cases/a/data.json", "cases/b/data.json", "docs/en/new page.md", "tests/test_old.py"])
+        self.assertEqual(ci_plan.changed_paths(self.root, head, head), [])
+
+    def test_the_diff_starts_at_the_merge_base(self):
+        self.write("README.md", "x\n")
+        start = self.commit("start")
+        self.write("main-only.txt", "m\n")
+        base = self.commit("main moves on")
+        self.git("checkout", "-q", "-b", "topic", start)
+        self.write("topic.txt", "t\n")
+        head = self.commit("topic")
+        self.assertEqual(ci_plan.changed_paths(self.root, base, head), ["topic.txt"])
+
+
+@unittest.skipUnless(_git_available() and (ROOT / ".git").exists(), "needs git and a git checkout")
+class PlanCommandTests(unittest.TestCase):
+    """main(["plan", ...]) on this checkout: the outputs the jobs read."""
+
+    def plan(self, *argv):
+        with tempfile.TemporaryDirectory() as folder:
+            output, summary = Path(folder) / "output", Path(folder) / "summary.md"
+            out = io.StringIO()
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}), \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(ci_plan.main(["plan", *argv]), 0)
+            values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+            self.assertTrue(summary.read_text(encoding="utf-8").strip())
+        return values, json.loads(out.getvalue().strip().splitlines()[-1])
+
+    def test_an_unlisted_push_selects_every_job(self):
+        for base in ([], ["0" * 40, "HEAD"]):
+            with self.subTest(base=base):
+                values, document = self.plan("--event", "push", *base)
+                self.assertIsNone(document["paths"])
+                self.assertTrue(all(json.loads(values["run"]).values()))
+                self.assertEqual(values["test_files"], "all")
+                self.assertEqual(values["cases_all"], "true")
+                self.assertEqual(values["cases"].split(), sorted(changed_cases.existing_cases(ROOT)))
+                versions = json.loads(values["python"])
+                self.assertEqual(values["newest"], versions[-1])
+                self.assertEqual(json.loads(values["test_groups"]), document["test_groups"])
+                self.assertRegex(values["tree"], r"^[0-9a-f]{40,64}$")
+
+    def test_an_empty_pull_request_diff_selects_no_job(self):
+        values, document = self.plan("--event", "pull_request", "HEAD", "HEAD")
+        self.assertEqual(document["paths"], [])
+        self.assertFalse(any(json.loads(values["run"]).values()))
+        self.assertEqual(json.loads(values["test_groups"]), [])
+        self.assertEqual(values["test_files"], "")
+        self.assertEqual(values["cases_all"], "false")
+        self.assertEqual(values["cases"], "")
+
+    def test_the_paths_command_prints_the_plan(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ci_plan.main(["paths", "README.md", "tests/test_sfr.py"]), 0)
+        document = json.loads(out.getvalue())
+        self.assertEqual(document["test_files"], "tests/test_sfr.py")
+        self.assertTrue(document["run"]["tests"])
+        self.assertFalse(document["run"]["cases"])
+
+
+if __name__ == "__main__":
+    unittest.main()
