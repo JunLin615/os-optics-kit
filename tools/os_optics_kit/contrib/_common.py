@@ -192,7 +192,7 @@ def git_identity(repo: Path) -> tuple[str, str]:
     name = run(["git", "-C", str(repo), "config", "user.name"]).stdout.decode().strip()
     email = run(["git", "-C", str(repo), "config", "user.email"]).stdout.decode().strip()
     if not name or not email:
-        raise ContribError("GIT_IDENTITY_MISSING", "the commit needs your Git identity for its DCO sign-off",
+        raise ContribError("GIT_IDENTITY_MISSING", "the commit needs your Git identity",
                            hint='git config --global user.name "Your Name"; '
                                 'git config --global user.email you@example.com')
     return name, email
@@ -317,7 +317,7 @@ def commit_and_format_patch(clone: Clone, paths: list[str], message: str, bundle
     if not clone.git("diff", "--cached", "--name-only").stdout.strip():
         raise ContribError("NOTHING_TO_COMMIT", "the contribution does not change the kit checkout")
     name, email = clone.identity
-    clone.git("-c", f"user.name={name}", "-c", f"user.email={email}", "commit", "--quiet", "-s", "-m", message)
+    clone.git("-c", f"user.name={name}", "-c", f"user.email={email}", "commit", "--quiet", "-m", message)
     for old in bundle.glob("*.patch"):
         old.unlink()
     out = clone.git("format-patch", "-1", "HEAD", "--output-directory", str(bundle)).stdout.decode().strip()

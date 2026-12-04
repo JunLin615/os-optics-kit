@@ -265,10 +265,12 @@
       "1d3a6dbd87d0cf60da2e4e007049dd1a4ece8c1b1748f1afb197feca549bda49"
     ],
     "contrib/contrib-case.md": [
+      "53a99f2ac7b642112266a49c1302bcebdccf5f451175f6da71c6f11af5472637",
       "c4b0a27a17f7f8dd6ee9fe766f8d29aadaca95e450b74ec9a97adaa6a0abe794"
     ],
     "contrib/contrib-tool.md": [
-      "57e20cb7afe8427b35ae9b76fe0b076681645df1f5e37c89dbe8dce5b4f3a6c9"
+      "57e20cb7afe8427b35ae9b76fe0b076681645df1f5e37c89dbe8dce5b4f3a6c9",
+      "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb"
     ],
     "contributed.md": [
       "c52fa6abc41a66fc92ea809dfede3d9f496d9e623a33fcbf48ac866bfb24e5bf"

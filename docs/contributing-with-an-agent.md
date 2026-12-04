@@ -14,8 +14,7 @@ os-optics-kit skills show contrib-tool
 ## What you need
 
 - `os-optics-kit` (it installs `os-optics`).
-- Git with your name and email configured. Each contribution is one commit with a DCO `Signed-off-by` line in
-  your name.
+- Git with your name and email configured. Each contribution is one commit in your name.
 - A clone of the kit to patch against: `git clone https://github.com/JunLin615/os-optics-kit`. Run the commands
   inside it, or pass `--repo PATH`.
 - To open the pull request from the command: the GitHub CLI `gh`, logged in with your own account
