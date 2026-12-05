@@ -1653,7 +1653,7 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
       ``OUTLINE_GAP_NEGLIGIBLE`` (rounded or chamfered corners, a small hole) is kept, warned ``OUTLINE_PAST_PART``;
     - each optical face's own extent (``(name, half widths, (body, face) pairs)``) against its faces: where another
       face (a land, a bevel, a step) bounds the part, the model continues the surface; warned ``SURFACE_PAST_FACE``
-      (where the part is absent the outline's gap says so, not this).
+      (where the part is absent and the outline's statement gives that gap, not again).
 
     ``approximated``: the convex outline of a lone body (frame X, Y) and the note that states the modelled outline
     approximates it (``OUTLINE_APPROXIMATED``, ``OUTLINE_NOT_CENTRED``). The gap outside that convex outline is the
@@ -1690,15 +1690,22 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
         critical = sum(1 for x, y in missed if counts(x, y)) / len(points)
         if missed and (worst is None or (critical, share) > worst[:2]):
             worst = (critical, share, b.body_id, next((p for p in missed if counts(*p)), missed[0]))
-    if worst is not None and approximated is not None and len(bodies) == 1:
+    # grid points where no body is present (absent), and those of them an outline statement below gives (stated):
+    # SURFACE_PAST_FACE does not state them again, but does state an absent point no outline statement gives (a gap
+    # negligible in the whole outline can be a larger share of one optical face's extent)
+    absent = {k for k in range(len(points)) if not any(crossed[b.body_id][k] for b in bodies)}
+    stated: set[int] = set()
+    if approximated is not None and len(bodies) == 1:
         ring, note = approximated
         uncovered = [p for p, hit in zip(points, crossed[bodies[0].body_id]) if not hit]
-        outside = [p for p in uncovered if _outside(p, ring) > 0.0 or _edge_distance(p, ring) <= inset]
+        stated = {k for k in absent if _outside(points[k], ring) > 0.0 or _edge_distance(points[k], ring) <= inset}
+        outside = [points[k] for k in sorted(stated)]
         note["share"] = round(len(outside) / len(points), 6)
         note["share_counted"] = round(sum(1 for p in outside if counts(*p)) / len(points), 6)
-        note["message"] += (f"; the glass leaves {note['share']:.2%} of the outline's area uncovered "
-                            f"({note['share_counted']:.2%} inside its optical faces' extent, away from corners)")
-        rest = [p for p in uncovered if p not in outside]
+        note["message"] += (f"; the modelled outline reaches past the part's convex outline over {note['share']:.2%} "
+                            f"of its area ({note['share_counted']:.2%} inside its optical faces' extent, away from "
+                            "corners)")
+        rest = [points[k] for k in sorted(absent - stated)]
         critical = sum(1 for p in uncovered if counts(*p)) / len(points)
         if critical > OUTLINE_GAP_LIMIT:
             pass  # refused below, on the whole gap
@@ -1708,6 +1715,7 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
         else:
             worst = None
     if worst is not None and worst[1] > OUTLINE_GAP_NEGLIGIBLE:
+        stated = absent
         critical, share, body_id, at = worst
         why = (f"the element outline, a {shape} of {_describe(outline, rectangular)} centred on the optical axis (the only "
                f"outline the Engine models), reaches past body {body_id} over {share:.2%} of its area ({critical:.2%} "
@@ -1724,10 +1732,8 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
                                     f"{OUTLINE_GAP_LIMIT:.0%} of the area inside the optical faces' extent, away from "
                                     "corners: rounded or chamfered corners, a flat on a flange, a small hole)"})
     for name, half, wanted in faces:
-        # where a line meets no body the outline check above reports the gap; here the part is there
         inside = [k for k, (x, y) in enumerate(points) if within(x, y, half)]
-        gaps = [k for k in inside if not any(f in crossed[b][k] for b, f in wanted)
-                and any(crossed[b.body_id][k] for b in bodies)]
+        gaps = [k for k in inside if not any(f in crossed[b][k] for b, f in wanted) and k not in stated]
         share = len(gaps) / len(inside) if inside else 0.0
         if share > OUTLINE_GAP_NEGLIGIBLE:
             at = points[gaps[0]]

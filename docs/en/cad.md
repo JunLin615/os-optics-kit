@@ -99,8 +99,9 @@ in the corners of a rectangle (protective bevels and rounds) or outside the opti
 kept, with the warning `OUTLINE_PAST_PART` and its share; where a cylindrical lens's outline note
 (`OUTLINE_APPROXIMATED`, `OUTLINE_NOT_CENTRED`) already states that area, the note carries the share instead, and
 `OUTLINE_PAST_PART` states only a gap inside the lens's convex outline (a notch). Where the part is there but another face bounds an optical
-surface (a flat land beside a cylindrical groove, a pocket in a mirror), the model continues the surface, with the
-warning `SURFACE_PAST_FACE` and its share. A mirror's round rim is a surface of
+surface (a flat land beside a cylindrical groove, a pocket in a mirror), or a gap too small to state for the whole
+outline is a larger share of one optical face's extent (a small hole in a mirror's coated face), the model continues
+the surface, with the warning `SURFACE_PAST_FACE` and its share. A mirror's round rim is a surface of
 revolution that holds the coated face; a hole or boss elsewhere in the body is not its rim. The surfaces are written in the
 order the light meets them: the axis sign whose largest component is positive, or `--axis-direction X,Y,Z` in the CAD
 frame.
@@ -164,7 +165,7 @@ tolerance; the paraxial focus of each Project shows what a difference does to th
   seen along the light, whatever its rim faces are stored as: a round rim exported as B-spline faces stays round. Its
   rectangle with chamfered or rounded corners is modelled as the rectangle (`OUTLINE_APPROXIMATED`, with how far the
   rectangle reaches past the glass), a round rim slightly off the axis as the centred circle holding it
-  (`OUTLINE_NOT_CENTRED`); the note states the share of the outline's area the glass leaves uncovered. D-cut,
+  (`OUTLINE_NOT_CENTRED`); the note states the share of the outline's area outside the glass's convex outline (`share`, always present). D-cut,
   polygonal and off-axis parts, a rim off the axis by more than 1% of its reach or whose centred circle leaves more
   than 2% of the area uncovered, and parts with holes or slots through their optical faces are refused; smaller gaps,
   a notch, and corner bevels of other lenses are warned `OUTLINE_PAST_PART`. A hole or notch smaller than a cell of
