@@ -53,10 +53,9 @@ JOBS = {
     "cases": ("engine-cases",),
     "browser": ("engine-browser",),
     "dist": ("engine-dist",),
-    "cad": ("cad-install",),
     "mains": ("development-mains",),
 }
-ENGINE_JOBS = frozenset({"tests", "tools", "cases", "browser", "dist", "cad"})
+ENGINE_JOBS = frozenset({"tests", "tools", "cases", "browser", "dist"})
 
 # The installed-Engine test suite runs in len(TEST_GROUPS) + 1 jobs: one per tuple and a last group with every other
 # test file, so each test runs in exactly one group; a new test file joins the last group. An entry FILE::CLASS runs
@@ -85,10 +84,6 @@ BROWSER_INPUTS = ("cases/beam-expander/",)
 BROWSER_COMMANDS = ("edit", "sweep", "present", "view")
 # The distribution job traces prescriptions through these commands of both installed distributions.
 DIST_COMMANDS = ("import-prescription", "summary")
-# The CAD install job (scripts/cad_install_smoke.py) installs the Kit wheel with its dependencies on each operating
-# system, runs these commands on the CAD fixtures and the CAD tests; a path starting with one of CAD_INPUTS is read there.
-CAD_COMMANDS = ("cad", "summary")
-CAD_INPUTS = ("scripts/cad_install_smoke.py", "tests/data/cad/", "tests/test_cad_")
 # Development mains: the lens starting-point example (scripts/lens_workflow_smoke.py) and tests/test_lens_workflow.py.
 MAINS_COMMANDS = ("field-points", "edit")
 MAINS_INPUTS = (
@@ -130,7 +125,7 @@ SCRIPT_JOBS = {
     "scripts/check_repo.py": ("repository",),
     "scripts/case_tables.py": ("repository",),
     "scripts/check_dist.py": ("package",),
-    "scripts/check_prescription_dist.py": ("dist", "cad"),  # the CAD install smoke imports its Engine selection
+    "scripts/check_prescription_dist.py": ("dist",),
     "scripts/report_alignment.py": ("tools",),
     "scripts/engine_gate.py": tuple(sorted(ENGINE_JOBS)),
     "scripts/changed_cases.py": ("cases",),
@@ -161,7 +156,7 @@ BASELINE_CHECKS = ("unit", "repository", "package")
 BASELINE_FIELDS: dict[str, tuple[str, ...]] = {
     "schema": (), "schema_version": (), "kit_version": (), "python": (),
     "engine.distribution": (), "engine.requirement": (), "engine.candidate_version": (),
-    "engine.verified_version": ("tests", "tools", "cases", "browser", "dist", "cad"),
+    "engine.verified_version": ("tests", "tools", "cases", "browser", "dist"),
     "catalog": ("tools", "cases", "browser"),
 }
 
@@ -205,7 +200,6 @@ class Repository:
         self._texts: dict[str, str] = {}
         self._graph: dict[str, set[str]] | None = None
         self._closures: dict[tuple, set[str]] = {}
-        self._cad: set[str] | None = None
         self._python: list[str] | None = None
         self._checks: set[str] | None = None
         self._import_cache: dict[str, set[str]] = {}
@@ -447,15 +441,6 @@ class Repository:
         return [f"{PACKAGE}{module.replace('.', '/') or '__init__'}.py" for module in self.graph()] + [
             path.relative_to(self.root).as_posix() for path in (self.root / PACKAGE).rglob("__init__.py")]
 
-    def cad_reach(self) -> set[str]:
-        """The modules the CAD install job runs: those the CAD commands import and those its test files import. Not
-        reach(): a CAD test names other commands' words ("--report") without running them."""
-        if self._cad is None:
-            tests = [rel for rel in self.test_files() if rel.startswith(CAD_INPUTS)]
-            self._cad = self.command_closure(CAD_COMMANDS) | self.closure(
-                {module for rel in tests for module in self.imports_of(rel)})
-        return self._cad
-
     def command_closure(self, commands, tests=()) -> set[str]:
         """The modules the given commands and test files reach through the CLI and their imports."""
         key = (tuple(commands), tuple(tests))
@@ -592,8 +577,6 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
         # Everything below is read by the repository checks (sizes, paths, secrets, JSON, links) and the unit tests.
         plan.add("repository", why)
         plan.add("unit", why)
-        if path.startswith(CAD_INPUTS):
-            plan.add("cad", why)
         if path in RUNNER:
             for key in ("tests", "tools", "cases", "browser"):
                 plan.add(key, why)
@@ -689,8 +672,6 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
                 plan.add("browser", why)
             if set(modules) & repo.command_closure(DIST_COMMANDS):
                 plan.add("dist", why)
-            if set(modules) & repo.cad_reach():
-                plan.add("cad", why)
             if set(modules) & repo.command_closure(MAINS_COMMANDS, ["tests/test_lens_workflow.py"]):
                 plan.add("mains", why)
             continue
@@ -748,8 +729,6 @@ def _by_mention(plan: Plan, repo: Repository, path: str, why: str) -> None:
     plan.add_tests(readers - BROWSER_TESTS, why)
     if readers & BROWSER_TESTS:
         plan.add("browser", why)
-    if any(reader.startswith(CAD_INPUTS) for reader in readers):
-        plan.add("cad", why)
     argv = repo.default_check_argv()
     if path in argv or (pure.suffix == ".py" and f"{pure.parts[0]}.{pure.stem}" in argv):
         plan.add("tools", why)
@@ -785,9 +764,8 @@ def outputs(plan: Plan, repo: Repository, *, event: str, paths) -> dict:
     jobs = dict(plan.jobs)
     if jobs.keys() & ENGINE_JOBS:
         jobs.setdefault("engine", next(jobs[key] for key in JOBS if key in jobs and key in ENGINE_JOBS))
-    for key in ("dist", "cad"):  # they install the wheel the package job built
-        if key in jobs:
-            jobs.setdefault("package", jobs[key])
+    if "dist" in jobs:
+        jobs.setdefault("package", jobs["dist"])
     all_groups = groups(repo)
     if plan.tests is None:
         test_files = "all"

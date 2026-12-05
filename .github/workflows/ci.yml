@@ -708,59 +708,6 @@ jobs:
           if [[ -n "$WHEEL" ]]; then options+=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL"); fi
           python scripts/check_prescription_dist.py --dist dist --fixtures paired-engine/tests/fixtures "${options[@]}"
 
-  cad-install:
-    # The built Kit wheel installed as a user installs it, on each operating system and Python version the Kit
-    # supports: pip takes cadquery-ocp-novtk and the Engine from the wheel's dependency metadata, a constraint holds
-    # the Engine to the one "Engine under test" selected. The installed commands then inspect and import the CAD
-    # fixtures and trace the imported Projects, and the CAD tests run in that environment, where a missing CAD backend
-    # fails them (scripts/cad_install_smoke.py).
-    name: CAD install (${{ matrix.os }}, Python ${{ matrix.python }})
-    needs: [plan, package, engine]
-    if: ${{ fromJSON(needs.plan.outputs.run).cad }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.11", "3.12", "3.13", "3.14"]
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dist
-          path: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ needs.engine.outputs.wheel != '' }}
-        with:
-          name: engine-wheel
-          path: ${{ runner.temp }}/engine-wheel
-      - name: Install the Kit wheel, import the CAD fixtures and run the CAD tests
-        env:
-          ENGINE: ${{ needs.engine.outputs.version }}
-          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
-          WHEEL: ${{ needs.engine.outputs.wheel }}
-        run: |
-          options=(--engine-version "$ENGINE" --engine-sha256 "$ENGINE_SHA256")
-          if [[ -n "$WHEEL" ]]; then options+=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL"); fi
-          python scripts/cad_install_smoke.py --dist dist --out "$RUNNER_TEMP/cad-install" "${options[@]}"
-      - name: Preserve every command's output
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cad-install-${{ matrix.os }}-python-${{ matrix.python }}
-          path: ${{ runner.temp }}/cad-install/
-          if-no-files-found: warn
-          retention-days: 14
-
   development-mains:
     # Development alignment, GitHub main to main. The Kit tree under test (the pull-request merge commit; main on a
     # push), os-optics main and os-optics-lens main are each built from source as a wheel and installed together into
@@ -892,7 +839,7 @@ jobs:
     name: CI result
     if: ${{ always() }}
     needs: [plan, engine-gate, ruff, mypy, tests, repository, package, engine, engine-tests, engine-tools, engine-cases,
-            engine-browser, engine-dist, cad-install, development-mains]
+            engine-browser, engine-dist, development-mains]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

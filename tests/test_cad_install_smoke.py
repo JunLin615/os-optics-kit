@@ -1,4 +1,4 @@
-"""scripts/cad_install_smoke.py offline: what the CAD install job accepts from pip's install report and from the
+"""scripts/cad_install_smoke.py offline: what the CAD install smoke accepts from pip's install report and from the
 installed commands' reports, and the order it runs them in (fake commands: no venv, no network, no CAD backend)."""
 
 from __future__ import annotations
