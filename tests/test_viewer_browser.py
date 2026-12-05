@@ -1243,7 +1243,7 @@ def test_camera_pose_survives_rays_to_geometry_only_and_back(stale_env, tmp_path
 
 # ------------------------------------------------------------------------------------------------------------------
 # scripts/released_viewer_check.py end to end in this environment (its package setup replaced; the published-wheel
-# run is the "Released viewer check" workflow): a fresh evidence directory receives the record and the screenshots.
+# check is run by hand with that script): a fresh evidence directory receives the record and the screenshots.
 
 
 def _released_check_module():

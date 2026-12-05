@@ -44,8 +44,8 @@ Development and release are separate tracks.
 - **Release**: the PyPI packages, the official website and the online catalog form their own coordinated release
   and deployment track, run by the maintainers. `os-optics-lens` is on PyPI as its own release; the Kit does
   not depend on it. The runner's PyPI modes (the verified engine, `--engine VERSION`, `--engine latest`), the
-  release-baseline path of CI and the scheduled release candidate check published packages for that track; see
-  [Merge features and publish a release](#merge-features-and-publish-a-release).
+  release-baseline path of CI and a local candidate run (`--engine VERSION|latest`) check published packages for that
+  track; see [Merge features and publish a release](#merge-features-and-publish-a-release).
 
 ## Deterministic catalog snapshot
 
@@ -168,10 +168,12 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
 
 ## In CI
 
-The job "Plan checks" (`scripts/ci_plan.py`) of `.github/workflows/ci.yml` selects, from the files a pull request,
-merge group or push to `main` changes, the jobs, Engine test files and cases below; "CI result" accepts the run only
-when every selected job succeeded ([What CI runs today](../CONTRIBUTING.md#what-ci-runs-today)). Which results a
-change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
+The job "Plan checks" (`scripts/ci_plan.py`) of `.github/workflows/ci.yml` selects, from the files a pull request or
+the push that merges it into `main` changes, the jobs, Engine test files and cases below; "CI result" accepts the
+run only when every selected job succeeded ([What CI runs today](../CONTRIBUTING.md#what-ci-runs-today)). Which
+results a change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks). `ci.yml` runs only for pull
+requests and for the push that merges one into `main`; nothing runs on a schedule, by manual dispatch or for a merge
+queue.
 
 - **Development mains** (job `development-mains` of `.github/workflows/ci.yml`, check "Development mains (Kit,
   Engine and Lens built from source)") runs when the change reaches the lens starting-point workflow: the workflow
@@ -195,7 +197,7 @@ change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
   `tests/test_lens_workflow.py` runs in the same environment with `OS_OPTICS_KIT_REQUIRE_LENS=1`. The artifact
   `development-mains` keeps `run-mains/` (`sources.json`, `lens-workflow.json`, `lens-workflow/` with every
   command's output and `transcript.jsonl`, the test report), also when a step fails. No other job installs Lens.
-- **Engine jobs** of `ci.yml` check ordinary Kit pull requests, merge groups and pushes against a wheel built from
+- **Engine jobs** of `ci.yml` check ordinary Kit pull requests and pushes to `main` against a wheel built from
   Engine `main`, also when a compatible Engine is already on PyPI. A change to the verified Engine or catalog baseline
   selects the published Engine and its release-tag fixtures instead. "Engine candidate gate" reads `baseline.json`;
   "Engine under test" checks out Engine once (`main`, or the release tag), records the commit and, for `main`, builds
@@ -233,7 +235,7 @@ change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
     newer release of the Kit's range on PyPI is not installed. The job fails unless pip's install report has the
     selected version and SHA-256 (`--engine-version`, `--engine-sha256`). Run without these options, the script
     tests what pip takes from the Kit's range.
-  - Case selection (`scripts/changed_cases.py`, for pull requests, merge groups and pushes alike): the case
+  - Case selection (`scripts/changed_cases.py`, for pull requests and pushes alike): the case
     directories the diff touches outside their Markdown pages, which `cases verify` does not read (a deleted case is
     not verified), or every case when it changes a file that
     `cases verify` or the selection depends on: `engine.verified_version` or `catalog` in `baseline.json`,
@@ -244,30 +246,32 @@ change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks).
     `cli.py` (the command's entry point and exit code), `cases.py`, `case_taxonomy.py`, `_engine.py`,
     `_frontmatter.py`, `_resources.py`, `result_summary.py`, and `modulator_place.py`, `modulator.py`,
     `workflow_common.py` (they regenerate the modulator pattern files a case binds) under `tools/os_optics_kit/`. A
-    push or merge group whose base commit is unknown, or whose diff cannot be listed, verifies every case.
+    push whose base commit is unknown, or whose diff cannot be listed, verifies every case.
   - Once per tree (`scripts/verified_tree.py`), only when the Engine is the published release (a change to the Engine
     baseline and the push that merges it), not for a wheel built from Engine `main`: a run that verified every case
     with every case MATCH uploads the artifact `cases-verified-TREE` (TREE is `git rev-parse HEAD^{tree}` of the
     checked-out commit; for a pull request that is the merge commit, the tree `main` gets when the up-to-date pull
-    request merges). Before verifying every case, a push to `main` or a merge-queue run looks for that artifact with
+    request merges). Before verifying every case, a push to `main` looks for that artifact with
     the job's read-only token (`actions: read`) and skips verification, naming the verifying run in its summary, only
     when the artifact is not expired, comes from a run of this repository (not a fork), and its record names the same
     tree, every case MATCH, and the engine under test and catalog SHA-256 of `baseline.json`. Anything else, an API or
     download error included, means the cases are verified.
-- **Scheduled checks** (`.github/workflows/scheduled.yml`, weekly and on demand): one Engine `main` revision per run on Linux,
-  Windows and macOS with every Python version in `baseline.json`, all cases through the default check
-  `cases-verify` (never skipped by an earlier verification); and the newest engine release on PyPI
-  as a candidate when it is newer than the verified one. On demand, a candidate version and optional checks can be
-  given.
+- **Local checks beyond CI**: no workflow runs on a schedule. Another operating system, another Python version of
+  `baseline.json` (the runner uses the interpreter that runs it), a newer engine release on PyPI as a candidate
+  (`--engine latest` or `--engine VERSION`; `python scripts/engine_release.py --candidate latest` tells whether one is
+  newer than the verified engine) and the optional checks (`--optional NAME|all`) are runs of
+  `python scripts/check_alignment.py` on a maintainer's machine when a change needs them
+  ([Run the checks](#run-the-checks)). `python scripts/report_alignment.py REPORT...` renders their reports.
 
-- **Release** (`.github/workflows/release.yml`, a published GitHub release; a manual run only builds and checks):
+- **Release** (`.github/workflows/release.yml`, only for a published GitHub release):
   refuses a tag whose commit is not on `main`, runs `check_repo.py` (including the changelog section of the
   version), fails when `engine.verified_version` is not on PyPI (`python scripts/engine_release.py
   --require-published`), then builds and checks the wheel and the source archive before publishing them.
 
-Only the scheduled reporter job may write issues. It reads each report with the reporter from the scheduled
-commit and opens one issue per new observation: a new unverified engine release or a new failure pattern.
-Identical observations (same version, status and failed checks) share one issue, open or closed.
+No workflow writes issues. A maintainer may run `python scripts/report_alignment.py --publish REPORT...` locally
+(with `GH_TOKEN` or `GITHUB_TOKEN` and `--repository OWNER/NAME`) to open one issue per new observation: a new
+unverified engine release or a new failure pattern. Identical observations (same version, status and failed checks)
+share one issue, open or closed, so a repeated run opens none.
 
 ## Update after a new engine or catalog release
 

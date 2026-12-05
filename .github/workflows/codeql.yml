@@ -1,11 +1,11 @@
 name: CodeQL
 
+# A pull request (opened, updated or reopened) analyzes its head; a push to main is the run after a merge. Nothing runs
+# on a schedule.
 on:
   pull_request:
   push:
     branches: [main]
-  schedule:
-    - cron: "41 3 * * 3"
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ jobs:
           # the base and head of a pull request or push, for git diff
           fetch-depth: 0
       # The job always runs, so its required check always reports. A pull request or push to main that changes no
-      # file of this language skips the analysis (scripts/ci_plan.py codeql); the weekly run always analyzes.
+      # file of this language skips the analysis (scripts/ci_plan.py codeql).
       - name: Does this change hold ${{ matrix.language }} code?
         id: select
         env:

@@ -3,10 +3,10 @@
 python scripts/changed_cases.py --event pull_request BASE HEAD
 python scripts/changed_cases.py --event push BASE HEAD
 
-A pull request, a push and a merge-queue run select alike: every case directory with a file changed by
+A pull request and a push select alike: every case directory with a file changed by
 ``git diff BASE...HEAD`` (a deleted case is not selected), or every case when the change touches a file that
-``cases verify`` or this selection depends on (EVERY_CASE). A change that cannot be listed (a push or merge-queue run
-without BASE and HEAD, an all-zero BASE, or a commit ``git diff`` does not know) selects every case. Writes
+``cases verify`` or this selection depends on (EVERY_CASE). A change that cannot be listed (a push without BASE and
+HEAD, an all-zero BASE, or a commit ``git diff`` does not know) selects every case. Writes
 ``all=true|false``, ``cases=name name ...`` and ``tree=SHA`` (the checked-out tree) to $GITHUB_OUTPUT when set, and
 prints one compact JSON document.
 """
@@ -52,7 +52,7 @@ EVERY_CASE = frozenset({
     "tools/os_optics_kit/workflow_common.py",
     "tools/os_optics_kit/result_summary.py",
 })
-EVENTS = ("pull_request", "push", "merge_group")
+EVENTS = ("pull_request", "push")
 
 
 def select_cases(paths: list[str] | None, existing: set[str], *, event: str = "pull_request") -> dict:

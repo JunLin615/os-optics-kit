@@ -1,4 +1,4 @@
-"""Decide whether engine-dependent CI can run: is the needed os-optics release on PyPI?
+"""Is the needed os-optics release on PyPI? (the release build's check, or a local look for a candidate)
 
 python scripts/engine_release.py                    # the verified engine of baseline.json
 python scripts/engine_release.py --candidate latest # the newest release, if newer than the verified one
