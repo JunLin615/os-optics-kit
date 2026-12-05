@@ -93,7 +93,7 @@ For changes to `render` or `present` (presentation-grade figures; case images ne
 The presentation tests (`tests/test_present*.py`) also draw Chinese figures and encode MP4: install `".[plot,render,media]"` and a CJK font (on Linux
 `fonts-noto-cjk`; Windows and macOS include one). With `OS_OPTICS_KIT_REQUIRE_PRESENTATION=1` a missing
 font, browser or encoder fails these tests instead of skipping them; `OS_OPTICS_KIT_REQUIRE_CJK_FONT=1` (set by the
-CI Engine jobs and the scheduled checks) does so for the font alone. These catalog-free tests check actual PNG
+CI Engine jobs) does so for the font alone. These catalog-free tests check actual PNG
 pixels, camera matrices, labels and capture errors. They skip when optional dependencies are missing;
 the CI job "Browser, viewer and presentation" runs them with those dependencies installed.
 
@@ -126,8 +126,14 @@ than 15 minutes. The limit is a diagnostic, not a timeout or a gate.
 
 ### What CI runs today
 
+CI runs on a pull request when it is opened, updated or reopened (its current head, as GitHub's merge commit with
+`main`) and on the push that merges it into `main`. The `main` ruleset admits changes only through pull requests, so
+every push to `main` is a merge, squash or rebase of a pull request that passed the required checks; that run
+selects by its own diff. Nothing runs on a schedule, by manual dispatch or for a merge queue; `release.yml` runs
+only for a published GitHub release.
+
 The first job of `ci.yml`, "Plan checks" (`scripts/ci_plan.py`), lists the files the change touches (`git diff
---name-only` from the base of the pull request, the merge group or the push) and applies the table above to them: it
+--name-only` from the base of the pull request or the push) and applies the table above to them: it
 selects the jobs, the Engine test files and the cases the change reaches, and writes each selected job with the file
 that selected it to its summary. `python scripts/ci_plan.py paths FILE...` shows the same selection for files you
 name (`--base REV`, default `HEAD`, for the Markdown and `baseline.json` comparison). In detail:
@@ -143,8 +149,8 @@ name (`--base REV`, default `HEAD`, for the Markdown and `baseline.json` compari
   and every case; `catalog` the published Engine with the tools, case and browser jobs and every case; the other
   known fields the unit, repository and package jobs. A new field or a new newest Python selects every job.
 - `pyproject.toml`, `ci.yml`, the planner, a file no rule knows, a push whose base commit is unknown and a change that
-  cannot be listed select every job, every Engine test and every case. Pushes to `main` and merge groups select by
-  their diff in the same way.
+  cannot be listed select every job, every Engine test and every case. Pushes to `main` select by their diff in the
+  same way.
 
 The last job, "CI result", reads the plan and the result of every job: it fails when a selected job failed, was
 cancelled or did not run, and when the plan itself did not succeed. A merge needs "CI result" and both CodeQL
@@ -165,8 +171,11 @@ that selects them ([In CI](docs/engine-alignment.md#in-ci)).
 | "Browser, viewer and presentation": render, viewer and presentation tests with Chrome, the MP4 encoder and the CJK font, and the presentation demo | the Kit modules the `edit`, `sweep`, `present` and `view` commands import, the browser tests, the `beam-expander` case |
 | "Kit distributions with the selected Engine": the built wheel and source archive installed in empty environments trace a `.zmx`, `.len` and `.seq` | the Kit modules `import-prescription` and `summary` import, `scripts/check_prescription_dist.py` |
 | "Development mains": the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment run the complete lens starting-point example and its tests with no catalog service | the lens starting-point workflow, its smoke script and tests, and the Kit modules its commands import |
-| CodeQL "Analyze (python)" and "Analyze (actions)" | weekly; on a pull request or push to `main` the analysis of a language runs when a file of that language (Python; workflows and actions) or `codeql.yml` changed, and otherwise reports success without analyzing |
-| Linux, Windows and macOS on every Python version, all cases, and the newest os-optics release as a candidate | weekly (`scheduled.yml`) |
+| CodeQL "Analyze (python)" and "Analyze (actions)" | on a pull request or push to `main` the analysis of a language runs when a file of that language (Python; workflows and actions) or `codeql.yml` changed, and otherwise reports success without analyzing |
+
+Other operating systems, a newer os-optics release as a candidate, the optional checks and the released viewer are
+checked locally when a change needs them: `python scripts/check_alignment.py` (`--engine VERSION|latest`,
+`--optional NAME|all`) and `python scripts/released_viewer_check.py`.
 
 Every Engine job installs the Engine the gate and "Engine under test" selected and checks its version and SHA-256
 before running anything. See [Engine alignment](docs/engine-alignment.md#in-ci) for each job.

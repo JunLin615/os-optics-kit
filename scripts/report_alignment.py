@@ -1,7 +1,7 @@
-"""Render kit/engine alignment results and optionally report a new scheduled observation.
+"""Render kit/engine alignment results and optionally report a new observation as a GitHub issue.
 
-Reading and rendering are offline. GitHub is contacted only with --publish;
-the workflow grants that capability exclusively to its scheduled reporter job.
+Reading and rendering are offline. GitHub is contacted only with --publish, a maintainer's local action with
+GH_TOKEN or GITHUB_TOKEN set; no CI workflow publishes.
 """
 
 import argparse
@@ -278,7 +278,7 @@ def publish_report(report, github, run_url="", artifact_url="", known=None):
     title = "[engine alignment] os-optics " + version + ": " + finding
     body = "\n\n".join([
         marker,
-        "Scheduled compatibility observation of the kit with a released os-optics. baseline.json changes "
+        "Compatibility observation of the kit with a released os-optics. baseline.json changes "
         "only through a reviewed pull request.",
         render_summary(report, run_url, artifact_url),
     ])
@@ -302,7 +302,9 @@ def main(argv=None):
     parser.add_argument("--summary", type=Path, help="Append Markdown to this file")
     parser.add_argument("--run-url", default="")
     parser.add_argument("--artifact-url", default="")
-    parser.add_argument("--publish", action="store_true", help="Create a novel observation issue")
+    parser.add_argument("--publish", action="store_true",
+                        help="Create a novel observation issue (a maintainer's local action; needs GH_TOKEN or "
+                             "GITHUB_TOKEN)")
     parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", ""))
     args = parser.parse_args(argv)
     status = 0

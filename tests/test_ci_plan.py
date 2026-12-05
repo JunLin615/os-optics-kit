@@ -176,13 +176,13 @@ class GroupTests(unittest.TestCase):
 
 
 class CodeQLTests(unittest.TestCase):
-    def test_the_weekly_run_and_unlisted_changes_always_analyze(self):
+    def test_an_unlisted_diff_or_another_event_always_analyzes(self):
         for language in ("python", "actions"):
-            for event in ("schedule", "workflow_dispatch"):
-                with self.subTest(language=language, event=event):
-                    self.assertTrue(ci_plan.codeql_needed(language, event, ["README.md"]))
             for event in ("pull_request", "push"):
-                self.assertTrue(ci_plan.codeql_needed(language, event, None))
+                with self.subTest(language=language, event=event):
+                    self.assertTrue(ci_plan.codeql_needed(language, event, None))
+            with self.subTest(language=language, event="merge_group"):
+                self.assertTrue(ci_plan.codeql_needed(language, "merge_group", ["README.md"]))
 
     def test_a_push_selects_like_a_pull_request(self):
         self.assertFalse(ci_plan.codeql_needed("python", "push", ["README.md"]))
@@ -210,7 +210,9 @@ class CodeQLTests(unittest.TestCase):
             output = Path(folder) / "output"
             with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": ""}), \
                     contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(ci_plan.main(["codeql", "--language", "python", "--event", "schedule"]), 0)
+                # an all-zero base (a new branch) has no listable diff, so the push analyzes
+                self.assertEqual(ci_plan.main(["codeql", "--language", "python", "--event", "push", "0" * 40,
+                                               "HEAD"]), 0)
             self.assertEqual(output.read_text(encoding="utf-8"), "analyze=true\n")
 
 

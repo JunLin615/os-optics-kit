@@ -27,6 +27,12 @@ that are not in a release yet come first, under "Unreleased".
   --engine-sha256 DIGEST` constrains pip to `os-optics==VERSION` (or to `--engine-wheel`) and fails unless pip's
   install report has that version and SHA-256; CI passes the version and digest of "Engine under test". Without
   these options the script still installs from the Kit's range.
+- CI runs only for pull requests and after their merge to `main`. The weekly scheduled checks (`scheduled.yml`),
+  CodeQL's weekly run, the manually dispatched `Released viewer check` workflow and the build-only manual run of
+  `release.yml` are removed, and so is `ci.yml`'s unused merge-queue trigger; `release.yml` runs only for a
+  published GitHub release. The checks remain available locally: `scripts/check_alignment.py` (`--engine
+  VERSION|latest`, `--optional`), `scripts/engine_release.py --candidate latest`, `scripts/report_alignment.py`
+  (`--publish` files an observation issue) and `scripts/released_viewer_check.py`.
 
 ## 0.6.0
 

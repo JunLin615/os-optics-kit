@@ -1,8 +1,8 @@
 """The Chinese font that tests drawing Chinese text need.
 
 Such a test skips when no installed font draws Chinese, like the other optional presentation dependencies. With
-``OS_OPTICS_KIT_REQUIRE_PRESENTATION=1`` or ``OS_OPTICS_KIT_REQUIRE_CJK_FONT=1`` (the scheduled alignment checks set
-it: every runner there has a Chinese font) a missing font fails the test instead.
+``OS_OPTICS_KIT_REQUIRE_PRESENTATION=1`` or ``OS_OPTICS_KIT_REQUIRE_CJK_FONT=1`` (the CI jobs that install a Chinese
+font set it) a missing font fails the test instead.
 """
 
 import os

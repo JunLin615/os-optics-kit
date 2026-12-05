@@ -1,11 +1,11 @@
 name: Release
 
-# A published GitHub release builds the distributions and publishes them to PyPI through Trusted Publishing
-# (environment "pypi"). A manual run only builds and checks them.
+# A published GitHub release checks and builds the distributions and publishes them to PyPI through Trusted Publishing
+# (environment "pypi"). Publishing is the only trigger: the routine checks of a change run in ci.yml on its pull
+# request and after its merge, never here.
 on:
   release:
     types: [published]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,7 +26,6 @@ jobs:
           # the whole history, so the tagged commit can be checked against main
           fetch-depth: 0
       - name: The tagged commit is on main
-        if: github.event_name == 'release'
         run: |
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::The release tag points to $GITHUB_SHA, which is not on main; merge the pull request and tag the merge commit"
@@ -40,7 +39,6 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install --group dev
       - name: The release tag names this version
-        if: github.event_name == 'release'
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
@@ -76,7 +74,7 @@ jobs:
   publish:
     name: Publish to PyPI
     needs: build
-    if: github.event_name == 'release' && github.event.action == 'published'
+    if: github.event.action == 'published'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:

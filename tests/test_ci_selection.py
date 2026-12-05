@@ -115,7 +115,7 @@ class SelectionTests(unittest.TestCase):
     def test_case_directories_are_selected_and_other_paths_are_not(self):
         paths = ["cases/beam-expander/images/iso.png", "cases/beam-expander/README.md", "cases/README.md",
                  "cases/cases.json", "docs/case-format.md", "tools/os_optics_kit/render_views.py",
-                 "scripts/check_repo.py", ".github/workflows/scheduled.yml"]
+                 "scripts/check_repo.py", ".github/workflows/codeql.yml"]
         self.assertEqual(changed_cases.select_cases(paths, self.existing), {"all": False, "cases": ["beam-expander"]})
 
     def test_deleted_and_unknown_cases_are_not_selected(self):
@@ -123,7 +123,7 @@ class SelectionTests(unittest.TestCase):
                                                     self.existing), {"all": False, "cases": []})
         self.assertEqual(changed_cases.select_cases([], self.existing), {"all": False, "cases": []})
 
-    def test_push_and_merge_group_select_like_a_pull_request(self):
+    def test_a_push_selects_like_a_pull_request(self):
         every = {"all": True, "cases": ["beam-expander", "ideal-lens-focus"]}
         for paths, expected in (([], {"all": False, "cases": []}),
                                 (["cases/beam-expander/project.json", "README.md"],
@@ -180,16 +180,15 @@ class SelectionTests(unittest.TestCase):
 
     def test_a_push_without_a_listable_base_selects_every_case(self):
         failure = subprocess.CalledProcessError(128, ["git", "diff"], stderr="fatal: bad revision")
-        for event in ("push", "merge_group"):
-            for argv, diff in ((["0" * 40, "HEAD"], "cases/beam-expander/x.json\0"),
-                               (["BASE", "HEAD"], failure),
-                               ([], "cases/beam-expander/x.json\0")):
-                with self.subTest(event=event, argv=argv, diff=diff):
-                    text, calls = self.run_main(["--event", event, *argv], diff=diff)
-                    self.assertIn("all=true\n", text)
-                    self.assertIn(f"tree={TREE}\n", text)
-                    if argv and argv[0] == "0" * 40:
-                        self.assertFalse([call for call in calls if call[0] == "diff"])
+        for argv, diff in ((["0" * 40, "HEAD"], "cases/beam-expander/x.json\0"),
+                           (["BASE", "HEAD"], failure),
+                           ([], "cases/beam-expander/x.json\0")):
+            with self.subTest(argv=argv, diff=diff):
+                text, calls = self.run_main(["--event", "push", *argv], diff=diff)
+                self.assertIn("all=true\n", text)
+                self.assertIn(f"tree={TREE}\n", text)
+                if argv and argv[0] == "0" * 40:
+                    self.assertFalse([call for call in calls if call[0] == "diff"])
 
     def test_a_pull_request_needs_base_and_head(self):
         with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):

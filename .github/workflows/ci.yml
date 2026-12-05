@@ -1,10 +1,12 @@
 name: CI
 
+# A pull request runs each time it is opened, updated or reopened, on GitHub's merge commit of its current head with
+# main. The main ruleset admits changes only through pull requests (merge, squash or rebase), so a push to main is the
+# run after a merge. Nothing runs on a schedule, by manual dispatch or for a merge queue.
 on:
   pull_request:
   push:
     branches: [main]
-  merge_group:
 
 # Pull-request code never receives a write token or secrets.
 permissions:
@@ -41,8 +43,8 @@ jobs:
         id: plan
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: python3 scripts/ci_plan.py plan --event "$EVENT" "$BASE" "$HEAD"
 
   engine-gate:
@@ -71,7 +73,7 @@ jobs:
       - name: Select Engine main or the published release for a baseline change
         id: gate
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/engine_gate.py --integration-base "$BASE"
 
   ruff:
@@ -424,7 +426,7 @@ jobs:
 
   engine-cases:
     # A pull request verifies the cases it changes, or every case after a change cases verify depends on
-    # (scripts/changed_cases.py, EVERY_CASE); a push and a merge group select the same way from their own diff.
+    # (scripts/changed_cases.py, EVERY_CASE); the push that merges it selects the same way from its own diff.
     name: Verify cases
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).cases }}
@@ -708,8 +710,8 @@ jobs:
 
   development-mains:
     # Development alignment, GitHub main to main. The Kit tree under test (the pull-request merge commit; main on a
-    # push; the merge-queue commit), os-optics main and os-optics-lens main are each built from source as a wheel and
-    # installed together into one new environment, which runs the complete lens starting-point workflow example.
+    # push), os-optics main and os-optics-lens main are each built from source as a wheel and installed together into
+    # one new environment, which runs the complete lens starting-point workflow example.
     # Independent of the engine gate, PyPI releases, tags, the deployed catalog service and the website: no step
     # reads baseline.json's engine selection, installs an OpenSci package from an index or reaches a catalog service.
     # Selected for the lens starting-point interface (scripts/ci_plan.py, MAINS_INPUTS and the Kit modules its commands

@@ -554,7 +554,7 @@ class WorkflowTests(unittest.TestCase):
         return {path.name: path.read_text(encoding="utf-8") for path in (ROOT / ".github" / "workflows").glob("*.yml")}
 
     def test_expected_workflows_exist(self):
-        self.assertTrue({"ci.yml", "scheduled.yml", "release.yml", "codeql.yml"} <= set(self.workflows()))
+        self.assertTrue({"ci.yml", "release.yml", "codeql.yml"} <= set(self.workflows()))
 
     def test_actions_are_pinned_by_commit_and_tokens_are_least_privilege(self):
         import re
@@ -568,11 +568,8 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(text.count("uses: actions/checkout@"), text.count("persist-credentials: false"))
                 self.assertIn("timeout-minutes:", text)
 
-    def test_only_the_scheduled_reporter_writes_issues_and_only_release_gets_an_oidc_token(self):
+    def test_only_release_gets_an_oidc_token(self):
         workflows = self.workflows()
-        self.assertEqual(sum(text.count("issues: write") for text in workflows.values()), 1)
-        self.assertIn("issues: write", workflows["scheduled.yml"])
-        self.assertIn("github.event_name == 'schedule'", workflows["scheduled.yml"])
         self.assertEqual([name for name, text in workflows.items() if "id-token: write" in text], ["release.yml"])
         self.assertIn("environment:", workflows["release.yml"])
 

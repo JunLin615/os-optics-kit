@@ -6,7 +6,7 @@ python scripts/verified_tree.py lookup --tree TREE --repository OWNER/NAME --rep
 python scripts/verified_tree.py summary --selection all --verify run-alignment/cases-verify.json --exit 0
 
 ``record`` writes a small JSON record when a `cases verify` document covers every case of the checked-out tree and
-every case is MATCH; CI uploads it as the artifact ``cases-verified-TREE``. ``lookup`` (push and merge queue) asks
+every case is MATCH; CI uploads it as the artifact ``cases-verified-TREE``. ``lookup`` (a push to main) asks
 the GitHub REST API for that artifact (token in GITHUB_TOKEN) and accepts it only when it is not expired, was made by
 a run of this repository (not a fork), and its record names this tree, every case MATCH, and the engine version and
 catalog SHA-256 of baseline.json. Anything else, including any API or download error, means: verify. Writes step
@@ -40,7 +40,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "os-optics-kit.cases-verified"
 ARTIFACT_PREFIX = "cases-verified-"
 RECORD_FILE = "verified-tree.json"
-EVENTS = ("pull_request", "push", "merge_group")
+EVENTS = ("pull_request", "push")
 TREE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 MAX_ARCHIVE = 1 << 20
 MAX_RECORD = 64 << 10

@@ -1,4 +1,4 @@
-"""Offline checks for scheduled reporting and its GitHub HTTP boundary."""
+"""Offline checks for alignment reporting and its GitHub HTTP boundary."""
 
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy

@@ -1,6 +1,6 @@
 """CI plan: which jobs of .github/workflows/ci.yml a change selects, and whether a run is accepted.
 
-python scripts/ci_plan.py plan --event pull_request BASE HEAD    # the "Plan checks" job (also push, merge_group)
+python scripts/ci_plan.py plan --event pull_request BASE HEAD    # the "Plan checks" job (also push)
 python scripts/ci_plan.py paths [--base REV] PATH [PATH ...]      # the plan for changed paths (vs HEAD), as JSON
 python scripts/ci_plan.py pytest-args --group N [--files all|"tests/test_a.py tests/test_b.py"]
 python scripts/ci_plan.py codeql --language python|actions --event EVENT BASE HEAD
@@ -37,7 +37,7 @@ except ImportError:  # run as a script: scripts/ is on sys.path
     from changed_cases import EVERY_CASE, existing_cases, select_cases  # type: ignore[no-redef]
 
 ROOT = Path(__file__).resolve().parents[1]
-EVENTS = ("pull_request", "push", "merge_group")
+EVENTS = ("pull_request", "push")
 PACKAGE = "tools/os_optics_kit/"
 
 # Plan keys and the ci.yml jobs each runs. "engine" is the gate plus the one Engine every Engine job installs.
@@ -921,7 +921,7 @@ def command_pytest_args(args) -> int:
 
 
 def codeql_needed(language: str, event: str, paths) -> bool:
-    """Pull requests and pushes analyze a language their diff touches; the weekly run and an unknown diff, always."""
+    """Pull requests and pushes analyze a language their diff touches; another event or an unknown diff, always."""
     if event not in ("pull_request", "push") or paths is None:
         return True
     if any(path == ".github/workflows/codeql.yml" for path in paths):

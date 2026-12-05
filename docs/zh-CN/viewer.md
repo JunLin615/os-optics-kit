@@ -65,7 +65,7 @@ os-optics-kit view project.json --evaluate
 
 ## 在浏览器中检查已发布版本
 
-在本仓库的检出目录中运行 `python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0`：它把已发布的 wheel 安装到检出目录之外的全新环境，核对其 SHA-256 与 PyPI 一致，并在本地 Chrome 的同一页面中跟随已保存的运行、一次 Project 编辑和一次重新运行，每一步比对页面、`/api/snapshot` 与引擎 `results` 命令的结果。`OUT_DIR` 中保存每项检查的 JSON 记录（`released-viewer-check.json`）、每个修订的截图、引擎输出与查看器日志；`--kit-source .` 改为检查本检出目录的构建。`Released viewer check` 工作流在 Linux 与 Windows 上运行它（`workflow_dispatch`）。
+在本仓库的检出目录中运行 `python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0`：它把已发布的 wheel 安装到检出目录之外的全新环境，核对其 SHA-256 与 PyPI 一致，并在本地 Chrome 的同一页面中跟随已保存的运行、一次 Project 编辑和一次重新运行，每一步比对页面、`/api/snapshot` 与引擎 `results` 命令的结果。`OUT_DIR` 中保存每项检查的 JSON 记录（`released-viewer-check.json`）、每个修订的截图、引擎输出与查看器日志；`--kit-source .` 改为检查本检出目录的构建。没有工作流运行它：发布后在需要检查的每个操作系统上（例如 Linux 与 Windows）手动运行。
 
 脚本从不删除或覆盖不是它自己写入的内容。`OUT_DIR` 与 `--work-dir` 既不能是检出目录（或 `--kit-source`），也不能包含它或位于其中；二者不能相同，也不能一个位于另一个之中。比较前会解析 `..`、符号链接、目录联接（junction）以及 Windows 上的大小写；尚不存在的目录通过其最深的已存在上级目录比较，因此同一位置的其他写法（`\\?\` 前缀、管理共享）也能识别。`OUT_DIR` 必须是新目录或空目录，或者是本脚本此前写入的目录：脚本把它在其中写入的每个文件和目录记录在 `released-viewer-check-files.json` 中，之后再写入该目录时只删除这些条目。含有其他任何内容的目录，以及已存在且非空的 `--work-dir`，都会在删除或写入任何内容之前以退出码 4 拒绝。未给出 `--work-dir` 时，环境放在一个新的临时目录中，结束时删除（`--keep-work` 时保留）。
 
