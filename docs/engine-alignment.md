@@ -202,10 +202,11 @@ queue.
   selects the published Engine and its release-tag fixtures instead. "Engine candidate gate" reads `baseline.json`;
   "Engine under test" checks out Engine once (`main`, or the release tag), records the commit and, for `main`, builds
   one wheel, shared with every Engine job as the artifact `engine-wheel` with its SHA-256. Each job below except
-  "Kit distributions" installs that wheel (or the published version, from PyPI) into a new environment with the
+  "Kit distributions" and "CAD install" installs that wheel (or the published version, from PyPI) into a new environment with the
   alignment runner and fails unless `scripts/engine_gate.py installed` finds exactly the selected version and
-  SHA-256; the step "Installed engine" writes both to the job summary. "Kit distributions" compares the same
-  version and SHA-256 with pip's install report (`scripts/check_prescription_dist.py`). A selection without a SHA-256 fails rather
+  SHA-256; the step "Installed engine" writes both to the job summary. "Kit distributions" and "CAD install" compare
+  the same version and SHA-256 with pip's install report (`scripts/check_prescription_dist.py`,
+  `scripts/cad_install_smoke.py`). A selection without a SHA-256 fails rather
   than comparing the version alone (`ENGINE_SHA256_MISSING`): the gate refuses a published release the index lists
   without one, and the check fails on an empty digest.
   - "Engine tests (group N)": the runner's check `offline-tests` (the test suite with an empty catalog store,
@@ -235,6 +236,22 @@ queue.
     newer release of the Kit's range on PyPI is not installed. The job fails unless pip's install report has the
     selected version and SHA-256 (`--engine-version`, `--engine-sha256`). Run without these options, the script
     tests what pip takes from the Kit's range.
+  - "CAD install (OS, Python VERSION)": one job per operating system (`ubuntu-latest`, `macos-latest`,
+    `windows-latest`) and Python version (3.11, 3.12, 3.13 and 3.14). `scripts/cad_install_smoke.py` installs the built
+    Kit wheel into a new environment with its dependencies, the Engine held to the selected one as for "Kit
+    distributions", and fails unless pip's install report has the Kit as the requested distribution and the CAD
+    backend `cadquery-ocp-novtk` and the Engine installed through its dependency metadata, and `pip check` passes.
+    With an empty catalog store and `OPENSCI_CATALOG_CHECK_INTERVAL=0`, the installed `os-optics-kit cad inspect`
+    reads the STEP lens, the IGES part and the STL part of `tests/data/cad/` (format, body kinds, a spherical face of
+    the lens); `cad import` turns the STEP lens and the lens in its mount into Projects with the fixture material
+    (status `IMPORTED`, every body imported, a `LENS` element, a probe beam, the mount as one facet solid);
+    `os-optics project run` traces each Project and `os-optics-kit summary` reads it back (execution `COMPLETED`, a
+    consistent run directory, rays arriving at an observation). Then the CAD tests (`tests/test_cad_*.py`) run against
+    the installed wheel with `OS_OPTICS_KIT_REQUIRE_CAD=1`, so a test that needs the backend fails instead of
+    skipping. The artifact `cad-install-OS-python-VERSION` keeps every command's output, pip's install report, the
+    test report and `cad-install.json`, also when a step fails. The job runs for the Kit modules the `cad` and `summary`
+    commands and the CAD tests import, for the CAD tests, fixtures and smoke script, and for a change of the verified
+    Engine.
   - Case selection (`scripts/changed_cases.py`, for pull requests and pushes alike): the case
     directories the diff touches outside their Markdown pages, which `cases verify` does not read (a deleted case is
     not verified), or every case when it changes a file that
@@ -256,8 +273,9 @@ queue.
     when the artifact is not expired, comes from a run of this repository (not a fork), and its record names the same
     tree, every case MATCH, and the engine under test and catalog SHA-256 of `baseline.json`. Anything else, an API or
     download error included, means the cases are verified.
-- **Local checks beyond CI**: no workflow runs on a schedule. Another operating system, another Python version of
-  `baseline.json` (the runner uses the interpreter that runs it), a newer engine release on PyPI as a candidate
+- **Local checks beyond CI**: no workflow runs on a schedule. The alignment checks on another operating system
+  ("CAD install" is the only job on macOS and Windows) or another Python version of `baseline.json` (the runner uses
+  the interpreter that runs it), a newer engine release on PyPI as a candidate
   (`--engine latest` or `--engine VERSION`; `python scripts/engine_release.py --candidate latest` tells whether one is
   newer than the verified engine) and the optional checks (`--optional NAME|all`) are runs of
   `python scripts/check_alignment.py` on a maintainer's machine when a change needs them

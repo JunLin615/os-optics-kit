@@ -38,6 +38,7 @@ walkthrough: [English](en/workflows.md) · [简体中文](zh-CN/workflows.md).
 | --- | --- | --- | --- | --- | --- |
 | `summary` | `PASS`, `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL`; a `PARTIAL` run | error, including a `FAILED` or `CANCELLED` run |
 | `import-prescription` | `IMPORTED` | | `INCOMPLETE` (a directory: some sources refused) | | refused file, material or output |
+| `cad inspect`, `cad import` | `INSPECTED`, `IMPORTED` | | `INCOMPLETE` (a body not imported, listed in `not_imported`) | | refused file, role, material or output (`NOTHING_IMPORTED`, `MATERIAL_REQUIRED`, `ROLE_REQUIRED`, `STL_ACCURACY_REQUIRED`, `PROJECT_REJECTED`, ...) |
 | `view` | `READY` (clean stop) or `--once` snapshot | | | | refused input, non-loopback host (`HOST_NOT_LOOPBACK`), missing engine |
 | `edit` | `EDITED`, `ALREADY_APPLIED`, `DESCRIBED`; with `--run` outcome `PASS` or `NOT_APPLICABLE` | outcome `FAIL` | outcome `UNKNOWN` | outcome `OUT_OF_MODEL`; a `PARTIAL` run | refused, `RUN_REFUSED` |
 | `sweep` | `COMPLETED`, `PLANNED` | `NO_FEASIBLE` (constraints given, none met) | | | refused |
@@ -107,6 +108,29 @@ os-optics project check projects/objective.project.json
 `--out DIR` is the output directory (default `<directory>-projects` beside it). The command writes `import-index.csv` with the columns `source,project,warnings` for the sources it imported — the join between a source file and the Project it became, so a provenance list collected elsewhere can be matched to the Projects, and the reader's codes for what it had to read differently to open the file — and `import-report.json` with every source, its `status` (`IMPORTED` or `REFUSED`), an imported source's `warnings` and a refused source's code and problems. Both print `refusal_codes` — how many sources each of the reader's codes refused, which is what says whether a library fails for one reason or for ten — and `warning_codes`: how many imported sources each code was opened with a warning about (a glass read as a substitute, a vignetted declared aperture, a solve imported at its saved value). Both also print `warnings_available`: `true` when the installed Engine's reader reports what it read differently (`read_prescription_project(..., report=)`), so an empty `warnings` cell means the file was read exactly as written; `false` with a reader that has no `report=` parameter (the reader of os-optics 0.15.0 has it). The sources import the same way, but `warning_codes` and each source's `warnings` are `null` and an empty `warnings` cell in `import-index.csv` means the reader did not say, not that it raised nothing. Check `warnings_available` in `import-report.json` before reading the cell; to know which Projects need a look, re-run the batch with a reader that reports its warnings.
 
 A refused source does not stop the batch, and the command is worth finishing for the sources that import: exit 0 is `IMPORTED` (every source), exit 2 is `INCOMPLETE` (at least one refused, all listed in `refused` on stdout and in the report). Two sources with one stem, such as `a.zmx` and `a.seq`, would become one Project name: the second is refused as `TARGET_NAME_CLASH`. The output file system decides which names are the same: on a case-insensitive one (Windows, and macOS by default) `Demo.seq` and `demo.zmx` clash the same way, while a case-sensitive one keeps them as two Projects. A Project is never written over an existing file: the first Project keeps its contents, an entry the batch did not write is left as it is and its source refused as `OUTPUT_EXISTS`, and a Project name the output directory cannot hold (too long, for example) refuses that source as `OUTPUT_NOT_WRITABLE`. The catalog is loaded once for the batch, and a catalog that cannot be read refuses the whole command before any file is written.
+
+## Import CAD parts
+
+`cad inspect` reads a STEP, IGES or STL file and lists its bodies, faces and the optic each body could be, without
+writing anything. `cad import` writes a Project: a lens, window, prism or mirror on exact analytic surfaces with the
+material you name, and every mechanical body (a mount, a tube, an iris) as one opaque facet solid that absorbs what
+it meets.
+
+```bash
+os-optics-kit cad inspect lens_in_mount.step
+os-optics-kit cad import lens_in_mount.step --material N-BK7 --out lens.json
+os-optics project check lens.json
+os-optics project run lens.json --out-dir run
+os-optics-kit summary run
+os-optics-kit cad import ring_mount.stl --chord-deviation 0.05 --into bench.json --position 0,0,40 --out bench2.json
+```
+
+The Kit never guesses a glass from mechanical CAD: an optic needs `--material NAME` (or `--material BODY=NAME`
+for one body), and a flat body among other bodies needs its role (`--body BODY=window`). An STL file states no accuracy, so it needs `--chord-deviation MM`
+or `--facets exact`; STL parts are always mechanical. Each body in the report has its `role`, its surfaces' `basis`
+(`EXACT`, `FITTED` or `TESSELLATED`) and the deviation from the CAD faces. A body that was not imported is listed in
+`not_imported` with its code, and the command exits 2. A standalone optic gets a narrow alignment probe at its
+paraxial back focus. The [CAD import guide](en/cad.md) has the options, roles and limits.
 
 ## Outcome classes
 

@@ -25,7 +25,7 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Physics",
 ]
 # The kit follows the engine's minor releases: each kit release declares the engine minor it was verified with.
-dependencies = ["os-optics>=0.15,<0.16"]
+dependencies = ["os-optics>=0.15,<0.16", "cadquery-ocp-novtk>=8.0.1.1,<8.1; python_version < '3.15' and (sys_platform == 'darwin' or (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')))"]
 
 [project.optional-dependencies]
 image = ["pillow>=10,<14"]

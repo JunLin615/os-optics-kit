@@ -658,7 +658,9 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(len(result["references"]), len(skills.tool_commands()) + 2)
         self.assertEqual(self.entry_files(), sorted([*default_pages(), "index.json"]))
         exc = self.refused(only=["sweep", "nope"])
-        self.assertEqual((exc.code, exc.details["known"][0]), ("SKILL_UNKNOWN", "candidates"))
+        self.assertEqual(exc.code, "SKILL_UNKNOWN")
+        self.assertIn("candidates", exc.details["known"])
+        self.assertNotIn("nope", exc.details["known"])
 
     def test_only_never_touches_unnamed_references(self):
         self.install()

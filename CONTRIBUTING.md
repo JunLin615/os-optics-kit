@@ -170,11 +170,12 @@ that selects them ([In CI](docs/engine-alignment.md#in-ci)).
 | "Verify cases": `cases verify` of the changed cases, or of every case after a change they all depend on | a case, or a file `cases verify` depends on |
 | "Browser, viewer and presentation": render, viewer and presentation tests with Chrome, the MP4 encoder and the CJK font, and the presentation demo | the Kit modules the `edit`, `sweep`, `present` and `view` commands import, the browser tests, the `beam-expander` case |
 | "Kit distributions with the selected Engine": the built wheel and source archive installed in empty environments trace a `.zmx`, `.len` and `.seq` | the Kit modules `import-prescription` and `summary` import, `scripts/check_prescription_dist.py` |
+| "CAD install (OS, Python VERSION)": on Linux, macOS and Windows with Python 3.11 to 3.14, the built wheel installed with its dependencies (the CAD backend `cadquery-ocp-novtk` and the selected Engine), its `cad` command inspecting and importing the STEP, IGES and STL fixtures, the imported Projects traced, and the CAD tests with the backend required | the Kit modules the `cad` and `summary` commands and the CAD tests import, the CAD tests and fixtures (`tests/test_cad_*.py`, `tests/data/cad/`), `scripts/cad_install_smoke.py` |
 | "Development mains": the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment run the complete lens starting-point example and its tests with no catalog service | the lens starting-point workflow, its smoke script and tests, and the Kit modules its commands import |
 | CodeQL "Analyze (python)" and "Analyze (actions)" | on a pull request or push to `main` the analysis of a language runs when a file of that language (Python; workflows and actions) or `codeql.yml` changed, and otherwise reports success without analyzing |
 
-Other operating systems, a newer os-optics release as a candidate, the optional checks and the released viewer are
-checked locally when a change needs them: `python scripts/check_alignment.py` (`--engine VERSION|latest`,
+Only "CAD install" runs on macOS and Windows. The other checks on another operating system, a newer os-optics release
+as a candidate, the optional checks and the released viewer are checked locally when a change needs them: `python scripts/check_alignment.py` (`--engine VERSION|latest`,
 `--optional NAME|all`) and `python scripts/released_viewer_check.py`.
 
 Every Engine job installs the Engine the gate and "Engine under test" selected and checks its version and SHA-256

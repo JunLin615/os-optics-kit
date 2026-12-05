@@ -10,13 +10,25 @@
   },
   "skill": {
     "name": "optical-design",
-    "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、空间光调制器、数字微镜。",
+    "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 881,
-    "sha256": "b4ba444e57693ab6a74586879647c7ec3c0dc4d699f4569282173bc69146f924"
+    "tokens": 900,
+    "sha256": "572668987df33f65907d74157593e1d53d575fb7d66c8289cdde7b33753711d7"
   },
   "references": [
+    {
+      "name": "cad",
+      "kind": "tool",
+      "description": "Import STEP, IGES or STL parts into a native Project, alone or into an existing bench; optics become exact analytic surfaces with a named glass, mounts and other mechanics become opaque facet solids, and a report states each body's role and accuracy.",
+      "version": "0.1.0",
+      "command": "os-optics-kit cad",
+      "requires": "os-optics>=0.15,<0.16",
+      "path": "tools/cad.md",
+      "pages": [],
+      "tokens": 883,
+      "sha256": "984982cdcb3aa4eef4b7b847729de6861c8fb24eaefcbffb2f5852ec31294a19"
+    },
     {
       "name": "candidates",
       "kind": "tool",
@@ -381,13 +393,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "b4ba444e57693ab6a74586879647c7ec3c0dc4d699f4569282173bc69146f924",
-      "tokens": 881
+      "sha256": "572668987df33f65907d74157593e1d53d575fb7d66c8289cdde7b33753711d7",
+      "tokens": 900
     },
     {
       "path": "commands.md",
-      "sha256": "1d3a6dbd87d0cf60da2e4e007049dd1a4ece8c1b1748f1afb197feca549bda49",
-      "tokens": 749
+      "sha256": "d0db2a2e5b172a77e635d4e19246956900a6770d9f1a4aa1212dffbb229ef373",
+      "tokens": 774
     },
     {
       "path": "contrib/contrib-case.md",
@@ -403,6 +415,11 @@
       "path": "contributed.md",
       "sha256": "c52fa6abc41a66fc92ea809dfede3d9f496d9e623a33fcbf48ac866bfb24e5bf",
       "tokens": 45
+    },
+    {
+      "path": "tools/cad.md",
+      "sha256": "984982cdcb3aa4eef4b7b847729de6861c8fb24eaefcbffb2f5852ec31294a19",
+      "tokens": 883
     },
     {
       "path": "tools/candidates.md",

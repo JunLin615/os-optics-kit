@@ -31,6 +31,7 @@ ROW_KEYWORDS = {
     "workflows/run-case.md": ("beam expander", "光学设计", "光路设计", "扩束"),
     "workflows/lens-starting-point.md": ("lens design", "starting point", "prescription", "镜头设计", "初始结构"),
     "tools/import-prescription.md": (".zmx", ".seq", "import", "导入"),
+    "tools/cad.md": ("cad", "step", "stl", "mount", "镜架"),
     "tools/edit.md": ("edit", "修改"),
     "tools/summary.md": ("trac", "spot", "光路仿真", "光线追迹", "光斑"),
     "tools/sweep.md": ("sweep", "tolerance", "sensitivity", "扫描", "公差"),
@@ -50,6 +51,7 @@ REQUESTS = (
     ("trace rays through my optical layout", "tools/summary.md"),
     ("find a starting point for a 50 mm f/2 lens", "workflows/lens-starting-point.md"),
     ("import this .zmx prescription", "tools/import-prescription.md"),
+    ("trace my lens STEP file in its mount", "tools/cad.md"),
     ("tolerance analysis of my doublet", "tools/tolerance.md"),
     ("MTF of my lens", "tools/mtf.md"),
     ("edit the thickness of L1 and rerun", "tools/edit.md"),
@@ -69,6 +71,7 @@ REQUESTS = (
     ("分析探测器的测量数据", "tools/measurements.md"),
     ("把我的设计贡献成一个案例", "contrib/contrib-case.md"),
     ("在空间光调制器上生成涡旋相位", "tools/modulator.md"),
+    ("把这个镜架的 CAD 模型放进光路", "tools/cad.md"),
 )
 
 

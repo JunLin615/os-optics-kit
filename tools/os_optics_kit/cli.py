@@ -76,6 +76,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     ),
     "import-prescription": ("import_prescription", "convert a .zmx, .seq or .len prescription to a native Project"),
     "modulator": ("modulator", "generic SLM/DMD profiles and drive patterns (.npy + SHA-256) for MODULATOR devices"),
+    "cad": ("cad_tool", "import STEP, IGES or STL parts: optics as exact surfaces, mechanics as opaque facets"),
     "cases": ("cases", "list, show, copy and verify the engine-reproducible cases"),
     "skills": ("skills", "show and install the vendor-neutral optical-design agent skill and its references"),
     "contrib": ("contrib", "prepare a case or tool contribution as a PR-ready patch or bundle"),

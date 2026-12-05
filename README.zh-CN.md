@@ -21,7 +21,7 @@ Agent 技能 `optical-design`，任何编程 Agent 都可以加载：它的入�
 | [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | GitHub、PyPI | 已发表的镜头处方，作为镜头设计的初始结构（`python -m pip install os-optics-lens`）；见技能中的 `workflows/lens-starting-point.md` |
 | [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub, PyPI | 可选：LCOS 相位调制器的液晶盒物理（`python -m pip install os-optics-lc`），为 `os-optics-kit modulator` 计算响应表。一般的 SLM 任务不需要它，DMD 永远不用它。[选用哪个包](docs/zh-CN/modulator.md#选用哪个包) |
 
-**[Agent 指南（英文）](AGENT_GUIDE.md) · [本地查看器](docs/zh-CN/viewer.md) · [设计研究](docs/zh-CN/workflows.md) · [变焦研究](docs/zh-CN/zoom.md) · [测量数据](docs/zh-CN/measurements.md) · [斜边 SFR](docs/zh-CN/sfr.md) · [演示材料](docs/zh-CN/presentation.md) · [外部工具](docs/zh-CN/interop.md) · [工作流程步骤（英文）](docs/workflow-recipes.md) · [参与贡献（英文）](CONTRIBUTING.md)**
+**[Agent 指南（英文）](AGENT_GUIDE.md) · [本地查看器](docs/zh-CN/viewer.md) · [设计研究](docs/zh-CN/workflows.md) · [变焦研究](docs/zh-CN/zoom.md) · [CAD 导入](docs/zh-CN/cad.md) · [测量数据](docs/zh-CN/measurements.md) · [斜边 SFR](docs/zh-CN/sfr.md) · [演示材料](docs/zh-CN/presentation.md) · [外部工具](docs/zh-CN/interop.md) · [工作流程步骤（英文）](docs/workflow-recipes.md) · [参与贡献（英文）](CONTRIBUTING.md)**
 
 ## 安装
 
@@ -33,7 +33,8 @@ os-optics doctor
 需要 Python 3.11 及以上版本。绘图需要 `plot` 扩展：`python -m pip install "os-optics-kit[plot]"`。系统视图和案例
 插图由引擎生成，无需浏览器（`os-optics view RUN --no-browser --snapshot DIR --views iso`，透镜剖面用
 `--section ALL`）；套件的演示级图片（`render`、`present`）需要 `render` 扩展和 Chrome 或 Chromium；MP4 动画
-需要 `media` 扩展。
+需要 `media` 扩展。在有对应 wheel 的平台上（Windows x64、macOS、Linux x86_64 或 aarch64 上的 CPython 3.11 到
+3.14），套件会安装 STEP 和 IGES 的 CAD 读取器（`cadquery-ocp-novtk`，Open CASCADE）；STL 不需要它。
 使用目录元件的案例需要光学元件目录：`os-optics catalog sync`。虚拟环境和升级方法见引擎的
 [安装指南](https://github.com/JunLin615/os-optics/blob/main/docs/zh-CN/installation.md)。
 
@@ -59,6 +60,10 @@ os-optics-kit summary run
 设计从哪里开始：需要完整、已验证的 Project 时用案例（`os-optics-kit cases list`、`cases copy`）；需要已发表的镜头处方作初始结构时用
 [os-optics-lens](https://github.com/JunLin615/os-optics-lens)（`os-optics-lens search`，再 `os-optics-lens project ID --out P.json`；
 `os-optics-kit skills show lens-starting-point`）；手上有 .zmx、.seq 或 .len 文件时用 `import-prescription`。
+
+`os-optics-kit cad import lens.step --material N-BK7 --out lens.json` 把厂商的 CAD 零件写成 Project：透镜按精确的
+球面、平面、柱面或锥面写出，材料为你指定的玻璃；镜架写成不透明实体，光束在金属处被挡住；`--into bench.json`
+把零件加入现有 Project。[CAD 导入指南](docs/zh-CN/cad.md)说明角色、精度和限制。
 
 ## Agent 技能
 
@@ -181,6 +186,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `tools/zoom.md` | `os-optics-kit zoom` | 在固定像面上保持对焦，按每个焦距求解两个移动组元的位置并写成带名称的 Project，也可作为研究运行。[使用指南](docs/zh-CN/zoom.md) |
 | `tools/candidates.md` | `os-optics-kit candidates` | 列出满足明确筛选条件的目录产品，按与给定值的接近程度排序 |
 | `tools/import-prescription.md` | `os-optics-kit import-prescription` | 把顺序光学处方（`.zmx`、`.seq`、`.len`，单个文件或整个目录）转换为原生 Project，附索引表和报告 |
+| `tools/cad.md` | `os-optics-kit cad` | 把 STEP、IGES 或 STL 零件导入 Project 或光路平台：光学元件按精确解析曲面和指定玻璃写出，镜架写成不透明小面实体，并报告每个实体的角色和精度。[使用指南](docs/zh-CN/cad.md) |
 | `tools/measurements.md` | `os-optics-kit measurements` | 扣除背景、按参考通道归一化并拟合探测器 CSV 数据 |
 | `tools/sfr.md` | `os-optics-kit sfr` | 按 ISO 12233 e-SFR 测量图像的斜边 SFR，可与设计 MTF 并列比较 |
 | `tools/image.md` | `os-optics-kit image simulate` | 使用全瞳几何 PSF 对角域图像成像，核算探测器窗内外能量。[使用指南](docs/zh-CN/image-simulation.md) |

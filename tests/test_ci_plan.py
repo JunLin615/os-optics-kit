@@ -84,6 +84,15 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn("tests/test_ray_fans_engine.py", self.files_of(result))
         self.assertFalse(result["cases_all"] or result["cases"])
 
+    def test_the_cad_install_job_follows_the_cad_command_and_its_inputs(self):
+        """A module the `cad` command imports runs the CAD install job with the wheel it installs and the Engine; a
+        CAD fixture or the install smoke runs it; a module the CAD command does not import does not."""
+        self.assertLessEqual({"cad", "package", "engine"}, _selected(self.plan("tools/os_optics_kit/cad/model.py")))
+        for path in ("tests/data/cad/lens.step", "scripts/cad_install_smoke.py"):
+            with self.subTest(path=path):
+                self.assertLessEqual({"cad", "package", "engine"}, _selected(self.plan(path)))
+        self.assertNotIn("cad", _selected(self.plan("tools/os_optics_kit/sfr.py")))
+
     def test_a_file_that_passes_without_the_engine_runs_only_in_the_unit_job(self):
         result = self.plan("tests/test_skills.py")
         self.assertIn("unit", _selected(result))
@@ -118,6 +127,7 @@ class PlanTests(unittest.TestCase):
         engine = changed(lambda d: d["engine"].update(verified_version="9.9.9"))
         self.assertEqual(engine["test_files"], "all")
         self.assertFalse(engine["run"]["mains"])
+        self.assertTrue(engine["run"]["cad"])  # the published Engine is installed on each operating system too
         self.assertEqual(_selected(changed(lambda d: d.update(kit_version="9.9.9"))), {"unit", "repository", "package"})
         self.assert_everything(changed(lambda d: d.update(python=[*d["python"][:-1], "3.99"])))
         self.assert_everything(changed(lambda d: d.update(new_field=1)))

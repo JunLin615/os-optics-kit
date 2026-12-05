@@ -7,6 +7,14 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- `os-optics-kit cad inspect|import FILE` imports STEP, IGES and STL parts into a Project or onto a bench (os-optics#92).
+  A lens, cylindrical lens, axicon, window, prism or mirror becomes its exact analytic surfaces (planes, spheres,
+  cylinders, cones, tori; an asphere only when fitted with `--fit-aspheres`) with the material you name; mounts and other
+  mechanical bodies become one opaque `FACET_SOLID` that states its largest chord deviation. Each body is reported
+  with its role, basis and deviation; nothing is guessed: no glass without `--material`, no STL accuracy without
+  `--chord-deviation` or `--facets exact`. STEP and IGES use `cadquery-ocp-novtk` (Open CASCADE), now installed with
+  the Kit where a wheel exists. The agent skill routes CAD files to `tools/cad.md`; the guide is `docs/en/cad.md`
+  and `docs/zh-CN/cad.md`.
 - The DCO sign-off requirement is removed (repository owner's decision): commits need no `Signed-off-by` line, the
   CI check and `scripts/check_dco.py` are gone, and `contrib case` and `contrib tool` no longer sign off their patch.
 - CI selects its jobs from the changed files (`scripts/ci_plan.py`): ordinary prose runs no job, and the single

@@ -257,12 +257,14 @@
   },
   "entry": {
     "SKILL.md": [
+      "572668987df33f65907d74157593e1d53d575fb7d66c8289cdde7b33753711d7",
       "b4ba444e57693ab6a74586879647c7ec3c0dc4d699f4569282173bc69146f924",
       "bcb85ef6e7397f4e8a147ad0d0227fb9a9edbbad6685746e69cce7cd0777d0c3"
     ],
     "commands.md": [
       "1823d226ec3bc75a3c7345e5387b1f1896bcfbdcee4cb2c33b009a5d137f9940",
-      "1d3a6dbd87d0cf60da2e4e007049dd1a4ece8c1b1748f1afb197feca549bda49"
+      "1d3a6dbd87d0cf60da2e4e007049dd1a4ece8c1b1748f1afb197feca549bda49",
+      "d0db2a2e5b172a77e635d4e19246956900a6770d9f1a4aa1212dffbb229ef373"
     ],
     "contrib/contrib-case.md": [
       "53a99f2ac7b642112266a49c1302bcebdccf5f451175f6da71c6f11af5472637",
@@ -274,6 +276,10 @@
     ],
     "contributed.md": [
       "c52fa6abc41a66fc92ea809dfede3d9f496d9e623a33fcbf48ac866bfb24e5bf"
+    ],
+    "tools/cad.md": [
+      "984982cdcb3aa4eef4b7b847729de6861c8fb24eaefcbffb2f5852ec31294a19",
+      "e9f7cc302d370f5b2427966fb2e7972aeb0460fc297a41c25a390a698f6d8a62"
     ],
     "tools/candidates.md": [
       "168b503c191d03c94ae98f86f325de37dd9f5de517822befa84d7324f2a9e377"

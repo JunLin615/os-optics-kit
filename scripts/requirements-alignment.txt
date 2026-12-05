@@ -1,3 +1,5 @@
 # Installed next to os-optics and os-optics-kit in the alignment environment (scripts/check_alignment.py).
 pytest>=8.4
 matplotlib>=3.10,<4
+# the Kit's CAD backend, a dependency of os-optics-kit (pyproject.toml): pip check needs it
+cadquery-ocp-novtk>=8.0.1.1,<8.1; python_version < '3.15' and (sys_platform == 'darwin' or (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')))
