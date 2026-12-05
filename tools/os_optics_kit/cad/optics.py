@@ -44,6 +44,7 @@ toroidal element's +X is +Y x +Z, its +Y the torus axis with its canonical sign.
 
 from __future__ import annotations
 
+import bisect
 from dataclasses import dataclass, field
 from decimal import Decimal
 import math
@@ -79,6 +80,13 @@ EDGE_DECENTRE_LIMIT = 0.01
 AXIS_CANDIDATES = 4
 #: The larger optical face of an optic reaches at least this fraction of the way from its axis to its edge.
 OPTICAL_REACH_MIN = 0.75
+#: An outline seen along the light is a circle or a rectangle when its points lie within this fraction of its reach of
+#: one (translated CAD approximates a round rim by B-splines: vendor rims lie within about 6e-5 of their radius of it).
+OUTLINE_RELATIVE_TOLERANCE = 2e-4
+#: A rectangle whose corners are chamfered or rounded is still a rectangle when each of its four sides runs straight
+#: over at least this share of its length (corner cuts take at most a tenth of a side at either end; a circle touches
+#: its box only at four points).
+RECTANGLE_SIDE_SHARE = 0.8
 #: Decimals of a FACET_SOLID's vertices (mm).
 VERTEX_DECIMALS = 6
 
@@ -333,6 +341,9 @@ class Candidate:
     side_faces: tuple[str, ...]
     outline: str
     notes: tuple[dict[str, Any], ...] = ()
+    #: the outline's half widths (round: the radius twice) when measured on the rim faces (``_outline``); ``None``:
+    #: measured over every face's boundary
+    outline_size: tuple[float, float] | None = None
 
     @property
     def fit_faces(self) -> tuple[str, ...]:
@@ -505,6 +516,159 @@ def _side_x(body: Body, side_ids: Collection[str], z: Vec3) -> Vec3 | None:
     return _canonical_sign(_unit(_off_line(best, (0.0, 0.0, 0.0), z)))
 
 
+def _convex_hull(points: Collection[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The corners of the convex hull of 2-D points, counter-clockwise (collinear points dropped)."""
+    pts = sorted(set(points))
+    if len(pts) <= 2:
+        return pts
+
+    def turn(o: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    chains: list[list[tuple[float, float]]] = [[], []]
+    for chain, run in zip(chains, (pts, pts[::-1])):
+        for p in run:
+            while len(chain) >= 2 and turn(chain[-2], chain[-1], p) <= 0:
+                chain.pop()
+            chain.append(p)
+    return chains[0][:-1] + chains[1][:-1]
+
+
+def _outside_all(points: Sequence[tuple[float, float]], ring: Sequence[tuple[float, float]]) -> list[float]:
+    """``_outside`` for many points: a point is inside the ring when it lies on the inner side of the edge whose
+    angular sector about the ring's mean vertex holds it (convex, counter-clockwise); only points outside are measured
+    against every edge."""
+    n = len(ring)
+    if n < 3:
+        return [_outside(p, ring) for p in points]
+    cx, cy = sum(x for x, _ in ring) / n, sum(y for _, y in ring) / n
+    angles = [math.atan2(y - cy, x - cx) for x, y in ring]
+    start = min(range(n), key=lambda i: angles[i])
+    order = [(start + i) % n for i in range(n)]
+    ordered = [angles[i] for i in order]
+    out = []
+    for p in points:
+        k = order[(bisect.bisect_right(ordered, math.atan2(p[1] - cy, p[0] - cx)) - 1) % n]
+        a, b = ring[k], ring[(k + 1) % n]
+        inside = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= 0
+        out.append(0.0 if inside else _outside(p, ring))
+    return out
+
+
+def _outside(p: tuple[float, float], ring: Sequence[tuple[float, float]]) -> float:
+    """How far a point lies outside a convex counter-clockwise ring (0: inside or on it)."""
+    n = len(ring)
+    if all((ring[(i + 1) % n][0] - ring[i][0]) * (p[1] - ring[i][1])
+           - (ring[(i + 1) % n][1] - ring[i][1]) * (p[0] - ring[i][0]) >= 0 for i in range(n)):
+        return 0.0
+    best = math.inf
+    for i in range(n):
+        a, b = ring[i], ring[(i + 1) % n]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        s = min(1.0, max(0.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / max(dx * dx + dy * dy, 1e-300)))
+        best = min(best, math.hypot(p[0] - a[0] - s * dx, p[1] - a[1] - s * dy))
+    return best
+
+
+def _circle(ring: Sequence[tuple[float, float]], tol: float) -> tuple[float, float, float] | None:
+    """The circle (centre x, y and radius) the hull ``ring`` is, within ``tol``: its corners on the least-squares
+    circle and no gap between them wider than a chord ``tol`` from the arc; ``None`` when it is no circle."""
+    if len(ring) < 8:
+        return None
+    sums = [[0.0] * 3 for _ in range(3)]
+    rhs = [0.0] * 3
+    for x, y in ring:  # x^2 + y^2 = 2 a x + 2 b y + c
+        row = (2 * x, 2 * y, 1.0)
+        for i in range(3):
+            rhs[i] += row[i] * (x * x + y * y)
+            for j in range(3):
+                sums[i][j] += row[i] * row[j]
+    solved = _solve(sums, rhs)
+    if solved is None:
+        return None
+    a, b, c = solved
+    radius = math.sqrt(max(c + a * a + b * b, 0.0))
+    if max(abs(math.hypot(x - a, y - b) - radius) for x, y in ring) > tol:
+        return None
+    angles = sorted(math.atan2(y - b, x - a) for x, y in ring)
+    gap = max([q - p for p, q in zip(angles, angles[1:])] + [angles[0] + 2 * math.pi - angles[-1]])
+    if gap >= math.pi or radius * (1 - math.cos(gap / 2)) > tol:
+        return None
+    return a, b, radius
+
+
+def _side_share(ring: Sequence[tuple[float, float]], k: int, at: float, tol: float) -> float:
+    """The share of side ``k`` of the box of ``ring`` (0: x = min, 1: x = max, 2: y = min, 3: y = max; ``at`` its
+    coordinate) that the ring runs along within ``tol``."""
+    on = [p[1 - k // 2] for p in ring if abs(p[k // 2] - at) <= tol]
+    across = [p[1 - k // 2] for p in ring]
+    length = max(across) - min(across)
+    return (max(on) - min(on)) / length if len(on) >= 2 and length > 0 else 0.0
+
+
+def _outline(body: Body, frame: _Frame, side: Collection[str], tol: float
+             ) -> tuple[str, tuple[float, float], tuple[dict[str, Any], ...]] | str:
+    """The outline of an element seen along its light (``frame``'s Z), from the body itself rather than from the kind
+    of its side faces (a rim in a translated file is a B-spline): the convex hull of every face's boundary points in the
+    frame's XY plane (a notch or other concave cut in the rim is filled, as the bounding box filled it; a silhouette
+    inside a face, such as a barrel rim's widest circle, is not seen) is ``ROUND`` when it is a circle about the axis, ``RECTANGULAR`` when it is a rectangle along the
+    frame's X and Y (the element outline holds the body, as an off-centre rectangle does already; with its corners
+    chamfered or rounded, each side straight over ``RECTANGLE_SIDE_SHARE`` of its length, noted); a circle off the axis
+    by at most ``EDGE_DECENTRE_LIMIT`` of its reach, or another hull that a round or rectangular outline about the
+    axis holds reaching at most that much past it, is that outline with a note; otherwise why no outline is (a
+    string: the Engine's outlines are a circle or a rectangle centred on the axis). The outline is measured on the
+    non-optical faces ``side`` (the rim: a translated file's optical faces end on curves that may pass the rim by the
+    edges' stated tolerance) unless the optical faces reach past them by more than the tolerance; with the shape it
+    returns its half widths (a circle's radius twice)."""
+    def flat(ids: Collection[str] | None) -> list[tuple[float, float]]:
+        return [(q[0], q[1]) for q in (frame.local(p) for p in _points(body, ids))]
+
+    every = _convex_hull(flat(None))
+    t = max(tol, OUTLINE_RELATIVE_TOLERANCE * max(math.hypot(x, y) for x, y in every))
+    rim = _convex_hull(flat(side)) if side else []
+    ring = rim if len(rim) >= 3 and max(_outside_all(every, rim)) <= t else every
+    reach = max(math.hypot(x, y) for x, y in ring)
+    limit = EDGE_DECENTRE_LIMIT * reach
+    circle = _circle(ring, t)
+    if circle is not None:
+        off = math.hypot(circle[0], circle[1])
+        if off <= t:
+            return "ROUND", (reach, reach), ()
+        if off > limit:
+            return (f"the round rim (radius {circle[2]:.6g} mm) is centred {off:.6g} mm off the optical axis (more "
+                    f"than {EDGE_DECENTRE_LIMIT:g} of its reach), but an element's outline is centred on its axis: the "
+                    "decentred aperture is not modelled")
+        note = {"code": "OUTLINE_NOT_CENTRED",
+                "message": f"the round rim (radius {circle[2]:.6g} mm) is off the optical axis by {off:.6g} mm; the "
+                           "model's round outline is centred on the axis and holds the body"}
+        return "ROUND", (reach, reach), (note,)
+    xs, ys = [x for x, _ in ring], [y for _, y in ring]
+    box = (min(xs), max(xs), min(ys), max(ys))
+    half = (max(-box[0], box[1]), max(-box[2], box[3]))
+    on_sides = all(min(abs(x - box[0]), abs(x - box[1]), abs(y - box[2]), abs(y - box[3])) <= t for x, y in ring)
+    corners = all(any(abs(x - cx) <= t and abs(y - cy) <= t for x, y in ring) for cx in box[:2] for cy in box[2:])
+    if on_sides and corners:
+        return "RECTANGULAR", half, ()
+    corner = max(_outside_all([(sx * half[0], sy * half[1]) for sx in (-1, 1) for sy in (-1, 1)], ring))
+    if all(_side_share(ring, k, box[k], t) >= RECTANGLE_SIDE_SHARE for k in range(4)):
+        note = {"code": "OUTLINE_APPROXIMATED",
+                "message": f"the rectangular outline's corners are chamfered or rounded; the model's rectangle holds "
+                           f"the body, reaching up to {corner:.6g} mm past it at a corner"}
+        return "RECTANGULAR", half, (note,)
+    excess = {"ROUND": max(_outside_all([(reach * math.cos(k * math.pi / 180), reach * math.sin(k * math.pi / 180))
+                                         for k in range(360)], ring)),
+              "RECTANGULAR": corner}
+    shape = min(excess, key=lambda k: excess[k])
+    if excess[shape] > limit:
+        return (f"seen along the light the body is neither a circle nor a rectangle about the axis, and a round or "
+                f"rectangular outline holding it reaches {excess[shape]:.6g} mm past it (more than "
+                f"{EDGE_DECENTRE_LIMIT:g} of its reach): its outline is not modelled")
+    note = {"code": "OUTLINE_APPROXIMATED",
+            "message": f"seen along the light the body is neither a circle nor a rectangle about the axis; the model's "
+                       f"{shape.lower()} outline holds it, reaching up to {excess[shape]:.6g} mm past it"}
+    return shape, (reach, reach) if shape == "ROUND" else half, (note,)
+
+
 def recognize(body: Body, geometry: Geometry, *, axis_direction: Sequence[float] | None = None
               ) -> Candidate | Unrecognized:
     """What optic ``body``'s geometry is (``Candidate``), or why it is none (``Unrecognized``). ``axis_direction``
@@ -531,6 +695,8 @@ def recognize(body: Body, geometry: Geometry, *, axis_direction: Sequence[float]
     cylindrical = _cylindrical(body, geometry, axis_direction)
     if isinstance(cylindrical, Candidate):
         return cylindrical
+    if isinstance(cylindrical, Unrecognized) and "optical_faces" in cylindrical.details:
+        return cylindrical  # a cylindrical lens whose outline is not modelled: not the window along its cylinder's axis
     if isinstance(rotational, Candidate):
         return rotational
     toroidal = _toroidal(body, geometry, axis_direction)
@@ -867,11 +1033,15 @@ def _cylindrical(body: Body, geometry: Geometry, hint: Sequence[float] | None) -
                                                deviation_mm=deviation))
             optical = {i for s in surfaces for i in s.face_ids}
             side = tuple(f.face_id for f in body.faces if f.face_id not in optical)
-            rims = [body.face(i).surface for i in side if body.face(i).surface.kind == "cylinder"]
-            round_rim = any(_parallel(_dir(r), z) and _on_line(_at(r), start, z, tol) for r in rims)
-            candidate = Candidate(body.body_id, "CYLINDRICAL_LENS", surfaces[0].point, z, _canonical_sign(a),
-                                  tuple(surfaces), side, "ROUND" if round_rim else "RECTANGULAR", tuple(notes))
+            x = _canonical_sign(a)
+            outline = _outline(body, _Frame(surfaces[0].point, x, z), side, tol)
+            shape, size, more = ("RECTANGULAR", None, ()) if isinstance(outline, str) else outline
+            candidate = Candidate(body.body_id, "CYLINDRICAL_LENS", surfaces[0].point, z, x, tuple(surfaces), side,
+                                  shape, tuple(notes) + more, size)
             if _not_spanning(body, geometry, candidate, tol) is None:
+                if isinstance(outline, str):
+                    return Unrecognized(body.body_id, "OPTIC_NOT_RECOGNIZED", f"cylindrical lens: {outline}",
+                                        faces=list(side), optical_faces=sorted(optical))
                 return candidate
     if not tried:
         return None
@@ -1525,7 +1695,10 @@ def _sequence(bodies: Sequence[Body], candidates: list[Candidate], *, model_id: 
         if row.surface.profile == "fit":
             row.fit = _fit_face(by_id[row.body_id], row, frame, geometry)
     points = [p for b in bodies for p in _points(b)]
-    outline, edges, edge_warnings = _edges(rows, _extent(points, frame, rectangular), tol, rectangular)
+    body_extent = _extent(points, frame, rectangular)
+    if len(chain) == 1 and first.outline_size is not None:
+        body_extent = first.outline_size  # measured on the rim (see ``_outline``)
+    outline, edges, edge_warnings = _edges(rows, body_extent, tol, rectangular)
     warnings += edge_warnings
     if geometry is not None:
         inset = 2.0 * tol

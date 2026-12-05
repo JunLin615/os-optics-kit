@@ -699,7 +699,181 @@ def _converted(face, source: str, point: model.Vec3) -> model.Surface | None:
         if within:
             gap, _, kind, analytic = min(within, key=lambda f: f[1])
             return _analytic(kind, analytic, "RECOGNIZED", source, point, gap)
+    refit = _refit_cylinder(surface, (u0, u1, v0, v1))
+    if refit is not None:
+        return _analytic("cylinder", refit[0], "RECOGNIZED", source, point, refit[1])
     return None
+
+
+#: a refitted cylinder's distance from the face's surface is measured on grids over the face's whole parameter box:
+#: (along the curved direction, along the straight one) for a swept face, both ways for another; the first grids only
+#: reject (a fit no better on a subset is no better on the whole)
+_REFIT_GRIDS = ((9, 3), (33, 5), (513, 9))
+_REFIT_GRID_OTHER = ((9, 9), (33, 33), (129, 129))
+#: linearizations of the minimax circle fit (each a linear program; the fit stops when the centre moves less)
+_REFIT_ROUNDS = 8
+#: grid points (largest distance first) from which the largest distance is sought between the grid points
+_REFIT_PEAKS = 24
+#: fits with the points found between the grid points added
+_REFIT_EXCHANGES = 4
+
+
+def _ruled_direction(surface) -> tuple[model.Vec3, str] | None:
+    """The direction of a B-spline surface's straight parameter lines and which parameter runs along them (``"u"``,
+    ``"v"``) when it is of degree 1 with two poles in that parameter (a surface swept along a line, as translated CAD
+    writes a cylinder): from the first to the second pole of its middle row; ``None`` for other surfaces (a surface
+    whose rows are not parallel is then no cylinder along it, which the fit finds)."""
+    if type(surface).__name__ != "Geom_BSplineSurface":
+        return None
+    if surface.VDegree() == 1 and surface.NbVPoles() == 2:
+        middle = (surface.NbUPoles() + 1) // 2
+        first, second, along = surface.Pole(middle, 1), surface.Pole(middle, 2), "v"
+    elif surface.UDegree() == 1 and surface.NbUPoles() == 2:
+        middle = (surface.NbVPoles() + 1) // 2
+        first, second, along = surface.Pole(1, middle), surface.Pole(2, middle), "u"
+    else:
+        return None
+    d = _sub(_xyz(second), _xyz(first))
+    return (_unit(d), along) if _dot(d, d) > 0.0 else None
+
+
+def _refit_cylinder(surface, box: tuple[float, float, float, float]):
+    """The cylinder nearest a B-spline face in the largest distance (minimax), for faces that Open CASCADE's conversion
+    leaves at more than the loosest recognition tolerance (its cylinder is built from iso-curves, not fitted, and it
+    finds none for some exact sweeps). Its axis runs along the face's straight lines (``_ruled_direction``) or else
+    along the axis of Open CASCADE's cylinder within ten times that tolerance; its position and radius make the largest
+    distance of the surface's points from it least (``_minimax_circle``): on the grids of ``_REFIT_GRIDS`` over the
+    whole parameter box (so the measure errs large, never small, against the trimmed face), and at the largest
+    distances found between the grid points from the ``_REFIT_PEAKS`` worst of them, which join the fit when they lie
+    further out (``_REFIT_EXCHANGES`` times). ``(gp_Cylinder, largest distance found)`` when that distance is within
+    ``RECOGNITION_TOLERANCES_MM``, else ``None``."""
+    import numpy as np
+    from OCP.GeomAbs import GeomAbs_Cylinder
+    from OCP.GeomConvert import GeomConvert_ConvType, GeomConvert_SurfToAnaSurf
+    from OCP.gp import gp_Ax3, gp_Cylinder, gp_Dir, gp_Pnt
+    from scipy.optimize import minimize
+
+    tolerance = RECOGNITION_TOLERANCES_MM[-1]
+    u0, u1, v0, v1 = box
+    ruled = _ruled_direction(surface)
+    if ruled is not None:
+        axis, along = ruled
+        grids = tuple((curved, straight) if along == "v" else (straight, curved) for curved, straight in _REFIT_GRIDS)
+    else:
+        conversion = GeomConvert_SurfToAnaSurf(surface)
+        conversion.SetConvType(GeomConvert_ConvType.GeomConvert_Target)
+        conversion.SetTarget(GeomAbs_Cylinder)
+        try:
+            result = conversion.ConvertToAnalytical(10 * tolerance, u0, u1, v0, v1)
+        except Exception:  # Open CASCADE raises on surfaces it cannot sample (its exceptions share no base)
+            result = None
+        if result is None:
+            return None
+        axis = _xyz(result.Cylinder().Axis().Direction())
+        grids = _REFIT_GRID_OTHER
+    origin = _xyz(surface.Value((u0 + u1) / 2, (v0 + v1) / 2))
+    e1 = _unit(_cross(axis, (1.0, 0.0, 0.0) if abs(axis[0]) < 0.9 else (0.0, 1.0, 0.0)))
+    e2 = _cross(axis, e1)
+
+    def flat(u: float, v: float) -> tuple[float, float]:
+        d = _sub(_xyz(surface.Value(u, v)), origin)
+        return _dot(d, e1), _dot(d, e2)
+
+    def grid(nu: int, nv: int):
+        params = [(u0 + (u1 - u0) * i / (nu - 1), v0 + (v1 - v0) * j / (nv - 1)) for i in range(nu) for j in range(nv)]
+        return np.asarray(params), np.asarray([flat(u, v) for u, v in params])
+
+    fitted = None
+    for nu, nv in grids:
+        params, points = grid(nu, nv)
+        if fitted is None:
+            centre = _least_squares_centre(points)
+            if centre is None:
+                return None
+            d = np.hypot(points[:, 0] - centre[0], points[:, 1] - centre[1])
+            # the least-squares residuals are no larger (2-norm) than sqrt(n) times the minimax distance: far beyond
+            # that bound no circle is near (a cheap first rejection; erring only rejects, as without the refit)
+            if float(np.linalg.norm(d - d.mean())) > 3 * math.sqrt(len(d)) * tolerance:
+                return None
+        fitted = _minimax_circle(points, fitted[0] if fitted else centre)
+        if fitted is None or fitted[1] > tolerance:
+            return None
+    assert fitted is not None
+    step = np.array([(u1 - u0) / (grids[-1][0] - 1), (v1 - v0) / (grids[-1][1] - 1)])
+    for exchange in range(_REFIT_EXCHANGES + 1):
+        (cx, cy), half, radius = fitted
+
+        def distance(uv, cx=cx, cy=cy, radius=radius) -> float:
+            x, y = flat(float(uv[0]), float(uv[1]))
+            return abs(math.hypot(x - cx, y - cy) - radius)
+
+        found = []
+        far = np.abs(np.hypot(points[:, 0] - cx, points[:, 1] - cy) - radius)
+        for n in np.argsort(far)[::-1][:_REFIT_PEAKS]:
+            low = np.maximum(params[n] - step, (u0, v0))
+            high = np.minimum(params[n] + step, (u1, v1))
+            peak = minimize(lambda uv: -distance(uv), params[n], method="L-BFGS-B", bounds=list(zip(low, high)))
+            if -peak.fun > half:
+                found.append((tuple(peak.x), flat(*(float(t) for t in peak.x)), -float(peak.fun)))
+        deviation = max([half] + [f[2] for f in found])
+        if not found or exchange == _REFIT_EXCHANGES:
+            break  # (the last round measures the fit, the others refit with what they found)
+        params = np.vstack([params, [f[0] for f in found]])
+        points = np.vstack([points, [f[1] for f in found]])
+        fitted = _minimax_circle(points, fitted[0])
+        if fitted is None or fitted[1] > tolerance:
+            return None
+    if deviation > tolerance:
+        return None
+    location = _add(origin, _add(_scale(e1, cx), _scale(e2, cy)))
+    return gp_Cylinder(gp_Ax3(gp_Pnt(*location), gp_Dir(*axis)), radius), deviation
+
+
+def _least_squares_centre(points) -> tuple[float, float] | None:
+    """The centre of the least-squares circle through 2-D points (``x^2 + y^2 = 2 a x + 2 b y + c``), ``None`` when
+    they fix none (collinear)."""
+    import numpy as np
+
+    design = np.column_stack([2 * points[:, 0], 2 * points[:, 1], np.ones(len(points))])
+    solved, _, rank, _ = np.linalg.lstsq(design, (points ** 2).sum(axis=1), rcond=None)
+    if rank < 3 or not np.all(np.isfinite(solved)):
+        return None
+    return float(solved[0]), float(solved[1])
+
+
+def _minimax_circle(points, centre: tuple[float, float] | None
+                    ) -> tuple[tuple[float, float], float, float] | None:
+    """The thinnest annulus holding 2-D points, from ``centre`` on: ``(centre, half width, mid radius)``. Each round
+    solves the linear program (HiGHS) of the distances linearized about the centre (``|p - c - d| ~ |p - c| - u . d``,
+    ``u`` the unit vector from ``c`` to ``p``: least ``h`` with every ``|p - c| - u . d - r`` within ``h``), the step
+    held within a tenth of the radius; the half width returned is measured on the exact distances. ``None`` when no
+    centre is found (collinear points, a failed program)."""
+    import numpy as np
+    from scipy.optimize import linprog
+
+    if centre is None:
+        return None
+    c = np.asarray(centre, dtype=float)
+    n = len(points)
+    for _ in range(_REFIT_ROUNDS):
+        d = points - c
+        r = np.hypot(d[:, 0], d[:, 1])
+        if np.any(r == 0.0):
+            return None
+        u = d / r[:, None]
+        step = 0.1 * float(np.median(r))
+        ones = np.ones((n, 1))
+        rows = np.vstack([np.hstack([-u, -ones, -ones]), np.hstack([u, ones, -ones])])
+        found = linprog([0.0, 0.0, 0.0, 1.0], A_ub=rows, b_ub=np.concatenate([-r, r]),
+                        bounds=[(-step, step), (-step, step), (None, None), (0.0, None)], method="highs")
+        if not found.success:
+            return None
+        c = c + found.x[:2]
+        if float(np.hypot(*found.x[:2])) <= 1e-9:
+            break
+    d = points - c
+    r = np.hypot(d[:, 0], d[:, 1])
+    return (float(c[0]), float(c[1])), float(r.max() - r.min()) / 2, float(r.max() + r.min()) / 2
 
 
 def _distance(kind: str, surface, p: model.Vec3) -> float:

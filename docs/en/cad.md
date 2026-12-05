@@ -152,6 +152,12 @@ tolerance; the paraxial focus of each Project shows what a difference does to th
   surface when a line through the torus centre, perpendicular to its axis and fixed by another face, crosses the face
   (toroidal lenses and mirrors). A torus crossed on its own axis (a cusp, not a vertex) is refused, also with
   `--fit-aspheres`; free-form faces are refused unless fitted. Prisms are traced on their exact planar faces.
+- An element's outline is a circle or a rectangle centred on its axis. A cylindrical lens's outline is read from the
+  body seen along the light, whatever its rim faces are stored as: a round rim exported as B-spline faces stays round.
+  A rectangle with chamfered or rounded corners is modelled as its rectangle (`OUTLINE_APPROXIMATED`, with how far the
+  rectangle reaches past the glass), a round rim slightly off the axis as the centred circle holding it
+  (`OUTLINE_NOT_CENTRED`). Another outline, or a rim off the axis by more than 1% of its reach, is refused. The
+  outline is the body's convex outline: a notch or slot in the rim is modelled as glass.
 - An axicon has no paraxial focus: its probe plane is 50 mm behind it, and the engine reports a Gaussian beam behind a
   cone as `OUT_OF_MODEL_SCOPE` (rays and powers are still traced).
 - Outlines: a circle or a rectangle centred on the optical axis. D-cut, polygonal and off-axis parts, and parts with
