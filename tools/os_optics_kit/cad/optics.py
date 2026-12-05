@@ -1692,14 +1692,14 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
             worst = (critical, share, b.body_id, next((p for p in missed if counts(*p)), missed[0]))
     if worst is not None and approximated is not None and len(bodies) == 1:
         ring, note = approximated
-        gap = [p for p, hit in zip(points, crossed[bodies[0].body_id]) if not hit]
-        outside = [p for p in gap if _outside(p, ring) > 0.0 or _edge_distance(p, ring) <= inset]
+        uncovered = [p for p, hit in zip(points, crossed[bodies[0].body_id]) if not hit]
+        outside = [p for p in uncovered if _outside(p, ring) > 0.0 or _edge_distance(p, ring) <= inset]
         note["share"] = round(len(outside) / len(points), 6)
         note["share_counted"] = round(sum(1 for p in outside if counts(*p)) / len(points), 6)
         note["message"] += (f"; the glass leaves {note['share']:.2%} of the outline's area uncovered "
                             f"({note['share_counted']:.2%} inside its optical faces' extent, away from corners)")
-        rest = [p for p in gap if p not in outside]
-        critical = sum(1 for p in gap if counts(*p)) / len(points)
+        rest = [p for p in uncovered if p not in outside]
+        critical = sum(1 for p in uncovered if counts(*p)) / len(points)
         if critical > OUTLINE_GAP_LIMIT:
             pass  # refused below, on the whole gap
         elif rest:
@@ -1724,13 +1724,13 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
                                     f"{OUTLINE_GAP_LIMIT:.0%} of the area inside the optical faces' extent, away from "
                                     "corners: rounded or chamfered corners, a flat on a flange, a small hole)"})
     for name, half, wanted in faces:
+        # where a line meets no body the outline check above reports the gap; here the part is there
         inside = [k for k, (x, y) in enumerate(points) if within(x, y, half)]
-        holders = {b for b, _ in wanted}
-        absent = [k for k in inside if any(crossed[b][k] for b in holders)
-                  and not any(f in crossed[b][k] for b, f in wanted)]
-        share = len(absent) / len(inside) if inside else 0.0
+        gaps = [k for k in inside if not any(f in crossed[b][k] for b, f in wanted)
+                and any(crossed[b.body_id][k] for b in bodies)]
+        share = len(gaps) / len(inside) if inside else 0.0
         if share > OUTLINE_GAP_NEGLIGIBLE:
-            at = points[absent[0]]
+            at = points[gaps[0]]
             warnings.append({"code": "SURFACE_PAST_FACE", "surface": name, "share": round(share, 6),
                              "message": f"optical surface {name}, modelled as a {shape} of {_describe(half, rectangular)} "
                                         f"centred on the optical axis, reaches past its face over {share:.2%} of that "
