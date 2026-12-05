@@ -94,9 +94,9 @@ The CAD solid states no clear aperture, so each surface's aperture is its whole 
 circle or a rectangle centred on the optical axis, so the import measures, with a grid of lines along the axis, how
 much of the outline each body (each element of a cemented group) leaves uncovered. More than 2% of the area inside the
 optical faces' extent is refused (`OPTIC_NOT_RECOGNIZED`) rather than written with glass or a reflector where the part
-has none: a flat or orientation cut, a polygonal or off-axis outline, a hole or a slot. Inside a lens element's
-optical faces a line must meet only those faces, so a closed void in the glass or an air pocket at a cemented interface
-counts as uncovered too. A smaller gap, and any gap only in the corners of a rectangle (protective bevels and rounds)
+has none: a flat or orientation cut, a polygonal or off-axis outline, a hole or a slot. A line that crosses every
+optical surface of a lens element inside their extent must meet no other face of it, so a closed void in the glass or
+an air pocket at a cemented interface counts as uncovered too. A smaller gap, and any gap only in the corners of a rectangle (protective bevels and rounds)
 or outside every optical face (a flat on a flange both faces stop short of), is kept, with the warning `OUTLINE_PAST_PART` and its share; where a cylindrical lens's outline note
 (`OUTLINE_APPROXIMATED`, `OUTLINE_NOT_CENTRED`) already states that area, the note carries the share instead, and
 `OUTLINE_PAST_PART` states only a gap inside the lens's convex outline (a notch). Where the part is there but another face bounds an optical
@@ -167,10 +167,14 @@ tolerance; the paraxial focus of each Project shows what a difference does to th
   seen along the light, whatever its rim faces are stored as: a round rim exported as B-spline faces stays round. Its
   rectangle with chamfered or rounded corners is modelled as the rectangle (`OUTLINE_APPROXIMATED`, with how far the
   rectangle reaches past the glass), a round rim slightly off the axis as the centred circle holding it
-  (`OUTLINE_NOT_CENTRED`); the note states the share of the outline's area outside the glass's convex outline (`share`, always present). D-cut,
+  (`OUTLINE_NOT_CENTRED`); that note states the share of the outline's area outside the glass's convex outline (`share`,
+  always present on it; a rectangle merely off the axis gets an `OUTLINE_NOT_CENTRED` note without a share). D-cut,
   polygonal and off-axis parts, a rim off the axis by more than 1% of its reach or whose centred circle leaves more
-  than 2% of the area uncovered, and parts with holes, slots, voids or pockets in their light path are refused; smaller
-  gaps, a notch, and corner bevels of other lenses are warned `OUTLINE_PAST_PART`. Each element of a cemented group is
+  than 2% of the area uncovered, parts with holes or slots through their optical faces, closed voids in the glass and
+  air pockets at a cemented interface are refused; smaller gaps, a notch, and corner bevels of other lenses are warned
+  `OUTLINE_PAST_PART`. A blind pocket or step in a lens's outer optical face is not refused: the model continues the
+  surface over it, warned `SURFACE_PAST_FACE` with its share (a large pocket on the axis can even be taken as that
+  optical surface); check that warning before using the result. Each element of a cemented group is
   checked on its own, so elements whose diameters differ by more than about 1% are refused. A flat on a flange counts
   toward the limit when an optical face (the plane of a plano-convex lens) spans the flange. Shares are measured on a
   grid of 64 lines across the outline (fewer across the short side of a long strip): a hole or notch smaller than a

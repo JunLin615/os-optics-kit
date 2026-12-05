@@ -34,8 +34,8 @@ from os_optics_kit import cad_tool
 from os_optics_kit import workflow_common as wc
 from os_optics_kit.cad import optics
 from os_optics_kit.cad.model import Body, Face, Surface
-from tests.test_cad_import_bindings import (LENS, bench, doublet_parts, material, requires_ocp, singlet,
-                                            write_json, write_step)
+from tests.test_cad_import_bindings import (DOUBLET, LENS, _arc, _revolved, bench, doublet_parts, material,
+                                            requires_ocp, sag, singlet, write_json, write_step)
 from tests.workflow_fixtures import TempDir, invoke, requires_engine
 
 DATA = Path(__file__).resolve().parent / "data" / "cad"
@@ -103,6 +103,49 @@ def hexagon_prism(circumradius, z0, height):
         polygon.Add(_pnt(circumradius * math.cos(k * math.pi / 3), circumradius * math.sin(k * math.pi / 3), z0))
     polygon.Close()
     return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(polygon.Wire()).Face(), gp_Vec(0, 0, height)).Shape()
+
+
+def chamfered_lens(r_front, z_front, r_back, z_back, rim, c_front=0.0, c_back=0.0):
+    """A lens of revolution whose front or back rim corner is chamfered ``c`` radially and ``c`` along the axis."""
+    def zf(r):
+        return z_front + sag(r_front, r)
+
+    def zb(r):
+        return z_back + sag(r_back, r)
+
+    profile = [_arc(r_front, z_front, rim - c_front)]
+    if c_front:
+        profile.append(("line", (rim - c_front, 0, zf(rim - c_front)), (rim, 0, zf(rim) + c_front)))
+    profile.append(("line", (rim, 0, zf(rim) + c_front), (rim, 0, zb(rim) - c_back)))
+    if c_back:
+        profile.append(("line", (rim, 0, zb(rim) - c_back), (rim - c_back, 0, zb(rim - c_back))))
+    profile += [_arc(r_back, z_back, rim - c_back, True), ("line", (0, 0, z_back), (0, 0, z_front))]
+    return _revolved(profile)
+
+
+def top_chamfer(shape, size):
+    """``shape`` with every edge of its highest face (largest Z of the face's centre of mass) chamfered ``size``."""
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    explorer, best = TopExp_Explorer(shape, TopAbs_FACE), None
+    while explorer.More():
+        face = TopoDS.Face(explorer.Current())
+        explorer.Next()
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(face, props)
+        if best is None or props.CentreOfMass().Z() > best[0]:
+            best = (props.CentreOfMass().Z(), face)
+    maker = BRepFilletAPI_MakeChamfer(shape)
+    edges = TopExp_Explorer(best[1], TopAbs_EDGE)
+    while edges.More():
+        maker.Add(size, TopoDS.Edge(edges.Current()))
+        edges.Next()
+    return solid(maker.Shape())
 
 
 def round_lens():
@@ -258,6 +301,17 @@ class OutlineRefusalTests(_Cad):
         self.assertIn("reaches past body B2", error["bodies"][0]["message"])
         self.assert_nothing_written(out)
 
+    def test_a_doublet_with_one_cemented_edge_chamfered_keeps_its_interface_note(self):
+        """A 0.3 mm chamfer on one element's cemented rim edge only: the lines through it meet the partner's cemented
+        face, but outside the smaller cemented face, which CEMENTED_FACES_DIFFER states; no void, imported."""
+        d, rim = DOUBLET, DOUBLET["diameter"] / 2
+        front = chamfered_lens(d["r1"], 0.0, d["r2"], d["ct1"], rim, 0.0, 0.3)
+        back = chamfered_lens(d["r2"], d["ct1"], d["r3"], d["ct1"] + d["ct2"], rim)
+        summary = self.imported(self.step("chamfered_doublet", front, back), "--material", self.glass, "--no-probe",
+                                "--out", self.dir / "chamfered_doublet.json")
+        self.assertIn("CEMENTED_FACES_DIFFER", summary["warnings"])
+        self.assertNotIn("OUTLINE_PAST_PART", summary["warnings"])
+
     def test_a_plain_lens_and_doublet_still_import_clean(self):
         for name, parts in (("lens", [round_lens()]), ("doublet", doublet_parts())):
             with self.subTest(part=name):
@@ -320,6 +374,19 @@ class MirrorRimTests(_Cad):
         self.assertEqual((body["body_id"], body["code"]), ("B1", "OPTIC_NOT_RECOGNIZED"), body)
         self.assertIn("reaches past its face", body["message"])
         self.assert_nothing_written(out)
+
+    def test_a_bevel_over_rounded_corners_is_not_refused(self):
+        """A 20 x 20 mm mirror with R5 rounded corners and a 0.5 mm bevel round its coated face: the face misses about
+        2.1 % of its rectangle, all in the corner squares (protective rounds), so it is warned like the outline's
+        corners, not refused."""
+        part = top_chamfer(corner_box("fillet", 5.0, -10, -10, -6, 10, 10, 0), 0.5)
+        step = self.step("bevelled", part)
+        out = self.dir / "bevelled.json"
+        summary = self.imported(step, "--role", "mirror", "--reflect", f"B1={self.front_face(step)}", "--out", out)
+        self.assertIn("SURFACE_PAST_FACE", summary["warnings"])
+        [element] = json.loads(out.with_name("bevelled.cad-report.json").read_text())["elements"]
+        [warning] = [w for w in element["warnings"] if w["code"] == "SURFACE_PAST_FACE"]
+        self.assertGreater(warning["share"], optics.OUTLINE_GAP_LIMIT)
 
     def test_a_blind_hole_on_a_sphere_mirror_axis_keeps_it_rectangular(self):
         model, component = self.mirror_project("concave", concave_rectangle_mirror(), reflect=False)

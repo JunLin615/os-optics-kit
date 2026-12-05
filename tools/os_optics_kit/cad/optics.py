@@ -1653,14 +1653,14 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
       a cemented group spans the whole outline in the model): more than ``OUTLINE_GAP_LIMIT`` uncovered inside the
       optical faces' extent away from corners (a flat or orientation cut, a polygonal or off-axis outline, a hole or
       slot) is refused; a smaller share above ``OUTLINE_GAP_NEGLIGIBLE`` (rounded or chamfered corners, a small hole)
-      is kept, warned ``OUTLINE_PAST_PART``. For glass (not a ``reflector``) a line that meets each optical surface of a
-      body (its own face, or for a cemented surface either body's) and also another face of the body (an internal
-      void, a pocket in a cemented face) counts as uncovered: light there does not pass through solid glass between the
-      modelled surfaces;
+      is kept, warned ``OUTLINE_PAST_PART``. For glass (not a ``reflector``) a line inside the extent of each optical
+      surface of a body that meets each (its own face, or for a cemented surface either body's) and also another face
+      of the body (an internal void, a pocket in a cemented face) counts as uncovered: light there does not pass through
+      solid glass between the modelled surfaces;
     - each optical face's own extent (``(name, half widths, (body, face) pairs)``) against its faces where the part is
       there: where another face (a land, a bevel, a step) bounds the part, the model continues the surface; warned
       ``SURFACE_PAST_FACE``, or refused for a ``reflector`` (whose coated face is all its model has) beyond
-      ``OUTLINE_GAP_LIMIT`` (where the part is absent and the outline's statement gives that gap, not again).
+      ``OUTLINE_GAP_LIMIT`` away from the corners of a rectangle (where the part is absent and the outline's statement gives that gap, not again).
 
     ``approximated``: the convex outline of a lone body (frame X, Y) and the note that states the modelled outline
     approximates it (``OUTLINE_APPROXIMATED``, ``OUTLINE_NOT_CENTRED``). The gap outside that convex outline is the
@@ -1694,13 +1694,16 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
     worst: tuple[float, float, str, tuple[float, float]] | None = None
     uncovered: dict[str, list[tuple[float, float]]] = {}
     for b in bodies:
-        rows = [pairs for _, _, pairs in faces if any(body_id == b.body_id for body_id, _ in pairs)]
-        optical = {f for pairs in rows for body_id, f in pairs if body_id == b.body_id}
+        rows = [(half, pairs) for _, half, pairs in faces if any(body_id == b.body_id for body_id, _ in pairs)]
+        optical = {f for _, pairs in rows for body_id, f in pairs if body_id == b.body_id}
 
         def void(k: int, hit: set[str]) -> bool:
-            # between its optical surfaces (the line meets each, or its cemented partner's face) it meets another face
+            # inside every optical surface's extent (a cemented surface's: the smaller face's, so a rim chamfer on one
+            # element is CEMENTED_FACES_DIFFER's, not this), the line meets each surface (or its cemented partner's
+            # face) and another face of the body
             return not reflector and bool(hit - optical) and all(
-                any(f in crossed[body_id][k] for body_id, f in pairs) for pairs in rows)
+                within(*points[k], half) and any(f in crossed[body_id][k] for body_id, f in pairs)
+                for half, pairs in rows)
 
         missed = [p for k, (p, hit) in enumerate(zip(points, crossed[b.body_id])) if not hit or void(k, hit)]
         uncovered[b.body_id] = missed
@@ -1756,13 +1759,16 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
         inside = [k for k, (x, y) in enumerate(points) if within(x, y, half)]
         gaps = [k for k in inside if not any(f in crossed[b][k] for b, f in wanted) and k not in stated]
         share = len(gaps) / len(inside) if inside else 0.0
+        # a rectangle's corner squares (protective bevels and rounds) never refuse, as for the outline
+        counted = sum(1 for k in gaps if not (corner and abs(points[k][0]) > outline[0] - corner
+                                              and abs(points[k][1]) > outline[1] - corner)) / max(len(inside), 1)
         if share > OUTLINE_GAP_NEGLIGIBLE:
             at = points[gaps[0]]
             why = (f"optical surface {name}, modelled as a {shape} of {_describe(half, rectangular)} centred on the "
                    f"optical axis, reaches past its face over {share:.2%} of that area (a line "
                    f"along the axis at ({at[0]:.4g}, {at[1]:.4g}) mm does not meet faces "
                    f"{', '.join(f'{b}/{f}' for b, f in sorted(wanted))})")
-            if reflector and share > OUTLINE_GAP_LIMIT:
+            if reflector and counted > OUTLINE_GAP_LIMIT:
                 raise wc.WorkflowError("OPTIC_NOT_RECOGNIZED",
                                        f"{why}. The model's reflector would cover a land, step, pocket or hole that is "
                                        "not the reflecting face; nothing is imported for it (name the reflecting face "
