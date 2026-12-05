@@ -1,0 +1,196 @@
+# CAD import
+
+[os-optics-kit](../../README.md) · English · [简体中文](../zh-CN/cad.md)
+
+`os-optics-kit cad` reads a part's CAD file and writes a native os-optics Project that the engine traces with its
+nonsequential ray tracer. It takes STEP (`.step`, `.stp`: AP203, AP214, AP242), IGES (`.iges`, `.igs`) and STL
+(`.stl`, ASCII or binary) files, and makes two kinds of parts of them:
+
+- **Optics** (lenses, windows, cylindrical lenses, axicons, cemented doublets, mirrors, prisms): written as the
+  engine's declared optical models on the exact surfaces the CAD faces describe (planes, spheres, cylinders, cones),
+  with the glass you name.
+- **Mechanics** (mounts, lens tubes, irises, pinholes, posts): written as one opaque solid of planar facets that
+  absorbs every ray it meets. A beam passes where the CAD part leaves an opening and stops where it meets metal.
+
+The parts can make a Project of their own or be added to a copy of an existing Project (a bench), placed where you
+say. A report beside the Project states, for every body in the file, the role it got, the surfaces and how exactly
+they were established, and what was not imported and why.
+
+## Install
+
+`python -m pip install os-optics-kit` installs the CAD backend with the kit where a wheel exists: the
+[`cadquery-ocp-novtk`](https://pypi.org/project/cadquery-ocp-novtk/) bindings of Open CASCADE, for CPython 3.11 to
+3.14 on Windows x64, macOS (Apple silicon and Intel) and Linux x86_64 or aarch64 (glibc 2.28 or newer). It reads and
+tessellates STEP and IGES. STL needs no backend. On other platforms STEP and IGES are refused with
+`CAD_BACKEND_MISSING`; STL still works.
+
+## Inspect a file
+
+```bash
+os-optics-kit cad inspect lens-in-mount.step --report lens-in-mount.inspect.json
+```
+
+`inspect` writes no Project. It states the file's unit (`file_unit`, `scale_to_mm`; `unit_assumed` true for STL,
+which states none: `--units mm|cm|m|um|in`), its bodies (`B1`, `B2`, ... with their assembly names and paths) and,
+for each body whose faces make an optic, the optic: its kind, axis and surfaces. The report lists every face (`F1`,
+`F2`, ...) with its surface type, area and outward normal; use these ids for `--body` and `--reflect`.
+
+## Import
+
+```bash
+os-optics-kit cad import lens-in-mount.step --material N-BK7 --out lens.json
+os-optics project run lens.json --out-dir run
+os-optics-kit summary run
+os-optics-kit view lens.json --run run
+```
+
+`IMPORTED` (exit 0) writes the Project and the report (`--report`, default `lens.cad-report.json` beside `--out`).
+`INCOMPLETE` (exit 2) writes the parts that imported and lists the others in `not_imported`; read their codes in the
+report before using the Project. A refusal (exit 4) writes nothing and prints a JSON `error` on stderr.
+
+A Project of its own, made from a file with a lens, gets a collimated Gaussian probe beam along the lens axis and an
+observation plane at the lens's paraxial back focus (`probe` in the report; `--no-probe` leaves them out), so it runs
+as written. The probe is not part of the CAD file and its component description says so. Without a lens there is no
+source: add the parts to a bench instead.
+
+### Roles
+
+Every body gets a role: `--role ROLE` for all bodies, `--body B2=ROLE` for one.
+
+| Role | The body becomes |
+| --- | --- |
+| `auto` (default) | an optic when its faces make one and you name its glass; a recognized optic without a glass is refused (`MATERIAL_REQUIRED`); any other body is mechanical |
+| `auto`, with a flat plate or polyhedron among other bodies | refused (`ROLE_REQUIRED`) when `--material` names no body: a flat block may be a window, a prism or metal, so say which |
+| `lens`, `window`, `prism` | a transmissive optic of the glass you name; refused when its faces make none (`OPTIC_NOT_RECOGNIZED`) |
+| `mirror` | one reflecting surface (an ideal reflector: the CAD file states no coating) on the face `--reflect B1=F3` names, or the body's only curved candidate face |
+| `mechanical` | part of the opaque mechanical solid |
+| `ignore` | not imported (listed in the report) |
+
+The glass is never read from the CAD file, even when the file names one: a mechanical CAD model says nothing
+reliable about the glass, its dispersion or its band. Name it: `--material N-BK7` for every optic,
+`--material B2=CDGM:H-K9L` for one body, a catalog name the installed catalog resolves (`--catalog FILE` for another
+catalog), or a Project model material JSON file. A recognized optic that should stay opaque is
+`--body B2=mechanical`.
+
+Every binding must be used as given, or nothing is written (exit 4): a body id the file does not have is
+`BODY_NOT_FOUND`, one body given two different values is `BINDING_CONFLICT`, and a material on a mirror, mechanical or
+ignored body, a mirrored face on a mechanical or ignored body, a `--material` without a body that no body takes, or
+a `--wavelength-nm` when no probe is added (`--no-probe`, `--into`, or no lens) is `BINDING_UNUSED`. A body you bound to a glass or a mirrored face whose faces make no optic is not imported (its
+`OPTIC_*` code); it is never imported as opaque mechanics instead. In a file with a lens and a mount, `--material`
+without a body leaves the mount mechanical, with the report warning `MATERIAL_NOT_APPLIED`. Material files and
+`--catalog` are inputs: no output replaces them, even with `--overwrite`.
+
+### Exact and approximate
+
+An optic is written only from analytic surfaces. A face stored as a plane, sphere, cylinder or cone is `ANALYTIC`.
+Many exporters store such faces as B-spline surfaces; one that matches a plane, sphere, cylinder or cone within
+`1e-4 mm` is `RECOGNIZED`, with the largest deviation found. Anything else (an asphere or free-form face) is refused
+with `OPTIC_NOT_ANALYTIC` unless `--fit-aspheres` is given; a fitted even asphere is `FITTED`, with its residual (also
+measured on meridians between the fitted ones, so a face that is no surface of revolution is refused), and stays marked
+as fitted. The vendor's prescription (`os-optics-kit import-prescription`) is the better source for an
+asphere.
+
+The CAD solid states no clear aperture, so each surface's aperture is its whole face. The engine's outline is a
+circle or a rectangle centred on the optical axis, so the import measures, with a grid of lines along the axis, how
+much of the outline each body (each element of a cemented group) leaves uncovered. More than 2% of the area inside the
+optical faces' extent is refused (`OPTIC_NOT_RECOGNIZED`) rather than written with glass or a reflector where the part
+has none: a flat or orientation cut, a polygonal or off-axis outline, a hole or a slot. A line that crosses every
+optical surface of a lens element inside their extent must meet no other face of it, so a closed void in the glass or
+an air pocket at a cemented interface counts as uncovered too. A smaller gap, and any gap only in the corners of a rectangle (protective bevels and rounds)
+or outside every optical face (a flat on a flange both faces stop short of), is kept, with the warning `OUTLINE_PAST_PART` and its share; where a cylindrical lens's outline note
+(`OUTLINE_APPROXIMATED`, `OUTLINE_NOT_CENTRED`) already states that area, the note carries the share instead, and
+`OUTLINE_PAST_PART` states only a gap inside the lens's convex outline (a notch). Where the part is there but another face bounds an optical
+surface (a flat land beside a cylindrical groove, a pocket in a mirror), or a gap too small to state for the whole
+outline is a larger share of one optical face's extent (a small hole in a mirror's coated face), the model continues
+the surface, with the warning `SURFACE_PAST_FACE` and its share; for a mirror, whose model is only its coated face,
+more than 2% is refused. A mirror's round rim is a surface of
+revolution that holds the coated face; a hole or boss elsewhere in the body is not its rim. The surfaces are written in the
+order the light meets them: the axis sign whose largest component is positive, or `--axis-direction X,Y,Z` in the CAD
+frame.
+
+A chamfer or bevel at a lens rim is not modelled. When no face reaches the edge, one surface is continued to it and the
+other is held flat beyond its own rim, so the model fills the chamfer. The continued surface is one that stays within
+the glass's rim planes, so a mount seated on a rim meets the model where it meets the CAD glass. When no surface does
+(both faces curve away from the glass, as on a biconcave lens), the report warns `EDGE_PAST_RIM` with how far the
+model reaches past the rim; an overlap refused there says it may be the model's (`model_past_rim`).
+
+Mechanics are tessellated at `--deflection MM` (default 0.05 mm, the largest distance of a facet from the CAD
+face; made coarser when the facets exceed the engine's limits, stated in the report). Touching or overlapping solids
+are fused into one first. The model states its `max_chord_deviation_mm`. An STL file states no accuracy: give
+`--chord-deviation MM` (the export tolerance) or `--facets exact` for a polyhedral part whose facets are its faces.
+
+### Add the parts to a bench
+
+```bash
+os-optics-kit cad import mount.step --into bench.json --position 0,0,40 --quaternion 1,0,0,0 --out bench-mount.json
+os-optics project run bench-mount.json --out-dir run
+```
+
+`--into` adds the parts to a copy of `bench.json` (it is not changed) through the engine's Project operations, and
+checks the result with the engine. `--position` and `--quaternion` place the CAD frame in the bench's design frame
+(`x_bench = R(q) x_cad + p`, lengths in mm, quaternion `W,X,Y,Z`). `--name` sets the prefix of the new component ids
+(default: the file name). Then a beam that meets the mount is absorbed there; a beam through its bore passes.
+
+### Report
+
+`<stem>.cad-report.json` (schema `os-optics-kit.cad-report`, version 1) holds:
+
+- `bodies`: every body with its kind (`SOLID`, `CLOSED_SHELL`, `OPEN_SHELL`, `MESH`), faces, surface kinds, box,
+  volume, role, and `imported` with a `code` and `message` when not.
+- `elements`: every optic with its kind, model and instance ids, materials, pose, surfaces (`face_id`, `kind`,
+  `basis`, `deviation_mm`, `radius_mm`, aperture) and `accuracy`.
+- `mechanics`: one entry per opaque part with its bodies, triangles, planar patches traced, `deflection_mm`,
+  `measured_deviation_mm`, `max_chord_deviation_mm` and notes.
+- `probe`, `compute_budget` (raised when the mechanics have more planar patches than the engine traces by default)
+  and `check`: the engine's check of the written Project.
+
+## Check against the prescription
+
+A vendor's CAD model and its optical prescription are separate documents and can disagree. Import both and compare
+before a design decision:
+
+```bash
+os-optics-kit import-prescription lens.zmx --out lens-zmx.json
+os-optics-kit cad import lens.step --material N-BK7 --out lens-cad.json
+```
+
+`elements[].surfaces[].radius_mm` in the CAD report and the prescription's radii should agree within the vendor's
+tolerance; the paraxial focus of each Project shows what a difference does to the design.
+
+## Limits
+
+- Exact optics: planes, spheres, cylinders (cylindrical lenses), cones (axicons), and tori as the engine's toroidal
+  surface when a line through the torus centre, perpendicular to its axis and fixed by another face, crosses the face
+  (toroidal lenses and mirrors). A torus crossed on its own axis (a cusp, not a vertex) is refused, also with
+  `--fit-aspheres`; free-form faces are refused unless fitted. Prisms are traced on their exact planar faces.
+- Outlines: a circle or a rectangle centred on the optical axis. A cylindrical lens's outline is read from the body
+  seen along the light, whatever its rim faces are stored as: a round rim exported as B-spline faces stays round. Its
+  rectangle with chamfered or rounded corners is modelled as the rectangle (`OUTLINE_APPROXIMATED`, with how far the
+  rectangle reaches past the glass), a round rim slightly off the axis as the centred circle holding it
+  (`OUTLINE_NOT_CENTRED`); that note states the share of the outline's area outside the glass's convex outline (`share`,
+  always present on it; a rectangle merely off the axis gets an `OUTLINE_NOT_CENTRED` note without a share). D-cut,
+  polygonal and off-axis parts, a rim off the axis by more than 1% of its reach or whose centred circle leaves more
+  than 2% of the area uncovered, parts with holes or slots through their optical faces, closed voids in the glass and
+  air pockets at a cemented interface are refused; smaller gaps, a notch, and corner bevels of other lenses are warned
+  `OUTLINE_PAST_PART`. A blind pocket or step in a lens's outer optical face is not refused: the model continues the
+  surface over it, warned `SURFACE_PAST_FACE` with its share (a large pocket on the axis can even be taken as that
+  optical surface); check that warning before using the result. Each element of a cemented group is
+  checked on its own, so elements whose diameters differ by more than about 1% are refused. A flat on a flange counts
+  toward the limit when an optical face (the plane of a plano-convex lens) spans the flange. Shares are measured on a
+  grid of 64 lines across the outline (fewer across the short side of a long strip): a hole or notch smaller than a
+  cell may go unseen, many such features lined up with the grid can add up unseen, and a gap near the 2% limit is
+  known to about half a percent.
+- An axicon has no paraxial focus: its probe plane is 50 mm behind it, and the engine reports a Gaussian beam behind a
+  cone as `OUT_OF_MODEL_SCOPE` (rays and powers are still traced).
+- Cemented groups: the cement layer is not modelled (stated in the model's approximations).
+- Mechanics absorb on every face: no scatter, no specular reflection from metal.
+- An open shell (a surface model with no inside) is neither an optic nor an opaque solid: it is not imported
+  (`OPEN_SHELL`). Close it in the CAD tool and export a solid.
+- Mirrors are ideal reflectors on their coated face; light through the substrate is not traced.
+- A lens seated in its mount touches it. os-optics 0.15.0 checks a mechanical part as the box around its facets and
+  refuses such a Project; the Kit then refuses with `ENGINE_FACET_BODIES_REQUIRED` instead of writing a Project the
+  engine rejects. Import the lens and the mount separately (`--body B2=ignore`), or use an os-optics release that
+  checks facet bodies exactly. The same release traces a beam through a hole in a planar face; with 0.15.0 a beam
+  on a planar face with a hole may end `OUT_OF_MODEL`. There, a lens whose facets lie within the mount's chord
+  deviation of the mount is reported as `OPTICAL_BODIES_CONTACT_UNDETERMINED` (a warning in `warnings` and the
+  report's `check`): the facets cannot tell a seat from a small overlap or gap. A smaller `--deflection` narrows it.

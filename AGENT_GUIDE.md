@@ -18,6 +18,7 @@ read one before its command. `skills show [NAME [PAGE]]` prints the entry, a ref
 | Case images / system view (no browser) | `os-optics view RUN --no-browser --snapshot DIR --views iso`; lens section `--section ALL`; kit checkout: `cases images NAME` |
 | Lens starting point | `workflows/lens-starting-point.md`: `os-optics-lens search`, `compare`/`inspect`, `project ID --out P.json`; `os-optics project check P.json` |
 | Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]` (FILE or a directory: `import-index.csv`, report) |
+| CAD: STEP, IGES, STL | `cad import FILE` |
 | Read a run's outcome | `summary RUN` |
 | Live read-only viewer (no extras) | `view PATH` (`--run DIR`, `--evaluate`); follows edits on loopback |
 | Discover IDs, units, axes; edit by ID | `edit P.json --describe --ids ID`; `edit P.json --edits OPS.json --out NEW.json --run RUN` |

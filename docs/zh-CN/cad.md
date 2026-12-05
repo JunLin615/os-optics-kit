@@ -1,0 +1,169 @@
+# CAD 导入
+
+[os-optics-kit](../../README.zh-CN.md) · [English](../en/cad.md) · 简体中文
+
+`os-optics-kit cad` 读取零件的 CAD 文件，写出原生 os-optics Project，由引擎的非序列光线追迹器追迹。它接受 STEP
+（`.step`、`.stp`：AP203、AP214、AP242）、IGES（`.iges`、`.igs`）和 STL（`.stl`，ASCII 或二进制）文件，并把其中
+的实体做成两类零件：
+
+- **光学元件**（透镜、窗口片、柱面镜、锥透镜、胶合透镜、反射镜、棱镜）：按 CAD 面所描述的精确曲面（平面、球面、
+  柱面、锥面）写成引擎的声明式光学模型，材料使用你指定的玻璃。
+- **机械件**（镜架、透镜套筒、光阑、针孔、支杆）：写成一个由平面小面组成的不透明实体，吸收它遇到的每一条光线。
+  CAD 零件留有开口的地方光束通过，碰到金属的地方光束被挡住。
+
+这些零件可以单独组成一个 Project，也可以按你给出的位置加进现有 Project（光路平台）的副本中。Project 旁边的报告
+逐个列出文件中的每个实体：它得到的角色、它的曲面以及曲面的确定方式和精度，以及哪些实体没有导入、原因是什么。
+
+## 安装
+
+在有对应 wheel 的平台上，`python -m pip install os-optics-kit` 会随套件一起安装 CAD 后端：Open CASCADE 的
+[`cadquery-ocp-novtk`](https://pypi.org/project/cadquery-ocp-novtk/) 绑定，适用于 Windows x64、macOS（Apple
+芯片和 Intel）以及 Linux x86_64 或 aarch64（glibc 2.28 及以上）上的 CPython 3.11 到 3.14。它负责读取 STEP 和 IGES
+并做三角化。STL 不需要后端。其他平台上 STEP 和 IGES 会被拒绝，代码为 `CAD_BACKEND_MISSING`；STL 仍然可用。
+
+## 查看文件
+
+```bash
+os-optics-kit cad inspect lens-in-mount.step --report lens-in-mount.inspect.json
+```
+
+`inspect` 不写 Project。它给出文件的长度单位（`file_unit`、`scale_to_mm`；STL 不声明单位，`unit_assumed` 为 true，
+可用 `--units mm|cm|m|um|in` 指定）、各个实体（`B1`、`B2`……及其装配名称和路径），以及每个由其面构成光学元件的
+实体所构成的元件：类型、光轴和各个曲面。报告列出每个面（`F1`、`F2`……）的曲面类型、面积和外法线；`--body` 和
+`--reflect` 使用这些编号。
+
+## 导入
+
+```bash
+os-optics-kit cad import lens-in-mount.step --material N-BK7 --out lens.json
+os-optics project run lens.json --out-dir run
+os-optics-kit summary run
+os-optics-kit view lens.json --run run
+```
+
+`IMPORTED`（退出码 0）写出 Project 和报告（`--report`，默认是 `--out` 旁边的 `lens.cad-report.json`）。
+`INCOMPLETE`（退出码 2）写出已导入的零件，并在 `not_imported` 中列出其余实体；使用该 Project 之前先读报告中的
+代码。拒绝（退出码 4）时不写任何文件，并在 stderr 输出 JSON `error`。
+
+当文件中有透镜且导入结果自成一个 Project 时，会沿透镜光轴加一束准直高斯探测光，并在透镜的近轴后焦点处放一个
+观察面（报告中的 `probe`；`--no-probe` 则不加），因此 Project 可以直接运行。探测光不属于 CAD 文件，它的元件说明
+写明了这一点。没有透镜时不加光源：应把零件加到光路平台中。
+
+### 角色
+
+每个实体都有一个角色：`--role ROLE` 设置所有实体，`--body B2=ROLE` 设置单个实体。
+
+| 角色 | 实体成为 |
+| --- | --- |
+| `auto`（默认） | 其面构成光学元件且你指定了玻璃时，成为该光学元件；识别为光学元件却没有指定玻璃时拒绝（`MATERIAL_REQUIRED`）；其他实体成为机械件 |
+| `auto`，多个实体中的平板或多面体 | `--material` 未指定实体时拒绝（`ROLE_REQUIRED`）：平板可能是窗口、棱镜或金属，请说明是哪一种 |
+| `lens`、`window`、`prism` | 由你指定玻璃的透射光学元件；其面不构成光学元件时拒绝（`OPTIC_NOT_RECOGNIZED`） |
+| `mirror` | 一个反射面（理想反射：CAD 文件不说明镀膜），位于 `--reflect B1=F3` 指定的面上，或实体唯一的弯曲候选面上 |
+| `mechanical` | 不透明机械实体的一部分 |
+| `ignore` | 不导入（在报告中列出） |
+
+玻璃从不从 CAD 文件中读取，即使文件写了材料名：机械 CAD 模型无法可靠地说明玻璃、色散和适用波段。请指定材料：
+`--material N-BK7` 用于所有光学元件，`--material B2=CDGM:H-K9L` 用于单个实体；可以是已安装目录能解析的名称
+（另一个目录用 `--catalog FILE`），也可以是 Project 模型材料 JSON 文件。识别为光学元件但应保持不透明的实体，用
+`--body B2=mechanical`。
+
+每个绑定都必须按给出的方式使用，否则不写出任何文件（退出码 4）：文件中没有的实体编号是 `BODY_NOT_FOUND`；同一实体
+给了两个不同的值是 `BINDING_CONFLICT`；给反射镜、机械件或忽略的实体指定材料，给机械件或忽略的实体指定反射面，
+不带实体的 `--material` 没有实体采用，或者不添加探测光束时给了 `--wavelength-nm`（`--no-probe`、`--into` 或没有透镜），
+都是 `BINDING_UNUSED`。你绑定了玻璃或反射面的实体，如果其面不构成光学
+元件，则不导入（附 `OPTIC_*` 代码），绝不会改为不透明机械件导入。在有透镜和镜架的文件中，不带实体的 `--material`
+让镜架保持为机械件，报告给出警告 `MATERIAL_NOT_APPLIED`。材料文件和 `--catalog` 都是输入：任何输出都不会覆盖
+它们，即使加了 `--overwrite`。
+
+### 精确与近似
+
+光学元件只由解析曲面写出。以平面、球面、柱面或锥面存储的面记为 `ANALYTIC`。很多导出程序把这类面存成 B 样条曲面；
+与平面、球面、柱面或锥面的偏差在 `1e-4 mm` 以内的，记为 `RECOGNIZED`，并给出测得的最大偏差。其他面（非球面或
+自由曲面）会以 `OPTIC_NOT_ANALYTIC` 拒绝，除非给出 `--fit-aspheres`；拟合出的偶次非球面记为 `FITTED`，附带残差
+（也在拟合所用子午线之间的子午线上测量，因此非旋转对称的面会被拒绝），并始终标明是拟合结果。对非球面而言，厂商的光学处方（`os-optics-kit import-prescription`）是更好的来源。
+
+CAD 实体不说明通光孔径，因此每个曲面的孔径取整个面。引擎的外形是以光轴为中心的圆或矩形，因此导入会用平行于光轴的
+直线网格测量每个实体（胶合组中的每个元件）未覆盖外形的面积比例。光学面范围内超过 2% 的面积未覆盖时拒绝
+（`OPTIC_NOT_RECOGNIZED`），而不是在零件没有材料的地方写出玻璃或反射面：带切边或定位平边、多边形或偏离光轴的外形、
+孔或槽。在透镜元件各光学面范围内穿过其全部光学面的直线不能再穿过该元件的其他面，因此玻璃内部的封闭空腔、胶合面上的气穴也算作未覆盖。较小的
+缺口，以及只位于矩形四角（保护性倒角、圆角）或所有光学面以外（两个光学面都未覆盖的法兰上的平边）的缺口会保留，并给出警告
+`OUTLINE_PAST_PART` 及其比例；柱面镜的外形说明（`OUTLINE_APPROXIMATED`、`OUTLINE_NOT_CENTRED`）已说明该面积时，比例
+记在该说明中，`OUTLINE_PAST_PART` 只说明透镜凸轮廓以内的缺口（凹口）。零件在该处有材料、但光学曲面被另一个面限定时（柱面槽旁的平台、反射镜面上的凹坑），
+或缺口相对整个外形小到不必说明、但在某个光学面范围内占比更大时（反射镜镀膜面上的小孔），模型把该曲面延续过去，并给出警告 `SURFACE_PAST_FACE` 及其比例；反射镜的模型只有镀膜面，超过 2% 时拒绝。反射镜的圆形边缘是容纳镀膜面的旋转面；实体其他位置的
+孔或凸台不会被当作边缘。曲面按光线经过的顺序写出：取最大分量为正的光轴方向，或用
+`--axis-direction X,Y,Z`（CAD 坐标系）指定。
+
+透镜边缘的倒角或斜边不建模。没有一个面伸到边缘时，延伸其中一个曲面到边缘，另一个曲面在自身边缘之外保持平直，
+即模型填满倒角。被延伸的曲面选在玻璃两端边缘平面之内的那个，这样靠在边缘上的镜座与模型接触的位置和与 CAD 玻璃
+接触的位置相同。若没有这样的曲面（两面都朝玻璃外弯，如双凹透镜），报告给出警告 `EDGE_PAST_RIM` 及模型超出边缘的
+距离；在那里被拒绝的重叠会说明它可能来自模型（`model_past_rim`）。
+
+机械件按 `--deflection MM` 三角化（默认 0.05 mm，即小面到 CAD 面的最大距离；小面数量超出引擎限制时会放粗，报告
+中会说明）。相互接触或重叠的实体先合并为一个。模型给出其 `max_chord_deviation_mm`。STL 文件不说明精度：请给出
+`--chord-deviation MM`（导出公差），或对小面就是其真实表面的多面体零件给出 `--facets exact`。
+
+### 把零件加入光路平台
+
+```bash
+os-optics-kit cad import mount.step --into bench.json --position 0,0,40 --quaternion 1,0,0,0 --out bench-mount.json
+os-optics project run bench-mount.json --out-dir run
+```
+
+`--into` 通过引擎的 Project 操作把零件加入 `bench.json` 的副本（原文件不变），并用引擎检查结果。`--position` 和
+`--quaternion` 把 CAD 坐标系放进平台的设计坐标系（`x_bench = R(q) x_cad + p`，长度单位 mm，四元数顺序
+`W,X,Y,Z`）。`--name` 设置新元件编号的前缀（默认取文件名）。之后照到镜架上的光束在那里被吸收，穿过其内孔的光束
+继续传播。
+
+### 报告
+
+`<stem>.cad-report.json`（schema `os-optics-kit.cad-report`，版本 1）包含：
+
+- `bodies`：每个实体的类型（`SOLID`、`CLOSED_SHELL`、`OPEN_SHELL`、`MESH`）、面、曲面类型、包围盒、体积、角色，
+  以及 `imported`；未导入时附 `code` 和 `message`。
+- `elements`：每个光学元件的类型、模型与实例编号、材料、位姿、曲面（`face_id`、`kind`、`basis`、
+  `deviation_mm`、`radius_mm`、孔径）和 `accuracy`。
+- `mechanics`：每个不透明零件一项，包括其实体、三角形数、追迹的平面片数、`deflection_mm`、
+  `measured_deviation_mm`、`max_chord_deviation_mm` 和说明。
+- `probe`、`compute_budget`（机械件的平面片数超过引擎默认追迹上限时会提高）和 `check`：引擎对写出 Project 的
+  检查结果。
+
+## 与光学处方核对
+
+厂商的 CAD 模型和光学处方是两份独立的文件，可能互相矛盾。在做设计决定之前，把两者都导入并比较：
+
+```bash
+os-optics-kit import-prescription lens.zmx --out lens-zmx.json
+os-optics-kit cad import lens.step --material N-BK7 --out lens-cad.json
+```
+
+CAD 报告中的 `elements[].surfaces[].radius_mm` 与处方中的曲率半径应在厂商公差内一致；两个 Project 的近轴焦点显示
+这一差异对设计的影响。
+
+## 限制
+
+- 精确光学面：平面、球面、柱面（柱面镜）、锥面（锥透镜），以及圆环面：当一条经过圆环中心、垂直于其轴并由另一个面
+  确定的直线穿过该面时，写成引擎的环面（环面透镜和环面反射镜）。在自身旋转轴上被穿过的圆环面（该点是尖点而非顶点）
+  会被拒绝，加 `--fit-aspheres` 也一样；自由曲面除非拟合，否则拒绝。棱镜按其精确平面追迹。
+- 外形：以光轴为中心的圆或矩形。柱面镜的外形取自沿光线方向看到的实体轮廓，与侧面以何种曲面存储无关：以 B 样条面
+  导出的圆形边缘仍是圆形。其倒角或圆角的矩形按矩形建模（`OUTLINE_APPROXIMATED`，并说明矩形超出玻璃多少），略偏离光轴的
+  圆形边缘按包住它的居中圆建模（`OUTLINE_NOT_CENTRED`）；该说明给出玻璃凸轮廓以外的外形面积比例（`share`，该说明中始终给出；
+  仅偏离光轴的矩形得到不带比例的 `OUTLINE_NOT_CENTRED` 说明）。D 形切边、多边形和偏离光轴的零件、偏离光轴超过其边缘到光轴
+  最大距离 1% 或居中圆未覆盖面积超过 2% 的边缘、光学面上有通孔或槽的零件、玻璃内部的封闭空腔以及胶合面上的气穴会被拒绝；
+  较小的缺口、凹口以及其他透镜的四角倒角给出警告 `OUTLINE_PAST_PART`。透镜外侧光学面上的盲凹坑或台阶不会被拒绝：模型把该
+  曲面延续过去，并给出警告 `SURFACE_PAST_FACE` 及其比例（光轴上的大凹坑甚至可能被当作该光学面）；使用结果前请检查该警告。胶合组的每个元件单独检查，因此直径相差约 1% 以上的元件
+  会被拒绝。当某个光学面（平凸透镜的平面）覆盖法兰时，法兰上的平边计入限值。比例在横跨外形 64 条线的网格上测量（细长条的
+  短边方向线更少）：小于一个单元的孔或缺口可能检测不到，许多与网格对齐的此类细节累积起来也可能检测不到，接近 2% 限值的
+  缺口误差约为半个百分点。
+- 锥透镜没有近轴焦点：探测平面位于其后 50 mm；引擎把锥面之后的高斯光束报告为 `OUT_OF_MODEL_SCOPE`（光线和功率
+  仍会追迹）。
+- 胶合透镜：不建模胶层（在模型的近似项中说明）。
+- 机械件的每个面都吸收：没有散射，也没有金属的镜面反射。
+- 开放壳体（没有内部的曲面模型）既不是光学元件也不是不透明实体：不导入（`OPEN_SHELL`）。请在 CAD 软件中把它封闭
+  后导出为实体。
+- 反射镜是其镀膜面上的理想反射器；不追迹穿过基底的光。
+- 装在镜架中的透镜与镜架接触。os-optics 0.15.0 把机械件按其小面的包围盒检查，会拒绝这样的 Project；此时套件
+  以 `ENGINE_FACET_BODIES_REQUIRED` 拒绝，而不是写出引擎会拒绝的 Project。可以把透镜和镜架分开导入
+  （`--body B2=ignore`），或使用能精确检查小面实体的 os-optics 版本。该版本也能追迹穿过平面上孔洞的光束；
+  在 0.15.0 中，落在带孔平面上的光束可能以 `OUT_OF_MODEL` 结束。在该版本中，透镜与镜架的距离在镜架小面的弦高偏差
+  之内时，报告 `OPTICAL_BODIES_CONTACT_UNDETERMINED`（`warnings` 和报告的 `check` 中的警告）：小面无法区分
+  贴合与微小的重叠或间隙。减小 `--deflection` 可以缩小这一范围。

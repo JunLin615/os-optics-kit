@@ -1,6 +1,6 @@
 ---
 name: optical-design
-description: Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、空间光调制器、数字微镜。
+description: Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。
 license: MIT
 compatibility: Python 3.11+; os-optics>=0.15,<0.16 with os-optics-kit; os-optics-lens for lens starting points; os-optics-lc only for optional LCOS cell physics.
 ---
@@ -8,7 +8,7 @@ compatibility: Python 3.11+; os-optics>=0.15,<0.16 with os-optics-kit; os-optics
 # optical-design
 
 The `os-optics` engine computes; `os-optics-kit` edits, studies, analyses and presents. Never write an ad-hoc ray
-tracer. Not for non-optical work (CAD, electronics, purchasing) or a formula with no design to run.
+tracer. Not for non-optical work (electronics, purchasing) or a formula with no design to run.
 
 ## Start here
 
@@ -27,6 +27,7 @@ tracer. Not for non-optical work (CAD, electronics, purchasing) or a formula wit
 | Worked design: beam expander, focusing, imaging, polarization (光学设计、光路设计、扩束、案例) | `workflows/run-case.md` |
 | Lens design: a published prescription as starting point (镜头设计、初始结构) | `workflows/lens-starting-point.md` |
 | Import .zmx, .seq, .len (导入) | `tools/import-prescription.md` |
+| CAD parts: STEP, STL, mounts (镜架) | `tools/cad.md` |
 | IDs and units, edit by ID (修改) | `tools/edit.md` |
 | Run, ray tracing, spot, outcome, compare, 3D view (光路仿真、光线追迹、光斑) | `tools/summary.md`, `tools/compare.md`, `tools/view.md` |
 | Sweep, sensitivity, tolerance (扫描、灵敏度、公差) | `tools/sweep.md`, `tools/sensitivity.md`, `tools/tolerance.md` |

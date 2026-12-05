@@ -26,7 +26,7 @@ to worked workflows.
 | [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | GitHub, PyPI | Published lens prescriptions as starting points for a lens design (`python -m pip install os-optics-lens`); the skill's `workflows/lens-starting-point.md` |
 | [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub, PyPI | Optional liquid-crystal cell physics for an LCOS phase modulator (`python -m pip install os-optics-lc`): a computed response table for `os-optics-kit modulator`. Not needed for typical SLM work, never for a DMD. [Which package](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/modulator.md#which-package) |
 
-**[Agent guide](https://github.com/JunLin615/os-optics-kit/blob/main/AGENT_GUIDE.md) · [Local viewer](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/viewer.md) · [Design studies](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/workflows.md) · [Zoom studies](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/zoom.md) · [Measurements](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/measurements.md) · [SFR](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/sfr.md) · [Presentation](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/presentation.md) · [External tools](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/interop.md) · [Workflow recipes](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md) · [Contributing](https://github.com/JunLin615/os-optics-kit/blob/main/CONTRIBUTING.md)**
+**[Agent guide](https://github.com/JunLin615/os-optics-kit/blob/main/AGENT_GUIDE.md) · [Local viewer](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/viewer.md) · [Design studies](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/workflows.md) · [Zoom studies](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/zoom.md) · [CAD import](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/cad.md) · [Measurements](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/measurements.md) · [SFR](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/sfr.md) · [Presentation](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/presentation.md) · [External tools](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/interop.md) · [Workflow recipes](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md) · [Contributing](https://github.com/JunLin615/os-optics-kit/blob/main/CONTRIBUTING.md)**
 
 ## Install
 
@@ -39,7 +39,8 @@ Python 3.11 or newer. Plots need the `plot` extra: `python -m pip install "os-op
 case images come from the engine without a browser (`os-optics view RUN --no-browser --snapshot DIR --views iso`,
 `--section ALL` for a lens section); the kit's presentation-grade figures (`render`, `present`) need the `render`
 extra and Chrome or Chromium; MP4 animations need the `media` extra. Cases that use catalog components need the
-catalog: `os-optics catalog sync`. The engine's
+catalog: `os-optics catalog sync`. The kit installs the CAD reader for STEP and IGES (`cadquery-ocp-novtk`, Open
+CASCADE) where a wheel exists: CPython 3.11 to 3.14 on Windows x64, macOS and Linux x86_64 or aarch64; STL needs none. The engine's
 [installation guide](https://github.com/JunLin615/os-optics/blob/main/docs/en/installation.md) covers virtual
 environments and upgrades.
 
@@ -68,6 +69,12 @@ Where a design starts: a worked case for a complete, verified Project (`os-optic
 [os-optics-lens](https://github.com/JunLin615/os-optics-lens) for a published lens prescription (`os-optics-lens
 search`, then `os-optics-lens project ID --out P.json`; `os-optics-kit skills show lens-starting-point`); or your own
 .zmx, .seq or .len file with `import-prescription`.
+
+`os-optics-kit cad import lens.step --material N-BK7 --out lens.json` writes a Project of a vendor's CAD part: its
+lens on exact spheres, planes, cylinders or cones with the glass you name, its mount as an opaque solid that blocks
+the beam where the metal is; `--into bench.json` adds the parts to an existing Project. The
+[CAD import guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/cad.md) covers roles, accuracy and
+limits.
 
 ## Agent skill
 
@@ -196,6 +203,7 @@ Each case holds `project.json` (the Project with its targets), `CASE.md` (for ag
 | `tools/zoom.md` | `os-optics-kit zoom` | Solve two moving groups' positions per focal length with the focus held on a fixed image plane, as named Projects, optionally as a study. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/zoom.md) |
 | `tools/candidates.md` | `os-optics-kit candidates` | List catalog products that pass explicit filters, sorted by closeness to a value |
 | `tools/import-prescription.md` | `os-optics-kit import-prescription` | Convert sequential `.zmx`, `.seq` and `.len` prescriptions, one file or a directory, to native Projects with an index table and a report |
+| `tools/cad.md` | `os-optics-kit cad` | Import STEP, IGES or STL parts into a Project or onto a bench: optics on exact analytic surfaces with a named glass, mounts as opaque facet solids, with a report of each body's role and accuracy. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/cad.md) |
 | `tools/measurements.md` | `os-optics-kit measurements` | Subtract backgrounds, normalize by a reference channel and fit detector CSV data |
 | `tools/sfr.md` | `os-optics-kit sfr` | Measure slanted-edge SFR (ISO 12233 e-SFR) of an image, optionally beside a design MTF |
 | `tools/image.md` | `os-optics-kit image simulate` | Simulate an angular scene with full-pupil geometric PSFs and account for energy inside and outside the detector. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/image-simulation.md) |

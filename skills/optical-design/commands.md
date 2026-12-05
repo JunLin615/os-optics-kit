@@ -9,6 +9,7 @@ options. Read the page before its command.
 - `workflows/lens-starting-point.md` — `os-optics-lens search|inspect|project` — a published lens as a starting
   point or reference layout.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to native Projects.
+- `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts: exact optics, opaque mounts.
 - `tools/candidates.md` — `candidates --category ...` — catalog parts that pass filters.
 
 ## Edit and run

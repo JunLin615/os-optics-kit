@@ -1,0 +1,1149 @@
+{
+ "conventions": "millimetres, CAD frame; sphere radius_mm > 0 when the centre is on the +axis side of the vertex; surfaces listed in order along the axis",
+ "files": {
+  "asphere_from_rim.step": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "center_thickness": 6.0,
+     "diameter": 20.0,
+     "kind": "SOLID",
+     "name": "ASPHERE_FROM_RIM",
+     "surfaces": [
+      {
+       "a4": 2e-05,
+       "a6": -1e-08,
+       "conic": -0.6,
+       "kind": "asphere",
+       "radius_mm": 20.0,
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "kind": "plane",
+       "normal": [
+        0.0,
+        0.0,
+        1.0
+       ],
+       "vertex": [
+        0.0,
+        0.0,
+        6.0
+       ]
+      }
+     ]
+    }
+   ],
+   "format": "STEP",
+   "note": "even_asphere.step with the meridian run from the rim to the vertex",
+   "unit": "mm"
+  },
+  "axicon.step": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "diameter": 25.4,
+     "kind": "SOLID",
+     "name": "AXICON",
+     "rim_length": 3.0,
+     "surfaces": [
+      {
+       "kind": "plane",
+       "normal": [
+        0.0,
+        0.0,
+        -1.0
+       ],
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "apex": [
+        0.0,
+        0.0,
+        5.239352654998
+       ],
+       "base_angle_deg": 10.0,
+       "kind": "cone",
+       "semi_angle_deg": 80.0
+      }
+     ]
+    }
+   ],
+   "format": "STEP",
+   "unit": "mm"
+  },
+  "biconvex.step": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "box_mm": [
+      [
+       -12.7,
+       -12.7,
+       0.0
+      ],
+      [
+       12.7,
+       12.7,
+       5.0
+      ]
+     ],
+     "center_thickness": 5.0,
+     "chamfer": 0.3,
+     "chamfer_cones": 2,
+     "diameter": 25.4,
+     "kind": "SOLID",
+     "name": "BICONVEX",
+     "surfaces": [
+      {
+       "centre": [
+        0.0,
+        0.0,
+        50.0
+       ],
+       "kind": "sphere",
+       "radius_mm": 50.0,
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "centre": [
+        0.0,
+        0.0,
+        -45.0
+       ],
+       "kind": "sphere",
+       "radius_mm": -50.0,
+       "vertex": [
+        0.0,
+        0.0,
+        5.0
+       ]
+      }
+     ]
+    }
+   ],
+   "file_material": "N-BK7",
+   "format": "STEP",
+   "unit": "mm"
+  },
+  "cemented_doublet.step": {
+   "assembly": "DOUBLET",
+   "bodies": [
+    {
+     "axis": [
+      1.0,
+      0.0,
+      0.0
+     ],
+     "center_thickness": 6.0,
+     "diameter": 25.4,
+     "kind": "SOLID",
+     "name": "CROWN",
+     "path": [
+      "DOUBLET",
+      "CROWN"
+     ],
+     "surfaces": [
+      {
+       "centre": [
+        60.0,
+        5.0,
+        -3.0
+       ],
+       "kind": "sphere",
+       "radius_mm": 40.0,
+       "vertex": [
+        20.0,
+        5.0,
+        -3.0
+       ]
+      },
+      {
+       "centre": [
+        -4.0,
+        5.0,
+        -3.0
+       ],
+       "kind": "sphere",
+       "radius_mm": -30.0,
+       "vertex": [
+        26.0,
+        5.0,
+        -3.0
+       ]
+      }
+     ]
+    },
+    {
+     "axis": [
+      1.0,
+      0.0,
+      0.0
+     ],
+     "center_thickness": 2.5,
+     "diameter": 25.4,
+     "kind": "SOLID",
+     "name": "FLINT",
+     "path": [
+      "DOUBLET",
+      "FLINT"
+     ],
+     "surfaces": [
+      {
+       "centre": [
+        -4.0,
+        5.0,
+        -3.0
+       ],
+       "kind": "sphere",
+       "radius_mm": -30.0,
+       "vertex": [
+        26.0,
+        5.0,
+        -3.0
+       ]
+      },
+      {
+       "centre": [
+        -91.5,
+        5.0,
+        -3.0
+       ],
+       "kind": "sphere",
+       "radius_mm": -120.0,
+       "vertex": [
+        28.5,
+        5.0,
+        -3.0
+       ]
+      }
+     ]
+    }
+   ],
+   "format": "STEP",
+   "unit": "mm"
+  },
+  "closed_shells.step": {
+   "bodies": [
+    {
+     "box_mm": [
+      [
+       -10.0,
+       -10.0,
+       0.0
+      ],
+      [
+       10.0,
+       10.0,
+       3.0
+      ]
+     ],
+     "kind": "CLOSED_SHELL",
+     "name": "PLATE",
+     "volume_mm3": 942.477796076938
+    },
+    {
+     "box_mm": [
+      [
+       30.0,
+       0.0,
+       0.0
+      ],
+      [
+       40.0,
+       10.0,
+       10.0
+      ]
+     ],
+     "kind": "CLOSED_SHELL",
+     "name": "PRISM",
+     "volume_mm3": 500.0
+    }
+   ],
+   "format": "STEP",
+   "note": "shell-based surface models: closed shells, no solids",
+   "unit": "mm"
+  },
+  "concave_mirror.step": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "diameter": 25.4,
+     "kind": "SOLID",
+     "name": "CONCAVE_MIRROR",
+     "surfaces": [
+      {
+       "centre": [
+        0.0,
+        0.0,
+        100.0
+       ],
+       "kind": "sphere",
+       "radius_mm": 100.0,
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      }
+     ],
+     "thickness": 6.0
+    }
+   ],
+   "format": "STEP",
+   "note": "the coated face is concave: its centre is on the +Z side",
+   "unit": "mm"
+  },
+  "cylindrical_bspline.step": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "box_mm": [
+      [
+       -3.0,
+       -2.0,
+       0.0
+      ],
+      [
+       3.0,
+       2.0,
+       2.76
+      ]
+     ],
+     "kind": "SOLID",
+     "name": "CYLINDRICAL_BSPLINE",
+     "surfaces": [
+      {
+       "axis_point": [
+        0.0,
+        0.0,
+        3.0
+       ],
+       "cylinder_axis": [
+        1.0,
+        0.0,
+        0.0
+       ],
+       "kind": "cylinder",
+       "radius_mm": 3.0,
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "kind": "plane",
+       "normal": [
+        0.0,
+        0.0,
+        1.0
+       ],
+       "vertex": [
+        0.0,
+        0.0,
+        2.76
+       ]
+      }
+     ]
+    }
+   ],
+   "format": "STEP",
+   "note": "the convex face lies on a B-spline surface that runs past it; within 1e-5 mm of the cylinder over the face",
+   "unit": "mm"
+  },
+  "cylindrical_rectangular.step": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "box_mm": [
+      [
+       -10.0,
+       -5.0,
+       0.0
+      ],
+      [
+       10.0,
+       5.0,
+       4.0
+      ]
+     ],
+     "kind": "SOLID",
+     "name": "CYLINDRICAL_RECT",
+     "surfaces": [
+      {
+       "axis_point": [
+        0.0,
+        0.0,
+        20.0
+       ],
+       "cylinder_axis": [
+        1.0,
+        0.0,
+        0.0
+       ],
+       "kind": "cylinder",
+       "radius_mm": 20.0,
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "kind": "plane",
+       "normal": [
+        0.0,
+        0.0,
+        1.0
+       ],
+       "vertex": [
+        0.0,
+        0.0,
+        4.0
+       ]
+      }
+     ]
+    }
+   ],
+   "format": "STEP",
+   "unit": "mm"
+  },
+  "cylindrical_round.step": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "diameter": 12.7,
+     "kind": "SOLID",
+     "name": "CYLINDRICAL_ROUND",
+     "surfaces": [
+      {
+       "axis_point": [
+        0.0,
+        0.0,
+        15.0
+       ],
+       "cylinder_axis": [
+        1.0,
+        0.0,
+        0.0
+       ],
+       "kind": "cylinder",
+       "radius_mm": 15.0,
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "kind": "plane",
+       "normal": [
+        0.0,
+        0.0,
+        1.0
+       ],
+       "vertex": [
+        0.0,
+        0.0,
+        4.0
+       ]
+      }
+     ]
+    }
+   ],
+   "format": "STEP",
+   "unit": "mm"
+  },
+  "even_asphere.step": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "center_thickness": 6.0,
+     "diameter": 20.0,
+     "kind": "SOLID",
+     "name": "EVEN_ASPHERE",
+     "surfaces": [
+      {
+       "a4": 2e-05,
+       "a6": -1e-08,
+       "conic": -0.6,
+       "kind": "asphere",
+       "radius_mm": 20.0,
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "kind": "plane",
+       "normal": [
+        0.0,
+        0.0,
+        1.0
+       ],
+       "vertex": [
+        0.0,
+        0.0,
+        6.0
+       ]
+      }
+     ]
+    }
+   ],
+   "format": "STEP",
+   "note": "every face is a B-spline surface; sag z(r) = c r^2 / (1 + sqrt(1 - (1 + k) c^2 r^2)) + a4 r^4 + a6 r^6, c = 1 / radius_mm",
+   "unit": "mm"
+  },
+  "flat_mirror.step": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "box_mm": [
+      [
+       -12.7,
+       -12.7,
+       -6.0
+      ],
+      [
+       12.7,
+       12.7,
+       0.0
+      ]
+     ],
+     "diameter": 25.4,
+     "kind": "SOLID",
+     "name": "FLAT_MIRROR",
+     "surfaces": [
+      {
+       "kind": "plane",
+       "normal": [
+        0.0,
+        0.0,
+        1.0
+       ],
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      }
+     ],
+     "thickness": 6.0
+    }
+   ],
+   "format": "STEP",
+   "unit": "mm"
+  },
+  "lens_in_mount.step": {
+   "assembly": "BENCH",
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      -1.0,
+      0.0
+     ],
+     "front_centre": [
+      100.0,
+      50.0,
+      25.0
+     ],
+     "kind": "SOLID",
+     "name": "RING_MOUNT",
+     "path": [
+      "BENCH",
+      "LENS_IN_MOUNT",
+      "RING_MOUNT"
+     ]
+    },
+    {
+     "axis": [
+      0.0,
+      -1.0,
+      0.0
+     ],
+     "center_thickness": 5.0,
+     "diameter": 25.4,
+     "kind": "SOLID",
+     "name": "BICONVEX",
+     "path": [
+      "BENCH",
+      "LENS_IN_MOUNT",
+      "BICONVEX"
+     ],
+     "seat_gap": 0.05,
+     "seat_z": 2.290468559593,
+     "surfaces": [
+      {
+       "centre": [
+        100.0,
+        -2.290468559593,
+        25.0
+       ],
+       "kind": "sphere",
+       "radius_mm": 50.0,
+       "vertex": [
+        100.0,
+        47.709531440407,
+        25.0
+       ]
+      },
+      {
+       "centre": [
+        100.0,
+        92.709531440407,
+        25.0
+       ],
+       "kind": "sphere",
+       "radius_mm": -50.0,
+       "vertex": [
+        100.0,
+        42.709531440407,
+        25.0
+       ]
+      }
+     ]
+    }
+   ],
+   "format": "STEP",
+   "note": "the lens sits in the counterbore, SEAT_GAP from the lip; the pair is turned 90 degrees about X and moved to (100, 50, 25)",
+   "unit": "mm"
+  },
+  "mechanics.step": {
+   "bodies": [
+    {
+     "box_mm": [
+      [
+       0.0,
+       0.0,
+       0.0
+      ],
+      [
+       10.0,
+       10.0,
+       10.0
+      ]
+     ],
+     "kind": "SOLID",
+     "name": "FACE_A",
+     "volume_mm3": 1000.0
+    },
+    {
+     "box_mm": [
+      [
+       10.0,
+       0.0,
+       0.0
+      ],
+      [
+       20.0,
+       10.0,
+       10.0
+      ]
+     ],
+     "kind": "SOLID",
+     "name": "FACE_B",
+     "volume_mm3": 1000.0
+    },
+    {
+     "box_mm": [
+      [
+       50.0,
+       0.0,
+       0.0
+      ],
+      [
+       60.0,
+       10.0,
+       10.0
+      ]
+     ],
+     "kind": "SOLID",
+     "name": "OVER_A",
+     "volume_mm3": 1000.0
+    },
+    {
+     "box_mm": [
+      [
+       55.0,
+       2.0,
+       2.0
+      ],
+      [
+       65.0,
+       8.0,
+       8.0
+      ]
+     ],
+     "kind": "SOLID",
+     "name": "OVER_B",
+     "volume_mm3": 360.0
+    },
+    {
+     "box_mm": [
+      [
+       100.0,
+       0.0,
+       0.0
+      ],
+      [
+       110.0,
+       10.0,
+       10.0
+      ]
+     ],
+     "kind": "SOLID",
+     "name": "EDGE_A",
+     "volume_mm3": 1000.0
+    },
+    {
+     "box_mm": [
+      [
+       110.0,
+       10.0,
+       0.0
+      ],
+      [
+       120.0,
+       20.0,
+       10.0
+      ]
+     ],
+     "kind": "SOLID",
+     "name": "EDGE_B",
+     "volume_mm3": 1000.0
+    }
+   ],
+   "format": "STEP",
+   "note": "FACE_A and FACE_B share a face, OVER_B reaches 5 mm into OVER_A, EDGE_A and EDGE_B share an edge; the unions' volumes in union_volumes_mm3",
+   "union_volumes_mm3": {
+    "FACE": 2000.0,
+    "OVER": 1180.0
+   },
+   "unit": "mm"
+  },
+  "meniscus_faces.igs": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "center_thickness": 4.0,
+     "diameter": 20.0,
+     "kind": "CLOSED_SHELL",
+     "name": "MENISCUS",
+     "surfaces": [
+      {
+       "centre": [
+        0.0,
+        0.0,
+        30.0
+       ],
+       "kind": "sphere",
+       "radius_mm": 30.0,
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "centre": [
+        0.0,
+        0.0,
+        64.0
+       ],
+       "kind": "sphere",
+       "radius_mm": 60.0,
+       "vertex": [
+        0.0,
+        0.0,
+        4.0
+       ]
+      }
+     ]
+    }
+   ],
+   "format": "IGES",
+   "iges_brep_mode": 0,
+   "note": "trimmed faces only: the reader sews them",
+   "unit": "mm"
+  },
+  "open_shell.step": {
+   "bodies": [
+    {
+     "box_mm": [
+      [
+       0.0,
+       0.0,
+       0.0
+      ],
+      [
+       10.0,
+       10.0,
+       10.0
+      ]
+     ],
+     "faces": 5,
+     "kind": "OPEN_SHELL",
+     "name": "OPEN_BOX"
+    }
+   ],
+   "format": "STEP",
+   "note": "a cube's shell without its top face",
+   "unit": "mm"
+  },
+  "plano_concave_brep.igs": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "center_thickness": 2.0,
+     "diameter": 20.0,
+     "kind": "SOLID",
+     "name": "PLANO_CONCAVE",
+     "surfaces": [
+      {
+       "centre": [
+        0.0,
+        0.0,
+        -40.0
+       ],
+       "kind": "sphere",
+       "radius_mm": -40.0,
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "kind": "plane",
+       "normal": [
+        0.0,
+        0.0,
+        1.0
+       ],
+       "vertex": [
+        0.0,
+        0.0,
+        2.0
+       ]
+      }
+     ]
+    }
+   ],
+   "format": "IGES",
+   "iges_brep_mode": 1,
+   "unit": "mm"
+  },
+  "plano_convex_bspline.step": {
+   "bodies": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "center_thickness": 4.0,
+     "diameter": 25.4,
+     "kind": "SOLID",
+     "name": "PLANO_CONVEX_BSPLINE",
+     "surfaces": [
+      {
+       "centre": [
+        0.0,
+        0.0,
+        50.0
+       ],
+       "kind": "sphere",
+       "radius_mm": 50.0,
+       "vertex": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "kind": "plane",
+       "normal": [
+        0.0,
+        0.0,
+        1.0
+       ],
+       "vertex": [
+        0.0,
+        0.0,
+        4.0
+       ]
+      }
+     ]
+    }
+   ],
+   "format": "STEP",
+   "note": "every face is a B-spline surface (the sphere, the plane, the rim)",
+   "unit": "mm"
+  },
+  "right_angle_prism.step": {
+   "bodies": [
+    {
+     "box_mm": [
+      [
+       0.0,
+       0.0,
+       0.0
+      ],
+      [
+       10.0,
+       10.0,
+       10.0
+      ]
+     ],
+     "faces": 5,
+     "kind": "SOLID",
+     "name": "RIGHT_ANGLE_PRISM",
+     "volume_mm3": 500.0
+    }
+   ],
+   "format": "STEP",
+   "unit": "mm"
+  },
+  "ring_mount.step": {
+   "bodies": [
+    {
+     "bore_radius": 11.5,
+     "box_mm": [
+      [
+       -20.0,
+       -20.0,
+       0.0
+      ],
+      [
+       20.0,
+       20.0,
+       10.0
+      ]
+     ],
+     "counterbore_depth": 6.0,
+     "counterbore_radius": 12.8,
+     "cylinders": [
+      20.0,
+      11.5,
+      12.8,
+      1.25
+     ],
+     "hole_radius": 1.25,
+     "hole_z": 3.0,
+     "kind": "SOLID",
+     "length": 10.0,
+     "name": "RING_MOUNT",
+     "outer_radius": 20.0
+    }
+   ],
+   "format": "STEP",
+   "unit": "mm"
+  },
+  "ring_mount_ascii.stl": {
+   "ascii": true,
+   "bodies": [
+    {
+     "box_mm": [
+      [
+       -20.0,
+       -20.0,
+       0.0
+      ],
+      [
+       20.0,
+       20.0,
+       10.0
+      ]
+     ],
+     "kind": "MESH",
+     "name": null
+    }
+   ],
+   "deflection_mm": 0.2,
+   "format": "STL",
+   "unit": null
+  },
+  "ring_mount_binary.stl": {
+   "ascii": false,
+   "bodies": [
+    {
+     "box_mm": [
+      [
+       -20.0,
+       -20.0,
+       0.0
+      ],
+      [
+       20.0,
+       20.0,
+       10.0
+      ]
+     ],
+     "kind": "MESH",
+     "name": null
+    }
+   ],
+   "deflection_mm": 0.2,
+   "format": "STL",
+   "unit": null
+  },
+  "ring_mount_cm.step": {
+   "bodies": [
+    {
+     "bore_radius": 11.5,
+     "box_mm": [
+      [
+       -20.0,
+       -20.0,
+       0.0
+      ],
+      [
+       20.0,
+       20.0,
+       10.0
+      ]
+     ],
+     "counterbore_depth": 6.0,
+     "counterbore_radius": 12.8,
+     "cylinders": [
+      20.0,
+      11.5,
+      12.8,
+      1.25
+     ],
+     "hole_radius": 1.25,
+     "hole_z": 3.0,
+     "kind": "SOLID",
+     "length": 10.0,
+     "name": "RING_MOUNT",
+     "outer_radius": 20.0
+    }
+   ],
+   "format": "STEP",
+   "unit": "cm"
+  },
+  "ring_mount_inch.step": {
+   "bodies": [
+    {
+     "bore_radius": 11.5,
+     "box_mm": [
+      [
+       -20.0,
+       -20.0,
+       0.0
+      ],
+      [
+       20.0,
+       20.0,
+       10.0
+      ]
+     ],
+     "counterbore_depth": 6.0,
+     "counterbore_radius": 12.8,
+     "cylinders": [
+      20.0,
+      11.5,
+      12.8,
+      1.25
+     ],
+     "hole_radius": 1.25,
+     "hole_z": 3.0,
+     "kind": "SOLID",
+     "length": 10.0,
+     "name": "RING_MOUNT",
+     "outer_radius": 20.0
+    }
+   ],
+   "format": "STEP",
+   "unit": "in"
+  },
+  "tube_inch.igs": {
+   "bodies": [
+    {
+     "box_mm": [
+      [
+       -10.0,
+       -10.0,
+       0.0
+      ],
+      [
+       10.0,
+       10.0,
+       30.0
+      ]
+     ],
+     "inner_radius": 8.0,
+     "kind": "SOLID",
+     "length": 30.0,
+     "name": "TUBE",
+     "outer_radius": 10.0,
+     "volume_mm3": 3392.920065876976
+    }
+   ],
+   "format": "IGES",
+   "iges_brep_mode": 1,
+   "unit": "in"
+  }
+ },
+ "generator": "scripts/cad_fixtures.py",
+ "schema": "os-optics-kit.cad-fixtures"
+}
