@@ -1352,7 +1352,7 @@ class ToroidRefusalTest(RefusalChecks, unittest.TestCase):
                 message = body_error(imported).get("message", "")
                 self.assertEqual(body_error(imported).get("code"), "OPTIC_NOT_RECOGNIZED", imported.error)
                 self.assertNotIn("ambiguous", message)
-                self.assertIn("off-axis outline", message)
+                self.assertRegex(message, r"reaches past body B1 over [0-9.]+% of its area")
 
     def test_mirror_needs_a_named_face(self):
         imported = WORK.run(WORK.file("mirror.step", lambda: toroidal_mirror(MIRROR), "step"), "--role", "mirror")

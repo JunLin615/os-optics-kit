@@ -94,14 +94,16 @@ The CAD solid states no clear aperture, so each surface's aperture is its whole 
 circle or a rectangle centred on the optical axis, so the import measures, with a grid of lines along the axis, how
 much of the outline each body (each element of a cemented group) leaves uncovered. More than 2% of the area inside the
 optical faces' extent is refused (`OPTIC_NOT_RECOGNIZED`) rather than written with glass or a reflector where the part
-has none: a flat or orientation cut, a polygonal or off-axis outline, a hole or a slot. A smaller gap, and any gap only
-in the corners of a rectangle (protective bevels and rounds) or outside the optical faces (a flat on a flange), is
-kept, with the warning `OUTLINE_PAST_PART` and its share; where a cylindrical lens's outline note
+has none: a flat or orientation cut, a polygonal or off-axis outline, a hole or a slot. Inside a lens element's
+optical faces a line must meet only those faces, so a closed void in the glass or an air pocket at a cemented interface
+counts as uncovered too. A smaller gap, and any gap only in the corners of a rectangle (protective bevels and rounds)
+or outside every optical face (a flat on a flange both faces stop short of), is kept, with the warning `OUTLINE_PAST_PART` and its share; where a cylindrical lens's outline note
 (`OUTLINE_APPROXIMATED`, `OUTLINE_NOT_CENTRED`) already states that area, the note carries the share instead, and
 `OUTLINE_PAST_PART` states only a gap inside the lens's convex outline (a notch). Where the part is there but another face bounds an optical
 surface (a flat land beside a cylindrical groove, a pocket in a mirror), or a gap too small to state for the whole
 outline is a larger share of one optical face's extent (a small hole in a mirror's coated face), the model continues
-the surface, with the warning `SURFACE_PAST_FACE` and its share. A mirror's round rim is a surface of
+the surface, with the warning `SURFACE_PAST_FACE` and its share; for a mirror, whose model is only its coated face,
+more than 2% is refused. A mirror's round rim is a surface of
 revolution that holds the coated face; a hole or boss elsewhere in the body is not its rim. The surfaces are written in the
 order the light meets them: the axis sign whose largest component is positive, or `--axis-direction X,Y,Z` in the CAD
 frame.
@@ -167,9 +169,13 @@ tolerance; the paraxial focus of each Project shows what a difference does to th
   rectangle reaches past the glass), a round rim slightly off the axis as the centred circle holding it
   (`OUTLINE_NOT_CENTRED`); the note states the share of the outline's area outside the glass's convex outline (`share`, always present). D-cut,
   polygonal and off-axis parts, a rim off the axis by more than 1% of its reach or whose centred circle leaves more
-  than 2% of the area uncovered, and parts with holes or slots through their optical faces are refused; smaller gaps,
-  a notch, and corner bevels of other lenses are warned `OUTLINE_PAST_PART`. A hole or notch smaller than a cell of
-  the 64-line grid may go unseen.
+  than 2% of the area uncovered, and parts with holes, slots, voids or pockets in their light path are refused; smaller
+  gaps, a notch, and corner bevels of other lenses are warned `OUTLINE_PAST_PART`. Each element of a cemented group is
+  checked on its own, so elements whose diameters differ by more than about 1% are refused. A flat on a flange counts
+  toward the limit when an optical face (the plane of a plano-convex lens) spans the flange. Shares are measured on a
+  grid of 64 lines across the outline (fewer across the short side of a long strip): a hole or notch smaller than a
+  cell may go unseen, many such features lined up with the grid can add up unseen, and a gap near the 2% limit is
+  known to about half a percent.
 - An axicon has no paraxial focus: its probe plane is 50 mm behind it, and the engine reports a Gaussian beam behind a
   cone as `OUT_OF_MODEL_SCOPE` (rays and powers are still traced).
 - Cemented groups: the cement layer is not modelled (stated in the model's approximations).

@@ -3,9 +3,12 @@
 * ``OutlineRefusalTests``: a lens whose outline the Engine cannot model (a D-cut round lens, a lens cut to a hexagon, a
   lens cut to a rectangle off its axis, a lens with a through-hole, a cemented doublet with only one element cut) is
   refused ``OPTIC_NOT_RECOGNIZED`` with nothing written, never written as the circle or centred rectangle that holds it;
+  so is a lens with a closed void inside, or a doublet with an air pocket at its cemented interface (the line through
+  them crosses faces between the optical surfaces);
 * ``MirrorRimTests``: a blind hole in a mirror's back is never taken as its rim: a flat rectangular mirror with an
   off-centre blind hole is the same rectangle as the plain block, and a rectangular concave sphere mirror with a blind
-  hole on the sphere axis stays rectangular; a pocket in the coated face is warned ``SURFACE_PAST_FACE``;
+  hole on the sphere axis stays rectangular; a small pocket in the coated face is warned ``SURFACE_PAST_FACE``, and a
+  coated face raised off-centre on a larger substrate (most of the modelled reflector not the face) is refused;
 * ``OutlineCornerTests``: rounded or chamfered corners of a rectangular cylindrical or spherical lens (under
   ``OUTLINE_GAP_LIMIT`` of the area, or more but only in the corners of a small lens) import with one warning that
   states the uncovered share: ``OUTLINE_PAST_PART`` for a spherical lens, the cylindrical lens's outline note
@@ -76,6 +79,12 @@ def cut(shape, tool):
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 
     return solid(BRepAlgoAPI_Cut(shape, tool).Shape())
+
+
+def fuse(shape, tool):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+
+    return solid(BRepAlgoAPI_Fuse(shape, tool).Shape())
 
 
 def common(shape, tool):
@@ -227,6 +236,36 @@ class OutlineRefusalTests(_Cad):
         self.assertIn("reaches past body B2", error["bodies"][0]["message"])
         self.assert_nothing_written(out)
 
+    def test_a_void_inside_a_lens_is_refused(self):
+        """A closed 4 x 4 x 2 mm cavity inside the biconvex lens (3.2 % of its area): every line through it still meets
+        both optical faces, but also the cavity's walls, so the model would put glass where the part has air."""
+        out = self.dir / "void.json"
+        error = self.refused("NOTHING_IMPORTED", self.step("void", cut(round_lens(), box(3, 3, 1.5, 7, 7, 3.5))),
+                             "--material", self.glass, "--no-probe", "--out", out)
+        [body] = error["bodies"]
+        self.assertEqual((body["body_id"], body["code"]), ("B1", "OPTIC_NOT_RECOGNIZED"), body)
+        self.assertIn("void or pocket", body["message"])
+        self.assert_nothing_written(out)
+
+    def test_an_air_pocket_at_a_cemented_interface_is_refused(self):
+        """A 4 x 4 mm pocket in the back element's cemented face: the front element's face still covers it, so only the
+        line crossing the pocket's floor shows the air between the elements."""
+        front, back = doublet_parts()
+        out = self.dir / "pocket.json"
+        error = self.refused("NOTHING_IMPORTED", self.step("pocket", front, cut(back, box(3, 3, 4, 7, 7, 6.8))),
+                             "--material", self.glass, "--no-probe", "--out", out)
+        self.assertEqual({b["code"] for b in error["bodies"]}, {"OPTIC_NOT_RECOGNIZED"}, error)
+        self.assertIn("reaches past body B2", error["bodies"][0]["message"])
+        self.assert_nothing_written(out)
+
+    def test_a_plain_lens_and_doublet_still_import_clean(self):
+        for name, parts in (("lens", [round_lens()]), ("doublet", doublet_parts())):
+            with self.subTest(part=name):
+                summary = self.imported(self.step(name, *parts), "--material", self.glass, "--no-probe", "--out",
+                                        self.dir / f"{name}.json")
+                self.assertNotIn("OUTLINE_PAST_PART", summary["warnings"])
+                self.assertNotIn("SURFACE_PAST_FACE", summary["warnings"])
+
 
 @requires_ocp
 @requires_engine
@@ -264,6 +303,23 @@ class MirrorRimTests(_Cad):
         [element] = json.loads(out.with_name("pocket.cad-report.json").read_text())["elements"]
         [warning] = [w for w in element["warnings"] if w["code"] == "SURFACE_PAST_FACE"]
         self.assertAlmostEqual(warning["share"], math.pi * 2.5 ** 2 / (50 * 30), delta=0.003)
+
+    def test_a_raised_off_centre_coated_face_is_refused(self):
+        """A 10 mm coated disc raised 1 mm at (6, 0) on a 25.4 mm substrate: the reflector modelled about the substrate
+        axis out to the disc would be mostly the substrate's top, not the coated face."""
+        from os_optics_kit.cad import assemble
+
+        part = fuse(cylinder_z(0.0, 0.0, -6.0, 12.7, 6.0), cylinder_z(6.0, 0.0, -0.5, 5.0, 1.5))
+        step = self.step("raised", part)
+        doc, _ = assemble.read_document(step, None)
+        faces = [f for f in doc.bodies[0].faces if f.surface.kind == "plane" and f.sample_normal[2] > 0.5]
+        top = max(faces, key=lambda f: f.sample_point[2]).face_id
+        out = self.dir / "raised.json"
+        error = self.refused("NOTHING_IMPORTED", step, "--role", "mirror", "--reflect", f"B1={top}", "--out", out)
+        [body] = error["bodies"]
+        self.assertEqual((body["body_id"], body["code"]), ("B1", "OPTIC_NOT_RECOGNIZED"), body)
+        self.assertIn("reaches past its face", body["message"])
+        self.assert_nothing_written(out)
 
     def test_a_blind_hole_on_a_sphere_mirror_axis_keeps_it_rectangular(self):
         model, component = self.mirror_project("concave", concave_rectangle_mirror(), reflect=False)
@@ -377,6 +433,30 @@ class AsphereFitCheckTests(unittest.TestCase):
 
         with self.assertRaises(wc.WorkflowError) as caught:
             self.fit(harmonic)
+        self.assertEqual(caught.exception.code, "OPTIC_NOT_ANALYTIC")
+
+    def test_a_steep_free_form_rectangle_is_refused_not_crashed(self):
+        """A cylindrical sag (R 11) on a 24 x 8 mm face: the check meridians near the diagonal reach past the domain
+        of the conic fitted to the eight meridians; refused OPTIC_NOT_ANALYTIC, never a math domain error."""
+        half_x, half_y, radius = 12.0, 4.0, 11.0
+
+        class Rectangle:
+            def meridian(self, body, face_id, origin, axis, toward, radii):
+                out = []
+                for r in radii:
+                    x, y = r * toward[0], r * toward[1]
+                    out.append(None if abs(x) > half_x or abs(y) > half_y else radius - math.sqrt(max(radius ** 2 - x * x, 0.0)))
+                return out
+
+        surface = Surface(kind="other", basis="NONE", source_type="B_SPLINE")
+        rim = tuple((x, y, 0.0) for x in (-half_x, half_x) for y in (-half_y, half_y))
+        face = Face("F1", surface, 1.0, (0.0, 0.0, 0.0), (0.0, 0.0, -1.0), rim, 1)
+        body = Body("B1", None, (), "SOLID", (face,), 1.0, 1.0, ((-12.0, -4.0, 0.0), (12.0, 4.0, 30.0)), (0.0, 0.0, 2.0))
+        row = optics._Row("B1", optics.OpticalSurface(("F1",), surface, (0.0, 0.0, 0.0), (0.0, 0.0, -1.0), "fit"), 0.0,
+                          (half_x, half_y))
+        frame = optics._Frame((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+        with self.assertRaises(wc.WorkflowError) as caught:
+            optics._fit_face(body, row, frame, Rectangle())
         self.assertEqual(caught.exception.code, "OPTIC_NOT_ANALYTIC")
 
     def test_a_true_even_asphere_still_fits(self):

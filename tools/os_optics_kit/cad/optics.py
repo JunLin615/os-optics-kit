@@ -1643,17 +1643,24 @@ def _grid(half: tuple[float, float], rectangular: bool, inset: float) -> list[tu
 def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outline: tuple[float, float],
                  rectangular: bool, faces: Sequence[tuple[str, tuple[float, float], Collection[tuple[str, str]]]],
                  inset: float, warnings: list[dict[str, Any]], *,
-                 approximated: tuple[Sequence[tuple[float, float]], dict[str, Any]] | None = None) -> None:
+                 approximated: tuple[Sequence[tuple[float, float]], dict[str, Any]] | None = None,
+                 reflector: bool = False) -> None:
     """Refuse an element whose model would put glass (or a reflector) where the CAD part has none, and warn where it
-    continues a surface past its face. Lines along +Z through a grid of the outline (``_grid``) measure shares of area:
+    continues a surface past its face. Lines along +Z through a grid of the outline (``_grid``) measure shares of area
+    (a share "counted" is of the grid points inside the optical faces' extent):
 
     - the element ``outline`` (half widths, centred on the axis as the Engine's are) against each body (each medium of
-      a cemented group spans the whole outline in the model): more than ``OUTLINE_GAP_LIMIT`` uncovered (a flat or
-      orientation cut, a polygonal or off-axis outline, a hole or slot) is refused; a smaller share above
-      ``OUTLINE_GAP_NEGLIGIBLE`` (rounded or chamfered corners, a small hole) is kept, warned ``OUTLINE_PAST_PART``;
-    - each optical face's own extent (``(name, half widths, (body, face) pairs)``) against its faces: where another
-      face (a land, a bevel, a step) bounds the part, the model continues the surface; warned ``SURFACE_PAST_FACE``
-      (where the part is absent and the outline's statement gives that gap, not again).
+      a cemented group spans the whole outline in the model): more than ``OUTLINE_GAP_LIMIT`` uncovered inside the
+      optical faces' extent away from corners (a flat or orientation cut, a polygonal or off-axis outline, a hole or
+      slot) is refused; a smaller share above ``OUTLINE_GAP_NEGLIGIBLE`` (rounded or chamfered corners, a small hole)
+      is kept, warned ``OUTLINE_PAST_PART``. For glass (not a ``reflector``) a line that meets each optical surface of a
+      body (its own face, or for a cemented surface either body's) and also another face of the body (an internal
+      void, a pocket in a cemented face) counts as uncovered: light there does not pass through solid glass between the
+      modelled surfaces;
+    - each optical face's own extent (``(name, half widths, (body, face) pairs)``) against its faces where the part is
+      there: where another face (a land, a bevel, a step) bounds the part, the model continues the surface; warned
+      ``SURFACE_PAST_FACE``, or refused for a ``reflector`` (whose coated face is all its model has) beyond
+      ``OUTLINE_GAP_LIMIT`` (where the part is absent and the outline's statement gives that gap, not again).
 
     ``approximated``: the convex outline of a lone body (frame X, Y) and the note that states the modelled outline
     approximates it (``OUTLINE_APPROXIMATED``, ``OUTLINE_NOT_CENTRED``). The gap outside that convex outline is the
@@ -1683,11 +1690,22 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
             return False
         return any(within(x, y, half) for _, half, _ in faces)
 
+    in_faces = sum(1 for x, y in points if any(within(x, y, half) for _, half, _ in faces)) or 1
     worst: tuple[float, float, str, tuple[float, float]] | None = None
+    uncovered: dict[str, list[tuple[float, float]]] = {}
     for b in bodies:
-        missed = [p for p, hit in zip(points, crossed[b.body_id]) if not hit]
+        rows = [pairs for _, _, pairs in faces if any(body_id == b.body_id for body_id, _ in pairs)]
+        optical = {f for pairs in rows for body_id, f in pairs if body_id == b.body_id}
+
+        def void(k: int, hit: set[str]) -> bool:
+            # between its optical surfaces (the line meets each, or its cemented partner's face) it meets another face
+            return not reflector and bool(hit - optical) and all(
+                any(f in crossed[body_id][k] for body_id, f in pairs) for pairs in rows)
+
+        missed = [p for k, (p, hit) in enumerate(zip(points, crossed[b.body_id])) if not hit or void(k, hit)]
+        uncovered[b.body_id] = missed
         share = len(missed) / len(points)
-        critical = sum(1 for x, y in missed if counts(x, y)) / len(points)
+        critical = sum(1 for x, y in missed if counts(x, y)) / in_faces
         if missed and (worst is None or (critical, share) > worst[:2]):
             worst = (critical, share, b.body_id, next((p for p in missed if counts(*p)), missed[0]))
     # grid points where no body is present (absent), and those of them an outline statement below gives (stated):
@@ -1697,21 +1715,22 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
     stated: set[int] = set()
     if approximated is not None and len(bodies) == 1:
         ring, note = approximated
-        uncovered = [p for p, hit in zip(points, crossed[bodies[0].body_id]) if not hit]
+        gap = uncovered[bodies[0].body_id]
         stated = {k for k in absent if _outside(points[k], ring) > 0.0 or _edge_distance(points[k], ring) <= inset}
         outside = [points[k] for k in sorted(stated)]
         note["share"] = round(len(outside) / len(points), 6)
-        note["share_counted"] = round(sum(1 for p in outside if counts(*p)) / len(points), 6)
+        note["share_counted"] = round(sum(1 for p in outside if counts(*p)) / in_faces, 6)
         note["message"] += (f"; the modelled outline reaches past the part's convex outline over {note['share']:.2%} "
-                            f"of its area ({note['share_counted']:.2%} inside its optical faces' extent, away from "
-                            "corners)")
-        rest = [points[k] for k in sorted(absent - stated)]
-        critical = sum(1 for p in uncovered if counts(*p)) / len(points)
+                            f"of its area ({note['share_counted']:.2%} of the area inside its optical faces' extent, "
+                            "away from corners)")
+        given = set(outside)
+        rest = [p for p in gap if p not in given]  # a notch or hole inside the convex outline, or a void
+        critical = sum(1 for p in gap if counts(*p)) / in_faces
         if critical > OUTLINE_GAP_LIMIT:
             pass  # refused below, on the whole gap
         elif rest:
             at = next((p for p in rest if counts(*p)), rest[0])
-            worst = (sum(1 for p in rest if counts(*p)) / len(points), len(rest) / len(points), bodies[0].body_id, at)
+            worst = (sum(1 for p in rest if counts(*p)) / in_faces, len(rest) / len(points), bodies[0].body_id, at)
         else:
             worst = None
     if worst is not None and worst[1] > OUTLINE_GAP_NEGLIGIBLE:
@@ -1719,14 +1738,16 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
         critical, share, body_id, at = worst
         why = (f"the element outline, a {shape} of {_describe(outline, rectangular)} centred on the optical axis (the only "
                f"outline the Engine models), reaches past body {body_id} over {share:.2%} of its area ({critical:.2%} "
-               f"inside its optical faces' extent, away from corners; a line along the axis at ({at[0]:.4g}, "
-               f"{at[1]:.4g}) mm meets none of its faces)")
+               f"of the area inside the optical faces' extent, away from corners; a line along the axis at "
+               f"({at[0]:.4g}, {at[1]:.4g}) mm meets none of its faces, or between its optical faces another of its "
+               f"faces: a void or pocket; shares measured on a grid of {OUTLINE_GRID} lines across)")
         if critical > OUTLINE_GAP_LIMIT:
             ids = [b.body_id for b in bodies]
             raise wc.WorkflowError("OPTIC_NOT_RECOGNIZED",
                                    f"bod{'y' if len(ids) == 1 else 'ies'} {', '.join(ids)}: {why}. A flat or orientation "
-                                   "cut, a polygonal or off-axis outline, or a hole or slot is not modelled; nothing is "
-                                   "imported for it rather than glass where the part has none", body=ids[0], bodies=ids)
+                                   "cut, a polygonal or off-axis outline, a hole, slot, void or pocket is not modelled; "
+                                   f"nothing is imported for it rather than {'a reflector' if reflector else 'glass'} "
+                                   "where the part has none", body=body_id, bodies=ids)
         warnings.append({"code": "OUTLINE_PAST_PART", "share": round(share, 6), "share_counted": round(critical, 6),
                          "message": f"{why}; the model has glass, a reflector or its opaque edge there (kept: at most "
                                     f"{OUTLINE_GAP_LIMIT:.0%} of the area inside the optical faces' extent, away from "
@@ -1737,12 +1758,19 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
         share = len(gaps) / len(inside) if inside else 0.0
         if share > OUTLINE_GAP_NEGLIGIBLE:
             at = points[gaps[0]]
+            why = (f"optical surface {name}, modelled as a {shape} of {_describe(half, rectangular)} centred on the "
+                   f"optical axis, reaches past its face over {share:.2%} of that area (a line "
+                   f"along the axis at ({at[0]:.4g}, {at[1]:.4g}) mm does not meet faces "
+                   f"{', '.join(f'{b}/{f}' for b, f in sorted(wanted))})")
+            if reflector and share > OUTLINE_GAP_LIMIT:
+                raise wc.WorkflowError("OPTIC_NOT_RECOGNIZED",
+                                       f"{why}. The model's reflector would cover a land, step, pocket or hole that is "
+                                       "not the reflecting face; nothing is imported for it (name the reflecting face "
+                                       "with --reflect, or import the body as mechanical)",
+                                       body=name.split("/")[0], surface=name)
             warnings.append({"code": "SURFACE_PAST_FACE", "surface": name, "share": round(share, 6),
-                             "message": f"optical surface {name}, modelled as a {shape} of {_describe(half, rectangular)} "
-                                        f"centred on the optical axis, reaches past its face over {share:.2%} of that "
-                                        f"area (a line along the axis at ({at[0]:.4g}, {at[1]:.4g}) mm does not meet "
-                                        f"faces {', '.join(f'{b}/{f}' for b, f in sorted(wanted))}); the model "
-                                        "continues the surface there (over a land, bevel or step of the part)"})
+                             "message": f"{why}; the model continues the surface there (over a land, bevel or step of "
+                                        "the part, or a hole too small for the outline to state)"})
 
 
 def _edge_distance(p: tuple[float, float], ring: Sequence[tuple[float, float]]) -> float:
@@ -2089,7 +2117,7 @@ def _mirror(body: Body, *, model_id: str, reflect_face: str | None, band_nm: tup
     if geometry is not None:
         _outline_gap([body], geometry, frame, outline, rectangular,
                      [(f"{body.body_id}/{face.face_id}", row.extent, [(body.body_id, f) for f in group])], 2.0 * tol,
-                     warnings)
+                     warnings, reflector=True)
     if toroid is not None and rectangular:
         local = [frame.local(p) for p in face_points]
         skew = max(abs(max(p[i] for p in local) + min(p[i] for p in local)) for i in (0, 1))
@@ -2435,6 +2463,15 @@ def fit_even_asphere(samples: Sequence[tuple[float, float]]) -> AsphereFit:
     return AsphereFit(radius, conic, tuple(coefficients), rms, worst, len(samples))
 
 
+def _undefined(fit: AsphereFit, r: float) -> bool:
+    """Whether the fitted sag has no value at ``r`` (past the conic's domain)."""
+    try:
+        fit.sag(r)
+    except ValueError:
+        return True
+    return False
+
+
 def _fit_face(body: Body, row: _Row, frame: _Frame, geometry: Geometry) -> AsphereFit:
     """An even asphere fitted to a free-form optical face's meridians (eight azimuths, out to the face's reach), and
     checked on ``FIT_CHECK_AZIMUTHS`` meridians between them (a face that is no surface of revolution, such as a
@@ -2462,6 +2499,13 @@ def _fit_face(body: Body, row: _Row, frame: _Frame, geometry: Geometry) -> Asphe
         raise wc.WorkflowError("OPTIC_NOT_ANALYTIC", f"{where}: {exc}", body=body.body_id, face=s.face_id) from None
     # golden-angle azimuths: no two coincide with each other or with the fitted ones, so no harmonic vanishes on all
     checks = meridians([(0.5 + k) * math.pi * (3.0 - math.sqrt(5.0)) % (2.0 * math.pi) for k in range(FIT_CHECK_AZIMUTHS)])
+    undefined = [r for r, _ in checks if _undefined(fit, r)]
+    if undefined:  # a check meridian reaches farther than the fitted ones, past the fitted conic's domain
+        raise wc.WorkflowError("OPTIC_NOT_ANALYTIC",
+                               f"{where} is no even asphere about the optical axis: the conic fitted to its meridians "
+                               f"is undefined at r = {max(undefined):.6g} mm, which the face reaches between them; "
+                               "import the vendor prescription with os-optics-kit import-prescription",
+                               body=body.body_id, face=s.face_id, fit=fit.as_dict())
     worst = max((abs(z - fit.sag(r)) for r, z in checks), default=0.0)
     if worst > fit.max_mm:
         fit = AsphereFit(fit.radius_mm, fit.conic, fit.coefficients, fit.rms_mm, worst, fit.samples)
