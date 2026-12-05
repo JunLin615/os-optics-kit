@@ -42,8 +42,7 @@ kind: tool
   `BODY_NOT_FOUND`/`BINDING_UNUSED` (a binding not used as given), `ENGINE_FACET_BODIES_REQUIRED`, `OUTPUT_EXISTS`.
 - Standalone with a lens: a probe source and a plane at its paraxial back focus (`--no-probe` omits them).
 - Report: per element its surfaces with `basis` (`ANALYTIC`, `RECOGNIZED` from a B-spline with its deviation,
-  `FITTED`), apertures (the whole face: CAD states no clear aperture); mechanics: triangles, patches,
-  `max_chord_deviation_mm`.
+  `FITTED`), apertures (the whole face); mechanics: triangles, patches, `max_chord_deviation_mm`.
 
 ## Minimal example
 
@@ -57,7 +56,7 @@ os-optics-kit cad import mount.step --into bench.json --position 0,0,40 --out be
 ## Limits
 
 - Exact optics: planes, spheres, cylinders, cones (axicons), tori (toroidal lenses, mirrors); cemented groups lose
-  the cement layer.
+  the cement layer. Outlines: circles or rectangles on the axis (D-cut, polygonal, off-axis, holed optics refused).
 - Mechanics absorb on every face (no scatter, no reflection); apertures are what the CAD solid leaves open.
 - A CAD radius may differ from the vendor prescription: check before a design decision.
 - STEP and IGES need the `cadquery-ocp-novtk` wheel (installed with the kit where one exists).

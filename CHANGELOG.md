@@ -12,7 +12,8 @@ that are not in a release yet come first, under "Unreleased".
   cylinders, cones, tori; an asphere only when fitted with `--fit-aspheres`) with the material you name; mounts and other
   mechanical bodies become one opaque `FACET_SOLID` that states its largest chord deviation. Each body is reported
   with its role, basis and deviation; nothing is guessed: no glass without `--material`, no STL accuracy without
-  `--chord-deviation` or `--facets exact`. STEP and IGES use `cadquery-ocp-novtk` (Open CASCADE), now installed with
+  `--chord-deviation` or `--facets exact`, no outline past the part (a D-cut, polygonal or off-axis optic is
+  refused). STEP and IGES use `cadquery-ocp-novtk` (Open CASCADE), now installed with
   the Kit where a wheel exists. The agent skill routes CAD files to `tools/cad.md`; the guide is `docs/en/cad.md`
   and `docs/zh-CN/cad.md`.
 - The DCO sign-off requirement is removed (repository owner's decision): commits need no `Signed-off-by` line, the

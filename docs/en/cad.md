@@ -74,8 +74,8 @@ catalog), or a Project model material JSON file. A recognized optic that should 
 
 Every binding must be used as given, or nothing is written (exit 4): a body id the file does not have is
 `BODY_NOT_FOUND`, one body given two different values is `BINDING_CONFLICT`, and a material on a mirror, mechanical or
-ignored body, a mirrored face on a mechanical or ignored body, or a `--material` without a body that no body takes is
-`BINDING_UNUSED`. A body you bound to a glass or a mirrored face whose faces make no optic is not imported (its
+ignored body, a mirrored face on a mechanical or ignored body, a `--material` without a body that no body takes, or
+a `--wavelength-nm` when no probe is added (`--no-probe`, `--into`, or no lens) is `BINDING_UNUSED`. A body you bound to a glass or a mirrored face whose faces make no optic is not imported (its
 `OPTIC_*` code); it is never imported as opaque mechanics instead. In a file with a lens and a mount, `--material`
 without a body leaves the mount mechanical, with the report warning `MATERIAL_NOT_APPLIED`. Material files and
 `--catalog` are inputs: no output replaces them, even with `--overwrite`.
@@ -85,11 +85,21 @@ without a body leaves the mount mechanical, with the report warning `MATERIAL_NO
 An optic is written only from analytic surfaces. A face stored as a plane, sphere, cylinder or cone is `ANALYTIC`.
 Many exporters store such faces as B-spline surfaces; one that matches a plane, sphere, cylinder or cone within
 `1e-4 mm` is `RECOGNIZED`, with the largest deviation found. Anything else (an asphere or free-form face) is refused
-with `OPTIC_NOT_ANALYTIC` unless `--fit-aspheres` is given; a fitted even asphere is `FITTED`, with its residual, and
-stays marked as fitted. The vendor's prescription (`os-optics-kit import-prescription`) is the better source for an
+with `OPTIC_NOT_ANALYTIC` unless `--fit-aspheres` is given; a fitted even asphere is `FITTED`, with its residual (also
+measured on meridians between the fitted ones, so a face that is no surface of revolution is refused), and stays marked
+as fitted. The vendor's prescription (`os-optics-kit import-prescription`) is the better source for an
 asphere.
 
-The CAD solid states no clear aperture, so each surface's aperture is its whole face. The surfaces are written in the
+The CAD solid states no clear aperture, so each surface's aperture is its whole face. The engine's outline is a
+circle or a rectangle centred on the optical axis, so the import measures, with a grid of lines along the axis, how
+much of the outline each body (each element of a cemented group) leaves uncovered. More than 2% of the area inside the
+optical faces' extent is refused (`OPTIC_NOT_RECOGNIZED`) rather than written with glass or a reflector where the part
+has none: a flat or orientation cut, a polygonal or off-axis outline, a hole or a slot. A smaller gap, and any gap only
+in the corners of a rectangle (protective bevels and rounds) or outside the optical faces (a flat on a flange), is
+kept, with the warning `OUTLINE_PAST_PART` and its share. Where the part is there but another face bounds an optical
+surface (a flat land beside a cylindrical groove, a pocket in a mirror), the model continues the surface, with the
+warning `SURFACE_PAST_FACE` and its share. A mirror's round rim is a surface of
+revolution that holds the coated face; a hole or boss elsewhere in the body is not its rim. The surfaces are written in the
 order the light meets them: the axis sign whose largest component is positive, or `--axis-direction X,Y,Z` in the CAD
 frame.
 
@@ -144,6 +154,9 @@ tolerance; the paraxial focus of each Project shows what a difference does to th
   `--fit-aspheres`; free-form faces are refused unless fitted. Prisms are traced on their exact planar faces.
 - An axicon has no paraxial focus: its probe plane is 50 mm behind it, and the engine reports a Gaussian beam behind a
   cone as `OUT_OF_MODEL_SCOPE` (rays and powers are still traced).
+- Outlines: a circle or a rectangle centred on the optical axis. D-cut, polygonal and off-axis parts, and parts with
+  holes or slots through their optical faces, are refused; smaller gaps and corner bevels are warned
+  `OUTLINE_PAST_PART`. A hole or notch smaller than a cell of the 64-line grid may go unseen.
 - Cemented groups: the cement layer is not modelled (stated in the model's approximations).
 - Mechanics absorb on every face: no scatter, no specular reflection from metal.
 - An open shell (a surface model with no inside) is neither an optic nor an opaque solid: it is not imported

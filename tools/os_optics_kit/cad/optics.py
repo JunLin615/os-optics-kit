@@ -92,6 +92,18 @@ MIRROR_ROLE = "mirror"
 #: largest planes (and parallel cylinders), so a mount with hundreds of faces is not pierced hundreds of times.
 CYLINDRICAL_SEARCH_FACES = 4
 
+#: Cells across the longer side of the grid of lines along the axis that measures how much of an element's outline
+#: (and of each optical face's extent) the CAD part leaves uncovered.
+OUTLINE_GRID = 64
+#: Largest share of an outline's area the part may leave uncovered (rounded or chamfered corners; warned); more is
+#: refused. Shares up to OUTLINE_GAP_NEGLIGIBLE (about one grid cell in a thousand) are not reported.
+OUTLINE_GAP_LIMIT = 0.02
+OUTLINE_GAP_NEGLIGIBLE = 1e-3
+#: Gaps in the corner squares of a rectangular outline (side this share of the smaller half width: protective bevels
+#: and rounds) and outside every optical face (the opaque edge zone, e.g. a flat on a flange) are warned, never refused.
+OUTLINE_CORNER = 0.25
+#: Azimuths (golden-angle steps, none on the eight fitted meridians) at which a fitted asphere is checked.
+FIT_CHECK_AZIMUTHS = 24
 _SEQUENCE_KINDS = ("LENS", "WINDOW", "AXICON", "CYLINDRICAL_LENS")
 _REVOLVED = ("cylinder", "cone", "torus")
 _KIND_NAMES = {"LENS": "Lens", "WINDOW": "Window", "AXICON": "Axicon", "CYLINDRICAL_LENS": "Cylindrical lens",
@@ -678,7 +690,8 @@ def _rotational_about(body: Body, geometry: Geometry, hint: Sequence[float] | No
         notes.append({"code": "EDGE_DECENTRED",
                       "message": f"edge faces {', '.join(i for i, _ in off)} are off the optical axis by up to "
                                  f"{max(d for _, d in off):.3g} mm; the element's outline is the one about the axis "
-                                 "that holds the body", "faces": [i for i, _ in off]})
+                                 "that holds the body", "faces": [i for i, _ in off],
+                      "offset_mm": max(d for _, d in off)})
     side = tuple(f.face_id for f in body.faces if f.face_id not in optical)
     rim = any(body.face(i).surface.kind in _REVOLVED for i in side)
     x = None if rim else _side_x(body, side, z)
@@ -1382,6 +1395,91 @@ def _describe(half: tuple[float, float], rectangular: bool) -> str:
     return f"{half[0]:.6g} x {half[1]:.6g} mm (half widths)" if rectangular else f"{half[0]:.6g} mm"
 
 
+def _grid(half: tuple[float, float], rectangular: bool, inset: float) -> list[tuple[float, float]]:
+    """Local (x, y) cell centres of a square grid (``OUTLINE_GRID`` cells across the longer side) inside an outline of
+    half widths ``half`` moved ``inset`` inward. Cell centres avoid the axis itself (an axicon's apex is a vertex)."""
+    hx, hy = max(half[0] - inset, 0.0), max(half[1] - inset, 0.0)
+    step = 2.0 * max(hx, hy) / OUTLINE_GRID
+    if step <= 0.0:
+        return []
+    nx, ny = max(1, math.ceil(2.0 * hx / step)), max(1, math.ceil(2.0 * hy / step))
+    points = [(-hx + (i + 0.5) * 2.0 * hx / nx, -hy + (j + 0.5) * 2.0 * hy / ny) for i in range(nx) for j in range(ny)]
+    return points if rectangular else [(x, y) for x, y in points if math.hypot(x, y) <= hx]
+
+
+def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outline: tuple[float, float],
+                 rectangular: bool, faces: Sequence[tuple[str, tuple[float, float], Collection[tuple[str, str]]]],
+                 inset: float, warnings: list[dict[str, Any]]) -> None:
+    """Refuse an element whose model would put glass (or a reflector) where the CAD part has none, and warn where it
+    continues a surface past its face. Lines along +Z through a grid of the outline (``_grid``) measure shares of area:
+
+    - the element ``outline`` (half widths, centred on the axis as the Engine's are) against each body (each medium of
+      a cemented group spans the whole outline in the model): more than ``OUTLINE_GAP_LIMIT`` uncovered (a flat or
+      orientation cut, a polygonal or off-axis outline, a hole or slot) is refused; a smaller share above
+      ``OUTLINE_GAP_NEGLIGIBLE`` (rounded or chamfered corners, a small hole) is kept, warned ``OUTLINE_PAST_PART``;
+    - each optical face's own extent (``(name, half widths, (body, face) pairs)``) against its faces: where another
+      face (a land, a bevel, a step) bounds the part, the model continues the surface; warned ``SURFACE_PAST_FACE``."""
+    points = _grid(outline, rectangular, inset)
+    if not points:
+        return
+    starts = [_add(frame.origin, _add(_mul(frame.x, x), _mul(frame.y, y))) for x, y in points]
+    crossed: dict[str, list[set[str]]] = {}
+    for b in bodies:
+        batch = getattr(geometry, "faces_crossed", None)
+        crossed[b.body_id] = batch(b, starts, frame.z) if batch is not None else \
+            [{h.face_id for h in geometry.pierce(b, s, frame.z)} for s in starts]
+    shape = "rectangle" if rectangular else "circle"
+
+    def within(x: float, y: float, half: tuple[float, float]) -> bool:
+        hx, hy = max(half[0] - inset, 0.0), max(half[1] - inset, 0.0)
+        return abs(x) <= hx and abs(y) <= hy if rectangular else math.hypot(x, y) <= hx
+
+    corner = OUTLINE_CORNER * min(outline) if rectangular else 0.0
+
+    def counts(x: float, y: float) -> bool:
+        """Whether a gap at (x, y) counts toward the limit: inside an optical face's extent (light there meets the
+        modelled surface) and not in a corner square of a rectangle (a protective bevel)."""
+        if corner and abs(x) > outline[0] - corner and abs(y) > outline[1] - corner:
+            return False
+        return any(within(x, y, half) for _, half, _ in faces)
+
+    worst: tuple[float, float, str, tuple[float, float]] | None = None
+    for b in bodies:
+        missed = [p for p, hit in zip(points, crossed[b.body_id]) if not hit]
+        share = len(missed) / len(points)
+        critical = sum(1 for x, y in missed if counts(x, y)) / len(points)
+        if missed and (worst is None or (critical, share) > worst[:2]):
+            worst = (critical, share, b.body_id, next((p for p in missed if counts(*p)), missed[0]))
+    if worst is not None and worst[1] > OUTLINE_GAP_NEGLIGIBLE:
+        critical, share, body_id, at = worst
+        why = (f"the element outline, a {shape} of {_describe(outline, rectangular)} centred on the optical axis (the only "
+               f"outline the Engine models), reaches past body {body_id} over {share:.2%} of its area ({critical:.2%} "
+               f"inside its optical faces' extent, away from corners; a line along the axis at ({at[0]:.4g}, "
+               f"{at[1]:.4g}) mm meets none of its faces)")
+        if critical > OUTLINE_GAP_LIMIT:
+            ids = [b.body_id for b in bodies]
+            raise wc.WorkflowError("OPTIC_NOT_RECOGNIZED",
+                                   f"bod{'y' if len(ids) == 1 else 'ies'} {', '.join(ids)}: {why}. A flat or orientation "
+                                   "cut, a polygonal or off-axis outline, or a hole or slot is not modelled; nothing is "
+                                   "imported for it rather than glass where the part has none", body=ids[0], bodies=ids)
+        warnings.append({"code": "OUTLINE_PAST_PART", "share": round(share, 6), "share_counted": round(critical, 6),
+                         "message": f"{why}; the model has glass, a reflector or its opaque edge there (kept: at most "
+                                    f"{OUTLINE_GAP_LIMIT:.0%} of the area inside the optical faces' extent, away from "
+                                    "corners: rounded or chamfered corners, a flat on a flange, a small hole)"})
+    for name, half, wanted in faces:
+        inside = [k for k, (x, y) in enumerate(points) if within(x, y, half)]
+        missed = [k for k in inside if not any(f in crossed[b][k] for b, f in wanted)]
+        share = len(missed) / len(inside) if inside else 0.0
+        if share > OUTLINE_GAP_NEGLIGIBLE:
+            at = points[missed[0]]
+            warnings.append({"code": "SURFACE_PAST_FACE", "surface": name, "share": round(share, 6),
+                             "message": f"optical surface {name}, modelled as a {shape} of {_describe(half, rectangular)} "
+                                        f"centred on the optical axis, reaches past its face over {share:.2%} of that "
+                                        f"area (a line along the axis at ({at[0]:.4g}, {at[1]:.4g}) mm does not meet "
+                                        f"faces {', '.join(f'{b}/{f}' for b, f in sorted(wanted))}); the model "
+                                        "continues the surface there (over a land, bevel or step of the part)"})
+
+
 def _sequence(bodies: Sequence[Body], candidates: list[Candidate], *, model_id: str, materials: Mapping[str, str],
               geometry: Geometry, band_nm: tuple[float, float], fit_aspheres: bool,
               catalog_media: Collection[str]) -> Element:
@@ -1429,6 +1527,13 @@ def _sequence(bodies: Sequence[Body], candidates: list[Candidate], *, model_id: 
     points = [p for b in bodies for p in _points(b)]
     outline, edges, edge_warnings = _edges(rows, _extent(points, frame, rectangular), tol, rectangular)
     warnings += edge_warnings
+    if geometry is not None:
+        inset = 2.0 * tol
+        faces = [(f"{row.body_id}/{row.surface.face_id}", row.extent,
+                  [(row.body_id, f) for f in row.surface.face_ids]
+                  + ([(row.partner[0], f) for f in row.partner[1].face_ids] if row.partner else []))
+                 for row in rows]
+        _outline_gap(bodies, geometry, frame, outline, rectangular, faces, inset, warnings)
     if rectangular:
         local = [frame.local(p) for p in points]
         skew = max(abs(max(p[i] for p in local) + min(p[i] for p in local)) for i in (0, 1))
@@ -1628,9 +1733,23 @@ def _mirror(body: Body, *, model_id: str, reflect_face: str | None, band_nm: tup
                                "is a plane, a sphere or a torus", body=body.body_id, face=face.face_id)
     group = _surface_faces(body, face, tol)
     face_points = _points(body, group)
-    revolved = [f.surface for f in body.faces if f.surface.kind in _REVOLVED]
     radius: float | None = None
     face_points = face_points or [face.sample_point]
+
+    def rim(on_axis: Any) -> Surface | None:
+        """The mirror's rim: a surface of revolution (``on_axis`` of its surface) whose face holds the coated face (its
+        own edge is no nearer its axis than the coated face reaches), not a hole or a boss elsewhere in the body."""
+        for f in body.faces:
+            r = f.surface
+            if f.face_id in group or r.kind not in _REVOLVED or not on_axis(r):
+                continue
+            length, _ = _face_tolerances(f, tol)
+            o, d = _at(r), _dir(r)
+            reach = max(_norm(_off_line(p, o, d)) for p in face_points)
+            own = min((_norm(_off_line(p, o, d)) for p in f.boundary), default=abs(r.radius or 0.0))
+            if own >= reach - length:
+                return r
+        return None
 
     def side_x(z: Vec3) -> Vec3 | None:
         side = [f.face_id for f in body.faces if f.face_id not in group and f.surface.kind == "plane"
@@ -1645,11 +1764,11 @@ def _mirror(body: Body, *, model_id: str, reflect_face: str | None, band_nm: tup
         vertex, z, radius = toroid.vertex, toroid.z, toroid.rotation
     elif s.kind == "sphere":
         centre = _at(s)
-        rim = next((r for r in revolved if _on_line(centre, _at(r), _dir(r), tol)), None)
+        rim_surface = rim(lambda r: _on_line(centre, _at(r), _dir(r), tol))
         convex = _dot(face.sample_normal, _sub(face.sample_point, centre)) > 0
         size = abs(s.radius or 0.0)
-        if rim is not None:
-            u = _dir(rim)
+        if rim_surface is not None:
+            u = _dir(rim_surface)
             if _dot(u, _sub(face.sample_point, centre)) < 0:
                 u = _mul(u, -1.0)
             vertex = _add(centre, _mul(u, size))
@@ -1661,10 +1780,10 @@ def _mirror(body: Body, *, model_id: str, reflect_face: str | None, band_nm: tup
     else:
         normal = _dir(s)
         z = normal if _dot(normal, face.sample_normal) > 0 else _mul(normal, -1.0)
-        rim = next((r for r in revolved if _parallel(_dir(r), z)), None)
-        x = None if rim is not None else side_x(z)
-        if rim is not None:
-            o = _at(rim)
+        rim_surface = rim(lambda r: _parallel(_dir(r), z))
+        x = None if rim_surface is not None else side_x(z)
+        if rim_surface is not None:
+            o = _at(rim_surface)
             vertex = _add(o, _mul(z, _dot(_sub(_at(s), o), z)))
         else:  # the middle of the face's outline, in the frame the outline is measured in
             probe = _Frame(face.sample_point, x or _default_x(z), z)
@@ -1685,6 +1804,10 @@ def _mirror(body: Body, *, model_id: str, reflect_face: str | None, band_nm: tup
     row = _Row(body.body_id, surface, 0.0, _extent(face_points, frame, rectangular))
     body_points = _points(body)
     outline, edges, warnings = _edges([row], _extent(body_points, frame, rectangular), tol, rectangular)
+    if geometry is not None:
+        _outline_gap([body], geometry, frame, outline, rectangular,
+                     [(f"{body.body_id}/{face.face_id}", row.extent, [(body.body_id, f) for f in group])], 2.0 * tol,
+                     warnings)
     if toroid is not None and rectangular:
         local = [frame.local(p) for p in face_points]
         skew = max(abs(max(p[i] for p in local) + min(p[i] for p in local)) for i in (0, 1))
@@ -2031,24 +2154,35 @@ def fit_even_asphere(samples: Sequence[tuple[float, float]]) -> AsphereFit:
 
 
 def _fit_face(body: Body, row: _Row, frame: _Frame, geometry: Geometry) -> AsphereFit:
-    """An even asphere fitted to a free-form optical face's meridians (eight azimuths, out to the face's reach)."""
+    """An even asphere fitted to a free-form optical face's meridians (eight azimuths, out to the face's reach), and
+    checked on ``FIT_CHECK_AZIMUTHS`` meridians between them (a face that is no surface of revolution, such as a
+    free-form or a tilted one, matches eight meridians only by chance). The stated largest residual covers both."""
     s = row.surface
     reach = _extent(_points(body, s.face_ids), frame, False)[0]
     radii = [reach * i / (MERIDIAN_SAMPLES - 1) for i in range(MERIDIAN_SAMPLES)]
-    samples: list[tuple[float, float]] = []
-    for k in range(8):
-        angle = k * math.pi / 4
-        toward = _unit(_add(_mul(frame.x, math.cos(angle)), _mul(frame.y, math.sin(angle))))
-        found: list[float | None] = [None] * len(radii)
-        for face_id in s.face_ids:
-            values = geometry.meridian(body, face_id, s.point, frame.z, toward, radii)
-            found = [f if f is not None else v for f, v in zip(found, values)]
-        samples += [(r, z) for r, z in zip(radii, found) if z is not None]
+
+    def meridians(angles: Sequence[float]) -> list[tuple[float, float]]:
+        out: list[tuple[float, float]] = []
+        for angle in angles:
+            toward = _unit(_add(_mul(frame.x, math.cos(angle)), _mul(frame.y, math.sin(angle))))
+            found: list[float | None] = [None] * len(radii)
+            for face_id in s.face_ids:
+                values = geometry.meridian(body, face_id, s.point, frame.z, toward, radii)
+                found = [f if f is not None else v for f, v in zip(found, values)]
+            out += [(r, z) for r, z in zip(radii, found) if z is not None]
+        return out
+
+    samples = meridians([k * math.pi / 4 for k in range(8)])
     where = f"face {s.face_id} of body {body.body_id}"
     try:
         fit = fit_even_asphere(samples)
     except ValueError as exc:
         raise wc.WorkflowError("OPTIC_NOT_ANALYTIC", f"{where}: {exc}", body=body.body_id, face=s.face_id) from None
+    # golden-angle azimuths: no two coincide with each other or with the fitted ones, so no harmonic vanishes on all
+    checks = meridians([(0.5 + k) * math.pi * (3.0 - math.sqrt(5.0)) % (2.0 * math.pi) for k in range(FIT_CHECK_AZIMUTHS)])
+    worst = max((abs(z - fit.sag(r)) for r, z in checks), default=0.0)
+    if worst > fit.max_mm:
+        fit = AsphereFit(fit.radius_mm, fit.conic, fit.coefficients, fit.rms_mm, worst, fit.samples)
     if fit.max_mm > ASPHERE_FIT_LIMIT_MM:
         raise wc.WorkflowError("OPTIC_NOT_ANALYTIC",
                                f"{where} is no even asphere about the optical axis: the best fit (conic and A4 .. "

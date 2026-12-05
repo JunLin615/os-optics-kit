@@ -50,8 +50,8 @@ Classes:
   spindle tori crossed on their own axis (a revolved arc whose circle centre lies off the axis, which the circle
   crosses: the lemon part and the apple part), also with ``--fit-aspheres`` (never fitted); a face that wraps past the
   meridian circle's equator (``branch``); the lemon spindle as IGES (trimmed faces and B-Rep), also with
-  ``--fit-aspheres``; a lens and a mirror whose round rim is off the toroid's vertex line; two valid axes (``ambiguous``), and the same body resolved by
-  ``--axis-direction`` along either one; ``--role mirror`` without ``--reflect`` (``MIRROR_FACE_REQUIRED``); with
+  ``--fit-aspheres``; a lens and a mirror whose round rim is off the toroid's vertex line; two valid axes (``ambiguous``), and the same body, its axis chosen
+  by ``--axis-direction`` along either one, refused as off-centre about it; ``--role mirror`` without ``--reflect`` (``MIRROR_FACE_REQUIRED``); with
   ``--role auto`` and a material each refused body becomes mechanics.
 * ``ToroidalBlendTest``: full rounds and fillets that a line through their torus centre, fixed by another face, does
   cross inside them (a half disc with a fully rounded arc edge, a reverse-drafted D tab with a filleted top arc) are no
@@ -576,7 +576,8 @@ def off_branch_lens():
 #: the ambiguous piece: torus axis Y through the origin, major 60, minor 30, inside a wedge of +-9 degrees about +Z;
 #: and the slab |y| <= 10; two lines through the centre at +-5 degrees from +Z in the XZ plane each cross the inner
 #: torus face (30 mm out: R = -30, Ry = +30) and a plane perpendicular to them (36 mm out). About either line the faces
-#: stay within about 13.5 mm of it, where the toroid is defined and stays before the plane (a valid lens model)
+#: stay within about 13.5 mm of it, where the toroid is defined and stays before the plane; but the wedge reaches 4
+#: degrees on one side of either line and 14 on the other, so an outline centred on it reaches past the piece
 AMBIGUOUS = {"major": 60.0, "minor": 30.0, "half_angle_deg": 5.0, "plane": 36.0, "wedge_deg": 9.0, "half_height": 10.0}
 
 
@@ -1338,27 +1339,20 @@ class ToroidRefusalTest(RefusalChecks, unittest.TestCase):
     def test_ambiguous_axis(self):
         self.assert_refused(self.lens("ambiguous.step", ambiguous_piece, "--role", "lens"), "ambiguous")
 
-    def test_ambiguous_axis_resolved_by_direction(self):
-        g = AMBIGUOUS
-        centre = PLACE.point((0.0, 0.0, 0.0))
+    def test_ambiguous_axis_resolved_by_direction_then_refused_off_centre(self):
+        """A direction picks one of the two lines (no ``ambiguous`` refusal), and the piece is then refused: about either
+        line the wedge reaches 4 degrees on one side and 14 on the other, so an outline centred on the line (the only
+        one the Engine models) would put glass where the piece has none."""
         for axis in ambiguous_axes():
             light = PLACE.vector(axis)
             with self.subTest(axis=axis):
                 imported = self.lens("ambiguous.step", ambiguous_piece, "--role", "lens",
                                      "--axis-direction=" + ",".join(repr(c) for c in light))
-                self.assert_imported(imported, "LENS")
-                vertex = add(centre, mul(light, g["major"] - g["minor"]))
-                ry, r, y = expected_toroid(vertex, centre, PLACE.vector((0.0, 1.0, 0.0)), g["major"], light)
-                self.assertAlmostEqual(r, -(g["major"] - g["minor"]), delta=1e-9)
-                self.assertAlmostEqual(ry, g["minor"], delta=1e-9)
-                self.assert_frame(imported, vertex, cross(y, light), y, light)
-                entries = imported.model()["model"]["surfaces"]
-                self.assertEqual(len(entries), 2)
-                self.assert_toroid_entry(entries[0], ry, r)
-                self.assertNotIn("sag", entries[1])
-                self.assertAlmostEqual(float(entries[1]["vertex_z_mm"]), g["plane"] - (g["major"] - g["minor"]),
-                                       delta=TOL_MM)
-                self.assert_nothing_fitted(imported)
+                self.assertEqual(imported.code, 4, imported.describe())
+                message = body_error(imported).get("message", "")
+                self.assertEqual(body_error(imported).get("code"), "OPTIC_NOT_RECOGNIZED", imported.error)
+                self.assertNotIn("ambiguous", message)
+                self.assertIn("off-axis outline", message)
 
     def test_mirror_needs_a_named_face(self):
         imported = WORK.run(WORK.file("mirror.step", lambda: toroidal_mirror(MIRROR), "step"), "--role", "mirror")

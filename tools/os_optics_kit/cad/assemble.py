@@ -498,6 +498,11 @@ def import_file(args: Any) -> dict[str, Any]:
         raise wc.WorkflowError("OUTPUT_IS_INPUT", "--report and --out name the same file")
     if args.facets and args.chord_deviation:
         raise wc.WorkflowError("BAD_ARGUMENT", "--facets exact and --chord-deviation exclude each other")
+    if args.wavelength_nm is not None and (args.no_probe or args.into is not None):
+        raise wc.WorkflowError(
+            "BINDING_UNUSED", f"--wavelength-nm {args.wavelength_nm:g} sets the probe beam's wavelength, and no probe is added "
+            + ("(--no-probe)" if args.no_probe else "to a bench (--into)") + ". Nothing was written. Drop --wavelength-nm",
+            option="--wavelength-nm", value=args.wavelength_nm)
     pose = _user_pose(args)
     bench = _read_bench(args.into) if args.into is not None else None
 
@@ -826,6 +831,11 @@ def _project(parts: list[dict[str, Any]], mech: list[Any], materials: Materials,
             project["compute_budget"] = {"max_mesh_patches": patches_needed}
         if not args.no_probe:
             extras["probe"] = _add_probe(project, parts, materials, args, prefix)
+            if extras["probe"] is None and args.wavelength_nm is not None:
+                raise wc.WorkflowError(
+                    "BINDING_UNUSED", f"--wavelength-nm {args.wavelength_nm:g} sets the probe beam's wavelength, and no probe "
+                    "is added: no transmissive coaxial element was imported. Nothing was written. Drop --wavelength-nm",
+                    option="--wavelength-nm", value=args.wavelength_nm)
         return project, extras
     ops: list[dict[str, Any]] = []
     for model in models:

@@ -26,8 +26,8 @@
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/cad.md",
       "pages": [],
-      "tokens": 883,
-      "sha256": "984982cdcb3aa4eef4b7b847729de6861c8fb24eaefcbffb2f5852ec31294a19"
+      "tokens": 899,
+      "sha256": "cddeafc92e2f939eb90c0f9dba23cd6a4bec42e3e8e66f56401942e4fe45b000"
     },
     {
       "name": "candidates",
@@ -418,8 +418,8 @@
     },
     {
       "path": "tools/cad.md",
-      "sha256": "984982cdcb3aa4eef4b7b847729de6861c8fb24eaefcbffb2f5852ec31294a19",
-      "tokens": 883
+      "sha256": "cddeafc92e2f939eb90c0f9dba23cd6a4bec42e3e8e66f56401942e4fe45b000",
+      "tokens": 899
     },
     {
       "path": "tools/candidates.md",

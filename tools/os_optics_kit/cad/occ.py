@@ -921,6 +921,22 @@ class OccGeometry:
                                       face_id=f"F{index}", normal=normal))
         return _distinct(hits, _unit(tuple(direction)))
 
+    def faces_crossed(self, body: model.Body, origins: Sequence[Sequence[float]], direction: Sequence[float]
+                      ) -> list[set[str]]:
+        """For each line ``origin + t direction``: the ids of the faces it crosses (one intersector for all lines)."""
+        from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+
+        faces = self._faces_of(body)
+        out: list[set[str]] = []
+        with _quiet():
+            intersector = IntCurvesFace_ShapeIntersector()
+            intersector.Load(body.handle, self.TOLERANCE_MM)
+            for origin in origins:
+                reach = _reach(body, origin)
+                intersector.Perform(_line(origin, direction), -reach, reach)
+                out.append({f"F{faces.FindIndex(intersector.Face(i))}" for i in range(1, intersector.NbPnt() + 1)})
+        return out
+
     def meridian(self, body: model.Body, face_id: str, origin: Sequence[float], axis: Sequence[float],
                  toward: Sequence[float], radii: Sequence[float]) -> list[float | None]:
         from OCP.IntCurvesFace import IntCurvesFace_Intersector
