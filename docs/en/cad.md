@@ -96,7 +96,9 @@ much of the outline each body (each element of a cemented group) leaves uncovere
 optical faces' extent is refused (`OPTIC_NOT_RECOGNIZED`) rather than written with glass or a reflector where the part
 has none: a flat or orientation cut, a polygonal or off-axis outline, a hole or a slot. A smaller gap, and any gap only
 in the corners of a rectangle (protective bevels and rounds) or outside the optical faces (a flat on a flange), is
-kept, with the warning `OUTLINE_PAST_PART` and its share. Where the part is there but another face bounds an optical
+kept, with the warning `OUTLINE_PAST_PART` and its share; where a cylindrical lens's outline note
+(`OUTLINE_APPROXIMATED`, `OUTLINE_NOT_CENTRED`) already states that area, the note carries the share instead, and
+`OUTLINE_PAST_PART` states only a gap inside the lens's convex outline (a notch). Where the part is there but another face bounds an optical
 surface (a flat land beside a cylindrical groove, a pocket in a mirror), the model continues the surface, with the
 warning `SURFACE_PAST_FACE` and its share. A mirror's round rim is a surface of
 revolution that holds the coated face; a hole or boss elsewhere in the body is not its rim. The surfaces are written in the
@@ -158,17 +160,17 @@ tolerance; the paraxial focus of each Project shows what a difference does to th
   surface when a line through the torus centre, perpendicular to its axis and fixed by another face, crosses the face
   (toroidal lenses and mirrors). A torus crossed on its own axis (a cusp, not a vertex) is refused, also with
   `--fit-aspheres`; free-form faces are refused unless fitted. Prisms are traced on their exact planar faces.
-- An element's outline is a circle or a rectangle centred on its axis. A cylindrical lens's outline is read from the
-  body seen along the light, whatever its rim faces are stored as: a round rim exported as B-spline faces stays round.
-  A rectangle with chamfered or rounded corners is modelled as its rectangle (`OUTLINE_APPROXIMATED`, with how far the
+- Outlines: a circle or a rectangle centred on the optical axis. A cylindrical lens's outline is read from the body
+  seen along the light, whatever its rim faces are stored as: a round rim exported as B-spline faces stays round. Its
+  rectangle with chamfered or rounded corners is modelled as the rectangle (`OUTLINE_APPROXIMATED`, with how far the
   rectangle reaches past the glass), a round rim slightly off the axis as the centred circle holding it
-  (`OUTLINE_NOT_CENTRED`). Another outline, or a rim off the axis by more than 1% of its reach, is refused. The
-  outline is the body's convex outline: a notch or slot in the rim is modelled as glass.
+  (`OUTLINE_NOT_CENTRED`); the note states the share of the outline's area the glass leaves uncovered. D-cut,
+  polygonal and off-axis parts, a rim off the axis by more than 1% of its reach or whose centred circle leaves more
+  than 2% of the area uncovered, and parts with holes or slots through their optical faces are refused; smaller gaps,
+  a notch, and corner bevels of other lenses are warned `OUTLINE_PAST_PART`. A hole or notch smaller than a cell of
+  the 64-line grid may go unseen.
 - An axicon has no paraxial focus: its probe plane is 50 mm behind it, and the engine reports a Gaussian beam behind a
   cone as `OUT_OF_MODEL_SCOPE` (rays and powers are still traced).
-- Outlines: a circle or a rectangle centred on the optical axis. D-cut, polygonal and off-axis parts, and parts with
-  holes or slots through their optical faces, are refused; smaller gaps and corner bevels are warned
-  `OUTLINE_PAST_PART`. A hole or notch smaller than a cell of the 64-line grid may go unseen.
 - Cemented groups: the cement layer is not modelled (stated in the model's approximations).
 - Mechanics absorb on every face: no scatter, no specular reflection from metal.
 - An open shell (a surface model with no inside) is neither an optic nor an opaque solid: it is not imported

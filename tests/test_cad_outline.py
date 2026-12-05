@@ -7,8 +7,10 @@
   off-centre blind hole is the same rectangle as the plain block, and a rectangular concave sphere mirror with a blind
   hole on the sphere axis stays rectangular; a pocket in the coated face is warned ``SURFACE_PAST_FACE``;
 * ``OutlineCornerTests``: rounded or chamfered corners of a rectangular cylindrical or spherical lens (under
-  ``OUTLINE_GAP_LIMIT`` of the area, or more but only in the corners of a small lens) import with an
-  ``OUTLINE_PAST_PART`` warning; a round chamfered lens without one;
+  ``OUTLINE_GAP_LIMIT`` of the area, or more but only in the corners of a small lens) import with one warning that
+  states the uncovered share: ``OUTLINE_PAST_PART`` for a spherical lens, the cylindrical lens's outline note
+  ``OUTLINE_APPROXIMATED`` (which measures its outline from its silhouette) for a cylindrical one, never both and no
+  ``SURFACE_PAST_FACE`` where the part is absent; a round chamfered lens without one;
 * ``WavelengthBindingTests``: ``--wavelength-nm`` with no probe to set (``--no-probe``, ``--into``, or only a mirror
   imported) is refused ``BINDING_UNUSED``; with a lens it sets the probe's wavelength;
 * ``AsphereFitCheckTests``: an ``--fit-aspheres`` fit is checked between its eight fitted meridians, so a sphere with a
@@ -291,9 +293,13 @@ class OutlineCornerTests(_Cad):
                 out = self.dir / f"{name}.json"
                 summary = self.imported(self.step(name, part), "--material", self.glass, "--no-probe", "--out", out)
                 self.assertEqual([e["kind"] for e in summary["elements"]["shown"]], [kind])
-                self.assertIn("OUTLINE_PAST_PART", summary["warnings"])
+                code = "OUTLINE_APPROXIMATED" if kind == "CYLINDRICAL_LENS" else "OUTLINE_PAST_PART"
+                self.assertIn(code, summary["warnings"])
                 [element] = json.loads(out.with_name(f"{name}.cad-report.json").read_text())["elements"]
-                [warning] = [w for w in element["warnings"] if w["code"] == "OUTLINE_PAST_PART"]
+                outline_codes = [w["code"] for w in element["warnings"] if w["code"].startswith("OUTLINE_")]
+                self.assertEqual(outline_codes, [code])  # one statement of the corners, not two
+                self.assertNotIn("SURFACE_PAST_FACE", [w["code"] for w in element["warnings"]])
+                [warning] = [w for w in element["warnings"] if w["code"] == code]
                 self.assertGreater(warning["share"], 0.0)
                 self.assertLessEqual(warning["share_counted"], optics.OUTLINE_GAP_LIMIT)
                 model = json.loads(out.read_text())["optical_models"][0]["model"]

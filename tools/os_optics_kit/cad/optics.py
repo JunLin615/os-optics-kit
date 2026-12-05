@@ -344,6 +344,10 @@ class Candidate:
     #: the outline's half widths (round: the radius twice) when measured on the rim faces (``_outline``); ``None``:
     #: measured over every face's boundary
     outline_size: tuple[float, float] | None = None
+    #: the convex outline of the body seen along the light (frame X, Y; ``_outline``) when the modelled outline only
+    #: approximates it (an ``OUTLINE_APPROXIMATED`` or ``OUTLINE_NOT_CENTRED`` note): the outline's area outside it is
+    #: that note's, not another gap (``_outline_gap``)
+    outline_ring: tuple[tuple[float, float], ...] | None = None
 
     @property
     def fit_faces(self) -> tuple[str, ...]:
@@ -606,20 +610,39 @@ def _side_share(ring: Sequence[tuple[float, float]], k: int, at: float, tol: flo
     return (max(on) - min(on)) / length if len(on) >= 2 and length > 0 else 0.0
 
 
+def _corner_cut(ring: Sequence[tuple[float, float]], box: tuple[float, float, float, float], tol: float) -> bool:
+    """Whether the convex ``ring`` is its ``box`` (x min, x max, y min, y max) with only its corners cut: every edge runs
+    along a side within ``tol`` or lies in one corner square of side ``OUTLINE_CORNER`` times the smaller half width
+    (the corners ``_outline_gap`` takes as protective bevels and rounds)."""
+    c = OUTLINE_CORNER * min(box[1] - box[0], box[3] - box[2]) / 2
+
+    def square(p: tuple[float, float]) -> tuple[int, int] | None:
+        sx = 1 if p[0] >= box[1] - c - tol else (-1 if p[0] <= box[0] + c + tol else 0)
+        sy = 1 if p[1] >= box[3] - c - tol else (-1 if p[1] <= box[2] + c + tol else 0)
+        return (sx, sy) if sx and sy else None
+
+    def along(a: tuple[float, float], b: tuple[float, float]) -> bool:
+        return any(abs(a[k // 2] - box[k]) <= tol and abs(b[k // 2] - box[k]) <= tol for k in range(4))
+
+    edges = zip(ring, list(ring[1:]) + list(ring[:1]))
+    return len(ring) >= 4 and all(along(a, b) or (square(a) is not None and square(a) == square(b)) for a, b in edges)
+
+
 def _outline(body: Body, frame: _Frame, side: Collection[str], tol: float
-             ) -> tuple[str, tuple[float, float], tuple[dict[str, Any], ...]] | str:
+             ) -> tuple[str, tuple[float, float], tuple[dict[str, Any], ...], tuple[tuple[float, float], ...] | None] | str:
     """The outline of an element seen along its light (``frame``'s Z), from the body itself rather than from the kind
     of its side faces (a rim in a translated file is a B-spline): the convex hull of every face's boundary points in the
     frame's XY plane (a notch or other concave cut in the rim is filled, as the bounding box filled it; a silhouette
     inside a face, such as a barrel rim's widest circle, is not seen) is ``ROUND`` when it is a circle about the axis, ``RECTANGULAR`` when it is a rectangle along the
     frame's X and Y (the element outline holds the body, as an off-centre rectangle does already; with its corners
-    chamfered or rounded, each side straight over ``RECTANGLE_SIDE_SHARE`` of its length, noted); a circle off the axis
+    chamfered or rounded, each side straight over ``RECTANGLE_SIDE_SHARE`` of its length or every cut within a corner
+    square of ``_corner_cut``, noted); a circle off the axis
     by at most ``EDGE_DECENTRE_LIMIT`` of its reach, or another hull that a round or rectangular outline about the
     axis holds reaching at most that much past it, is that outline with a note; otherwise why no outline is (a
     string: the Engine's outlines are a circle or a rectangle centred on the axis). The outline is measured on the
     non-optical faces ``side`` (the rim: a translated file's optical faces end on curves that may pass the rim by the
     edges' stated tolerance) unless the optical faces reach past them by more than the tolerance; with the shape it
-    returns its half widths (a circle's radius twice)."""
+    returns its half widths (a circle's radius twice), its notes and, with a note, the hull the outline approximates."""
     def flat(ids: Collection[str] | None) -> list[tuple[float, float]]:
         return [(q[0], q[1]) for q in (frame.local(p) for p in _points(body, ids))]
 
@@ -633,7 +656,7 @@ def _outline(body: Body, frame: _Frame, side: Collection[str], tol: float
     if circle is not None:
         off = math.hypot(circle[0], circle[1])
         if off <= t:
-            return "ROUND", (reach, reach), ()
+            return "ROUND", (reach, reach), (), None
         if off > limit:
             return (f"the round rim (radius {circle[2]:.6g} mm) is centred {off:.6g} mm off the optical axis (more "
                     f"than {EDGE_DECENTRE_LIMIT:g} of its reach), but an element's outline is centred on its axis: the "
@@ -641,20 +664,20 @@ def _outline(body: Body, frame: _Frame, side: Collection[str], tol: float
         note = {"code": "OUTLINE_NOT_CENTRED",
                 "message": f"the round rim (radius {circle[2]:.6g} mm) is off the optical axis by {off:.6g} mm; the "
                            "model's round outline is centred on the axis and holds the body"}
-        return "ROUND", (reach, reach), (note,)
+        return "ROUND", (reach, reach), (note,), tuple(ring)
     xs, ys = [x for x, _ in ring], [y for _, y in ring]
     box = (min(xs), max(xs), min(ys), max(ys))
     half = (max(-box[0], box[1]), max(-box[2], box[3]))
     on_sides = all(min(abs(x - box[0]), abs(x - box[1]), abs(y - box[2]), abs(y - box[3])) <= t for x, y in ring)
     corners = all(any(abs(x - cx) <= t and abs(y - cy) <= t for x, y in ring) for cx in box[:2] for cy in box[2:])
     if on_sides and corners:
-        return "RECTANGULAR", half, ()
+        return "RECTANGULAR", half, (), None
     corner = max(_outside_all([(sx * half[0], sy * half[1]) for sx in (-1, 1) for sy in (-1, 1)], ring))
-    if all(_side_share(ring, k, box[k], t) >= RECTANGLE_SIDE_SHARE for k in range(4)):
+    if all(_side_share(ring, k, box[k], t) >= RECTANGLE_SIDE_SHARE for k in range(4)) or _corner_cut(ring, box, t):
         note = {"code": "OUTLINE_APPROXIMATED",
                 "message": f"the rectangular outline's corners are chamfered or rounded; the model's rectangle holds "
                            f"the body, reaching up to {corner:.6g} mm past it at a corner"}
-        return "RECTANGULAR", half, (note,)
+        return "RECTANGULAR", half, (note,), tuple(ring)
     excess = {"ROUND": max(_outside_all([(reach * math.cos(k * math.pi / 180), reach * math.sin(k * math.pi / 180))
                                          for k in range(360)], ring)),
               "RECTANGULAR": corner}
@@ -666,7 +689,7 @@ def _outline(body: Body, frame: _Frame, side: Collection[str], tol: float
     note = {"code": "OUTLINE_APPROXIMATED",
             "message": f"seen along the light the body is neither a circle nor a rectangle about the axis; the model's "
                        f"{shape.lower()} outline holds it, reaching up to {excess[shape]:.6g} mm past it"}
-    return shape, (reach, reach) if shape == "ROUND" else half, (note,)
+    return shape, (reach, reach) if shape == "ROUND" else half, (note,), tuple(ring)
 
 
 def recognize(body: Body, geometry: Geometry, *, axis_direction: Sequence[float] | None = None
@@ -1035,9 +1058,9 @@ def _cylindrical(body: Body, geometry: Geometry, hint: Sequence[float] | None) -
             side = tuple(f.face_id for f in body.faces if f.face_id not in optical)
             x = _canonical_sign(a)
             outline = _outline(body, _Frame(surfaces[0].point, x, z), side, tol)
-            shape, size, more = ("RECTANGULAR", None, ()) if isinstance(outline, str) else outline
+            shape, size, more, ring = ("RECTANGULAR", None, (), None) if isinstance(outline, str) else outline
             candidate = Candidate(body.body_id, "CYLINDRICAL_LENS", surfaces[0].point, z, x, tuple(surfaces), side,
-                                  shape, tuple(notes) + more, size)
+                                  shape, tuple(notes) + more, size, ring)
             if _not_spanning(body, geometry, candidate, tol) is None:
                 if isinstance(outline, str):
                     return Unrecognized(body.body_id, "OPTIC_NOT_RECOGNIZED", f"cylindrical lens: {outline}",
@@ -1619,7 +1642,8 @@ def _grid(half: tuple[float, float], rectangular: bool, inset: float) -> list[tu
 
 def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outline: tuple[float, float],
                  rectangular: bool, faces: Sequence[tuple[str, tuple[float, float], Collection[tuple[str, str]]]],
-                 inset: float, warnings: list[dict[str, Any]]) -> None:
+                 inset: float, warnings: list[dict[str, Any]], *,
+                 approximated: tuple[Sequence[tuple[float, float]], dict[str, Any]] | None = None) -> None:
     """Refuse an element whose model would put glass (or a reflector) where the CAD part has none, and warn where it
     continues a surface past its face. Lines along +Z through a grid of the outline (``_grid``) measure shares of area:
 
@@ -1628,7 +1652,13 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
       orientation cut, a polygonal or off-axis outline, a hole or slot) is refused; a smaller share above
       ``OUTLINE_GAP_NEGLIGIBLE`` (rounded or chamfered corners, a small hole) is kept, warned ``OUTLINE_PAST_PART``;
     - each optical face's own extent (``(name, half widths, (body, face) pairs)``) against its faces: where another
-      face (a land, a bevel, a step) bounds the part, the model continues the surface; warned ``SURFACE_PAST_FACE``."""
+      face (a land, a bevel, a step) bounds the part, the model continues the surface; warned ``SURFACE_PAST_FACE``
+      (where the part is absent the outline's gap says so, not this).
+
+    ``approximated``: the convex outline of a lone body (frame X, Y) and the note that states the modelled outline
+    approximates it (``OUTLINE_APPROXIMATED``, ``OUTLINE_NOT_CENTRED``). The gap outside that convex outline is the
+    note's: its shares are added to the note (``share``, ``share_counted``), and ``OUTLINE_PAST_PART`` states only a gap
+    inside it (a notch, a hole), a different fact. The refusal counts the whole gap either way."""
     points = _grid(outline, rectangular, inset)
     if not points:
         return
@@ -1660,6 +1690,23 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
         critical = sum(1 for x, y in missed if counts(x, y)) / len(points)
         if missed and (worst is None or (critical, share) > worst[:2]):
             worst = (critical, share, b.body_id, next((p for p in missed if counts(*p)), missed[0]))
+    if worst is not None and approximated is not None and len(bodies) == 1:
+        ring, note = approximated
+        gap = [p for p, hit in zip(points, crossed[bodies[0].body_id]) if not hit]
+        outside = [p for p in gap if _outside(p, ring) > 0.0 or _edge_distance(p, ring) <= inset]
+        note["share"] = round(len(outside) / len(points), 6)
+        note["share_counted"] = round(sum(1 for p in outside if counts(*p)) / len(points), 6)
+        note["message"] += (f"; the glass leaves {note['share']:.2%} of the outline's area uncovered "
+                            f"({note['share_counted']:.2%} inside its optical faces' extent, away from corners)")
+        rest = [p for p in gap if p not in outside]
+        critical = sum(1 for p in gap if counts(*p)) / len(points)
+        if critical > OUTLINE_GAP_LIMIT:
+            pass  # refused below, on the whole gap
+        elif rest:
+            at = next((p for p in rest if counts(*p)), rest[0])
+            worst = (sum(1 for p in rest if counts(*p)) / len(points), len(rest) / len(points), bodies[0].body_id, at)
+        else:
+            worst = None
     if worst is not None and worst[1] > OUTLINE_GAP_NEGLIGIBLE:
         critical, share, body_id, at = worst
         why = (f"the element outline, a {shape} of {_describe(outline, rectangular)} centred on the optical axis (the only "
@@ -1678,16 +1725,28 @@ def _outline_gap(bodies: Sequence[Body], geometry: Geometry, frame: _Frame, outl
                                     "corners: rounded or chamfered corners, a flat on a flange, a small hole)"})
     for name, half, wanted in faces:
         inside = [k for k, (x, y) in enumerate(points) if within(x, y, half)]
-        missed = [k for k in inside if not any(f in crossed[b][k] for b, f in wanted)]
-        share = len(missed) / len(inside) if inside else 0.0
+        holders = {b for b, _ in wanted}
+        absent = [k for k in inside if any(crossed[b][k] for b in holders)
+                  and not any(f in crossed[b][k] for b, f in wanted)]
+        share = len(absent) / len(inside) if inside else 0.0
         if share > OUTLINE_GAP_NEGLIGIBLE:
-            at = points[missed[0]]
+            at = points[absent[0]]
             warnings.append({"code": "SURFACE_PAST_FACE", "surface": name, "share": round(share, 6),
                              "message": f"optical surface {name}, modelled as a {shape} of {_describe(half, rectangular)} "
                                         f"centred on the optical axis, reaches past its face over {share:.2%} of that "
                                         f"area (a line along the axis at ({at[0]:.4g}, {at[1]:.4g}) mm does not meet "
                                         f"faces {', '.join(f'{b}/{f}' for b, f in sorted(wanted))}); the model "
                                         "continues the surface there (over a land, bevel or step of the part)"})
+
+
+def _edge_distance(p: tuple[float, float], ring: Sequence[tuple[float, float]]) -> float:
+    """The distance of a point from the nearest edge of a closed polygon ``ring``."""
+    best = math.inf
+    for a, b in zip(ring, list(ring[1:]) + list(ring[:1])):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        s = min(1.0, max(0.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / max(dx * dx + dy * dy, 1e-300)))
+        best = min(best, math.hypot(p[0] - a[0] - s * dx, p[1] - a[1] - s * dy))
+    return best
 
 
 def _sequence(bodies: Sequence[Body], candidates: list[Candidate], *, model_id: str, materials: Mapping[str, str],
@@ -1746,7 +1805,11 @@ def _sequence(bodies: Sequence[Body], candidates: list[Candidate], *, model_id: 
                   [(row.body_id, f) for f in row.surface.face_ids]
                   + ([(row.partner[0], f) for f in row.partner[1].face_ids] if row.partner else []))
                  for row in rows]
-        _outline_gap(bodies, geometry, frame, outline, rectangular, faces, inset, warnings)
+        approximated = None
+        if len(chain) == 1 and first.outline_ring is not None:
+            note = next((w for w in warnings if w.get("code") in ("OUTLINE_APPROXIMATED", "OUTLINE_NOT_CENTRED")), None)
+            approximated = (first.outline_ring, note) if note is not None else None
+        _outline_gap(bodies, geometry, frame, outline, rectangular, faces, inset, warnings, approximated=approximated)
     if rectangular:
         local = [frame.local(p) for p in points]
         skew = max(abs(max(p[i] for p in local) + min(p[i] for p in local)) for i in (0, 1))
