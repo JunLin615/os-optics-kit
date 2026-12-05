@@ -103,6 +103,12 @@ revolution that holds the coated face; a hole or boss elsewhere in the body is n
 order the light meets them: the axis sign whose largest component is positive, or `--axis-direction X,Y,Z` in the CAD
 frame.
 
+A chamfer or bevel at a lens rim is not modelled. When no face reaches the edge, one surface is continued to it and the
+other is held flat beyond its own rim, so the model fills the chamfer. The continued surface is one that stays within
+the glass's rim planes, so a mount seated on a rim meets the model where it meets the CAD glass. When no surface does
+(both faces curve away from the glass, as on a biconcave lens), the report warns `EDGE_PAST_RIM` with how far the
+model reaches past the rim; an overlap refused there says it may be the model's (`model_past_rim`).
+
 Mechanics are tessellated at `--deflection MM` (default 0.05 mm, the largest distance of a facet from the CAD
 face; made coarser when the facets exceed the engine's limits, stated in the report). Touching or overlapping solids
 are fused into one first. The model states its `max_chord_deviation_mm`. An STL file states no accuracy: give

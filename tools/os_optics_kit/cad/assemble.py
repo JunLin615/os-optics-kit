@@ -610,7 +610,8 @@ def import_file(args: Any) -> dict[str, Any]:
         raise wc.WorkflowError("NOTHING_IMPORTED", f"no body of {args.file.name} could be imported ({', '.join(reasons) or 'no bodies'})",
                                bodies=[{k: r.get(k) for k in ("body_id", "code", "message")} for r in rows.values()])
     project, extras = _project(parts, mech, materials, pose, bench, args, prefix)
-    checked = _check(project, bench is not None or extras.get("probe") is not None, {p.instance_id for p in mech})
+    past_rim = {e["instance_id"]: w["message"] for e in parts for w in e["element"].warnings if w.get("code") == "EDGE_PAST_RIM"}
+    checked = _check(project, bench is not None or extras.get("probe") is not None, {p.instance_id for p in mech}, past_rim)
     final = checked.pop("project", project)
     incomplete = any(not r.get("imported", True) and r.get("code") != "IGNORED" for r in rows.values())
     status = "INCOMPLETE" if incomplete else "IMPORTED"
@@ -988,10 +989,15 @@ def _focus_z(project: dict[str, Any], instance_id: str, wavelength: float, eleme
 
 # ---------------------------------------------------------------------------------------------------- checks
 
-def _check(project: dict[str, Any], runnable: bool, mechanical_ids: set[str]) -> dict[str, Any]:
+def _check(project: dict[str, Any], runnable: bool, mechanical_ids: set[str],
+           past_rim: dict[str, str] | None = None) -> dict[str, Any]:
     """The Engine's check of the Project: ``FULL`` (contract, lowering and optical solids) when it has a source, else
     ``CONTRACT`` (the contract, and the optical solids of the parts checked with a placeholder source that is not written).
-    Refusals are raised (nothing is written)."""
+    Refusals are raised (nothing is written); ``past_rim``: per optic instance, why its model reaches past the CAD glass's
+    rim (``EDGE_PAST_RIM``), stated with an overlap it is part of."""
+
+    def _refuse(problems: list[dict[str, Any]], mechanical_ids: set[str]) -> NoReturn:
+        _refuse_project(problems, mechanical_ids, past_rim or {})
 
     from os_optics.local import LocalRunError, json_api, load_project
 
@@ -1044,10 +1050,18 @@ def facet_bodies_checked() -> bool:
     return hasattr(solids, "WITHIN_CHORD_DEVIATION")
 
 
-def _refuse(problems: list[dict[str, Any]], mechanical_ids: set[str]) -> NoReturn:
+def _refuse_project(problems: list[dict[str, Any]], mechanical_ids: set[str], past_rim: dict[str, str]) -> NoReturn:
     text = "; ".join(str(p.get("message")) for p in problems[:4])
     overlap = [p for p in problems if p.get("code") == "OPTICAL_BODIES_OVERLAP"
                and {(p.get("details") or p).get("instance_id"), (p.get("details") or p).get("other_instance_id")} & mechanical_ids]
+    modelled = sorted({i for p in overlap for i in ((p.get("details") or p).get("instance_id"),
+                                                    (p.get("details") or p).get("other_instance_id")) if i in past_rim})
+    if modelled and facet_bodies_checked():
+        raise wc.WorkflowError(
+            "PROJECT_REJECTED", f"the Engine refuses the Project; nothing was written: {text}. This overlap may be the model's "
+            f"and not the CAD parts': {'; '.join(f'{i}: {past_rim[i]}' for i in modelled)}. Import the optic without the part "
+            "seated on that rim (--body B=ignore) and place it apart, or give the optic its vendor prescription "
+            "(os-optics-kit import-prescription)", problems=problems, model_past_rim=modelled)
     if overlap and mechanical_ids and not facet_bodies_checked():
         raise wc.WorkflowError(
             "ENGINE_FACET_BODIES_REQUIRED", "the installed os-optics checks a mechanical part as the box around its facets, so "

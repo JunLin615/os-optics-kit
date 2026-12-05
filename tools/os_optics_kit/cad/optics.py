@@ -1542,15 +1542,29 @@ def _extent(points: Sequence[Vec3], frame: _Frame, rectangular: bool) -> tuple[f
 def _edges(rows: list[_Row], outline: tuple[float, float], tol: float, rectangular: bool
            ) -> tuple[tuple[float, float], list[tuple[float, float] | None], list[dict[str, Any]]]:
     """The element outline and each surface's own edge (``None``: it reaches the outline). Face extents within ``tol`` of
-    the outline reach it. When none reaches it, the largest surface is continued to the outline if its profile is defined
-    there, else the outline shrinks to the faces (Engine rule: the outline is the largest surface edge)."""
+    the outline reach it. When none reaches it (a chamfer or bevel on each side), a surface is continued to the outline:
+    the largest whose profile is defined there and whose continuation stays within the glass's rim planes (a rim's
+    chamfer is filled, never glass added past the rim where a mount seats); without such a surface the largest defined
+    one, stated with how far past its rim it reaches (``EDGE_PAST_RIM``); else the outline shrinks to the faces (Engine
+    rule: the outline is the largest surface edge; a surface not reaching it continues flat at its rim height)."""
     snapped = [tuple(o if abs(e - o) <= tol or e > o else e for e, o in zip(row.extent, outline)) for row in rows]
     extents: list[tuple[float, float]] = [(e[0], e[1]) for e in snapped]
     warnings: list[dict[str, Any]] = []
     if outline not in extents:
-        j = max(range(len(rows)), key=lambda i: extents[i][0] * extents[i][1])
-        if rows[j].defined_to(outline, rectangular):
+        order = sorted(range(len(rows)), key=lambda i: -extents[i][0] * extents[i][1])
+        past = {i: _past_rim(rows, i, extents[i], outline, rectangular)
+                for i in order if rows[i].defined_to(outline, rectangular)}
+        within = [i for i in past if past[i] <= tol]
+        j = order[0]
+        if within:
+            extents[within[0]] = outline
+        elif j in past:
             extents[j] = outline
+            warnings.append({"code": "EDGE_PAST_RIM",
+                             "message": f"no optical face reaches the glass edge {_describe(outline, rectangular)} (a "
+                                        f"chamfer or bevel the model does not have); the model continues surface S{j + 1} "
+                                        f"to it, {past[j]:.6g} mm past the glass's rim along the axis, so a part seated "
+                                        "on that rim can collide with the model and not with the CAD glass"})
         else:
             body = outline
             outline = (max(e[0] for e in extents), max(e[1] for e in extents))
@@ -1559,6 +1573,32 @@ def _edges(rows: list[_Row], outline: tuple[float, float], tol: float, rectangul
                                         f"faces only {_describe(outline, rectangular)}; the element outline is the "
                                         "faces' (the rest of the glass is not modelled)"})
     return outline, [None if e == outline else e for e in extents], warnings
+
+
+def _past_rim(rows: list[_Row], i: int, own: tuple[float, float], outline: tuple[float, float], rectangular: bool
+              ) -> float:
+    """How far surface ``i`` continued from its own edge ``own`` to ``outline`` reaches past its rim height, away from the
+    glass it bounds (the first surface bounds glass on its +Z side, the last on its -Z side; an inner, cemented one glass
+    on both): 0 when the continuation turns into the glass or stays flat."""
+    if 0 < i < len(rows) - 1 or len(rows) < 2:
+        return 0.0
+    s = rows[i].surface
+    if s.profile == "cylinder":
+        a, b = own[1], outline[1]
+    else:
+        a, b = (math.hypot(*own), math.hypot(*outline)) if rectangular else (own[0], outline[0])
+    if s.profile == "cone" and s.linear_sag_coefficient is not None:
+        rise = s.linear_sag_coefficient * (b - a)
+    elif s.radius_mm is not None and s.profile in ("sphere", "cylinder"):
+        r = s.radius_mm
+
+        def sag(x: float) -> float:
+            return r - math.copysign(math.sqrt(max(0.0, r * r - x * x)), r)
+
+        rise = sag(b) - sag(a)
+    else:
+        rise = 0.0
+    return max(0.0, -rise if i == 0 else rise)
 
 
 def _describe(half: tuple[float, float], rectangular: bool) -> str:
