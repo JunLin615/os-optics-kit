@@ -178,10 +178,12 @@ repeatability figure is never used as U.
   configuration's verdict. If several are feasible, they name the slowest cone that covers the test domain (the
   largest `min_r_number`).
 - **Transmission spheres.** In `public-screening`, each standard 4 inch sphere covers an R-number band: from its
-  cone (`min_r_number`) to 6 times its cone (`max_r_number`), where the 6X zoom still gives a full-size
-  interferogram. A convex surface also needs `|R|` within the sphere's working distance. The test diameter is
-  bounded by the cone at the part's radius, not by the beam. R-numbers 11 to 50 (Zygo's converger/diverger range)
-  are `UNDETERMINED`. Above 50 a custom sphere is needed, so the method is `INFEASIBLE`. Sphere-based stitching
+  cone (`min_r_number`) to 6 times its cone (`max_r_number`), where a mainframe with a 6X optical zoom (Zygo's
+  setups guide) still gives a full-size interferogram; the cited Verifire HD has fixed 1X optics. A convex surface
+  also needs `|R|` within the sphere's working distance. The test diameter is bounded by the cone at the part's
+  radius, not by the beam. An R-number above every stock band (19.95) and up to 50 (Zygo's converger/diverger range)
+  is `UNDETERMINED`; from 11 to 19.95 the F/2.4 and F/3.3 bands still apply. Above 50 a custom sphere is needed, so
+  the method is `INFEASIBLE`. Sphere-based stitching
   of a curved part is `UNDETERMINED` until a supplier states its spheres; plano parts are not affected.
 - **Departure reference.** The checker measures departure from the `VERTEX_AND_RIM` sphere. An envelope with a
   departure limit states the sphere its source used (`departure_reference`):

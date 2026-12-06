@@ -155,7 +155,8 @@ class Validation(fx.CatalogPatched):
         doc["status"] = pf.USER_DEFINED
         self.assertEqual(codes(doc), set())
         for change, expected in ((dict(k="0"), "BAD_UNCERTAINTY"), (dict(basis="BROCHURE"), "BAD_UNCERTAINTY"),
-                                 (dict(unit="deg"), "WRONG_UNIT"), (dict(value="x"), "BAD_NUMBER")):
+                                 (dict(unit="deg"), "WRONG_UNIT"), (dict(value="x"), "BAD_NUMBER"),
+                                 (dict(value="1e999999"), "BAD_NUMBER")):
             bad = copy.deepcopy(doc)
             bad["methods"][0]["expanded_uncertainty"].update(change)
             self.assertEqual(codes(bad), {expected}, change)
@@ -172,6 +173,12 @@ class Validation(fx.CatalogPatched):
                        dict(max_slope_deg="-1"), dict(requires=["max_test_diameter_mm"])):
             doc = mutate(lambda d, c=change: d["methods"][0]["envelope"].update(c))
             self.assertEqual(codes(doc), {"BAD_ENVELOPE"}, change)
+
+    def test_numbers_out_of_range(self) -> None:
+        # a number that would expand into a million digits in the report is refused where it is written
+        for key in ("max_r_number", "max_convex_radius_mm", "max_test_diameter_mm"):
+            doc = mutate(lambda d, k=key: d["methods"][0]["envelope"].update({k: "1e999999"}))
+            self.assertEqual(codes(doc), {"BAD_NUMBER"}, key)
 
     def test_departure_reference(self) -> None:
         def envelope(**change):

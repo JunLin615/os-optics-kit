@@ -212,7 +212,7 @@
    "value": "1"
   },
   {
-   "assumption": "If no general-purpose full-area method fits, the surface needs dedicated null optics/CGH or a line-profile compromise; the sources describe that as custom, costly and slow (Optimax: 'Each asphere requires its own null, each costing about $10 – 15K and taking about 10 – 15 weeks'; Edmund: null interferometry 'must be carefully calibrated for the shape of the specific aspheric surface'). Flagging it for manual review is the profile author's screening choice, not a supplier rule.",
+   "assumption": "If no general-purpose full-area method fits, the surface needs dedicated null optics/CGH or a line-profile compromise; the sources describe that as custom, costly and slow (Optimax: 'Each asphere requires its own null'; Edmund: null interferometry 'must be carefully calibrated for the shape of the specific aspheric surface'). Flagging it for manual review is the profile author's screening choice, not a supplier rule.",
    "basis": "DERIVED_SCREENING",
    "limit_id": "DFT.FORM_METHOD.STANDARD.ONE",
    "note": "Definition: Number of profile methods with coverage FULL_AREAL or STITCHED_AREAL, no dedicated tooling, whose every envelope predicate passes over the test domain (BOUNDED when some are UNDETERMINED). Applicability: All surfaces with a form requirement; counts against the bundled method records below.",
@@ -924,7 +924,7 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.CT_TOL.PRECISION.CONVENTIONAL",
-   "note": "Definition: Requested CT tolerance (smaller of +/-) compared with the precision-grade value. CT +/-: Edmund spheres 0.100 / 0.050 / 0.010; Optimax 0.150 / 0.050 / 0.020; Edmund 2024 spheres 0.10 / 0.05 / 0.01; Edmund specs page 0.20 / 0.050 / 0.010. Applicability: Spherical lenses (Edmund 4-200 mm; Optimax prototypes 10-100 mm). A tighter request needs a high-precision grade: higher cost (Optimax: about +50% per grade step). It is not infeasible. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
+   "note": "Definition: Requested CT tolerance (smaller of +/-) compared with the precision-grade value. CT +/-: Edmund spheres 0.100 / 0.050 / 0.010; Optimax 0.150 / 0.050 / 0.020; Edmund 2024 spheres 0.10 / 0.05 / 0.01; Edmund specs page 0.20 / 0.050 / 0.010. Applicability: Spherical lenses (Edmund 4-200 mm; Optimax prototypes 10-100 mm). A tighter request needs a high-precision grade. It is not infeasible. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "ADVISORY",
    "rule_id": "SCR.CT_TOL.PRECISION",
    "scope": {
@@ -1380,7 +1380,7 @@
     ]
    },
    "method_id": "CGH_NULL",
-   "note": "A computer-generated hologram designed for one prescription (dedicated tooling; Optimax 2008: about 10-15 kUSD and 10-15 weeks per null, historical). No general numeric envelope is published (Zygo: each CGH is designed for 'a specific surface prescription'), so the method is UNDETERMINED (requires max_departure_um) until a supplier states its design limits; it is counted only by form_test_methods_any_count. inflection_allowed true: Zygo lists gullwing shapes.",
+   "note": "A computer-generated hologram designed for one prescription (dedicated tooling, one null per prescription; Optimax 2008). No general numeric envelope is published (Zygo: each CGH is designed for 'a specific surface prescription'), so the method is UNDETERMINED (requires max_departure_um) until a supplier states its design limits; it is counted only by form_test_methods_any_count. inflection_allowed true: Zygo lists gullwing shapes.",
    "published_specs": [
     {
      "note": "Shop statement. Published specification only: never used as an expanded uncertainty.",
@@ -1495,7 +1495,7 @@
       "max_r_number": "4.49",
       "min_r_number": "0.75"
      },
-     "note": "Stock row F/0.75: R 50, D 66.7, WD 32.5, EFL 76.1 mm. Cone f-number max(R / D, EFL / 102 mm beam) = 0.7496. min_r_number 0.75: the cone covers a test aperture up to |R| / 0.75 (the nominal f-number or the cone, whichever is slower, rounded up). max_r_number 4.49: 6 x the cone, rounded down; a slower surface fills less than 1/6 of the pupil, so the interferogram stays smaller than full size even at the mainframe's 6X zoom (Zygo p.3, p.9). A convex surface also needs |R| <= WD.",
+     "note": "Stock row F/0.75: R 50, D 66.7, WD 32.5, EFL 76.1 mm. Cone f-number max(R / D, EFL / 102 mm beam) = 0.7496. min_r_number 0.75: the cone covers a test aperture up to |R| / 0.75 (the nominal f-number or the cone, whichever is slower, rounded up). max_r_number 4.49: 6 x the cone, rounded down; a slower surface fills less than 1/6 of the pupil, so the interferogram stays smaller than full size even at the 6X zoom of the Zygo Mainframe (setups guide p.3, p.9). The band assumes such a mainframe; the Verifire HD (1X fixed optics) gives the 102 mm beam only. A convex surface also needs |R| <= WD.",
      "source_refs": [
       "MET-KNIGHT-TS-STOCK",
       "MET-KNIGHT-TS",
@@ -1511,7 +1511,7 @@
       "max_r_number": "6",
       "min_r_number": "1.0"
      },
-     "note": "Stock row F/1.0: R 90, D 90, WD 72.2, EFL 100.3 mm. Cone f-number max(R / D, EFL / 102 mm beam) = 1.0000. min_r_number 1.0: the cone covers a test aperture up to |R| / 1.0 (the nominal f-number or the cone, whichever is slower, rounded up). max_r_number 6: 6 x the cone, rounded down; a slower surface fills less than 1/6 of the pupil, so the interferogram stays smaller than full size even at the mainframe's 6X zoom (Zygo p.3, p.9). A convex surface also needs |R| <= WD.",
+     "note": "Stock row F/1.0: R 90, D 90, WD 72.2, EFL 100.3 mm. Cone f-number max(R / D, EFL / 102 mm beam) = 1.0000. min_r_number 1.0: the cone covers a test aperture up to |R| / 1.0 (the nominal f-number or the cone, whichever is slower, rounded up). max_r_number 6: 6 x the cone, rounded down; a slower surface fills less than 1/6 of the pupil, so the interferogram stays smaller than full size even at the 6X zoom of the Zygo Mainframe (setups guide p.3, p.9). The band assumes such a mainframe; the Verifire HD (1X fixed optics) gives the 102 mm beam only. A convex surface also needs |R| <= WD.",
      "source_refs": [
       "MET-KNIGHT-TS-STOCK",
       "MET-KNIGHT-TS",
@@ -1527,7 +1527,7 @@
       "max_r_number": "8.88",
       "min_r_number": "1.5"
      },
-     "note": "Stock row F/1.5: R 142.7, D 96.4, WD 130, EFL 150.4 mm. Cone f-number max(R / D, EFL / 102 mm beam) = 1.4803. min_r_number 1.5: the cone covers a test aperture up to |R| / 1.5 (the nominal f-number or the cone, whichever is slower, rounded up). max_r_number 8.88: 6 x the cone, rounded down; a slower surface fills less than 1/6 of the pupil, so the interferogram stays smaller than full size even at the mainframe's 6X zoom (Zygo p.3, p.9). A convex surface also needs |R| <= WD.",
+     "note": "Stock row F/1.5: R 142.7, D 96.4, WD 130, EFL 150.4 mm. Cone f-number max(R / D, EFL / 102 mm beam) = 1.4803. min_r_number 1.5: the cone covers a test aperture up to |R| / 1.5 (the nominal f-number or the cone, whichever is slower, rounded up). max_r_number 8.88: 6 x the cone, rounded down; a slower surface fills less than 1/6 of the pupil, so the interferogram stays smaller than full size even at the 6X zoom of the Zygo Mainframe (setups guide p.3, p.9). The band assumes such a mainframe; the Verifire HD (1X fixed optics) gives the 102 mm beam only. A convex surface also needs |R| <= WD.",
      "source_refs": [
       "MET-KNIGHT-TS-STOCK",
       "MET-KNIGHT-TS",
@@ -1543,7 +1543,7 @@
       "max_r_number": "14.4",
       "min_r_number": "2.41"
      },
-     "note": "Datasheet (standard 4 inch series) row F/2.4: R 264.5, D 110.2, WD 255, EFL 244.4 mm. Cone f-number max(R / D, EFL / 102 mm beam) = 2.4002. min_r_number 2.41: the cone covers a test aperture up to |R| / 2.41 (the nominal f-number or the cone, whichever is slower, rounded up). max_r_number 14.4: 6 x the cone, rounded down; a slower surface fills less than 1/6 of the pupil, so the interferogram stays smaller than full size even at the mainframe's 6X zoom (Zygo p.3, p.9). A convex surface also needs |R| <= WD.",
+     "note": "Datasheet (standard 4 inch series) row F/2.4: R 264.5, D 110.2, WD 255, EFL 244.4 mm. Cone f-number max(R / D, EFL / 102 mm beam) = 2.4002. min_r_number 2.41: the cone covers a test aperture up to |R| / 2.41 (the nominal f-number or the cone, whichever is slower, rounded up). max_r_number 14.4: 6 x the cone, rounded down; a slower surface fills less than 1/6 of the pupil, so the interferogram stays smaller than full size even at the 6X zoom of the Zygo Mainframe (setups guide p.3, p.9). The band assumes such a mainframe; the Verifire HD (1X fixed optics) gives the 102 mm beam only. A convex surface also needs |R| <= WD.",
      "source_refs": [
       "MET-KNIGHT-TS",
       "MET-ZYGO-SETUPS",
@@ -1558,7 +1558,7 @@
       "max_r_number": "19.95",
       "min_r_number": "3.33"
      },
-     "note": "Stock row F/3.3: R 344.7, D 104.2, WD 336, EFL 339.3 mm. Cone f-number max(R / D, EFL / 102 mm beam) = 3.3265. min_r_number 3.33: the cone covers a test aperture up to |R| / 3.33 (the nominal f-number or the cone, whichever is slower, rounded up). max_r_number 19.95: 6 x the cone, rounded down; a slower surface fills less than 1/6 of the pupil, so the interferogram stays smaller than full size even at the mainframe's 6X zoom (Zygo p.3, p.9). A convex surface also needs |R| <= WD.",
+     "note": "Stock row F/3.3: R 344.7, D 104.2, WD 336, EFL 339.3 mm. Cone f-number max(R / D, EFL / 102 mm beam) = 3.3265. min_r_number 3.33: the cone covers a test aperture up to |R| / 3.33 (the nominal f-number or the cone, whichever is slower, rounded up). max_r_number 19.95: 6 x the cone, rounded down; a slower surface fills less than 1/6 of the pupil, so the interferogram stays smaller than full size even at the 6X zoom of the Zygo Mainframe (setups guide p.3, p.9). The band assumes such a mainframe; the Verifire HD (1X fixed optics) gives the 102 mm beam only. A convex surface also needs |R| <= WD.",
      "source_refs": [
       "MET-KNIGHT-TS-STOCK",
       "MET-KNIGHT-TS",
@@ -1597,7 +1597,7 @@
     ]
    },
    "method_id": "FIZEAU_NULL_SPHERE",
-   "note": "One configuration per standard 4 inch Knight Optical transmission sphere (F/0.75, F/1.0, F/1.5, F/3.3 on the stock page MET-KNIGHT-TS-STOCK; F/2.4 from the datasheet's standard 4 inch series MET-KNIGHT-TS), plus Zygo's converger/diverger band; the method is feasible only when one sphere satisfies every predicate at once, and the report names the slowest feasible sphere (Zygo: the optimum f-number fills the aperture). Per sphere, an R-number band: min_r_number = its cone (|R| / D_test >= f-number: the cone covers the test aperture; Zygo: 'If the R/number is smaller than the f/number, the interferogram will not fully cover the entire aperture'; Zygo's convex paragraph wording differs and is not used) and max_r_number = 6 x its cone (Zygo: 'If the R/number is larger than the f/number, the interferogram will be smaller than full size on the monitor, which can be compensated for by using the Mainframe's variable zoom', a 6X zoom on p.9; beyond it the sphere is not the documented setup, so FAIL rather than UNKNOWN); max_convex_radius_mm = its working distance (Zygo: 'the radius of curvature of the convex surface under test must be less than the back focal length of the transmission sphere'; Knight: WD = focal point to cell). The test diameter is bounded by the cone at the part's radius (|R| / f-number; for a convex part also by WD / f-number), not by the 102 mm beam: a concave part sits beyond focus in the diverging beam. R/number 11-50 (converger/diverger) is UNDETERMINED, beyond 50 INFEASIBLE (custom sphere). Not encoded: the Verifire HD pupil focus range (4 inch: +-2 m), whose origin the sheet does not state. Faster (F/0.56, F/0.65) and slower (F/4.9-F/10.7) 4 inch spheres in Knight's datasheet are outside its standard series: a supplier overlay can add configurations.",
+   "note": "One configuration per standard 4 inch Knight Optical transmission sphere (F/0.75, F/1.0, F/1.5, F/3.3 on the stock page MET-KNIGHT-TS-STOCK; F/2.4 from the datasheet's standard 4 inch series MET-KNIGHT-TS), plus Zygo's converger/diverger band; the method is feasible only when one sphere satisfies every predicate at once, and the report names the slowest feasible sphere (Zygo: the optimum f-number fills the aperture). Per sphere, an R-number band: min_r_number = its cone (|R| / D_test >= f-number: the cone covers the test aperture; Zygo: 'If the R/number is smaller than the f/number, the interferogram will not fully cover the entire aperture'; Zygo's convex paragraph wording differs and is not used) and max_r_number = 6 x its cone (Zygo: 'If the R/number is larger than the f/number, the interferogram will be smaller than full size on the monitor, which can be compensated for by using the Mainframe's variable zoom', a 6X zoom on p.9, which the band assumes (the Verifire HD has 1X fixed optics); beyond it the sphere is not the documented setup, so FAIL rather than UNKNOWN); max_convex_radius_mm = its working distance (Zygo: 'the radius of curvature of the convex surface under test must be less than the back focal length of the transmission sphere'; Knight: WD = focal point to cell). The test diameter is bounded by the cone at the part's radius (|R| / f-number; for a convex part also by WD / f-number), not by the 102 mm beam: a concave part sits beyond focus in the diverging beam. An R-number above every stock band (19.95) up to 50 (converger/diverger) is UNDETERMINED, beyond 50 INFEASIBLE (custom sphere); from 11 to 19.95 the F/2.4 and F/3.3 bands still apply. Not encoded: the Verifire HD pupil focus range (4 inch: +-2 m), whose origin the sheet does not state. Faster (F/0.56, F/0.65) and slower (F/4.9-F/10.7) 4 inch spheres in Knight's datasheet are outside its standard series: a supplier overlay can add configurations.",
    "published_specs": [
     {
      "note": "Transmission-sphere quality grade, not a measurement uncertainty. Published specification only: never used as an expanded uncertainty.",
@@ -2588,7 +2588,7 @@
    "evidence_type": "VENDOR_EDUCATIONAL",
    "excerpt": "test apertures where departure increases rapidly (more than ~1 λ/mm at HeNe) will likely be immeasurable. Again, this is highly case specific.",
    "locator": "Section 3 'Metrology accuracies and sample form error specifications': On-axis Measurement; Subaperture Stitching; Holographic Testing; Profilometry",
-   "note": "Fetched with curl (HTML) and read in full. Also states: on-axis non-null 'typically reserved for aspheres of less than < 10µm of aspheric departure and < 150mm of diameter. Allowable departure is proportional to diameter.'; stitching 'Broadly speaking the present limit is < 50µm of aspheric departure and < 200mm of diameter.'; 'For both the on-axis and stitched cases measurement certainty is about λ/20 at the 632.8nm HeNe laser wavelength'; holographic null 'each costing about $10 – 15K and taking about 10 – 15 weeks ... Measurement certainty is about λ/8 at HeNe'; profilometry 'Measurement certainty here is ~0.1 µm at best'. The reference sphere for 'aspheric departure' is NOT defined; 'λ/mm' is not stated to be surface or wavefront (see notes). 2008 data: historical typical, case specific.",
+   "note": "Fetched with curl (HTML) and read in full. Also states: on-axis non-null 'typically reserved for aspheres of less than < 10µm of aspheric departure and < 150mm of diameter. Allowable departure is proportional to diameter.'; stitching 'Broadly speaking the present limit is < 50µm of aspheric departure and < 200mm of diameter.'; 'For both the on-axis and stitched cases measurement certainty is about λ/20 at the 632.8nm HeNe laser wavelength'; holographic null, one per asphere: 'Measurement certainty is about λ/8 at HeNe'; profilometry 'Measurement certainty here is ~0.1 µm at best'. The reference sphere for 'aspheric departure' is NOT defined; 'λ/mm' is not stated to be surface or wavefront (see notes). 2008 data: historical typical, case specific.",
    "publisher": "Optimax Systems, Inc. (page states (c)2008)",
    "source_id": "MET-OPTIMAX-ASPH-P2",
    "title": "Specifying, Manufacturing and Measuring Aspheric Lenses - Part II (B. Light)",
@@ -2951,7 +2951,7 @@
    "evidence_type": "VENDOR_CAPABILITY",
    "excerpt": "The Manufacturing Tolerance Chart offers guidelines for prototype optics with optical surfaces of f/1 or slower, made from Optimax Preferred Glasses.",
    "locator": "Chart (Commercial / Precision / High Precision) and introductory paragraph",
-   "note": "Raw: rfab-opx-chart (commercial irregularity cell '1' read from raw HTML; text extraction dropped it). Scope: prototype optics 10-100 mm. Values: diameter +/-0.000/-0.100, -0.025, -0.010 mm; CT +/-0.150, 0.050, 0.020 mm; sag +/-0.050, 0.025, 0.010 mm; clear aperture 80%, 90%, 90%; radius (larger of two) +/-0.2% or 5 fr, 0.1% or 3 fr, 0.025% or 1 fr; irregularity interferometer (waves, PV) 1, 0.25, 0.05; profilometer (um PV) +/-2, +/-.5, N/A. 'prices increase by about 50% when moving from Commercial to Precision, and by another 50%' to High Precision. 'f/1 or slower' for a surface is not defined on the page (ambiguous).",
+   "note": "Raw: rfab-opx-chart (commercial irregularity cell '1' read from raw HTML; text extraction dropped it). Scope: prototype optics 10-100 mm. Values: diameter +/-0.000/-0.100, -0.025, -0.010 mm; CT +/-0.150, 0.050, 0.020 mm; sag +/-0.050, 0.025, 0.010 mm; clear aperture 80%, 90%, 90%; radius (larger of two) +/-0.2% or 5 fr, 0.1% or 3 fr, 0.025% or 1 fr; irregularity interferometer (waves, PV) 1, 0.25, 0.05; profilometer (um PV) +/-2, +/-.5, N/A. 'f/1 or slower' for a surface is not defined on the page (ambiguous).",
    "publisher": "Optimax Systems",
    "source_id": "S-OPX-CHART",
    "title": "Manufacturing Tolerance Chart",

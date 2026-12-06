@@ -484,6 +484,9 @@ def _check_envelope(p: _Problems, envelope: Any, path: str) -> None:
                 p.add("BAD_NUMBER", where, f"{key} {value!r} is not a finite decimal number")
             elif number < 0:
                 p.add("BAD_ENVELOPE", where, f"{key} must not be negative, got {value}")
+            elif not within_number_limit(number):
+                p.add("BAD_NUMBER", where, f"{key} {value!r} is out of range: an envelope number is 0 or its "
+                      f"magnitude is between 1e-{NUMBER_EXPONENT_LIMIT} and 1e{NUMBER_EXPONENT_LIMIT}")
     requires = envelope.get("requires")
     if isinstance(requires, list):
         for key in requires:
@@ -601,8 +604,11 @@ def _check_uncertainty(p: _Problems, value: Any, path: str) -> None:
     for key in ("value", "unit", "k", "basis"):
         if value.get(key) in (None, ""):
             p.add("BAD_UNCERTAINTY", _join(path, key), f"an expanded uncertainty states its {key}")
-    _number(p, value, "value", path, required=False, positive=True, code="BAD_UNCERTAINTY")
-    _number(p, value, "k", path, required=False, positive=True, code="BAD_UNCERTAINTY")
+    for key in ("value", "k"):
+        number = _number(p, value, key, path, required=False, positive=True, code="BAD_UNCERTAINTY")
+        if number is not None and not within_number_limit(number):
+            p.add("BAD_NUMBER", _join(path, key), f"{key} {value.get(key)!r} is out of range: its magnitude is "
+                  f"between 1e-{NUMBER_EXPONENT_LIMIT} and 1e{NUMBER_EXPONENT_LIMIT}")
     unit = value.get("unit")
     if unit not in (None, "") and unit_dimension(str(unit)) != "length":
         p.add("WRONG_UNIT", f"{path}.unit", f"an expanded uncertainty is a length (nm, um, mm), got {unit!r}")

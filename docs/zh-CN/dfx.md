@@ -154,9 +154,10 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
   所有配置都不满足时为 `INFEASIBLE`；否则为 `UNDETERMINED`。该行的明细列出每种配置的结论；有多种配置可行时，
   写出能覆盖检测域的最慢锥角那一种（`min_r_number` 最大）。
 - **标准球镜。** 在 `public-screening` 中，每个 4 英寸标准球镜覆盖一段 R 数：从其锥角（`min_r_number`）到锥角的
-  6 倍（`max_r_number`），在此范围内 6 倍变焦仍能得到满幅干涉图。凸面还要求 `|R|` 不超过球镜的工作距离。检测直径
-  由零件半径处的锥角限定，而不是由光束直径限定。R 数 11 到 50（Zygo 的会聚/发散镜范围）为 `UNDETERMINED`；大于
-  50 需要定制球镜，方法为 `INFEASIBLE`。基于球镜的拼接测量对曲面为 `UNDETERMINED`，直到供应商写明所用球镜；平面
+  6 倍（`max_r_number`），在此范围内带 6 倍光学变焦的主机（Zygo 设置指南）仍能得到满幅干涉图；所引的 Verifire HD
+  为 1 倍固定光学。凸面还要求 `|R|` 不超过球镜的工作距离。检测直径由零件半径处的锥角限定，而不是由光束直径限定。
+  R 数超出所有标准球镜范围（19.95）且不超过 50（Zygo 的会聚/发散镜范围）时为 `UNDETERMINED`；11 到 19.95 之间
+  F/2.4 和 F/3.3 的范围仍然适用。大于 50 需要定制球镜，方法为 `INFEASIBLE`。基于球镜的拼接测量对曲面为 `UNDETERMINED`，直到供应商写明所用球镜；平面
   零件不受影响。
 - **偏离量的参考球。** 检查器按 `VERTEX_AND_RIM` 球计算偏离量。含偏离量限值的包络须写明其来源所用的球
   （`departure_reference`）：
