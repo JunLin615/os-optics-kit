@@ -1216,10 +1216,6 @@ def tessellate(bodies: Sequence[model.Body], *, deflection_mm: float, angular_ra
                               bodies=tuple(body.body_id for body in bodies), notes=tuple(notes + mesh_notes))
 
 
-#: the faces of a body tried for a point inside it, to find which solid of a union holds the body
-INSIDE_PROBE_FACES = 16
-
-
 def _require_solids(bodies: Sequence[model.Body], deflection_mm: float) -> None:
     require()
     refused = [body.body_id for body in bodies if body.kind not in ("SOLID", "CLOSED_SHELL")]
@@ -1255,42 +1251,137 @@ def union(bodies: Sequence[model.Body]) -> tuple[list[tuple[Any, tuple[str, ...]
         if fused is None:
             return None, why
         solids = _explore(fused, TopAbs_SOLID)
-        problem = _union_problem(bodies, solids)
+        problem, holders = _union_problem(bodies, solids)
         if problem:
             return None, f"the Boolean fusion completed but its result is not the bodies' union: {problem}"
         holds: list[list[str]] = [[] for _ in solids]
         for body in bodies:
-            holds[_holder(body, solids)].append(body.body_id)
+            holds[holders[body.body_id]].append(body.body_id)
         for k, solid in enumerate(solids):
             if not holds[k]:  # (a solid around no body's inner point: the bodies it came from are the nearest)
                 holds[k] = [min(bodies, key=lambda body: _gap(body.handle, solid)).body_id]
     return [(solid, tuple(ids)) for solid, ids in zip(solids, holds)], ""
 
 
+#: a ray along which ``_Classifier`` counts crossings is turned this far off the axis toward the nearest side of the
+#: shape's box (fixed: deterministic; off every axis and diagonal: not along a plane face of a machined part)
+RAY_SKEW = (0.3183, 0.1732)
+#: a crossing this close to the ray's start (mm), on a face's boundary or tangent leaves the ray undecided
+RAY_START_MM = 1e-6
+
+
 class _Classifier:
-    """Whether points are inside a solid (``BRepClass3d_SolidClassifier`` loaded once), with the solid's box."""
+    """Whether points are inside a solid.
+
+    ``state`` casts two rays from the point, toward the two nearest sides of the solid's box (``RAY_SKEW``), and finds
+    where each crosses the faces whose boxes it passes (one ``IntCurvesFace_Intersector`` per face, made when first
+    needed). A ray decides when every crossing is inside a face, not tangent and not at its start, and the crossings
+    alternate leaving and entering the solid, the last leaving it: the point is inside when the first crossing leaves.
+    When a ray is undecided (or an intersection fails), or the two rays disagree, the point is classified by
+    ``BRepClass3d_SolidClassifier`` (``exact``)."""
 
     def __init__(self, shape) -> None:
-        from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.TopAbs import TopAbs_FACE
+        from OCP.TopoDS import TopoDS
 
+        self.shape = shape
         self.low, self.high = _box(shape)
-        self.classifier = BRepClass3d_SolidClassifier(shape)
+        self.faces: list[tuple[Any, model.Vec3, model.Vec3]] = []
+        for face in _explore(shape, TopAbs_FACE):
+            box = Bnd_Box()
+            BRepBndLib.Add_s(face, box, False)  # from the geometry, not a triangulation: never smaller than the face
+            box.Enlarge(OccGeometry.TOLERANCE_MM + RAY_START_MM)
+            self.faces.append((TopoDS.Face(face), _xyz(box.CornerMin()), _xyz(box.CornerMax())))
+        self.intersectors: dict[int, Any] = {}
+        self.classifier: Any = None
 
     def state(self, point: Sequence[float]) -> str:
         """``"IN"``, ``"OUT"`` or ``"ON"`` (within ``WELD_MM`` of the boundary; ``"UNKNOWN"`` when undecided)."""
+        if any(not lo - WELD_MM <= x <= hi + WELD_MM for x, lo, hi in zip(point, self.low, self.high)):
+            return "OUT"
+        found = {self._ray(point, direction, reach) for direction, reach in self._directions(point)}
+        if len(found) == 1 and None not in found:
+            return "IN" if found.pop() else "OUT"
+        return self.exact(point)
+
+    def exact(self, point: Sequence[float]) -> str:
+        from OCP.BRepClass3d import BRepClass3d_SolidClassifier
         from OCP.TopAbs import TopAbs_IN, TopAbs_ON, TopAbs_OUT
         from OCP.gp import gp_Pnt
 
-        if any(not lo - WELD_MM <= x <= hi + WELD_MM for x, lo, hi in zip(point, self.low, self.high)):
-            return "OUT"
+        if self.classifier is None:
+            self.classifier = BRepClass3d_SolidClassifier(self.shape)
         self.classifier.Perform(gp_Pnt(*map(float, point)), WELD_MM)
-        state = self.classifier.State()
-        return {TopAbs_IN: "IN", TopAbs_OUT: "OUT", TopAbs_ON: "ON"}.get(state, "UNKNOWN")
+        return {TopAbs_IN: "IN", TopAbs_OUT: "OUT", TopAbs_ON: "ON"}.get(self.classifier.State(), "UNKNOWN")
+
+    def _directions(self, point: Sequence[float]) -> list[tuple[model.Vec3, float]]:
+        """Two directions, toward the two nearest sides of the box on different axes, with the distance to leave it."""
+        sides = sorted((min(p - lo, hi - p), axis, 1.0 if hi - p < p - lo else -1.0)
+                       for axis, (p, lo, hi) in enumerate(zip(point, self.low, self.high)))
+        out = []
+        for _gap_mm, axis, sign in sides[:2]:
+            direction = [0.0, 0.0, 0.0]
+            direction[axis] = sign
+            direction[(axis + 1) % 3], direction[(axis + 2) % 3] = RAY_SKEW
+            norm = math.sqrt(sum(c * c for c in direction))
+            unit = (direction[0] / norm, direction[1] / norm, direction[2] / norm)
+            leave = min((hi - p if c > 0 else lo - p) / c for c, p, lo, hi in zip(unit, point, self.low, self.high))
+            out.append((unit, leave + 1.0))
+        return out
+
+    def _ray(self, point: Sequence[float], direction: model.Vec3, reach: float) -> bool | None:
+        """Whether the point is inside, from the crossings of the ray ``point + t direction``, ``0 <= t <= reach``
+        (``None``: undecided)."""
+        from OCP.IntCurveSurface import IntCurveSurface_TransitionOnCurve
+        from OCP.IntCurvesFace import IntCurvesFace_Intersector
+        from OCP.TopAbs import TopAbs_IN
+
+        line = _line(point, direction)
+        crossings: list[tuple[float, bool]] = []
+        for k, (face, low, high) in enumerate(self.faces):
+            if not _segment_meets_box(point, direction, -RAY_START_MM, reach, low, high):
+                continue
+            if k not in self.intersectors:
+                self.intersectors[k] = IntCurvesFace_Intersector(face, OccGeometry.TOLERANCE_MM)
+            hits = self.intersectors[k]
+            hits.Perform(line, -RAY_START_MM, reach)
+            if not hits.IsDone():
+                return None
+            for i in range(1, hits.NbPnt() + 1):
+                transition = hits.Transition(i)
+                if (abs(hits.WParameter(i)) <= RAY_START_MM or hits.State(i) != TopAbs_IN
+                        or transition == IntCurveSurface_TransitionOnCurve.IntCurveSurface_Tangent):
+                    return None
+                crossings.append((hits.WParameter(i), transition == IntCurveSurface_TransitionOnCurve.IntCurveSurface_Out))
+        crossings.sort()
+        leaving = [out for _t, out in crossings]
+        if any(a == b for a, b in zip(leaving, leaving[1:])) or (leaving and not leaving[-1]):
+            return None  # crossings that do not alternate, or a last one entering the solid: not a closed count
+        return bool(leaving) and leaving[0]
+
+
+def _segment_meets_box(origin: Sequence[float], direction: Sequence[float], t0: float, t1: float,
+                       low: Sequence[float], high: Sequence[float]) -> bool:
+    """Whether ``origin + t direction``, ``t0 <= t <= t1``, meets the box."""
+    for o, d, lo, hi in zip(origin, direction, low, high):
+        if abs(d) < 1e-15:
+            if not lo <= o <= hi:
+                return False
+            continue
+        a, b = (lo - o) / d, (hi - o) / d
+        if a > b:
+            a, b = b, a
+        t0, t1 = max(t0, a), min(t1, b)
+        if t0 > t1:
+            return False
+    return True
 
 
 def _probes(body: model.Body, own: _Classifier) -> tuple[list[model.Vec3], list[model.Vec3]]:
-    """Points just inside and just outside the body (``UNION_PROBE_FACES``, ``UNION_PROBE_LATTICE``), each confirmed by
-    classifying it against the body itself."""
+    """Points just inside and just outside the body (``UNION_PROBE_FACES``, ``UNION_PROBE_LATTICE``), each classified
+    against the body itself (a face's sample point and normal are only where to look: a trimmed face may hold neither)."""
     low, high = body.box
     depth = max(UNION_PROBE_DEPTH * math.dist(low, high), UNION_PROBE_FLOOR_MM)
     inside: list[model.Vec3] = []
@@ -1311,68 +1402,69 @@ def _probes(body: model.Body, own: _Classifier) -> tuple[list[model.Vec3], list[
     return inside, outside
 
 
-def _union_problem(bodies: Sequence[model.Body], solids: list) -> str:
-    """What is wrong with ``solids`` as the union of ``bodies`` (``""``: nothing found): a solid inside out or empty, a
-    total volume below the largest body's or above the bodies' sum (``UNION_VOLUME_TOLERANCE``), a point inside a body
-    outside every solid (a body, or part of one, left out), or a point outside every body inside a solid (material
-    added). The probes are ``_probes``: a lost or added piece is found when it holds one of them; one smaller than the
-    probes' spacing may go unseen, but not unless the rest of the union is right."""
+def _union_problem(bodies: Sequence[model.Body], solids: list) -> tuple[str, dict[str, int]]:
+    """What is wrong with ``solids`` as the union of ``bodies`` (``""``: nothing found), and for each body the index of
+    a solid holding a point inside it: a solid inside out or empty, a total volume below the largest body's or above
+    the bodies' sum (``UNION_VOLUME_TOLERANCE``), a point inside a body outside every solid (a body, or part of one,
+    left out), or a point outside every body inside a solid (material added). The probes are ``_probes``: a lost or
+    added piece is found when it holds one of them; one smaller than the probes' spacing may go unseen, but not unless
+    the rest of the union is right. A probe that contradicts the union is classified again by ``BRepClass3d`` against
+    the body and the union (``_Classifier.exact``) before it counts; one the exact classifiers do not bear out is no
+    evidence either way and is left out. The solid named as holding a body is one around a probe inside the body that
+    both exact classifiers bear out; a body with none is reported ("no point inside")."""
+    holders: dict[str, int] = {}
     if not solids:
-        return "it holds no solid"
+        return "it holds no solid", holders
     volumes = [_volume(solid)[0] for solid in solids]
     for k, value in enumerate(volumes):
         if not value > 0.0:
             return (f"solid {k + 1} of {len(solids)} is inside out or empty (volume {value:.4g} mm^3), a fragment of the "
-                    "bodies rather than their union")
+                    "bodies rather than their union"), holders
     total, largest = sum(volumes), max(bodies, key=lambda body: body.volume_mm3)
     whole = sum(body.volume_mm3 for body in bodies)
     slack = UNION_VOLUME_TOLERANCE * whole
     if total < largest.volume_mm3 - slack:
         return (f"its volume, {total:.6g} mm^3, is less than that of body {largest.body_id} alone "
-                f"({largest.volume_mm3:.6g} mm^3)")
+                f"({largest.volume_mm3:.6g} mm^3)"), holders
     if total > whole + slack:
-        return f"its volume, {total:.6g} mm^3, is more than the bodies' sum ({whole:.6g} mm^3)"
+        return f"its volume, {total:.6g} mm^3, is more than the bodies' sum ({whole:.6g} mm^3)", holders
     parts = [_Classifier(solid) for solid in solids]
     own = {body.body_id: _Classifier(body.handle) for body in bodies}
+
+    def holder(point: Sequence[float], classify: str) -> int | None:
+        return next((k for k, part in enumerate(parts) if getattr(part, classify)(point) in ("IN", "ON")), None)
+
     for body in bodies:
-        inside, outside = _probes(body, own[body.body_id])
-        if not inside:
-            return f"no point inside body {body.body_id} could be found to check that the union holds it"
+        mine = own[body.body_id]
+        inside, outside = _probes(body, mine)
         for point in inside:
-            if not any(part.state(point) in ("IN", "ON") for part in parts):
-                return (f"the point ({_coordinates(point)}) mm inside body {body.body_id} is outside the union: the "
-                        f"fusion left out body {body.body_id} or part of it")
+            found = holder(point, "state")
+            if found is None and mine.exact(point) == "IN":
+                found = holder(point, "exact")
+                if found is None:
+                    return (f"the point ({_coordinates(point)}) mm inside body {body.body_id} is outside the union: the "
+                            f"fusion left out body {body.body_id} or part of it"), holders
+            # the solid that holds the body: at a point both exact classifiers bear out
+            if (found is not None and body.body_id not in holders and mine.exact(point) == "IN"
+                    and parts[found].exact(point) in ("IN", "ON")):
+                holders[body.body_id] = found
+        if body.body_id not in holders:
+            return f"no point inside body {body.body_id} could be found to check that the union holds it", holders
+        others = [other for other_id, other in own.items() if other_id != body.body_id]
         for point in outside:
-            if any(other.state(point) in ("IN", "ON") for other in own.values()):
+            if not any(part.state(point) == "IN" for part in parts):
+                continue
+            if any(other.state(point) in ("IN", "ON") for other in others):
                 continue  # in another body: the union holds it
-            if any(part.state(point) == "IN" for part in parts):
+            if (mine.exact(point) == "OUT" and not any(other.exact(point) in ("IN", "ON") for other in others)
+                    and any(part.exact(point) == "IN" for part in parts)):
                 return (f"the point ({_coordinates(point)}) mm outside every body (beside body {body.body_id}) is inside "
-                        "the union: the fusion added material")
-    return ""
+                        "the union: the fusion added material"), holders
+    return "", holders
 
 
 def _coordinates(point: Sequence[float]) -> str:
     return ", ".join(f"{x:.6g}" for x in point)
-
-
-def _holder(body: model.Body, solids: list) -> int:
-    """The index of the solid around a point inside the body, else of the nearest solid."""
-    if len(solids) == 1:
-        return 0
-    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-    from OCP.TopAbs import TopAbs_IN
-    from OCP.gp import gp_Pnt
-
-    size = math.dist(*body.box)
-    for face in body.faces[:INSIDE_PROBE_FACES]:
-        for step in (1e-3 * size, 1e-5 * size):
-            point = gp_Pnt(*_sub(face.sample_point, _scale(face.sample_normal, step)))
-            if BRepClass3d_SolidClassifier(body.handle, point, WELD_MM).State() != TopAbs_IN:
-                continue
-            for k, solid in enumerate(solids):
-                if BRepClass3d_SolidClassifier(solid, point, WELD_MM).State() == TopAbs_IN:
-                    return k
-    return min(range(len(solids)), key=lambda k: _gap(body.handle, solids[k]))
 
 
 def _gap(a, b) -> float:

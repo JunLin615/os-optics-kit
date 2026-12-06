@@ -14,6 +14,8 @@ is stood in for by patching ``occ._fused`` (the native fusion) to return the fra
 * ``UnionCheckTests`` (OCP): right unions of nested, overlapping, disjoint, touching and opposed bodies pass; an
   inside-out fragment, no solid, a union missing the nut or the boss (its volume still above the mount's), the nut
   replaced by scraps that keep its box, and added material are each found;
+* ``ClassifierTests`` (OCP): the ray classifier agrees with ``BRepClass3d`` on the mount, falls back to it when
+  undecided, probes off misleading face samples are classified, and a lying fast classifier rejects no right union;
 * ``MechanicsUnionTests`` (OCP, Engine): with the wrong fusion every body is imported or refused with a code, the mount
   part holds the mount's volume, and the overlapping screw is fused with the mount by itself; a wrong union that passed
   the check is still caught by its facets' volume;
@@ -105,7 +107,7 @@ class UnionCheckTests(unittest.TestCase):
         from os_optics_kit.cad import occ
 
         _, bodies = load(self.dir, named)
-        return occ._union_problem(bodies, solids_of(union))
+        return occ._union_problem(bodies, solids_of(union))[0]
 
     def real_union(self, named: dict):
         from os_optics_kit.cad import occ
@@ -172,6 +174,83 @@ class UnionCheckTests(unittest.TestCase):
         # 8 mm^3 beside the nut's +Y face, within the screw's 35 mm^3 overlap the bodies' sum counts twice
         problem = self.check(named, fuse(self.real_union(named), box(-18.0, 3.0, 3.0, -16.0, 4.0, 7.0)))
         self.assertIn("is inside the union: the fusion added material", problem)
+
+
+@requires_ocp
+class ClassifierTests(unittest.TestCase):
+    """``occ._Classifier.state`` (rays) against ``exact`` (``BRepClass3d``), and the probes it picks."""
+
+    def setUp(self):
+        self.dir = self.enterContext(TempDir())
+
+    def points(self, body) -> list:
+        """A lattice over the body's box (a little beyond it) and points just off each face on both sides."""
+        import itertools
+
+        from os_optics_kit.cad import occ
+
+        (x0, y0, z0), (x1, y1, z1) = body.box
+        n = 7
+        out = [(x0 - 1 + (x1 - x0 + 2) * (i + 0.37) / n, y0 - 1 + (y1 - y0 + 2) * (j + 0.41) / n,
+                z0 - 1 + (z1 - z0 + 2) * (k + 0.43) / n) for i, j, k in itertools.product(range(n), repeat=3)]
+        for face in body.faces:
+            for step in (1e-2, -1e-2, 1e-4, -1e-4):
+                out.append(occ._add(face.sample_point, occ._scale(face.sample_normal, step)))
+        return out
+
+    def test_the_rays_agree_with_the_exact_classifier(self):
+        from os_optics_kit.cad import occ
+
+        wedge = shapes()["MOUNT"]
+        named = dict(shapes(), OPPOSED=rotated(wedge, 180.0, (0, 0, 1), (0, -24.0, 0)))
+        _, bodies = load(self.dir, named)
+        for body in bodies:
+            classifier = occ._Classifier(body.handle)
+            for point in self.points(body):
+                exact = classifier.exact(point)
+                if exact in ("IN", "OUT"):
+                    with self.subTest(body=body.body_id, point=point):
+                        self.assertEqual(classifier.state(point), exact)
+
+    def test_undecided_rays_fall_back_to_the_exact_classifier(self):
+        from os_optics_kit.cad import occ
+
+        _, bodies = load(self.dir, shapes())
+        classifier = occ._Classifier(bodies[0].handle)
+        with patch.object(occ._Classifier, "_ray", return_value=None):
+            for point in self.points(bodies[0])[::5]:
+                self.assertEqual(classifier.state(point), classifier.exact(point))
+
+    def test_probes_off_misleading_faces_are_classified_not_assumed(self):
+        """A trimmed face's sample point and normal may not show which side is inside: with every normal turned
+        around, the probes taken inside are still inside the body and those taken outside outside it."""
+        import dataclasses
+
+        from os_optics_kit.cad import occ
+
+        _, bodies = load(self.dir, shapes())
+        for body in bodies:
+            turned = dataclasses.replace(body, faces=tuple(
+                dataclasses.replace(f, sample_normal=occ._scale(f.sample_normal, -1.0)) for f in body.faces))
+            classifier = occ._Classifier(body.handle)
+            inside, outside = occ._probes(turned, classifier)
+            self.assertTrue(inside)
+            self.assertEqual({classifier.exact(p) for p in inside}, {"IN"}, body.body_id)
+            self.assertEqual({classifier.exact(p) for p in outside} - {"OUT"}, set(), body.body_id)
+
+    def test_a_lying_fast_classifier_does_not_reject_a_right_union(self):
+        """Contradictions are classified again exactly before they count: rays that call every point inside (or
+        leave every point undecided) neither reject a right union nor name a body's solid wrongly."""
+        from os_optics_kit.cad import occ
+
+        named = shapes()
+        _, bodies = load(self.dir, named)
+        union = solids_of(occ._fused([occ._copy(s) for s in named.values()])[0])
+        for answer in (True, None):
+            with self.subTest(rays=answer), patch.object(occ._Classifier, "_ray", return_value=answer):
+                problem, holders = occ._union_problem(bodies, union)
+                self.assertEqual(problem, "")
+                self.assertEqual(set(holders), {b.body_id for b in bodies})
 
 
 def rotated(shape, degrees, axis, shift):
