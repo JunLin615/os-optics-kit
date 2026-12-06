@@ -46,8 +46,8 @@ relative to the outline's axis), ``surfaces`` keyed by the model's surface IDs (
 ``5/N×A``), ``laser_damage`` (``6/``), ``coating`` (a text, e.g. an ISO 10110-9 indication), ``chamfer``
 (``{"width_mm": , "angle_deg": , "width_tolerance_mm"?: }`` or ``"none"``), ``roughness`` (ISO 10110-8 text).
 
-Texts are single lines of characters the drawings can print: Windows-1252 plus the Greek letters U+0391..U+03C9 (so
-``Ø ± ° × µ σ λ`` are fine). ISO code texts are kept as given and must start with their code (``"3/ 2(0.5)"``).
+Texts are single lines of characters the drawings can print: Windows-1252 plus the Greek letters and signs of the PDF's
+Symbol font (so ``Ø ± ° × µ σ λ ≤ ≥ ≈`` are fine; ``drawing_pdf.can_print``). ISO code texts are kept as given and must start with their code (``"3/ 2(0.5)"``).
 Numbers are JSON numbers; their decimal text is kept as written (``0.050`` prints ``0.050``).
 """
 
@@ -86,7 +86,6 @@ MATERIAL_FIELDS = ("designation", "stress_birefringence", "bubbles", "inhomogene
 SURFACE_FIELDS = ("radius_tolerance", "form", "imperfections", "laser_damage", "coating", "chamfer", "roughness")
 WILDCARD = "*"
 
-_GREEK = (0x0391, 0x03C9)
 _GAP = re.compile(r"^(?P<base>.+):G(?P<index>\d+)$")
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 
@@ -109,19 +108,16 @@ def _invalid(field: str, message: str, **details: Any) -> wc.WorkflowError:
 # --------------------------------------------------------------------------------------------- texts
 
 def printable_char(ch: str) -> bool:
-    """Whether the drawings (PDF WinAnsi + Symbol fonts, DXF) print ``ch``: Windows-1252 or Greek, no control
+    """Whether the drawings (PDF WinAnsi + Symbol fonts, DXF) print ``ch``: exactly the characters the PDF writer
+    prints (``drawing_pdf.can_print``: Windows-1252, the Greek letters and signs of the Symbol font), no control
     character."""
+
+    from .drawing_pdf import can_print
 
     code = ord(ch)
     if code < 0x20 or code == 0x7F:
         return False
-    if _GREEK[0] <= code <= _GREEK[1]:
-        return True
-    try:
-        ch.encode("cp1252")
-    except UnicodeEncodeError:
-        return False
-    return True
+    return can_print(ch)
 
 
 def printable(text: str, replacement: str = "?") -> str:
@@ -139,7 +135,7 @@ def _text(value: Any, field: str, limit: int = TEXT_LIMIT, code: str | None = No
         raise _invalid(field, "must not be empty")
     bad = sorted({ch for ch in text if not printable_char(ch)})
     if bad:
-        raise _invalid(field, "has characters the drawing cannot print (only Windows-1252 and Greek letters, one line): "
+        raise _invalid(field, "has characters the drawing cannot print (only Windows-1252, Greek letters and the Symbol font's signs, one line): "
                        + ", ".join(f"U+{ord(ch):04X}" for ch in bad), characters=[f"U+{ord(ch):04X}" for ch in bad])
     if len(text) > limit:
         raise _invalid(field, f"is longer than {limit} characters", length=len(text), limit=limit)
@@ -701,7 +697,7 @@ def _model_material(part: lm.LensPart) -> str:
 def _notes(part: lm.LensPart, spec: lm.PartSpec, cemented: tuple[str, ...]) -> list[str]:
     front, back = part.front.surface_id, part.back.surface_id
     notes = ["Dimensions in mm. Drawing indications per ISO 10110.",
-             f"Surfaces are numbered along the light direction: {front} (left) is met first, then {back} (right).",
+             f"Surfaces are numbered along the model axis: {front} (left), then {back} (right).",
              "Values marked - are not specified; no general tolerance is implied."]
     if spec.centering is not None:
         notes.append("4/: tilt tolerance of each surface relative to the axis of the outline.")

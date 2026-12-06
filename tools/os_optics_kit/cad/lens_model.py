@@ -12,8 +12,8 @@ drawing (PDF and DXF) per glass element. The modules share these records:
 * ``lens_drawing``: the drawing of a ``LensPart`` with its ``PartSpec`` (PDF and DXF);
 * ``lens_export``: the command: selection, statuses, files and the report.
 
-Part frame: millimetres, the optical axis is +Z (the direction light travels in the Project's model), the front vertex
-(the first surface the light meets) is at the origin, X and Y are the model's local X and Y. The back vertex is at
+Part frame: millimetres, the optical axis is the element model's +Z (S1 to its last surface; the direction light travels
+unless the Project mounts the element reversed), S1's vertex is at the origin, X and Y are the model's local X and Y. The back vertex is at
 ``z = centre thickness``. The surfaces' sags are measured from their vertices along +Z (``sag``): a front surface with a
 positive radius has its centre of curvature on the +Z side, inside the glass (convex, ISO 10110 ``CX``).
 

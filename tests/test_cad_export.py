@@ -314,8 +314,75 @@ class Refusals(ExportCase):
         self.assertIn("input", error)
         self.assertEqual(json.loads(spec.read_text(encoding="utf-8")), SPEC)
 
+    def test_the_catalog_is_an_input_never_replaced(self):
+        out = self.tmp / "o3"
+        out.mkdir()
+        catalog = out / "export.json"
+        catalog.write_text("{}", encoding="utf-8")
+        self.refused("OUTPUT_IS_INPUT", "--lens", "L1", "--catalog", str(catalog), "--overwrite", out="o3")
+        self.assertEqual(catalog.read_text(encoding="utf-8"), "{}")
+
+    def test_overwrite_replaces_no_file_an_export_did_not_write(self):
+        out = self.tmp / "o4"
+        (out / "archive.dxf").mkdir(parents=True)
+        (out / "archive.dxf" / "inner.txt").write_text("kept", encoding="utf-8")
+        for name in ("housing.step", "datasheet.pdf"):
+            (out / name).write_text("kept", encoding="utf-8")
+        self.assertEqual(self.export("--lens", "L1,L3", "--spec", str(self.spec), "--overwrite", out="o4")[0], 0)
+        code, _, err = self.export("--lens", "L1", "--spec", str(self.spec), "--overwrite", out="o4")
+        self.assertEqual(code, 0, err)
+        names = sorted(p.name for p in out.iterdir())
+        # the earlier export's OSK-1003.* are replaced (its report lists them); the user's files are not
+        self.assertEqual(names, ["OSK-1001.dxf", "OSK-1001.pdf", "OSK-1001.step", "archive.dxf", "datasheet.pdf",
+                                 "export.json", "housing.step"])
+        self.assertEqual((out / "archive.dxf" / "inner.txt").read_text(encoding="utf-8"), "kept")
+
+    def test_a_directory_in_the_place_of_a_part_file_is_refused(self):
+        (self.tmp / "o5" / "OSK-1001.step").mkdir(parents=True)
+        self.refused("OUTPUT_EXISTS", "--lens", "L1", "--spec", str(self.spec), "--overwrite", out="o5")
+        self.assertTrue((self.tmp / "o5" / "OSK-1001.step").is_dir())
+
+    def test_an_id_two_elements_share_is_refused(self):
+        document = fx.several_lenses_project()
+        document["components"].append(fx.component("D1:G1", "L1", 140.0))
+        write(self.project, document)
+        error = self.refused("ELEMENT_ID_AMBIGUOUS", "--lens", "D1")
+        self.assertEqual(error["ambiguous"], ["D1:G1"])
+        self.refused("ELEMENT_ID_AMBIGUOUS", "--lens", "D1:G1")
+        self.assertFalse((self.tmp / "out").exists())
+        code, _, err = self.export("--lens", "L1", "--spec", str(self.spec))  # the other lenses still export
+        self.assertEqual(code, 0, err)
+
+
+@requires_engine
+@requires_cad
+class IllegibleDrawing(ExportCase):
+    def test_a_drawing_that_does_not_fit_is_not_written(self):
+        spec = json.loads(json.dumps(SPEC))
+        spec["defaults"]["notes"] = [f"Note {i}: " + "x" * 230 for i in range(12)]
+        spec["parts"]["L1"]["notes"] = [f"Part note {i}: " + "y" * 225 for i in range(12)]
+        write(self.spec, spec)
+        code, summary, err = self.export("--lens", "L1", "--spec", str(self.spec))
+        self.assertEqual(code, 2, err)
+        self.assertEqual(summary["status"], "NOTHING_EXPORTED")
+        (element,) = self.report()["elements"]
+        self.assertEqual(element["status"], "UNSUPPORTED")
+        self.assertEqual([p["code"] for p in element["problems"]], ["DRAWING_DOES_NOT_FIT"])
+        self.assertNotIn("files", element)
+        self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()), ["export.json"])
+
 
 class HelpWithoutBackends(unittest.TestCase):
+    def test_max_deviation_must_be_finite(self):
+        import argparse
+
+        from os_optics_kit import cad_tool
+
+        for text in ("inf", "1e400", "nan", "0", "-1"):
+            with self.subTest(text), self.assertRaises(argparse.ArgumentTypeError):
+                cad_tool._positive(text)  # noqa: SLF001
+        self.assertEqual(cad_tool._positive("0.001"), 0.001)  # noqa: SLF001
+
     def test_help_names_the_export(self):
         from os_optics_kit import cad_tool
 

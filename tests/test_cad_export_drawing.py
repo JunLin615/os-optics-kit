@@ -142,7 +142,7 @@ def tables_for(part: LensPart, spec: PartSpec) -> dict:
                  + [[f"A{4 + 2 * i}", c, f"mm^-{3 + 2 * i}"] for i, c in enumerate(s.coefficients_text)]}
                 for s in part.surfaces if s.is_aspheric]
     notes = ["Dimensions in mm. Drawing indications per ISO 10110.",
-             f"Surfaces are numbered along the light direction: {f.surface_id} (left) is met first."]
+             f"Surfaces are numbered along the model axis: {f.surface_id} (left)"]
     return {"iso_table": {"columns": [f"Left surface {f.surface_id}", "Material", f"Right surface {b.surface_id}"],
                           "rows": rows},
             "asphere_tables": aspheres, "notes": notes, "missing": [f"{m}: required" for m in spec.missing]}
@@ -477,14 +477,35 @@ class DrawingFileTests(unittest.TestCase):
                     self.assertEqual(dim.dxf.layer, "DIMENSION")
                     override = dim.override()
                     self.assertEqual(override.get("dimdec"), a.decimals)
-                    if a.tolerance is not None:
-                        self.assertEqual(override.get("dimtol"), 1)
-                        self.assertAlmostEqual(override.get("dimtp"), a.tolerance.plus)
-                        self.assertAlmostEqual(override.get("dimtm"), a.tolerance.minus)
                     expected = a.prefix + "<>"
+                    t = a.tolerance
+                    if t is not None and t.unit == "mm":
+                        self.assertAlmostEqual(override.get("dimtp"), t.plus)
+                        self.assertAlmostEqual(override.get("dimtm"), t.minus)
+                        # the DXF's own tolerance text only where it prints what the PDF prints (no "+0", no
+                        # trailing zero); else the PDF's text, stacked
+                        own = (not t.plus_text.endswith("0") and not t.minus_text.endswith("0")
+                               and (t.symmetric or (t.plus > 0 and t.minus > 0)))
+                        self.assertEqual(override.get("dimtol"), 1 if own else 0)
+                        if not own:
+                            expected = (drawing_pdf.printable(a.prefix + a.nominal)
+                                        + (f"±{t.plus_text}" if t.symmetric
+                                           else f"\\S+{t.plus_text}^ -{t.minus_text};"))  # ezdxf's stack: "^ " (a bare "^-" is a control code)
                     self.assertEqual(dim.dxf.text, f"({expected})" if a.reference else expected)
             leaders = list(doc.modelspace().query("LEADER"))
             self.assertEqual(len(leaders), len(all_annotations(sheet)) - len(linear))
+
+    def test_dxf_text_is_the_pdf_text(self):
+        """A DIMENSION prints its own measured text only where it equals the drawing's: a half-way value the PDF
+        rounds up, and a tolerance's trailing zeros, are written as the PDF prints them."""
+
+        from os_optics_kit.cad import drawing_dxf
+
+        self.assertEqual(drawing_dxf._plain(25.4, 4), "25.4")  # noqa: SLF001
+        self.assertEqual(drawing_dxf._plain(12.70005, 4), "12.7")  # noqa: SLF001  (the PDF prints 12.7001)
+        self.assertTrue(drawing_dxf._plain_text("0.1"))  # noqa: SLF001
+        self.assertFalse(drawing_dxf._plain_text("0.10"))  # noqa: SLF001
+        self.assertTrue(drawing_dxf._plain_text("10"))  # noqa: SLF001
 
     def test_dxf_part_is_true_size(self):
         part, spec, tables = drawn("meniscus")

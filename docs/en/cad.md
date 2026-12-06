@@ -235,9 +235,9 @@ wins over its `"*"`, then over the defaults; `null` states "not specified" and h
 | `notes` | texts printed under the notes |
 
 ISO texts are kept as written and must start with their code (`3/`, `4/`, ...). Texts use the characters the drawing
-prints: Windows-1252 and Greek letters (`Ø ± ° × µ λ` are fine). An unknown field, a wrong type, a negative
-tolerance or a surface the part does not have refuses the request (`SPEC_INVALID`, naming the field); a key that names
-no lens element, or a cemented group as a whole, is `SPEC_PART_UNKNOWN`.
+prints: Windows-1252, Greek letters and Symbol-font signs (`Ø ± ° × µ λ ≤ ≥` are fine). An unknown field, a wrong
+type, a negative tolerance or a surface the part does not have refuses the request (`SPEC_INVALID`, naming the
+field); a key that names no lens element, or a cemented group as a whole, is `SPEC_PART_UNKNOWN`.
 
 A production drawing needs: the outline and centre thickness tolerances, `4/` centering, and per surface `3/` form,
 `5/` imperfections, a radius tolerance for a curved surface and a coating where the Project coats it. Everything else
@@ -249,8 +249,8 @@ a first quotation.
 
 ### What is written
 
-- `<part number>.step`: the nominal solid in millimetres, in the part frame (+Z along the light, the front vertex at
-  the origin), with the part number as its product and the glass as its material. Planes, spheres, circular cylinders,
+- `<part number>.step`: the nominal solid in millimetres, in the part frame (+Z along the element's model axis from
+  S1, S1's vertex at the origin; the Project may mount it reversed), with the part number as its product and the glass as its material. Planes, spheres, circular cylinders,
   pure conics (as exact conic curves turned or swept) and axicons are exact; an asphere is a B-spline within
   `--max-deviation` (default 0.0001 mm) of the exact sag, stated in `geometry.approximations` with the largest
   deviation found. A surface's own edge inside the outline is a flat annulus out to the rim, as the engine models it.

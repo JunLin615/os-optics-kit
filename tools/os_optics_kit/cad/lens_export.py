@@ -2,7 +2,7 @@
 
 For every selected glass element the command writes, into a new output directory:
 
-* ``<stem>.step``: the nominal solid in millimetres (part frame: +Z along the light, front vertex at the origin), read
+* ``<stem>.step``: the nominal solid in millimetres (part frame: +Z along the element's model axis, S1 vertex at the origin), read
   back and checked before it is kept (one valid closed solid; centre thickness, outline and volume against the
   Project's geometry; approximated surfaces re-measured);
 * ``<stem>.pdf`` and ``<stem>.dxf``: the same dimensioned, toleranced drawing (printable and editable);
@@ -18,6 +18,7 @@ its problems and gets no files. Everything is built in memory first; nothing is 
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -30,9 +31,35 @@ EXIT_CODES = {"EXPORTED": 0, "QUOTATION_DRAFT": 2, "INCOMPLETE": 2, "NOTHING_EXP
 REPORT = "export.json"
 REPORT_SCHEMA = "os-optics-kit.lens-export"
 REPORT_SCHEMA_VERSION = 1
-#: Entries ``--overwrite`` replaces: the report and the part files.
+#: The entries an export can write: the report and the part files. ``--overwrite`` replaces only the entries this run
+#: writes and the files an earlier report in ``--out`` lists (``_replaced``), never another file of these types.
 PRODUCED = (REPORT, re.compile(r".+\.(step|pdf|dxf)", re.IGNORECASE))
 SUFFIXES = (".step", ".pdf", ".dxf")
+
+
+def _replaced(out: Path, writes: list[str]) -> list[str]:
+    """The entries ``--overwrite`` replaces: ``writes`` and the part files an earlier ``export.json`` in ``out``
+    lists. An entry to replace that is a directory is refused (``OUTPUT_EXISTS``): only files are replaced."""
+
+    names = list(writes)
+    try:
+        earlier = json.loads((out / REPORT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        earlier = None
+    if isinstance(earlier, dict) and earlier.get("schema") == REPORT_SCHEMA:
+        for element in earlier.get("elements") or []:
+            files = element.get("files") if isinstance(element, dict) else None
+            for entry in (files or {}).values() if isinstance(files, dict) else []:
+                name = entry.get("name") if isinstance(entry, dict) else None
+                if (isinstance(name, str) and name not in names and Path(name).name == name
+                        and PRODUCED[1].fullmatch(name)):
+                    names.append(name)
+    for name in names:
+        path = out / name
+        if path.is_dir() and not path.is_symlink():
+            raise wc.WorkflowError("OUTPUT_EXISTS", f"{path.as_posix()} is a directory; --overwrite replaces only "
+                                   "files: choose another --out", out=out.as_posix())
+    return names
 
 
 def _requested(values: list[str]) -> list[str]:
@@ -103,7 +130,7 @@ def _geometry(part: lm.LensPart, step: Any) -> dict[str, Any]:
     if part.material.maker:
         material["maker"] = part.material.maker
     facts: dict[str, Any] = {
-        "frame": "part: +Z along the light, front vertex at the origin, mm",
+        "frame": "part: +Z = the element's model axis (S1 to its last surface), S1 vertex at the origin, mm",
         "model_front_vertex_z_mm": part.model_vertex_z_mm,
         "outline": part.outline.as_dict(),
         "centre_thickness_mm": part.centre_thickness_text,
@@ -125,7 +152,7 @@ def export_lenses(args: Any) -> dict[str, Any]:
     source = Path(args.project)
     spec_path = None if args.spec is None else Path(args.spec)
     out = Path(args.out)
-    inputs = [source, spec_path]
+    inputs = [source, spec_path, None if args.catalog is None else Path(args.catalog)]
     wc.check_output(out, args.overwrite, PRODUCED, keep=inputs)
     _require_backends()
     max_deviation = lens_step.DEFAULT_MAX_DEVIATION_MM if args.max_deviation is None else float(args.max_deviation)
@@ -182,7 +209,13 @@ def export_lenses(args: Any) -> dict[str, Any]:
             entries[part.element_id] = entry
             continue
         tables = lens_spec.drawing_tables(part, pspec)
-        drawing = lens_drawing.build_drawing(part, pspec, tables, context)
+        try:
+            drawing = lens_drawing.build_drawing(part, pspec, tables, context)
+        except lens_drawing.DrawingDoesNotFit as exc:
+            entry.update(status=lm.UNSUPPORTED, geometry=geometry,
+                         problems=[{"code": exc.code, "message": str(exc), "details": {"layout": exc.problems}}])
+            entries[part.element_id] = entry
+            continue
         names = {"step": f"{stem}.step", "pdf": f"{stem}.pdf", "dxf": f"{stem}.dxf"}
         datas = {"step": step.data, "pdf": drawing.pdf, "dxf": drawing.dxf}
         for kind, name in names.items():
@@ -235,7 +268,8 @@ def export_lenses(args: Any) -> dict[str, Any]:
         "spec_parts_not_selected": not_selected,
     }
     writes = [*files, REPORT]
-    out_dir = wc.prepare_output(out, args.overwrite, PRODUCED, keep=inputs, writes=writes)
+    replaced = _replaced(out, writes) if args.overwrite and out.is_dir() else writes
+    out_dir = wc.prepare_output(out, args.overwrite, replaced, keep=inputs, writes=writes)
     for name, data in files.items():
         (out_dir / name).write_bytes(data)
     wc.write_text_atomic(out_dir / REPORT, wc.json_text(report))

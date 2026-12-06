@@ -28,7 +28,8 @@ or a thickness that is not positive somewhere, found by the Engine's solid check
 
 Refusals (``WorkflowError``, before anything is written): ``PROJECT_UNREADABLE``, ``PROJECT_INVALID``,
 ``CONFIGURATION_REQUIRED`` / ``CONFIGURATION_UNKNOWN``, ``CATALOG_UNAVAILABLE``, ``ELEMENT_NOT_FOUND`` (an ID naming
-nothing in the Project; the lens IDs are listed) and ``BAD_ARGUMENT`` (no ID given).
+nothing in the Project; the lens IDs are listed), ``ELEMENT_ID_AMBIGUOUS`` (a selected ID that two elements share, such
+as a component named ``D1:G1`` next to the cemented ``D1``) and ``BAD_ARGUMENT`` (no ID given).
 """
 
 from __future__ import annotations
@@ -216,6 +217,7 @@ class _Index:
         self.units: dict[str, list[str]] = {}       # unit id -> its member element ids
         self.cells: dict[str, str] = {}             # UNIT/cell id -> UNIT/member id
         self.glass: dict[str, tuple[_Element, int]] = {}
+        self.ambiguous: set[str] = set()            # IDs two elements would share (a component named ``D1:G1``)
         components: dict[str, dict] = {str(c.get("instance_id")): c for c in document.get("components") or []
                                        if isinstance(c, dict)}
         compiled = {e.instance_id: e for e in lowered.elements}
@@ -230,6 +232,10 @@ class _Index:
                                    _value(getattr(element.model, "model_kind", None)), component.get("optical_model_id")))
 
     def _add(self, element: _Element) -> None:
+        own = element.element_id
+        if (own in self.elements and self.elements[own] is not element) or (own in self.glass
+                                                                            and self.glass[own][0] is not element):
+            self.ambiguous.add(own)
         self.elements[element.element_id] = element
         model = element.model
         if element.model_kind != "SURFACE_SEQUENCE" or model is None:
@@ -240,6 +246,10 @@ class _Index:
         else:
             element.glass = [(f"{element.element_id}:G{n}", k) for n, k in enumerate(gaps, start=1)]
         for glass_id, k in element.glass:
+            other = self.elements.get(glass_id)
+            if (glass_id in self.glass and self.glass[glass_id][0] is not element) or (other is not None
+                                                                                       and other is not element):
+                self.ambiguous.add(glass_id)
             self.glass[glass_id] = (element, k)
 
     def _add_unit(self, unit_id: str, component: dict, element: Any) -> None:
@@ -563,6 +573,11 @@ def read_selection(source: Path, requested: Sequence[str], *, configuration: str
             unknown.append(rid)
         else:
             expanded.append((rid, ids))
+    clashes = sorted({i for rid, ids in expanded for i in (rid, *ids) if i in index.ambiguous})
+    if clashes:
+        raise wc.WorkflowError("ELEMENT_ID_AMBIGUOUS", f"the ID {', '.join(repr(c) for c in clashes)} names two "
+                               "elements of the Project (a component ID that is also a cemented glass ID UNIT:Gn or a "
+                               "member ID UNIT/MEMBER); rename the component to export it", ambiguous=clashes)
     if unknown:
         raise wc.WorkflowError("ELEMENT_NOT_FOUND", f"no element {', '.join(repr(u) for u in unknown)} in the Project; "
                                f"its lens elements are: {', '.join(sorted(lens_ids)) or 'none'}",

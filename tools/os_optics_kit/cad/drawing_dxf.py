@@ -48,6 +48,21 @@ def _decimals(text: str) -> int:
     return len(text.split(".", 1)[1]) if "." in text else 0
 
 
+def _plain(value: float, decimals: int) -> str:
+    """``value`` as a DIMENSION prints it with ``decimals`` decimals and trailing zeros suppressed (``DIMZIN`` 8)."""
+
+    text = f"{value:.{decimals}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return "0" if text in ("-0", "") else text
+
+
+def _plain_text(text: str) -> bool:
+    """Whether a decimal text has no trailing zeros after its point (``0.10`` has, ``0.1`` and ``10`` have not)."""
+
+    return "." not in text or not text.endswith("0")
+
+
 def _setup(doc: Any, scale: float) -> None:
     from . import lens_drawing as ld
 
@@ -152,14 +167,27 @@ def _dimension(msp: Any, view: View, annotation: Annotation, mapper: _Mapper) ->
         angle = 0.0
     override: dict[str, Any] = {"dimdec": annotation.decimals}
     tolerance = annotation.tolerance
+    # the measured text ``<>`` (it follows edits of the geometry) where the DIMENSION prints the drawing's own text;
+    # else that text itself, so the PDF and the DXF never differ (a half-way rounding, a tolerance's trailing zeros)
+    measured = abs(p2[1] - p1[1]) if annotation.direction == "V" else abs(p2[0] - p1[0])
+    same = _plain(measured, annotation.decimals) == annotation.nominal
     if tolerance is not None and tolerance.unit == "mm":
-        text = annotation.prefix + "<>"
-        override.update({"dimtol": 1, "dimtp": tolerance.plus, "dimtm": tolerance.minus,
+        override.update({"dimtp": tolerance.plus, "dimtm": tolerance.minus,
                          "dimtdec": max(_decimals(tolerance.plus_text), _decimals(tolerance.minus_text))})
+        exact = (_plain_text(tolerance.plus_text) and _plain_text(tolerance.minus_text)
+                 and (tolerance.symmetric or (tolerance.plus > 0.0 and tolerance.minus > 0.0)))
+        if same and exact:
+            text = annotation.prefix + "<>"
+            override["dimtol"] = 1
+        else:
+            limits = (f"±{tolerance.plus_text}" if tolerance.symmetric
+                      else f"\\S+{tolerance.plus_text}^ -{tolerance.minus_text};")
+            text = _dxf_text(annotation.prefix + annotation.nominal) + limits
+            override["dimtol"] = 0
     elif tolerance is not None:
         text = _dxf_text(annotation.text)
     else:
-        text = annotation.prefix + "<>"
+        text = annotation.prefix + ("<>" if same else _dxf_text(annotation.nominal))
     if annotation.reference:
         text = f"({text})"
     dim = msp.add_linear_dim(base=base, p1=p1, p2=p2, angle=angle, text=text, dimstyle=DIM_STYLE, override=override,

@@ -192,7 +192,7 @@ class LoadSpecTests(unittest.TestCase):
             ({"parts": {"L1": {"surfaces": {"S1": {"chamfer": "small"}}}}}, "parts.L1.surfaces.S1.chamfer"),
             ({"parts": {"L1": {"surfaces": {"S1": {"coating": "AR\nV"}}}}}, "parts.L1.surfaces.S1.coating"),
             ({"parts": {"L1": {"surfaces": {"S1": {"coating": "增透膜"}}}}}, "parts.L1.surfaces.S1.coating"),
-            ({"parts": {"L1": {"title": "lens ∞"}}}, "parts.L1.title"),
+            ({"parts": {"L1": {"title": "lens ☃"}}}, "parts.L1.title"),
             ({"parts": {"L1": {"title": "x" * 81}}}, "parts.L1.title"),
             ({"parts": {"L1": {"title": "  "}}}, "parts.L1.title"),
             ({"parts": {"L1": {"material": {"bubbles": "2/ 1;1"}}}}, "parts.L1.material.bubbles"),
@@ -389,7 +389,7 @@ class TableTests(unittest.TestCase):
         self.assertEqual(tables["missing"], [])
         notes = "\n".join(tables["notes"])
         self.assertIn("Dimensions in mm", notes)
-        self.assertIn("S1 (left) is met first", notes)
+        self.assertIn("numbered along the model axis: S1 (left)", notes)
         self.assertIn("S1: design model coating Visible AR R=0.5% (AR-VIS), ANTI_REFLECTION; design information", notes)
         self.assertNotIn("Material: the design model", notes)
         self.assert_printable(tables)
@@ -503,7 +503,8 @@ class TextHelperTests(unittest.TestCase):
 
     def test_printable(self):
         self.assertEqual(ls.printable("Ø±°×µλΩω€"), "Ø±°×µλΩω€")
-        self.assertEqual(ls.printable("a∞b\tc增"), "a?b?c?")
+        self.assertEqual(ls.printable("a☃b\tc增"), "a?b?c?")
+        self.assertEqual(ls.printable("≤≥≈∞ ά"), "≤≥≈∞ ?")  # exactly what the PDF prints
 
 
 @requires_engine

@@ -210,7 +210,8 @@ class StepTextTest(unittest.TestCase):
                  CYLINDRICAL.front: ("CYLINDRICAL_SURFACE", None),
                  CONICS["OBLATE"].front: ("SURFACE_OF_REVOLUTION", "ELLIPSE"),
                  CONICS["PARABOLA"].front: ("SURFACE_OF_REVOLUTION", "PARABOLA"),
-                 CONICS["HYPERBOLA"].front: ("SURFACE_OF_REVOLUTION", "HYPERBOLA"),
+                 CONICS["HYPERBOLA"].front: ("SURFACE_OF_REVOLUTION", "B_SPLINE_CURVE_WITH_KNOTS"),
+                 surface("S1", lm.FRONT, 0.0, 20.0, conic=-2.5, axis="X"): ("SURFACE_OF_LINEAR_EXTRUSION", "HYPERBOLA"),
                  surface("S1", lm.FRONT, 0.0, linear=0.1): ("CONICAL_SURFACE", None),
                  surface("S1", lm.FRONT, 0.0, 20.0, conic=-1.0, axis="X"): ("SURFACE_OF_LINEAR_EXTRUSION", "PARABOLA")}
         for s, expected in cases.items():
@@ -387,7 +388,9 @@ class ConicAndAsphereTest(unittest.TestCase):
                 s1 = result.check["surfaces"]["S1"]
                 self.assertEqual(s1["type"], "SURFACE_OF_REVOLUTION")
                 self.assertEqual(s1["curve"], "PARABOLA" if name == "PARABOLA" else
-                                 "HYPERBOLA" if name == "HYPERBOLA" else "ELLIPSE")
+                                 "B_SPLINE_CURVE_WITH_KNOTS" if name == "HYPERBOLA" else "ELLIPSE")
+                if name == "HYPERBOLA":  # exact as a rational B-spline: no turned HYPERBOLA entity in the file
+                    self.assertNotIn("HYPERBOLA(", result.data.decode("ascii"))
                 self.assertLess(s1["max_deviation_mm"], 1e-9)
                 self.assertLess(max(self.sag_errors(part, result)), 1e-9)
 

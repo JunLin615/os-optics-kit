@@ -4,7 +4,7 @@
 origin lower left, y up) with its frame, a title block, the ISO 10110 table, the asphere tables, the general notes and,
 for a quotation draft, a "missing production data" box and a watermark; and one or two section views of the part
 (its XZ meridian plane, and YZ for a part that is not rotationally symmetric). A view holds the part's geometry in the
-part frame (u = z along the light, v = the transverse coordinate, mm at true size) with a uniform ISO scale chosen
+part frame (u = z along the model axis, v = the transverse coordinate, mm at true size) with a uniform ISO scale chosen
 to fit, and its annotations: linear dimensions (outline diameter or widths with their tolerance, centre thickness
 with its tolerance, clear aperture ``Øe`` and own-edge diameters per surface, the edge thickness as a reference
 ``(...)``) and leaders (each surface's radius ``S1  R 50 CX``, protective chamfers). ``build_drawing`` writes the model
@@ -995,6 +995,16 @@ def _fits(box: Box, region: Box) -> bool:
     return box[0] >= region[0] and box[1] >= region[1] and box[2] <= region[2] and box[3] <= region[3]
 
 
+class DrawingDoesNotFit(ValueError):
+    """The part's drawing cannot be laid out legibly on one A3 sheet (``problems``: what stays illegible)."""
+
+    code = "DRAWING_DOES_NOT_FIT"
+
+    def __init__(self, message: str, problems: list[str]) -> None:
+        super().__init__(message)
+        self.problems = problems
+
+
 def layout(part: LensPart, spec: PartSpec, tables: dict, context: DrawingContext) -> Sheet:
     """The drawing model of a part: the sheet, the views at the largest ISO scale whose views fit with no overlapping
     annotations, the tables and the title block.
@@ -1044,7 +1054,8 @@ def layout(part: LensPart, spec: PartSpec, tables: dict, context: DrawingContext
             break
     if chosen is None:
         if fallback is None:
-            raise ValueError(f"the part {part.element_id} does not fit an A3 sheet at any scale down to 1:50")
+            raise DrawingDoesNotFit(f"the part {part.element_id} does not fit an A3 sheet at any scale down to 1:50",
+                                    [])
         chosen = fallback
     scale, views, extra, regions = chosen
     items = _frame() + extra
@@ -1248,10 +1259,15 @@ def layout_problems(sheet: Sheet) -> list[str]:
 
 
 def build_drawing(part: LensPart, spec: PartSpec, tables: dict, context: DrawingContext) -> Drawing:
-    """The part's drawing: the model laid out once, written as PDF and DXF."""
+    """The part's drawing: the model laid out once, written as PDF and DXF. ``DrawingDoesNotFit`` when no layout is
+    legible (``layout_problems``): an illegible sheet is never written."""
 
     from . import drawing_dxf
 
     sheet = layout(part, spec, tables, context)
+    problems = layout_problems(sheet)
+    if problems:
+        raise DrawingDoesNotFit(f"the drawing of {part.element_id} is not legible on one A3 sheet (shorten the spec's "
+                                f"notes or texts): " + "; ".join(problems[:5]), problems)
     return Drawing(pdf=pdf.render(sheet), dxf=drawing_dxf.render(sheet), callouts=sheet.callouts, sheet=SHEET_NAME,
                    scale=sheet.scale_text)

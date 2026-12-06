@@ -1,7 +1,7 @@
 """The STEP solid of a lens part (``os-optics-kit cad export``) and its read-back check, through Open CASCADE.
 
 ``build_step`` turns a ``lens_model.LensPart`` into a millimetre AP214 STEP file of its nominal solid, in the part frame
-(+Z along the light, front vertex at the origin), and checks the file it wrote by reading it back.
+(+Z along the element's model axis, S1 vertex at the origin), and checks the file it wrote by reading it back.
 
 Construction:
 
@@ -14,7 +14,8 @@ Construction:
 
 Each profile is exact where Open CASCADE has the curve: a plane is a line (``PLANE``), a sphere or a circular cylinder a
 circle with the stated centre and radius (``SPHERICAL_SURFACE``, ``CYLINDRICAL_SURFACE``), a pure conic an ellipse,
-parabola or hyperbola (``SURFACE_OF_REVOLUTION`` / ``SURFACE_OF_LINEAR_EXTRUSION`` of that curve) and a pure axicon a
+parabola or hyperbola (``SURFACE_OF_REVOLUTION`` / ``SURFACE_OF_LINEAR_EXTRUSION`` of that curve; a turned hyperbola is
+written as its exact rational quadratic B-spline, which Open CASCADE 7.x readers rebuild correctly) and a pure axicon a
 line (``CONICAL_SURFACE``). Anything else (aspheric or linear terms on a curved base) is a cubic B-spline interpolating
 the exact sag; its distance from the exact sag along the axis is measured by sampling every knot span densely and must
 not exceed ``max_deviation_mm`` (the points are doubled until it does not; ``SURFACE_APPROXIMATION_EXCEEDS_LIMIT``
@@ -570,7 +571,13 @@ def _curve_edges(surface: lm.LensSurface, plane: _Plane, t0: float, t1: float, m
                                        plane.point(t1, vz + _profile(surface, t1))).Edge()
         return [edge]
     if kind == "CONIC":
-        curve, _ = _conic_curve(surface, plane, t0, t1)
+        curve, name = _conic_curve(surface, plane, t0, t1)
+        if name == "HYPERBOLA" and surface.rotational:
+            # the same arc as its exact rational quadratic B-spline: Open CASCADE 7.x readers (FreeCAD 1.0, gmsh) drop
+            # or corrupt a turned HYPERBOLA (a swept one reads well)
+            from OCP.GeomConvert import GeomConvert
+
+            curve = GeomConvert.CurveToBSplineCurve_s(curve)
         return [BRepBuilderAPI_MakeEdge(curve).Edge()]
     curve, worst, samples = _bspline(surface, plane, t0, t1, max_deviation_mm)
     method = "BSPLINE_MERIDIAN" if surface.rotational else "BSPLINE_EXTRUSION"
@@ -595,6 +602,8 @@ def expected_types(surface: lm.LensSurface) -> tuple[str, str | None]:
     swept = "SURFACE_OF_REVOLUTION" if surface.rotational else "SURFACE_OF_LINEAR_EXTRUSION"
     if kind == "CONIC":
         m = 1.0 + surface.conic
+        if m < 0.0 and surface.rotational:  # the exact rational B-spline of the hyperbola (``_curve_edges``)
+            return swept, "B_SPLINE_CURVE_WITH_KNOTS"
         return swept, "PARABOLA" if m == 0.0 else ("ELLIPSE" if m > 0.0 else "HYPERBOLA")
     return swept, "B_SPLINE_CURVE_WITH_KNOTS"
 
@@ -876,12 +885,18 @@ def _on_rim(outline: lm.Outline, x: float, y: float) -> bool:
 
 
 def _deviation(surface: lm.LensSurface, points: Sequence[tuple[float, float, float]]) -> float:
+    """The largest distance of ``points`` from the surface, along its normal to first order (the axial distance times
+    the cosine of the slope): where the profile turns vertical (a hemisphere's rim) a sub-nanometre radial offset is
+    no large axial one."""
+
     worst = 0.0
     for x, y, z in points:
         exact = surface.z(x, y)
         if exact is None:
             return math.inf
-        worst = max(worst, abs(z - exact))
+        dr, dz = _slope(surface, surface.rho(x, y))
+        length = math.hypot(dr, dz)
+        worst = max(worst, abs(z - exact) * (abs(dr) / length if length > 0.0 else 1.0))
     return worst
 
 
@@ -1083,6 +1098,7 @@ class _Rays:
     def __init__(self, solid: Any):
         from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 
+        self.solid = solid
         self.intersector = IntCurvesFace_ShapeIntersector()
         self.intersector.Load(solid, 1e-9)
 
@@ -1106,8 +1122,30 @@ class _Rays:
 
         heights = self.hits(x, y)
         if not heights or len(heights) % 2:
+            # the classifying intersector can miss a B-spline face at grazing incidence near the rim: ask the
+            # face-by-face intersector before calling the line odd
+            heights = self.hits_by_face(x, y)
+        if not heights or len(heights) % 2:
             return None
         return sum(b - a for a, b in zip(heights[::2], heights[1::2]))
+
+    def hits_by_face(self, x: float, y: float) -> list[float]:
+        """``hits`` by ``BRepIntCurveSurface_Inter`` (every face's surface, restricted to the face)."""
+
+        from OCP.BRepIntCurveSurface import BRepIntCurveSurface_Inter
+        from OCP.gp import gp_Lin, gp_Pnt
+
+        inter = BRepIntCurveSurface_Inter()
+        inter.Init(self.solid, gp_Lin(gp_Pnt(x, y, 0.0), _dir((0.0, 0.0, 1.0))), 1e-9)
+        found: list[float] = []
+        while inter.More():
+            found.append(inter.Pnt().Z())
+            inter.Next()
+        merged: list[float] = []
+        for z in sorted(found):
+            if not merged or z - merged[-1] > 1e-9:
+                merged.append(z)
+        return merged
 
 
 def quadrature_nodes(part: lm.LensPart) -> list[tuple[float, float, float]]:

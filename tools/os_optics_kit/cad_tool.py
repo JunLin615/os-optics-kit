@@ -35,6 +35,7 @@ element whose geometry cannot be exported is ``UNSUPPORTED`` with its problems a
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
 
 from . import workflow_common as wc
@@ -72,7 +73,7 @@ def _positive(text: str) -> float:
         value = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"a positive number, got {text!r}") from None
-    if not value > 0.0:
+    if not (value > 0.0 and math.isfinite(value)):
         raise argparse.ArgumentTypeError(f"a positive number, got {text!r}")
     return value
 

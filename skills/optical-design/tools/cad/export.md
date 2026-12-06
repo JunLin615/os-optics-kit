@@ -30,7 +30,7 @@ coating where the model coats. Anything missing: `QUOTATION_DRAFT`, drawing mark
   Zernike/XY/biconic/toroid surface, shaped clear aperture, reflecting surface, GRIN or birefringent glass,
   rectangular own edge.
 - Overall: `EXPORTED` exit 0; `QUOTATION_DRAFT`, `INCOMPLETE`, `NOTHING_EXPORTED` exit 2; refusal exit 4.
-- STEP: part frame (+Z = light, front vertex at origin); planes, spheres, cylinders, pure conics, axicons exact;
+- STEP: part frame (+Z = model axis from S1, S1 vertex at origin); planes, spheres, cylinders, pure conics, axicons exact;
   aspheres as B-splines within `--max-deviation` (default 0.0001 mm, `geometry.approximations`). Read back before
   writing: `geometry.step_check`. No chamfers in the solid.
 - Drawing callouts: `drawing.callouts` (feature, text, value, tolerance); values keep the model's digits, rounded
