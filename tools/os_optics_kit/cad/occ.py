@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+import itertools
 import math
 from pathlib import Path
 import platform
@@ -42,6 +43,20 @@ SEWING_FLOOR_MM = 1e-6
 FUZZY_MM = 1e-5
 #: mesh vertices closer than this are one vertex (mm)
 WELD_MM = 1e-6
+#: A Boolean fusion that completes with a valid B-Rep can still be wrong (an inside-out fragment, a body or a prong of
+#: one left out, material where no body is). ``_union_problem`` checks it against its bodies: each solid's volume is
+#: positive; the total lies between the largest body's volume and the bodies' sum, within this share of the sum; and
+#: points just inside and just outside each body are classified against the union.
+UNION_VOLUME_TOLERANCE = 1e-3
+#: the probes of a body: one point inside and one outside each of up to this many of its faces (every k-th face when it
+#: has more) ...
+UNION_PROBE_FACES = 256
+#: ... at this share of the body's box diagonal from the face (not less than ``UNION_PROBE_FLOOR_MM``; a point that the
+#: body does not classify as inside or outside is tried at a hundredth of that, then left out) ...
+UNION_PROBE_DEPTH = 1e-3
+UNION_PROBE_FLOOR_MM = 10 * FUZZY_MM
+#: ... and the points of an n x n x n lattice over its box that lie inside it
+UNION_PROBE_LATTICE = 4
 
 _IGES_UNITS = {1: ("in", 25.4), 2: ("mm", 1.0), 4: ("ft", 304.8), 5: ("mi", 1609344.0), 6: ("m", 1000.0),
                7: ("km", 1e6), 8: ("mil", 0.0254), 9: ("um", 0.001), 10: ("cm", 10.0), 11: ("uin", 2.54e-5)}
@@ -1240,6 +1255,9 @@ def union(bodies: Sequence[model.Body]) -> tuple[list[tuple[Any, tuple[str, ...]
         if fused is None:
             return None, why
         solids = _explore(fused, TopAbs_SOLID)
+        problem = _union_problem(bodies, solids)
+        if problem:
+            return None, f"the Boolean fusion completed but its result is not the bodies' union: {problem}"
         holds: list[list[str]] = [[] for _ in solids]
         for body in bodies:
             holds[_holder(body, solids)].append(body.body_id)
@@ -1247,6 +1265,94 @@ def union(bodies: Sequence[model.Body]) -> tuple[list[tuple[Any, tuple[str, ...]
             if not holds[k]:  # (a solid around no body's inner point: the bodies it came from are the nearest)
                 holds[k] = [min(bodies, key=lambda body: _gap(body.handle, solid)).body_id]
     return [(solid, tuple(ids)) for solid, ids in zip(solids, holds)], ""
+
+
+class _Classifier:
+    """Whether points are inside a solid (``BRepClass3d_SolidClassifier`` loaded once), with the solid's box."""
+
+    def __init__(self, shape) -> None:
+        from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+
+        self.low, self.high = _box(shape)
+        self.classifier = BRepClass3d_SolidClassifier(shape)
+
+    def state(self, point: Sequence[float]) -> str:
+        """``"IN"``, ``"OUT"`` or ``"ON"`` (within ``WELD_MM`` of the boundary; ``"UNKNOWN"`` when undecided)."""
+        from OCP.TopAbs import TopAbs_IN, TopAbs_ON, TopAbs_OUT
+        from OCP.gp import gp_Pnt
+
+        if any(not lo - WELD_MM <= x <= hi + WELD_MM for x, lo, hi in zip(point, self.low, self.high)):
+            return "OUT"
+        self.classifier.Perform(gp_Pnt(*map(float, point)), WELD_MM)
+        state = self.classifier.State()
+        return {TopAbs_IN: "IN", TopAbs_OUT: "OUT", TopAbs_ON: "ON"}.get(state, "UNKNOWN")
+
+
+def _probes(body: model.Body, own: _Classifier) -> tuple[list[model.Vec3], list[model.Vec3]]:
+    """Points just inside and just outside the body (``UNION_PROBE_FACES``, ``UNION_PROBE_LATTICE``), each confirmed by
+    classifying it against the body itself."""
+    low, high = body.box
+    depth = max(UNION_PROBE_DEPTH * math.dist(low, high), UNION_PROBE_FLOOR_MM)
+    inside: list[model.Vec3] = []
+    outside: list[model.Vec3] = []
+    stride = max(1, math.ceil(len(body.faces) / UNION_PROBE_FACES))
+    for face in body.faces[::stride]:
+        for side, found, want in ((-1.0, inside, "IN"), (1.0, outside, "OUT")):
+            for step in (depth, depth / 100.0):
+                point = _add(face.sample_point, _scale(face.sample_normal, side * step))
+                if own.state(point) == want:
+                    found.append(point)
+                    break
+    n = UNION_PROBE_LATTICE
+    for i, j, k in itertools.product(range(n), repeat=3):
+        x, y, z = (lo + (c + 0.5) * (hi - lo) / n for c, lo, hi in zip((i, j, k), low, high))
+        if own.state((x, y, z)) == "IN":
+            inside.append((x, y, z))
+    return inside, outside
+
+
+def _union_problem(bodies: Sequence[model.Body], solids: list) -> str:
+    """What is wrong with ``solids`` as the union of ``bodies`` (``""``: nothing found): a solid inside out or empty, a
+    total volume below the largest body's or above the bodies' sum (``UNION_VOLUME_TOLERANCE``), a point inside a body
+    outside every solid (a body, or part of one, left out), or a point outside every body inside a solid (material
+    added). The probes are ``_probes``: a lost or added piece is found when it holds one of them; one smaller than the
+    probes' spacing may go unseen, but not unless the rest of the union is right."""
+    if not solids:
+        return "it holds no solid"
+    volumes = [_volume(solid)[0] for solid in solids]
+    for k, value in enumerate(volumes):
+        if not value > 0.0:
+            return (f"solid {k + 1} of {len(solids)} is inside out or empty (volume {value:.4g} mm^3), a fragment of the "
+                    "bodies rather than their union")
+    total, largest = sum(volumes), max(bodies, key=lambda body: body.volume_mm3)
+    whole = sum(body.volume_mm3 for body in bodies)
+    slack = UNION_VOLUME_TOLERANCE * whole
+    if total < largest.volume_mm3 - slack:
+        return (f"its volume, {total:.6g} mm^3, is less than that of body {largest.body_id} alone "
+                f"({largest.volume_mm3:.6g} mm^3)")
+    if total > whole + slack:
+        return f"its volume, {total:.6g} mm^3, is more than the bodies' sum ({whole:.6g} mm^3)"
+    parts = [_Classifier(solid) for solid in solids]
+    own = {body.body_id: _Classifier(body.handle) for body in bodies}
+    for body in bodies:
+        inside, outside = _probes(body, own[body.body_id])
+        if not inside:
+            return f"no point inside body {body.body_id} could be found to check that the union holds it"
+        for point in inside:
+            if not any(part.state(point) in ("IN", "ON") for part in parts):
+                return (f"the point ({_coordinates(point)}) mm inside body {body.body_id} is outside the union: the "
+                        f"fusion left out body {body.body_id} or part of it")
+        for point in outside:
+            if any(other.state(point) in ("IN", "ON") for other in own.values()):
+                continue  # in another body: the union holds it
+            if any(part.state(point) == "IN" for part in parts):
+                return (f"the point ({_coordinates(point)}) mm outside every body (beside body {body.body_id}) is inside "
+                        "the union: the fusion added material")
+    return ""
+
+
+def _coordinates(point: Sequence[float]) -> str:
+    return ", ".join(f"{x:.6g}" for x in point)
 
 
 def _holder(body: model.Body, solids: list) -> int:

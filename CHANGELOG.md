@@ -7,6 +7,12 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- `cad import` no longer reports mechanical bodies imported when a Boolean fusion returned something else
+  (os-optics#92): Open CASCADE fused a vendor mount's four touching or overlapping bodies into one inside-out fragment
+  of a screw, and light passed through the mount's wall. The union is now checked against its bodies (solid and total
+  volumes, points just inside and outside each body); a wrong union is not used: the bodies are meshed on their own and
+  those that overlap are fused again by themselves. The facets of every solid must also enclose the volume of the
+  bodies they name.
 - `os-optics-kit cad inspect|import FILE` imports STEP, IGES and STL parts into a Project or onto a bench (os-optics#92).
   A lens, cylindrical lens, axicon, window, prism or mirror becomes its exact analytic surfaces (planes, spheres,
   cylinders, cones, tori; an asphere only when fitted with `--fit-aspheres`) with the material you name; mounts and other

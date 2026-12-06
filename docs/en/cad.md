@@ -116,7 +116,16 @@ model reaches past the rim; an overlap refused there says it may be the model's 
 
 Mechanics are tessellated at `--deflection MM` (default 0.05 mm, the largest distance of a facet from the CAD
 face; made coarser when the facets exceed the engine's limits, stated in the report). Touching or overlapping solids
-are fused into one first. The model states its `max_chord_deviation_mm`. An STL file states no accuracy: give
+are fused into one first. A fusion can complete and still be wrong (an inside-out fragment, a body or a prong of one
+left out, material where no body is), so its result is checked against the bodies before it stands for them: each
+solid's volume is positive, the total lies between the largest body's volume and the bodies' sum (0.1% of the sum),
+and points 0.1% of each body's box diagonal inside and outside one face in each of up to 256 faces, and on a 4 x 4 x 4
+lattice inside the body, fall inside and outside the union. A feature smaller than the spacing of those points can
+go unseen. When the check fails the bodies are meshed on their own, the report says why, and the bodies that then
+overlap are fused again by themselves (checked the same way); a body that still overlaps another beyond the facets'
+deviations is refused (`MECHANICS_OVERLAP`). The facets of every solid must enclose the volume of the bodies they name,
+within twice the chord deviation times their area; otherwise the bodies are meshed on their own or refused
+(`MECHANICS_NOT_SOLID`). The model states its `max_chord_deviation_mm`. An STL file states no accuracy: give
 `--chord-deviation MM` (the export tolerance) or `--facets exact` for a polyhedral part whose facets are its faces.
 
 ### Add the parts to a bench
