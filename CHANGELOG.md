@@ -7,6 +7,30 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- `os-optics-kit dfx` screens a Project for manufacture, assembly and test (DFM, DFA, DFT) against a capability
+  profile (#81). It is opt-in and read-only: nothing else in the kit runs it. `dfx check SOURCE` (a Project, a saved
+  run with `--project`, or an assembly plan directory) selects any combination of families with `--family`, rules
+  with `--rule`/`--skip`, lenses with `--lens`, and takes requested tolerances from `--requirements` (schema
+  `os-optics-kit.dfx-requirements`) or a `cad export` `--spec`; fringe and ISO 10110 texts are carried, never
+  interpreted. DFM measures thicknesses, aspect ratio, aperture margins, and per surface over its clear and machined
+  domains slope, concave local radius, vertex radius ratio, departure from the vertex-and-rim sphere, departure slope
+  and inflections (planes, spheres, conics, even aspheres). These facts and the glass thicknesses are certified by
+  outward-rounded interval branch and bound: EXACT when the bound meets the attained value, else BOUNDED, and a
+  bounded value decides a limit only when the whole interval does. DFA counts the Engine's optical-solid findings and an assembly plan's recorded findings by category,
+  and every plan finding of Engine severity ERROR (`DFA.PLAN_ERRORS`, HARD). DFT counts the form test methods whose
+  envelope reaches each surface in one real setup (for example one transmission sphere and its R-number band), with
+  departure limits compared under the reference sphere their source states, and the ratio T/(2U) against a qualified
+  expanded uncertainty bound to the surfaces it applies to (`applies_to`, `subjects`). A limit is compared only with a
+  request of the same definition (slope-error window, irregularity or total form PV, clear-aperture domain, round
+  element); otherwise the row is NOT_EVALUATED. Each row states its
+  outcome (PASS, ADVISORY, MANUAL_REVIEW, FAIL, NOT_EVALUATED with a reason, NOT_APPLICABLE), the limit row and its
+  sources; nothing missing is PASS. `dfx.json`, `dfx.md` and `dfx.csv` are written and the command exits 0 unless
+  `--fail-on` trips. The bundled profile `public-screening` holds published typical capabilities and stated
+  assumptions, not supplier approved and with no expanded uncertainty; `dfx profile export|import|validate|show`
+  and `--overlay` (`USER_DEFINED`, `SUPPLIER_STATED`) let you edit the limits as CSV tables. `dfx metrics` and
+  `dfx rules list|show|validate` describe the catalog. The skill page is `tools/dfx.md` (profile editing:
+  `tools/dfx/profile.md`); the guide is `docs/en/dfx.md` and `docs/zh-CN/dfx.md`, with a worked example under
+  `docs/examples/dfx/`.
 - `os-optics-kit cad export PROJECT --lens ID ... --out DIR [--spec SPEC.json]` exports custom lens elements for
   quotation and production (#114). Each selected glass element (`L1`, `UNIT/L4`, `D1:G2` for one glass of a cemented
   group; a unit or cemented lens id selects all of its glasses) gets its own millimetre STEP solid and one dimensioned,

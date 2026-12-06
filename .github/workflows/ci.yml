@@ -221,6 +221,14 @@ jobs:
             echo "::error::the installed commands.md does not route to tools/tolerance.md"
             exit 1
           fi
+          # the packaged DFX profile lists and validates without the Engine (each substitution fails the step on its
+          # own exit code; the pipe's status is that of the python check)
+          rules="$("$kit" dfx rules list)"
+          echo "$rules" | "$RUNNER_TEMP/smoke/bin/python" -c \
+            "import json, sys; raise SystemExit(not json.load(sys.stdin)['rules'])"
+          profile="$("$RUNNER_TEMP/smoke/bin/python" -c \
+            "from importlib.resources import files; print(files('os_optics_kit.dfx') / 'data' / 'public-screening.json')")"
+          "$kit" dfx profile validate "$profile"
           if "$RUNNER_TEMP/smoke/bin/python" -c "import os_optics" 2>/dev/null; then
             echo "::error::os-optics was installed by a --no-deps install"
             exit 1

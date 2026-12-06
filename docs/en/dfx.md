@@ -1,0 +1,362 @@
+# DFX screening
+
+[os-optics-kit](../../README.md) · English · [简体中文](../zh-CN/dfx.md)
+
+`os-optics-kit dfx` screens a Project for manufacture (DFM), assembly (DFA) and test (DFT). It compares measured
+facts of the design (a lens element's thicknesses, a surface's slope and aspheric departure, the optical bodies'
+overlaps, an assembly plan's findings, the form test methods that reach a surface) with the limit rows of a
+capability profile, and writes one row per rule and subject with the measured value, the limit that applied, its
+policy and its sources.
+
+It is opt-in and read-only: nothing else in the kit runs it, and it never modifies its inputs. The bundled profile
+holds published typical capabilities and stated assumptions, so a report is a screening against stated limits, not
+a supplier's approval. Prices, quotes, lead times, supplier commitments and yield are out of scope.
+
+## Install and entry points
+
+`python -m pip install os-optics-kit` installs the command. `dfx check` needs the Engine `os-optics` (installed with
+the kit); `dfx --help`, `dfx metrics`, `dfx rules ...` and `dfx profile ...` do not import it.
+
+```text
+os-optics-kit dfx check SOURCE [--family dfm,dfa,dft|all] [--rule ID] [--skip ID] [--lens ID]
+                            [--plan PLAN_DIR] [--requirements REQ.json] [--spec SPEC.json]
+                            [--profile NAME|FILE|DIR] [--overlay FILE|DIR] [--process ID]
+                            [--out DIR] [--overwrite] [--fail-on none|warning|unknown|fail]
+os-optics-kit dfx rules list [--family F] | rules show RULE_ID | rules validate PACK.json|DIR
+os-optics-kit dfx profile validate NAME|FILE|DIR [--base NAME|FILE]
+os-optics-kit dfx profile show [--format json|md] [--out FILE]
+os-optics-kit dfx profile export --out DIR | profile import DIR --out PROFILE.json
+os-optics-kit dfx metrics
+```
+
+```bash
+os-optics-kit dfx --help
+os-optics-kit dfx metrics
+os-optics-kit dfx rules list --family dft
+os-optics-kit dfx rules show DFT.FORM_TUR.MIN
+```
+
+`metrics` lists every metric with its unit, definition, conventions and the context attributes a limit can be
+scoped by; `rules list` every rule with its metric, comparator, number of limit rows and policies; `rules show` one
+rule with its metric definition, limit rows and sources.
+
+## Check a design
+
+`SOURCE` is one of:
+
+- a Project JSON;
+- a saved run directory: alone, the checker checks the run's Project; with `--project P.json` it checks `P.json` and
+  records the run's freshness against it (`inputs.run.freshness`);
+- an assembly plan directory (`os-optics assembly plan`): the Project of its head revision, or `--plan-revision N`;
+  the DFA family then uses that plan.
+
+| Option | Meaning |
+| --- | --- |
+| `--family dfm,dfa,dft\|all` | the families to check, alone or combined (default all); repeatable or comma-separated |
+| `--rule ID`, `--skip ID` | check only these rules, or leave these out |
+| `--lens ID` | only these glass elements (`L1`, `UNIT/L4`, `D1:G2`); default every lens of the Project |
+| `--plan PLAN_DIR` | an assembly plan of this Project for DFA (`--plan-revision N`, default the head) |
+| `--requirements REQ.json` | tolerances per part and surface ([Requirements](#requirements)) |
+| `--spec SPEC.json` | the lens spec of `cad export`: its numeric tolerances are used, its ISO 10110 code texts carried |
+| `--profile NAME\|FILE\|DIR` | the base profile: `public-screening` (default), a profile JSON or a table directory |
+| `--overlay FILE\|DIR` | an overlay layered on the base; repeatable, later ones win (`--rules PACK.json` is the same) |
+| `--process ID` | one declared process forced on every measurement (default: by surface shape) |
+| `--out DIR` | the report directory (default `./dfx`), new or empty; `--overwrite` replaces an earlier report |
+| `--fail-on none\|warning\|unknown\|fail` | exit 1 when the worst selected status reaches this level (default `none`; `error` is `fail`) |
+
+`--configuration ID` selects one configuration of a Project that has several; `--catalog FILE` names the public
+optical catalog for catalog parts (default the local catalog store); `--select family:F|rule:ID` is another way to
+select.
+
+```bash
+os-optics project run docs/examples/dfx/project.json --out-dir run
+os-optics-kit dfx check run --project docs/examples/dfx/project.json --family dfm --out dfx-run
+os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.INFLECTION.MAX \
+  --fail-on warning --out dfx-gate
+```
+
+## Read the report
+
+`dfx.json`, `dfx.md` and `dfx.csv` are written in `--out` whatever the outcome. Stdout is a compact JSON summary
+(`worst_status`, `counts`, `families`, `profile`, `gate`).
+
+- `summary.status`: the worst status of the selected families; `summary.by_family`: each family's status and counts.
+- `rows[]`: `rule_id`, `family`, `subject.id` (`L1`, `L1/S2`, `L1/S2@CLEAR`, `L1+L2`, `plan:r0002/mnt-1`),
+  `metric` (`value`, `state`, `unit`, `location`, `lower`/`upper` of an interval), `limit` (`limit_id`, `value`,
+  `comparator`, `scope`, `policy`, `basis`, `source_refs`, `assumption`), `outcome`, `status`, `reason`, `message`,
+  `details`.
+- `coverage`: per rule its `state` (`EVALUATED`, `FAMILY_NOT_SELECTED`, `NOT_SELECTED`, `SKIPPED`,
+  `DISABLED_BY_PROFILE`, `NO_MEASUREMENTS`) and `disabled_subjects`; `metrics_without_rules`.
+- `profile` (its layers with their hashes and the effective digest), `inputs` (sources with SHA-256), `sources`,
+  `notices`.
+
+| Outcome | Status | When |
+| --- | --- | --- |
+| `PASS` | `PASS` | the measurement meets the limit |
+| `ADVISORY` | `WARNING` | it does not, under an `ADVISORY` policy |
+| `MANUAL_REVIEW` | `UNKNOWN` | it does not, under a `MANUAL` policy: a person decides |
+| `FAIL` | `FAIL` | it does not, under a `HARD` policy |
+| `NOT_EVALUATED` | `UNKNOWN` (`OUT_OF_MODEL_SCOPE` for geometry outside the model) | no decision; `reason` says why: no data (`NO_QUALIFIED_UNCERTAINTY`, `UNCERTAINTY_NOT_APPLICABLE`, `UNCERTAINTY_APPLICABILITY_UNKNOWN`, `UNCERTAINTY_UNBOUND`, `NO_ASSEMBLY_PLAN`, `UNINTERPRETED_DECLARATION`), no limit in scope (`NO_LIMIT_IN_SCOPE`, `SCOPE_ATTRIBUTE_UNKNOWN`), outside the model, an unresolved boundary (`BOUNDARY_UNRESOLVED`) |
+| `NOT_APPLICABLE` | `NOT_APPLICABLE` | the rule does not concern the subject (an asphere rule on a sphere, no requirement stated) |
+
+Nothing missing is ever reported as `PASS`. An interval value passes only when every value in it meets the limit.
+A subject whose limit row is `DISABLED` gives no row; the rule's coverage lists it. A family that is not selected
+appears in coverage only, and the rows of the selected families do not depend on it.
+
+Exit codes: 0 whenever a report is written; 1 only through `--fail-on`; 4 a refused request (an unknown family,
+rule or process, an invalid profile or requirements file, `OUTPUT_EXISTS`), with `{"error": {...}}` on stderr and
+nothing written.
+
+## What is measured
+
+### DFM: lens elements and surfaces
+
+Per glass element: centre thickness, edge thickness (at the outline), edge thickness of the oversize blank (the
+outline radius + 0.5 mm, a blank 1 mm larger before final edging), minimum thickness anywhere, and outline
+diameter over centre thickness. Per surface: clear-aperture margin and clear over physical diameter. Per surface and
+domain, `CLEAR` (the clear aperture) and `MACHINED` (to the surface's own edge, else the outline): largest slope
+angle, smallest concave local radius, vertex radius over domain diameter, largest aspheric departure and departure
+slope, number of inflections. Requested tolerances from `--requirements` or `--spec` are screened against typical
+capabilities: centre thickness, outline, radius, form PV and slope error.
+
+- Surfaces: `PLANE`, `SPHERE`, `CONIC`, `EVEN_ASPHERE`. Derivatives are analytic.
+- Departure is measured from the `VERTEX_AND_RIM` reference sphere: the sphere through the vertex and the profile
+  point at the domain's rim (no tilt); it is zero at both. Planes and spheres have none (`NOT_APPLICABLE`). A
+  surface deeper than its domain radius has no such sphere: departure is `UNRESOLVED`
+  (`REFERENCE_BEYOND_HEMISPHERE`).
+- A surface's form is `CONVEX`, `CONCAVE`, `PLANO` or `MIXED` (local curvatures of both signs, e.g. a gullwing).
+- A local curvature is signed convex-positive: positive when its centre of curvature lies inside the glass. The
+  concave radius is taken where the surface is concave seen from the air side, tangential or sagittal.
+- Surface facts are certified, not just sampled. Each largest or smallest value (slope, local radius, departure,
+  departure slope, sag range) starts from 257 samples refined by golden-section search. A branch-and-bound search
+  then bounds it with outward-rounded interval arithmetic on the analytic profile and its derivatives. The value is
+  `EXACT` when the certified bound meets the attained value to rounding level. Otherwise the row is `BOUNDED`
+  between the attained value and the certified bound (`NOT_TIGHT`), and a limit inside that interval is not
+  decided. A narrow feature between two samples can therefore not pass unseen.
+- Inflections are certified sign changes of the tangential curvature: each listed radius holds exactly one. If a
+  stretch of the profile cannot be decided, the count is `BOUNDED` [proven, upper] (`INFLECTION_UNDECIDED`), and a
+  limit of 0 passes only when the upper bound is 0. A form whose curvature sign cannot be decided leaves
+  `surface_form` out of the context and the concave radius `UNRESOLVED` (`CURVATURE_SIGN_UNDECIDED`).
+- Edge and minimum thickness are certified the same way. A sampled search seeds a branch-and-bound search over
+  interval enclosures of both profiles: along the radius for a rotationally symmetric part, split at the own-edge
+  radii; in x and y over the outline for a part with a cylindrical surface. Edge thickness is the minimum along the
+  outline (a round, rotationally symmetric part: the thickness at the outline radius). A minimum held over a flat
+  stretch along the radius is reported where the stretch starts. The row is `EXACT`, or `BOUNDED` between the
+  certified lower bound and the attained value (`NOT_TIGHT`).
+- `UNRESOLVED` (row `NOT_EVALUATED`) remains for a value that is not finite (a vertical tangent) or not defined.
+- Out of model scope: cylindrical, toroidal, Zernike, XY and biconic surfaces, axicon terms and thin lenses
+  (`OUT_OF_MODEL_SCOPE`). No chamfer or bevel is modelled: edge thickness is the glass at the outline.
+
+### DFA: optical bodies and assembly plans
+
+From the Engine's optical-solid check of the Project: overlapping optical bodies, contact on the light path (no air
+gap where light crosses), members outside a compound unit's envelope and other bodies inside it. From the findings
+recorded in an assembly plan revision: counts per category (collisions, beam clearance, interface mismatch,
+support, board placement, adjustment, unmounted optics, missing mechanical data, unverified oblique clearance, other)
+and `plan_error_finding_count`, every finding of Engine severity `ERROR` of any code. In `public-screening`,
+overlap, light-path contact and plan errors (`DFA.PLAN_ERRORS`) are `HARD`; the category rules are `ADVISORY` or
+`MANUAL`. A check the plan did not evaluate widens a count to an interval, so a limit of 0 is never met silently.
+Without a plan the plan rows are `NOT_EVALUATED` `NO_ASSEMBLY_PLAN`; a plan of another Project is
+`PLAN_PROJECT_MISMATCH`.
+
+### DFT: surface form test
+
+For every surface over its form test domain, each test method of the profile is checked against its envelope
+(shapes, forms, test diameter, R-number |R| / D, slope, departure, departure slope, inflections, sag depth: the
+largest minus the smallest sag over the domain): `FEASIBLE`, `INFEASIBLE` or
+`UNDETERMINED`. Two counts state geometric feasibility, not accuracy: standard areal methods
+(`form_test_methods_standard_count`) and areal methods including dedicated tooling such as a CGH null
+(`form_test_methods_any_count`); an undetermined method makes the count an interval. The ratio `T / (2U)`
+(`form_test_uncertainty_ratio`) compares the required form PV tolerance T with a method's qualified expanded
+uncertainty U (basis `USER_QUALIFIED`, `CALIBRATION_REPORT` or `SUPPLIER_STATED`); a published accuracy, noise or
+repeatability figure is never used as U.
+
+- **One setup at a time.** A method can list `configurations`, the real setups it stands for (for example one
+  transmission sphere each). Each configuration's envelope keys replace the method's, except `requires`, which is
+  merged (the union of both). The method is `FEASIBLE` only when one configuration passes every predicate at once,
+  `INFEASIBLE` when every configuration fails, and `UNDETERMINED` otherwise. The row's details list every
+  configuration's verdict. If several are feasible, they name the slowest cone that covers the test domain (the
+  largest `min_r_number`).
+- **Transmission spheres.** In `public-screening`, each standard 4 inch sphere covers an R-number band: from its
+  cone (`min_r_number`) to 6 times its cone (`max_r_number`), where a mainframe with a 6X optical zoom (Zygo's
+  setups guide) still gives a full-size interferogram; the cited Verifire HD has fixed 1X optics. A convex surface
+  also needs `|R|` within the sphere's working distance. The test diameter is bounded by the cone at the part's
+  radius, not by the beam. An R-number above every stock band (19.95) and up to 50 (Zygo's converger/diverger range)
+  is `UNDETERMINED`; from 11 to 19.95 the F/2.4 and F/3.3 bands still apply. Above 50 a custom sphere is needed, so
+  the method is `INFEASIBLE`. Sphere-based stitching
+  of a curved part is `UNDETERMINED` until a supplier states its spheres; plano parts are not affected.
+- **Departure reference.** The checker measures departure from the `VERTEX_AND_RIM` sphere. An envelope with a
+  departure limit states the sphere its source used (`departure_reference`):
+  - `VERTEX_AND_RIM`: the same as the checker's, compared exactly;
+  - `MINIMAX_SPHERE`: the sphere (piston included) with the smallest largest deviation. The checker's value is an
+    upper bound of it: at or below the limit is `PASS`, above it is `UNKNOWN`; the departure slope is `UNKNOWN`;
+  - `UNSTATED`: both departure predicates are `UNKNOWN`.
+
+  Planes and spheres have no departure under any convention.
+- **Where U applies.** A qualified U states where it applies: `applies_to` (scope predicates in the limit-row
+  grammar over the form-test context: `surface_shape`, `surface_form`, `material`, `element_shape`,
+  `outline_diameter_mm`, `clear_diameter_mm`, `test_diameter_mm`, `characteristic`, `domain`) and/or `subjects`
+  (element ids such as `A1`, or surfaces such as `A1/S1`). A U that states neither is never used for a number: the
+  row is `NOT_EVALUATED` `UNCERTAINTY_UNBOUND`. `conditions` is a note and is never evaluated. Only a U whose predicates all hold, and
+  whose `subjects` (when given) name the surface, gives a number. If a predicate fails or the subject is not listed,
+  the row is `NOT_EVALUATED` `UNCERTAINTY_NOT_APPLICABLE`. If the context lacks an attribute, the row is
+  `NOT_EVALUATED` `UNCERTAINTY_APPLICABILITY_UNKNOWN`, or an interval when another method's U applies.
+
+A bounded surface fact decides a predicate only when its certified bound does. An inflection count fails once one
+inflection is proven and passes only when none is possible.
+
+## Requirements
+
+`--requirements REQ.json` (schema `os-optics-kit.dfx-requirements`, version 1):
+
+```json
+{
+  "schema": "os-optics-kit.dfx-requirements",
+  "schema_version": 1,
+  "defaults": {"surfaces": {"*": {"form": {"pv": {"value": "0.5", "unit": "um"}, "definition": "IRREGULARITY"}}}},
+  "parts": {
+    "L1": {"centre_thickness_tolerance_mm": "0.05",
+           "outline_tolerance_mm": {"plus": "0", "minus": "0.05"},
+           "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "definition": "TOTAL",
+                                        "test_domain": {"diameter_mm": "36"}},
+                               "slope_error": {"value": "1", "unit": "um/mm", "window_mm": "1"},
+                               "radius_tolerance": {"percent": "0.1"}},
+                        "*": {"form": {"text": "3/ 2(0.5)"}}}}
+  }
+}
+```
+
+- Numbers are JSON numbers or decimal texts, read exactly: 0 or a magnitude from 1e-12 to below 1e12 (`BAD_NUMBER`
+  otherwise). Units are explicit: `nm`, `um`, `mm` for form PV and RMS, `um/mm` or `nm/mm` for slope error. A radius
+  tolerance is `{"percent": x}` or `{"mm": x}`.
+- `parts` are keyed by exact glass-element ids. A surface field comes from the part's surface entry, then the part's
+  `"*"`, then the defaults' `"*"`; `null` states "no requirement" and hides the layers below.
+- `form.definition` states what the PV covers: `IRREGULARITY` (power removed, like ISO 10110-5 irregularity) or
+  `TOTAL` (the whole deviation from the nominal surface, power included). The published form grades are irregularity
+  grades, so the bundled form rows compare only an `IRREGULARITY` request. A `TOTAL` request is `NOT_EVALUATED`
+  `NO_LIMIT_IN_SCOPE`; a request without `definition` is `NOT_EVALUATED` `SCOPE_ATTRIBUTE_UNKNOWN`.
+- `test_domain` is the clear aperture by default, or `{"diameter_mm": x}`. The bundled form grades hold over the clear
+  aperture: a test domain larger than the surface's clear aperture finds no limit (`NOT_EVALUATED`).
+- `slope_error` is the peak slope error over the evaluation window `window_mm` (for example 1 µm/mm over 1 mm).
+  Slope errors over different windows are not comparable, so a limit applies only over the window it states (scope
+  attribute `slope_window_mm`). The bundled limits hold over 1 mm: a request over another window, or with no
+  `window_mm`, is `NOT_EVALUATED` (`NO_LIMIT_IN_SCOPE` or `SCOPE_ATTRIBUTE_UNKNOWN`), never `PASS`. A lens spec
+  from `cad export` has no slope-error field; a slope tolerance inside its `3/` text stays uninterpreted.
+- A `text` (fringes, waves, an ISO 10110 `3/` indication) is carried as a declaration and never interpreted: a metric
+  that needs a number reports `UNINTERPRETED_DECLARATION`. The same holds for the ISO code texts of `--spec`.
+- A field the requirements file states replaces the spec's value of the same field; every value records its source.
+  An invalid file is refused `REQUIREMENTS_INVALID` with every problem listed.
+
+## The bundled profile
+
+`public-screening` 2026.12.1 is a public-data screening, not supplier approved. Each limit is a published typical
+capability, a published instrument range or a stated screening assumption, with its sources; a derived row
+(`DERIVED_SCREENING`) states the assumption it rests on. It carries no expanded uncertainty, so the `T / (2U)` rule
+is `NOT_EVALUATED` until you add one. Rows marked `DISABLED` are scopes with no public source; they give no row and
+show in coverage.
+
+The screening rows (`SCR.*`: centre thickness, outline, radius, form and slope-error tolerances) are scoped to
+`element_shape` `ROUND`: every cited source tabulates round lenses. A rectangular element's requests are
+`NOT_EVALUATED` `NO_LIMIT_IN_SCOPE` until you add a row from a source for rectangular parts.
+
+Limits are scoped by process. `CONVENTIONAL_POLISHING` is the default for `PLANE` and `SPHERE`, `CNC_ASPHERE` for
+`CONIC` and `EVEN_ASPHERE`; `MRF_FINISHING`, `PRECISION_GLASS_MOLDING` and `ASPHERE_POLISH_IN` apply only through
+`--process`, which forces one process on every measurement. Diamond turning is not in this glass-lens profile.
+
+```bash
+os-optics-kit dfx profile show --format md --out profile.md
+```
+
+## Your own limits
+
+Export the effective profile as CSV tables, edit them in a spreadsheet and use the directory, or import it to JSON:
+
+```bash
+os-optics-kit dfx profile export --out my-profile
+os-optics-kit dfx profile validate my-profile
+os-optics-kit dfx profile import my-profile --out mine.json
+os-optics-kit dfx check docs/examples/dfx/project.json --profile my-profile --out dfx-mine
+```
+
+The tables are `profile.csv` (`field,value`), `sources.csv`, `processes.csv`, `methods.csv`, `method_specs.csv`,
+`method_configurations.csv` (one row per method and configuration, with `envelope_*` columns), `rules.csv` and
+`limits.csv` (UTF-8 with BOM; `|` separates list items; an empty cell is absent). In `methods.csv`,
+`expanded_uncertainty_applies_to` holds `attribute=predicate` pairs separated by `;` (for example
+`surface_shape=CONIC|EVEN_ASPHERE;test_diameter_mm=[0,40]`) and `expanded_uncertainty_subjects` a `|` list.
+`PROFILE.md` is a generated view and never read. Export, import and export again is byte-identical. Import refuses
+an unknown or missing column, an unknown file or a malformed cell (`TABLE_INVALID`, with file, row and column).
+
+- An edited export is a complete `BASE` profile: use it with `--profile`. When you change limits, set `status` in
+  `profile.csv` and the changed rows' `basis` to `USER_DEFINED` or `SUPPLIER_STATED`; a `PUBLIC_SCREENING` layer
+  may hold neither, nor any expanded uncertainty (`PUBLIC_STATUS_MISMATCH`).
+- An overlay (`kind` `OVERLAY`, its own `profile_id`, status `USER_DEFINED` or `SUPPLIER_STATED`) holds only what it
+  changes: each entry replaces the base's entry of the same id whole, new ids are added. As a table directory it
+  holds `profile.csv` and the tables it changes; as JSON, the lists it changes. Several `--overlay` are layered in
+  order. `dfx profile validate` checks an overlay on the bundled profile (`--base` for another).
+- `dfx profile export --overlay ...` writes the merged profile as one `BASE` with the last layer's status; the
+  public-screening notice of a public layer whose rows survive is carried into its `statement`.
+- A limit row: `limit_id`, `rule_id`, a scope (enum attributes `A|B`, number attributes intervals such as `[10,200]`
+  or `[25,)`, a single value as `[1,1]`; empty constrains nothing), `value`, `unit`, `policy`, `basis`, `source_refs`, `assumption`, `note`.
+  The most specific row whose scope the measurement meets applies. When a row at least as specific depends on an
+  attribute the measurement lacks, the row is `NOT_EVALUATED` `SCOPE_ATTRIBUTE_UNKNOWN` rather than falling back to
+  a more general limit. A row that is not `DISABLED` cites a declared source.
+- Some scope attributes are part of what a limit means (`defining_scope` in `dfx metrics`). A row that is not
+  `DISABLED` must state them, or the profile is refused with the row's path (exit 4):
+  - A slope-error row states the one window its value holds for in `slope_window_mm`, as `[w,w]` (the bundled rows
+    `[1,1]`). A row without it is refused `DEFINITION_NOT_STATED`, a range such as `[1,)` `DEFINITION_NOT_SINGLE`:
+    slope errors over different windows cannot be scaled to each other. To screen requests over another window, add a
+    row for that window from a source that states it, for example `process` `CNC_ASPHERE`, `slope_window_mm`
+    `[100,100]`.
+  - A form-PV row states `form_definition`: `IRREGULARITY`, `TOTAL`, or `IRREGULARITY|TOTAL` when its source's value
+    holds for both.
+- `policy`: `HARD` (a miss is `FAIL`), `ADVISORY` (`ADVISORY`), `MANUAL` (`MANUAL_REVIEW`), `DISABLED` (not
+  evaluated; listed in coverage).
+
+## Worked example: made, but not verifiable
+
+`docs/examples/dfx/` holds a plano-convex conic asphere in N-BK7 (`project.json`: R 50 mm, conic −0.1, centre
+thickness 6 mm, clear aperture Ø36 mm, outline Ø40 mm), its requirements (`requirements.json`: centre thickness
+±0.05 mm, outline +0/−0.025 mm, S1 form 0.7 µm PV irregularity) and a user overlay (`user-uncertainty.json`) that
+gives the non-contact scanning profilometer method (LUPHOScan class) a user-qualified expanded uncertainty
+U = 100 nm, k = 2, stated to apply to conic and even aspheric surfaces tested over up to Ø40 mm (`applies_to`).
+
+```bash
+os-optics-kit dfx check docs/examples/dfx/project.json --requirements docs/examples/dfx/requirements.json \
+  --family dfm,dft --out dfx-example
+```
+
+Both families are selected; DFA appears in coverage only. Summary from `dfx.md`:
+
+| family | rows | status | PASS | NOT_EVALUATED | NOT_APPLICABLE |
+| --- | --- | --- | --- | --- | --- |
+| DFM | 24 | PASS | 15 | 0 | 9 |
+| DFT | 6 | UNKNOWN | 4 | 1 | 1 |
+
+Every DFM row that applies passes, for example edge thickness 1.84459 mm ≥ 1.0 mm, departure slope 1.95054 µm/mm ≤
+2 µm/mm over the machined domain, form PV 700 nm ≥ 632.8 nm (the precision-grade typical), all under `CNC_ASPHERE`.
+The DFT rows of S1:
+
+| rule | measured | limit | outcome | reason |
+| --- | --- | --- | --- | --- |
+| `DFT.FORM_METHOD.STANDARD` | 2 count in [2, 6] | ≥ 1 | PASS | |
+| `DFT.FORM_METHOD.ANY` | 2 count in [2, 7] | ≥ 1 | PASS | |
+| `DFT.FORM_TUR.MIN` | `MISSING_INPUT` | | NOT_EVALUATED | `NO_QUALIFIED_UNCERTAINTY` |
+
+Two areal methods, the 3D profilometers, can reach the surface geometrically. The counts are intervals because the
+non-null Fizeau and the three stitching methods are undetermined (their public departure limits name no reference
+sphere, or their slope range depends on the transmission sphere), and so is the CGH null. The public profile states
+no uncertainty, so whether any of them can verify 0.7 µm PV is not evaluated. With the overlay:
+
+```bash
+os-optics-kit dfx check docs/examples/dfx/project.json --requirements docs/examples/dfx/requirements.json \
+  --family dfm,dft --overlay docs/examples/dfx/user-uncertainty.json --out dfx-example-u
+```
+
+| rule | measured | limit | outcome | reason |
+| --- | --- | --- | --- | --- |
+| `DFT.FORM_TUR.MIN` | 3.5 | ≥ 4 (`MANUAL`) | MANUAL_REVIEW | `LIMIT_NOT_MET` |
+
+T / (2U) = 700 nm / 200 nm = 3.5, below the 4:1 rule. DFM succeeds while DFT cannot verify the specification with
+this method: relax the form tolerance, qualify a better method, or accept a lower ratio by review. The report's
+profile is now `my-metrology` 1, `USER_DEFINED`, layered on `public-screening`. Both runs exit 0; add
+`--fail-on unknown` to make either exit 1.

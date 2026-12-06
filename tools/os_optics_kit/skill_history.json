@@ -262,6 +262,7 @@
       "bcb85ef6e7397f4e8a147ad0d0227fb9a9edbbad6685746e69cce7cd0777d0c3"
     ],
     "commands.md": [
+      "11db9ccc840d01379f85abd1c6ff53299a0de48259168564f7bd6f051704c4ba",
       "1823d226ec3bc75a3c7345e5387b1f1896bcfbdcee4cb2c33b009a5d137f9940",
       "1d3a6dbd87d0cf60da2e4e007049dd1a4ece8c1b1748f1afb197feca549bda49",
       "2943ba5f48f97f2e62ef444f619dea5074117a7a3e93b0c3b901991cb006a842",
@@ -292,6 +293,12 @@
     ],
     "tools/compare.md": [
       "bc7849376ae1870a94213384188cc05fa61ffb1b2d75f86b3808bb6df72dcb1a"
+    ],
+    "tools/dfx.md": [
+      "1cea737b28a0352557117203fb9e5c1725da5cb1fd87f9443a3aceba1f58d4ff"
+    ],
+    "tools/dfx/profile.md": [
+      "db7ffca6c42007880f58d6e7533fa57ab0b9b7bb4232bb6e941ee03f7b9bd794"
     ],
     "tools/edit.md": [
       "288c738203d76831f6f8cca68fc2e6df0afe72624b6f1b0c25a1ab9860d25eac",
