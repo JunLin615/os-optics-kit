@@ -1,0 +1,219 @@
+{
+ "schema": "opensci.project",
+ "project_schema_version": "2.0",
+ "environment": {
+  "air_model": "EDLEN_1953_OPTICSTUDIO",
+  "pressure_pa": "101325",
+  "temperature_c": "20"
+ },
+ "components": [
+  {
+   "instance_id": "SRC",
+   "optical_role": "source",
+   "custom_part": {
+    "custom_part_key": "SRC",
+    "description": "Collimated Gaussian beam on the axis"
+   },
+   "nominal_pose": {
+    "position_mm": [
+     0.0,
+     0.0,
+     -20.0
+    ],
+    "quaternion_wxyz": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "retained_dofs": [],
+   "selected_parameters": [],
+   "source_model": {
+    "model_kind": "GAUSSIAN_BEAM",
+    "m2": 1.0,
+    "polarization": {
+     "angle_deg": 0.0,
+     "kind": "LINEAR"
+    },
+    "power_w": 0.001,
+    "waist_position_mm": 0.0,
+    "waist_radius_mm": 1.0,
+    "wavelength_nm": 587.5618
+   }
+  },
+  {
+   "instance_id": "A1",
+   "optical_role": "lens",
+   "optical_model_id": "A1",
+   "custom_part": {
+    "custom_part_key": "A1",
+    "description": "A1 test part"
+   },
+   "nominal_pose": {
+    "position_mm": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "quaternion_wxyz": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "retained_dofs": [],
+   "selected_parameters": []
+  }
+ ],
+ "optical_models": [
+  {
+   "model_id": "A1",
+   "display_name": "Plano-convex conic asphere R50 k-0.1",
+   "model": {
+    "model_kind": "SURFACE_SEQUENCE",
+    "model_version": "2",
+    "fidelity": "SURFACE_PRESCRIPTION",
+    "status": "DECLARED",
+    "surfaces": [
+     {
+      "surface_id": "S1",
+      "vertex_z_mm": "0",
+      "status": "DECLARED",
+      "traced": "TRANSMITTED",
+      "radius_mm": "50",
+      "clear_radius_mm": "18",
+      "conic": "-0.1"
+     },
+     {
+      "surface_id": "S2",
+      "vertex_z_mm": "6",
+      "status": "DECLARED",
+      "traced": "TRANSMITTED",
+      "clear_radius_mm": "18"
+     }
+    ],
+    "media": [
+     "N-BK7"
+    ],
+    "valid_band_nm": {
+     "min_nm": "400",
+     "max_nm": "700",
+     "status": "DESIGN_BASIS"
+    },
+    "approximations": [
+     "EDGE_AS_OPAQUE_RIM",
+     "GHOST_REFLECTIONS_NOT_TRACED",
+     "IDEAL_SURFACE_FIGURE",
+     "NOMINAL_PRESCRIPTION"
+    ],
+    "edge_radius_mm": "20"
+   }
+  }
+ ],
+ "observations": [
+  {
+   "observation_id": "image",
+   "absorbing": false,
+   "medium": "air",
+   "aperture": {
+    "shape": "circle",
+    "radius_mm": 25.0,
+    "center_offset_mm": [
+     0.0,
+     0.0
+    ],
+    "obstruction_radius_mm": 0.0
+   },
+   "pose": {
+    "position_mm": [
+     0.0,
+     0.0,
+     120.0
+    ],
+    "quaternion_wxyz": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  }
+ ],
+ "targets": [],
+ "materials": [],
+ "model_materials": [
+  {
+   "absorption_coefficient_per_mm": "0",
+   "basis": "Sellmeier dispersion formula of N-BK7 (SCHOTT)",
+   "dispersion": {
+    "b": [
+     "1.03961212",
+     "0.231792344",
+     "1.01046945"
+    ],
+    "c_um2": [
+     "0.00600069867",
+     "0.0200179144",
+     "103.560653"
+    ],
+    "kind": "SELLMEIER"
+   },
+   "display_name": "N-BK7",
+   "material_id": "N-BK7",
+   "valid_band_nm": {
+    "max_nm": "2500",
+    "min_nm": "320",
+    "status": "SPECIFIED"
+   }
+  },
+  {
+   "absorption_coefficient_per_mm": "0",
+   "basis": "Sellmeier dispersion formula of F2 (SCHOTT)",
+   "dispersion": {
+    "b": [
+     "1.34533359",
+     "0.209073176",
+     "0.937357162"
+    ],
+    "c_um2": [
+     "0.00997743871",
+     "0.0470450767",
+     "111.886764"
+    ],
+    "kind": "SELLMEIER"
+   },
+   "display_name": "F2",
+   "material_id": "F2",
+   "valid_band_nm": {
+    "max_nm": "2500",
+    "min_nm": "320",
+    "status": "SPECIFIED"
+   }
+  }
+ ],
+ "model_coatings": [
+  {
+   "aoi_reference": "AIR_EQUIVALENT",
+   "bands": [
+    {
+     "max_nm": "700",
+     "min_nm": "400",
+     "reflectance": "0.005",
+     "status": "DESIGN_BASIS",
+     "transmittance": "0.995"
+    }
+   ],
+   "basis": "Declared anti-reflection coating (lossless: T = 1 - R)",
+   "coating_id": "AR-VIS",
+   "display_name": "Visible AR R=0.5%",
+   "kind": "ANTI_REFLECTION",
+   "valid_aoi_deg": {
+    "max_deg": "20",
+    "min_deg": "0",
+    "status": "DESIGN_BASIS"
+   }
+  }
+ ]
+}

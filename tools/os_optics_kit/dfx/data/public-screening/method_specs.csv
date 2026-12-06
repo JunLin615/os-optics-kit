@@ -1,0 +1,25 @@
+﻿method_id,quantity,value,unit,source_refs,note
+CGH_NULL,"measurement certainty (Optimax 2008, lambda/8 at 632.8 nm)",79.1,nm,MET-OPTIMAX-ASPH-P2,Shop statement. Published specification only: never used as an expanded uncertainty.
+FIZEAU_NONNULL_MILD_ASPHERE,"measurement certainty (Optimax 2008, lambda/20 at 632.8 nm)",31.64,nm,MET-OPTIMAX-ASPH-P2,Shop statement without k or conditions. Published specification only: never used as an expanded uncertainty.
+FIZEAU_NULL_PLANE,test beam diameter (6 inch system),152,mm,MET-ZYGO-VFHD,Verifire HD 4 inch (102 mm) or 6 inch (152 mm) test beam.
+FIZEAU_NULL_PLANE,RMS simple repeatability,0.06,nm,MET-ZYGO-VFHD,"'<0.06nm', 2 x std dev of RMS over 36 measurements of a short 4 inch plano cavity: a repeatability. Published specification only: never used as an expanded uncertainty."
+FIZEAU_NULL_SPHERE,reference surface quality (lambda/20 at 632.8 nm),31.64,nm,MET-KNIGHT-TS,"Transmission-sphere quality grade, not a measurement uncertainty. Published specification only: never used as an expanded uncertainty."
+FIZEAU_NULL_SPHERE,radius measurement with an encoder slide,20,um,MET-ZYGO-SETUPS,"'20 um or 0.1 %, whichever is larger': radius, not form. Published specification only: never used as an expanded uncertainty."
+PROF2D_STYLUS,gauge resolution,0.2,nm,MET-TH-PGI-OPTICS-PRO,Resolution. Published specification only: never used as an expanded uncertainty.
+PROF2D_STYLUS,typical gauge calibration result (nm PV),80,nm,MET-TH-PGI-OPTICS-PRO,'70-80 nm PV' residual on a 80 mm radius artifact with a 100 mm stylus. Published specification only: never used as an expanded uncertainty.
+PROF2D_STYLUS,profilometry measurement certainty (Optimax 2008),0.1,um,MET-OPTIMAX-ASPH-P2,'~0.1 um at best'. Published specification only: never used as an expanded uncertainty.
+PROF3D_CONTACT_AFP,top-surface measurement accuracy up to 30 deg,0.05,um,MET-PANA-UA3P-NA|MET-PANA-UA3P-EU,"'+/-0.05 um (<=30 deg)'; +/-0.08 up to 45 deg, +/-0.15 up to 60 and 70 deg (one-way); no k. Published specification only: never used as an expanded uncertainty."
+PROF3D_CONTACT_AFP,resolution,0.3,nm,MET-PANA-UA3P-NA,Resolution. Published specification only: never used as an expanded uncertainty.
+PROF3D_CONTACT_AFP,'total uncertainty' (marketing),0.1,um,MET-PANA-UA3P-NA,'0.1um level total uncertainty' without k or conditions. Published specification only: never used as an expanded uncertainty.
+PROF3D_NONCONTACT_MWLI,"accuracy / reproducibility (PV99i, 3 sigma)",50,nm,MET-TH-LUPHO-260-420-2025|MET-TH-LUPHO-HD-2016,"'+/-50 nm (3s)', labelled both reproducibility and accuracy. Published specification only: never used as an expanded uncertainty."
+PROF3D_NONCONTACT_MWLI,"accuracy (PV99i), best case",35,nm,MET-TH-LUPHO-260-PAGE,'Down to 35 nm'. Published specification only: never used as an expanded uncertainty.
+PROF3D_NONCONTACT_MWLI,"noise (3 sigma, RMS)",5,nm,MET-TH-LUPHO-260-PAGE,Noise. Published specification only: never used as an expanded uncertainty.
+PROF3D_NONCONTACT_MWLI,MWLI absolute measurement range,1.25,mm,MET-TH-LUPHO-260-420-2025,"The sensor's absolute distance range, not a sag or departure limit."
+STITCH_ANNULAR_VFA_PLUS,simple repeatability (nm RMS),1,nm,MET-ZYGO-VFAPLUS,"'<=1 nm RMS', 2 sigma of 30 measurements on a parabola artifact. Published specification only: never used as an expanded uncertainty."
+STITCH_ANNULAR_VFA_PLUS,surface measurement repeatability (nm RMS),5,nm,MET-ZYGO-VFAPLUS,RMS mean + 2 sigma of single-vs-average differences. Published specification only: never used as an expanded uncertainty.
+STITCH_ANNULAR_VFA_PLUS,height resolution,0.08,nm,MET-ZYGO-VFAPLUS,Resolution. Published specification only: never used as an expanded uncertainty.
+STITCH_ANNULAR_VFA_PLUS,departure from asphere design (capture range),10,um,MET-ZYGO-VFAPLUS,"Allowed part error against its design, not a departure from a sphere: not an envelope key."
+STITCH_ASI_QIS,max aspheric departure from vertex sphere,2500,um,MET-QED-ASI300,"'<= 4000 waves (2.5 mm) departure from vertex sphere': another reference surface than the checker's, not used as max_departure_um."
+STITCH_ASI_QIS,max freeform departure from best-fit sphere,1000,um,MET-QED-ASI300,Freeforms: outside the checker's surface model.
+STITCH_SUBAPERTURE_MILD,"measurement certainty (Optimax 2008, lambda/20 at 632.8 nm)",31.64,nm,MET-OPTIMAX-ASPH-P2,Shop statement. Published specification only: never used as an expanded uncertainty.
+STITCH_SUBAPERTURE_MILD,"SSI repeatability (case study, nm RMS)",0.007,nm,MET-QED-SSI-PAGES,Repeatability on a concave test sphere. Published specification only: never used as an expanded uncertainty.

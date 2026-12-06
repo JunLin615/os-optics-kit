@@ -1,0 +1,723 @@
+"""Structured requirements per part and surface for the DFX checker (``dfx check --requirements REQ.json``), merged
+with the numeric tolerances of a lens spec (``--spec SPEC.json``, ``cad.lens_spec``).
+
+The requirements file (JSON, UTF-8)::
+
+    {
+      "schema": "os-optics-kit.dfx-requirements",
+      "schema_version": 1,
+      "description": "optional text",
+      "defaults": {"centre_thickness_tolerance_mm": "0.1",
+                   "surfaces": {"*": {"form": {"pv": {"value": "0.5", "unit": "um"}}}}},
+      "parts": {
+        "L1": {"centre_thickness_tolerance_mm": "0.05",
+               "outline_tolerance_mm": {"plus": "0", "minus": "0.05"},
+               "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "rms": null,
+                                            "test_domain": {"diameter_mm": "36"}},
+                                   "slope_error": {"value": "1", "unit": "um/mm", "window_mm": "1"},
+                                   "radius_tolerance": {"percent": "0.1"}},
+                            "*": {"form": {"text": "3/ 2(0.5)"}}}}
+      }
+    }
+
+Numbers are JSON numbers or decimal texts (``"0.05"``), read exactly as ``Decimal``; they must be finite, and
+tolerances positive (a two-sided ``{"plus", "minus"}`` tolerance may have one side zero). Units are explicit and
+closed: ``nm``, ``um`` or ``mm`` for a form PV or RMS, ``um/mm`` or ``nm/mm`` for a slope error. ``radius_tolerance``
+is ``{"percent": x}`` (``±`` x % of the vertex radius) or ``{"mm": x}`` (``±`` x mm). ``test_domain`` is
+``"CLEAR_APERTURE"`` (the default when absent: the clear aperture the Project states for the surface) or
+``{"diameter_mm": x}`` (a centred circle). A ``"text"`` (fringes, waves, an ISO 10110 ``3/`` indication) is carried as
+a declaration and never interpreted: a metric that needs a number reports it as ``UNINTERPRETED_DECLARATION``.
+
+``parts`` is keyed by exact glass-element IDs (``L1``, ``SN/L4``, ``SN/L4:G1``), checked against the Project by
+``check_part_keys``. ``defaults`` holds the part fields for every part and ``surfaces: {"*": ...}`` only; a part may use
+``"*"`` for both its surfaces. A surface field is taken from the part's own surface entry, then the part's ``"*"``,
+then the defaults' ``"*"``; a part field from the part, then the defaults. ``null`` states "no requirement" and hides
+the layers below it. A ``"*"`` radius tolerance is not applied to a surface without a radius (a plane).
+
+Merging with a lens spec (``for_parts``): the spec's numeric tolerances (centre thickness, outline, radius) are used as
+they are; its ISO 10110 code texts (``3/`` form, ``4/`` centering, ``5/``, ``6/``, roughness, ``0/``-``2/``) are
+carried as uninterpreted declarations. A field the requirements file states (in any layer, ``null`` included)
+replaces the spec's value of the same field. Every value records its source (``requirements:parts.L1.surfaces.S1.form``,
+``spec:parts.L1.surfaces.S1.form``).
+
+Refusals (``WorkflowError``): ``REQUIREMENTS_UNREADABLE`` (not a readable UTF-8 JSON file) and ``REQUIREMENTS_INVALID``
+with ``problems`` ``[{code, path, message}]`` (every problem found, not only the first).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+import hashlib
+import json
+from pathlib import Path
+from typing import Any, Collection, Mapping, Sequence
+
+from .. import workflow_common as wc
+from ..cad import lens_model as lm
+from .model import UNITS, number_text
+
+SCHEMA = "os-optics-kit.dfx-requirements"
+SCHEMA_VERSION = 1
+WILDCARD = "*"
+
+PART_FIELDS = ("centre_thickness_tolerance_mm", "outline_tolerance_mm", "surfaces")
+SURFACE_FIELDS = ("form", "slope_error", "radius_tolerance")
+FORM_FIELDS = ("pv", "rms", "test_domain", "text")
+SLOPE_ERROR_FIELDS = ("value", "unit", "window_mm", "text")
+#: Units a form PV / RMS may be given in, and a slope error.
+FORM_UNITS = ("nm", "um", "mm")
+SLOPE_UNITS = tuple(UNITS["slope"])
+#: ``test_domain`` token for the surface's clear aperture.
+CLEAR_APERTURE = "CLEAR_APERTURE"
+#: ``FormDomain.kind`` of a stated diameter.
+DIAMETER = "DIAMETER"
+TEXT_LIMIT = 200
+
+#: Problem codes of ``validate`` / ``REQUIREMENTS_INVALID``.
+SCHEMA_MISMATCH = "SCHEMA_MISMATCH"
+UNKNOWN_FIELD = "UNKNOWN_FIELD"
+MISSING_FIELD = "MISSING_FIELD"
+BAD_TYPE = "BAD_TYPE"
+BAD_NUMBER = "BAD_NUMBER"
+NOT_POSITIVE = "NOT_POSITIVE"
+WRONG_UNIT = "WRONG_UNIT"
+BAD_TEST_DOMAIN = "BAD_TEST_DOMAIN"
+BAD_WILDCARD = "BAD_WILDCARD"
+UNKNOWN_PART = "UNKNOWN_PART"
+PART_IS_GROUP = "PART_IS_GROUP"
+UNKNOWN_SURFACE = "UNKNOWN_SURFACE"
+NO_RADIUS = "NO_RADIUS"
+
+
+# --------------------------------------------------------------------------------------------- records
+
+@dataclass(frozen=True)
+class Quantity:
+    """A number with its unit, exactly as stated (``Decimal("100")``, ``"nm"``)."""
+
+    value: Decimal
+    unit: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"value": number_text(self.value), "unit": self.unit}
+
+
+@dataclass(frozen=True)
+class Tolerance:
+    """A two-sided tolerance ``+plus / -minus`` (both >= 0, not both 0) in ``unit`` (``mm``; ``%`` for a radius
+    tolerance given in percent), and where it was stated."""
+
+    plus: Decimal
+    minus: Decimal
+    unit: str
+    source: str
+
+    @property
+    def half_band(self) -> Decimal:
+        """Half the tolerance band, ``(plus + minus) / 2``: the ``±`` value of a symmetric tolerance."""
+
+        return (self.plus + self.minus) / 2
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"plus": number_text(self.plus), "minus": number_text(self.minus), "unit": self.unit,
+                "source": self.source}
+
+
+@dataclass(frozen=True)
+class FormDomain:
+    """Where a form requirement applies: ``CLEAR_APERTURE`` (the surface's clear aperture) or ``DIAMETER`` (a centred
+    circle of ``diameter_mm``). ``source``: where it was stated, ``"default"`` when the requirement states none."""
+
+    kind: str
+    diameter_mm: Decimal | None = None
+    source: str = "default"
+
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"kind": self.kind, "source": self.source}
+        if self.diameter_mm is not None:
+            out["diameter_mm"] = number_text(self.diameter_mm)
+        return out
+
+
+@dataclass(frozen=True)
+class FormRequirement:
+    """A surface form requirement: the PV and RMS tolerances (``None`` when not stated), the test domain, and a text
+    declared with it (``text``: fringes, waves or an ISO 10110 ``3/`` indication, never interpreted). A requirement
+    with ``pv`` ``None`` and a ``text`` is a declaration only."""
+
+    pv: Quantity | None
+    rms: Quantity | None
+    domain: FormDomain
+    source: str
+    text: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"pv": None if self.pv is None else self.pv.as_dict(),
+                "rms": None if self.rms is None else self.rms.as_dict(),
+                "test_domain": self.domain.as_dict(), "text": self.text, "source": self.source}
+
+
+@dataclass(frozen=True)
+class SlopeErrorRequirement:
+    """A slope error tolerance (``value`` in a slope unit) over an evaluation window (``window_mm``, ``None`` when not
+    stated), or a declaration ``text`` only (``value`` ``None``)."""
+
+    value: Quantity | None
+    window_mm: Decimal | None
+    source: str
+    text: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"value": None if self.value is None else self.value.as_dict(),
+                "window_mm": number_text(self.window_mm), "text": self.text, "source": self.source}
+
+
+@dataclass(frozen=True)
+class Declaration:
+    """A requirement text the checker carries without interpreting it (an ISO 10110 code text of the lens spec):
+    ``field`` its path in the part (``centering``, ``surfaces.S1.imperfections``)."""
+
+    field: str
+    text: str
+    source: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"field": self.field, "text": self.text, "source": self.source}
+
+
+@dataclass(frozen=True)
+class SurfaceRequirements:
+    """The requirements of one surface (``None``: not stated) and the other declarations of its spec (``5/``, ``6/``,
+    roughness)."""
+
+    surface_id: str
+    form: FormRequirement | None = None
+    slope_error: SlopeErrorRequirement | None = None
+    radius_tolerance: Tolerance | None = None
+    declarations: tuple[Declaration, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"form": None if self.form is None else self.form.as_dict(),
+                "slope_error": None if self.slope_error is None else self.slope_error.as_dict(),
+                "radius_tolerance": None if self.radius_tolerance is None else self.radius_tolerance.as_dict(),
+                "declarations": [d.as_dict() for d in self.declarations]}
+
+
+@dataclass(frozen=True)
+class PartRequirements:
+    """The requirements of one glass element: centre thickness and outline tolerances, per-surface requirements, and
+    the part-level declarations of its spec (``4/`` centering, ``0/``-``2/`` material codes)."""
+
+    element_id: str
+    centre_thickness_tolerance: Tolerance | None = None
+    outline_tolerance: Tolerance | None = None
+    surfaces: dict[str, SurfaceRequirements] = field(default_factory=dict)
+    declarations: tuple[Declaration, ...] = ()
+
+    def surface(self, surface_id: str) -> SurfaceRequirements:
+        return self.surfaces.get(surface_id) or SurfaceRequirements(surface_id)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"element_id": self.element_id,
+                "centre_thickness_tolerance": None if self.centre_thickness_tolerance is None
+                else self.centre_thickness_tolerance.as_dict(),
+                "outline_tolerance": None if self.outline_tolerance is None else self.outline_tolerance.as_dict(),
+                "surfaces": {sid: s.as_dict() for sid, s in sorted(self.surfaces.items())},
+                "declarations": [d.as_dict() for d in self.declarations]}
+
+
+@dataclass(frozen=True)
+class RequirementsDocument:
+    """A validated requirements file: its name, the SHA-256 of its bytes, and its ``defaults`` and ``parts`` entries
+    (numbers as ``Decimal``)."""
+
+    name: str
+    sha256: str
+    defaults: dict
+    parts: dict[str, dict]
+    description: str | None = None
+
+
+# --------------------------------------------------------------------------------------------- validation
+
+class _Problems:
+    def __init__(self) -> None:
+        self.items: list[dict[str, str]] = []
+
+    def add(self, code: str, path: str, message: str) -> None:
+        self.items.append({"code": code, "path": path, "message": f"{path}: {message}" if path else message})
+
+
+def _join(path: str, key: str) -> str:
+    return f"{path}.{key}" if path else key
+
+
+def _keys(entry: Any, path: str, allowed: Sequence[str], problems: _Problems,
+          required: Sequence[str] = ()) -> dict | None:
+    if not isinstance(entry, dict):
+        problems.add(BAD_TYPE, path, "must be an object")
+        return None
+    for key in entry:
+        if key not in allowed:
+            problems.add(UNKNOWN_FIELD, _join(path, str(key)), f"is not a field here (allowed: {', '.join(allowed)})")
+    for key in required:
+        if key not in entry:
+            problems.add(MISSING_FIELD, _join(path, key), "is required")
+    return entry
+
+
+def _decimal(value: Any, path: str, problems: _Problems, *, positive: bool = True,
+             allow_zero: bool = False) -> Decimal | None:
+    """A finite decimal from a JSON number or a decimal text; ``positive``: > 0 (or >= 0 with ``allow_zero``)."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, Decimal, str)):
+        problems.add(BAD_TYPE, path, "must be a number or a decimal text")
+        return None
+    if isinstance(value, str):
+        text = value
+        try:
+            number = Decimal(text)
+        except InvalidOperation:
+            number = None
+        if number is None or text != text.strip() or not text:
+            problems.add(BAD_NUMBER, path, f"{value!r} is not a decimal number")
+            return None
+    else:
+        number = Decimal(value)
+    if not number.is_finite():
+        problems.add(BAD_NUMBER, path, "must be a finite number")
+        return None
+    if positive and (number < 0 or (number == 0 and not allow_zero)):
+        problems.add(NOT_POSITIVE, path, "must not be negative" if allow_zero else "must be positive")
+        return None
+    return number
+
+
+def _text(value: Any, path: str, problems: _Problems) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        problems.add(BAD_TYPE, path, "must be a non-empty text")
+        return None
+    if len(value) > TEXT_LIMIT or "\n" in value or "\r" in value:
+        problems.add(BAD_TYPE, path, f"must be one line of at most {TEXT_LIMIT} characters")
+        return None
+    return value.strip()
+
+
+def _tolerance(value: Any, path: str, problems: _Problems) -> dict | None:
+    """``x`` (``±x`` mm) or ``{"plus": , "minus": }`` -> ``{"plus": Decimal, "minus": Decimal}``."""
+
+    if isinstance(value, dict):
+        entry = _keys(value, path, ("plus", "minus"), problems, ("plus", "minus"))
+        if entry is None or "plus" not in entry or "minus" not in entry:
+            return None
+        plus = _decimal(entry["plus"], f"{path}.plus", problems, allow_zero=True)
+        minus = _decimal(entry["minus"], f"{path}.minus", problems, allow_zero=True)
+        if plus is None or minus is None:
+            return None
+        if plus == 0 and minus == 0:
+            problems.add(NOT_POSITIVE, path, "a zero tolerance cannot be made or inspected")
+            return None
+        return {"plus": plus, "minus": minus}
+    number = _decimal(value, path, problems)
+    return None if number is None else {"plus": number, "minus": number}
+
+
+def _quantity(value: Any, path: str, units: Sequence[str], problems: _Problems) -> dict | None:
+    entry = _keys(value, path, ("value", "unit"), problems, ("value", "unit"))
+    if entry is None or "value" not in entry or "unit" not in entry:
+        return None
+    number = _decimal(entry["value"], f"{path}.value", problems)
+    unit = entry["unit"]
+    if unit not in units:
+        problems.add(WRONG_UNIT, f"{path}.unit", f"{unit!r} is not a unit here (allowed: {', '.join(units)})")
+        return None
+    return None if number is None else {"value": number, "unit": unit}
+
+
+def _form(value: Any, path: str, problems: _Problems) -> dict | None:
+    entry = _keys(value, path, FORM_FIELDS, problems)
+    if entry is None:
+        return None
+    out: dict[str, Any] = {}
+    for key in ("pv", "rms"):
+        if entry.get(key) is not None:
+            out[key] = _quantity(entry[key], f"{path}.{key}", FORM_UNITS, problems)
+    if entry.get("text") is not None:
+        out["text"] = _text(entry["text"], f"{path}.text", problems)
+    domain = entry.get("test_domain")
+    if domain is not None:
+        if domain == CLEAR_APERTURE:
+            out["test_domain"] = CLEAR_APERTURE
+        elif isinstance(domain, dict):
+            item = _keys(domain, f"{path}.test_domain", ("diameter_mm",), problems, ("diameter_mm",))
+            if item is not None and "diameter_mm" in item:
+                diameter = _decimal(item["diameter_mm"], f"{path}.test_domain.diameter_mm", problems)
+                if diameter is not None:
+                    out["test_domain"] = {"diameter_mm": diameter}
+        else:
+            problems.add(BAD_TEST_DOMAIN, f"{path}.test_domain",
+                         f'must be "{CLEAR_APERTURE}" or {{"diameter_mm": x}}')
+    if out.get("pv") is None and out.get("rms") is None and out.get("text") is None:
+        if not any(entry.get(k) is not None for k in ("pv", "rms", "text")):
+            problems.add(MISSING_FIELD, path, "states no pv, rms or text (use null to state no form requirement)")
+        return None
+    return out
+
+
+def _slope_error(value: Any, path: str, problems: _Problems) -> dict | None:
+    entry = _keys(value, path, SLOPE_ERROR_FIELDS, problems)
+    if entry is None:
+        return None
+    out: dict[str, Any] = {}
+    if entry.get("text") is not None:
+        out["text"] = _text(entry["text"], f"{path}.text", problems)
+    has_value = entry.get("value") is not None or entry.get("unit") is not None
+    if has_value:
+        out["value"] = _quantity({k: entry.get(k) for k in ("value", "unit") if entry.get(k) is not None}, path,
+                                 SLOPE_UNITS, problems)
+    elif out.get("text") is None:
+        problems.add(MISSING_FIELD, f"{path}.value", "states no value and unit, nor a text")
+        return None
+    if entry.get("window_mm") is not None:
+        out["window_mm"] = _decimal(entry["window_mm"], f"{path}.window_mm", problems)
+    return out
+
+
+def _radius_tolerance(value: Any, path: str, problems: _Problems) -> dict | None:
+    if not isinstance(value, dict) or len(value) != 1 or next(iter(value)) not in ("percent", "mm"):
+        problems.add(BAD_TYPE, path, 'must be {"percent": x} or {"mm": x}')
+        return None
+    key = next(iter(value))
+    number = _decimal(value[key], f"{path}.{key}", problems)
+    if number is None:
+        return None
+    if key == "percent" and number >= 100:
+        problems.add(NOT_POSITIVE, f"{path}.percent", "must be less than 100 (a radius tolerance in % of the radius)")
+        return None
+    return {key: number}
+
+
+def _surface(entry: Any, path: str, problems: _Problems) -> dict:
+    checked = _keys(entry, path, SURFACE_FIELDS, problems)
+    if checked is None:
+        return {}
+    out: dict[str, Any] = {}
+    for key, value in checked.items():
+        if key not in SURFACE_FIELDS:
+            continue
+        if value is None:
+            out[key] = None
+        elif key == "form":
+            out[key] = _form(value, f"{path}.form", problems)
+        elif key == "slope_error":
+            out[key] = _slope_error(value, f"{path}.slope_error", problems)
+        else:
+            out[key] = _radius_tolerance(value, f"{path}.radius_tolerance", problems)
+    return out
+
+
+def _entry(entry: Any, path: str, problems: _Problems, *, defaults: bool) -> dict:
+    checked = _keys(entry, path, PART_FIELDS, problems)
+    if checked is None:
+        return {}
+    out: dict[str, Any] = {}
+    for key, value in checked.items():
+        where = f"{path}.{key}"
+        if key not in PART_FIELDS:
+            continue
+        if key == "surfaces":
+            if not isinstance(value, dict):
+                problems.add(BAD_TYPE, where, "must be an object keyed by surface ID (S1, S2, ...) or \"*\"")
+                continue
+            surfaces = {}
+            for surface_id, surface in value.items():
+                if defaults and surface_id != WILDCARD:
+                    problems.add(BAD_WILDCARD, f"{where}.{surface_id}", 'defaults state surfaces under "*" only')
+                    continue
+                if not surface_id.strip():
+                    problems.add(BAD_TYPE, where, "surface IDs must not be empty")
+                    continue
+                surfaces[surface_id] = _surface(surface, f"{where}.{surface_id}", problems)
+            out[key] = surfaces
+        elif value is None:
+            out[key] = None
+        else:
+            out[key] = _tolerance(value, where, problems)
+    return out
+
+
+def validate(document: Any) -> tuple[dict, dict[str, dict], list[dict[str, str]]]:
+    """Validate a parsed requirements document: ``(defaults, parts, problems)`` with numbers as ``Decimal``; the
+    entries are usable only when ``problems`` is empty."""
+
+    problems = _Problems()
+    top = _keys(document, "", ("schema", "schema_version", "description", "defaults", "parts"), problems,
+                ("schema", "schema_version"))
+    if top is None:
+        return {}, {}, problems.items
+    if "schema" in top and top["schema"] != SCHEMA:
+        problems.add(SCHEMA_MISMATCH, "schema", f"must be {SCHEMA!r}")
+    version = top.get("schema_version")
+    if "schema_version" in top and (isinstance(version, bool) or version != SCHEMA_VERSION):
+        problems.add(SCHEMA_MISMATCH, "schema_version", f"must be {SCHEMA_VERSION}")
+    if top.get("description") is not None:
+        _text(top["description"], "description", problems)
+    defaults = _entry(top.get("defaults", {}), "defaults", problems, defaults=True)
+    parts: dict[str, dict] = {}
+    entries = top.get("parts", {})
+    if not isinstance(entries, dict):
+        problems.add(BAD_TYPE, "parts", "must be an object keyed by element ID")
+    else:
+        for element_id, entry in entries.items():
+            if not element_id.strip() or element_id == WILDCARD:
+                problems.add(UNKNOWN_PART, "parts", "element IDs must be exact glass-element IDs (no empty or \"*\")")
+                continue
+            parts[element_id] = _entry(entry, f"parts.{element_id}", problems, defaults=False)
+    return defaults, parts, problems.items
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict:
+    entry: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in entry:
+            raise ValueError(f"duplicate key {key!r}")
+        entry[key] = value
+    return entry
+
+
+def parse(data: bytes, name: str) -> RequirementsDocument:
+    """A requirements document from the file's bytes (``REQUIREMENTS_UNREADABLE``, ``REQUIREMENTS_INVALID``)."""
+
+    try:
+        document = json.loads(data.decode("utf-8-sig"), parse_float=Decimal, parse_constant=_reject_constant,
+                              object_pairs_hook=_no_duplicates)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise wc.WorkflowError("REQUIREMENTS_UNREADABLE", f"the requirements file {name} is not UTF-8 JSON: {exc}",
+                               requirements=name) from None
+    defaults, parts, problems = validate(document)
+    if problems:
+        raise wc.WorkflowError("REQUIREMENTS_INVALID", f"the requirements file {name} is not valid: "
+                               f"{problems[0]['message']}" + (f" (and {len(problems) - 1} more)"
+                                                              if len(problems) > 1 else ""),
+                               requirements=name, problems=problems)
+    description = document.get("description")
+    return RequirementsDocument(name=name, sha256=hashlib.sha256(data).hexdigest(), defaults=defaults, parts=parts,
+                                description=None if description is None else str(description).strip())
+
+
+def load_requirements(path: Path) -> RequirementsDocument:
+    """Read and validate a requirements file (``REQUIREMENTS_UNREADABLE``, ``REQUIREMENTS_INVALID``). Part IDs are
+    checked against the Project by ``check_part_keys``, surface IDs against each part by ``for_parts``."""
+
+    path = Path(path)
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise wc.WorkflowError("REQUIREMENTS_UNREADABLE", f"cannot read the requirements file {path.name}: "
+                               f"{exc.strerror or exc}", requirements=path.name) from None
+    return parse(data, path.name)
+
+
+def check_part_keys(doc: RequirementsDocument, lens_ids: Collection[str]) -> None:
+    """Refuse (``REQUIREMENTS_INVALID``) a ``parts`` key that names no lens element of the Project (``UNKNOWN_PART``)
+    or one that names a unit or a lens of several glass elements (``PART_IS_GROUP``): a requirement states one glass
+    part."""
+
+    ids = set(lens_ids)
+    groups = {i for i in ids if any(o.startswith(i + ":") or o.startswith(i + "/") for o in ids)}
+    parts = sorted(ids - groups)
+    problems = _Problems()
+    for key in doc.parts:
+        if key not in ids:
+            problems.add(UNKNOWN_PART, f"parts.{key}", "names no lens element of the Project (its glass elements: "
+                         f"{', '.join(parts[:20]) or 'none'})")
+        elif key in groups:
+            inside = sorted(o for o in parts if o.startswith(key + ":") or o.startswith(key + "/"))
+            problems.add(PART_IS_GROUP, f"parts.{key}", f"names several glass elements; give each its own entry: "
+                         f"{', '.join(inside[:20])}")
+    if problems.items:
+        raise wc.WorkflowError("REQUIREMENTS_INVALID", f"the requirements file {doc.name}: "
+                               f"{problems.items[0]['message']}", requirements=doc.name, problems=problems.items,
+                               parts=parts[:50])
+
+
+# --------------------------------------------------------------------------------------------- resolution
+
+def _tol(value: dict, unit: str, source: str) -> Tolerance:
+    return Tolerance(plus=value["plus"], minus=value["minus"], unit=unit, source=source)
+
+
+def _from_spec_tolerance(tolerance: lm.Tolerance, source: str) -> Tolerance:
+    return Tolerance(plus=Decimal(tolerance.plus_text), minus=Decimal(tolerance.minus_text), unit=tolerance.unit,
+                     source=source)
+
+
+def _spec_source(spec: lm.PartSpec, path: str) -> str:
+    """``spec:parts.L1.surfaces.S1.form`` for a spec field path (``PartSpec.sources`` names the entry)."""
+
+    label = spec.sources.get(path, "spec")
+    leaf = path.rsplit(".", 1)[-1]
+    if path.startswith("surfaces."):
+        return f"{label}.{leaf}"
+    return f"{label}.{path}"
+
+
+def _form_requirement(value: dict, source: str) -> FormRequirement:
+    domain_value = value.get("test_domain")
+    if isinstance(domain_value, dict):
+        domain = FormDomain(DIAMETER, domain_value["diameter_mm"], f"{source}.test_domain")
+    elif domain_value == CLEAR_APERTURE:
+        domain = FormDomain(CLEAR_APERTURE, None, f"{source}.test_domain")
+    else:
+        domain = FormDomain(CLEAR_APERTURE, None, "default")
+    pv, rms = value.get("pv"), value.get("rms")
+    return FormRequirement(pv=None if pv is None else Quantity(pv["value"], pv["unit"]),
+                           rms=None if rms is None else Quantity(rms["value"], rms["unit"]),
+                           domain=domain, source=source, text=value.get("text"))
+
+
+def _slope_requirement(value: dict, source: str) -> SlopeErrorRequirement:
+    quantity = value.get("value")
+    return SlopeErrorRequirement(value=None if quantity is None else Quantity(quantity["value"], quantity["unit"]),
+                                 window_mm=value.get("window_mm"), source=source, text=value.get("text"))
+
+
+def _invalid(doc_name: str, code: str, path: str, message: str) -> wc.WorkflowError:
+    problem = {"code": code, "path": path, "message": f"{path}: {message}"}
+    return wc.WorkflowError("REQUIREMENTS_INVALID", f"the requirements file {doc_name}: {problem['message']}",
+                            requirements=doc_name, problems=[problem])
+
+
+def _requirements_layers(doc: RequirementsDocument | None, part: lm.LensPart):
+    if doc is None:
+        return {}, {}, {}
+    entry = doc.parts.get(part.element_id, {})
+    own = entry.get("surfaces", {})
+    surface_ids = [s.surface_id for s in part.surfaces]
+    for sid in own:
+        if sid != WILDCARD and sid not in surface_ids:
+            raise _invalid(doc.name, UNKNOWN_SURFACE, f"parts.{part.element_id}.surfaces.{sid}",
+                           f"{part.element_id} has no surface {sid} (its surfaces: {', '.join(surface_ids)})")
+    return doc.defaults, entry, own
+
+
+def part_requirements(part: lm.LensPart, requirements_doc: RequirementsDocument | None,
+                      spec_doc: Any = None) -> PartRequirements:
+    """The ``PartRequirements`` of ``part``: the requirements file's values over the lens spec's (``spec_doc``: a
+    ``cad.lens_spec.SpecDocument`` or ``None``). ``REQUIREMENTS_INVALID`` for a surface ID the part does not have or
+    a radius tolerance stated on a surface without a radius; the spec's own refusals (``SPEC_INVALID``) pass
+    through."""
+
+    spec: lm.PartSpec | None = None
+    if spec_doc is not None:
+        from ..cad import lens_spec
+
+        spec = lens_spec.resolve(part, spec_doc)
+    defaults, entry, own_surfaces = _requirements_layers(requirements_doc, part)
+    element_id = part.element_id
+    own_label, default_label = f"requirements:parts.{element_id}", "requirements:defaults"
+
+    def part_field(key: str) -> tuple[bool, Any, str]:
+        for layer, label in ((entry, own_label), (defaults, default_label)):
+            if key in layer:
+                return True, layer[key], f"{label}.{key}"
+        return False, None, ""
+
+    tolerances: dict[str, Tolerance | None] = {}
+    for key, spec_key in (("centre_thickness_tolerance_mm", "centre_thickness_tolerance"),
+                          ("outline_tolerance_mm", "outline_tolerance")):
+        given, value, source = part_field(key)
+        if given:
+            tolerances[spec_key] = None if value is None else _tol(value, "mm", source)
+        elif spec is not None and getattr(spec, spec_key) is not None:
+            tolerances[spec_key] = _from_spec_tolerance(getattr(spec, spec_key), _spec_source(spec, spec_key))
+        else:
+            tolerances[spec_key] = None
+
+    declarations: list[Declaration] = []
+    if spec is not None:
+        for name in ("centering", "stress_birefringence", "bubbles", "inhomogeneity"):
+            text = getattr(spec, name)
+            if text is not None:
+                path = name if name == "centering" else f"material.{name}"
+                declarations.append(Declaration(path, text, _spec_source(spec, path)))
+
+    surfaces: dict[str, SurfaceRequirements] = {}
+    for surface in part.surfaces:
+        sid = surface.surface_id
+        layers = [(own_surfaces.get(sid, {}), f"{own_label}.surfaces.{sid}", False),
+                  (own_surfaces.get(WILDCARD, {}), f"{own_label}.surfaces.*", True),
+                  (defaults.get("surfaces", {}).get(WILDCARD, {}), f"{default_label}.surfaces.*", True)]
+        stated: dict[str, tuple[Any, str]] = {}
+        for key in SURFACE_FIELDS:
+            for layer, label, wildcard in layers:
+                if key not in layer:
+                    continue
+                if key == "radius_tolerance" and surface.radius_text is None:
+                    if wildcard:
+                        continue
+                    if layer[key] is not None:
+                        raise _invalid(requirements_doc.name if requirements_doc else "", NO_RADIUS,
+                                       f"parts.{element_id}.surfaces.{sid}.radius_tolerance",
+                                       f"{sid} has no radius (a plane or an axicon)")
+                stated[key] = (layer[key], f"{label}.{key}")
+                break
+        surface_spec = None if spec is None else spec.surface(sid)
+
+        form: FormRequirement | None = None
+        if "form" in stated:
+            value, source = stated["form"]
+            form = None if value is None else _form_requirement(value, source)
+        elif surface_spec is not None and surface_spec.form is not None:
+            source = _spec_source(spec, f"surfaces.{sid}.form") if spec is not None else "spec"
+            form = FormRequirement(pv=None, rms=None, domain=FormDomain(CLEAR_APERTURE, None, "default"),
+                                   source=source, text=surface_spec.form)
+
+        slope: SlopeErrorRequirement | None = None
+        if "slope_error" in stated:
+            value, source = stated["slope_error"]
+            slope = None if value is None else _slope_requirement(value, source)
+
+        radius: Tolerance | None = None
+        if "radius_tolerance" in stated:
+            value, source = stated["radius_tolerance"]
+            if value is not None:
+                key = next(iter(value))
+                radius = Tolerance(value[key], value[key], "%" if key == "percent" else "mm", source)
+        elif surface_spec is not None and surface_spec.radius_tolerance is not None and spec is not None:
+            radius = _from_spec_tolerance(surface_spec.radius_tolerance,
+                                          _spec_source(spec, f"surfaces.{sid}.radius_tolerance"))
+
+        surface_declarations: list[Declaration] = []
+        if surface_spec is not None and spec is not None:
+            for name in ("imperfections", "laser_damage", "roughness"):
+                text = getattr(surface_spec, name)
+                if text is not None:
+                    path = f"surfaces.{sid}.{name}"
+                    surface_declarations.append(Declaration(path, text, _spec_source(spec, path)))
+        surfaces[sid] = SurfaceRequirements(sid, form=form, slope_error=slope, radius_tolerance=radius,
+                                            declarations=tuple(surface_declarations))
+
+    return PartRequirements(element_id=element_id,
+                            centre_thickness_tolerance=tolerances["centre_thickness_tolerance"],
+                            outline_tolerance=tolerances["outline_tolerance"], surfaces=surfaces,
+                            declarations=tuple(declarations))
+
+
+def for_parts(parts: Sequence[lm.LensPart], requirements_doc: RequirementsDocument | None,
+              spec_doc: Any = None) -> dict[str, PartRequirements]:
+    """``element_id`` -> ``PartRequirements`` of every part (an empty record when neither input states anything)."""
+
+    return {part.element_id: part_requirements(part, requirements_doc, spec_doc) for part in parts}
+
+
+def lookup(part_requirements_map: Mapping[str, PartRequirements] | None, element_id: str) -> PartRequirements:
+    """The requirements of ``element_id`` in a ``for_parts`` result, an empty record when it has none."""
+
+    found = None if part_requirements_map is None else part_requirements_map.get(element_id)
+    return found if found is not None else PartRequirements(element_id)

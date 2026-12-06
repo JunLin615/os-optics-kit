@@ -1,0 +1,333 @@
+"""The ``os-optics-kit dfx`` subcommands: each takes the parsed arguments and returns the one JSON document the command
+prints (``dfx_tool.main`` runs them under ``workflow_common.emit``).
+
+``check`` reads the inputs (``inputs.load``), collects the measurements of the selected families (``collect``),
+evaluates them against the effective profile (``evaluate.evaluate``) and writes ``dfx.json``, ``dfx.md`` and ``dfx.csv``
+(``report.write_report``). A written report exits 0 (status ``REPORTED``) unless ``--fail-on`` trips (``GATED``, exit
+1); a refused request exits 4 with ``{"error": ...}`` on stderr.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Any
+
+from .. import workflow_common as wc
+from . import evaluate as ev
+from . import inputs as inp
+from . import metrics
+from . import profile as pf
+from . import report as rp
+from . import table
+from .model import FAMILIES, Measurement
+
+# --------------------------------------------------------------------------------------------- selection
+
+def _items(values: Sequence[str] | None) -> list[str]:
+    out: list[str] = []
+    for value in values or []:
+        for item in str(value).split(","):
+            item = item.strip()
+            if item and item not in out:
+                out.append(item)
+    return out
+
+
+def parse_families(family: Sequence[str] | None, select: Sequence[str] | None) -> tuple[tuple[str, ...], bool,
+                                                                                       list[str]]:
+    """``(families, families_default, rule ids)`` of ``--family dfm,dfa|all`` and ``--select family:dfm`` /
+    ``--select rule:ID`` (``BAD_ARGUMENT`` for anything else). No family named: all three, ``families_default``."""
+
+    names: list[str] = []
+    rules: list[str] = []
+    for item in _items(family):
+        names.extend(FAMILIES if item.lower() == "all" else [item.upper()])
+    for item in _items(select):
+        key, _, value = item.partition(":")
+        if key.lower() == "family" and value:
+            names.extend(FAMILIES if value.lower() == "all" else [value.upper()])
+        elif key.lower() == "rule" and value:
+            rules.append(value)
+        else:
+            raise wc.WorkflowError("BAD_ARGUMENT", f"--select {item!r}: give family:dfm|dfa|dft|all or rule:ID")
+    unknown = sorted({name for name in names if name not in FAMILIES})
+    if unknown:
+        raise wc.WorkflowError("FAMILY_UNKNOWN", f"unknown family {', '.join(unknown)}; families: dfm, dfa, dft, all",
+                               families=unknown)
+    if not names:
+        return FAMILIES, True, rules
+    return tuple(f for f in FAMILIES if f in names), False, rules
+
+
+def tool_identity() -> dict[str, Any]:
+    from .. import _version
+
+    try:
+        engine = version("os-optics")
+    except PackageNotFoundError:
+        engine = None
+    return {"kit_version": _version.__version__, "engine_version": engine}
+
+
+# --------------------------------------------------------------------------------------------- check
+
+def collect(inputs: inp.Inputs, profile: pf.EffectiveProfile, families: Sequence[str] = FAMILIES) -> list[Measurement]:
+    """The measurements of the selected ``families``: DFM geometry (``dfm``) and the requested-tolerance screening
+    (``screening``), DFA from the Project's optical solids and the plan (``dfa``), DFT from the profile's test methods
+    (``dft``). The requirements and lens spec are combined per part by ``requirements.for_parts``."""
+
+    selection = inputs.selection
+    parts, problems = selection.parts, selection.problems
+    found: list[Measurement] = []
+    part_requirements = None
+    if "DFM" in families or "DFT" in families:
+        from . import requirements
+
+        part_requirements = requirements.for_parts(parts, inputs.requirements, inputs.spec)
+    if "DFM" in families:
+        from . import dfm, screening
+
+        found.extend(dfm.measure(parts, problems))
+        found.extend(screening.measure(parts, part_requirements, problems))
+    if "DFA" in families:
+        from . import dfa
+
+        found.extend(dfa.measure(selection, inputs.plan))
+    if "DFT" in families:
+        from . import dft
+
+        found.extend(dft.measure(parts, problems, part_requirements, profile.entries("methods")))
+    catalog = metrics.catalog()
+    for measurement in found:
+        metric = catalog.get(measurement.metric_id)
+        if metric is None:
+            raise AssertionError(f"a measurement of the undeclared metric {measurement.metric_id}")
+        if metric.family not in families:
+            raise AssertionError(f"metric {metric.metric_id} ({metric.family}) measured for families {families}")
+    return found
+
+
+def run_check(args: Any) -> dict[str, Any]:
+    families, families_default, selected_rules = parse_families(args.family, args.select)
+    rules = [*_items(args.rule_ids), *selected_rules]
+    profile = pf.load(args.profile, [*args.overlay, *args.packs])
+    selection = ev.Selection(families=families, rules=tuple(dict.fromkeys(rules)) if rules else None,
+                             skip=tuple(_items(args.skip)), process=args.process, families_default=families_default)
+    ev.check_selection(profile, selection)
+    out = Path(args.out)
+    files, dirs = inp.input_paths(args)
+    inp.check_output_location(out, dirs)
+    wc.check_output(out, args.overwrite, rp.PRODUCED, keep=files)
+
+    loaded = inp.load(args, families=families)
+    measurements = collect(loaded, profile, families)
+    body = ev.evaluate(measurements, profile, selection)
+    document = rp.build_report(body, loaded.record(), tool_identity())
+    out_dir = wc.prepare_output(out, args.overwrite, rp.PRODUCED, keep=files)
+    paths = rp.write_report(document, out_dir)
+    tripped = ev.gate(document, args.fail_on)
+    families_status = {f["family"]: f["status"] for f in document["coverage"]["families"]}
+    return {"status": "GATED" if tripped else "REPORTED", "worst_status": document["summary"]["status"],
+            "counts": document["summary"]["counts"], "families": families_status,
+            "profile": {"id": profile.profile_id, "version": profile.profile_version, "status": profile.status},
+            "out": paths, "notices": document["notices"], "gate": {"fail_on": args.fail_on, "tripped": tripped}}
+
+
+# --------------------------------------------------------------------------------------------- rules / metrics
+
+def _profile(args: Any) -> pf.EffectiveProfile:
+    return pf.load(getattr(args, "profile", None), [*(getattr(args, "overlay", None) or [])])
+
+
+def rule_table(profile: pf.EffectiveProfile, family: str | None = None) -> list[dict[str, Any]]:
+    """Every rule of the profile (of one family) with its metric and resolved limit rows."""
+
+    catalog = metrics.catalog()
+    sources = profile.by_id("sources")
+    out = []
+    for rule in sorted(profile.entries("rules"), key=lambda r: (FAMILIES.index(r["family"]), r["rule_id"])):
+        if family is not None and rule["family"] != family:
+            continue
+        metric = catalog[rule["metric"]]
+        limits = []
+        for limit in profile.limits_of(rule["rule_id"]):
+            limits.append({**{k: limit.get(k) for k in ("limit_id", "value", "unit", "policy", "basis", "assumption",
+                                                        "note")},
+                           "scope": dict(limit.get("scope") or {}), "scope_text": pf.scope_text(limit.get("scope")),
+                           "value_in_metric_unit": None if limit.get("value") is None or limit.get("unit") is None
+                           else ev.fraction_text(ev.limit_value(limit, metric)),
+                           "sources": [sources[ref] for ref in limit.get("source_refs") or [] if ref in sources]})
+        out.append({"rule_id": rule["rule_id"], "family": rule["family"], "title": rule.get("title"),
+                    "metric": metric.as_dict(), "comparator": rule["comparator"], "enabled": rule.get("enabled", True),
+                    "note": rule.get("note"), "limits": limits})
+    return out
+
+
+def rules_list(args: Any) -> dict[str, Any]:
+    family = args.family.upper() if args.family else None
+    if family is not None and family not in FAMILIES:
+        raise wc.WorkflowError("FAMILY_UNKNOWN", f"unknown family {args.family}; families: dfm, dfa, dft")
+    profile = _profile(args)
+    rows = [{"rule_id": r["rule_id"], "family": r["family"], "metric": r["metric"]["metric_id"],
+             "unit": r["metric"]["unit"], "comparator": r["comparator"], "enabled": r["enabled"],
+             "limits": len(r["limits"]), "policies": sorted({limit["policy"] for limit in r["limits"]})}
+            for r in rule_table(profile, family)]
+    return {"status": "LISTED", "profile": {"id": profile.profile_id, "version": profile.profile_version,
+                                            "status": profile.status}, "rules": rows, "notices": profile.notices()}
+
+
+def rules_show(args: Any) -> dict[str, Any]:
+    profile = _profile(args)
+    rows = [r for r in rule_table(profile) if r["rule_id"] == args.rule_id]
+    if not rows:
+        raise wc.WorkflowError("RULE_UNKNOWN", f"the profile {profile.profile_id} declares no rule {args.rule_id!r}",
+                               rules=[args.rule_id], known=sorted(profile.by_id("rules"))[:200])
+    return {"status": "SHOWN", "profile": {"id": profile.profile_id, "version": profile.profile_version,
+                                           "status": profile.status}, "rule": rows[0], "notices": profile.notices()}
+
+
+def metrics_list(args: Any) -> dict[str, Any]:
+    catalog = metrics.catalog()
+    rows = [m.as_dict() for m in sorted(catalog.values(), key=lambda m: (FAMILIES.index(m.family), m.metric_id))]
+    return {"status": "LISTED", "metrics": rows}
+
+
+# --------------------------------------------------------------------------------------------- profile
+
+def _base_layer(reference: str | None) -> pf.Layer:
+    layer = pf.read_layer(reference or pf.DEFAULT_PROFILE)
+    problems, _ = pf.validate_layers([layer])
+    if problems:
+        raise pf.refusal(problems, f"the base profile {layer.name} does not validate")
+    return layer
+
+
+def profile_validate(args: Any) -> dict[str, Any]:
+    target = Path(args.target)
+    if target.is_dir():
+        base = _base_layer(args.base)
+        document = table.load_validated(target, base.document)
+        layer = pf.Layer(document, target.name, wc.canonical_digest(document), "TABLE", target)
+    elif target.is_file():
+        layer = pf.read_layer(target)
+    else:
+        raise wc.WorkflowError("PROFILE_UNKNOWN", f"{target.name} is neither a profile file nor a table directory",
+                               profile=target.name)
+    document = layer.document
+    layers = [layer]
+    if isinstance(document, dict) and document.get("kind") == pf.OVERLAY:
+        layers.insert(0, _base_layer(args.base))
+    problems, profile = pf.validate_layers(layers)
+    if profile is None:
+        raise pf.refusal(problems, f"{target.name} does not validate")
+    return {"status": "VALID", "problems": [], "kind": document.get("kind"), "profile_id": document.get("profile_id"),
+            "profile_version": document.get("profile_version"), "effective_digest": profile.effective_digest,
+            "layers": list(profile.layers)}
+
+
+def _md_cell(value: Any) -> str:
+    return str("" if value is None else value).replace("|", "\\|").replace("\n", " ")
+
+
+def rule_table_markdown(profile: pf.EffectiveProfile, rows: Sequence[dict[str, Any]]) -> str:
+    lines = [f"# DFX profile {profile.profile_id} {profile.profile_version} ({profile.status})", ""]
+    lines += [f"> {_md_cell(notice)}" for notice in profile.notices()]
+    lines += ["", "| rule | family | metric | unit | comparator | limit | scope | policy | basis | sources |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
+    for rule in rows:
+        cells = [rule["rule_id"], rule["family"], rule["metric"]["metric_id"], rule["metric"]["unit"],
+                 rule["comparator"]]
+        if not rule["enabled"]:
+            lines.append("| " + " | ".join(_md_cell(c) for c in [*cells, "(rule disabled)", "", "", "", ""]) + " |")
+        for limit in rule["limits"] or [{}]:
+            value = f"{limit.get('value')} {limit.get('unit')}" if limit.get("value") is not None else ""
+            refs = ", ".join(s["source_id"] for s in limit.get("sources") or [])
+            lines.append("| " + " | ".join(_md_cell(c) for c in [*cells, value, limit.get("scope_text"),
+                                                                 limit.get("policy"), limit.get("basis"), refs])
+                         + " |")
+    lines += ["", "## Metric definitions", ""]
+    seen = set()
+    for rule in rows:
+        metric = rule["metric"]
+        if metric["metric_id"] in seen:
+            continue
+        seen.add(metric["metric_id"])
+        lines += [f"- `{metric['metric_id']}` ({metric['unit']}): {metric['definition']}"]
+    return "\n".join(lines) + "\n"
+
+
+def profile_show(args: Any) -> dict[str, Any]:
+    profile = _profile(args)
+    rows = rule_table(profile)
+    if args.format == "md":
+        text = rule_table_markdown(profile, rows)
+        if args.out is None:
+            return {"status": "SHOWN", "format": "md", "text": text}
+        out = Path(args.out)
+        _check_out_file(out, args.overwrite, args)
+        wc.write_text_atomic(out, text)
+        return {"status": "WRITTEN", "format": "md", "out": out.as_posix()}
+    document = {"profile": profile.as_report(), "notices": profile.notices(), "rules": rows,
+                "processes": profile.entries("processes"), "methods": profile.entries("methods"),
+                "sources": profile.entries("sources")}
+    if args.out is None:
+        return {"status": "SHOWN", "format": "json", **document}
+    out = Path(args.out)
+    _check_out_file(out, args.overwrite, args)
+    wc.write_text_atomic(out, rp.render_json(document))
+    return {"status": "WRITTEN", "format": "json", "out": out.as_posix()}
+
+
+def _check_out_file(out: Path, overwrite: bool, args: Any) -> None:
+    if out.is_dir():
+        raise wc.WorkflowError("OUTPUT_EXISTS", f"{out.as_posix()} is a directory", out=out.as_posix())
+    if out.exists() and not overwrite:
+        raise wc.WorkflowError("OUTPUT_EXISTS", f"{out.as_posix()} exists; choose a new file or use --overwrite",
+                               out=out.as_posix())
+    for item in [getattr(args, "profile", None), getattr(args, "target", None), *(getattr(args, "overlay", None) or [])]:
+        if item is None or not Path(item).exists():
+            continue
+        path = Path(item).resolve()
+        if path == out.resolve() or (path.is_dir() and path in out.resolve().parents):
+            raise wc.WorkflowError("OUTPUT_IS_INPUT", f"{out.as_posix()} is or lies inside the input {path.name}; "
+                                   "inputs are never modified", out=out.as_posix(), input=path.name)
+
+
+def profile_export(args: Any) -> dict[str, Any]:
+    profile = _profile(args)
+    files = table.export_tables(profile.document)
+    out = Path(args.out)
+    inputs = [Path(p) for p in [args.profile, *args.overlay] if p is not None and Path(p).exists()]
+    inp.check_output_location(out, [p for p in inputs if p.is_dir()])
+    keep = [p for p in inputs if p.is_file()]
+    out_dir = wc.prepare_output(out, args.overwrite, table.TABLE_FILES, keep=keep)
+    table.write_tables(files, out_dir)
+    return {"status": "EXPORTED", "out": out_dir.as_posix(), "files": list(files),
+            "profile": {"id": profile.profile_id, "version": profile.profile_version, "status": profile.status},
+            "effective_digest": profile.effective_digest}
+
+
+def profile_text(document: dict) -> str:
+    """A profile document as written by ``profile import``: sorted keys, indent 1, UTF-8, trailing newline."""
+
+    return json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def profile_import(args: Any) -> dict[str, Any]:
+    directory = Path(args.directory)
+    if not directory.is_dir():
+        raise wc.WorkflowError("TABLE_INVALID", f"{directory.name} is not a table directory",
+                               problems=[{"file": None, "row": None, "column": None, "code": "MISSING_FILE",
+                                          "message": f"{directory.name} is not a directory"}])
+    out = Path(args.out)
+    inp.check_output_location(out, [directory])
+    _check_out_file(out, args.overwrite, args)
+    base = _base_layer(args.base).document if getattr(args, "base", None) else None
+    document = table.load_validated(directory, base)
+    wc.write_text_atomic(out, profile_text(document))
+    return {"status": "IMPORTED", "out": out.as_posix(), "kind": document.get("kind"),
+            "profile_id": document.get("profile_id"), "profile_version": document.get("profile_version"),
+            "sha256": wc.sha256_file(out)}

@@ -1,0 +1,24 @@
+{
+ "schema": "os-optics-kit.dfx-requirements",
+ "schema_version": 1,
+ "description": "Example: a mild conic asphere whose form tolerance a public-screening DFM accepts but no public method can be shown to verify.",
+ "parts": {
+  "A1": {
+   "centre_thickness_tolerance_mm": "0.05",
+   "outline_tolerance_mm": {
+    "plus": "0",
+    "minus": "0.025"
+   },
+   "surfaces": {
+    "S1": {
+     "form": {
+      "pv": {
+       "value": "0.7",
+       "unit": "um"
+      }
+     }
+    }
+   }
+  }
+ }
+}

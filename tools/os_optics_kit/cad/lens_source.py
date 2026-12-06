@@ -66,18 +66,21 @@ class Selection:
     """The resolved selection: ``parts`` (every exportable glass element, in selection order, no duplicates),
     ``problems`` (every selected element or glass element that cannot be exported), ``selected`` (per requested ID:
     ``{"requested", "element_ids"}``), ``lens_ids`` (every spelling of a lens element of the Project: components, units,
-    ``UNIT/MEMBER`` and ``:Gn`` IDs) and ``project`` (``{"name", "sha256", "catalog_version", "configuration"}``)."""
+    ``UNIT/MEMBER`` and ``:Gn`` IDs), ``project`` (``{"name", "sha256", "catalog_version", "configuration"}``) and
+    ``solids``: the Engine's optical-solid report of the lowered Project (``OpticalSolidsReport.as_dict()``; ``None``
+    when the lowering states none)."""
 
     parts: tuple[LensPart, ...]
     problems: tuple[ElementProblem, ...]
     selected: tuple[dict, ...]
     lens_ids: frozenset[str]
     project: dict = field(default_factory=dict)
+    solids: dict | None = None
 
 
 # --------------------------------------------------------------------------------------------- reading
 
-def _read_source(source: Path) -> tuple[dict, str, str]:
+def _read_source(source: Path) -> tuple[dict, str, str | None]:
     """The Project document, its name (no directories above the file or run) and the sha256 of its bytes."""
 
     path = Path(source)
@@ -553,17 +556,30 @@ class _Builder:
 # --------------------------------------------------------------------------------------------- entry point
 
 def read_selection(source: Path, requested: Sequence[str], *, configuration: str | None = None,
-                   catalog: Path | None = None) -> Selection:
+                   catalog: Path | None = None, all_lenses: bool = False,
+                   document: dict | None = None) -> Selection:
     """The parts and problems of the ``requested`` element IDs of the Project ``source`` (a Project JSON file or a saved
     run directory), in its ``configuration`` (required when the Project declares configurations); ``catalog``: a public
-    catalog file for its catalog parts (default: the release they pin, from the local catalog store)."""
+    catalog file for its catalog parts (default: the release they pin, from the local catalog store).
 
-    document, name, sha256 = _read_source(Path(source))
+    ``all_lenses``: with no ``requested`` ID, select every lens of the Project (each lens or thin-lens component and
+    each unit with such members, in the Project's component order: a thin lens becomes a ``THIN_LENS_HAS_NO_BODY``
+    problem, so it is reported, not skipped) instead of refusing (``BAD_ARGUMENT``); a Project without lenses then
+    selects nothing. ``document``: the Project already in memory (an assembly plan's Project, say): ``source``
+    then only names it and ``project["sha256"]`` is ``None`` (the caller states its input's hash)."""
+
+    if document is None:
+        document, name, sha256 = _read_source(Path(source))
+    else:
+        name, sha256 = Path(source).name, None
     configured = _configured(document, configuration)
     project, lowered, catalog_doc = _lower(configured, catalog)
     index = _Index(configured, project, lowered, catalog_doc)
     lens_ids = index.lens_ids()
-    if not requested:
+    if not requested and all_lenses:
+        order = [str(c.get("instance_id")) for c in configured.get("components") or [] if isinstance(c, dict)]
+        requested = [i for i in order if _lens_like(index, lens_ids, i) and i not in index.ambiguous]
+    if not requested and not all_lenses:
         raise wc.WorkflowError("BAD_ARGUMENT", "name at least one lens element with --lens", lens_ids=sorted(lens_ids))
     expanded: list[tuple[str, list[str]]] = []
     unknown = []
@@ -598,4 +614,22 @@ def read_selection(source: Path, requested: Sequence[str], *, configuration: str
         selected=tuple({"requested": rid, "element_ids": ids} for rid, ids in expanded),
         lens_ids=lens_ids,
         project={"name": name, "sha256": sha256, "catalog_version": lowered.catalog_version,
-                 "configuration": configuration})
+                 "configuration": configuration},
+        solids=_solids_report(lowered))
+
+
+def _lens_like(index: _Index, lens_ids: frozenset[str], ident: str) -> bool:
+    """Whether the component ``ident`` is a lens, a thin lens or a unit with such members (``all_lenses``)."""
+
+    if ident in lens_ids:
+        return True
+    element = index.elements.get(ident)
+    if element is not None and element.kind == "THIN_LENS":
+        return True
+    members = index.units.get(ident) or []
+    return any(index.elements[m].kind in ("LENS", "THIN_LENS") for m in members)
+
+
+def _solids_report(lowered: Any) -> dict | None:
+    report = getattr(lowered, "solids", None)
+    return None if report is None else report.as_dict()

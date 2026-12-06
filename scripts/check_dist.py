@@ -32,7 +32,11 @@ WHEEL_REQUIRED = ("os_optics_kit/__init__.py", "os_optics_kit/__main__.py", "os_
                   "os_optics_kit/_version.py", "os_optics_kit/_resources.py", "os_optics_kit/skill_history.json",
                   "os_optics_kit/_data/skills.json", "os_optics_kit/_data/cases.json",
                   "os_optics_kit/_data/baseline.json", WHEEL_SKILL, "os_optics_kit/_data/templates/CASE.md",
-                  "os_optics_kit/_data/templates/README.case.md", "os_optics_kit/_data/templates/reference.md")
+                  "os_optics_kit/_data/templates/README.case.md", "os_optics_kit/_data/templates/reference.md",
+                  # the DFX checker's bundled default profile and its generated table (``dfx profile export``)
+                  "os_optics_kit/dfx/data/public-screening.json",
+                  "os_optics_kit/dfx/data/public-screening/limits.csv",
+                  "os_optics_kit/dfx/data/public-screening/PROFILE.md")
 WHEEL_FORBIDDEN_TOP = ("tests/", "scripts/", ".github/", "docs/", "tools/")
 SDIST_REQUIRED = ("pyproject.toml", "LICENSE", "README.md", "CHANGELOG.md", "baseline.json",
                   "tools/os_optics_kit/cli.py", "tools/os_optics_kit/skill_history.json",
