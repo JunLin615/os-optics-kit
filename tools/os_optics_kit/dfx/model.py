@@ -198,6 +198,7 @@ SCOPE_ATTRIBUTES: dict[str, str] = {
     "outline_diameter_mm": "number",  # an element's outline diameter (a rectangle: its diagonal)
     "clear_diameter_mm": "number",    # the larger clear-aperture diameter of the element's two surfaces / the surface's
     "test_diameter_mm": "number",     # DFT: the diameter of the required test domain
+    "slope_window_mm": "number",      # the evaluation window of a requested slope error (requirements window_mm)
 }
 
 #: Values of the enum scope attributes the checker itself produces (a profile may also name process / material /

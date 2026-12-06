@@ -212,5 +212,29 @@ class BundledTable(unittest.TestCase):
         self.assertEqual(table.load_validated(BUNDLED_TABLE), pf.load().document)
 
 
+class SlopeWindowScope(unittest.TestCase):
+    """The ``slope_window_mm`` scope attribute survives table export -> import -> export and validation."""
+
+    def test_window_row_round_trip(self) -> None:
+        base = pf.load().document
+        overlay = {"schema": "os-optics-kit.dfx-profile", "schema_version": 1, "kind": "OVERLAY",
+                   "profile_id": "shop-slope", "profile_version": "1", "status": pf.USER_DEFINED,
+                   "limits": [{"limit_id": "SCR.SLOPE_ERR.PRECISION.SHOP", "rule_id": "SCR.SLOPE_ERR.PRECISION",
+                               "scope": {"process": "CNC_ASPHERE", "slope_window_mm": "[100,100]"}, "value": "0.5",
+                               "unit": "um/mm", "policy": "ADVISORY", "basis": "USER_DEFINED",
+                               "source_refs": ["S-EO-ASPH"]}]}
+        with TempDir() as tmp:
+            first = export_to(tmp / "a", overlay, base)
+            self.assertIn("slope_window_mm", read_rows(tmp / "a" / "limits.csv")[0])
+            imported = table.load_validated(tmp / "a", base)
+            self.assertEqual(fx.by_id(imported["limits"], "limit_id", "SCR.SLOPE_ERR.PRECISION.SHOP")["scope"],
+                             {"process": "CNC_ASPHERE", "slope_window_mm": "[100,100]"})
+            self.assertEqual(export_to(tmp / "b", imported, base), first)
+            edit(tmp / "a" / "limits.csv", "SCR.SLOPE_ERR.PRECISION.SHOP", "slope_window_mm", "[100,1]")
+            with self.assertRaises(wc.WorkflowError) as caught:
+                table.load_validated(tmp / "a", base)
+            self.assertIn("slope_window_mm", str(caught.exception.details))
+
+
 if __name__ == "__main__":
     unittest.main()

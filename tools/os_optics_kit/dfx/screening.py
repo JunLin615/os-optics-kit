@@ -66,10 +66,15 @@ METRICS: tuple[MetricDef, ...] = (
         SURFACE_CONTEXT + ("test_diameter_mm",), (_SOURCE, ("domain", "the requirement's test domain")),),
     MetricDef(
         "slope_error_tolerance_um_per_mm", FAMILY, SURFACE, "um/mm", "Requested slope error tolerance",
-        "The slope error tolerance the requirements file states for the surface (slope_error, explicit um/mm or "
-        "nm/mm), in um/mm; the evaluation window (window_mm) is in details. A slope error is an acceptance "
-        "characteristic of the finished surface, not the surface slope angle nor the slope of a departure.",
-        SURFACE_CONTEXT, (_SOURCE, ("window", "details.window_mm, null when the requirement states none"))),
+        "The peak slope error tolerance the requirements file states for the surface (slope_error, explicit um/mm "
+        "or nm/mm), in um/mm, over its evaluation window (window_mm). A slope error is an acceptance characteristic "
+        "of the finished surface, not the surface slope angle nor the slope of a departure. Slope errors over "
+        "different windows are not comparable, so the window is the scope attribute slope_window_mm: a limit row "
+        "states the window its value holds for, and a request over another window, or with none stated, finds no "
+        "limit (NOT_EVALUATED).",
+        SURFACE_CONTEXT + ("slope_window_mm",),
+        (_SOURCE, ("window", "slope_window_mm and details.window_mm; absent (null) when the requirement states "
+                             "none"))),
 )
 
 
@@ -258,6 +263,8 @@ def _slope_error(part: lm.LensPart, surface: lm.LensSurface, req: rq.SurfaceRequ
     if slope is None:
         return _not_requested(metric_id, subject, f"No slope error requirement is stated for "
                         f"{subject.subject_id}.", context)
+    if slope.window_mm is not None:
+        context["slope_window_mm"] = slope.window_mm
     details: dict[str, Any] = {"requirement": slope.as_dict(), "source": slope.source,
                                "window_mm": number_text(slope.window_mm)}
     if slope.value is None:
@@ -265,7 +272,8 @@ def _slope_error(part: lm.LensPart, surface: lm.LensSurface, req: rq.SurfaceRequ
                         f"{subject.subject_id} is the text {slope.text!r}, which the checker does not interpret.",
                         context, details)
     value = to_decimal(convert(slope.value.value, slope.value.unit, "um/mm"))
-    window = "" if slope.window_mm is None else f" over a {number_text(slope.window_mm)} mm window"
+    window = " (no evaluation window stated)" if slope.window_mm is None else \
+        f" over a {number_text(slope.window_mm)} mm window"
     return Measurement(
         metric_id, subject, EXACT, value=value,
         message=f"{subject.subject_id} requests a slope error of {number_text(slope.value.value)} "

@@ -196,6 +196,35 @@ def _measured_text(measurement: Measurement, metric: MetricDef) -> str:
             f"{_text(low) if low is not None else '-inf'} and {_text(high) if high is not None else '+inf'})")
 
 
+def _scope_misses(rule_id: str, context: Mapping[str, Any], limits: Sequence[Mapping[str, Any]], *,
+                  absent: bool) -> str:
+    """Why the rule's limit rows that are not DISABLED miss a measurement by exactly one scope attribute (``absent``:
+    one the context lacks; else one whose value falls outside the row's predicate), as a clause
+    ``" (row X states slope_window_mm=[1,1]; this measurement: 100)"``; ``""`` when there is none."""
+
+    parts: list[str] = []
+    for limit in limits:
+        if limit.get("rule_id") != rule_id or limit.get("policy") == pf.DISABLED:
+            continue
+        scope = limit.get("scope") or {}
+        misses = []
+        for attribute, predicate in pf.parse_scope(scope).items():
+            value = context.get(attribute)
+            if value is None:
+                misses.append((attribute, None))
+            elif isinstance(predicate, pf.Interval):
+                if not predicate.contains(Decimal(str(value))):
+                    misses.append((attribute, value))
+            elif not predicate.contains(str(value)):
+                misses.append((attribute, value))
+        if len(misses) != 1 or (misses[0][1] is None) != absent:
+            continue
+        attribute, value = misses[0]
+        stated = "not stated" if value is None else (number_text(value) if isinstance(value, Decimal) else value)
+        parts.append(f"row {limit['limit_id']} states {attribute}={scope[attribute]}; this measurement: {stated}")
+    return f" ({'; '.join(sorted(parts))})" if parts else ""
+
+
 def _row(rule: Mapping[str, Any], metric: MetricDef, measurement: Measurement, context: Mapping[str, Any],
          resolution: pf.Resolution | None, profile: pf.EffectiveProfile) -> dict[str, Any]:
     comparator = str(rule["comparator"])
@@ -213,16 +242,19 @@ def _row(rule: Mapping[str, Any], metric: MetricDef, measurement: Measurement, c
     elif limit is None:
         outcome = NOT_EVALUATED
         assert resolution is not None
+        rule_id, rows = str(rule["rule_id"]), profile.entries("limits")
         reason = resolution.state
         if resolution.state == pf.SCOPE_ATTRIBUTE_UNKNOWN:
             message = (f"{title}: measured {_measured_text(measurement, metric)}; a limit row of rule {rule['rule_id']} "
-                       f"needs {', '.join(resolution.missing)}, which this measurement does not state.")
+                       f"needs {', '.join(resolution.missing)}, which this measurement does not state"
+                       f"{_scope_misses(rule_id, context, rows, absent=True)}.")
         elif resolution.state == pf.AMBIGUOUS_LIMITS:
             message = (f"{title}: measured {_measured_text(measurement, metric)}; limit rows "
                        f"{', '.join(resolution.candidates)} of rule {rule['rule_id']} apply equally.")
         else:
             message = (f"{title}: measured {_measured_text(measurement, metric)}; no limit row of rule "
-                       f"{rule['rule_id']} applies to this subject's scope.")
+                       f"{rule['rule_id']} applies to this subject's scope"
+                       f"{_scope_misses(rule_id, context, rows, absent=False)}.")
     else:
         lower, upper = measurement.bounds()
         threshold = limit_value(limit, metric)

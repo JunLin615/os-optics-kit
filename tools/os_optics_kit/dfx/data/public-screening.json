@@ -1275,15 +1275,17 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.SLOPE_ERR.PRECISION.CNC",
-   "note": "Definition: Slope notion (c), a slope-error TOLERANCE. Edmund 'Peak Slope Error' 1 / 0.35 / 0.15 um/mm per 1 mm window. Applicability: Aspheres. The checker should require window_mm = 1 or report the mismatch; values for different windows are not comparable (Kumler 2007). The published values are per 1 mm window (Edmund) or with no stated window (SCHOTT); a request over another window is not comparable (Kumler 2007) and is compared as stated: see details.window_mm.",
+   "note": "Definition: Edmund 'Peak Slope Error' 1 / 0.35 / 0.15 um/mm per 1 mm window (Commercial / Precision / High Precision); the precision grade 0.35 um/mm. Applicability: aspheres 10-200 mm. The row holds for a slope error evaluated over a 1 mm window (scope slope_window_mm [1,1]): a request over another window, or with no window, finds no limit and is NOT_EVALUATED, because slope errors over different windows are not comparable (Kumler 2007: 'You can not scale slope measurements'). Not compared, for that reason: SCHOTT 'Max slope error - F1 [ISO 10110-5]' 0.5 / 0.1 mrad (no window stated) and Edmund 2024 'Mid-Spatial Frequency Errors (mrad with 1mm sampling length)' 0.3 / 0.1 (a mid-spatial-frequency figure; whether its sampling length is the window of a peak slope error is not stated).",
    "policy": "ADVISORY",
    "rule_id": "SCR.SLOPE_ERR.PRECISION",
    "scope": {
     "outline_diameter_mm": "[10,200]",
-    "process": "CNC_ASPHERE"
+    "process": "CNC_ASPHERE",
+    "slope_window_mm": "[1,1]"
    },
    "source_refs": [
-    "S-EO-ASPH"
+    "S-EO-ASPH",
+    "S-KUMLER-2007"
    ],
    "unit": "um/mm",
    "value": "0.35"
@@ -1300,22 +1302,22 @@
    "source_refs": []
   },
   {
-   "basis": "DATASHEET",
+   "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.SLOPE_ERR.TIGHTEST.CNC",
-   "note": "Definition: Slope notion (c). SCHOTT 'Max slope error - F1 [ISO 10110-5]' 0.5 / 0.1 mrad (window not stated). Edmund 2024 MSF 0.3 / 0.1 mrad with 1 mm sampling length. Edmund web high precision 0.15 um/mm per 1 mm window. 1 mrad is taken as 1 um/mm (small-angle; relative difference about 3e-7). Applicability: Aspheres. The tightest published value (0.1) mixes sources with different or unstated windows. The published values are per 1 mm window (Edmund) or with no stated window (SCHOTT); a request over another window is not comparable (Kumler 2007) and is compared as stated: see details.window_mm.",
+   "note": "Definition: the tightest published value with a stated window: Edmund 'Peak Slope Error' high precision 0.15 um/mm per 1 mm window. Applicability: aspheres 10-200 mm. The row holds for a slope error evaluated over a 1 mm window (scope slope_window_mm [1,1]): a request over another window, or with no window, finds no limit and is NOT_EVALUATED, because slope errors over different windows are not comparable (Kumler 2007: 'You can not scale slope measurements'). Not compared, for that reason: SCHOTT 'Max slope error - F1 [ISO 10110-5]' 0.5 / 0.1 mrad (no window stated) and Edmund 2024 'Mid-Spatial Frequency Errors (mrad with 1mm sampling length)' 0.3 / 0.1 (a mid-spatial-frequency figure; whether its sampling length is the window of a peak slope error is not stated).",
    "policy": "MANUAL",
    "rule_id": "SCR.SLOPE_ERR.TIGHTEST",
    "scope": {
     "outline_diameter_mm": "[10,200]",
-    "process": "CNC_ASPHERE"
+    "process": "CNC_ASPHERE",
+    "slope_window_mm": "[1,1]"
    },
    "source_refs": [
-    "S-SCHOTT-ASPH-DS",
-    "S-EO-CAP2024",
-    "S-EO-ASPH"
+    "S-EO-ASPH",
+    "S-KUMLER-2007"
    ],
    "unit": "um/mm",
-   "value": "0.1"
+   "value": "0.15"
   },
   {
    "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
@@ -2692,6 +2694,17 @@
    "source_id": "S-KUMLER-2005",
    "title": "Designing and Specifying Aspheres for Manufacturability (J. Kumler, Coastal Optical Systems), Proc. SPIE 5874, 58740C (2005)",
    "url": "https://wp.optics.arizona.edu/optomech/wp-content/uploads/sites/53/2016/10/Kumler-2005.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "PAPER",
+   "excerpt": "The optical designer should be aware of how slope errors are measured on Fizeau interferometers and should specify the spatial intervals of interest when tolerancing aspheric elements.",
+   "locator": "Section 2 'Methods of specifying surface slope error'; Section 6 conclusions",
+   "note": "Raw: rfab-kumler2007. Supports that a slope-error tolerance (notion c) needs a spatial window; no capability number used. Section 6: 'You can not scale slope measurements like you can scale surface figure accuracy ... If a part measures 0.25 wave per centimeter, that does not mean you can state that the part is also 0.635 wave per inch.' Cited for the slope-error window convention (scope slope_window_mm). Excerpt from the abstract.",
+   "publisher": "SPIE (author copy hosted by Univ. of Arizona)",
+   "source_id": "S-KUMLER-2007",
+   "title": "Measuring surface slope error on precision aspheres (J. Kumler, J. B. Caldwell), Proc. SPIE 6671, 66710U (2007)",
+   "url": "https://wp.optics.arizona.edu/optomech/wp-content/uploads/sites/53/2016/10/Kumler-2007.pdf"
   },
   {
    "accessed": "2026-12-06",

@@ -182,6 +182,11 @@ repeatability figure is never used as U.
 - `parts` are keyed by exact glass-element ids. A surface field comes from the part's surface entry, then the part's
   `"*"`, then the defaults' `"*"`; `null` states "no requirement" and hides the layers below.
 - `test_domain` is the clear aperture by default, or `{"diameter_mm": x}`.
+- `slope_error` is the peak slope error over the evaluation window `window_mm` (for example 1 µm/mm over 1 mm).
+  Slope errors over different windows are not comparable, so a limit applies only over the window it states (scope
+  attribute `slope_window_mm`). The bundled limits hold over 1 mm: a request over another window, or with no
+  `window_mm`, is `NOT_EVALUATED` (`NO_LIMIT_IN_SCOPE` or `SCOPE_ATTRIBUTE_UNKNOWN`), never `PASS`. A lens spec
+  from `cad export` has no slope-error field; a slope tolerance inside its `3/` text stays uninterpreted.
 - A `text` (fringes, waves, an ISO 10110 `3/` indication) is carried as a declaration and never interpreted: a metric
   that needs a number reports `UNINTERPRETED_DECLARATION`. The same holds for the ISO code texts of `--spec`.
 - A field the requirements file states replaces the spec's value of the same field; every value records its source.
@@ -229,10 +234,13 @@ missing column, an unknown file or a malformed cell (`TABLE_INVALID`, with file,
 - `dfx profile export --overlay ...` writes the merged profile as one `BASE` with the last layer's status; the
   public-screening notice of a public layer whose rows survive is carried into its `statement`.
 - A limit row: `limit_id`, `rule_id`, a scope (enum attributes `A|B`, number attributes intervals such as `[10,200]`
-  or `[25,)`; empty constrains nothing), `value`, `unit`, `policy`, `basis`, `source_refs`, `assumption`, `note`.
+  or `[25,)`, a single value as `[1,1]`; empty constrains nothing), `value`, `unit`, `policy`, `basis`, `source_refs`, `assumption`, `note`.
   The most specific row whose scope the measurement meets applies. When a row at least as specific depends on an
   attribute the measurement lacks, the row is `NOT_EVALUATED` `SCOPE_ATTRIBUTE_UNKNOWN` rather than falling back to
   a more general limit. A row that is not `DISABLED` cites a declared source.
+- A slope-error row states the window its value holds for in `slope_window_mm` (the bundled rows `[1,1]`). To
+  screen requests over another window, add a row for that window from a source that states it, for example
+  `process` `CNC_ASPHERE`, `slope_window_mm` `[100,100]`.
 - `policy`: `HARD` (a miss is `FAIL`), `ADVISORY` (`ADVISORY`), `MANUAL` (`MANUAL_REVIEW`), `DISABLED` (not
   evaluated; listed in coverage).
 

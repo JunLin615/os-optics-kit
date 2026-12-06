@@ -14,7 +14,7 @@ from tests.dfx_fixtures_dft import SPEC, parse, spec_document
 from tests.workflow_fixtures import TempDir, requires_engine
 
 from os_optics_kit.cad import lens_model as lm
-from os_optics_kit.dfx import metrics, model, requirements as rq, screening
+from os_optics_kit.dfx import evaluate as ev, metrics, model, profile as pf, requirements as rq, screening
 
 
 def measure(parts, requirements_doc=None, spec=None, problems=()):
@@ -128,6 +128,8 @@ class ScreeningTests(unittest.TestCase):
         s1, s2 = found[("slope_error_tolerance_um_per_mm", "L1/S1")], found[("slope_error_tolerance_um_per_mm", "L1/S2")]
         self.assertEqual((s1.value, s1.details["window_mm"]), (Decimal("0.5"), "2"))
         self.assertEqual((s2.value, s2.details["window_mm"]), (Decimal("1"), None))
+        self.assertEqual(s1.context["slope_window_mm"], Decimal("2"))
+        self.assertNotIn("slope_window_mm", s2.context)
 
     def test_context(self):
         part = fx.part(shape=fx.rectangle("6", "8"),
@@ -161,6 +163,92 @@ class ScreeningTests(unittest.TestCase):
         for m in first:
             json.dumps(m.details)
             json.dumps(m.location)
+
+
+SLOPE_RULES = ("SCR.SLOPE_ERR.PRECISION", "SCR.SLOPE_ERR.TIGHTEST")
+
+
+def slope_rows(slope_error, profile=None) -> dict[str, dict]:
+    """The bundled profile's (or ``profile``'s) slope-error rows of the conic example's S1 (CNC_ASPHERE by default,
+    outline 40 mm) for the requirement ``slope_error``, by rule id."""
+
+    doc = parse(fx.requirements({"L1": {"surfaces": {"S1": {"slope_error": slope_error}}}}))
+    body = ev.evaluate(measure([fx.conic_example()], doc), profile or pf.load(),
+                       ev.Selection(families=("DFM",), rules=SLOPE_RULES))
+    rows = {row["rule_id"]: row for row in body["rows"] if row["subject"]["id"] == "L1/S1"}
+    assert set(rows) == set(SLOPE_RULES), rows
+    return rows
+
+
+def user_window_overlay(window: str, value: str) -> pf.Layer:
+    document = {"schema": "os-optics-kit.dfx-profile", "schema_version": 1, "kind": "OVERLAY",
+                "profile_id": "shop-slope", "profile_version": "1", "status": pf.USER_DEFINED,
+                "sources": [{"source_id": "U-SHOP", "title": "Shop slope-error statement", "publisher": "Shop",
+                             "evidence_type": "USER_DECLARATION"}],
+                "limits": [{"limit_id": "SCR.SLOPE_ERR.PRECISION.SHOP", "rule_id": "SCR.SLOPE_ERR.PRECISION",
+                            "scope": {"process": "CNC_ASPHERE", "slope_window_mm": window}, "value": value,
+                            "unit": "um/mm", "policy": "ADVISORY", "basis": "USER_DEFINED",
+                            "source_refs": ["U-SHOP"]}]}
+    return pf.Layer(document, "shop-slope", "sha-shop-slope")
+
+
+class SlopeErrorWindow(unittest.TestCase):
+    """A slope-error request is compared with a limit only over the window the limit's source states (Kumler 2007:
+    slope errors over different windows are not comparable): another window or none is NOT_EVALUATED, never PASS."""
+
+    def test_request_over_another_window_is_not_evaluated(self):
+        for window in ("100", "2", "0.5"):
+            for rule_id, row in slope_rows({"value": "0.36", "unit": "um/mm", "window_mm": window}).items():
+                self.assertEqual((row["outcome"], row["status"], row["reason"]),
+                                 ("NOT_EVALUATED", "UNKNOWN", pf.NO_LIMIT_IN_SCOPE), (window, rule_id))
+                self.assertIsNone(row["limit"])
+                self.assertEqual(row["metric"]["context"]["slope_window_mm"], window)
+                self.assertIn("slope_window_mm", row["message"])
+
+    def test_request_without_window_is_not_evaluated(self):
+        for rule_id, row in slope_rows({"value": "0.36", "unit": "um/mm"}).items():
+            self.assertEqual((row["outcome"], row["status"], row["reason"]),
+                             ("NOT_EVALUATED", "UNKNOWN", pf.SCOPE_ATTRIBUTE_UNKNOWN), rule_id)
+            self.assertNotIn("slope_window_mm", row["metric"]["context"])
+            self.assertIn("slope_window_mm", row["message"])
+
+    def test_same_window_is_compared(self):
+        def outcomes(value: str) -> tuple[str, str]:
+            rows = slope_rows({"value": value, "unit": "um/mm", "window_mm": "1"})
+            return rows["SCR.SLOPE_ERR.PRECISION"]["outcome"], rows["SCR.SLOPE_ERR.TIGHTEST"]["outcome"]
+
+        # A request no tighter than the published capability passes; a tighter one costs a grade (advisory) or,
+        # tighter than every published grade, needs a supplier statement (manual review).
+        self.assertEqual(outcomes("0.36"), ("PASS", "PASS"))
+        self.assertEqual(outcomes("0.35"), ("PASS", "PASS"))
+        self.assertEqual(outcomes("0.2"), ("ADVISORY", "PASS"))
+        self.assertEqual(outcomes("0.1"), ("ADVISORY", "MANUAL_REVIEW"))
+        rows = slope_rows({"value": "350", "unit": "nm/mm", "window_mm": "1.0"})
+        self.assertEqual(rows["SCR.SLOPE_ERR.PRECISION"]["outcome"], "PASS")
+        self.assertEqual(rows["SCR.SLOPE_ERR.PRECISION"]["limit"]["scope"]["slope_window_mm"], "[1,1]")
+
+    def test_limits_without_a_stated_window_are_never_compared(self):
+        # SCHOTT states 0.1 mrad with no window: a 1 mm request tighter than every windowed value is not passed
+        # on its strength, and no compared slope-error row cites it.
+        tightest = slope_rows({"value": "0.12", "unit": "um/mm", "window_mm": "1"})["SCR.SLOPE_ERR.TIGHTEST"]
+        self.assertEqual(tightest["outcome"], "MANUAL_REVIEW")
+        for limit in pf.load().entries("limits"):
+            if limit["rule_id"] in SLOPE_RULES and limit["policy"] != pf.DISABLED:
+                self.assertTrue(limit["scope"].get("slope_window_mm"), limit["limit_id"])
+                self.assertNotIn("S-SCHOTT-ASPH-DS", limit["source_refs"], limit["limit_id"])
+
+    def test_user_row_over_the_requested_window(self):
+        profile = pf.build([pf.bundled_layer("public-screening"), user_window_overlay("[100,100]", "0.5")])
+        rows = slope_rows({"value": "0.36", "unit": "um/mm", "window_mm": "100"}, profile)
+        precision = rows["SCR.SLOPE_ERR.PRECISION"]
+        self.assertEqual((precision["outcome"], precision["limit"]["limit_id"]),
+                         ("ADVISORY", "SCR.SLOPE_ERR.PRECISION.SHOP"))
+        self.assertEqual(rows["SCR.SLOPE_ERR.TIGHTEST"]["outcome"], "NOT_EVALUATED")
+        # The bundled 1 mm row still decides a 1 mm request.
+        one = slope_rows({"value": "0.36", "unit": "um/mm", "window_mm": "1"}, profile)["SCR.SLOPE_ERR.PRECISION"]
+        self.assertEqual((one["outcome"], one["limit"]["limit_id"]), ("PASS", "SCR.SLOPE_ERR.PRECISION.CNC"))
+        unstated = slope_rows({"value": "0.36", "unit": "um/mm"}, profile)["SCR.SLOPE_ERR.PRECISION"]
+        self.assertEqual(unstated["reason"], pf.SCOPE_ATTRIBUTE_UNKNOWN)
 
 
 @requires_engine

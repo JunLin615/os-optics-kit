@@ -164,6 +164,10 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 - `parts` 以玻璃元件的确切 ID 为键。曲面字段依次取自零件的该曲面条目、零件的 `"*"`、defaults 的 `"*"`；`null`
   表示“无要求”，并屏蔽下层的值。
 - `test_domain` 默认为通光口径，或为 `{"diameter_mm": x}`。
+- `slope_error` 是评价窗口 `window_mm` 内的峰值斜率误差（例如 1 mm 窗口内 1 µm/mm）。不同窗口下的斜率误差不能相互
+  比较，因此限值只在它写明的窗口上适用（范围属性 `slope_window_mm`）。内置限值对应 1 mm 窗口：其他窗口的要求，或未写
+  `window_mm` 的要求，结果为 `NOT_EVALUATED`（`NO_LIMIT_IN_SCOPE` 或 `SCOPE_ATTRIBUTE_UNKNOWN`），不会是 `PASS`。
+  `cad export` 的透镜规格没有斜率误差字段；其 `3/` 文本中的斜率公差不作解释。
 - `text`（光圈数、波长数、ISO 10110 `3/` 标注）作为声明携带，从不解释：需要数值的指标报告
   `UNINTERPRETED_DECLARATION`。`--spec` 中的 ISO 代码文本同样如此。
 - 要求文件中写出的字段会替换规格文件中同名字段的值；每个值都记录其来源。无效文件被拒绝为 `REQUIREMENTS_INVALID`，
@@ -208,10 +212,12 @@ os-optics-kit dfx check docs/examples/dfx/project.json --profile my-profile --ou
   档案（用 `--base` 指定其他基础档案）。
 - `dfx profile export --overlay ...` 把合并后的档案写成一个 `BASE`，状态取最后一层；若公开筛查层的行仍然生效，
   其公开筛查声明会并入 `statement`。
-- 限值行：`limit_id`、`rule_id`、范围（枚举属性写作 `A|B`，数值属性写作区间，如 `[10,200]` 或 `[25,)`；空值不作
-  约束）、`value`、`unit`、`policy`、`basis`、`source_refs`、`assumption`、`note`。测量满足其范围的行中最具体的
+- 限值行：`limit_id`、`rule_id`、范围（枚举属性写作 `A|B`，数值属性写作区间，如 `[10,200]` 或 `[25,)`，单个值写作
+  `[1,1]`；空值不作约束）、`value`、`unit`、`policy`、`basis`、`source_refs`、`assumption`、`note`。测量满足其范围的行中最具体的
   一行生效。若有同样或更具体的行依赖测量缺少的属性，该行为 `NOT_EVALUATED` `SCOPE_ATTRIBUTE_UNKNOWN`，不会退回
   到更一般的限值。非 `DISABLED` 的行必须引用已声明的出处。
+- 斜率误差限值行在 `slope_window_mm` 中写明其数值对应的窗口（内置行为 `[1,1]`）。要筛查其他窗口的要求，请依据写明
+  该窗口的出处添加一行，例如 `process` 为 `CNC_ASPHERE`、`slope_window_mm` 为 `[100,100]`。
 - `policy`：`HARD`（不满足即 `FAIL`）、`ADVISORY`（`ADVISORY`）、`MANUAL`（`MANUAL_REVIEW`）、`DISABLED`（不评估，
   列入覆盖记录）。
 
