@@ -222,7 +222,6 @@ class PureTests(unittest.TestCase):
             self.assertTrue(m.message)
 
 
-@requires_engine
 class CertifiedSurfaceFactTests(unittest.TestCase):
     """The surface-domain rows follow the certification of the facts: an exact fact is EXACT, a bounded one BOUNDED
     with its certified interval, and a rule decides only when the whole interval is on one side of its limit."""
@@ -298,6 +297,7 @@ class CertifiedSurfaceFactTests(unittest.TestCase):
         self.assertFalse(evaluate.compare("<=", Decimal(1), None, Fraction(0)))
 
 
+@requires_engine
 class EngineProjectTests(unittest.TestCase):
     """Real Projects through ``read_selection(..., all_lenses=True)``."""
 

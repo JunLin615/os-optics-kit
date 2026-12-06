@@ -12,13 +12,15 @@ import random
 import unittest
 from unittest.mock import patch
 
-import numpy as np
-
 from os_optics_kit.cad import lens_model as lm
 from os_optics_kit.dfx import dfm, evaluate
 from os_optics_kit.dfx import surface_metrics as sm
 from os_optics_kit.dfx import thickness as th
 from os_optics_kit.dfx.model import BOUNDED, EXACT, OUT_OF_MODEL_SCOPE
+from tests.workflow_fixtures import HAS_NUMPY, requires_numpy
+
+if HAS_NUMPY:  # the dense brute forces of the two-variable parts (the CI Engine jobs install it)
+    import numpy as np
 
 
 def round_outline(radius: str) -> lm.Outline:
@@ -113,9 +115,11 @@ def contains(test: unittest.TestCase, found: th.Minimum, dense: float) -> None:
 class NarrowThinSpotTests(unittest.TestCase):
     """The thinnest glass in a dip 0.02 mm from the rim: a parabolic front (R 50, k -1) and a flat back with
     A4 = 0.01 / (2 * 19.99^2), Ø40, CT 6, so t(r) = 6 - r^2 / 100 + A4 r^4 is smallest at r = 19.99, 2 nm thinner than
-    at the rim. The sampled search sees only the rim (the dip lies inside the last sampling interval)."""
+    at the rim. The sampled search sees only the rim (the dip lies inside the last sampling interval). In closed form
+    the minimum is t(19.99) = 6 - 19.99^2 / 200."""
 
     A4 = 0.01 / (2 * 19.99 ** 2)
+    TRUE_MINIMUM = 6.0 - 19.99 ** 2 / 200
 
     def dip_part(self) -> lm.LensPart:
         front = surface("S1", lm.FRONT, 0.0, "50", conic="-1")
@@ -124,8 +128,7 @@ class NarrowThinSpotTests(unittest.TestCase):
 
     def test_the_dip_is_found_and_certified(self):
         p = self.dip_part()
-        r = np.linspace(0.0, 20.0, 2000001)
-        dense = brute(p, r, 0.0 * r)
+        dense = self.TRUE_MINIMUM
         rim = 6.0 - 4.0 + self.A4 * 20.0 ** 4
         self.assertLess(dense, rim - 1.9e-6)
         # the sampled seed alone misses it: its smallest value is the rim's
@@ -158,8 +161,7 @@ class NarrowThinSpotTests(unittest.TestCase):
             minimum = rows(p)["min_thickness_mm"]
         self.assertEqual((minimum.state, minimum.reason), (BOUNDED, sm.NOT_TIGHT))
         assert minimum.lower is not None and minimum.upper is not None
-        r = np.linspace(0.0, 20.0, 2000001)
-        dense = brute(p, r, 0.0 * r)
+        dense = self.TRUE_MINIMUM
         self.assertLessEqual(Fraction(minimum.lower), Fraction(dense))
         self.assertLessEqual(Fraction(dense) - Fraction(1e-11), Fraction(minimum.upper))
         inside = (Fraction(minimum.lower) + Fraction(minimum.upper)) / 2
@@ -168,6 +170,7 @@ class NarrowThinSpotTests(unittest.TestCase):
         self.assertEqual(rows(p)["min_thickness_mm"].state, EXACT)  # the default budget suffices
 
 
+@requires_numpy
 class TwoVariableTests(unittest.TestCase):
     """Parts whose thickness depends on x and y separately: certified minima contain a dense brute force."""
 

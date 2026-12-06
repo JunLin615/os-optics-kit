@@ -11,11 +11,13 @@ import math
 import random
 import unittest
 
-import numpy as np
-
 from os_optics_kit.cad import lens_model as lm
 from os_optics_kit.dfx import surface_metrics as sm
 from os_optics_kit.dfx.model import BOUNDED, EXACT, UNRESOLVED, SurfaceFacts
+from tests.workflow_fixtures import HAS_NUMPY, requires_numpy
+
+if HAS_NUMPY:  # the independent dense evaluation of the randomized cross-check (the CI Engine jobs install it)
+    import numpy as np
 
 
 def round_outline(radius: str) -> lm.Outline:
@@ -460,6 +462,7 @@ def _numpy_profile(c: float, k: float, coefficients: list[float]):
     return z, z1, z2
 
 
+@requires_numpy
 class RandomizedCrossCheckTests(unittest.TestCase):
     """Seeded random conics and even aspheres: every certified maximum brackets a dense brute force (200001 radii,
     an independent NumPy evaluation) and every reported inflection is a real sign change."""
