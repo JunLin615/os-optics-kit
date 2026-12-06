@@ -1,0 +1,2868 @@
+{
+ "kind": "BASE",
+ "limits": [
+  {
+   "assumption": "Zero findings is the screening target. Light crossing from one body into another without an air gap cannot be traced: every counted finding is an Engine ERROR. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.LIGHT_PATH_CONTACT.ZERO",
+   "policy": "HARD",
+   "rule_id": "DFA.LIGHT_PATH_CONTACT",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. Two solid bodies cannot occupy one volume: every counted finding is an Engine ERROR. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.OVERLAP.ZERO",
+   "policy": "HARD",
+   "rule_id": "DFA.OVERLAP",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. Retained degrees of freedom the hardware does not deliver or ranges exceeded. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_ADJUSTMENT.ZERO",
+   "policy": "ADVISORY",
+   "rule_id": "DFA.PLAN_ADJUSTMENT",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. Beam clearance and clipping findings of the assembly plan. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_BEAM_CLEARANCE.ZERO",
+   "policy": "ADVISORY",
+   "rule_id": "DFA.PLAN_BEAM_CLEARANCE",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. Layout and breadboard placement findings. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_BOARD.ZERO",
+   "policy": "ADVISORY",
+   "rule_id": "DFA.PLAN_BOARD",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. Collision and interference findings of the assembly plan (MINOR_OVERLAP is a WARNING, the rest ERRORs). The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_COLLISION.ZERO",
+   "policy": "ADVISORY",
+   "rule_id": "DFA.PLAN_COLLISION",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. The Engine reports these findings as errors (any code); the category rows say what they concern. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_ERRORS.ZERO",
+   "policy": "HARD",
+   "rule_id": "DFA.PLAN_ERRORS",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. Interface (fit) findings of the assembly plan; their Engine severities are in details. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_INTERFACE.ZERO",
+   "policy": "ADVISORY",
+   "rule_id": "DFA.PLAN_INTERFACE",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. A check could not run for missing facts: the result is unknown, not a defect. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_MISSING_DATA.ZERO",
+   "policy": "MANUAL",
+   "rule_id": "DFA.PLAN_MISSING_DATA",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. A clearance that rests on assumed bore facts needs a person to confirm it. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_OBLIQUE_UNVERIFIED.ZERO",
+   "policy": "MANUAL",
+   "rule_id": "DFA.PLAN_OBLIQUE_UNVERIFIED",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. Plan consistency and supply findings, and codes this checker does not know: reviewed by a person. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_OTHER.ZERO",
+   "policy": "MANUAL",
+   "rule_id": "DFA.PLAN_OTHER",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. Support, attachment and fixing findings of the assembly plan. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_SUPPORT.ZERO",
+   "policy": "ADVISORY",
+   "rule_id": "DFA.PLAN_SUPPORT",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. An optic without a mount (none found, or supplied unmounted) needs a person to decide how it is held. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_UNMOUNTED.ZERO",
+   "policy": "MANUAL",
+   "rule_id": "DFA.PLAN_UNMOUNTED",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. Another component inside a unit's declared envelope conflicts with the space the unit claims. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.UNIT_INTRUSION.ZERO",
+   "policy": "ADVISORY",
+   "rule_id": "DFA.UNIT_INTRUSION",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero findings is the screening target. A member outside its unit's declared envelope breaks the unit's stated boundary. The Engine's own check stays the authority.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.UNIT_MEMBER_OUTSIDE.ZERO",
+   "policy": "ADVISORY",
+   "rule_id": "DFA.UNIT_MEMBER_OUTSIDE",
+   "scope": {},
+   "source_refs": [
+    "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Zero known methods (not even a dedicated CGH within the public envelopes) means the public profile knows no way to verify form; manual review rather than FAIL because public envelopes are incomplete (vendor calculators such as Zygo OMP-0525 decide real measurability).",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFT.FORM_METHOD.ANY.ONE",
+   "note": "Definition: As above but also counting methods with dedicated_tooling (e.g. CGH null). Applicability: All surfaces with a form requirement.",
+   "policy": "MANUAL",
+   "rule_id": "DFT.FORM_METHOD.ANY",
+   "scope": {},
+   "source_refs": [
+    "MET-ZYGO-CGH",
+    "S-EO-ASPH"
+   ],
+   "unit": "count",
+   "value": "1"
+  },
+  {
+   "assumption": "If no general-purpose full-area method fits, the surface needs dedicated null optics/CGH or a line-profile compromise; the sources describe that as custom, costly and slow (Optimax: 'Each asphere requires its own null, each costing about $10 – 15K and taking about 10 – 15 weeks'; Edmund: null interferometry 'must be carefully calibrated for the shape of the specific aspheric surface'). Flagging it for manual review is the profile author's screening choice, not a supplier rule.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFT.FORM_METHOD.STANDARD.ONE",
+   "note": "Definition: Number of profile methods with coverage FULL_AREAL or STITCHED_AREAL, no dedicated tooling, whose every envelope predicate passes over the test domain (BOUNDED when some are UNDETERMINED). Applicability: All surfaces with a form requirement; counts against the bundled method records below.",
+   "policy": "ADVISORY",
+   "rule_id": "DFT.FORM_METHOD.STANDARD",
+   "scope": {},
+   "source_refs": [
+    "S-EO-ASPH",
+    "MET-OPTIMAX-ASPH-P2",
+    "MET-ZYGO-CGH"
+   ],
+   "unit": "count",
+   "value": "1"
+  },
+  {
+   "assumption": "The 4:1 value is a documented historical practice (MIL-STD-45662A 1988, ANSI/NCSL Z540-1 1994; 'conventional 4:1 rule' in ASME B89.7.3.1 context), not a requirement of ISO 14253-1 (whose default rule is a guard band of U; text not read). Mapping a one-sided PV tolerance to 'span = T' is the profile's convention: Sandia notes TUR 'cannot be calculated' for one-sided requirements and uses U95 guard-banding instead. A brochure repeatability/accuracy must never feed U.",
+   "basis": "CONVENTION",
+   "limit_id": "DFT.FORM_TUR.MIN.FOUR",
+   "note": "Definition: Per SPEC §8: max over feasible full-coverage methods of T / (2 U), T = required PV form tolerance (length), U = expanded uncertainty (k stated, normally k=2) in the same unit. Equivalent to the Sandia form ±L / U when the tolerance span 2L is identified with T. Applicability: Only evaluates when a method carries a qualified expanded_uncertainty (USER_QUALIFIED / CALIBRATION_REPORT / SUPPLIER_STATED). The public-screening profile itself may not carry any expanded_uncertainty (PUBLIC_STATUS_MISMATCH), so with the bundled profile alone this metric is always MISSING_INPUT NO_QUALIFIED_UNCERTAINTY; it becomes active through a user/supplier overlay.",
+   "policy": "MANUAL",
+   "rule_id": "DFT.FORM_TUR.MIN",
+   "scope": {},
+   "source_refs": [
+    "MET-NIST-SONG-1997",
+    "MET-NIST-SHAKARJI-2015",
+    "MET-SANDIA-2021-GB"
+   ],
+   "unit": "1",
+   "value": "4"
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "FAB.ASPECT.MAX.CNC",
+   "note": "Definition: Diameter / centre thickness (the article defines aspect ratio as diameter/center thickness). Source: 'Form error of high-aspect-ratio parts (>12:1) can change enough to move the part out of tolerance when no longer held in place for polishing.' Applicability: Subaperture-polished aspheres (Optimax author, 2013). Relevant when the form tolerance is tight.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.ASPECT.MAX",
+   "scope": {
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-LFW-2013-DFM"
+   ],
+   "unit": "1",
+   "value": "12"
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "FAB.ASPECT.MAX.CONVENTIONAL",
+   "note": "Definition: Diameter : centre thickness. Edmund: below 10:1 the ratio 'rarely affects cost'; costs rise as it approaches 15:1 for low-power long-radius and meniscus lenses. Plympton: ideal < 6:1 for precision optics with half-fringe irregularity; > 10:1 'more problematic and therefore more costly'. Plympton Fig. 15 (1999): relative cost 100 at < 10:1, 120 at 15:1, 175 at 20:1. Applicability: Conventionally polished glass lenses (pitch blocking / high-speed polishing). Edmund: less cost-sensitive for strong negative lenses, whose thick edges give support. This is a cost knee, not a feasibility limit.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.ASPECT.MAX",
+   "scope": {
+    "process": "CONVENTIONAL_POLISHING"
+   },
+   "source_refs": [
+    "S-EO-KEYS",
+    "S-PLYMPTON"
+   ],
+   "unit": "1",
+   "value": "10"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ASPECT.MAX.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.ASPECT.MAX",
+   "scope": {
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ASPECT.PGM.MAX.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.ASPECT.PGM.MAX",
+   "scope": {
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "FAB.ASPECT.PGM.MAX.PGM",
+   "note": "Definition: OD : CT. Source: 'aspect ratios for plano-concave lenses can be very large while a typical biconvex lens should be kept under 5.' Applicability: Biconvex precision glass molded lenses only. The profile scope cannot select 'biconvex', so a violation is sent to manual review rather than a warning. The source says general rules of thumb are 'difficult to provide'.",
+   "policy": "MANUAL",
+   "rule_id": "FAB.ASPECT.PGM.MAX",
+   "scope": {
+    "process": "PRECISION_GLASS_MOLDING"
+   },
+   "source_refs": [
+    "S-LFW-2016-PGM"
+   ],
+   "unit": "1",
+   "value": "5"
+  },
+  {
+   "assumption": "(1) The part is MRF-finished at its final outline, not oversize and then edged. (2) The edge exclusion is a radial distance from the physical edge. The datasheet does not define it further. (3) The head is not known, so the most permissive head (10 mm wheel) is used.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.CA.MARGIN.MIN.MRF",
+   "note": "Definition: QED 'Minimum Edge Exclusion (mm)': 1 / 2 / 3 / 5.5 for 10 / 20 / 50 / 150 mm wheels. Checker: radial margin from CA edge to physical edge. Applicability: MRF on Q-flex heads. 1.0 mm is the smallest head's value; larger heads need 2-5.5 mm.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.CA.MARGIN.MIN",
+   "scope": {
+    "process": "MRF_FINISHING"
+   },
+   "source_refs": [
+    "S-QED-HEADS"
+   ],
+   "unit": "mm",
+   "value": "1.0"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.CA.MARGIN.MIN.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.CA.MARGIN.MIN",
+   "scope": {
+    "process": "PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "A diameter difference of 2.0 mm is taken as a radial margin of 1.0 mm, which assumes the CA is concentric with the outline. For CA > 40 mm Plympton's 5% term is larger (radial 0.025*CA). It is not expressed here: FAB.CA.RATIO.MAX (<= 0.90) is stricter than the 5% term at every size.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.CA.MARGIN.MIN.POLISHED",
+   "note": "Definition: Plympton: physical diameter minus clear aperture 'at least 2.0mm or 5% of the aperture, whichever measurement is greater' (edge roll-off in polishing, coating fixture). Checker: radial margin = physical edge radius - clear-aperture radius. Applicability: Plympton states this as the ideal for a ~50 mm glass lens made by grinding and polishing. Edmund's own catalogue convention is looser (CA = 90% of D for 3-10 mm, D - 1 mm for 10.01-50 mm, D - 1.5 mm above 50 mm, i.e. 0.5 / 0.75 mm radial).",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.CA.MARGIN.MIN",
+   "scope": {
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-PLYMPTON",
+    "S-EO-SPECS"
+   ],
+   "unit": "mm",
+   "value": "1.0"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.CA.RATIO.MAX.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.CA.RATIO.MAX",
+   "scope": {
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "FAB.CA.RATIO.MAX.POLISHED",
+   "note": "Definition: Clear aperture as a fraction of the diameter. Published grades: Optimax chart 80% / 90% / 90%; Edmund spherical web table 80% / 90% / 90%; Edmund 2024 guide spheres 80% / 90% / 95%, aspheres 80% / 90% / 90%. 0.90 is the precision-grade value in every table. Applicability: Optimax: prototypes 10-100 mm, f/1 or slower, preferred glasses. Edmund spheres 4-200 mm (web) / 5-200 mm (2024); aspheres 10-200 mm. Above 0.90 is high-precision territory, which only Edmund's 2024 sphere table goes beyond (95%).",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.CA.RATIO.MAX",
+   "scope": {
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-OPX-CHART",
+    "S-EO-SPH-PREC",
+    "S-EO-CAP2024",
+    "S-OPX-CHART-CA-DEF"
+   ],
+   "unit": "1",
+   "value": "0.90"
+  },
+  {
+   "assumption": "The sources describe the whole fabricated surface, so this rule is evaluated over the MACHINED domain (up to the physical edge), which holds the clear aperture; the CLEAR domain would only repeat it.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.CONCAVE_R.MIN.CLEAR_DOMAIN",
+   "policy": "DISABLED",
+   "rule_id": "FAB.CONCAVE_R.MIN",
+   "scope": {
+    "domain": "CLEAR"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PAPER",
+   "limit_id": "FAB.CONCAVE_R.MIN.CNC",
+   "note": "Definition: Fuchs & Kiontke: for concave surfaces 'the smallest local curvature is limited by the radius of the tool used for grinding and polishing ... usually some value around 10 mm'. LFW 2013: 'tool radius can never be larger than the shortest local radius to be created'. Applicability: Subaperture grinding/polishing of concave aspheres (asphericon authors, 2016). 'Around 10 mm' is approximate and depends on the technique.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.CONCAVE_R.MIN",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-FUCHS-2016",
+    "S-LFW-2013-DFM"
+   ],
+   "unit": "mm",
+   "value": "10"
+  },
+  {
+   "basis": "DATASHEET",
+   "limit_id": "FAB.CONCAVE_R.MIN.MRF",
+   "note": "Definition: QED 'Minimum Concave Radius of Curvature (mm)': 7 / 14 / 35 / 105 for 10 / 20 / 50 / 150 mm wheels. Checker: smallest local radius (tangential or sagittal) where concave seen from air. Applicability: Q-flex MRF heads. 7 mm is the smallest head. A shop's actual head may need 14, 35 or 105 mm. Kumler 2005 gives a consistent example (a 35 mm radius wheel can polish convex but not short concave radii).",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.CONCAVE_R.MIN",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "MRF_FINISHING"
+   },
+   "source_refs": [
+    "S-QED-HEADS",
+    "S-QED-QFLEX300"
+   ],
+   "unit": "mm",
+   "value": "7"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.CONCAVE_R.MIN.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.CONCAVE_R.MIN",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "CONVENTIONAL_POLISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.CT.MIN.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.CT.MIN",
+   "scope": {
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "FAB.CT.MIN.PGM",
+   "note": "Definition: Source: 'Very thin CTs down to 0.2 mm can be manufactured, but may require near-net-shape preforms'. Checker: centre (vertex-to-vertex) thickness. Applicability: Precision glass molding. Values >= 0.2 mm can still need special preforms. Below 0.2 mm is outside the stated range.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.CT.MIN",
+   "scope": {
+    "process": "PRECISION_GLASS_MOLDING"
+   },
+   "source_refs": [
+    "S-LFW-2016-PGM"
+   ],
+   "unit": "mm",
+   "value": "0.2"
+  },
+  {
+   "assumption": "The sources describe the whole fabricated surface, so this rule is evaluated over the MACHINED domain (up to the physical edge), which holds the clear aperture; the CLEAR domain would only repeat it.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.DEPART.MAX.CLEAR_DOMAIN",
+   "policy": "DISABLED",
+   "rule_id": "FAB.DEPART.MAX",
+   "scope": {
+    "domain": "CLEAR"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.DEPART.MAX.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.DEPART.MAX",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|PRECISION_GLASS_MOLDING"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "The checker's reference sphere (through vertex and rim) differs from Optimax's enclosing BFS. The two departures agree only roughly (an earlier example showed about 10% from the BFS convention alone). The 'uniformly distributed' condition is not evaluated.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.DEPART.MAX.POLISH_IN",
+   "note": "Definition: Optimax route band: 'Optimax may polish mild (<10 um uniformly distributed) departures into a spherical part'. Optimax departure = maximum vertical (axial) distance between the asphere and the BFS, where the BFS is 'the spherical radius that encloses the aspherical profile'. Checker: max |axial difference| from the sphere through the vertex and the domain rim. Applicability: Only for the polish-in route (asphere polished from a sphere). 10-50 um goes to fine grind + polish, larger to rough + fine grind. Those are route bands, not infeasibility limits. 2009 paper (historical).",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.DEPART.MAX",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "ASPHERE_POLISH_IN"
+   },
+   "source_refs": [
+    "S-OPX-P1"
+   ],
+   "unit": "um",
+   "value": "10"
+  },
+  {
+   "assumption": "The sources describe the whole fabricated surface, so this rule is evaluated over the MACHINED domain (up to the physical edge), which holds the clear aperture; the CLEAR domain would only repeat it.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.DEPART_SLOPE.MAX.CLEAR_DOMAIN",
+   "policy": "DISABLED",
+   "rule_id": "FAB.DEPART_SLOPE.MAX",
+   "scope": {
+    "domain": "CLEAR"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.DEPART_SLOPE.MAX.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.DEPART_SLOPE.MAX",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "CONVENTIONAL_POLISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "(1) 'per mm of aperture' is read as the local radial derivative of the departure (the section is titled 'Steepness ... (Aspheric slope)'). The wording could also mean total departure divided by aperture. (2) Kumler's 'best fit sphere' is not defined, while the checker uses the vertex-and-rim sphere. (3) The <120 mm diameter condition is not scoped.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.DEPART_SLOPE.MAX.SUBAPERTURE",
+   "note": "Definition: Slope notion (b): slope of the departure from a reference sphere. Kumler: above '2 micron aspheric departure per mm of aperture' figuring is slow, smoothness is hard to keep and interferometric testing is decenter-sensitive. Table 3: 'Aspheric slope (MRF only) 2 microns per mm as along as part is < 120 mm diameter'. Checker: max |d(departure)/dr| from the vertex-and-rim sphere. Applicability: Subaperture-lap and MRF figuring of aspheres (Coastal Optical, 2005). This is a difficulty/cost knee (Table 3 calls it a 'practical limitation' at Coastal), not an industry-wide infeasibility limit.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.DEPART_SLOPE.MAX",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "CNC_ASPHERE|MRF_FINISHING"
+   },
+   "source_refs": [
+    "S-KUMLER-2005"
+   ],
+   "unit": "um/mm",
+   "value": "2"
+  },
+  {
+   "assumption": "The '~' in '~0.7mm' is taken as 0.7. The thickness is evaluated at the outline radius + 0.5 mm on the surfaces continued past the outline (held flat beyond an own edge); no bevel deduction is made.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ET.BLANK.MIN.CONVENTIONAL",
+   "note": "Definition: Edmund: edge thickness above ~0.7 mm evaluated at a diameter 1 mm larger than the final lens diameter (the oversized blank before final edging). Checker: glass thickness at the outline radius + 0.5 mm, no chamfer model. Applicability: General lenses (Edmund application note). Plympton (50 mm glass lens context) calls edges < 1 mm 'thin', fragile and prone to chipping, which agrees that this is a minimum rather than a comfortable value.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.ET.BLANK.MIN",
+   "scope": {
+    "process": "CONVENTIONAL_POLISHING"
+   },
+   "source_refs": [
+    "S-EO-TIPS",
+    "S-PLYMPTON"
+   ],
+   "unit": "mm",
+   "value": "0.7"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ET.BLANK.MIN.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.ET.BLANK.MIN",
+   "scope": {
+    "process": "CNC_ASPHERE|MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "The source says nothing below 25 mm; 1.0 mm is held constant for D < 25 mm (not extrapolated downward). Within the bucket [25,50) the value at the lower bound (1.0 mm) is used, so this is lenient up to 0.25 mm. 'After beveling' cannot be checked without a chamfer model, so the check is necessary but not sufficient.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ET.MIN.CNC.D0",
+   "note": "Definition: Source: for a 25 mm lens the edge thickness must be at least 1 mm after beveling, plus 0.25 mm per additional 25 mm of diameter (ET_min = 1.0 + 0.25*(D-25)/25 mm for D >= 25). Checker: thickness at the outline without chamfer. Applicability: Aspheres made by CNC grinding and subaperture polishing (Optimax author). The reason given is that the diameter serves as a datum and the part must not be too fragile.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.ET.MIN",
+   "scope": {
+    "outline_diameter_mm": "[0,50)",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-LFW-2013-DFM"
+   ],
+   "unit": "mm",
+   "value": "1.0"
+  },
+  {
+   "assumption": "Step function at the bucket lower bound (lenient by up to 0.5 mm at the top of the bucket); no chamfer model.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ET.MIN.CNC.D100",
+   "note": "Definition: ET_min = 1.0 + 0.25*(D-25)/25 mm at D = 100 mm. Applicability: As the [0,50) row.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.ET.MIN",
+   "scope": {
+    "outline_diameter_mm": "[100,150)",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-LFW-2013-DFM"
+   ],
+   "unit": "mm",
+   "value": "1.75"
+  },
+  {
+   "assumption": "Step function at the bucket lower bound; no chamfer model.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ET.MIN.CNC.D150",
+   "note": "Definition: ET_min = 1.0 + 0.25*(D-25)/25 mm at D = 150 mm. Applicability: As the [0,50) row.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.ET.MIN",
+   "scope": {
+    "outline_diameter_mm": "[150,200)",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-LFW-2013-DFM"
+   ],
+   "unit": "mm",
+   "value": "2.25"
+  },
+  {
+   "assumption": "Step function at 200 mm with an open upper end. The linear rule is not extrapolated above 200 mm (it would give 3.75 mm at 300 mm), so this is lenient for large parts.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ET.MIN.CNC.D200",
+   "note": "Definition: ET_min = 1.0 + 0.25*(D-25)/25 mm at D = 200 mm. Applicability: As the [0,50) row. Published CNC asphere envelopes end at 200-300 mm (Edmund 10-200, SCHOTT 10-300, OptoTech ASM 300 10-300).",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.ET.MIN",
+   "scope": {
+    "outline_diameter_mm": "[200,)",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-LFW-2013-DFM"
+   ],
+   "unit": "mm",
+   "value": "2.75"
+  },
+  {
+   "assumption": "Step function at the bucket lower bound (lenient within the bucket); no chamfer model.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ET.MIN.CNC.D50",
+   "note": "Definition: ET_min = 1.0 + 0.25*(D-25)/25 mm, evaluated at the bucket lower bound D = 50 mm. Applicability: As the [0,50) row.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.ET.MIN",
+   "scope": {
+    "outline_diameter_mm": "[50,75)",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-LFW-2013-DFM"
+   ],
+   "unit": "mm",
+   "value": "1.25"
+  },
+  {
+   "assumption": "Step function at the bucket lower bound; no chamfer model.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ET.MIN.CNC.D75",
+   "note": "Definition: ET_min = 1.0 + 0.25*(D-25)/25 mm at D = 75 mm. Applicability: As the [0,50) row.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.ET.MIN",
+   "scope": {
+    "outline_diameter_mm": "[75,100)",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-LFW-2013-DFM"
+   ],
+   "unit": "mm",
+   "value": "1.5"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ET.MIN.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.ET.MIN",
+   "scope": {
+    "process": "CONVENTIONAL_POLISHING|MRF_FINISHING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "FAB.ET.MIN.PGM",
+   "note": "Definition: Source: 'Very small edge thicknesses (ETs), such as <0.4 mm, may cause edge chipping and can make the lens difficult to handle or mount'. ET is the molded lens edge (flange) thickness at the outer diameter (Fig. 2). Checker: thickness at the outline. Applicability: Precision glass molded lenses from ball preforms (LightPath authors, 2016). '<0.4 mm' is an example of 'very small', not a hard limit.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.ET.MIN",
+   "scope": {
+    "process": "PRECISION_GLASS_MOLDING"
+   },
+   "source_refs": [
+    "S-LFW-2016-PGM"
+   ],
+   "unit": "mm",
+   "value": "0.4"
+  },
+  {
+   "assumption": "The sources state the rule for spherical surfaces. An asphere is screened on its vertex radius by analogy: its vertex radius does not fix its steepness (max_slope_deg describes it), so a surface below the ratio goes to manual review rather than a warning.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.HEMI.RATIO.MIN.ASPHERE",
+   "note": "Definition: Edmund: avoid 'hemispherical (radii of curvature less than or equal to 0.7 times the diameter)' surfaces, i.e. |R|/D <= 0.7 (half-angle asin(D/2R) >= about 45.6 deg). D is the lens diameter. Applicability: Spherical surfaces. Plympton: hemispheres need 'specialized machines and tooling' because the tool must rotate beyond the waist. Small convex hemispheres are often made from balls.",
+   "policy": "MANUAL",
+   "rule_id": "FAB.HEMI.RATIO.MIN",
+   "scope": {
+    "domain": "MACHINED",
+    "surface_shape": "CONIC|EVEN_ASPHERE"
+   },
+   "source_refs": [
+    "S-EO-TIPS",
+    "S-PLYMPTON"
+   ],
+   "unit": "1",
+   "value": "0.7"
+  },
+  {
+   "assumption": "The sources describe the whole fabricated surface, so this rule is evaluated over the MACHINED domain (up to the physical edge), which holds the clear aperture; the CLEAR domain would only repeat it.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.HEMI.RATIO.MIN.CLEAR_DOMAIN",
+   "policy": "DISABLED",
+   "rule_id": "FAB.HEMI.RATIO.MIN",
+   "scope": {
+    "domain": "CLEAR"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "FAB.HEMI.RATIO.MIN.CONCAVE",
+   "note": "Definition: Same threshold as the convex row (Edmund 0.7*D). Applicability: Concave spheres. The stronger policy follows Plympton: 'The use of concave hemispheres should be avoided whenever possible due to manufacturing difficulties'.",
+   "policy": "MANUAL",
+   "rule_id": "FAB.HEMI.RATIO.MIN",
+   "scope": {
+    "domain": "MACHINED",
+    "surface_form": "CONCAVE",
+    "surface_shape": "SPHERE"
+   },
+   "source_refs": [
+    "S-EO-TIPS",
+    "S-PLYMPTON"
+   ],
+   "unit": "1",
+   "value": "0.7"
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "FAB.HEMI.RATIO.MIN.CONVEX",
+   "note": "Definition: Edmund: avoid 'hemispherical (radii of curvature less than or equal to 0.7 times the diameter)' surfaces, i.e. |R|/D <= 0.7 (half-angle asin(D/2R) >= about 45.6 deg). D is the lens diameter. Applicability: Spherical surfaces. Plympton: hemispheres need 'specialized machines and tooling' because the tool must rotate beyond the waist. Small convex hemispheres are often made from balls.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.HEMI.RATIO.MIN",
+   "scope": {
+    "domain": "MACHINED",
+    "surface_form": "CONVEX",
+    "surface_shape": "SPHERE"
+   },
+   "source_refs": [
+    "S-EO-TIPS",
+    "S-PLYMPTON"
+   ],
+   "unit": "1",
+   "value": "0.7"
+  },
+  {
+   "assumption": "A plane has no radius.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.HEMI.RATIO.MIN.PLANE",
+   "policy": "DISABLED",
+   "rule_id": "FAB.HEMI.RATIO.MIN",
+   "scope": {
+    "domain": "MACHINED",
+    "surface_shape": "PLANE"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "The sources describe the whole fabricated surface, so this rule is evaluated over the MACHINED domain (up to the physical edge), which holds the clear aperture; the CLEAR domain would only repeat it.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.INFLECTION.MAX.CLEAR_DOMAIN",
+   "policy": "DISABLED",
+   "rule_id": "FAB.INFLECTION.MAX",
+   "scope": {
+    "domain": "CLEAR"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.INFLECTION.MAX.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.INFLECTION.MAX",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "CONVENTIONAL_POLISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "A surface with at least one curvature sign change is taken to be the 'gull-wing' class. LFW's 'turning points in which the cutting tool can be trapped' refers to extrema of local curvature, which this metric does not count.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.INFLECTION.MAX.SUBAPERTURE",
+   "note": "Definition: Count of inflection points (sign changes of local curvature) in the domain. LFW 2013 ranks global shapes 'convex, concave, or gull-wing ... in order of increasing complexity and cost', with gull-wing aspheres challenging 'in both manufacture and measurement'. Edmund: stitching interferometry is 'restricted to surfaces without inflection points'. Applicability: Aspheres. This is manual-review evidence, not infeasibility. Profilometers are not limited by inflections (Edmund), and CGH null tests can handle them.",
+   "policy": "MANUAL",
+   "rule_id": "FAB.INFLECTION.MAX",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "CNC_ASPHERE|MRF_FINISHING"
+   },
+   "source_refs": [
+    "S-LFW-2013-DFM",
+    "S-EO-ASPH"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "The sources describe the whole fabricated surface, so this rule is evaluated over the MACHINED domain (up to the physical edge), which holds the clear aperture; the CLEAR domain would only repeat it.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.SLOPE.MRF.MAX.CLEAR_DOMAIN",
+   "policy": "DISABLED",
+   "rule_id": "FAB.SLOPE.MRF.MAX",
+   "scope": {
+    "domain": "CLEAR"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "QED's workpiece 'half angle' is taken as the largest angle between the surface normal and the axis over the polished area. For a sphere on axis this equals the half-angle subtended at the centre of curvature; for aspheres it is an interpretation. The head is not known, so 45 deg (most permissive Q-flex head) is used.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.SLOPE.MRF.MAX.MRF",
+   "note": "Definition: Slope notion (a), by interpretation. Q-flex 300 'Max half angle (using around the wheel capability)': 150 mm head 30 deg, 50 mm head 45 deg, 20 and 10 mm heads 40 deg. The MRF heads chart lists the same numbers as 'Magnetic Field Half Angle'. Applicability: QED Q-flex 300 MRF (workpieces up to 18.8 kg). The Q-forge 600 (large optics) states 'Maximum Workpiece Half Angle 30° raster, 60° rotational'.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.SLOPE.MRF.MAX",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "MRF_FINISHING"
+   },
+   "source_refs": [
+    "S-QED-QFLEX300",
+    "S-QED-QFORGE600",
+    "S-QED-HEADS"
+   ],
+   "unit": "deg",
+   "value": "45"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.SLOPE.MRF.MAX.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.SLOPE.MRF.MAX",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "The sources describe the whole fabricated surface, so this rule is evaluated over the MACHINED domain (up to the physical edge), which holds the clear aperture; the CLEAR domain would only repeat it.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.SLOPE.PGM.MAX.CLEAR_DOMAIN",
+   "policy": "DISABLED",
+   "rule_id": "FAB.SLOPE.PGM.MAX",
+   "scope": {
+    "domain": "CLEAR"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.SLOPE.PGM.MAX.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.SLOPE.PGM.MAX",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "FAB.SLOPE.PGM.MAX.PGM",
+   "note": "Definition: Slope notion (a): surface slope angle (normal vs axis). Source: 'slope of the optical surface, both within the CA and extending out to the PA ... Precision diamond grinding is limited to just under 55°, although the actual number may vary based on final geometry and manufacturer.' Applicability: Molds for precision glass molding made by diamond grinding. The same article puts typical profilometers at 55-60 deg. Applies over CA and out to the physical (sag) aperture, so the MACHINED domain is the faithful one.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.SLOPE.PGM.MAX",
+   "scope": {
+    "domain": "MACHINED",
+    "process": "PRECISION_GLASS_MOLDING"
+   },
+   "source_refs": [
+    "S-LFW-2016-PGM"
+   ],
+   "unit": "deg",
+   "value": "55"
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.CT_TOL.PRECISION.CNC",
+   "note": "Definition: CT +/-: Edmund aspheres 0.100 / 0.050 / 0.010 mm; SCHOTT 0.03 (precision) / 0.020 (high precision). Applicability: Polished aspheres 10-200 mm (Edmund). SCHOTT's precision grade (0.03) is tighter than this threshold, so this row is conservative.",
+   "policy": "ADVISORY",
+   "rule_id": "SCR.CT_TOL.PRECISION",
+   "scope": {
+    "outline_diameter_mm": "[10,200]",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-EO-ASPH",
+    "S-EO-CAP2024",
+    "S-SCHOTT-ASPH-DS"
+   ],
+   "unit": "mm",
+   "value": "0.05"
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.CT_TOL.PRECISION.CONVENTIONAL",
+   "note": "Definition: Requested CT tolerance (smaller of +/-) compared with the precision-grade value. CT +/-: Edmund spheres 0.100 / 0.050 / 0.010; Optimax 0.150 / 0.050 / 0.020; Edmund 2024 spheres 0.10 / 0.05 / 0.01; Edmund specs page 0.20 / 0.050 / 0.010. Applicability: Spherical lenses (Edmund 4-200 mm; Optimax prototypes 10-100 mm). A tighter request needs a high-precision grade: higher cost (Optimax: about +50% per grade step). It is not infeasible.",
+   "policy": "ADVISORY",
+   "rule_id": "SCR.CT_TOL.PRECISION",
+   "scope": {
+    "outline_diameter_mm": "[4,200]",
+    "process": "CONVENTIONAL_POLISHING"
+   },
+   "source_refs": [
+    "S-EO-SPH-PREC",
+    "S-OPX-CHART",
+    "S-EO-CAP2024",
+    "S-EO-SPECS"
+   ],
+   "unit": "mm",
+   "value": "0.05"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.CT_TOL.PRECISION.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "SCR.CT_TOL.PRECISION",
+   "scope": {
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.CT_TOL.TIGHTEST.CNC",
+   "note": "Definition: Tightest published asphere CT tolerance: +/-0.010 mm (Edmund high precision). Applicability: As above.",
+   "policy": "MANUAL",
+   "rule_id": "SCR.CT_TOL.TIGHTEST",
+   "scope": {
+    "outline_diameter_mm": "[10,200]",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-EO-ASPH",
+    "S-EO-CAP2024"
+   ],
+   "unit": "mm",
+   "value": "0.01"
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.CT_TOL.TIGHTEST.CONVENTIONAL",
+   "note": "Definition: Tightest published CT tolerance found: +/-0.010 mm (Edmund high precision; Plympton Fig. 16 'Manufacturing Limits' +/-0.010). Applicability: A request tighter than every published grade needs a supplier statement.",
+   "policy": "MANUAL",
+   "rule_id": "SCR.CT_TOL.TIGHTEST",
+   "scope": {
+    "outline_diameter_mm": "[4,200]",
+    "process": "CONVENTIONAL_POLISHING"
+   },
+   "source_refs": [
+    "S-EO-SPH-PREC",
+    "S-EO-CAP2024",
+    "S-PLYMPTON"
+   ],
+   "unit": "mm",
+   "value": "0.01"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.CT_TOL.TIGHTEST.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "SCR.CT_TOL.TIGHTEST",
+   "scope": {
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.FORM_PV.PRECISION.CNC",
+   "note": "Definition: Edmund 'Asphere Figure Error (P - V) @ 633nm' 5λ / 1λ / λ/10, with footnote wavelength 632.8 nm: 3164 / 632.8 / 63.28 nm. SCHOTT irregularity PV (B1, ISO 10110-5): 1 um / 0.1 um (1000 / 100 nm). Applicability: Polished aspheres 10-200 mm (Edmund) / 10-300 mm (SCHOTT). Edmund footnote: high precision is 'limited by design and/or metrology'.",
+   "policy": "ADVISORY",
+   "rule_id": "SCR.FORM_PV.PRECISION",
+   "scope": {
+    "outline_diameter_mm": "[10,200]",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-EO-ASPH",
+    "S-SCHOTT-ASPH-DS"
+   ],
+   "unit": "nm",
+   "value": "632.8"
+  },
+  {
+   "assumption": "(1) Wavelength 632.8 nm: the chart does not state it, and the definition page's preferred specification is 'P-V surface error in fringes at HeNe'. (2) The chart header unit (waves) is used, not fringes, which would halve the nm value. (3) Irregularity excludes power, while the checker's form PV may include it; this is compared as if equal.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.FORM_PV.PRECISION.CONVENTIONAL",
+   "note": "Definition: Optimax 'Irregularity - Interferometer (waves, PV)': 1 / 0.25 / 0.05. Converted with HeNe 632.8 nm: 632.8 / 158.2 / 31.64 nm PV. Applicability: Optimax prototypes 10-100 mm, f/1 or slower, preferred glasses.",
+   "policy": "ADVISORY",
+   "rule_id": "SCR.FORM_PV.PRECISION",
+   "scope": {
+    "outline_diameter_mm": "[10,100]",
+    "process": "CONVENTIONAL_POLISHING"
+   },
+   "source_refs": [
+    "S-OPX-CHART",
+    "S-OPX-DEF-IRR"
+   ],
+   "unit": "nm",
+   "value": "158.2"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.FORM_PV.PRECISION.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "SCR.FORM_PV.PRECISION",
+   "scope": {
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.FORM_PV.TIGHTEST.CNC",
+   "note": "Definition: Edmund high precision λ/10 at 632.8 nm = 63.28 nm PV. Avantier corroborates with 'smaller than 0.06 um'. SCHOTT's tightest is 100 nm. Applicability: As above.",
+   "policy": "MANUAL",
+   "rule_id": "SCR.FORM_PV.TIGHTEST",
+   "scope": {
+    "outline_diameter_mm": "[10,200]",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-EO-ASPH",
+    "S-AVANTIER-ASPH"
+   ],
+   "unit": "nm",
+   "value": "63.28"
+  },
+  {
+   "assumption": "Same as the precision row.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.FORM_PV.TIGHTEST.CONVENTIONAL",
+   "note": "Definition: Optimax high precision 0.05 wave PV x 632.8 nm = 31.64 nm. Applicability: As above.",
+   "policy": "MANUAL",
+   "rule_id": "SCR.FORM_PV.TIGHTEST",
+   "scope": {
+    "outline_diameter_mm": "[10,100]",
+    "process": "CONVENTIONAL_POLISHING"
+   },
+   "source_refs": [
+    "S-OPX-CHART",
+    "S-OPX-DEF-IRR"
+   ],
+   "unit": "nm",
+   "value": "31.64"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.FORM_PV.TIGHTEST.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "SCR.FORM_PV.TIGHTEST",
+   "scope": {
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.OD_TOL.PRECISION.CNC",
+   "note": "Definition: Edmund aspheres +0/-0.100 / -0.025 / -0.010 mm; SCHOTT +/-0.03 / +/-0.015 mm (two-sided). Applicability: As above. One-sided tolerance note as for the spherical row. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2.",
+   "policy": "ADVISORY",
+   "rule_id": "SCR.OD_TOL.PRECISION",
+   "scope": {
+    "outline_diameter_mm": "[10,200]",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-EO-ASPH",
+    "S-EO-CAP2024",
+    "S-SCHOTT-ASPH-DS"
+   ],
+   "unit": "mm",
+   "value": "0.0125"
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.OD_TOL.PRECISION.CONVENTIONAL",
+   "note": "Definition: Diameter tolerance, published one-sided as +0/-x: x = 0.100 / 0.025 / 0.010 mm (Edmund spheres, Optimax, Edmund 2024). The Edmund specs page gives precision -0.050. Applicability: Spherical lenses. NOTE: with '+0/-x' the 'tighter side' is 0. The checker must compare the band width x (or the non-zero side), otherwise every one-sided tolerance fails. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2.",
+   "policy": "ADVISORY",
+   "rule_id": "SCR.OD_TOL.PRECISION",
+   "scope": {
+    "outline_diameter_mm": "[4,200]",
+    "process": "CONVENTIONAL_POLISHING"
+   },
+   "source_refs": [
+    "S-EO-SPH-PREC",
+    "S-OPX-CHART",
+    "S-EO-CAP2024"
+   ],
+   "unit": "mm",
+   "value": "0.0125"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.OD_TOL.PRECISION.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "SCR.OD_TOL.PRECISION",
+   "scope": {
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.OD_TOL.TIGHTEST.CNC",
+   "note": "Definition: Edmund high precision +0/-0.010 mm. Applicability: As above. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2.",
+   "policy": "MANUAL",
+   "rule_id": "SCR.OD_TOL.TIGHTEST",
+   "scope": {
+    "outline_diameter_mm": "[10,200]",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-EO-ASPH"
+   ],
+   "unit": "mm",
+   "value": "0.005"
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.OD_TOL.TIGHTEST.CONVENTIONAL",
+   "note": "Definition: Tightest published diameter band: +0/-0.010 mm (Edmund high precision, Optimax high precision, Plympton 'Manufacturing Limits'). Applicability: As above. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2.",
+   "policy": "MANUAL",
+   "rule_id": "SCR.OD_TOL.TIGHTEST",
+   "scope": {
+    "outline_diameter_mm": "[4,200]",
+    "process": "CONVENTIONAL_POLISHING"
+   },
+   "source_refs": [
+    "S-EO-SPH-PREC",
+    "S-OPX-CHART",
+    "S-PLYMPTON"
+   ],
+   "unit": "mm",
+   "value": "0.005"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.OD_TOL.TIGHTEST.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "SCR.OD_TOL.TIGHTEST",
+   "scope": {
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.RADIUS_TOL.PRECISION.CNC",
+   "note": "Definition: Vertex radius tolerance: Edmund web +/-0.5% / 0.1% / 0.05%; SCHOTT 0.1% / 0.05%; Edmund 2024 0.3% / 0.2% / 0.1%. Applicability: Aspheres (vertex radius).",
+   "policy": "ADVISORY",
+   "rule_id": "SCR.RADIUS_TOL.PRECISION",
+   "scope": {
+    "outline_diameter_mm": "[10,200]",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-EO-ASPH",
+    "S-SCHOTT-ASPH-DS",
+    "S-EO-CAP2024"
+   ],
+   "unit": "%",
+   "value": "0.1"
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.RADIUS_TOL.PRECISION.CONVENTIONAL",
+   "note": "Definition: Radius tolerance as % of |R|. Optimax 0.2% or 5 fr / 0.1% or 3 fr / 0.025% or 1 fr ('larger of two'); Edmund spheres 0.3% / 0.1% / 'Fix to Test Plate'; Edmund 2024 0.3% / 0.2% / 0.05%; Edmund specs page: as low as 0.1% (precision) or 0.01% (extremely high quality). Applicability: Spherical surfaces. Optimax applies the larger of the % and the fringe value. The fringe alternative is not modelled.",
+   "policy": "ADVISORY",
+   "rule_id": "SCR.RADIUS_TOL.PRECISION",
+   "scope": {
+    "outline_diameter_mm": "[4,200]",
+    "process": "CONVENTIONAL_POLISHING"
+   },
+   "source_refs": [
+    "S-OPX-CHART",
+    "S-EO-SPH-PREC",
+    "S-EO-SPECS"
+   ],
+   "unit": "%",
+   "value": "0.1"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.RADIUS_TOL.PRECISION.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "SCR.RADIUS_TOL.PRECISION",
+   "scope": {
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.RADIUS_TOL.TIGHTEST.CNC",
+   "note": "Definition: Tightest published asphere vertex radius tolerance: +/-0.05% (Edmund high precision; SCHOTT high precision). Applicability: As above.",
+   "policy": "MANUAL",
+   "rule_id": "SCR.RADIUS_TOL.TIGHTEST",
+   "scope": {
+    "outline_diameter_mm": "[10,200]",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-EO-ASPH",
+    "S-SCHOTT-ASPH-DS"
+   ],
+   "unit": "%",
+   "value": "0.05"
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.RADIUS_TOL.TIGHTEST.CONVENTIONAL",
+   "note": "Definition: Tightest published: +/-0.01% 'for extremely high quality needs' (Edmund specs page). The tightest current chart value is Optimax 0.025%. Applicability: Spherical surfaces.",
+   "policy": "MANUAL",
+   "rule_id": "SCR.RADIUS_TOL.TIGHTEST",
+   "scope": {
+    "outline_diameter_mm": "[4,200]",
+    "process": "CONVENTIONAL_POLISHING"
+   },
+   "source_refs": [
+    "S-EO-SPECS",
+    "S-OPX-CHART"
+   ],
+   "unit": "%",
+   "value": "0.01"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.RADIUS_TOL.TIGHTEST.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "SCR.RADIUS_TOL.TIGHTEST",
+   "scope": {
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "SCR.SLOPE_ERR.PRECISION.CNC",
+   "note": "Definition: Slope notion (c), a slope-error TOLERANCE. Edmund 'Peak Slope Error' 1 / 0.35 / 0.15 um/mm per 1 mm window. Applicability: Aspheres. The checker should require window_mm = 1 or report the mismatch; values for different windows are not comparable (Kumler 2007). The published values are per 1 mm window (Edmund) or with no stated window (SCHOTT); a request over another window is not comparable (Kumler 2007) and is compared as stated: see details.window_mm.",
+   "policy": "ADVISORY",
+   "rule_id": "SCR.SLOPE_ERR.PRECISION",
+   "scope": {
+    "outline_diameter_mm": "[10,200]",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-EO-ASPH"
+   ],
+   "unit": "um/mm",
+   "value": "0.35"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.SLOPE_ERR.PRECISION.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "SCR.SLOPE_ERR.PRECISION",
+   "scope": {
+    "process": "CONVENTIONAL_POLISHING|MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  },
+  {
+   "basis": "DATASHEET",
+   "limit_id": "SCR.SLOPE_ERR.TIGHTEST.CNC",
+   "note": "Definition: Slope notion (c). SCHOTT 'Max slope error - F1 [ISO 10110-5]' 0.5 / 0.1 mrad (window not stated). Edmund 2024 MSF 0.3 / 0.1 mrad with 1 mm sampling length. Edmund web high precision 0.15 um/mm per 1 mm window. 1 mrad is taken as 1 um/mm (small-angle; relative difference about 3e-7). Applicability: Aspheres. The tightest published value (0.1) mixes sources with different or unstated windows. The published values are per 1 mm window (Edmund) or with no stated window (SCHOTT); a request over another window is not comparable (Kumler 2007) and is compared as stated: see details.window_mm.",
+   "policy": "MANUAL",
+   "rule_id": "SCR.SLOPE_ERR.TIGHTEST",
+   "scope": {
+    "outline_diameter_mm": "[10,200]",
+    "process": "CNC_ASPHERE"
+   },
+   "source_refs": [
+    "S-SCHOTT-ASPH-DS",
+    "S-EO-CAP2024",
+    "S-EO-ASPH"
+   ],
+   "unit": "um/mm",
+   "value": "0.1"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "SCR.SLOPE_ERR.TIGHTEST.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "SCR.SLOPE_ERR.TIGHTEST",
+   "scope": {
+    "process": "CONVENTIONAL_POLISHING|MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
+  }
+ ],
+ "methods": [
+  {
+   "characteristics": [
+    "SURFACE_FORM"
+   ],
+   "coverage": "FULL_AREAL",
+   "dedicated_tooling": true,
+   "envelope": {
+    "forms": [
+     "CONVEX",
+     "CONCAVE",
+     "MIXED"
+    ],
+    "inflection_allowed": true,
+    "requires": [
+     "max_departure_um"
+    ],
+    "shapes": [
+     "CONIC",
+     "EVEN_ASPHERE"
+    ]
+   },
+   "method_id": "CGH_NULL",
+   "note": "A computer-generated hologram designed for one prescription (dedicated tooling; Optimax 2008: about 10-15 kUSD and 10-15 weeks per null, historical). No general numeric envelope is published (Zygo: each CGH is designed for 'a specific surface prescription'), so the method is UNDETERMINED (requires max_departure_um) until a supplier states its design limits; it is counted only by form_test_methods_any_count. inflection_allowed true: Zygo lists gullwing shapes.",
+   "published_specs": [
+    {
+     "note": "Shop statement. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "measurement certainty (Optimax 2008, lambda/8 at 632.8 nm)",
+     "source_refs": [
+      "MET-OPTIMAX-ASPH-P2"
+     ],
+     "unit": "nm",
+     "value": "79.1"
+    }
+   ],
+   "source_refs": [
+    "MET-ZYGO-CGH",
+    "MET-ZYGO-BROCHURE-2026",
+    "S-EO-ASPH",
+    "MET-OPTIMAX-ASPH-P2"
+   ],
+   "title": "Fizeau interferometer with a computer-generated hologram null (dedicated per prescription)"
+  },
+  {
+   "characteristics": [
+    "SURFACE_FORM"
+   ],
+   "coverage": "FULL_AREAL",
+   "dedicated_tooling": false,
+   "envelope": {
+    "forms": [
+     "CONVEX",
+     "CONCAVE"
+    ],
+    "max_departure_slope_um_per_mm": "0.3164",
+    "max_departure_um": "10",
+    "max_test_diameter_mm": "150",
+    "shapes": [
+     "CONIC",
+     "EVEN_ASPHERE"
+    ]
+   },
+   "method_id": "FIZEAU_NONNULL_MILD_ASPHERE",
+   "note": "Optimax (2008): 'typically reserved for aspheres of less than < 10um of aspheric departure and < 150mm of diameter. Allowable departure is proportional to diameter' (a route band, not a box). Departure slope: Optimax '~1 lambda/mm at HeNe'; read as a wavefront in reflection the surface value is 0.3164 um/mm (read as surface departure it would be 0.6328 um/mm): the stricter reading is used, so the screen under-claims rather than over-claims. Optimax does not define its reference sphere; the checker measures departure from the VERTEX_AND_RIM sphere of the test domain. Historical (2006/2008) and case specific.",
+   "published_specs": [
+    {
+     "note": "Shop statement without k or conditions. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "measurement certainty (Optimax 2008, lambda/20 at 632.8 nm)",
+     "source_refs": [
+      "MET-OPTIMAX-ASPH-P2"
+     ],
+     "unit": "nm",
+     "value": "31.64"
+    }
+   ],
+   "source_refs": [
+    "MET-OPTIMAX-ASPH-P2",
+    "MET-QED-2006-SSI",
+    "S-EO-ASPH"
+   ],
+   "title": "On-axis non-null Fizeau test of mild aspheres (spherical reference wavefront, aberration subtraction)"
+  },
+  {
+   "characteristics": [
+    "SURFACE_FORM"
+   ],
+   "coverage": "FULL_AREAL",
+   "dedicated_tooling": false,
+   "envelope": {
+    "forms": [
+     "PLANO"
+    ],
+    "max_test_diameter_mm": "152",
+    "shapes": [
+     "PLANE"
+    ]
+   },
+   "method_id": "FIZEAU_NULL_PLANE",
+   "note": "Envelope value = 6-inch test beam (152 mm). Use 102 mm if the profile should assume a 4-inch system.",
+   "published_specs": [
+    {
+     "note": "Verifire HD 4 inch (102 mm) or 6 inch (152 mm) test beam.",
+     "quantity": "test beam diameter (6 inch system)",
+     "source_refs": [
+      "MET-ZYGO-VFHD"
+     ],
+     "unit": "mm",
+     "value": "152"
+    },
+    {
+     "note": "'<0.06nm', 2 x std dev of RMS over 36 measurements of a short 4 inch plano cavity: a repeatability. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "RMS simple repeatability",
+     "source_refs": [
+      "MET-ZYGO-VFHD"
+     ],
+     "unit": "nm",
+     "value": "0.06"
+    }
+   ],
+   "source_refs": [
+    "MET-ZYGO-SETUPS",
+    "MET-ZYGO-VFHD"
+   ],
+   "title": "Fizeau interferometer with transmission flat (null test of planes)"
+  },
+  {
+   "characteristics": [
+    "SURFACE_FORM"
+   ],
+   "coverage": "FULL_AREAL",
+   "dedicated_tooling": false,
+   "envelope": {
+    "forms": [
+     "CONVEX",
+     "CONCAVE"
+    ],
+    "max_convex_radius_mm": "336.0",
+    "max_test_diameter_mm": "102",
+    "min_r_number": "0.75",
+    "shapes": [
+     "SPHERE"
+    ]
+   },
+   "method_id": "FIZEAU_NULL_SPHERE",
+   "note": "Envelope = a stock 4 inch transmission-sphere set: test beam 102 mm (Verifire HD 4 inch), fastest standard f-number F/0.75 and slowest F/3.3 of Knight Optical's 4 inch 'Standard Capabilities' line; max_convex_radius_mm 336.0 = the working distance of the 4 inch F/3.3 sphere (Zygo: a convex radius must be less than the transmission sphere's back focal length). Faster (F/0.56) and longer (6 inch F/15.5, 2314.7 mm) spheres exist in Knight's tables: a supplier overlay can widen this envelope. min_r_number is |R|/D >= f-number (Zygo's concave rule and cone geometry; its convex paragraph wording differs). Predicates are applied independently (in reality one sphere must satisfy both).",
+   "published_specs": [
+    {
+     "note": "Transmission-sphere quality grade, not a measurement uncertainty. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "reference surface quality (lambda/20 at 632.8 nm)",
+     "source_refs": [
+      "MET-KNIGHT-TS"
+     ],
+     "unit": "nm",
+     "value": "31.64"
+    },
+    {
+     "note": "'20 um or 0.1 %, whichever is larger': radius, not form. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "radius measurement with an encoder slide",
+     "source_refs": [
+      "MET-ZYGO-SETUPS"
+     ],
+     "unit": "um",
+     "value": "20"
+    }
+   ],
+   "source_refs": [
+    "MET-ZYGO-SETUPS",
+    "MET-KNIGHT-TS",
+    "MET-ZYGO-VFHD"
+   ],
+   "title": "Fizeau interferometer with transmission sphere (null test of spheres)"
+  },
+  {
+   "characteristics": [
+    "SURFACE_FORM"
+   ],
+   "coverage": "LINE_PROFILE",
+   "dedicated_tooling": false,
+   "envelope": {
+    "forms": [
+     "CONVEX",
+     "CONCAVE",
+     "PLANO",
+     "MIXED"
+    ],
+    "inflection_allowed": true,
+    "max_sag_mm": "40",
+    "max_slope_deg": "55",
+    "max_test_diameter_mm": "300",
+    "shapes": [
+     "PLANE",
+     "SPHERE",
+     "CONIC",
+     "EVEN_ASPHERE"
+    ]
+   },
+   "method_id": "PROF2D_STYLUS",
+   "note": "Values from the p.12 capability list: '300 mm diameter' (subject to configuration), '40 mm sagittal height', '55° slope angle' (subject to shape); the freeform raster module states 50°. 40 mm gauge range needs the 200 mm stylus (20 mm with standard 100 mm stylus). LINE_PROFILE: excluded from the standard count (slices 'do not provide full surface information', Edmund); Optimax calls 2-D profilometry 'the current industry standard' compromise (2008).",
+   "published_specs": [
+    {
+     "note": "Resolution. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "gauge resolution",
+     "source_refs": [
+      "MET-TH-PGI-OPTICS-PRO"
+     ],
+     "unit": "nm",
+     "value": "0.2"
+    },
+    {
+     "note": "'70-80 nm PV' residual on a 80 mm radius artifact with a 100 mm stylus. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "typical gauge calibration result (nm PV)",
+     "source_refs": [
+      "MET-TH-PGI-OPTICS-PRO"
+     ],
+     "unit": "nm",
+     "value": "80"
+    },
+    {
+     "note": "'~0.1 um at best'. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "profilometry measurement certainty (Optimax 2008)",
+     "source_refs": [
+      "MET-OPTIMAX-ASPH-P2"
+     ],
+     "unit": "um",
+     "value": "0.1"
+    }
+   ],
+   "source_refs": [
+    "MET-TH-PGI-OPTICS-PRO",
+    "MET-OPTIMAX-ASPH-P2",
+    "S-EO-ASPH"
+   ],
+   "title": "2D stylus profilometer, single traces (Taylor Hobson Form Talysurf PGI Optics PRO class)"
+  },
+  {
+   "characteristics": [
+    "SURFACE_FORM"
+   ],
+   "coverage": "FULL_AREAL",
+   "dedicated_tooling": false,
+   "envelope": {
+    "forms": [
+     "CONVEX",
+     "CONCAVE",
+     "PLANO",
+     "MIXED"
+    ],
+    "inflection_allowed": true,
+    "max_sag_mm": "35",
+    "max_slope_deg": "75",
+    "max_test_diameter_mm": "100",
+    "shapes": [
+     "PLANE",
+     "SPHERE",
+     "CONIC",
+     "EVEN_ASPHERE"
+    ]
+   },
+   "method_id": "PROF3D_CONTACT_AFP",
+   "note": "Envelope = UA3P-400 measuring range 100x100x35 mm (X,Y,Z) and 75° max inclination for top-surface measurement; UA3P-300 is 30x30x20, UA3P-500H 200x200x45. A round test domain must fit the X/Y range (D <= 100). max_sag_mm uses the Z range as an upper bound on sag (fixturing reduces it). Accuracy is specified only up to 70° although 75° is the stated maximum inclination. Coverage FULL_AREAL assumes a 3D scan program (Edmund lists 'Profilometry (3D)' for the Precision grade); slices would be LINE_PROFILE.",
+   "published_specs": [
+    {
+     "note": "'+/-0.05 um (<=30 deg)'; +/-0.08 up to 45 deg, +/-0.15 up to 60 and 70 deg (one-way); no k. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "top-surface measurement accuracy up to 30 deg",
+     "source_refs": [
+      "MET-PANA-UA3P-NA",
+      "MET-PANA-UA3P-EU"
+     ],
+     "unit": "um",
+     "value": "0.05"
+    },
+    {
+     "note": "Resolution. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "resolution",
+     "source_refs": [
+      "MET-PANA-UA3P-NA"
+     ],
+     "unit": "nm",
+     "value": "0.3"
+    },
+    {
+     "note": "'0.1um level total uncertainty' without k or conditions. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "'total uncertainty' (marketing)",
+     "source_refs": [
+      "MET-PANA-UA3P-NA"
+     ],
+     "unit": "um",
+     "value": "0.1"
+    }
+   ],
+   "source_refs": [
+    "MET-PANA-UA3P-EU",
+    "MET-PANA-UA3P-NA",
+    "S-EO-ASPH"
+   ],
+   "title": "3D contact profilometer with atomic-force probe (Panasonic UA3P standard equipment, UA3P-400 range)"
+  },
+  {
+   "characteristics": [
+    "SURFACE_FORM"
+   ],
+   "coverage": "FULL_AREAL",
+   "dedicated_tooling": false,
+   "envelope": {
+    "forms": [
+     "CONVEX",
+     "CONCAVE",
+     "PLANO",
+     "MIXED"
+    ],
+    "inflection_allowed": true,
+    "max_slope_deg": "85",
+    "max_test_diameter_mm": "260",
+    "shapes": [
+     "PLANE",
+     "SPHERE",
+     "CONIC",
+     "EVEN_ASPHERE"
+    ]
+   },
+   "method_id": "PROF3D_NONCONTACT_MWLI",
+   "note": "Spiral scan 'over the entire surface' (FULL_AREAL). Slopes: 'up to 90° convex and significant concave angles' (FAQ); '90° convex and 85° concave' is stated for mechanical-reference measurement on the 260 page - 85 used as a single conservative value for all forms (convex could use 90). Diameter: LUPHOScan 260 'Up to 260 mm' (420/600/850 mm larger models exist; 75 HD up to 75 mm). Departure: 'Unrestricted' (2014) / 'Large spherical departures' (2025): no departure or departure-slope key. Inflection points and gullwings explicitly measurable.",
+   "published_specs": [
+    {
+     "note": "'+/-50 nm (3s)', labelled both reproducibility and accuracy. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "accuracy / reproducibility (PV99i, 3 sigma)",
+     "source_refs": [
+      "MET-TH-LUPHO-260-420-2025",
+      "MET-TH-LUPHO-HD-2016"
+     ],
+     "unit": "nm",
+     "value": "50"
+    },
+    {
+     "note": "'Down to 35 nm'. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "accuracy (PV99i), best case",
+     "source_refs": [
+      "MET-TH-LUPHO-260-PAGE"
+     ],
+     "unit": "nm",
+     "value": "35"
+    },
+    {
+     "note": "Noise. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "noise (3 sigma, RMS)",
+     "source_refs": [
+      "MET-TH-LUPHO-260-PAGE"
+     ],
+     "unit": "nm",
+     "value": "5"
+    },
+    {
+     "note": "The sensor's absolute distance range, not a sag or departure limit.",
+     "quantity": "MWLI absolute measurement range",
+     "source_refs": [
+      "MET-TH-LUPHO-260-420-2025"
+     ],
+     "unit": "mm",
+     "value": "1.25"
+    }
+   ],
+   "source_refs": [
+    "MET-TH-LUPHO-260-PAGE",
+    "MET-TH-LUPHO-FAQ",
+    "MET-TH-LUPHO-260-420-2025",
+    "MET-TH-LUPHO-2014",
+    "S-EO-ASPH"
+   ],
+   "title": "3D non-contact scanning point-probe profilometer (Taylor Hobson LUPHOScan 260 class, MWLI)"
+  },
+  {
+   "characteristics": [
+    "SURFACE_FORM"
+   ],
+   "coverage": "STITCHED_AREAL",
+   "dedicated_tooling": false,
+   "envelope": {
+    "forms": [
+     "CONVEX",
+     "CONCAVE"
+    ],
+    "inflection_allowed": false,
+    "max_departure_um": "800",
+    "max_test_diameter_mm": "130",
+    "min_test_diameter_mm": "1",
+    "requires": [
+     "max_slope_deg"
+    ],
+    "shapes": [
+     "SPHERE",
+     "CONIC",
+     "EVEN_ASPHERE"
+    ]
+   },
+   "method_id": "STITCH_ANNULAR_VFA_PLUS",
+   "note": "Zygo Verifire Asphere+ (annular-zone stitching of axisymmetric aspheres), a representative vendor platform. 800 um is 'from best fit sphere' in the 2022 sheet but 'from vertex sphere R0' in an older sheet; the vertex-sphere reading would make it permissive against the checker's VERTEX_AND_RIM departure. 'Performance dependent on surface slope' with no number published, so the method is UNDETERMINED (requires max_slope_deg) until a supplier states its slope range. Needs a measurable vertex (not modelled).",
+   "published_specs": [
+    {
+     "note": "'<=1 nm RMS', 2 sigma of 30 measurements on a parabola artifact. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "simple repeatability (nm RMS)",
+     "source_refs": [
+      "MET-ZYGO-VFAPLUS"
+     ],
+     "unit": "nm",
+     "value": "1"
+    },
+    {
+     "note": "RMS mean + 2 sigma of single-vs-average differences. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "surface measurement repeatability (nm RMS)",
+     "source_refs": [
+      "MET-ZYGO-VFAPLUS"
+     ],
+     "unit": "nm",
+     "value": "5"
+    },
+    {
+     "note": "Resolution. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "height resolution",
+     "source_refs": [
+      "MET-ZYGO-VFAPLUS"
+     ],
+     "unit": "nm",
+     "value": "0.08"
+    },
+    {
+     "note": "Allowed part error against its design, not a departure from a sphere: not an envelope key.",
+     "quantity": "departure from asphere design (capture range)",
+     "source_refs": [
+      "MET-ZYGO-VFAPLUS"
+     ],
+     "unit": "um",
+     "value": "10"
+    }
+   ],
+   "source_refs": [
+    "MET-ZYGO-VFAPLUS",
+    "MET-ZYGO-VFA-QD",
+    "S-EO-ASPH"
+   ],
+   "title": "Zygo Verifire Asphere+ annular-zone stitching Fizeau (axisymmetric aspheres)"
+  },
+  {
+   "characteristics": [
+    "SURFACE_FORM"
+   ],
+   "coverage": "STITCHED_AREAL",
+   "dedicated_tooling": false,
+   "envelope": {
+    "forms": [
+     "CONVEX",
+     "CONCAVE",
+     "PLANO"
+    ],
+    "inflection_allowed": false,
+    "max_departure_um": "600",
+    "max_slope_deg": "90",
+    "max_test_diameter_mm": "300",
+    "shapes": [
+     "PLANE",
+     "SPHERE",
+     "CONIC",
+     "EVEN_ASPHERE"
+    ]
+   },
+   "method_id": "STITCH_ASI_QIS",
+   "note": "QED ASI with QIS and Variable Optical Null, 300 mm package: a large production platform, not typical of an ordinary lens shop. max_departure_um = '<= 1000 waves (0.6 mm) typical, from best-fit-sphere' (the sheet's own conversion; BFS not defined). max_slope_deg 90 reads 'Concave or convex up to full hemisphere (depending on transmission sphere availability)'. max_test_diameter 300 is inferred from the package name; no minimum is published.",
+   "published_specs": [
+    {
+     "note": "'<= 4000 waves (2.5 mm) departure from vertex sphere': another reference surface than the checker's, not used as max_departure_um.",
+     "quantity": "max aspheric departure from vertex sphere",
+     "source_refs": [
+      "MET-QED-ASI300"
+     ],
+     "unit": "um",
+     "value": "2500"
+    },
+    {
+     "note": "Freeforms: outside the checker's surface model.",
+     "quantity": "max freeform departure from best-fit sphere",
+     "source_refs": [
+      "MET-QED-ASI300"
+     ],
+     "unit": "um",
+     "value": "1000"
+    }
+   ],
+   "source_refs": [
+    "MET-QED-ASI300",
+    "MET-QED-2009-VON",
+    "S-EO-ASPH"
+   ],
+   "title": "QED Aspheric Stitching Interferometer with QIS and Variable Optical Null (ASI-300 package)"
+  },
+  {
+   "characteristics": [
+    "SURFACE_FORM"
+   ],
+   "coverage": "STITCHED_AREAL",
+   "dedicated_tooling": false,
+   "envelope": {
+    "forms": [
+     "CONVEX",
+     "CONCAVE",
+     "PLANO"
+    ],
+    "inflection_allowed": false,
+    "max_departure_slope_um_per_mm": "0.3164",
+    "max_departure_um": "50",
+    "max_test_diameter_mm": "200",
+    "shapes": [
+     "PLANE",
+     "SPHERE",
+     "CONIC",
+     "EVEN_ASPHERE"
+    ]
+   },
+   "method_id": "STITCH_SUBAPERTURE_MILD",
+   "note": "Optimax (2008): 'Broadly speaking the present limit is < 50um of aspheric departure and < 200mm of diameter'; the ~1 lambda/mm local-rate caution applies 'For both the on-axis and stitched cases' (same 0.3164 um/mm reading as the non-null method). Fleig 2003: 'spheres, flats, and mild aspheres up to 200 mm in diameter'. inflection_allowed false: Edmund says stitching methods are restricted to surfaces without inflection points.",
+   "published_specs": [
+    {
+     "note": "Shop statement. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "measurement certainty (Optimax 2008, lambda/20 at 632.8 nm)",
+     "source_refs": [
+      "MET-OPTIMAX-ASPH-P2"
+     ],
+     "unit": "nm",
+     "value": "31.64"
+    },
+    {
+     "note": "Repeatability on a concave test sphere. Published specification only: never used as an expanded uncertainty.",
+     "quantity": "SSI repeatability (case study, nm RMS)",
+     "source_refs": [
+      "MET-QED-SSI-PAGES"
+     ],
+     "unit": "nm",
+     "value": "0.007"
+    }
+   ],
+   "source_refs": [
+    "MET-OPTIMAX-ASPH-P2",
+    "S-EO-ASPH",
+    "MET-QED-2003-SSI",
+    "MET-QED-2006-SSI"
+   ],
+   "title": "Subaperture stitching Fizeau interferometry (QED SSI / Zygo VeriFire AT class, conventional transmission spheres)"
+  }
+ ],
+ "processes": [
+  {
+   "applicability": "Optimax Part I (2009): mild departures < 10 um, uniformly distributed. Kumler 2005 Table 3: MRF-only from a polished sphere, 50 um demonstrated on a 90 mm surface.",
+   "default_for_shapes": [],
+   "kind": "FABRICATION",
+   "materials": "As CONVENTIONAL_POLISHING / CNC_ASPHERE (glass).",
+   "note": "A route, not a default. Fuchs 2016: the BFS-departure cost rule 'is only true when an aspheric surface is polished out of a sphere'.",
+   "process_id": "ASPHERE_POLISH_IN",
+   "source_refs": [
+    "S-OPX-P1",
+    "S-KUMLER-2005",
+    "S-FUCHS-2016"
+   ],
+   "title": "Asphere polished into a spherical part (no aspheric grinding) - Optimax route band"
+  },
+  {
+   "applicability": "Diameter envelopes: Edmund 10-200 mm, SCHOTT 10-300 mm (subject to evaluation of the shape), OptoTech ASM 300 generator 10-300 mm, ASP 200 polisher 10-220 mm. SCHOTT CT 3-40 mm (precision), 5-40 mm (high precision), depending on diameter. Process route depends on departure and its rate of change (Optimax Part I).",
+   "default_for_shapes": [
+    "CONIC",
+    "EVEN_ASPHERE"
+   ],
+   "kind": "FABRICATION",
+   "materials": "Optical glass and fused silica (SCHOTT datasheet; Edmund polished aspheres in UV, visible and IR grade materials). Kumler: prefer staining resistance <= 2. Avantier: grinding/polishing covers optical glass, fused silica, Ge, Si, ZnSe, ZnS.",
+   "note": "Subaperture polishing needs tool overrun beyond the clear aperture during processing (LFW 2013: typically +4 mm on diameter; Kumler: at least one tool footprint, ideally 10 mm on the radius). This is blank oversize, not finished-part margin. The asphere should stay well behaved in that overrun zone.",
+   "process_id": "CNC_ASPHERE",
+   "source_refs": [
+    "S-EO-ASPH",
+    "S-SCHOTT-ASPH-DS",
+    "S-OT-ASM300",
+    "S-OT-ASP200",
+    "S-OPX-P1",
+    "S-KUMLER-2005",
+    "S-FUCHS-2016",
+    "S-LFW-2013-DFM",
+    "S-EO-CAP2024"
+   ],
+   "title": "CNC generation (grinding) and computer-controlled subaperture polishing of rotationally symmetric aspheres (MRF possibly used for final correction)"
+  },
+  {
+   "applicability": "Plympton ch. 17: precision glass lens of about 50 mm by grinding and polishing (pitch blocking, test-plate control). Optimax chart: prototypes 10-100 mm, surfaces f/1 or slower. Edmund spherical tables: 4-200 mm (web), 5-200 mm (2024 guide).",
+   "default_for_shapes": [
+    "PLANE",
+    "SPHERE"
+   ],
+   "kind": "FABRICATION",
+   "materials": "Optical glasses (Plympton baseline BK-7; Optimax chart limited to Optimax Preferred Glasses). Crystals and IR materials are not covered by the cited tables.",
+   "note": "Tolerance grades differ between sources and editions (Edmund web vs 2024 guide). Every grade-based row names its document.",
+   "process_id": "CONVENTIONAL_POLISHING",
+   "source_refs": [
+    "S-PLYMPTON",
+    "S-OPX-CHART",
+    "S-EO-SPH-PREC",
+    "S-EO-CAP2024",
+    "S-EO-SPECS",
+    "S-EO-TIPS",
+    "S-EO-KEYS"
+   ],
+   "title": "Conventional grinding and full-aperture polishing of planes and spheres"
+  },
+  {
+   "applicability": "Head-dependent: minimum concave radius 7/14/35/105 mm, edge exclusion 1/2/3/5.5 mm, half angle 40/40/45/30 deg for 10/20/50/150 mm wheels. Q-flex 300 workpiece <= 18.8 kg including holder. Kumler 2005 (Coastal): departure slope about 2 um/mm for parts < 120 mm; 50 um polished in from a sphere (demonstrated, 90 mm).",
+   "default_for_shapes": [],
+   "kind": "FABRICATION",
+   "materials": "Q-flex 300: micro-roughness '<1 nm rms on most materials with any MR fluid'. MR fluids C10+, C12, C30, D10, D11, D20.",
+   "note": "Not a default for any shape: a user or supplier overlay selects it. The limit rows use the most permissive head, and a known head should override them.",
+   "process_id": "MRF_FINISHING",
+   "source_refs": [
+    "S-QED-HEADS",
+    "S-QED-QFLEX300",
+    "S-QED-QFORGE600",
+    "S-KUMLER-2005"
+   ],
+   "title": "Magnetorheological finishing (QED Q-flex class)"
+  },
+  {
+   "applicability": "LFW 2016: diameters from below 1 mm to over 100 mm, most within 1-25 mm (Edmund molded aspheres: 2-10 mm micro-sized). The rules are for ball preforms. Mold diamond grinding slope just under 55 deg. ET < 0.4 mm risks chipping. CT down to 0.2 mm with near-net preforms. Biconvex OD:CT typically < 5. Flanges and blend radii are needed.",
+   "default_for_shapes": [],
+   "kind": "FABRICATION",
+   "materials": "Low-Tg moldable glasses (SCHOTT TIE-40: molding typically at 500-700 C, so low transformation temperature glasses are required). LFW 2016: more than 200 moldable glass types. Avantier: optical glass 'with restrictions'.",
+   "note": "Volume process with mold NRE. Not default: a user or overlay selects it. No verified PGM tolerance grade table was readable (the LightPath pages and SPIE 9949 PDF failed), so there are no SCR rows for this process.",
+   "process_id": "PRECISION_GLASS_MOLDING",
+   "source_refs": [
+    "S-LFW-2016-PGM",
+    "S-SCHOTT-TIE40",
+    "S-EO-ASPH",
+    "S-AVANTIER-ASPH"
+   ],
+   "title": "Precision glass molding (isothermal compression of ball/near-net preforms in diamond-ground molds)"
+  }
+ ],
+ "profile_id": "public-screening",
+ "profile_version": "2026.12.1",
+ "rules": [
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "light_path_contact_count",
+   "rule_id": "DFA.LIGHT_PATH_CONTACT",
+   "title": "No contact on the light path"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "optical_body_overlap_count",
+   "rule_id": "DFA.OVERLAP",
+   "title": "No optical bodies sharing volume"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_adjustment_count",
+   "rule_id": "DFA.PLAN_ADJUSTMENT",
+   "title": "Plan adjustments delivered"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_beam_clearance_count",
+   "rule_id": "DFA.PLAN_BEAM_CLEARANCE",
+   "title": "Plan hardware clear of the beam"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_board_placement_count",
+   "rule_id": "DFA.PLAN_BOARD",
+   "title": "Plan parts placed on the board"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_collision_count",
+   "rule_id": "DFA.PLAN_COLLISION",
+   "title": "Plan parts do not collide"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_error_finding_count",
+   "rule_id": "DFA.PLAN_ERRORS",
+   "title": "No plan findings of severity ERROR"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_interface_mismatch_count",
+   "rule_id": "DFA.PLAN_INTERFACE",
+   "title": "Plan interfaces fit"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_missing_data_count",
+   "rule_id": "DFA.PLAN_MISSING_DATA",
+   "title": "Plan mechanical data complete"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_oblique_clearance_unverified_count",
+   "rule_id": "DFA.PLAN_OBLIQUE_UNVERIFIED",
+   "title": "Plan oblique clearances verified"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_other_finding_count",
+   "rule_id": "DFA.PLAN_OTHER",
+   "title": "Other plan findings"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_support_count",
+   "rule_id": "DFA.PLAN_SUPPORT",
+   "title": "Plan optics supported and fixed"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_unmounted_optic_count",
+   "rule_id": "DFA.PLAN_UNMOUNTED",
+   "title": "Plan optics mounted"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "unit_envelope_intrusion_count",
+   "rule_id": "DFA.UNIT_INTRUSION",
+   "title": "No other body inside a unit envelope"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "unit_member_outside_envelope_count",
+   "rule_id": "DFA.UNIT_MEMBER_OUTSIDE",
+   "title": "Unit members inside the unit envelope"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFT",
+   "metric": "form_test_methods_any_count",
+   "rule_id": "DFT.FORM_METHOD.ANY",
+   "title": "Some areal method, dedicated tooling included, can test the form"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFT",
+   "metric": "form_test_methods_standard_count",
+   "note": "Geometric feasibility only (envelope predicates over the test domain), not accuracy or full-aperture verification: those need a qualified uncertainty (DFT.FORM_TUR.MIN).",
+   "rule_id": "DFT.FORM_METHOD.STANDARD",
+   "title": "A standard areal method can test the form"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFT",
+   "metric": "form_test_uncertainty_ratio",
+   "note": "Evaluates only with a qualified expanded uncertainty from a user or supplier overlay: this public profile carries none, so alone it reports NO_QUALIFIED_UNCERTAINTY.",
+   "rule_id": "DFT.FORM_TUR.MIN",
+   "title": "Form test uncertainty ratio"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "outline_to_centre_thickness_ratio",
+   "note": "A cost knee or form-stability limit of the polishing route, not a feasibility limit.",
+   "rule_id": "FAB.ASPECT.MAX",
+   "title": "Diameter to centre thickness ratio"
+  },
+  {
+   "comparator": "<",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "outline_to_centre_thickness_ratio",
+   "note": "The source's 'kept under 5' is a strict comparison and concerns biconvex lenses, which no scope attribute selects: a violation goes to manual review.",
+   "rule_id": "FAB.ASPECT.PGM.MAX",
+   "title": "Diameter to centre thickness ratio (molded biconvex lens)"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "aperture_margin_mm",
+   "rule_id": "FAB.CA.MARGIN.MIN",
+   "title": "Radial margin from clear aperture to edge"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "clear_to_physical_diameter_ratio",
+   "rule_id": "FAB.CA.RATIO.MAX",
+   "title": "Clear aperture to diameter ratio"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "min_concave_radius_mm",
+   "rule_id": "FAB.CONCAVE_R.MIN",
+   "title": "Smallest concave local radius (tool radius)"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "centre_thickness_mm",
+   "rule_id": "FAB.CT.MIN",
+   "title": "Centre thickness minimum"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "max_departure_um",
+   "note": "Route band of the polish-in process, not an infeasibility limit; select it with --process ASPHERE_POLISH_IN.",
+   "rule_id": "FAB.DEPART.MAX",
+   "title": "Departure from the reference sphere (polish-in route)"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "max_departure_slope_um_per_mm",
+   "note": "Slope notion (b): the radial derivative of the departure from the VERTEX_AND_RIM reference sphere.",
+   "rule_id": "FAB.DEPART_SLOPE.MAX",
+   "title": "Departure slope (aspheric slope)"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "edge_thickness_oversize_mm",
+   "note": "Edmund states its edge-thickness minimum at a diameter 1 mm larger than the finished lens (the blank before final edging): the thickness there, the surfaces continued past the outline (held flat beyond an own edge). No chamfer or bevel model.",
+   "rule_id": "FAB.ET.BLANK.MIN",
+   "title": "Edge thickness of the oversize blank"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "edge_thickness_mm",
+   "note": "Glass thickness at the physical outline; no chamfer or bevel model, so a pass is necessary, not sufficient.",
+   "rule_id": "FAB.ET.MIN",
+   "title": "Edge thickness minimum"
+  },
+  {
+   "comparator": ">",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "vertex_radius_to_diameter_ratio",
+   "note": "Edmund: avoid surfaces whose radius is at most 0.7 times the diameter (the MACHINED domain diameter).",
+   "rule_id": "FAB.HEMI.RATIO.MIN",
+   "title": "Hemispherical surface screen"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "inflection_count",
+   "rule_id": "FAB.INFLECTION.MAX",
+   "title": "Inflection points (gull-wing surface)"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "max_slope_deg",
+   "note": "Slope notion (a), by interpretation of QED's workpiece half angle.",
+   "rule_id": "FAB.SLOPE.MRF.MAX",
+   "title": "Surface slope (MRF workpiece half angle)"
+  },
+  {
+   "comparator": "<",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "max_slope_deg",
+   "note": "Slope notion (a): the angle between the surface normal and the axis.",
+   "rule_id": "FAB.SLOPE.PGM.MAX",
+   "title": "Surface slope (molded lens mold grinding)"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "centre_thickness_tolerance_mm",
+   "note": "Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE.",
+   "rule_id": "SCR.CT_TOL.PRECISION",
+   "title": "Centre thickness tolerance: tighter than the precision grade"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "centre_thickness_tolerance_mm",
+   "note": "Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE.",
+   "rule_id": "SCR.CT_TOL.TIGHTEST",
+   "title": "Centre thickness tolerance: tighter than every published grade"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "form_pv_tolerance_nm",
+   "note": "Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE.",
+   "rule_id": "SCR.FORM_PV.PRECISION",
+   "title": "Surface form PV tolerance: tighter than the precision grade"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "form_pv_tolerance_nm",
+   "note": "Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE.",
+   "rule_id": "SCR.FORM_PV.TIGHTEST",
+   "title": "Surface form PV tolerance: tighter than every published grade"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "outline_tolerance_mm",
+   "note": "Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE.",
+   "rule_id": "SCR.OD_TOL.PRECISION",
+   "title": "Outline (diameter) tolerance: tighter than the precision grade"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "outline_tolerance_mm",
+   "note": "Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE.",
+   "rule_id": "SCR.OD_TOL.TIGHTEST",
+   "title": "Outline (diameter) tolerance: tighter than every published grade"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "radius_tolerance_percent",
+   "note": "Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE.",
+   "rule_id": "SCR.RADIUS_TOL.PRECISION",
+   "title": "Radius tolerance: tighter than the precision grade"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "radius_tolerance_percent",
+   "note": "Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE.",
+   "rule_id": "SCR.RADIUS_TOL.TIGHTEST",
+   "title": "Radius tolerance: tighter than every published grade"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "slope_error_tolerance_um_per_mm",
+   "note": "Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE.",
+   "rule_id": "SCR.SLOPE_ERR.PRECISION",
+   "title": "Slope error tolerance: tighter than the precision grade"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "slope_error_tolerance_um_per_mm",
+   "note": "Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE.",
+   "rule_id": "SCR.SLOPE_ERR.TIGHTEST",
+   "title": "Slope error tolerance: tighter than every published grade"
+  }
+ ],
+ "schema": "os-optics-kit.dfx-profile",
+ "schema_version": 1,
+ "sources": [
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Standard F/#’s at 633nm build F/0.75 to F/3.3 in our 4-inch series F/1.1 and F/2.4 in our 6-inch series Lambda/20 quality",
+   "locator": "'Standard Capabilities' box; '4-inch TS Series' and '6-inch TS Series' tables (columns F/#, R, D, WD, OD, L, EFL)",
+   "note": "Tables ('The following transmission spheres are available at Knight Optical') list 4-inch F/0.56 (R 22.7, D 40.7, WD 8.1 mm) to F/10.7 (WD 1195.0) plus F/12.5-F/16.5 convergers (WD up to 1648.0) and F/12/F/20 divergers; 6-inch F/0.75 (WD 47.0) to F/7.4 (WD 1120.0) and 'F/15.5 converger 2342.3 cc 150.9 2314.7 ...'. WD = 'Working distance from focal point to cell'. Standard subset only: 4-inch F/0.75 (WD 32.5) to F/3.3 (WD 336.0); 6-inch F/1.1 (WD 109.0) and F/2.4 (WD 333.0). 'λ/20 quality (λ = 632.8nm)' is reference-surface quality, not a measurement uncertainty.",
+   "publisher": "Knight Optical (UK) Ltd (PDF dated 2024-07; footer (c)2011-2015)",
+   "source_id": "MET-KNIGHT-TS",
+   "title": "Transmission Spheres datasheet",
+   "url": "https://knightoptical.com/wp-content/uploads/2024/07/KO_Transmission-Spheres_Datasheet.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "PAPER",
+   "excerpt": "yet the measured value is sufficiently far from the specification limit such that the risk probability is no greater than that implied by the conventional 4:1 rule.",
+   "locator": "Abstract",
+   "note": "Context: ASME B89.7.3.1 simple acceptance/rejection. Also: proposed ISO 14253-1 change 'from a universally-applied guard band with a magnitude equal to 100 % of the expanded (k = 2) uncertainty to ... 82.5 % of the (k = 2) expanded uncertainty'. Standards' normative text not read.",
+   "publisher": "NIST (publication record with abstract)",
+   "source_id": "MET-NIST-SHAKARJI-2015",
+   "title": "C.M. Shakarji, S.D. Phillips, Understanding the ramifications of important proposed changes to decision rules in three standards within ISO and ASME, NCSLI 2015",
+   "url": "https://www.nist.gov/publications/understanding-ramifications-important-proposed-changes-decision-rules-three-standards"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "PAPER",
+   "excerpt": "In 1988, MIL-STD-45662A adopted the 4:1 Test Uncertainty Ratio (TUR); this was later incorporated into the ANSI/NCSL Z540-1 standard in 1994.",
+   "locator": "Abstract",
+   "note": "Also notes NIST's adoption of RSS combination and 'a coverage factor k=2 for calculating the expanded uncertainty', which raises computed TURs for the same process. Documents the 4:1 practice; does not give the TUR formula.",
+   "publisher": "NIST (publication record with abstract)",
+   "source_id": "MET-NIST-SONG-1997",
+   "title": "J.-F. Song, The Guidelines for Expressing Measurement Uncertainties and the 4:1 Test Uncertainty Ratio, NCSL Workshop & Symposium 1997",
+   "url": "https://www.nist.gov/node/661216"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "test apertures where departure increases rapidly (more than ~1 λ/mm at HeNe) will likely be immeasurable. Again, this is highly case specific.",
+   "locator": "Section 3 'Metrology accuracies and sample form error specifications': On-axis Measurement; Subaperture Stitching; Holographic Testing; Profilometry",
+   "note": "Fetched with curl (HTML) and read in full. Also states: on-axis non-null 'typically reserved for aspheres of less than < 10µm of aspheric departure and < 150mm of diameter. Allowable departure is proportional to diameter.'; stitching 'Broadly speaking the present limit is < 50µm of aspheric departure and < 200mm of diameter.'; 'For both the on-axis and stitched cases measurement certainty is about λ/20 at the 632.8nm HeNe laser wavelength'; holographic null 'each costing about $10 – 15K and taking about 10 – 15 weeks ... Measurement certainty is about λ/8 at HeNe'; profilometry 'Measurement certainty here is ~0.1 µm at best'. The reference sphere for 'aspheric departure' is NOT defined; 'λ/mm' is not stated to be surface or wavefront (see notes). 2008 data: historical typical, case specific.",
+   "publisher": "Optimax Systems, Inc. (page states (c)2008)",
+   "source_id": "MET-OPTIMAX-ASPH-P2",
+   "title": "Specifying, Manufacturing and Measuring Aspheric Lenses - Part II (B. Light)",
+   "url": "https://go.optimaxsi.com/specifying-manufacturing-and-measuring-aspheric-lens-part-two"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Measuring range (X,Y,Z axes) mm | 30x30x20 | 100x100x35 | 200x200x45",
+   "locator": "Series table: 'Measuring range (X,Y,Z axes) mm' and 'Maximum inclination angle for top-surface measurement' rows; column groups Standard equipment / Large-scale equipment / Twin probe / High-accuracy",
+   "note": "Models: UA3P-300 30x30x20; UA3P-400 100x100x35; UA3P-500H/550H 200x200x45; 650H 400x400x120; 700H 500x500x120; high-accuracy 3100 (30x30x20 / 50x50x20), 4000 (100/120 x .. x35), 5000H 200x200x50. Max inclination for top-surface measurement 75° (merged cells). Table header groups 'Standard equipment' vs 'Large-scale equipment'; which models fall under which header is inferred from cell order (UA3P-300/-400 standard). Resolution cell reads '0.3mm' (typo vs 0.3 nm on NA page).",
+   "publisher": "Panasonic Connect Europe",
+   "source_id": "MET-PANA-UA3P-EU",
+   "title": "Ultrahigh Accurate 3-D Profilometer UA3P Series (series spec table)",
+   "url": "https://eu.connect.panasonic.com/ch/en/smart-factory/ultrahigh-accurate-3-d-profilometer-ua3p"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Measuring Range (X, Y, Z axes) mm 30x30x20 ... Max. Inclination Angle for Top-Surface Measurement 75º",
+   "locator": "'Featured Specs' table (Model ID UA3P-300)",
+   "note": "Accuracy with top-surface probe: '30° max.: ±0.05 µm (round trip) 45° max.: ±0.08 µm (round trip) 60° max.: ±0.15 µm (round trip) 70° max.: ±0.15 µm (back)'; resolution 0.3 nm; XY accuracy '100 mm max.: 0.05 µm (Repeatability 0.05 µm max.)'; marketing text 'deliver 0.1um level total uncertainty' (no k, no conditions). Brochure link leads to a form (not fetched).",
+   "publisher": "Panasonic Connect North America",
+   "source_id": "MET-PANA-UA3P-NA",
+   "title": "UA3P 3D Profilometer product page (UA3P-300/UA3P-4/UA3P-5)",
+   "url": "https://connect.na.panasonic.com/smart-factory/electronics-assembly/metrology/ua3p-3d-profilometer"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "PAPER",
+   "excerpt": "an interferometer workstation that can perform high-accuracy automated subaperture stitching of spheres, flats, and mild aspheres up to 200 mm in diameter.",
+   "locator": "Abstract",
+   "note": "Uses 'a commercial Fizeau interferometer of 4″ or 6″ aperture'; demonstrated on 'a 10 μm departure parabola'.",
+   "publisher": "Macquarie University research repository (abstract record)",
+   "source_id": "MET-QED-2003-SSI",
+   "title": "Fleig et al., An automated subaperture stitching interferometer workstation for spherical and aspherical surfaces, Proc. SPIE 5188, 296-307 (2003), doi:10.1117/12.506254 (abstract)",
+   "url": "https://researchers.mq.edu.au/en/publications/an-automated-subaperture-stitching-interferometer-workstation-for/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "PAPER",
+   "excerpt": "A typical interferometer can acquire only a few micrometers of fourth-order aspheric departure due to high-density interference fringes.",
+   "locator": "Abstract",
+   "note": "Also: SSI introduced 2004 'to automatically stitch spherical surfaces (including hemispheres)'; aspheric capability extends 'non-null aspheric test capability by an order of magnitude or more'. Full text not read.",
+   "publisher": "Macquarie University research repository (abstract record)",
+   "source_id": "MET-QED-2006-SSI",
+   "title": "Murphy et al., Subaperture stitching interferometry for testing mild aspheres, Proc. SPIE 6293, 62930J (2006), doi:10.1117/12.680473 (abstract)",
+   "url": "https://researchers.mq.edu.au/en/publications/subaperture-stitching-interferometry-for-testing-mild-aspheres/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "PAPER",
+   "excerpt": "providing flexible aspheric measurement capability up to 200 waves of aspheric departure from best-fit sphere",
+   "locator": "Abstract",
+   "note": "Refers to QED SSI-A. Also: VON 'enabling aspheres with up to 1000 waves of departure to be measured'. Abstract does not state the wavelength; full text not read.",
+   "publisher": "Macquarie University research repository (abstract record)",
+   "source_id": "MET-QED-2009-VON",
+   "title": "Murphy et al., Measurement of high-departure aspheric surfaces using subaperture stitching with variable null optics, Proc. SPIE 7426, 74260P (2009), doi:10.1117/12.826544 (abstract)",
+   "url": "https://researchers.mq.edu.au/en/publications/measurement-of-high-departure-aspheric-surfaces-using-subaperture/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Max aspheric departure ≤ 1000 waves (0.6 mm) typical, from best-fit-sphere ≤ 4000 waves (2.5 mm) departure from vertex sphere",
+   "locator": "p.2 'Technical Capabilities': Part Geometries; Max aspheric departure; Max freeform departure; 'Product Specifications': Test Beam Diameter",
+   "note": "Part geometries 'Plano, spherical, aspheric, freeform' and 'Concave or convex up to full hemisphere (depending on transmission sphere availability)'. Measurement method SSI 'incorporating a Variable Optical Null (VON) device'. Test beam 6 inches (152 mm). p.1: 'Also available in 480 mm and 550 mm packages.' and 'measurement of a wide range of high departure optics with diameters from 300 mm to 550mm' - the per-package maximum part diameter is not tabulated; 300 mm for the ASI-300 is an inference from the package naming. The 1000 waves = 0.6 mm pairing implies about 0.6 µm per wave (HeNe-like); wavelength not stated explicitly. ASI-480 (https://qedtech.com/wp-content/uploads/2026/01/ASI480.pdf) and ASI-550 sheets fetched: same departure values. 'BFS' definition not given.",
+   "publisher": "QED Technologies (file path 2026/01)",
+   "source_id": "MET-QED-ASI300",
+   "title": "Aspheric Stitching Interferometer with QIS - Product Specifications (ASI-300 sheet)",
+   "url": "https://qedtech.com/wp-content/uploads/2026/01/ASI300.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "SSI enables manufacturers to generate full-aperture surface maps by merging multiple smaller subaperture measurements into a single, high-resolution dataset",
+   "locator": "SSI technology page; case studies page https://qedtech.com/case-studies/ssi-applications/; https://qedtech.com/products/asi-300/",
+   "note": "No numeric envelope on these pages. Case study summaries give repeatability numbers only (e.g. 'repeatability of just 0.007 nm RMS' on a concave sphere R 25 mm, 36 mm aperture) - repeatability, not uncertainty.",
+   "publisher": "QED Technologies",
+   "source_id": "MET-QED-SSI-PAGES",
+   "title": "QED SSI technology page, SSI case studies, ASI-300 product page",
+   "url": "https://qedtech.com/technology/ssi-metrology/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "PAPER",
+   "excerpt": "In all these methods, the TUR is defined as TUR = ±Specification Limit / ±Measurement Uncertainty Where the measurement uncertainty is reported at a 95% level of confidence (k=2).",
+   "locator": "Section 2 'Guardband methods' (definition of TUR) and 2.2 'U95'",
+   "note": "Also: the U95 method 'is the only available option for one-sided product requirements where the TUR cannot be calculated.' Relevant because a PV form tolerance is one-sided (PV <= T).",
+   "publisher": "Sandia National Laboratories (OSTI)",
+   "source_id": "MET-SANDIA-2021-GB",
+   "title": "C.J. Delker, Evaluation of Guardbanding Methods for Calibration and Product Acceptance, SAND2021-8069",
+   "url": "https://www.osti.gov/servlets/purl/1855029"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Large spherical departures Unrestricted, e.g. can measure pancake or gullwing surfaces, and profiles with points of inflection",
+   "locator": "p.3 'Benefits'",
+   "note": "Also 'Steep slopes Up to 90° (i.e. measurement of hemispheres)'; 'Diameters Up to 120 mm, 260 mm, or 420 mm'. Historical (2014). Specification pages 14-15 are not in this copy.",
+   "publisher": "Taylor Hobson via Scigate",
+   "source_id": "MET-TH-LUPHO-2014",
+   "title": "LuphoScan brochure (EN, (c)2014, distributor copy, 4 of the listed pages)",
+   "url": "https://scigate.com.sg/images/stories/scigate/download/Taylor-Hobson/LuphoScan_brochure_EN-web.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Reproduciblity Ultra high accuracy ≤ ± 50 nm (3s) (PV99i) Diameters Up to 420 mm Steep slopes Up to 90°",
+   "locator": "p.2-3 headline figures; p.3 benefits list; p.4 MWLI",
+   "note": "Also: 'Measure pancake or gullwing surfaces and profiles with points of inflection'; 'enabling an absolute measurement range of up to 1.25 mm' (MWLI absolute distance range, not a sag limit); noise '≤ ± 5 nm (3s)'; 'Power variation < ± 20 nm (3s), PV variation < ± 5 nm (3s)'. Brochure says 'Refer to the specification page for instrument performance data' (no spec table in this PDF). The '±50 nm' line is labelled both 'Reproduciblity' and 'accuracy' - ambiguous; not an expanded uncertainty.",
+   "publisher": "Taylor Hobson (AMETEK)",
+   "source_id": "MET-TH-LUPHO-260-420-2025",
+   "title": "LUPHOScan 260/420 brochure (lowres EN, PDF created 2025-05)",
+   "url": "https://www.taylor-hobson.com/-/media/ametektaylorhobson/files/product-downloads/luphos/luphoscan-260-420---brochure-lowres_en.pdf?revision=652d5658-8277-4e80-be44-07d70f8c938b"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Accuracy - Down to 35 nm (PV99i) Diameters - Up to 260 mm Steep Slopes - Up to 90° Low Noise - ≤ ±5 nm (3σ) (RMS)",
+   "locator": "Overview key figures; section 'Measurement of relational datum parameters'",
+   "note": "Also: 'with support for surfaces up to 90° convex and 85° concave' - stated in the paragraph on measuring mechanical references (flanges, outer diameters), so applying 85° to concave optical surfaces is an interpretation. Page: 'All measurements and references displayed on this page are examples of what can be achieved.'",
+   "publisher": "Taylor Hobson (AMETEK)",
+   "source_id": "MET-TH-LUPHO-260-PAGE",
+   "title": "LUPHOScan 260 product page",
+   "url": "https://www.taylor-hobson.com/products/non-contact-3d-optical-profilers/luphos/luphoscan-260"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "Yes, our LUPHOScan platforms can measure slopes up to 90° convex and significant concave angles.",
+   "locator": "Q3 (models) and Q4 (steep slopes)",
+   "note": "Model diameters: '75 HD: Up to 75 mm', '260: Up to 260 mm diameter, 25 kg weight', '420: Up to 420 mm', '600 HD: Up to 600 mm', '850 HD: Up to 850 mm'. Concave slope limit not quantified.",
+   "publisher": "Taylor Hobson (AMETEK)",
+   "source_id": "MET-TH-LUPHO-FAQ",
+   "title": "LUPHOScan FAQ",
+   "url": "https://www.taylor-hobson.com/products/non-contact-3d-optical-profilers/luphoscan-faq"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "HD systems provide an absolute measurement accuracy of better than ±50 nm (3σ) up to 90°.",
+   "locator": "p.2 'Accuracy'",
+   "note": "Repeat measurements on a D = 25 mm calibration ball over 14 h: Power and PV variation 'less than ±15 nm and ±5 nm'. Historical.",
+   "publisher": "Taylor Hobson via Scigate",
+   "source_id": "MET-TH-LUPHO-HD-2016",
+   "title": "LuphoScan 260 HD flyer (02/2016, distributor copy)",
+   "url": "https://scigate.com.sg/images/stories/scigate/download/Taylor-Hobson/LuphoScan-HD_HighRes_EN.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "• 300 mm diameter * • 40 mm sagittal height • 55° slope angle ** ... * Subject to configuration. ** Subject to shape.",
+   "locator": "p.12 Features '2 High flexibility' (footnotes * and **); p.6 freeform module; p.2-3 gauge; p.7 3D calibration",
+   "note": "Also: 'Traverse range, up to 300 mm'; '20 mm gauge range with a standard 100 mm stylus'; '40 mm gauge range' with 200 mm stylus; freeform (3D raster) module 'Slope angle up to 50° • Lateral angle up to 35°'; '0.2 nm resolution'; 'Typical gauge calibration result ~70-80 nm PV'; 'Typical form errors: ~350 nm with 3D calibration'. 2D single-trace instrument (3D via optional Y/rotary stages).",
+   "publisher": "Taylor Hobson Ltd (c)2025",
+   "source_id": "MET-TH-PGI-OPTICS-PRO",
+   "title": "Form Talysurf PGI OPTICS PRO brochure (06/2025)",
+   "url": "https://www.taylor-hobson.com/-/media/ametektaylorhobson/files/product-downloads/pgi-optics/fts-pgi-optics-pro_lowres_en.pdf?la=en&revision=18933290-2d03-4904-84cf-04155d27ed1b"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "A CGH is an optical null element that creates a unique wavefront enabling interferometric testing of aspheric and other complex optical surface shapes.",
+   "locator": "p.13 'Computer generated hologram (CGH) compatibility'; p.14 'Large Aperture Systems'",
+   "note": "No numeric CGH envelope. States large aperture beam expanders 'available as 12, 18, 24, and 32-inch sizes' (custom metrology).",
+   "publisher": "Zygo Corporation via Lambda Photometrics (c)2026",
+   "source_id": "MET-ZYGO-BROCHURE-2026",
+   "title": "ZYGO Laser Interferometers brochure (distributor copy)",
+   "url": "https://www.lambdaphoto.co.uk/pdfs/Zygo/LAMBDA_laser-interferometers-brochure.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "A CGH (Computer Generated Hologram) is an optical null element that creates a unique wavefront enabling interferometric testing of complex optical surfaces including freeform, gullwing and off-axis aspheric shapes.",
+   "locator": "Page body under 'Computer Generated Hologram (CGH)'",
+   "note": "Also: 'A CGH extends the capability of standard Zygo laser interferometers by modifying the test wavefront to a specific surface prescription.' The page publishes NO numeric limit (departure, slope, diameter, accuracy); the only number-with-unit on the page is an unrelated paper title. The CGH white paper is behind a download form.",
+   "publisher": "Zygo Corporation (AMETEK)",
+   "source_id": "MET-ZYGO-CGH",
+   "title": "Computer Generated Hologram (CGH) product page",
+   "url": "https://zygo.com/products/metrology-systems/laser-interferometers/computer-generated-hologram"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "First, the radius of curvature of the convex surface under test must be less than the back focal length of the transmission sphere.",
+   "locator": "p.3 'Transmission Sphere Selection', 'Concave Surface Figure'; p.4 'Convex Surface Figure'; p.6 'Noncontact Radius of Curvature'; p.9 'The Need for Various Aperture Diameters'",
+   "note": "R/number = radius of curvature of surface under test / clear aperture of surface under test. Concave: 'If the R/number is smaller than the f/number, the interferogram will not fully cover the entire aperture of the surface under test.' Planes: 'an interferometer aperture diameter at least equal to the test surface diameter is needed for full coverage with one interferogram.' The convex paragraph says the R/number 'should be less than or equal to the f/number' - this contradicts the concave rule and simple cone geometry (beam diameter at distance R from focus is about R/F); recorded as ambiguous. Radius slide 'accurate to 20 μm or 0.1%, whichever is larger' (radius, not form). Parabola/hyperbola/concave ellipse null setups with perforated flat/sphere or retrosphere are shown without numeric limits.",
+   "publisher": "Zygo Corporation (distributor copy, Lambda Photometrics), (c)2015",
+   "source_id": "MET-ZYGO-SETUPS",
+   "title": "ZYGO's Guide to Typical Interferometer Setups (SB-0205D 05/15)",
+   "url": "https://www.lambdaphoto.co.uk/pdfs/Zygo/zygo_int_setups_0515_LAMBDA.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Departure from vertex sphere R0 Approximately 800 µm Part Diameter(8) 1 mm to 130 mm",
+   "locator": "'Test Part Characteristics'",
+   "note": "Conflicts with the 2022 VFA+ sheet on the reference: this (older VFA) sheet says 'vertex sphere R0', the VFA+ sheet says 'best fit sphere' for the same 800 µm. 'VeriFire Asphere calculator (OMP-0525) predicts part measurability.'",
+   "publisher": "Zygo Corporation via Quantum Design Europe",
+   "source_id": "MET-ZYGO-VFA-QD",
+   "title": "VeriFire Asphere Specifications (original VFA, Quantum Design France copy; undated, PDF created 2024-06)",
+   "url": "https://qd-europe.com/fileadmin/Mediapool/products/zygo/_pdf/VeriFire_Asphere_Specs_fr.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Departure from best fit sphere Approximately 800 µm Part Diameter(7) 1 mm to 130 mm",
+   "locator": "'Test Part Characteristics' table and Notations 2-7",
+   "note": "Aspheric shape: 'Annular stitching: Axially symmetric concave and convex with specular surface and measurable vertex'. 'Departure from asphere design Up to 10 µm' (= capture range for the part's error from its design, NOT departure from a sphere). Note 7: 'Range depends on transmission sphere selection and part specifications.' Note 2: 'Performance dependent on surface slope and departure from design.' (no slope number). Test beam 6 inch (152 mm). Simple repeatability ≤1 nm RMS (2σ of 30 measurements on a parabola artifact); surface measurement repeatability ≤5 nm RMS; height resolution 0.08 nm. Same values also on the distributor web page https://www.lambdaphoto.co.uk/zygo-verifire-asphere.html (fetched).",
+   "publisher": "Zygo Corporation (distributor copy, Lambda Photometrics), (c)2022",
+   "source_id": "MET-ZYGO-VFAPLUS",
+   "title": "Verifire Asphere+ (VFA+) Specifications (SS-0131 08/22)",
+   "url": "https://www.lambdaphoto.co.uk/pdfs/Zygo/LAMBDA_verifire_asphere_plus_specs.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Test Beam Diameter 4 inch (102 mm) or 6 inch (152 mm)",
+   "locator": "System overview: 'Test Beam Diameter', 'Pupil Focus Range', 'Camera Details'; Performance: 'RMS Simple Repeatability' with notation 3",
+   "note": "Also: 'Pupil Focus Range 4 inch: ±2 m, 6 inch: ±4.5 m'; camera 2304 x 2304 pixels; 633 nm HeNe; 'RMS Simple Repeatability <0.06nm' defined as '2X the standard deviation of the RMS for 36 sequential measurements ... of a short 4 inch plano cavity' (repeatability, not uncertainty); RMS wavefront repeatability <0.35 nm; peak pixel deviation <0.5 nm.",
+   "publisher": "Zygo Corporation (distributor copy, Lambda Photometrics), (c)2022",
+   "source_id": "MET-ZYGO-VFHD",
+   "title": "Verifire HD Specifications (SS-0105 08/22)",
+   "url": "https://www.lambdaphoto.co.uk/pdfs/Zygo/LAMBDA_VerifireHDSpecs.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_CAPABILITY",
+   "excerpt": "Asphere Figure Error (P - V) | 3μm - smaller than 0.06μm ... Sag | 25mm max ... Typical Slope Error | 1μm - 0.15μm per 1mm window",
+   "locator": "'Factory Standard' table; 'Aspherical Lenses Material Selection' table",
+   "note": "Raw: rfab-avantier-asph. Corroboration only (the table closely mirrors Edmund's; slope error unit written as 'um ... per 1mm window'). Material/process table: diamond turning Ge, Si, ZnSe, ZnS, plastics; PGM low-Tg glass, optical glass 'with restrictions'.",
+   "publisher": "Avantier Inc.",
+   "source_id": "S-AVANTIER-ASPH",
+   "title": "The Complete Guide to Aspheric Lens",
+   "url": "https://avantierinc.com/solutions/the-complete-guide-to-aspheric-lens/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_CAPABILITY",
+   "excerpt": "Asphere Figure Error (P - V) @ 633nm | 5λ | 1λ | λ/10 ... Peak Slope Error | 1μm/mm per 1mm window | 0.35μm/mm per 1mm window | 0.15μm/mm per 1mm window",
+   "locator": "Custom asphere capability table (Commercial / Precision / High Precision-Laser Grade) at end of 'Advantages of Each Type of Asphere'; footnote; 'Metrology' section",
+   "note": "Raw: rfab-edm-asph. Table: diameter 10-200 mm (all grades); diameter tol +0/-0.100, -0.025, -0.010 mm; vertex radius +/-0.5%, 0.1%, 0.05%; CT tol +/-0.100, 0.050, 0.010 mm; centering 3/1/0.5 arcmin. Footnote: '* 1/10th wave at 632.8nm, limited by design and/or metrology' (wavelength used for nm conversion: 632.8 nm). Peak slope error is a slope-error TOLERANCE (notion c). Metrology: 'All stitching methods ... are restricted to surfaces without inflection points'. Also: SPDT cannot shape glass. AI-content disclaimer on site. Also cited for its 'Metrology' section (interferometry, stitching restricted to surfaces without inflection points, profilometry limited by slope).",
+   "publisher": "Edmund Optics",
+   "source_id": "S-EO-ASPH",
+   "title": "All About Aspheric Lenses",
+   "url": "https://www.edmundoptics.com/knowledge-center/application-notes/optics/all-about-aspheric-lenses/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_CAPABILITY",
+   "excerpt": "Clear Aperture: 80% 90% 95% (spheres) ... Clear Aperture: 80% 90% 90% (aspheres) ... Mid-Spatial Frequency Errors (mrad with 1mm sampling length): N/A 0.3 0.1",
+   "locator": "'Curved Surfaces - Spheres' and 'Curved Surfaces - Aspheres' tolerancing-spectrum tables (pp. 6-7 of the PDF text)",
+   "note": "Raw: rfab-edm-cap2024 (PDF, redirected to www.edmundoptics.eu). Introduced as 'examples of precision levels'; 'Tighter Specifications Possible, Please Contact Us'. Spheres 5-200 mm: diameter +0/-0.100/-0.025/-0.010; CT +/-0.10/0.05/0.01; radius +/-0.3% or 3λ / 0.2% or 2λ / 0.05% or 1λ; irregularity (waves PV) 2/1/0.05. Aspheres 10-200 mm: same diameter and CT; irregularity interferometer 2/1/0.15 waves; profilometer +/-2.0/+/-0.5 um; radius 0.3/0.2/0.1%. No wavelength stated for 'waves' -> no nm conversion. Differs from the Edmund web tables.",
+   "publisher": "Edmund Optics",
+   "source_id": "S-EO-CAP2024",
+   "title": "Advanced Manufacturing Capabilities Guide (2024)",
+   "url": "https://edmundoptics.eu/ViewDocument/Manufacturing%20Capabilities%20Guide_2024.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "If kept below 10:1, the diameter:center-thickness ratio rarely affects cost. When the ratio approaches 15:1, costs begin to rise for low power lenses with longer radii, as well as for meniscus lenses.",
+   "locator": "Sections 'Selecting the Center Thickness' and 'Selecting the Diameter'",
+   "note": "Raw: rfab-edm-keys. Also: 'elements in the 20 - 40 mm range require a diameter 3 mm larger than the clear aperture diameter' (mounting) and blanks '2mm larger than the specified lens diameter'. Ratio effect 'less cost sensitive for large negative power lenses'. AI-content disclaimer on site.",
+   "publisher": "Edmund Optics",
+   "source_id": "S-EO-KEYS",
+   "title": "Keys to Cost-Effective Optical Design and Tolerancing",
+   "url": "https://www.edmundoptics.com/knowledge-center/application-notes/lab-and-production/keys-to-cost-effective-optical-design-and-tolerancing/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "Table 2: Clear Aperture Tolerances | 3.00mm - 10.00mm | 90% of Diameter | 10.01mm - 50.00mm | Diameter - 1mm | >= 50.01mm | Diameter - 1.5mm",
+   "locator": "Manufacturing Specifications: Diameter Tolerance, Center Thickness Tolerance, Radius of Curvature paragraphs; Table 1 Bevel Tolerances; Table 2 Clear Aperture Tolerances",
+   "note": "Raw: rfab-edm-specs. Clear aperture table is introduced as 'Typical clear apertures for lenses' (Edmund product convention). Radius: 'typically +/-0.5, but can be as low as +/-0.1% in precision applications or +/-0.01% for extremely high quality needs' (the first value lacks a unit; not used). Diameter: +0.00/-0.10 typical, +0.00/-0.050 precision, +0.000/-0.010 high. CT: +/-0.20, +/-0.050, +/-0.010. Same AI-content disclaimer.",
+   "publisher": "Edmund Optics",
+   "source_id": "S-EO-SPECS",
+   "title": "Understanding Optical Specifications",
+   "url": "https://www.edmundoptics.com/knowledge-center/application-notes/optics/understanding-optical-specifications/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_CAPABILITY",
+   "excerpt": "Diameter Tolerance | +0/-0.100mm | +0/-0.025mm | +0/-0.010mm | Thickness | ±0.100mm | ±0.050mm | ±0.010mm ... Clear Aperture | 80% | 90% | 90%",
+   "locator": "Table 'Spherical Lens Manufacturing Specifications'",
+   "note": "Raw: rfab-edm-precsph. Diameter 4-200 mm; Radius +/-0.3%, +/-0.1%, 'Fix to Test Plate'; Power P-V 3.0λ/1.5λ/λ/2; Irregularity P-V 1.0λ/λ/4/λ/20 (no wavelength stated on this page, so not converted to nm); bevel <1.0/<0.5/<0.25 mm.",
+   "publisher": "Edmund Optics",
+   "source_id": "S-EO-SPH-PREC",
+   "title": "Precision Tolerances for Spherical Lenses",
+   "url": "https://www.edmundoptics.com/knowledge-center/application-notes/optics/precision-tolerances-for-spherical-lenses/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "It is suggested to keep the edge thickness above ~0.7mm, at a diameter 1mm larger than the intended final diameter of the lens. | Lenses with hemispherical (radii of curvature less than or equal to 0.7 times the diameter) ... surfaces should also be avoided if possible",
+   "locator": "Section 'Geometry Considerations', paragraphs 2 and 6 (edge thickness; hemispherical / near-flat surfaces); Eq. (1)-(2) Karow factor and concentricity",
+   "note": "Raw: ~/.cache/dfx81/research/raw/rfab-edm-tips. Page footer: 'Copyright 2023' and 'This content may include material that has been generated or modified using artificial intelligence (AI).' Edge thickness is evaluated on the oversized blank at D_final + 1 mm, not at the final outline. Also gives Karow factor Z > 0.56 and concentricity |dr| > 2 mm and 'near flat (a sag equal to or less than 100um)' (no checker metric for these).",
+   "publisher": "Edmund Optics",
+   "source_id": "S-EO-TIPS",
+   "title": "Tips for Designing Manufacturable Lenses and Assemblies",
+   "url": "https://www.edmundoptics.com/knowledge-center/application-notes/optics/tips-for-designing-manufacturable-lenses-and-assemblies/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "PAPER",
+   "excerpt": "for concave surfaces the smallest local curvature is limited by the radius of the tool used for grinding and polishing. Depending on the sub-aperture polishing technique employed, this is usually some value around 10 mm.",
+   "locator": "p. 232, Section 3 (manufacturing/metrology), paragraph before Section 4 'Surface roughness'",
+   "note": "Raw: rfab-fuchs2016. Review by manufacturer authors. Also: BFS-departure cost rule 'is only true when an aspheric surface is polished out of a sphere' (grinding-first production weakens it). Slope deviation per ISO 10110-5 needs window size and sampling width.",
+   "publisher": "De Gruyter / THOSS Media (open PDF via Frontiers)",
+   "source_id": "S-FUCHS-2016",
+   "title": "Breathing life into aspheric dreams (U. Fuchs, S. R. Kiontke, asphericon), Adv. Opt. Techn. 5(3):229-235 (2016), DOI 10.1515/aot-2016-0018",
+   "url": "https://www.frontiersin.org/articles/10.1515/aot-2016-0018/pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "PAPER",
+   "excerpt": "If the aspheric departure from best fit sphere is greater than 2 micron aspheric departure per mm of aperture, the aspheric figuring will be slow, it will be difficult to keep the surface smooth",
+   "locator": "p. 58740C-6 'Steepness of the surface (Aspheric slope)' and Table 3; p. 58740C-7 'Edge thickness'; p. 58740C-2 'Convex versus concave?'",
+   "note": "Raw: rfab-kumler2005. Table 3 'Practical limitations of aspheric figuring by polishing with MRF Technology (at Coastal)': MRF-only from polished sphere 50 um (demonstrated on 90 mm); generated + MRF 950 um over 45 mm; 'Aspheric slope (MRF only) 2 microns per mm as along as part is < 120 mm diameter'. Margin: 'at least one tool footprint should be maintained outside of the lens or mirror clear aperture' (blank 35+5+5 = 45 mm example; 'If possible, allow 10 mm on the radius'). Concave: example of a 35 mm radius polishing wheel; minimum correctable part 8 mm for a 4 mm footprint. BFS type not defined. 2005: historical.",
+   "publisher": "SPIE (author copy hosted by Univ. of Arizona)",
+   "source_id": "S-KUMLER-2005",
+   "title": "Designing and Specifying Aspheres for Manufacturability (J. Kumler, Coastal Optical Systems), Proc. SPIE 5874, 58740C (2005)",
+   "url": "https://wp.optics.arizona.edu/optomech/wp-content/uploads/sites/53/2016/10/Kumler-2005.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "For a 25-mm-diameter lens, edge thickness needs to be at least 1 mm after beveling, adding on another 0.25 mm per 25 mm of diameter.",
+   "locator": "Section 'Consequences for the lens fabricator' paragraphs on aspect ratio, tool overrun and edge thickness; Fig. 1-2; datePublished 2013-01-01 (page metadata)",
+   "note": "Raw: rfab-lfw-dfm. Also: 'Form error of high-aspect-ratio parts (>12:1) can change enough to move the part out of tolerance'; oversize 'typically adding 4 mm to allow for tool overrun' (on diameter, during processing); global shapes convex / concave / gull-wing 'in order of increasing complexity and cost'; 'tool radius can never be larger than the shortest local radius'; higher-order aspheres have curvature 'turning points in which the cutting tool can be trapped'.",
+   "publisher": "Laser Focus World (author B. Light of Optimax Systems)",
+   "source_id": "S-LFW-2013-DFM",
+   "title": "Design for Manufacturing: Practical design software eases asphere manufacturability (M. Nicholson, B. Light)",
+   "url": "https://www.laserfocusworld.com/software-accessories/software/article/16556861/design-for-manufacturing-practical-design-software-eases-asphere-manufacturability"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "Very small edge thicknesses (ETs), such as <0.4 mm, may cause edge chipping ... Precision diamond grinding is limited to just under 55°",
+   "locator": "Paragraphs on CT/ET/OD and aspect ratio (after Fig. 2) and on surface slope; datePublished 2016-04-13",
+   "note": "Raw: rfab-lfw-pgm. Also: 'Very thin CTs down to 0.2 mm can be manufactured, but may require near-net-shape preforms'; 'a typical biconvex lens should be kept under 5' (OD:CT; 'plano-concave lenses can be very large'); 'Typical surface profilometers are also limited to 55-60° slopes'; diameters 'less than a millimeter to well over 100 mm, but most are within 1 to 25 mm'; rules stated for ball preforms; slope applies 'both within the CA and extending out to the PA'.",
+   "publisher": "Laser Focus World",
+   "source_id": "S-LFW-2016-PGM",
+   "title": "Aspheres: Precision glass molded aspheric lenses: Design for manufacturing (A. Symmons, J. Huddleston, LightPath Technologies)",
+   "url": "https://www.laserfocusworld.com/optics/article/16547053/aspheres-precision-glass-molded-aspheric-lenses-design-for-manufacturing"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_CAPABILITY",
+   "excerpt": "The Manufacturing Tolerance Chart offers guidelines for prototype optics with optical surfaces of f/1 or slower, made from Optimax Preferred Glasses.",
+   "locator": "Chart (Commercial / Precision / High Precision) and introductory paragraph",
+   "note": "Raw: rfab-opx-chart (commercial irregularity cell '1' read from raw HTML; text extraction dropped it). Scope: prototype optics 10-100 mm. Values: diameter +/-0.000/-0.100, -0.025, -0.010 mm; CT +/-0.150, 0.050, 0.020 mm; sag +/-0.050, 0.025, 0.010 mm; clear aperture 80%, 90%, 90%; radius (larger of two) +/-0.2% or 5 fr, 0.1% or 3 fr, 0.025% or 1 fr; irregularity interferometer (waves, PV) 1, 0.25, 0.05; profilometer (um PV) +/-2, +/-.5, N/A. 'prices increase by about 50% when moving from Commercial to Precision, and by another 50%' to High Precision. 'f/1 or slower' for a surface is not defined on the page (ambiguous).",
+   "publisher": "Optimax Systems",
+   "source_id": "S-OPX-CHART",
+   "title": "Manufacturing Tolerance Chart",
+   "url": "https://www.optimaxsi.com/manufacturing-tolerance-chart"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "CONTROLS: Portion of the optically active surface subject to specification ... SPECIFICATIONS MUST CONTAIN: Enough information to locate clear aperture relative to physical features",
+   "locator": "Attribute definition block",
+   "note": "Raw: rfab-opx-def-clear-aperture. Does not say whether the chart's '80%/90%' is a fraction of the diameter or of the area; diameter is assumed (Edmund's table says '90% of Diameter').",
+   "publisher": "Optimax Systems",
+   "source_id": "S-OPX-CHART-CA-DEF",
+   "title": "Clear Aperture (tolerance chart attribute definition)",
+   "url": "https://www.optimaxsi.com/manufacturing-tolerance-chart/clear-aperture/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "UNITS: Linear units, wavelengths or half-wavelengths (fringes) ... OPTIMAX PREFERRED SPECIFICATION: P-V surface error in fringes at HeNe",
+   "locator": "Attribute definition block (UNITS / SPECIFICATIONS MUST CONTAIN / OPTIMAX PREFERRED SPECIFICATION)",
+   "note": "Raw: rfab-opx-def-irregularity-interferometer. The chart header says 'waves, PV' while the preferred specification is 'fringes at HeNe': the wavelength (HeNe, taken as 632.8 nm) comes from this page; the unit (waves vs fringes) is ambiguous between the two pages. The chart values are treated as waves.",
+   "publisher": "Optimax Systems",
+   "source_id": "S-OPX-DEF-IRR",
+   "title": "Irregularity: Interferometer Measurement (tolerance chart attribute definition)",
+   "url": "https://www.optimaxsi.com/manufacturing-tolerance-chart/irregularity-interferometer/"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "Best Fit Sphere (BFS), the spherical radius that encloses the aspherical profile ... The maximum distance vertically between the BFS and the aspheric profile is the aspheric departure.",
+   "locator": "Section 3 'Manufacturing Considerations - Departure Drives Process'; Section 4 metrology; footer (c) 2009",
+   "note": "Raw: rfab-opx-p1. Route bands: 'Optimax may polish mild (<10 um uniformly distributed) departures into a spherical part'; fine grind then polish 'for departures of 10 to 50 um'; rough + fine grind 'for all remaining amounts'. Stresses rate of change: '25 um spread uniformly over a 100mm diameter is less challenging than the same 25 um located all in the last 5mm'. Copyright 2009: historical.",
+   "publisher": "Optimax Systems",
+   "source_id": "S-OPX-P1",
+   "title": "Specifying, Manufacturing and Measuring Aspheric Lenses - Part I (B. Light)",
+   "url": "https://go.optimaxsi.com/specifying-manufacturing-and-measuring-aspheric-lens-part-one"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DERIVED_ASSUMPTION",
+   "locator": "os_optics.optical_solids (OPTICAL_BODIES_OVERLAP/TOUCH, MEMBER_OUTSIDE_ENVELOPE); os_optics.assembly_plan.findings.FINDING_RULES",
+   "note": "The DFA rows count the Engine's own findings; zero findings is the screening target. The Engine's checks stay the authority: each row's details carry the finding codes and severities.",
+   "publisher": "os-optics (JunLin615/os-optics)",
+   "source_id": "S-OS-OPTICS-CHECKS",
+   "title": "os-optics Engine optical-solid check and assembly-plan findings (finding codes and severities)",
+   "url": "https://github.com/JunLin615/os-optics"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Working Range Diameter (aspheres) 10 mm - 300 mm | Working Range Radius cc Depending on Tool Diameter | Working Range Radius cx 10 mm - ∞ (Best Fit)",
+   "locator": "Technical Data table; 'Valid: 25.07.2024'",
+   "note": "Raw: rfab-ot-asm300. CNC generator (grinding) for aspheres; wheel tools, spiral or raster path. Convex best-fit radius range has no checker metric.",
+   "publisher": "SCHUNK / OptoTech Optikmaschinen GmbH",
+   "source_id": "S-OT-ASM300",
+   "title": "ASM 300 CNC-Plus technical data (OptoTech)",
+   "url": "https://backend.schunk-group.com/webapp/en/optotech-product/24632/pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Working Range Diameter (aspheres) 10 mm - 220 mm ... Travel B -55 ° - 55 °",
+   "locator": "Technical Data table; 'Valid: 25.07.2024'",
+   "note": "Raw: rfab-ot-asp200. CNC polishing machine for spheres/aspheres/3D surfaces. B travel is a machine-axis range, not a stated workpiece slope capability (not used as a limit).",
+   "publisher": "SCHUNK / OptoTech Optikmaschinen GmbH",
+   "source_id": "S-OT-ASP200",
+   "title": "ASP 200 CNC-B technical data (OptoTech)",
+   "url": "https://backend.schunk-group.com/webapp/en/optotech-product/24823/pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "Ideally, a clear aperture to diameter difference should be at least 2.0mm or 5% of the aperture, whichever measurement is greater.",
+   "locator": "Section 17.3 'Special Fabrication Considerations' pp. 17-19 to 17-24 (clear aperture, hemispheres, aspect ratio, thin edges, bevels); Fig. 15 (1999 relative costs); Fig. 16 typical tolerances",
+   "note": "Raw: rfab-plympton. Chapter assumes 'a precision glass lens of approximately 50mm diameter using grinding and polishing techniques'. Aspect ratio: 'Ideal aspect ratios are less than 6:1 for precision optics with one half-fringe irregularity. Aspect ratios greater than 10:1 will be more problematic and therefore more costly.' (defines aspect ratio as 'the relationship of center thickness to diameter' yet quotes D:CT values - wording ambiguous). 'The use of concave hemispheres should be avoided whenever possible'. 'When the edge is thin (< 1mm), it is more fragile and prone to chipping'. Bevels when included angle < 155 deg. Data circa 1999-2000: historical.",
+   "publisher": "Optimax Systems / SPIE Press-McGraw-Hill (hosted by Univ. of Arizona optomechanics course)",
+   "source_id": "S-PLYMPTON",
+   "title": "Optical Design Considerations for Optics Fabrication (Chapter 17 of Fischer & Tadic-Galeb, Optical System Design, ISBN 0-07-134916-2), introduced by R. Plympton, Optimax",
+   "url": "https://wp.optics.arizona.edu/optomech/wp-content/uploads/sites/53/2016/10/Plympton.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "10 mm 1.4x0.7 7 1 1 40 0.003 ... 50 mm 6x4 35 4 3 45 0.03 ... 150 mm 12x6 105 8 5.5 30 0.1",
+   "locator": "'Q-flex MRF Head Comparison Chart' table (columns: Wheel size, Average spot size, Minimum Concave Radius of Curvature (mm), Minimum Correctable Surface Feature Size (mm), Minimum Edge Exclusion (mm), Magnetic Field Half Angle (deg), removal rate, fluids)",
+   "note": "Raw: rfab-qed-heads. Minimum concave radius 7/14/35/105 mm and minimum edge exclusion 1/2/3/5.5 mm for 10/20/50/150 mm wheels. Machine capability, not a shop commitment.",
+   "publisher": "QED Technologies",
+   "source_id": "S-QED-HEADS",
+   "title": "Compatible MRF Heads - Q-flex MRF Head Comparison Chart",
+   "url": "https://qedtech.com/wp-content/uploads/2026/07/MRF-Heads.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Max half angle (using around the wheel capability): 150 mm head: 30 degrees 50 mm head: 45 degrees 20 mm head: 40 degrees 10 mm head: 40 degrees",
+   "locator": "'Technical Specifications' table: Minimum concave radius of curvature; Max half angle (using around the wheel capability); Maximum workpiece weight",
+   "note": "Raw: rfab-qed-qflex300. Also repeats minimum concave radius 105/35/14/7 mm CCV; max workpiece 18.8 kg incl. holder; 'Irregularity: As low as λ/30-λ/40 (PV) or lower, limited by metrology reproducibility' (no wavelength; not used). 'Half angle' meaning not defined on the sheet.",
+   "publisher": "QED Technologies",
+   "source_id": "S-QED-QFLEX300",
+   "title": "Q-flex 300 product specifications",
+   "url": "https://qedtech.com/wp-content/uploads/2026/01/Qflex300-1.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Maximum Workpiece Half Angle 30° HA raster 60° HA rotational",
+   "locator": "Technical specification table: 'Maximum Workpiece Half Angle'",
+   "note": "Raw: rfab-qed-qforge600. Large-aperture machine (up to 600 mm). Used only to show that QED's 'half angle' refers to the workpiece.",
+   "publisher": "QED Technologies",
+   "source_id": "S-QED-QFORGE600",
+   "title": "Q-forge MRF-600 product specifications",
+   "url": "https://qedtech.com/wp-content/uploads/2026/01/Qforge600-1.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Irregularity (PV) - B1 [ISO 10110-5] 1 μm 0.1 μm | Max slope error - F1 [ISO 10110-5] 0.5 mrad 0.1 mrad",
+   "locator": "'Specifications' table (Precision / High precision) and footnotes 1-2",
+   "note": "Raw: rfab-schott-asph-ds (linked from https://www.schott.com/en-us/products/aspherical-lenses-p1000259/downloads). Diameter 10-300 mm (footnote 'subject to evaluation of the requested aspherical shape'); diameter tol +/-0.03 / +/-0.015 mm; CT 3-40 / 5-40 mm ('depends on the lens diameter'); CT tol +/-0.03 / +/-0.020 mm; convex radius > 15 / > 20 mm; concave 'on request'; radius tol +/-0.1% / +/-0.05%; materials optical glass, fused silica. Metrology note '*Measurement accuracy of ± 50 nm (3 σ) up to 90 ° object slope' is a published spec only (R-MET), never an expanded uncertainty.",
+   "publisher": "SCHOTT Advanced Optics",
+   "source_id": "S-SCHOTT-ASPH-DS",
+   "title": "High precision aspheres for high performance applications - Aspherical Lenses Datasheet (Version May 2025)",
+   "url": "https://media.schott.com/api/public/content/30955e5c8bd540b89f1070bb0c10ae25?v=1ce21943&download=true"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "The molding process is a low temperature molding process with typical temperatures between 500 °C and 700 °C.",
+   "locator": "Section 1 'Precision molding' and Section 2 'Optical glasses for precision molding'",
+   "note": "Raw: rfab-schott-tie40. 'a variety of so-called low transformation temperature glasses (low Tg glasses) is required for the precision molding process'. Used for PGM material applicability text only.",
+   "publisher": "SCHOTT Advanced Optics",
+   "source_id": "S-SCHOTT-TIE40",
+   "title": "TIE-40 Optical glass for precision molding (Version September 2023)",
+   "url": "https://media.schott.com/api/public/content/7fbeac84a2b046de851cfa4bdb97fba1"
+  }
+ ],
+ "statement": "Public-data screening, not supplier approved. Each limit is a published typical capability, a published instrument range or a stated screening assumption (basis DERIVED_SCREENING), with its sources; none is a supplier's commitment, a quote or an acceptance criterion. Test-method envelopes are representative instruments' published ranges, not a supplier's capability, and the profile carries no expanded uncertainty. Standards are cited by catalogue only: no normative ISO semantics are asserted.",
+ "status": "PUBLIC_SCREENING",
+ "title": "Public-data screening",
+ "vendor": {
+  "name": null,
+  "site": null
+ }
+}

@@ -1,0 +1,43 @@
+﻿rule_id,family,metric,comparator,enabled,title,note
+DFA.LIGHT_PATH_CONTACT,DFA,light_path_contact_count,<=,true,No contact on the light path,
+DFA.OVERLAP,DFA,optical_body_overlap_count,<=,true,No optical bodies sharing volume,
+DFA.PLAN_ADJUSTMENT,DFA,plan_adjustment_count,<=,true,Plan adjustments delivered,
+DFA.PLAN_BEAM_CLEARANCE,DFA,plan_beam_clearance_count,<=,true,Plan hardware clear of the beam,
+DFA.PLAN_BOARD,DFA,plan_board_placement_count,<=,true,Plan parts placed on the board,
+DFA.PLAN_COLLISION,DFA,plan_collision_count,<=,true,Plan parts do not collide,
+DFA.PLAN_ERRORS,DFA,plan_error_finding_count,<=,true,No plan findings of severity ERROR,
+DFA.PLAN_INTERFACE,DFA,plan_interface_mismatch_count,<=,true,Plan interfaces fit,
+DFA.PLAN_MISSING_DATA,DFA,plan_missing_data_count,<=,true,Plan mechanical data complete,
+DFA.PLAN_OBLIQUE_UNVERIFIED,DFA,plan_oblique_clearance_unverified_count,<=,true,Plan oblique clearances verified,
+DFA.PLAN_OTHER,DFA,plan_other_finding_count,<=,true,Other plan findings,
+DFA.PLAN_SUPPORT,DFA,plan_support_count,<=,true,Plan optics supported and fixed,
+DFA.PLAN_UNMOUNTED,DFA,plan_unmounted_optic_count,<=,true,Plan optics mounted,
+DFA.UNIT_INTRUSION,DFA,unit_envelope_intrusion_count,<=,true,No other body inside a unit envelope,
+DFA.UNIT_MEMBER_OUTSIDE,DFA,unit_member_outside_envelope_count,<=,true,Unit members inside the unit envelope,
+DFT.FORM_METHOD.ANY,DFT,form_test_methods_any_count,>=,true,"Some areal method, dedicated tooling included, can test the form",
+DFT.FORM_METHOD.STANDARD,DFT,form_test_methods_standard_count,>=,true,A standard areal method can test the form,"Geometric feasibility only (envelope predicates over the test domain), not accuracy or full-aperture verification: those need a qualified uncertainty (DFT.FORM_TUR.MIN)."
+DFT.FORM_TUR.MIN,DFT,form_test_uncertainty_ratio,>=,true,Form test uncertainty ratio,"Evaluates only with a qualified expanded uncertainty from a user or supplier overlay: this public profile carries none, so alone it reports NO_QUALIFIED_UNCERTAINTY."
+FAB.ASPECT.MAX,DFM,outline_to_centre_thickness_ratio,<=,true,Diameter to centre thickness ratio,"A cost knee or form-stability limit of the polishing route, not a feasibility limit."
+FAB.ASPECT.PGM.MAX,DFM,outline_to_centre_thickness_ratio,<,true,Diameter to centre thickness ratio (molded biconvex lens),"The source's 'kept under 5' is a strict comparison and concerns biconvex lenses, which no scope attribute selects: a violation goes to manual review."
+FAB.CA.MARGIN.MIN,DFM,aperture_margin_mm,>=,true,Radial margin from clear aperture to edge,
+FAB.CA.RATIO.MAX,DFM,clear_to_physical_diameter_ratio,<=,true,Clear aperture to diameter ratio,
+FAB.CONCAVE_R.MIN,DFM,min_concave_radius_mm,>=,true,Smallest concave local radius (tool radius),
+FAB.CT.MIN,DFM,centre_thickness_mm,>=,true,Centre thickness minimum,
+FAB.DEPART.MAX,DFM,max_departure_um,<=,true,Departure from the reference sphere (polish-in route),"Route band of the polish-in process, not an infeasibility limit; select it with --process ASPHERE_POLISH_IN."
+FAB.DEPART_SLOPE.MAX,DFM,max_departure_slope_um_per_mm,<=,true,Departure slope (aspheric slope),Slope notion (b): the radial derivative of the departure from the VERTEX_AND_RIM reference sphere.
+FAB.ET.BLANK.MIN,DFM,edge_thickness_oversize_mm,>=,true,Edge thickness of the oversize blank,"Edmund states its edge-thickness minimum at a diameter 1 mm larger than the finished lens (the blank before final edging): the thickness there, the surfaces continued past the outline (held flat beyond an own edge). No chamfer or bevel model."
+FAB.ET.MIN,DFM,edge_thickness_mm,>=,true,Edge thickness minimum,"Glass thickness at the physical outline; no chamfer or bevel model, so a pass is necessary, not sufficient."
+FAB.HEMI.RATIO.MIN,DFM,vertex_radius_to_diameter_ratio,>,true,Hemispherical surface screen,Edmund: avoid surfaces whose radius is at most 0.7 times the diameter (the MACHINED domain diameter).
+FAB.INFLECTION.MAX,DFM,inflection_count,<=,true,Inflection points (gull-wing surface),
+FAB.SLOPE.MRF.MAX,DFM,max_slope_deg,<=,true,Surface slope (MRF workpiece half angle),"Slope notion (a), by interpretation of QED's workpiece half angle."
+FAB.SLOPE.PGM.MAX,DFM,max_slope_deg,<,true,Surface slope (molded lens mold grinding),Slope notion (a): the angle between the surface normal and the axis.
+SCR.CT_TOL.PRECISION,DFM,centre_thickness_tolerance_mm,>=,true,Centre thickness tolerance: tighter than the precision grade,"Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE."
+SCR.CT_TOL.TIGHTEST,DFM,centre_thickness_tolerance_mm,>=,true,Centre thickness tolerance: tighter than every published grade,"Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE."
+SCR.FORM_PV.PRECISION,DFM,form_pv_tolerance_nm,>=,true,Surface form PV tolerance: tighter than the precision grade,"Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE."
+SCR.FORM_PV.TIGHTEST,DFM,form_pv_tolerance_nm,>=,true,Surface form PV tolerance: tighter than every published grade,"Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE."
+SCR.OD_TOL.PRECISION,DFM,outline_tolerance_mm,>=,true,Outline (diameter) tolerance: tighter than the precision grade,"Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE."
+SCR.OD_TOL.TIGHTEST,DFM,outline_tolerance_mm,>=,true,Outline (diameter) tolerance: tighter than every published grade,"Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE."
+SCR.RADIUS_TOL.PRECISION,DFM,radius_tolerance_percent,>=,true,Radius tolerance: tighter than the precision grade,"Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE."
+SCR.RADIUS_TOL.TIGHTEST,DFM,radius_tolerance_percent,>=,true,Radius tolerance: tighter than every published grade,"Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE."
+SCR.SLOPE_ERR.PRECISION,DFM,slope_error_tolerance_um_per_mm,>=,true,Slope error tolerance: tighter than the precision grade,"Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE."
+SCR.SLOPE_ERR.TIGHTEST,DFM,slope_error_tolerance_um_per_mm,>=,true,Slope error tolerance: tighter than every published grade,"Screens the requested tolerance against published typical grades: a tighter request costs a grade step (PRECISION, advisory) or needs a supplier statement (TIGHTEST, manual review). A part with no request is NOT_APPLICABLE."

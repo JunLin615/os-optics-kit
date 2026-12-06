@@ -12,6 +12,8 @@ options. Read the page before its command.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts: exact optics, opaque mounts.
 - `tools/cad/export.md` — `cad export P.json --lens ID --out DIR` — lens STEP solids and ISO 10110 drawings
   (PDF, DXF) for quotation and production.
+- `tools/dfx.md` — `dfx check P.json --family dfm,dfa,dft` — opt-in manufacture, assembly and test screening
+  against a capability profile; editing limits: `tools/dfx/profile.md`.
 - `tools/candidates.md` — `candidates --category ...` — catalog parts that pass filters.
 
 ## Edit and run

@@ -1,5 +1,6 @@
 """Offline tests of the CI plan (scripts/ci_plan.py): the jobs a change selects and the run it accepts (no engine)."""
 
+import ast
 import contextlib
 import io
 import json
@@ -83,6 +84,27 @@ class PlanTests(unittest.TestCase):
         self.assertIn("tests/test_sfr.py", self.files_of(result))
         self.assertNotIn("tests/test_ray_fans_engine.py", self.files_of(result))
         self.assertFalse(result["cases_all"] or result["cases"])
+
+    def test_the_distribution_job_follows_the_kit_commands_it_runs(self):
+        """A change to the module of a Kit command that scripts/check_prescription_dist.py runs on the installed
+        distributions, or to the data packaged with it, selects the distribution job; a module none of them reaches
+        does not."""
+        tree = ast.parse(self.repo.text("scripts/check_prescription_dist.py"))
+        commands = {call.args[1].value for call in ast.walk(tree) if isinstance(call, ast.Call) and len(call.args) > 1
+                    and all(isinstance(arg, ast.Constant) for arg in call.args[:2])
+                    and call.args[0].value == "os-optics-kit"}
+        table = self.repo.commands()
+        self.assertTrue(commands)
+        self.assertLessEqual(commands, set(table))
+        for command in sorted(commands):
+            path = f"{ci_plan.PACKAGE}{table[command].replace('.', '/')}.py"
+            with self.subTest(command=command, path=path):
+                self.assertTrue(self.plan(path)["run"]["dist"])
+        for path in sorted((ROOT / ci_plan.PACKAGE / "dfx" / "data").rglob("*.*")):
+            rel = path.relative_to(ROOT).as_posix()
+            with self.subTest(path=rel):
+                self.assertTrue(self.plan(rel)["run"]["dist"])
+        self.assertFalse(self.plan("tools/os_optics_kit/sfr.py")["run"]["dist"])
 
     def test_a_file_that_passes_without_the_engine_runs_only_in_the_unit_job(self):
         result = self.plan("tests/test_skills.py")

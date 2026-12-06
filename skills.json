@@ -80,6 +80,20 @@
       "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb"
     },
     {
+      "name": "dfx",
+      "kind": "tool",
+      "description": "Opt-in screening of a Project's lens elements, optical bodies and assembly plan for manufacture (DFM), assembly (DFA) and test (DFT) against a capability profile; one row per rule and subject with outcome, limit and sources.",
+      "version": "0.1.0",
+      "command": "os-optics-kit dfx",
+      "requires": "os-optics>=0.15,<0.16",
+      "path": "tools/dfx.md",
+      "pages": [
+        "tools/dfx/profile.md"
+      ],
+      "tokens": 861,
+      "sha256": "63e53478b95d43dc5b89edd9eab1a54ead1f62186131cd3c96f10806024fec39"
+    },
+    {
       "name": "edit",
       "kind": "tool",
       "description": "List a Project's objects with editable values, units and frames, then apply edit operations by object ID with explicit units, checked by the engine and written atomically to a new file (optionally run). Use it to change a design reproducibly.",
@@ -400,8 +414,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "2943ba5f48f97f2e62ef444f619dea5074117a7a3e93b0c3b901991cb006a842",
-      "tokens": 812
+      "sha256": "11db9ccc840d01379f85abd1c6ff53299a0de48259168564f7bd6f051704c4ba",
+      "tokens": 857
     },
     {
       "path": "contrib/contrib-case.md",
@@ -437,6 +451,16 @@
       "path": "tools/compare.md",
       "sha256": "bc7849376ae1870a94213384188cc05fa61ffb1b2d75f86b3808bb6df72dcb1a",
       "tokens": 595
+    },
+    {
+      "path": "tools/dfx.md",
+      "sha256": "63e53478b95d43dc5b89edd9eab1a54ead1f62186131cd3c96f10806024fec39",
+      "tokens": 861
+    },
+    {
+      "path": "tools/dfx/profile.md",
+      "sha256": "61f1c4c209af1450009ba99b530a028c63f33c677b6c3b5860d38c058f23b88d",
+      "tokens": 698
     },
     {
       "path": "tools/edit.md",

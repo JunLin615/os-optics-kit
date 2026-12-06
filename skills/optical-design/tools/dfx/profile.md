@@ -1,0 +1,48 @@
+# dfx profile: edit the limits
+
+A capability profile (`os-optics-kit.dfx-profile`, version 1) holds sources, processes, test methods, rules and
+limit rows. `--profile` takes a complete BASE (bundled name, JSON or table directory); `--overlay` an OVERLAY layered
+on it (repeatable, later ones win): each overlay entry replaces the base's entry of the same id whole, new ids are
+appended. The merged profile is validated.
+
+## Edit as tables
+
+```sh
+os-optics-kit dfx profile export --out my-profile
+os-optics-kit dfx profile validate my-profile
+os-optics-kit dfx profile import my-profile --out mine.json
+```
+
+- Files: `profile.csv` (`field,value`), `sources.csv`, `processes.csv`, `methods.csv`, `method_specs.csv`,
+  `rules.csv`, `limits.csv`; UTF-8 with BOM, `|` separates list items, an empty cell is absent. `PROFILE.md` is a
+  view, never read. Unknown files or columns are refused.
+- An edited export is a BASE: `--profile my-profile` (or the imported JSON). Set `status` in `profile.csv` and the
+  changed rows' `basis` to `USER_DEFINED` or `SUPPLIER_STATED`: a `PUBLIC_SCREENING` layer holds neither
+  (`PUBLIC_STATUS_MISMATCH`).
+- An overlay directory: `profile.csv` with `kind` `OVERLAY`, its own `profile_id`, `profile_version` and `status`,
+  plus only the tables it changes (header row and the changed or new rows).
+
+## Limit rows
+
+- Columns: `limit_id`, `rule_id`, scope (`process`, `surface_shape`, `surface_form`, `domain`, `material`,
+  `characteristic`, `element_shape` as `A|B`; `outline_diameter_mm`, `clear_diameter_mm`, `test_diameter_mm` as
+  intervals `[a,b)`, an open end empty: `[25,)`), `value`, `unit`, `policy`, `basis`, `source_refs`,
+  `assumption`, `note`. An empty scope cell constrains nothing.
+- The most specific row whose scope the measurement meets applies; none: NOT_EVALUATED `NO_LIMIT_IN_SCOPE`. A row
+  at least as specific that needs an attribute the measurement lacks: NOT_EVALUATED `SCOPE_ATTRIBUTE_UNKNOWN`.
+  Overlapping rows equally specific are refused (`AMBIGUOUS_OVERLAP`).
+- `policy`: `HARD` (a miss is FAIL), `ADVISORY` (ADVISORY), `MANUAL` (MANUAL_REVIEW), `DISABLED` (no row; the
+  rule's coverage lists the subject).
+- A row that is not DISABLED states its value and unit and cites a source declared in `sources.csv` (or the base);
+  a `DERIVED_SCREENING` row states its `assumption`.
+
+## Test uncertainty
+
+`methods.csv` `expanded_uncertainty_value`, `_unit`, `_k`, `_basis` (`USER_QUALIFIED`, `CALIBRATION_REPORT`,
+`SUPPLIER_STATED`), `_conditions`, `_source_refs` give the U of `T/(2U)`. Published accuracy or noise figures go to
+`method_specs.csv` and are never used as U.
+
+## Refusals
+
+`PROFILE_INVALID` and `TABLE_INVALID` (exit 4, nothing written) list every problem with `code`, `path` and, for
+tables, `file`, `row` and `column`.

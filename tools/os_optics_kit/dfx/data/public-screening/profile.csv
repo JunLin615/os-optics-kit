@@ -1,0 +1,11 @@
+﻿field,value
+schema,os-optics-kit.dfx-profile
+schema_version,1
+kind,BASE
+profile_id,public-screening
+profile_version,2026.12.1
+status,PUBLIC_SCREENING
+title,Public-data screening
+statement,"Public-data screening, not supplier approved. Each limit is a published typical capability, a published instrument range or a stated screening assumption (basis DERIVED_SCREENING), with its sources; none is a supplier's commitment, a quote or an acceptance criterion. Test-method envelopes are representative instruments' published ranges, not a supplier's capability, and the profile carries no expanded uncertainty. Standards are cited by catalogue only: no normative ISO semantics are asserted."
+vendor_name,
+vendor_site,
