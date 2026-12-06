@@ -3,14 +3,17 @@
 ``build`` turns the bodies given the ``mechanical`` role into parts, each a closed facet solid the Engine accepts
 (``meshes.problems`` and ``meshes.solid_problem`` hold for it), and lists the bodies it could not make into one with a
 code. B-Rep bodies are fused into their union first (touching and overlapping bodies become one solid; when the fusion
-fails, each body is meshed on its own) and each solid of it is meshed, again at a finer deflection when its facets do not
+fails, or its result is not the bodies' union (``occ.union`` checks it against them), each body is meshed on its own, and
+the bodies that then overlap are fused again by themselves) and each solid of it is meshed, again at a finer deflection
+when its facets do not
 bound a solid and at a coarser one when they exceed the Engine's limits. A mesh is cut into its solids where they meet
 along an edge or at a corner (``meshes.unpinch``). Solids whose facets touch go to different parts (the facets of one
 part do not touch each other; two parts may), in as few parts as the Engine's limits allow. Solids that may overlap (bodies
 not fused, the shells of an STL file, and any whose facets cross: a fusion may leave interfering solids apart) are
 measured: two that share more than their facets' chord deviations are not written as two parts (the Engine refuses
-overlapping bodies), the smaller body is refused. Every part states how far its facets may lie from the CAD faces
-(``max_chord_deviation_mm``)."""
+overlapping bodies), the smaller body is refused. The facets of a B-Rep solid hold the volume of the bodies it stands
+for, within their chord deviation over their area (``_volume_problem``): a part never names a body it does not hold.
+Every part states how far its facets may lie from the CAD faces (``max_chord_deviation_mm``)."""
 
 from __future__ import annotations
 
@@ -34,6 +37,9 @@ OPAQUE_MATERIAL_ID = "CAD_OPAQUE"
 OPEN_BAND_NM = (200.0, 20000.0)
 #: The Engine's overlap tolerance between two bodies (mm), beyond their facets' chord deviations.
 OVERLAP_TOLERANCE_MM = 1e-6
+#: The facets of a B-Rep solid enclose its bodies' volume within this many times their chord deviation times the
+#: bodies' area (``_volume_problem``).
+VOLUME_CHORD_FACTOR = 2.0
 
 
 @dataclass
@@ -113,7 +119,12 @@ def build(bodies: Sequence[m.Body], options: Options) -> Result:
             raise wc.WorkflowError("BAD_ARGUMENT", "--facets and --chord-deviation describe STL facets; a STEP or IGES part is "
                                    "tessellated at --deflection")
         pieces = _brep(solids, options, result, notes)
-    touching = _contacts(pieces, result)
+    touching, overlapping = _contacts(pieces)
+    if overlapping and solids:
+        pieces, again = _fuse_overlapping(pieces, overlapping, solids, options, result, notes)
+        if again:
+            touching, overlapping = _contacts(pieces)
+    _refuse_overlaps(pieces, overlapping, result)
     names = {b.body_id: b.name for b in bodies}
     kept = [k for k, p in enumerate(pieces) if not set(p.bodies) & set(result.refused)]
     for number, group in enumerate(_parts(pieces, kept, touching)):
@@ -163,12 +174,12 @@ def _brep(solids: list[m.Body], options: Options, result: Result, notes: list[st
     pieces: list[_Piece] = []
     unit = itertools.count()
     for handle, ids, loose in units:
-        outcome = _solid(handle, ids, next(unit), loose, options)
+        outcome = _solid(handle, [by_id[i] for i in ids], next(unit), loose, options)
         if isinstance(outcome, _Failure) and len(ids) > 1:
             notes.append(f"the union of {', '.join(ids)} could not be meshed as one solid ({outcome.message}): each body is "
                          "meshed on its own")
             for body_id in ids:
-                alone = _solid(by_id[body_id].handle, (body_id,), next(unit), True, options)
+                alone = _solid(by_id[body_id].handle, [by_id[body_id]], next(unit), True, options)
                 if isinstance(alone, _Failure):
                     result.refused[body_id] = (alone.code, alone.message)
                 else:
@@ -180,12 +191,13 @@ def _brep(solids: list[m.Body], options: Options, result: Result, notes: list[st
     return pieces
 
 
-def _solid(handle: Any, ids: tuple[str, ...], unit: int, loose: bool, options: Options) -> list[_Piece] | _Failure:
-    """The pieces of one B-Rep solid, meshed at the deflection asked for; again at half of it when its
-    facets do not bound a solid, or at twice it (to ``MAX_DEFLECTION_GROWTH`` times) when they exceed the Engine's
-    limits."""
+def _solid(handle: Any, bodies: Sequence[m.Body], unit: int, loose: bool, options: Options) -> list[_Piece] | _Failure:
+    """The pieces of one B-Rep solid standing for ``bodies``, meshed at the deflection asked for; again at half of it when
+    its facets do not bound a solid, or at twice it (to ``MAX_DEFLECTION_GROWTH`` times) when they exceed the Engine's
+    limits. Facets that do not hold the bodies' volume (``_volume_problem``) are a failure."""
     from . import occ
 
+    ids = tuple(b.body_id for b in bodies)
     base = options.deflection_mm or DEFAULT_DEFLECTION_MM
     deflection = base
     notes: list[str] = []
@@ -200,8 +212,10 @@ def _solid(handle: Any, ids: tuple[str, ...], unit: int, loose: bool, options: O
         if not isinstance(outcome, _Failure):
             groups, more = outcome
             notes += mesh_notes + more
-            return [_Piece(mesh, patches, ids, unit, loose, round_up(max(deflection, measured) + moved), deflection, measured,
-                           len(ids) > 1, notes + own) for mesh, moved, patches, own in groups]
+            pieces = [_Piece(mesh, patches, ids, unit, loose, round_up(max(deflection, measured) + moved), deflection,
+                             measured, len(ids) > 1, notes + own) for mesh, moved, patches, own in groups]
+            problem = _volume_problem(pieces, bodies)
+            return _Failure("MECHANICS_NOT_SOLID", problem) if problem else pieces
         first = first or outcome
         if outcome.large and base <= deflection < base * MAX_DEFLECTION_GROWTH:
             notes.append(f"the facets at deflection {deflection:g} mm exceed the Engine's facet limits ({outcome.message}); "
@@ -214,6 +228,28 @@ def _solid(handle: Any, ids: tuple[str, ...], unit: int, loose: bool, options: O
         else:
             tried = "" if deflection == base else f" (also at deflection {deflection:g} mm: {outcome.message})"
             return _Failure(first.code, f"{first.message}{tried}", first.large)
+
+
+def _volume_problem(pieces: Sequence[_Piece], bodies: Sequence[m.Body]) -> str:
+    """Why the facets of a solid do not stand for ``bodies`` (``""``: they do): the volume they enclose is less than the
+    largest body's, or more than the bodies' sum, by more than ``VOLUME_CHORD_FACTOR`` x their chord deviation x the
+    bodies' area (the most facets that far from the faces can add or take away)."""
+    from . import meshes
+
+    chord = max((p.chord or 0.0) for p in pieces)
+    held = sum(meshes.volume(p.mesh) for p in pieces)
+    least = max(bodies, key=lambda b: b.volume_mm3 - VOLUME_CHORD_FACTOR * chord * b.area_mm2)
+    floor = least.volume_mm3 - VOLUME_CHORD_FACTOR * chord * least.area_mm2
+    ceiling = sum(b.volume_mm3 + VOLUME_CHORD_FACTOR * chord * b.area_mm2 for b in bodies)
+    names = ", ".join(b.body_id for b in bodies)
+    if held < floor:
+        return (f"the facets of {names} enclose {held:.6g} mm^3, less than body {least.body_id}'s {least.volume_mm3:.6g} "
+                f"mm^3 (at most {VOLUME_CHORD_FACTOR:g} x {chord:.3g} mm x {least.area_mm2:.6g} mm^2 less): they would "
+                "leave out part of it")
+    if held > ceiling:
+        return (f"the facets of {names} enclose {held:.6g} mm^3, more than the bodies' "
+                f"{sum(b.volume_mm3 for b in bodies):.6g} mm^3 and their facets' allowance: they would add material")
+    return ""
 
 
 def _checked(mesh: m.Mesh) -> tuple[list[tuple[m.Mesh, float, int, list[str]]], list[str]] | _Failure:
@@ -254,10 +290,10 @@ def _checked(mesh: m.Mesh) -> tuple[list[tuple[m.Mesh, float, int, list[str]]], 
 # ------------------------------------------------------------------------------------------------ pieces into parts
 
 
-def _contacts(pieces: list[_Piece], result: Result) -> set[tuple[int, int]]:
-    """The pairs of pieces whose facets touch (they go to different parts). Pieces that share more than their chord
-    deviations (loose pieces, or any whose facets cross: a fusion may leave interfering solids apart): the unit of smaller
-    volume is refused (one STL file: the file)."""
+def _contacts(pieces: list[_Piece]) -> tuple[set[tuple[int, int]], list[tuple[int, int, float, float]]]:
+    """The pairs of pieces whose facets touch (they go to different parts), and the pairs that share more than their
+    chord deviations, ``(i, j, depth, allowance)`` (loose pieces, or any whose facets cross: a fusion may leave
+    interfering solids apart)."""
     from . import meshes
 
     boxes = [meshes.box(p.mesh) for p in pieces]
@@ -276,6 +312,67 @@ def _contacts(pieces: list[_Piece], result: Result) -> set[tuple[int, int]]:
                 depth = meshes.shared_depth(a.mesh, b.mesh, crossing, beyond=allowance)
                 if depth > allowance:
                     overlapping.append((i, j, depth, allowance))
+    return touching, overlapping
+
+
+def _fuse_overlapping(pieces: list[_Piece], overlapping: list[tuple[int, int, float, float]], solids: list[m.Body],
+                      options: Options, result: Result, notes: list[str]) -> tuple[list[_Piece], bool]:
+    """Bodies meshed on their own (``loose``: their union failed or was wrong) that overlap, fused again group by group:
+    each group of bodies linked by overlaps whose union ``occ.union`` finds right and whose solids mesh replaces its
+    bodies' pieces; ``False`` when no group was fused. Only bodies that overlap are fused here, so one wrong fusion of
+    the whole file costs no more than its own bodies."""
+    from . import occ
+
+    by_id = {b.body_id: b for b in solids}
+    link = {body_id: body_id for body_id in by_id}
+
+    def root(body_id: str) -> str:
+        while link[body_id] != body_id:
+            body_id = link[body_id]
+        return body_id
+
+    for i, j, _depth, _allowance in overlapping:
+        a, b = pieces[i], pieces[j]
+        if not (a.loose and b.loose) or a.unit == b.unit or not set(a.bodies + b.bodies) <= set(by_id):
+            continue
+        for x in a.bodies:
+            for y in b.bodies:
+                link[root(x)] = root(y)
+    groups: dict[str, list[str]] = {}
+    for body_id in by_id:
+        groups.setdefault(root(body_id), []).append(body_id)
+    whole = set(by_id)
+    fused_any = False
+    unit = itertools.count(max((p.unit for p in pieces), default=0) + 1)
+    for ids in groups.values():
+        if len(ids) < 2 or set(ids) == whole:
+            continue  # one body, or the very set already fused as one
+        if any(body_id in result.refused for body_id in ids):
+            continue
+        union, why = occ.union([by_id[i] for i in ids])
+        if union is None:
+            notes.append(f"the overlapping bodies {', '.join(ids)} could not be fused by themselves ({why})")
+            continue
+        new: list[_Piece] = []
+        for handle, held in union:
+            outcome = _solid(handle, [by_id[i] for i in held], next(unit), True, options)
+            if isinstance(outcome, _Failure):
+                notes.append(f"the union of the overlapping bodies {', '.join(held)} could not be meshed "
+                             f"({outcome.message})")
+                break
+            new += outcome
+        else:
+            notes.append(f"fused the overlapping bodies {', '.join(ids)} by themselves: {len(union)} "
+                         f"{'solid' if len(union) == 1 else 'separate solids'}")
+            pieces = [p for p in pieces if not set(p.bodies) & set(ids)] + new
+            fused_any = True
+    return pieces, fused_any
+
+
+def _refuse_overlaps(pieces: list[_Piece], overlapping: list[tuple[int, int, float, float]], result: Result) -> None:
+    """Of two pieces that overlap, the unit of smaller volume is refused (one STL file: the file)."""
+    from . import meshes
+
     volume: dict[int, float] = {}
     for p in pieces:
         volume[p.unit] = volume.get(p.unit, 0.0) + meshes.volume(p.mesh)
@@ -297,7 +394,6 @@ def _contacts(pieces: list[_Piece], result: Result) -> set[tuple[int, int]]:
                 "MECHANICS_OVERLAP", f"overlaps {', '.join(large.bodies)} ({how}, more than the {allowance:.3g} mm their facets "
                 "may lie from the parts): the Engine refuses overlapping bodies; export the bodies as one solid, or leave this "
                 "one out (--body ID=ignore)")
-    return touching
 
 
 def _parts(pieces: list[_Piece], kept: list[int], touching: set[tuple[int, int]]) -> list[list[_Piece]]:
