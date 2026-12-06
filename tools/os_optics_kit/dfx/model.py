@@ -46,13 +46,13 @@ OUTCOMES = (PASS, ADVISORY, MANUAL_REVIEW, FAIL, NOT_EVALUATED, NOT_APPLICABLE)
 #: The Engine's status vocabulary and its "worst of" order (``LocalValidationStatusV1``): a row's ``status``.
 STATUS_ORDER = ("NOT_APPLICABLE", "PASS", "WARNING", "UNKNOWN", "OUT_OF_MODEL_SCOPE", "FAIL")
 
-#: Measurement states. ``EXACT``: ``value`` is the metric (a model number, or a computed extremum refined to numerical
-#: precision and confirmed at a second sampling resolution); ``BOUNDED``: the true value lies in ``[lower, upper]``
-#: (``value`` the best estimate inside); the other states carry no value: ``MISSING_INPUT`` (an input the metric needs
-#: was not given: no spec, no plan, no requirement, no qualified uncertainty), ``OUT_OF_MODEL_SCOPE`` (the geometry or
-#: model is outside what the metric is defined for: a Zernike surface, a thin lens), ``NOT_APPLICABLE`` (the metric
-#: does not exist for this subject: the departure of a sphere), ``UNRESOLVED`` (the computation did not converge or two
-#: sampling resolutions disagree).
+#: Measurement states. ``EXACT``: ``value`` is the metric (a model number, or a computed extremum whose certified
+#: bound meets the attained value to rounding level); ``BOUNDED``: the true value certainly lies in ``[lower, upper]``
+#: (``value`` the best estimate inside: an attained extremum, a proven count); the other states carry no value:
+#: ``MISSING_INPUT`` (an input the metric needs was not given: no spec, no plan, no requirement, no qualified
+#: uncertainty), ``OUT_OF_MODEL_SCOPE`` (the geometry or model is outside what the metric is defined for: a Zernike
+#: surface, a thin lens), ``NOT_APPLICABLE`` (the metric does not exist for this subject: the departure of a sphere),
+#: ``UNRESOLVED`` (no usable value: the computation did not converge, or a quantity is not finite or not decided).
 EXACT = "EXACT"
 BOUNDED = "BOUNDED"
 MISSING_INPUT = "MISSING_INPUT"
@@ -293,8 +293,10 @@ class Measurement:
 class Extremum:
     """An extreme value of a function over a radial domain and where it is: ``r_mm`` (the radial coordinate),
     ``region`` ``"VERTEX"`` (r = 0), ``"INTERIOR"`` or ``"RIM"`` (the domain's outer end). ``value`` in the unit
-    the field that holds it names. ``bound``: a value certainly beyond the true extremum on the conservative side
-    (``None`` when the extremum is exact)."""
+    the field that holds it names: attained at ``r_mm`` (a real point evaluation). ``bound``: a certified value at or
+    beyond the true extremum on the conservative side (above a largest value; below a smallest radius), the true
+    extremum lying between ``value`` and ``bound``; ``None`` when the extremum is exact (certified to rounding
+    level)."""
 
     value: float
     r_mm: float
@@ -319,19 +321,25 @@ class SurfaceFacts:
       rim (``VERTEX_AND_RIM``: vertex fixed, no tilt), ``None`` with the departure fields for a plane or sphere;
       ``departure`` is the axial difference ``z(r) - z_ref(r)`` (um); ``departure_slope`` its radial derivative
       (um/mm); both report the largest absolute value over the domain;
-    * ``inflections_r_mm``: the radii where the tangential curvature changes sign inside the domain (sorted);
+    * ``inflections_r_mm``: radii where the tangential curvature certainly changes sign inside the domain (sorted,
+      each located to rounding level); ``inflection_count``: ``(lower, upper)`` bounds on the number of sign changes
+      when some sub-interval could not be decided (``upper`` ``None``: no finite bound), ``None`` when the number is
+      exactly ``len(inflections_r_mm)``;
     * ``sag_range_mm``: the largest minus the smallest sag over the domain (the depth a sag-limited instrument must
       cover; ``None`` when unresolved). It equals ``|sag_at_rim_mm|`` for a monotonic profile only.
+      ``sag_range_bound_mm``: a certified upper bound on it when it is not exact (``None``: exact);
+    * ``form``: ``None`` when the sign of the local curvature could not be decided everywhere.
 
-    ``state``: ``EXACT`` (every extremum refined and confirmed at two resolutions) or ``UNRESOLVED`` (``reason``
-    says why; the numeric fields may be ``None``)."""
+    Each extremum is exact or carries a certified ``bound`` (``Extremum``). ``state``: ``EXACT`` (every fact exact),
+    ``BOUNDED`` (some fact carries a bound or a count interval, none unresolved) or ``UNRESOLVED`` (``reason`` says
+    why; the numeric fields may be ``None``)."""
 
     element_id: str
     surface_id: str
     domain: str
     domain_radius_mm: float
     shape: str
-    form: str
+    form: str | None
     material_side: int
     vertex_radius_mm: float | None
     sag_at_rim_mm: float
@@ -346,3 +354,12 @@ class SurfaceFacts:
     reason: str | None = None
     method: str = ""
     sag_range_mm: float | None = None
+    inflection_count: tuple[int, int | None] | None = None
+    sag_range_bound_mm: float | None = None
+
+    def inflection_bounds(self) -> tuple[int, int | None]:
+        """``(lower, upper)`` bounds on the number of inflections (``upper`` ``None``: no finite bound)."""
+
+        if self.inflection_count is not None:
+            return self.inflection_count
+        return len(self.inflections_r_mm), len(self.inflections_r_mm)

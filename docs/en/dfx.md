@@ -96,7 +96,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 | `ADVISORY` | `WARNING` | it does not, under an `ADVISORY` policy |
 | `MANUAL_REVIEW` | `UNKNOWN` | it does not, under a `MANUAL` policy: a person decides |
 | `FAIL` | `FAIL` | it does not, under a `HARD` policy |
-| `NOT_EVALUATED` | `UNKNOWN` (`OUT_OF_MODEL_SCOPE` for geometry outside the model) | no decision; `reason` says why: no data (`NO_QUALIFIED_UNCERTAINTY`, `UNCERTAINTY_NOT_APPLICABLE`, `NO_ASSEMBLY_PLAN`, `UNINTERPRETED_DECLARATION`), no limit in scope (`NO_LIMIT_IN_SCOPE`, `SCOPE_ATTRIBUTE_UNKNOWN`), outside the model, an unresolved boundary (`BOUNDARY_UNRESOLVED`, `SAMPLING_DISAGREES`) |
+| `NOT_EVALUATED` | `UNKNOWN` (`OUT_OF_MODEL_SCOPE` for geometry outside the model) | no decision; `reason` says why: no data (`NO_QUALIFIED_UNCERTAINTY`, `UNCERTAINTY_NOT_APPLICABLE`, `UNCERTAINTY_APPLICABILITY_UNKNOWN`, `UNCERTAINTY_UNBOUND`, `NO_ASSEMBLY_PLAN`, `UNINTERPRETED_DECLARATION`), no limit in scope (`NO_LIMIT_IN_SCOPE`, `SCOPE_ATTRIBUTE_UNKNOWN`), outside the model, an unresolved boundary (`BOUNDARY_UNRESOLVED`) |
 | `NOT_APPLICABLE` | `NOT_APPLICABLE` | the rule does not concern the subject (an asphere rule on a sphere, no requirement stated) |
 
 Nothing missing is ever reported as `PASS`. An interval value passes only when every value in it meets the limit.
@@ -127,9 +127,23 @@ capabilities: centre thickness, outline, radius, form PV and slope error.
 - A surface's form is `CONVEX`, `CONCAVE`, `PLANO` or `MIXED` (local curvatures of both signs, e.g. a gullwing).
 - A local curvature is signed convex-positive: positive when its centre of curvature lies inside the glass. The
   concave radius is taken where the surface is concave seen from the air side, tangential or sagittal.
-- Extrema are searched at two sampling resolutions (257 and 513 points), each sampled extremum refined by
-  golden-section search. When the two disagree the value is `UNRESOLVED` (row `NOT_EVALUATED`), never a silent
-  number; inflections must match as a set.
+- Surface facts are certified, not just sampled. Each largest or smallest value (slope, local radius, departure,
+  departure slope, sag range) starts from 257 samples refined by golden-section search. A branch-and-bound search
+  then bounds it with outward-rounded interval arithmetic on the analytic profile and its derivatives. The value is
+  `EXACT` when the certified bound meets the attained value to rounding level. Otherwise the row is `BOUNDED`
+  between the attained value and the certified bound (`NOT_TIGHT`), and a limit inside that interval is not
+  decided. A narrow feature between two samples can therefore not pass unseen.
+- Inflections are certified sign changes of the tangential curvature: each listed radius holds exactly one. If a
+  stretch of the profile cannot be decided, the count is `BOUNDED` [proven, upper] (`INFLECTION_UNDECIDED`), and a
+  limit of 0 passes only when the upper bound is 0. A form whose curvature sign cannot be decided leaves
+  `surface_form` out of the context and the concave radius `UNRESOLVED` (`CURVATURE_SIGN_UNDECIDED`).
+- Edge and minimum thickness are certified the same way. A sampled search seeds a branch-and-bound search over
+  interval enclosures of both profiles: along the radius for a rotationally symmetric part, split at the own-edge
+  radii; in x and y over the outline for a part with a cylindrical surface. Edge thickness is the minimum along the
+  outline (a round, rotationally symmetric part: the thickness at the outline radius). A minimum held over a flat
+  stretch along the radius is reported where the stretch starts. The row is `EXACT`, or `BOUNDED` between the
+  certified lower bound and the attained value (`NOT_TIGHT`).
+- `UNRESOLVED` (row `NOT_EVALUATED`) remains for a value that is not finite (a vertical tangent) or not defined.
 - Out of model scope: cylindrical, toroidal, Zernike, XY and biconic surfaces, axicon terms and thin lenses
   (`OUT_OF_MODEL_SCOPE`). No chamfer or bevel is modelled: edge thickness is the glass at the outline.
 
@@ -178,6 +192,9 @@ repeatability figure is never used as U.
   whose `subjects` (when given) name the surface, gives a number. If a predicate fails or the subject is not listed,
   the row is `NOT_EVALUATED` `UNCERTAINTY_NOT_APPLICABLE`. If the context lacks an attribute, the row is
   `NOT_EVALUATED` `UNCERTAINTY_APPLICABILITY_UNKNOWN`, or an interval when another method's U applies.
+
+A bounded surface fact decides a predicate only when its certified bound does. An inflection count fails once one
+inflection is proven and passes only when none is possible.
 
 ## Requirements
 
