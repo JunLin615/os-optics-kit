@@ -154,6 +154,9 @@ class ContainmentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             iv.sqrt(Interval(-2.0, -1.0), 1e-12)
 
+    def test_sqrt_of_an_unbounded_interval_is_unbounded(self):
+        self.assertEqual(iv.sqrt(Interval(0.0, math.inf), 1e-12), Interval(0.0, math.inf))
+
 
 def _dense(f, a: float, b: float, n: int = 200001) -> float:
     return max(f(a + (b - a) * i / (n - 1)) for i in range(n))

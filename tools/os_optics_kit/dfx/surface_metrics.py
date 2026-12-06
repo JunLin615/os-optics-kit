@@ -562,7 +562,7 @@ def _curvature_extreme(facts: _Facts, profile: _Profile, sign: int,
     for m, kind in found:
         try:
             at = iv.enclose(lambda r, fn=functions[kind]: sign * fn(r), (m.r, m.r))  # type: ignore[misc]
-        except ValueError:
+        except (ValueError, OverflowError):
             continue
         exists = exists or at.lo > CURVATURE_ZERO
     if not exists:

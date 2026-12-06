@@ -106,6 +106,8 @@ def _quot(x: float, y: float) -> tuple[float, float]:
 
 def _sqrt_bounds(x: float) -> tuple[float, float]:
     y = math.sqrt(x)
+    if math.isinf(y):
+        return y, y
     if y * y == x and Fraction(y) ** 2 == Fraction(x):
         return y, y
     return max(0.0, _dn(y)), _up(y)
@@ -679,7 +681,7 @@ class _Search:
             self.best, self.where = value, point
             try:
                 self._noise(enclose(self.f, *((t, t) for t in point)))
-            except (ValueError, ZeroDivisionError):
+            except (ValueError, ZeroDivisionError, OverflowError):
                 pass
         self._retol()
 
@@ -695,7 +697,7 @@ class _Search:
                 return _INF
             h = Interval(box[0], box[1]) - centre
             bound = _as_interval(at.v.v) + _as_interval(at.v.d) * h + 0.5 * (_as_interval(whole.d.d) * h ** 2)
-        except (ValueError, ZeroDivisionError):
+        except (ValueError, ZeroDivisionError, OverflowError):
             return _INF
         return bound.hi
 
@@ -734,7 +736,7 @@ class _Search:
                 for i, g in zip(free, grads):
                     spread = spread + g * (Interval(sub[i][0], sub[i][1]) - centre[i])
                 upper = min(upper, spread.hi)
-            except (ValueError, ZeroDivisionError):
+            except (ValueError, ZeroDivisionError, OverflowError):
                 pass
             self.offer(_point_value(self.f, centre), centre)
             if (upper > self.best + self.tol and dims == 1 and self.second_order
@@ -749,7 +751,7 @@ class _Search:
             at_point = enclose(self.f, *((t, t) for t in point))
             self._noise(at_point)
             upper = at_point.hi
-        except (ValueError, ZeroDivisionError):
+        except (ValueError, ZeroDivisionError, OverflowError):
             upper = _INF
         self.offer(_point_value(self.f, point), point)
         self.seen(upper)
@@ -767,7 +769,7 @@ def _gradient(f: Callable[..., Any], sub: Sequence[tuple[float, float]],
         args = [Jet(Interval(lo, hi), ONE if j == i else ZERO) for j, (lo, hi) in enumerate(sub)]
         try:
             out = f(*args)
-        except (ValueError, ZeroDivisionError):
+        except (ValueError, ZeroDivisionError, OverflowError):
             return None
         if not isinstance(out, Jet):  # f does not depend on its arguments
             v = _as_interval(out)
@@ -837,7 +839,7 @@ _CONCAVE = ("", "-", "+", "-+", "+-", "-+-")
 def _sign(g: Callable[[Any], Any], x: float) -> int:
     try:
         value = _as_interval(g(Interval(x)))
-    except (ValueError, ZeroDivisionError):
+    except (ValueError, ZeroDivisionError, OverflowError):
         return 0
     return 1 if value.lo > 0.0 else (-1 if value.hi < 0.0 else 0)
 
@@ -913,7 +915,7 @@ def sign_changes(g: Callable[[Any], Any], a: float, b: float, *, budget: int = B
                 value, slope = _as_interval(out.v), _as_interval(out.d)
             else:  # g does not depend on its argument
                 value, slope = _as_interval(out), ZERO
-        except (ValueError, ZeroDivisionError):
+        except (ValueError, ZeroDivisionError, OverflowError):
             value, slope = Interval(-_INF, _INF), Interval(-_INF, _INF)
         if value.lo > 0.0:
             segments.append((lo, hi, "POS", 0))

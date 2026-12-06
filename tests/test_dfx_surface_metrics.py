@@ -280,6 +280,12 @@ class DomainAndSupportTests(unittest.TestCase):
         with self.assertRaises(sm.Unsupported):
             sm.surface_facts(surface("10", conic="1"), "L1", "CLEAR", 8.0)
 
+    def test_overflowing_profile_is_not_a_crash(self):
+        # an absurd coefficient overflows the enclosures; the facts carry no unproven number instead of raising
+        facts = sm.surface_facts(surface("50", coefficients=("1e150",), clear="20"), "L1", "CLEAR", 20.0)
+        self.assertIsInstance(facts, SurfaceFacts)
+        self.assertNotEqual(facts.state, EXACT)
+
     def test_hemisphere_reaches_ninety_degrees(self):
         facts = sm.surface_facts(surface("10"), "L1", "MACHINED", 10.0)
         self.assertAlmostEqual(facts.max_slope_deg.value, 90.0, places=6)
