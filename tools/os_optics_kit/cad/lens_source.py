@@ -1,0 +1,586 @@
+"""The Engine side of the lens part export: a Project's selected lens elements as ``LensPart`` records.
+
+``read_selection(source, requested)`` reads a Project (a JSON file, or a saved run directory's ``project.json``),
+lowers it with the Engine (geometry only: no source, solids reported but not refused) and resolves each requested
+element ID into its glass elements:
+
+* ``L1``: a component whose model is a ``SURFACE_SEQUENCE`` (declared, or a catalog product's simulation model);
+* ``SN/L4``: member ``L4`` of the COMPOUND unit ``SN``; ``SN``: every lens member of the unit (its stops, mirrors and
+  other members are left out); an array member is one part (each cell is the same glass; the cell count is noted) and a
+  cell ID (``SN/LA_0_1``) selects its member;
+* a sequence with several glass gaps (a cemented doublet: media ``N-BK7``, ``F2``) is one part per glass gap,
+  ``SN/L4:G1``, ``SN/L4:G2`` (glass gaps numbered along +Z, air gaps skipped); its ID selects all of them, and each
+  part's ``group`` lists the other glass elements cemented to it (a run of glass gaps with no air between them).
+
+The geometry is the Engine's contract model (``SurfaceSequenceModelV1``), the exact decimal texts of the Project: each
+glass gap is bounded by its two surfaces over the gap's glass outline (``gap_outline_mm``: the larger of the two surface
+edges); a surface whose own edge is smaller than that outline is held flat beyond it (a flat annulus). The part frame
+is the model frame shifted so that the gap's front vertex is at the origin.
+
+An element that cannot be manufactured from the model is an ``ElementProblem`` (the other selected elements are still
+exported): ``NOT_A_LENS`` (a stop, mirror, prism, source or any model without glass between two surfaces),
+``THIN_LENS_HAS_NO_BODY`` (an ideal or tabulated thin lens), ``SURFACE_SHAPE_UNSUPPORTED`` (a two-variable ``sag``:
+Zernike, XY polynomial, biconic, toroid), ``CLEAR_APERTURE_UNSUPPORTED`` (a shaped or off-centre clear aperture, holes),
+``SURFACE_NOT_TRANSMITTING`` (a reflecting surface), ``MATERIAL_UNSUPPORTED`` (a gradient-index or birefringent
+medium), ``OWN_EDGE_UNSUPPORTED`` (a rectangular own edge smaller than the outline: the Engine holds it flat along the
+ray from the axis, which is no manufacturable shape), ``GLASS_BODY_INVALID`` (a profile not defined over the outline,
+or a thickness that is not positive somewhere, found by the Engine's solid check or by sampling the part).
+
+Refusals (``WorkflowError``, before anything is written): ``PROJECT_UNREADABLE``, ``PROJECT_INVALID``,
+``CONFIGURATION_REQUIRED`` / ``CONFIGURATION_UNKNOWN``, ``CATALOG_UNAVAILABLE``, ``ELEMENT_NOT_FOUND`` (an ID naming
+nothing in the Project; the lens IDs are listed) and ``BAD_ARGUMENT`` (no ID given).
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from .. import workflow_common as wc
+from .lens_model import (
+    BACK, CIRCLE, FRONT, RECTANGLE, Coating, ElementProblem, LensPart, LensSurface, Material, Outline, PartSource,
+    decimal_text,
+)
+
+#: The file a saved run directory keeps its Project in (``os_optics.local.PROJECT_FILE``).
+RUN_PROJECT_FILE = "project.json"
+#: Media that are not glass (``RESERVED_MEDIA`` of the contract).
+NON_GLASS_MEDIA = frozenset({"AIR", "VACUUM"})
+THIN_LENS_KINDS = frozenset({"IDEAL_THIN_LENS", "TABULATED_THIN_LENS"})
+#: Engine solid-check codes that concern one element's own glass (not its placement against others).
+GLASS_SOLID_CODES = frozenset({"SAG_DOMAIN_INSIDE_OUTLINE", "SURFACES_INTERSECT"})
+#: Samples per half width (and rings) of the part check (``_body_problem``).
+CHECK_SAMPLES = 24
+
+
+@dataclass(frozen=True)
+class Selection:
+    """The resolved selection: ``parts`` (every exportable glass element, in selection order, no duplicates),
+    ``problems`` (every selected element or glass element that cannot be exported), ``selected`` (per requested ID:
+    ``{"requested", "element_ids"}``), ``lens_ids`` (every spelling of a lens element of the Project: components, units,
+    ``UNIT/MEMBER`` and ``:Gn`` IDs) and ``project`` (``{"name", "sha256", "catalog_version", "configuration"}``)."""
+
+    parts: tuple[LensPart, ...]
+    problems: tuple[ElementProblem, ...]
+    selected: tuple[dict, ...]
+    lens_ids: frozenset[str]
+    project: dict = field(default_factory=dict)
+
+
+# --------------------------------------------------------------------------------------------- reading
+
+def _read_source(source: Path) -> tuple[dict, str, str]:
+    """The Project document, its name (no directories above the file or run) and the sha256 of its bytes."""
+
+    path = Path(source)
+    if path.is_dir():
+        file = path / RUN_PROJECT_FILE
+        if not file.is_file():
+            raise wc.WorkflowError("PROJECT_UNREADABLE", f"{path.name}: a directory that holds no {RUN_PROJECT_FILE} "
+                                   "(give a Project file or a saved run directory)", source=path.name)
+        name = f"{path.name}/{RUN_PROJECT_FILE}"
+    else:
+        file, name = path, path.name
+    try:
+        data = file.read_bytes()
+    except OSError as exc:
+        raise wc.WorkflowError("PROJECT_UNREADABLE", f"{name}: {exc.strerror or exc}", source=name) from None
+    try:
+        document = json.loads(data.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise wc.WorkflowError("PROJECT_UNREADABLE", f"{name} is not a JSON Project: {exc}", source=name) from None
+    if not isinstance(document, dict):
+        raise wc.WorkflowError("PROJECT_UNREADABLE", f"{name} is not a JSON Project object", source=name)
+    return document, name, hashlib.sha256(data).hexdigest()
+
+
+def _configured(document: dict, configuration: str | None) -> dict:
+    """The Project of one configuration, or the Project itself when it declares none (``field_points.configured``)."""
+
+    ids = [c.get("configuration_id") for c in document.get("configurations") or [] if isinstance(c, dict)]
+    if not ids:
+        if configuration is not None:
+            raise wc.WorkflowError("CONFIGURATION_UNKNOWN", f"the Project declares no configurations, so there is no "
+                                   f"{configuration!r}", configurations=[])
+        return copy.deepcopy(document)
+    if configuration is None:
+        raise wc.WorkflowError("CONFIGURATION_REQUIRED", "the Project declares configurations: choose one with "
+                               "--configuration", configurations=ids)
+    if configuration not in ids:
+        raise wc.WorkflowError("CONFIGURATION_UNKNOWN", f"no configuration {configuration!r}", configurations=ids)
+    from os_optics.local import LocalRunError
+    from os_optics.local.configurations import configured_project
+
+    try:
+        return configured_project(document, configuration).payload()
+    except LocalRunError as exc:
+        raise wc.WorkflowError("PROJECT_INVALID", f"the Engine refuses the Project: {exc}",
+                               problems=_problems(exc)) from None
+    except (ValueError, TypeError) as exc:
+        raise wc.WorkflowError("PROJECT_INVALID", f"the Engine refuses the Project: {str(exc).splitlines()[0]}") from None
+
+
+def _problems(exc: Any) -> list[dict]:
+    out = []
+    for problem in list(getattr(exc, "problems", ()))[:10]:
+        code = getattr(problem.code, "value", problem.code)
+        out.append({"code": str(code), "message": problem.message,
+                    **({"location": problem.location} if getattr(problem, "location", None) else {})})
+    return out
+
+
+def _catalog_failure(exc: Any) -> bool:
+    return any(str(getattr(p.code, "value", p.code)).startswith("CATALOG_") for p in getattr(exc, "problems", ()))
+
+
+def _lower(document: dict, catalog: Path | None) -> tuple[Any, Any, Any]:
+    """``(project, lowered, catalog)``: the Engine's Project, its lowering and the catalog its catalog parts use
+    (``None`` without catalog parts)."""
+
+    from os_optics.local import LocalRunError, load_project, load_public_catalog, lower_project
+
+    try:
+        project = load_project(document)
+    except LocalRunError as exc:
+        raise wc.WorkflowError("PROJECT_INVALID", f"the Engine refuses the Project: {exc}",
+                               problems=_problems(exc)) from None
+    catalog_doc = None
+    if catalog is not None:
+        try:
+            catalog_doc = load_public_catalog(Path(catalog))
+        except LocalRunError as exc:
+            raise wc.WorkflowError("CATALOG_UNAVAILABLE", f"the catalog {Path(catalog).name} could not be read: {exc}",
+                                   problems=_problems(exc)) from None
+    try:
+        lowered = lower_project(project, catalog_doc, check_solids=False, require_source=False,
+                                require_pattern_files=False)
+    except LocalRunError as exc:
+        if _catalog_failure(exc):
+            raise wc.WorkflowError("CATALOG_UNAVAILABLE", f"the Project's catalog parts need the public catalog: {exc}. "
+                                   "Give --catalog FILE, or sync the catalog", problems=_problems(exc)) from None
+        raise wc.WorkflowError("PROJECT_INVALID", f"the Engine refuses the Project: {exc}",
+                               problems=_problems(exc)) from None
+    if lowered.catalog_version is not None and catalog_doc is None:
+        try:
+            catalog_doc = load_public_catalog(None, catalog_version=lowered.catalog_version)
+        except LocalRunError as exc:
+            raise wc.WorkflowError("CATALOG_UNAVAILABLE", f"the catalog release {lowered.catalog_version} could not be "
+                                   f"read: {exc}", problems=_problems(exc)) from None
+    return project, lowered, catalog_doc
+
+
+# --------------------------------------------------------------------------------------------- the element index
+
+def _value(item: Any) -> Any:
+    return getattr(item, "value", item)
+
+
+@dataclass
+class _Element:
+    """A selectable element: a component or a compound member, its compiled body and contract model."""
+
+    element_id: str
+    component: dict
+    member_id: str | None
+    body: Any = None            # the CompiledElement (a member: the first cell of an array)
+    model: Any = None           # the contract model (SurfaceSequenceModelV1, ...)
+    model_kind: str | None = None
+    model_id: str | None = None
+    cells: int = 1
+    array: Any = None
+    glass: list[tuple[str, int]] = field(default_factory=list)  # (glass element id, gap index)
+
+    @property
+    def kind(self) -> str:
+        if self.glass:
+            return "LENS"
+        if self.model_kind in THIN_LENS_KINDS:
+            return "THIN_LENS"
+        return "OTHER"
+
+
+class _Index:
+    def __init__(self, document: dict, project: Any, lowered: Any, catalog: Any) -> None:
+        self.document = document
+        self.project = project
+        self.lowered = lowered
+        self.catalog = catalog
+        self.elements: dict[str, _Element] = {}
+        self.units: dict[str, list[str]] = {}       # unit id -> its member element ids
+        self.cells: dict[str, str] = {}             # UNIT/cell id -> UNIT/member id
+        self.glass: dict[str, tuple[_Element, int]] = {}
+        components: dict[str, dict] = {str(c.get("instance_id")): c for c in document.get("components") or []
+                                       if isinstance(c, dict)}
+        compiled = {e.instance_id: e for e in lowered.elements}
+        for instance_id, component in components.items():
+            element = compiled.get(instance_id)
+            if element is None:  # a source or any component the lowering does not make an optical body of
+                self._add(_Element(instance_id, component, None))
+            elif element.is_compound:
+                self._add_unit(instance_id, component, element)
+            else:
+                self._add(_Element(instance_id, component, None, element, element.model,
+                                   _value(getattr(element.model, "model_kind", None)), component.get("optical_model_id")))
+
+    def _add(self, element: _Element) -> None:
+        self.elements[element.element_id] = element
+        model = element.model
+        if element.model_kind != "SURFACE_SEQUENCE" or model is None:
+            return
+        gaps = [k for k, medium in enumerate(model.media) if medium not in NON_GLASS_MEDIA]
+        if len(gaps) == 1:
+            element.glass = [(element.element_id, gaps[0])]
+        else:
+            element.glass = [(f"{element.element_id}:G{n}", k) for n, k in enumerate(gaps, start=1)]
+        for glass_id, k in element.glass:
+            self.glass[glass_id] = (element, k)
+
+    def _add_unit(self, unit_id: str, component: dict, element: Any) -> None:
+        bodies = {b.identity.member_id: b for b in element.bodies()}
+        members = getattr(element.model, "members", None) or ()
+        ids: list[str] = []
+        if members:  # a declared COMPOUND unit: one element per member, an array as its first cell
+            for member in members:
+                cells = member.cell_ids()
+                body = bodies.get(cells[0])
+                element_id = f"{unit_id}/{member.member_id}"
+                for cell in cells:
+                    if cell != member.member_id:
+                        self.cells[f"{unit_id}/{cell}"] = element_id
+                model = None if body is None else body.model
+                self._add(_Element(element_id, component, member.member_id, body, model,
+                                   None if model is None else _value(model.model_kind), member.model_id,
+                                   len(cells), member.array))
+                ids.append(element_id)
+        else:  # a catalog unit of joined bodies
+            for member_id, body in bodies.items():
+                element_id = f"{unit_id}/{member_id}"
+                self._add(_Element(element_id, component, member_id, body, body.model,
+                                   _value(getattr(body.model, "model_kind", None)), body.identity.optical_model_id))
+                ids.append(element_id)
+        self.units[unit_id] = ids
+        self.elements[unit_id] = _Element(unit_id, component, None, element, element.model, "COMPOUND",
+                                          component.get("optical_model_id"))
+
+    def lens_ids(self) -> frozenset[str]:
+        ids: set[str] = set(self.glass)
+        for element in self.elements.values():
+            if element.kind == "LENS":
+                ids.add(element.element_id)
+        for unit_id, members in self.units.items():
+            if any(self.elements[m].kind == "LENS" for m in members):
+                ids.add(unit_id)
+        return frozenset(ids)
+
+    def expand(self, requested: str) -> list[str] | None:
+        """The element IDs ``requested`` stands for (glass IDs, or element IDs that are not lenses), ``None`` when it
+        names nothing."""
+
+        if requested in self.glass:
+            return [requested]
+        requested = self.cells.get(requested, requested)
+        if requested in self.units:
+            members = [self.elements[m] for m in self.units[requested]]
+            lenses = [m for m in members if m.kind in ("LENS", "THIN_LENS")]
+            if not lenses:
+                return [requested]
+            return [gid for m in lenses for gid in ([g for g, _ in m.glass] or [m.element_id])]
+        element = self.elements.get(requested)
+        if element is None:
+            return None
+        return [gid for gid, _ in element.glass] or [requested]
+
+
+# --------------------------------------------------------------------------------------------- parts
+
+def _outline(round_: bool, hx: Decimal, hy: Decimal) -> Outline:
+    if round_:
+        return Outline(CIRCLE, (float(hx), float(hx)), (decimal_text(hx), decimal_text(hx)))
+    return Outline(RECTANGLE, (float(hx), float(hy)), (decimal_text(hx), decimal_text(hy)))
+
+
+def _clear(surface: Any) -> Outline:
+    if surface.clear_radius_mm is not None:
+        r = Decimal(surface.clear_radius_mm)
+        return _outline(True, r, r)
+    hx, hy = (Decimal(v) for v in surface.clear_half_widths_mm)
+    return _outline(False, hx, hy)
+
+
+def _own_edge(surface: Any, outline: tuple[Decimal, Decimal]) -> Outline | None:
+    """The surface's own edge when it lies inside the part outline on some axis (else it reaches the outline)."""
+
+    if surface.edge_radius_mm is not None:
+        r = Decimal(surface.edge_radius_mm)
+        return _outline(True, r, r) if r < outline[0] or r < outline[1] else None
+    if surface.edge_half_widths_mm is not None:
+        hx, hy = (Decimal(v) for v in surface.edge_half_widths_mm)
+        return _outline(False, hx, hy) if hx < outline[0] or hy < outline[1] else None
+    return None
+
+
+def _nonzero(value: Any) -> str | None:
+    return None if value is None or Decimal(value) == 0 else decimal_text(value)
+
+
+class _Builder:
+    """Parts and problems of glass elements, from the index's contract models."""
+
+    def __init__(self, index: _Index) -> None:
+        self.index = index
+        project = index.project
+        self.materials = {m.material_id: m for m in project.model_materials or ()}
+        self.coatings = {c.coating_id: c for c in project.model_coatings or ()}
+        self.models = {m.model_id: m for m in project.optical_models or ()}
+        self.solid_findings = self._solid_findings()
+
+    def _solid_findings(self) -> dict[tuple[str, str | None], list[dict]]:
+        report = getattr(self.index.lowered, "solids", None)
+        out: dict[tuple[str, str | None], list[dict]] = {}
+        payload: dict = report.as_dict() if report is not None else {}
+        for issue in payload.get("issues") or []:
+            if issue.get("code") in GLASS_SOLID_CODES and issue.get("severity") == "ERROR":
+                out.setdefault((str(issue.get("instance_id")), issue.get("member_id")), []).append(issue)
+        return out
+
+    # ----------------------------------------------------------------------------- records
+
+    def coating(self, element: _Element, coating_id: str | None) -> Coating | None:
+        if coating_id is None:
+            return None
+        record = self.coatings.get(coating_id) if not self._catalog(element) else None
+        if record is None and self.index.catalog is not None and self._catalog(element):
+            record = self.index.catalog.coating(coating_id)
+        if record is None:
+            return Coating(coating_id)
+        return Coating(coating_id, None if record.kind is None else str(_value(record.kind)), record.display_name)
+
+    def material(self, element: _Element, material_id: str) -> Material:
+        if self._catalog(element):
+            record = None if self.index.catalog is None else self.index.catalog.material(material_id)
+            if record is None:
+                return Material(material_id)
+            identity = getattr(record, "identity", None)
+            return Material(material_id, record.display_name, getattr(identity, "manufacturer", None),
+                            gradient=False, birefringent=getattr(record, "birefringence", None) is not None)
+        record = self.materials.get(material_id)
+        if record is None:
+            return Material(material_id)
+        declared = self.models.get(element.model_id or "")
+        axes = {getattr(a, "material_id", None) for a in getattr(declared, "optic_axes", None) or ()}
+        return Material(material_id, record.display_name, None,
+                        gradient=record.gradient is not None or record.axial_gradient is not None,
+                        birefringent=record.birefringence is not None or material_id in axes)
+
+    def _catalog(self, element: _Element) -> bool:
+        identity = getattr(element.body, "identity", None)
+        return bool(getattr(identity, "is_catalog", False))
+
+    def source(self, element: _Element) -> PartSource:
+        component = element.component
+        custom: dict = component.get("custom_part") or {}
+        product: dict = component.get("product") or {}
+        identity = getattr(element.body, "identity", None)
+        catalog = self._catalog(element)
+        catalog_version = None
+        if catalog:
+            catalog_version = product.get("catalog_version") or getattr(self.index.catalog, "catalog_version", None)
+        return PartSource(
+            component_id=str(component.get("instance_id")), member_id=element.member_id,
+            kind="CATALOG" if catalog else "DECLARED",
+            model_id=None if catalog else element.model_id,
+            optical_sku=getattr(identity, "optical_sku", None) if catalog else None,
+            display_name=getattr(identity, "label", None),
+            custom_part_key=custom.get("custom_part_key"), description=custom.get("description"),
+            catalog_version=catalog_version)
+
+    def notes(self, element: _Element) -> tuple[str, ...]:
+        notes: list[str] = []
+        if element.array is not None:
+            nx, ny = element.array.counts
+            px, py = (decimal_text(v) for v in element.array.pitch_mm)
+            notes.append(f"array member: {element.cells} cells ({nx} x {ny}, {_value(element.array.layout)}, pitch "
+                         f"{px} x {py} mm); the part is one cell")
+        if self._catalog(element) and self.index.catalog is not None:
+            sku = getattr(element.body.identity, "optical_sku", None)
+            product = self.index.catalog.get(sku) if sku else None
+            for notice in getattr(product, "notices", None) or ():
+                notes.append(f"catalog notice: {notice}")
+        return tuple(notes)
+
+    # ----------------------------------------------------------------------------- one glass element
+
+    def build(self, glass_id: str) -> LensPart | ElementProblem:
+        element, k = self.index.glass[glass_id]
+        model = element.model
+        front, back = model.surfaces[k], model.surfaces[k + 1]
+        problem = self._unsupported(glass_id, element, k, front, back)
+        if problem is not None:
+            return problem
+        outline_dec = model.gap_outline_mm(k)
+        outline = _outline(model.edge_radius_mm is not None, *outline_dec)
+        origin = Decimal(front.vertex_z_mm)
+        surfaces = []
+        for s, role in ((front, FRONT), (back, BACK)):
+            surfaces.append(LensSurface(
+                surface_id=s.surface_id, role=role, vertex_z_mm=float(Decimal(s.vertex_z_mm) - origin),
+                radius_text=None if s.radius_mm is None else decimal_text(s.radius_mm),
+                conic_text=_nonzero(s.conic),
+                coefficients_text=tuple(decimal_text(a) for a in s.aspheric_coefficients or ()),
+                linear_text=_nonzero(s.linear_sag_coefficient),
+                cylinder_axis=None if s.cylinder_axis is None else str(_value(s.cylinder_axis)),
+                clear_aperture=_clear(s), edge=_own_edge(s, outline_dec),
+                coating=self.coating(element, s.coating_id)))
+        group = self._group(element, k)
+        part = LensPart(
+            element_id=glass_id, source=self.source(element), material=self.material(element, model.media[k]),
+            outline=outline, front=surfaces[0], back=surfaces[1],
+            centre_thickness_text=decimal_text(Decimal(back.vertex_z_mm) - origin), model_vertex_z_mm=float(origin),
+            glass_index=None if len(element.glass) == 1 else [g for g, _ in element.glass].index(glass_id) + 1,
+            group=group, notes=self.notes(element))
+        invalid = self._body_problem(part, element, front, back)
+        return part if invalid is None else invalid
+
+    def _group(self, element: _Element, k: int) -> tuple[str, ...]:
+        media = element.model.media
+        lo = k
+        while lo > 0 and media[lo - 1] not in NON_GLASS_MEDIA:
+            lo -= 1
+        hi = k
+        while hi + 1 < len(media) and media[hi + 1] not in NON_GLASS_MEDIA:
+            hi += 1
+        return tuple(gid for gid, gap in element.glass if lo <= gap <= hi and gap != k)
+
+    def _unsupported(self, glass_id: str, element: _Element, k: int, front: Any, back: Any) -> ElementProblem | None:
+        for s in (front, back):
+            sid = s.surface_id
+            if s.sag is not None:
+                shape = str(_value(s.sag.kind))
+                return ElementProblem(glass_id, "SURFACE_SHAPE_UNSUPPORTED", f"surface {sid} is a {shape} sag surface: "
+                                      "the export writes planes, spheres, conics, even aspheres, axicon terms and "
+                                      "cylinders only", sid, {"shape": shape})
+            centre = s.aperture_center_mm
+            off_centre = centre is not None and any(Decimal(v) != 0 for v in centre)
+            if s.clear_shape is not None or s.holes or off_centre:
+                what = ("a shaped clear aperture" if s.clear_shape is not None else "holes" if s.holes
+                        else "an off-centre clear aperture")
+                return ElementProblem(glass_id, "CLEAR_APERTURE_UNSUPPORTED", f"surface {sid} has {what}: the export "
+                                      "draws a round or rectangular clear aperture centred on the axis only", sid)
+            traced = str(_value(s.traced))
+            if traced != "TRANSMITTED":
+                return ElementProblem(glass_id, "SURFACE_NOT_TRANSMITTING", f"surface {sid} is traced {traced}: a "
+                                      "reflecting surface is a mirror, not a lens surface", sid, {"traced": traced})
+            if s.edge_half_widths_mm is not None:
+                hx, hy = (Decimal(v) for v in s.edge_half_widths_mm)
+                ox, oy = element.model.gap_outline_mm(k)
+                if hx < ox or hy < oy:
+                    return ElementProblem(glass_id, "OWN_EDGE_UNSUPPORTED", f"surface {sid} has a rectangular own edge "
+                                          "inside the part outline: the Engine holds it flat along the ray from the "
+                                          "axis, which is no manufacturable shape", sid)
+        material = self.material(element, element.model.media[k])
+        if material.gradient or material.birefringent:
+            what = "a gradient-index" if material.gradient else "a birefringent"
+            return ElementProblem(glass_id, "MATERIAL_UNSUPPORTED", f"the medium {material.material_id} is {what} "
+                                  "material: the export states a homogeneous isotropic glass only", None,
+                                  {"material_id": material.material_id})
+        return None
+
+    def _body_problem(self, part: LensPart, element: _Element, front: Any, back: Any) -> ElementProblem | None:
+        ids = {front.surface_id, back.surface_id}
+        key = (str(element.component.get("instance_id")), getattr(element.body.identity, "member_id", None))
+        for issue in self.solid_findings.get(key, []):
+            if issue.get("surface_id") in ids and issue.get("other_surface_id") in (None, *ids):
+                return ElementProblem(part.element_id, "GLASS_BODY_INVALID", f"the Engine's solid check: "
+                                      f"{issue.get('message')}", issue.get("surface_id"),
+                                      {"engine_code": issue.get("code")})
+        hx, hy = part.outline.half_widths
+        if part.outline.shape == CIRCLE:
+            points = [(r * hx / CHECK_SAMPLES * math.cos(a), r * hx / CHECK_SAMPLES * math.sin(a))
+                      for r in range(CHECK_SAMPLES + 1) for a in (0.0, math.pi / 4, math.pi / 2, 3 * math.pi / 4)]
+        else:
+            points = [(i * hx / CHECK_SAMPLES, j * hy / CHECK_SAMPLES)
+                      for i in range(-CHECK_SAMPLES, CHECK_SAMPLES + 1) for j in range(-CHECK_SAMPLES, CHECK_SAMPLES + 1)]
+        for x, y in points:
+            t = part.thickness_at(x, y)
+            if t is None:
+                return ElementProblem(part.element_id, "GLASS_BODY_INVALID", f"a surface profile is not defined at "
+                                      f"({x:.4g}, {y:.4g}) mm inside the outline", None,
+                                      {"position_mm": [round(x, 6), round(y, 6)]})
+            if t <= 0.0:
+                return ElementProblem(part.element_id, "GLASS_BODY_INVALID", f"the glass is {t:.4g} mm thick at "
+                                      f"({x:.4g}, {y:.4g}) mm: the surfaces meet or cross inside the outline", None,
+                                      {"position_mm": [round(x, 6), round(y, 6)], "thickness_mm": round(t, 6)})
+        return None
+
+    def problem(self, element_id: str) -> ElementProblem:
+        """The problem of a selected element that has no glass element."""
+
+        element = self.index.elements[element_id]
+        if element.kind == "THIN_LENS":
+            return ElementProblem(element_id, "THIN_LENS_HAS_NO_BODY", f"{element_id} is an {element.model_kind} "
+                                  "model: a focal length without surfaces or thickness, so there is no glass body to "
+                                  "export", None, {"model_kind": element.model_kind})
+        if element.model_kind == "COMPOUND":
+            message = f"{element_id} is a unit without lens members"
+        elif element.model_kind == "SURFACE_SEQUENCE":
+            message = f"{element_id} has no glass between two surfaces (a mirror or a surface in air)"
+        elif element.model_kind is None:
+            role = element.component.get("optical_role")
+            message = f"{element_id} is a {role or 'component'} without an optical body"
+        else:
+            message = f"{element_id} is not a lens: its model is {element.model_kind}"
+        return ElementProblem(element_id, "NOT_A_LENS", message, None,
+                              {"model_kind": element.model_kind, "optical_role": element.component.get("optical_role")})
+
+
+# --------------------------------------------------------------------------------------------- entry point
+
+def read_selection(source: Path, requested: Sequence[str], *, configuration: str | None = None,
+                   catalog: Path | None = None) -> Selection:
+    """The parts and problems of the ``requested`` element IDs of the Project ``source`` (a Project JSON file or a saved
+    run directory), in its ``configuration`` (required when the Project declares configurations); ``catalog``: a public
+    catalog file for its catalog parts (default: the release they pin, from the local catalog store)."""
+
+    document, name, sha256 = _read_source(Path(source))
+    configured = _configured(document, configuration)
+    project, lowered, catalog_doc = _lower(configured, catalog)
+    index = _Index(configured, project, lowered, catalog_doc)
+    lens_ids = index.lens_ids()
+    if not requested:
+        raise wc.WorkflowError("BAD_ARGUMENT", "name at least one lens element with --lens", lens_ids=sorted(lens_ids))
+    expanded: list[tuple[str, list[str]]] = []
+    unknown = []
+    for rid in requested:
+        ids = index.expand(rid)
+        if ids is None:
+            unknown.append(rid)
+        else:
+            expanded.append((rid, ids))
+    if unknown:
+        raise wc.WorkflowError("ELEMENT_NOT_FOUND", f"no element {', '.join(repr(u) for u in unknown)} in the Project; "
+                               f"its lens elements are: {', '.join(sorted(lens_ids)) or 'none'}",
+                               unknown=unknown, lens_ids=sorted(lens_ids))
+    builder = _Builder(index)
+    parts: list[LensPart] = []
+    problems: list[ElementProblem] = []
+    seen: set[str] = set()
+    for _rid, ids in expanded:
+        for element_id in ids:
+            if element_id in seen:
+                continue
+            seen.add(element_id)
+            result = builder.build(element_id) if element_id in index.glass else builder.problem(element_id)
+            (parts if isinstance(result, LensPart) else problems).append(result)  # type: ignore[arg-type]
+    return Selection(
+        parts=tuple(parts), problems=tuple(problems),
+        selected=tuple({"requested": rid, "element_ids": ids} for rid, ids in expanded),
+        lens_ids=lens_ids,
+        project={"name": name, "sha256": sha256, "catalog_version": lowered.catalog_version,
+                 "configuration": configuration})

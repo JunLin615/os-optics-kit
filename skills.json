@@ -20,14 +20,16 @@
     {
       "name": "cad",
       "kind": "tool",
-      "description": "Import STEP, IGES or STL parts into a native Project, alone or into an existing bench; optics become exact analytic surfaces with a named glass, mounts and other mechanics become opaque facet solids, and a report states each body's role and accuracy.",
-      "version": "0.1.0",
+      "description": "Import STEP, IGES or STL parts into a native Project or a bench (optics as exact surfaces with a named glass, mechanics as opaque facets); export a Project's lenses as STEP solids with toleranced ISO 10110 drawings (PDF, DXF).",
+      "version": "0.2.0",
       "command": "os-optics-kit cad",
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/cad.md",
-      "pages": [],
-      "tokens": 899,
-      "sha256": "cddeafc92e2f939eb90c0f9dba23cd6a4bec42e3e8e66f56401942e4fe45b000"
+      "pages": [
+        "tools/cad/export.md"
+      ],
+      "tokens": 895,
+      "sha256": "b49d75323da6684c6bb2ecc5889cc8cccaceb4209647d73ab7e4958732fb771b"
     },
     {
       "name": "candidates",
@@ -398,8 +400,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "d0db2a2e5b172a77e635d4e19246956900a6770d9f1a4aa1212dffbb229ef373",
-      "tokens": 774
+      "sha256": "2943ba5f48f97f2e62ef444f619dea5074117a7a3e93b0c3b901991cb006a842",
+      "tokens": 812
     },
     {
       "path": "contrib/contrib-case.md",
@@ -418,8 +420,13 @@
     },
     {
       "path": "tools/cad.md",
-      "sha256": "cddeafc92e2f939eb90c0f9dba23cd6a4bec42e3e8e66f56401942e4fe45b000",
-      "tokens": 899
+      "sha256": "b49d75323da6684c6bb2ecc5889cc8cccaceb4209647d73ab7e4958732fb771b",
+      "tokens": 895
+    },
+    {
+      "path": "tools/cad/export.md",
+      "sha256": "4827a6253909f46677b2ada3cc36b2a26ab8f890007ff48a390e191cfd915fa6",
+      "tokens": 613
     },
     {
       "path": "tools/candidates.md",

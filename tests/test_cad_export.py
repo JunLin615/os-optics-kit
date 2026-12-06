@@ -1,0 +1,330 @@
+"""``os-optics-kit cad export``: the command end to end on Projects with several lenses.
+
+One lens chosen from several, two lenses in one run, a cemented doublet, quotation drafts that name the missing
+production data, unsupported geometry reported against its element id, refusals that write nothing, ``--overwrite``
+and byte-identical repeats. The STEP files are also read as text (no Open CASCADE): the product, unit and analytic
+surfaces they state. Needs the Engine, Open CASCADE and ezdxf (installed with the Kit); ``OS_OPTICS_KIT_REQUIRE_CAD=1``
+fails instead of skipping when the CAD backends are missing.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import unittest
+from importlib.util import find_spec
+from pathlib import Path
+
+from tests import lens_export_fixtures as fx
+from tests.workflow_fixtures import TempDir, invoke, requires_engine
+
+HAS_CAD = find_spec("OCP") is not None and find_spec("ezdxf") is not None
+requires_cad = unittest.skipUnless(HAS_CAD or os.environ.get("OS_OPTICS_KIT_REQUIRE_CAD") == "1",
+                                   "Open CASCADE (OCP) or ezdxf is not installed: python -m pip install os-optics-kit")
+
+SPEC = {
+    "schema": "os-optics-kit.lens-spec", "schema_version": 1,
+    "defaults": {"revision": "B", "centre_thickness_tolerance": 0.05, "outline_tolerance": {"plus": 0, "minus": 0.05},
+                 "centering": "4/ 3'",
+                 "surfaces": {"*": {"form": "3/ 3(1)", "imperfections": "5/ 3×0.16", "radius_tolerance": {"percent": 0.2},
+                                    "coating": "AR 400-700 nm, Ravg < 0.5%"}}},
+    "parts": {
+        "L1": {"part_number": "OSK-1001", "title": "Biconvex lens", "material": {"designation": "N-BK7 (SCHOTT)"},
+               "surfaces": {"S1": {"chamfer": {"width_mm": 0.3, "angle_deg": 45}}}},
+        "L3": {"part_number": "OSK-1003", "centre_thickness_tolerance": {"plus": 0.1, "minus": 0.02},
+               "surfaces": {"S1": {"radius_tolerance": {"mm": 0.02}}}},
+    },
+}
+
+
+def cad_main(argv):
+    from os_optics_kit import cad_tool
+
+    return invoke(cad_tool.main, argv)
+
+
+def write(path: Path, document) -> Path:
+    path.write_text(json.dumps(document, indent=1, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def pdf_texts(data: bytes) -> list[str]:
+    """The strings the PDF shows (``(...) Tj``), decoded from WinAnsi; the Symbol font's strings come out as Latin."""
+    texts = []
+    for raw in re.findall(rb"\(((?:\\.|[^\\)])*)\)\s*Tj", data):
+        out = bytearray()
+        i = 0
+        while i < len(raw):
+            if raw[i:i + 1] == b"\\":
+                octal = re.match(rb"[0-7]{1,3}", raw[i + 1:i + 4])
+                if octal:
+                    out.append(int(octal.group(0), 8))
+                    i += 1 + len(octal.group(0))
+                    continue
+                out += raw[i + 1:i + 2]
+                i += 2
+                continue
+            out += raw[i:i + 1]
+            i += 1
+        texts.append(out.decode("cp1252", errors="replace"))
+    return texts
+
+
+def step_entities(text: str, name: str) -> list[str]:
+    return re.findall(rf"=\s*{name}\s*\(([^;]*)\)\s*;", text)
+
+
+class ExportCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = TempDir()
+        self.tmp = self._tmp.__enter__()
+        self.project = write(self.tmp / "bench.json", fx.several_lenses_project())
+        self.spec = write(self.tmp / "spec.json", SPEC)
+
+    def tearDown(self):
+        self._tmp.__exit__(None, None, None)
+
+    def export(self, *argv, out="out"):
+        return cad_main(["export", str(self.project), "--out", str(self.tmp / out), *argv])
+
+    def report(self, out="out"):
+        return json.loads((self.tmp / out / "export.json").read_text(encoding="utf-8"))
+
+
+@requires_engine
+@requires_cad
+class OneLensOfSeveral(ExportCase):
+    def test_the_files_describe_the_selected_lens_only(self):
+        code, summary, err = self.export("--lens", "L1", "--spec", str(self.spec))
+        self.assertEqual((code, summary["status"]), (0, "EXPORTED"), err)
+        out = self.tmp / "out"
+        self.assertEqual(sorted(p.name for p in out.iterdir()),
+                         ["OSK-1001.dxf", "OSK-1001.pdf", "OSK-1001.step", "export.json"])
+        report = self.report()
+        self.assertEqual([e["element_id"] for e in report["elements"]], ["L1"])
+        entry = report["elements"][0]
+        self.assertEqual((entry["status"], entry["part_number"], entry["source"]["component_id"]),
+                         ("EXPORTED", "OSK-1001", "L1"))
+        self.assertEqual(entry["geometry"]["outline"], {"shape": "CIRCLE", "diameter_mm": 25.4})
+        self.assertEqual(entry["geometry"]["centre_thickness_mm"], "5")
+        self.assertTrue(entry["geometry"]["step_check"]["ok"])
+        self.assertEqual(entry["geometry"]["approximations"], [])
+
+        # STEP, read as text: the part's product, millimetres, two spheres of R 50 and the rim cylinder of R 12.7.
+        step = (out / "OSK-1001.step").read_text(encoding="ascii")
+        self.assertIn("PRODUCT('OSK-1001'", step)
+        self.assertRegex(step, r"SI_UNIT\(\.MILLI\.,\.METRE\.\)")
+        self.assertEqual(len(step_entities(step, "MANIFOLD_SOLID_BREP")), 1)
+        spheres = sorted(float(args.rsplit(",", 1)[1]) for args in step_entities(step, "SPHERICAL_SURFACE"))
+        self.assertEqual(spheres, [50.0, 50.0])
+        cylinders = [float(args.rsplit(",", 1)[1]) for args in step_entities(step, "CYLINDRICAL_SURFACE")]
+        self.assertEqual(cylinders, [12.7])
+        self.assertNotIn("B_SPLINE", step)
+
+        # Drawing: the part, its element, the specified tolerances; no other lens of the Project.
+        texts = pdf_texts((out / "OSK-1001.pdf").read_bytes())
+        joined = "\n".join(texts)
+        for expected in ("OSK-1001", "L1", "Biconvex lens", "5 ±0.05", "Ø25.4 +0/-0.05", "PRODUCTION"):
+            self.assertIn(expected, joined)
+        self.assertNotIn("QUOTATION", joined)
+        for other in ("L2", "L3", "D1", "C1"):
+            self.assertNotIn(other, texts)
+        callouts = {c["feature"]: c for c in entry["drawing"]["callouts"]}
+        self.assertEqual(callouts["centre_thickness"]["value_mm"], 5.0)
+        self.assertEqual(callouts["outline_diameter"]["value_mm"], 25.4)
+        self.assertIn("chamfer:S1", callouts)
+
+        import ezdxf
+
+        doc = ezdxf.readfile(out / "OSK-1001.dxf")
+        self.assertEqual(doc.header["$INSUNITS"], 4)
+        self.assertFalse(doc.audit().has_errors)
+        measured = sorted(round(d.get_measurement(), 9) for d in doc.modelspace().query("DIMENSION"))
+        self.assertIn(5.0, measured)
+        self.assertIn(25.4, measured)
+        texts = [t.dxf.text for t in doc.modelspace().query("TEXT")]
+        self.assertIn("OSK-1001", texts)
+
+
+@requires_engine
+@requires_cad
+class SeveralLensesInOneRun(ExportCase):
+    def test_each_lens_gets_its_own_step_and_drawing(self):
+        code, summary, err = self.export("--lens", "L1,L3", "--spec", str(self.spec))
+        self.assertEqual((code, summary["status"]), (0, "EXPORTED"), err)
+        report = self.report()
+        entries = {e["element_id"]: e for e in report["elements"]}
+        self.assertEqual(list(entries), ["L1", "L3"])
+        out = self.tmp / "out"
+        expected = {"L1": ("OSK-1001", 25.4, 5.0, ("0.05", "0.05")), "L3": ("OSK-1003", 20.0, 5.0, ("0.1", "0.02"))}
+        import ezdxf
+
+        for element_id, (stem, diameter, thickness, (plus, minus)) in expected.items():
+            entry = entries[element_id]
+            self.assertEqual({f["name"] for f in entry["files"].values()},
+                             {f"{stem}.step", f"{stem}.pdf", f"{stem}.dxf"})
+            callouts = {c["feature"]: c for c in entry["drawing"]["callouts"]}
+            self.assertEqual(callouts["outline_diameter"]["value_mm"], diameter)
+            self.assertEqual(callouts["centre_thickness"]["value_mm"], thickness)
+            ct_text = f"±{plus}" if plus == minus else f"+{plus}/-{minus}"
+            self.assertEqual(callouts["centre_thickness"]["tolerance"], ct_text)
+            joined = "\n".join(pdf_texts((out / f"{stem}.pdf").read_bytes()))
+            self.assertIn(f"5 {ct_text}", joined)
+            self.assertIn(stem, joined)
+            doc = ezdxf.readfile(out / f"{stem}.dxf")
+            dims = {round(d.get_measurement(), 9): d for d in doc.modelspace().query("DIMENSION")}
+            self.assertIn(diameter, dims)
+            override = dims[thickness].override()  # the tolerance of the DIMENSION entity itself
+            self.assertEqual((override.get("dimtol"), override.get("dimtp"), override.get("dimtm")),
+                             (1, float(plus), float(minus)))
+            step = (out / f"{stem}.step").read_text(encoding="ascii")
+            self.assertIn(f"PRODUCT('{stem}'", step)
+        # The asphere is the one approximated surface, within the limit, and stated as such.
+        approximations = entries["L3"]["geometry"]["approximations"]
+        self.assertEqual([a["surface_id"] for a in approximations], ["S1"])
+        self.assertLessEqual(approximations[0]["max_deviation_mm"], report["settings"]["max_deviation_mm"])
+        self.assertIn("B_SPLINE", (out / "OSK-1003.step").read_text(encoding="ascii"))
+        self.assertIn("Asphere S1 (ISO 10110-12)", pdf_texts((out / "OSK-1003.pdf").read_bytes()))
+
+    def test_a_cemented_doublet_gives_one_part_per_glass(self):
+        code, summary, err = self.export("--lens", "D1")
+        self.assertEqual(code, 2, err)
+        self.assertEqual([e["element_id"] for e in summary["elements"]], ["D1:G1", "D1:G2"])
+        report = self.report()
+        for entry, other in zip(report["elements"], ("D1:G2", "D1:G1")):
+            self.assertEqual(entry["geometry"]["cemented_with"], [other])
+            self.assertEqual(entry["status"], "QUOTATION_DRAFT")
+        self.assertEqual(report["elements"][1]["geometry"]["material"]["material_id"], "F2")
+
+    def test_repeat_is_byte_identical(self):
+        self.export("--lens", "L1,L3,C1", "--spec", str(self.spec), out="a")
+        self.export("--lens", "L1,L3,C1", "--spec", str(self.spec), out="b")
+        a, b = self.tmp / "a", self.tmp / "b"
+        self.assertEqual(sorted(p.name for p in a.iterdir()), sorted(p.name for p in b.iterdir()))
+        for path in a.iterdir():
+            self.assertEqual(path.read_bytes(), (b / path.name).read_bytes(), path.name)
+
+
+@requires_engine
+@requires_cad
+class QuotationDrafts(ExportCase):
+    def test_without_a_spec_every_required_value_is_missing(self):
+        code, summary, err = self.export("--lens", "L2")
+        self.assertEqual((code, summary["status"]), (2, "QUOTATION_DRAFT"), err)
+        entry = self.report()["elements"][0]
+        self.assertEqual(entry["status"], "QUOTATION_DRAFT")
+        self.assertEqual(entry["drawing"]["status"], "QUOTATION DRAFT")
+        missing = entry["specification"]["missing"]
+        for field in ("outline_tolerance", "centre_thickness_tolerance", "centering", "surfaces.S1.radius_tolerance",
+                      "surfaces.S1.form", "surfaces.S1.imperfections", "surfaces.S2.form", "surfaces.S2.imperfections"):
+            self.assertIn(field, missing)
+        self.assertNotIn("surfaces.S2.radius_tolerance", missing)  # a plane has no radius
+        joined = "\n".join(pdf_texts((self.tmp / "out" / "L2.pdf").read_bytes()))
+        self.assertIn("QUOTATION DRAFT - NOT FOR PRODUCTION", joined)
+        self.assertIn("MISSING PRODUCTION DATA", joined)
+        # No tolerance is invented: the centre thickness is drawn without one.
+        callouts = {c["feature"]: c for c in entry["drawing"]["callouts"]}
+        self.assertIsNone(callouts["centre_thickness"]["tolerance"])
+        self.assertEqual(callouts["centre_thickness"]["text"], "4")
+
+    def test_one_missing_tolerance_is_named_on_the_draft(self):
+        spec = json.loads(json.dumps(SPEC))
+        spec["parts"]["L1"]["centre_thickness_tolerance"] = None
+        write(self.spec, spec)
+        code, summary, err = self.export("--lens", "L1,L3", "--spec", str(self.spec))
+        self.assertEqual((code, summary["status"]), (2, "QUOTATION_DRAFT"), err)
+        statuses = {e["element_id"]: (e["status"], e.get("missing", [])) for e in summary["elements"]}
+        self.assertEqual(statuses, {"L1": ("QUOTATION_DRAFT", ["centre_thickness_tolerance"]), "L3": ("EXPORTED", [])})
+        joined = "\n".join(pdf_texts((self.tmp / "out" / "OSK-1001.pdf").read_bytes()))
+        self.assertIn("MISSING PRODUCTION DATA", joined)
+        self.assertIn("centre_thickness_tolerance", joined)
+        self.assertNotIn("MISSING PRODUCTION DATA", "\n".join(pdf_texts((self.tmp / "out" / "OSK-1003.pdf").read_bytes())))
+
+
+@requires_engine
+@requires_cad
+class UnsupportedGeometry(ExportCase):
+    def test_reported_against_the_element_and_the_others_exported(self):
+        self.project = write(self.tmp / "bench.json", fx.unsupported_project())
+        code, summary, err = self.export("--lens", "L1,Z1,TR1")
+        self.assertEqual((code, summary["status"]), (2, "INCOMPLETE"), err)
+        entries = {e["element_id"]: e for e in self.report()["elements"]}
+        self.assertEqual(entries["L1"]["status"], "QUOTATION_DRAFT")
+        for element_id, shape in (("Z1", "ZERNIKE"), ("TR1", "TOROIDAL")):
+            entry = entries[element_id]
+            self.assertEqual(entry["status"], "UNSUPPORTED")
+            self.assertNotIn("files", entry)
+            self.assertEqual(entry["problems"][0]["code"], "SURFACE_SHAPE_UNSUPPORTED")
+            self.assertEqual(entry["problems"][0]["shape"], shape)
+        names = sorted(p.name for p in (self.tmp / "out").iterdir())
+        self.assertEqual(names, ["L1.dxf", "L1.pdf", "L1.step", "export.json"])
+
+    def test_a_thin_lens_has_no_body(self):
+        code, summary, err = self.export("--lens", "T1")
+        self.assertEqual((code, summary["status"]), (2, "NOTHING_EXPORTED"), err)
+        self.assertEqual(summary["elements"], [{"element_id": "T1", "status": "UNSUPPORTED",
+                                                "problems": ["THIN_LENS_HAS_NO_BODY"]}])
+        self.assertEqual([p.name for p in (self.tmp / "out").iterdir()], ["export.json"])
+
+
+@requires_engine
+@requires_cad
+class Refusals(ExportCase):
+    def refused(self, code_expected, *argv, out="out"):
+        code, summary, err = self.export(*argv, out=out)
+        self.assertEqual(code, 4, err)
+        self.assertIsNone(summary)
+        self.assertEqual(json.loads(err)["error"]["code"], code_expected)
+        return json.loads(err)["error"]
+
+    def test_unknown_element(self):
+        error = self.refused("ELEMENT_NOT_FOUND", "--lens", "L1,L9")
+        self.assertEqual(error["unknown"], ["L9"])
+        self.assertFalse((self.tmp / "out").exists())
+
+    def test_spec_naming_no_lens(self):
+        spec = json.loads(json.dumps(SPEC))
+        spec["parts"]["L7"] = {"part_number": "X"}
+        write(self.spec, spec)
+        self.refused("SPEC_PART_UNKNOWN", "--lens", "L1", "--spec", str(self.spec))
+        self.assertFalse((self.tmp / "out").exists())
+
+    def test_two_parts_with_one_part_number(self):
+        spec = json.loads(json.dumps(SPEC))
+        spec["parts"]["L3"]["part_number"] = "osk-1001"
+        write(self.spec, spec)
+        self.refused("PART_FILE_CONFLICT", "--lens", "L1,L3", "--spec", str(self.spec))
+        self.assertFalse((self.tmp / "out").exists())
+
+    def test_existing_output_needs_overwrite_which_replaces_earlier_parts(self):
+        self.assertEqual(self.export("--lens", "L1,L3", "--spec", str(self.spec))[0], 0)
+        (self.tmp / "out" / "notes.txt").write_text("kept", encoding="utf-8")
+        self.refused("OUTPUT_EXISTS", "--lens", "L1")
+        code, summary, err = self.export("--lens", "L1", "--spec", str(self.spec), "--overwrite")
+        self.assertEqual(code, 0, err)
+        names = sorted(p.name for p in (self.tmp / "out").iterdir())
+        self.assertEqual(names, ["OSK-1001.dxf", "OSK-1001.pdf", "OSK-1001.step", "export.json", "notes.txt"])
+
+    def test_the_spec_is_an_input_never_replaced(self):
+        out = self.tmp / "o2"
+        out.mkdir()
+        spec = write(out / "spec.step", SPEC)
+        error = self.refused("OUTPUT_IS_INPUT", "--lens", "L1", "--spec", str(spec), "--overwrite", out="o2")
+        self.assertIn("input", error)
+        self.assertEqual(json.loads(spec.read_text(encoding="utf-8")), SPEC)
+
+
+class HelpWithoutBackends(unittest.TestCase):
+    def test_help_names_the_export(self):
+        from os_optics_kit import cad_tool
+
+        text = cad_tool.build_parser().format_help()
+        self.assertIn("export", text)
+        sub = cad_tool.build_parser()._subparsers._group_actions[0].choices["export"].format_help()  # noqa: SLF001
+        for option in ("--lens", "--out", "--spec", "--max-deviation", "--overwrite"):
+            self.assertIn(option, sub)
+
+
+if __name__ == "__main__":
+    unittest.main()

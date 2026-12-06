@@ -14,16 +14,16 @@ read one before its command. `skills show [NAME [PAGE]]` prints the entry, a ref
 
 | Task | Reference / command |
 | --- | --- |
-| Start from a worked design | `run-case`: `cases list --class lens` (values: `cases vocabulary`), `cases copy NAME --dest .`, `cases verify NAME` |
+| Start from a worked design | `run-case`: `cases list --class lens`, `cases copy NAME --dest .`, `cases verify NAME` |
 | Case images / system view (no browser) | `os-optics view RUN --no-browser --snapshot DIR --views iso`; lens section `--section ALL`; kit checkout: `cases images NAME` |
 | Lens starting point | `workflows/lens-starting-point.md`: `os-optics-lens search`, `compare`/`inspect`, `project ID --out P.json`; `os-optics project check P.json` |
 | Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]` (FILE or a directory: `import-index.csv`, report) |
-| CAD: STEP, IGES, STL | `cad import FILE` |
+| CAD: STEP, IGES, STL; lens parts | `cad import FILE`; `cad export P.json --lens ID --out D` |
 | Read a run's outcome | `summary RUN` |
-| Live read-only viewer (no extras) | `view PATH` (`--run DIR`, `--evaluate`); follows edits on loopback |
+| Live read-only viewer (no extras) | `view PATH` (`--run DIR`, `--evaluate`); follows edits |
 | Discover IDs, units, axes; edit by ID | `edit P.json --describe --ids ID`; `edit P.json --edits OPS.json --out NEW.json --run RUN` |
 | Explore a parameter grid | `sweep SPEC.json --base P.json --out STUDY` |
-| Explain what an edit changed | `compare RUN_A RUN_B --project CURRENT.json --out CMP` |
+| What an edit changed | `compare RUN_A RUN_B --project P.json --out CMP` |
 | Plots and a report | `plot sweep STUDY --y target:ID`; `report STUDY --project CURRENT.json` |
 | Presentation-grade 3D figures (Chrome) | `render RUN --out FIGURES --camera 55,22 --background transparent` |
 | Presentation material | `present init RUN STUDY --out DIR` (`RUN_A RUN_B --labels A,B`, `--animate`); `present build DIR/presentation.json [--set theme.language=zh-CN]`; `present list`/`bundle`/`settings` |

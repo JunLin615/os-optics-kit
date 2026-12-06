@@ -1,0 +1,39 @@
+# cad export: lens parts for a fabrication shop
+
+`os-optics-kit cad export P.json --lens ID --out DIR [--spec SPEC.json]` writes, per glass element, a millimetre
+STEP solid and one ISO 10110 drawing as PDF (print) and DXF (editable), plus `export.json`. A run directory works as
+`P.json`.
+
+## Select
+
+- `--lens L1` (component), `UNIT/L4` (compound member), `D1` (every glass of a cemented doublet: `D1:G1`, `D1:G2`),
+  `UNIT` (all its lenses); repeat or comma-separate.
+- Unknown id: `ELEMENT_NOT_FOUND`, exit 4 (lists `lens_ids`). `--configuration ID` for multi-configuration Projects.
+
+## Spec
+
+The Project has no tolerances, so manufacturing values come only from `--spec` (schema `os-optics-kit.lens-spec`,
+version 1): `defaults` for every part (`surfaces: {"*": ...}`), `parts` keyed by element id. Part: `part_number`
+(file names), `revision`, `title`, `material` (`designation`, `0/`, `1/`, `2/` texts),
+`centre_thickness_tolerance`, `outline_tolerance` (number = ± mm, or `{"plus", "minus"}`), `centering` (`4/`).
+Surface (`S1`...): `radius_tolerance` (`{"mm"}`, `{"plus","minus"}`, `{"percent"}`), `form` (`3/`),
+`imperfections` (`5/`), `laser_damage` (`6/`), `coating`, `chamfer` (`{"width_mm","angle_deg"}` or `"none"`),
+`roughness`. `null` hides a default. Bad field: `SPEC_INVALID`; key naming no lens: `SPEC_PART_UNKNOWN`.
+
+Required for production: outline, centre thickness and radius tolerances, `4/`, and per surface `3/` and `5/`, plus a
+coating where the model coats. Anything missing: `QUOTATION_DRAFT`, drawing marked and listing the fields
+(`specification.missing`). No value is invented.
+
+## Results
+
+- Element `status`: `EXPORTED`, `QUOTATION_DRAFT`, `UNSUPPORTED` (`problems` codes, no files): thin lens,
+  Zernike/XY/biconic/toroid surface, shaped clear aperture, reflecting surface, GRIN or birefringent glass,
+  rectangular own edge.
+- Overall: `EXPORTED` exit 0; `QUOTATION_DRAFT`, `INCOMPLETE`, `NOTHING_EXPORTED` exit 2; refusal exit 4.
+- STEP: part frame (+Z = light, front vertex at origin); planes, spheres, cylinders, pure conics, axicons exact;
+  aspheres as B-splines within `--max-deviation` (default 0.0001 mm, `geometry.approximations`). Read back before
+  writing: `geometry.step_check`. No chamfers in the solid.
+- Drawing callouts: `drawing.callouts` (feature, text, value, tolerance); values keep the model's digits, rounded
+  to 4 decimals only beyond that.
+
+Guide: `docs/en/cad.md` ("Export lens parts").

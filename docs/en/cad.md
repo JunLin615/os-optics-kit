@@ -1,4 +1,4 @@
-# CAD import
+# CAD import and export
 
 [os-optics-kit](../../README.md) · English · [简体中文](../zh-CN/cad.md)
 
@@ -152,6 +152,132 @@ checks the result with the engine. `--position` and `--quaternion` place the CAD
   `measured_deviation_mm`, `max_chord_deviation_mm` and notes.
 - `probe`, `compute_budget` (raised when the mechanics have more planar patches than the engine traces by default)
   and `check`: the engine's check of the written Project.
+
+## Export lens parts
+
+`cad export` goes the other way: it takes lens elements of a Project and writes the files a fabrication shop quotes
+and makes them from. For every selected glass element it writes a STEP solid of the nominal lens and one dimensioned,
+toleranced drawing in two formats, PDF to print and DXF to edit, plus `export.json`:
+
+```bash
+os-optics-kit cad export design.json --lens L1 --lens UNIT/L4 --out parts --spec spec.json
+```
+
+The first argument is a Project file or a saved run directory (its `project.json`); `--configuration ID` selects
+one configuration of a Project that has several.
+
+### Selecting lenses
+
+`--lens` takes element ids, repeated or separated by commas:
+
+| Id | Selects |
+| --- | --- |
+| `L1` | a component's lens |
+| `UNIT/L4` | a member of a compound unit (a cell id such as `UNIT/LA_0_1` selects its array member) |
+| `D1`, `UNIT/L4` with several glass gaps | every glass of a cemented group, one part each: `D1:G1`, `D1:G2`, ... along the light |
+| `D1:G2` | one glass of a cemented group |
+| `UNIT` | every lens member of the unit |
+
+An id the Project does not have refuses the request (`ELEMENT_NOT_FOUND`, with the lens ids it has); nothing is
+written. An element that is not a lens (a stop, a mirror, a prism), or one whose geometry the export cannot hold,
+is reported against its id as `UNSUPPORTED` with its problems, and gets no files; the other elements are exported:
+
+| Problem | Element |
+| --- | --- |
+| `THIN_LENS_HAS_NO_BODY` | an ideal or tabulated thin lens: it has no surfaces or thickness |
+| `SURFACE_SHAPE_UNSUPPORTED` | a Zernike, XY polynomial, biconic or toroidal surface |
+| `CLEAR_APERTURE_UNSUPPORTED` | a shaped, holed or off-centre clear aperture |
+| `SURFACE_NOT_TRANSMITTING` | a reflecting surface (a Mangin mirror) |
+| `MATERIAL_UNSUPPORTED` | a gradient-index or birefringent medium |
+| `OWN_EDGE_UNSUPPORTED`, `EDGE_SHAPE_UNSUPPORTED` | a rectangular own edge on a rotational surface, a round one on a cylindrical surface |
+| `GLASS_BODY_INVALID`, `SURFACES_INTERSECT`, `PROFILE_UNDEFINED_INSIDE_OUTLINE` | a body that is no valid solid |
+| `SURFACE_APPROXIMATION_EXCEEDS_LIMIT` | an asphere the STEP B-spline cannot hold within `--max-deviation` |
+| `STEP_CHECK_FAILED` | a STEP file whose read-back disagrees with the Project (should not happen; report it) |
+
+### The manufacturing spec
+
+A Project states the nominal geometry, the glass, the clear apertures and the coatings' optical performance. It
+states no tolerance, surface form, surface quality, chamfer or part number, and the export never invents one. Those
+come from `--spec`, a JSON file:
+
+```json
+{
+  "schema": "os-optics-kit.lens-spec",
+  "schema_version": 1,
+  "defaults": {
+    "revision": "A",
+    "centre_thickness_tolerance": 0.05,
+    "outline_tolerance": {"plus": 0, "minus": 0.05},
+    "centering": "4/ 3'",
+    "material": {"stress_birefringence": "0/ 20", "bubbles": "1/ 3×0.16", "inhomogeneity": "2/ 1;1"},
+    "surfaces": {"*": {"form": "3/ 3(1)", "imperfections": "5/ 3×0.16", "radius_tolerance": {"percent": 0.2},
+                       "chamfer": {"width_mm": 0.3, "angle_deg": 45, "width_tolerance_mm": 0.1}}}
+  },
+  "parts": {
+    "L1": {"part_number": "OSK-1001", "title": "Biconvex lens f 50", "material": {"designation": "N-BK7 (SCHOTT)"},
+           "surfaces": {"S1": {"coating": "AR 400-700 nm, Ravg < 0.5%"}, "S2": {"coating": "AR 400-700 nm, Ravg < 0.5%"}}},
+    "D1:G1": {"part_number": "OSK-1002-1", "centre_thickness_tolerance": {"plus": 0.1, "minus": 0.02}}
+  }
+}
+```
+
+`parts` is keyed by exact element ids (one glass each); `defaults` applies to every part, and `surfaces: {"*": ...}`
+to every surface (a `"*"` radius tolerance skips planes, a `"*"` coating skips cemented surfaces). A part's own value
+wins over its `"*"`, then over the defaults; `null` states "not specified" and hides a default.
+
+| Field | Meaning |
+| --- | --- |
+| `part_number`, `revision`, `title` | title block; the part number also names the files (default: the element id with `/` and `:` as `-`) |
+| `material` | a designation text, or `{designation, stress_birefringence (0/), bubbles (1/), inhomogeneity (2/)}` |
+| `outline_tolerance`, `centre_thickness_tolerance` | a number (± mm) or `{"plus": , "minus": }` (mm); a rectangle's applies to both widths |
+| `centering` | ISO 10110-6 `4/` text |
+| `surfaces.S1` ... | per surface (the Project's surface ids): `radius_tolerance` (`{"mm"}`, `{"plus","minus"}` or `{"percent"}`), `form` (`3/`), `imperfections` (`5/`), `laser_damage` (`6/`), `coating`, `chamfer` (`{"width_mm","angle_deg","width_tolerance_mm"}` or `"none"`), `roughness` |
+| `notes` | texts printed under the notes |
+
+ISO texts are kept as written and must start with their code (`3/`, `4/`, ...). Texts use the characters the drawing
+prints: Windows-1252 and Greek letters (`Ø ± ° × µ λ` are fine). An unknown field, a wrong type, a negative
+tolerance or a surface the part does not have refuses the request (`SPEC_INVALID`, naming the field); a key that names
+no lens element, or a cemented group as a whole, is `SPEC_PART_UNKNOWN`.
+
+A production drawing needs: the outline and centre thickness tolerances, `4/` centering, and per surface `3/` form,
+`5/` imperfections, a radius tolerance for a curved surface and a coating where the Project coats it. Everything else
+is printed where specified and as `-` otherwise; no general tolerance is implied. A part that lacks a required value
+is a **quotation draft**: its status is `QUOTATION_DRAFT`, its drawing carries a watermark, the title-block status
+`QUOTATION DRAFT - NOT FOR PRODUCTION` and a "Missing production data" box naming the fields, and
+`specification.missing` in `export.json` lists them. Without `--spec` every part is a draft, which is how to ask for
+a first quotation.
+
+### What is written
+
+- `<part number>.step`: the nominal solid in millimetres, in the part frame (+Z along the light, the front vertex at
+  the origin), with the part number as its product and the glass as its material. Planes, spheres, circular cylinders,
+  pure conics (as exact conic curves turned or swept) and axicons are exact; an asphere is a B-spline within
+  `--max-deviation` (default 0.0001 mm) of the exact sag, stated in `geometry.approximations` with the largest
+  deviation found. A surface's own edge inside the outline is a flat annulus out to the rim, as the engine models it.
+  Chamfers are not in the solid (they are on the drawing). Each file is read back before it is kept: one valid closed
+  solid, its centre thickness, outline, volume and surfaces against the Project (`geometry.step_check`).
+- `<part number>.pdf` and `.dxf`: the same A3 sheet at an ISO scale: the cross-section (XZ, and YZ for a cylindrical or
+  rectangular part) with the optical axis and hatching; the outline diameter or widths and the centre thickness with
+  their tolerances, each clear aperture `Øe`, own-edge diameters and the edge thickness as reference dimensions,
+  radius callouts (`R 50 ±0.2% CX`), chamfer callouts; the ISO 10110 table (left surface, material, right surface),
+  an ISO 10110-12 table for each asphere, the notes and the title block (part number, element, material, scale,
+  units, status, Project and its SHA-256, versions). Values print the Project's own digits, rounded half up to 4
+  decimals only when it states more (the exact values are in the asphere tables and `export.json`). In the DXF the part
+  is at true size in model space with real DIMENSION entities carrying their tolerances, and the sheet around it is
+  scaled by the drawing scale.
+- `export.json`: per element `status`, `files` (names, SHA-256, sizes), `geometry`, `drawing.callouts` (feature, text,
+  value, tolerance), `specification` (missing fields and where each value came from) and `problems`.
+
+| Status | Exit |
+| --- | --- |
+| `EXPORTED`: every selected element exported for production | 0 |
+| `QUOTATION_DRAFT`: all exported, some as drafts | 2 |
+| `INCOMPLETE`: some elements `UNSUPPORTED` | 2 |
+| `NOTHING_EXPORTED`: no element could be exported | 2 |
+| refused (unknown id, invalid spec, `PART_FILE_CONFLICT` for two parts with one file name, `OUTPUT_EXISTS`) | 4 |
+
+The same Project and spec give byte-identical files. `--overwrite` replaces an earlier export's `.step`, `.pdf`,
+`.dxf` and `export.json` in `--out` and never an input.
 
 ## Check against the prescription
 

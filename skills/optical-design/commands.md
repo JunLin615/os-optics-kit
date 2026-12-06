@@ -10,6 +10,8 @@ options. Read the page before its command.
   point or reference layout.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to native Projects.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts: exact optics, opaque mounts.
+- `tools/cad/export.md` — `cad export P.json --lens ID --out DIR` — lens STEP solids and ISO 10110 drawings
+  (PDF, DXF) for quotation and production.
 - `tools/candidates.md` — `candidates --category ...` — catalog parts that pass filters.
 
 ## Edit and run
