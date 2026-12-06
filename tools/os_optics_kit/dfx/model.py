@@ -52,8 +52,7 @@ STATUS_ORDER = ("NOT_APPLICABLE", "PASS", "WARNING", "UNKNOWN", "OUT_OF_MODEL_SC
 #: ``MISSING_INPUT`` (an input the metric needs was not given: no spec, no plan, no requirement, no qualified
 #: uncertainty), ``OUT_OF_MODEL_SCOPE`` (the geometry or model is outside what the metric is defined for: a Zernike
 #: surface, a thin lens), ``NOT_APPLICABLE`` (the metric does not exist for this subject: the departure of a sphere),
-#: ``UNRESOLVED`` (no usable value: the computation did not converge, a quantity is not finite or not decided, or two
-#: sampling resolutions of a sampled search disagree).
+#: ``UNRESOLVED`` (no usable value: the computation did not converge, or a quantity is not finite or not decided).
 EXACT = "EXACT"
 BOUNDED = "BOUNDED"
 MISSING_INPUT = "MISSING_INPUT"

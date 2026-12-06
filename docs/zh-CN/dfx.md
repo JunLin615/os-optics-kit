@@ -90,7 +90,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 | `ADVISORY` | `WARNING` | 不满足，策略为 `ADVISORY` |
 | `MANUAL_REVIEW` | `UNKNOWN` | 不满足，策略为 `MANUAL`：由人来决定 |
 | `FAIL` | `FAIL` | 不满足，策略为 `HARD` |
-| `NOT_EVALUATED` | `UNKNOWN`（几何超出模型时为 `OUT_OF_MODEL_SCOPE`） | 未作判定，`reason` 说明原因：缺数据（`NO_QUALIFIED_UNCERTAINTY`、`NO_ASSEMBLY_PLAN`、`UNINTERPRETED_DECLARATION`）、范围内没有限值（`NO_LIMIT_IN_SCOPE`、`SCOPE_ATTRIBUTE_UNKNOWN`）、超出模型、边界未定（`BOUNDARY_UNRESOLVED`、`SAMPLING_DISAGREES`） |
+| `NOT_EVALUATED` | `UNKNOWN`（几何超出模型时为 `OUT_OF_MODEL_SCOPE`） | 未作判定，`reason` 说明原因：缺数据（`NO_QUALIFIED_UNCERTAINTY`、`NO_ASSEMBLY_PLAN`、`UNINTERPRETED_DECLARATION`）、范围内没有限值（`NO_LIMIT_IN_SCOPE`、`SCOPE_ATTRIBUTE_UNKNOWN`）、超出模型、边界未定（`BOUNDARY_UNRESOLVED`） |
 | `NOT_APPLICABLE` | `NOT_APPLICABLE` | 规则与该对象无关（非球面规则用于球面、未提出要求） |
 
 缺失的东西绝不会报告为 `PASS`。区间值只有当区间内每个值都满足限值时才算通过。限值行为 `DISABLED` 的对象不产生行，
@@ -122,6 +122,10 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 - 拐点是子午曲率经过认证的变号点：列出的每个半径处恰好有一次变号。轮廓上有一段无法判定时，拐点数为 `BOUNDED`
   [已证明数, 上界]（`INFLECTION_UNDECIDED`），限值 0 只有在上界为 0 时才通过。曲率符号无法判定时，上下文中不给出
   `surface_form`，凹面半径为 `UNRESOLVED`（`CURVATURE_SIGN_UNDECIDED`）。
+- 边缘厚度和最小厚度以同样方式认证：先做采样搜索作为起点，再在两个曲面轮廓的区间包络上做分支定界搜索。旋转对称
+  的元件沿半径搜索，并在曲面自身边缘半径处分段；含柱面的元件在外形范围内按 x 和 y 搜索。边缘厚度是沿外形边缘的
+  最小值（圆形、旋转对称的元件：外形半径处的厚度）。沿半径在一段平坦区间上取到的最小值，位置报告为该区间的起点。
+  该行为 `EXACT`，或者为 `BOUNDED`，区间从认证的下界到实际取到的值（`NOT_TIGHT`）。
 - `UNRESOLVED`（该行 `NOT_EVALUATED`）只用于不是有限值（垂直切线）或没有定义的量。
 - 超出模型范围：柱面、环面、Zernike、XY 和双锥曲面，锥透镜项以及薄透镜（`OUT_OF_MODEL_SCOPE`）。不建模倒角或
   斜边：边缘厚度是外形边缘处的玻璃厚度。

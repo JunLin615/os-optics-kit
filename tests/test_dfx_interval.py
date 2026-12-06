@@ -204,6 +204,23 @@ class CertifiedMaximumTests(unittest.TestCase):
         low = iv.certified_min_box(f, [(0.0, 1.0), (0.0, 1.0)])
         self.assertLessEqual(low.bound, min(f(i / 400, j / 400) for i in range(401) for j in range(401)))
 
+    def test_a_box_monotonic_along_one_side_is_searched_on_that_face(self):
+        # a maximum held along a whole line (independent of x) is no cluster of boxes: a sub-box whose partial
+        # derivative does not change sign is kept as the face the maximum lies on, so x is never split again
+        def f(x, y):
+            return 1.0 - (y - 0.3) ** 2 + 0.0 * x
+
+        def g(x, y):  # increasing in x everywhere: the maximum lies on x = 2
+            return x ** 3 - (y - 0.3) ** 2
+
+        for fn, at in ((f, None), (g, 2.0)):
+            found = iv.certified_max_box(fn, [(0.0, 2.0), (0.0, 1.0)], budget=200)
+            self.assertTrue(found.tight)
+            self.assertFalse(found.exhausted)
+            self.assertAlmostEqual(found.x[1], 0.3, places=5)
+            if at is not None:
+                self.assertEqual(found.x[0], at)
+
     def test_a_small_budget_gives_a_bound_not_a_value(self):
         def f(x):
             return iv.sqrt(x) * (1.0 - x)

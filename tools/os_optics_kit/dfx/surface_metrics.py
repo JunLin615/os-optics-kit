@@ -59,15 +59,10 @@ from . import interval as iv
 from .interval import Interval
 from .model import BOUNDED, EXACT, UNRESOLVED, Extremum, SurfaceFacts
 
-#: Sampling points of the seed search of a certified extremum (and the first resolution of ``find_max``, whose second
-#: uses ``2 * SAMPLES - 1``, every first-resolution point and the midpoints between them).
+#: Sampling points of the seed search of a certified extremum (``_maximize_once``).
 SAMPLES = 257
 #: Golden-section and bisection stop when the bracket is narrower than this fraction of the domain.
 REFINE_RTOL = 1e-13
-#: ``find_max``: two resolutions agree on an extremum's value within this relative difference.
-VALUE_RTOL = 1e-9
-#: ... and on its location within this fraction of the domain (unless the values tie).
-LOCATION_RTOL = 1e-6
 #: Samples of a function whose spread is within this fraction of its magnitude are a constant (rounding noise only).
 FLAT_RTOL = 1e-12
 #: A curvature (1/mm) at or below this magnitude counts as zero (a radius beyond 10^12 mm) for the surface form.
@@ -83,7 +78,6 @@ RIM = "RIM"
 TANGENTIAL = "TANGENTIAL"
 SAGITTAL = "SAGITTAL"
 #: Reason codes of an unresolved quantity.
-SAMPLING_DISAGREES = "SAMPLING_DISAGREES"  # ``find_max`` (the DFM thickness search): two resolutions disagree
 NON_FINITE_DERIVATIVE = "NON_FINITE_DERIVATIVE"
 #: The vertex-and-rim reference sphere would pass its hemisphere (``|z(R)| > R``): no departure is defined.
 REFERENCE_BEYOND_HEMISPHERE = "REFERENCE_BEYOND_HEMISPHERE"
@@ -343,17 +337,6 @@ class _Reference:
 
 # --------------------------------------------------------------------------------------------- numerical search
 
-@dataclass(frozen=True)
-class Found:
-    """An extremum found by ``find_max`` / ``find_min``: its ``value`` and location ``r`` (the finer resolution's),
-    and whether the two sampling resolutions ``agreed``. The surface facts no longer use this sampled search (they
-    are certified); the DFM thickness search does."""
-
-    value: float
-    r: float
-    agreed: bool
-
-
 def _golden(f: Callable[[float], float], a: float, b: float, x0: float, y0: float, tol: float) -> tuple[float, float]:
     """The largest value of ``f`` found by golden-section search on ``[a, b]`` (``(x0, y0)`` a known point inside),
     as ``(y, x)``."""
@@ -426,29 +409,6 @@ def _maximize_once(f: Callable[[float], float], a: float, b: float, n: int) -> t
                     lo = mid
             x = hi
     return value, x, scale
-
-
-def find_max(f: Callable[[float], float], a: float, b: float, samples: int = SAMPLES) -> Found | None:
-    """The largest value of ``f`` over ``[a, b]`` and where (the smallest r of a tie), searched at two sampling
-    resolutions; ``None`` when ``f`` is not finite somewhere on the samples."""
-
-    coarse = _maximize_once(f, a, b, samples)
-    fine = _maximize_once(f, a, b, 2 * samples - 1)
-    if coarse is None or fine is None:
-        return None
-    (v1, r1, s1), (v2, r2, s2) = coarse, fine
-    value_tol = VALUE_RTOL * max(abs(v1), abs(v2)) + FLAT_RTOL * max(s1, s2)
-    agreed = abs(v1 - v2) <= value_tol  # a different place with the same value is a tie (or a plateau)
-    if agreed and abs(r1 - r2) > LOCATION_RTOL * (b - a) and abs(v1 - v2) <= FLAT_RTOL * max(s1, s2, abs(v1)):
-        r2 = min(r1, r2)
-    return Found(v2, r2, agreed)
-
-
-def find_min(f: Callable[[float], float], a: float, b: float, samples: int = SAMPLES) -> Found | None:
-    """The smallest value of ``f`` over ``[a, b]`` and where (see ``find_max``)."""
-
-    found = find_max(lambda x: -f(x), a, b, samples)
-    return None if found is None else Found(-found.value, found.r, found.agreed)
 
 
 def region(r: float, a: float, b: float) -> str:

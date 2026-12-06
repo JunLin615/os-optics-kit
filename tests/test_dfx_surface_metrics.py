@@ -1,6 +1,6 @@
 """Surface shape facts of the DFX checker (``dfx.surface_metrics``): closed-form slopes, local radii and departures,
 interior extrema that a rim-only or sample-only search would miss, inflections, sign conventions, unsupported
-surfaces, the sampled search the thickness facts still use, and the certification of every fact: features narrower
+surfaces, the sampled search that seeds every certified extremum, and the certification of every fact: features narrower
 than any sampling interval, a randomized cross-check against a dense brute force, and a bounded (not exact) result
 when the budget runs out. Pure Python: no Engine."""
 
@@ -214,49 +214,36 @@ class InflectionTests(unittest.TestCase):
 
 
 class SearchTests(unittest.TestCase):
-    def test_peak_between_two_coarse_samples_is_refined(self):
-        # a peak of width ~ 2 sampling intervals centred between two coarse samples
+    """The sampled seed search (``_maximize_once``): a seed only, every fact is then certified."""
+
+    def test_peak_between_two_samples_is_refined(self):
+        # a peak of width ~ 2 sampling intervals centred between two samples
         spacing = 1.0 / 256
         centre = 100.5 * spacing
 
         def bump(r: float) -> float:
             return math.exp(-((r - centre) / (2 * spacing)) ** 2) + 0.1 * r
 
-        found = sm.find_max(bump, 0.0, 1.0)
+        found = sm._maximize_once(bump, 0.0, 1.0, sm.SAMPLES)
         assert found is not None
-        self.assertTrue(found.agreed)
-        self.assertAlmostEqual(found.r, centre + 0.1 * (2 * spacing) ** 2 / 2, places=7)
-        self.assertGreater(found.value, max(bump(i * spacing) for i in range(257)))
-
-    def test_peak_only_the_finer_resolution_sees_is_unresolved(self):
-        # narrower than a coarse interval and centred between coarse samples: the fine resolution sees it, the
-        # coarse one does not, so the result is not agreed (never a silent value)
-        spacing = 1.0 / 256
-        centre = 100.5 * spacing
-
-        def spike(r: float) -> float:
-            return math.exp(-((r - centre) / (0.1 * spacing)) ** 2) + 0.1 * r
-
-        found = sm.find_max(spike, 0.0, 1.0)
-        assert found is not None
-        self.assertFalse(found.agreed)
+        value, r, _ = found
+        self.assertAlmostEqual(r, centre + 0.1 * (2 * spacing) ** 2 / 2, places=7)
+        self.assertGreater(value, max(bump(i * spacing) for i in range(257)))
 
     def test_plateau_reports_its_start(self):
-        def held(r: float) -> float:  # decreasing to r = 0.6, then flat
-            return 1.0 - min(r, 0.6) ** 2
+        def held(r: float) -> float:  # increasing to r = 0.6, then flat
+            return min(r, 0.6) ** 2
 
-        found = sm.find_min(held, 0.0, 1.0)
+        found = sm._maximize_once(held, 0.0, 1.0, sm.SAMPLES)
         assert found is not None
-        self.assertTrue(found.agreed)
-        self.assertAlmostEqual(found.r, 0.6, places=10)
-        self.assertAlmostEqual(found.value, 0.64, places=14)
+        self.assertAlmostEqual(found[1], 0.6, places=10)
+        self.assertAlmostEqual(found[0], 0.36, places=14)
 
     def test_constant_reports_the_first_point(self):
-        found = sm.find_max(lambda r: 2.5, 0.0, 3.0)
-        self.assertEqual(found, sm.Found(2.5, 0.0, True))
+        self.assertEqual(sm._maximize_once(lambda r: 2.5, 0.0, 3.0, sm.SAMPLES)[:2], (2.5, 0.0))
 
     def test_non_finite_is_none(self):
-        self.assertIsNone(sm.find_max(lambda r: math.inf if r > 0.5 else r, 0.0, 1.0))
+        self.assertIsNone(sm._maximize_once(lambda r: math.inf if r > 0.5 else r, 0.0, 1.0, sm.SAMPLES))
 
     def test_region(self):
         self.assertEqual(sm.region(0.0, 0.0, 5.0), sm.VERTEX)
@@ -360,10 +347,9 @@ class DomainAndSupportTests(unittest.TestCase):
 
     def test_a_constant_with_rounding_noise_is_located_where_it_starts(self):
         noisy = [0.0, 0.0, 2e-15, 0.0]  # a few ulps of 5: within the flatness tolerance
-        found = sm.find_max(lambda r: 5.0 + noisy[int(r * 1000) % 4], 2.0, 3.0)
+        found = sm._maximize_once(lambda r: 5.0 + noisy[int(r * 1000) % 4], 2.0, 3.0, sm.SAMPLES)
         assert found is not None
-        self.assertEqual(found.r, 2.0)
-        self.assertTrue(found.agreed)
+        self.assertEqual(found[1], 2.0)
 
     def test_reference_beyond_its_hemisphere_leaves_the_departure_open(self):
         # a paraboloid deeper than its rim radius: no vertex-and-rim sphere passes through (R, z(R))

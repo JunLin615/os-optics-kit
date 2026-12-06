@@ -8,6 +8,8 @@ package imports it. Modules:
 * ``metrics``: the catalog of every metric (the union of the family modules' ``METRICS``);
 * ``surface_metrics``: slope, local radii, reference-sphere departure and inflections of rotationally symmetric
   surfaces over a radial domain, each certified (exact to rounding level or carrying a certified bound);
+* ``thickness``: the smallest glass thickness of a lens part over its outline region and along its outline, certified
+  the same way;
 * ``interval``: the validated numerics behind them (outward-rounded intervals, derivative enclosures, certified
   extrema in one or more variables, certified sign changes);
 * ``dfm`` (geometry), ``screening`` (requested tolerances against published capability), ``dfa`` (optical-body

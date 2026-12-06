@@ -96,7 +96,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 | `ADVISORY` | `WARNING` | it does not, under an `ADVISORY` policy |
 | `MANUAL_REVIEW` | `UNKNOWN` | it does not, under a `MANUAL` policy: a person decides |
 | `FAIL` | `FAIL` | it does not, under a `HARD` policy |
-| `NOT_EVALUATED` | `UNKNOWN` (`OUT_OF_MODEL_SCOPE` for geometry outside the model) | no decision; `reason` says why: no data (`NO_QUALIFIED_UNCERTAINTY`, `NO_ASSEMBLY_PLAN`, `UNINTERPRETED_DECLARATION`), no limit in scope (`NO_LIMIT_IN_SCOPE`, `SCOPE_ATTRIBUTE_UNKNOWN`), outside the model, an unresolved boundary (`BOUNDARY_UNRESOLVED`, `SAMPLING_DISAGREES`) |
+| `NOT_EVALUATED` | `UNKNOWN` (`OUT_OF_MODEL_SCOPE` for geometry outside the model) | no decision; `reason` says why: no data (`NO_QUALIFIED_UNCERTAINTY`, `NO_ASSEMBLY_PLAN`, `UNINTERPRETED_DECLARATION`), no limit in scope (`NO_LIMIT_IN_SCOPE`, `SCOPE_ATTRIBUTE_UNKNOWN`), outside the model, an unresolved boundary (`BOUNDARY_UNRESOLVED`) |
 | `NOT_APPLICABLE` | `NOT_APPLICABLE` | the rule does not concern the subject (an asphere rule on a sphere, no requirement stated) |
 
 Nothing missing is ever reported as `PASS`. An interval value passes only when every value in it meets the limit.
@@ -137,6 +137,12 @@ capabilities: centre thickness, outline, radius, form PV and slope error.
   stretch of the profile cannot be decided, the count is `BOUNDED` [proven, upper] (`INFLECTION_UNDECIDED`), and a
   limit of 0 passes only when the upper bound is 0. A form whose curvature sign cannot be decided leaves
   `surface_form` out of the context and the concave radius `UNRESOLVED` (`CURVATURE_SIGN_UNDECIDED`).
+- Edge and minimum thickness are certified the same way. A sampled search seeds a branch-and-bound search over
+  interval enclosures of both profiles: along the radius for a rotationally symmetric part, split at the own-edge
+  radii; in x and y over the outline for a part with a cylindrical surface. Edge thickness is the minimum along the
+  outline (a round, rotationally symmetric part: the thickness at the outline radius). A minimum held over a flat
+  stretch along the radius is reported where the stretch starts. The row is `EXACT`, or `BOUNDED` between the
+  certified lower bound and the attained value (`NOT_TIGHT`).
 - `UNRESOLVED` (row `NOT_EVALUATED`) remains for a value that is not finite (a vertical tangent) or not defined.
 - Out of model scope: cylindrical, toroidal, Zernike, XY and biconic surfaces, axicon terms and thin lenses
   (`OUT_OF_MODEL_SCOPE`). No chamfer or bevel is modelled: edge thickness is the glass at the outline.

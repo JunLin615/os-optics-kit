@@ -601,11 +601,12 @@ def certified_max_box(f: Callable[..., Any], box: Sequence[tuple[float, float]],
 
     def evaluate(sub: tuple[tuple[float, float], ...]) -> None:
         nonlocal counter
-        upper = search.bound(sub)
-        if upper is None:
+        bounded = search.bound(sub)
+        if bounded is None:
             return
+        upper, face = bounded
         counter += 1
-        heapq.heappush(heap, (-upper, counter, sub))
+        heapq.heappush(heap, (-upper, counter, face))
 
     evaluate(tuple((float(lo), float(hi)) for lo, hi in box))
     exhausted = False
@@ -701,9 +702,10 @@ class _Search:
     def seen(self, upper: float) -> None:
         self.bound_seen = max(self.bound_seen, upper)
 
-    def bound(self, sub: tuple[tuple[float, float], ...]) -> float | None:
+    def bound(self, sub: tuple[tuple[float, float], ...]) -> tuple[float, tuple[tuple[float, float], ...]] | None:
         """Bound ``f`` over ``sub``: ``None`` when it is resolved (collapsed to a point or below the incumbent plus
-        the tolerance; its bound recorded), else its upper bound (to be split)."""
+        the tolerance; its bound recorded), else its upper bound and the face of ``sub`` the maximum lies on (``sub``
+        itself unless a partial derivative does not change sign over it), to be split."""
 
         self.boxes += 1
         dims = len(sub)
@@ -713,7 +715,7 @@ class _Search:
                 break
             jets = _gradient(self.f, sub, free)
             if jets is None:
-                return _INF
+                return _INF, sub
             value, grads = jets
             new = list(sub)
             for i, g in zip(free, grads):  # monotonic along i: the maximum lies on the face it rises to
@@ -741,7 +743,7 @@ class _Search:
             if upper <= self.best + self.tol:
                 self.seen(upper)
                 return None
-            return upper
+            return upper, sub
         point = tuple(lo for lo, _ in sub)
         try:
             at_point = enclose(self.f, *((t, t) for t in point))

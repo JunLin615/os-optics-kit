@@ -3,8 +3,8 @@ surface over its clear and machined domains (``surface_metrics``).
 
 ``measure(parts, problems)`` turns the ``LensPart`` records of ``cad.lens_source.read_selection`` into measurements:
 
-* per element (``L1``, ``SN/L4``, ``D1:G2``): centre, edge and minimum glass thickness, outline diameter over centre
-  thickness;
+* per element (``L1``, ``SN/L4``, ``D1:G2``): centre, edge and minimum glass thickness (certified, ``thickness``),
+  outline diameter over centre thickness;
 * per surface (``L1/S2``): aperture margin and clear / physical diameter ratio;
 * per surface and domain (``L1/S2@CLEAR``, ``L1/S2@MACHINED``): largest slope angle, smallest concave local radius,
   vertex radius over domain diameter, largest departure from the vertex-and-rim reference sphere and its slope, and
@@ -22,13 +22,14 @@ states (centre thickness, radii, apertures, outlines) are used exactly.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 from fractions import Fraction
 from typing import Any
 
 from ..cad.lens_model import CIRCLE, ElementProblem, LensPart, LensSurface, Outline
 from . import surface_metrics as sm
+from . import thickness as th
 from .model import (
     BOUNDED, EXACT, LENS_ELEMENT, MISSING_INPUT, NOT_APPLICABLE, OUT_OF_MODEL_SCOPE, SURFACE, UNRESOLVED, Extremum,
     Measurement, MetricDef, Subject, number_text, to_decimal,
@@ -39,8 +40,6 @@ FAMILY = "DFM"
 DIGITS = 12
 #: Significant digits of a location text.
 LOCATION_DIGITS = 6
-#: Grid points per side of the first resolution of a two-variable thickness search (the second uses 2n - 1).
-GRID = 65
 
 CLEAR = "CLEAR"
 MACHINED = "MACHINED"
@@ -70,6 +69,11 @@ _DOMAIN_NOTE = ("Domains: CLEAR = r from 0 to the clear-aperture radius (a recta
                 "certified bound meets the attained value to rounding level, else BOUNDED between the attained value "
                 "and the certified bound (a limit is decided only when the whole interval is on one side of it).")
 
+_THICKNESS_NOTE = ("Certified: a sampled search seeds a branch and bound with interval enclosures of the analytic "
+                   "profiles and their derivatives (``thickness``); EXACT when the certified lower bound meets the "
+                   "attained value to rounding level, else BOUNDED between the certified lower bound and the attained "
+                   "value (a limit is decided only when the whole interval is on one side of it).")
+
 METRICS: tuple[MetricDef, ...] = (
     MetricDef(
         "centre_thickness_mm", FAMILY, LENS_ELEMENT, "mm", "Centre thickness",
@@ -79,7 +83,7 @@ METRICS: tuple[MetricDef, ...] = (
         "edge_thickness_mm", FAMILY, LENS_ELEMENT, "mm", "Edge thickness",
         "Smallest glass thickness (axial distance between the surfaces, flat annuli beyond own edges included) on the "
         "part outline; no chamfer or bevel is modelled. A rotationally symmetric round part: the thickness at the "
-        "outline radius; otherwise the minimum along the outline, refined from samples at two resolutions. "
+        "outline radius (one point evaluation); otherwise the minimum along the outline. " + _THICKNESS_NOTE + " "
         + _ELEMENT_NOTE, _ELEMENT_CONTEXT, (("location", "r_mm or x_mm/y_mm of the minimum"),)),
     MetricDef(
         "edge_thickness_oversize_mm", FAMILY, LENS_ELEMENT, "mm", "Edge thickness of the oversize blank",
@@ -92,8 +96,8 @@ METRICS: tuple[MetricDef, ...] = (
         "Smallest glass thickness (axial distance between the surfaces) anywhere over the outline region, flat annuli "
         "beyond own edges included: a rotationally symmetric part searched along the radius from 0 to the outline "
         "radius (a rectangle: its half diagonal), any other part over the outline in two variables; the location "
-        "says VERTEX, INTERIOR or RIM, a flat plateau is reported where it starts. " + _ELEMENT_NOTE,
-        _ELEMENT_CONTEXT),
+        "says VERTEX, INTERIOR or RIM; along the radius, a minimum held over a flat stretch (beyond the own edges) is "
+        "reported where the stretch starts. " + _THICKNESS_NOTE + " " + _ELEMENT_NOTE, _ELEMENT_CONTEXT),
     MetricDef(
         "outline_to_centre_thickness_ratio", FAMILY, LENS_ELEMENT, "1", "Outline diameter / centre thickness",
         "Outline diameter (a rectangular outline: its diagonal) divided by the centre thickness, both the Project's "
@@ -241,136 +245,40 @@ def _surface_context(part: LensPart, surface: LensSurface, form: str | None,
 
 # --------------------------------------------------------------------------------------------- element thickness
 
-class _Thickness:
-    """Edge and minimum glass thickness of a part: ``(value, location, details)`` each, or an unresolved / unsupported
-    state (``(None, reason, message)``)."""
-
-    def __init__(self, part: LensPart) -> None:
-        self.part = part
-
-    def t(self, x: float, y: float) -> float:
-        value = self.part.thickness_at(x, y)
-        if value is None:
-            raise sm.Unsupported("PROFILE_UNDEFINED_IN_DOMAIN", f"a surface profile of {self.part.element_id} is not "
-                                 f"defined at ({x:.6g}, {y:.6g}) mm inside the outline")
-        return value
-
-    def radial(self) -> bool:
-        """Thickness depends on the radius only: rotational surfaces with round own edges (any outline)."""
-
-        return all(s.rotational and (s.edge is None or s.edge.shape == CIRCLE) for s in self.part.surfaces)
-
-    def _annulus_note(self, r: float) -> list[str]:
-        notes = []
-        for s in self.part.surfaces:
-            if s.edge is not None and s.edge.shape == CIRCLE and r >= s.edge.radius - 1e-9:
-                notes.append(f"{s.surface_id} held flat beyond its own edge (r >= {_place(s.edge.radius)} mm)")
-        return notes
-
-    def edge(self) -> tuple[Decimal | None, dict[str, Any], dict[str, Any], str | None]:
-        """``(value, location, details, unresolved reason)``."""
-
-        outline = self.part.outline
-        hx, hy = outline.half_widths
-        if self.radial():
-            if outline.shape == CIRCLE:
-                value = self.t(hx, 0.0)
-                location = {"r_mm": _place(hx), "region": sm.RIM}
-                return _computed(value), location, self._details(hx), None
-            found = sm.find_min(lambda r: self.t(r, 0.0), min(hx, hy), math.hypot(hx, hy))
-            assert found is not None
-            location = {"r_mm": _place(found.r), "region": sm.RIM}
-            return (_computed(found.value), location, self._details(found.r),
-                    None if found.agreed else sm.SAMPLING_DISAGREES)
-        point: Callable[[float], tuple[float, float]]
-        if outline.shape == CIRCLE:
-            def point(u: float) -> tuple[float, float]:
-                return hx * math.cos(u * math.pi / 2), hx * math.sin(u * math.pi / 2)
-        else:
-            def point(u: float) -> tuple[float, float]:  # (hx, 0) -> (hx, hy) -> (0, hy), by arc length
-                d = u * (hx + hy)
-                return (hx, d) if d <= hy else (hx - (d - hy), hy)
-        found = sm.find_min(lambda u: self.t(*point(u)), 0.0, 1.0)
-        assert found is not None
-        x, y = point(found.r)
-        location = {"x_mm": _place(x), "y_mm": _place(y), "region": sm.RIM}
-        return _computed(found.value), location, {}, None if found.agreed else sm.SAMPLING_DISAGREES
-
-    def _details(self, r: float) -> dict[str, Any]:
-        notes = self._annulus_note(r)
-        return {"notes": notes} if notes else {}
-
-    def minimum(self) -> tuple[Decimal | None, dict[str, Any], dict[str, Any], str | None]:
-        outline = self.part.outline
-        hx, hy = outline.half_widths
-        if self.radial():
-            end = hx if outline.shape == CIRCLE else math.hypot(hx, hy)
-            found = sm.find_min(lambda r: self.t(r, 0.0), 0.0, end)
-            assert found is not None
-            location = {"r_mm": _place(found.r), "region": sm.region(found.r, 0.0, end)}
-            return (_computed(found.value), location, self._details(found.r),
-                    None if found.agreed else sm.SAMPLING_DISAGREES)
-        return self._minimum_2d()
-
-    def _minimum_2d(self) -> tuple[Decimal | None, dict[str, Any], dict[str, Any], str | None]:
-        """Over a quarter of the outline (the surfaces are symmetric in x and y): a grid refined by pattern search,
-        at two grid resolutions."""
-
-        outline = self.part.outline
-        hx, hy = outline.half_widths
-
-        def point(u: float, v: float) -> tuple[float, float]:
-            if outline.shape == CIRCLE:
-                return u * hx * math.cos(v * math.pi / 2), u * hx * math.sin(v * math.pi / 2)
-            return u * hx, v * hy
-
-        def f(u: float, v: float) -> float:
-            return self.t(*point(u, v))
-
-        coarse = _grid_minimum(f, GRID)
-        fine = _grid_minimum(f, 2 * GRID - 1)
-        value, u, v = fine
-        scale = max(abs(coarse[0]), abs(fine[0]))
-        agreed = abs(coarse[0] - fine[0]) <= sm.VALUE_RTOL * scale
-        x, y = point(u, v)
-        on_rim = (u >= 1.0 - 1e-9) if outline.shape == CIRCLE else (u >= 1.0 - 1e-9 or v >= 1.0 - 1e-9)
-        at_centre = math.hypot(x, y) <= 1e-9 * outline.radius
-        place = sm.VERTEX if at_centre else (sm.RIM if on_rim else sm.INTERIOR)
-        location = {"x_mm": _place(x), "y_mm": _place(y), "region": place}
-        return _computed(value), location, {}, None if agreed else sm.SAMPLING_DISAGREES
+def _annulus_note(part: LensPart, r: float) -> list[str]:
+    notes = []
+    for s in part.surfaces:
+        if s.edge is not None and s.edge.shape == CIRCLE and r >= s.edge.radius - 1e-9:
+            notes.append(f"{s.surface_id} held flat beyond its own edge (r >= {_place(s.edge.radius)} mm)")
+    return notes
 
 
-def _grid_minimum(f: Callable[[float, float], float], n: int) -> tuple[float, float, float]:
-    """``(value, u, v)`` of the smallest ``f`` over the unit square: an ``n`` x ``n`` grid, its best local minima
-    refined by a compass search (steps halved down to 1e-13)."""
+def _thickness_measurement(metric_id: str, what: str, part: LensPart, subject: Subject, context: dict[str, Any],
+                           found: th.Minimum) -> Measurement:
+    """An edge or minimum thickness (``thickness.Minimum``): EXACT when certified tight, else BOUNDED between the
+    certified lower bound (rounded down) and the attained value (rounded up), ``NOT_TIGHT``."""
 
-    step = 1.0 / (n - 1)
-    values = [[f(i * step, j * step) for j in range(n)] for i in range(n)]
-    candidates = []
-    for i in range(n):
-        for j in range(n):
-            here = values[i][j]
-            neighbours = [values[a][b] for a in (i - 1, i, i + 1) for b in (j - 1, j, j + 1)
-                          if 0 <= a < n and 0 <= b < n and (a, b) != (i, j)]
-            if all(here <= other for other in neighbours):
-                candidates.append((here, i * step, j * step))
-    candidates.sort()
-    best = candidates[0]
-    for value, u, v in candidates[:8]:
-        h = step
-        while h > 1e-13:
-            moved = False
-            for du, dv in ((h, 0.0), (-h, 0.0), (0.0, h), (0.0, -h)):
-                pu, pv = min(1.0, max(0.0, u + du)), min(1.0, max(0.0, v + dv))
-                trial = f(pu, pv)
-                if trial < value:
-                    value, u, v, moved = trial, pu, pv, True
-                    break
-            if not moved:
-                h /= 2.0
-        if value < best[0]:
-            best = (value, u, v)
-    return best
+    details: dict[str, Any] = {}
+    if found.r_mm is not None:
+        location: dict[str, Any] = {"r_mm": _place(found.r_mm), "region": found.region}
+        notes = _annulus_note(part, found.r_mm)
+        if notes:
+            details["notes"] = notes
+    else:
+        location = {"x_mm": _place(found.x_mm), "y_mm": _place(found.y_mm), "region": found.region}
+    where = ", ".join(f"{k.removesuffix('_mm')} = {v}" for k, v in location.items() if k != "region")
+    value = _computed(found.value)
+    message = f"{what} of {part.element_id}: {_text(value)} mm at {where} mm ({found.region})."
+    if found.tight:
+        return _m(metric_id, subject, EXACT, context, value=value, location=location, details=details,
+                  message=message)
+    lower = _rounded(found.bound, ROUND_FLOOR) if math.isfinite(found.bound) else None
+    upper = _rounded(found.value, ROUND_CEILING)
+    shown = f"[{'-inf' if lower is None else _text(lower)}, {_text(upper)}]"
+    details["method"] = "certified lower bound not tight" + (" (search budget used up)" if found.exhausted else "")
+    return Measurement(metric_id, subject, BOUNDED, value=value, lower=lower, upper=upper, reason=sm.NOT_TIGHT,
+                       message=f"{message} Certified bounds: {shown}.", location=location, context=context,
+                       details=details)
 
 
 # --------------------------------------------------------------------------------------------- measurements
@@ -388,24 +296,14 @@ def _element_measurements(part: LensPart) -> list[Measurement]:
     ct = Decimal(part.centre_thickness_text)
     out = [_m("centre_thickness_mm", subject, EXACT, context, value=ct, location={"r_mm": "0", "region": sm.VERTEX},
               message=f"Centre thickness of {part.element_id}: {_text(ct)} mm.")]
-    thickness = _Thickness(part)
-    for metric_id, what, compute in (("edge_thickness_mm", "Edge thickness", thickness.edge),
-                                     ("min_thickness_mm", "Smallest glass thickness", thickness.minimum)):
+    for metric_id, what, compute in (("edge_thickness_mm", "Edge thickness", th.edge),
+                                     ("min_thickness_mm", "Smallest glass thickness", th.minimum)):
         try:
-            value, location, details, unresolved = compute()
+            found = compute(part)
         except sm.Unsupported as exc:
             out.append(_m(metric_id, subject, OUT_OF_MODEL_SCOPE, context, reason=exc.code, message=exc.message))
             continue
-        assert value is not None
-        if unresolved is not None:
-            out.append(_m(metric_id, subject, UNRESOLVED, context, reason=unresolved, location=location,
-                          details={**details, "estimate_mm": _text(value)},
-                          message=f"{what} of {part.element_id}: the two sampling resolutions disagree."))
-            continue
-        where = ", ".join(f"{k.removesuffix('_mm')} = {v}" for k, v in location.items() if k != "region")
-        out.append(_m(metric_id, subject, EXACT, context, value=value, location=location, details=details,
-                      message=f"{what} of {part.element_id}: {_text(value)} mm at {where} mm "
-                              f"({location['region']})."))
+        out.append(_thickness_measurement(metric_id, what, part, subject, context, found))
     out.append(_oversize_edge(part, subject, context))
     diameter = _outline_diameter(part.outline)
     ratio = _exact(Fraction(diameter) / Fraction(ct))
@@ -426,7 +324,7 @@ def _oversize_edge(part: LensPart, subject: Subject, context: dict[str, Any]) ->
 
     metric_id = "edge_thickness_oversize_mm"
     outline = part.outline
-    if outline.shape != CIRCLE or not _Thickness(part).radial():
+    if outline.shape != CIRCLE or not th.radial(part):
         return _m(metric_id, subject, OUT_OF_MODEL_SCOPE, context, reason="OVERSIZE_BLANK_NOT_MODELLED",
                   message=f"{part.element_id}: the oversize blank is modelled for a round, rotationally symmetric "
                           "part only.")
