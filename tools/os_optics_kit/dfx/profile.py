@@ -593,13 +593,8 @@ def _check_uncertainty(p: _Problems, value: Any, path: str) -> None:
     _text(p, value, "conditions", path, required=False)
     _check_applies_to(p, value.get("applies_to"), f"{path}.applies_to")
     _id_list(p, value, "subjects", path)
-    applies_to = value.get("applies_to")
-    bound = (isinstance(applies_to, dict) and any(v not in (None, "") for v in applies_to.values())) \
-        or bool(value.get("subjects"))
-    if not bound:
-        p.add("UNCERTAINTY_UNBOUND", f"{path}.applies_to", "an expanded uncertainty states where it was qualified: "
-              "applies_to (scope predicates such as surface_shape and test_diameter_mm) and/or subjects (element or "
-              "element/surface ids); conditions is a note the checker does not read")
+    # A U that states neither applies_to nor subjects is accepted but never used for a number: the DFT ratio row is
+    # NOT_EVALUATED UNCERTAINTY_UNBOUND (dft.applicability), whatever its free-text conditions say.
     _id_list(p, value, "source_refs", path)
 
 

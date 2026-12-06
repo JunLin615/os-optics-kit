@@ -455,13 +455,14 @@ class UncertaintyApplicability(unittest.TestCase):
                            "--family", "dft", "--overlay", overlay, "--out", out)
         return code, err, out
 
-    def test_free_text_conditions_are_refused(self) -> None:
+    def test_free_text_conditions_give_no_number(self) -> None:
         with TempDir() as tmp:
             code, err, out = self.check(tmp, self.overlay(tmp))
-            self.assertEqual((code, error_code(err)), (4, "PROFILE_INVALID"))
-            problems = json.loads(err.strip().splitlines()[-1])["error"]["problems"]
-            self.assertEqual([p["code"] for p in problems], ["UNCERTAINTY_UNBOUND"])
-            self.assertFalse((out / "dfx.json").exists())
+            self.assertEqual(code, 0, err)
+            ratio = row_for(read_report(out), "DFT.FORM_TUR.MIN", "A1/S1@CLEAR")
+            self.assertEqual((ratio["outcome"], ratio["status"], ratio["reason"]),
+                             ("NOT_EVALUATED", "UNKNOWN", "UNCERTAINTY_UNBOUND"))
+            self.assertIsNone(ratio["metric"]["value"])
 
     def test_structured_conditions_exclude_the_surface(self) -> None:
         for fields in ({"applies_to": {"surface_shape": "PLANE", "test_diameter_mm": "[0,20]"}},

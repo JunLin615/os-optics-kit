@@ -253,8 +253,13 @@ class ImportRefusals(fx.CatalogPatched):
             edit(directory / "methods.csv", "M-FIZ", "expanded_uncertainty_applies_to", "")
             edit(directory / "methods.csv", "M-FIZ", "expanded_uncertainty_subjects", "")
 
-        self.assertEqual(self.located(self.user_refusal(unbind)), [("UNCERTAINTY_UNBOUND", "methods.csv", 1,
-                                                                    "expanded_uncertainty_applies_to")])
+        with TempDir() as tmp:  # an unbound U imports (it is never used for a number) and keeps no binding
+            export_to(tmp / "t", user_profile())
+            unbind(tmp / "t")
+            imported = table.load_validated(tmp / "t")
+            method = next(m for m in imported["methods"] if m["method_id"] == "M-FIZ")
+            self.assertFalse(method["expanded_uncertainty"].get("applies_to"))
+            self.assertFalse(method["expanded_uncertainty"].get("subjects"))
 
     def test_markdown_not_read(self) -> None:
         with TempDir() as tmp:

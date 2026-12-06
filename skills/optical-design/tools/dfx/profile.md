@@ -50,7 +50,7 @@ os-optics-kit dfx profile import my-profile --out mine.json
 
 `methods.csv` `expanded_uncertainty_value`, `_unit`, `_k`, `_basis` (`USER_QUALIFIED`, `CALIBRATION_REPORT`,
 `SUPPLIER_STATED`), `_source_refs` give the U of `T/(2U)`; `_applies_to` (`surface_shape=CONIC;test_diameter_mm=[0,40]`)
-and/or `_subjects` (`A1|A2/S1`) say where it applies (neither: refused). `_conditions` is a note, never evaluated.
+and/or `_subjects` (`A1|A2/S1`) say where it applies (neither: never a number, `UNCERTAINTY_UNBOUND`). `_conditions` is a note, never evaluated.
 Published accuracy or noise figures go to `method_specs.csv` and are never used as U.
 
 ## Refusals

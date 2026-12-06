@@ -153,7 +153,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 - **U 的适用范围。** 认定的 U 须写明适用范围：`applies_to`（与限值行相同语法的范围条件，作用于面形检测的上下文：
   `surface_shape`、`surface_form`、`material`、`element_shape`、`outline_diameter_mm`、`clear_diameter_mm`、
   `test_diameter_mm`、`characteristic`、`domain`），和/或 `subjects`（元件 ID 如 `A1`，或曲面如 `A1/S1`）。两者都
-  未写的档案会被拒绝（`UNCERTAINTY_UNBOUND`）。`conditions` 只是说明，从不参与判断。只有全部条件成立、且（若给出
+  未写的 U 不会用于给出数值：该行为 `NOT_EVALUATED` `UNCERTAINTY_UNBOUND`。`conditions` 只是说明，从不参与判断。只有全部条件成立、且（若给出
   `subjects`）列出了该曲面的 U 才给出数值。某个条件不成立或曲面未列出时，该行为 `NOT_EVALUATED`
   `UNCERTAINTY_NOT_APPLICABLE`；上下文缺少某个属性时，该行为 `NOT_EVALUATED` `UNCERTAINTY_APPLICABILITY_UNKNOWN`，
   若另有方法的 U 适用则为区间。

@@ -173,8 +173,8 @@ repeatability figure is never used as U.
 - **Where U applies.** A qualified U states where it applies: `applies_to` (scope predicates in the limit-row
   grammar over the form-test context: `surface_shape`, `surface_form`, `material`, `element_shape`,
   `outline_diameter_mm`, `clear_diameter_mm`, `test_diameter_mm`, `characteristic`, `domain`) and/or `subjects`
-  (element ids such as `A1`, or surfaces such as `A1/S1`). A profile whose U states neither is refused
-  (`UNCERTAINTY_UNBOUND`). `conditions` is a note and is never evaluated. Only a U whose predicates all hold, and
+  (element ids such as `A1`, or surfaces such as `A1/S1`). A U that states neither is never used for a number: the
+  row is `NOT_EVALUATED` `UNCERTAINTY_UNBOUND`. `conditions` is a note and is never evaluated. Only a U whose predicates all hold, and
   whose `subjects` (when given) name the surface, gives a number. If a predicate fails or the subject is not listed,
   the row is `NOT_EVALUATED` `UNCERTAINTY_NOT_APPLICABLE`. If the context lacks an attribute, the row is
   `NOT_EVALUATED` `UNCERTAINTY_APPLICABILITY_UNKNOWN`, or an interval when another method's U applies.

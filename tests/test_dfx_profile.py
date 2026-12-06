@@ -216,10 +216,10 @@ class Validation(fx.CatalogPatched):
             doc["status"] = pf.USER_DEFINED
             return doc
 
-        found = problems_of(with_uncertainty(), "UNCERTAINTY_UNBOUND")
-        self.assertEqual([p.path for p in found], ["methods[M-FIZ].expanded_uncertainty.applies_to"])
-        self.assertEqual(codes(with_uncertainty(applies_to={})), {"UNCERTAINTY_UNBOUND"})
-        self.assertEqual(codes(with_uncertainty(subjects=[])), {"UNCERTAINTY_UNBOUND"})
+        # free text only, or an empty binding: valid, but never a number (dft tests: UNBOUND)
+        self.assertEqual(codes(with_uncertainty()), set())
+        self.assertEqual(codes(with_uncertainty(applies_to={})), set())
+        self.assertEqual(codes(with_uncertainty(subjects=[])), set())
         self.assertEqual(codes(with_uncertainty(applies_to={"surface_shape": "PLANE", "test_diameter_mm": "[0,20]"})),
                          set())
         self.assertEqual(codes(with_uncertainty(subjects=["A1/S1", "SN/L4:G1"])), set())
