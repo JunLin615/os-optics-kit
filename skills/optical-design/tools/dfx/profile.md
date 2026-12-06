@@ -42,7 +42,10 @@ os-optics-kit dfx profile import my-profile --out mine.json
 ## Test methods
 
 - `method_configurations.csv`: one row per real setup of a method (e.g. one transmission sphere); its `envelope_*`
-  replace the method's. FEASIBLE needs one setup passing every predicate.
+  replace the method's, except `envelope_requires`, which is merged (the union). FEASIBLE needs one setup passing
+  every predicate; of several, the report names the largest `envelope_min_r_number`.
+- `envelope_min_r_number` / `envelope_max_r_number`: the R-number band |R| / D a setup covers (a plane has none
+  and fails a maximum). A lower bound above the upper bound is refused.
 - A departure limit states `envelope_departure_reference`: `VERTEX_AND_RIM`, `MINIMAX_SPHERE` (above the limit:
   UNKNOWN) or `UNSTATED` (UNKNOWN).
 

@@ -34,7 +34,8 @@ def user_profile() -> dict:
     doc["methods"][0]["envelope"].update(max_departure_um="2", departure_reference="MINIMAX_SPHERE")
     doc["methods"][0]["configurations"] = [
         {"configuration_id": "TS-F3.3", "title": "Sphere F/3.3, \"stock\"", "envelope": {
-            "min_r_number": "3.3", "max_convex_radius_mm": "336", "shapes": ["SPHERE"], "inflection_allowed": True},
+            "min_r_number": "3.33", "max_r_number": "19.95", "max_convex_radius_mm": "336", "shapes": ["SPHERE"],
+            "inflection_allowed": True},
          "source_refs": ["S-1"], "note": "WD 336"},
         {"configuration_id": "TS-F0.75", "title": "Sphere F/0.75", "envelope": {
             "min_r_number": "0.75", "max_convex_radius_mm": "32.5", "requires": ["max_sag_mm"]}, "source_refs": []},
@@ -110,7 +111,8 @@ class RoundTrip(fx.CatalogPatched):
         configurations = read_rows_text(files["method_configurations.csv"])
         header = configurations[0]
         self.assertEqual([(row[0], row[1]) for row in configurations[1:]], [("M-FIZ", "TS-F3.3"), ("M-FIZ", "TS-F0.75")])
-        self.assertEqual(configurations[1][header.index("envelope_min_r_number")], "3.3")
+        self.assertEqual(configurations[1][header.index("envelope_min_r_number")], "3.33")
+        self.assertEqual(configurations[1][header.index("envelope_max_r_number")], "19.95")
         self.assertIn("TS-F3.3", files["PROFILE.md"])
         self.assertIn("PROFILE.md", files)
         self.assertIn("Shop \"A\" limits", files["PROFILE.md"])

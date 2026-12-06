@@ -162,8 +162,8 @@ Without a plan the plan rows are `NOT_EVALUATED` `NO_ASSEMBLY_PLAN`; a plan of a
 ### DFT: surface form test
 
 For every surface over its form test domain, each test method of the profile is checked against its envelope
-(shapes, forms, test diameter, slope, departure, departure slope, inflections, sag depth: the largest minus the
-smallest sag over the domain): `FEASIBLE`, `INFEASIBLE` or
+(shapes, forms, test diameter, R-number |R| / D, slope, departure, departure slope, inflections, sag depth: the
+largest minus the smallest sag over the domain): `FEASIBLE`, `INFEASIBLE` or
 `UNDETERMINED`. Two counts state geometric feasibility, not accuracy: standard areal methods
 (`form_test_methods_standard_count`) and areal methods including dedicated tooling such as a CGH null
 (`form_test_methods_any_count`); an undetermined method makes the count an interval. The ratio `T / (2U)`
@@ -172,10 +172,17 @@ uncertainty U (basis `USER_QUALIFIED`, `CALIBRATION_REPORT` or `SUPPLIER_STATED`
 repeatability figure is never used as U.
 
 - **One setup at a time.** A method can list `configurations`, the real setups it stands for (for example one
-  transmission sphere each). Each configuration's envelope keys replace the method's. The method is `FEASIBLE` only
-  when one configuration passes every predicate at once, `INFEASIBLE` when every configuration fails, and
-  `UNDETERMINED` otherwise. The row's details name the configuration that made the method feasible and list every
-  configuration's verdict.
+  transmission sphere each). Each configuration's envelope keys replace the method's, except `requires`, which is
+  merged (the union of both). The method is `FEASIBLE` only when one configuration passes every predicate at once,
+  `INFEASIBLE` when every configuration fails, and `UNDETERMINED` otherwise. The row's details list every
+  configuration's verdict. If several are feasible, they name the slowest cone that covers the test domain (the
+  largest `min_r_number`).
+- **Transmission spheres.** In `public-screening`, each standard 4 inch sphere covers an R-number band: from its
+  cone (`min_r_number`) to 6 times its cone (`max_r_number`), where the 6X zoom still gives a full-size
+  interferogram. A convex surface also needs `|R|` within the sphere's working distance. The test diameter is
+  bounded by the cone at the part's radius, not by the beam. R-numbers 11 to 50 (Zygo's converger/diverger range)
+  are `UNDETERMINED`. Above 50 a custom sphere is needed, so the method is `INFEASIBLE`. Sphere-based stitching
+  of a curved part is `UNDETERMINED` until a supplier states its spheres; plano parts are not affected.
 - **Departure reference.** The checker measures departure from the `VERTEX_AND_RIM` sphere. An envelope with a
   departure limit states the sphere its source used (`departure_reference`):
   - `VERTEX_AND_RIM`: the same as the checker's, compared exactly;
