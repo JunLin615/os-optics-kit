@@ -231,7 +231,18 @@ PLAN_METRIC_DEFS: tuple[MetricDef, ...] = tuple(
                ("severity", "the Engine's finding severity is kept in details; the profile policy decides")))
     for m in PLAN_METRICS)
 
-METRICS: tuple[MetricDef, ...] = SOLID_METRICS + PLAN_METRIC_DEFS
+#: Every ERROR finding of the plan, whatever its code: the category metrics above keep the Engine's severities only in
+#: details, so this metric lets a profile hold the Engine's own errors to a hard limit.
+PLAN_ERROR_METRIC = "plan_error_finding_count"
+PLAN_ERROR_DEF = MetricDef(
+    PLAN_ERROR_METRIC, FAMILY, PLAN_ITEM, "count", "Plan findings of severity ERROR",
+    "Number of the findings recorded in the assembly plan revision on the subject whose Engine severity is ERROR, "
+    "of any code (known to this checker or not; the category metrics count them too). Subjects: an item or item pair "
+    "with such a finding, the plan revision for a plan-wide one; one plan row of 0 when the revision records none.",
+    (), (("source", "the revision's recorded findings (findings_basis RECORDED; details.checked_with)"),
+         ("severity", "only severity ERROR counts; WARNING, UNKNOWN and INFO findings are in the category metrics")))
+
+METRICS: tuple[MetricDef, ...] = SOLID_METRICS + PLAN_METRIC_DEFS + (PLAN_ERROR_DEF,)
 
 
 # --------------------------------------------------------------------------------------------- plan facts
@@ -616,20 +627,26 @@ def plan_measurements(facts: PlanFacts | None, *, configuration: str | None = No
     plan metric when there is none. ``configuration``: the Project configuration the DFX checks (a plan mounts the
     Project's base geometry), noted in details."""
 
+    metric_ids = [m.metric_id for m in PLAN_METRICS] + [PLAN_ERROR_METRIC]
     if facts is None:
-        return [Measurement(m.metric_id, Subject(PLAN, "plan", label="no assembly plan"), MISSING_INPUT,
+        return [Measurement(metric_id, Subject(PLAN, "plan", label="no assembly plan"), MISSING_INPUT,
                             reason="NO_ASSEMBLY_PLAN",
                             message="No assembly plan was given (--plan PLAN_DIR, or an assembly plan directory as the "
                                     "source).")
-                for m in PLAN_METRICS]
+                for metric_id in metric_ids]
     base: dict[str, Any] = {"plan_id": facts.plan_id, "revision": facts.revision, "findings_basis": facts.findings_basis,
                             "checked_with": dict(facts.checked_with)}
     if configuration is not None:
         base.update(configuration=configuration, plan_geometry="BASE")
-    tallies: dict[str, dict[tuple[str, ...], _Tally]] = {m.metric_id: {} for m in PLAN_METRICS}
+    tallies: dict[str, dict[tuple[str, ...], _Tally]] = {metric_id: {} for metric_id in metric_ids}
     for finding in facts.findings:
         metric_id, role = classify(finding)
         items = tuple(str(i) for i in finding.get("item_ids") or ())
+        if finding.get("severity") == "ERROR":
+            errors = tallies[PLAN_ERROR_METRIC]
+            if items not in errors:
+                errors[items] = _Tally(_plan_subject(facts, items))
+            errors[items].add(COUNTED, _finding_entry(finding))
         group = tallies[metric_id]
         tally = group.get(items)
         if tally is None:
@@ -638,9 +655,11 @@ def plan_measurements(facts: PlanFacts | None, *, configuration: str | None = No
         tally.add(role, _finding_entry(finding))
     whole = _plan_subject(facts, ())
     out: list[Measurement] = []
-    for metric in PLAN_METRICS:
-        group = tallies[metric.metric_id]
-        what = metric.topic
+    topics = {m.metric_id: m.topic for m in PLAN_METRICS}
+    topics[PLAN_ERROR_METRIC] = "severity ERROR"
+    for metric_id in metric_ids:
+        group = tallies[metric_id]
+        what = topics[metric_id]
         if facts.project_matches is not True:
             findings = [f for tally in group.values() for f in tally.findings()]
             if facts.project_matches is None:
@@ -650,17 +669,17 @@ def plan_measurements(facts: PlanFacts | None, *, configuration: str | None = No
                 reason, message = "PLAN_PROJECT_MISMATCH", (f"The plan {facts.name} revision {facts.revision} binds "
                                                             "another Project than the one checked: its findings do not "
                                                             "describe this design.")
-            out.append(Measurement(metric.metric_id, whole, MISSING_INPUT, reason=reason, message=message,
+            out.append(Measurement(metric_id, whole, MISSING_INPUT, reason=reason, message=message,
                                    details={**base, "project_hash": facts.project_hash,
                                             "source_project_hash": facts.source_project_hash, "findings": findings}))
             continue
         rows = [tally for tally in group.values() if tally.counted or tally.open]
         if not rows:
             notes = [f for tally in group.values() for f in tally.notes]
-            out.append(_Tally(whole, notes=notes).measurement(metric.metric_id, what, base))
+            out.append(_Tally(whole, notes=notes).measurement(metric_id, what, base))
             continue
         for tally in sorted(rows, key=lambda t: t.subject.sort_key()):
-            out.append(tally.measurement(metric.metric_id, what, base))
+            out.append(tally.measurement(metric_id, what, base))
     return out
 
 

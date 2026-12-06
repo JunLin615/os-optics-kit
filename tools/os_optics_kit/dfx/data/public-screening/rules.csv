@@ -5,6 +5,7 @@ DFA.PLAN_ADJUSTMENT,DFA,plan_adjustment_count,<=,true,Plan adjustments delivered
 DFA.PLAN_BEAM_CLEARANCE,DFA,plan_beam_clearance_count,<=,true,Plan hardware clear of the beam,
 DFA.PLAN_BOARD,DFA,plan_board_placement_count,<=,true,Plan parts placed on the board,
 DFA.PLAN_COLLISION,DFA,plan_collision_count,<=,true,Plan parts do not collide,
+DFA.PLAN_ERRORS,DFA,plan_error_finding_count,<=,true,No plan findings of severity ERROR,
 DFA.PLAN_INTERFACE,DFA,plan_interface_mismatch_count,<=,true,Plan interfaces fit,
 DFA.PLAN_MISSING_DATA,DFA,plan_missing_data_count,<=,true,Plan mechanical data complete,
 DFA.PLAN_OBLIQUE_UNVERIFIED,DFA,plan_oblique_clearance_unverified_count,<=,true,Plan oblique clearances verified,

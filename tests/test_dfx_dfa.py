@@ -44,7 +44,7 @@ class MetricDeclarationTests(unittest.TestCase):
     def test_metrics_are_dfa_counts_with_unique_ids(self):
         ids = [m.metric_id for m in dfa.METRICS]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 4 + len(dfa.PLAN_METRICS))
+        self.assertEqual(len(ids), 4 + len(dfa.PLAN_METRICS) + 1)  # + plan_error_finding_count
         for metric in dfa.METRICS:
             self.assertEqual(metric.family, "DFA")
             self.assertEqual(metric.unit, "count")
@@ -223,16 +223,25 @@ class SolidReportTests(unittest.TestCase):
 # --------------------------------------------------------------------------------------------- plan findings (pure)
 
 class PlanMeasurementTests(unittest.TestCase):
+    def test_error_count_follows_severity_only(self):
+        findings = [fa.finding("PART_OVERHANGS_BREADBOARD", ["brd-1"], severity="WARNING"),
+                    fa.finding("PLACEMENT_BELOW_BOARD", ["brd-1", "cmp-3"]),
+                    fa.finding("A_FUTURE_ERROR", ["cmp-3"]),
+                    fa.finding("ATTACHMENT_NOT_EVALUATED", ["cmp-3"], severity="UNKNOWN")]
+        out = [m for m in dfa.plan_measurements(fa.plan_facts(findings)) if m.metric_id == dfa.PLAN_ERROR_METRIC]
+        self.assertEqual(sorted((m.subject.subject_id, m.state, m.value) for m in out),
+                         [("plan:r0002/brd-1+cmp-3", dm.EXACT, Decimal(1)), ("plan:r0002/cmp-3", dm.EXACT, Decimal(1))])
+
     def test_no_plan_placeholders(self):
         out = dfa.plan_measurements(None)
-        self.assertEqual([m.metric_id for m in out], [m.metric_id for m in dfa.PLAN_METRICS])
+        self.assertEqual([m.metric_id for m in out], [m.metric_id for m in dfa.PLAN_METRICS] + [dfa.PLAN_ERROR_METRIC])
         for m in out:
             self.assertEqual((m.state, m.reason), (dm.MISSING_INPUT, "NO_ASSEMBLY_PLAN"))
             self.assertEqual((m.subject.kind, m.subject.subject_id), (dm.PLAN, "plan"))
 
     def test_clean_plan_is_zero_on_the_revision(self):
         out = dfa.plan_measurements(fa.plan_facts([]))
-        self.assertEqual(len(out), len(dfa.PLAN_METRICS))
+        self.assertEqual(len(out), len(dfa.PLAN_METRICS) + 1)
         for m in out:
             self.assertEqual((m.state, m.value), (dm.EXACT, Decimal(0)))
             self.assertEqual((m.subject.kind, m.subject.subject_id), (dm.PLAN, "plan:r0002"))
@@ -266,11 +275,16 @@ class PlanMeasurementTests(unittest.TestCase):
             with self.subTest(code=code, rule=rule):
                 details = {} if rule is None else {"rule": rule}
                 out = dfa.plan_measurements(fa.plan_facts([fa.finding(code, ["mnt-1", "opt-1"], **details)]))
-                found = [m for m in out if m.subject.subject_id == "plan:r0002/mnt-1+opt-1"]
+                found = [m for m in out if m.subject.subject_id == "plan:r0002/mnt-1+opt-1"
+                         and m.metric_id != dfa.PLAN_ERROR_METRIC]
                 self.assertEqual([m.metric_id for m in found], [metric_id])
+                errors = [m for m in out if m.metric_id == dfa.PLAN_ERROR_METRIC]
+                # fa.finding is severity ERROR by default: the error count names the same items, whatever the code
+                self.assertEqual([(m.subject.subject_id, m.value) for m in errors],
+                                 [("plan:r0002/mnt-1+opt-1", Decimal(1))])
                 self.assertEqual(found[0].state, state)
                 self.assertEqual(found[0].upper if state == dm.BOUNDED else found[0].value, Decimal(1))
-                others = [m for m in out if m.metric_id != metric_id]
+                others = [m for m in out if m.metric_id not in (metric_id, dfa.PLAN_ERROR_METRIC)]
                 self.assertTrue(all(m.value == 0 and m.subject.kind == dm.PLAN for m in others))
 
     def test_open_findings_widen_the_count(self):
@@ -336,7 +350,7 @@ class PlanMeasurementTests(unittest.TestCase):
         findings = [fa.finding("PART_INTERFERENCE", ["mnt-1", "opt-1"])]
         for matches, reason in ((False, "PLAN_PROJECT_MISMATCH"), (None, "PLAN_PROJECT_NOT_COMPARED")):
             out = dfa.plan_measurements(fa.plan_facts(findings, matches=matches))
-            self.assertEqual(len(out), len(dfa.PLAN_METRICS))
+            self.assertEqual(len(out), len(dfa.PLAN_METRICS) + 1)
             for m in out:
                 self.assertEqual((m.state, m.reason, m.subject.subject_id), (dm.MISSING_INPUT, reason, "plan:r0002"))
             (collision,) = plan_rows(out, "plan_collision_count")
@@ -455,7 +469,8 @@ class PlanLoadingTests(unittest.TestCase):
         self.assertEqual(board.subject.element_id, "L2")
         self.assertEqual(board.details["findings"][0]["code"], "PLACEMENT_BELOW_BOARD")
         self.assertEqual(board.details["findings"][0]["severity"], "ERROR")
-        others = [m for m in out if m.metric_id.startswith("plan_") and m.metric_id != "plan_board_placement_count"]
+        others = [m for m in out if m.metric_id.startswith("plan_")
+                  and m.metric_id not in ("plan_board_placement_count", dfa.PLAN_ERROR_METRIC)]
         self.assertTrue(all(m.state == dm.EXACT and m.value == 0 for m in others))
 
     def test_explicit_revision_and_refusals(self):

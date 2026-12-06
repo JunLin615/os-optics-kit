@@ -18,6 +18,7 @@ This file is generated from the CSV tables beside it (`os-optics-kit dfx profile
 | DFA.PLAN_BEAM_CLEARANCE | DFA | plan_beam_clearance_count | <= | true | Plan hardware clear of the beam |  |
 | DFA.PLAN_BOARD | DFA | plan_board_placement_count | <= | true | Plan parts placed on the board |  |
 | DFA.PLAN_COLLISION | DFA | plan_collision_count | <= | true | Plan parts do not collide |  |
+| DFA.PLAN_ERRORS | DFA | plan_error_finding_count | <= | true | No plan findings of severity ERROR |  |
 | DFA.PLAN_INTERFACE | DFA | plan_interface_mismatch_count | <= | true | Plan interfaces fit |  |
 | DFA.PLAN_MISSING_DATA | DFA | plan_missing_data_count | <= | true | Plan mechanical data complete |  |
 | DFA.PLAN_OBLIQUE_UNVERIFIED | DFA | plan_oblique_clearance_unverified_count | <= | true | Plan oblique clearances verified |  |
@@ -63,6 +64,7 @@ This file is generated from the CSV tables beside it (`os-optics-kit dfx profile
 | DFA.PLAN_BEAM_CLEARANCE.ZERO | DFA.PLAN_BEAM_CLEARANCE |  |  |  |  |  | 0 | count | ADVISORY | DERIVED_SCREENING | S-OS-OPTICS-CHECKS | Zero findings is the screening target. Beam clearance and clipping findings of the assembly plan. The Engine's own check stays the authority. |  |
 | DFA.PLAN_BOARD.ZERO | DFA.PLAN_BOARD |  |  |  |  |  | 0 | count | ADVISORY | DERIVED_SCREENING | S-OS-OPTICS-CHECKS | Zero findings is the screening target. Layout and breadboard placement findings. The Engine's own check stays the authority. |  |
 | DFA.PLAN_COLLISION.ZERO | DFA.PLAN_COLLISION |  |  |  |  |  | 0 | count | ADVISORY | DERIVED_SCREENING | S-OS-OPTICS-CHECKS | Zero findings is the screening target. Collision and interference findings of the assembly plan (MINOR_OVERLAP is a WARNING, the rest ERRORs). The Engine's own check stays the authority. |  |
+| DFA.PLAN_ERRORS.ZERO | DFA.PLAN_ERRORS |  |  |  |  |  | 0 | count | HARD | DERIVED_SCREENING | S-OS-OPTICS-CHECKS | Zero findings is the screening target. The Engine reports these findings as errors (any code); the category rows say what they concern. The Engine's own check stays the authority. |  |
 | DFA.PLAN_INTERFACE.ZERO | DFA.PLAN_INTERFACE |  |  |  |  |  | 0 | count | ADVISORY | DERIVED_SCREENING | S-OS-OPTICS-CHECKS | Zero findings is the screening target. Interface (fit) findings of the assembly plan; their Engine severities are in details. The Engine's own check stays the authority. |  |
 | DFA.PLAN_MISSING_DATA.ZERO | DFA.PLAN_MISSING_DATA |  |  |  |  |  | 0 | count | MANUAL | DERIVED_SCREENING | S-OS-OPTICS-CHECKS | Zero findings is the screening target. A check could not run for missing facts: the result is unknown, not a defect. The Engine's own check stays the authority. |  |
 | DFA.PLAN_OBLIQUE_UNVERIFIED.ZERO | DFA.PLAN_OBLIQUE_UNVERIFIED |  |  |  |  |  | 0 | count | MANUAL | DERIVED_SCREENING | S-OS-OPTICS-CHECKS | Zero findings is the screening target. A clearance that rests on assumed bore facts needs a person to confirm it. The Engine's own check stays the authority. |  |
