@@ -11,9 +11,8 @@ kind: tool
 
 ## When to use
 
-- Can the design be made, assembled or its surface form tested (DFM, DFA, DFT, 可制造性): `dfx check P.json`.
-- Before `cad export` or a quote request: requested tolerances (`--requirements`, `--spec`) against typical
-  capabilities.
+- Can the design be made, assembled or its form tested (DFM, DFA, DFT, 可制造性): `dfx check P.json`.
+- Before `cad export`: requested tolerances (`--requirements`, `--spec`) against typical capabilities.
 - Your own or a supplier's limits: `--overlay`; editing profiles: `tools/dfx/profile.md`.
 
 ## When not to use
@@ -27,9 +26,8 @@ kind: tool
 - `--family dfm,dfa,dft|all` (default all); `--rule ID`, `--skip ID`, `--lens ID`; `--plan DIR` (DFA plan findings).
 - `--requirements REQ.json` (`os-optics-kit.dfx-requirements`: CT, outline, form PV/RMS, slope error, radius
   tolerance per part and surface); `--spec SPEC.json` (`cad export`). Fringe and ISO texts are carried, never read.
-  A slope error is a peak value over `window_mm`; the bundled limits hold over 1 mm, so another window or none is
-  NOT_EVALUATED. State `form.definition` `IRREGULARITY` (power removed) or `TOTAL`: the bundled form grades compare
-  only IRREGULARITY over at most the clear aperture. The bundled tolerance rows hold for round parts only.
+  A limit compares only a request of its definition; the bundled ones: slope error over `window_mm` 1, form with
+  `form.definition` `IRREGULARITY` (not `TOTAL`) within the clear aperture, round parts. Else NOT_EVALUATED.
 - `--profile NAME|FILE|DIR` (default `public-screening`), `--overlay FILE|DIR` (repeatable), `--process ID` (forced
   on every measurement; default by shape: spheres and planes CONVENTIONAL_POLISHING, aspheres CNC_ASPHERE).
 - `--out DIR` (default `./dfx`), `--overwrite`, `--fail-on none|warning|unknown|fail`.
@@ -42,8 +40,7 @@ kind: tool
   `L1/S1@CLEAR`), `metric.value`/`state`, `limit` (id, value, policy, sources), `outcome`, `status`, `reason`,
   `message`; `coverage.rules[]`: `state`, `disabled_subjects` (no row).
 - Outcome (status): PASS; ADVISORY (WARNING); MANUAL_REVIEW (UNKNOWN); FAIL; NOT_EVALUATED (UNKNOWN, or
-  OUT_OF_MODEL_SCOPE) with a reason (`NO_LIMIT_IN_SCOPE`, `NO_QUALIFIED_UNCERTAINTY`, `NO_ASSEMBLY_PLAN`,
-  `BOUNDARY_UNRESOLVED`, ...); NOT_APPLICABLE. Nothing missing is PASS; unselected families are in coverage only.
+  OUT_OF_MODEL_SCOPE) with a `reason` (`NO_LIMIT_IN_SCOPE`, ...); NOT_APPLICABLE. Nothing missing is PASS; unselected families are in coverage only.
 - Exit 0 whenever a report is written, 1 only through `--fail-on`, 4 refused (`{"error"}` on stderr).
 
 ## Minimal example
@@ -55,14 +52,13 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 
 ## Limits
 
-- `public-screening`: published typical capabilities and stated assumptions, not supplier approved, no expanded
-  uncertainty; DISABLED rows (no public source) give no row. Report the profile id, version and status.
+- `public-screening`: published typical capabilities, not supplier approved, no expanded uncertainty. Report its
+  id, version and status.
 - DFM surfaces: PLANE, SPHERE, CONIC, EVEN_ASPHERE; cylinders, toroids, Zernike and thin lenses are
   OUT_OF_MODEL_SCOPE; no chamfer model. Surface and thickness facts are certified: EXACT, or BOUNDED (a limit
   inside is not decided).
 - DFA: body overlap, light-path contact and a plan's Engine ERROR findings (`DFA.PLAN_ERRORS`) are HARD.
-- DFT method counts are geometric feasibility of one real setup; T/(2U) needs an overlay U whose `applies_to` or
-  `subjects` cover the surface.
+- DFT counts: geometric feasibility of one real setup; T/(2U) needs an overlay U bound by `applies_to`/`subjects`.
 - Guide: `docs/en/dfx.md` in the kit repository.
 
 ## Version

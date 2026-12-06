@@ -90,8 +90,8 @@
       "pages": [
         "tools/dfx/profile.md"
       ],
-      "tokens": 861,
-      "sha256": "63e53478b95d43dc5b89edd9eab1a54ead1f62186131cd3c96f10806024fec39"
+      "tokens": 899,
+      "sha256": "1cea737b28a0352557117203fb9e5c1725da5cb1fd87f9443a3aceba1f58d4ff"
     },
     {
       "name": "edit",
@@ -454,13 +454,13 @@
     },
     {
       "path": "tools/dfx.md",
-      "sha256": "63e53478b95d43dc5b89edd9eab1a54ead1f62186131cd3c96f10806024fec39",
-      "tokens": 861
+      "sha256": "1cea737b28a0352557117203fb9e5c1725da5cb1fd87f9443a3aceba1f58d4ff",
+      "tokens": 899
     },
     {
       "path": "tools/dfx/profile.md",
-      "sha256": "61f1c4c209af1450009ba99b530a028c63f33c677b6c3b5860d38c058f23b88d",
-      "tokens": 698
+      "sha256": "db7ffca6c42007880f58d6e7533fa57ab0b9b7bb4232bb6e941ee03f7b9bd794",
+      "tokens": 899
     },
     {
       "path": "tools/edit.md",
