@@ -1,4 +1,4 @@
-# CAD 导入
+# CAD 导入与导出
 
 [os-optics-kit](../../README.zh-CN.md) · [English](../en/cad.md) · 简体中文
 
@@ -132,6 +132,132 @@ os-optics project run bench-mount.json --out-dir run
   `measured_deviation_mm`、`max_chord_deviation_mm` 和说明。
 - `probe`、`compute_budget`（机械件的平面片数超过引擎默认追迹上限时会提高）和 `check`：引擎对写出 Project 的
   检查结果。
+
+## 导出透镜零件
+
+`cad export` 方向相反：它取 Project 中的透镜元件，写出加工厂据以报价和加工的文件。对每个选中的玻璃元件，它写出名义
+透镜的 STEP 实体，以及一份标注尺寸和公差的图纸（两种格式：用于打印的 PDF 和用于编辑的 DXF），另加 `export.json`：
+
+```bash
+os-optics-kit cad export design.json --lens L1 --lens UNIT/L4 --out parts --spec spec.json
+```
+
+第一个参数是 Project 文件或已保存的运行目录（读取其 `project.json`）；对有多个配置的 Project，用
+`--configuration ID` 选定一个配置。
+
+### 选择透镜
+
+`--lens` 接受元件 ID，可重复给出，也可用逗号分隔：
+
+| ID | 选中 |
+| --- | --- |
+| `L1` | 一个组件的透镜 |
+| `UNIT/L4` | 复合单元的一个成员（阵列单元 ID，如 `UNIT/LA_0_1`，选中其阵列成员） |
+| `D1`、有多个玻璃间隔的 `UNIT/L4` | 胶合组的每片玻璃，各为一个零件：沿光线方向依次为 `D1:G1`、`D1:G2`…… |
+| `D1:G2` | 胶合组中的一片玻璃 |
+| `UNIT` | 该单元的所有透镜成员 |
+
+Project 中没有的 ID 会使请求被拒绝（`ELEMENT_NOT_FOUND`，并列出已有的透镜 ID），不写出任何文件。不是透镜的元件
+（光阑、反射镜、棱镜），或导出无法表示其几何的元件，按其 ID 报告为 `UNSUPPORTED` 并给出问题，不为它写文件；其他
+元件照常导出：
+
+| 问题 | 元件 |
+| --- | --- |
+| `THIN_LENS_HAS_NO_BODY` | 理想或查表薄透镜：没有曲面和厚度 |
+| `SURFACE_SHAPE_UNSUPPORTED` | Zernike、XY 多项式、双锥面或环面曲面 |
+| `CLEAR_APERTURE_UNSUPPORTED` | 异形、带孔或偏心的通光孔径 |
+| `SURFACE_NOT_TRANSMITTING` | 反射面（曼金镜） |
+| `MATERIAL_UNSUPPORTED` | 梯度折射率或双折射介质 |
+| `OWN_EDGE_UNSUPPORTED`、`EDGE_SHAPE_UNSUPPORTED` | 旋转对称曲面上的矩形自身边缘、柱面上的圆形自身边缘 |
+| `GLASS_BODY_INVALID`、`SURFACES_INTERSECT`、`PROFILE_UNDEFINED_INSIDE_OUTLINE` | 不是有效实体的玻璃体 |
+| `SURFACE_APPROXIMATION_EXCEEDS_LIMIT` | STEP 的 B 样条无法在 `--max-deviation` 内表示的非球面 |
+| `STEP_CHECK_FAILED` | 回读结果与 Project 不一致的 STEP 文件（不应出现；请报告） |
+| `DRAWING_DOES_NOT_FIT` | 文字（过长的注释或数值）无法在一张 A3 图纸上清晰排版的图纸；`details.layout` 列出放不下的内容 |
+| `DIMENSION_NOT_EXACT` | 名义值不是模型精确值的带公差标注（不应出现；请报告） |
+
+### 制造规格
+
+Project 给出名义几何、玻璃、通光孔径和膜层的光学性能，但不给出任何公差、面形、表面质量、倒角或零件号，导出也
+从不臆造这些值。它们来自 `--spec`，一个 JSON 文件：
+
+```json
+{
+  "schema": "os-optics-kit.lens-spec",
+  "schema_version": 1,
+  "defaults": {
+    "revision": "A",
+    "centre_thickness_tolerance": 0.05,
+    "outline_tolerance": {"plus": 0, "minus": 0.05},
+    "centering": "4/ 3'",
+    "material": {"stress_birefringence": "0/ 20", "bubbles": "1/ 3×0.16", "inhomogeneity": "2/ 1;1"},
+    "surfaces": {"*": {"form": "3/ 3(1)", "imperfections": "5/ 3×0.16", "radius_tolerance": {"percent": 0.2},
+                       "chamfer": {"width_mm": 0.3, "angle_deg": 45, "width_tolerance_mm": 0.1}}}
+  },
+  "parts": {
+    "L1": {"part_number": "OSK-1001", "title": "Biconvex lens f 50", "material": {"designation": "N-BK7 (SCHOTT)"},
+           "surfaces": {"S1": {"coating": "AR 400-700 nm, Ravg < 0.5%"}, "S2": {"coating": "AR 400-700 nm, Ravg < 0.5%"}}},
+    "D1:G1": {"part_number": "OSK-1002-1", "centre_thickness_tolerance": {"plus": 0.1, "minus": 0.02}}
+  }
+}
+```
+
+`parts` 以精确的元件 ID 为键（每项一片玻璃）；`defaults` 适用于每个零件，`surfaces: {"*": ...}` 适用于每个曲面
+（`"*"` 中的半径公差跳过平面，`"*"` 中的膜层跳过胶合面）。零件自身的值优先于其 `"*"`，再优先于 `defaults`；
+`null` 表示“未规定”，并屏蔽默认值。
+
+| 字段 | 含义 |
+| --- | --- |
+| `part_number`、`revision`、`title` | 标题栏；零件号也用作文件名（默认：元件 ID，其中 `/` 和 `:` 换成 `-`） |
+| `material` | 牌号文本，或 `{designation, stress_birefringence (0/), bubbles (1/), inhomogeneity (2/)}` |
+| `outline_tolerance`、`centre_thickness_tolerance` | 一个数（± mm）或 `{"plus": , "minus": }`（mm）；矩形的公差适用于两个宽度 |
+| `centering` | ISO 10110-6 的 `4/` 文本 |
+| `surfaces.S1` …… | 每个曲面（Project 的曲面 ID）：`radius_tolerance`（`{"mm"}`、`{"plus","minus"}` 或 `{"percent"}`）、`form`（`3/`）、`imperfections`（`5/`）、`laser_damage`（`6/`）、`coating`、`chamfer`（`{"width_mm","angle_deg","width_tolerance_mm"}` 或 `"none"`）、`roughness` |
+| `notes` | 打印在注释中的文本 |
+
+ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）。文本只能使用图纸能打印的字符：Windows-1252、希腊字母
+和 Symbol 字体的符号（`Ø ± ° × µ λ ≤ ≥` 都可以）。未知字段、类型错误、负公差、使零件下极限为零或负值的公差
+（`5 ±6`、`R 50 ±60`）或零件没有的曲面会使请求被拒绝（`SPEC_INVALID`，并指出字段）；不对应任何透镜元件
+或指向整个胶合组的键为 `SPEC_PART_UNKNOWN`。
+
+生产图纸需要：外形和中心厚度公差、`4/` 定心，以及每个曲面的 `3/` 面形、`5/` 表面疵病、曲面的半径公差，和 Project
+镀膜的曲面上的膜层。其他内容在规定时打印，未规定时打印为 `-`；不隐含任何一般公差。缺少必需值的零件是**报价草图**：
+状态为 `QUOTATION_DRAFT`，图纸带水印、标题栏状态 `QUOTATION DRAFT - NOT FOR PRODUCTION` 和列出缺失字段的
+“Missing production data”框，`export.json` 中的 `specification.missing` 列出这些字段。不给 `--spec` 时每个零件都
+是草图，这正是索取初步报价的方式。
+
+### 写出的内容
+
+- `<零件号>.step`：以毫米为单位的名义实体，位于零件坐标系（+Z 沿元件模型轴从 S1 指向末面，S1 顶点在原点；Project 可能将其反向安装），产品名为零件号，材料为
+  该玻璃。平面、球面、圆柱面、纯二次曲面（以旋转或扫掠的精确圆锥曲线表示）和锥面是精确的；非球面是与精确矢高相差
+  不超过 `--max-deviation`（默认 0.0001 mm）的 B 样条，在 `geometry.approximations` 中给出所测得的最大偏差。曲面在
+  外形之内的自身边缘到外缘之间是平环，与引擎的建模一致。实体中不含倒角（倒角在图纸上）。每个文件在保留前都会回读：
+  一个有效的封闭实体，其中心厚度、外形、体积和曲面与 Project 比对（`geometry.step_check`）。
+- `<零件号>.pdf` 和 `.dxf`：同一张按 ISO 比例绘制的 A3 图纸：截面（XZ，柱面或矩形零件另加 YZ），带光轴和剖面线；外形
+  直径或宽度和中心厚度及其公差，各通光孔径 `Øe`，作为参考尺寸的自身边缘直径和边缘厚度，半径标注（`R 50 ±0.2% CX`），
+  倒角标注；ISO 10110 表（左曲面、材料、右曲面），每个非球面一张 ISO 10110-12 表，注释和标题栏（零件号、元件、材料、
+  比例、单位、状态、Project 及其 SHA-256、版本）。Project 给出的每个尺寸都打印其精确值，从不舍入：中心厚度、外形直径
+  或宽度（恰为给定半宽的两倍）、半径、通光孔径和自身边缘。因此带公差尺寸的极限就是围绕 STEP 实体名义值的规定极限：
+  5.000049 mm 厚、公差 `±0.00001` 打印为 `5.000049 ±0.00001`，绝不会是 `5 ±0.00001`。只有计算得到的参考尺寸边缘厚度
+  四舍五入到 4 位小数。名义值不是模型精确值的带公差标注不会被绘出（元件为 `UNSUPPORTED`，`DIMENSION_NOT_EXACT`）。
+  表格单元格中的公差在其 `/` 之后换行，绝不在数字中间断开。文字无法清晰排版的图纸为 `DRAWING_DOES_NOT_FIT`，其
+  `details.layout` 列出放不下的内容：互相重叠的文字、比所在表格单元格更宽的数字，或视图所需尺寸与图纸空闲区域的对比。
+  DXF 中零件在模型空间按真实尺寸绘制，带有测量该几何的真正 DIMENSION 实体。每个实体都带有与 PDF 相同的文字，并放在
+  PDF 上的同一位置，因此重新生成尺寸的 CAD 程序无法舍入其名义值。精度和公差记录为覆盖值，零件周围的图纸按绘图比例
+  缩放。
+- `export.json`：每个元件的 `status`、`files`（文件名、SHA-256、大小）、`geometry`、`drawing.callouts`（特征、文本、
+  数值、模型的精确 `nominal`（计算得到的边缘厚度为 null）、公差及其给出的 `limits_mm`）、`specification`（缺失字段及
+  每个值的来源）和 `problems`。
+
+| 状态 | 退出码 |
+| --- | --- |
+| `EXPORTED`：每个选中元件都按生产图导出 | 0 |
+| `QUOTATION_DRAFT`：全部导出，部分为草图 | 2 |
+| `INCOMPLETE`：部分元件为 `UNSUPPORTED` | 2 |
+| `NOTHING_EXPORTED`：没有元件能够导出 | 2 |
+| 被拒绝（未知 ID、无效规格、两个零件同名文件的 `PART_FILE_CONFLICT`、`OUTPUT_EXISTS`） | 4 |
+
+相同的 Project 和规格得到逐字节相同的文件。`--overwrite` 替换 `--out` 中先前导出的 `.step`、`.pdf`、`.dxf` 和
+`export.json`，从不替换输入。
 
 ## 与光学处方核对
 
