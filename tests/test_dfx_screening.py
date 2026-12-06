@@ -11,8 +11,10 @@ import unittest
 
 from tests import dfx_fixtures_dft as fx
 from tests.dfx_fixtures_dft import SPEC, parse, spec_document
-from tests.workflow_fixtures import TempDir, requires_engine
+from tests.workflow_fixtures import TempDir, invoke, requires_engine
 
+from os_optics_kit import dfx_tool
+from os_optics_kit import workflow_common as wc
 from os_optics_kit.cad import lens_model as lm
 from os_optics_kit.dfx import evaluate as ev, metrics, model, profile as pf, requirements as rq, screening
 
@@ -249,6 +251,168 @@ class SlopeErrorWindow(unittest.TestCase):
         self.assertEqual((one["outcome"], one["limit"]["limit_id"]), ("PASS", "SCR.SLOPE_ERR.PRECISION.CNC"))
         unstated = slope_rows({"value": "0.36", "unit": "um/mm"}, profile)["SCR.SLOPE_ERR.PRECISION"]
         self.assertEqual(unstated["reason"], pf.SCOPE_ATTRIBUTE_UNKNOWN)
+
+
+def user_overlay(*limits: dict) -> dict:
+    """A USER_DEFINED overlay of the bundled profile holding ``limits`` (rows citing the source ``U-SHOP``)."""
+
+    return {"schema": "os-optics-kit.dfx-profile", "schema_version": 1, "kind": "OVERLAY",
+            "profile_id": "shop", "profile_version": "1", "status": pf.USER_DEFINED,
+            "sources": [{"source_id": "U-SHOP", "title": "Shop statement", "publisher": "Shop",
+                         "evidence_type": "USER_DECLARATION"}],
+            "limits": [dict({"unit": "um/mm", "value": "0.3", "policy": "ADVISORY", "basis": "USER_DEFINED",
+                             "source_refs": ["U-SHOP"]}, **row) for row in limits]}
+
+
+def build_or_problems(*limits: dict) -> tuple[pf.EffectiveProfile | None, list[tuple[str, str]]]:
+    """The bundled profile with an overlay of ``limits``, or the (code, path) of every refusal problem."""
+
+    try:
+        return pf.build([pf.bundled_layer("public-screening"), pf.Layer(user_overlay(*limits), "shop", "sha")]), []
+    except wc.WorkflowError as exc:
+        assert exc.code == "PROFILE_INVALID", exc.code
+        return None, [(p["code"], p["path"]) for p in exc.details["problems"]]
+
+
+SCR_RULES = tuple(f"SCR.{key}.{grade}" for key in ("CT_TOL", "OD_TOL", "RADIUS_TOL", "FORM_PV", "SLOPE_ERR")
+                  for grade in ("PRECISION", "TIGHTEST"))
+
+
+def scr_rows(part: lm.LensPart, part_requirements: dict, profile=None) -> dict[tuple[str, str], dict]:
+    """The bundled profile's (or ``profile``'s) screening rows of ``part`` (element id L1), by (rule, subject)."""
+
+    doc = parse(fx.requirements({"L1": part_requirements}))
+    body = ev.evaluate(measure([part], doc), profile or pf.load(), ev.Selection(families=("DFM",), rules=SCR_RULES))
+    return {(row["rule_id"], row["subject"]["id"]): row for row in body["rows"]}
+
+
+def form_request(pv_um: str = "0.7", definition: str | None = "IRREGULARITY", domain: str | None = None) -> dict:
+    form: dict = {"pv": {"value": pv_um, "unit": "um"}}
+    if definition is not None:
+        form["definition"] = definition
+    if domain is not None:
+        form["test_domain"] = {"diameter_mm": domain}
+    return {"surfaces": {"S1": {"form": form}}}
+
+
+class LimitDefinitions(unittest.TestCase):
+    """A limit row is compared only with a request of the definition its source states: the slope-error window, what
+    a form PV covers (power excluded or included), the test domain, a round part. An absent or other definition gives
+    NOT_EVALUATED with the reason, or the profile is refused, never a PASS."""
+
+    WINDOWLESS = (
+        {"limit_id": "U.NOWIN", "rule_id": "SCR.SLOPE_ERR.PRECISION", "scope": {"process": "CNC_ASPHERE"}},
+        {"limit_id": "U.NOWIN4", "rule_id": "SCR.SLOPE_ERR.PRECISION",
+         "scope": {"process": "CNC_ASPHERE", "outline_diameter_mm": "[10,200]", "element_shape": "ROUND",
+                   "surface_shape": "PLANE|SPHERE|CONIC|EVEN_ASPHERE"}},
+        # the bundled 1 mm row redefined with its window cell dropped
+        {"limit_id": "SCR.SLOPE_ERR.PRECISION.CNC", "rule_id": "SCR.SLOPE_ERR.PRECISION", "value": "0.35",
+         "scope": {"process": "CNC_ASPHERE", "outline_diameter_mm": "[10,200]"}},
+        {"limit_id": "U.NOWIN.T", "rule_id": "SCR.SLOPE_ERR.TIGHTEST", "scope": {}},
+    )
+
+    def test_window_less_slope_row_never_passes(self):
+        for row in self.WINDOWLESS:
+            profile, problems = build_or_problems(row)
+            self.assertIsNone(profile, row["limit_id"])
+            self.assertIn(("DEFINITION_NOT_STATED", f"limits[{row['limit_id']}].scope.slope_window_mm"), problems,
+                          row["limit_id"])
+        # a window range is not one window: slope errors cannot be scaled between windows
+        for window in ("[1,)", "[0.5,2]", "(0,100]"):
+            row = {"limit_id": "U.RANGE", "rule_id": "SCR.SLOPE_ERR.PRECISION",
+                   "scope": {"process": "CNC_ASPHERE", "slope_window_mm": window}}
+            self.assertEqual(build_or_problems(row)[1],
+                             [("DEFINITION_NOT_SINGLE", "limits[U.RANGE].scope.slope_window_mm")], window)
+        # a DISABLED row states no limit, so it needs no window
+        profile, problems = build_or_problems({"limit_id": "U.OFF", "rule_id": "SCR.SLOPE_ERR.PRECISION",
+                                               "scope": {"process": "CNC_ASPHERE", "material": "N-BK7"},
+                                               "policy": "DISABLED"})
+        self.assertEqual(problems, [])
+        self.assertIsNotNone(profile)
+
+    def test_window_less_slope_row_is_refused_by_the_command(self):
+        with TempDir() as tmp:
+            overlay = fx.write_json(tmp, "shop.json", user_overlay(self.WINDOWLESS[0]))
+            code, _, err = invoke(dfx_tool.main, ["profile", "validate", str(overlay)])
+            error = json.loads(err.strip().splitlines()[-1])["error"]
+            self.assertEqual((code, error["code"]), (4, "PROFILE_INVALID"))
+            self.assertEqual([(p["code"], p["path"]) for p in error["problems"]],
+                             [("DEFINITION_NOT_STATED", "limits[U.NOWIN].scope.slope_window_mm")])
+            for window in ("100", None):
+                slope = {"value": "0.36", "unit": "um/mm"} if window is None else \
+                    {"value": "0.36", "unit": "um/mm", "window_mm": window}
+                request = fx.write_json(tmp, "req.json", fx.requirements({"L1": {"surfaces": {"S1": {
+                    "slope_error": slope}}}}))
+                code, report, err = invoke(dfx_tool.main, ["check", str(tmp / "missing-project.json"),
+                                                           "--requirements", str(request), "--overlay", str(overlay),
+                                                           "--family", "dfm", "--out", str(tmp / "out")])
+                self.assertEqual((code, json.loads(err.strip().splitlines()[-1])["error"]["code"]),
+                                 (4, "PROFILE_INVALID"), window)
+                self.assertIsNone(report)
+                self.assertFalse((tmp / "out").exists())
+
+    def test_form_row_states_what_its_pv_covers(self):
+        row = {"limit_id": "U.FORM", "rule_id": "SCR.FORM_PV.PRECISION", "value": "500", "unit": "nm",
+               "scope": {"process": "CNC_ASPHERE"}}
+        self.assertEqual(build_or_problems(row)[1],
+                         [("DEFINITION_NOT_STATED", "limits[U.FORM].scope.form_definition")])
+        both = dict(row, scope={"process": "CNC_ASPHERE", "form_definition": "IRREGULARITY|TOTAL",
+                                "material": "N-BK7"})
+        profile, problems = build_or_problems(both)
+        self.assertEqual(problems, [])
+        rows = scr_rows(fx.conic_example(), form_request("0.6", "TOTAL"), profile)
+        self.assertEqual(rows[("SCR.FORM_PV.PRECISION", "L1/S1")]["limit"]["limit_id"], "U.FORM")
+
+    def test_form_pv_definition(self):
+        # Optimax and SCHOTT grades are irregularity (power excluded): only an irregularity request is compared.
+        for part, pv in ((fx.sphere_part(outline_radius="20", clear="18"), "0.2"), (fx.conic_example(), "0.7")):
+            irregularity = scr_rows(part, form_request(pv, "IRREGULARITY"))
+            self.assertEqual(irregularity[("SCR.FORM_PV.PRECISION", "L1/S1")]["outcome"], "PASS")
+            self.assertEqual(irregularity[("SCR.FORM_PV.PRECISION", "L1/S1")]["metric"]["context"]
+                             ["form_definition"], "IRREGULARITY")
+            total = scr_rows(part, form_request(pv, "TOTAL"))
+            unstated = scr_rows(part, form_request(pv, None))
+            for rule_id in ("SCR.FORM_PV.PRECISION", "SCR.FORM_PV.TIGHTEST"):
+                self.assertEqual((total[(rule_id, "L1/S1")]["outcome"], total[(rule_id, "L1/S1")]["reason"]),
+                                 ("NOT_EVALUATED", pf.NO_LIMIT_IN_SCOPE), rule_id)
+                row = unstated[(rule_id, "L1/S1")]
+                self.assertEqual((row["outcome"], row["reason"]), ("NOT_EVALUATED", pf.SCOPE_ATTRIBUTE_UNKNOWN))
+                self.assertIn("form_definition", row["message"])
+                self.assertIsNone(row["limit"])
+
+    def test_rectangular_part_finds_no_round_lens_limit(self):
+        request = {"centre_thickness_tolerance_mm": "0.05", "outline_tolerance_mm": {"plus": "0", "minus": "0.025"},
+                   "surfaces": {"S1": {"radius_tolerance": {"percent": "0.1"},
+                                       "form": {"pv": {"value": "0.2", "unit": "um"},
+                                                "definition": "IRREGULARITY"}}}}
+        front = fx.surface("S1", lm.FRONT, 0.0, radius="150", clear=fx.rectangle("18", "13"))
+        back = fx.surface("S2", lm.BACK, 6.0, clear=fx.rectangle("18", "13"))
+        rectangle = fx.part(front=front, back=back, ct="6", shape=fx.rectangle("20", "15"))
+        round_part = fx.sphere_part(radius="150", outline_radius="20", clear="18", ct="6")
+        rect_rows, round_rows = scr_rows(rectangle, request), scr_rows(round_part, request)
+        for key in ("CT_TOL", "OD_TOL", "RADIUS_TOL", "FORM_PV"):
+            for grade in ("PRECISION", "TIGHTEST"):
+                subject = "L1" if key in ("CT_TOL", "OD_TOL") else "L1/S1"
+                row = rect_rows[(f"SCR.{key}.{grade}", subject)]
+                self.assertEqual((row["outcome"], row["reason"]), ("NOT_EVALUATED", pf.NO_LIMIT_IN_SCOPE),
+                                 (key, grade))
+                self.assertEqual(row["metric"]["context"]["element_shape"], "RECTANGULAR")
+                # the same request on a round part is still screened
+                self.assertNotEqual(round_rows[(f"SCR.{key}.{grade}", subject)]["outcome"], "NOT_EVALUATED",
+                                    (key, grade))
+        self.assertEqual(round_rows[("SCR.OD_TOL.PRECISION", "L1")]["outcome"], "PASS")
+
+    def test_form_test_domain_beyond_the_clear_aperture(self):
+        part = fx.conic_example()  # clear aperture Ø36, outline Ø40
+        for domain in ("39", "45", "36.001"):
+            for rule_id in ("SCR.FORM_PV.PRECISION", "SCR.FORM_PV.TIGHTEST"):
+                row = scr_rows(part, form_request("0.07", domain=domain))[(rule_id, "L1/S1")]
+                self.assertEqual((row["outcome"], row["reason"]), ("NOT_EVALUATED", pf.NO_LIMIT_IN_SCOPE), domain)
+                self.assertEqual(row["metric"]["context"]["domain"], "MACHINED")
+        for domain in ("36", "30", None):
+            rows = scr_rows(part, form_request("0.07", domain=domain))
+            self.assertEqual(rows[("SCR.FORM_PV.PRECISION", "L1/S1")]["outcome"], "ADVISORY", domain)
+            self.assertEqual(rows[("SCR.FORM_PV.TIGHTEST", "L1/S1")]["outcome"], "PASS", domain)
 
 
 @requires_engine

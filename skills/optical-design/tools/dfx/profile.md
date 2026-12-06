@@ -25,12 +25,17 @@ os-optics-kit dfx profile import my-profile --out mine.json
 ## Limit rows
 
 - Columns: `limit_id`, `rule_id`, scope (`process`, `surface_shape`, `surface_form`, `domain`, `material`,
-  `characteristic`, `element_shape` as `A|B`; `outline_diameter_mm`, `clear_diameter_mm`, `test_diameter_mm`,
-  `slope_window_mm` as intervals `[a,b)`, an open end empty: `[25,)`, one value `[1,1]`), `value`, `unit`,
-  `policy`, `basis`, `source_refs`, `assumption`, `note`. An empty scope cell constrains nothing.
-- `slope_window_mm`: the window a slope-error limit holds for (requirements `window_mm`). Windows are not
-  comparable: a request over another window, or with none, finds no limit (NOT_EVALUATED). Add a row for the
-  window you need, from a source that states it.
+  `characteristic`, `element_shape`, `form_definition` as `A|B`; `outline_diameter_mm`, `clear_diameter_mm`,
+  `test_diameter_mm`, `slope_window_mm` as intervals `[a,b)`, an open end empty: `[25,)`, one value `[1,1]`),
+  `value`, `unit`, `policy`, `basis`, `source_refs`, `assumption`, `note`. An empty scope cell constrains nothing.
+- Defining scope (`dfx metrics`: `defining_scope`): a row that is not DISABLED states it, or the profile is refused
+  (exit 4, the row's path). `slope_window_mm`: the one window a slope-error limit holds for, as `[w,w]`
+  (`DEFINITION_NOT_STATED` without it, `DEFINITION_NOT_SINGLE` for a range); windows cannot be scaled to each other.
+  `form_definition`: what a form-PV limit covers, `IRREGULARITY` (power removed), `TOTAL` or both. A request over
+  another window or definition, or stating none, finds no limit (NOT_EVALUATED). Add a row for the one you need,
+  from a source that states it.
+- The bundled `SCR.*` rows are scoped `element_shape` ROUND (round-lens sources) and the form rows `domain` CLEAR (a
+  test domain larger than the clear aperture finds no limit).
 - The most specific row whose scope the measurement meets applies; none: NOT_EVALUATED `NO_LIMIT_IN_SCOPE`. A row
   at least as specific that needs an attribute the measurement lacks: NOT_EVALUATED `SCOPE_ATTRIBUTE_UNKNOWN`.
   Overlapping rows equally specific are refused (`AMBIGUOUS_OVERLAP`).

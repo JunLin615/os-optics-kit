@@ -178,11 +178,12 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 {
   "schema": "os-optics-kit.dfx-requirements",
   "schema_version": 1,
-  "defaults": {"surfaces": {"*": {"form": {"pv": {"value": "0.5", "unit": "um"}}}}},
+  "defaults": {"surfaces": {"*": {"form": {"pv": {"value": "0.5", "unit": "um"}, "definition": "IRREGULARITY"}}}},
   "parts": {
     "L1": {"centre_thickness_tolerance_mm": "0.05",
            "outline_tolerance_mm": {"plus": "0", "minus": "0.05"},
-           "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "test_domain": {"diameter_mm": "36"}},
+           "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "definition": "TOTAL",
+                                        "test_domain": {"diameter_mm": "36"}},
                                "slope_error": {"value": "1", "unit": "um/mm", "window_mm": "1"},
                                "radius_tolerance": {"percent": "0.1"}},
                         "*": {"form": {"text": "3/ 2(0.5)"}}}}
@@ -190,11 +191,17 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 }
 ```
 
-- 数字可以是 JSON 数字或十进制文本，按精确值读取。单位必须写明：面形 PV 和 RMS 用 `nm`、`um`、`mm`，斜率误差用
-  `um/mm` 或 `nm/mm`。半径公差为 `{"percent": x}` 或 `{"mm": x}`。
+- 数字可以是 JSON 数字或十进制文本，按精确值读取：须为 0，或绝对值在 1e-12 到 1e12（不含）之间（否则为
+  `BAD_NUMBER`）。单位必须写明：面形 PV 和 RMS 用 `nm`、`um`、`mm`，斜率误差用 `um/mm` 或 `nm/mm`。半径公差为
+  `{"percent": x}` 或 `{"mm": x}`。
 - `parts` 以玻璃元件的确切 ID 为键。曲面字段依次取自零件的该曲面条目、零件的 `"*"`、defaults 的 `"*"`；`null`
   表示“无要求”，并屏蔽下层的值。
-- `test_domain` 默认为通光口径，或为 `{"diameter_mm": x}`。
+- `form.definition` 写明 PV 包含什么：`IRREGULARITY`（去除光焦度后的偏差，如 ISO 10110-5 的不规则度）或 `TOTAL`
+  （相对名义面形的全部偏差，含光焦度）。公开的面形等级是不规则度等级，因此内置面形行只比较 `IRREGULARITY` 要求。
+  `TOTAL` 要求为 `NOT_EVALUATED` `NO_LIMIT_IN_SCOPE`；未写 `definition` 的要求为 `NOT_EVALUATED`
+  `SCOPE_ATTRIBUTE_UNKNOWN`。
+- `test_domain` 默认为通光口径，或为 `{"diameter_mm": x}`。内置面形等级对应通光口径：检测域大于该面的通光口径时
+  找不到限值（`NOT_EVALUATED`）。
 - `slope_error` 是评价窗口 `window_mm` 内的峰值斜率误差（例如 1 mm 窗口内 1 µm/mm）。不同窗口下的斜率误差不能相互
   比较，因此限值只在它写明的窗口上适用（范围属性 `slope_window_mm`）。内置限值对应 1 mm 窗口：其他窗口的要求，或未写
   `window_mm` 的要求，结果为 `NOT_EVALUATED`（`NO_LIMIT_IN_SCOPE` 或 `SCOPE_ATTRIBUTE_UNKNOWN`），不会是 `PASS`。
@@ -209,6 +216,9 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 `public-screening` 2026.12.1 是基于公开数据的筛查，未经供应商认可。每个限值都是公开的典型能力、公开的仪器量程或
 明示的筛查假设，并附出处；推导出的行（`DERIVED_SCREENING`）写明它依据的假设。它不含扩展不确定度，因此在你补充之前
 `T / (2U)` 规则为 `NOT_EVALUATED`。标为 `DISABLED` 的行是没有公开来源的范围，它们不产生行，只出现在覆盖记录中。
+
+筛查行（`SCR.*`：中心厚度、外径、半径、面形和斜率误差公差）的范围限定为 `element_shape` `ROUND`：所引出处列出的
+都是圆形透镜。矩形元件的要求为 `NOT_EVALUATED` `NO_LIMIT_IN_SCOPE`，直到你依据适用于矩形零件的出处添加限值行。
 
 限值按工艺划定范围。`PLANE` 和 `SPHERE` 默认使用 `CONVENTIONAL_POLISHING`，`CONIC` 和 `EVEN_ASPHERE` 默认使用
 `CNC_ASPHERE`；`MRF_FINISHING`、`PRECISION_GLASS_MOLDING` 和 `ASPHERE_POLISH_IN` 只能通过 `--process` 使用，它对
@@ -249,8 +259,14 @@ UTF-8；列表项用 `|` 分隔；空单元格表示无值）。`methods.csv` �
   `[1,1]`；空值不作约束）、`value`、`unit`、`policy`、`basis`、`source_refs`、`assumption`、`note`。测量满足其范围的行中最具体的
   一行生效。若有同样或更具体的行依赖测量缺少的属性，该行为 `NOT_EVALUATED` `SCOPE_ATTRIBUTE_UNKNOWN`，不会退回
   到更一般的限值。非 `DISABLED` 的行必须引用已声明的出处。
-- 斜率误差限值行在 `slope_window_mm` 中写明其数值对应的窗口（内置行为 `[1,1]`）。要筛查其他窗口的要求，请依据写明
-  该窗口的出处添加一行，例如 `process` 为 `CNC_ASPHERE`、`slope_window_mm` 为 `[100,100]`。
+- 有些范围属性是限值含义的一部分（`dfx metrics` 中的 `defining_scope`）。非 `DISABLED` 的行必须写明它们，否则档案
+  被拒绝，并指出该行的路径（退出码 4）：
+  - 斜率误差限值行在 `slope_window_mm` 中以 `[w,w]` 写明其数值对应的唯一窗口（内置行为 `[1,1]`）。缺少它的行被拒绝为
+    `DEFINITION_NOT_STATED`，`[1,)` 这样的范围被拒绝为 `DEFINITION_NOT_SINGLE`：不同窗口下的斜率误差不能相互换算。
+    要筛查其他窗口的要求，请依据写明该窗口的出处添加一行，例如 `process` 为 `CNC_ASPHERE`、`slope_window_mm` 为
+    `[100,100]`。
+  - 面形 PV 限值行写明 `form_definition`：`IRREGULARITY`、`TOTAL`，或在出处的数值对两者都成立时写
+    `IRREGULARITY|TOTAL`。
 - `policy`：`HARD`（不满足即 `FAIL`）、`ADVISORY`（`ADVISORY`）、`MANUAL`（`MANUAL_REVIEW`）、`DISABLED`（不评估，
   列入覆盖记录）。
 
@@ -258,7 +274,7 @@ UTF-8；列表项用 `|` 分隔；空单元格表示无值）。`methods.csv` �
 
 `docs/examples/dfx/` 中有一个 N-BK7 平凸二次非球面透镜（`project.json`：R 50 mm，二次曲面常数 −0.1，中心厚度
 6 mm，通光口径 Ø36 mm，外径 Ø40 mm）、它的要求（`requirements.json`：中心厚度 ±0.05 mm，外径 +0/−0.025 mm，S1 面形
-0.7 µm PV），以及一个用户覆盖档案（`user-uncertainty.json`），为非接触扫描轮廓仪方法（LUPHOScan 类）给出用户认定的
+0.7 µm PV 不规则度），以及一个用户覆盖档案（`user-uncertainty.json`），为非接触扫描轮廓仪方法（LUPHOScan 类）给出用户认定的
 扩展不确定度 U = 100 nm，k = 2，并写明它适用于检测直径不超过 Ø40 mm 的二次曲面和偶次非球面（`applies_to`）。
 
 ```bash

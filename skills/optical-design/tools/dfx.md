@@ -28,7 +28,8 @@ kind: tool
 - `--requirements REQ.json` (`os-optics-kit.dfx-requirements`: CT, outline, form PV/RMS, slope error, radius
   tolerance per part and surface); `--spec SPEC.json` (`cad export`). Fringe and ISO texts are carried, never read.
   A slope error is a peak value over `window_mm`; the bundled limits hold over 1 mm, so another window or none is
-  NOT_EVALUATED.
+  NOT_EVALUATED. State `form.definition` `IRREGULARITY` (power removed) or `TOTAL`: the bundled form grades compare
+  only IRREGULARITY over at most the clear aperture. The bundled tolerance rows hold for round parts only.
 - `--profile NAME|FILE|DIR` (default `public-screening`), `--overlay FILE|DIR` (repeatable), `--process ID` (forced
   on every measurement; default by shape: spheres and planes CONVENTIONAL_POLISHING, aspheres CNC_ASPHERE).
 - `--out DIR` (default `./dfx`), `--overwrite`, `--fail-on none|warning|unknown|fail`.

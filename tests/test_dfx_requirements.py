@@ -101,6 +101,37 @@ class LoadTests(unittest.TestCase):
                 codes = [p["code"] for p in problems(document)]
                 self.assertTrue(codes and set(codes) <= {"BAD_TYPE", "MISSING_FIELD"}, codes)
 
+    def test_numbers_out_of_range_are_refused(self):
+        # A number is read exactly; one with a huge exponent would be written out in full in every report.
+        for text in ("1e999999", "1E+12", "1e-13", "-1e999999"):
+            with self.subTest(text=text):
+                slope = {"value": "0.36", "unit": "um/mm", "window_mm": text}
+                found = problems(fx.requirements({"L1": {"surfaces": {"S1": {"slope_error": slope}}}}))
+                self.assertEqual([(p["code"], p["path"]) for p in found][:1],
+                                 [("BAD_NUMBER", "parts.L1.surfaces.S1.slope_error.window_mm")])
+        for text in ("1e11", "999999999999", "1e-12", "0.000001"):
+            with self.subTest(text=text):
+                doc = parse(fx.requirements({"L1": {"centre_thickness_tolerance_mm": text}}))
+                self.assertEqual(doc.parts["L1"]["centre_thickness_tolerance_mm"]["plus"], Decimal(text))
+        found = problems(fx.requirements({"L1": {"outline_tolerance_mm": {"plus": "0", "minus": "1e999999"}}}))
+        self.assertEqual([(p["code"], p["path"]) for p in found],
+                         [("BAD_NUMBER", "parts.L1.outline_tolerance_mm.minus")])
+
+    def test_form_definition(self):
+        for definition in ("IRREGULARITY", "TOTAL"):
+            doc = parse(fx.requirements({"L1": {"surfaces": {"S1": {"form": {
+                "pv": {"value": "0.5", "unit": "um"}, "definition": definition}}}}}))
+            form = rq.for_parts([fx.sphere_part()], doc)["L1"].surface("S1").form
+            self.assertEqual(form.definition, definition)
+            self.assertEqual(form.as_dict()["definition"], definition)
+        doc = parse(fx.requirements({"L1": {"surfaces": {"S1": {"form": {"pv": {"value": "0.5", "unit": "um"}}}}}}))
+        self.assertIsNone(rq.for_parts([fx.sphere_part()], doc)["L1"].surface("S1").form.definition)
+        for bad in ("POWER", "irregularity", 1):
+            found = problems(fx.requirements({"L1": {"surfaces": {"S1": {"form": {
+                "pv": {"value": "0.5", "unit": "um"}, "definition": bad}}}}}))
+            self.assertEqual([(p["code"], p["path"]) for p in found],
+                             [("BAD_DEFINITION", "parts.L1.surfaces.S1.form.definition")], bad)
+
     def test_unreadable_files(self):
         self.assertEqual(refusal(b'{"schema": NaN}').code, "REQUIREMENTS_UNREADABLE")
         self.assertEqual(refusal(b'{"a": 1, "a": 2}').code, "REQUIREMENTS_UNREADABLE")

@@ -28,6 +28,7 @@ def catalog() -> dict[str, MetricDef]:
                 raise AssertionError(f"metric {metric.metric_id}: unknown family or subject")
             metric.dimension  # noqa: B018 - asserts a known unit
             unknown = [a for a in metric.context if a not in SCOPE_ATTRIBUTES]
+            unknown += [a for a in metric.defining_scope if a not in metric.context]
             if unknown:
                 raise AssertionError(f"metric {metric.metric_id}: unknown context attributes {unknown}")
             metrics[metric.metric_id] = metric

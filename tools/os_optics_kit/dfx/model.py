@@ -198,6 +198,7 @@ SCOPE_ATTRIBUTES: dict[str, str] = {
     "outline_diameter_mm": "number",  # an element's outline diameter (a rectangle: its diagonal)
     "clear_diameter_mm": "number",    # the larger clear-aperture diameter of the element's two surfaces / the surface's
     "test_diameter_mm": "number",     # DFT: the diameter of the required test domain
+    "form_definition": "enum",        # IRREGULARITY | TOTAL: what a requested form PV covers (power excluded or not)
     "slope_window_mm": "number",      # the evaluation window of a requested slope error (requirements window_mm)
 }
 
@@ -208,6 +209,20 @@ SURFACE_FORMS = ("CONVEX", "CONCAVE", "PLANO", "MIXED")
 DOMAINS = ("CLEAR", "MACHINED")
 CHARACTERISTICS = ("SURFACE_FORM",)
 ELEMENT_SHAPES = ("ROUND", "RECTANGULAR")
+#: What a requested surface form PV covers (requirements ``form.definition``): ``IRREGULARITY`` the deviation left
+#: after the power (the best-fit radius change) is removed, as the irregularity of ISO 10110-5 and of supplier tables;
+#: ``TOTAL`` the whole deviation from the nominal surface, power included.
+FORM_DEFINITIONS = ("IRREGULARITY", "TOTAL")
+#: Numbers the checker reads from a requirements file or a limit row: ``0`` or a magnitude in
+#: ``[1e-NUMBER_EXPONENT_LIMIT, 1e+NUMBER_EXPONENT_LIMIT)``, so that a report never expands a number such as
+#: ``1e999999`` into a million digits.
+NUMBER_EXPONENT_LIMIT = 12
+
+
+def within_number_limit(number: Decimal) -> bool:
+    """Whether a finite ``number`` is 0 or its magnitude is in ``[1e-12, 1e12)`` (``NUMBER_EXPONENT_LIMIT``)."""
+
+    return number == 0 or -NUMBER_EXPONENT_LIMIT <= number.adjusted() < NUMBER_EXPONENT_LIMIT
 
 
 @dataclass(frozen=True)
@@ -215,7 +230,10 @@ class MetricDef:
     """One metric the checker can measure. ``metric_id`` is stable (rules refer to it); ``unit`` is the canonical unit
     its values are in (a limit may use any unit of the same ``dimension``); ``definition`` says exactly what is
     measured, including the convention (reference sphere, domain, sign) and the numerical method; ``subject`` the
-    subject kind; ``context`` the scope attributes its measurements supply."""
+    subject kind; ``context`` the scope attributes its measurements supply. ``defining_scope``: the context attributes
+    that are part of the quantity's definition (a slope error's window, what a form PV covers): every limit row of the
+    metric that is not DISABLED must state them, a number attribute as one value ``[w,w]`` (``profile`` refuses it
+    otherwise), so a limit is never compared with a request of another definition."""
 
     metric_id: str
     family: str
@@ -225,6 +243,7 @@ class MetricDef:
     definition: str
     context: tuple[str, ...] = ()
     conventions: tuple[tuple[str, str], ...] = ()
+    defining_scope: tuple[str, ...] = ()
 
     @property
     def dimension(self) -> str:
@@ -235,7 +254,8 @@ class MetricDef:
     def as_dict(self) -> dict[str, Any]:
         return {"metric_id": self.metric_id, "family": self.family, "subject": self.subject, "unit": self.unit,
                 "dimension": self.dimension, "title": self.title, "definition": self.definition,
-                "context": list(self.context), "conventions": dict(self.conventions)}
+                "context": list(self.context), "conventions": dict(self.conventions),
+                "defining_scope": list(self.defining_scope)}
 
 
 @dataclass(frozen=True)

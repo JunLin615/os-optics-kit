@@ -15,7 +15,8 @@
       "pv": {
        "value": "0.7",
        "unit": "um"
-      }
+      },
+      "definition": "IRREGULARITY"
      }
     }
    }
