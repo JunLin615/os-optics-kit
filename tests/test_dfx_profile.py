@@ -204,6 +204,14 @@ class Validation(fx.CatalogPatched):
         self.assertEqual([p.path for p in found], ["methods[M-FIZ].configurations[TS-1].envelope.departure_reference"])
         self.assertEqual(codes(with_configurations(dict(good, envelope={"max_departure_um": "5"}),
                                                    departure_reference="UNSTATED")), set())
+        # an R-number band: the lower bound may not exceed the upper one, in the combination with the method's
+        band = dict(good, envelope={"min_r_number": "3.33", "max_r_number": "19.95"})
+        self.assertEqual(codes(with_configurations(band)), set())
+        found = problems_of(with_configurations(dict(good, envelope={"max_r_number": "0.5"})), "BAD_ENVELOPE")
+        self.assertEqual([p.path for p in found], ["methods[M-FIZ].configurations[TS-1].envelope.max_r_number"])
+        self.assertEqual(codes(with_configurations(good, max_r_number="1")), {"BAD_ENVELOPE"}, "1.5 above 1")
+        self.assertEqual(codes(with_configurations(band, min_test_diameter_mm="20", max_test_diameter_mm="10")),
+                         {"BAD_ENVELOPE"})
         normalized = pf.normalize(with_configurations(good))
         self.assertEqual(normalized["methods"][0]["configurations"], [good])
         self.assertNotIn("configurations", pf.normalize(with_configurations())["methods"][0])

@@ -142,16 +142,22 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 
 ### DFT：曲面面形检测
 
-对每个曲面在其面形检测域上，用档案中每种检测方法的包络（形状、面型、检测直径、斜率、偏离量、偏离斜率、拐点、
-矢高深度——域内最大与最小矢高之差）检查：`FEASIBLE`、`INFEASIBLE` 或 `UNDETERMINED`。两个计数表示几何可行性而非精度：标准面测方法
+对每个曲面在其面形检测域上，用档案中每种检测方法的包络（形状、面型、检测直径、R 数 |R| / D、斜率、偏离量、偏离斜率、
+拐点、矢高深度——域内最大与最小矢高之差）检查：`FEASIBLE`、`INFEASIBLE` 或 `UNDETERMINED`。两个计数表示几何可行性而非精度：标准面测方法
 （`form_test_methods_standard_count`）和包括 CGH 零位补偿等专用工装在内的面测方法（`form_test_methods_any_count`）；
 存在未定的方法时计数为区间。比值 `T / (2U)`（`form_test_uncertainty_ratio`）比较所要求的面形 PV 公差 T 与某方法
 经过认定的扩展不确定度 U（依据为 `USER_QUALIFIED`、`CALIBRATION_REPORT` 或 `SUPPLIER_STATED`）；公开的精度、噪声
 或重复性数字从不用作 U。
 
 - **一次一种配置。** 方法可以列出 `configurations`，即它所代表的实际配置（例如每个标准球镜一种）。配置的包络键
-  替换方法的同名键。只有当某一种配置同时满足全部条件时方法才是 `FEASIBLE`；所有配置都不满足时为 `INFEASIBLE`；
-  否则为 `UNDETERMINED`。该行的明细写出使方法可行的那种配置，并列出每种配置的结论。
+  替换方法的同名键，但 `requires` 是合并（两者的并集）。只有当某一种配置同时满足全部条件时方法才是 `FEASIBLE`；
+  所有配置都不满足时为 `INFEASIBLE`；否则为 `UNDETERMINED`。该行的明细列出每种配置的结论；有多种配置可行时，
+  写出能覆盖检测域的最慢锥角那一种（`min_r_number` 最大）。
+- **标准球镜。** 在 `public-screening` 中，每个 4 英寸标准球镜覆盖一段 R 数：从其锥角（`min_r_number`）到锥角的
+  6 倍（`max_r_number`），在此范围内 6 倍变焦仍能得到满幅干涉图。凸面还要求 `|R|` 不超过球镜的工作距离。检测直径
+  由零件半径处的锥角限定，而不是由光束直径限定。R 数 11 到 50（Zygo 的会聚/发散镜范围）为 `UNDETERMINED`；大于
+  50 需要定制球镜，方法为 `INFEASIBLE`。基于球镜的拼接测量对曲面为 `UNDETERMINED`，直到供应商写明所用球镜；平面
+  零件不受影响。
 - **偏离量的参考球。** 检查器按 `VERTEX_AND_RIM` 球计算偏离量。含偏离量限值的包络须写明其来源所用的球
   （`departure_reference`）：
   - `VERTEX_AND_RIM`：与检查器相同，直接比较；

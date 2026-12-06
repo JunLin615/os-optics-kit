@@ -102,6 +102,16 @@ class PredicateTests(unittest.TestCase):
         self.assertCheck(check(sphere, requires=["min_r_number"]), "UNKNOWN")
         self.assertCheck(check(sphere, min_r_number="0.75"), "PASS", "1.3888888888888889")
 
+    def test_largest_r_number(self):
+        """max_r_number: a cone far faster than the surface fills too little of the pupil."""
+
+        sphere = fx.facts(shape="SPHERE", departure=None, departure_slope=None)
+        self.assertCheck(check(sphere, "50", max_r_number="20", vertex_radius_mm=Decimal(1000)), "PASS", "20")
+        self.assertCheck(check(sphere, "50", max_r_number="19.99", vertex_radius_mm=Decimal(1000)), "FAIL")
+        plane = fx.facts(shape="PLANE", form="PLANO", vertex_radius=None, departure=None, departure_slope=None)
+        self.assertCheck(check(plane, max_r_number="1000"), "FAIL", "infinite")
+        self.assertCheck(check(sphere, requires=["max_r_number"]), "UNKNOWN")
+
     def test_convex_and_absolute_radius(self):
         f = fx.facts(shape="SPHERE")
         self.assertCheck(check(f, max_convex_radius_mm="100", vertex_radius_mm=Decimal(50), convex=True), "PASS")
@@ -502,6 +512,7 @@ class ConfigurationTests(unittest.TestCase):
         envelope = {c["configuration_id"]: c for c in bundled_method("FIZEAU_NULL_SPHERE")["configurations"]}[
             candidate["configuration_id"]]["envelope"]
         self.assertLessEqual(Decimal(envelope["min_r_number"]), Decimal(radius) / Decimal(diameter))
+        self.assertGreaterEqual(Decimal(envelope["max_r_number"]), Decimal(radius) / Decimal(diameter))
         if convex:
             self.assertGreaterEqual(Decimal(envelope["max_convex_radius_mm"]), Decimal(radius))
 
@@ -542,6 +553,69 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(dft.check_method(method(ok, requires=["max_sag_mm"]), f, Decimal(36))["verdict"],
                          "UNDETERMINED")
 
+    def test_reported_configuration_is_the_slowest_feasible_cone(self):
+        """Of several FEASIBLE configurations the report names the one with the largest min_r_number (the sphere
+        whose cone is closest to the surface's R-number); ties and configurations without one keep profile order."""
+
+        f = fx.facts(shape="SPHERE", departure=None, departure_slope=None)  # R 50 over a 36 mm domain: R/# 1.39
+
+        def chosen(*envelopes: dict) -> str:
+            m = fx.method("M")
+            m["configurations"] = [{"configuration_id": f"C{i}", "title": f"C{i}", "envelope": e}
+                                   for i, e in enumerate(envelopes)]
+            candidate = dft.check_method(m, f, Decimal(36))
+            self.assertEqual(candidate["checks_of"], candidate["configuration_id"])
+            return candidate["configuration_id"]
+
+        self.assertEqual(chosen({"min_r_number": "0.75"}, {"min_r_number": "1.0"}, {"min_r_number": "1.5"}), "C1")
+        self.assertEqual(chosen({"min_r_number": "1.0"}, {"min_r_number": "0.75"}), "C0")
+        self.assertEqual(chosen({}, {"min_r_number": "0.5"}), "C1")
+        self.assertEqual(chosen({"min_r_number": "1"}, {"min_r_number": "1.0"}), "C0")
+
+    def test_long_radius_is_beyond_every_stock_sphere(self):
+        """A concave R 100 m or R 3 m over D 50 mm fills a tiny part of every stock sphere's pupil, beyond the 6X zoom
+        (Zygo): no stock configuration is FEASIBLE. Zygo's converger/diverger band (R/# 11-50) is undetermined."""
+
+        for radius in ("100000", "3000"):
+            candidate = self.sphere(radius, "50", "CONCAVE")
+            self.assertEqual(candidate["verdict"], "INFEASIBLE", radius)
+            for configuration in candidate["configurations"]:
+                results = {c["predicate"]: c["result"] for c in configuration["checks"]}
+                self.assertEqual(results["max_r_number"], "FAIL", (radius, configuration["configuration_id"]))
+        slow = self.sphere("1250", "50", "CONCAVE")
+        self.assertEqual(slow["verdict"], "UNDETERMINED")
+        self.assertIsNone(slow["configuration_id"])
+
+    def test_long_radius_gives_no_ratio(self):
+        """The V2 repro: a qualified sphere U on the bundled Fizeau method gave T/(2U) 8.33 for a concave R 100 m."""
+
+        method = dict(bundled_method("FIZEAU_NULL_SPHERE"),
+                      expanded_uncertainty=fx.qualified_u("30", applies_to={"surface_shape": "SPHERE",
+                                                                             "test_diameter_mm": "[0,102]"}))
+        part = fx.part(front=fx.surface("S1", lm.FRONT, 0.0, radius="-100000", clear="25"),
+                       back=fx.surface("S2", lm.BACK, 5.0, clear="25"), outline_radius="27")
+        ratio = by_key(run([part], {"S1": form("0.5", "um")}, [method]))[("form_test_uncertainty_ratio",
+                                                                           "L1/S1@CLEAR")]
+        self.assertEqual((ratio.state, ratio.value), ("MISSING_INPUT", None))
+        self.assertEqual(ratio.reason, "NO_FEASIBLE_METHOD")
+
+    def test_cone_and_working_distance_bound_the_test_diameter(self):
+        """The cone at the part's radius bounds the aperture, not the 102 mm beam: a concave part beyond focus can be
+        larger than the beam. The F/3.3 cone is beam-limited (EFL / 102 mm), slower than its nominal f-number; the
+        4 inch F/2.4 sphere covers convex R 250 over 100 mm."""
+
+        self.assert_covered_by_its_configuration(self.sphere("500", "120", "CONCAVE"), "500", "120", False)
+        self.assert_covered_by_its_configuration(self.sphere("250", "100", "CONVEX"), "250", "100", True)
+        self.assertNotEqual(self.sphere("336", "101.8", "CONVEX")["verdict"], "FEASIBLE")
+
+    def test_reported_sphere_is_the_slowest_that_covers(self):
+        candidate = self.sphere("200", "50", "CONCAVE")
+        envelopes = {c["configuration_id"]: c["envelope"] for c in bundled_method("FIZEAU_NULL_SPHERE")["configurations"]}
+        feasible = [c["configuration_id"] for c in candidate["configurations"] if c["verdict"] == "FEASIBLE"]
+        self.assertGreater(len(feasible), 1)
+        slowest = max(Decimal(envelopes[c]["min_r_number"]) for c in feasible)
+        self.assertEqual(Decimal(envelopes[candidate["configuration_id"]]["min_r_number"]), slowest)
+
     def test_optimax_box_is_at_best_undetermined(self):
         """The non-null box (departure from an unstated sphere, bound depending on diameter) decides no asphere."""
 
@@ -552,6 +626,34 @@ class ConfigurationTests(unittest.TestCase):
         departure = {c["predicate"]: c["result"] for c in candidate["checks"]}
         self.assertEqual((departure["max_departure_um"], departure["max_departure_slope_um_per_mm"]),
                          ("UNKNOWN", "UNKNOWN"))
+
+
+class StitchingTests(unittest.TestCase):
+    """Sphere-based subaperture stitching: each subaperture of a curved part needs a transmission sphere, and no
+    source states the sphere set."""
+
+    def check(self, radius: str | None, diameter: str, form_: str) -> dict:
+        method = bundled_method("STITCH_SUBAPERTURE_MILD")
+        if radius is None:
+            facts = fx.facts(shape="PLANE", form="PLANO", vertex_radius=None, departure=None, departure_slope=None,
+                             slope=0.0, sag=0.0, radius=float(diameter) / 2)
+            return dft.check_method(method, facts, Decimal(diameter), radius_known=True)
+        return dft.check_method(method, sphere_facts(float(radius), float(diameter), form_), Decimal(diameter),
+                                vertex_radius_mm=Decimal(radius), convex=form_ == "CONVEX", radius_known=True)
+
+    def test_curved_parts_are_not_feasible_without_a_sphere_set(self):
+        for radius, diameter, form_ in (("5000", "150", "CONVEX"), ("80", "100", "CONVEX"),
+                                        ("100000", "50", "CONCAVE"), ("100.5", "200", "CONVEX")):
+            with self.subTest(radius=radius, diameter=diameter, form=form_):
+                candidate = self.check(radius, diameter, form_)
+                self.assertEqual(candidate["verdict"], "UNDETERMINED")
+                self.assertIn("UNKNOWN", {c["result"] for c in candidate["checks"]})
+
+    def test_flat_parts_stay_feasible(self):
+        candidate = self.check(None, "150", "PLANO")
+        self.assertEqual(candidate["verdict"], "FEASIBLE")
+        self.assertIsNotNone(candidate["configuration_id"])
+        self.assertEqual(self.check(None, "250", "PLANO")["verdict"], "INFEASIBLE")
 
 
 class ApplicabilityTests(unittest.TestCase):

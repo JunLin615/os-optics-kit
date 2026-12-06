@@ -66,7 +66,7 @@ ENVELOPE_FORMS = ("CONVEX", "CONCAVE", "PLANO", "MIXED")
 DEPARTURE_REFERENCES = ("VERTEX_AND_RIM", "MINIMAX_SPHERE", "UNSTATED")
 #: Envelope keys of a DFT method (SPEC §6), in table-column order.
 ENVELOPE_KEYS = ("shapes", "forms", "max_test_diameter_mm", "min_test_diameter_mm", "min_r_number",
-                 "max_convex_radius_mm", "max_abs_radius_mm", "max_slope_deg", "max_departure_um",
+                 "max_r_number", "max_convex_radius_mm", "max_abs_radius_mm", "max_slope_deg", "max_departure_um",
                  "max_departure_slope_um_per_mm", "departure_reference", "inflection_allowed", "max_sag_mm",
                  "requires")
 ENVELOPE_LISTS = {"shapes": SURFACE_SHAPES, "forms": ENVELOPE_FORMS}
@@ -76,6 +76,8 @@ ENVELOPE_NUMBERS = tuple(k for k in ENVELOPE_KEYS if k not in ENVELOPE_LISTS and
                          and k not in ENVELOPE_ENUMS and k != "requires")
 #: The envelope keys a ``requires`` may name (the predicates).
 ENVELOPE_PREDICATES = tuple(k for k in ENVELOPE_KEYS if k not in ENVELOPE_ENUMS and k != "requires")
+#: (lower, upper) envelope keys of one quantity: an envelope whose lower bound exceeds its upper bound is refused.
+ENVELOPE_RANGES = (("min_test_diameter_mm", "max_test_diameter_mm"), ("min_r_number", "max_r_number"))
 #: Departure predicates: an envelope that states one states its ``departure_reference``.
 DEPARTURE_KEYS = ("max_departure_um", "max_departure_slope_um_per_mm")
 #: Known tokens of the enum scope attributes the checker produces (``process`` and ``material`` are open).
@@ -513,6 +515,16 @@ def _check_departure_reference(p: _Problems, envelope: Any, path: str, what: str
               f"{', '.join(DEPARTURE_REFERENCES)}; UNSTATED when the source does not say)")
 
 
+def _check_ranges(p: _Problems, envelope: Any, path: str, what: str) -> None:
+    if not isinstance(envelope, dict):
+        return
+    for low_key, high_key in ENVELOPE_RANGES:
+        low, high = parse_decimal(envelope.get(low_key)), parse_decimal(envelope.get(high_key))
+        if low is not None and high is not None and low > high:
+            p.add("BAD_ENVELOPE", f"{path}.{high_key}", f"{what} states {low_key} {envelope.get(low_key)} above "
+                  f"{high_key} {envelope.get(high_key)}: no surface can meet both")
+
+
 def configuration_path(path: str, configuration: Any, index: int) -> str:
     ident = configuration.get("configuration_id") if isinstance(configuration, dict) else None
     if isinstance(ident, str) and ID_PATTERN.fullmatch(ident):
@@ -546,8 +558,10 @@ def _check_configurations(p: _Problems, entry: Mapping[str, Any], path: str) -> 
         envelope = configuration.get("envelope")
         _check_envelope(p, envelope, f"{where}.envelope")
         if isinstance(envelope, dict):
-            _check_departure_reference(p, combined_envelope(method_envelope, envelope), f"{where}.envelope",
-                                       "the configuration's envelope (with the method's)")
+            combined = combined_envelope(method_envelope, envelope)
+            _check_departure_reference(p, combined, f"{where}.envelope", "the configuration's envelope (with the "
+                                       "method's)")
+            _check_ranges(p, combined, f"{where}.envelope", "the configuration's envelope (with the method's)")
         _id_list(p, configuration, "source_refs", where)
         _text(p, configuration, "note", where, required=False)
 
@@ -607,6 +621,7 @@ def _check_method(p: _Problems, entry: dict, path: str) -> None:
     _bool(p, entry, "dedicated_tooling", path)
     _check_envelope(p, entry.get("envelope"), f"{path}.envelope")
     _check_departure_reference(p, entry.get("envelope"), f"{path}.envelope", "the method's envelope")
+    _check_ranges(p, entry.get("envelope"), f"{path}.envelope", "the method's envelope")
     _check_configurations(p, entry, path)
     specs = entry.get("published_specs")
     if specs is not None:

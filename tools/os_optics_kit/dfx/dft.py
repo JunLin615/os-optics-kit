@@ -11,6 +11,7 @@ capability profile whose ``characteristics`` include ``SURFACE_FORM`` is checked
 ``max_test_diameter_mm``            test-domain diameter <= value
 ``min_test_diameter_mm``            test-domain diameter >= value
 ``min_r_number``                    |R_vertex| / test-domain diameter >= value (a plane: infinite, passes)
+``max_r_number``                    |R_vertex| / test-domain diameter <= value (a plane: infinite, fails)
 ``max_convex_radius_mm``            a surface convex at its vertex has |R_vertex| <= value (others pass)
 ``max_abs_radius_mm``               |R_vertex| <= value (a plane: infinite, fails)
 ``max_slope_deg``                   largest surface-normal angle over the test domain <= value
@@ -33,8 +34,11 @@ fails when its proven part exceeds 0 and passes only when its upper bound is 0, 
 the curvature was decided. An envelope is FEASIBLE when every predicate passes, INFEASIBLE when one fails, else
 UNDETERMINED. A key the envelope does not state and ``requires`` does not name is not checked. A method with
 ``configurations`` (the real setups it stands for, such as one transmission sphere each) is checked per configuration
-over the method's envelope with the configuration's keys replacing it: FEASIBLE when some configuration is FEASIBLE
-(one real setup satisfies every predicate at once), INFEASIBLE when every configuration is, else UNDETERMINED.
+over the method's envelope with the configuration's keys replacing the method's (``requires`` is merged: the union of
+both): FEASIBLE when some configuration is FEASIBLE (one real setup satisfies every predicate at once), INFEASIBLE when
+every configuration is, else UNDETERMINED. Of several FEASIBLE configurations the one reported is the slowest cone that
+covers the test domain (the largest ``min_r_number``: Zygo's optimum transmission sphere, whose f-number is closest to
+the surface's R-number); a configuration without ``min_r_number`` ranks last, and ties keep profile order.
 
 Geometric feasibility is kept apart from accuracy: the counts say how many methods can measure the surface; the
 uncertainty ratio ``T / (2U)`` uses only methods with a qualified expanded uncertainty (``expanded_uncertainty`` with a
@@ -65,7 +69,7 @@ CHARACTERISTIC = "SURFACE_FORM"
 
 #: Envelope predicates, in the order they are checked and reported.
 ENVELOPE_KEYS = ("shapes", "forms", "max_test_diameter_mm", "min_test_diameter_mm", "min_r_number",
-                 "max_convex_radius_mm", "max_abs_radius_mm", "max_slope_deg", "max_departure_um",
+                 "max_r_number", "max_convex_radius_mm", "max_abs_radius_mm", "max_slope_deg", "max_departure_um",
                  "max_departure_slope_um_per_mm", "inflection_allowed", "max_sag_mm")
 #: Method coverages that verify the form over the whole test area (a LINE_PROFILE does not).
 AREAL = ("FULL_AREAL", "STITCHED_AREAL")
@@ -282,10 +286,16 @@ def envelope_checks(envelope: Mapping[str, Any], facts: SurfaceFacts, test_diame
             checks.append(_at_most(key, limit, test_diameter_mm))
         elif key == "min_test_diameter_mm":
             checks.append(_at_least(key, limit, test_diameter_mm))
-        elif key == "min_r_number":
-            r_number = None if vertex_radius_mm is None else Fraction(vertex_radius_mm) / Fraction(test_diameter_mm)
-            checks.append(_at_least(key, limit, None if r_number is None else to_decimal(r_number),
-                                    "no vertex radius (plane): infinite" if r_number is None else None))
+        elif key in ("min_r_number", "max_r_number"):
+            r_number = None if vertex_radius_mm is None else to_decimal(
+                Fraction(vertex_radius_mm) / Fraction(test_diameter_mm))
+            if key == "min_r_number":
+                checks.append(_at_least(key, limit, r_number,
+                                        "no vertex radius (plane): infinite" if r_number is None else None))
+            elif r_number is None:
+                checks.append(_check(key, f"<= {number_text(limit)}", "infinite", FAIL, "no vertex radius (plane)"))
+            else:
+                checks.append(_at_most(key, limit, r_number))
         elif key == "max_convex_radius_mm":
             if vertex_radius_mm is None:
                 checks.append(_check(key, f"<= {number_text(limit)}", "infinite", PASS, "no vertex radius: not convex"))
@@ -318,8 +328,9 @@ def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_m
     """The candidate record of one test ``method`` for a surface over a test domain of ``test_diameter_mm``:
     ``{method_id, verdict, coverage, dedicated_tooling, checks, uncertainty, source_refs}``; a method with
     ``configurations`` adds ``configurations`` (each ``{configuration_id, title, verdict, checks, source_refs}``),
-    ``configuration_id`` (the first FEASIBLE configuration, else ``None``) and ``checks_of`` (the configuration whose
-    checks ``checks`` repeats: the first FEASIBLE, else the first UNDETERMINED, else the first).
+    ``configuration_id`` (the reported FEASIBLE configuration: the largest ``min_r_number``, then profile order; else
+    ``None``) and ``checks_of`` (the configuration whose checks ``checks`` repeats: the reported FEASIBLE one, else
+    the first UNDETERMINED, else the first).
 
     ``facts``: the surface's shape facts over the test domain. ``vertex_radius_mm``: |R_vertex| exactly (default: from
     ``facts.vertex_radius_mm``; ``None`` with ``radius_known`` true or a PLANE shape: no radius, infinite).
@@ -343,10 +354,11 @@ def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_m
         checks = envelope_checks(envelope, facts, test_diameter_mm, vertex_radius_mm, convex, open_fields)
         record.update(verdict=_verdict(checks), checks=checks)
     else:
-        results = []
+        results, slowness = [], []
         for configuration in configurations:
-            config_checks = envelope_checks(combined_envelope(envelope, configuration.get("envelope")), facts,
-                                            test_diameter_mm, vertex_radius_mm, convex, open_fields)
+            combined = combined_envelope(envelope, configuration.get("envelope"))
+            slowness.append(_slowness(combined))
+            config_checks = envelope_checks(combined, facts, test_diameter_mm, vertex_radius_mm, convex, open_fields)
             refs = list(configuration.get("source_refs") or ())
             source_refs += [ref for ref in refs if ref not in source_refs]
             results.append({"configuration_id": configuration.get("configuration_id"),
@@ -355,13 +367,25 @@ def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_m
         verdicts = [r["verdict"] for r in results]
         verdict = FEASIBLE if FEASIBLE in verdicts else (INFEASIBLE if set(verdicts) == {INFEASIBLE}
                                                          else UNDETERMINED)
-        shown = next(r for r in results if r["verdict"] == verdict)
+        if verdict == FEASIBLE:
+            # the slowest cone that covers the domain (module docstring); ties keep profile order
+            _, first = max((slowness[i], -i) for i, r in enumerate(results) if r["verdict"] == FEASIBLE)
+            shown = results[-first]
+        else:
+            shown = next(r for r in results if r["verdict"] == verdict)
         record.update(verdict=verdict, checks=shown["checks"], checks_of=shown["configuration_id"],
                       configuration_id=shown["configuration_id"] if verdict == FEASIBLE else None,
                       configurations=results)
     record.update(coverage=method.get("coverage"), dedicated_tooling=bool(method.get("dedicated_tooling")),
                   uncertainty=_uncertainty(method), source_refs=source_refs)
     return record
+
+
+def _slowness(envelope: Mapping[str, Any]) -> Fraction:
+    """A configuration's ``min_r_number`` (-1 when it states none or it is not a number): the larger, the slower."""
+
+    limit = _limit(envelope.get("min_r_number"))
+    return Fraction(-1) if limit is None else Fraction(limit)
 
 
 def _uncertainty(method: Mapping[str, Any]) -> dict[str, Any] | None:
