@@ -59,7 +59,8 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 - DFM surfaces: PLANE, SPHERE, CONIC, EVEN_ASPHERE; cylinders, toroids, Zernike and thin lenses are
   OUT_OF_MODEL_SCOPE; no chamfer model.
 - DFA: body overlap, light-path contact and a plan's Engine ERROR findings (`DFA.PLAN_ERRORS`) are HARD.
-- DFT method counts are geometric feasibility; the T/(2U) ratio needs a qualified U from an overlay.
+- DFT method counts are geometric feasibility of one real setup; T/(2U) needs an overlay U whose `applies_to` or
+  `subjects` cover the surface.
 - Guide: `docs/en/dfx.md` in the kit repository.
 
 ## Version

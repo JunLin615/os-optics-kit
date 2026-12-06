@@ -7,9 +7,13 @@ rows sorted by id (limits by rule, then id):
 * ``profile.csv``: ``field,value`` rows (schema, schema_version, kind, profile_id, profile_version, status, title,
   statement, vendor_name, vendor_site);
 * ``sources.csv``, ``processes.csv``, ``rules.csv``: one column per field;
-* ``methods.csv``: one column per field, ``envelope_<key>`` per envelope key and ``expanded_uncertainty_<field>``;
+* ``methods.csv``: one column per field, ``envelope_<key>`` per envelope key and ``expanded_uncertainty_<field>``
+  (``expanded_uncertainty_applies_to`` holds scope predicates as ``attribute=predicate`` pairs separated by ``;``,
+  for example ``surface_shape=CONIC|EVEN_ASPHERE;test_diameter_mm=[0,40]``);
 * ``method_specs.csv``: the methods' published specs (method_id, quantity, value, unit, source_refs, note), in each
   method's order;
+* ``method_configurations.csv``: the methods' configurations (method_id, configuration_id, title, ``envelope_<key>``
+  per envelope key, source_refs, note), one row per (method, configuration), in each method's order;
 * ``limits.csv``: limit_id, rule_id, one column per scope attribute (``model.SCOPE_ATTRIBUTES`` order), value, unit,
   policy, basis, source_refs, assumption, note;
 * ``PROFILE.md``: a generated view of every table and the profile's notices (never read on import).
@@ -43,6 +47,7 @@ COLUMNS: dict[str, tuple[str, ...]] = {
     "methods.csv": ("method_id", "title", "characteristics", "coverage", "dedicated_tooling", *ENVELOPE_COLUMNS,
                     *UNCERTAINTY_COLUMNS, "source_refs", "note"),
     "method_specs.csv": ("method_id", *pf.SPEC_FIELDS),
+    "method_configurations.csv": ("method_id", "configuration_id", "title", *ENVELOPE_COLUMNS, "source_refs", "note"),
     "rules.csv": pf.RULE_FIELDS,
     "limits.csv": ("limit_id", "rule_id", *SCOPE_ATTRIBUTES, "value", "unit", "policy", "basis", "source_refs",
                    "assumption", "note"),
@@ -51,17 +56,22 @@ LIST_FILES = {"sources": "sources.csv", "processes": "processes.csv", "methods":
               "limits": "limits.csv"}
 PROFILE_FILE = "profile.csv"
 SPECS_FILE = "method_specs.csv"
+CONFIGURATIONS_FILE = "method_configurations.csv"
 MARKDOWN_FILE = "PROFILE.md"
 #: Every file an export writes.
 TABLE_FILES = (PROFILE_FILE, *COLUMNS, MARKDOWN_FILE)
 LIST_COLUMNS = {
     "processes.csv": ("default_for_shapes", "source_refs"),
     "methods.csv": ("characteristics", "envelope_shapes", "envelope_forms", "envelope_requires",
-                    "expanded_uncertainty_source_refs", "source_refs"),
+                    "expanded_uncertainty_subjects", "expanded_uncertainty_source_refs", "source_refs"),
     "method_specs.csv": ("source_refs",),
+    "method_configurations.csv": ("envelope_shapes", "envelope_forms", "envelope_requires", "source_refs"),
     "limits.csv": ("source_refs",),
 }
-BOOL_COLUMNS = {"methods.csv": ("dedicated_tooling", "envelope_inflection_allowed"), "rules.csv": ("enabled",)}
+BOOL_COLUMNS = {"methods.csv": ("dedicated_tooling", "envelope_inflection_allowed"), "rules.csv": ("enabled",),
+                "method_configurations.csv": ("envelope_inflection_allowed",)}
+#: Columns holding scope predicates as ``attribute=predicate`` pairs separated by ``;``.
+SCOPE_COLUMNS = {"methods.csv": ("expanded_uncertainty_applies_to",)}
 BOM = "\ufeff"
 
 
@@ -92,8 +102,19 @@ def _method_row(method: Mapping[str, Any]) -> dict[str, Any]:
     for key, value in (method.get("envelope") or {}).items():
         row[f"envelope_{key}"] = value
     for key, value in (method.get("expanded_uncertainty") or {}).items():
-        row[f"expanded_uncertainty_{key}"] = value
+        row[f"expanded_uncertainty_{key}"] = pf.scope_text(value) if key == "applies_to" else value
     return row
+
+
+def _configuration_rows(methods: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    rows = []
+    for method in methods:
+        for configuration in method.get("configurations") or []:
+            row = {"method_id": method["method_id"], **{k: v for k, v in configuration.items() if k != "envelope"}}
+            for key, value in (configuration.get("envelope") or {}).items():
+                row[f"envelope_{key}"] = value
+            rows.append(row)
+    return rows
 
 
 def _limit_row(limit: Mapping[str, Any]) -> dict[str, Any]:
@@ -116,19 +137,22 @@ def export_tables(profile_doc: Mapping[str, Any], base: Mapping[str, Any] | None
               "vendor_site": vendor.get("site")}
     files = {PROFILE_FILE: _csv_text(("field", "value"), [{"field": key, "value": values.get(key)}
                                                           for key in PROFILE_FIELDS])}
-    specs = []
+    specs: list[dict[str, Any]] = []
+    configurations: list[dict[str, Any]] = []
     for list_name, file_name in LIST_FILES.items():
         entries = doc.get(list_name) or []
         if list_name == "methods":
             rows = [_method_row(method) for method in entries]
             specs = [{"method_id": method["method_id"], **spec} for method in entries
                      for spec in method.get("published_specs") or []]
+            configurations = _configuration_rows(entries)
         elif list_name == "limits":
             rows = [_limit_row(limit) for limit in entries]
         else:
             rows = list(entries)
         files[file_name] = _csv_text(COLUMNS[file_name], rows)
     files[SPECS_FILE] = _csv_text(COLUMNS[SPECS_FILE], specs)
+    files[CONFIGURATIONS_FILE] = _csv_text(COLUMNS[CONFIGURATIONS_FILE], configurations)
     files[MARKDOWN_FILE] = render_markdown(doc)
     return {name: files[name] for name in TABLE_FILES}
 
@@ -164,7 +188,8 @@ def render_markdown(doc: Mapping[str, Any]) -> str:
         lines += [f"Vendor: {_md(vendor.get('name'))} {_md(vendor.get('site'))}".rstrip(), ""]
     tables = export_rows(doc)
     for title, file_name in (("Rules", "rules.csv"), ("Limits", "limits.csv"), ("Processes", "processes.csv"),
-                             ("Test methods", "methods.csv"), ("Published method specifications", SPECS_FILE),
+                             ("Test methods", "methods.csv"), ("Test method configurations", CONFIGURATIONS_FILE),
+                             ("Published method specifications", SPECS_FILE),
                              ("Sources", "sources.csv")):
         rows = tables[file_name]
         columns = [c for c in COLUMNS[file_name] if any(row.get(c) not in (None, "", []) for row in rows)] or \
@@ -180,6 +205,7 @@ def export_rows(doc: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
     return {"sources.csv": list(doc.get("sources") or []), "processes.csv": list(doc.get("processes") or []),
             "methods.csv": [_method_row(m) for m in methods],
             SPECS_FILE: [{"method_id": m["method_id"], **s} for m in methods for s in m.get("published_specs") or []],
+            CONFIGURATIONS_FILE: _configuration_rows(methods),
             "rules.csv": list(doc.get("rules") or []),
             "limits.csv": [_limit_row(limit) for limit in doc.get("limits") or []]}
 
@@ -212,6 +238,7 @@ class _Locator:
         self.rows: dict[str, dict[str, int]] = {name: {} for name in LIST_FILES}
         self.index_rows: dict[str, list[int]] = {name: [] for name in LIST_FILES}
         self.spec_rows: dict[tuple[str, int], int] = {}
+        self.configuration_rows: dict[tuple[str, str], int] = {}
         self.field_rows: dict[str, int] = {}
 
     def locate(self, path: str) -> tuple[str | None, int | None, str | None]:
@@ -232,6 +259,11 @@ class _Locator:
             row = self.rows[list_name].get(ident)
         column = None
         if rest:
+            configuration = re.fullmatch(r"configurations\[([^\]]*)\](?:\.(.*))?", rest)
+            if configuration is not None:
+                field, _, key = (configuration.group(2) or "").partition(".")
+                column = (f"envelope_{key.split('.')[0]}" if field == "envelope" and key else field) or None
+                return CONFIGURATIONS_FILE, self.configuration_rows.get((ident, configuration.group(1))), column
             head, _, tail = rest.partition(".")
             spec = re.fullmatch(r"published_specs\[(\d+)\]", head)
             if spec is not None:
@@ -239,7 +271,8 @@ class _Locator:
             if head == "scope":
                 column = tail or None
             elif head in ("envelope", "expanded_uncertainty"):
-                column = f"{head}_{tail}" if tail else (f"{head}_value" if head == "expanded_uncertainty" else None)
+                column = (f"{head}_{tail.split('.')[0]}" if tail
+                          else (f"{head}_value" if head == "expanded_uncertainty" else None))
             else:
                 column = head
         return file_name, row, column
@@ -297,11 +330,18 @@ def _cells(name: str, header: Sequence[str], number: int, record: Sequence[str],
                      f"{len(header)}")
         return None
     out: dict[str, Any] = {}
-    lists, bools = LIST_COLUMNS.get(name, ()), BOOL_COLUMNS.get(name, ())
+    lists, bools, scopes = LIST_COLUMNS.get(name, ()), BOOL_COLUMNS.get(name, ()), SCOPE_COLUMNS.get(name, ())
     for column, text in zip(header, record):
         if text == "":
             continue
-        if column in lists:
+        if column in scopes:
+            scope = _scope_cell(text)
+            if scope is None:
+                problems.add(name, number, column, "BAD_SCOPE", f"{name} row {number}, {column}: {text!r} must be "
+                             "attribute=predicate pairs separated by ';' (each attribute once)")
+                continue
+            out[column] = scope
+        elif column in lists:
             items = text.split("|")
             if any(item == "" or item != item.strip() for item in items):
                 problems.add(name, number, column, "BAD_LIST", f"{name} row {number}, {column}: {text!r} must be "
@@ -316,6 +356,19 @@ def _cells(name: str, header: Sequence[str], number: int, record: Sequence[str],
             out[column] = text == "true"
         else:
             out[column] = text
+    return out
+
+
+def _scope_cell(text: str) -> dict[str, str] | None:
+    """``attribute=predicate`` pairs separated by ``;`` as a dict (``None`` when malformed); the predicates' grammar is
+    checked by profile validation."""
+
+    out: dict[str, str] = {}
+    for part in text.split(";"):
+        attribute, sep, predicate = part.partition("=")
+        if not sep or not attribute or attribute != attribute.strip() or attribute in out or not predicate:
+            return None
+        out[attribute] = predicate
     return out
 
 
@@ -432,6 +485,29 @@ def _import(directory: Path) -> tuple[dict[str, Any], _Locator, _TableProblems]:
                 specs = method.setdefault("published_specs", [])
                 locator.spec_rows[(str(method.get("method_id")), len(specs))] = number
                 specs.append(cells)
+    path = directory / CONFIGURATIONS_FILE
+    if path.is_file():
+        read = _read_csv(path, problems)
+        if read is not None and _check_header(CONFIGURATIONS_FILE, read[0], COLUMNS[CONFIGURATIONS_FILE], problems):
+            header, rows = read
+            methods = {m.get("method_id"): m for m in doc.get("methods") or []}
+            for number, record in rows:
+                cells = _cells(CONFIGURATIONS_FILE, header, number, record, problems)
+                if cells is None:
+                    continue
+                method = methods.get(cells.pop("method_id", None))
+                if method is None:
+                    problems.add(CONFIGURATIONS_FILE, number, "method_id", "UNKNOWN_METHOD", f"{CONFIGURATIONS_FILE} "
+                                 f"row {number}: no method of methods.csv has this method_id")
+                    continue
+                entry = {k: v for k, v in cells.items() if not k.startswith("envelope_")}
+                entry["envelope"] = {k[len("envelope_"):]: v for k, v in cells.items() if k.startswith("envelope_")}
+                configurations = method.setdefault("configurations", [])
+                method_id = str(method.get("method_id"))
+                locator.configuration_rows.setdefault((method_id, f"#{len(configurations)}"), number)
+                if isinstance(entry.get("configuration_id"), str):
+                    locator.configuration_rows.setdefault((method_id, entry["configuration_id"]), number)
+                configurations.append(entry)
     return doc, locator, problems
 
 

@@ -96,7 +96,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 | `ADVISORY` | `WARNING` | it does not, under an `ADVISORY` policy |
 | `MANUAL_REVIEW` | `UNKNOWN` | it does not, under a `MANUAL` policy: a person decides |
 | `FAIL` | `FAIL` | it does not, under a `HARD` policy |
-| `NOT_EVALUATED` | `UNKNOWN` (`OUT_OF_MODEL_SCOPE` for geometry outside the model) | no decision; `reason` says why: no data (`NO_QUALIFIED_UNCERTAINTY`, `NO_ASSEMBLY_PLAN`, `UNINTERPRETED_DECLARATION`), no limit in scope (`NO_LIMIT_IN_SCOPE`, `SCOPE_ATTRIBUTE_UNKNOWN`), outside the model, an unresolved boundary (`BOUNDARY_UNRESOLVED`, `SAMPLING_DISAGREES`) |
+| `NOT_EVALUATED` | `UNKNOWN` (`OUT_OF_MODEL_SCOPE` for geometry outside the model) | no decision; `reason` says why: no data (`NO_QUALIFIED_UNCERTAINTY`, `UNCERTAINTY_NOT_APPLICABLE`, `NO_ASSEMBLY_PLAN`, `UNINTERPRETED_DECLARATION`), no limit in scope (`NO_LIMIT_IN_SCOPE`, `SCOPE_ATTRIBUTE_UNKNOWN`), outside the model, an unresolved boundary (`BOUNDARY_UNRESOLVED`, `SAMPLING_DISAGREES`) |
 | `NOT_APPLICABLE` | `NOT_APPLICABLE` | the rule does not concern the subject (an asphere rule on a sphere, no requirement stated) |
 
 Nothing missing is ever reported as `PASS`. An interval value passes only when every value in it meets the limit.
@@ -156,6 +156,28 @@ smallest sag over the domain): `FEASIBLE`, `INFEASIBLE` or
 (`form_test_uncertainty_ratio`) compares the required form PV tolerance T with a method's qualified expanded
 uncertainty U (basis `USER_QUALIFIED`, `CALIBRATION_REPORT` or `SUPPLIER_STATED`); a published accuracy, noise or
 repeatability figure is never used as U.
+
+- **One setup at a time.** A method can list `configurations`, the real setups it stands for (for example one
+  transmission sphere each). Each configuration's envelope keys replace the method's. The method is `FEASIBLE` only
+  when one configuration passes every predicate at once, `INFEASIBLE` when every configuration fails, and
+  `UNDETERMINED` otherwise. The row's details name the configuration that made the method feasible and list every
+  configuration's verdict.
+- **Departure reference.** The checker measures departure from the `VERTEX_AND_RIM` sphere. An envelope with a
+  departure limit states the sphere its source used (`departure_reference`):
+  - `VERTEX_AND_RIM`: the same as the checker's, compared exactly;
+  - `MINIMAX_SPHERE`: the sphere (piston included) with the smallest largest deviation. The checker's value is an
+    upper bound of it: at or below the limit is `PASS`, above it is `UNKNOWN`; the departure slope is `UNKNOWN`;
+  - `UNSTATED`: both departure predicates are `UNKNOWN`.
+
+  Planes and spheres have no departure under any convention.
+- **Where U applies.** A qualified U states where it applies: `applies_to` (scope predicates in the limit-row
+  grammar over the form-test context: `surface_shape`, `surface_form`, `material`, `element_shape`,
+  `outline_diameter_mm`, `clear_diameter_mm`, `test_diameter_mm`, `characteristic`, `domain`) and/or `subjects`
+  (element ids such as `A1`, or surfaces such as `A1/S1`). A profile whose U states neither is refused
+  (`UNCERTAINTY_UNBOUND`). `conditions` is a note and is never evaluated. Only a U whose predicates all hold, and
+  whose `subjects` (when given) name the surface, gives a number. If a predicate fails or the subject is not listed,
+  the row is `NOT_EVALUATED` `UNCERTAINTY_NOT_APPLICABLE`. If the context lacks an attribute, the row is
+  `NOT_EVALUATED` `UNCERTAINTY_APPLICABILITY_UNKNOWN`, or an interval when another method's U applies.
 
 ## Requirements
 
@@ -220,9 +242,12 @@ os-optics-kit dfx check docs/examples/dfx/project.json --profile my-profile --ou
 ```
 
 The tables are `profile.csv` (`field,value`), `sources.csv`, `processes.csv`, `methods.csv`, `method_specs.csv`,
-`rules.csv` and `limits.csv` (UTF-8 with BOM; `|` separates list items; an empty cell is absent); `PROFILE.md` is a
-generated view and never read. Export, import and export again is byte-identical. Import refuses an unknown or
-missing column, an unknown file or a malformed cell (`TABLE_INVALID`, with file, row and column).
+`method_configurations.csv` (one row per method and configuration, with `envelope_*` columns), `rules.csv` and
+`limits.csv` (UTF-8 with BOM; `|` separates list items; an empty cell is absent). In `methods.csv`,
+`expanded_uncertainty_applies_to` holds `attribute=predicate` pairs separated by `;` (for example
+`surface_shape=CONIC|EVEN_ASPHERE;test_diameter_mm=[0,40]`) and `expanded_uncertainty_subjects` a `|` list.
+`PROFILE.md` is a generated view and never read. Export, import and export again is byte-identical. Import refuses
+an unknown or missing column, an unknown file or a malformed cell (`TABLE_INVALID`, with file, row and column).
 
 - An edited export is a complete `BASE` profile: use it with `--profile`. When you change limits, set `status` in
   `profile.csv` and the changed rows' `basis` to `USER_DEFINED` or `SUPPLIER_STATED`; a `PUBLIC_SCREENING` layer
@@ -249,7 +274,8 @@ missing column, an unknown file or a malformed cell (`TABLE_INVALID`, with file,
 `docs/examples/dfx/` holds a plano-convex conic asphere in N-BK7 (`project.json`: R 50 mm, conic −0.1, centre
 thickness 6 mm, clear aperture Ø36 mm, outline Ø40 mm), its requirements (`requirements.json`: centre thickness
 ±0.05 mm, outline +0/−0.025 mm, S1 form 0.7 µm PV) and a user overlay (`user-uncertainty.json`) that gives the
-non-contact scanning profilometer method (LUPHOScan class) a user-qualified expanded uncertainty U = 100 nm, k = 2.
+non-contact scanning profilometer method (LUPHOScan class) a user-qualified expanded uncertainty U = 100 nm, k = 2,
+stated to apply to conic and even aspheric surfaces tested over up to Ø40 mm (`applies_to`).
 
 ```bash
 os-optics-kit dfx check docs/examples/dfx/project.json --requirements docs/examples/dfx/requirements.json \
@@ -269,13 +295,14 @@ The DFT rows of S1:
 
 | rule | measured | limit | outcome | reason |
 | --- | --- | --- | --- | --- |
-| `DFT.FORM_METHOD.STANDARD` | 3 count in [3, 4] | ≥ 1 | PASS | |
-| `DFT.FORM_METHOD.ANY` | 3 count in [3, 5] | ≥ 1 | PASS | |
+| `DFT.FORM_METHOD.STANDARD` | 2 count in [2, 6] | ≥ 1 | PASS | |
+| `DFT.FORM_METHOD.ANY` | 2 count in [2, 7] | ≥ 1 | PASS | |
 | `DFT.FORM_TUR.MIN` | `MISSING_INPUT` | | NOT_EVALUATED | `NO_QUALIFIED_UNCERTAINTY` |
 
-Three areal methods can reach the surface geometrically (the counts are intervals because a stitching method and the
-CGH null are undetermined), but the public profile states no uncertainty, so whether any of them can verify 0.7 µm
-PV is not evaluated. With the overlay:
+Two areal methods, the 3D profilometers, can reach the surface geometrically. The counts are intervals because the
+non-null Fizeau and the three stitching methods are undetermined (their public departure limits name no reference
+sphere, or their slope range depends on the transmission sphere), and so is the CGH null. The public profile states
+no uncertainty, so whether any of them can verify 0.7 µm PV is not evaluated. With the overlay:
 
 ```bash
 os-optics-kit dfx check docs/examples/dfx/project.json --requirements docs/examples/dfx/requirements.json \

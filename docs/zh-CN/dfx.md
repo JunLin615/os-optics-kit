@@ -90,7 +90,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 | `ADVISORY` | `WARNING` | 不满足，策略为 `ADVISORY` |
 | `MANUAL_REVIEW` | `UNKNOWN` | 不满足，策略为 `MANUAL`：由人来决定 |
 | `FAIL` | `FAIL` | 不满足，策略为 `HARD` |
-| `NOT_EVALUATED` | `UNKNOWN`（几何超出模型时为 `OUT_OF_MODEL_SCOPE`） | 未作判定，`reason` 说明原因：缺数据（`NO_QUALIFIED_UNCERTAINTY`、`NO_ASSEMBLY_PLAN`、`UNINTERPRETED_DECLARATION`）、范围内没有限值（`NO_LIMIT_IN_SCOPE`、`SCOPE_ATTRIBUTE_UNKNOWN`）、超出模型、边界未定（`BOUNDARY_UNRESOLVED`、`SAMPLING_DISAGREES`） |
+| `NOT_EVALUATED` | `UNKNOWN`（几何超出模型时为 `OUT_OF_MODEL_SCOPE`） | 未作判定，`reason` 说明原因：缺数据（`NO_QUALIFIED_UNCERTAINTY`、`UNCERTAINTY_NOT_APPLICABLE`、`NO_ASSEMBLY_PLAN`、`UNINTERPRETED_DECLARATION`）、范围内没有限值（`NO_LIMIT_IN_SCOPE`、`SCOPE_ATTRIBUTE_UNKNOWN`）、超出模型、边界未定（`BOUNDARY_UNRESOLVED`、`SAMPLING_DISAGREES`） |
 | `NOT_APPLICABLE` | `NOT_APPLICABLE` | 规则与该对象无关（非球面规则用于球面、未提出要求） |
 
 缺失的东西绝不会报告为 `PASS`。区间值只有当区间内每个值都满足限值时才算通过。限值行为 `DISABLED` 的对象不产生行，
@@ -138,6 +138,25 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 存在未定的方法时计数为区间。比值 `T / (2U)`（`form_test_uncertainty_ratio`）比较所要求的面形 PV 公差 T 与某方法
 经过认定的扩展不确定度 U（依据为 `USER_QUALIFIED`、`CALIBRATION_REPORT` 或 `SUPPLIER_STATED`）；公开的精度、噪声
 或重复性数字从不用作 U。
+
+- **一次一种配置。** 方法可以列出 `configurations`，即它所代表的实际配置（例如每个标准球镜一种）。配置的包络键
+  替换方法的同名键。只有当某一种配置同时满足全部条件时方法才是 `FEASIBLE`；所有配置都不满足时为 `INFEASIBLE`；
+  否则为 `UNDETERMINED`。该行的明细写出使方法可行的那种配置，并列出每种配置的结论。
+- **偏离量的参考球。** 检查器按 `VERTEX_AND_RIM` 球计算偏离量。含偏离量限值的包络须写明其来源所用的球
+  （`departure_reference`）：
+  - `VERTEX_AND_RIM`：与检查器相同，直接比较；
+  - `MINIMAX_SPHERE`：使最大偏差最小的球（含平移）。检查器的值是它的上界：不超过限值为 `PASS`，超过为 `UNKNOWN`；
+    偏离斜率为 `UNKNOWN`；
+  - `UNSTATED`：两个偏离量条件都是 `UNKNOWN`。
+
+  平面和球面在任何约定下都没有偏离量。
+- **U 的适用范围。** 认定的 U 须写明适用范围：`applies_to`（与限值行相同语法的范围条件，作用于面形检测的上下文：
+  `surface_shape`、`surface_form`、`material`、`element_shape`、`outline_diameter_mm`、`clear_diameter_mm`、
+  `test_diameter_mm`、`characteristic`、`domain`），和/或 `subjects`（元件 ID 如 `A1`，或曲面如 `A1/S1`）。两者都
+  未写的档案会被拒绝（`UNCERTAINTY_UNBOUND`）。`conditions` 只是说明，从不参与判断。只有全部条件成立、且（若给出
+  `subjects`）列出了该曲面的 U 才给出数值。某个条件不成立或曲面未列出时，该行为 `NOT_EVALUATED`
+  `UNCERTAINTY_NOT_APPLICABLE`；上下文缺少某个属性时，该行为 `NOT_EVALUATED` `UNCERTAINTY_APPLICABILITY_UNKNOWN`，
+  若另有方法的 U 适用则为区间。
 
 ## 要求文件
 
@@ -199,9 +218,11 @@ os-optics-kit dfx check docs/examples/dfx/project.json --profile my-profile --ou
 ```
 
 表格包括 `profile.csv`（`field,value`）、`sources.csv`、`processes.csv`、`methods.csv`、`method_specs.csv`、
-`rules.csv` 和 `limits.csv`（带 BOM 的 UTF-8；列表项用 `|` 分隔；空单元格表示无值）；`PROFILE.md` 是生成的视图，
-从不读取。导出、导入再导出的结果逐字节相同。导入会拒绝未知或缺失的列、未知文件或格式错误的单元格
-（`TABLE_INVALID`，指明文件、行和列）。
+`method_configurations.csv`（每个方法的每种配置一行，含 `envelope_*` 列）、`rules.csv` 和 `limits.csv`（带 BOM 的
+UTF-8；列表项用 `|` 分隔；空单元格表示无值）。`methods.csv` 中 `expanded_uncertainty_applies_to` 写成用 `;` 分隔的
+`属性=条件`（例如 `surface_shape=CONIC|EVEN_ASPHERE;test_diameter_mm=[0,40]`），`expanded_uncertainty_subjects` 是
+`|` 列表。`PROFILE.md` 是生成的视图，从不读取。导出、导入再导出的结果逐字节相同。导入会拒绝未知或缺失的列、
+未知文件或格式错误的单元格（`TABLE_INVALID`，指明文件、行和列）。
 
 - 编辑过的导出目录是完整的 `BASE` 档案：用 `--profile` 使用它。修改限值时，把 `profile.csv` 中的 `status` 和所改
   行的 `basis` 设为 `USER_DEFINED` 或 `SUPPLIER_STATED`；`PUBLIC_SCREENING` 层不能含有这两种值，也不能含有任何
@@ -226,7 +247,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --profile my-profile --ou
 `docs/examples/dfx/` 中有一个 N-BK7 平凸二次非球面透镜（`project.json`：R 50 mm，二次曲面常数 −0.1，中心厚度
 6 mm，通光口径 Ø36 mm，外径 Ø40 mm）、它的要求（`requirements.json`：中心厚度 ±0.05 mm，外径 +0/−0.025 mm，S1 面形
 0.7 µm PV），以及一个用户覆盖档案（`user-uncertainty.json`），为非接触扫描轮廓仪方法（LUPHOScan 类）给出用户认定的
-扩展不确定度 U = 100 nm，k = 2。
+扩展不确定度 U = 100 nm，k = 2，并写明它适用于检测直径不超过 Ø40 mm 的二次曲面和偶次非球面（`applies_to`）。
 
 ```bash
 os-optics-kit dfx check docs/examples/dfx/project.json --requirements docs/examples/dfx/requirements.json \
@@ -245,12 +266,13 @@ os-optics-kit dfx check docs/examples/dfx/project.json --requirements docs/examp
 
 | 规则 | 实测 | 限值 | 结论 | 原因 |
 | --- | --- | --- | --- | --- |
-| `DFT.FORM_METHOD.STANDARD` | 3 count in [3, 4] | ≥ 1 | PASS | |
-| `DFT.FORM_METHOD.ANY` | 3 count in [3, 5] | ≥ 1 | PASS | |
+| `DFT.FORM_METHOD.STANDARD` | 2 count in [2, 6] | ≥ 1 | PASS | |
+| `DFT.FORM_METHOD.ANY` | 2 count in [2, 7] | ≥ 1 | PASS | |
 | `DFT.FORM_TUR.MIN` | `MISSING_INPUT` | | NOT_EVALUATED | `NO_QUALIFIED_UNCERTAINTY` |
 
-有三种面测方法在几何上能测到该曲面（计数是区间，因为一种拼接方法和 CGH 零位补偿未定），但公开档案没有给出不确定度，
-所以其中是否有方法能验证 0.7 µm PV 未作评估。加上覆盖档案：
+有两种面测方法（两种三维轮廓仪）在几何上能测到该曲面。计数是区间，因为非零位 Fizeau 和三种拼接方法未定（它们公开的
+偏离量限值没有写明参考球，或斜率范围取决于所用的标准球镜），CGH 零位补偿也未定。公开档案没有给出不确定度，所以其中
+是否有方法能验证 0.7 µm PV 未作评估。加上覆盖档案：
 
 ```bash
 os-optics-kit dfx check docs/examples/dfx/project.json --requirements docs/examples/dfx/requirements.json \

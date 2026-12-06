@@ -19,14 +19,26 @@ BUNDLED_TABLE = pf.DATA_DIR / "public-screening"
 
 
 def user_profile() -> dict:
-    """The synthetic base with a qualified uncertainty, a vendor and texts that need CSV quoting."""
+    """The synthetic base with a qualified uncertainty bound by scope and subjects, method configurations, a vendor
+    and texts that need CSV quoting."""
 
     doc = fx.base_profile()
     doc["status"] = pf.USER_DEFINED
     doc["vendor"] = {"name": "Shop, Inc.", "site": "https://shop.example"}
     doc["title"] = 'Shop "A" limits; 测试'
     doc["methods"][0]["expanded_uncertainty"] = {"value": "150", "unit": "nm", "k": "2", "basis": "USER_QUALIFIED",
-                                                 "conditions": "20 C,\nlab", "source_refs": ["S-1"]}
+                                                 "conditions": "20 C,\nlab", "source_refs": ["S-1"],
+                                                 "applies_to": {"surface_shape": "SPHERE|PLANE",
+                                                                "test_diameter_mm": "[0,50]"},
+                                                 "subjects": ["L1/S1", "SN/L4:G1"]}
+    doc["methods"][0]["envelope"].update(max_departure_um="2", departure_reference="MINIMAX_SPHERE")
+    doc["methods"][0]["configurations"] = [
+        {"configuration_id": "TS-F3.3", "title": "Sphere F/3.3, \"stock\"", "envelope": {
+            "min_r_number": "3.3", "max_convex_radius_mm": "336", "shapes": ["SPHERE"], "inflection_allowed": True},
+         "source_refs": ["S-1"], "note": "WD 336"},
+        {"configuration_id": "TS-F0.75", "title": "Sphere F/0.75", "envelope": {
+            "min_r_number": "0.75", "max_convex_radius_mm": "32.5", "requires": ["max_sag_mm"]}, "source_refs": []},
+    ]
     return doc
 
 
@@ -89,8 +101,17 @@ class RoundTrip(fx.CatalogPatched):
         self.assertEqual(methods[1][header.index("envelope_shapes")], "SPHERE|PLANE")
         self.assertEqual(methods[1][header.index("envelope_inflection_allowed")], "false")
         self.assertEqual(methods[1][header.index("expanded_uncertainty_conditions")], "20 C,\nlab")
+        self.assertEqual(methods[1][header.index("expanded_uncertainty_applies_to")],
+                         "surface_shape=SPHERE|PLANE;test_diameter_mm=[0,50]")
+        self.assertEqual(methods[1][header.index("expanded_uncertainty_subjects")], "L1/S1|SN/L4:G1")
+        self.assertEqual(methods[1][header.index("envelope_departure_reference")], "MINIMAX_SPHERE")
         specs = read_rows_text(files["method_specs.csv"])
         self.assertEqual([row[1] for row in specs[1:]], ["repeatability", "aperture"])
+        configurations = read_rows_text(files["method_configurations.csv"])
+        header = configurations[0]
+        self.assertEqual([(row[0], row[1]) for row in configurations[1:]], [("M-FIZ", "TS-F3.3"), ("M-FIZ", "TS-F0.75")])
+        self.assertEqual(configurations[1][header.index("envelope_min_r_number")], "3.3")
+        self.assertIn("TS-F3.3", files["PROFILE.md"])
         self.assertIn("PROFILE.md", files)
         self.assertIn("Shop \"A\" limits", files["PROFILE.md"])
 
@@ -156,6 +177,9 @@ class ImportRefusals(fx.CatalogPatched):
         self.assertEqual(self.located(problems), [("BAD_NUMBER", "methods.csv", 1, "envelope_max_sag_mm")])
         problems = self.refusal(lambda d: edit(d / "method_specs.csv", "M-FIZ", "value", "x"))
         self.assertIn(("BAD_NUMBER", "method_specs.csv", 1, "value"), self.located(problems))
+        problems = self.refusal(lambda d: edit(d / "methods.csv", "M-FIZ", "envelope_max_departure_um", "5"))
+        self.assertEqual(self.located(problems), [("MISSING_DEPARTURE_REFERENCE", "methods.csv", 1,
+                                                   "envelope_departure_reference")])
         problems = self.refusal(lambda d: edit(d / "profile.csv", "status", "value", "APPROVED"))
         self.assertEqual(self.located(problems), [("BAD_STATUS", "profile.csv", 6, "value")])
 
@@ -189,6 +213,48 @@ class ImportRefusals(fx.CatalogPatched):
             write_rows(directory / "rules.csv", rows)
 
         self.assertEqual(self.located(self.refusal(short_row))[0][:3], ("BAD_ROW", "rules.csv", 1))
+
+    def user_refusal(self, change) -> list[dict]:
+        with TempDir() as tmp:
+            export_to(tmp / "t", user_profile())
+            change(tmp / "t")
+            with self.assertRaises(wc.WorkflowError) as caught:
+                table.load_validated(tmp / "t")
+            self.assertEqual(caught.exception.code, "TABLE_INVALID")
+            return caught.exception.details["problems"]
+
+    def test_configuration_and_uncertainty_problems_located(self) -> None:
+        def edit_configuration(directory: Path, configuration_id: str, column: str, value: str) -> None:
+            path = directory / "method_configurations.csv"
+            rows = read_rows(path)
+            for row in rows[1:]:
+                if row[1] == configuration_id:
+                    row[rows[0].index(column)] = value
+            write_rows(path, rows)
+
+        problems = self.user_refusal(lambda d: edit_configuration(d, "TS-F0.75", "envelope_max_convex_radius_mm", "x"))
+        self.assertEqual(self.located(problems), [("BAD_NUMBER", "method_configurations.csv", 2,
+                                                   "envelope_max_convex_radius_mm")])
+        problems = self.user_refusal(lambda d: edit_configuration(d, "TS-F0.75", "source_refs", "S-NONE"))
+        self.assertEqual(self.located(problems), [("UNKNOWN_SOURCE", "method_configurations.csv", 2, "source_refs")])
+        problems = self.user_refusal(lambda d: edit_configuration(d, "TS-F0.75", "configuration_id", "TS-F3.3"))
+        self.assertEqual([p[0] for p in self.located(problems)], ["DUPLICATE_ID"])
+        problems = self.user_refusal(lambda d: edit_configuration(d, "TS-F0.75", "method_id", "M-NONE"))
+        self.assertEqual(self.located(problems)[0][:2], ("UNKNOWN_METHOD", "method_configurations.csv"))
+        problems = self.user_refusal(lambda d: edit(d / "methods.csv", "M-FIZ", "expanded_uncertainty_applies_to",
+                                                    "surface_shape=TORUS"))
+        self.assertEqual(self.located(problems), [("UNSUPPORTED_CONDITION", "methods.csv", 1,
+                                                   "expanded_uncertainty_applies_to")])
+        problems = self.user_refusal(lambda d: edit(d / "methods.csv", "M-FIZ", "expanded_uncertainty_applies_to",
+                                                    "surface_shape"))
+        self.assertEqual(self.located(problems), [("BAD_SCOPE", "methods.csv", 1, "expanded_uncertainty_applies_to")])
+
+        def unbind(directory: Path) -> None:
+            edit(directory / "methods.csv", "M-FIZ", "expanded_uncertainty_applies_to", "")
+            edit(directory / "methods.csv", "M-FIZ", "expanded_uncertainty_subjects", "")
+
+        self.assertEqual(self.located(self.user_refusal(unbind)), [("UNCERTAINTY_UNBOUND", "methods.csv", 1,
+                                                                    "expanded_uncertainty_applies_to")])
 
     def test_markdown_not_read(self) -> None:
         with TempDir() as tmp:

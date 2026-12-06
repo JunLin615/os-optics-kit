@@ -14,8 +14,8 @@ os-optics-kit dfx profile import my-profile --out mine.json
 ```
 
 - Files: `profile.csv` (`field,value`), `sources.csv`, `processes.csv`, `methods.csv`, `method_specs.csv`,
-  `rules.csv`, `limits.csv`; UTF-8 with BOM, `|` separates list items, an empty cell is absent. `PROFILE.md` is a
-  view, never read. Unknown files or columns are refused.
+  `method_configurations.csv`, `rules.csv`, `limits.csv`; UTF-8 with BOM, `|` separates list items, an empty cell
+  is absent. `PROFILE.md` is a view, never read. Unknown files or columns are refused.
 - An edited export is a BASE: `--profile my-profile` (or the imported JSON). Set `status` in `profile.csv` and the
   changed rows' `basis` to `USER_DEFINED` or `SUPPLIER_STATED`: a `PUBLIC_SCREENING` layer holds neither
   (`PUBLIC_STATUS_MISMATCH`).
@@ -39,11 +39,19 @@ os-optics-kit dfx profile import my-profile --out mine.json
 - A row that is not DISABLED states its value and unit and cites a source declared in `sources.csv` (or the base);
   a `DERIVED_SCREENING` row states its `assumption`.
 
+## Test methods
+
+- `method_configurations.csv`: one row per real setup of a method (e.g. one transmission sphere); its `envelope_*`
+  replace the method's. FEASIBLE needs one setup passing every predicate.
+- A departure limit states `envelope_departure_reference`: `VERTEX_AND_RIM`, `MINIMAX_SPHERE` (above the limit:
+  UNKNOWN) or `UNSTATED` (UNKNOWN).
+
 ## Test uncertainty
 
 `methods.csv` `expanded_uncertainty_value`, `_unit`, `_k`, `_basis` (`USER_QUALIFIED`, `CALIBRATION_REPORT`,
-`SUPPLIER_STATED`), `_conditions`, `_source_refs` give the U of `T/(2U)`. Published accuracy or noise figures go to
-`method_specs.csv` and are never used as U.
+`SUPPLIER_STATED`), `_source_refs` give the U of `T/(2U)`; `_applies_to` (`surface_shape=CONIC;test_diameter_mm=[0,40]`)
+and/or `_subjects` (`A1|A2/S1`) say where it applies (neither: refused). `_conditions` is a note, never evaluated.
+Published accuracy or noise figures go to `method_specs.csv` and are never used as U.
 
 ## Refusals
 

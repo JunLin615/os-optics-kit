@@ -59,14 +59,25 @@ PROCESS_KINDS = ("FABRICATION", "INSPECTION", "ASSEMBLY")
 COVERAGES = ("FULL_AREAL", "STITCHED_AREAL", "LINE_PROFILE")
 UNCERTAINTY_BASES = ("USER_QUALIFIED", "CALIBRATION_REPORT", "SUPPLIER_STATED")
 ENVELOPE_FORMS = ("CONVEX", "CONCAVE", "PLANO", "MIXED")
+#: The reference sphere a method's departure limits are stated from (``envelope.departure_reference``):
+#: VERTEX_AND_RIM is the checker's own (through the vertex and the test-domain rim: compared exactly); MINIMAX_SPHERE
+#: is the sphere, piston included, that minimizes the largest |deviation| (the checker's VERTEX_AND_RIM value is an
+#: upper bound of it); UNSTATED: the source does not say (departure predicates are UNKNOWN).
+DEPARTURE_REFERENCES = ("VERTEX_AND_RIM", "MINIMAX_SPHERE", "UNSTATED")
 #: Envelope keys of a DFT method (SPEC §6), in table-column order.
 ENVELOPE_KEYS = ("shapes", "forms", "max_test_diameter_mm", "min_test_diameter_mm", "min_r_number",
                  "max_convex_radius_mm", "max_abs_radius_mm", "max_slope_deg", "max_departure_um",
-                 "max_departure_slope_um_per_mm", "inflection_allowed", "max_sag_mm", "requires")
+                 "max_departure_slope_um_per_mm", "departure_reference", "inflection_allowed", "max_sag_mm",
+                 "requires")
 ENVELOPE_LISTS = {"shapes": SURFACE_SHAPES, "forms": ENVELOPE_FORMS}
 ENVELOPE_BOOLS = ("inflection_allowed",)
+ENVELOPE_ENUMS = {"departure_reference": DEPARTURE_REFERENCES}
 ENVELOPE_NUMBERS = tuple(k for k in ENVELOPE_KEYS if k not in ENVELOPE_LISTS and k not in ENVELOPE_BOOLS
-                         and k != "requires")
+                         and k not in ENVELOPE_ENUMS and k != "requires")
+#: The envelope keys a ``requires`` may name (the predicates).
+ENVELOPE_PREDICATES = tuple(k for k in ENVELOPE_KEYS if k not in ENVELOPE_ENUMS and k != "requires")
+#: Departure predicates: an envelope that states one states its ``departure_reference``.
+DEPARTURE_KEYS = ("max_departure_um", "max_departure_slope_um_per_mm")
 #: Known tokens of the enum scope attributes the checker produces (``process`` and ``material`` are open).
 ENUM_TOKENS: dict[str, tuple[str, ...]] = {"surface_shape": SURFACE_SHAPES, "surface_form": SURFACE_FORMS,
                                           "domain": DOMAINS, "element_shape": ELEMENT_SHAPES,
@@ -393,9 +404,20 @@ SOURCE_FIELDS = ("source_id", "title", "publisher", "url", "accessed", "evidence
 PROCESS_FIELDS = ("process_id", "kind", "title", "default_for_shapes", "materials", "applicability", "source_refs",
                   "note")
 METHOD_FIELDS = ("method_id", "title", "characteristics", "coverage", "dedicated_tooling", "envelope",
-                 "published_specs", "expanded_uncertainty", "source_refs", "note")
+                 "configurations", "published_specs", "expanded_uncertainty", "source_refs", "note")
+CONFIGURATION_FIELDS = ("configuration_id", "title", "envelope", "source_refs", "note")
 SPEC_FIELDS = ("quantity", "value", "unit", "source_refs", "note")
-UNCERTAINTY_FIELDS = ("value", "unit", "k", "basis", "conditions", "source_refs")
+UNCERTAINTY_FIELDS = ("value", "unit", "k", "basis", "conditions", "applies_to", "subjects", "source_refs")
+#: The metric whose context an expanded uncertainty's ``applies_to`` is evaluated against.
+UNCERTAINTY_METRIC = "form_test_uncertainty_ratio"
+
+
+def uncertainty_scope() -> tuple[str, ...]:
+    """The scope attributes an expanded uncertainty's ``applies_to`` may constrain: those a form-test measurement
+    states (``dft.CONTEXT``)."""
+
+    metric = metrics.catalog().get(UNCERTAINTY_METRIC)
+    return tuple(metric.context) if metric is not None else ()
 RULE_FIELDS = ("rule_id", "family", "metric", "comparator", "enabled", "title", "note")
 LIMIT_FIELDS = ("limit_id", "rule_id", "scope", "value", "unit", "policy", "basis", "source_refs", "assumption",
                 "note")
@@ -437,7 +459,7 @@ def _check_envelope(p: _Problems, envelope: Any, path: str) -> None:
         elif value is None:
             continue
         elif key in ENVELOPE_LISTS or key == "requires":
-            allowed = ENVELOPE_LISTS.get(key) or tuple(k for k in ENVELOPE_KEYS if k != "requires")
+            allowed = ENVELOPE_LISTS.get(key) or ENVELOPE_PREDICATES
             if not isinstance(value, list) or not value or not all(isinstance(v, str) for v in value):
                 p.add("BAD_ENVELOPE", where, f"{key} must be a non-empty list of {', '.join(allowed)}")
             elif any(v not in allowed for v in value) or len(set(value)) != len(value):
@@ -445,6 +467,9 @@ def _check_envelope(p: _Problems, envelope: Any, path: str) -> None:
         elif key in ENVELOPE_BOOLS:
             if not isinstance(value, bool):
                 p.add("BAD_ENVELOPE", where, f"{key} must be true or false")
+        elif key in ENVELOPE_ENUMS:
+            if value not in ENVELOPE_ENUMS[key]:
+                p.add("BAD_ENVELOPE", where, f"{key} {value!r} is not one of {', '.join(ENVELOPE_ENUMS[key])}")
         else:
             number = parse_decimal(value)
             if number is None:
@@ -457,6 +482,93 @@ def _check_envelope(p: _Problems, envelope: Any, path: str) -> None:
             if key in ENVELOPE_KEYS and envelope.get(key) is not None:
                 p.add("BAD_ENVELOPE", f"{path}.requires", f"requires names {key}, which the envelope states: a "
                       "required key is one whose absence makes the method undetermined")
+
+
+def combined_envelope(method_envelope: Mapping[str, Any] | None,
+                      configuration_envelope: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The envelope of one configuration of a method: the method's envelope with the configuration's keys replacing
+    it; ``requires`` is the union of both."""
+
+    out = {k: v for k, v in (method_envelope or {}).items() if v is not None}
+    requires = list(out.get("requires") or [])
+    for key, value in (configuration_envelope or {}).items():
+        if value is None:
+            continue
+        if key == "requires" and isinstance(value, list):
+            requires += [k for k in value if k not in requires]
+        else:
+            out[key] = value
+    if requires:
+        out["requires"] = requires
+    return out
+
+
+def _check_departure_reference(p: _Problems, envelope: Any, path: str, what: str) -> None:
+    if not isinstance(envelope, dict):
+        return
+    stated = [k for k in DEPARTURE_KEYS if envelope.get(k) is not None]
+    if stated and envelope.get("departure_reference") in (None, ""):
+        p.add("MISSING_DEPARTURE_REFERENCE", f"{path}.departure_reference", f"{what} states {', '.join(stated)} but "
+              f"not the reference sphere it is measured from (departure_reference: "
+              f"{', '.join(DEPARTURE_REFERENCES)}; UNSTATED when the source does not say)")
+
+
+def configuration_path(path: str, configuration: Any, index: int) -> str:
+    ident = configuration.get("configuration_id") if isinstance(configuration, dict) else None
+    if isinstance(ident, str) and ID_PATTERN.fullmatch(ident):
+        return f"{path}.configurations[{ident}]"
+    return f"{path}.configurations[#{index}]"
+
+
+def _check_configurations(p: _Problems, entry: Mapping[str, Any], path: str) -> None:
+    configurations = entry.get("configurations")
+    if configurations is None:
+        return
+    if not isinstance(configurations, list):
+        p.add("BAD_FIELD", f"{path}.configurations", "configurations must be a list")
+        return
+    seen: set[str] = set()
+    method_envelope = entry.get("envelope") if isinstance(entry.get("envelope"), dict) else {}
+    for index, configuration in enumerate(configurations):
+        where = configuration_path(path, configuration, index)
+        if not isinstance(configuration, dict):
+            p.add("BAD_FIELD", where, "a configuration must be an object")
+            continue
+        _unknown_keys(p, configuration, CONFIGURATION_FIELDS, where)
+        _id(p, configuration, "configuration_id", where)
+        ident = configuration.get("configuration_id")
+        if isinstance(ident, str):
+            if ident in seen:
+                p.add("DUPLICATE_ID", f"{path}.configurations[#{index}].configuration_id", f"configuration_id "
+                      f"{ident!r} is used twice in this method")
+            seen.add(ident)
+        _text(p, configuration, "title", where, required=True)
+        envelope = configuration.get("envelope")
+        _check_envelope(p, envelope, f"{where}.envelope")
+        if isinstance(envelope, dict):
+            _check_departure_reference(p, combined_envelope(method_envelope, envelope), f"{where}.envelope",
+                                       "the configuration's envelope (with the method's)")
+        _id_list(p, configuration, "source_refs", where)
+        _text(p, configuration, "note", where, required=False)
+
+
+def _check_applies_to(p: _Problems, value: Any, path: str) -> None:
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        p.add("BAD_SCOPE", path, "applies_to must be an object of scope predicates")
+        return
+    for attribute, text in value.items():
+        where = f"{path}.{attribute}"
+        try:
+            parse_predicate(attribute, text)
+        except ScopeError as exc:
+            p.add(exc.code, where, str(exc))
+            continue
+        scope = uncertainty_scope()
+        if attribute not in scope:
+            p.add("UNSUPPORTED_CONDITION", where, f"a form-test measurement never states {attribute} (it states: "
+                  f"{', '.join(scope)}), so the uncertainty could never apply")
 
 
 def _check_uncertainty(p: _Problems, value: Any, path: str) -> None:
@@ -479,6 +591,15 @@ def _check_uncertainty(p: _Problems, value: Any, path: str) -> None:
         p.add("BAD_UNCERTAINTY", f"{path}.basis", f"basis {basis!r} is not one of {', '.join(UNCERTAINTY_BASES)} (a "
               "brochure's repeatability, resolution or accuracy is a published spec, not an expanded uncertainty)")
     _text(p, value, "conditions", path, required=False)
+    _check_applies_to(p, value.get("applies_to"), f"{path}.applies_to")
+    _id_list(p, value, "subjects", path)
+    applies_to = value.get("applies_to")
+    bound = (isinstance(applies_to, dict) and any(v not in (None, "") for v in applies_to.values())) \
+        or bool(value.get("subjects"))
+    if not bound:
+        p.add("UNCERTAINTY_UNBOUND", f"{path}.applies_to", "an expanded uncertainty states where it was qualified: "
+              "applies_to (scope predicates such as surface_shape and test_diameter_mm) and/or subjects (element or "
+              "element/surface ids); conditions is a note the checker does not read")
     _id_list(p, value, "source_refs", path)
 
 
@@ -490,6 +611,8 @@ def _check_method(p: _Problems, entry: dict, path: str) -> None:
     _enum(p, entry, "coverage", path, COVERAGES, "BAD_ENUM")
     _bool(p, entry, "dedicated_tooling", path)
     _check_envelope(p, entry.get("envelope"), f"{path}.envelope")
+    _check_departure_reference(p, entry.get("envelope"), f"{path}.envelope", "the method's envelope")
+    _check_configurations(p, entry, path)
     specs = entry.get("published_specs")
     if specs is not None:
         if not isinstance(specs, list):
@@ -676,6 +799,9 @@ def check_references(document: Mapping[str, Any]) -> list[Problem]:
                 refs(spec, f"{path}.published_specs[{spec_index}]")
         if isinstance(method.get("expanded_uncertainty"), dict):
             refs(method["expanded_uncertainty"], f"{path}.expanded_uncertainty")
+        for config_index, configuration in enumerate(method.get("configurations") or []):
+            if isinstance(configuration, dict):
+                refs(configuration, configuration_path(path, configuration, config_index))
     rules: dict[str, dict] = {}
     for index, rule in enumerate(_entries(document, "rules")):
         path = entry_path("rules", rule, index)
@@ -740,6 +866,16 @@ def _clean_text(entry: dict, key: str) -> None:
         entry.pop(key, None)
 
 
+def _normalize_envelope(envelope: Mapping[str, Any] | None) -> dict:
+    out = {}
+    for key, value in (envelope or {}).items():
+        if value is None:
+            continue
+        out[key] = _decimal_text(value) if key in ENVELOPE_NUMBERS else (list(value) if isinstance(value, list)
+                                                                         else value)
+    return out
+
+
 def _normalize_entry(list_name: str, entry: Mapping[str, Any]) -> dict:
     out = {k: v for k, v in entry.items() if v is not None}
     if list_name == "sources":
@@ -752,13 +888,18 @@ def _normalize_entry(list_name: str, entry: Mapping[str, Any]) -> dict:
             _clean_text(out, key)
     elif list_name == "methods":
         out["dedicated_tooling"] = bool(out.get("dedicated_tooling", False))
-        envelope = {}
-        for key, value in (out.get("envelope") or {}).items():
-            if value is None:
-                continue
-            envelope[key] = _decimal_text(value) if key in ENVELOPE_NUMBERS else (list(value) if isinstance(value, list)
-                                                                                 else value)
-        out["envelope"] = envelope
+        out["envelope"] = _normalize_envelope(out.get("envelope"))
+        configurations = []
+        for configuration in out.get("configurations") or []:
+            item = {k: v for k, v in configuration.items() if v is not None}
+            item["envelope"] = _normalize_envelope(item.get("envelope"))
+            item["source_refs"] = list(item.get("source_refs") or [])
+            _clean_text(item, "note")
+            configurations.append(item)
+        if configurations:
+            out["configurations"] = configurations
+        else:
+            out.pop("configurations", None)
         specs = []
         for spec in out.get("published_specs") or []:
             item = {k: v for k, v in spec.items() if v is not None}
@@ -773,6 +914,15 @@ def _normalize_entry(list_name: str, entry: Mapping[str, Any]) -> dict:
             item["value"], item["k"] = _decimal_text(item["value"]), _decimal_text(item["k"])
             item["source_refs"] = list(item.get("source_refs") or [])
             _clean_text(item, "conditions")
+            applies_to = {k: v for k, v in (item.get("applies_to") or {}).items() if v not in (None, "")}
+            if applies_to:
+                item["applies_to"] = {k: applies_to[k] for k in SCOPE_ATTRIBUTES if k in applies_to}
+            else:
+                item.pop("applies_to", None)
+            if item.get("subjects"):
+                item["subjects"] = list(item["subjects"])
+            else:
+                item.pop("subjects", None)
             out["expanded_uncertainty"] = item
         out["source_refs"] = list(out.get("source_refs") or [])
         _clean_text(out, "note")
