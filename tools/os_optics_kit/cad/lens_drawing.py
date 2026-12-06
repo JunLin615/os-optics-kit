@@ -23,9 +23,12 @@ section). An own edge narrower than the outline (the flat annulus) is dimensione
 Project states where the optical surface ends, not a tolerance for it. Chamfer callouts appear only where the spec
 states a chamfer; the solid outline stays sharp (the chamfer is a callout, as in the STEP file).
 
-Numbers on the drawing (``drawing_number``): the exact decimal text the model states, rounded half up to
-``MAX_DECIMALS`` (4) decimals only when it states more; values the drawing computes (edge thickness, a diameter from
-a radius) follow the same rule. Manufacturing values (tolerances, ISO codes, coatings, chamfers, part numbers) come
+Numbers on the drawing (``exact_number``): every dimension the model states prints its exact decimal value, never
+rounded, so a toleranced dimension's limits (``limits``) are the specified ones around the solid's nominal: centre
+thickness, outline diameter or widths (twice the stated half width, exactly), radii, clear apertures and own edges.
+Only the reference edge thickness, which the drawing computes from the surfaces, is rounded half up to
+``MAX_DECIMALS`` (4) decimals (``drawing_number``). A toleranced callout whose nominal is not the model's exact value
+is never drawn (``DrawingNotExact``). Manufacturing values (tolerances, ISO codes, coatings, chamfers, part numbers) come
 only from the ``PartSpec`` and the tables built from it; nothing is filled in.
 """
 
@@ -56,12 +59,13 @@ TITLE_HEIGHT = 3.5
 LINE_PITCH = 1.6
 #: the ISO 5455 scales the drawing chooses from (paper : part), largest first
 SCALES = ((50, 1), (20, 1), (10, 1), (5, 1), (2, 1), (1, 1), (1, 2), (1, 5), (1, 10), (1, 20), (1, 50))
-#: at most this many decimals in a number on the drawing
+#: at most this many decimals in a computed reference value on the drawing (the edge thickness)
 MAX_DECIMALS = 4
-#: the rule of ``drawing_number``, as the export report states it
-ROUNDING_RULE = ("dimension and callout values print the exact decimal text of the model, rounded half up to "
-                 f"{MAX_DECIMALS} decimals only when it states more; computed values (edge thickness, diameters from "
-                 "half widths) follow the same rule")
+#: the rule of the numbers on the drawing, as the export report states it
+ROUNDING_RULE = ("dimension and callout values print the exact decimal value the model states, never rounded "
+                 "(diameters and widths are exactly twice the stated half widths), so toleranced limits are the "
+                 "specified limits around the STEP nominal; only the computed reference edge thickness is rounded "
+                 f"half up to {MAX_DECIMALS} decimals")
 #: dimension geometry on paper (mm): first dimension line from the part, the step between parallel dimension lines,
 #: arrowhead length and half width, extension line overshoot, text gap from the dimension line
 DIM_FIRST = 10.0
@@ -244,8 +248,15 @@ class Annotation:
     points: tuple[Point, ...] = ()
 
     def callout(self) -> dict[str, Any]:
-        return {"feature": self.feature, "text": self.text, "value_mm": self.value_mm,
-                "tolerance": None if self.tolerance is None else self.tolerance.text()}
+        """The structured callout: the printed text, the exact ``nominal`` text and value, the tolerance as printed
+        and the limits it gives (``limits``), in mm."""
+
+        entry: dict[str, Any] = {"feature": self.feature, "text": self.text, "value_mm": self.value_mm,
+                                 "nominal": self.nominal or None,
+                                 "tolerance": None if self.tolerance is None else self.tolerance.text()}
+        if self.tolerance is not None and self.nominal:
+            entry["limits_mm"] = limits(self.nominal, self.tolerance)
+        return entry
 
 
 @dataclass(frozen=True)
@@ -294,9 +305,9 @@ class Sheet:
 
 
 def drawing_number(value: str | float | Decimal) -> str:
-    """The text of a number on the drawing: the exact decimal text (a model text such as ``"50"`` or ``"12.7"``, or a
-    computed value), rounded half up to ``MAX_DECIMALS`` decimals only when it states more; no exponent, no trailing
-    zeros (``"12.42450612"`` -> ``"12.4245"``, ``2 * 12.7`` -> ``"25.4"``)."""
+    """The text of a computed reference value (the edge thickness): its exact decimal text rounded half up to
+    ``MAX_DECIMALS`` decimals only when it has more; no exponent, no trailing zeros (``"12.42450612"`` ->
+    ``"12.4245"``, ``2 * 12.7`` -> ``"25.4"``). Values the model states print exactly (``exact_number``)."""
 
     number = value if isinstance(value, Decimal) else Decimal(value if isinstance(value, str) else repr(float(value)))
     exponent = number.as_tuple().exponent
@@ -305,12 +316,33 @@ def drawing_number(value: str | float | Decimal) -> str:
     return decimal_text(number)
 
 
+def exact_number(value: str | Decimal) -> str:
+    """The exact decimal text of a value the model states (``"5.000049"``, ``"1.50"`` -> ``"1.5"``): no rounding, no
+    exponent, no trailing zeros."""
+
+    return decimal_text(value if isinstance(value, Decimal) else Decimal(value))
+
+
+def limits(nominal: str, tolerance: Tolerance) -> dict[str, str] | None:
+    """The limits a tolerance gives a nominal, exact (``{"lower", "upper"}`` decimal texts, mm): ``mm`` adds
+    ``+plus``/``-minus``, ``%`` scales by ``1 + plus/100`` and ``1 - minus/100``; ``None`` for an angle."""
+
+    n, plus, minus = Decimal(nominal), Decimal(tolerance.plus_text), Decimal(tolerance.minus_text)
+    if tolerance.unit == "mm":
+        lower, upper = n - minus, n + plus
+    elif tolerance.unit == "%":
+        lower, upper = n * (1 - minus / 100), n * (1 + plus / 100)
+    else:
+        return None
+    return {"lower": decimal_text(lower), "upper": decimal_text(upper)}
+
+
 def _decimals(text: str) -> int:
     return len(text.split(".", 1)[1]) if "." in text else 0
 
 
 def _twice(text: str) -> str:
-    return drawing_number(Decimal(text) * 2)
+    return exact_number(Decimal(text) * 2)
 
 
 # --------------------------------------------------------------------------------------------------------- geometry
@@ -534,7 +566,7 @@ def _linear(view_t: Transform, *, feature: str, p1: Point, p2: Point, direction:
 
 
 def _leader(view_t: Transform, *, feature: str, tip: Point, knee: Point, side: int, text: str,
-            value_mm: float | None, tolerance: Tolerance | None) -> Annotation:
+            value_mm: float | None, tolerance: Tolerance | None, nominal: str = "") -> Annotation:
     """A leader from a feature point (part coordinates) to a knee (paper) and a shoulder under the text, which reads
     away from the part (``side`` -1: to the left, +1: to the right)."""
 
@@ -546,36 +578,36 @@ def _leader(view_t: Transform, *, feature: str, tip: Point, knee: Point, side: i
     g: list[Primitive] = [Polyline((a, knee, end), "DIMENSION"), _arrow(a, knee), label]
     points = (tip, view_t.inverse(knee), view_t.inverse(end))
     return Annotation(feature=feature, kind="LEADER", text=text, value_mm=value_mm, tolerance=tolerance,
-                      graphics=tuple(g), label=label, points=points)
+                      graphics=tuple(g), label=label, points=points, nominal=nominal, decimals=_decimals(nominal))
 
 
 def _leader_at(view_t: Transform, feature: str, tip: Point, side: int, text: str, value_mm: float | None,
-               tolerance: Tolerance | None, knee: Point) -> Annotation:
+               tolerance: Tolerance | None, nominal: str, knee: Point) -> Annotation:
     return _leader(view_t, feature=feature, tip=tip, knee=knee, side=side, text=text, value_mm=value_mm,
-                   tolerance=tolerance)
+                   tolerance=tolerance, nominal=nominal)
 
 
-def _radius_text(surface: LensSurface, spec: PartSpec, profile: _Profile, other_plane: str | None) -> tuple[str, str,
-                                                                                                         float | None]:
-    """(feature, text, value) of a surface's leader callout in a view."""
+def _radius_text(surface: LensSurface, spec: PartSpec, profile: _Profile,
+                 other_plane: str | None) -> tuple[str, str, float | None, str]:
+    """(feature, text, value, exact nominal text) of a surface's leader callout in a view."""
 
     sid = surface.surface_id
     if surface.is_plane:
-        return f"radius:{sid}", f"{sid}  PL", None
+        return f"radius:{sid}", f"{sid}  PL", None, ""
     if profile.straight:
-        return f"surface:{sid}:{profile.plane}", f"{sid}  CYL, see section {other_plane}", None
+        return f"surface:{sid}:{profile.plane}", f"{sid}  CYL, see section {other_plane}", None, ""
     tol = spec.surface(sid).radius_tolerance
     words = [sid, ""]
-    value = None
+    value, nominal = None, ""
     if surface.radius_text is not None:
-        magnitude = surface.radius_text.lstrip("-+")
-        value = float(magnitude)
-        words.append(f"R {drawing_number(magnitude)}{_tolerance_suffix(tol)} {surface.convexity}")
+        nominal = exact_number(surface.radius_text.lstrip("-+"))
+        value = float(nominal)
+        words.append(f"R {nominal}{_tolerance_suffix(tol)} {surface.convexity}")
     if surface.is_aspheric:
         words.append("ASPH")
     if not surface.rotational:
         words.append("CYL")
-    return f"radius:{sid}", " ".join(words), value
+    return f"radius:{sid}", " ".join(words), value, nominal
 
 
 def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, first: bool,
@@ -651,12 +683,12 @@ def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, firs
     chamfers = [(s, spec.surface(s.surface_id).chamfer) for s in part.surfaces]
     chamfers = [(s, c) for s, c in chamfers if c is not None and not c.none and c.width_text is not None]
     if first:
-        ct = drawing_number(part.centre_thickness_text)
+        ct = exact_number(part.centre_thickness_text)
         below = bottom - DIM_FIRST - (4.0 if chamfers else 0.0)
         annotations.append(_linear(t, feature="centre_thickness", p1=(part.front.vertex_z_mm, 0.0),
                                    p2=(part.back.vertex_z_mm, 0.0), direction="H", line_paper=below, prefix="",
                                    nominal=ct, tolerance=spec.centre_thickness_tolerance, reference=False,
-                                   value_mm=float(ct), side=-1))
+                                   value_mm=float(Decimal(ct)), side=-1))
 
     # leaders: each surface's radius above, the protective chamfers below, each at the first knee (outward, then
     # higher or lower) where it crosses no other annotation and its text meets nothing
@@ -672,7 +704,7 @@ def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, firs
     bottom_text = min([bottom] + [a.label.box()[1] for a in annotations if a.direction == "V"])
     for side, profile in ((-1, sec.front), (1, sec.back)):
         s = profile.surface
-        feature, text, value = _radius_text(s, spec, profile, other_plane)
+        feature, text, value, nominal = _radius_text(s, spec, profile, other_plane)
         tp = 0.55 * profile.edge
         if s.clear_aperture is not None:
             tp = min(tp, 0.55 * min(s.clear_aperture.half_widths))
@@ -680,7 +712,7 @@ def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, firs
         tol = spec.surface(s.surface_id).radius_tolerance if feature.startswith("radius:") and value else None
         x0 = left if side < 0 else right
         place([(x0 + side * dx, top_text + dy) for dy in (6.0, 12.0, 18.0) for dx in (3.0, 8.0, 14.0, 20.0, 28.0)],
-              partial(_leader_at, t, feature, tip, side, text, value, tol))
+              partial(_leader_at, t, feature, tip, side, text, value, tol, nominal))
     if first:
         for s, chamfer in chamfers:
             assert chamfer is not None and chamfer.width_text is not None
@@ -692,7 +724,7 @@ def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, firs
             place([(x0 + side * dx, low - dy) for dy in (6.0, 12.0, 18.0) for dx in (3.0, 8.0, 14.0, 20.0)],
                   partial(_leader_at, t, f"chamfer:{s.surface_id}", corner, side,
                           f"{s.surface_id}  chamfer {chamfer.text()}", float(chamfer.width_text),
-                          chamfer.width_tolerance))
+                          chamfer.width_tolerance, exact_number(chamfer.width_text)))
     title = f"SECTION {plane} ({'y' if plane == 'XZ' else 'x'} = 0)"
     return View(plane=plane, title=title, transform=t, geometry=tuple(geometry), annotations=tuple(annotations),
                 section=sec.boundary)
@@ -1005,6 +1037,47 @@ class DrawingDoesNotFit(ValueError):
         self.problems = problems
 
 
+class DrawingNotExact(DrawingDoesNotFit):
+    """A toleranced callout whose printed nominal is not the model's exact value: its limits would not be the
+    specified limits around the solid's nominal."""
+
+    code = "DIMENSION_NOT_EXACT"
+
+
+def exact_nominals(part: LensPart, plane: str) -> dict[str, Decimal]:
+    """The exact nominal (mm) of every feature a toleranced callout of a ``plane`` view may carry, from the model's
+    decimal texts (diameters and widths are twice the stated half widths)."""
+
+    hx, hy = (Decimal(t) for t in part.outline.half_widths_text)
+    values = {"centre_thickness": Decimal(part.centre_thickness_text), "outline_diameter": 2 * hx,
+              "outline_width_x": 2 * hx, "outline_width_y": 2 * hy,
+              "outline_width": 2 * (hx if plane == "XZ" else hy)}
+    for s in part.surfaces:
+        if s.radius_text is not None:
+            values[f"radius:{s.surface_id}"] = abs(Decimal(s.radius_text))
+    return values
+
+
+def nominal_problems(sheet: Sheet, part: LensPart, spec: PartSpec) -> list[str]:
+    """Toleranced callouts whose printed nominal is not the model's exact value (``[]`` when every one is)."""
+
+    problems = []
+    for view in sheet.views:
+        exact = exact_nominals(part, view.plane)
+        for s in part.surfaces:
+            chamfer = spec.surface(s.surface_id).chamfer
+            if chamfer is not None and chamfer.width_text is not None:
+                exact[f"chamfer:{s.surface_id}"] = Decimal(chamfer.width_text)
+        for a in view.annotations:
+            if a.tolerance is None:
+                continue
+            expected = exact.get(a.feature)
+            if expected is None or not a.nominal or Decimal(a.nominal) != expected:
+                problems.append(f"{a.feature} prints the nominal {a.nominal or '(none)'} with {a.tolerance.text()}; "
+                                f"the model states {'(unknown)' if expected is None else decimal_text(expected)}")
+    return problems
+
+
 def layout(part: LensPart, spec: PartSpec, tables: dict, context: DrawingContext) -> Sheet:
     """The drawing model of a part: the sheet, the views at the largest ISO scale whose views fit with no overlapping
     annotations, the tables and the title block.
@@ -1259,12 +1332,17 @@ def layout_problems(sheet: Sheet) -> list[str]:
 
 
 def build_drawing(part: LensPart, spec: PartSpec, tables: dict, context: DrawingContext) -> Drawing:
-    """The part's drawing: the model laid out once, written as PDF and DXF. ``DrawingDoesNotFit`` when no layout is
-    legible (``layout_problems``): an illegible sheet is never written."""
+    """The part's drawing: the model laid out once, written as PDF and DXF. ``DrawingNotExact`` when a toleranced
+    callout's nominal is not the model's exact value (``nominal_problems``), ``DrawingDoesNotFit`` when no layout is
+    legible (``layout_problems``): neither sheet is ever written."""
 
     from . import drawing_dxf
 
     sheet = layout(part, spec, tables, context)
+    inexact = nominal_problems(sheet, part, spec)
+    if inexact:
+        raise DrawingNotExact(f"the drawing of {part.element_id} would print toleranced dimensions whose limits do not "
+                              "hold the model's nominal: " + "; ".join(inexact[:5]), inexact)
     problems = layout_problems(sheet)
     if problems:
         raise DrawingDoesNotFit(f"the drawing of {part.element_id} is not legible on one A3 sheet (shorten the spec's "

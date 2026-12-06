@@ -9,6 +9,7 @@ without it unless ``OS_OPTICS_KIT_REQUIRE_CAD=1``. The end-to-end test reads the
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from importlib.util import find_spec
 import io
@@ -189,6 +190,21 @@ class NumberRuleTests(unittest.TestCase):
 
     def test_the_rule_is_stated(self):
         self.assertIn(str(ld.MAX_DECIMALS), ld.ROUNDING_RULE)
+        self.assertIn("never rounded", ld.ROUNDING_RULE)
+
+    def test_model_values_are_exact(self):
+        self.assertEqual(ld.exact_number("5.000049"), "5.000049")
+        self.assertEqual(ld.exact_number("10.3826200348"), "10.3826200348")
+        self.assertEqual(ld.exact_number("1.50"), "1.5")
+        self.assertEqual(ld.exact_number("2E-6"), "0.000002")
+        self.assertEqual(ld.exact_number(Decimal("12.700005") * 2), "25.40001")
+
+    def test_limits_are_exact(self):
+        self.assertEqual(ld.limits("5.000049", Tolerance("0.00001", "0.00001")),
+                         {"lower": "5.000039", "upper": "5.000059"})
+        self.assertEqual(ld.limits("25.40001", Tolerance("0", "0.00002")), {"lower": "25.39999", "upper": "25.40001"})
+        self.assertEqual(ld.limits("50", Tolerance("0.2", "0.1", unit="%")), {"lower": "49.95", "upper": "50.1"})
+        self.assertIsNone(ld.limits("45", Tolerance("30", "30", unit="arcmin")))
 
 
 class PdfWriterTests(unittest.TestCase):
@@ -296,7 +312,10 @@ class LayoutTests(unittest.TestCase):
         callouts = {c["feature"]: c for c in sheet.callouts}
         self.assertEqual(set(callouts), set(dims))
         self.assertEqual(callouts["outline_diameter"], {"feature": "outline_diameter", "text": "Ø25.4 +0/-0.05",
-                                                        "value_mm": 25.4, "tolerance": "+0/-0.05"})
+                                                        "value_mm": 25.4, "nominal": "25.4", "tolerance": "+0/-0.05",
+                                                        "limits_mm": {"lower": "25.35", "upper": "25.4"}})
+        self.assertEqual(callouts["centre_thickness"]["limits_mm"], {"lower": "4.9", "upper": "5.1"})
+        self.assertNotIn("limits_mm", callouts["clear_aperture:S2"])
         self.assertEqual(callouts["clear_aperture:S2"]["tolerance"], None)
         self.assertAlmostEqual(callouts["edge_thickness"]["value_mm"], et, places=9)
         self.assertEqual(callouts["radius:S1"]["value_mm"], 50.0)
@@ -315,7 +334,13 @@ class LayoutTests(unittest.TestCase):
                     with self.subTest(part=name, feature=a.feature):
                         measured = abs(a.p1[1] - a.p2[1]) if a.direction == "V" else abs(a.p1[0] - a.p2[0])
                         self.assertAlmostEqual(measured, a.value_mm, places=6)
-                        self.assertEqual(ld.drawing_number(measured), a.nominal)
+                        if a.feature.startswith("edge_thickness"):  # the computed reference value: rounded
+                            self.assertEqual(ld.drawing_number(measured), a.nominal)
+                        else:  # a value the model states: exact
+                            self.assertAlmostEqual(float(Decimal(a.nominal)), measured, places=9)
+                            exact = ld.exact_nominals(part, view.plane).get(a.feature)
+                            if a.tolerance is not None:
+                                self.assertEqual(Decimal(a.nominal), exact)
                         for u, v in (a.p1, a.p2):
                             point = (v, 0.0) if view.plane == "XZ" else (0.0, v)
                             on_surface = [s.z(*point) for s in part.surfaces]
@@ -336,7 +361,7 @@ class LayoutTests(unittest.TestCase):
                  and g.points[0][0] == g.points[1][0] == z_rim]
         self.assertEqual(len(flats), 2)
 
-    def test_asphere_and_rounding(self):
+    def test_asphere_and_exact_radius(self):
         _, _, sheet = self.layout("asphere")
         dims = by_feature(all_annotations(sheet))
         self.assertEqual(dims["radius:S1"].text, "S1  R 15.5 ±0.1 CX ASPH")
@@ -345,7 +370,53 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("asphere:S1", {r.name for r in sheet.regions})
         self.assertIn("0.000012", sheet_texts(sheet))
         _, _, sheet = self.layout("cemented")
-        self.assertEqual(by_feature(all_annotations(sheet))["radius:S3"].text, "S3  R 80.1235 ±0.1 CX")
+        # a toleranced radius prints the model's every decimal: rounded, its limits would not hold the solid's radius
+        radius = by_feature(all_annotations(sheet))["radius:S3"]
+        self.assertEqual(radius.text, "S3  R 80.123456789 ±0.1 CX")
+        self.assertEqual(radius.callout()["limits_mm"], {"lower": "80.023456789", "upper": "80.223456789"})
+
+    def test_toleranced_nominals_are_the_models(self):
+        """Centre thickness, outline and radius print every decimal the model states, with asymmetric tolerances
+        too; the limits hold the nominal."""
+
+        part = lens("L9", LensSurface("S1", FRONT, 0.0, radius_text="50.00004", clear_aperture=circle("22")),
+                    LensSurface("S2", BACK, 5.000049, radius_text="-61.0000051", clear_aperture=circle("22")),
+                    "5.000049", circle("25.40001"))
+        spec = complete_spec(part)
+        surfaces = dict(spec.surfaces)
+        surfaces["S1"] = SurfaceSpec(radius_tolerance=Tolerance("0.001", "0.0005"), form="3/ 2(0.5)",
+                                     imperfections="5/ 3×0.16")
+        surfaces["S2"] = SurfaceSpec(radius_tolerance=Tolerance("0.2", "0.1", unit="%"), form="3/ 2(0.5)",
+                                     imperfections="5/ 3×0.16")
+        spec = replace(spec, centre_thickness_tolerance=Tolerance("0.00002", "0.00001"),
+                       outline_tolerance=Tolerance("0", "0.00002"), surfaces=surfaces)
+        sheet = ld.layout(part, spec, tables_for(part, spec), CONTEXT)
+        dims = by_feature(all_annotations(sheet))
+        self.assertEqual(dims["centre_thickness"].text, "5.000049 +0.00002/-0.00001")
+        self.assertEqual(dims["outline_diameter"].text, "Ø25.40001 +0/-0.00002")
+        self.assertEqual(dims["radius:S1"].text, "S1  R 50.00004 +0.001/-0.0005 CX")
+        self.assertEqual(dims["radius:S2"].text, "S2  R 61.0000051 +0.2%/-0.1% CX")
+        self.assertEqual(ld.nominal_problems(sheet, part, spec), [])
+        callouts = {c["feature"]: c for c in sheet.callouts}
+        self.assertEqual(callouts["centre_thickness"]["limits_mm"], {"lower": "5.000039", "upper": "5.000069"})
+        self.assertEqual(callouts["radius:S2"]["limits_mm"], {"lower": "60.9390050949", "upper": "61.1220051102"})
+        self.assertEqual(callouts["centre_thickness"]["value_mm"], 5.000049)
+
+    def test_a_rounded_toleranced_nominal_is_never_drawn(self):
+        """The guard: were a toleranced nominal rounded (the drawing rule before the #114 review), no sheet."""
+
+        from unittest import mock
+
+        part = lens("L9", LensSurface("S1", FRONT, 0.0, radius_text="50", clear_aperture=circle("22")),
+                    LensSurface("S2", BACK, 5.000049, radius_text="-50", clear_aperture=circle("22")), "5.000049",
+                    circle("25.4"))
+        spec = replace(complete_spec(part), centre_thickness_tolerance=Tolerance("0.00001", "0.00001"))
+        with mock.patch.object(ld, "exact_number", ld.drawing_number):
+            with self.assertRaises(ld.DrawingNotExact) as raised:
+                ld.build_drawing(part, spec, tables_for(part, spec), CONTEXT)
+        self.assertEqual(raised.exception.code, "DIMENSION_NOT_EXACT")
+        self.assertIn("centre_thickness prints the nominal 5 with ±0.00001; the model states 5.000049",
+                      raised.exception.problems)
 
     def test_rectangular_cylindrical_part_has_two_sections(self):
         _, _, sheet = self.layout("cylindrical")

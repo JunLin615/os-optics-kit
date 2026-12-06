@@ -13,11 +13,12 @@ import json
 import os
 import re
 import unittest
+from decimal import Decimal
 from importlib.util import find_spec
 from pathlib import Path
 
 from tests import lens_export_fixtures as fx
-from tests.workflow_fixtures import TempDir, invoke, requires_engine
+from tests.workflow_fixtures import ROOT, TempDir, invoke, requires_engine
 
 HAS_CAD = find_spec("OCP") is not None and find_spec("ezdxf") is not None
 requires_cad = unittest.skipUnless(HAS_CAD or os.environ.get("OS_OPTICS_KIT_REQUIRE_CAD") == "1",
@@ -370,6 +371,167 @@ class IllegibleDrawing(ExportCase):
         self.assertEqual([p["code"] for p in element["problems"]], ["DRAWING_DOES_NOT_FIT"])
         self.assertNotIn("files", element)
         self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()), ["export.json"])
+
+
+def model_of(document: dict, model_id: str) -> dict:
+    (entry,) = [m for m in document["optical_models"] if m["model_id"] == model_id]
+    return entry["model"]
+
+
+def dxf_visible_texts(path: Path) -> list[str]:
+    """What a DXF shows: each DIMENSION's rendered text (its block's MTEXT, a tolerance stack as ``+a/-b``) and every
+    TEXT entity."""
+
+    import ezdxf
+
+    doc = ezdxf.readfile(path)
+    texts = [t.dxf.text for t in doc.modelspace().query("TEXT")]
+    for dim in doc.modelspace().query("DIMENSION"):
+        block = doc.blocks.get(dim.dxf.geometry)
+        texts += [m.plain_text().replace("^", "/") for m in block.query("MTEXT")]
+    return texts
+
+
+#: Open CASCADE pads a bounding box by up to 1e-7 mm per side (B-spline faces)
+BOX_GAP_MM = 1e-7
+
+
+def step_nominals(entry: dict) -> dict[str, tuple[float, float]]:
+    """The STEP read-back's measures of the toleranced features: (value, how closely it states the solid, mm). A
+    round outline is the rim cylinder's diameter; rectangular widths are the bounding box's (padded)."""
+
+    check = entry["geometry"]["step_check"]
+    box = check["bounding_box_mm"]
+    padded = 2 * BOX_GAP_MM + 1e-9
+    values = {"centre_thickness": (check["centre_thickness_mm"], 1e-9),
+              "outline_width_x": (box["x"][1] - box["x"][0], padded),
+              "outline_width_y": (box["y"][1] - box["y"][0], padded)}
+    if "radius_mm" in check.get("rim", {}):
+        values["outline_diameter"] = (2 * check["rim"]["radius_mm"], 1e-9)
+    for sid, surface in check["surfaces"].items():
+        if "radius_mm" in surface:
+            values[f"radius:{sid}"] = (surface["radius_mm"], 1e-9)
+    return values
+
+
+@requires_engine
+@requires_cad
+class TolerancedNominals(ExportCase):
+    """A toleranced dimension prints the model's exact nominal: the printed limits (PDF, DXF, ``limits_mm``) always
+    hold the STEP solid's nominal (review of #114: ``5 ±0.00001`` printed for a 5.000049 mm thick solid)."""
+
+    def assert_limits_hold_the_solid(self, entry: dict) -> None:
+        step = step_nominals(entry)
+        toleranced = [c for c in entry["drawing"]["callouts"] if c.get("limits_mm")]
+        self.assertTrue(toleranced)
+        for callout in toleranced:
+            with self.subTest(element=entry["element_id"], feature=callout["feature"]):
+                lower, upper = (Decimal(callout["limits_mm"][k]) for k in ("lower", "upper"))
+                nominal = Decimal(callout["nominal"])
+                self.assertTrue(lower <= nominal <= upper, callout)
+                self.assertIn(callout["nominal"], callout["text"])
+                self.assertEqual(float(nominal), callout["value_mm"])
+                if callout["feature"] in step:
+                    measured, within = step[callout["feature"]]
+                    self.assertLessEqual(abs(measured - float(nominal)), within, (measured, callout))
+
+    def test_a_tight_tolerance_keeps_the_nominal_in_a_batch(self):
+        document = fx.several_lenses_project()
+        model_of(document, "L1")["surfaces"][1]["vertex_z_mm"] = "5.000049"
+        write(self.project, document)
+        spec = json.loads(json.dumps(SPEC))
+        spec["parts"]["L1"]["centre_thickness_tolerance"] = 0.00001
+        write(self.spec, spec)
+        code, summary, err = self.export("--lens", "L1", "--lens", "L3", "--spec", str(self.spec))
+        self.assertEqual((code, summary["status"]), (0, "EXPORTED"), err)
+        l1, l3 = self.report()["elements"]
+        self.assertEqual((l1["status"], l1["drawing"]["status"]), ("EXPORTED", "PRODUCTION"))
+        self.assertEqual(l1["geometry"]["centre_thickness_mm"], "5.000049")
+        self.assertAlmostEqual(l1["geometry"]["step_check"]["centre_thickness_mm"], 5.000049, places=9)
+        callout = {c["feature"]: c for c in l1["drawing"]["callouts"]}["centre_thickness"]
+        self.assertEqual((callout["text"], callout["nominal"], callout["value_mm"]),
+                         ("5.000049 ±0.00001", "5.000049", 5.000049))
+        self.assertEqual(callout["limits_mm"], {"lower": "5.000039", "upper": "5.000059"})
+        self.assertIn("5.000049 ±0.00001", pdf_texts((self.tmp / "out" / "OSK-1001.pdf").read_bytes()))
+        self.assertIn("5.000049±0.00001", dxf_visible_texts(self.tmp / "out" / "OSK-1001.dxf"))
+        for entry in (l1, l3):
+            self.assert_limits_hold_the_solid(entry)
+
+    def test_asymmetric_tolerances_keep_the_nominal(self):
+        document = fx.several_lenses_project()
+        l1 = model_of(document, "L1")
+        l1["edge_radius_mm"] = "12.700005"
+        l1["surfaces"][0]["radius_mm"] = "50.00004"
+        l1["surfaces"][1]["vertex_z_mm"] = "5.000049"
+        model_of(document, "C1")["edge_half_widths_mm"] = ["10.0000049", "6.000005"]
+        write(self.project, document)
+        spec = json.loads(json.dumps(SPEC))
+        spec["parts"]["L1"].update({"outline_tolerance": {"plus": 0, "minus": 0.00002},
+                                    "centre_thickness_tolerance": {"plus": 0.00002, "minus": 0.00001}})
+        spec["parts"]["L1"]["surfaces"]["S1"]["radius_tolerance"] = {"plus": 0.001, "minus": 0.0005}
+        spec["parts"]["C1"] = {"part_number": "OSK-1005", "outline_tolerance": {"plus": 0.00001, "minus": 0.00003}}
+        write(self.spec, spec)
+        code, summary, err = self.export("--lens", "L1,C1", "--spec", str(self.spec))
+        self.assertEqual((code, summary["status"]), (0, "EXPORTED"), err)
+        entries = {e["element_id"]: e for e in self.report()["elements"]}
+        out = self.tmp / "out"
+        pdf = pdf_texts((out / "OSK-1001.pdf").read_bytes())
+        dxf = dxf_visible_texts(out / "OSK-1001.dxf")
+        for text in ("Ø25.40001 +0/-0.00002", "5.000049 +0.00002/-0.00001"):
+            self.assertIn(text, pdf)
+            self.assertIn(text.replace(" ", ""), dxf)
+        for text in ("S1  R 50.00004 +0.001/-0.0005 CX", "S2  R 50 ±0.2% CX"):
+            self.assertIn(text, pdf)
+            self.assertIn(text, dxf)
+        callouts = {c["feature"]: c for c in entries["L1"]["drawing"]["callouts"]}
+        self.assertEqual(callouts["outline_diameter"]["limits_mm"], {"lower": "25.39999", "upper": "25.40001"})
+        self.assertEqual(callouts["radius:S1"]["limits_mm"], {"lower": "49.99954", "upper": "50.00104"})
+        self.assertEqual(callouts["radius:S2"]["limits_mm"], {"lower": "49.9", "upper": "50.1"})
+        pdf = pdf_texts((out / "OSK-1005.pdf").read_bytes())
+        dxf = dxf_visible_texts(out / "OSK-1005.dxf")
+        for text in ("20.0000098 +0.00001/-0.00003", "12.00001 +0.00001/-0.00003"):
+            self.assertIn(text, pdf)
+            self.assertIn(text.replace(" ", ""), dxf)
+        for entry in entries.values():
+            self.assertEqual(entry["drawing"]["status"], "PRODUCTION")
+            self.assert_limits_hold_the_solid(entry)
+
+    def test_more_decimals_than_a_dxf_dimension_formats(self):
+        document = fx.several_lenses_project()
+        model_of(document, "L1")["surfaces"][1]["vertex_z_mm"] = "5.0000000049"
+        write(self.project, document)
+        spec = json.loads(json.dumps(SPEC))
+        spec["parts"]["L1"]["centre_thickness_tolerance"] = 0.000000001
+        write(self.spec, spec)
+        code, summary, err = self.export("--lens", "L1", "--spec", str(self.spec))
+        self.assertEqual((code, summary["status"]), (0, "EXPORTED"), err)
+        (entry,) = self.report()["elements"]
+        self.assertIn("5.0000000049 ±0.000000001", pdf_texts((self.tmp / "out" / "OSK-1001.pdf").read_bytes()))
+        self.assertIn("5.0000000049±0.000000001", dxf_visible_texts(self.tmp / "out" / "OSK-1001.dxf"))
+        self.assert_limits_hold_the_solid(entry)
+
+    def test_a_shipped_case_keeps_every_nominal(self):
+        """``cases/aspheric-lens``: centre thicknesses and radii with ten decimals, every one printed exactly."""
+
+        spec = {"schema": "os-optics-kit.lens-spec", "schema_version": 1, "defaults": SPEC["defaults"]}
+        write(self.spec, spec)
+        self.project = ROOT / "cases" / "aspheric-lens" / "project.json"
+        code, summary, err = self.export("--lens", "AS", "--spec", str(self.spec))
+        self.assertIn(summary["status"], ("EXPORTED", "INCOMPLETE"), err)
+        exported = 0
+        for entry in self.report()["elements"]:
+            if entry["status"] == "UNSUPPORTED":  # only an illegible sheet may stop a part here
+                self.assertEqual([p["code"] for p in entry["problems"]], ["DRAWING_DOES_NOT_FIT"], entry)
+                continue
+            exported += 1
+            callouts = {c["feature"]: c for c in entry["drawing"]["callouts"]}
+            self.assertEqual(callouts["centre_thickness"]["nominal"], entry["geometry"]["centre_thickness_mm"])
+            for surface in entry["geometry"]["surfaces"]:
+                radius = surface["radius_mm"]
+                if radius is not None and f"radius:{surface['surface_id']}" in callouts:
+                    self.assertEqual(callouts[f"radius:{surface['surface_id']}"]["nominal"], radius.lstrip("-"))
+            self.assert_limits_hold_the_solid(entry)
+        self.assertGreater(exported, 0)
 
 
 class HelpWithoutBackends(unittest.TestCase):

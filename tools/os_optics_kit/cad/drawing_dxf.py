@@ -48,6 +48,10 @@ def _decimals(text: str) -> int:
     return len(text.split(".", 1)[1]) if "." in text else 0
 
 
+#: the most decimals a DIMENSION formats (DIMDEC, DIMTDEC: 0 to 8); a value with more is written as its text
+DIM_DECIMALS = 8
+
+
 def _plain(value: float, decimals: int) -> str:
     """``value`` as a DIMENSION prints it with ``decimals`` decimals and trailing zeros suppressed (``DIMZIN`` 8)."""
 
@@ -165,16 +169,20 @@ def _dimension(msp: Any, view: View, annotation: Annotation, mapper: _Mapper) ->
     else:
         base = (p1[0], origin[1] + annotation.line_at)
         angle = 0.0
-    override: dict[str, Any] = {"dimdec": annotation.decimals}
+    override: dict[str, Any] = {"dimdec": min(annotation.decimals, DIM_DECIMALS)}
     tolerance = annotation.tolerance
-    # the measured text ``<>`` (it follows edits of the geometry) where the DIMENSION prints the drawing's own text;
-    # else that text itself, so the PDF and the DXF never differ (a half-way rounding, a tolerance's trailing zeros)
+    # the measured text ``<>`` (it follows edits of the geometry) where the DIMENSION prints the drawing's own text,
+    # the model's exact nominal; else that text itself, so the PDF and the DXF never differ (a half-way rounding, more
+    # decimals than DIMDEC formats, a tolerance's trailing zeros)
     measured = abs(p2[1] - p1[1]) if annotation.direction == "V" else abs(p2[0] - p1[0])
-    same = _plain(measured, annotation.decimals) == annotation.nominal
+    same = (annotation.decimals <= DIM_DECIMALS
+            and _plain(measured, annotation.decimals) == annotation.nominal)
     if tolerance is not None and tolerance.unit == "mm":
+        tolerance_decimals = max(_decimals(tolerance.plus_text), _decimals(tolerance.minus_text))
         override.update({"dimtp": tolerance.plus, "dimtm": tolerance.minus,
-                         "dimtdec": max(_decimals(tolerance.plus_text), _decimals(tolerance.minus_text))})
-        exact = (_plain_text(tolerance.plus_text) and _plain_text(tolerance.minus_text)
+                         "dimtdec": min(tolerance_decimals, DIM_DECIMALS)})
+        exact = (tolerance_decimals <= DIM_DECIMALS
+                 and _plain_text(tolerance.plus_text) and _plain_text(tolerance.minus_text)
                  and (tolerance.symmetric or (tolerance.plus > 0.0 and tolerance.minus > 0.0)))
         if same and exact:
             text = annotation.prefix + "<>"

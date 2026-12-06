@@ -261,12 +261,18 @@ a first quotation.
   their tolerances, each clear aperture `Øe`, own-edge diameters and the edge thickness as reference dimensions,
   radius callouts (`R 50 ±0.2% CX`), chamfer callouts; the ISO 10110 table (left surface, material, right surface),
   an ISO 10110-12 table for each asphere, the notes and the title block (part number, element, material, scale,
-  units, status, Project and its SHA-256, versions). Values print the Project's own digits, rounded half up to 4
-  decimals only when it states more (the exact values are in the asphere tables and `export.json`). In the DXF the part
-  is at true size in model space with real DIMENSION entities carrying their tolerances, and the sheet around it is
-  scaled by the drawing scale.
+  units, status, Project and its SHA-256, versions). Every dimension the Project states prints its exact value, never
+  rounded: centre thickness, outline diameter or widths (exactly twice the stated half widths), radii, clear
+  apertures and own edges. A toleranced dimension's limits are therefore the specified limits around the STEP solid's
+  nominal: a 5.000049 mm thickness with `±0.00001` prints `5.000049 ±0.00001`, never `5 ±0.00001`. Only the
+  computed reference edge thickness is rounded half up to 4 decimals. A toleranced callout whose nominal is not the
+  model's exact value is never drawn (the element is `UNSUPPORTED` with `DIMENSION_NOT_EXACT`), and a sheet whose
+  texts cannot be laid out legibly is `DRAWING_DOES_NOT_FIT`. In the DXF the part is at true size in model space with
+  real DIMENSION entities carrying their tolerances and the same texts as the PDF (a value with more than the 8
+  decimals a DIMENSION formats is written as its text), and the sheet around it is scaled by the drawing scale.
 - `export.json`: per element `status`, `files` (names, SHA-256, sizes), `geometry`, `drawing.callouts` (feature, text,
-  value, tolerance), `specification` (missing fields and where each value came from) and `problems`.
+  value, exact `nominal`, tolerance and the `limits_mm` it gives), `specification` (missing fields and where each value
+  came from) and `problems`.
 
 | Status | Exit |
 | --- | --- |
