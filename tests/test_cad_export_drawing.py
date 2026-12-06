@@ -318,6 +318,7 @@ class LayoutTests(unittest.TestCase):
         self.assertNotIn("limits_mm", callouts["clear_aperture:S2"])
         self.assertEqual(callouts["clear_aperture:S2"]["tolerance"], None)
         self.assertAlmostEqual(callouts["edge_thickness"]["value_mm"], et, places=9)
+        self.assertIsNone(callouts["edge_thickness"]["nominal"])  # computed and rounded: no model nominal
         self.assertEqual(callouts["radius:S1"]["value_mm"], 50.0)
         # every printed callout text is a text of the drawing
         texts = sheet_texts(sheet)
@@ -455,6 +456,40 @@ class LayoutTests(unittest.TestCase):
         sheet = ld.layout(part, spec, tables_for(part, spec), context)
         self.assertIn("??.json (sha256 abababababab)", sheet_texts(sheet))
 
+    def test_wrap_never_breaks_a_number(self):
+        # a tolerance breaks after its "/", between its two limits
+        self.assertEqual(ld.wrap("+0.00000125/-0.000000625", 20.0), ["+0.00000125/", "-0.000000625"])
+        self.assertEqual(ld.wrap("R 80.123456789 ±0.1 CX", 15.0), ["R", "80.123456789", "±0.1 CX"])
+        # a number wider than the line stays whole (and overflows it); a word without numbers still breaks
+        self.assertEqual(ld.wrap("x 1.23456789012345678", 8.0), ["x", "1.23456789012345678"])
+        self.assertEqual(ld.wrap("+0.00000125/-0.000000625", 8.0), ["+0.00000125/", "-0.000000625"])
+        self.assertTrue(all(len(line) < 10 for line in ld.wrap("a" * 40, 10.0)))
+        for text in ("1.5e-07", "±0.2%", "-12.75"):
+            self.assertEqual(ld.wrap(f"ab {text}", 6.0), ["ab", text])
+
+    def test_a_number_wider_than_its_cell_is_reported(self):
+        part, spec, tables = drawn("biconvex")
+        tables["iso_table"]["rows"][0][1] = "R 50.0000000000000000000000000000001 CX"
+        sheet = ld.layout(part, spec, tables, CONTEXT)
+        problems = ld.layout_problems(sheet)
+        self.assertTrue(any("'50.0000000000000000000000000000001' is" in p and "wider than its" in p
+                            for p in problems), problems)
+        with self.assertRaises(ld.DrawingDoesNotFit) as caught:
+            ld.build_drawing(part, spec, tables, CONTEXT)
+        self.assertEqual(caught.exception.code, "DRAWING_DOES_NOT_FIT")
+
+    def test_a_part_too_large_says_what_does_not_fit(self):
+        part = lens("L9", LensSurface("S1", FRONT, 0.0, radius_text="40000"), LensSurface("S2", BACK, 500.0), "500",
+                    circle("20000"))
+        spec = complete_spec(part)
+        with self.assertRaises(ld.DrawingDoesNotFit) as caught:
+            ld.build_drawing(part, spec, tables_for(part, spec), CONTEXT)
+        problems = caught.exception.problems
+        self.assertTrue(any(p.startswith("the views (row) need ") and "at 1:50" in p for p in problems), problems)
+        self.assertTrue(any(p.startswith("a free sheet area is ") for p in problems), problems)
+        self.assertTrue(any("S1  R 40000 ±0.1 CX" in p for p in problems), problems)
+        self.assertIn(problems[0], str(caught.exception))
+
     def test_size_range(self):
         for diameter, radius, ct in (("2", "1.5", "1.2"), ("150", "400", "20")):
             part = lens("L9", LensSurface("S1", FRONT, 0.0, radius_text=radius),
@@ -547,36 +582,74 @@ class DrawingFileTests(unittest.TestCase):
                     self.assertAlmostEqual(dim.get_measurement(), a.value_mm, places=6)
                     self.assertEqual(dim.dxf.layer, "DIMENSION")
                     override = dim.override()
-                    self.assertEqual(override.get("dimdec"), a.decimals)
-                    expected = a.prefix + "<>"
+                    self.assertEqual(override.get("dimdec"), min(a.decimals, 8))
+                    self.assertEqual(override.get("dimtol"), 0)  # the text states the tolerance itself
+                    # the text is written out: the PDF's text, the tolerance stacked as ezdxf stacks ("^ ": a bare
+                    # "^-" is a DXF control code)
+                    expected = drawing_pdf.printable(a.prefix + a.nominal)
                     t = a.tolerance
                     if t is not None and t.unit == "mm":
                         self.assertAlmostEqual(override.get("dimtp"), t.plus)
                         self.assertAlmostEqual(override.get("dimtm"), t.minus)
-                        # the DXF's own tolerance text only where it prints what the PDF prints (no "+0", no
-                        # trailing zero); else the PDF's text, stacked
-                        own = (not t.plus_text.endswith("0") and not t.minus_text.endswith("0")
-                               and (t.symmetric or (t.plus > 0 and t.minus > 0)))
-                        self.assertEqual(override.get("dimtol"), 1 if own else 0)
-                        if not own:
-                            expected = (drawing_pdf.printable(a.prefix + a.nominal)
-                                        + (f"±{t.plus_text}" if t.symmetric
-                                           else f"\\S+{t.plus_text}^ -{t.minus_text};"))  # ezdxf's stack: "^ " (a bare "^-" is a control code)
+                        expected += f"±{t.plus_text}" if t.symmetric else f"\\S+{t.plus_text}^ -{t.minus_text};"
+                    self.assertNotIn("<>", dim.dxf.text)
                     self.assertEqual(dim.dxf.text, f"({expected})" if a.reference else expected)
             leaders = list(doc.modelspace().query("LEADER"))
             self.assertEqual(len(leaders), len(all_annotations(sheet)) - len(linear))
 
-    def test_dxf_text_is_the_pdf_text(self):
-        """A DIMENSION prints its own measured text only where it equals the drawing's: a half-way value the PDF
-        rounds up, and a tolerance's trailing zeros, are written as the PDF prints them."""
+    def test_dxf_texts_sit_where_the_layout_checked_them(self):
+        """A DIMENSION's text is at its PDF label's place (DIMTMOVE 2: a user location, no leader), and a text moved
+        beyond the dimension line's end has the line extended under it, as on the PDF."""
 
-        from os_optics_kit.cad import drawing_dxf
+        for name in PARTS:
+            part, spec, tables = drawn(name)
+            sheet = ld.layout(part, spec, tables, CONTEXT)
+            doc = read_dxf(ld.build_drawing(part, spec, tables, CONTEXT).dxf)
+            linear = [a for a in all_annotations(sheet) if a.kind == "LINEAR"]
+            extensions = [(tuple(e.dxf.start)[:2], tuple(e.dxf.end)[:2])
+                          for e in doc.modelspace().query("LINE[layer=='DIMENSION']")]
+            for a, dim in zip(linear, doc.modelspace().query("DIMENSION")):
+                with self.subTest(part=name, feature=a.feature):
+                    self.assertEqual(dim.override().get("dimtmove"), 2)
+                    (mtext,) = doc.blocks.get(dim.dxf.geometry).query("MTEXT")
+                    self.assertEqual(mtext.dxf.attachment_point, 5)
+                    self.assertAlmostEqual(mtext.dxf.get("rotation", 0.0), a.label.rotation)
+                    angle = math.radians(a.label.rotation)
+                    middle = (a.label.position[0] - 0.5 * a.label.height * math.sin(angle),
+                              a.label.position[1] + 0.5 * a.label.height * math.cos(angle))
+                    self.assertAlmostEqual(mtext.dxf.insert.x * sheet.scale, middle[0], places=6)
+                    self.assertAlmostEqual(mtext.dxf.insert.y * sheet.scale, middle[1], places=6)
+                    if a.text_line is not None:
+                        start, end = (tuple(c / sheet.scale for c in p) for p in a.text_line.points)
+                        self.assertTrue(any(math.dist(s, start) < 1e-6 and math.dist(e, end) < 1e-6
+                                            for s, e in extensions), (start, end, extensions))
+            self.assertEqual(len(extensions), sum(a.text_line is not None for a in linear))
+        # the cemented part's centre thickness text is wider than the room between its arrows
+        sheet = ld.layout(*drawn("cemented"), CONTEXT)
+        self.assertIsNotNone(by_feature(all_annotations(sheet))["centre_thickness"].text_line)
 
-        self.assertEqual(drawing_dxf._plain(25.4, 4), "25.4")  # noqa: SLF001
-        self.assertEqual(drawing_dxf._plain(12.70005, 4), "12.7")  # noqa: SLF001  (the PDF prints 12.7001)
-        self.assertTrue(drawing_dxf._plain_text("0.1"))  # noqa: SLF001
-        self.assertFalse(drawing_dxf._plain_text("0.10"))  # noqa: SLF001
-        self.assertTrue(drawing_dxf._plain_text("10"))  # noqa: SLF001
+    def test_dxf_text_survives_regeneration(self):
+        """A CAD program that regenerates a DIMENSION from the entity (ezdxf here, which ignores the entity's DIMDEC
+        override) prints the same text as the exported block: the nominal is never formatted again."""
+
+        part = lens("L9", LensSurface("S1", FRONT, 0.0, radius_text="50", clear_aperture=circle("22.00001")),
+                    LensSurface("S2", BACK, 5.000049, radius_text="-50", clear_aperture=circle("22.00001")),
+                    "5.000049", circle("25.40001"))
+        spec = replace(complete_spec(part), centre_thickness_tolerance=Tolerance("0.00001", "0.00001"),
+                       outline_tolerance=Tolerance("0", "0.00002"))
+        doc = read_dxf(ld.build_drawing(part, spec, tables_for(part, spec), CONTEXT).dxf)
+
+        def shown(dim) -> str:
+            return "".join(m.plain_text() for m in doc.blocks.get(dim.dxf.geometry).query("MTEXT"))
+
+        dims = list(doc.modelspace().query("DIMENSION"))
+        exported = [shown(d) for d in dims]
+        for dim in dims:
+            dim.render()
+        self.assertEqual([shown(d) for d in dims], exported)
+        self.assertIn("5.000049±0.00001", exported)
+        self.assertIn("Ø25.40001+0^-0.00002", exported)
+        self.assertIn("Øe 22.00001", exported)
 
     def test_dxf_part_is_true_size(self):
         part, spec, tables = drawn("meniscus")

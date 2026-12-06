@@ -17,7 +17,9 @@ that are not in a release yet come first, under "Unreleased".
   outline, clear apertures, centre and edge thickness, radius and chamfer callouts, the ISO 10110 table, asphere
   tables and a title block; the DXF holds the part at true size with real DIMENSION entities and their tolerances.
   Every dimension the Project states prints its exact value, never rounded, so the printed limits of a toleranced
-  dimension hold the solid's nominal (`drawing.callouts` give the exact `nominal` and `limits_mm`).
+  dimension hold the solid's nominal (`drawing.callouts` give the exact `nominal` and `limits_mm`). A DXF dimension's
+  text is written out at the PDF's place, and table cells never break a number. A sheet that cannot be laid out
+  legibly is `DRAWING_DOES_NOT_FIT` with no files, and its `details.layout` says what does not fit.
   Tolerances, ISO codes, coatings, chamfers and part numbers come only from the spec file (schema
   `os-optics-kit.lens-spec`): a part that lacks a required value is a `QUOTATION_DRAFT` whose drawing is marked and
   lists the missing fields, and an element whose geometry cannot be exported (thin lens, Zernike, XY, biconic or

@@ -320,6 +320,35 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(caught.exception.details["surfaces"], ["S2", "S3"])
         ls.resolve(doublet()[0], spec)  # an entry for another part is not checked against this one
 
+    def test_a_tolerance_must_leave_a_positive_lower_limit(self):
+        """``5 ±6`` or ``R 50 ±60`` specify limits through zero (a radius into the other sign): refused, naming the
+        field where the tolerance was stated."""
+
+        cases = [
+            ({"defaults": {"centre_thickness_tolerance": 6}}, "defaults.centre_thickness_tolerance", "-1"),
+            ({"parts": {"L1": {"centre_thickness_tolerance": {"plus": 0, "minus": 5}}}},
+             "parts.L1.centre_thickness_tolerance", "0"),
+            ({"parts": {"L1": {"outline_tolerance": {"plus": 0, "minus": 30}}}}, "parts.L1.outline_tolerance", "-4.6"),
+            ({"defaults": {"surfaces": {"*": {"radius_tolerance": 60}}}}, "defaults.surfaces.*.radius_tolerance",
+             "-10"),
+            ({"parts": {"L1": {"surfaces": {"S2": {"radius_tolerance": {"mm": 50}}}}}},
+             "parts.L1.surfaces.S2.radius_tolerance", "0"),
+            ({"parts": {"L1": {"surfaces": {"S1": {"chamfer": {"width_mm": 0.1, "angle_deg": 45,
+                                                               "width_tolerance_mm": 0.2}}}}}},
+             "parts.L1.surfaces.S1.chamfer", "-0.1"),
+        ]
+        for document, field, lower in cases:
+            with self.subTest(field):
+                with self.assertRaises(wc.WorkflowError) as caught:
+                    ls.resolve(biconvex(), load(spec_document(**document)))
+                self.assertEqual(caught.exception.code, "SPEC_INVALID")
+                self.assertEqual(caught.exception.details["field"], field)
+                self.assertEqual(caught.exception.details["lower_mm"], lower)
+        # a tight tolerance that leaves a positive lower limit is accepted, a rectangle's smaller width counts
+        ls.resolve(biconvex(), load(spec_document(defaults={"centre_thickness_tolerance": 4.999})))
+        with self.assertRaises(wc.WorkflowError):
+            ls.resolve(cylinder(), load(spec_document(defaults={"outline_tolerance": {"plus": 0, "minus": 100}})))
+
     def test_radius_tolerance_on_a_plane(self):
         spec = load(spec_document(parts={"L2": {"surfaces": {"S2": {"radius_tolerance": 0.1}}}}))
         with self.assertRaises(wc.WorkflowError) as caught:

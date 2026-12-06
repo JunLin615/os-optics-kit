@@ -177,8 +177,9 @@ class SeveralLensesInOneRun(ExportCase):
             dims = {round(d.get_measurement(), 9): d for d in doc.modelspace().query("DIMENSION")}
             self.assertIn(diameter, dims)
             override = dims[thickness].override()  # the tolerance of the DIMENSION entity itself
+            # the text states the tolerance (DIMTOL off); the entity records it as data (DIMTP, DIMTM)
             self.assertEqual((override.get("dimtol"), override.get("dimtp"), override.get("dimtm")),
-                             (1, float(plus), float(minus)))
+                             (0, float(plus), float(minus)))
             step = (out / f"{stem}.step").read_text(encoding="ascii")
             self.assertIn(f"PRODUCT('{stem}'", step)
         # The asphere is the one approximated surface, within the limit, and stated as such.
@@ -187,6 +188,20 @@ class SeveralLensesInOneRun(ExportCase):
         self.assertLessEqual(approximations[0]["max_deviation_mm"], report["settings"]["max_deviation_mm"])
         self.assertIn("B_SPLINE", (out / "OSK-1003.step").read_text(encoding="ascii"))
         self.assertIn("Asphere S1 (ISO 10110-12)", pdf_texts((out / "OSK-1003.pdf").read_bytes()))
+
+    def test_dxf_dimension_texts_clear_their_lines(self):
+        """Each DIMENSION's text sits where the layout checked it (the PDF's place): never on its own extension lines
+        (the cemented D1:G2's centre thickness "2.5±0.05" is wider than the space between them)."""
+
+        code, _, err = self.export("--lens", "L1,L3,D1,C1", "--spec", str(self.spec))
+        self.assertEqual(code, 0, err)
+        entries = self.report()["elements"]
+        self.assertEqual([e["element_id"] for e in entries], ["L1", "L3", "D1:G1", "D1:G2", "C1"])
+        for entry in entries:
+            a, b = entry["drawing"]["scale"].split(":")
+            with self.subTest(element=entry["element_id"]):
+                self.assertEqual(dxf_text_crossings(self.tmp / "out" / entry["files"]["dxf"]["name"],
+                                                    float(a) / float(b)), [])
 
     def test_a_cemented_doublet_gives_one_part_per_glass(self):
         code, summary, err = self.export("--lens", "D1")
@@ -369,6 +384,7 @@ class IllegibleDrawing(ExportCase):
         (element,) = self.report()["elements"]
         self.assertEqual(element["status"], "UNSUPPORTED")
         self.assertEqual([p["code"] for p in element["problems"]], ["DRAWING_DOES_NOT_FIT"])
+        self.assertTrue(element["problems"][0]["details"]["layout"], element["problems"][0])  # what does not fit
         self.assertNotIn("files", element)
         self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()), ["export.json"])
 
@@ -378,18 +394,62 @@ def model_of(document: dict, model_id: str) -> dict:
     return entry["model"]
 
 
-def dxf_visible_texts(path: Path) -> list[str]:
+def dxf_visible_texts(path: Path, *, regenerate: bool = False) -> list[str]:
     """What a DXF shows: each DIMENSION's rendered text (its block's MTEXT, a tolerance stack as ``+a/-b``) and every
-    TEXT entity."""
+    TEXT entity. ``regenerate``: the DIMENSION blocks rebuilt from the entities first, as a CAD program may."""
 
     import ezdxf
 
     doc = ezdxf.readfile(path)
     texts = [t.dxf.text for t in doc.modelspace().query("TEXT")]
     for dim in doc.modelspace().query("DIMENSION"):
+        if regenerate:
+            dim.render()
         block = doc.blocks.get(dim.dxf.geometry)
         texts += [m.plain_text().replace("^", "/") for m in block.query("MTEXT")]
     return texts
+
+
+def dxf_text_crossings(path: Path, scale: float) -> list[str]:
+    """The DIMENSION texts of a DXF that a line of their own dimension (its block's lines and the dimension line
+    extension the export adds) crosses, in paper mm. A text's box: its width as the PDF measures it (a tolerance
+    stack: the wider of its two lines), its capital height, about its middle-centre insert."""
+
+    import math
+
+    import ezdxf
+
+    from os_optics_kit.cad import drawing_pdf
+    from os_optics_kit.cad.lens_drawing import segment_hits_box
+
+    doc = ezdxf.readfile(path)
+    msp = doc.modelspace()
+    extensions = [((e.dxf.start.x * scale, e.dxf.start.y * scale), (e.dxf.end.x * scale, e.dxf.end.y * scale))
+                  for e in msp.query("LINE[layer=='DIMENSION']")]
+    crossings = []
+    for dim in msp.query("DIMENSION"):
+        block = doc.blocks.get(dim.dxf.geometry)
+        lines = [((e.dxf.start.x * scale, e.dxf.start.y * scale), (e.dxf.end.x * scale, e.dxf.end.y * scale))
+                 for e in block.query("LINE")] + extensions
+        for m in block.query("MTEXT"):
+            assert m.dxf.attachment_point == 5, m.dxf.attachment_point  # middle centre
+            h = m.dxf.char_height * scale
+            raw = m.plain_text(split=False, fast=False)
+            stack = re.search(r"\\S([^^;]*)\^ ?([^;]*);", m.text)
+            if stack:
+                head = m.text[:stack.start()].replace("%%c", "Ø").replace("%%C", "Ø")
+                w = drawing_pdf.text_width(head, h, False) + max(drawing_pdf.text_width(stack.group(i), h, False)
+                                                                  for i in (1, 2))
+            else:
+                w = drawing_pdf.text_width(raw, h, False)
+            a = math.radians(m.dxf.get("rotation", 0.0))
+            c, s = math.cos(a), math.sin(a)
+            ix, iy = m.dxf.insert.x * scale, m.dxf.insert.y * scale
+            corners = [(ix + x * c - y * s, iy + x * s + y * c) for x in (-w / 2, w / 2) for y in (-h / 2, h / 2)]
+            box = (min(p[0] for p in corners) + 0.05, min(p[1] for p in corners) + 0.05,
+                   max(p[0] for p in corners) - 0.05, max(p[1] for p in corners) - 0.05)
+            crossings += [f"{raw!r} crosses {p}-{q}" for p, q in lines if segment_hits_box(p, q, box)]
+    return crossings
 
 
 #: Open CASCADE pads a bounding box by up to 1e-7 mm per side (B-spline faces)
@@ -424,6 +484,9 @@ class TolerancedNominals(ExportCase):
         step = step_nominals(entry)
         toleranced = [c for c in entry["drawing"]["callouts"] if c.get("limits_mm")]
         self.assertTrue(toleranced)
+        for callout in entry["drawing"]["callouts"]:
+            if callout["feature"].startswith("edge_thickness"):
+                self.assertIsNone(callout["nominal"])  # computed: rounded on the drawing, no model nominal
         for callout in toleranced:
             with self.subTest(element=entry["element_id"], feature=callout["feature"]):
                 lower, upper = (Decimal(callout["limits_mm"][k]) for k in ("lower", "upper"))
@@ -453,7 +516,10 @@ class TolerancedNominals(ExportCase):
                          ("5.000049 ±0.00001", "5.000049", 5.000049))
         self.assertEqual(callout["limits_mm"], {"lower": "5.000039", "upper": "5.000059"})
         self.assertIn("5.000049 ±0.00001", pdf_texts((self.tmp / "out" / "OSK-1001.pdf").read_bytes()))
-        self.assertIn("5.000049±0.00001", dxf_visible_texts(self.tmp / "out" / "OSK-1001.dxf"))
+        dxf = self.tmp / "out" / "OSK-1001.dxf"
+        self.assertIn("5.000049±0.00001", dxf_visible_texts(dxf))
+        # a CAD program regenerating the dimensions shows the same: the nominal is never formatted again
+        self.assertEqual(dxf_visible_texts(dxf, regenerate=True), dxf_visible_texts(dxf))
         for entry in (l1, l3):
             self.assert_limits_hold_the_solid(entry)
 
@@ -507,7 +573,18 @@ class TolerancedNominals(ExportCase):
         self.assertEqual((code, summary["status"]), (0, "EXPORTED"), err)
         (entry,) = self.report()["elements"]
         self.assertIn("5.0000000049 ±0.000000001", pdf_texts((self.tmp / "out" / "OSK-1001.pdf").read_bytes()))
-        self.assertIn("5.0000000049±0.000000001", dxf_visible_texts(self.tmp / "out" / "OSK-1001.dxf"))
+        dxf = self.tmp / "out" / "OSK-1001.dxf"
+        self.assertIn("5.0000000049±0.000000001", dxf_visible_texts(dxf))
+        self.assertEqual(dxf_visible_texts(dxf, regenerate=True), dxf_visible_texts(dxf))
+        import ezdxf
+
+        doc = ezdxf.readfile(dxf)
+        self.assertFalse(doc.audit().has_errors)
+        (dim,) = [d for d in doc.modelspace().query("DIMENSION") if d.dxf.text.startswith("5.0000000049")]
+        override = dim.override()
+        # DIMDEC and DIMTDEC record at most 8 decimals (the DXF range); the text states all 10 and 9
+        self.assertEqual((override.get("dimdec"), override.get("dimtdec")), (8, 8))
+        self.assertEqual(dim.dxf.text, "5.0000000049±0.000000001")
         self.assert_limits_hold_the_solid(entry)
 
     def test_a_shipped_case_keeps_every_nominal(self):

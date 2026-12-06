@@ -193,6 +193,8 @@ is reported against its id as `UNSUPPORTED` with its problems, and gets no files
 | `GLASS_BODY_INVALID`, `SURFACES_INTERSECT`, `PROFILE_UNDEFINED_INSIDE_OUTLINE` | a body that is no valid solid |
 | `SURFACE_APPROXIMATION_EXCEEDS_LIMIT` | an asphere the STEP B-spline cannot hold within `--max-deviation` |
 | `STEP_CHECK_FAILED` | a STEP file whose read-back disagrees with the Project (should not happen; report it) |
+| `DRAWING_DOES_NOT_FIT` | a drawing whose texts (long notes or values) cannot be laid out legibly on one A3 sheet; `details.layout` lists what does not fit |
+| `DIMENSION_NOT_EXACT` | a toleranced callout whose nominal is not the model's exact value (should not happen; report it) |
 
 ### The manufacturing spec
 
@@ -236,8 +238,9 @@ wins over its `"*"`, then over the defaults; `null` states "not specified" and h
 
 ISO texts are kept as written and must start with their code (`3/`, `4/`, ...). Texts use the characters the drawing
 prints: Windows-1252, Greek letters and Symbol-font signs (`Ø ± ° × µ λ ≤ ≥` are fine). An unknown field, a wrong
-type, a negative tolerance or a surface the part does not have refuses the request (`SPEC_INVALID`, naming the
-field); a key that names no lens element, or a cemented group as a whole, is `SPEC_PART_UNKNOWN`.
+type, a negative tolerance, a tolerance that leaves a part's lower limit at zero or below (`5 ±6`, `R 50 ±60`) or
+a surface the part does not have refuses the request (`SPEC_INVALID`, naming the field); a key that names no lens
+element, or a cemented group as a whole, is `SPEC_PART_UNKNOWN`.
 
 A production drawing needs: the outline and centre thickness tolerances, `4/` centering, and per surface `3/` form,
 `5/` imperfections, a radius tolerance for a curved surface and a coating where the Project coats it. Everything else
@@ -266,13 +269,16 @@ a first quotation.
   apertures and own edges. A toleranced dimension's limits are therefore the specified limits around the STEP solid's
   nominal: a 5.000049 mm thickness with `±0.00001` prints `5.000049 ±0.00001`, never `5 ±0.00001`. Only the
   computed reference edge thickness is rounded half up to 4 decimals. A toleranced callout whose nominal is not the
-  model's exact value is never drawn (the element is `UNSUPPORTED` with `DIMENSION_NOT_EXACT`), and a sheet whose
-  texts cannot be laid out legibly is `DRAWING_DOES_NOT_FIT`. In the DXF the part is at true size in model space with
-  real DIMENSION entities carrying their tolerances and the same texts as the PDF (a value with more than the 8
-  decimals a DIMENSION formats is written as its text), and the sheet around it is scaled by the drawing scale.
+  model's exact value is never drawn (the element is `UNSUPPORTED` with `DIMENSION_NOT_EXACT`). Table cells break a
+  tolerance after its `/` and never inside a number. A sheet whose texts cannot be laid out legibly is
+  `DRAWING_DOES_NOT_FIT`, and its `details.layout` names what does not fit: overlapping texts, a number wider than its
+  table cell, or the views' size against the free areas of the sheet. In the DXF the part is at true size in model
+  space with real DIMENSION entities that measure it. Each one carries the PDF's text, written out at the PDF's place,
+  so a CAD program that regenerates a dimension cannot round its nominal. The precision and tolerance are recorded as
+  overrides, and the sheet around the part is scaled by the drawing scale.
 - `export.json`: per element `status`, `files` (names, SHA-256, sizes), `geometry`, `drawing.callouts` (feature, text,
-  value, exact `nominal`, tolerance and the `limits_mm` it gives), `specification` (missing fields and where each value
-  came from) and `problems`.
+  value, the model's exact `nominal` (null for the computed edge thickness), tolerance and the `limits_mm` it gives),
+  `specification` (missing fields and where each value came from) and `problems`.
 
 | Status | Exit |
 | --- | --- |

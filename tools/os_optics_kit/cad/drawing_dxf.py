@@ -2,7 +2,8 @@
 
 The file is AutoCAD R2013 in millimetres (``$INSUNITS`` 4, ``$MEASUREMENT`` 1). The part is drawn in model space at
 true size (1:1 mm): its section outline, hatching and axis, and its dimensions as real DIMENSION entities that measure
-that geometry (a CAD user who edits the geometry sees the dimensions follow). The sheet (frame, title block, tables,
+that geometry, each with the drawing's own text written out (the model's exact nominal and the specified tolerance, as
+on the PDF), so no program that regenerates a dimension can round its nominal. The sheet (frame, title block, tables,
 notes) is the same sheet as the PDF, scaled by 1/scale around the part, so plotting model space at the drawing's scale
 gives the paper drawing. Dimension styles carry ``DIMSCALE`` = 1/scale, so dimension texts and arrows plot at their
 paper size. Layers: OUTLINE, HATCH, CENTER, DIMENSION, TEXT, TABLE, FRAME, DRAFT (the quotation-draft watermark,
@@ -48,23 +49,8 @@ def _decimals(text: str) -> int:
     return len(text.split(".", 1)[1]) if "." in text else 0
 
 
-#: the most decimals a DIMENSION formats (DIMDEC, DIMTDEC: 0 to 8); a value with more is written as its text
+#: the most decimals a DIMENSION's DIMDEC and DIMTDEC can record (0 to 8); its text states every decimal
 DIM_DECIMALS = 8
-
-
-def _plain(value: float, decimals: int) -> str:
-    """``value`` as a DIMENSION prints it with ``decimals`` decimals and trailing zeros suppressed (``DIMZIN`` 8)."""
-
-    text = f"{value:.{decimals}f}"
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return "0" if text in ("-0", "") else text
-
-
-def _plain_text(text: str) -> bool:
-    """Whether a decimal text has no trailing zeros after its point (``0.10`` has, ``0.1`` and ``10`` have not)."""
-
-    return "." not in text or not text.endswith("0")
 
 
 def _setup(doc: Any, scale: float) -> None:
@@ -169,38 +155,48 @@ def _dimension(msp: Any, view: View, annotation: Annotation, mapper: _Mapper) ->
     else:
         base = (p1[0], origin[1] + annotation.line_at)
         angle = 0.0
-    override: dict[str, Any] = {"dimdec": min(annotation.decimals, DIM_DECIMALS)}
+    # The text is always written out, the drawing's own text (the PDF's): the model's exact nominal and the tolerance
+    # as specified. A measured text ``<>`` would be formatted again by whatever regenerates the DIMENSION, with its
+    # own reading of DIMDEC (ezdxf's regeneration ignores the entity's override and prints "5" for 5.000049), and a
+    # regenerated nominal is a different limit. The entity still measures the true geometry, and its
+    # overrides record the precision (DIMDEC, DIMTDEC, at most 8) and the tolerance (DIMTP, DIMTM) as data.
+    # The text sits where the layout placed (and checked) it: DIMTMOVE 2 keeps a user text location without a leader.
+    override: dict[str, Any] = {"dimdec": min(annotation.decimals, DIM_DECIMALS), "dimtol": 0, "dimtmove": 2}
     tolerance = annotation.tolerance
-    # the measured text ``<>`` (it follows edits of the geometry) where the DIMENSION prints the drawing's own text,
-    # the model's exact nominal; else that text itself, so the PDF and the DXF never differ (a half-way rounding, more
-    # decimals than DIMDEC formats, a tolerance's trailing zeros)
-    measured = abs(p2[1] - p1[1]) if annotation.direction == "V" else abs(p2[0] - p1[0])
-    same = (annotation.decimals <= DIM_DECIMALS
-            and _plain(measured, annotation.decimals) == annotation.nominal)
+    body = _dxf_text(annotation.prefix + annotation.nominal)
     if tolerance is not None and tolerance.unit == "mm":
-        tolerance_decimals = max(_decimals(tolerance.plus_text), _decimals(tolerance.minus_text))
         override.update({"dimtp": tolerance.plus, "dimtm": tolerance.minus,
-                         "dimtdec": min(tolerance_decimals, DIM_DECIMALS)})
-        exact = (tolerance_decimals <= DIM_DECIMALS
-                 and _plain_text(tolerance.plus_text) and _plain_text(tolerance.minus_text)
-                 and (tolerance.symmetric or (tolerance.plus > 0.0 and tolerance.minus > 0.0)))
-        if same and exact:
-            text = annotation.prefix + "<>"
-            override["dimtol"] = 1
-        else:
-            limits = (f"±{tolerance.plus_text}" if tolerance.symmetric
-                      else f"\\S+{tolerance.plus_text}^ -{tolerance.minus_text};")
-            text = _dxf_text(annotation.prefix + annotation.nominal) + limits
-            override["dimtol"] = 0
+                         "dimtdec": min(max(_decimals(tolerance.plus_text), _decimals(tolerance.minus_text)),
+                                        DIM_DECIMALS)})
+        text = body + (f"±{tolerance.plus_text}" if tolerance.symmetric
+                       else f"\\S+{tolerance.plus_text}^ -{tolerance.minus_text};")
     elif tolerance is not None:
         text = _dxf_text(annotation.text)
     else:
-        text = annotation.prefix + ("<>" if same else _dxf_text(annotation.nominal))
+        text = body
     if annotation.reference:
         text = f"({text})"
-    dim = msp.add_linear_dim(base=base, p1=p1, p2=p2, angle=angle, text=text, dimstyle=DIM_STYLE, override=override,
+    dim = msp.add_linear_dim(base=base, p1=p1, p2=p2, location=mapper.paper(_text_middle(annotation.label)),
+                             angle=angle, text=text, dimstyle=DIM_STYLE, override=override,
                              dxfattribs={"layer": "DIMENSION"})
     dim.render()
+    if annotation.text_line is not None:
+        start, end = (mapper.paper(p) for p in annotation.text_line.points)
+        msp.add_line(start, end, dxfattribs={"layer": "DIMENSION"})
+
+
+def _text_middle(label: Any) -> tuple[float, float]:
+    """The paper middle of a text line (half its capital height above the middle of its baseline): where a
+    DIMENSION's middle-centred text goes."""
+
+    import math
+
+    width = label.width
+    along = {"left": 0.5 * width, "center": 0.0, "right": -0.5 * width}[label.align]
+    a = math.radians(label.rotation)
+    c, s = math.cos(a), math.sin(a)
+    up = 0.5 * label.height
+    return label.position[0] + along * c - up * s, label.position[1] + along * s + up * c
 
 
 def _leader(msp: Any, view: View, annotation: Annotation, mapper: _Mapper) -> None:

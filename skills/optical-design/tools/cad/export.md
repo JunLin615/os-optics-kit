@@ -34,7 +34,9 @@ coating where the model coats. Anything missing: `QUOTATION_DRAFT`, drawing mark
   aspheres as B-splines within `--max-deviation` (default 0.0001 mm, `geometry.approximations`). Read back before
   writing: `geometry.step_check`. No chamfers in the solid.
 - Drawing callouts: `drawing.callouts` (feature, text, exact `nominal`, tolerance, `limits_mm`). Model values print
-  exactly, never rounded, so limits hold the STEP nominal; only the reference edge thickness rounds to 4 decimals.
-  `DIMENSION_NOT_EXACT` / `DRAWING_DOES_NOT_FIT`: that element gets no files.
+  exactly on PDF and DXF, never rounded, so limits hold the STEP nominal; only the reference edge thickness rounds to
+  4 decimals (its `nominal` is null). `DIMENSION_NOT_EXACT` / `DRAWING_DOES_NOT_FIT`: that element gets no files;
+  `details.layout` says what does not fit.
+  A tolerance leaving a lower limit <= 0: `SPEC_INVALID`.
 
 Guide: `docs/en/cad.md` ("Export lens parts").

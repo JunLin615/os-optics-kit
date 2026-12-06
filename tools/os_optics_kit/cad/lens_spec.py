@@ -484,8 +484,41 @@ def resolve(part: lm.LensPart, doc: SpecDocument | None) -> lm.PartSpec:
         centre_thickness_tolerance=None if ct is None else _tolerance(ct, "centre_thickness_tolerance"),
         outline_tolerance=None if outline is None else _tolerance(outline, "outline_tolerance"),
         surfaces=surfaces, notes=notes, sources=dict(sorted(sources.items())))
+    _check_limits(part, spec)
     missing = tuple(path for path in required_fields(part) if _value(spec, path) is None)
     return replace(spec, missing=missing)
+
+
+def _check_limits(part: lm.LensPart, spec: lm.PartSpec) -> None:
+    """``SPEC_INVALID`` for a tolerance whose lower limit is not positive at this part's nominal (``5 ±6``, a radius
+    ``R 50 ±60`` whose limits run through a plane into the other sign): no part is made to such limits."""
+
+    hx, hy = (Decimal(t) for t in part.outline.half_widths_text)
+    checks: list[tuple[str, Decimal, lm.Tolerance | None, str]] = [
+        ("centre_thickness_tolerance", Decimal(part.centre_thickness_text), spec.centre_thickness_tolerance,
+         "centre thickness"),
+        ("outline_tolerance", 2 * min(hx, hy), spec.outline_tolerance,
+         "outline diameter" if part.outline.shape == lm.CIRCLE else "smaller outline width")]
+    for surface in part.surfaces:
+        sid = surface.surface_id
+        surface_spec = spec.surface(sid)
+        if surface.radius_text is not None:
+            checks.append((f"surfaces.{sid}.radius_tolerance", abs(Decimal(surface.radius_text)),
+                           surface_spec.radius_tolerance, f"{sid} radius"))
+        chamfer = surface_spec.chamfer
+        if chamfer is not None and chamfer.width_text is not None:
+            checks.append((f"surfaces.{sid}.chamfer", Decimal(chamfer.width_text), chamfer.width_tolerance,
+                           f"{sid} chamfer width"))
+    for path, nominal, tolerance, what in checks:
+        bounds = None if tolerance is None else tolerance.limits(nominal)
+        if tolerance is None or bounds is None or bounds[0] > 0:
+            continue
+        label = spec.sources.get(path, "spec").removeprefix("spec:")
+        field = label if label.endswith(path.rsplit(".", 1)[-1]) else f"{label}.{path.rsplit('.', 1)[-1]}"
+        raise _invalid(field, f"{tolerance.text()} on the {what} of {part.element_id} ({lm.decimal_text(nominal)} mm) "
+                       f"gives a lower limit of {lm.decimal_text(bounds[0])} mm: a tolerance must leave a positive "
+                       "lower limit", element=part.element_id, nominal_mm=lm.decimal_text(nominal),
+                       lower_mm=lm.decimal_text(bounds[0]))
 
 
 def _value(spec: lm.PartSpec, path: str) -> Any:

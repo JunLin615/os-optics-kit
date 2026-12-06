@@ -361,6 +361,17 @@ class Tolerance:
     def symmetric(self) -> bool:
         return Decimal(self.plus_text) == Decimal(self.minus_text)
 
+    def limits(self, nominal: Decimal) -> tuple[Decimal, Decimal] | None:
+        """The exact (lower, upper) limits this tolerance gives ``nominal``: ``mm`` adds ``+plus``/``-minus``, ``%``
+        scales by ``1 + plus/100`` and ``1 - minus/100``; ``None`` for an angle."""
+
+        plus, minus = Decimal(self.plus_text), Decimal(self.minus_text)
+        if self.unit == "mm":
+            return nominal - minus, nominal + plus
+        if self.unit == "%":
+            return nominal * (1 - minus / 100), nominal * (1 + plus / 100)
+        return None
+
     def text(self) -> str:
         """``±0.05`` for a symmetric tolerance, else ``+0/-0.05``; with ``%`` appended for a percentage."""
 

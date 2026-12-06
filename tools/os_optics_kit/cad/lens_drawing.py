@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
 import math
+import re
 from typing import Any, Callable, Iterable, Sequence, Union
 
 from . import drawing_pdf as pdf
@@ -171,7 +172,8 @@ class Hatch:
 @dataclass(frozen=True)
 class Text:
     """One line of text: ``height`` is the ISO capital height (mm on paper); the baseline starts, centres or ends
-    (``align``) at ``position`` and turns counter-clockwise by ``rotation`` degrees about it."""
+    (``align``) at ``position`` and turns counter-clockwise by ``rotation`` degrees about it. ``limit``: the width
+    (mm) of the cell or column the text was wrapped into, which a number too wide for it overflows (``wrap``)."""
 
     position: Point
     text: str
@@ -181,6 +183,7 @@ class Text:
     bold: bool = False
     rotation: float = 0.0
     gray: float = 0.0
+    limit: float | None = None
 
     @property
     def width(self) -> float:
@@ -227,7 +230,9 @@ class Annotation:
 
     LINEAR: ``p1``/``p2`` the measured feature points (part coordinates of the view), ``direction`` ``H`` (along u)
     or ``V`` (along v), ``line_at`` the dimension line's coordinate (v for ``H``, u for ``V``, part mm), ``prefix``
-    (``Ø``, ``Øe ``), ``nominal`` the number text, ``decimals`` its decimals, ``reference`` for ``(...)``.
+    (``Ø``, ``Øe ``), ``nominal`` the number text, ``decimals`` its decimals, ``reference`` for ``(...)``,
+    ``stated``: the nominal is a value the model states (exact), not the computed reference edge thickness;
+    ``text_line``: the dimension line's extension (paper) under a text moved beyond the line's end, if any.
     LEADER: ``points`` from the feature (the arrow tip) to the shoulder's end (part coordinates)."""
 
     feature: str
@@ -246,13 +251,16 @@ class Annotation:
     decimals: int = 0
     reference: bool = False
     points: tuple[Point, ...] = ()
+    stated: bool = True
+    text_line: Polyline | None = None
 
     def callout(self) -> dict[str, Any]:
-        """The structured callout: the printed text, the exact ``nominal`` text and value, the tolerance as printed
-        and the limits it gives (``limits``), in mm."""
+        """The structured callout: the printed text, the value, the model's exact ``nominal`` text (``None`` for the
+        computed edge thickness, whose printed text is rounded), the tolerance as printed and the limits it gives
+        (``limits``), in mm."""
 
         entry: dict[str, Any] = {"feature": self.feature, "text": self.text, "value_mm": self.value_mm,
-                                 "nominal": self.nominal or None,
+                                 "nominal": (self.nominal or None) if self.stated else None,
                                  "tolerance": None if self.tolerance is None else self.tolerance.text()}
         if self.tolerance is not None and self.nominal:
             entry["limits_mm"] = limits(self.nominal, self.tolerance)
@@ -327,14 +335,8 @@ def limits(nominal: str, tolerance: Tolerance) -> dict[str, str] | None:
     """The limits a tolerance gives a nominal, exact (``{"lower", "upper"}`` decimal texts, mm): ``mm`` adds
     ``+plus``/``-minus``, ``%`` scales by ``1 + plus/100`` and ``1 - minus/100``; ``None`` for an angle."""
 
-    n, plus, minus = Decimal(nominal), Decimal(tolerance.plus_text), Decimal(tolerance.minus_text)
-    if tolerance.unit == "mm":
-        lower, upper = n - minus, n + plus
-    elif tolerance.unit == "%":
-        lower, upper = n * (1 - minus / 100), n * (1 + plus / 100)
-    else:
-        return None
-    return {"lower": decimal_text(lower), "upper": decimal_text(upper)}
+    bounds = tolerance.limits(Decimal(nominal))
+    return None if bounds is None else {"lower": decimal_text(bounds[0]), "upper": decimal_text(bounds[1])}
 
 
 def _decimals(text: str) -> int:
@@ -507,7 +509,7 @@ def _tolerance_suffix(tolerance: Tolerance | None) -> str:
 
 def _linear(view_t: Transform, *, feature: str, p1: Point, p2: Point, direction: str, line_paper: float,
             prefix: str, nominal: str, tolerance: Tolerance | None, reference: bool, value_mm: float,
-            side: int) -> Annotation:
+            side: int, stated: bool = True) -> Annotation:
     """A linear dimension between two feature points of a view. ``line_paper``: the dimension line's paper x (``V``)
     or y (``H``); ``side``: the side its extension lines leave the part toward (+1 right/up, -1 left/down)."""
 
@@ -546,13 +548,15 @@ def _linear(view_t: Transform, *, feature: str, p1: Point, p2: Point, direction:
     # toward the part (where the extension lines run) it moves beyond the upper (V) or right (H) end of the line
     text_side = 1 if direction == "H" else -1
     offset = TEXT_GAP
+    text_line: Polyline | None = None
     if probe.width > room:
         if text_side == side:
             offset = EXTENSION + TEXT_GAP
         else:
             start = hi[k] + (ARROW + 2.0 if span < 2 * ARROW + 2.0 else 1.5)
             far = start + probe.width + 1.0
-            g.append(Polyline((hi, (hi[0], far) if k else (far, hi[1])), "DIMENSION"))
+            text_line = Polyline((hi, (hi[0], far) if k else (far, hi[1])), "DIMENSION")
+            g.append(text_line)
             mid = start + 0.5 * probe.width
     if direction == "V":
         label = Text((line_paper - offset, mid), text, TEXT_HEIGHT, "DIMENSION", align="center", rotation=90.0)
@@ -562,7 +566,8 @@ def _linear(view_t: Transform, *, feature: str, p1: Point, p2: Point, direction:
     line_at = view_t.inverse((line_paper, line_paper))[0 if direction == "V" else 1]
     return Annotation(feature=feature, kind="LINEAR", text=text, value_mm=value_mm, tolerance=tolerance,
                       graphics=tuple(g), label=label, p1=p1, p2=p2, direction=direction, line_at=line_at,
-                      prefix=prefix, nominal=nominal, decimals=_decimals(nominal), reference=reference)
+                      prefix=prefix, nominal=nominal, decimals=_decimals(nominal), reference=reference,
+                      stated=stated, text_line=text_line)
 
 
 def _leader(view_t: Transform, *, feature: str, tip: Point, knee: Point, side: int, text: str,
@@ -679,7 +684,7 @@ def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, firs
     et = drawing_number(ub - uf)
     annotations.append(_linear(t, feature="edge_thickness" + ("" if part.rotational else f":{plane}"),
                                p1=(uf, h), p2=(ub, h), direction="H", line_paper=top + DIM_FIRST, prefix="",
-                               nominal=et, tolerance=None, reference=True, value_mm=ub - uf, side=1))
+                               nominal=et, tolerance=None, reference=True, value_mm=ub - uf, side=1, stated=False))
     chamfers = [(s, spec.surface(s.surface_id).chamfer) for s in part.surfaces]
     chamfers = [(s, c) for s, c in chamfers if c is not None and not c.none and c.width_text is not None]
     if first:
@@ -773,9 +778,23 @@ def view_box(view: View) -> Box:
 # -------------------------------------------------------------------------------------------------------- the sheet
 
 
+#: a number as a drawing prints it (sign, digits, decimals, exponent, percent): ``wrap`` never breaks inside one
+NUMBER = re.compile(r"[+\-±]?\d+(?:\.\d+)?(?:[eE][+\-]?\d+)?%?")
+
+
+def _cuts(word: str) -> list[int]:
+    """Where a word may break, preferred first: after a ``/`` (between the two limits of a tolerance), then between
+    any two characters that are not inside one number."""
+
+    inside = {i for m in NUMBER.finditer(word) for i in range(m.start() + 1, m.end())}
+    allowed = [i for i in range(1, len(word)) if i not in inside]
+    return [i for i in allowed if word[i - 1] == "/"] + [i for i in allowed if word[i - 1] != "/"]
+
+
 def wrap(text: str, width: float, height: float = TEXT_HEIGHT, bold: bool = False) -> list[str]:
     """The text (as the PDF prints it) broken into lines no wider than ``width`` mm, at spaces; a word longer than a
-    line is split."""
+    line breaks after a ``/``, else between characters, but never inside a number: a number wider than the line stays
+    whole on its own line and overflows it (``layout_problems`` reports a text wider than its ``limit``)."""
 
     lines: list[str] = []
     line = ""
@@ -786,10 +805,20 @@ def wrap(text: str, width: float, height: float = TEXT_HEIGHT, bold: bool = Fals
             continue
         if line:
             lines.append(line)
-        while len(word) > 1 and pdf.text_width(word, height, bold) > width:
-            cut = len(word) - 1
-            while cut > 1 and pdf.text_width(word[:cut], height, bold) > width:
-                cut -= 1
+        while pdf.text_width(word, height, bold) > width:
+            cuts = _cuts(word)
+            fitting = [c for c in cuts if pdf.text_width(word[:c], height, bold) <= width]
+            if fitting:
+                slash = [c for c in fitting if word[c - 1] == "/"]
+                cut = max(slash) if slash else max(fitting)
+            elif cuts:
+                # the shortest unbreakable start (a number, with the "/" after it): it overflows the line
+                cut = min(cuts)
+                cut += word[cut:cut + 1] == "/"
+                if cut >= len(word):
+                    break
+            else:
+                break
             lines.append(word[:cut])
             word = word[cut:]
         line = word
@@ -837,7 +866,7 @@ def _table(x: float, top: float, widths: Sequence[float], rows: Sequence[Sequenc
             for i, line in enumerate(cell_lines):
                 baseline = y - pad - TEXT_HEIGHT - i * pitch
                 items.append(Text((xs[c] + pad, baseline), line, TEXT_HEIGHT, "TABLE",
-                                  bold=bold_row or (bold_first_column and c == 0)))
+                                  bold=bold_row or (bold_first_column and c == 0), limit=widths[c] - 2 * pad))
         y -= height
         row_tops.append(y)
     for yy in row_tops:
@@ -850,7 +879,7 @@ def _table(x: float, top: float, widths: Sequence[float], rows: Sequence[Sequenc
 def _heading(x: float, top: float, text: str, width: float) -> tuple[list[Primitive], float]:
     lines = wrap(text, width, TITLE_HEIGHT, True)
     items: list[Primitive] = [Text((x, top - TITLE_HEIGHT - i * _pitch(TITLE_HEIGHT)), line, TITLE_HEIGHT, "TEXT",
-                                   bold=True) for i, line in enumerate(lines)]
+                                   bold=True, limit=width) for i, line in enumerate(lines)]
     return items, len(lines) * _pitch(TITLE_HEIGHT) + 0.5
 
 
@@ -879,7 +908,7 @@ def _asphere_block(table: dict) -> _Block:
         equation = str(table.get("equation") or "")
         if equation:
             for line in wrap(equation, width):
-                items.append(Text((x, top - height - TEXT_HEIGHT), line, TEXT_HEIGHT, "TABLE"))
+                items.append(Text((x, top - height - TEXT_HEIGHT), line, TEXT_HEIGHT, "TABLE", limit=width))
                 height += _pitch(TEXT_HEIGHT)
             height += 0.8
         rows = [[str(c) for c in row] for row in table.get("rows", [])]
@@ -904,7 +933,8 @@ def _notes_block(notes: Sequence[str]) -> _Block:
             indent = 6.0
             items.append(Text((x, top - height - TEXT_HEIGHT), number, TEXT_HEIGHT, "TEXT"))
             for line in wrap(str(note), width - indent):
-                items.append(Text((x + indent, top - height - TEXT_HEIGHT), line, TEXT_HEIGHT, "TEXT"))
+                items.append(Text((x + indent, top - height - TEXT_HEIGHT), line, TEXT_HEIGHT, "TEXT",
+                                  limit=width - indent))
                 height += _pitch(TEXT_HEIGHT)
             height += 0.6
         return items, height
@@ -920,7 +950,7 @@ def _missing_block(missing: Sequence[str]) -> _Block:
         height += pad
         intro = "This drawing is a quotation draft: the spec does not state these required values."
         for line in wrap(intro, inner):
-            items.append(Text((x + pad, top - height - TEXT_HEIGHT), line, TEXT_HEIGHT, "TEXT"))
+            items.append(Text((x + pad, top - height - TEXT_HEIGHT), line, TEXT_HEIGHT, "TEXT", limit=inner))
             height += _pitch(TEXT_HEIGHT)
         entries = [f"- {m}" for m in missing]
         widest = max((pdf.text_width(e, TEXT_HEIGHT) for e in entries), default=0.0)
@@ -933,7 +963,7 @@ def _missing_block(missing: Sequence[str]) -> _Block:
             for entry in entries[c * per_column:(c + 1) * per_column]:
                 for line in wrap(entry, col_w - 2.0):
                     items.append(Text((x + pad + c * col_w, top - height - col_height - TEXT_HEIGHT), line,
-                                      TEXT_HEIGHT, "TEXT"))
+                                      TEXT_HEIGHT, "TEXT", limit=col_w - 2.0))
                     col_height += _pitch(TEXT_HEIGHT)
             used = max(used, col_height)
         height += used + pad
@@ -987,7 +1017,7 @@ def _title_block(part: LensPart, spec: PartSpec, context: DrawingContext, scale_
             items.append(Text((x + pad, y - pad - label_h), label, label_h, "TABLE", gray=0.35))
             for i, line in enumerate(lines):
                 items.append(Text((x + pad, y - pad - label_h - 1.6 - vh - i * _pitch(vh)), line, vh, "TABLE",
-                                  bold=emphasised))
+                                  bold=emphasised, limit=width - 2 * pad))
             items.append(Polyline(((x, y), (x, y - row_h)), "TABLE"))
             x += width
         items.append(Polyline(((x0, y - row_h), (FRAME[2], y - row_h)), "TABLE"))
@@ -1127,8 +1157,10 @@ def layout(part: LensPart, spec: PartSpec, tables: dict, context: DrawingContext
             break
     if chosen is None:
         if fallback is None:
-            raise DrawingDoesNotFit(f"the part {part.element_id} does not fit an A3 sheet at any scale down to 1:50",
-                                    [])
+            problems = _no_fit_problems(part, spec, planes, arrangements, areas)
+            raise DrawingDoesNotFit(f"the views of {part.element_id} with their dimension texts do not fit a free "
+                                    f"area of the A3 sheet at any scale down to 1:50: " + "; ".join(problems),
+                                    problems)
         chosen = fallback
     scale, views, extra, regions = chosen
     items = _frame() + extra
@@ -1187,47 +1219,79 @@ TITLE_ROOM = 4.0 + TITLE_HEIGHT + 1.0
 VIEW_SPACING = 12.0
 
 
-def _place_views(part: LensPart, spec: PartSpec, planes: Sequence[str], s: float, area: Box,
-                 arrangement: str) -> tuple[list[View] | None, list[Primitive]]:
-    """The views at scale ``s``, side by side with their axes on one line (``row``) or one above the other with their
-    front vertices on one vertical line (``column``), centred in ``area`` with their titles above them; ``None`` when
-    they do not fit."""
+def _probes(part: LensPart, spec: PartSpec, planes: Sequence[str],
+            s: float) -> list[tuple[str, str | None, Box, View]]:
+    """Each view at scale ``s`` at the origin: its plane, the other plane, its paper box with title room, the view."""
 
     probes = []
     for i, plane in enumerate(planes):
         other = planes[1 - i] if len(planes) == 2 else None
         v = _view(part, spec, plane, Transform((0.0, 0.0), s), i == 0, other)
         bx = view_box(v)
-        probes.append((plane, other, (bx[0], bx[1], bx[2], bx[3] + TITLE_ROOM)))
+        probes.append((plane, other, (bx[0], bx[1], bx[2], bx[3] + TITLE_ROOM), v))
+    return probes
+
+
+def _need(probes: Sequence[tuple[str, str | None, Box, View]], arrangement: str) -> tuple[float, float]:
+    """The paper width and height the views take in an arrangement (``_place_views``)."""
+
+    boxes = [bx for _, _, bx, _ in probes]
+    if arrangement == "row":
+        return (sum(b[2] - b[0] for b in boxes) + VIEW_SPACING * (len(boxes) - 1),
+                max(b[3] for b in boxes) - min(b[1] for b in boxes))
+    return (max(b[2] for b in boxes) - min(b[0] for b in boxes),
+            sum(b[3] - b[1] for b in boxes) + VIEW_SPACING * (len(boxes) - 1))
+
+
+def _no_fit_problems(part: LensPart, spec: PartSpec, planes: Sequence[str], arrangements: Sequence[str],
+                     areas: Sequence[Box]) -> list[str]:
+    """Why no arrangement of the views fits the sheet at the smallest scale: what they need, the free areas, and the
+    widest annotation texts (whose paper size no scale reduces)."""
+
+    scale = SCALES[-1]
+    probes = _probes(part, spec, planes, scale[0] / scale[1])
+    problems = []
+    for arrangement in arrangements:
+        w, h = _need(probes, arrangement)
+        problems.append(f"the views ({arrangement}) need {w:.1f} x {h:.1f} mm at {_scale_text(scale)}, their "
+                        "annotation texts and titles included")
+    for area in areas:
+        problems.append(f"a free sheet area is {area[2] - area[0]:.1f} x {area[3] - area[1]:.1f} mm")
+    labels = sorted((a.label for _, _, _, v in probes for a in v.annotations), key=lambda t: -t.width)
+    for label in labels[:3]:
+        problems.append(f"the annotation text {label.text!r} is {label.width:.1f} mm long at any scale")
+    return problems
+
+
+def _place_views(part: LensPart, spec: PartSpec, planes: Sequence[str], s: float, area: Box,
+                 arrangement: str) -> tuple[list[View] | None, list[Primitive]]:
+    """The views at scale ``s``, side by side with their axes on one line (``row``) or one above the other with their
+    front vertices on one vertical line (``column``), centred in ``area`` with their titles above them; ``None`` when
+    they do not fit."""
+
+    probes = _probes(part, spec, planes, s)
     area_w, area_h = area[2] - area[0], area[3] - area[1]
     origins: list[Point] = []
+    need_w, need_h = _need(probes, arrangement)
+    if need_w > area_w or need_h > area_h:
+        return None, []
     if arrangement == "row":
-        lo = min(bx[1] for _, _, bx in probes)
-        hi = max(bx[3] for _, _, bx in probes)
-        widths = [bx[2] - bx[0] for _, _, bx in probes]
-        need_w, need_h = sum(widths) + VIEW_SPACING * (len(widths) - 1), hi - lo
-        if need_w > area_w or need_h > area_h:
-            return None, []
+        lo = min(bx[1] for _, _, bx, _ in probes)
         x = area[0] + 0.5 * (area_w - need_w)
         axis = area[1] + 0.5 * (area_h - need_h) - lo
-        for (_, _, bx), w in zip(probes, widths):
+        for _, _, bx, _ in probes:
             origins.append((x - bx[0], axis))
-            x += w + VIEW_SPACING
+            x += bx[2] - bx[0] + VIEW_SPACING
     else:
-        lo = min(bx[0] for _, _, bx in probes)
-        hi = max(bx[2] for _, _, bx in probes)
-        heights = [bx[3] - bx[1] for _, _, bx in probes]
-        need_w, need_h = hi - lo, sum(heights) + VIEW_SPACING * (len(heights) - 1)
-        if need_w > area_w or need_h > area_h:
-            return None, []
+        lo = min(bx[0] for _, _, bx, _ in probes)
         vertex = area[0] + 0.5 * (area_w - need_w) - lo
         y = area[3] - 0.5 * (area_h - need_h)
-        for (_, _, bx), hh in zip(probes, heights):
+        for _, _, bx, _ in probes:
             origins.append((vertex, y - bx[3]))
-            y -= hh + VIEW_SPACING
+            y -= bx[3] - bx[1] + VIEW_SPACING
     views: list[View] = []
     titles: list[Primitive] = []
-    for i, ((plane, other, _), origin) in enumerate(zip(probes, origins)):
+    for i, ((plane, other, _, _), origin) in enumerate(zip(probes, origins)):
         v = _view(part, spec, plane, Transform(origin, s), i == 0, other)
         views.append(v)
         box = view_box(v)
@@ -1305,8 +1369,9 @@ def _view_problems(views: Sequence[View]) -> list[str]:
 
 
 def layout_problems(sheet: Sheet) -> list[str]:
-    """Legibility problems of a drawing model: text under ``TEXT_HEIGHT``, items outside the frame, overlapping
-    regions, texts overlapping one another, and annotation texts on lines or on the section. ``[]`` when clean."""
+    """Legibility problems of a drawing model: text under ``TEXT_HEIGHT``, items outside the frame, a text wider than
+    the cell it was wrapped into (a number ``wrap`` cannot break), overlapping regions, texts overlapping one another,
+    and annotation texts on lines or on the section. ``[]`` when clean."""
 
     problems = _view_problems(sheet.views)
     texts: list[Text] = [i for i in sheet.items if isinstance(i, Text)]
@@ -1316,6 +1381,9 @@ def layout_problems(sheet: Sheet) -> list[str]:
             problems.append(f"text {text.text!r} is {text.height} mm high")
         if not _fits(text.box(), FRAME):
             problems.append(f"text {text.text!r} leaves the frame")
+        if text.limit is not None and text.width > text.limit + 1e-9:
+            problems.append(f"text {text.text!r} is {text.width:.1f} mm wide, wider than its {text.limit:.1f} mm "
+                            "cell (a number is never broken)")
     boxes = [_shrink(x.box(), 0.05) for x in texts]
     for i in range(len(boxes)):
         for j in range(i + 1, len(boxes)):
