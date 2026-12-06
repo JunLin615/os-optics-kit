@@ -19,6 +19,7 @@ read one before its command. `skills show [NAME [PAGE]]` prints the entry, a ref
 | Lens starting point | `workflows/lens-starting-point.md`: `os-optics-lens search`, `compare`/`inspect`, `project ID --out P.json`; `os-optics project check P.json` |
 | Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]` (FILE or a directory: `import-index.csv`, report) |
 | CAD: STEP, IGES, STL; lens parts | `cad import FILE`; `cad export P.json --lens ID --out D` |
+| DFM, DFA, DFT | `dfx check P.json` |
 | Read a run's outcome | `summary RUN` |
 | Live read-only viewer (no extras) | `view PATH` (`--run DIR`, `--evaluate`); follows edits |
 | Discover IDs, units, axes; edit by ID | `edit P.json --describe --ids ID`; `edit P.json --edits OPS.json --out NEW.json --run RUN` |
@@ -56,8 +57,7 @@ requested sample; target values have a `value_kind`. `objective_valid` and
 samples, `pass_fraction_among_evaluable` by PASS + FAIL; tolerance fractions count simulated samples.
 
 `compare` and `os-optics results freshness RUN --project P` report `CURRENT`, `HISTORICAL` or
-`UNDETERMINED` with reasons (`PHYSICS_CHANGED`, `TARGETS_CHANGED`, ...); a historical result describes
-the earlier design.
+`UNDETERMINED` with reasons (`PHYSICS_CHANGED`, ...); a historical result describes the earlier design.
 
 Exit codes: 0 completed or PASS; 1 FAIL, `NO_FEASIBLE`, `NO_MATCH` or a case mismatch; 2 UNKNOWN or
 `INCOMPLETE`; 3 OUT_OF_MODEL, or a `PARTIAL` run whatever its class; 4 refused input (JSON error on
@@ -79,7 +79,7 @@ runs; Project budget caps each run. Size `--workers N` from a pilot (`skills sho
 
 `skills show contrib-case`, then `contrib case P.json --name NAME --class lens --domain imaging --tags mtf
 --dry-run` runs the engine, renders the views browser-free, writes the case, `cases.json` and README tables.
-By hand: `cases images NAME` records the views README.md and README.zh-CN.md show; `cases index --write`,
+By hand: `cases images NAME` records the views both READMEs show; `cases index --write`,
 `python scripts/case_tables.py --write`, `cases index --check`. Values: `cases vocabulary`.
 `--open-pr` opens the PR from the user's GitHub account; else a bundle holds the patch.
 A helper script: `contrib-tool`. See [contributing with an agent](docs/contributing-with-an-agent.md).

@@ -318,7 +318,9 @@ class SurfaceFacts:
       rim (``VERTEX_AND_RIM``: vertex fixed, no tilt), ``None`` with the departure fields for a plane or sphere;
       ``departure`` is the axial difference ``z(r) - z_ref(r)`` (um); ``departure_slope`` its radial derivative
       (um/mm); both report the largest absolute value over the domain;
-    * ``inflections_r_mm``: the radii where the tangential curvature changes sign inside the domain (sorted).
+    * ``inflections_r_mm``: the radii where the tangential curvature changes sign inside the domain (sorted);
+    * ``sag_range_mm``: the largest minus the smallest sag over the domain (the depth a sag-limited instrument must
+      cover; ``None`` when unresolved). It equals ``|sag_at_rim_mm|`` for a monotonic profile only.
 
     ``state``: ``EXACT`` (every extremum refined and confirmed at two resolutions) or ``UNRESOLVED`` (``reason``
     says why; the numeric fields may be ``None``)."""
@@ -342,3 +344,4 @@ class SurfaceFacts:
     state: str = EXACT
     reason: str | None = None
     method: str = ""
+    sag_range_mm: float | None = None

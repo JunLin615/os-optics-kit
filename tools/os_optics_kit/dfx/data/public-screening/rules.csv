@@ -25,6 +25,7 @@ FAB.CONCAVE_R.MIN,DFM,min_concave_radius_mm,>=,true,Smallest concave local radiu
 FAB.CT.MIN,DFM,centre_thickness_mm,>=,true,Centre thickness minimum,
 FAB.DEPART.MAX,DFM,max_departure_um,<=,true,Departure from the reference sphere (polish-in route),"Route band of the polish-in process, not an infeasibility limit; select it with --process ASPHERE_POLISH_IN."
 FAB.DEPART_SLOPE.MAX,DFM,max_departure_slope_um_per_mm,<=,true,Departure slope (aspheric slope),Slope notion (b): the radial derivative of the departure from the VERTEX_AND_RIM reference sphere.
+FAB.ET.BLANK.MIN,DFM,edge_thickness_oversize_mm,>=,true,Edge thickness of the oversize blank,"Edmund states its edge-thickness minimum at a diameter 1 mm larger than the finished lens (the blank before final edging): the thickness there, the surfaces continued past the outline (held flat beyond an own edge). No chamfer or bevel model."
 FAB.ET.MIN,DFM,edge_thickness_mm,>=,true,Edge thickness minimum,"Glass thickness at the physical outline; no chamfer or bevel model, so a pass is necessary, not sufficient."
 FAB.HEMI.RATIO.MIN,DFM,vertex_radius_to_diameter_ratio,>,true,Hemispherical surface screen,Edmund: avoid surfaces whose radius is at most 0.7 times the diameter (the MACHINED domain diameter).
 FAB.INFLECTION.MAX,DFM,inflection_count,<=,true,Inflection points (gull-wing surface),

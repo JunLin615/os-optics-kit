@@ -258,7 +258,7 @@ def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_m
                 field = "max_abs_departure_um" if key == "max_departure_um" else "max_abs_departure_slope_um_per_mm"
                 checks.append(_at_most(key, limit, None if field in open_fields else getattr(facts, field)))
         elif key == "max_sag_mm":
-            checks.append(_at_most(key, limit, abs(facts.sag_at_rim_mm)))
+            checks.append(_at_most(key, limit, facts.sag_range_mm))
     results = {c["result"] for c in checks}
     verdict = INFEASIBLE if FAIL in results else (UNDETERMINED if UNKNOWN in results else FEASIBLE)
     return {"method_id": method.get("method_id"), "title": method.get("title"), "verdict": verdict,

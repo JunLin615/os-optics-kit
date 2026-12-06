@@ -80,6 +80,12 @@ METRICS: tuple[MetricDef, ...] = (
         "outline radius; otherwise the minimum along the outline, refined from samples at two resolutions. "
         + _ELEMENT_NOTE, _ELEMENT_CONTEXT, (("location", "r_mm or x_mm/y_mm of the minimum"),)),
     MetricDef(
+        "edge_thickness_oversize_mm", FAMILY, LENS_ELEMENT, "mm", "Edge thickness of the oversize blank",
+        "Glass thickness at the outline radius + 0.5 mm (a blank 1 mm larger in diameter than the finished part, "
+        "before final edging), on the surfaces continued past the outline (a surface's own profile, held flat beyond "
+        "its own edge as everywhere else); no chamfer or bevel is modelled. A rotationally symmetric round part "
+        "only; otherwise OUT_OF_MODEL_SCOPE. " + _ELEMENT_NOTE, _ELEMENT_CONTEXT, (("location", "r_mm of the evaluation"),)),
+    MetricDef(
         "min_thickness_mm", FAMILY, LENS_ELEMENT, "mm", "Minimum thickness",
         "Smallest glass thickness (axial distance between the surfaces) anywhere over the outline region, flat annuli "
         "beyond own edges included: a rotationally symmetric part searched along the radius from 0 to the outline "
@@ -386,6 +392,7 @@ def _element_measurements(part: LensPart) -> list[Measurement]:
         out.append(_m(metric_id, subject, EXACT, context, value=value, location=location, details=details,
                       message=f"{what} of {part.element_id}: {_text(value)} mm at {where} mm "
                               f"({location['region']})."))
+    out.append(_oversize_edge(part, subject, context))
     diameter = _outline_diameter(part.outline)
     ratio = _exact(Fraction(diameter) / Fraction(ct))
     out.append(_m("outline_to_centre_thickness_ratio", subject, EXACT, context, value=ratio,
@@ -393,6 +400,33 @@ def _element_measurements(part: LensPart) -> list[Measurement]:
                   message=f"Outline diameter {_text(diameter)} mm over centre thickness {_text(ct)} mm of "
                           f"{part.element_id}: {_text(ratio)}."))
     return out
+
+
+#: Radial allowance of the oversize blank (mm): a diameter 1 mm larger than the finished part.
+OVERSIZE_ALLOWANCE_MM = Decimal("0.5")
+
+
+def _oversize_edge(part: LensPart, subject: Subject, context: dict[str, Any]) -> Measurement:
+    """``edge_thickness_oversize_mm``: the thickness at the outline radius + 0.5 mm, the surfaces continued past the
+    outline (held flat beyond an own edge, as ``LensPart.thickness_at`` does everywhere)."""
+
+    metric_id = "edge_thickness_oversize_mm"
+    outline = part.outline
+    if outline.shape != CIRCLE or not _Thickness(part).radial():
+        return _m(metric_id, subject, OUT_OF_MODEL_SCOPE, context, reason="OVERSIZE_BLANK_NOT_MODELLED",
+                  message=f"{part.element_id}: the oversize blank is modelled for a round, rotationally symmetric "
+                          "part only.")
+    r_text = Decimal(outline.half_widths_text[0]) + OVERSIZE_ALLOWANCE_MM
+    thickness = part.thickness_at(float(r_text), 0.0)
+    if thickness is None:
+        return _m(metric_id, subject, OUT_OF_MODEL_SCOPE, context, reason="PROFILE_UNDEFINED_IN_DOMAIN",
+                  message=f"A surface profile of {part.element_id} is not defined at r = {_text(r_text)} mm (the "
+                          "oversize blank).")
+    value = _computed(thickness)
+    return _m(metric_id, subject, EXACT, context, value=value, location={"r_mm": _text(r_text), "region": sm.RIM},
+              details={"outline_radius_mm": outline.half_widths_text[0], "allowance_mm": _text(OVERSIZE_ALLOWANCE_MM)},
+              message=f"Edge thickness of {part.element_id}'s oversize blank: {_text(value)} mm at r = "
+                      f"{_text(r_text)} mm.")
 
 
 def _extent(outline: Outline) -> tuple[Decimal, Decimal]:
@@ -581,7 +615,8 @@ def _part_measurements(part: LensPart) -> list[Measurement]:
 
 
 #: Element metrics a problem element gets.
-ELEMENT_METRICS = ("centre_thickness_mm", "edge_thickness_mm", "min_thickness_mm", "outline_to_centre_thickness_ratio")
+ELEMENT_METRICS = ("centre_thickness_mm", "edge_thickness_mm", "edge_thickness_oversize_mm", "min_thickness_mm",
+                   "outline_to_centre_thickness_ratio")
 
 
 def _problem_measurements(problem: ElementProblem) -> list[Measurement]:

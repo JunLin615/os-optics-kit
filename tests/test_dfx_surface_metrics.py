@@ -342,6 +342,36 @@ class DomainAndSupportTests(unittest.TestCase):
         self.assertAlmostEqual(facts.sag_at_rim_mm, 324 / 120 - 6.5e-9 * 18 ** 6, places=13)
         self.assertTrue(facts.method)
 
+    def test_sag_range_covers_an_interior_turning_point(self):
+        # a sphere-based even asphere that rises then falls back below its vertex: the depth a sag-limited
+        # instrument must cover is the whole range, not the rim sag
+        s = surface("60", coefficients=("-0.00001",), clear="30")
+        facts = sm.surface_facts(s, "L1", "CLEAR", 30.0)
+        sags = [sm.sag(s, 30.0 * i / 20000) for i in range(20001)]
+        self.assertLess(facts.sag_at_rim_mm, 0.0)
+        assert facts.sag_range_mm is not None
+        self.assertAlmostEqual(facts.sag_range_mm, max(sags) - min(sags), places=7)
+        self.assertGreater(facts.sag_range_mm, abs(facts.sag_at_rim_mm) + 1.0)
+        sphere = sm.surface_facts(surface("50"), "L1", "CLEAR", 10.0)
+        assert sphere.sag_range_mm is not None
+        self.assertAlmostEqual(sphere.sag_range_mm, abs(sphere.sag_at_rim_mm), places=12)
+
+    def test_a_constant_with_rounding_noise_is_located_where_it_starts(self):
+        noisy = [0.0, 0.0, 2e-15, 0.0]  # a few ulps of 5: within the flatness tolerance
+        found = sm.find_max(lambda r: 5.0 + noisy[int(r * 1000) % 4], 2.0, 3.0)
+        assert found is not None
+        self.assertEqual(found.r, 2.0)
+        self.assertTrue(found.agreed)
+
+    def test_reference_beyond_its_hemisphere_leaves_the_departure_open(self):
+        # a paraboloid deeper than its rim radius: no vertex-and-rim sphere passes through (R, z(R))
+        facts = sm.surface_facts(surface("5", conic="-1", clear="15"), "L1", "CLEAR", 15.0)
+        self.assertGreater(abs(facts.sag_at_rim_mm), 15.0)
+        self.assertEqual(facts.state, UNRESOLVED)
+        self.assertEqual(facts.reason, sm.REFERENCE_BEYOND_HEMISPHERE)
+        self.assertIsNone(facts.max_abs_departure_um)
+        self.assertIsNone(facts.max_abs_departure_slope_um_per_mm)
+
 
 if __name__ == "__main__":
     unittest.main()

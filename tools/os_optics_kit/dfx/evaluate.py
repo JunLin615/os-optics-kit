@@ -252,7 +252,8 @@ def _row(rule: Mapping[str, Any], metric: MetricDef, measurement: Measurement, c
         "limit": block, "outcome": outcome, "status": status, "reason": reason, "message": message,
         "details": dict(measurement.details),
         "profile": {"profile_id": (origin or {}).get("profile_id", profile.profile_id),
-                    "profile_version": (origin or {}).get("profile_version", profile.profile_version)},
+                    "profile_version": (origin or {}).get("profile_version", profile.profile_version),
+                    "profile_status": (origin or {}).get("status", profile.status)},
     }
 
 

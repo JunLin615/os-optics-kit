@@ -228,8 +228,10 @@ class Layered(fx.CatalogPatched):
         self.assertEqual(row(before, "R-THICK", "L1")["outcome"], "PASS")
         changed = row(after, "R-THICK", "L1")
         self.assertEqual((changed["outcome"], changed["limit"]["value"]), ("ADVISORY", "3"))
-        self.assertEqual(changed["profile"], {"profile_id": "test-overlay", "profile_version": "1"})
-        self.assertEqual(row(after, "R-THICK", "L3")["profile"], {"profile_id": "test-base", "profile_version": "1.0"})
+        self.assertEqual(changed["profile"], {"profile_id": "test-overlay", "profile_version": "1",
+                                              "profile_status": "USER_DEFINED"})
+        self.assertEqual(row(after, "R-THICK", "L3")["profile"], {"profile_id": "test-base", "profile_version": "1.0",
+                                                                  "profile_status": "PUBLIC_SCREENING"})
         self.assertEqual(row(before, "R-OVERLAP", "L2+L3")["status"], "FAIL")
         self.assertEqual(row(after, "R-OVERLAP", "L2+L3")["status"], "WARNING")
         self.assertIn("S-MINE", [s["source_id"] for s in after["sources"]])

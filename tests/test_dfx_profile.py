@@ -65,6 +65,8 @@ class Validation(fx.CatalogPatched):
         self.assertEqual(codes(mutate(lambda d: d.update(schema="other"))), {"BAD_SCHEMA"})
         self.assertEqual(codes(mutate(lambda d: d.update(schema_version=2))), {"BAD_SCHEMA_VERSION"})
         self.assertEqual(codes(mutate(lambda d: d.update(schema_version=True))), {"BAD_SCHEMA_VERSION"})
+        self.assertEqual(codes(mutate(lambda d: d.update(schema_version=Decimal("1.0")))), {"BAD_SCHEMA_VERSION"})
+        self.assertEqual(codes(mutate(lambda d: d.update(schema_version=1.0))), {"BAD_SCHEMA_VERSION"})
         self.assertIn("MISSING_FIELD", codes(mutate(lambda d: d.pop("title"))))
         self.assertIn("MISSING_FIELD", codes(mutate(lambda d: d.pop("limits"))))
         self.assertIn("UNKNOWN_FIELD", codes(mutate(lambda d: d.update(approved=True))))
@@ -252,14 +254,24 @@ class Resolution(fx.CatalogPatched):
         resolve = pf.resolve_limit
         self.assertEqual(resolve("R-THICK", {"outline_diameter_mm": Decimal("25")}, self.limits).limit["limit_id"],
                          "L-THICK")
-        self.assertEqual(resolve("R-THICK", {"outline_diameter_mm": Decimal("9.9")}, self.limits).limit["limit_id"],
-                         "L-THICK-SMALL")
+        self.assertEqual(resolve("R-THICK", {"outline_diameter_mm": Decimal("9.9"), "material": "N-BK7"},
+                                 self.limits).limit["limit_id"], "L-THICK-SMALL")
         self.assertEqual(resolve("R-THICK", {"outline_diameter_mm": Decimal("10")}, self.limits).limit["limit_id"],
                          "L-THICK")
         self.assertEqual(resolve("R-THICK", {"outline_diameter_mm": Decimal("5"), "material": "CAF2"},
                                  self.limits).limit["limit_id"], "L-THICK-CAF2")
-        # an absent attribute never matches a row that constrains it; the unconstrained row still applies
-        self.assertEqual(resolve("R-THICK", {}, self.limits).limit["limit_id"], "L-THICK")
+        # an absent attribute never matches a row that constrains it; a row the context cannot decide that is at
+        # least as specific as the best match might apply instead: the scope is unknown, not the generic row
+        unknown = resolve("R-THICK", {}, self.limits)
+        self.assertEqual((unknown.state, unknown.missing), (pf.SCOPE_ATTRIBUTE_UNKNOWN,
+                                                            ("material", "outline_diameter_mm")))
+        unknown = resolve("R-THICK", {"outline_diameter_mm": Decimal("9.9")}, self.limits)
+        self.assertEqual((unknown.state, unknown.missing), (pf.SCOPE_ATTRIBUTE_UNKNOWN, ("material",)))
+        # a less specific undecidable row does not hide the best match
+        self.assertEqual(resolve("R-THICK", {"outline_diameter_mm": Decimal("5"), "material": "CAF2"},
+                                 [*self.limits, dict(self.limits[0], limit_id="L-ANY-PROCESS",
+                                                     scope={"process": "P-POLISH"})]).limit["limit_id"],
+                         "L-THICK-CAF2")
 
     def test_no_limit_and_unknown_attribute(self) -> None:
         resolution = pf.resolve_limit("R-SLOPE", {}, self.limits)

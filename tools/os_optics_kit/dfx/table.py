@@ -102,11 +102,12 @@ def _limit_row(limit: Mapping[str, Any]) -> dict[str, Any]:
     return row
 
 
-def export_tables(profile_doc: Mapping[str, Any], base: Mapping[str, Any] | None = None) -> dict[str, str]:
+def export_tables(profile_doc: Mapping[str, Any], base: Mapping[str, Any] | None = None, *,
+                  effective: bool = False) -> dict[str, str]:
     """``{file name: text}`` of a valid profile document (a BASE, or an OVERLAY that validates on ``base``, default
-    the bundled default profile); ``PROFILE_INVALID`` otherwise."""
+    the bundled default profile; ``effective``: a merged profile, ``pf.validate``); ``PROFILE_INVALID`` otherwise."""
 
-    problems = pf.validate(profile_doc, base)
+    problems = pf.validate(profile_doc, base, effective=effective)
     if problems:
         raise pf.refusal(problems, "the profile does not validate")
     doc = pf.normalize(profile_doc)

@@ -153,6 +153,8 @@ class PredicateTests(unittest.TestCase):
         self.assertCheck(check(fx.facts(sag=-3.054), max_sag_mm="3.1"), "PASS", "3.054")
         self.assertCheck(check(fx.facts(sag=3.054), max_sag_mm="3"), "FAIL")
         self.assertCheck(check(fx.facts(), requires=["max_sag_mm"]), "UNKNOWN")
+        # the depth over the domain, not the rim sag: a profile turning back towards its vertex
+        self.assertCheck(check(fx.facts(sag=0.5, sag_range=2.0), max_sag_mm="1"), "FAIL", "2")
 
     def test_unreadable_limit_is_unknown(self):
         self.assertCheck(check(fx.facts(), max_sag_mm="several"), "UNKNOWN")

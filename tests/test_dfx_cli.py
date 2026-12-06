@@ -334,6 +334,29 @@ class Subcommands(Workspace):
         code, _, err = self.dfx("profile", "validate", str(self.tmp / "t"))
         self.assertEqual(self.error(err)["code"], "TABLE_INVALID")
 
+    def test_validate_a_bundled_profile_by_name(self) -> None:
+        code, out, err = self.dfx("profile", "validate", pf.DEFAULT_PROFILE)
+        self.assertEqual((code, out and out["status"], out and out["kind"]), (0, "VALID", "BASE"), err)
+        code, _, err = self.dfx("profile", "validate", "no-such-profile")
+        self.assertEqual((code, self.error(err)["code"]), (4, "PROFILE_UNKNOWN"))
+
+    def test_layered_export_keeps_the_public_notice(self) -> None:
+        mine = fx.write_json(self.tmp / "mine.json", fx.overlay(status=pf.USER_DEFINED, limits=[
+            dict(fx.base_profile()["limits"][0], value="2", basis="USER_DEFINED")]))
+        code, out, err = self.dfx("profile", "export", "--profile", str(self.profile), "--overlay", str(mine),
+                                  "--out", str(self.tmp / "eff"))
+        self.assertEqual((code, out and out["status"]), (0, "EXPORTED"), err)
+        code, out, err = self.dfx("profile", "import", str(self.tmp / "eff"), "--out", str(self.tmp / "eff.json"))
+        self.assertEqual((code, out and out["kind"]), (0, "BASE"), err)
+        effective = pf.load(self.tmp / "eff.json")
+        self.assertEqual(effective.status, pf.USER_DEFINED)
+        # the public layer's limits survive in the merged document, and so does its notice
+        layered = pf.load(self.profile, [mine])
+        public = [n for n in layered.notices() if n != layered.statement]
+        self.assertTrue(public)
+        for notice in public:
+            self.assertIn(notice, effective.statement)
+
 
 class Help(unittest.TestCase):
     def test_help_without_engine(self) -> None:

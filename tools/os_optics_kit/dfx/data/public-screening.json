@@ -281,7 +281,7 @@
    "policy": "DISABLED",
    "rule_id": "FAB.ASPECT.MAX",
    "scope": {
-    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -292,7 +292,7 @@
    "policy": "DISABLED",
    "rule_id": "FAB.ASPECT.PGM.MAX",
    "scope": {
-    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|ASPHERE_POLISH_IN|SPDT"
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -334,7 +334,7 @@
    "policy": "DISABLED",
    "rule_id": "FAB.CA.MARGIN.MIN",
    "scope": {
-    "process": "PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -362,7 +362,7 @@
    "policy": "DISABLED",
    "rule_id": "FAB.CA.RATIO.MAX",
    "scope": {
-    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -437,7 +437,7 @@
    "rule_id": "FAB.CONCAVE_R.MIN",
    "scope": {
     "domain": "MACHINED",
-    "process": "CONVENTIONAL_POLISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "CONVENTIONAL_POLISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -448,7 +448,7 @@
    "policy": "DISABLED",
    "rule_id": "FAB.CT.MIN",
    "scope": {
-    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|ASPHERE_POLISH_IN|SPDT"
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -486,7 +486,7 @@
    "rule_id": "FAB.DEPART.MAX",
    "scope": {
     "domain": "MACHINED",
-    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|PRECISION_GLASS_MOLDING|SPDT"
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|PRECISION_GLASS_MOLDING"
    },
    "source_refs": []
   },
@@ -526,7 +526,7 @@
    "rule_id": "FAB.DEPART_SLOPE.MAX",
    "scope": {
     "domain": "MACHINED",
-    "process": "CONVENTIONAL_POLISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "CONVENTIONAL_POLISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -546,6 +546,34 @@
    ],
    "unit": "um/mm",
    "value": "2"
+  },
+  {
+   "assumption": "The '~' in '~0.7mm' is taken as 0.7. The thickness is evaluated at the outline radius + 0.5 mm on the surfaces continued past the outline (held flat beyond an own edge); no bevel deduction is made.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ET.BLANK.MIN.CONVENTIONAL",
+   "note": "Definition: Edmund: edge thickness above ~0.7 mm evaluated at a diameter 1 mm larger than the final lens diameter (the oversized blank before final edging). Checker: glass thickness at the outline radius + 0.5 mm, no chamfer model. Applicability: General lenses (Edmund application note). Plympton (50 mm glass lens context) calls edges < 1 mm 'thin', fragile and prone to chipping, which agrees that this is a minimum rather than a comfortable value.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.ET.BLANK.MIN",
+   "scope": {
+    "process": "CONVENTIONAL_POLISHING"
+   },
+   "source_refs": [
+    "S-EO-TIPS",
+    "S-PLYMPTON"
+   ],
+   "unit": "mm",
+   "value": "0.7"
+  },
+  {
+   "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.ET.BLANK.MIN.OTHER_PROCESSES",
+   "policy": "DISABLED",
+   "rule_id": "FAB.ET.BLANK.MIN",
+   "scope": {
+    "process": "CNC_ASPHERE|MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
+   },
+   "source_refs": []
   },
   {
    "assumption": "The source says nothing below 25 mm; 1.0 mm is held constant for D < 25 mm (not extrapolated downward). Within the bucket [25,50) the value at the lower bound (1.0 mm) is used, so this is lenient up to 0.25 mm. 'After beveling' cannot be checked without a chamfer model, so the check is necessary but not sufficient.",
@@ -650,30 +678,13 @@
    "value": "1.5"
   },
   {
-   "assumption": "For convex-edged lenses (thickness falling outward) ET at the outline is at least ET at D+1 mm, so ET(outline) >= 0.7 mm is a necessary but not sufficient check of Edmund's rule. For negative lenses it is stricter. The ~ in '~0.7mm' is taken as 0.7. No bevel deduction is made.",
-   "basis": "DERIVED_SCREENING",
-   "limit_id": "FAB.ET.MIN.CONVENTIONAL",
-   "note": "Definition: Edmund: edge thickness above ~0.7 mm evaluated at a diameter 1 mm larger than the final lens diameter (the oversized blank before final edging). Checker: glass thickness at the physical outline, no chamfer model. Applicability: General lenses (Edmund application note). Plympton (50 mm glass lens context) calls edges < 1 mm 'thin', fragile and prone to chipping, which agrees that this is a minimum rather than a comfortable value.",
-   "policy": "ADVISORY",
-   "rule_id": "FAB.ET.MIN",
-   "scope": {
-    "process": "CONVENTIONAL_POLISHING"
-   },
-   "source_refs": [
-    "S-EO-TIPS",
-    "S-PLYMPTON"
-   ],
-   "unit": "mm",
-   "value": "0.7"
-  },
-  {
    "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
    "basis": "DERIVED_SCREENING",
    "limit_id": "FAB.ET.MIN.OTHER_PROCESSES",
    "policy": "DISABLED",
    "rule_id": "FAB.ET.MIN",
    "scope": {
-    "process": "MRF_FINISHING|ASPHERE_POLISH_IN|SPDT"
+    "process": "CONVENTIONAL_POLISHING|MRF_FINISHING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -691,6 +702,24 @@
    ],
    "unit": "mm",
    "value": "0.4"
+  },
+  {
+   "assumption": "The sources state the rule for spherical surfaces. An asphere is screened on its vertex radius by analogy: its vertex radius does not fix its steepness (max_slope_deg describes it), so a surface below the ratio goes to manual review rather than a warning.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.HEMI.RATIO.MIN.ASPHERE",
+   "note": "Definition: Edmund: avoid 'hemispherical (radii of curvature less than or equal to 0.7 times the diameter)' surfaces, i.e. |R|/D <= 0.7 (half-angle asin(D/2R) >= about 45.6 deg). D is the lens diameter. Applicability: Spherical surfaces. Plympton: hemispheres need 'specialized machines and tooling' because the tool must rotate beyond the waist. Small convex hemispheres are often made from balls.",
+   "policy": "MANUAL",
+   "rule_id": "FAB.HEMI.RATIO.MIN",
+   "scope": {
+    "domain": "MACHINED",
+    "surface_shape": "CONIC|EVEN_ASPHERE"
+   },
+   "source_refs": [
+    "S-EO-TIPS",
+    "S-PLYMPTON"
+   ],
+   "unit": "1",
+   "value": "0.7"
   },
   {
    "assumption": "The sources describe the whole fabricated surface, so this rule is evaluated over the MACHINED domain (up to the physical edge), which holds the clear aperture; the CLEAR domain would only repeat it.",
@@ -740,14 +769,14 @@
    "value": "0.7"
   },
   {
-   "assumption": "The sources state the rule for spherical surfaces; an asphere's vertex radius does not fix its steepness (max_slope_deg describes it) and a plane has no radius.",
+   "assumption": "A plane has no radius.",
    "basis": "DERIVED_SCREENING",
-   "limit_id": "FAB.HEMI.RATIO.MIN.NOT_SPHERE",
+   "limit_id": "FAB.HEMI.RATIO.MIN.PLANE",
    "policy": "DISABLED",
    "rule_id": "FAB.HEMI.RATIO.MIN",
    "scope": {
     "domain": "MACHINED",
-    "surface_shape": "PLANE|CONIC|EVEN_ASPHERE"
+    "surface_shape": "PLANE"
    },
    "source_refs": []
   },
@@ -770,7 +799,7 @@
    "rule_id": "FAB.INFLECTION.MAX",
    "scope": {
     "domain": "MACHINED",
-    "process": "CONVENTIONAL_POLISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "CONVENTIONAL_POLISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -830,7 +859,7 @@
    "rule_id": "FAB.SLOPE.MRF.MAX",
    "scope": {
     "domain": "MACHINED",
-    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -853,7 +882,7 @@
    "rule_id": "FAB.SLOPE.PGM.MAX",
    "scope": {
     "domain": "MACHINED",
-    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|ASPHERE_POLISH_IN|SPDT"
+    "process": "CONVENTIONAL_POLISHING|CNC_ASPHERE|MRF_FINISHING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -917,7 +946,7 @@
    "policy": "DISABLED",
    "rule_id": "SCR.CT_TOL.PRECISION",
    "scope": {
-    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -963,7 +992,7 @@
    "policy": "DISABLED",
    "rule_id": "SCR.CT_TOL.TIGHTEST",
    "scope": {
-    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -1009,7 +1038,7 @@
    "policy": "DISABLED",
    "rule_id": "SCR.FORM_PV.PRECISION",
    "scope": {
-    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -1055,7 +1084,7 @@
    "policy": "DISABLED",
    "rule_id": "SCR.FORM_PV.TIGHTEST",
    "scope": {
-    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -1102,7 +1131,7 @@
    "policy": "DISABLED",
    "rule_id": "SCR.OD_TOL.PRECISION",
    "scope": {
-    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -1147,7 +1176,7 @@
    "policy": "DISABLED",
    "rule_id": "SCR.OD_TOL.TIGHTEST",
    "scope": {
-    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -1194,7 +1223,7 @@
    "policy": "DISABLED",
    "rule_id": "SCR.RADIUS_TOL.PRECISION",
    "scope": {
-    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -1239,7 +1268,7 @@
    "policy": "DISABLED",
    "rule_id": "SCR.RADIUS_TOL.TIGHTEST",
    "scope": {
-    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -1266,7 +1295,7 @@
    "policy": "DISABLED",
    "rule_id": "SCR.SLOPE_ERR.PRECISION",
    "scope": {
-    "process": "CONVENTIONAL_POLISHING|MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "CONVENTIONAL_POLISHING|MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   },
@@ -1295,7 +1324,7 @@
    "policy": "DISABLED",
    "rule_id": "SCR.SLOPE_ERR.TIGHTEST",
    "scope": {
-    "process": "CONVENTIONAL_POLISHING|MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN|SPDT"
+    "process": "CONVENTIONAL_POLISHING|MRF_FINISHING|PRECISION_GLASS_MOLDING|ASPHERE_POLISH_IN"
    },
    "source_refs": []
   }
@@ -1310,7 +1339,8 @@
    "envelope": {
     "forms": [
      "CONVEX",
-     "CONCAVE"
+     "CONCAVE",
+     "MIXED"
     ],
     "inflection_allowed": true,
     "requires": [
@@ -1481,7 +1511,8 @@
     "forms": [
      "CONVEX",
      "CONCAVE",
-     "PLANO"
+     "PLANO",
+     "MIXED"
     ],
     "inflection_allowed": true,
     "max_sag_mm": "40",
@@ -1542,7 +1573,8 @@
     "forms": [
      "CONVEX",
      "CONCAVE",
-     "PLANO"
+     "PLANO",
+     "MIXED"
     ],
     "inflection_allowed": true,
     "max_sag_mm": "35",
@@ -1604,7 +1636,8 @@
     "forms": [
      "CONVEX",
      "CONCAVE",
-     "PLANO"
+     "PLANO",
+     "MIXED"
     ],
     "inflection_allowed": true,
     "max_slope_deg": "85",
@@ -1931,19 +1964,6 @@
     "S-AVANTIER-ASPH"
    ],
    "title": "Precision glass molding (isothermal compression of ball/near-net preforms in diamond-ground molds)"
-  },
-  {
-   "applicability": "Edmund: smaller tool than precision polishing, better finish and form. Also used to make molds for glass and polymer molding.",
-   "default_for_shapes": [],
-   "kind": "FABRICATION",
-   "materials": "Plastics, metals, crystals (e.g. Ge, Si, ZnSe, ZnS). Not glass: Edmund says 'glass cannot be shaped through diamond turning'.",
-   "note": "Defined only so a material mismatch can be reported. No numeric limit rows.",
-   "process_id": "SPDT",
-   "source_refs": [
-    "S-EO-ASPH",
-    "S-AVANTIER-ASPH"
-   ],
-   "title": "Single-point diamond turning"
   }
  ],
  "profile_id": "public-screening",
@@ -2162,6 +2182,15 @@
    "note": "Slope notion (b): the radial derivative of the departure from the VERTEX_AND_RIM reference sphere.",
    "rule_id": "FAB.DEPART_SLOPE.MAX",
    "title": "Departure slope (aspheric slope)"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "edge_thickness_oversize_mm",
+   "note": "Edmund states its edge-thickness minimum at a diameter 1 mm larger than the finished lens (the blank before final edging): the thickness there, the surfaces continued past the outline (held flat beyond an own edge). No chamfer or bevel model.",
+   "rule_id": "FAB.ET.BLANK.MIN",
+   "title": "Edge thickness of the oversize blank"
   },
   {
    "comparator": ">=",

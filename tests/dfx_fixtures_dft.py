@@ -72,7 +72,8 @@ def sphere_part(element_id: str = "L1", *, radius: str = "50", clear: str = "11"
 def facts(*, shape: str = "CONIC", form: str = "CONVEX", slope: float = 17.79, departure: float | None = 65.9,
           departure_slope: float | None = 28.5, sag: float = 3.054, inflections: tuple[float, ...] = (),
           vertex_radius: float | None = 50.0, state: str = EXACT, radius: float = 18.0,
-          slope_bound: float | None = None, reason: str | None = None) -> SurfaceFacts:
+          slope_bound: float | None = None, reason: str | None = None,
+          sag_range: float | None = None) -> SurfaceFacts:
     def ext(value: float | None, bound: float | None = None) -> Extremum | None:
         return None if value is None else Extremum(value, radius, "RIM", bound)
 
@@ -82,7 +83,8 @@ def facts(*, shape: str = "CONIC", form: str = "CONVEX", slope: float = 17.79, d
         max_slope_deg=Extremum(slope, radius, "RIM", slope_bound), min_concave_radius_mm=None,
         min_convex_radius_mm=ext(50.0), reference_radius_mm=None if departure is None else 54.58,
         max_abs_departure_um=ext(departure), max_abs_departure_slope_um_per_mm=ext(departure_slope),
-        inflections_r_mm=inflections, state=state, reason=reason, method="hand-made")
+        inflections_r_mm=inflections, state=state, reason=reason, method="hand-made",
+        sag_range_mm=abs(sag) if sag_range is None else sag_range)
 
 
 def method(method_id: str, *, coverage: str = "FULL_AREAL", dedicated: bool = False,

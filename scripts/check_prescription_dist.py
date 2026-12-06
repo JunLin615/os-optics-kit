@@ -1,4 +1,5 @@
-"""Install each Kit distribution in a fresh venv and trace all three real sequential formats.
+"""Install each Kit distribution in a fresh venv, trace all three real sequential formats and screen each imported
+Project with ``os-optics-kit dfx check`` and the DFX profile packaged in the distribution.
 
 python scripts/check_prescription_dist.py --dist DIST --fixtures FIXTURES
     # pip takes os-optics from the Kit's dependency range (what a user gets from that range)
@@ -105,6 +106,7 @@ def check_distribution(archive: Path, fixtures: Path, engine_wheel: Path | None,
     print(f"{archive.name}: installed Kit {kit['metadata']['version']} and Engine {engine['metadata']['version']} "
           f"(SHA-256 {installed_digest(engine) or 'unknown'})", flush=True)
 
+    screened = 0
     for filename, catalog, diameter_mm, arrivals in (
         ("zmx/Keck_f13.zmx", None, 10949.0, 2),
         ("len/kingslake.len", "len/catalog.json", 12.5, 6),
@@ -132,6 +134,50 @@ def check_distribution(archive: Path, fixtures: Path, engine_wheel: Path | None,
         if monitors != {"image": arrivals}:
             raise RuntimeError(f"{filename}: expected {arrivals} image arrivals, got {monitors}")
         print(f"{filename}: {arrivals} image arrivals in reopened Project", flush=True)
+        screened += check_dfx(run, project, work / f"{source.stem}-dfx")
+    if not screened:  # the Keck telescope has mirrors only; the other two Projects have lens elements
+        raise RuntimeError("dfx check screened no lens element of the imported Projects")
+    check_dfx_profile(run, work)
+
+
+def check_dfx(run, project: Path, out: Path) -> int:
+    """Screen an imported Project with the profile packaged in the distribution (DFM and DFT, read-only); the number
+    of report rows."""
+    before = project.read_bytes()
+    checked = run("os-optics-kit", "dfx", "check", str(project), "--family", "dfm,dft", "--out", str(out),
+                  json_output=True)
+    if checked["status"] != "REPORTED" or checked["profile"]["id"] != "public-screening":
+        raise RuntimeError(f"{project.name}: dfx check did not report with the packaged profile: {checked}")
+    report = json.loads((out / "dfx.json").read_text("utf-8"))
+    if report["inputs"]["source"]["kind"] != "PROJECT" or report["profile"]["profile_id"] != "public-screening":
+        raise RuntimeError(f"{project.name}: dfx.json does not record the Project and the packaged profile")
+    if project.read_bytes() != before:
+        raise RuntimeError(f"{project.name}: dfx check changed its input")
+    print(f"{project.name}: dfx check {checked['families']}, {len(report['rows'])} rows, with public-screening "
+          f"{checked['profile']['version']}", flush=True)
+    return len(report["rows"])
+
+
+def check_dfx_profile(run, work: Path) -> None:
+    """The packaged profile and its table form load from the installed distribution."""
+    shown = run("os-optics-kit", "dfx", "profile", "show", json_output=True)
+    listed = run("os-optics-kit", "dfx", "rules", "list", json_output=True)
+    if shown["profile"]["profile_id"] != "public-screening" or not listed["rules"]:
+        raise RuntimeError(f"the installed dfx profile is not the packaged public-screening one: {shown['profile']}")
+    bundled = run("python", "-c", "import json; from importlib.resources import files; "
+                  "print(json.dumps(str(files('os_optics_kit.dfx') / 'data' / 'public-screening.json')))",
+                  json_output=True)
+    run("os-optics-kit", "dfx", "profile", "export", "--profile", "public-screening", "--out", str(work / "dfx-table"),
+        json_output=True)
+    digests = set()
+    for source in (bundled, str(work / "dfx-table")):
+        validated = run("os-optics-kit", "dfx", "profile", "validate", source, json_output=True)
+        if validated["status"] != "VALID":
+            raise RuntimeError(f"{source}: the packaged dfx profile does not validate: {validated}")
+        digests.add(validated["effective_digest"])
+    if len(digests) != 1:
+        raise RuntimeError("the packaged dfx profile and its exported table differ")
+    print(f"dfx: {len(listed['rules'])} rules of the packaged profile validate as JSON and as tables", flush=True)
 
 
 def main(argv: list[str] | None = None) -> None:

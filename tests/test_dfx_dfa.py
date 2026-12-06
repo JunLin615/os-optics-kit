@@ -147,6 +147,10 @@ class SolidReportTests(unittest.TestCase):
         # an INFO one says the bodies cannot overlap: 0, listed
         self.assertEqual((overlap["L2+L3"].state, overlap["L2+L3"].value), (dm.EXACT, Decimal(0)))
         self.assertEqual(overlap["L2+L3"].details["findings"][0]["role"], dfa.NOTE)
+        # the Engine decided no light-path contact for an undetermined pair either: that count stays open too
+        light = rows(dfa.solid_measurements(report), dfa.PAIR_LIGHT_CONTACT)
+        self.assertEqual((light["L1+L2"].state, light["L1+L2"].lower, light["L1+L2"].upper),
+                         (dm.BOUNDED, Decimal(0), Decimal(1)))
 
     def test_unknown_pair_code_is_not_dropped(self):
         report = fa.solid_report(self.BODIES, [
@@ -462,7 +466,13 @@ class PlanLoadingTests(unittest.TestCase):
         json.dumps(record)
         self.assertEqual(record["name"], "plan")
         self.assertEqual(record["finding_codes"].get("PLACEMENT_BELOW_BOARD"), 1)
-        (board,) = plan_rows(out, "plan_board_placement_count")
+        board_rows = plan_rows(out, "plan_board_placement_count")
+        # the counted row, and the revision's 0 row listing the INFO findings (customer-supplied components)
+        (board,) = [m for m in board_rows if m.value]
+        (revision,) = [m for m in board_rows if not m.value]
+        self.assertEqual(revision.subject.subject_id, "plan:r0001")
+        self.assertTrue(revision.details["findings"])
+        self.assertEqual({f["severity"] for f in revision.details["findings"]}, {"INFO"})
         items = board.details["findings"][0]["item_ids"]
         self.assertEqual(board.subject.subject_id, f"plan:r0001/{'+'.join(items)}")
         self.assertEqual((board.state, board.value), (dm.EXACT, Decimal(1)))
@@ -472,6 +482,9 @@ class PlanLoadingTests(unittest.TestCase):
         others = [m for m in out if m.metric_id.startswith("plan_")
                   and m.metric_id not in ("plan_board_placement_count", dfa.PLAN_ERROR_METRIC)]
         self.assertTrue(all(m.state == dm.EXACT and m.value == 0 for m in others))
+        configured = dfa.plan_measurements(facts, configuration="low")
+        self.assertEqual({(m.state, m.reason) for m in configured},
+                         {(dm.MISSING_INPUT, "PLAN_GEOMETRY_NOT_CONFIGURATION")})
 
     def test_explicit_revision_and_refusals(self):
         self.assertEqual(dfa.load_plan(self.plan, 1).content_digest, dfa.load_plan(self.plan).content_digest)
@@ -499,7 +512,7 @@ class PlanLoadingTests(unittest.TestCase):
         out = dfa.plan_measurements(facts)
         self.assertEqual({m.reason for m in out}, {"PLAN_PROJECT_MISMATCH"})
         (board,) = plan_rows(out, "plan_board_placement_count")
-        self.assertEqual(board.details["findings"][0]["code"], "PLACEMENT_BELOW_BOARD")
+        self.assertIn("PLACEMENT_BELOW_BOARD", {f["code"] for f in board.details["findings"]})
         self.assertEqual(board.details["source_project_hash"], dfa.project_hash(other))
 
     def test_not_compared_without_a_project(self):

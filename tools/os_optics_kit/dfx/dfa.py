@@ -538,10 +538,12 @@ def solid_measurements(report: Mapping[str, Any] | None) -> list[Measurement]:
         elif code == OVERLAP:
             pair_tally(PAIR_OVERLAP, own, other).add(COUNTED, entry)
         else:  # undetermined (WARNING: may overlap; INFO: cannot overlap) or a code this checker does not know
-            tally = pair_tally(PAIR_OVERLAP, own, other)
             role = NOTE if severity == "INFO" else OPEN
-            tally.unmapped |= code != UNDETERMINED and role == OPEN
-            tally.add(role, entry)
+            # the Engine does not decide light-path contact for a pair it left undetermined: both counts stay open
+            for metric_id in (PAIR_OVERLAP, PAIR_LIGHT_CONTACT):
+                tally = pair_tally(metric_id, own, other)
+                tally.unmapped |= code != UNDETERMINED and role == OPEN
+                tally.add(role, entry)
 
     out: list[Measurement] = []
     pairs_checked = int(report.get("pairs_checked") or 0)
@@ -660,9 +662,13 @@ def plan_measurements(facts: PlanFacts | None, *, configuration: str | None = No
     for metric_id in metric_ids:
         group = tallies[metric_id]
         what = topics[metric_id]
-        if facts.project_matches is not True:
+        if facts.project_matches is not True or configuration is not None:
             findings = [f for tally in group.values() for f in tally.findings()]
-            if facts.project_matches is None:
+            if facts.project_matches is True:
+                reason, message = "PLAN_GEOMETRY_NOT_CONFIGURATION", (
+                    f"The plan {facts.name} revision {facts.revision} mounts the Project's base geometry, not the "
+                    f"configuration {configuration} checked here: its findings do not describe this geometry.")
+            elif facts.project_matches is None:
                 reason, message = "PLAN_PROJECT_NOT_COMPARED", (f"The plan {facts.name} revision {facts.revision} was "
                                                                 "not compared with the checked Project.")
             else:
@@ -674,10 +680,9 @@ def plan_measurements(facts: PlanFacts | None, *, configuration: str | None = No
                                             "source_project_hash": facts.source_project_hash, "findings": findings}))
             continue
         rows = [tally for tally in group.values() if tally.counted or tally.open]
-        if not rows:
-            notes = [f for tally in group.values() for f in tally.notes]
+        notes = [f for tally in group.values() if not (tally.counted or tally.open) for f in tally.notes]
+        if not rows or notes:  # the revision's row: 0, listing the INFO findings no counted row carries
             out.append(_Tally(whole, notes=notes).measurement(metric_id, what, base))
-            continue
         for tally in sorted(rows, key=lambda t: t.subject.sort_key()):
             out.append(tally.measurement(metric_id, what, base))
     return out

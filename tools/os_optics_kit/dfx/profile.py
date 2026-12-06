@@ -18,7 +18,8 @@ predicate constrains nothing.
 Limit resolution (``resolve_limit``): among the rule's rows whose every constrained attribute is present in the
 measurement's context and satisfies the predicate, the most specific (most constrained attributes) applies. No row ->
 ``NO_LIMIT_IN_SCOPE``, or ``SCOPE_ATTRIBUTE_UNKNOWN`` naming the attributes when some row fails only because the
-context lacks them; two different rows equally specific -> ``AMBIGUOUS_LIMITS`` (validation refuses such profiles as
+context lacks them; ``SCOPE_ATTRIBUTE_UNKNOWN`` too when such a row is at least as specific as the best matching one
+(it might apply instead, had the context the attribute); two different rows equally specific -> ``AMBIGUOUS_LIMITS`` (validation refuses such profiles as
 ``AMBIGUOUS_OVERLAP``, so this is defensive).
 
 The status vocabulary never contains "approved": ``PUBLIC_SCREENING`` (published typical capabilities and stated
@@ -57,7 +58,7 @@ NON_PUBLIC_BASES = ("SUPPLIER_STATED", "USER_DEFINED")
 PROCESS_KINDS = ("FABRICATION", "INSPECTION", "ASSEMBLY")
 COVERAGES = ("FULL_AREAL", "STITCHED_AREAL", "LINE_PROFILE")
 UNCERTAINTY_BASES = ("USER_QUALIFIED", "CALIBRATION_REPORT", "SUPPLIER_STATED")
-ENVELOPE_FORMS = ("CONVEX", "CONCAVE", "PLANO")
+ENVELOPE_FORMS = ("CONVEX", "CONCAVE", "PLANO", "MIXED")
 #: Envelope keys of a DFT method (SPEC §6), in table-column order.
 ENVELOPE_KEYS = ("shapes", "forms", "max_test_diameter_mm", "min_test_diameter_mm", "min_r_number",
                  "max_convex_radius_mm", "max_abs_radius_mm", "max_slope_deg", "max_departure_um",
@@ -557,10 +558,13 @@ _CHECKERS = {"sources": _check_source, "processes": _check_process, "methods": _
              "rules": _check_rule, "limits": _check_limit}
 
 
-def check_layer(document: Any, *, layer: str | None = None, inherited_status: str | None = None) -> list[Problem]:
+def check_layer(document: Any, *, layer: str | None = None, inherited_status: str | None = None,
+                public_check: bool = True) -> list[Problem]:
     """The problems of one profile document on its own (structure, fields, enumerations, numbers, scope grammar,
     duplicate ids, ``PUBLIC_STATUS_MISMATCH``). References between entries are checked on the merged profile
-    (``check_references``). ``inherited_status``: the effective status an OVERLAY without ``status`` keeps."""
+    (``check_references``). ``inherited_status``: the effective status an OVERLAY without ``status`` keeps.
+    ``public_check`` False skips ``PUBLIC_STATUS_MISMATCH``: an effective (merged) profile takes the last layer's
+    status, and each layer was checked on its own before the merge."""
 
     p = _Problems(layer)
     if not isinstance(document, dict):
@@ -570,7 +574,7 @@ def check_layer(document: Any, *, layer: str | None = None, inherited_status: st
         p.add("BAD_SCHEMA", "schema", f"schema must be {SCHEMA!r}")
         return p.items
     version = document.get("schema_version")
-    if isinstance(version, bool) or version != SCHEMA_VERSION:
+    if type(version) is not int or version != SCHEMA_VERSION:  # 1.0 or true is not the integer 1
         p.add("BAD_SCHEMA_VERSION", "schema_version", f"schema_version must be {SCHEMA_VERSION}")
         return p.items
     _unknown_keys(p, document, TOP_FIELDS, "")
@@ -613,7 +617,7 @@ def check_layer(document: Any, *, layer: str | None = None, inherited_status: st
                 seen.add(ident)
             _CHECKERS[list_name](p, entry, path)
     status = document.get("status") or inherited_status
-    if status == PUBLIC_SCREENING:
+    if status == PUBLIC_SCREENING and public_check:
         for index, entry in enumerate(_entries(document, "limits")):
             if entry.get("basis") in NON_PUBLIC_BASES:
                 p.add("PUBLIC_STATUS_MISMATCH", f"{entry_path('limits', entry, index)}.basis", "a PUBLIC_SCREENING "
@@ -967,10 +971,15 @@ def validate_layers(layers: Sequence[Layer]) -> tuple[list[Problem], EffectivePr
     return [], EffectiveProfile(merged, records, wc.canonical_digest(merged), origins)
 
 
-def validate(document: Mapping[str, Any], base: Mapping[str, Any] | None = None) -> list[Problem]:
+def validate(document: Mapping[str, Any], base: Mapping[str, Any] | None = None, *,
+             effective: bool = False) -> list[Problem]:
     """The problems of one profile document: a BASE on its own, an OVERLAY merged onto ``base`` (default: the bundled
-    default profile)."""
+    default profile). ``effective``: the document is a merged profile whose layers were validated on their own, so
+    ``PUBLIC_STATUS_MISMATCH`` (a per-layer rule) is not checked again."""
 
+    if effective:
+        problems = check_layer(document, layer="profile", public_check=False)
+        return problems or check_references(normalize(document))
     layers = [Layer(document, "profile", "")]
     if isinstance(document, dict) and document.get("kind") == OVERLAY:
         layers.insert(0, Layer(base if base is not None else bundled_layer(DEFAULT_PROFILE).document, "base", ""))
@@ -1034,6 +1043,9 @@ def read_layer(reference: str | Path) -> Layer:
         from . import table
 
         document = table.import_tables(path)
+        problems = check_layer(document, layer=path.name)  # before normalize, which expects a well-formed layer
+        if problems:
+            raise refusal(problems, f"the profile table {path.name} does not validate")
         return Layer(document, path.name, wc.canonical_digest(normalize(document)), "TABLE", path)
     if path.is_file():
         try:
@@ -1083,7 +1095,7 @@ def resolve_limit(rule_id: str, context: Mapping[str, Any], limits: Sequence[Map
     ``context`` (scope attribute -> value; numbers as ``Decimal``)."""
 
     matched: list[tuple[int, Mapping[str, Any]]] = []
-    missing: set[str] = set()
+    skipped: list[tuple[int, tuple[str, ...]]] = []  # rows the context cannot decide: (specificity, absent attributes)
     for limit in limits:
         if limit.get("rule_id") != rule_id:
             continue
@@ -1099,14 +1111,15 @@ def resolve_limit(rule_id: str, context: Mapping[str, Any], limits: Sequence[Map
         if fails:
             continue
         if absent:
-            missing.update(absent)
+            skipped.append((len(predicates), tuple(absent)))
             continue
         matched.append((len(predicates), limit))
+    best = max((specificity for specificity, _ in matched), default=-1)
+    missing = {a for specificity, absent in skipped if specificity >= best for a in absent}
+    if missing:
+        return Resolution(SCOPE_ATTRIBUTE_UNKNOWN, missing=tuple(a for a in SCOPE_ATTRIBUTES if a in missing))
     if not matched:
-        if missing:
-            return Resolution(SCOPE_ATTRIBUTE_UNKNOWN, missing=tuple(a for a in SCOPE_ATTRIBUTES if a in missing))
         return Resolution(NO_LIMIT_IN_SCOPE)
-    best = max(specificity for specificity, _ in matched)
     top = sorted((limit for specificity, limit in matched if specificity == best), key=lambda l: str(l["limit_id"]))
     if len({_limit_identity(limit) for limit in top}) > 1:
         return Resolution(AMBIGUOUS_LIMITS, candidates=tuple(str(limit["limit_id"]) for limit in top))

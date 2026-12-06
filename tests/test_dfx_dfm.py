@@ -140,6 +140,26 @@ class PureTests(unittest.TestCase):
         measurements = by_key(dfm.measure([part(front, back, round_outline("7"))], []))
         self.assertEqual(measurements[("aperture_margin_mm", "P1/S1")].value, Decimal("2"))  # 7 - 5
 
+    def test_oversize_blank_edge(self):
+        # plano-convex R 40, CT 4, outline radius 7: the blank 1 mm larger is thinner than the finished edge
+        front = lens_surface("S1", lm.FRONT, 0.0, "40", clear=round_outline("6"))
+        back = lens_surface("S2", lm.BACK, 4.0, clear=round_outline("6"))
+        measurements = by_key(dfm.measure([part(front, back, round_outline("7"))], []))
+        blank = measurements[("edge_thickness_oversize_mm", "P1")]
+        self.assertEqual(blank.state, EXACT)
+        self.assertEqual(blank.location["r_mm"], "7.5")
+        self.assertAlmostEqual(float(blank.value), 4.0 - (40 - math.sqrt(1600 - 7.5 ** 2)), places=10)
+        self.assertLess(blank.value, measurements[("edge_thickness_mm", "P1")].value)
+        # an own edge inside the outline: the surface is held flat beyond it, on the blank as on the part
+        held = lens_surface("S1", lm.FRONT, 0.0, "40", clear=round_outline("5"), edge=round_outline("6"))
+        other = by_key(dfm.measure([part(held, back, round_outline("7"))], []))
+        flat = other[("edge_thickness_oversize_mm", "P1")]
+        self.assertAlmostEqual(float(flat.value), 4.0 - (40 - math.sqrt(1600 - 36)), places=10)
+        self.assertEqual(flat.value, other[("edge_thickness_mm", "P1")].value)
+        # a rectangular outline: no round blank
+        square = by_key(dfm.measure([part(front, back, rect_outline("7", "7"))], []))
+        self.assertEqual(square[("edge_thickness_oversize_mm", "P1")].state, OUT_OF_MODEL_SCOPE)
+
     def test_clear_aperture_beyond_the_own_edge(self):
         front = lens_surface("S1", lm.FRONT, 0.0, "40", clear=round_outline("9"), edge=round_outline("8"))
         back = lens_surface("S2", lm.BACK, 4.0, clear=round_outline("9"))
@@ -293,7 +313,8 @@ class EngineProjectTests(unittest.TestCase):
                 self.assertEqual((row.state, row.reason), (OUT_OF_MODEL_SCOPE, "CYLINDRICAL_SURFACE_UNSUPPORTED"))
                 self.assertNotIn("surface_shape", row.context)
         for metric_id in ELEMENT_METRICS:
-            self.assertEqual(keys[(metric_id, "C1")].state, EXACT)
+            expected = OUT_OF_MODEL_SCOPE if metric_id == "edge_thickness_oversize_mm" else EXACT
+            self.assertEqual(keys[(metric_id, "C1")].state, expected, metric_id)
         self.assertNotIn("surface_shape", keys[("centre_thickness_mm", "C1")].context)
         self.assertEqual(keys[("max_slope_deg", "C1/S2@CLEAR")].value, Decimal("0"))
         self.assertEqual(keys[("aperture_margin_mm", "C1/S1")].value, Decimal("1"))  # min(10 - 9, 6 - 5)

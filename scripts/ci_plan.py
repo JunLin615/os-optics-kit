@@ -82,8 +82,9 @@ BROWSER_TESTS = frozenset({
 # Other inputs of the browser job: the presentation demo copies this case and runs these commands.
 BROWSER_INPUTS = ("cases/beam-expander/",)
 BROWSER_COMMANDS = ("edit", "sweep", "present", "view")
-# The distribution job traces prescriptions through these commands of both installed distributions.
-DIST_COMMANDS = ("import-prescription", "summary")
+# The distribution job traces prescriptions through these commands of both installed distributions and screens the
+# imported Project with the packaged DFX profile.
+DIST_COMMANDS = ("import-prescription", "summary", "dfx")
 # Development mains: the lens starting-point example (scripts/lens_workflow_smoke.py) and tests/test_lens_workflow.py.
 MAINS_COMMANDS = ("field-points", "edit")
 MAINS_INPUTS = (

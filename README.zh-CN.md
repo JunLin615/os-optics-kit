@@ -21,7 +21,7 @@ Agent 技能 `optical-design`，任何编程 Agent 都可以加载：它的入�
 | [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | GitHub、PyPI | 已发表的镜头处方，作为镜头设计的初始结构（`python -m pip install os-optics-lens`）；见技能中的 `workflows/lens-starting-point.md` |
 | [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub, PyPI | 可选：LCOS 相位调制器的液晶盒物理（`python -m pip install os-optics-lc`），为 `os-optics-kit modulator` 计算响应表。一般的 SLM 任务不需要它，DMD 永远不用它。[选用哪个包](docs/zh-CN/modulator.md#选用哪个包) |
 
-**[Agent 指南（英文）](AGENT_GUIDE.md) · [本地查看器](docs/zh-CN/viewer.md) · [设计研究](docs/zh-CN/workflows.md) · [变焦研究](docs/zh-CN/zoom.md) · [CAD 导入与导出](docs/zh-CN/cad.md) · [测量数据](docs/zh-CN/measurements.md) · [斜边 SFR](docs/zh-CN/sfr.md) · [演示材料](docs/zh-CN/presentation.md) · [外部工具](docs/zh-CN/interop.md) · [工作流程步骤（英文）](docs/workflow-recipes.md) · [参与贡献（英文）](CONTRIBUTING.md)**
+**[Agent 指南（英文）](AGENT_GUIDE.md) · [本地查看器](docs/zh-CN/viewer.md) · [设计研究](docs/zh-CN/workflows.md) · [变焦研究](docs/zh-CN/zoom.md) · [CAD 导入与导出](docs/zh-CN/cad.md) · [DFX 筛查](docs/zh-CN/dfx.md) · [测量数据](docs/zh-CN/measurements.md) · [斜边 SFR](docs/zh-CN/sfr.md) · [演示材料](docs/zh-CN/presentation.md) · [外部工具](docs/zh-CN/interop.md) · [工作流程步骤（英文）](docs/workflow-recipes.md) · [参与贡献（英文）](CONTRIBUTING.md)**
 
 ## 安装
 
@@ -189,6 +189,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `tools/candidates.md` | `os-optics-kit candidates` | 列出满足明确筛选条件的目录产品，按与给定值的接近程度排序 |
 | `tools/import-prescription.md` | `os-optics-kit import-prescription` | 把顺序光学处方（`.zmx`、`.seq`、`.len`，单个文件或整个目录）转换为原生 Project，附索引表和报告 |
 | `tools/cad.md` | `os-optics-kit cad` | 把 STEP、IGES 或 STL 零件导入 Project 或光路平台：光学元件按精确解析曲面和指定玻璃写出，镜架写成不透明小面实体，并报告每个实体的角色和精度；把透镜元件导出为 STEP 实体和标注公差的 ISO 10110 图纸（PDF、DXF）。[使用指南](docs/zh-CN/cad.md) |
+| `tools/dfx.md` | `os-optics-kit dfx` | 按能力档案对 Project 的透镜元件、光学实体和装配计划做可制造性、可装配性和可测试性（DFM、DFA、DFT）筛查，需显式调用且只读：每条规则、每个对象一行，含实测值、限值、策略和出处；档案可导出为表格编辑。[使用指南](docs/zh-CN/dfx.md) |
 | `tools/measurements.md` | `os-optics-kit measurements` | 扣除背景、按参考通道归一化并拟合探测器 CSV 数据 |
 | `tools/sfr.md` | `os-optics-kit sfr` | 按 ISO 12233 e-SFR 测量图像的斜边 SFR，可与设计 MTF 并列比较 |
 | `tools/image.md` | `os-optics-kit image simulate` | 使用全瞳几何 PSF 对角域图像成像，核算探测器窗内外能量。[使用指南](docs/zh-CN/image-simulation.md) |

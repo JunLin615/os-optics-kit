@@ -211,11 +211,12 @@ def profile_validate(args: Any) -> dict[str, Any]:
         base = _base_layer(args.base)
         document = table.load_validated(target, base.document)
         layer = pf.Layer(document, target.name, wc.canonical_digest(document), "TABLE", target)
-    elif target.is_file():
-        layer = pf.read_layer(target)
+    elif target.is_file() or str(args.target) in pf.BUNDLED:
+        layer = pf.read_layer(target if target.is_file() else str(args.target))
     else:
-        raise wc.WorkflowError("PROFILE_UNKNOWN", f"{target.name} is neither a profile file nor a table directory",
-                               profile=target.name)
+        raise wc.WorkflowError("PROFILE_UNKNOWN", f"{target.name} is neither a bundled profile "
+                               f"({', '.join(pf.bundled_names())}) nor a profile file or table directory",
+                               profile=target.name, bundled=pf.bundled_names())
     document = layer.document
     layers = [layer]
     if isinstance(document, dict) and document.get("kind") == pf.OVERLAY:
@@ -298,7 +299,16 @@ def _check_out_file(out: Path, overwrite: bool, args: Any) -> None:
 
 def profile_export(args: Any) -> dict[str, Any]:
     profile = _profile(args)
-    files = table.export_tables(profile.document)
+    document = profile.document
+    if len(profile.layers) > 1:
+        # the merged result is one document: carry the notices of every surviving public-screening layer into its
+        # statement, so a reader of the exported table still sees them whatever the last layer's status
+        own = pf.PUBLIC_NOTICE.format(profile_id=profile.profile_id, profile_version=profile.profile_version)
+        extra = [n for n in profile.notices()[1 if profile.statement else 0:]
+                 if not (profile.status == pf.PUBLIC_SCREENING and n == own) and n not in profile.statement]
+        if extra:
+            document = {**document, "statement": " ".join([profile.statement, *extra]).strip()}
+    files = table.export_tables(document, effective=len(profile.layers) > 1)
     out = Path(args.out)
     inputs = [Path(p) for p in [args.profile, *args.overlay] if p is not None and Path(p).exists()]
     inp.check_output_location(out, [p for p in inputs if p.is_dir()])

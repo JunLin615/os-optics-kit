@@ -65,6 +65,8 @@ SAGITTAL = "SAGITTAL"
 #: Reason codes of an unresolved quantity.
 SAMPLING_DISAGREES = "SAMPLING_DISAGREES"
 NON_FINITE_DERIVATIVE = "NON_FINITE_DERIVATIVE"
+#: The vertex-and-rim reference sphere would pass its hemisphere (``|z(R)| > R``): no departure is defined.
+REFERENCE_BEYOND_HEMISPHERE = "REFERENCE_BEYOND_HEMISPHERE"
 
 METHOD = (f"analytic first and second derivatives; extrema from {SAMPLES} and {2 * SAMPLES - 1} equally spaced samples "
           "with every sampled local extremum refined by golden-section search, the two resolutions required to agree; "
@@ -293,8 +295,8 @@ def _maximize_once(f: Callable[[float], float], a: float, b: float, n: int) -> t
     top = max(ys)
     scale = max(abs(top), abs(min(ys)))
     first = ys.index(top)
-    if top - min(ys) <= FLAT_RTOL * scale:  # a constant up to rounding: its first point
-        return ys[first], xs[first], scale
+    if top - min(ys) <= FLAT_RTOL * scale:  # a constant up to rounding: where it starts, not where rounding peaks
+        return top, xs[0], scale
     best = (top, xs[first])
     tol = REFINE_RTOL * (b - a)
     for i in range(1, n - 1):
@@ -517,11 +519,21 @@ def analyse_surface(surface: LensSurface, element_id: str, domain: str, radius_m
         unresolved["inflections_r_mm"] = SAMPLING_DISAGREES
 
     rim_sag = profile.sag(radius)
+    top = find_max(profile.sag, 0.0, radius)
+    bottom = find_max(lambda r: -profile.sag(r), 0.0, radius)
+    assert top is not None and bottom is not None  # the profile is defined over the domain
+    sag_range: float | None = top.value + bottom.value
+    if not (top.agreed and bottom.agreed):
+        unresolved["sag_range_mm"] = SAMPLING_DISAGREES
+        sag_range = None
     reference_radius: float | None = None
     departure: Extremum | None = None
     departure_slope: Extremum | None = None
     reference_c: float | None = None
-    if shape in ("CONIC", "EVEN_ASPHERE"):
+    if shape in ("CONIC", "EVEN_ASPHERE") and abs(rim_sag) > radius:
+        unresolved["max_abs_departure_um"] = REFERENCE_BEYOND_HEMISPHERE
+        unresolved["max_abs_departure_slope_um_per_mm"] = REFERENCE_BEYOND_HEMISPHERE
+    elif shape in ("CONIC", "EVEN_ASPHERE"):
         reference = _Reference(radius, rim_sag)
         reference_c = reference.c
         reference_radius = None if reference.c == 0.0 else 1.0 / reference.c
@@ -539,7 +551,7 @@ def analyse_surface(surface: LensSurface, element_id: str, domain: str, radius_m
             departure_slope = Extremum(found.value * 1000.0, found.r, region(found.r, 0.0, radius))
 
     order = ("max_slope_deg", "min_concave_radius_mm", "min_convex_radius_mm", "max_abs_departure_um",
-             "max_abs_departure_slope_um_per_mm", "inflections_r_mm")
+             "max_abs_departure_slope_um_per_mm", "inflections_r_mm", "sag_range_mm")
     reason = next((unresolved[name] for name in order if name in unresolved), None)
     facts = SurfaceFacts(
         element_id=element_id, surface_id=surface.surface_id, domain=domain, domain_radius_mm=radius, shape=shape,
@@ -547,7 +559,7 @@ def analyse_surface(surface: LensSurface, element_id: str, domain: str, radius_m
         max_slope_deg=_extremum(slope_found, 0.0, radius), min_concave_radius_mm=concave, min_convex_radius_mm=convex,
         reference_radius_mm=reference_radius, max_abs_departure_um=departure,
         max_abs_departure_slope_um_per_mm=departure_slope, inflections_r_mm=inflections,
-        state=UNRESOLVED if unresolved else EXACT, reason=reason, method=METHOD)
+        state=UNRESOLVED if unresolved else EXACT, reason=reason, method=METHOD, sag_range_mm=sag_range)
     return SurfaceAnalysis(facts, unresolved, concave_kind, convex_kind, profile.slope_deg(radius), reference_c)
 
 

@@ -27,7 +27,7 @@ PRODUCED = (JSON_FILE, MARKDOWN_FILE, CSV_FILE)
 CSV_COLUMNS = ("family", "rule_id", "subject_kind", "subject_id", "element_id", "surface_id", "domain", "metric_id",
                "measurement_state", "value", "lower", "upper", "unit", "location", "comparator", "limit_value",
                "limit_unit", "limit_id", "scope", "policy", "basis", "source_refs", "outcome", "status", "reason",
-               "profile_id", "profile_version", "message")
+               "profile_id", "profile_version", "profile_status", "message")
 #: Markdown cell length before it is shortened (the JSON keeps everything).
 MD_CELL_LIMIT = 240
 #: Significant digits of a number shown in ``dfx.md`` (``dfx.json`` and ``dfx.csv`` keep the exact text).
@@ -63,7 +63,8 @@ def _csv_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "policy": limit.get("policy"), "basis": limit.get("basis"),
         "source_refs": "|".join(limit.get("source_refs") or []) or None, "outcome": row["outcome"],
         "status": row["status"], "reason": row.get("reason"), "profile_id": row["profile"]["profile_id"],
-        "profile_version": row["profile"]["profile_version"], "message": row.get("message"),
+        "profile_version": row["profile"]["profile_version"], "profile_status": row["profile"].get("profile_status"),
+        "message": row.get("message"),
     }
 
 

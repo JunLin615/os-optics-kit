@@ -154,9 +154,9 @@ def standard_measurements() -> list[Measurement]:
     """One measurement set over all three families: PASS, WARNING, FAIL, UNKNOWN and NOT_APPLICABLE rows."""
 
     return [
-        element("L1", "2.5", outline_diameter_mm="25"),                     # PASS (>= 1.0 mm)
-        element("L2", "0.8", outline_diameter_mm="25"),                     # ADVISORY (< 1.0 mm)
-        element("L3", "0.4", outline_diameter_mm="8"),                      # FAIL (< 500 um, HARD)
+        element("L1", "2.5", outline_diameter_mm="25", material="N-BK7"),             # PASS (>= 1.0 mm)
+        element("L2", "0.8", outline_diameter_mm="25", material="N-BK7"),             # ADVISORY (< 1.0 mm)
+        element("L3", "0.4", outline_diameter_mm="8", material="N-BK7"),             # FAIL (< 500 um, HARD)
         element("L4", "0.4", outline_diameter_mm="8", material="CAF2"),     # DISABLED row: no report row
         element("L5", None, state="OUT_OF_MODEL_SCOPE", reason="THIN_LENS_HAS_NO_BODY"),
         element("L1", "3", metric="unused_mm"),

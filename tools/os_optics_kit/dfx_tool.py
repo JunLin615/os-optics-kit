@@ -6,7 +6,7 @@ against a capability profile. Read-only: inputs are never modified, and nothing 
                               [--profile NAME|FILE|DIR] [--overlay FILE|DIR] [--process ID]
                               [--out DIR] [--overwrite] [--fail-on none|warning|unknown|fail]
   os-optics-kit dfx rules list [--family F] | rules show RULE_ID | rules validate PACK.json|DIR
-  os-optics-kit dfx profile validate FILE|DIR [--base NAME|FILE]
+  os-optics-kit dfx profile validate NAME|FILE|DIR [--base NAME|FILE]
   os-optics-kit dfx profile show [--format json|md] [--out FILE]
   os-optics-kit dfx profile export --out DIR | profile import DIR --out PROFILE.json
   os-optics-kit dfx metrics
@@ -107,8 +107,9 @@ def build_parser() -> argparse.ArgumentParser:
                                   description="Capability profiles and their table form.")
     profile_commands = profile.add_subparsers(dest="profile_command", required=True,
                                               metavar="{validate,show,export,import}")
-    validate = profile_commands.add_parser("validate", help="validate a profile file or table directory")
-    validate.add_argument("target", type=Path, metavar="FILE|DIR")
+    validate = profile_commands.add_parser("validate", help="validate a bundled profile, a profile file or a table "
+                                           "directory")
+    validate.add_argument("target", type=Path, metavar="NAME|FILE|DIR")
     validate.add_argument("--base", metavar="NAME|FILE", help="the base an overlay is validated on (default the "
                           "bundled profile)")
     show = profile_commands.add_parser("show", help="the resolved rule table (rules x limit rows, with sources)")
