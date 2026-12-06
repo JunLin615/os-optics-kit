@@ -22,6 +22,11 @@ context lacks them; ``SCOPE_ATTRIBUTE_UNKNOWN`` too when such a row is at least 
 (it might apply instead, had the context the attribute); two different rows equally specific -> ``AMBIGUOUS_LIMITS`` (validation refuses such profiles as
 ``AMBIGUOUS_OVERLAP``, so this is defensive).
 
+A metric's defining scope (``MetricDef.defining_scope``: a slope error's ``slope_window_mm``, a form PV's
+``form_definition``) is part of what its limit means: validation refuses a limit row that is not DISABLED and does not
+state it (``DEFINITION_NOT_STATED``) or states a number attribute as a range (``DEFINITION_NOT_SINGLE``). Such a row
+matches only requests of the same definition; a request that states none finds no limit (NOT_EVALUATED).
+
 The status vocabulary never contains "approved": ``PUBLIC_SCREENING`` (published typical capabilities and stated
 assumptions), ``USER_DEFINED``, ``SUPPLIER_STATED``.
 """
@@ -39,8 +44,9 @@ from typing import Any
 from .. import workflow_common as wc
 from . import metrics
 from .model import (
-    CHARACTERISTICS, COMPARATORS, DISABLED, DOMAINS, ELEMENT_SHAPES, FAMILIES, POLICIES, SCOPE_ATTRIBUTES,
-    SURFACE_FORMS, SURFACE_SHAPES, to_decimal, unit_dimension,
+    CHARACTERISTICS, COMPARATORS, DISABLED, DOMAINS, ELEMENT_SHAPES, FAMILIES, FORM_DEFINITIONS, NUMBER_EXPONENT_LIMIT,
+    POLICIES, SCOPE_ATTRIBUTES, SURFACE_FORMS, SURFACE_SHAPES, MetricDef, to_decimal, unit_dimension,
+    within_number_limit,
 )
 
 SCHEMA = "os-optics-kit.dfx-profile"
@@ -83,7 +89,7 @@ DEPARTURE_KEYS = ("max_departure_um", "max_departure_slope_um_per_mm")
 #: Known tokens of the enum scope attributes the checker produces (``process`` and ``material`` are open).
 ENUM_TOKENS: dict[str, tuple[str, ...]] = {"surface_shape": SURFACE_SHAPES, "surface_form": SURFACE_FORMS,
                                           "domain": DOMAINS, "element_shape": ELEMENT_SHAPES,
-                                          "characteristic": CHARACTERISTICS}
+                                          "characteristic": CHARACTERISTICS, "form_definition": FORM_DEFINITIONS}
 #: The profile's lists and the id field of their entries, in document order.
 LISTS: dict[str, str] = {"sources": "source_id", "processes": "process_id", "methods": "method_id",
                          "rules": "rule_id", "limits": "limit_id"}
@@ -676,7 +682,10 @@ def _check_limit(p: _Problems, entry: dict, path: str) -> None:
             p.add("INCOMPLETE_THRESHOLD", _join(path, key), f"a limit row that is not DISABLED states its {key}")
     if not entry.get("source_refs") and not disabled and isinstance(entry.get("source_refs", []), list):
         p.add("INCOMPLETE_THRESHOLD", f"{path}.source_refs", "a limit row that is not DISABLED cites its sources")
-    _number(p, entry, "value", path, required=False)
+    value = _number(p, entry, "value", path, required=False)
+    if value is not None and not within_number_limit(value):
+        p.add("BAD_NUMBER", _join(path, "value"), f"value {entry.get('value')!r} is out of range: a limit value is 0 "
+              f"or its magnitude is between 1e-{NUMBER_EXPONENT_LIMIT} and 1e{NUMBER_EXPONENT_LIMIT}")
     unit = entry.get("unit")
     if unit not in (None, "") and (not isinstance(unit, str) or unit_dimension(unit) is None):
         p.add("WRONG_UNIT", f"{path}.unit", f"unit {unit!r} is not a unit of the checker")
@@ -777,10 +786,28 @@ def _limit_identity(limit: Mapping[str, Any]) -> str:
     return wc.canonical_json({k: v for k, v in limit.items() if k not in ("limit_id", "note")})
 
 
+def _check_defining_scope(p: _Problems, metric: MetricDef, predicates: Mapping[str, Predicate], path: str) -> None:
+    """A limit row that is not DISABLED states the attributes that define its metric's quantity
+    (``MetricDef.defining_scope``): ``DEFINITION_NOT_STATED`` when one is absent, ``DEFINITION_NOT_SINGLE`` when a
+    number attribute is a range rather than one value ``[w,w]``. Without them a row would be compared with requests
+    of any definition (a slope error over any window, a form PV with or without power)."""
+
+    for attribute in metric.defining_scope:
+        predicate = predicates.get(attribute)
+        if predicate is None:
+            p.add("DEFINITION_NOT_STATED", f"{path}.scope.{attribute}", f"a limit of metric {metric.metric_id} "
+                  f"holds for one definition of the quantity: state {attribute} in the row's scope (the value the "
+                  "row's source states), or set the policy DISABLED")
+        elif isinstance(predicate, Interval) and (predicate.lower is None or predicate.lower != predicate.upper):
+            p.add("DEFINITION_NOT_SINGLE", f"{path}.scope.{attribute}", f"{attribute} is part of the definition "
+                  f"of metric {metric.metric_id}, and a limit stated for one value does not hold for another: state "
+                  "the one value the row's source states, as [w,w]")
+
+
 def check_references(document: Mapping[str, Any]) -> list[Problem]:
     """The problems of a merged (effective) profile across its entries: ``UNKNOWN_SOURCE``, ``UNKNOWN_RULE``,
     ``UNKNOWN_METRIC``, ``BAD_FAMILY``, ``WRONG_UNIT``, ``UNSUPPORTED_CONDITION``, ``UNKNOWN_PROCESS``,
-    ``AMBIGUOUS_OVERLAP`` and ``AMBIGUOUS_DEFAULT_PROCESS``."""
+    ``DEFINITION_NOT_STATED``, ``DEFINITION_NOT_SINGLE``, ``AMBIGUOUS_OVERLAP`` and ``AMBIGUOUS_DEFAULT_PROCESS``."""
 
     p = _Problems()
     catalog = metrics.catalog()
@@ -855,6 +882,8 @@ def check_references(document: Mapping[str, Any]) -> list[Problem]:
                     bad_scope = True
                     p.add("UNKNOWN_PROCESS", f"{path}.scope.process", f"process {', '.join(unknown)} is not declared "
                           "in processes")
+        if metric is not None and limit.get("policy") != DISABLED:
+            _check_defining_scope(p, metric, predicates, path)
         if not bad_scope:
             by_rule.setdefault(str(limit.get("rule_id")), []).append((path, limit, predicates))
     for rows in by_rule.values():

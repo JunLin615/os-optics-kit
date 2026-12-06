@@ -113,6 +113,10 @@ class Validation(fx.CatalogPatched):
         for good in ("1", "+1.5", "-0.5", ".5", "1e-3", "2E+1", Decimal("1.25"), 2):
             self.assertEqual(codes(mutate(lambda d, v=good: limit(d, "L-THICK").update(value=v))), set(), good)
         self.assertIn("BAD_NUMBER", codes(mutate(lambda d: d["methods"][0]["envelope"].update(max_slope_deg="x"))))
+        # a limit value is bounded, so a report never expands it into a million digits
+        for bad in ("1e999999", "-1e999999", "1e12", "1e-13"):
+            found = problems_of(mutate(lambda d, v=bad: limit(d, "L-THICK").update(value=v)), "BAD_NUMBER")
+            self.assertEqual([p.path for p in found], ["limits[L-THICK].value"], bad)
 
     def test_scope_codes(self) -> None:
         for bad in ("[0,25", "[5,1]", "(,)", "[1,1)", "[,5]", "[0;5]", "[ 0,5]", "0..5", 5):

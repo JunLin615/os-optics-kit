@@ -211,11 +211,12 @@ inflection is proven and passes only when none is possible.
 {
   "schema": "os-optics-kit.dfx-requirements",
   "schema_version": 1,
-  "defaults": {"surfaces": {"*": {"form": {"pv": {"value": "0.5", "unit": "um"}}}}},
+  "defaults": {"surfaces": {"*": {"form": {"pv": {"value": "0.5", "unit": "um"}, "definition": "IRREGULARITY"}}}},
   "parts": {
     "L1": {"centre_thickness_tolerance_mm": "0.05",
            "outline_tolerance_mm": {"plus": "0", "minus": "0.05"},
-           "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "test_domain": {"diameter_mm": "36"}},
+           "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "definition": "TOTAL",
+                                        "test_domain": {"diameter_mm": "36"}},
                                "slope_error": {"value": "1", "unit": "um/mm", "window_mm": "1"},
                                "radius_tolerance": {"percent": "0.1"}},
                         "*": {"form": {"text": "3/ 2(0.5)"}}}}
@@ -223,11 +224,17 @@ inflection is proven and passes only when none is possible.
 }
 ```
 
-- Numbers are JSON numbers or decimal texts, read exactly. Units are explicit: `nm`, `um`, `mm` for form PV and
-  RMS, `um/mm` or `nm/mm` for slope error. A radius tolerance is `{"percent": x}` or `{"mm": x}`.
+- Numbers are JSON numbers or decimal texts, read exactly: 0 or a magnitude from 1e-12 to below 1e12 (`BAD_NUMBER`
+  otherwise). Units are explicit: `nm`, `um`, `mm` for form PV and RMS, `um/mm` or `nm/mm` for slope error. A radius
+  tolerance is `{"percent": x}` or `{"mm": x}`.
 - `parts` are keyed by exact glass-element ids. A surface field comes from the part's surface entry, then the part's
   `"*"`, then the defaults' `"*"`; `null` states "no requirement" and hides the layers below.
-- `test_domain` is the clear aperture by default, or `{"diameter_mm": x}`.
+- `form.definition` states what the PV covers: `IRREGULARITY` (power removed, like ISO 10110-5 irregularity) or
+  `TOTAL` (the whole deviation from the nominal surface, power included). The published form grades are irregularity
+  grades, so the bundled form rows compare only an `IRREGULARITY` request. A `TOTAL` request is `NOT_EVALUATED`
+  `NO_LIMIT_IN_SCOPE`; a request without `definition` is `NOT_EVALUATED` `SCOPE_ATTRIBUTE_UNKNOWN`.
+- `test_domain` is the clear aperture by default, or `{"diameter_mm": x}`. The bundled form grades hold over the clear
+  aperture: a test domain larger than the surface's clear aperture finds no limit (`NOT_EVALUATED`).
 - `slope_error` is the peak slope error over the evaluation window `window_mm` (for example 1 µm/mm over 1 mm).
   Slope errors over different windows are not comparable, so a limit applies only over the window it states (scope
   attribute `slope_window_mm`). The bundled limits hold over 1 mm: a request over another window, or with no
@@ -245,6 +252,10 @@ capability, a published instrument range or a stated screening assumption, with 
 (`DERIVED_SCREENING`) states the assumption it rests on. It carries no expanded uncertainty, so the `T / (2U)` rule
 is `NOT_EVALUATED` until you add one. Rows marked `DISABLED` are scopes with no public source; they give no row and
 show in coverage.
+
+The screening rows (`SCR.*`: centre thickness, outline, radius, form and slope-error tolerances) are scoped to
+`element_shape` `ROUND`: every cited source tabulates round lenses. A rectangular element's requests are
+`NOT_EVALUATED` `NO_LIMIT_IN_SCOPE` until you add a row from a source for rectangular parts.
 
 Limits are scoped by process. `CONVENTIONAL_POLISHING` is the default for `PLANE` and `SPHERE`, `CNC_ASPHERE` for
 `CONIC` and `EVEN_ASPHERE`; `MRF_FINISHING`, `PRECISION_GLASS_MOLDING` and `ASPHERE_POLISH_IN` apply only through
@@ -287,9 +298,15 @@ an unknown or missing column, an unknown file or a malformed cell (`TABLE_INVALI
   The most specific row whose scope the measurement meets applies. When a row at least as specific depends on an
   attribute the measurement lacks, the row is `NOT_EVALUATED` `SCOPE_ATTRIBUTE_UNKNOWN` rather than falling back to
   a more general limit. A row that is not `DISABLED` cites a declared source.
-- A slope-error row states the window its value holds for in `slope_window_mm` (the bundled rows `[1,1]`). To
-  screen requests over another window, add a row for that window from a source that states it, for example
-  `process` `CNC_ASPHERE`, `slope_window_mm` `[100,100]`.
+- Some scope attributes are part of what a limit means (`defining_scope` in `dfx metrics`). A row that is not
+  `DISABLED` must state them, or the profile is refused with the row's path (exit 4):
+  - A slope-error row states the one window its value holds for in `slope_window_mm`, as `[w,w]` (the bundled rows
+    `[1,1]`). A row without it is refused `DEFINITION_NOT_STATED`, a range such as `[1,)` `DEFINITION_NOT_SINGLE`:
+    slope errors over different windows cannot be scaled to each other. To screen requests over another window, add a
+    row for that window from a source that states it, for example `process` `CNC_ASPHERE`, `slope_window_mm`
+    `[100,100]`.
+  - A form-PV row states `form_definition`: `IRREGULARITY`, `TOTAL`, or `IRREGULARITY|TOTAL` when its source's value
+    holds for both.
 - `policy`: `HARD` (a miss is `FAIL`), `ADVISORY` (`ADVISORY`), `MANUAL` (`MANUAL_REVIEW`), `DISABLED` (not
   evaluated; listed in coverage).
 
@@ -297,9 +314,9 @@ an unknown or missing column, an unknown file or a malformed cell (`TABLE_INVALI
 
 `docs/examples/dfx/` holds a plano-convex conic asphere in N-BK7 (`project.json`: R 50 mm, conic −0.1, centre
 thickness 6 mm, clear aperture Ø36 mm, outline Ø40 mm), its requirements (`requirements.json`: centre thickness
-±0.05 mm, outline +0/−0.025 mm, S1 form 0.7 µm PV) and a user overlay (`user-uncertainty.json`) that gives the
-non-contact scanning profilometer method (LUPHOScan class) a user-qualified expanded uncertainty U = 100 nm, k = 2,
-stated to apply to conic and even aspheric surfaces tested over up to Ø40 mm (`applies_to`).
+±0.05 mm, outline +0/−0.025 mm, S1 form 0.7 µm PV irregularity) and a user overlay (`user-uncertainty.json`) that
+gives the non-contact scanning profilometer method (LUPHOScan class) a user-qualified expanded uncertainty
+U = 100 nm, k = 2, stated to apply to conic and even aspheric surfaces tested over up to Ø40 mm (`applies_to`).
 
 ```bash
 os-optics-kit dfx check docs/examples/dfx/project.json --requirements docs/examples/dfx/requirements.json \

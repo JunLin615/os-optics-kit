@@ -13,19 +13,23 @@ The requirements file (JSON, UTF-8)::
         "L1": {"centre_thickness_tolerance_mm": "0.05",
                "outline_tolerance_mm": {"plus": "0", "minus": "0.05"},
                "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "rms": null,
-                                            "test_domain": {"diameter_mm": "36"}},
+                                            "definition": "IRREGULARITY", "test_domain": {"diameter_mm": "36"}},
                                    "slope_error": {"value": "1", "unit": "um/mm", "window_mm": "1"},
                                    "radius_tolerance": {"percent": "0.1"}},
                             "*": {"form": {"text": "3/ 2(0.5)"}}}}
       }
     }
 
-Numbers are JSON numbers or decimal texts (``"0.05"``), read exactly as ``Decimal``; they must be finite, and
-tolerances positive (a two-sided ``{"plus", "minus"}`` tolerance may have one side zero). Units are explicit and
+Numbers are JSON numbers or decimal texts (``"0.05"``), read exactly as ``Decimal``; they must be finite, 0 or of a
+magnitude in ``[1e-12, 1e12)`` (``model.within_number_limit``), and tolerances positive (a two-sided
+``{"plus", "minus"}`` tolerance may have one side zero). Units are explicit and
 closed: ``nm``, ``um`` or ``mm`` for a form PV or RMS, ``um/mm`` or ``nm/mm`` for a slope error. ``radius_tolerance``
 is ``{"percent": x}`` (``±`` x % of the vertex radius) or ``{"mm": x}`` (``±`` x mm). ``test_domain`` is
 ``"CLEAR_APERTURE"`` (the default when absent: the clear aperture the Project states for the surface) or
-``{"diameter_mm": x}`` (a centred circle). A ``"text"`` (fringes, waves, an ISO 10110 ``3/`` indication) is carried as
+``{"diameter_mm": x}`` (a centred circle). ``definition`` states what the form PV and RMS cover
+(``model.FORM_DEFINITIONS``): ``"IRREGULARITY"`` (power removed, as ISO 10110-5 irregularity) or ``"TOTAL"`` (the
+whole deviation from the nominal surface, power included); a form tolerance without it finds no limit (a limit row
+states the definition its value holds for). A ``"text"`` (fringes, waves, an ISO 10110 ``3/`` indication) is carried as
 a declaration and never interpreted: a metric that needs a number reports it as ``UNINTERPRETED_DECLARATION``.
 
 ``parts`` is keyed by exact glass-element IDs (``L1``, ``SN/L4``, ``SN/L4:G1``), checked against the Project by
@@ -55,7 +59,7 @@ from typing import Any, Collection, Mapping, Sequence
 
 from .. import workflow_common as wc
 from ..cad import lens_model as lm
-from .model import UNITS, number_text
+from .model import FORM_DEFINITIONS, NUMBER_EXPONENT_LIMIT, UNITS, number_text, within_number_limit
 
 SCHEMA = "os-optics-kit.dfx-requirements"
 SCHEMA_VERSION = 1
@@ -63,7 +67,7 @@ WILDCARD = "*"
 
 PART_FIELDS = ("centre_thickness_tolerance_mm", "outline_tolerance_mm", "surfaces")
 SURFACE_FIELDS = ("form", "slope_error", "radius_tolerance")
-FORM_FIELDS = ("pv", "rms", "test_domain", "text")
+FORM_FIELDS = ("pv", "rms", "definition", "test_domain", "text")
 SLOPE_ERROR_FIELDS = ("value", "unit", "window_mm", "text")
 #: Units a form PV / RMS may be given in, and a slope error.
 FORM_UNITS = ("nm", "um", "mm")
@@ -83,6 +87,7 @@ BAD_NUMBER = "BAD_NUMBER"
 NOT_POSITIVE = "NOT_POSITIVE"
 WRONG_UNIT = "WRONG_UNIT"
 BAD_TEST_DOMAIN = "BAD_TEST_DOMAIN"
+BAD_DEFINITION = "BAD_DEFINITION"
 BAD_WILDCARD = "BAD_WILDCARD"
 UNKNOWN_PART = "UNKNOWN_PART"
 PART_IS_GROUP = "PART_IS_GROUP"
@@ -142,19 +147,21 @@ class FormDomain:
 
 @dataclass(frozen=True)
 class FormRequirement:
-    """A surface form requirement: the PV and RMS tolerances (``None`` when not stated), the test domain, and a text
-    declared with it (``text``: fringes, waves or an ISO 10110 ``3/`` indication, never interpreted). A requirement
-    with ``pv`` ``None`` and a ``text`` is a declaration only."""
+    """A surface form requirement: the PV and RMS tolerances (``None`` when not stated), what they cover
+    (``definition``: ``IRREGULARITY`` or ``TOTAL``, ``None`` when not stated), the test domain, and a text declared
+    with it (``text``: fringes, waves or an ISO 10110 ``3/`` indication, never interpreted). A requirement with ``pv``
+    ``None`` and a ``text`` is a declaration only."""
 
     pv: Quantity | None
     rms: Quantity | None
     domain: FormDomain
     source: str
     text: str | None = None
+    definition: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {"pv": None if self.pv is None else self.pv.as_dict(),
-                "rms": None if self.rms is None else self.rms.as_dict(),
+                "rms": None if self.rms is None else self.rms.as_dict(), "definition": self.definition,
                 "test_domain": self.domain.as_dict(), "text": self.text, "source": self.source}
 
 
@@ -288,6 +295,10 @@ def _decimal(value: Any, path: str, problems: _Problems, *, positive: bool = Tru
     if not number.is_finite():
         problems.add(BAD_NUMBER, path, "must be a finite number")
         return None
+    if not within_number_limit(number):
+        problems.add(BAD_NUMBER, path, f"{value!r} is out of range: a number is 0 or its magnitude is between "
+                     f"1e-{NUMBER_EXPONENT_LIMIT} and 1e{NUMBER_EXPONENT_LIMIT}")
+        return None
     if positive and (number < 0 or (number == 0 and not allow_zero)):
         problems.add(NOT_POSITIVE, path, "must not be negative" if allow_zero else "must be positive")
         return None
@@ -345,6 +356,13 @@ def _form(value: Any, path: str, problems: _Problems) -> dict | None:
             out[key] = _quantity(entry[key], f"{path}.{key}", FORM_UNITS, problems)
     if entry.get("text") is not None:
         out["text"] = _text(entry["text"], f"{path}.text", problems)
+    definition = entry.get("definition")
+    if definition is not None:
+        if definition in FORM_DEFINITIONS:
+            out["definition"] = definition
+        else:
+            problems.add(BAD_DEFINITION, f"{path}.definition", f"must be one of {', '.join(FORM_DEFINITIONS)} "
+                         "(what the form PV covers: power removed, or the whole deviation)")
     domain = entry.get("test_domain")
     if domain is not None:
         if domain == CLEAR_APERTURE:
@@ -578,7 +596,7 @@ def _form_requirement(value: dict, source: str) -> FormRequirement:
     pv, rms = value.get("pv"), value.get("rms")
     return FormRequirement(pv=None if pv is None else Quantity(pv["value"], pv["unit"]),
                            rms=None if rms is None else Quantity(rms["value"], rms["unit"]),
-                           domain=domain, source=source, text=value.get("text"))
+                           domain=domain, source=source, text=value.get("text"), definition=value.get("definition"))
 
 
 def _slope_requirement(value: dict, source: str) -> SlopeErrorRequirement:

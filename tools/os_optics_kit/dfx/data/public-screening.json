@@ -905,10 +905,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.CT_TOL.PRECISION.CNC",
-   "note": "Definition: CT +/-: Edmund aspheres 0.100 / 0.050 / 0.010 mm; SCHOTT 0.03 (precision) / 0.020 (high precision). Applicability: Polished aspheres 10-200 mm (Edmund). SCHOTT's precision grade (0.03) is tighter than this threshold, so this row is conservative.",
+   "note": "Definition: CT +/-: Edmund aspheres 0.100 / 0.050 / 0.010 mm; SCHOTT 0.03 (precision) / 0.020 (high precision). Applicability: Polished aspheres 10-200 mm (Edmund). SCHOTT's precision grade (0.03) is tighter than this threshold, so this row is conservative. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "ADVISORY",
    "rule_id": "SCR.CT_TOL.PRECISION",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[10,200]",
     "process": "CNC_ASPHERE"
    },
@@ -923,10 +924,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.CT_TOL.PRECISION.CONVENTIONAL",
-   "note": "Definition: Requested CT tolerance (smaller of +/-) compared with the precision-grade value. CT +/-: Edmund spheres 0.100 / 0.050 / 0.010; Optimax 0.150 / 0.050 / 0.020; Edmund 2024 spheres 0.10 / 0.05 / 0.01; Edmund specs page 0.20 / 0.050 / 0.010. Applicability: Spherical lenses (Edmund 4-200 mm; Optimax prototypes 10-100 mm). A tighter request needs a high-precision grade: higher cost (Optimax: about +50% per grade step). It is not infeasible.",
+   "note": "Definition: Requested CT tolerance (smaller of +/-) compared with the precision-grade value. CT +/-: Edmund spheres 0.100 / 0.050 / 0.010; Optimax 0.150 / 0.050 / 0.020; Edmund 2024 spheres 0.10 / 0.05 / 0.01; Edmund specs page 0.20 / 0.050 / 0.010. Applicability: Spherical lenses (Edmund 4-200 mm; Optimax prototypes 10-100 mm). A tighter request needs a high-precision grade: higher cost (Optimax: about +50% per grade step). It is not infeasible. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "ADVISORY",
    "rule_id": "SCR.CT_TOL.PRECISION",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[4,200]",
     "process": "CONVENTIONAL_POLISHING"
    },
@@ -953,10 +955,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.CT_TOL.TIGHTEST.CNC",
-   "note": "Definition: Tightest published asphere CT tolerance: +/-0.010 mm (Edmund high precision). Applicability: As above.",
+   "note": "Definition: Tightest published asphere CT tolerance: +/-0.010 mm (Edmund high precision). Applicability: As above. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "MANUAL",
    "rule_id": "SCR.CT_TOL.TIGHTEST",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[10,200]",
     "process": "CNC_ASPHERE"
    },
@@ -970,10 +973,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.CT_TOL.TIGHTEST.CONVENTIONAL",
-   "note": "Definition: Tightest published CT tolerance found: +/-0.010 mm (Edmund high precision; Plympton Fig. 16 'Manufacturing Limits' +/-0.010). Applicability: A request tighter than every published grade needs a supplier statement.",
+   "note": "Definition: Tightest published CT tolerance found: +/-0.010 mm (Edmund high precision; Plympton Fig. 16 'Manufacturing Limits' +/-0.010). Applicability: A request tighter than every published grade needs a supplier statement. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "MANUAL",
    "rule_id": "SCR.CT_TOL.TIGHTEST",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[4,200]",
     "process": "CONVENTIONAL_POLISHING"
    },
@@ -999,10 +1003,13 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.FORM_PV.PRECISION.CNC",
-   "note": "Definition: Edmund 'Asphere Figure Error (P - V) @ 633nm' 5λ / 1λ / λ/10, with footnote wavelength 632.8 nm: 3164 / 632.8 / 63.28 nm. SCHOTT irregularity PV (B1, ISO 10110-5): 1 um / 0.1 um (1000 / 100 nm). Applicability: Polished aspheres 10-200 mm (Edmund) / 10-300 mm (SCHOTT). Edmund footnote: high precision is 'limited by design and/or metrology'.",
+   "note": "Definition: Edmund 'Asphere Figure Error (P - V) @ 633nm' 5λ / 1λ / λ/10, with footnote wavelength 632.8 nm: 3164 / 632.8 / 63.28 nm. SCHOTT irregularity PV (B1, ISO 10110-5): 1 um / 0.1 um (1000 / 100 nm). Applicability: Polished aspheres 10-200 mm (Edmund) / 10-300 mm (SCHOTT). Edmund footnote: high precision is 'limited by design and/or metrology'. Scope form_definition IRREGULARITY: SCHOTT states irregularity (B1, ISO 10110-5, power excluded), and the Edmund table tolerances the vertex radius (power) separately from 'Asphere Figure Error (P - V)' without saying whether that figure includes power. Read as irregularity grades, the rows match only a request whose form PV is irregularity (requirements form.definition IRREGULARITY); a TOTAL request, or one that does not say, finds no limit (NOT_EVALUATED). Scope domain CLEAR: the grades hold over the clear aperture (Edmund and Optimax state no other domain), so a request over a test domain larger than the clear aperture finds no limit. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "ADVISORY",
    "rule_id": "SCR.FORM_PV.PRECISION",
    "scope": {
+    "domain": "CLEAR",
+    "element_shape": "ROUND",
+    "form_definition": "IRREGULARITY",
     "outline_diameter_mm": "[10,200]",
     "process": "CNC_ASPHERE"
    },
@@ -1014,13 +1021,16 @@
    "value": "632.8"
   },
   {
-   "assumption": "(1) Wavelength 632.8 nm: the chart does not state it, and the definition page's preferred specification is 'P-V surface error in fringes at HeNe'. (2) The chart header unit (waves) is used, not fringes, which would halve the nm value. (3) Irregularity excludes power, while the checker's form PV may include it; this is compared as if equal.",
+   "assumption": "(1) Wavelength 632.8 nm: the chart does not state it, and the definition page's preferred specification is 'P-V surface error in fringes at HeNe'. (2) The chart header unit (waves) is used, not fringes, which would halve the nm value.",
    "basis": "DERIVED_SCREENING",
    "limit_id": "SCR.FORM_PV.PRECISION.CONVENTIONAL",
-   "note": "Definition: Optimax 'Irregularity - Interferometer (waves, PV)': 1 / 0.25 / 0.05. Converted with HeNe 632.8 nm: 632.8 / 158.2 / 31.64 nm PV. Applicability: Optimax prototypes 10-100 mm, f/1 or slower, preferred glasses.",
+   "note": "Definition: Optimax 'Irregularity - Interferometer (waves, PV)': 1 / 0.25 / 0.05. Converted with HeNe 632.8 nm: 632.8 / 158.2 / 31.64 nm PV. Applicability: Optimax prototypes 10-100 mm, f/1 or slower, preferred glasses. Scope form_definition IRREGULARITY: Optimax states irregularity (power excluded) and tolerances power separately as the radius ('0.1% or 3 fr'), so the row matches only a request whose form PV is irregularity (requirements form.definition IRREGULARITY); a TOTAL request, or one that does not say, finds no limit (NOT_EVALUATED). Scope domain CLEAR: the grades hold over the clear aperture (Edmund and Optimax state no other domain), so a request over a test domain larger than the clear aperture finds no limit. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "ADVISORY",
    "rule_id": "SCR.FORM_PV.PRECISION",
    "scope": {
+    "domain": "CLEAR",
+    "element_shape": "ROUND",
+    "form_definition": "IRREGULARITY",
     "outline_diameter_mm": "[10,100]",
     "process": "CONVENTIONAL_POLISHING"
    },
@@ -1045,10 +1055,13 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.FORM_PV.TIGHTEST.CNC",
-   "note": "Definition: Edmund high precision λ/10 at 632.8 nm = 63.28 nm PV. Avantier corroborates with 'smaller than 0.06 um'. SCHOTT's tightest is 100 nm. Applicability: As above.",
+   "note": "Definition: Edmund high precision λ/10 at 632.8 nm = 63.28 nm PV. Avantier corroborates with 'smaller than 0.06 um'. SCHOTT's tightest is 100 nm. Applicability: As above. Scope form_definition IRREGULARITY: SCHOTT states irregularity (B1, ISO 10110-5, power excluded), and the Edmund table tolerances the vertex radius (power) separately from 'Asphere Figure Error (P - V)' without saying whether that figure includes power. Read as irregularity grades, the rows match only a request whose form PV is irregularity (requirements form.definition IRREGULARITY); a TOTAL request, or one that does not say, finds no limit (NOT_EVALUATED). Scope domain CLEAR: the grades hold over the clear aperture (Edmund and Optimax state no other domain), so a request over a test domain larger than the clear aperture finds no limit. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "MANUAL",
    "rule_id": "SCR.FORM_PV.TIGHTEST",
    "scope": {
+    "domain": "CLEAR",
+    "element_shape": "ROUND",
+    "form_definition": "IRREGULARITY",
     "outline_diameter_mm": "[10,200]",
     "process": "CNC_ASPHERE"
    },
@@ -1063,10 +1076,13 @@
    "assumption": "Same as the precision row.",
    "basis": "DERIVED_SCREENING",
    "limit_id": "SCR.FORM_PV.TIGHTEST.CONVENTIONAL",
-   "note": "Definition: Optimax high precision 0.05 wave PV x 632.8 nm = 31.64 nm. Applicability: As above.",
+   "note": "Definition: Optimax high precision 0.05 wave PV x 632.8 nm = 31.64 nm. Applicability: As above. Scope form_definition IRREGULARITY: Optimax states irregularity (power excluded) and tolerances power separately as the radius ('0.1% or 3 fr'), so the row matches only a request whose form PV is irregularity (requirements form.definition IRREGULARITY); a TOTAL request, or one that does not say, finds no limit (NOT_EVALUATED). Scope domain CLEAR: the grades hold over the clear aperture (Edmund and Optimax state no other domain), so a request over a test domain larger than the clear aperture finds no limit. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "MANUAL",
    "rule_id": "SCR.FORM_PV.TIGHTEST",
    "scope": {
+    "domain": "CLEAR",
+    "element_shape": "ROUND",
+    "form_definition": "IRREGULARITY",
     "outline_diameter_mm": "[10,100]",
     "process": "CONVENTIONAL_POLISHING"
    },
@@ -1091,10 +1107,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.OD_TOL.PRECISION.CNC",
-   "note": "Definition: Edmund aspheres +0/-0.100 / -0.025 / -0.010 mm; SCHOTT +/-0.03 / +/-0.015 mm (two-sided). Applicability: As above. One-sided tolerance note as for the spherical row. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2.",
+   "note": "Definition: Edmund aspheres +0/-0.100 / -0.025 / -0.010 mm; SCHOTT +/-0.03 / +/-0.015 mm (two-sided). Applicability: As above. One-sided tolerance note as for the spherical row. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "ADVISORY",
    "rule_id": "SCR.OD_TOL.PRECISION",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[10,200]",
     "process": "CNC_ASPHERE"
    },
@@ -1109,10 +1126,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.OD_TOL.PRECISION.CONVENTIONAL",
-   "note": "Definition: Diameter tolerance, published one-sided as +0/-x: x = 0.100 / 0.025 / 0.010 mm (Edmund spheres, Optimax, Edmund 2024). The Edmund specs page gives precision -0.050. Applicability: Spherical lenses. NOTE: with '+0/-x' the 'tighter side' is 0. The checker must compare the band width x (or the non-zero side), otherwise every one-sided tolerance fails. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2.",
+   "note": "Definition: Diameter tolerance, published one-sided as +0/-x: x = 0.100 / 0.025 / 0.010 mm (Edmund spheres, Optimax, Edmund 2024). The Edmund specs page gives precision -0.050. Applicability: Spherical lenses. NOTE: with '+0/-x' the 'tighter side' is 0. The checker must compare the band width x (or the non-zero side), otherwise every one-sided tolerance fails. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "ADVISORY",
    "rule_id": "SCR.OD_TOL.PRECISION",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[4,200]",
     "process": "CONVENTIONAL_POLISHING"
    },
@@ -1138,10 +1156,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.OD_TOL.TIGHTEST.CNC",
-   "note": "Definition: Edmund high precision +0/-0.010 mm. Applicability: As above. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2.",
+   "note": "Definition: Edmund high precision +0/-0.010 mm. Applicability: As above. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "MANUAL",
    "rule_id": "SCR.OD_TOL.TIGHTEST",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[10,200]",
     "process": "CNC_ASPHERE"
    },
@@ -1154,10 +1173,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.OD_TOL.TIGHTEST.CONVENTIONAL",
-   "note": "Definition: Tightest published diameter band: +0/-0.010 mm (Edmund high precision, Optimax high precision, Plympton 'Manufacturing Limits'). Applicability: As above. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2.",
+   "note": "Definition: Tightest published diameter band: +0/-0.010 mm (Edmund high precision, Optimax high precision, Plympton 'Manufacturing Limits'). Applicability: As above. The metric is half the requested band ((plus + minus) / 2); a published one-sided tolerance +0/-x is a band x, so its row value is x / 2. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "MANUAL",
    "rule_id": "SCR.OD_TOL.TIGHTEST",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[4,200]",
     "process": "CONVENTIONAL_POLISHING"
    },
@@ -1183,10 +1203,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.RADIUS_TOL.PRECISION.CNC",
-   "note": "Definition: Vertex radius tolerance: Edmund web +/-0.5% / 0.1% / 0.05%; SCHOTT 0.1% / 0.05%; Edmund 2024 0.3% / 0.2% / 0.1%. Applicability: Aspheres (vertex radius).",
+   "note": "Definition: Vertex radius tolerance: Edmund web +/-0.5% / 0.1% / 0.05%; SCHOTT 0.1% / 0.05%; Edmund 2024 0.3% / 0.2% / 0.1%. Applicability: Aspheres (vertex radius). Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "ADVISORY",
    "rule_id": "SCR.RADIUS_TOL.PRECISION",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[10,200]",
     "process": "CNC_ASPHERE"
    },
@@ -1201,10 +1222,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.RADIUS_TOL.PRECISION.CONVENTIONAL",
-   "note": "Definition: Radius tolerance as % of |R|. Optimax 0.2% or 5 fr / 0.1% or 3 fr / 0.025% or 1 fr ('larger of two'); Edmund spheres 0.3% / 0.1% / 'Fix to Test Plate'; Edmund 2024 0.3% / 0.2% / 0.05%; Edmund specs page: as low as 0.1% (precision) or 0.01% (extremely high quality). Applicability: Spherical surfaces. Optimax applies the larger of the % and the fringe value. The fringe alternative is not modelled.",
+   "note": "Definition: Radius tolerance as % of |R|. Optimax 0.2% or 5 fr / 0.1% or 3 fr / 0.025% or 1 fr ('larger of two'); Edmund spheres 0.3% / 0.1% / 'Fix to Test Plate'; Edmund 2024 0.3% / 0.2% / 0.05%; Edmund specs page: as low as 0.1% (precision) or 0.01% (extremely high quality). Applicability: Spherical surfaces. Optimax applies the larger of the % and the fringe value. The fringe alternative is not modelled. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "ADVISORY",
    "rule_id": "SCR.RADIUS_TOL.PRECISION",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[4,200]",
     "process": "CONVENTIONAL_POLISHING"
    },
@@ -1230,10 +1252,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.RADIUS_TOL.TIGHTEST.CNC",
-   "note": "Definition: Tightest published asphere vertex radius tolerance: +/-0.05% (Edmund high precision; SCHOTT high precision). Applicability: As above.",
+   "note": "Definition: Tightest published asphere vertex radius tolerance: +/-0.05% (Edmund high precision; SCHOTT high precision). Applicability: As above. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "MANUAL",
    "rule_id": "SCR.RADIUS_TOL.TIGHTEST",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[10,200]",
     "process": "CNC_ASPHERE"
    },
@@ -1247,10 +1270,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.RADIUS_TOL.TIGHTEST.CONVENTIONAL",
-   "note": "Definition: Tightest published: +/-0.01% 'for extremely high quality needs' (Edmund specs page). The tightest current chart value is Optimax 0.025%. Applicability: Spherical surfaces.",
+   "note": "Definition: Tightest published: +/-0.01% 'for extremely high quality needs' (Edmund specs page). The tightest current chart value is Optimax 0.025%. Applicability: Spherical surfaces. Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "MANUAL",
    "rule_id": "SCR.RADIUS_TOL.TIGHTEST",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[4,200]",
     "process": "CONVENTIONAL_POLISHING"
    },
@@ -1275,10 +1299,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.SLOPE_ERR.PRECISION.CNC",
-   "note": "Definition: Edmund 'Peak Slope Error' 1 / 0.35 / 0.15 um/mm per 1 mm window (Commercial / Precision / High Precision); the precision grade 0.35 um/mm. Applicability: aspheres 10-200 mm. The row holds for a slope error evaluated over a 1 mm window (scope slope_window_mm [1,1]): a request over another window, or with no window, finds no limit and is NOT_EVALUATED, because slope errors over different windows are not comparable (Kumler 2007: 'You can not scale slope measurements'). Not compared, for that reason: SCHOTT 'Max slope error - F1 [ISO 10110-5]' 0.5 / 0.1 mrad (no window stated) and Edmund 2024 'Mid-Spatial Frequency Errors (mrad with 1mm sampling length)' 0.3 / 0.1 (a mid-spatial-frequency figure; whether its sampling length is the window of a peak slope error is not stated).",
+   "note": "Definition: Edmund 'Peak Slope Error' 1 / 0.35 / 0.15 um/mm per 1 mm window (Commercial / Precision / High Precision); the precision grade 0.35 um/mm. Applicability: aspheres 10-200 mm. The row holds for a slope error evaluated over a 1 mm window (scope slope_window_mm [1,1]): a request over another window, or with no window, finds no limit and is NOT_EVALUATED, because slope errors over different windows are not comparable (Kumler 2007: 'You can not scale slope measurements'). Not compared, for that reason: SCHOTT 'Max slope error - F1 [ISO 10110-5]' 0.5 / 0.1 mrad (no window stated) and Edmund 2024 'Mid-Spatial Frequency Errors (mrad with 1mm sampling length)' 0.3 / 0.1 (a mid-spatial-frequency figure; whether its sampling length is the window of a peak slope error is not stated). Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "ADVISORY",
    "rule_id": "SCR.SLOPE_ERR.PRECISION",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[10,200]",
     "process": "CNC_ASPHERE",
     "slope_window_mm": "[1,1]"
@@ -1304,10 +1329,11 @@
   {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "SCR.SLOPE_ERR.TIGHTEST.CNC",
-   "note": "Definition: the tightest published value with a stated window: Edmund 'Peak Slope Error' high precision 0.15 um/mm per 1 mm window. Applicability: aspheres 10-200 mm. The row holds for a slope error evaluated over a 1 mm window (scope slope_window_mm [1,1]): a request over another window, or with no window, finds no limit and is NOT_EVALUATED, because slope errors over different windows are not comparable (Kumler 2007: 'You can not scale slope measurements'). Not compared, for that reason: SCHOTT 'Max slope error - F1 [ISO 10110-5]' 0.5 / 0.1 mrad (no window stated) and Edmund 2024 'Mid-Spatial Frequency Errors (mrad with 1mm sampling length)' 0.3 / 0.1 (a mid-spatial-frequency figure; whether its sampling length is the window of a peak slope error is not stated).",
+   "note": "Definition: the tightest published value with a stated window: Edmund 'Peak Slope Error' high precision 0.15 um/mm per 1 mm window. Applicability: aspheres 10-200 mm. The row holds for a slope error evaluated over a 1 mm window (scope slope_window_mm [1,1]): a request over another window, or with no window, finds no limit and is NOT_EVALUATED, because slope errors over different windows are not comparable (Kumler 2007: 'You can not scale slope measurements'). Not compared, for that reason: SCHOTT 'Max slope error - F1 [ISO 10110-5]' 0.5 / 0.1 mrad (no window stated) and Edmund 2024 'Mid-Spatial Frequency Errors (mrad with 1mm sampling length)' 0.3 / 0.1 (a mid-spatial-frequency figure; whether its sampling length is the window of a peak slope error is not stated). Scope element_shape ROUND: every cited source tabulates round lenses (a diameter, a lens centre thickness, lens surfaces), and none states a value for a rectangular part, so a rectangular element finds no limit (NOT_EVALUATED) until a source for rectangular parts is added.",
    "policy": "MANUAL",
    "rule_id": "SCR.SLOPE_ERR.TIGHTEST",
    "scope": {
+    "element_shape": "ROUND",
     "outline_diameter_mm": "[10,200]",
     "process": "CNC_ASPHERE",
     "slope_window_mm": "[1,1]"

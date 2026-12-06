@@ -198,11 +198,11 @@ def _measured_text(measurement: Measurement, metric: MetricDef) -> str:
 
 def _scope_misses(rule_id: str, context: Mapping[str, Any], limits: Sequence[Mapping[str, Any]], *,
                   absent: bool) -> str:
-    """Why the rule's limit rows that are not DISABLED miss a measurement by exactly one scope attribute (``absent``:
-    one the context lacks; else one whose value falls outside the row's predicate), as a clause
-    ``" (row X states slope_window_mm=[1,1]; this measurement: 100)"``; ``""`` when there is none."""
+    """Why the rule's limit rows that are not DISABLED miss a measurement by the fewest scope attributes, at most two
+    (``absent``: only attributes the context lacks; else at least one whose value falls outside the row's predicate),
+    as a clause ``" (row X states slope_window_mm=[1,1]; this measurement: 100)"``; ``""`` when there is none."""
 
-    parts: list[str] = []
+    parts: list[tuple[int, str]] = []
     for limit in limits:
         if limit.get("rule_id") != rule_id or limit.get("policy") == pf.DISABLED:
             continue
@@ -217,12 +217,25 @@ def _scope_misses(rule_id: str, context: Mapping[str, Any], limits: Sequence[Map
                     misses.append((attribute, value))
             elif not predicate.contains(str(value)):
                 misses.append((attribute, value))
-        if len(misses) != 1 or (misses[0][1] is None) != absent:
+        lacking = all(value is None for _, value in misses)
+        if not misses or len(misses) > 2 or lacking != absent:
             continue
-        attribute, value = misses[0]
-        stated = "not stated" if value is None else (number_text(value) if isinstance(value, Decimal) else value)
-        parts.append(f"row {limit['limit_id']} states {attribute}={scope[attribute]}; this measurement: {stated}")
-    return f" ({'; '.join(sorted(parts))})" if parts else ""
+        stated = [(attribute, "not stated" if value is None else
+                   (number_text(value) if isinstance(value, Decimal) else value)) for attribute, value in misses]
+        parts.append((len(misses), f"row {limit['limit_id']} states {', '.join(f'{a}={scope[a]}' for a, _ in stated)}"
+                                   f"; this measurement: {', '.join(str(v) for _, v in stated)}"))
+    fewest = min((count for count, _ in parts), default=0)
+    return f" ({'; '.join(sorted(text for count, text in parts if count == fewest))})" if parts else ""
+
+
+#: What a requirements file states to supply a scope attribute that defines a requested quantity.
+_DEFINITION_HINTS = {"slope_window_mm": "state slope_error.window_mm in the requirements",
+                     "form_definition": "state form.definition (IRREGULARITY or TOTAL) in the requirements"}
+
+
+def _hints(missing: Sequence[str]) -> str:
+    hints = [_DEFINITION_HINTS[a] for a in missing if a in _DEFINITION_HINTS]
+    return f"; {'; '.join(hints)}" if hints else ""
 
 
 def _row(rule: Mapping[str, Any], metric: MetricDef, measurement: Measurement, context: Mapping[str, Any],
@@ -247,7 +260,7 @@ def _row(rule: Mapping[str, Any], metric: MetricDef, measurement: Measurement, c
         if resolution.state == pf.SCOPE_ATTRIBUTE_UNKNOWN:
             message = (f"{title}: measured {_measured_text(measurement, metric)}; a limit row of rule {rule['rule_id']} "
                        f"needs {', '.join(resolution.missing)}, which this measurement does not state"
-                       f"{_scope_misses(rule_id, context, rows, absent=True)}.")
+                       f"{_scope_misses(rule_id, context, rows, absent=True)}{_hints(resolution.missing)}.")
         elif resolution.state == pf.AMBIGUOUS_LIMITS:
             message = (f"{title}: measured {_measured_text(measurement, metric)}; limit rows "
                        f"{', '.join(resolution.candidates)} of rule {rule['rule_id']} apply equally.")

@@ -62,8 +62,18 @@ METRICS: tuple[MetricDef, ...] = (
         "form_pv_tolerance_nm", FAMILY, SURFACE, "nm", "Requested surface form PV tolerance",
         "The peak-to-valley surface form tolerance the requirements file states for the surface (form.pv, explicit "
         "nm, um or mm), converted exactly to nm, over its test domain (details.test_domain; the clear aperture by "
-        "default). Fringe, wave and ISO 10110 3/ texts are not interpreted (UNINTERPRETED_DECLARATION).",
-        SURFACE_CONTEXT + ("test_diameter_mm",), (_SOURCE, ("domain", "the requirement's test domain")),),
+        "default). What the PV covers is part of its definition, the scope attribute form_definition (requirements "
+        "form.definition): IRREGULARITY (power removed) or TOTAL (power included). A limit row states the definition "
+        "its value holds for, and a request of another definition, or with none stated, finds no limit "
+        "(NOT_EVALUATED). The scope attribute domain is CLEAR when the test domain lies within the surface's clear "
+        "aperture, MACHINED when it is larger. Fringe, wave and ISO 10110 3/ texts are not interpreted "
+        "(UNINTERPRETED_DECLARATION).",
+        SURFACE_CONTEXT + ("test_diameter_mm", "form_definition", "domain"),
+        (_SOURCE, ("domain", "the requirement's test domain; context domain CLEAR (within the clear aperture) or "
+                             "MACHINED (larger than it), absent when the surface states no clear aperture and the "
+                             "domain is a diameter"),
+         ("definition", "form_definition: the requirement's form.definition; absent when it states none")),
+        defining_scope=("form_definition",)),
     MetricDef(
         "slope_error_tolerance_um_per_mm", FAMILY, SURFACE, "um/mm", "Requested slope error tolerance",
         "The peak slope error tolerance the requirements file states for the surface (slope_error, explicit um/mm "
@@ -74,7 +84,8 @@ METRICS: tuple[MetricDef, ...] = (
         "limit (NOT_EVALUATED).",
         SURFACE_CONTEXT + ("slope_window_mm",),
         (_SOURCE, ("window", "slope_window_mm and details.window_mm; absent (null) when the requirement states "
-                             "none"))),
+                             "none")),
+        defining_scope=("slope_window_mm",)),
 )
 
 
@@ -232,8 +243,15 @@ def _form_pv(part: lm.LensPart, surface: lm.LensSurface, req: rq.SurfaceRequirem
                                "test_domain": form.domain.as_dict()}
     if form.domain.kind == rq.DIAMETER and form.domain.diameter_mm is not None:
         context["test_diameter_mm"] = form.domain.diameter_mm
-    elif "clear_diameter_mm" in context:
-        context["test_diameter_mm"] = context["clear_diameter_mm"]
+        inscribed = _inscribed_diameter(surface.clear_aperture)
+        if inscribed is not None:
+            context["domain"] = "CLEAR" if form.domain.diameter_mm <= inscribed else "MACHINED"
+    else:
+        context["domain"] = "CLEAR"
+        if "clear_diameter_mm" in context:
+            context["test_diameter_mm"] = context["clear_diameter_mm"]
+    if form.definition is not None:
+        context["form_definition"] = form.definition
     if form.pv is None:
         if form.text is not None:
             return _missing(metric_id, subject, "UNINTERPRETED_DECLARATION", f"The form requirement of "
@@ -245,8 +263,23 @@ def _form_pv(part: lm.LensPart, surface: lm.LensSurface, req: rq.SurfaceRequirem
     return Measurement(
         metric_id, subject, EXACT, value=value,
         message=f"{subject.subject_id} requests a surface form of {number_text(form.pv.value)} {form.pv.unit} PV "
-                f"over {_domain_text(form.domain)}.",
+                f"({_definition_text(form.definition)}) over {_domain_text(form.domain)}.",
         context=context, details=details)
+
+
+def _inscribed_diameter(aperture: lm.Outline | None) -> Decimal | None:
+    """The diameter of the largest centred circle inside a clear aperture (a rectangle's smaller width), ``None``
+    when the surface states none."""
+
+    if aperture is None:
+        return None
+    return 2 * min(Decimal(t) for t in aperture.half_widths_text)
+
+
+def _definition_text(definition: str | None) -> str:
+    if definition is None:
+        return "not stated whether power is included"
+    return "irregularity, power removed" if definition == "IRREGULARITY" else "total, power included"
 
 
 def _domain_text(domain: rq.FormDomain) -> str:
