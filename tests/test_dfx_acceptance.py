@@ -438,6 +438,43 @@ class BundledExample(unittest.TestCase):
 
 
 @requires_engine
+class UncertaintyApplicability(unittest.TestCase):
+    """A qualified uncertainty stated for other surfaces never gives the example's conic (tested over Ø36) a ratio:
+    free-text conditions alone are refused, structured ones that exclude the surface leave the row NOT_EVALUATED."""
+
+    def overlay(self, tmp: Path, **fields: object) -> Path:
+        document = json.loads((EXAMPLES / "user-uncertainty.json").read_text(encoding="utf-8"))
+        uncertainty = document["methods"][0]["expanded_uncertainty"]
+        uncertainty.pop("applies_to", None)
+        uncertainty.update(value="10", conditions="Only qualified for flat surfaces up to diameter 20 mm.", **fields)
+        return fx.write_json(tmp / "overlay.json", document)
+
+    def check(self, tmp: Path, overlay: Path) -> tuple[int, str, Path]:
+        out = tmp / "out"
+        code, _, err = dfx("check", EXAMPLES / "project.json", "--requirements", EXAMPLES / "requirements.json",
+                           "--family", "dft", "--overlay", overlay, "--out", out)
+        return code, err, out
+
+    def test_free_text_conditions_are_refused(self) -> None:
+        with TempDir() as tmp:
+            code, err, out = self.check(tmp, self.overlay(tmp))
+            self.assertEqual((code, error_code(err)), (4, "PROFILE_INVALID"))
+            problems = json.loads(err.strip().splitlines()[-1])["error"]["problems"]
+            self.assertEqual([p["code"] for p in problems], ["UNCERTAINTY_UNBOUND"])
+            self.assertFalse((out / "dfx.json").exists())
+
+    def test_structured_conditions_exclude_the_surface(self) -> None:
+        for fields in ({"applies_to": {"surface_shape": "PLANE", "test_diameter_mm": "[0,20]"}},
+                       {"subjects": ["A2"]}):
+            with self.subTest(fields=fields), TempDir() as tmp:
+                code, err, out = self.check(tmp, self.overlay(tmp, **fields))
+                self.assertEqual(code, 0, err)
+                ratio = row_for(read_report(out), "DFT.FORM_TUR.MIN", "A1/S1@CLEAR")
+                self.assertEqual((ratio["outcome"], ratio["reason"]), ("NOT_EVALUATED", "UNCERTAINTY_NOT_APPLICABLE"))
+                self.assertIsNone(ratio["metric"]["value"])
+
+
+@requires_engine
 class ProfileOverride(unittest.TestCase):
     """A user edits the exported table (one limit value and its policy, the profile version), imports it and checks
     with it as a profile file and as the table directory itself; export -> import -> export is byte-identical."""

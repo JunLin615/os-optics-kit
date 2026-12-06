@@ -96,9 +96,19 @@ def method(method_id: str, *, coverage: str = "FULL_AREAL", dedicated: bool = Fa
             "source_refs": [f"src-{method_id.lower()}"], "note": None}
 
 
-def qualified_u(value: str = "150", unit: str = "nm", k: str = "2", basis: str = "USER_QUALIFIED") -> dict[str, Any]:
-    return {"value": Decimal(value), "unit": unit, "k": Decimal(k), "basis": basis,
-            "conditions": "user's own qualification on a reference asphere", "source_refs": []}
+#: An ``applies_to`` every surface of the fixtures satisfies.
+ANY_SURFACE = {"surface_shape": "PLANE|SPHERE|CONIC|EVEN_ASPHERE"}
+
+
+def qualified_u(value: str = "150", unit: str = "nm", k: str = "2", basis: str = "USER_QUALIFIED", *,
+                applies_to: dict[str, str] | None = ANY_SURFACE, subjects: list[str] | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {"value": Decimal(value), "unit": unit, "k": Decimal(k), "basis": basis,
+                           "conditions": "user's own qualification on a reference asphere", "source_refs": []}
+    if applies_to is not None:
+        out["applies_to"] = dict(applies_to)
+    if subjects is not None:
+        out["subjects"] = list(subjects)
+    return out
 
 
 ALL_SHAPES = ["PLANE", "SPHERE", "CONIC", "EVEN_ASPHERE"]
@@ -107,14 +117,14 @@ ALL_SHAPES = ["PLANE", "SPHERE", "CONIC", "EVEN_ASPHERE"]
 def example_methods(*, profilometer_u: dict[str, Any] | None = None,
                     profilometer_coverage: str = "FULL_AREAL") -> list[dict[str, Any]]:
     """The four method classes of the DFM-vs-DFT example: subaperture stitching (departure <= 50 um), a non-null
-    Fizeau (departure slope <= 10 um/mm), a 3D profilometer (slope <= 75 deg, diameter <= 200, sag <= 45) and a CGH
+    Fizeau (departure slope <= 10 um/mm; both from the VERTEX_AND_RIM sphere), a 3D profilometer (slope <= 75 deg, diameter <= 200, sag <= 45) and a CGH
     null test (dedicated tooling, no numeric envelope)."""
 
     return [
         method("STITCH", coverage="STITCHED_AREAL", shapes=ALL_SHAPES, max_departure_um=Decimal("50"),
-               max_test_diameter_mm=Decimal("200")),
+               departure_reference="VERTEX_AND_RIM", max_test_diameter_mm=Decimal("200")),
         method("NON-NULL", shapes=ALL_SHAPES, max_departure_slope_um_per_mm=Decimal("10"),
-               max_test_diameter_mm=Decimal("100")),
+               departure_reference="VERTEX_AND_RIM", max_test_diameter_mm=Decimal("100")),
         method("PROFILOMETER", coverage=profilometer_coverage, shapes=ALL_SHAPES, max_slope_deg=Decimal("75"),
                max_test_diameter_mm=Decimal("200"), max_sag_mm=Decimal("45"), uncertainty=profilometer_u),
         method("CGH", dedicated=True, shapes=["CONIC", "EVEN_ASPHERE"]),

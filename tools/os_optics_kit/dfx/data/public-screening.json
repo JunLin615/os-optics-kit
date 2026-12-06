@@ -1379,6 +1379,7 @@
    "coverage": "FULL_AREAL",
    "dedicated_tooling": false,
    "envelope": {
+    "departure_reference": "UNSTATED",
     "forms": [
      "CONVEX",
      "CONCAVE"
@@ -1392,7 +1393,7 @@
     ]
    },
    "method_id": "FIZEAU_NONNULL_MILD_ASPHERE",
-   "note": "Optimax (2008): 'typically reserved for aspheres of less than < 10um of aspheric departure and < 150mm of diameter. Allowable departure is proportional to diameter' (a route band, not a box). Departure slope: Optimax '~1 lambda/mm at HeNe'; read as a wavefront in reflection the surface value is 0.3164 um/mm (read as surface departure it would be 0.6328 um/mm): the stricter reading is used, so the screen under-claims rather than over-claims. Optimax does not define its reference sphere; the checker measures departure from the VERTEX_AND_RIM sphere of the test domain. Historical (2006/2008) and case specific.",
+   "note": "Optimax (2008): 'typically reserved for aspheres of less than < 10um of aspheric departure and < 150mm of diameter. Allowable departure is proportional to diameter' (a route band, not a box). Departure slope: Optimax '~1 lambda/mm at HeNe'; read as a wavefront in reflection the surface value is 0.3164 um/mm (read as surface departure it would be 0.6328 um/mm): the stricter reading is used, so the screen under-claims rather than over-claims. Optimax does not define its reference sphere (departure_reference UNSTATED), so both departure predicates are UNKNOWN and the method is at best UNDETERMINED for an asphere: the box is a typical band whose departure grows with diameter, not one setup's limits. Historical (2006/2008) and case specific.",
    "published_specs": [
     {
      "note": "Shop statement without k or conditions. Published specification only: never used as an expanded uncertainty.",
@@ -1458,6 +1459,64 @@
    "characteristics": [
     "SURFACE_FORM"
    ],
+   "configurations": [
+    {
+     "configuration_id": "KNIGHT-4IN-F0.75",
+     "envelope": {
+      "max_convex_radius_mm": "32.5",
+      "min_r_number": "0.75"
+     },
+     "note": "Stock row F/0.75: R 50, D 66.7, WD 32.5 mm. Covers a test aperture up to |R| / 0.75; a convex surface also needs |R| <= WD.",
+     "source_refs": [
+      "MET-KNIGHT-TS-STOCK",
+      "MET-KNIGHT-TS",
+      "MET-ZYGO-SETUPS"
+     ],
+     "title": "Knight Optical 4 inch F/0.75 transmission sphere (04TSP07520)"
+    },
+    {
+     "configuration_id": "KNIGHT-4IN-F1.0",
+     "envelope": {
+      "max_convex_radius_mm": "72.2",
+      "min_r_number": "1.0"
+     },
+     "note": "Stock row F/1.0: R 90, D 90, WD 72.2 mm. Covers a test aperture up to |R| / 1.0; a convex surface also needs |R| <= WD.",
+     "source_refs": [
+      "MET-KNIGHT-TS-STOCK",
+      "MET-KNIGHT-TS",
+      "MET-ZYGO-SETUPS"
+     ],
+     "title": "Knight Optical 4 inch F/1.0 transmission sphere (04TSP1020)"
+    },
+    {
+     "configuration_id": "KNIGHT-4IN-F1.5",
+     "envelope": {
+      "max_convex_radius_mm": "130",
+      "min_r_number": "1.5"
+     },
+     "note": "Stock row F/1.5: R 142.7, D 96.4, WD 130 mm. Covers a test aperture up to |R| / 1.5; a convex surface also needs |R| <= WD.",
+     "source_refs": [
+      "MET-KNIGHT-TS-STOCK",
+      "MET-KNIGHT-TS",
+      "MET-ZYGO-SETUPS"
+     ],
+     "title": "Knight Optical 4 inch F/1.5 transmission sphere (04TSP1520)"
+    },
+    {
+     "configuration_id": "KNIGHT-4IN-F3.3",
+     "envelope": {
+      "max_convex_radius_mm": "336",
+      "min_r_number": "3.3"
+     },
+     "note": "Stock row F/3.3: R 344.7, D 104.2, WD 336 mm. Covers a test aperture up to |R| / 3.3; a convex surface also needs |R| <= WD.",
+     "source_refs": [
+      "MET-KNIGHT-TS-STOCK",
+      "MET-KNIGHT-TS",
+      "MET-ZYGO-SETUPS"
+     ],
+     "title": "Knight Optical 4 inch F/3.3 transmission sphere (04TSP3320)"
+    }
+   ],
    "coverage": "FULL_AREAL",
    "dedicated_tooling": false,
    "envelope": {
@@ -1465,15 +1524,13 @@
      "CONVEX",
      "CONCAVE"
     ],
-    "max_convex_radius_mm": "336.0",
     "max_test_diameter_mm": "102",
-    "min_r_number": "0.75",
     "shapes": [
      "SPHERE"
     ]
    },
    "method_id": "FIZEAU_NULL_SPHERE",
-   "note": "Envelope = a stock 4 inch transmission-sphere set: test beam 102 mm (Verifire HD 4 inch), fastest standard f-number F/0.75 and slowest F/3.3 of Knight Optical's 4 inch 'Standard Capabilities' line; max_convex_radius_mm 336.0 = the working distance of the 4 inch F/3.3 sphere (Zygo: a convex radius must be less than the transmission sphere's back focal length). Faster (F/0.56) and longer (6 inch F/15.5, 2314.7 mm) spheres exist in Knight's tables: a supplier overlay can widen this envelope. min_r_number is |R|/D >= f-number (Zygo's concave rule and cone geometry; its convex paragraph wording differs). Predicates are applied independently (in reality one sphere must satisfy both).",
+   "note": "One configuration per stock 4 inch Knight Optical transmission sphere (F/0.75, F/1.0, F/1.5, F/3.3, MET-KNIGHT-TS-STOCK); the method is feasible only when one sphere satisfies every predicate at once. Per sphere: min_r_number = its f-number (|R| / D_test >= f-number: the sphere's cone covers the test aperture; Zygo: 'If the R/number is smaller than the f/number, the interferogram will not fully cover the entire aperture'; Knight's reference surfaces satisfy D / R = 1 / f-number; Zygo's convex paragraph wording differs and is not used) and max_convex_radius_mm = its working distance (Zygo: 'the radius of curvature of the convex surface under test must be less than the back focal length of the transmission sphere'; Knight: WD = focal point to cell). Together they bound a convex test aperture by WD / f-number. max_test_diameter_mm 102 = the 4 inch test beam (Verifire HD 4 inch): exact for convex surfaces, which sit in the converging beam (Zygo p.9), a screening assumption for concave ones. Faster (F/0.56), intermediate (4 inch F/2.4) and longer spheres exist in Knight's datasheet: a supplier overlay can add configurations.",
    "published_specs": [
     {
      "note": "Transmission-sphere quality grade, not a measurement uncertainty. Published specification only: never used as an expanded uncertainty.",
@@ -1706,6 +1763,7 @@
    "coverage": "STITCHED_AREAL",
    "dedicated_tooling": false,
    "envelope": {
+    "departure_reference": "UNSTATED",
     "forms": [
      "CONVEX",
      "CONCAVE"
@@ -1724,7 +1782,7 @@
     ]
    },
    "method_id": "STITCH_ANNULAR_VFA_PLUS",
-   "note": "Zygo Verifire Asphere+ (annular-zone stitching of axisymmetric aspheres), a representative vendor platform. 800 um is 'from best fit sphere' in the 2022 sheet but 'from vertex sphere R0' in an older sheet; the vertex-sphere reading would make it permissive against the checker's VERTEX_AND_RIM departure. 'Performance dependent on surface slope' with no number published, so the method is UNDETERMINED (requires max_slope_deg) until a supplier states its slope range. Needs a measurable vertex (not modelled).",
+   "note": "Zygo Verifire Asphere+ (annular-zone stitching of axisymmetric aspheres), a representative vendor platform. 800 um is 'from best fit sphere' in the 2022 sheet but 'from vertex sphere R0' in an older sheet, and neither defines the fit: departure_reference UNSTATED (departure predicates UNKNOWN). The 1-130 mm part diameter 'depends on transmission sphere selection' (note 7), a range over several spheres. 'Performance dependent on surface slope' with no number published, so the method is UNDETERMINED (requires max_slope_deg) until a supplier states its slope range per sphere. Needs a measurable vertex (not modelled).",
    "published_specs": [
     {
      "note": "'<=1 nm RMS', 2 sigma of 30 measurements on a parabola artifact. Published specification only: never used as an expanded uncertainty.",
@@ -1774,9 +1832,50 @@
    "characteristics": [
     "SURFACE_FORM"
    ],
+   "configurations": [
+    {
+     "configuration_id": "FLAT",
+     "envelope": {
+      "forms": [
+       "PLANO"
+      ],
+      "shapes": [
+       "PLANE"
+      ]
+     },
+     "note": "'Part Geometries: Plano, spherical, aspheric, freeform'; a plane needs no transmission sphere.",
+     "source_refs": [
+      "MET-QED-ASI300"
+     ],
+     "title": "Plano parts (transmission flat)"
+    },
+    {
+     "configuration_id": "SPHERE-TS",
+     "envelope": {
+      "forms": [
+       "CONVEX",
+       "CONCAVE"
+      ],
+      "requires": [
+       "max_slope_deg"
+      ],
+      "shapes": [
+       "SPHERE",
+       "CONIC",
+       "EVEN_ASPHERE"
+      ]
+     },
+     "note": "'Concave or convex up to full hemisphere (depending on transmission sphere availability)': the reachable slope depends on which sphere is fitted, and the sheet ties no slope to a sphere, so the slope is required and unknown (UNDETERMINED) until a supplier states it.",
+     "source_refs": [
+      "MET-QED-ASI300"
+     ],
+     "title": "Curved parts (a transmission sphere)"
+    }
+   ],
    "coverage": "STITCHED_AREAL",
    "dedicated_tooling": false,
    "envelope": {
+    "departure_reference": "UNSTATED",
     "forms": [
      "CONVEX",
      "CONCAVE",
@@ -1784,7 +1883,6 @@
     ],
     "inflection_allowed": false,
     "max_departure_um": "600",
-    "max_slope_deg": "90",
     "max_test_diameter_mm": "300",
     "shapes": [
      "PLANE",
@@ -1794,7 +1892,7 @@
     ]
    },
    "method_id": "STITCH_ASI_QIS",
-   "note": "QED ASI with QIS and Variable Optical Null, 300 mm package: a large production platform, not typical of an ordinary lens shop. max_departure_um = '<= 1000 waves (0.6 mm) typical, from best-fit-sphere' (the sheet's own conversion; BFS not defined). max_slope_deg 90 reads 'Concave or convex up to full hemisphere (depending on transmission sphere availability)'. max_test_diameter 300 is inferred from the package name; no minimum is published.",
+   "note": "QED ASI with QIS and Variable Optical Null, 300 mm package: a large production platform, not typical of an ordinary lens shop. max_departure_um = '<= 1000 waves (0.6 mm) typical, from best-fit-sphere' (the sheet's own conversion; BFS not defined: departure_reference UNSTATED). Curved parts reach 'up to full hemisphere (depending on transmission sphere availability)': a limit pooled over spheres, so the curved configuration requires a slope limit no source gives (UNDETERMINED); plano parts form their own configuration. max_test_diameter 300 is inferred from the package name; no minimum is published.",
    "published_specs": [
     {
      "note": "'<= 4000 waves (2.5 mm) departure from vertex sphere': another reference surface than the checker's, not used as max_departure_um.",
@@ -1829,6 +1927,7 @@
    "coverage": "STITCHED_AREAL",
    "dedicated_tooling": false,
    "envelope": {
+    "departure_reference": "UNSTATED",
     "forms": [
      "CONVEX",
      "CONCAVE",
@@ -1846,7 +1945,7 @@
     ]
    },
    "method_id": "STITCH_SUBAPERTURE_MILD",
-   "note": "Optimax (2008): 'Broadly speaking the present limit is < 50um of aspheric departure and < 200mm of diameter'; the ~1 lambda/mm local-rate caution applies 'For both the on-axis and stitched cases' (same 0.3164 um/mm reading as the non-null method). Fleig 2003: 'spheres, flats, and mild aspheres up to 200 mm in diameter'. inflection_allowed false: Edmund says stitching methods are restricted to surfaces without inflection points.",
+   "note": "Optimax (2008): 'Broadly speaking the present limit is < 50um of aspheric departure and < 200mm of diameter'; the ~1 lambda/mm local-rate caution applies 'For both the on-axis and stitched cases' (same 0.3164 um/mm reading as the non-null method). Fleig 2003: 'spheres, flats, and mild aspheres up to 200 mm in diameter' (one QED SSI workstation; Murphy 2006: SSI stitches 'spherical surfaces (including hemispheres)'). Neither Optimax nor the QED abstracts define the reference sphere of the departure ('from best-fit sphere' at most): departure_reference UNSTATED, so the departure predicates are UNKNOWN for an asphere (planes and spheres have none). inflection_allowed false: Edmund says stitching methods are restricted to surfaces without inflection points.",
    "published_specs": [
     {
      "note": "Shop statement. Published specification only: never used as an expanded uncertainty.",
@@ -2340,6 +2439,17 @@
    "source_id": "MET-KNIGHT-TS",
    "title": "Transmission Spheres datasheet",
    "url": "https://knightoptical.com/wp-content/uploads/2024/07/KO_Transmission-Spheres_Datasheet.pdf"
+  },
+  {
+   "accessed": "2026-12-06",
+   "evidence_type": "DATASHEET",
+   "excerpt": "Currently, our 4” series is available in F-numbers from F/0.75 to F/3.3, and our 6” series is available in F-numbers from F/1.1 to F/2.4.",
+   "locator": "Specification table (columns F-Number, R, D, WD, OD, L, EFL; all in mm): rows '4\" Transmission Sphere' F/0.75 - 04TSP07520, F/1.0 - 04TSP1020, F/1.5 - 04TSP1520, F/3.3 - 04TSP3320",
+   "note": "Rows (R, D, WD in mm): F/0.75 50 66.7 32.5; F/1.0 90 90 72.2; F/1.5 142.7 96.4 130; F/3.3 344.7 104.2 336. 'WD: Working Distance - the distance from the focal point to the cell.' Each sphere's reference surface satisfies D / R = 1 / F-number (66.7/50, 90/90, ...), so the cone a sphere fills reaches a test aperture of D_test <= |R| / F-number. The datasheet (MET-KNIGHT-TS) also tabulates a 4 inch F/2.4 and faster and slower spheres; the stock page lists these four.",
+   "publisher": "Knight Optical (UK) Ltd",
+   "source_id": "MET-KNIGHT-TS-STOCK",
+   "title": "Transmission Spheres (stock page: 4 inch and 6 inch Kreischer transmission spheres)",
+   "url": "https://knightoptical.com/stock/transmission-spheres.html"
   },
   {
    "accessed": "2026-12-06",

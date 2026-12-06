@@ -129,16 +129,41 @@ class PredicateTests(unittest.TestCase):
 
     def test_departure_and_departure_slope(self):
         f = fx.facts(departure=65.9, departure_slope=28.5)
-        self.assertCheck(check(f, max_departure_um="66"), "PASS", "65.9")
-        self.assertCheck(check(f, max_departure_um="50"), "FAIL")
-        self.assertCheck(check(fx.facts(departure=None), max_departure_um="50"), "UNKNOWN")
-        self.assertCheck(check(f, max_departure_slope_um_per_mm="30"), "PASS", "28.5")
-        self.assertCheck(check(f, max_departure_slope_um_per_mm="10"), "FAIL")
-        self.assertCheck(check(f, max_departure_slope_um_per_mm="10", unresolved=["max_abs_departure_slope_um_per_mm"]),
-                         "UNKNOWN")
+        vr = {"departure_reference": "VERTEX_AND_RIM"}
+        self.assertCheck(check(f, max_departure_um="66", **vr), "PASS", "65.9")
+        self.assertCheck(check(f, max_departure_um="50", **vr), "FAIL")
+        self.assertCheck(check(fx.facts(departure=None), max_departure_um="50", **vr), "UNKNOWN")
+        self.assertCheck(check(f, max_departure_slope_um_per_mm="30", **vr), "PASS", "28.5")
+        self.assertCheck(check(f, max_departure_slope_um_per_mm="10", **vr), "FAIL")
+        self.assertCheck(check(f, max_departure_slope_um_per_mm="10", unresolved=["max_abs_departure_slope_um_per_mm"],
+                               **vr), "UNKNOWN")
         sphere = fx.facts(shape="SPHERE", departure=None, departure_slope=None)
-        self.assertCheck(check(sphere, max_departure_um="0"), "PASS", "0")
-        self.assertCheck(check(sphere, max_departure_slope_um_per_mm="0.1"), "PASS", "0")
+        self.assertCheck(check(sphere, max_departure_um="0", **vr), "PASS", "0")
+        self.assertCheck(check(sphere, max_departure_slope_um_per_mm="0.1", **vr), "PASS", "0")
+
+    def test_departure_reference_minimax_sphere(self):
+        """The VERTEX_AND_RIM departure bounds the minimax-sphere departure from above: at or below the limit it
+        passes, above it the minimax departure may still meet it; the departure slope has no such bound."""
+
+        f = fx.facts(departure=65.9, departure_slope=28.5)
+        mm = {"departure_reference": "MINIMAX_SPHERE"}
+        self.assertCheck(check(f, max_departure_um="66", **mm), "PASS", "65.9")
+        self.assertCheck(check(f, max_departure_um="50", **mm), "UNKNOWN")
+        self.assertCheck(check(f, max_departure_slope_um_per_mm="30", **mm), "UNKNOWN")
+        self.assertCheck(check(f, max_departure_slope_um_per_mm="10", **mm), "UNKNOWN")
+        sphere = fx.facts(shape="SPHERE", departure=None, departure_slope=None)
+        self.assertCheck(check(sphere, max_departure_um="1", **mm), "PASS", "0")
+        self.assertCheck(check(sphere, max_departure_slope_um_per_mm="0.1", **mm), "PASS", "0")
+
+    def test_departure_reference_unstated(self):
+        f = fx.facts(departure=1.0, departure_slope=0.1)
+        for envelope in ({"departure_reference": "UNSTATED"}, {}):
+            with self.subTest(envelope=envelope):
+                self.assertCheck(check(f, max_departure_um="10", **envelope), "UNKNOWN")
+                self.assertCheck(check(f, max_departure_um="0.5", **envelope), "UNKNOWN")
+                self.assertCheck(check(f, max_departure_slope_um_per_mm="0.3", **envelope), "UNKNOWN")
+                plane = fx.facts(shape="PLANE", departure=None, departure_slope=None, vertex_radius=None)
+                self.assertCheck(check(plane, max_departure_um="10", **envelope), "PASS", "0")
 
     def test_inflections(self):
         self.assertCheck(check(fx.facts(), inflection_allowed=False), "PASS", 0)
@@ -160,7 +185,7 @@ class PredicateTests(unittest.TestCase):
         self.assertCheck(check(fx.facts(), max_sag_mm="several"), "UNKNOWN")
 
     def test_verdicts(self):
-        envelope = {"max_slope_deg": "40", "max_departure_um": "50"}
+        envelope = {"max_slope_deg": "40", "max_departure_um": "50", "departure_reference": "VERTEX_AND_RIM"}
         self.assertEqual(dft.check_method(fx.method("M", **envelope), fx.facts(), Decimal(36))["verdict"],
                          "INFEASIBLE")
         envelope = {"max_slope_deg": "10", "requires": ["max_sag_mm"]}
@@ -420,6 +445,162 @@ class DomainTests(unittest.TestCase):
         for m in first:
             json.dumps(m.details, sort_keys=True)
             json.dumps(m.location, sort_keys=True)
+
+
+def sphere_facts(radius: float, diameter: float, form_: str) -> model.SurfaceFacts:
+    """Exact facts of a sphere of |R| ``radius`` over a test domain of ``diameter``."""
+
+    import math
+
+    half = diameter / 2
+    sag = radius - math.sqrt(radius * radius - half * half)
+    return fx.facts(shape="SPHERE", form=form_, vertex_radius=radius, departure=None, departure_slope=None,
+                    slope=math.degrees(math.asin(half / radius)), sag=sag, radius=half)
+
+
+def bundled_method(method_id: str) -> dict:
+    from os_optics_kit.dfx import profile as pf
+
+    return pf.load().by_id("methods")[method_id]
+
+
+class ConfigurationTests(unittest.TestCase):
+    """A method with configurations is FEASIBLE only when one configuration satisfies every predicate at once."""
+
+    def sphere(self, radius: str, diameter: str, form_: str) -> dict:
+        method = bundled_method("FIZEAU_NULL_SPHERE")
+        return dft.check_method(method, sphere_facts(float(radius), float(diameter), form_), Decimal(diameter),
+                                vertex_radius_mm=Decimal(radius), convex=form_ == "CONVEX", radius_known=True)
+
+    def assert_covered_by_its_configuration(self, candidate: dict, radius: str, diameter: str, convex: bool) -> None:
+        self.assertEqual(candidate["verdict"], "FEASIBLE")
+        chosen = {c["configuration_id"]: c for c in candidate["configurations"]}[candidate["configuration_id"]]
+        self.assertEqual(chosen["verdict"], "FEASIBLE")
+        self.assertEqual({c["result"] for c in chosen["checks"]}, {"PASS"})
+        envelope = {c["configuration_id"]: c for c in bundled_method("FIZEAU_NULL_SPHERE")["configurations"]}[
+            candidate["configuration_id"]]["envelope"]
+        self.assertLessEqual(Decimal(envelope["min_r_number"]), Decimal(radius) / Decimal(diameter))
+        if convex:
+            self.assertGreaterEqual(Decimal(envelope["max_convex_radius_mm"]), Decimal(radius))
+
+    def test_pooled_fizeau_sphere_is_not_feasible(self):
+        """R 80, D 100 convex: the fastest sphere's cone but the slowest sphere's working distance."""
+
+        candidate = self.sphere("80", "100", "CONVEX")
+        self.assertNotEqual(candidate["verdict"], "FEASIBLE")
+        self.assertIsNone(candidate["configuration_id"])
+        self.assertTrue(all(c["verdict"] != "FEASIBLE" for c in candidate["configurations"]))
+        # R 300, D 100 convex: every pooled limit holds, no one sphere has both the cone and the working distance
+        self.assertNotEqual(self.sphere("300", "100", "CONVEX")["verdict"], "FEASIBLE")
+
+    def test_sphere_covered_by_one_configuration(self):
+        self.assert_covered_by_its_configuration(self.sphere("50", "25", "CONVEX"), "50", "25", True)
+        self.assert_covered_by_its_configuration(self.sphere("200", "50", "CONCAVE"), "200", "50", False)
+
+    def test_verdict_over_configurations(self):
+        f = fx.facts(slope=17.79)
+        def method(*configs: dict, **envelope) -> dict:
+            m = fx.method("M", **envelope)
+            m["configurations"] = [{"configuration_id": f"C{i}", "title": f"C{i}", "envelope": c,
+                                    "source_refs": [f"src-c{i}"]} for i, c in enumerate(configs)]
+            return m
+
+        fail, unknown, ok = {"max_slope_deg": "10"}, {"requires": ["max_sag_mm"]}, {"max_slope_deg": "20"}
+        self.assertEqual(dft.check_method(method(fail, fail), f, Decimal(36))["verdict"], "INFEASIBLE")
+        self.assertEqual(dft.check_method(method(fail, unknown), f, Decimal(36))["verdict"], "UNDETERMINED")
+        feasible = dft.check_method(method(fail, unknown, ok), f, Decimal(36))
+        self.assertEqual((feasible["verdict"], feasible["configuration_id"]), ("FEASIBLE", "C2"))
+        self.assertEqual([c["verdict"] for c in feasible["configurations"]], ["INFEASIBLE", "UNDETERMINED", "FEASIBLE"])
+        self.assertIn("src-c2", feasible["source_refs"])
+        # a configuration's key replaces the method's; the method's other keys still apply to every configuration
+        self.assertEqual(dft.check_method(method(ok, max_slope_deg="10"), f, Decimal(36))["verdict"], "FEASIBLE")
+        self.assertEqual(dft.check_method(method(ok, max_test_diameter_mm="30"), f, Decimal(36))["verdict"],
+                         "INFEASIBLE")
+        # requires: the union of the method's and the configuration's
+        self.assertEqual(dft.check_method(method(ok, requires=["max_sag_mm"]), f, Decimal(36))["verdict"],
+                         "UNDETERMINED")
+
+    def test_optimax_box_is_at_best_undetermined(self):
+        """The non-null box (departure from an unstated sphere, bound depending on diameter) decides no asphere."""
+
+        method = bundled_method("FIZEAU_NONNULL_MILD_ASPHERE")
+        mild = fx.facts(departure=2.0, departure_slope=0.05, slope=5.0, radius=25.0)
+        candidate = dft.check_method(method, mild, Decimal(50))
+        self.assertEqual(candidate["verdict"], "UNDETERMINED")
+        departure = {c["predicate"]: c["result"] for c in candidate["checks"]}
+        self.assertEqual((departure["max_departure_um"], departure["max_departure_slope_um_per_mm"]),
+                         ("UNKNOWN", "UNKNOWN"))
+
+
+class ApplicabilityTests(unittest.TestCase):
+    """A qualified expanded uncertainty gives a number only for surfaces it is stated to apply to."""
+
+    CONTEXT = {"surface_shape": "CONIC", "surface_form": "CONVEX", "test_diameter_mm": Decimal(36),
+               "material": "N-BK7", "domain": "CLEAR"}
+
+    def state(self, **uncertainty) -> str:
+        return dft.applicability(uncertainty, self.CONTEXT, "A1", "S1")["state"]
+
+    def test_states(self):
+        self.assertEqual(self.state(applies_to={"surface_shape": "CONIC|EVEN_ASPHERE", "test_diameter_mm": "[0,40]"}),
+                         "APPLICABLE")
+        self.assertEqual(self.state(applies_to={"surface_shape": "PLANE", "test_diameter_mm": "[0,20]"}),
+                         "NOT_APPLICABLE")
+        self.assertEqual(self.state(applies_to={"surface_shape": "CONIC", "test_diameter_mm": "[0,20]"}),
+                         "NOT_APPLICABLE")
+        self.assertEqual(self.state(applies_to={"clear_diameter_mm": "[0,40]"}), "UNKNOWN")
+        self.assertEqual(self.state(applies_to={"clear_diameter_mm": "[0,40]", "surface_shape": "PLANE"}),
+                         "NOT_APPLICABLE", "a failing predicate decides over a missing attribute")
+        self.assertEqual(self.state(), "UNBOUND")
+        self.assertEqual(self.state(conditions="Only qualified for flat surfaces up to diameter 20 mm."), "UNBOUND")
+
+    def test_subjects(self):
+        self.assertEqual(self.state(subjects=["A1"]), "APPLICABLE")
+        self.assertEqual(self.state(subjects=["A2", "A1/S1"]), "APPLICABLE")
+        self.assertEqual(self.state(subjects=["A1/S2"]), "NOT_APPLICABLE")
+        self.assertEqual(self.state(subjects=["A2"]), "NOT_APPLICABLE")
+        self.assertEqual(self.state(subjects=["A1"], applies_to={"surface_shape": "PLANE"}), "NOT_APPLICABLE")
+
+
+class ApplicableRatioTests(unittest.TestCase):
+    """The ratio on the conic example (T 31.6 nm PV, a feasible profilometer, U 150 nm) by the uncertainty's
+    applicability."""
+
+    def ratio(self, uncertainty: dict | None = None, *, extra: list | None = None, surfaces=None):
+        methods = fx.example_methods(profilometer_u=uncertainty) + list(extra or [])
+        return by_key(run([fx.conic_example()], surfaces or {"S1": form("31.6")}, methods))[
+            ("form_test_uncertainty_ratio", "L1/S1" + ("@TEST" if surfaces else "@CLEAR"))]
+
+    def test_matching_applies_to_gives_the_ratio(self):
+        ratio = self.ratio(fx.qualified_u(applies_to={"surface_shape": "CONIC|EVEN_ASPHERE",
+                                                      "test_diameter_mm": "[0,40]"}))
+        self.assertEqual(ratio.state, "EXACT")
+        self.assertEqual(Fraction(ratio.value).limit_denominator(10**6), Fraction(316, 3000))
+
+    def test_not_applicable_or_unbound_is_not_numeric(self):
+        for uncertainty, reason in ((fx.qualified_u(applies_to={"surface_shape": "PLANE", "test_diameter_mm": "[0,20]"}),
+                                     "UNCERTAINTY_NOT_APPLICABLE"),
+                                    (fx.qualified_u(applies_to=None, subjects=["L2"]), "UNCERTAINTY_NOT_APPLICABLE"),
+                                    (fx.qualified_u(applies_to=None), "UNCERTAINTY_UNBOUND")):
+            with self.subTest(reason=reason):
+                ratio = self.ratio(uncertainty)
+                self.assertEqual((ratio.state, ratio.reason, ratio.value), ("MISSING_INPUT", reason, None))
+
+    def test_subjects_binding(self):
+        self.assertEqual(self.ratio(fx.qualified_u(applies_to=None, subjects=["L1/S1"])).state, "EXACT")
+        self.assertEqual(self.ratio(fx.qualified_u(applies_to=None, subjects=["L1/S2"])).state, "MISSING_INPUT")
+
+    def test_unknown_applicability_bounds_or_unresolves(self):
+        # a stated test diameter: the measurement states no domain, so an applies_to on domain cannot be decided
+        surfaces = {"S1": form("31.6", test_domain={"diameter_mm": "30"})}
+        unknown = fx.qualified_u("100", applies_to={"domain": "CLEAR"})
+        ratio = self.ratio(unknown, surfaces=surfaces)
+        self.assertEqual((ratio.state, ratio.reason), ("UNRESOLVED", "UNCERTAINTY_APPLICABILITY_UNKNOWN"))
+        applicable = fx.method("PROFILOMETER-2", shapes=fx.ALL_SHAPES, uncertainty=fx.qualified_u("300"))
+        ratio = self.ratio(unknown, surfaces=surfaces, extra=[applicable])
+        self.assertEqual((ratio.state, ratio.reason), ("BOUNDED", "UNCERTAINTY_APPLICABILITY_UNKNOWN"))
+        self.assertEqual(ratio.details["ratio"]["method_id"], "PROFILOMETER-2")
+        self.assertLess(ratio.lower, ratio.upper)
 
 
 def conic_project() -> dict:

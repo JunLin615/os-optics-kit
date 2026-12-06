@@ -144,7 +144,8 @@ class Validation(fx.CatalogPatched):
         self.assertEqual(codes(mutate(lambda d: limit(d, "L-SLOPE-ASPH").pop("assumption"))), {"MISSING_ASSUMPTION"})
 
     def test_uncertainty_and_public_status(self) -> None:
-        qualified = {"value": "150", "unit": "nm", "k": "2", "basis": "USER_QUALIFIED", "source_refs": ["S-1"]}
+        qualified = {"value": "150", "unit": "nm", "k": "2", "basis": "USER_QUALIFIED", "source_refs": ["S-1"],
+                     "applies_to": {"surface_shape": "SPHERE"}}
         doc = mutate(lambda d: d["methods"][0].update(expanded_uncertainty=dict(qualified)))
         self.assertEqual(codes(doc), {"PUBLIC_STATUS_MISMATCH"})
         doc["status"] = pf.USER_DEFINED
@@ -167,6 +168,67 @@ class Validation(fx.CatalogPatched):
                        dict(max_slope_deg="-1"), dict(requires=["max_test_diameter_mm"])):
             doc = mutate(lambda d, c=change: d["methods"][0]["envelope"].update(c))
             self.assertEqual(codes(doc), {"BAD_ENVELOPE"}, change)
+
+    def test_departure_reference(self) -> None:
+        def envelope(**change):
+            return mutate(lambda d: d["methods"][0]["envelope"].update(change))
+
+        for reference in ("VERTEX_AND_RIM", "MINIMAX_SPHERE", "UNSTATED"):
+            self.assertEqual(codes(envelope(max_departure_um="10", departure_reference=reference)), set(), reference)
+        found = problems_of(envelope(max_departure_slope_um_per_mm="0.3"), "MISSING_DEPARTURE_REFERENCE")
+        self.assertEqual([p.path for p in found], ["methods[M-FIZ].envelope.departure_reference"])
+        self.assertEqual(codes(envelope(max_departure_um="10", departure_reference="BEST_FIT")), {"BAD_ENVELOPE"})
+        self.assertEqual(codes(envelope(requires=["departure_reference"])), {"BAD_ENVELOPE"})
+
+    def test_configurations(self) -> None:
+        def with_configurations(*configurations, **envelope):
+            def change(d):
+                d["methods"][0]["envelope"].update(envelope)
+                d["methods"][0]["configurations"] = [dict(c) for c in configurations]
+            return mutate(change)
+
+        good = {"configuration_id": "TS-1", "title": "Sphere 1", "envelope": {"min_r_number": "1.5"},
+                "source_refs": ["S-1"], "note": "row 1"}
+        self.assertEqual(codes(with_configurations(good, dict(good, configuration_id="TS-2"))), set())
+        found = problems_of(with_configurations(good, good), "DUPLICATE_ID")
+        self.assertEqual([p.path for p in found], ["methods[M-FIZ].configurations[#1].configuration_id"])
+        self.assertEqual(codes(with_configurations(dict(good, envelope={"colour": "red"}))), {"BAD_ENVELOPE"})
+        self.assertEqual(codes(with_configurations(dict(good, source_refs=["S-NONE"]))), {"UNKNOWN_SOURCE"})
+        self.assertEqual(codes(with_configurations(dict(good, colour="red"))), {"UNKNOWN_FIELD"})
+        self.assertEqual(codes(with_configurations({k: v for k, v in good.items() if k != "title"})),
+                         {"MISSING_FIELD"})
+        self.assertEqual(codes(with_configurations(dict(good, configuration_id="bad id"))), {"BAD_ID"})
+        # a departure limit in either the method or the configuration needs the reference sphere in the combination
+        found = problems_of(with_configurations(dict(good, envelope={"max_departure_um": "5"})),
+                            "MISSING_DEPARTURE_REFERENCE")
+        self.assertEqual([p.path for p in found], ["methods[M-FIZ].configurations[TS-1].envelope.departure_reference"])
+        self.assertEqual(codes(with_configurations(dict(good, envelope={"max_departure_um": "5"}),
+                                                   departure_reference="UNSTATED")), set())
+        normalized = pf.normalize(with_configurations(good))
+        self.assertEqual(normalized["methods"][0]["configurations"], [good])
+        self.assertNotIn("configurations", pf.normalize(with_configurations())["methods"][0])
+
+    def test_uncertainty_applicability(self) -> None:
+        def with_uncertainty(**fields):
+            uncertainty = {"value": "150", "unit": "nm", "k": "2", "basis": "USER_QUALIFIED", "source_refs": ["S-1"],
+                           "conditions": "Only qualified for flat surfaces up to diameter 20 mm.", **fields}
+            doc = mutate(lambda d: d["methods"][0].update(expanded_uncertainty=uncertainty))
+            doc["status"] = pf.USER_DEFINED
+            return doc
+
+        found = problems_of(with_uncertainty(), "UNCERTAINTY_UNBOUND")
+        self.assertEqual([p.path for p in found], ["methods[M-FIZ].expanded_uncertainty.applies_to"])
+        self.assertEqual(codes(with_uncertainty(applies_to={})), {"UNCERTAINTY_UNBOUND"})
+        self.assertEqual(codes(with_uncertainty(subjects=[])), {"UNCERTAINTY_UNBOUND"})
+        self.assertEqual(codes(with_uncertainty(applies_to={"surface_shape": "PLANE", "test_diameter_mm": "[0,20]"})),
+                         set())
+        self.assertEqual(codes(with_uncertainty(subjects=["A1/S1", "SN/L4:G1"])), set())
+        self.assertEqual(codes(with_uncertainty(applies_to={"test_diameter_mm": "[0,20"})), {"BAD_SCOPE"})
+        self.assertEqual(codes(with_uncertainty(applies_to={"surface_shape": "TORUS"})), {"UNSUPPORTED_CONDITION"})
+        found = problems_of(with_uncertainty(applies_to={"process": "P-POLISH"}), "UNSUPPORTED_CONDITION")
+        self.assertEqual([p.path for p in found], ["methods[M-FIZ].expanded_uncertainty.applies_to.process"])
+        self.assertEqual(codes(with_uncertainty(subjects=["A1@CLEAR"])), {"BAD_ID"})
+        self.assertEqual(codes(with_uncertainty(subjects="A1")), {"BAD_FIELD"})
 
     def test_ambiguous_default_process(self) -> None:
         doc = mutate(lambda d: d["processes"][1]["default_for_shapes"].append("SPHERE"))

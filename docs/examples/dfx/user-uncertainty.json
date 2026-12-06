@@ -90,7 +90,11 @@
     "unit": "nm",
     "k": "2",
     "basis": "USER_QUALIFIED",
-    "conditions": "Illustration only: an expanded uncertainty you have qualified for this surface class (k = 2). Replace it with your own calibration; a brochure accuracy is not one.",
+    "conditions": "Illustration only: an expanded uncertainty (k = 2) you have qualified for conic and even aspheric surfaces tested over a diameter of up to 40 mm. Replace it with your own calibration; a brochure accuracy is not one.",
+    "applies_to": {
+     "surface_shape": "CONIC|EVEN_ASPHERE",
+     "test_diameter_mm": "[0,40]"
+    },
     "source_refs": [
      "U-EXAMPLE"
     ]

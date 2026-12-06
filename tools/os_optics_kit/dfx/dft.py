@@ -14,20 +14,32 @@ capability profile whose ``characteristics`` include ``SURFACE_FORM`` is checked
 ``max_convex_radius_mm``            a surface convex at its vertex has |R_vertex| <= value (others pass)
 ``max_abs_radius_mm``               |R_vertex| <= value (a plane: infinite, fails)
 ``max_slope_deg``                   largest surface-normal angle over the test domain <= value
-``max_departure_um``                largest |departure| from the VERTEX_AND_RIM sphere of the test domain <= value
-                                    (planes and spheres: 0)
+``max_departure_um``                largest |departure| from the reference sphere <= value (planes and spheres: 0)
 ``max_departure_slope_um_per_mm``   largest |radial derivative of that departure| <= value (planes, spheres: 0)
 ``inflection_allowed``              ``false``: no inflection inside the test domain
 ``max_sag_mm``                      |sag at the test-domain rim| <= value
 ==================================  ======================================================================
 
+The checker measures departure from the VERTEX_AND_RIM sphere of the test domain. The envelope's
+``departure_reference`` says which sphere the method's departure limits are stated from: ``VERTEX_AND_RIM`` (compared
+exactly), ``MINIMAX_SPHERE`` (the sphere, piston included, minimizing the largest |deviation|: the checker's value is an
+upper bound of it, so a value at or below the limit is PASS and one above it UNKNOWN; the departure slope from that
+sphere has no such bound and is UNKNOWN) or ``UNSTATED`` (both departure predicates UNKNOWN). Absent: UNSTATED.
+
 A predicate is PASS, FAIL or UNKNOWN (a fact the surface model could not resolve, or a key named in ``requires`` that
-the envelope does not state). A method is FEASIBLE when every predicate passes, INFEASIBLE when one fails, else
-UNDETERMINED. A key the envelope does not state and ``requires`` does not name is not checked.
+the envelope does not state). An envelope is FEASIBLE when every predicate passes, INFEASIBLE when one fails, else
+UNDETERMINED. A key the envelope does not state and ``requires`` does not name is not checked. A method with
+``configurations`` (the real setups it stands for, such as one transmission sphere each) is checked per configuration
+over the method's envelope with the configuration's keys replacing it: FEASIBLE when some configuration is FEASIBLE
+(one real setup satisfies every predicate at once), INFEASIBLE when every configuration is, else UNDETERMINED.
 
 Geometric feasibility is kept apart from accuracy: the counts say how many methods can measure the surface; the
 uncertainty ratio ``T / (2U)`` uses only methods with a qualified expanded uncertainty (``expanded_uncertainty`` with a
-basis: user-qualified, calibration report or supplier statement; never a brochure's repeatability or resolution).
+basis: user-qualified, calibration report or supplier statement; never a brochure's repeatability or resolution) that
+applies to the surface: its ``applies_to`` scope predicates hold for the measurement's context and its ``subjects``
+(when given) name the element or element/surface. The applicability is APPLICABLE, NOT_APPLICABLE (a predicate fails
+or the subject is not listed), UNKNOWN (the context lacks an attribute) or UNBOUND (neither is stated); only an
+APPLICABLE uncertainty gives a number. Its ``conditions`` text is a note and is never evaluated.
 """
 
 from __future__ import annotations
@@ -38,6 +50,7 @@ from typing import Any, Callable, Collection, Mapping, Sequence
 
 from ..cad import lens_model as lm
 from . import requirements as rq, surface_metrics
+from .profile import ScopeError, combined_envelope, parse_predicate
 from .model import (
     BOUNDED, EXACT, MISSING_INPUT, NOT_APPLICABLE, OUT_OF_MODEL_SCOPE, SURFACE, UNRESOLVED, Extremum, Measurement, MetricDef,
     SurfaceFacts, convert, number_text, to_decimal,
@@ -58,6 +71,10 @@ QUALIFIED_BASES = ("USER_QUALIFIED", "CALIBRATION_REPORT", "SUPPLIER_STATED")
 
 PASS, FAIL, UNKNOWN = "PASS", "FAIL", "UNKNOWN"
 FEASIBLE, INFEASIBLE, UNDETERMINED = "FEASIBLE", "INFEASIBLE", "UNDETERMINED"
+#: Departure conventions (``envelope.departure_reference``).
+VERTEX_AND_RIM, MINIMAX_SPHERE, UNSTATED = "VERTEX_AND_RIM", "MINIMAX_SPHERE", "UNSTATED"
+#: Applicability of an expanded uncertainty to one subject.
+APPLICABLE, NOT_APPLICABLE_HERE, APPLICABILITY_UNKNOWN, UNBOUND = "APPLICABLE", "NOT_APPLICABLE", "UNKNOWN", "UNBOUND"
 #: ``Subject.domain`` of a test domain other than the clear aperture (a stated diameter).
 TEST_DOMAIN = "TEST"
 
@@ -86,9 +103,12 @@ METRICS: tuple[MetricDef, ...] = (
         "form_test_uncertainty_ratio", FAMILY, SURFACE, "1", "Form test uncertainty ratio T / (2U)",
         "T / (2U), the largest over the methods that are feasible for the surface, have areal coverage and state a "
         "qualified expanded uncertainty U (basis USER_QUALIFIED, CALIBRATION_REPORT or SUPPLIER_STATED; its k in "
-        "details): T is the required PV form tolerance (form.pv), U converted exactly to T's unit. BOUNDED when an "
-        "UNDETERMINED method would give a larger ratio. No form requirement: NOT_APPLICABLE (nothing to verify); "
-        "no PV tolerance, no qualified U or no feasible method: MISSING_INPUT with the reason.",
+        "details) that applies to the surface (its applies_to predicates hold for the context and its subjects, "
+        "when given, name the element or surface): T is the required PV form tolerance (form.pv), U converted "
+        "exactly to T's unit. BOUNDED when an UNDETERMINED method or a U of unknown applicability would give a "
+        "larger ratio; UNRESOLVED when only such methods exist. No form requirement: NOT_APPLICABLE (nothing to "
+        "verify); no PV tolerance, a U that does not apply (UNCERTAINTY_NOT_APPLICABLE) or is bound to nothing "
+        "(UNCERTAINTY_UNBOUND), no qualified U or no feasible method: MISSING_INPUT with the reason.",
         CONTEXT, (_DOMAIN, ("definition", "T / (2U): the tolerance band over twice the expanded uncertainty"))),
 )
 
@@ -170,28 +190,48 @@ def _form_convex(facts: SurfaceFacts) -> bool | None:
     return {"CONVEX": True, "CONCAVE": False, "PLANO": False}.get(facts.form)
 
 
-def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_mm: Decimal, *,
-                 vertex_radius_mm: Decimal | None = None, convex: bool | None = None,
-                 radius_known: bool | None = None, unresolved: Collection[str] | None = None) -> dict[str, Any]:
-    """The candidate record of one test ``method`` for a surface over a test domain of ``test_diameter_mm``:
-    ``{method_id, verdict, coverage, dedicated_tooling, checks, uncertainty, source_refs}``.
+def _verdict(checks: Sequence[Mapping[str, Any]]) -> str:
+    results = {c["result"] for c in checks}
+    return INFEASIBLE if FAIL in results else (UNDETERMINED if UNKNOWN in results else FEASIBLE)
 
-    ``facts``: the surface's shape facts over the test domain. ``vertex_radius_mm``: |R_vertex| exactly (default: from
-    ``facts.vertex_radius_mm``; ``None`` with ``radius_known`` true or a PLANE shape: no radius, infinite).
-    ``convex``: whether the surface is convex at its vertex seen from the air (default: from ``facts.form``).
-    ``unresolved``: the ``SurfaceFacts`` fields the surface model could not resolve (default: every sampled field
-    when ``facts.state`` is not EXACT); a predicate on such a field is UNKNOWN."""
 
-    envelope = method.get("envelope") or {}
+def _departure_check(key: str, limit: Decimal, reference: Any, facts: SurfaceFacts, flat_reference: bool,
+                     open_fields: set[str]) -> dict[str, Any]:
+    """A departure predicate under the envelope's ``departure_reference`` (module docstring)."""
+
+    if flat_reference:
+        return _at_most(key, limit, Decimal(0), f"a {facts.shape.lower()} is its own reference sphere under any "
+                        "convention")
+    field = "max_abs_departure_um" if key == "max_departure_um" else "max_abs_departure_slope_um_per_mm"
+    actual = None if field in open_fields else getattr(facts, field)
+    if reference == VERTEX_AND_RIM:
+        return _at_most(key, limit, actual)
+    required = f"<= {number_text(limit)}"
+    if reference == MINIMAX_SPHERE:
+        if key == "max_departure_slope_um_per_mm":
+            entry = _at_most(key, limit, actual)
+            return _check(key, required, entry["actual"], UNKNOWN, "the limit is stated from the minimax sphere; the "
+                          "checker's VERTEX_AND_RIM departure slope does not bound the slope of that departure")
+        entry = _at_most(key, limit, actual, "VERTEX_AND_RIM departure, an upper bound of the departure from the "
+                         "minimax sphere the limit is stated from")
+        if entry["result"] == FAIL:
+            entry["result"] = UNKNOWN
+            entry["note"] = ("the VERTEX_AND_RIM departure exceeds the limit, but the departure from the minimax "
+                             "sphere the limit is stated from can be smaller")
+        return entry
+    entry = _at_most(key, limit, actual)
+    return _check(key, required, entry["actual"], UNKNOWN, "the method's source does not state the reference sphere "
+                  "of its departure limit (departure_reference UNSTATED)")
+
+
+def envelope_checks(envelope: Mapping[str, Any], facts: SurfaceFacts, test_diameter_mm: Decimal,
+                    vertex_radius_mm: Decimal | None, convex: bool | None,
+                    open_fields: set[str]) -> list[dict[str, Any]]:
+    """The predicate checks of one envelope (module docstring), in ``ENVELOPE_KEYS`` order."""
+
     requires = set(_tokens(envelope.get("requires")))
-    if vertex_radius_mm is None and facts.vertex_radius_mm is not None and not radius_known:
-        vertex_radius_mm = abs(to_decimal(facts.vertex_radius_mm))
-    if convex is None:
-        convex = _form_convex(facts)
+    reference = envelope.get("departure_reference") or UNSTATED
     flat_reference = facts.shape in ("PLANE", "SPHERE")
-    if unresolved is None:
-        unresolved = () if facts.state == EXACT else SAMPLED_FIELDS
-    open_fields = set(unresolved)
     checks: list[dict[str, Any]] = []
     for key in ENVELOPE_KEYS:
         value = envelope.get(key)
@@ -252,18 +292,61 @@ def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_m
         elif key == "max_slope_deg":
             checks.append(_at_most(key, limit, None if key in open_fields else facts.max_slope_deg))
         elif key in ("max_departure_um", "max_departure_slope_um_per_mm"):
-            if flat_reference:
-                checks.append(_at_most(key, limit, Decimal(0), f"a {facts.shape.lower()} is its own reference"))
-            else:
-                field = "max_abs_departure_um" if key == "max_departure_um" else "max_abs_departure_slope_um_per_mm"
-                checks.append(_at_most(key, limit, None if field in open_fields else getattr(facts, field)))
+            checks.append(_departure_check(key, limit, reference, facts, flat_reference, open_fields))
         elif key == "max_sag_mm":
             checks.append(_at_most(key, limit, facts.sag_range_mm))
-    results = {c["result"] for c in checks}
-    verdict = INFEASIBLE if FAIL in results else (UNDETERMINED if UNKNOWN in results else FEASIBLE)
-    return {"method_id": method.get("method_id"), "title": method.get("title"), "verdict": verdict,
-            "coverage": method.get("coverage"), "dedicated_tooling": bool(method.get("dedicated_tooling")),
-            "checks": checks, "uncertainty": _uncertainty(method), "source_refs": list(method.get("source_refs") or ())}
+    return checks
+
+
+def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_mm: Decimal, *,
+                 vertex_radius_mm: Decimal | None = None, convex: bool | None = None,
+                 radius_known: bool | None = None, unresolved: Collection[str] | None = None) -> dict[str, Any]:
+    """The candidate record of one test ``method`` for a surface over a test domain of ``test_diameter_mm``:
+    ``{method_id, verdict, coverage, dedicated_tooling, checks, uncertainty, source_refs}``; a method with
+    ``configurations`` adds ``configurations`` (each ``{configuration_id, title, verdict, checks, source_refs}``),
+    ``configuration_id`` (the first FEASIBLE configuration, else ``None``) and ``checks_of`` (the configuration whose
+    checks ``checks`` repeats: the first FEASIBLE, else the first UNDETERMINED, else the first).
+
+    ``facts``: the surface's shape facts over the test domain. ``vertex_radius_mm``: |R_vertex| exactly (default: from
+    ``facts.vertex_radius_mm``; ``None`` with ``radius_known`` true or a PLANE shape: no radius, infinite).
+    ``convex``: whether the surface is convex at its vertex seen from the air (default: from ``facts.form``).
+    ``unresolved``: the ``SurfaceFacts`` fields the surface model could not resolve (default: every sampled field
+    when ``facts.state`` is not EXACT); a predicate on such a field is UNKNOWN."""
+
+    envelope = method.get("envelope") or {}
+    if vertex_radius_mm is None and facts.vertex_radius_mm is not None and not radius_known:
+        vertex_radius_mm = abs(to_decimal(facts.vertex_radius_mm))
+    if convex is None:
+        convex = _form_convex(facts)
+    if unresolved is None:
+        unresolved = () if facts.state == EXACT else SAMPLED_FIELDS
+    open_fields = set(unresolved)
+    source_refs = list(method.get("source_refs") or ())
+    record: dict[str, Any] = {"method_id": method.get("method_id"), "title": method.get("title")}
+    configurations = list(method.get("configurations") or ())
+    if not configurations:
+        checks = envelope_checks(envelope, facts, test_diameter_mm, vertex_radius_mm, convex, open_fields)
+        record.update(verdict=_verdict(checks), checks=checks)
+    else:
+        results = []
+        for configuration in configurations:
+            config_checks = envelope_checks(combined_envelope(envelope, configuration.get("envelope")), facts,
+                                            test_diameter_mm, vertex_radius_mm, convex, open_fields)
+            refs = list(configuration.get("source_refs") or ())
+            source_refs += [ref for ref in refs if ref not in source_refs]
+            results.append({"configuration_id": configuration.get("configuration_id"),
+                            "title": configuration.get("title"), "verdict": _verdict(config_checks),
+                            "checks": config_checks, "source_refs": refs})
+        verdicts = [r["verdict"] for r in results]
+        verdict = FEASIBLE if FEASIBLE in verdicts else (INFEASIBLE if set(verdicts) == {INFEASIBLE}
+                                                         else UNDETERMINED)
+        shown = next(r for r in results if r["verdict"] == verdict)
+        record.update(verdict=verdict, checks=shown["checks"], checks_of=shown["configuration_id"],
+                      configuration_id=shown["configuration_id"] if verdict == FEASIBLE else None,
+                      configurations=results)
+    record.update(coverage=method.get("coverage"), dedicated_tooling=bool(method.get("dedicated_tooling")),
+                  uncertainty=_uncertainty(method), source_refs=source_refs)
+    return record
 
 
 def _uncertainty(method: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -277,9 +360,62 @@ def _uncertainty(method: Mapping[str, Any]) -> dict[str, Any] | None:
     unit, basis = entry.get("unit"), entry.get("basis")
     qualified = (value is not None and value > 0 and k is not None and k > 0 and basis in QUALIFIED_BASES
                  and isinstance(unit, str) and unit in ("nm", "um", "mm", "m"))
-    return {"value": _text(value), "unit": unit, "k": _text(k), "basis": basis,
-            "conditions": entry.get("conditions"), "source_refs": list(entry.get("source_refs") or ()),
-            "qualified": qualified}
+    out = {"value": _text(value), "unit": unit, "k": _text(k), "basis": basis, "conditions": entry.get("conditions"),
+           "source_refs": list(entry.get("source_refs") or ()), "qualified": qualified}
+    if entry.get("applies_to"):
+        out["applies_to"] = {str(k): str(v) for k, v in entry["applies_to"].items()}
+    if entry.get("subjects"):
+        out["subjects"] = [str(s) for s in entry["subjects"]]
+    return out
+
+
+def _context_value(attribute: str, value: Any) -> Any:
+    if value is None:
+        return None
+    if attribute in ("outline_diameter_mm", "clear_diameter_mm", "test_diameter_mm"):
+        try:
+            return to_decimal(value)
+        except (ValueError, TypeError):
+            return None
+    return str(value)
+
+
+def applicability(uncertainty: Mapping[str, Any] | None, context: Mapping[str, Any], element_id: str,
+                  surface_id: str) -> dict[str, Any]:
+    """Whether an expanded uncertainty (``_uncertainty``'s record or the profile entry) applies to one surface:
+    ``{state, checks, reason?}``, ``state`` APPLICABLE, NOT_APPLICABLE, UNKNOWN or UNBOUND (module docstring).
+    ``context``: the measurement's scope attributes; ``subjects`` entries name the element (``A1``) or the surface
+    (``A1/S1``)."""
+
+    uncertainty = uncertainty or {}
+    applies_to = {k: v for k, v in (uncertainty.get("applies_to") or {}).items() if v not in (None, "")}
+    subjects = [str(s) for s in uncertainty.get("subjects") or ()]
+    checks: list[dict[str, Any]] = []
+    for attribute, text in applies_to.items():
+        try:
+            predicate = parse_predicate(attribute, text)
+        except ScopeError as exc:
+            checks.append(_check(attribute, text, None, UNKNOWN, f"the predicate does not parse: {exc}"))
+            continue
+        actual = _context_value(attribute, context.get(attribute))
+        if predicate is None:
+            continue
+        if actual is None:
+            checks.append(_check(attribute, text, None, UNKNOWN, "the measurement does not state this attribute"))
+        else:
+            checks.append(_check(attribute, text, _text(actual), PASS if predicate.contains(actual) else FAIL))
+    if subjects:
+        names = (element_id, f"{element_id}/{surface_id}")
+        checks.append(_check("subjects", subjects, f"{element_id}/{surface_id}",
+                             PASS if any(name in subjects for name in names) else FAIL))
+    results = {c["result"] for c in checks}
+    if not checks:
+        return {"state": UNBOUND, "checks": [], "reason": "UNCERTAINTY_UNBOUND"}
+    if FAIL in results:
+        return {"state": NOT_APPLICABLE_HERE, "checks": checks, "reason": "UNCERTAINTY_NOT_APPLICABLE"}
+    if UNKNOWN in results:
+        return {"state": APPLICABILITY_UNKNOWN, "checks": checks, "reason": "UNCERTAINTY_APPLICABILITY_UNKNOWN"}
+    return {"state": APPLICABLE, "checks": checks}
 
 
 def form_methods(methods: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
@@ -318,7 +454,9 @@ def count_measurement(metric_id: str, subject: Any, candidates: list[dict[str, A
 
 
 def _ratio(form: rq.FormRequirement | None, candidates: list[dict[str, Any]]) -> dict[str, Any]:
-    """The uncertainty ratio as ``{state, value?, lower?, upper?, reason?, message, details}``."""
+    """The uncertainty ratio as ``{state, value?, lower?, upper?, reason?, message, details}``. Only a qualified
+    uncertainty whose ``applicability`` (set on the candidate's ``uncertainty``) is APPLICABLE gives a number; an
+    UNKNOWN applicability, like an UNDETERMINED feasibility, can only bound it."""
 
     if form is None:
         return {"state": NOT_APPLICABLE, "reason": "NO_FORM_REQUIREMENT",
@@ -332,38 +470,60 @@ def _ratio(form: rq.FormRequirement | None, candidates: list[dict[str, Any]]) ->
                 "message": "the form requirement states no PV tolerance"}
     tolerance_mm = convert(form.pv.value, form.pv.unit, "mm")
     usable = [c for c in candidates if c["coverage"] in AREAL and c["verdict"] in (FEASIBLE, UNDETERMINED)]
-    ratios: list[tuple[Fraction, dict[str, Any]]] = []
+    ratios: list[tuple[Fraction, dict[str, Any], str]] = []
     for candidate in usable:
         uncertainty = candidate["uncertainty"]
         if not uncertainty or not uncertainty["qualified"]:
             continue
+        state = (uncertainty.get("applicability") or {}).get("state", UNBOUND)
         u_mm = convert(Decimal(uncertainty["value"]), uncertainty["unit"], "mm")
-        ratios.append((tolerance_mm / (2 * u_mm), candidate))
-    entries = [{"method_id": c["method_id"], "verdict": c["verdict"], "ratio": number_text(to_decimal(r)),
-                "uncertainty": c["uncertainty"]} for r, c in ratios]
+        ratios.append((tolerance_mm / (2 * u_mm), candidate, state))
+    entries = []
+    for r, c, state in ratios:
+        entry = {"method_id": c["method_id"], "verdict": c["verdict"], "applicability": state,
+                 "uncertainty": c["uncertainty"]}
+        if state in (APPLICABLE, APPLICABILITY_UNKNOWN):
+            entry["ratio"] = number_text(to_decimal(r))
+        entries.append(entry)
     details = {"tolerance": form.pv.as_dict(), "ratios": entries}
-    feasible = [(r, c) for r, c in ratios if c["verdict"] == FEASIBLE]
-    undetermined = [(r, c) for r, c in ratios if c["verdict"] == UNDETERMINED]
-    if not feasible:
-        if undetermined:
-            return {"state": UNRESOLVED, "reason": "METHOD_FEASIBILITY_UNDETERMINED", "details": details,
-                    "message": "only methods whose feasibility is undetermined state a qualified uncertainty"}
+    decided = [(r, c) for r, c, state in ratios if c["verdict"] == FEASIBLE and state == APPLICABLE]
+    open_ = [(r, c, state) for r, c, state in ratios
+             if state == APPLICABILITY_UNKNOWN or (state == APPLICABLE and c["verdict"] == UNDETERMINED)]
+    open_reason = ("UNCERTAINTY_APPLICABILITY_UNKNOWN" if any(state == APPLICABILITY_UNKNOWN for _, _, state in open_)
+                   else "METHOD_FEASIBILITY_UNDETERMINED")
+    if not decided:
+        if open_:
+            return {"state": UNRESOLVED, "reason": open_reason, "details": details,
+                    "message": "a qualified uncertainty exists only for a method whose feasibility is undetermined "
+                               "or whose applicability to the surface is unknown"}
+        states = {state for _, _, state in ratios}
+        if NOT_APPLICABLE_HERE in states:
+            return {"state": MISSING_INPUT, "reason": "UNCERTAINTY_NOT_APPLICABLE", "details": details,
+                    "message": "the qualified expanded uncertainty of a feasible method does not apply to this "
+                               "surface (its applies_to or subjects exclude it)"}
+        if UNBOUND in states:
+            return {"state": MISSING_INPUT, "reason": "UNCERTAINTY_UNBOUND", "details": details,
+                    "message": "the qualified expanded uncertainty states neither applies_to nor subjects, so it is "
+                               "not known to apply to this surface"}
         if usable:
             return {"state": MISSING_INPUT, "reason": "NO_QUALIFIED_UNCERTAINTY", "details": details,
                     "message": "no feasible areal method states a qualified expanded uncertainty"}
         return {"state": MISSING_INPUT, "reason": "NO_FEASIBLE_METHOD", "details": details,
                 "message": "no areal form test method is feasible for the surface"}
-    best, best_candidate = max(feasible, key=lambda item: (item[0], str(item[1]["method_id"])))
+    best, best_candidate = max(decided, key=lambda item: (item[0], str(item[1]["method_id"])))
     uncertainty = best_candidate["uncertainty"]
     details.update(method_id=best_candidate["method_id"], k=uncertainty["k"], expanded_uncertainty=uncertainty)
     message = (f"T / (2U) = {number_text(form.pv.value)} {form.pv.unit} / (2 x {uncertainty['value']} "
                f"{uncertainty['unit']}, k = {uncertainty['k']}) = {number_text(to_decimal(best))} with "
                f"{best_candidate['method_id']}")
-    higher = [r for r, _ in undetermined if r > best]
+    higher = [(r, state) for r, _, state in open_ if r > best]
     if higher:
+        reason = ("UNCERTAINTY_APPLICABILITY_UNKNOWN" if any(state == APPLICABILITY_UNKNOWN for _, state in higher)
+                  else "METHOD_FEASIBILITY_UNDETERMINED")
         return {"state": BOUNDED, "value": to_decimal(best), "lower": to_decimal(best),
-                "upper": to_decimal(max(higher)), "reason": "METHOD_FEASIBILITY_UNDETERMINED", "details": details,
-                "message": message + "; an undetermined method could give more"}
+                "upper": to_decimal(max(r for r, _ in higher)), "reason": reason, "details": details,
+                "message": message + "; a method whose feasibility or uncertainty applicability is open could give "
+                                     "more"}
     return {"state": EXACT, "value": to_decimal(best), "details": details, "message": message}
 
 
@@ -444,6 +604,10 @@ def _surface_measurements(part: lm.LensPart, surface: lm.LensSurface, req: rq.Su
     convex = None if convexity is None else convexity == "CX"
     candidates = [check_method(m, facts, diameter, vertex_radius_mm=vertex_radius, convex=convex,
                                radius_known=True, unresolved=unresolved) for m in methods]
+    for candidate in candidates:
+        if candidate["uncertainty"] is not None:
+            candidate["uncertainty"]["applicability"] = applicability(candidate["uncertainty"], context,
+                                                                      part.element_id, surface.surface_id)
     details["candidates"] = candidates
     out = [count_measurement("form_test_methods_standard_count", subject, candidates, context, details, location,
                              dedicated=False),
