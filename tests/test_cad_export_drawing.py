@@ -464,8 +464,13 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(ld.wrap("x 1.23456789012345678", 8.0), ["x", "1.23456789012345678"])
         self.assertEqual(ld.wrap("+0.00000125/-0.000000625", 8.0), ["+0.00000125/", "-0.000000625"])
         self.assertTrue(all(len(line) < 10 for line in ld.wrap("a" * 40, 10.0)))
-        for text in ("1.5e-07", "±0.2%", "-12.75"):
+        for text in ("1.5e-07", "±0.2%", "-12.75", "1,090", "400-700", "1,050-1,550", "3×0.16"):
             self.assertEqual(ld.wrap(f"ab {text}", 6.0), ["ab", text])
+        # a band in a coating text keeps both ends whole (no "1,030-1," / "090nm", no "-1,550" read as negative)
+        self.assertEqual(ld.wrap("Ravg<0.25%@1,030-1,090nm", 30.0), ["Ravg<0.25%@", "1,030-1,090nm"])
+        # identifiers (the title block's part number) break anywhere, as before
+        self.assertEqual("".join(ld.wrap("4" * 40, 30.0, whole_numbers=False)), "4" * 40)
+        self.assertGreater(len(ld.wrap("4" * 40, 30.0, whole_numbers=False)), 1)
 
     def test_a_number_wider_than_its_cell_is_reported(self):
         part, spec, tables = drawn("biconvex")
@@ -477,6 +482,14 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaises(ld.DrawingDoesNotFit) as caught:
             ld.build_drawing(part, spec, tables, CONTEXT)
         self.assertEqual(caught.exception.code, "DRAWING_DOES_NOT_FIT")
+
+    def test_a_long_numeric_part_number_breaks_in_the_title_block(self):
+        part, spec, tables = drawn("biconvex")
+        spec = replace(spec, part_number="4006381333931202612060000012345678901234")
+        sheet = ld.layout(part, spec, tables, CONTEXT)
+        self.assertEqual(ld.layout_problems(sheet), [])
+        self.assertEqual("".join(t for t in sheet_texts(sheet) if t.startswith("4006") or t.isdigit()),
+                         "4006381333931202612060000012345678901234")
 
     def test_a_part_too_large_says_what_does_not_fit(self):
         part = lens("L9", LensSurface("S1", FRONT, 0.0, radius_text="40000"), LensSurface("S2", BACK, 500.0), "500",
@@ -584,16 +597,14 @@ class DrawingFileTests(unittest.TestCase):
                     override = dim.override()
                     self.assertEqual(override.get("dimdec"), min(a.decimals, 8))
                     self.assertEqual(override.get("dimtol"), 0)  # the text states the tolerance itself
-                    # the text is written out: the PDF's text, the tolerance stacked as ezdxf stacks ("^ ": a bare
-                    # "^-" is a DXF control code)
-                    expected = drawing_pdf.printable(a.prefix + a.nominal)
+                    # the text is written out: the PDF label's text, on one line (the size the layout checked)
                     t = a.tolerance
                     if t is not None and t.unit == "mm":
                         self.assertAlmostEqual(override.get("dimtp"), t.plus)
                         self.assertAlmostEqual(override.get("dimtm"), t.minus)
-                        expected += f"±{t.plus_text}" if t.symmetric else f"\\S+{t.plus_text}^ -{t.minus_text};"
                     self.assertNotIn("<>", dim.dxf.text)
-                    self.assertEqual(dim.dxf.text, f"({expected})" if a.reference else expected)
+                    self.assertEqual(dim.dxf.text, drawing_pdf.printable(a.text))
+                    self.assertEqual(a.text.startswith("("), a.reference)
             leaders = list(doc.modelspace().query("LEADER"))
             self.assertEqual(len(leaders), len(all_annotations(sheet)) - len(linear))
 
@@ -628,6 +639,38 @@ class DrawingFileTests(unittest.TestCase):
         sheet = ld.layout(*drawn("cemented"), CONTEXT)
         self.assertIsNotNone(by_feature(all_annotations(sheet))["centre_thickness"].text_line)
 
+    def test_dxf_dimension_texts_render_clear_of_their_lines(self):
+        """Drawn by ezdxf's own renderer (the drawing add-on), every DIMENSION text is clear of the dimension's lines
+        and of the line extended under a moved text, symmetric and asymmetric tolerances alike (an MTEXT tolerance
+        stack, two rows centred on the label's place, ran through its own dimension line)."""
+
+        from ezdxf.addons.drawing import Frontend, RenderContext
+        from ezdxf.addons.drawing.recorder import Recorder
+
+        cases = [(name, *drawn(name)) for name in PARTS]
+        part, spec, tables = drawn("biconvex")
+        asymmetric = replace(spec, centre_thickness_tolerance=Tolerance("0.1", "0"))
+        cases.append(("biconvex +0.1/-0", part, asymmetric, tables_for(part, asymmetric)))
+        for name, part, spec, tables in cases:
+            sheet = ld.layout(part, spec, tables, CONTEXT)
+            doc = read_dxf(ld.build_drawing(part, spec, tables, CONTEXT).dxf)
+            msp = doc.modelspace()
+            moved = [(e.dxf.start, e.dxf.end) for e in msp.query("LINE[layer=='DIMENSION']")]
+            for dim in msp.query("DIMENSION"):
+                block = doc.blocks.get(dim.dxf.geometry)
+                (mtext,) = block.query("MTEXT")
+                recorder = Recorder()
+                Frontend(RenderContext(doc), recorder).draw_entities([mtext])
+                box = recorder.player().bbox()
+                paper = (box.extmin.x * sheet.scale + 0.05, box.extmin.y * sheet.scale + 0.05,
+                         box.extmax.x * sheet.scale - 0.05, box.extmax.y * sheet.scale - 0.05)
+                lines = [(e.dxf.start, e.dxf.end) for e in block.query("LINE")] + moved
+                with self.subTest(part=name, text=mtext.text):
+                    crossing = [(tuple(p)[:2], tuple(q)[:2]) for p, q in lines
+                                if ld.segment_hits_box((p.x * sheet.scale, p.y * sheet.scale),
+                                                       (q.x * sheet.scale, q.y * sheet.scale), paper)]
+                    self.assertEqual(crossing, [])
+
     def test_dxf_text_survives_regeneration(self):
         """A CAD program that regenerates a DIMENSION from the entity (ezdxf here, which ignores the entity's DIMDEC
         override) prints the same text as the exported block: the nominal is never formatted again."""
@@ -647,8 +690,8 @@ class DrawingFileTests(unittest.TestCase):
         for dim in dims:
             dim.render()
         self.assertEqual([shown(d) for d in dims], exported)
-        self.assertIn("5.000049±0.00001", exported)
-        self.assertIn("Ø25.40001+0^-0.00002", exported)
+        self.assertIn("5.000049 ±0.00001", exported)
+        self.assertIn("Ø25.40001 +0/-0.00002", exported)
         self.assertIn("Øe 22.00001", exported)
 
     def test_dxf_part_is_true_size(self):

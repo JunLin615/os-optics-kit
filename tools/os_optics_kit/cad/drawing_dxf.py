@@ -2,10 +2,10 @@
 
 The file is AutoCAD R2013 in millimetres (``$INSUNITS`` 4, ``$MEASUREMENT`` 1). The part is drawn in model space at
 true size (1:1 mm): its section outline, hatching and axis, and its dimensions as real DIMENSION entities that measure
-that geometry, each with the drawing's own text written out (the model's exact nominal and the specified tolerance, as
-on the PDF), so no program that regenerates a dimension can round its nominal. The sheet (frame, title block, tables,
-notes) is the same sheet as the PDF, scaled by 1/scale around the part, so plotting model space at the drawing's scale
-gives the paper drawing. Dimension styles carry ``DIMSCALE`` = 1/scale, so dimension texts and arrows plot at their
+that geometry. Each DIMENSION carries the PDF label's text, written out at the PDF label's place: the model's exact
+nominal and the specified tolerance on one line, so no program that regenerates a dimension can round its nominal. The
+sheet (frame, title block, tables, notes) is the same sheet as the PDF, scaled by 1/scale around the part, so plotting
+model space at the drawing's scale gives the paper drawing. Dimension styles carry ``DIMSCALE`` = 1/scale, so dimension texts and arrows plot at their
 paper size. Layers: OUTLINE, HATCH, CENTER, DIMENSION, TEXT, TABLE, FRAME, DRAFT (the quotation-draft watermark,
 light gray and partly transparent). Text uses the style ``OS_OPTICS`` with Arial, whose widths are Helvetica's (the
 widths the layout measured).
@@ -155,27 +155,21 @@ def _dimension(msp: Any, view: View, annotation: Annotation, mapper: _Mapper) ->
     else:
         base = (p1[0], origin[1] + annotation.line_at)
         angle = 0.0
-    # The text is always written out, the drawing's own text (the PDF's): the model's exact nominal and the tolerance
-    # as specified. A measured text ``<>`` would be formatted again by whatever regenerates the DIMENSION, with its
-    # own reading of DIMDEC (ezdxf's regeneration ignores the entity's override and prints "5" for 5.000049), and a
-    # regenerated nominal is a different limit. The entity still measures the true geometry, and its
-    # overrides record the precision (DIMDEC, DIMTDEC, at most 8) and the tolerance (DIMTP, DIMTM) as data.
+    # The text is always written out, and it is the PDF label's text: the model's exact nominal and the tolerance as
+    # specified, on one line, so it has the size the layout checked at the place it checked. A measured text ``<>``
+    # would be formatted again by whatever regenerates the DIMENSION, with its own reading of DIMDEC (ezdxf's
+    # regeneration ignores the entity's override and prints "5" for 5.000049), and a regenerated nominal is a
+    # different limit. An MTEXT tolerance stack is two rows high: centred on the label's place it would sit on the
+    # dimension line. The entity still measures the true geometry, and its overrides record the precision (DIMDEC,
+    # DIMTDEC, at most 8) and the tolerance (DIMTP, DIMTM) as data.
     # The text sits where the layout placed (and checked) it: DIMTMOVE 2 keeps a user text location without a leader.
     override: dict[str, Any] = {"dimdec": min(annotation.decimals, DIM_DECIMALS), "dimtol": 0, "dimtmove": 2}
     tolerance = annotation.tolerance
-    body = _dxf_text(annotation.prefix + annotation.nominal)
     if tolerance is not None and tolerance.unit == "mm":
         override.update({"dimtp": tolerance.plus, "dimtm": tolerance.minus,
                          "dimtdec": min(max(_decimals(tolerance.plus_text), _decimals(tolerance.minus_text)),
                                         DIM_DECIMALS)})
-        text = body + (f"±{tolerance.plus_text}" if tolerance.symmetric
-                       else f"\\S+{tolerance.plus_text}^ -{tolerance.minus_text};")
-    elif tolerance is not None:
-        text = _dxf_text(annotation.text)
-    else:
-        text = body
-    if annotation.reference:
-        text = f"({text})"
+    text = _dxf_text(annotation.text)
     dim = msp.add_linear_dim(base=base, p1=p1, p2=p2, location=mapper.paper(_text_middle(annotation.label)),
                              angle=angle, text=text, dimstyle=DIM_STYLE, override=override,
                              dxfattribs={"layer": "DIMENSION"})

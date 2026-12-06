@@ -778,8 +778,11 @@ def view_box(view: View) -> Box:
 # -------------------------------------------------------------------------------------------------------- the sheet
 
 
-#: a number as a drawing prints it (sign, digits, decimals, exponent, percent): ``wrap`` never breaks inside one
-NUMBER = re.compile(r"[+\-±]?\d+(?:\.\d+)?(?:[eE][+\-]?\d+)?%?")
+#: one number as a drawing prints it: digits with decimal or thousands separators, an exponent, a percent
+_NUMBER = r"\d+(?:[.,]\d+)*(?:[eE][+\-]?\d+)?%?"
+#: a number with its sign, or numbers joined into one value (a range ``400-700``, a count ``3×0.16``): ``wrap`` never
+#: breaks inside one
+NUMBER = re.compile(rf"[+\-±]?{_NUMBER}(?:[-–×]{_NUMBER})*")
 
 
 def _cuts(word: str) -> list[int]:
@@ -791,10 +794,12 @@ def _cuts(word: str) -> list[int]:
     return [i for i in allowed if word[i - 1] == "/"] + [i for i in allowed if word[i - 1] != "/"]
 
 
-def wrap(text: str, width: float, height: float = TEXT_HEIGHT, bold: bool = False) -> list[str]:
+def wrap(text: str, width: float, height: float = TEXT_HEIGHT, bold: bool = False, *,
+         whole_numbers: bool = True) -> list[str]:
     """The text (as the PDF prints it) broken into lines no wider than ``width`` mm, at spaces; a word longer than a
-    line breaks after a ``/``, else between characters, but never inside a number: a number wider than the line stays
-    whole on its own line and overflows it (``layout_problems`` reports a text wider than its ``limit``)."""
+    line breaks after a ``/``, else between characters, but never inside a number (``NUMBER``): a number wider than
+    the line stays whole on its own line and overflows it (``layout_problems`` reports a text wider than its
+    ``limit``). ``whole_numbers`` False (identifiers: a part number, a project name) breaks digits like letters."""
 
     lines: list[str] = []
     line = ""
@@ -806,7 +811,7 @@ def wrap(text: str, width: float, height: float = TEXT_HEIGHT, bold: bool = Fals
         if line:
             lines.append(line)
         while pdf.text_width(word, height, bold) > width:
-            cuts = _cuts(word)
+            cuts = _cuts(word) if whole_numbers else list(range(1, len(word)))
             fitting = [c for c in cuts if pdf.text_width(word[:c], height, bold) <= width]
             if fitting:
                 slash = [c for c in fitting if word[c - 1] == "/"]
@@ -1003,7 +1008,8 @@ def _title_block(part: LensPart, spec: PartSpec, context: DrawingContext, scale_
         row_h = 0.0
         for label, value, width, emphasised in row:
             vh = TITLE_HEIGHT if emphasised else TEXT_HEIGHT
-            lines = wrap(value, width - 2 * pad, vh, emphasised)
+            # identifiers (part number, element, project): long ones break anywhere, as before
+            lines = wrap(value, width - 2 * pad, vh, emphasised, whole_numbers=False)
             cells.append((label, lines, width, emphasised, vh))
             row_h = max(row_h, pad + label_h + 1.6 + (len(lines) - 1) * _pitch(vh) + vh + pad + 0.6)
         laid.append((row_h, cells))
@@ -1017,7 +1023,7 @@ def _title_block(part: LensPart, spec: PartSpec, context: DrawingContext, scale_
             items.append(Text((x + pad, y - pad - label_h), label, label_h, "TABLE", gray=0.35))
             for i, line in enumerate(lines):
                 items.append(Text((x + pad, y - pad - label_h - 1.6 - vh - i * _pitch(vh)), line, vh, "TABLE",
-                                  bold=emphasised, limit=width - 2 * pad))
+                                  bold=emphasised))
             items.append(Polyline(((x, y), (x, y - row_h)), "TABLE"))
             x += width
         items.append(Polyline(((x0, y - row_h), (FRAME[2], y - row_h)), "TABLE"))

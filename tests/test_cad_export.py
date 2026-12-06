@@ -191,7 +191,7 @@ class SeveralLensesInOneRun(ExportCase):
 
     def test_dxf_dimension_texts_clear_their_lines(self):
         """Each DIMENSION's text sits where the layout checked it (the PDF's place): never on its own extension lines
-        (the cemented D1:G2's centre thickness "2.5±0.05" is wider than the space between them)."""
+        (the cemented D1:G2's centre thickness "2.5 ±0.05" is wider than the space between them)."""
 
         code, _, err = self.export("--lens", "L1,L3,D1,C1", "--spec", str(self.spec))
         self.assertEqual(code, 0, err)
@@ -395,8 +395,8 @@ def model_of(document: dict, model_id: str) -> dict:
 
 
 def dxf_visible_texts(path: Path, *, regenerate: bool = False) -> list[str]:
-    """What a DXF shows: each DIMENSION's rendered text (its block's MTEXT, a tolerance stack as ``+a/-b``) and every
-    TEXT entity. ``regenerate``: the DIMENSION blocks rebuilt from the entities first, as a CAD program may."""
+    """What a DXF shows: each DIMENSION's rendered text (its block's MTEXT) and every TEXT entity. ``regenerate``: the
+    DIMENSION blocks rebuilt from the entities first, as a CAD program may."""
 
     import ezdxf
 
@@ -406,14 +406,15 @@ def dxf_visible_texts(path: Path, *, regenerate: bool = False) -> list[str]:
         if regenerate:
             dim.render()
         block = doc.blocks.get(dim.dxf.geometry)
-        texts += [m.plain_text().replace("^", "/") for m in block.query("MTEXT")]
+        texts += [m.plain_text() for m in block.query("MTEXT")]
     return texts
 
 
 def dxf_text_crossings(path: Path, scale: float) -> list[str]:
     """The DIMENSION texts of a DXF that a line of their own dimension (its block's lines and the dimension line
-    extension the export adds) crosses, in paper mm. A text's box: its width as the PDF measures it (a tolerance
-    stack: the wider of its two lines), its capital height, about its middle-centre insert."""
+    extension the export adds) crosses, in paper mm. A text's box: its width as the PDF measures it and its capital
+    height, about its middle-centre insert. A text on more than one row (an MTEXT stack or paragraph) is reported: it
+    is not the one line the layout checked."""
 
     import math
 
@@ -435,13 +436,10 @@ def dxf_text_crossings(path: Path, scale: float) -> list[str]:
             assert m.dxf.attachment_point == 5, m.dxf.attachment_point  # middle centre
             h = m.dxf.char_height * scale
             raw = m.plain_text(split=False, fast=False)
-            stack = re.search(r"\\S([^^;]*)\^ ?([^;]*);", m.text)
-            if stack:
-                head = m.text[:stack.start()].replace("%%c", "Ø").replace("%%C", "Ø")
-                w = drawing_pdf.text_width(head, h, False) + max(drawing_pdf.text_width(stack.group(i), h, False)
-                                                                  for i in (1, 2))
-            else:
-                w = drawing_pdf.text_width(raw, h, False)
+            if "\\S" in m.text or "\\P" in m.text:
+                crossings.append(f"{m.text!r} is on more than one row")
+                continue
+            w = drawing_pdf.text_width(raw, h, False)
             a = math.radians(m.dxf.get("rotation", 0.0))
             c, s = math.cos(a), math.sin(a)
             ix, iy = m.dxf.insert.x * scale, m.dxf.insert.y * scale
@@ -517,7 +515,7 @@ class TolerancedNominals(ExportCase):
         self.assertEqual(callout["limits_mm"], {"lower": "5.000039", "upper": "5.000059"})
         self.assertIn("5.000049 ±0.00001", pdf_texts((self.tmp / "out" / "OSK-1001.pdf").read_bytes()))
         dxf = self.tmp / "out" / "OSK-1001.dxf"
-        self.assertIn("5.000049±0.00001", dxf_visible_texts(dxf))
+        self.assertIn("5.000049 ±0.00001", dxf_visible_texts(dxf))
         # a CAD program regenerating the dimensions shows the same: the nominal is never formatted again
         self.assertEqual(dxf_visible_texts(dxf, regenerate=True), dxf_visible_texts(dxf))
         for entry in (l1, l3):
@@ -545,7 +543,7 @@ class TolerancedNominals(ExportCase):
         dxf = dxf_visible_texts(out / "OSK-1001.dxf")
         for text in ("Ø25.40001 +0/-0.00002", "5.000049 +0.00002/-0.00001"):
             self.assertIn(text, pdf)
-            self.assertIn(text.replace(" ", ""), dxf)
+            self.assertIn(text, dxf)
         for text in ("S1  R 50.00004 +0.001/-0.0005 CX", "S2  R 50 ±0.2% CX"):
             self.assertIn(text, pdf)
             self.assertIn(text, dxf)
@@ -557,7 +555,7 @@ class TolerancedNominals(ExportCase):
         dxf = dxf_visible_texts(out / "OSK-1005.dxf")
         for text in ("20.0000098 +0.00001/-0.00003", "12.00001 +0.00001/-0.00003"):
             self.assertIn(text, pdf)
-            self.assertIn(text.replace(" ", ""), dxf)
+            self.assertIn(text, dxf)
         for entry in entries.values():
             self.assertEqual(entry["drawing"]["status"], "PRODUCTION")
             self.assert_limits_hold_the_solid(entry)
@@ -574,7 +572,7 @@ class TolerancedNominals(ExportCase):
         (entry,) = self.report()["elements"]
         self.assertIn("5.0000000049 ±0.000000001", pdf_texts((self.tmp / "out" / "OSK-1001.pdf").read_bytes()))
         dxf = self.tmp / "out" / "OSK-1001.dxf"
-        self.assertIn("5.0000000049±0.000000001", dxf_visible_texts(dxf))
+        self.assertIn("5.0000000049 ±0.000000001", dxf_visible_texts(dxf))
         self.assertEqual(dxf_visible_texts(dxf, regenerate=True), dxf_visible_texts(dxf))
         import ezdxf
 
@@ -584,7 +582,7 @@ class TolerancedNominals(ExportCase):
         override = dim.override()
         # DIMDEC and DIMTDEC record at most 8 decimals (the DXF range); the text states all 10 and 9
         self.assertEqual((override.get("dimdec"), override.get("dimtdec")), (8, 8))
-        self.assertEqual(dim.dxf.text, "5.0000000049±0.000000001")
+        self.assertEqual(dim.dxf.text, "5.0000000049 ±0.000000001")
         self.assert_limits_hold_the_solid(entry)
 
     def test_a_shipped_case_keeps_every_nominal(self):
