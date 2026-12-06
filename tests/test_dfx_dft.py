@@ -149,6 +149,28 @@ class PredicateTests(unittest.TestCase):
         self.assertCheck(check(fx.facts(state="UNRESOLVED"), inflection_allowed=False), "UNKNOWN")
         self.assertCheck(check(fx.facts(shape="SPHERE", state="UNRESOLVED"), inflection_allowed=False), "PASS", 0)
 
+    def test_bounded_facts_decide_only_on_their_conservative_side(self):
+        bounded = "BOUNDED"
+        # an inflection count interval: FAIL once one is proven, PASS only when none is possible
+        self.assertCheck(check(fx.facts(state=bounded, inflection_count=(0, 1)), inflection_allowed=False),
+                         "UNKNOWN", 0)
+        self.assertCheck(check(fx.facts(state=bounded, inflection_count=(0, None)), inflection_allowed=False),
+                         "UNKNOWN")
+        self.assertCheck(check(fx.facts(state=bounded, inflections=(3.0,), inflection_count=(1, None)),
+                               inflection_allowed=False), "FAIL")
+        self.assertCheck(check(fx.facts(state=bounded, inflection_count=(0, 2)), inflection_allowed=True), "PASS")
+        # a sag range with a certified bound
+        ranged = fx.facts(state=bounded, sag=2.0, sag_range=2.0, sag_range_bound=2.5)
+        self.assertCheck(check(ranged, max_sag_mm="2.2"), "UNKNOWN")
+        self.assertCheck(check(ranged, max_sag_mm="3"), "PASS")
+        self.assertCheck(check(ranged, max_sag_mm="1.9"), "FAIL")
+        # a form whose curvature sign was not decided
+        self.assertCheck(check(fx.facts(state=bounded, form=None), forms="CONVEX|CONCAVE|MIXED|PLANO"), "UNKNOWN")
+        # a bounded state does not hide the exact facts
+        self.assertCheck(check(fx.facts(state=bounded, slope=17.79), max_slope_deg="40"), "PASS")
+        # unresolved facts leave the sag range open too
+        self.assertCheck(check(fx.facts(state="UNRESOLVED"), max_sag_mm="10"), "UNKNOWN")
+
     def test_sag(self):
         self.assertCheck(check(fx.facts(sag=-3.054), max_sag_mm="3.1"), "PASS", "3.054")
         self.assertCheck(check(fx.facts(sag=3.054), max_sag_mm="3"), "FAIL")

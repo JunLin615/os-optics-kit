@@ -1,15 +1,21 @@
 """Surface shape facts of the DFX checker (``dfx.surface_metrics``): closed-form slopes, local radii and departures,
 interior extrema that a rim-only or sample-only search would miss, inflections, sign conventions, unsupported
-surfaces and the two-resolution agreement of the numerical search. Pure Python: no Engine."""
+surfaces, the sampled search the thickness facts still use, and the certification of every fact: features narrower
+than any sampling interval, a randomized cross-check against a dense brute force, and a bounded (not exact) result
+when the budget runs out. Pure Python: no Engine."""
 
 from __future__ import annotations
 
+from decimal import Decimal, localcontext
 import math
+import random
 import unittest
+
+import numpy as np
 
 from os_optics_kit.cad import lens_model as lm
 from os_optics_kit.dfx import surface_metrics as sm
-from os_optics_kit.dfx.model import EXACT, UNRESOLVED, SurfaceFacts
+from os_optics_kit.dfx.model import BOUNDED, EXACT, UNRESOLVED, SurfaceFacts
 
 
 def round_outline(radius: str) -> lm.Outline:
@@ -201,14 +207,10 @@ class InflectionTests(unittest.TestCase):
         self.assertEqual(facts.form, "MIXED")
         self.assertEqual(facts.state, EXACT)
 
-    def test_touching_zero_is_no_inflection(self):
-        self.assertEqual(sm.find_sign_changes(lambda r: (r - 1.0) ** 2, 0.0, 2.0), ((), True))
-        roots, agreed = sm.find_sign_changes(lambda r: r - 0.7, 0.0, 2.0)
-        self.assertTrue(agreed)
-        self.assertEqual(len(roots), 1)
-        self.assertAlmostEqual(roots[0], 0.7, places=12)
-        # a zero exactly at the domain's end is not inside it
-        self.assertEqual(sm.find_sign_changes(lambda r: r - 2.0, 0.0, 2.0), ((), True))
+    def test_spheres_and_conics_have_none_in_closed_form(self):
+        for s in (surface("20"), surface("-35", conic="-1"), surface("40", conic="2.5", clear="8"), surface(None)):
+            facts = sm.surface_facts(s, "L1", "CLEAR", 8.0)
+            self.assertEqual((facts.inflections_r_mm, facts.inflection_bounds(), facts.state), ((), (0, 0), EXACT))
 
 
 class SearchTests(unittest.TestCase):
@@ -261,23 +263,23 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(sm.region(5.0, 0.0, 5.0), sm.RIM)
         self.assertEqual(sm.region(2.0, 0.0, 5.0), sm.INTERIOR)
 
-    def test_unresolved_state_is_reported(self):
-        # a sampled extremum that disagrees between resolutions makes the facts UNRESOLVED with a reason
-        original = sm.find_max
-
-        def disagreeing(f, a, b, samples=sm.SAMPLES):
-            found = original(f, a, b, samples)
-            return None if found is None else sm.Found(found.value, found.r, False)
-
-        sm.find_max = disagreeing  # type: ignore[assignment]
-        try:
-            analysis = sm.analyse_surface(INTERIOR_EXAMPLE, "L1", "CLEAR", 18.0)
-        finally:
-            sm.find_max = original  # type: ignore[assignment]
-        self.assertEqual(analysis.facts.state, UNRESOLVED)
-        self.assertEqual(analysis.facts.reason, sm.SAMPLING_DISAGREES)
-        self.assertIn("max_slope_deg", analysis.unresolved)
-        self.assertIn("max_abs_departure_um", analysis.unresolved)
+    def test_a_budget_too_small_to_certify_gives_bounds_not_values(self):
+        # the interior slope maximum cannot be certified tight in two sub-intervals: the facts carry certified
+        # bounds and say BOUNDED, never EXACT
+        analysis = sm.analyse_surface(INTERIOR_EXAMPLE, "L1", "CLEAR", 18.0, budget=2)
+        facts = analysis.facts
+        self.assertEqual(facts.state, BOUNDED)
+        self.assertEqual(analysis.bounded["max_slope_deg"], sm.NOT_TIGHT)
+        slope = facts.max_slope_deg
+        assert slope.bound is not None
+        r_star = (1 / (60 * 30 * 6.5e-9)) ** 0.25
+        true = slope_deg(r_star / 60 - 6 * 6.5e-9 * r_star ** 5)
+        self.assertLessEqual(slope.value, true + 1e-12)
+        self.assertLessEqual(true, slope.bound)
+        self.assertGreater(slope.bound - slope.value, 1e-9)
+        self.assertEqual(analysis.unresolved, {})
+        # with the default budget the same surface is exact
+        self.assertEqual(sm.surface_facts(INTERIOR_EXAMPLE, "L1", "CLEAR", 18.0).state, EXACT)
 
 
 class DomainAndSupportTests(unittest.TestCase):
@@ -371,6 +373,167 @@ class DomainAndSupportTests(unittest.TestCase):
         self.assertEqual(facts.reason, sm.REFERENCE_BEYOND_HEMISPHERE)
         self.assertIsNone(facts.max_abs_departure_um)
         self.assertIsNone(facts.max_abs_departure_slope_um_per_mm)
+
+
+def _decimal_text(value: Decimal) -> str:
+    return format(value, ".20e")
+
+
+def review_slope_surface() -> lm.LensSurface:
+    """R = 50, k = -1, A4 = -(1/50) / (12 * 19.99^2) over r <= 20: z'' = 0 at r = 19.99, so the slope peaks 0.01 mm
+    inside the rim (14.9242846867 deg), between two samples of every sampling resolution."""
+
+    with localcontext() as context:
+        context.prec = 40
+        a4 = -(Decimal(1) / Decimal(50)) / (Decimal(12) * Decimal("19.99") ** 2)
+    return surface("50", conic="-1", coefficients=(_decimal_text(a4),), clear="20")
+
+
+#: R = 50, k = -1, A4 and A6 such that z'' < 0 only on (12.511, 12.517) mm: a concave band 6 um wide.
+REVIEW_INFLECTION_SURFACE = surface("50", conic="-1", coefficients=("-2.1285630498478514e-05", "2.718467769372143e-08"),
+                                    clear="18")
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    """The two PR #117 review cases: features narrower than every sampling interval."""
+
+    def test_slope_peak_just_inside_the_rim(self):
+        facts = sm.surface_facts(review_slope_surface(), "L1", "CLEAR", 20.0)
+        slope = facts.max_slope_deg
+        self.assertAlmostEqual(slope.value, 14.9242846867, places=9)
+        self.assertAlmostEqual(slope.r_mm, 19.99, places=4)
+        self.assertEqual(slope.region, sm.INTERIOR)
+        rim = sm.analyse_surface(review_slope_surface(), "L1", "CLEAR", 20.0).slope_at_rim_deg
+        self.assertGreater(slope.value - rim, 5e-6)  # the rim value is not the maximum
+        if slope.bound is None:
+            self.assertEqual(facts.state, EXACT)
+        else:
+            self.assertGreaterEqual(slope.bound, 14.9242846867)
+
+    def test_narrow_concave_band_has_two_inflections(self):
+        s = REVIEW_INFLECTION_SURFACE
+        # over the machined domain (r <= 20) the band is narrower than a sampling interval: no sample of a
+        # 257- or 513-point search falls in it
+        for n in (257, 513):
+            self.assertTrue(all(sm.curvature(s, 20.0 * i / (n - 1))[0] > 0 for i in range(n)))
+        self.assertLess(sm.curvature(s, 12.514)[0], 0.0)
+        machined = sm.surface_facts(s, "A1", "MACHINED", 20.0)
+        self.assertEqual(machined.inflection_bounds(), (2, 2))
+        facts = sm.surface_facts(s, "A1", "CLEAR", 18.0)
+        self.assertEqual(facts.inflection_bounds(), (2, 2))
+        self.assertEqual(len(facts.inflections_r_mm), 2)
+        self.assertAlmostEqual(facts.inflections_r_mm[0], 12.511, places=3)
+        self.assertAlmostEqual(facts.inflections_r_mm[1], 12.517, places=3)
+        self.assertEqual(facts.form, "MIXED")
+        assert facts.min_concave_radius_mm is not None
+        self.assertTrue(12.511 < facts.min_concave_radius_mm.r_mm < 12.517)
+
+    def test_the_inflections_fail_a_no_inflection_test_method(self):
+        from os_optics_kit.dfx import dft
+
+        method = {"method_id": "M", "characteristics": ["SURFACE_FORM"], "coverage": "FULL_AREAL",
+                  "envelope": {"inflection_allowed": False}}
+        facts = sm.surface_facts(REVIEW_INFLECTION_SURFACE, "A1", "CLEAR", 18.0)
+        candidate = dft.check_method(method, facts, Decimal(36))
+        self.assertEqual(candidate["checks"][0]["result"], "FAIL")
+        self.assertEqual(candidate["verdict"], "INFEASIBLE")
+
+
+def _numpy_profile(c: float, k: float, coefficients: list[float]):
+    """An independent (NumPy, power-form) evaluation of z, z', z'' for the cross-check."""
+
+    def z(r):
+        s = np.sqrt(1 - (1 + k) * c * c * r * r)
+        out = c * r * r / (1 + s)
+        for j, a in enumerate(coefficients):
+            out = out + a * r ** (4 + 2 * j)
+        return out
+
+    def z1(r):
+        s = np.sqrt(1 - (1 + k) * c * c * r * r)
+        out = c * r / s
+        for j, a in enumerate(coefficients):
+            n = 4 + 2 * j
+            out = out + n * a * r ** (n - 1)
+        return out
+
+    def z2(r):
+        s = np.sqrt(1 - (1 + k) * c * c * r * r)
+        out = c / s ** 3
+        for j, a in enumerate(coefficients):
+            n = 4 + 2 * j
+            out = out + n * (n - 1) * a * r ** (n - 2)
+        return out
+
+    return z, z1, z2
+
+
+class RandomizedCrossCheckTests(unittest.TestCase):
+    """Seeded random conics and even aspheres: every certified maximum brackets a dense brute force (200001 radii,
+    an independent NumPy evaluation) and every reported inflection is a real sign change."""
+
+    def test_certified_facts_bracket_a_dense_search(self):
+        rng = random.Random(81)
+        checked = 0
+        while checked < 24:
+            radius_mm = rng.choice((-1, 1)) * rng.uniform(20.0, 150.0)
+            k = rng.uniform(-3.0, 0.8)
+            c = 1.0 / radius_mm
+            limit = math.inf if 1 + k <= 0 else 1.0 / (abs(c) * math.sqrt(1 + k))
+            domain = rng.uniform(4.0, min(0.85 * abs(radius_mm), 0.9 * limit, 40.0))
+            terms = rng.choice((0, 1, 2, 3))
+            coefficients = [rng.uniform(-1, 1) * 0.2 * abs(c) / domain ** (2 + 2 * j) for j in range(terms)]
+            texts = tuple(repr(a) for a in coefficients)
+            s = surface(repr(radius_mm), conic=repr(k), coefficients=texts, clear=repr(domain))
+            try:
+                analysis = sm.analyse_surface(s, "L1", "CLEAR", domain)
+            except sm.Unsupported:
+                continue
+            checked += 1
+            facts = analysis.facts
+            z, z1, z2 = _numpy_profile(c, k, coefficients)
+            r = np.linspace(0.0, domain, 200001)
+            with self.subTest(radius=radius_mm, k=k, domain=domain, coefficients=coefficients):
+                self.assertNotEqual(facts.state, UNRESOLVED, analysis.unresolved)
+
+                def bracket(extremum, dense: float, scale: float = 1.0) -> None:
+                    upper = extremum.value if extremum.bound is None else extremum.bound
+                    slack = 1e-9 * max(1.0, abs(dense)) * scale
+                    self.assertLessEqual(dense, upper + slack)
+                    self.assertGreaterEqual(extremum.value, dense - slack)
+
+                bracket(facts.max_slope_deg, float(np.degrees(np.arctan(np.abs(z1(r)))).max()))
+                zr = z(np.array([domain]))[0]
+                c_ref = 2 * zr / (domain * domain + zr * zr)
+                reference = c_ref * r * r / (1 + np.sqrt(1 - c_ref * c_ref * r * r))
+                if facts.max_abs_departure_um is not None:
+                    bracket(facts.max_abs_departure_um, float(np.abs(z(r) - reference).max()) * 1000)
+                inner = r[r < domain]
+                if facts.max_abs_departure_slope_um_per_mm is not None:
+                    slope_ref = c_ref * inner / np.sqrt(1 - c_ref * c_ref * inner * inner)
+                    bracket(facts.max_abs_departure_slope_um_per_mm,
+                            float(np.abs(z1(inner) - slope_ref).max()) * 1000)
+                sags = z(r)
+                assert facts.sag_range_mm is not None
+                upper = facts.sag_range_mm if facts.sag_range_bound_mm is None else facts.sag_range_bound_mm
+                self.assertLessEqual(float(sags.max() - sags.min()), upper + 1e-12)
+                # curvature: the smallest convex radius is no larger than any sampled convex radius
+                kappa_t = z2(r) / (1 + z1(r) ** 2) ** 1.5
+                if facts.min_convex_radius_mm is not None:
+                    lower = facts.min_convex_radius_mm.bound or facts.min_convex_radius_mm.value
+                    positive = kappa_t[kappa_t > 0]
+                    if positive.size:
+                        self.assertLessEqual(lower, 1 / positive.max() * (1 + 1e-9))
+                # inflections: each is a real sign change; the grid sees no more than the certified upper bound
+                low, high = facts.inflection_bounds()
+                signs = np.sign(z2(r))
+                grid_changes = int(np.count_nonzero(signs[1:] * signs[:-1] < 0))
+                self.assertTrue(high is None or grid_changes <= high)
+                for root in facts.inflections_r_mm:
+                    delta = 1e-6 * domain
+                    left, right = z2(np.array([root - delta, root + delta]))
+                    self.assertLess(left * right, 0.0, (root, left, right))
+        self.assertEqual(checked, 24)
 
 
 if __name__ == "__main__":

@@ -18,11 +18,14 @@ capability profile whose ``characteristics`` include ``SURFACE_FORM`` is checked
                                     (planes and spheres: 0)
 ``max_departure_slope_um_per_mm``   largest |radial derivative of that departure| <= value (planes, spheres: 0)
 ``inflection_allowed``              ``false``: no inflection inside the test domain
-``max_sag_mm``                      |sag at the test-domain rim| <= value
+``max_sag_mm``                      largest minus smallest sag over the test domain <= value
 ==================================  ======================================================================
 
-A predicate is PASS, FAIL or UNKNOWN (a fact the surface model could not resolve, or a key named in ``requires`` that
-the envelope does not state). A method is FEASIBLE when every predicate passes, INFEASIBLE when one fails, else
+A predicate is PASS, FAIL or UNKNOWN (a fact the surface model could not resolve, a limit between a fact's attained
+value and its certified bound, or a key named in ``requires`` that the envelope does not state). The shape facts are
+certified (``surface_metrics``): a bounded fact passes only when its conservative bound does, an inflection count
+fails when its proven part exceeds 0 and passes only when its upper bound is 0, a form passes only when the sign of
+the curvature was decided. A method is FEASIBLE when every predicate passes, INFEASIBLE when one fails, else
 UNDETERMINED. A key the envelope does not state and ``requires`` does not name is not checked.
 
 Geometric feasibility is kept apart from accuracy: the counts say how many methods can measure the surface; the
@@ -94,10 +97,10 @@ METRICS: tuple[MetricDef, ...] = (
 
 #: A shape-fact function with ``surface_metrics.surface_facts``'s signature (tests pass hand-made facts).
 FactsFunction = Callable[[lm.LensSurface, str, str, Decimal], SurfaceFacts]
-#: The ``SurfaceFacts`` fields computed by sampling and refinement (unknown when the facts are UNRESOLVED and no
-#: finer per-field statement is available).
-SAMPLED_FIELDS = frozenset({"max_slope_deg", "min_concave_radius_mm", "min_convex_radius_mm", "max_abs_departure_um",
-                            "max_abs_departure_slope_um_per_mm", "inflections_r_mm"})
+#: The computed ``SurfaceFacts`` fields (unknown when the facts are UNRESOLVED and no finer per-field statement is
+#: available).
+COMPUTED_FIELDS = frozenset({"max_slope_deg", "min_concave_radius_mm", "min_convex_radius_mm", "max_abs_departure_um",
+                             "max_abs_departure_slope_um_per_mm", "inflections_r_mm", "sag_range_mm"})
 
 
 # --------------------------------------------------------------------------------------------- predicates
@@ -135,8 +138,9 @@ def _check(predicate: str, required: Any, actual: Any, result: str, note: str | 
 
 
 def _at_most(predicate: str, limit: Decimal, actual: Extremum | Decimal | float | None,
-             note: str | None = None) -> dict[str, Any]:
-    """``actual <= limit``; an ``Extremum`` with a conservative ``bound`` passes only when the bound does."""
+             note: str | None = None, bound_of: float | None = None) -> dict[str, Any]:
+    """``actual <= limit``; an ``Extremum`` with a conservative ``bound`` (or a number with ``bound_of``) passes only
+    when the bound does."""
 
     required = f"<= {number_text(limit)}"
     if actual is None:
@@ -149,8 +153,8 @@ def _at_most(predicate: str, limit: Decimal, actual: Extremum | Decimal | float 
             shown["bound"] = _text(actual.bound)
     else:
         value = Fraction(to_decimal(actual))
-        bound = None
-        shown = _text(actual)
+        bound = None if bound_of is None else Fraction(to_decimal(bound_of))
+        shown = _text(actual) if bound is None else {"value": _text(actual), "bound": _text(bound_of)}
     if value > Fraction(limit):
         return _check(predicate, required, shown, FAIL, note)
     if bound is not None and bound > Fraction(limit):
@@ -167,7 +171,7 @@ def _at_least(predicate: str, limit: Decimal, actual: Decimal | None, note: str 
 
 
 def _form_convex(facts: SurfaceFacts) -> bool | None:
-    return {"CONVEX": True, "CONCAVE": False, "PLANO": False}.get(facts.form)
+    return None if facts.form is None else {"CONVEX": True, "CONCAVE": False, "PLANO": False}.get(facts.form)
 
 
 def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_mm: Decimal, *,
@@ -179,8 +183,9 @@ def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_m
     ``facts``: the surface's shape facts over the test domain. ``vertex_radius_mm``: |R_vertex| exactly (default: from
     ``facts.vertex_radius_mm``; ``None`` with ``radius_known`` true or a PLANE shape: no radius, infinite).
     ``convex``: whether the surface is convex at its vertex seen from the air (default: from ``facts.form``).
-    ``unresolved``: the ``SurfaceFacts`` fields the surface model could not resolve (default: every sampled field
-    when ``facts.state`` is not EXACT); a predicate on such a field is UNKNOWN."""
+    ``unresolved``: the ``SurfaceFacts`` fields the surface model could not resolve (default: every computed field
+    when ``facts.state`` is UNRESOLVED); a predicate on such a field is UNKNOWN. A bounded fact (its certified bound,
+    ``inflection_count``, ``sag_range_bound_mm``) is checked on its conservative side."""
 
     envelope = method.get("envelope") or {}
     requires = set(_tokens(envelope.get("requires")))
@@ -190,7 +195,7 @@ def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_m
         convex = _form_convex(facts)
     flat_reference = facts.shape in ("PLANE", "SPHERE")
     if unresolved is None:
-        unresolved = () if facts.state == EXACT else SAMPLED_FIELDS
+        unresolved = () if facts.state in (EXACT, BOUNDED) else COMPUTED_FIELDS
     open_fields = set(unresolved)
     checks: list[dict[str, Any]] = []
     for key in ENVELOPE_KEYS:
@@ -203,23 +208,32 @@ def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_m
         if key in ("shapes", "forms"):
             allowed = _tokens(value)
             actual = facts.shape if key == "shapes" else facts.form
-            if key == "forms" and open_fields & {"min_concave_radius_mm", "min_convex_radius_mm"}:
+            if key == "forms" and (actual is None or open_fields & {"min_concave_radius_mm", "min_convex_radius_mm"}):
                 checks.append(_check(key, allowed, actual, UNKNOWN, "the surface model did not resolve the sign of "
                                      "the local curvature everywhere"))
             else:
                 checks.append(_check(key, allowed, actual, PASS if actual in allowed else FAIL))
             continue
         if key == "inflection_allowed":
-            count = 0 if flat_reference else (None if "inflections_r_mm" in open_fields
-                                              else len(facts.inflections_r_mm))
+            bounds: tuple[int, int | None] | None = (0, 0) if flat_reference else (
+                None if "inflections_r_mm" in open_fields else facts.inflection_bounds())
+            count: Any = None if bounds is None else (bounds[0] if bounds[0] == bounds[1] else
+                                                      {"value": bounds[0], "lower": bounds[0], "upper": bounds[1]})
             if value is True:
                 checks.append(_check(key, True, count, PASS))
-            elif count is None:
+            elif bounds is None:
                 checks.append(_check(key, False, None, UNKNOWN, "the surface model did not resolve inflections"))
             else:
-                note = None if not count else "inflections at r = " + ", ".join(
+                note = None if not facts.inflections_r_mm or flat_reference else "inflections at r = " + ", ".join(
                     _text(r) or "" for r in facts.inflections_r_mm) + " mm"
-                checks.append(_check(key, False, count, PASS if count == 0 else FAIL, note))
+                if bounds[0] > 0:
+                    result = FAIL
+                elif bounds[1] == 0:
+                    result = PASS
+                else:
+                    result = UNKNOWN
+                    note = "an inflection could not be ruled out" + (f"; {note}" if note else "")
+                checks.append(_check(key, False, count, result, note))
             continue
         limit = _limit(value)
         if limit is None:
@@ -258,7 +272,8 @@ def check_method(method: Mapping[str, Any], facts: SurfaceFacts, test_diameter_m
                 field = "max_abs_departure_um" if key == "max_departure_um" else "max_abs_departure_slope_um_per_mm"
                 checks.append(_at_most(key, limit, None if field in open_fields else getattr(facts, field)))
         elif key == "max_sag_mm":
-            checks.append(_at_most(key, limit, facts.sag_range_mm))
+            checks.append(_at_most(key, limit, None if "sag_range_mm" in open_fields else facts.sag_range_mm,
+                                   bound_of=facts.sag_range_bound_mm))
     results = {c["result"] for c in checks}
     verdict = INFEASIBLE if FAIL in results else (UNDETERMINED if UNKNOWN in results else FEASIBLE)
     return {"method_id": method.get("method_id"), "title": method.get("title"), "verdict": verdict,
@@ -430,7 +445,8 @@ def _surface_measurements(part: lm.LensPart, surface: lm.LensSurface, req: rq.Su
     except surface_metrics.Unsupported as exc:
         return all_three(OUT_OF_MODEL_SCOPE, exc.code, f"The shape of {subject.subject_id} is outside the surface "
                          f"model of the test-method check: {exc.message}")
-    context["surface_form"] = facts.form
+    if facts.form is not None:
+        context["surface_form"] = facts.form
     context.setdefault("surface_shape", facts.shape)
     details["facts"] = {"state": facts.state, "reason": facts.reason, "shape": facts.shape, "form": facts.form,
                         "unresolved": sorted(unresolved) if unresolved is not None else None,

@@ -5,18 +5,21 @@ elements, and the interior-extremum example read from a real Project."""
 from __future__ import annotations
 
 from decimal import Decimal
+from fractions import Fraction
 import json
 import math
 import unittest
+from unittest.mock import patch
 
 from tests import lens_export_fixtures as fx
 from tests.workflow_fixtures import TempDir, requires_engine
 
 from os_optics_kit.cad import lens_model as lm
-from os_optics_kit.dfx import dfm
+from os_optics_kit.dfx import dfm, evaluate
+from os_optics_kit.dfx import surface_metrics as sm
 from os_optics_kit.dfx.model import (
-    EXACT, LENS_ELEMENT, MEASUREMENT_STATES, MISSING_INPUT, NOT_APPLICABLE, OUT_OF_MODEL_SCOPE, SCOPE_ATTRIBUTES,
-    SURFACE, Measurement,
+    BOUNDED, EXACT, LENS_ELEMENT, MEASUREMENT_STATES, MISSING_INPUT, NOT_APPLICABLE, OUT_OF_MODEL_SCOPE,
+    SCOPE_ATTRIBUTES, SURFACE, Measurement,
 )
 
 ELEMENT_METRICS = {m.metric_id for m in dfm.METRICS if m.subject == LENS_ELEMENT}
@@ -220,6 +223,81 @@ class PureTests(unittest.TestCase):
 
 
 @requires_engine
+class CertifiedSurfaceFactTests(unittest.TestCase):
+    """The surface-domain rows follow the certification of the facts: an exact fact is EXACT, a bounded one BOUNDED
+    with its certified interval, and a rule decides only when the whole interval is on one side of its limit."""
+
+    @staticmethod
+    def interior_part() -> lm.LensPart:
+        front = lens_surface("S1", lm.FRONT, 0.0, "60", conic="-1", coefficients=("0", "-0.0000000065"),
+                             clear=round_outline("18"))
+        back = lens_surface("S2", lm.BACK, 6.0, clear=round_outline("18"))
+        return part(front, back, round_outline("20"), "6", "A1")
+
+    def test_a_bound_that_is_not_tight_is_a_bounded_row(self):
+        original = sm.analyse_surface
+
+        def starved(*args, **kwargs):
+            return original(*args, **{**kwargs, "budget": 2})
+
+        with patch.object(sm, "analyse_surface", starved):
+            keys = by_key(dfm.measure([self.interior_part()], []))
+        slope = keys[("max_slope_deg", "A1/S1@CLEAR")]
+        self.assertEqual((slope.state, slope.reason), (BOUNDED, sm.NOT_TIGHT))
+        assert slope.lower is not None and slope.upper is not None and slope.value is not None
+        r_star = (1 / (60 * 30 * 6.5e-9)) ** 0.25
+        true = math.degrees(math.atan(r_star / 60 - 6 * 6.5e-9 * r_star ** 5))
+        self.assertLessEqual(slope.lower, slope.value)
+        self.assertLessEqual(Fraction(slope.lower), Fraction(true))
+        self.assertLessEqual(Fraction(true), Fraction(slope.upper))
+        # a limit inside the interval is not decided; one outside it is
+        inside = Fraction(slope.lower + slope.upper) / 2
+        self.assertIsNone(evaluate.compare("<=", slope.lower, slope.upper, inside))
+        self.assertTrue(evaluate.compare("<=", slope.lower, slope.upper, Fraction(slope.upper) + 1))
+        # with the default budget the same row is exact
+        exact = by_key(dfm.measure([self.interior_part()], []))[("max_slope_deg", "A1/S1@CLEAR")]
+        self.assertEqual(exact.state, EXACT)
+
+    def test_narrow_inflections_are_counted(self):
+        # the review case: a concave band 6 um wide at r = 12.514 mm that no sampling interval resolves
+        front = lens_surface("S1", lm.FRONT, 0.0, "50", conic="-1",
+                             coefficients=("-2.1285630498478514e-05", "2.718467769372143e-08"),
+                             clear=round_outline("18"))
+        back = lens_surface("S2", lm.BACK, 15.0, clear=round_outline("18"))
+        keys = by_key(dfm.measure([part(front, back, round_outline("20"), "15", "A1")], []))
+        for domain in ("CLEAR", "MACHINED"):
+            count = keys[("inflection_count", f"A1/S1@{domain}")]
+            self.assertEqual((count.state, count.value), (EXACT, Decimal(2)))
+            self.assertEqual(count.location["r_mm"], ["12.511", "12.517"])
+            self.assertEqual(count.context["surface_form"], "MIXED")
+            concave = keys[("min_concave_radius_mm", f"A1/S1@{domain}")]
+            self.assertEqual(concave.state, EXACT)
+            self.assertEqual(concave.location["region"], "INTERIOR")
+
+    def test_an_undecided_inflection_count_is_bounded(self):
+        exact = sm.analyse_surface(self.interior_part().front, "A1", "CLEAR", 18).facts
+        undecided = sm.SurfaceFacts(**{**exact.__dict__, "inflections_r_mm": (), "inflection_count": (0, None),
+                                       "state": BOUNDED})
+        original = sm.analyse_surface
+
+        def patched(surface, element_id, domain, radius, **kwargs):
+            analysis = original(surface, element_id, domain, radius, **kwargs)
+            if surface.surface_id != "S1":
+                return analysis
+            return sm.SurfaceAnalysis(undecided, analysis.unresolved, analysis.concave_kind, analysis.convex_kind,
+                                      analysis.slope_at_rim_deg, analysis.reference_curvature,
+                                      {"inflections_r_mm": sm.INFLECTION_UNDECIDED}, ((17.0, 17.2),))
+
+        with patch.object(sm, "analyse_surface", patched):
+            keys = by_key(dfm.measure([self.interior_part()], []))
+        count = keys[("inflection_count", "A1/S1@CLEAR")]
+        self.assertEqual((count.state, count.value, count.lower, count.upper, count.reason),
+                         (BOUNDED, Decimal(0), Decimal(0), None, sm.INFLECTION_UNDECIDED))
+        self.assertEqual(count.details["undecided_r_mm"], [["17", "17.2"]])
+        self.assertIsNone(evaluate.compare("<=", count.lower, count.upper, Fraction(0)))
+        self.assertFalse(evaluate.compare("<=", Decimal(1), None, Fraction(0)))
+
+
 class EngineProjectTests(unittest.TestCase):
     """Real Projects through ``read_selection(..., all_lenses=True)``."""
 

@@ -406,6 +406,40 @@ class EngineRun(unittest.TestCase):
 
 
 @requires_engine
+class EngineNarrowInflections(unittest.TestCase):
+    """The PR #117 review case through the CLI: the example Project with S1 a paraboloid-based asphere whose
+    tangential curvature is negative only on (12.511, 12.517) mm. Its two inflections are counted, so the inflection
+    rule is not PASS and a test method that allows no inflection is infeasible."""
+
+    def test_inflections_narrower_than_any_sampling_interval(self) -> None:
+        document = json.loads((ROOT / "docs" / "examples" / "dfx" / "project.json").read_text(encoding="utf-8"))
+        s1, s2 = document["optical_models"][0]["model"]["surfaces"]
+        s1.update(radius_mm="50", conic="-1",
+                  aspheric_coefficients=["-2.1285630498478514e-05", "2.718467769372143e-08"])
+        s2["vertex_z_mm"] = "15"
+        with TempDir() as tmp:
+            project = fx.write_json(tmp / "project.json", document)
+            code, out, err = invoke(dfx_tool.main, ["check", str(project), "--family", "dfm,dft", "--out",
+                                                    str(tmp / "dfx")])
+            self.assertEqual(code, 0, err)
+            rows = json.loads((tmp / "dfx" / "dfx.json").read_text(encoding="utf-8"))["rows"]
+        inflection = [r for r in rows
+                      if r["rule_id"] == "FAB.INFLECTION.MAX" and r["subject"]["id"] == "A1/S1@MACHINED"]
+        self.assertEqual(len(inflection), 1)
+        self.assertEqual((inflection[0]["metric"]["state"], inflection[0]["metric"]["value"]), ("EXACT", "2"))
+        self.assertNotEqual(inflection[0]["outcome"], "PASS")
+        candidates = next(r for r in rows if r["rule_id"] == "DFT.FORM_METHOD.ANY"
+                          and r["subject"]["id"] == "A1/S1@CLEAR")["details"]["candidates"]
+        no_inflection = [c for c in candidates for check in c["checks"]
+                         if check["predicate"] == "inflection_allowed" and check["required"] is False]
+        self.assertTrue(no_inflection)
+        for candidate in no_inflection:
+            check = next(c for c in candidate["checks"] if c["predicate"] == "inflection_allowed")
+            self.assertEqual((check["result"], check["actual"]), ("FAIL", 2))
+            self.assertEqual(candidate["verdict"], "INFEASIBLE")
+
+
+@requires_engine
 class EngineSavedRun(unittest.TestCase):
     """``dfx check`` of a saved run directory: its own Project (CURRENT), or ``--project P`` (P is checked, the run's
     freshness against P recorded)."""

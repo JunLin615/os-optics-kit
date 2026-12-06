@@ -11,23 +11,38 @@ term raises ``Unsupported``, as does a domain the profile is not defined over (`
 
 Derivatives are analytic. With ``N1 = c r + s P'(r)`` and ``N2 = c + s^3 P''(r)`` (``P`` the polynomial part)::
 
-    z'  = N1 / s,    z'' = N2 / s^3
+    z'  = N1 / s = c r / s + P'(r),    z'' = N2 / s^3
     slope angle     atan|z'| = atan2(|N1|, s)                         (finite at a vertical tangent, s = 0)
-    tangential      kappa_t = N2 / (s^2 + N1^2)^(3/2)
-    sagittal        kappa_s = (c + s P'(r) / r) / sqrt(s^2 + N1^2)    (P'(r) / r a polynomial: defined at r = 0)
+    tangential      kappa_t = N2 / W^(3/2)
+    sagittal        kappa_s = (c + s P'(r) / r) / W^(1/2)              (P'(r) / r a polynomial: defined at r = 0)
+    W = s^2 + N1^2 = 1 - k c^2 r^2 + s P'(r) (2 c r + s P'(r))
 
 A curvature is reported convex-positive: multiplied by the material side (+1 for the element's front surface, whose
 glass lies on +Z, -1 for its back surface), so a positive value has its centre of curvature inside the glass. The
 local radius is its reciprocal.
 
-Extrema (``find_max`` / ``find_min``) are found by sampling the domain at ``SAMPLES`` equally spaced points (both ends
-included), refining every sampled local extremum by golden-section search inside its two neighbouring intervals, and
-repeating the whole search at ``2 * SAMPLES - 1`` points: the two results must agree (value within ``VALUE_RTOL``
-relative, location within ``LOCATION_RTOL`` of the domain, or the same value at both places: a tie or a plateau),
-else the quantity is unresolved. A plateau (a flat-held annulus) is reported at its start, the smallest r.
-Inflections (``find_sign_changes``) are the sign changes of ``N2`` between samples, refined by bisection; the two
-resolutions must find the same set. A feature narrower than one sampling interval that both resolutions miss is not
-seen; one that only the finer resolution sees makes the quantity unresolved, never a silent value.
+**Method: certified, not sampled.** Every function above is written once and evaluated three ways (``interval``):
+at a float (a point value), on an interval (an enclosure of its range, rounded outward) and on a derivative jet (an
+enclosure of its range and derivative). The surface's decimal radius, conic constant and coefficients are enclosed
+exactly (``Interval.from_text``); the domain radius and the reference sphere's curvature are the binary floats the
+facts state.
+
+* A largest value (slope, curvature, departure, departure slope, sag) is seeded by a sampled search (``SAMPLES``
+  equally spaced radii, every sampled local maximum refined by golden-section search; a plateau is located where it
+  starts) and then certified by branch and bound (``interval.certified_max``): the attained value is a real point
+  evaluation, the bound is an upper bound no value over the domain exceeds. When the two agree within the tolerance
+  (``interval.RTOL`` of the value, or the rounding noise of evaluating the function if larger) the fact is exact;
+  otherwise it carries the certified bound (``Extremum.bound``; ``SurfaceFacts.sag_range_bound_mm``) and
+  ``SurfaceAnalysis.bounded`` names it (``NOT_TIGHT``: the budget ran out first). A smallest value is the largest of
+  its negative.
+* Inflections are the certified sign changes of ``N2`` inside ``(0, R)`` (``interval.sign_changes``): each reported
+  radius holds exactly one sign change, and ``SurfaceFacts.inflection_count`` bounds the number when a sub-interval
+  could not be decided (``INFLECTION_UNDECIDED``). Planes, spheres and conics have ``N2 = c``: no inflection.
+* A surface is concave (convex) somewhere when the certified largest concave (convex) curvature exceeds
+  ``CURVATURE_ZERO`` at a point, nowhere when its bound does not; otherwise the sign is undecided, the radius field
+  is unresolved (``CURVATURE_SIGN_UNDECIDED``) and the form is ``None``.
+* ``UNRESOLVED`` is kept for a quantity that is not finite (``NON_FINITE_DERIVATIVE``: a vertical tangent) or not
+  defined (``REFERENCE_BEYOND_HEMISPHERE``).
 """
 
 from __future__ import annotations
@@ -37,16 +52,19 @@ from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
+from typing import Any
 
 from ..cad.lens_model import CIRCLE, DOMAIN_MARGIN, FRONT, LensPart, LensSurface, Outline
-from .model import EXACT, UNRESOLVED, Extremum, SurfaceFacts
+from . import interval as iv
+from .interval import Interval
+from .model import BOUNDED, EXACT, UNRESOLVED, Extremum, SurfaceFacts
 
-#: Sampling points of the first resolution (the second uses ``2 * SAMPLES - 1``, every first-resolution point and
-#: the midpoints between them).
+#: Sampling points of the seed search of a certified extremum (and the first resolution of ``find_max``, whose second
+#: uses ``2 * SAMPLES - 1``, every first-resolution point and the midpoints between them).
 SAMPLES = 257
 #: Golden-section and bisection stop when the bracket is narrower than this fraction of the domain.
 REFINE_RTOL = 1e-13
-#: Two resolutions agree on an extremum's value within this relative difference.
+#: ``find_max``: two resolutions agree on an extremum's value within this relative difference.
 VALUE_RTOL = 1e-9
 #: ... and on its location within this fraction of the domain (unless the values tie).
 LOCATION_RTOL = 1e-6
@@ -54,6 +72,8 @@ LOCATION_RTOL = 1e-6
 FLAT_RTOL = 1e-12
 #: A curvature (1/mm) at or below this magnitude counts as zero (a radius beyond 10^12 mm) for the surface form.
 CURVATURE_ZERO = 1e-12
+#: Sub-intervals one certified extremum or sign-change search may evaluate (``interval.BUDGET``).
+BUDGET = iv.BUDGET
 
 #: ``SurfaceFacts.region`` values.
 VERTEX = "VERTEX"
@@ -63,14 +83,22 @@ RIM = "RIM"
 TANGENTIAL = "TANGENTIAL"
 SAGITTAL = "SAGITTAL"
 #: Reason codes of an unresolved quantity.
-SAMPLING_DISAGREES = "SAMPLING_DISAGREES"
+SAMPLING_DISAGREES = "SAMPLING_DISAGREES"  # ``find_max`` (the DFM thickness search): two resolutions disagree
 NON_FINITE_DERIVATIVE = "NON_FINITE_DERIVATIVE"
 #: The vertex-and-rim reference sphere would pass its hemisphere (``|z(R)| > R``): no departure is defined.
 REFERENCE_BEYOND_HEMISPHERE = "REFERENCE_BEYOND_HEMISPHERE"
+#: Whether the surface is concave (convex) somewhere is not decided: its curvature bound straddles zero.
+CURVATURE_SIGN_UNDECIDED = "CURVATURE_SIGN_UNDECIDED"
+#: Reason codes of a bounded quantity: the certified bound is not tight to rounding level within the budget ...
+NOT_TIGHT = "NOT_TIGHT"
+#: ... or a sub-interval may hold a sign change of the tangential curvature that could not be decided.
+INFLECTION_UNDECIDED = "INFLECTION_UNDECIDED"
 
-METHOD = (f"analytic first and second derivatives; extrema from {SAMPLES} and {2 * SAMPLES - 1} equally spaced samples "
-          "with every sampled local extremum refined by golden-section search, the two resolutions required to agree; "
-          "inflections from sign changes of the tangential curvature refined by bisection")
+METHOD = (f"analytic derivatives evaluated in outward-rounded interval arithmetic; every extremum seeded by {SAMPLES} "
+          "equally spaced samples refined by golden-section search and certified by branch and bound (interval and "
+          "mean-value enclosures, monotonicity tests): exact when the certified bound meets the attained value to "
+          "rounding level, else bounded; inflections are certified sign changes of the tangential curvature "
+          "(enclosures of it and its derivative), their number an interval when one cannot be decided")
 
 
 class Unsupported(Exception):
@@ -158,88 +186,159 @@ def machined_radius_mm(part: LensPart, surface: LensSurface) -> Decimal:
 
 # --------------------------------------------------------------------------------------------- the profile
 
+@dataclass(frozen=True)
+class _Constants:
+    """The profile's constants as floats (point evaluation) or ``Interval`` records (enclosures): ``c``, ``q = (1 + k)
+    c^2``, ``kc2 = k c^2`` and the coefficients of ``H0``, ``H1``, ``H2`` in ``u = r^2`` (``P = u^2 H0``,
+    ``P' = r u H1``, ``P'' = u H2``)."""
+
+    c: Any
+    q: Any
+    kc2: Any
+    h0: tuple[Any, ...]
+    h1: tuple[Any, ...]
+    h2: tuple[Any, ...]
+
+
+def _horner(coefficients: tuple[Any, ...], u: Any) -> Any:
+    h = coefficients[-1]
+    for a in reversed(coefficients[:-1]):
+        h = h * u + a
+    return h
+
+
 class _Profile:
-    """The analytic profile of a supported surface and its derivatives (see the module docstring)."""
+    """The analytic profile of a supported surface and its derivatives (see the module docstring). Every method takes
+    a float (a point value), an ``Interval`` or an ``interval.Jet`` (an enclosure)."""
 
     def __init__(self, surface: LensSurface) -> None:
         self.surface = surface
         self.c = surface.curvature
         self.k = surface.conic
         self.side = material_side(surface)
-        # (exponent n, coefficient) of the polynomial part, A4 r^4 first
-        self.terms = tuple((4 + 2 * j, a) for j, a in enumerate(surface.coefficients) if a != 0.0)
+        texts = list(surface.coefficients_text)
+        while texts and Decimal(texts[-1]) == 0:
+            texts.pop()
+        self.polynomial = bool(texts)
+        floats = [float(a) for a in texts]
+        exponents = [4 + 2 * j for j in range(len(texts))]
+        c, k = self.c, self.k
+        self.point = _Constants(c, (1.0 + k) * c * c, k * c * c, tuple(floats),
+                                tuple(n * a for n, a in zip(exponents, floats)),
+                                tuple(n * (n - 1) * a for n, a in zip(exponents, floats)))
+        ci = iv.ZERO if surface.radius_text is None else 1.0 / Interval.from_text(surface.radius_text)
+        ki = iv.ZERO if surface.conic_text is None else Interval.from_text(surface.conic_text)
+        c2 = ci ** 2
+        exact = [Interval.from_text(a) for a in texts]
+        self.enclosure = _Constants(ci, (1.0 + ki) * c2, ki * c2, tuple(exact),
+                                    tuple(a * n for n, a in zip(exponents, exact)),
+                                    tuple(a * (n * (n - 1)) for n, a in zip(exponents, exact)))
 
-    def s(self, r: float) -> float:
-        root = 1.0 - (1.0 + self.k) * self.c * self.c * r * r
-        if root < 0.0:
-            if root < -DOMAIN_MARGIN:
-                raise ValueError("outside the profile's domain")
-            root = 0.0
-        return math.sqrt(root)
+    def _at(self, r: Any) -> _Constants:
+        return self.point if isinstance(r, (float, int)) else self.enclosure
 
     def defined_to(self, radius: float) -> bool:
         return 1.0 - (1.0 + self.k) * self.c * self.c * radius * radius >= -DOMAIN_MARGIN
 
-    def p1(self, r: float) -> float:
-        return sum(n * a * r ** (n - 1) for n, a in self.terms)
+    def _s(self, k: _Constants, u: Any) -> tuple[Any, Any]:
+        """``(s^2, s)`` at ``u = r^2``."""
 
-    def p1_over_r(self, r: float) -> float:
-        return sum(n * a * r ** (n - 2) for n, a in self.terms)
+        root = 1.0 - k.q * u
+        return root, iv.sqrt(root, DOMAIN_MARGIN)
 
-    def p2(self, r: float) -> float:
-        return sum(n * (n - 1) * a * r ** (n - 2) for n, a in self.terms)
-
-    def sag(self, r: float) -> float:
-        z = self.surface.profile_sag(r)
-        if z is None:
-            raise ValueError("outside the profile's domain")
+    def sag(self, r: Any) -> Any:
+        k = self._at(r)
+        u = r * r
+        _, s = self._s(k, u)
+        z = k.c * u / (1.0 + s)
+        if self.polynomial:
+            z = z + u * u * _horner(k.h0, u)
         return z
 
-    def parts(self, r: float) -> tuple[float, float, float]:
-        """``(s, N1, N2)`` at ``r``."""
+    def _n1(self, k: _Constants, r: Any, u: Any, s: Any) -> tuple[Any, Any]:
+        """``(N1, P')``."""
 
-        s = self.s(r)
-        return s, self.c * r + s * self.p1(r), self.c + s ** 3 * self.p2(r)
+        if not self.polynomial:
+            return k.c * r, 0.0
+        p1 = r * u * _horner(k.h1, u)
+        return k.c * r + s * p1, p1
 
-    def slope(self, r: float) -> float:
-        s, n1, _ = self.parts(r)
-        return n1 / s if s > 0.0 else math.copysign(math.inf, n1)
+    def slope(self, r: Any) -> Any:
+        """``dz/dr`` (a signed infinity at a vertical tangent, for a float)."""
 
-    def slope_deg(self, r: float) -> float:
-        s, n1, _ = self.parts(r)
-        return math.degrees(math.atan2(abs(n1), s))
+        k = self._at(r)
+        u = r * r
+        _, s = self._s(k, u)
+        z1 = iv.quotient(k.c * r, s)
+        if self.polynomial:
+            z1 = z1 + r * u * _horner(k.h1, u)
+        return z1
 
-    def tangential(self, r: float) -> float:
+    def slope_deg(self, r: Any) -> Any:
+        """The angle between the surface normal and the axis, ``atan2(|N1|, s)`` in degrees."""
+
+        k = self._at(r)
+        u = r * r
+        _, s = self._s(k, u)
+        n1, _ = self._n1(k, r, u, s)
+        return iv.degrees(iv.atan2(iv.fabs(n1), s))
+
+    def _w(self, k: _Constants, r: Any, u: Any, s: Any) -> Any:
+        w = 1.0 - k.kc2 * u
+        if self.polynomial:
+            p1 = r * u * _horner(k.h1, u)
+            w = w + s * p1 * (2.0 * k.c * r + s * p1)
+        return w
+
+    def n2(self, r: Any) -> Any:
+        """``N2 = c + s^3 P''``: the sign of the tangential curvature (before the material side)."""
+
+        k = self._at(r)
+        if not self.polynomial:
+            return k.c
+        u = r * r
+        root, s = self._s(k, u)
+        return k.c + root * s * (u * _horner(k.h2, u))
+
+    def tangential(self, r: Any) -> Any:
         """Convex-positive tangential curvature (1/mm)."""
 
-        s, n1, n2 = self.parts(r)
-        return self.side * n2 / (s * s + n1 * n1) ** 1.5
+        k = self._at(r)
+        u = r * r
+        root, s = self._s(k, u)
+        w = self._w(k, r, u, s)
+        n2 = k.c if not self.polynomial else k.c + root * s * (u * _horner(k.h2, u))
+        return self.side * n2 / (w * iv.sqrt(w))
 
-    def sagittal(self, r: float) -> float:
+    def sagittal(self, r: Any) -> Any:
         """Convex-positive sagittal curvature (1/mm); at r = 0 the vertex curvature."""
 
-        s, n1, _ = self.parts(r)
-        return self.side * (self.c + s * self.p1_over_r(r)) / math.sqrt(s * s + n1 * n1)
-
-    def n2(self, r: float) -> float:
-        return self.parts(r)[2]
+        k = self._at(r)
+        u = r * r
+        _, s = self._s(k, u)
+        w = self._w(k, r, u, s)
+        top = k.c if not self.polynomial else k.c + s * (u * _horner(k.h1, u))
+        return self.side * top / iv.sqrt(w)
 
 
 class _Reference:
-    """The sphere through the vertex and the profile point ``(R, z(R))``: curvature ``2 z / (R^2 + z^2)`` (zero, a
-    plane, when the rim sag is zero)."""
+    """The sphere through the vertex and the profile point ``(R, z(R))``: curvature ``c = 2 z / (R^2 + z^2)`` (zero, a
+    plane, when the rim sag is zero), the binary float that defines the reference."""
 
     def __init__(self, radius: float, sag_at_rim: float) -> None:
         self.c = 2.0 * sag_at_rim / (radius * radius + sag_at_rim * sag_at_rim)
+        self._c2_point = self.c * self.c
+        self._c2 = Interval(self.c) ** 2
 
-    def z(self, r: float) -> float:
-        c = self.c
-        return c * r * r / (1.0 + math.sqrt(max(0.0, 1.0 - c * c * r * r)))
+    def _root(self, r: Any) -> Any:
+        c2 = self._c2_point if isinstance(r, (float, int)) else self._c2
+        return 1.0 - c2 * (r * r)
 
-    def slope(self, r: float) -> float:
-        c = self.c
-        root = 1.0 - c * c * r * r
-        return c * r / math.sqrt(root) if root > 0.0 else math.copysign(math.inf, c)
+    def z(self, r: Any) -> Any:
+        return self.c * (r * r) / (1.0 + iv.sqrt(self._root(r), DOMAIN_MARGIN))
+
+    def slope(self, r: Any) -> Any:
+        return iv.quotient(self.c * r, iv.sqrt(self._root(r), DOMAIN_MARGIN))
 
 
 # --------------------------------------------------------------------------------------------- numerical search
@@ -247,7 +346,8 @@ class _Reference:
 @dataclass(frozen=True)
 class Found:
     """An extremum found by ``find_max`` / ``find_min``: its ``value`` and location ``r`` (the finer resolution's),
-    and whether the two sampling resolutions ``agreed``."""
+    and whether the two sampling resolutions ``agreed``. The surface facts no longer use this sampled search (they
+    are certified); the DFM thickness search does."""
 
     value: float
     r: float
@@ -351,46 +451,6 @@ def find_min(f: Callable[[float], float], a: float, b: float, samples: int = SAM
     return None if found is None else Found(-found.value, found.r, found.agreed)
 
 
-def _sign_changes_once(g: Callable[[float], float], a: float, b: float, n: int) -> list[float]:
-    xs = [a + (b - a) * i / (n - 1) for i in range(n)]
-    xs[-1] = b
-    ys = [g(x) for x in xs]
-    zero = FLAT_RTOL * max(abs(y) for y in ys)
-    signs = [0 if abs(y) <= zero else (1 if y > 0 else -1) for y in ys]
-    tol = REFINE_RTOL * (b - a)
-    roots: list[float] = []
-    previous: int | None = None
-    for i, sign in enumerate(signs):
-        if sign == 0:
-            continue
-        if previous is not None and sign != signs[previous]:
-            lo, hi = xs[previous], xs[i]
-            while hi - lo > tol:
-                mid = 0.5 * (lo + hi)
-                value = g(mid)
-                if value == 0.0:
-                    lo = hi = mid
-                    break
-                if (value > 0) == (signs[previous] > 0):
-                    lo = mid
-                else:
-                    hi = mid
-            roots.append(0.5 * (lo + hi))
-        previous = i
-    return roots
-
-
-def find_sign_changes(g: Callable[[float], float], a: float, b: float,
-                      samples: int = SAMPLES) -> tuple[tuple[float, ...], bool]:
-    """The points inside ``(a, b)`` where ``g`` changes sign (sorted; a zero touched without a sign change is none)
-    and whether the two sampling resolutions found the same set."""
-
-    coarse = _sign_changes_once(g, a, b, samples)
-    fine = _sign_changes_once(g, a, b, 2 * samples - 1)
-    agreed = len(coarse) == len(fine) and all(abs(p - q) <= LOCATION_RTOL * (b - a) for p, q in zip(coarse, fine))
-    return tuple(fine), agreed
-
-
 def region(r: float, a: float, b: float) -> str:
     """``VERTEX`` (r = 0), ``RIM`` (the domain's end) or ``INTERIOR``."""
 
@@ -447,10 +507,15 @@ def curvature(surface: LensSurface, r: float) -> tuple[float, float]:
 
 @dataclass(frozen=True)
 class SurfaceAnalysis:
-    """``SurfaceFacts`` plus what the DFM rows report beside them: ``unresolved`` (fact field -> reason code, for the
-    fields the two resolutions disagree on or that are not finite), the kind (``TANGENTIAL`` / ``SAGITTAL``) of the
-    smallest concave and convex radius, the slope at the domain's rim, and the reference sphere's curvature
-    (``None`` for a plane or sphere)."""
+    """``SurfaceFacts`` plus what the DFM rows report beside them.
+
+    ``unresolved``: fact field -> reason code, for the fields with no usable value (``NON_FINITE_DERIVATIVE``,
+    ``REFERENCE_BEYOND_HEMISPHERE``, ``CURVATURE_SIGN_UNDECIDED``); ``bounded``: fact field -> reason code, for the
+    fields whose value is not exact but carries a certified bound (``NOT_TIGHT``, ``INFLECTION_UNDECIDED``);
+    ``concave_kind`` / ``convex_kind``: the kind (``TANGENTIAL`` / ``SAGITTAL``) of the smallest concave and convex
+    radius; ``slope_at_rim_deg``: the slope at the domain's rim; ``reference_curvature``: the reference sphere's
+    curvature (``None`` for a plane or sphere); ``inflections_undecided_r_mm``: the radial sub-intervals that may hold
+    an inflection not in ``inflections_r_mm``."""
 
     facts: SurfaceFacts
     unresolved: dict[str, str] = field(default_factory=dict)
@@ -458,36 +523,110 @@ class SurfaceAnalysis:
     convex_kind: str | None = None
     slope_at_rim_deg: float = 0.0
     reference_curvature: float | None = None
+    bounded: dict[str, str] = field(default_factory=dict)
+    inflections_undecided_r_mm: tuple[tuple[float, float], ...] = ()
 
 
-def _extremum(found: Found, a: float, b: float, value: float | None = None) -> Extremum:
-    return Extremum(found.value if value is None else value, found.r, region(found.r, a, b))
+def _up(x: float) -> float:
+    return math.nextafter(x, math.inf)
 
 
-def _curvature_extreme(profile: _Profile, sign: int, radius: float,
-                       unresolved: dict[str, str], name: str) -> tuple[Extremum | None, str | None]:
-    """The smallest local radius where ``sign`` * curvature is positive (sign -1: concave, +1: convex)."""
+def _down(x: float) -> float:
+    return math.nextafter(x, -math.inf)
 
-    best: tuple[Found, str] | None = None
-    for kind, fn in ((TANGENTIAL, profile.tangential), (SAGITTAL, profile.sagittal)):
-        found = find_max(lambda r, fn=fn: sign * fn(r), 0.0, radius)  # type: ignore[misc]
-        if found is None:
-            unresolved[name] = NON_FINITE_DERIVATIVE
+
+class _Facts:
+    """The certified searches of one analysis over ``[0, radius]``, recording unresolved and bounded fields."""
+
+    def __init__(self, radius: float, budget: int) -> None:
+        self.radius = radius
+        self.budget = budget
+        self.unresolved: dict[str, str] = {}
+        self.bounded: dict[str, str] = {}
+
+    def maximum(self, f: Callable[[Any], Any], name: str) -> iv.Maximum | None:
+        """The certified maximum of ``f`` over the domain, seeded by the sampled search; ``None`` (and ``name``
+        unresolved) when ``f`` is not finite somewhere on the samples or its bound is not finite."""
+
+        seed = _maximize_once(f, 0.0, self.radius, SAMPLES)
+        if seed is None:
+            self.unresolved[name] = NON_FINITE_DERIVATIVE
+            return None
+        value, r, _ = seed
+        found = iv.certified_max(f, 0.0, self.radius, seed=(value, r), budget=self.budget)
+        if not math.isfinite(found.bound):
+            self.unresolved[name] = NON_FINITE_DERIVATIVE
+            return None
+        return found
+
+    def largest_magnitude(self, g: Callable[[Any], Any], name: str) -> iv.Maximum | None:
+        """The certified maximum of ``|g|``: the larger of the certified maxima of ``g`` and ``-g`` (each smooth where
+        ``|g|`` has a kink, so the second-order bounds apply)."""
+
+        high = self.maximum(g, name)
+        low = self.maximum(lambda r: -g(r), name)
+        if high is None or low is None:
+            return None
+        best = high if high.value >= low.value else low
+        bound = max(high.bound, low.bound)
+        tolerance = max(high.tolerance, low.tolerance)
+        return iv.Maximum(best.value, best.x, bound, bound - best.value <= tolerance, tolerance,
+                          high.boxes + low.boxes, high.exhausted or low.exhausted)
+
+    def extremum(self, found: iv.Maximum, name: str, factor: float = 1.0) -> Extremum:
+        """``found`` (times ``factor``, a positive unit conversion) as an ``Extremum``: exact when tight, else with
+        its bound (``name`` bounded)."""
+
+        bound = None
+        if not found.tight:
+            self.bounded[name] = NOT_TIGHT
+            bound = _up(found.bound * factor)
+        return Extremum(found.value * factor, found.r, region(found.r, 0.0, self.radius), bound)
+
+
+def _curvature_extreme(facts: _Facts, profile: _Profile, sign: int,
+                       name: str) -> tuple[Extremum | None, str | None, bool | None]:
+    """The smallest local radius where ``sign`` * curvature is positive (sign -1: concave, +1: convex), its kind and
+    whether such a point exists (``None``: undecided, the field unresolved)."""
+
+    functions = {TANGENTIAL: profile.tangential, SAGITTAL: profile.sagittal}
+    found: list[tuple[iv.Maximum, str]] = []
+    for kind, fn in functions.items():
+        result = facts.maximum(lambda r, fn=fn: sign * fn(r), name)  # type: ignore[misc]
+        if result is None:
+            return None, None, None
+        found.append((result, kind))
+    if all(m.bound <= CURVATURE_ZERO for m, _ in found):
+        return None, None, False
+    exists = False  # a point where sign * curvature certainly exceeds CURVATURE_ZERO
+    for m, kind in found:
+        try:
+            at = iv.enclose(lambda r, fn=functions[kind]: sign * fn(r), (m.r, m.r))  # type: ignore[misc]
+        except ValueError:
             continue
-        if not found.agreed:
-            unresolved[name] = SAMPLING_DISAGREES
-        if best is None or found.value > best[0].value:
-            best = (found, kind)
-    if best is None or best[0].value <= CURVATURE_ZERO:
-        return None, None
-    found, kind = best
-    return Extremum(1.0 / found.value, found.r, region(found.r, 0.0, radius)), kind
+        exists = exists or at.lo > CURVATURE_ZERO
+    if not exists:
+        facts.unresolved[name] = CURVATURE_SIGN_UNDECIDED
+        return None, None, None
+    best, kind = max(found, key=lambda item: item[0].value)
+    bound = max(m.bound for m, _ in found)
+    extremum = Extremum(1.0 / best.value, best.r, region(best.r, 0.0, facts.radius))
+    if bound - best.value > max(m.tolerance for m, _ in found):
+        facts.bounded[name] = NOT_TIGHT
+        extremum = Extremum(extremum.value, extremum.r_mm, extremum.region, _down(1.0 / bound))
+    return extremum, kind, True
 
 
-def analyse_surface(surface: LensSurface, element_id: str, domain: str, radius_mm: float | Decimal) -> SurfaceAnalysis:
+#: The order in which a fact's reason is chosen for ``SurfaceFacts.reason``.
+_FIELD_ORDER = ("max_slope_deg", "min_concave_radius_mm", "min_convex_radius_mm", "max_abs_departure_um",
+                "max_abs_departure_slope_um_per_mm", "inflections_r_mm", "sag_range_mm")
+
+
+def analyse_surface(surface: LensSurface, element_id: str, domain: str, radius_mm: float | Decimal, *,
+                    budget: int = BUDGET) -> SurfaceAnalysis:
     """The facts of ``surface`` over ``[0, radius_mm]`` (``SurfaceFacts`` conventions) with the extra DFM details.
-    ``Unsupported`` for a cylindrical surface, an axicon term or a profile not defined over the domain; ``ValueError``
-    for a radius that is not a positive finite number."""
+    ``budget``: sub-intervals each certified search may evaluate. ``Unsupported`` for a cylindrical surface, an axicon
+    term or a profile not defined over the domain; ``ValueError`` for a radius that is not a positive finite number."""
 
     radius = float(radius_mm)
     if not math.isfinite(radius) or radius <= 0.0:
@@ -498,72 +637,82 @@ def analyse_surface(surface: LensSurface, element_id: str, domain: str, radius_m
         limit = surface.domain_rho()
         raise Unsupported("PROFILE_UNDEFINED_IN_DOMAIN", f"surface {surface.surface_id}'s profile is defined to r = "
                           f"{limit:.6g} mm only, inside the {domain} domain (r <= {radius:.6g} mm)")
-    unresolved: dict[str, str] = {}
+    facts = _Facts(radius, budget)
 
-    slope_found = find_max(profile.slope_deg, 0.0, radius)
-    assert slope_found is not None  # atan2 is finite everywhere on the domain
-    if not slope_found.agreed:
-        unresolved["max_slope_deg"] = SAMPLING_DISAGREES
-    concave, concave_kind = _curvature_extreme(profile, -1, radius, unresolved, "min_concave_radius_mm")
-    convex, convex_kind = _curvature_extreme(profile, 1, radius, unresolved, "min_convex_radius_mm")
-    if concave is not None and convex is not None:
+    found = facts.maximum(profile.slope_deg, "max_slope_deg")
+    assert found is not None  # atan2 is finite everywhere on the domain
+    max_slope = facts.extremum(found, "max_slope_deg")
+    concave, concave_kind, has_concave = _curvature_extreme(facts, profile, -1, "min_concave_radius_mm")
+    convex, convex_kind, has_convex = _curvature_extreme(facts, profile, 1, "min_convex_radius_mm")
+    form: str | None
+    if has_concave is None or has_convex is None:
+        form = None
+    elif has_concave and has_convex:
         form = "MIXED"
-    elif concave is not None:
+    elif has_concave:
         form = "CONCAVE"
-    elif convex is not None:
+    elif has_convex:
         form = "CONVEX"
     else:
         form = "PLANO"
-    inflections, agreed = find_sign_changes(profile.n2, 0.0, radius)
-    if not agreed:
-        unresolved["inflections_r_mm"] = SAMPLING_DISAGREES
+
+    inflections: tuple[float, ...] = ()
+    count: tuple[int, int | None] | None = None
+    undecided: tuple[tuple[float, float], ...] = ()
+    if profile.polynomial:  # planes, spheres and conics: N2 = c, no sign change
+        changes = iv.sign_changes(profile.n2, 0.0, radius, budget=budget)
+        inflections = changes.roots
+        if not changes.exact:
+            count, undecided = changes.count, changes.undecided
+            facts.bounded["inflections_r_mm"] = INFLECTION_UNDECIDED
 
     rim_sag = profile.sag(radius)
-    top = find_max(profile.sag, 0.0, radius)
-    bottom = find_max(lambda r: -profile.sag(r), 0.0, radius)
-    assert top is not None and bottom is not None  # the profile is defined over the domain
-    sag_range: float | None = top.value + bottom.value
-    if not (top.agreed and bottom.agreed):
-        unresolved["sag_range_mm"] = SAMPLING_DISAGREES
-        sag_range = None
+    top = facts.maximum(profile.sag, "sag_range_mm")
+    bottom = facts.maximum(lambda r: -profile.sag(r), "sag_range_mm")
+    sag_range: float | None = None
+    sag_range_bound: float | None = None
+    if top is not None and bottom is not None:
+        sag_range = top.value + bottom.value
+        if not (top.tight and bottom.tight):
+            facts.bounded["sag_range_mm"] = NOT_TIGHT
+            sag_range_bound = _up(top.bound + bottom.bound)
     reference_radius: float | None = None
     departure: Extremum | None = None
     departure_slope: Extremum | None = None
     reference_c: float | None = None
     if shape in ("CONIC", "EVEN_ASPHERE") and abs(rim_sag) > radius:
-        unresolved["max_abs_departure_um"] = REFERENCE_BEYOND_HEMISPHERE
-        unresolved["max_abs_departure_slope_um_per_mm"] = REFERENCE_BEYOND_HEMISPHERE
+        facts.unresolved["max_abs_departure_um"] = REFERENCE_BEYOND_HEMISPHERE
+        facts.unresolved["max_abs_departure_slope_um_per_mm"] = REFERENCE_BEYOND_HEMISPHERE
     elif shape in ("CONIC", "EVEN_ASPHERE"):
         reference = _Reference(radius, rim_sag)
         reference_c = reference.c
         reference_radius = None if reference.c == 0.0 else 1.0 / reference.c
-        found = find_max(lambda r: abs(profile.sag(r) - reference.z(r)), 0.0, radius)
-        assert found is not None
-        if not found.agreed:
-            unresolved["max_abs_departure_um"] = SAMPLING_DISAGREES
-        departure = Extremum(found.value * 1000.0, found.r, region(found.r, 0.0, radius))
-        found = find_max(lambda r: abs(profile.slope(r) - reference.slope(r)), 0.0, radius)
-        if found is None:
-            unresolved["max_abs_departure_slope_um_per_mm"] = NON_FINITE_DERIVATIVE
-        else:
-            if not found.agreed:
-                unresolved["max_abs_departure_slope_um_per_mm"] = SAMPLING_DISAGREES
-            departure_slope = Extremum(found.value * 1000.0, found.r, region(found.r, 0.0, radius))
+        found = facts.largest_magnitude(lambda r: profile.sag(r) - reference.z(r), "max_abs_departure_um")
+        if found is not None:
+            departure = facts.extremum(found, "max_abs_departure_um", 1000.0)
+        found = facts.largest_magnitude(lambda r: profile.slope(r) - reference.slope(r),
+                                        "max_abs_departure_slope_um_per_mm")
+        if found is not None:
+            departure_slope = facts.extremum(found, "max_abs_departure_slope_um_per_mm", 1000.0)
 
-    order = ("max_slope_deg", "min_concave_radius_mm", "min_convex_radius_mm", "max_abs_departure_um",
-             "max_abs_departure_slope_um_per_mm", "inflections_r_mm", "sag_range_mm")
-    reason = next((unresolved[name] for name in order if name in unresolved), None)
-    facts = SurfaceFacts(
+    unresolved, bounded = facts.unresolved, facts.bounded
+    reason = next((unresolved[name] for name in _FIELD_ORDER if name in unresolved),
+                  next((bounded[name] for name in _FIELD_ORDER if name in bounded), None))
+    state = UNRESOLVED if unresolved else (BOUNDED if bounded else EXACT)
+    record = SurfaceFacts(
         element_id=element_id, surface_id=surface.surface_id, domain=domain, domain_radius_mm=radius, shape=shape,
         form=form, material_side=profile.side, vertex_radius_mm=surface.radius_mm, sag_at_rim_mm=rim_sag,
-        max_slope_deg=_extremum(slope_found, 0.0, radius), min_concave_radius_mm=concave, min_convex_radius_mm=convex,
+        max_slope_deg=max_slope, min_concave_radius_mm=concave, min_convex_radius_mm=convex,
         reference_radius_mm=reference_radius, max_abs_departure_um=departure,
         max_abs_departure_slope_um_per_mm=departure_slope, inflections_r_mm=inflections,
-        state=UNRESOLVED if unresolved else EXACT, reason=reason, method=METHOD, sag_range_mm=sag_range)
-    return SurfaceAnalysis(facts, unresolved, concave_kind, convex_kind, profile.slope_deg(radius), reference_c)
+        state=state, reason=reason, method=METHOD, sag_range_mm=sag_range, inflection_count=count,
+        sag_range_bound_mm=sag_range_bound)
+    return SurfaceAnalysis(record, unresolved, concave_kind, convex_kind, profile.slope_deg(radius), reference_c,
+                           bounded, undecided)
 
 
-def surface_facts(surface: LensSurface, element_id: str, domain: str, radius_mm: float | Decimal) -> SurfaceFacts:
+def surface_facts(surface: LensSurface, element_id: str, domain: str, radius_mm: float | Decimal, *,
+                  budget: int = BUDGET) -> SurfaceFacts:
     """The ``SurfaceFacts`` of ``surface`` over the radial domain ``[0, radius_mm]`` (named ``domain``: ``CLEAR``,
     ``MACHINED``, ``TEST``, ...). ``Unsupported`` (``code``, ``message``) for a cylindrical surface, an axicon term or
     a profile not defined over the domain.
@@ -572,4 +721,4 @@ def surface_facts(surface: LensSurface, element_id: str, domain: str, radius_mm:
     sag is zero: its reference through the vertex and the rim is then the plane z = 0, and the departure fields hold
     the departure from that plane."""
 
-    return analyse_surface(surface, element_id, domain, radius_mm).facts
+    return analyse_surface(surface, element_id, domain, radius_mm, budget=budget).facts

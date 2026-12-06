@@ -127,9 +127,17 @@ capabilities: centre thickness, outline, radius, form PV and slope error.
 - A surface's form is `CONVEX`, `CONCAVE`, `PLANO` or `MIXED` (local curvatures of both signs, e.g. a gullwing).
 - A local curvature is signed convex-positive: positive when its centre of curvature lies inside the glass. The
   concave radius is taken where the surface is concave seen from the air side, tangential or sagittal.
-- Extrema are searched at two sampling resolutions (257 and 513 points), each sampled extremum refined by
-  golden-section search. When the two disagree the value is `UNRESOLVED` (row `NOT_EVALUATED`), never a silent
-  number; inflections must match as a set.
+- Surface facts are certified, not just sampled. Each largest or smallest value (slope, local radius, departure,
+  departure slope, sag range) starts from 257 samples refined by golden-section search. A branch-and-bound search
+  then bounds it with outward-rounded interval arithmetic on the analytic profile and its derivatives. The value is
+  `EXACT` when the certified bound meets the attained value to rounding level. Otherwise the row is `BOUNDED`
+  between the attained value and the certified bound (`NOT_TIGHT`), and a limit inside that interval is not
+  decided. A narrow feature between two samples can therefore not pass unseen.
+- Inflections are certified sign changes of the tangential curvature: each listed radius holds exactly one. If a
+  stretch of the profile cannot be decided, the count is `BOUNDED` [proven, upper] (`INFLECTION_UNDECIDED`), and a
+  limit of 0 passes only when the upper bound is 0. A form whose curvature sign cannot be decided leaves
+  `surface_form` out of the context and the concave radius `UNRESOLVED` (`CURVATURE_SIGN_UNDECIDED`).
+- `UNRESOLVED` (row `NOT_EVALUATED`) remains for a value that is not finite (a vertical tangent) or not defined.
 - Out of model scope: cylindrical, toroidal, Zernike, XY and biconic surfaces, axicon terms and thin lenses
   (`OUT_OF_MODEL_SCOPE`). No chamfer or bevel is modelled: edge thickness is the glass at the outline.
 
@@ -156,6 +164,9 @@ smallest sag over the domain): `FEASIBLE`, `INFEASIBLE` or
 (`form_test_uncertainty_ratio`) compares the required form PV tolerance T with a method's qualified expanded
 uncertainty U (basis `USER_QUALIFIED`, `CALIBRATION_REPORT` or `SUPPLIER_STATED`); a published accuracy, noise or
 repeatability figure is never used as U.
+
+A bounded surface fact decides a predicate only when its certified bound does. An inflection count fails once one
+inflection is proven and passes only when none is possible.
 
 ## Requirements
 

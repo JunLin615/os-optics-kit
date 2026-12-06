@@ -115,8 +115,14 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
   （`REFERENCE_BEYOND_HEMISPHERE`）。
 - 曲面形态为 `CONVEX`、`CONCAVE`、`PLANO` 或 `MIXED`（局部曲率正负都有，例如鸥翼形）。
 - 局部曲率以凸为正：曲率中心位于玻璃内部时为正。凹面半径取从空气一侧看曲面为凹的位置，子午或弧矢方向。
-- 极值在两种采样分辨率（257 点和 513 点）下搜索，每个采样到的极值再用黄金分割搜索细化。两者不一致时数值为
-  `UNRESOLVED`（该行 `NOT_EVALUATED`），绝不静默给出一个数；拐点要求两种分辨率找到相同的集合。
+- 曲面数据经过认证，而不只是采样。每个最大值或最小值（斜率、局部半径、偏离量、偏离斜率、矢高范围）先取 257 个
+  采样点并用黄金分割搜索细化，再由分支定界搜索在解析轮廓及其导数上用向外舍入的区间算术给出界。认证的界与实际取到
+  的值在舍入误差内一致时为 `EXACT`；否则该行为 `BOUNDED`，区间从取到的值到认证的界（`NOT_TIGHT`），限值落在区间
+  内时不作判定。因此两个采样点之间的窄特征不会被漏掉而通过。
+- 拐点是子午曲率经过认证的变号点：列出的每个半径处恰好有一次变号。轮廓上有一段无法判定时，拐点数为 `BOUNDED`
+  [已证明数, 上界]（`INFLECTION_UNDECIDED`），限值 0 只有在上界为 0 时才通过。曲率符号无法判定时，上下文中不给出
+  `surface_form`，凹面半径为 `UNRESOLVED`（`CURVATURE_SIGN_UNDECIDED`）。
+- `UNRESOLVED`（该行 `NOT_EVALUATED`）只用于不是有限值（垂直切线）或没有定义的量。
 - 超出模型范围：柱面、环面、Zernike、XY 和双锥曲面，锥透镜项以及薄透镜（`OUT_OF_MODEL_SCOPE`）。不建模倒角或
   斜边：边缘厚度是外形边缘处的玻璃厚度。
 
@@ -138,6 +144,8 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 存在未定的方法时计数为区间。比值 `T / (2U)`（`form_test_uncertainty_ratio`）比较所要求的面形 PV 公差 T 与某方法
 经过认定的扩展不确定度 U（依据为 `USER_QUALIFIED`、`CALIBRATION_REPORT` 或 `SUPPLIER_STATED`）；公开的精度、噪声
 或重复性数字从不用作 U。
+
+有界的曲面数据只有在其认证的界满足时才判定谓词。拐点数在证明存在一个拐点时即不通过，只有在不可能有拐点时才通过。
 
 ## 要求文件
 

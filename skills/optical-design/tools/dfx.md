@@ -55,7 +55,7 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 - `public-screening`: published typical capabilities and stated assumptions, not supplier approved, no expanded
   uncertainty; DISABLED rows (no public source) give no row. Report the profile id, version and status.
 - DFM surfaces: PLANE, SPHERE, CONIC, EVEN_ASPHERE; cylinders, toroids, Zernike and thin lenses are
-  OUT_OF_MODEL_SCOPE; no chamfer model.
+  OUT_OF_MODEL_SCOPE; no chamfer model. Surface facts are certified: EXACT, or BOUNDED (a limit inside is not decided).
 - DFA: body overlap, light-path contact and a plan's Engine ERROR findings (`DFA.PLAN_ERRORS`) are HARD.
 - DFT method counts are geometric feasibility; the T/(2U) ratio needs a qualified U from an overlay.
 - Guide: `docs/en/dfx.md` in the kit repository.

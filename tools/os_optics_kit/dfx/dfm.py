@@ -23,15 +23,15 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from decimal import Decimal, localcontext
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 from fractions import Fraction
 from typing import Any
 
 from ..cad.lens_model import CIRCLE, ElementProblem, LensPart, LensSurface, Outline
 from . import surface_metrics as sm
 from .model import (
-    EXACT, LENS_ELEMENT, MISSING_INPUT, NOT_APPLICABLE, OUT_OF_MODEL_SCOPE, SURFACE, UNRESOLVED, Measurement, MetricDef,
-    Subject, number_text, to_decimal,
+    BOUNDED, EXACT, LENS_ELEMENT, MISSING_INPUT, NOT_APPLICABLE, OUT_OF_MODEL_SCOPE, SURFACE, UNRESOLVED, Extremum,
+    Measurement, MetricDef, Subject, number_text, to_decimal,
 )
 
 FAMILY = "DFM"
@@ -60,13 +60,15 @@ _ELEMENT_NOTE = ("Context: material, element_shape (ROUND | RECTANGULAR outline)
 _SURFACE_NOTE = ("Context: the element's material, element_shape and outline_diameter_mm, this surface's "
                  "surface_shape and clear_diameter_mm, and surface_form (CONVEX | CONCAVE | PLANO | MIXED: the signs "
                  "of the tangential and sagittal curvature over the domain, seen from the air side; over the MACHINED "
-                 "domain for a surface fact without domain).")
+                 "domain for a surface fact without domain; absent when a sign could not be certified).")
 _DOMAIN_NOTE = ("Domains: CLEAR = r from 0 to the clear-aperture radius (a rectangular clear aperture: its half "
                 "diagonal, the smallest centred disc holding it); MACHINED = r from 0 to the surface's own edge radius, "
                 "or the outline radius when it states none (the polished profile up to its physical edge; beyond an own "
                 "edge the part is a flat annulus, not part of the domain). Planes, spheres, conics and even aspheres "
-                "only. Extrema: sampled at 257 and 513 equally spaced radii, every sampled local extremum refined by "
-                "golden-section search, both resolutions required to agree (else UNRESOLVED).")
+                "only. Extrema: certified by branch and bound with interval enclosures of the analytic profile and its "
+                "derivative, seeded by 257 equally spaced samples refined by golden-section search; EXACT when the "
+                "certified bound meets the attained value to rounding level, else BOUNDED between the attained value "
+                "and the certified bound (a limit is decided only when the whole interval is on one side of it).")
 
 METRICS: tuple[MetricDef, ...] = (
     MetricDef(
@@ -140,9 +142,11 @@ METRICS: tuple[MetricDef, ...] = (
         + _SURFACE_NOTE, _DOMAIN_CONTEXT, (("reference", "VERTEX_AND_RIM"),)),
     MetricDef(
         "inflection_count", FAMILY, SURFACE, "count", "Inflections",
-        "Number of radii inside the domain where the tangential curvature z'' changes sign (sign changes of the "
-        "analytic z'' found between samples and refined by bisection; both resolutions must find the same set). The "
-        "location lists the radii. " + _DOMAIN_NOTE + " " + _SURFACE_NOTE, _DOMAIN_CONTEXT),
+        "Number of radii inside the domain where the tangential curvature z'' changes sign: certified sign changes "
+        "of the analytic z'' (interval enclosures of it and its derivative; each listed radius holds exactly one, "
+        "located by bisection). BOUNDED [proven, upper] when a sub-interval could not be decided (details list it; "
+        "no finite upper bound when nothing limits it). The location lists the radii. " + _DOMAIN_NOTE + " "
+        + _SURFACE_NOTE, _DOMAIN_CONTEXT),
 )
 
 _SHAPE_ORDER = ("PLANE", "SPHERE", "CONIC", "EVEN_ASPHERE")
@@ -163,6 +167,16 @@ def _exact(value: Fraction | Decimal) -> Decimal:
         context.prec = 17
         number = Decimal(value.numerator) / Decimal(value.denominator) if isinstance(value, Fraction) else +value
     return to_decimal(number)
+
+
+def _rounded(value: float, rounding: str) -> Decimal:
+    """A computed float rounded to ``DIGITS`` significant digits toward ``rounding`` (``ROUND_FLOOR`` /
+    ``ROUND_CEILING``): a bound stays on its conservative side."""
+
+    with localcontext() as context:
+        context.prec = DIGITS
+        context.rounding = rounding
+        return to_decimal(+Decimal(value))
 
 
 def _place(value: float) -> str:
@@ -530,32 +544,56 @@ def _domain_measurements(part: LensPart, surface: LensSurface, domain: str,
     out: list[Measurement] = []
 
     def add(metric_id: str, value: Decimal | None, message: str, location: dict[str, Any] | None = None,
-            details: dict[str, Any] | None = None, state: str = EXACT, reason: str | None = None) -> None:
-        unresolved = analysis.unresolved.get(_FACT_OF.get(metric_id, ""))
+            details: dict[str, Any] | None = None, state: str = EXACT, reason: str | None = None,
+            bounds: tuple[Decimal | None, Decimal | None] | None = None) -> None:
+        fact = _FACT_OF.get(metric_id, "")
+        unresolved = analysis.unresolved.get(fact)
         merged = {**base, **(details or {})}
-        if unresolved is not None and state == EXACT:
+        if unresolved is not None and state in (EXACT, NOT_APPLICABLE):
             if value is not None:
                 merged["estimate"] = _text(value)
             out.append(_m(metric_id, subject, UNRESOLVED, context, reason=unresolved, location=location,
                           details=merged, message=f"{message} Unresolved: {unresolved}."))
             return
+        if bounds is not None and state == EXACT:
+            lower, upper = bounds
+            shown = f"[{'-inf' if lower is None else _text(lower)}, {'+inf' if upper is None else _text(upper)}]"
+            out.append(Measurement(metric_id, subject, BOUNDED, value=value, lower=lower, upper=upper,
+                                   reason=analysis.bounded.get(fact, sm.NOT_TIGHT), location=location or {},
+                                   context=context, details=merged,
+                                   message=f"{message} Certified bounds: {shown}."))
+            return
         out.append(_m(metric_id, subject, state, context, value=value if state == EXACT else None, reason=reason,
                       location=location, details=merged, message=message))
 
+    def largest(extremum: Extremum) -> tuple[Decimal, tuple[Decimal, Decimal] | None]:
+        """A largest value and, when it carries a bound, ``[value rounded down, bound rounded up]``."""
+
+        value = _computed(extremum.value)
+        if extremum.bound is None:
+            return value, None
+        return value, (_rounded(extremum.value, ROUND_FLOOR), _rounded(extremum.bound, ROUND_CEILING))
+
     slope = facts.max_slope_deg
-    value = _computed(slope.value)
+    value, bounds = largest(slope)
     add("max_slope_deg", value, f"Largest slope over {span}: {_text(value)} deg at r = {_place(slope.r_mm)} mm "
-        f"({slope.region}).", _location(slope), {"slope_at_rim_deg": _text(_computed(analysis.slope_at_rim_deg))})
+        f"({slope.region}).", _location(slope), {"slope_at_rim_deg": _text(_computed(analysis.slope_at_rim_deg))},
+        bounds=bounds)
 
     concave = facts.min_concave_radius_mm
-    if concave is None:
+    if concave is None and "min_concave_radius_mm" in analysis.unresolved:
+        add("min_concave_radius_mm", None, f"Whether a point of {span} is concave seen from the air side could not "
+            "be decided: the certified bound on its curvature straddles zero.")
+    elif concave is None:
         add("min_concave_radius_mm", None, f"No point of {span} is concave seen from the air side.",
             state=NOT_APPLICABLE, reason="NO_CONCAVE_POINT")
     else:
         value = _computed(concave.value)
+        radius_bounds = None if concave.bound is None else (
+            _rounded(concave.bound, ROUND_FLOOR), _rounded(concave.value, ROUND_CEILING))
         add("min_concave_radius_mm", value, f"Smallest concave local radius over {span}: {_text(value)} mm "
             f"({analysis.concave_kind}) at r = {_place(concave.r_mm)} mm ({concave.region}).", _location(concave),
-            {"kind": analysis.concave_kind})
+            {"kind": analysis.concave_kind}, bounds=radius_bounds)
 
     if surface.radius_text is None:
         add("vertex_radius_to_diameter_ratio", None, f"{name} has no vertex radius (a plane base).",
@@ -579,26 +617,37 @@ def _domain_measurements(part: LensPart, surface: LensSurface, domain: str,
                      "sag_at_rim_mm": _text(_computed(facts.sag_at_rim_mm))}
         if facts.reference_radius_mm is None:
             reference["reference_note"] = "zero sag at the rim: the reference is the plane z = 0"
-        assert departure is not None
-        value = _computed(departure.value)
-        add("max_departure_um", value, f"Largest departure from the vertex-and-rim sphere over {span}: "
-            f"{_text(value)} um at r = {_place(departure.r_mm)} mm ({departure.region}).", _location(departure),
-            reference)
+        if departure is None:
+            add("max_departure_um", None, f"The departure over {span} is not defined.", state=UNRESOLVED,
+                reason=analysis.unresolved.get("max_abs_departure_um", sm.NON_FINITE_DERIVATIVE), details=reference)
+        else:
+            value, bounds = largest(departure)
+            add("max_departure_um", value, f"Largest departure from the vertex-and-rim sphere over {span}: "
+                f"{_text(value)} um at r = {_place(departure.r_mm)} mm ({departure.region}).", _location(departure),
+                reference, bounds=bounds)
         if departure_slope is None:
             add("max_departure_slope_um_per_mm", None, f"The departure slope over {span} is not finite (a vertical "
                 "tangent).", state=UNRESOLVED, reason=analysis.unresolved.get(
                     "max_abs_departure_slope_um_per_mm", sm.NON_FINITE_DERIVATIVE), details=reference)
         else:
-            value = _computed(departure_slope.value)
+            value, bounds = largest(departure_slope)
             add("max_departure_slope_um_per_mm", value, f"Largest departure slope over {span}: {_text(value)} um/mm "
                 f"at r = {_place(departure_slope.r_mm)} mm ({departure_slope.region}).", _location(departure_slope),
-                reference)
+                reference, bounds=bounds)
 
     radii = [_place(r) for r in facts.inflections_r_mm]
-    count = Decimal(len(radii))
+    lower, upper = facts.inflection_bounds()
     where = "" if not radii else f" at r = {', '.join(radii)} mm"
-    add("inflection_count", count, f"{len(radii)} inflection(s) of the tangential curvature inside {span}{where}.",
-        {"r_mm": radii})
+    inflection_details: dict[str, Any] = {"r_mm": radii}
+    count_bounds: tuple[Decimal | None, Decimal | None] | None = None
+    if lower == upper:
+        message = f"{lower} inflection(s) of the tangential curvature inside {span}{where}."
+    else:
+        count_bounds = (Decimal(lower), None if upper is None else Decimal(upper))
+        inflection_details["undecided_r_mm"] = [[_place(a), _place(b)] for a, b in analysis.inflections_undecided_r_mm]
+        message = (f"{len(radii)} proven inflection(s) of the tangential curvature inside {span}{where}; a "
+                   "sub-interval could not be decided.")
+    add("inflection_count", Decimal(lower), message, {"r_mm": radii}, inflection_details, bounds=count_bounds)
     return out
 
 
