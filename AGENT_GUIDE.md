@@ -22,7 +22,6 @@ read one before its command. `skills show [NAME [PAGE]]` prints the entry, a ref
 | DFM, DFA, DFT | `dfx check P.json` |
 | Read a run's outcome | `summary RUN` |
 | Live read-only viewer (no extras) | `view PATH` (`--run DIR`, `--evaluate`); follows edits |
-| Live broadcast for a person watching | `view P.json --live`; `live run P.json --out-dir RUN`; `live demo` |
 | Discover IDs, units, axes; edit by ID | `edit P.json --describe --ids ID`; `edit P.json --edits OPS.json --out NEW.json --run RUN` |
 | Explore a parameter grid | `sweep SPEC.json --base P.json --out STUDY` |
 | What an edit changed | `compare RUN_A RUN_B --project P.json --out CMP` |
