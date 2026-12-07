@@ -1,0 +1,261 @@
+"""Run ``os-optics project run --progress json`` as a child and copy its progress records into a live channel.
+
+The agent-visible output is the Engine's: the child's stdout (the run summary JSON) is passed through unchanged, its
+non-JSON stderr lines too, and the exit code is the child's. Only the JSON progress records on stderr are diverted,
+to the channel, and nothing is printed about them. The channel is a sidecar outside the run directory.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import threading
+from typing import IO, Any, Sequence
+
+from .._engine import require_engine
+from .channel import ChannelWriter, default_channel, default_label, default_stream_id, utc_now, valid_stream_id
+
+__all__ = ["LiveRunError", "default_channel", "default_stream_id", "run_stream"]
+
+
+class LiveRunError(ValueError):
+    """Refused input (exit 4): nothing was started."""
+
+    def __init__(self, code: str, message: str, **details: Any) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details = details
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"code": self.code, "message": str(self), **self.details}
+
+
+_NM_PER_UNIT = {"nm": 1.0, "um": 1e3, "mm": 1e6, "m": 1e9}
+_ID_KEYS = ("instance_id", "observation_id", "target_id", "model_id")
+_SELECTOR_KEYS = ("ids", "instances", "groups")
+
+
+def _change_targets(ops: Any) -> list[str]:
+    """The object ids an edit names, in order of first mention: what the broadcast eases toward."""
+    found: list[str] = []
+    for op in ops if isinstance(ops, list) else []:
+        if not isinstance(op, dict):
+            continue
+        values: list[Any] = [op.get(key) for key in _ID_KEYS]
+        selector = op.get("selector")
+        if isinstance(selector, dict):
+            for key in _SELECTOR_KEYS:
+                items = selector.get(key)
+                values += items if isinstance(items, list) else [items]
+        for value in values:
+            if isinstance(value, str) and value and value not in found:
+                found.append(value)
+    return found
+
+
+def _changes(project: Path, project_sha256: str) -> dict[str, Any] | None:
+    """The ``os-optics-kit edit`` record beside the Project, only when it describes exactly these Project bytes."""
+    record_path = project.with_name(project.stem + ".changes.json")
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or (record.get("output") or {}).get("sha256") != project_sha256:
+        return None
+    return {"file": record_path.as_posix(), "ops": record.get("ops"), "targets": _change_targets(record.get("ops"))}
+
+
+def _project_facts(data: bytes) -> tuple[Any, list[float]]:
+    """The Project's compute budget and its sources' distinct wavelengths (the broadcast colours a stream by them)."""
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return None, []  # the Engine reports an unreadable Project itself
+    if not isinstance(document, dict):
+        return None, []
+    wavelengths: list[float] = []
+    for component in document.get("components") or []:
+        model = component.get("source_model") if isinstance(component, dict) else None
+        value: Any = model.get("wavelength_nm") if isinstance(model, dict) else None
+        scale = _NM_PER_UNIT.get(value.get("unit", "nm")) if isinstance(value, dict) else 1.0
+        try:
+            number = round(float(value["value"] if isinstance(value, dict) else value) * (scale or math.nan), 6)
+        except (TypeError, ValueError, KeyError):
+            continue
+        if math.isfinite(number) and number not in wavelengths:
+            wavelengths.append(number)
+    return document.get("compute_budget"), wavelengths
+
+
+def _inside(path: Path, other: Path) -> bool:
+    return path == other or other in path.parents
+
+
+def _exit_code(returncode: int) -> int:
+    # A child killed by a signal reports -N; a shell reports 128 + N, which is also what sys.exit can carry.
+    return 128 - returncode if returncode < 0 else returncode
+
+
+def _write_bytes(stream: IO[str], data: bytes) -> None:
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None:
+        stream.flush()
+        buffer.write(data)
+        buffer.flush()
+    else:
+        stream.write(data.decode("utf-8", errors="replace"))
+        stream.flush()
+
+
+def _drain_stderr(pipe: IO[bytes], writer: ChannelWriter, stderr: IO[str]) -> None:
+    for raw in iter(pipe.readline, b""):
+        record = None
+        stripped = raw.strip()
+        if stripped.startswith(b"{"):
+            try:
+                record = json.loads(stripped.decode("utf-8"))
+            except ValueError:
+                record = None
+        # Only progress records go to the channel; any other JSON (an Engine error document) stays on stderr.
+        if isinstance(record, dict) and isinstance(record.get("event"), str) and "phase" in record:
+            writer.event(record)
+            continue
+        try:
+            _write_bytes(stderr, raw)
+        except (OSError, ValueError):
+            pass  # a closed stderr must not stop the drain: the child would block on a full pipe
+
+
+def _execution_outcome(stdout: bytes) -> str | None:
+    try:
+        summary = json.loads(stdout.decode("utf-8"))
+    except ValueError:
+        return None
+    execution = summary.get("execution") if isinstance(summary, dict) else None
+    outcome = execution.get("outcome") if isinstance(execution, dict) else None
+    return outcome if isinstance(outcome, str) else None
+
+
+def run_stream(
+    project: str | Path,
+    out_dir: str | Path,
+    *,
+    channel: str | Path | None = None,
+    stream_id: str | None = None,
+    label: str | None = None,
+    engine_args: Sequence[str] = (),
+    stdout: IO[str] | None = None,
+    stderr: IO[str] | None = None,
+) -> int:
+    """Run the Project with a progress feed into the live channel; return the Engine's exit code.
+
+    Raises ``LiveRunError`` for refused input (missing Project, bad stream id, run directory and channel nested) and
+    the kit's dependency error when the Engine is not installed."""
+    stdout = stdout if stdout is not None else sys.stdout
+    stderr = stderr if stderr is not None else sys.stderr
+    project_path = Path(project).resolve()
+    if not project_path.is_file():
+        raise LiveRunError("INPUT_NOT_FOUND", f"Project file not found: {project_path.as_posix()}",
+                           path=project_path.as_posix())
+    run_dir = Path(out_dir).resolve()
+    channel_dir = Path(channel).resolve() if channel is not None else default_channel(project_path)
+    if _inside(run_dir, channel_dir) or _inside(channel_dir, run_dir):
+        raise LiveRunError("CHANNEL_IN_RUN", "the live channel is a sidecar: --out-dir and the channel must not "
+                           "contain one another", out_dir=run_dir.as_posix(), channel=channel_dir.as_posix())
+    stream_id = stream_id if stream_id is not None else default_stream_id(project_path)
+    if not valid_stream_id(stream_id):
+        raise LiveRunError("STREAM_ID_INVALID", "--stream-id must match [a-z0-9][a-z0-9._-]{0,63}",
+                           stream_id=stream_id)
+    require_engine()  # after the input checks, as the other commands do
+    data = project_path.read_bytes()
+    project_sha256 = hashlib.sha256(data).hexdigest()
+    budget, wavelengths = _project_facts(data)
+
+    command = [sys.executable, "-m", "os_optics", "project", "run", str(project_path), "--out-dir", str(run_dir),
+               "--progress", "json", *engine_args]
+    # POSIX: the child gets its own session so a terminal Ctrl-C reaches it once, through the handler below, not
+    # twice (a second interrupt could cut the Engine's own cancellation short). Windows: the child stays in the
+    # console group and receives Ctrl-C directly; the wrapper only waits.
+    popen_extra: dict[str, Any] = {"start_new_session": True} if os.name != "nt" else {}
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **popen_extra)
+    writer = ChannelWriter(channel_dir, stream_id)
+    returncode: int | None = None
+    output = b""
+    drain: threading.Thread | None = None
+    previous: dict[int, Any] = {}
+    try:
+        writer.begin({
+            "label": label if label is not None else default_label(project_path),
+            "project": project_path.as_posix(),
+            "project_sha256": project_sha256,
+            "run_dir": run_dir.as_posix(),
+            "started_at": utc_now(),
+            "pid": proc.pid,
+            "compute_budget": budget,
+            "wavelengths_nm": wavelengths,
+            "changes": _changes(project_path, project_sha256),
+            "engine_args": list(engine_args),
+        })
+        if writer.error is not None:
+            print(json.dumps({"warning": {"code": "LIVE_CHANNEL_UNWRITABLE", "message": writer.error,
+                                          "channel": channel_dir.as_posix()}}), file=stderr, flush=True)
+        assert proc.stderr is not None and proc.stdout is not None
+        drain = threading.Thread(target=_drain_stderr, args=(proc.stderr, writer, stderr),
+                                 name="os-optics-kit-live-stderr", daemon=True)
+        drain.start()
+        if threading.current_thread() is threading.main_thread():
+            previous = _forward_signals(proc)
+        output = proc.stdout.read()
+        returncode = proc.wait()
+        drain.join()
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        if returncode is None:
+            # The wrapper itself failed: stop the child the way Ctrl-C would rather than leave it running unseen.
+            _interrupt(proc)
+            try:
+                returncode = proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                returncode = proc.wait()
+        if drain is not None:
+            drain.join(timeout=5)
+        writer.end(exit_code=_exit_code(returncode), run_dir=run_dir.as_posix(),
+                   execution_outcome=_execution_outcome(output))
+    _write_bytes(stdout, output)
+    return _exit_code(returncode)
+
+
+def _interrupt(proc: subprocess.Popen[bytes]) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            proc.terminate()
+        else:
+            proc.send_signal(signal.SIGINT)
+    except OSError:
+        pass
+
+
+def _forward_signals(proc: subprocess.Popen[bytes]) -> dict[int, Any]:
+    """SIGINT and SIGTERM stop the child as Ctrl-C does (the Engine records CANCELLED and exits 130)."""
+
+    def forward(_signum: int, _frame: Any) -> None:
+        if os.name == "nt":
+            return  # the console delivered Ctrl-C to the child too; keep reading its output
+        _interrupt(proc)
+
+    previous: dict[int, Any] = {}
+    for name in ("SIGINT", "SIGTERM"):
+        signum = getattr(signal, name, None)
+        if signum is not None:
+            previous[signum] = signal.signal(signum, forward)
+    return previous
