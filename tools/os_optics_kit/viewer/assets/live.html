@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OS Optics Live</title>
+<link rel="stylesheet" href="/assets/live.css">
+</head>
+<body>
+<div id="live-app">
+  <div id="stage" class="stage"></div>
+  <div class="vignette"></div>
+  <canvas id="flows" class="flows"></canvas>
+  <header class="strip">
+    <nav id="tabs" class="tabs" aria-label="Streams"></nav>
+    <div class="strip-end">
+      <button id="auto" class="auto on" type="button" title="Automatic stream selection">AUTO</button>
+      <span class="onair" id="onair"><i></i>LIVE</span>
+    </div>
+  </header>
+  <div id="tag" class="tag">
+    <div class="tag-k" id="tag-k"></div>
+    <div class="tag-v"><span class="beat" id="beat"><i></i><i></i><i></i><i></i></span><span id="tag-v"></span><span class="tag-n" id="tag-n"></span></div>
+  </div>
+  <aside id="card" class="card"></aside>
+  <div id="curtain" class="curtain"></div>
+</div>
+<script src="/assets/three.bundle.js"></script>
+<script src="/assets/live-scene.js"></script>
+<script src="/assets/live-director.js"></script>
+<script src="/assets/live.js"></script>
+</body>
+</html>
