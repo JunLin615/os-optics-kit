@@ -15,7 +15,10 @@ that are not in a release yet come first, under "Unreleased".
   records copied to a live channel outside the run directory; its output, run directory and exit code are the
   Engine's; `--agent` (or `OS_OPTICS_KIT_LIVE_AGENT`) names the seat that runs it and `--project-name` the design.
   The page shows seats on the left, the featured bench in the centre with close-ups and returns to a wide operations
-  shot, results with the run's own spot diagrams and earlier attempts on the right, and a status strip.
+  shot, results with the run's own spot diagrams and earlier attempts on the right, and a lower instrument deck (recent
+  commands, an activity lane per seat, the command rate). Command bolts, progress streams and a result handoff flow
+  between them. `D` (or DIRECT) switches the camera between directed shots and a fixed wide view (`?camera=wide`);
+  scenes load in a worker and are built in slices, so switching streams does not stall the page.
   `os-optics-kit live demo` runs five lens cases of the kit at once by seats A1-A3 (the Sonnar as three wavelength
   lines, the MWIR imager, the aspheric lens, a focus sweep and a zoom series) and opens the broadcast. Without
   `--live` and `live`, nothing runs differently. Guide: `docs/en/viewer.md` ("Live broadcast");

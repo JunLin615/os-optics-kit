@@ -41,7 +41,7 @@ Press `Ctrl-C` to stop the server cleanly.
 
 `os-optics-kit view PATH --live` turns the page into a broadcast of optical work in progress. At the centre is one
 detailed 3D bench, directed automatically. On the left are the seats (the agents or workers) that start runs, on the
-right the results, and along the bottom a status strip. Each workstream gets a browser-style tab. It is opt-in;
+right the results, and along the bottom an instrument deck. Each workstream gets a browser-style tab. It is opt-in;
 nothing else changes.
 
 ```bash
@@ -115,7 +115,10 @@ tab shows a result only when its run directory holds the run that attempt wrote.
   - the light reaching the image plane when a result lands.
 - **Light on the bench:** before a run's traced rays exist, the light is drawn freely. Traced rays come only from
   that run's own completed, verified run directory.
-- **Flows:** strands of light link a seat to its work and the bench to the results.
+- **Flows:** each seat's commands shoot to their work, streams of light carry the Engine's progress from a seat to
+  every workstream it runs, and a result flies from the bench to the results and back to its seat.
+- **Deck:** the recent commands of every seat, an activity lane per seat (Engine progress over the last two minutes,
+  with its commands and results marked), the command rate with its last five minutes, and the run counts.
 - **Results:** a result shows its targets and its spot diagrams, the run's own pupil rays on the image plane. Earlier
   attempts of the stream stay beside it.
 - **Holding a run:** click a tab to keep that run on screen (the camera keeps moving); **AUTO** returns the choice to
