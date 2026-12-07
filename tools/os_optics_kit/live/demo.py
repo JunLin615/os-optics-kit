@@ -572,6 +572,20 @@ def _stop_on_signals() -> dict[int, Any]:
     return previous
 
 
+def _hold_signals() -> dict[int, Any]:
+    """While the demo stops, a repeated Ctrl-C or SIGTERM is ignored: the stop is bounded (about 20 s at most) and
+    must finish, or the viewer and runs outlive it. Returns the handlers it replaced."""
+
+    held: dict[int, Any] = {}
+    if threading.current_thread() is not threading.main_thread():
+        return held
+    for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"):
+        signum = getattr(signal, name, None)
+        if signum is not None:
+            held[signum] = signal.signal(signum, signal.SIG_IGN)
+    return held
+
+
 def _stop_all(streams: list[_Workstream], viewer: subprocess.Popen | None, stop: threading.Event) -> None:
     stop.set()
     deadline = time.monotonic() + 5.0  # Ctrl-C reached the runs too: let them record CANCELLED first
@@ -654,6 +668,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"error": error}, ensure_ascii=True, separators=(",", ":")), file=sys.stderr, flush=True)
         return ERROR_EXIT
     finally:
-        _stop_all(streams, viewers[0] if viewers else None, stop)
-        for signum, handler in handlers.items():
-            signal.signal(signum, handler)
+        held = _hold_signals()
+        try:
+            _stop_all(streams, viewers[0] if viewers else None, stop)
+        finally:
+            for signum, handler in held.items():
+                signal.signal(signum, handlers.get(signum, handler))

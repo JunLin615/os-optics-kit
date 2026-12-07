@@ -296,6 +296,25 @@ class EnsembleRunTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 urllib.request.urlopen(ready["url"], timeout=2)
 
+    @unittest.skipIf(os.name == "nt", "POSIX signal")
+    def test_a_repeated_sigterm_does_not_cut_the_stop_short(self):
+        with TempDir() as tmp:
+            proc = self._demo(tmp / "show")
+            assert proc.stdout is not None
+            ready = json.loads(proc.stdout.readline())
+            self.assertEqual(ready["status"], "READY")
+            time.sleep(1.0)
+            proc.send_signal(signal.SIGTERM)
+            time.sleep(0.3)  # the demo is stopping its runs: a second signal must not leave the viewer behind
+            proc.send_signal(signal.SIGTERM)
+            _out, err = proc.communicate(timeout=60)
+            self.assertEqual(proc.returncode, 130)
+            self.assertNotIn("Traceback", err)
+            import urllib.request
+
+            with self.assertRaises(OSError):
+                urllib.request.urlopen(ready["url"], timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()
