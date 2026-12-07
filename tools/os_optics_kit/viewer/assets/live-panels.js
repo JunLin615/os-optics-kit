@@ -388,8 +388,9 @@
         var lab = el('div', 'lab');
         lab.appendChild(el('span', null, fieldLabel(fd.field_deg)));
         if (typeof fd.rms_mm === 'number' && !narrow) {
+          // an ideal lens focuses to rounding noise: below 1 nm reads as such, not as a string of zeros
           var v = U.fmtValue(fd.rms_mm, 'mm');
-          lab.appendChild(el('span', 'rms', v.v + ' ' + v.u));
+          lab.appendChild(el('span', 'rms', fd.rms_mm < 1e-6 ? '< 0.001 µm' : v.v + ' ' + v.u));
         }
         if (!narrow) {
           var sc = U.fmtValue(half, 'mm');
