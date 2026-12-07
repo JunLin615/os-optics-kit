@@ -537,6 +537,29 @@
     show.tabsDirty = true;
   }
   autoEl.addEventListener('click', function () { selector.resume(); renderTabs(); tick(true); });
+
+  // camera direction: directed (the director's shots) or fixed wide (HOME, still); independent of AUTO / pinned.
+  // `D` or the button toggles; ?camera=wide starts fixed wide. A drag still turns the camera; it eases back after.
+  var camdirEl = $('camdir');
+  if (!camdirEl) {
+    camdirEl = el('button', 'camdir');
+    camdirEl.type = 'button';
+    camdirEl.id = 'camdir';
+    autoEl.parentNode.insertBefore(camdirEl, autoEl);
+  }
+  camdirEl.textContent = 'DIRECT';
+  camdirEl.title = 'Camera direction (D)';
+  function renderCamdir() {
+    camdirEl.classList.toggle('on', camDir.directed);
+    camdirEl.setAttribute('aria-pressed', camDir.directed ? 'true' : 'false');
+  }
+  function setDirected(on) {
+    camDir.setDirected(on);
+    renderCamdir();
+  }
+  camdirEl.addEventListener('click', function () { setDirected(!camDir.directed); });
+  if (/[?&]camera=wide(&|$)/.test(location.search)) camDir.setDirected(false);
+  renderCamdir();
   // overflow: the featured tab stays in view; a wheel scrolls the row; the edges fade where tabs continue
   tabsNav.addEventListener('wheel', function (e) {
     if (tabsNav.scrollWidth <= tabsNav.clientWidth) return;
@@ -1007,6 +1030,8 @@
     if (e.key === 'a' || e.key === 'A') {
       var id = show.streamId;
       location.assign(id ? '/audit?stream=' + encodeURIComponent(id) : '/audit');
+    } else if (e.key === 'd' || e.key === 'D') {
+      if (!e.repeat) setDirected(!camDir.directed);
     } else if (e.key === 'f' || e.key === 'F') {
       if (document.fullscreenElement) document.exitFullscreen();
       else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});
@@ -1015,7 +1040,8 @@
 
   window.__live = {
     live: live, show: show, director: camDir, selector: selector, stage: stage, panels: panels, flows: flows,
-    layoutK: function () { return show.k; }, safeRect: function () { return show.safe; }
+    layoutK: function () { return show.k; }, safeRect: function () { return show.safe; },
+    camera: function () { return camDir.directed ? 'directed' : 'wide'; }, setCamera: function (mode) { setDirected(mode !== 'wide'); }
   };
   pushSafeRect(true);
   connect();

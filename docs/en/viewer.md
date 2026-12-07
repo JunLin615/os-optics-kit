@@ -120,8 +120,11 @@ tab shows a result only when its run directory holds the run that attempt wrote.
   attempts of the stream stay beside it.
 - **Holding a run:** click a tab to keep that run on screen (the camera keeps moving); **AUTO** returns the choice to
   the director. Drag to look around; the director resumes after a pause.
+- **Fixed wide camera:** `D` or **DIRECT** switches the camera between directed shots and a fixed wide view. Fixed
+  wide never moves on its own: results light the bench in place and still fly to the results. It reframes only when
+  the bench or the window changes. It is independent of holding a run; `?camera=wide` opens the page with it.
 - **Keys:** `A` opens the audit page of the featured run (the page described above, at `/audit?stream=ID`); `Esc`
-  returns. `F` toggles full screen.
+  returns. `D` toggles the fixed wide camera. `F` toggles full screen.
 
 ## What the page shows
 

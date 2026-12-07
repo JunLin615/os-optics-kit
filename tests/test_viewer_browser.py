@@ -1326,3 +1326,124 @@ def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browse
                      and p.name != rvc.EVIDENCE_INDEX)
     assert sorted(index["files"]) == written and index["dirs"] == ["engine"], (index, written)
     assert (area / "sibling.txt").read_text(encoding="utf-8") == "sibling sentinel\n"
+
+
+# ------------------------------------------------------------------------------------------------ live camera direction
+_LIVE_CAM_JS = """() => { const L = window.__live, d = L.director, e = L.stage.camera.position, b = document.getElementById('camdir');
+  return {cam: L.camera(), eye: [e.x, e.y, e.z], fitD: d.fitCur ? d.fitCur.D : null, shot: d.shot && d.shot.kind,
+          mode: d.mode, layoutK: d.layoutK, from: !!d.from, auto: L.selector.auto,
+          btnOn: b.classList.contains('on'), pressed: b.getAttribute('aria-pressed'), text: b.textContent}; }"""
+# samples the camera in the page every 100 ms for `ms`: the largest eye travel relative to the HOME distance, the shots,
+# the largest layoutK seen
+_LIVE_SAMPLE_JS = """(ms) => new Promise(res => { const L = window.__live, d = L.director, c = L.stage.camera.position;
+  const e0 = c.clone(); let dev = 0, k = 0; const shots = new Set();
+  const iv = setInterval(() => { dev = Math.max(dev, c.distanceTo(e0) / d.fitCur.D); k = Math.max(k, d.layoutK); shots.add(d.shot.kind); }, 100);
+  setTimeout(() => { clearInterval(iv); res({dev: dev, layoutK: k, shots: Array.from(shots)}); }, ms); })"""
+
+
+def test_live_camera_direction_toggles_between_directed_and_fixed_wide(tmp_path):
+    """Kit #116: `D` and the #camdir control switch the live camera between directed and fixed wide, independent of the
+    stream selection (AUTO stays on). Fixed wide holds the camera still (no drift, no close-up); a result is revealed in
+    place and handed to the page without camera motion; an edit glows in place. Toggling mid close-up eases back to
+    HOME; toggling back to direction with an edit pending eases onto the edit. ?camera=wide starts fixed wide."""
+    if REQUIRE_BROWSER:
+        import playwright.sync_api  # noqa: F401
+    else:
+        pytest.importorskip("os_optics")
+        pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    browser_path = render.find_browser(None)
+    if not browser_path:
+        if REQUIRE_BROWSER:
+            pytest.fail("Chrome/Chromium is required when OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1")
+        pytest.skip("Chrome/Chromium is not installed")
+    from os_optics_kit.live.channel import ChannelWriter
+
+    project = ROOT / "cases" / "three-group-zoom" / "project.json"
+    # one running stream without geometry yet: it is on air (the page leaves the director's mode alone) over the home
+    # bench, which the director frames
+    ChannelWriter(tmp_path / "channel", "s1").begin({"label": "S"})
+    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0,
+                               live_channel=tmp_path / "channel") as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": 1280, "height": 800})
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(server.url, wait_until="domcontentloaded")
+                    page.wait_for_function("() => { const L = window.__live; return !!(L && L.director.model && L.director.fitCur "
+                                           "&& L.show.streamId === 's1'); }", timeout=30000)
+                    st = page.evaluate(_LIVE_CAM_JS)
+                    assert (st["cam"], st["btnOn"], st["pressed"], st["text"], st["auto"]) == ("directed", True, "true", "DIRECT", True), st
+
+                    # a close-up on air, then D: an ease back to HOME, and the camera stays there
+                    page.evaluate("() => { const d = window.__live.director; d.mode = 'compute'; "
+                                  "d.play(d.shotFor('glass', {hold: [60, 60]}), 'ease', 0.4); }")
+                    page.wait_for_function("() => window.__live.director.layoutK > 0.99", timeout=15000)
+                    page.keyboard.press("d")
+                    st = page.evaluate(_LIVE_CAM_JS)
+                    assert (st["cam"], st["btnOn"], st["pressed"], st["auto"]) == ("wide", False, "false", True), st
+                    page.wait_for_function("() => { const d = window.__live.director; return d.layoutK === 0 && !d.from; }",
+                                           timeout=15000)
+                    still = page.evaluate(_LIVE_SAMPLE_JS, 1500)
+                    assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
+
+                    # a drag still turns the camera; after a pause it eases back to the same fixed wide view
+                    wide = page.evaluate(_LIVE_CAM_JS)
+                    page.mouse.move(640, 420)
+                    page.mouse.down()
+                    for step in range(1, 11):
+                        page.mouse.move(640 + step * 14, 420 + step * 3)
+                    page.mouse.up()
+                    dragged = page.evaluate(_LIVE_CAM_JS)
+                    assert max(abs(a - b) for a, b in zip(dragged["eye"], wide["eye"])) > 0.01 * wide["fitD"], dragged
+                    page.wait_for_function("() => { const d = window.__live.director; return !d.paused && !d.from; }",
+                                           timeout=20000)
+                    back = page.evaluate(_LIVE_CAM_JS)
+                    assert max(abs(a - b) for a, b in zip(back["eye"], wide["eye"])) < 1e-6 * wide["fitD"], (back, wide)
+
+                    # a result: the light runs in place, the page gets the hand-over, the camera never moves
+                    page.evaluate("() => { const d = window.__live.director; window.__got = []; const f = d.onReturnHome; "
+                                  "d.onReturnHome = r => { window.__got.push(r); if (f) f(r); }; d.onResult(false); }")
+                    st = page.evaluate(_LIVE_CAM_JS)
+                    assert st["mode"] == "reveal", st
+                    still = page.evaluate(_LIVE_SAMPLE_JS, 5500)
+                    assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
+                    assert page.evaluate("() => window.__got") == ["result"]
+                    assert page.evaluate("() => window.__live.director.revealHead") == 1.2
+
+                    # an edit: glows in place (mode edit), no ease onto it
+                    page.evaluate("() => { const d = window.__live.director, f = d.model.frame; "
+                                  "d.onAttempt({point: f.center.clone(), radius: f.radius}, true); }")
+                    still = page.evaluate(_LIVE_SAMPLE_JS, 2500)
+                    assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
+                    assert page.evaluate(_LIVE_CAM_JS)["mode"] == "edit"
+
+                    # back to direction (the control): the pending edit gets its ease
+                    page.click("#camdir")
+                    st = page.evaluate(_LIVE_CAM_JS)
+                    assert (st["cam"], st["btnOn"], st["pressed"], st["auto"]) == ("directed", True, "true", True), st
+                    page.wait_for_function("() => { const d = window.__live.director; return d.shot.kind === 'edit' && d.layoutK > 0.5; }",
+                                           timeout=20000)
+                    page.keyboard.press("D")
+                    page.wait_for_function("() => { const d = window.__live.director; return d.layoutK === 0 && !d.from && d.shot.kind === 'home'; }",
+                                           timeout=15000)
+                    assert page.evaluate(_LIVE_CAM_JS)["cam"] == "wide"
+
+                    # ?camera=wide starts fixed wide
+                    page2 = browser.new_page(viewport={"width": 1024, "height": 768})
+                    page2.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+                    page2.wait_for_function("() => { const L = window.__live; return !!(L && L.director.model && L.director.fitCur); }",
+                                            timeout=30000)
+                    st = page2.evaluate(_LIVE_CAM_JS)
+                    assert (st["cam"], st["btnOn"], st["pressed"]) == ("wide", False, "false"), st
+                    still = page2.evaluate(_LIVE_SAMPLE_JS, 1500)
+                    assert still["dev"] < 1e-6 and still["shots"] == ["home"], still
+                    assert not errors, errors
+                finally:
+                    browser.close()

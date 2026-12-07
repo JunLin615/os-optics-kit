@@ -5,7 +5,11 @@
    sequences; an edit gets a brief HOME and an ease onto the changed element; a result is followed to the image plane,
    held, then returned to HOME (onReturnHome: the page flies the result to its panel). A stream switch lands on HOME.
    Selector: which stream is on air when nobody clicks (results first, starts, rotation; click-to-hold, AUTO).
-   Exposes window.LiveDirector. */
+   Direction (setDirected): directed (the above) or fixed wide: the camera stays on the HOME framing without drift; no
+   close-up is played, a result's light runs along the bench in place and is handed over when it is done, an edit's
+   element glows in place. Only a stream switch, a new bench geometry or a new safe rect / window size reframes it.
+   Toggling either way eases from wherever the camera is (mid close-up, follow, image hold, edit ease, return).
+   Direction is independent of the Selector (AUTO / pinned). Exposes window.LiveDirector. */
 (function () {
   'use strict';
   var T = window.OPENSCI_THREE;
@@ -60,7 +64,11 @@
     resumeEase: 3.2,
     driftAmp: 0.075,           // HOME drift: orbit amplitude (rad), period (s), vertical breathing (fraction of distance)
     driftPeriod: 76,
-    driftLift: 0.02
+    driftLift: 0.02,
+    toggleEase: 2.2,           // a direction toggle: ease from where the camera is to HOME (fixed) / into the plan
+    revealFixed: 4.2,          // fixed wide: a fresh result's light runs along the bench in place this long
+    fixedEdit: [11, 12],       // fixed wide: an edit's element glows (mode 'edit') this long
+    directedHome: [3.5, 5]     // back to direction while computing: HOME this long before the next close-up
   };
   // HOME: a calm, raised three-quarter view from the source end on the viewer's side, a long lens, the bench inside a
   // margin of the safe rect. A long slim bench is seen more down its axis (it gains depth instead of becoming a line).
@@ -102,10 +110,19 @@
     this.fitCur = null;
     this.fitSnap = true;
     this.onCut = null;
+    this.directed = true;       // false: fixed wide (no automatic motion)
     REG.camera = this;
   }
 
+  // a signal between frames (e.g. right after a long scene build) starts its shot on the page clock, not at the last
+  // frame's time: a reveal or an ease must not begin already part-way through
+  Camera.prototype.sync = function () {
+    var t = window.performance ? window.performance.now() / 1000 : 0;
+    if (this.lastNow !== undefined && t > this.now && t - this.now < 30) this.now = t;
+  };
+
   Camera.prototype.setModel = function (model, opts) {
+    this.sync();
     var changed = this.model !== model;
     this.model = model;
     if (!changed || !model) return;
@@ -270,6 +287,8 @@
       shot.pose = function () {
         if (!self.fitCur) self.updateFit(0);
         var fc = self.fitCur, ff = self.model.frame, t = self.now;
+        // fixed wide: the fitted framing itself, still
+        if (!self.directed) return { eye: fc.eye.clone(), target: fc.target.clone(), fov: fc.fov };
         var a = TIMING.driftAmp * Math.sin(t * 2 * Math.PI / TIMING.driftPeriod);
         var eye = self.orbit(fc.eye, fc.center, a), tgt = self.orbit(fc.target, fc.center, a);
         eye.addScaledVector(ff.lift, fc.D * TIMING.driftLift * Math.sin(t * 2 * Math.PI / (TIMING.driftPeriod * 0.61) + 1.3));
@@ -417,6 +436,7 @@
   // a new attempt went on air (or the viewer switched to a running stream)
   Camera.prototype.onAttempt = function (focus, fresh) {
     if (!this.model) return;
+    this.sync();
     var interrupted = this.mode === 'reveal' || this.mode === 'reveal-hold';
     this.attemptAt = this.now;
     this.inPlace = null;
@@ -425,6 +445,13 @@
     this.focus = focus || null;
     this.model.focus = this.focus;
     this.queue = [];
+    if (!this.directed) {
+      // fixed wide: the edited element glows in place for a while (mode 'edit'), the camera stays
+      this.mode = focus && fresh ? 'edit' : 'compute';
+      this.closeLeft = 0;
+      this.goHome(interrupted ? 'result-interrupted' : 'attempt', focus && fresh ? TIMING.fixedEdit : TIMING.homeCompute);
+      return;
+    }
     if (focus && fresh) {
       // brief HOME (an ease back first when a close-up is on), then onto the changed element
       this.mode = 'edit';
@@ -442,16 +469,17 @@
   // a while ago (a switch to a finished stream): the light runs in place in HOME
   Camera.prototype.onResult = function (short) {
     if (!this.model) return;
+    this.sync();
     this.focus = null;
     this.model.focus = null;
     this.queue = [];
     this.closeLeft = 0;
     var owner = this.model.owner || '';
     var again = this.now - (this.revealedAt[owner] === undefined ? -1e9 : this.revealedAt[owner]) < TIMING.revealAgain;
-    if (short || again) {
+    if (short || again || !this.directed) {
       // in place at HOME: the light runs along the bench, then the result is handed to the page (onReturnHome)
       this.mode = 'reveal';
-      this.reveal = { t0: this.now, dur: short ? TIMING.revealShort : TIMING.revealInPlace };
+      this.reveal = { t0: this.now, dur: short ? TIMING.revealShort : again ? TIMING.revealInPlace : TIMING.revealFixed };
       this.revealHead = 0;
       this.inPlace = { at: this.now + this.reveal.dur };
       // the result is handed over when the in-place light is done, not when the ease home starts
@@ -482,6 +510,7 @@
   };
   // finished stream with no result to reveal (or one already shown): settle at HOME
   Camera.prototype.onSettled = function () {
+    this.sync();
     this.mode = 'settled';
     this.revealHead = 1.2;
     this.focus = null;
@@ -491,12 +520,75 @@
     if (this.shot && this.shot.kind === 'home') this.goHome('settled', TIMING.homeSettled);
     else if (this.shot) this.shot.holdFor = Math.min(this.shot.holdFor, (this.now - this.shot.t0) + 3);
   };
+  // directed (true) or fixed wide (false). Either way the camera eases from where it is; the plan's state carries over:
+  // a result in flight to the image plane (or still queued) finishes in place and is handed over when its light is done;
+  // one already held at the image plane is handed over on the way back; an edit keeps its glow (fixed) or gets its
+  // ease (directed); a computing stream resumes close-ups after a short HOME.
+  Camera.prototype.setDirected = function (on) {
+    on = !!on;
+    if (on === this.directed) return;
+    this.sync();
+    this.directed = on;
+    this.queue = [];
+    this.closeLeft = 0;
+    if (!this.model || !this.shot) return;
+    var reason = null;
+    if (!on) {
+      if (this.mode === 'reveal' || this.mode === 'reveal-hold') {
+        if (this.inPlace) reason = 'reveal';
+        else if (this.reveal) { reason = 'reveal'; this.inPlace = { at: this.reveal.t0 + this.reveal.dur }; }
+        else if (this.revealHead !== null && this.revealHead < 1) {
+          // the follow was still queued (a switch's settle): run the light in place now
+          reason = 'reveal';
+          this.reveal = { t0: this.now, dur: TIMING.revealFixed };
+          this.revealHead = 0;
+          this.inPlace = { at: this.now + TIMING.revealFixed };
+        } else { reason = 'result'; this.mode = 'settled'; }
+        if (reason === 'reveal') this.mode = 'reveal';
+      }
+      var wasClose = this.layout === 'close';
+      var hold = this.mode === 'edit' ? TIMING.fixedEdit : TIMING.homeCompute;
+      if (this.mode === 'edit' && this.attemptAt !== undefined) {
+        // the glow lasts from the attempt's start, as it would have in fixed wide
+        var left = TIMING.fixedEdit[0] - (this.now - this.attemptAt);
+        hold = [Math.max(left, 2), Math.max(left, 2) + 0.5];
+      }
+      this.play(this.shotFor('home', { hold: hold }), 'ease', TIMING.toggleEase, reason || undefined);
+      // a held result leaves for its panel now (a return from a close-up hands it over in play(); from HOME do it here)
+      if (reason === 'result' && !wasClose && this.onReturnHome) {
+        try { this.onReturnHome('result'); } catch (e) { if (window.console) console.error(e); }
+      }
+      return;
+    }
+    // back to direction: from the still wide view into the plan, starting at HOME
+    var h = this.mode === 'compute' ? TIMING.directedHome
+      : this.mode === 'edit' ? [1.5, 2]
+      : this.mode === 'idle' ? TIMING.homeIdle : TIMING.homeSettled;
+    if (this.mode === 'reveal' && this.inPlace) h = [this.inPlace.at - this.now + 6, this.inPlace.at - this.now + 8];
+    if (this.mode === 'edit' && this.focus) {
+      this.queue.push({ shot: this.shotFor('edit', { focus: this.focus, hold: TIMING.editHold }), transition: 'ease', dur: TIMING.editEase, mode: 'edit' });
+      this.closeLeft = 1;
+    }
+    this.play(this.shotFor('home', { hold: h }), 'ease', TIMING.toggleEase);
+  };
+
   Camera.prototype.userActive = function (active) {
+    this.sync();
     if (active) { this.paused = true; this.resumeAt = Infinity; }
     else this.resumeAt = this.now + TIMING.resume;
   };
 
   Camera.prototype.next = function () {
+    if (!this.directed) {
+      // fixed wide: no close-ups; the state moves on (an edit's glow ends, a reveal settles), the camera stays HOME
+      this.queue = [];
+      this.closeLeft = 0;
+      if (this.mode === 'edit') this.mode = 'compute';
+      else if ((this.mode === 'reveal' || this.mode === 'reveal-hold') && !this.inPlace && !this.reveal) this.mode = 'settled';
+      if (this.shot.layout !== 'home') { this.play(this.shotFor('home', { hold: TIMING.homeCompute }), 'ease', TIMING.toggleEase); return; }
+      this.shot.holdFor = (this.now - this.shot.t0) + pick(TIMING.homeCompute);
+      return;
+    }
     if (this.queue.length) {
       var q = this.queue.shift();
       if (q.mode) this.mode = q.mode;
