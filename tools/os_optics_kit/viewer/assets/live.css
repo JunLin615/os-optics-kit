@@ -21,6 +21,11 @@
   --row: 19px;
   --side-bottom: calc(var(--deck-h) + var(--deck-b) + 18px);
   --edge: 14px;
+  /* the brand corner (upper left): the tabs start right of it, the seats below it */
+  --brand-x: 22px;
+  --brand-y: 8px;
+  --brand-w: clamp(188px, 12.6vw, 240px);
+  --brand-h: calc(var(--side-top) - var(--brand-y) - 14px);
   --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --sans: "Inter", "Segoe UI", "Helvetica Neue", "Noto Sans", "Noto Sans CJK SC", Arial, sans-serif;
 }
@@ -44,7 +49,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 /* ---------------------------------------------------------------- tabs (one per workstream) */
 .top {
   position: absolute; left: 0; right: 0; top: 0; height: var(--top-h);
-  display: flex; align-items: flex-end; padding: 0 14px 0 18px; gap: 12px;
+  display: flex; align-items: flex-end; padding: 0 14px 0 calc(var(--brand-x) + var(--brand-w) + 12px); gap: 12px;
   background: linear-gradient(180deg, rgba(2, 4, 8, 0.7), rgba(2, 4, 8, 0));
 }
 .tabs { position: relative; min-width: 0; flex: 1 1 auto; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
@@ -126,6 +131,42 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .onair.lost { color: var(--dim); }
 .onair.lost i { background: var(--dim); box-shadow: none; animation: none; }
 @keyframes blink { 50% { opacity: 0.35; } }
+
+/* ---------------------------------------------------------------- brand corner (upper left) */
+/* a fixed corner of the operations screen, framed like the deck's instruments; it stays through close-ups. Its links
+   open in a new tab, so the broadcast keeps running. It comes first in the page (and the keyboard order), drawn above
+   the tab bar's shade */
+.brand {
+  position: absolute; z-index: 1; left: var(--brand-x); top: var(--brand-y); width: var(--brand-w); height: var(--brand-h);
+  display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 0 10px 0 13px;
+  border: 1px solid rgba(150, 200, 235, 0.10); border-radius: 3px;
+  background: linear-gradient(180deg, rgba(10, 17, 26, 0.82), rgba(4, 7, 12, 0.72));
+}
+.brand::before {
+  content: ""; position: absolute; left: -1px; right: -1px; top: -1px; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, rgba(160, 215, 245, 0.6), rgba(160, 215, 245, 0.1) 45%, rgba(160, 215, 245, 0.3));
+}
+.brand::after {
+  content: ""; position: absolute; left: -1px; top: -1px; width: 7px; height: 7px; pointer-events: none;
+  border-left: 1px solid rgba(170, 220, 250, 0.6); border-top: 1px solid rgba(170, 220, 250, 0.6);
+}
+.brand-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.brand-name {
+  font: 600 clamp(15px, 0.95vw, 18px)/1 var(--sans); letter-spacing: 0.02em; color: #eef6fc; white-space: nowrap;
+  text-shadow: 0 0 14px rgba(160, 215, 245, 0.25);
+}
+.brand a { text-decoration: none; white-space: nowrap; }
+.brand-gh {
+  flex: 0 0 auto; font: 600 10.5px/1 var(--mono); letter-spacing: 0.04em; color: #b9d3e6;
+  border: 1px solid rgba(140, 180, 210, 0.26); border-radius: 10px; padding: 5px 8px;
+}
+.brand-gh:hover { color: #0b1118; background: #9fdcff; border-color: #9fdcff; }
+.brand-url {
+  align-self: flex-start; font: 500 clamp(11.5px, 0.7vw, 13px)/1 var(--mono); letter-spacing: 0.02em; color: #bfe2f7;
+  padding: 4px 0; margin: -4px 0;  /* a taller hit area, same line */
+}
+.brand-url:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.brand a:focus-visible { outline: 1px solid #9fdcff; outline-offset: 2px; }
 
 /* ---------------------------------------------------------------- seats (left) */
 .seats {
@@ -409,8 +450,13 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 }
 /* narrow: the panels collapse to slim forms; tabs compress to their labels */
 @media (max-width: 900px) {
-  :root { --top-h: 40px; --seats-w: 62px; --results-w: 150px; --side-top: 62px; --deck-x: 10px; --deck-b: 10px; --row: 16px; }
-  .top { padding: 0 8px 0 10px; gap: 8px; }
+  :root { --top-h: 40px; --seats-w: 62px; --results-w: 150px; --side-top: 62px; --deck-x: 10px; --deck-b: 10px; --row: 16px;
+    --brand-x: 10px; --brand-y: 6px; --brand-w: 142px; --brand-h: calc(var(--side-top) - var(--brand-y) - 10px); }
+  .top { padding: 0 8px 0 calc(var(--brand-x) + var(--brand-w) + 8px); gap: 8px; }
+  .brand { gap: 5px; padding: 0 7px 0 9px; }
+  .brand-name { font-size: 13px; }
+  .brand-gh { font-size: 10px; padding: 4px 6px; }
+  .brand-url { font-size: 10.5px; }
   .top-end { gap: 8px; height: 32px; }
   .onair { font-size: 0; gap: 0; }
   .tab { height: 32px; min-width: 76px; max-width: 132px; padding: 0 8px 0 7px; gap: 6px; font-size: 11px; }
