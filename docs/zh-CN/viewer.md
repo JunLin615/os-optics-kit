@@ -51,7 +51,7 @@ os-optics-kit live run variant.json --out-dir run-variant
 
 `live demo` 把 `sonnar-telephoto-lens` 案例复制到 `./os-optics-live-demo`，用 `edit` 写出它的变体（可见光谱的 F、d、C 谱线，随后是一个透镜半径或像面位置），打开直播页面，并以 10 秒间隔依次启动运行，使它们相互重叠。一次运行需要一到两分钟，每个并发运行约占 1.2 GB 内存：小机器可用 `--streams 2`，`--streams 4` 与 `--rounds 3` 会让演示更长。最后一个运行结束后，页面继续展示结果，直到按 `Ctrl-C`；再次执行同一命令即可重新开始。
 
-`live run` 就是 `os-optics project run --progress json`，只是把进度记录复制到一个实况通道：运行目录之外的一个文件夹（默认按 Project 所在文件夹，在系统临时目录中各建一个；两条命令都可用 `--channel DIR` 另行指定）。它的输出、运行目录与退出码与 `os-optics project run` 完全相同。直播页面读取通道，所以页面关闭或卡顿都不会拖慢运行；不经 `live` 的运行没有任何变化。
+`live run` 就是 `os-optics project run --progress json`，只是把进度记录复制到一个实况通道：运行目录之外的一个文件夹（默认按 Project 所在文件夹，在你自己的缓存目录下各建一个：Windows 为 `%LOCALAPPDATA%\os-optics-kit\live`，其他系统为 `~/.cache/os-optics-kit/live`；两条命令都可用 `--channel DIR` 另行指定）。它的输出、运行目录与退出码与 `os-optics project run` 完全相同，收到信号时也与该命令一样停止。直播页面读取通道，所以页面关闭或卡顿都不会拖慢运行；不经 `live` 的运行没有任何变化。只有当运行目录中保存的正是该次运行写入的结果时，标签页才会显示结果。
 
 页面上：
 

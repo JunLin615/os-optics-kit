@@ -59,9 +59,11 @@ the runs ten seconds apart so they overlap. A run takes one to two minutes, and 
 keeps showing the results after the last run until `Ctrl-C`; the same command again starts over.
 
 `live run` is `os-optics project run --progress json` with its progress records copied to a live channel, a folder
-outside the run directory (by default one per Project folder in the system temporary folder; `--channel DIR` on both
-commands chooses another). Its output, run directory and exit code are those of `os-optics project run`. The
-broadcast reads the channel, so a closed or slow page never slows a run, and a run without `live` is unchanged.
+outside the run directory: by default one per Project folder under your own cache folder
+(`%LOCALAPPDATA%\os-optics-kit\live` on Windows, `~/.cache/os-optics-kit/live` elsewhere); `--channel DIR` on both
+commands chooses another. Its output, run directory and exit code are those of `os-optics project run`, and a signal
+stops it as it stops that command. The broadcast reads the channel, so a closed or slow page never slows a run, and a
+run without `live` is unchanged. A tab shows a result only when its run directory holds the run that attempt wrote.
 
 On the page:
 

@@ -27,7 +27,7 @@ os-optics-kit live demo [--dest DIR] [--streams 3] [--rounds 2] [--project P.jso
 ```
 
 `live run` runs `os-optics project run P.json --out-dir RUN --progress json` and copies the progress records to
-the channel, a folder outside `RUN` (default: one per Project folder in the system temporary folder). Arguments
+the channel, a folder outside `RUN` (default: one per Project folder in the user's cache folder). Arguments
 after `--` go to the Engine. Each `--stream-id` is one tab; a repeated id is the next attempt in that tab. An edit
 record `P.changes.json` beside the Project (from `edit`) names what changed.
 
