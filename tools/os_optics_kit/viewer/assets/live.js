@@ -4,7 +4,7 @@
   'use strict';
   var T = window.OPENSCI_THREE;
   var LS = window.LiveScene, LD = window.LiveDirector;
-  var ACCENTS = ['#5fd4ff', '#ffb35c', '#c58cff', '#7dffb0', '#ff7aa8', '#e8f06a'];
+  var NEUTRAL_ACCENT = '#a9c3d6';
   var MODEL_CACHE = 3;
 
   function $(id) { return document.getElementById(id); }
@@ -34,6 +34,34 @@
   }
   function signed(x, digits) { return (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(digits); }
 
+  // a wavelength's display colour: the Engine's mapping for scene beams (os_optics.optical_view.colors), so a tab, its
+  // schematic light and its traced light agree. Pure presentation.
+  var BANDS = [[380, 440, ['-', 0, 1]], [440, 490, [0, '+', 1]], [490, 510, [0, 1, '-']], [510, 580, ['+', 1, 0]],
+    [580, 645, [1, '-', 0]], [645, 750, [1, 0, 0]]];
+  function wavelengthRGB(nm) {
+    var w = Number(nm);
+    if (!isFinite(w)) return null;
+    if (w > 750) return [0.85, 0.12, 0.55];
+    if (w < 380) return [0.45, 0.2, 0.95];
+    var band = BANDS.filter(function (b) { return w < b[1]; })[0] || BANDS[BANDS.length - 1];
+    return band[2].map(function (c) {
+      return c === '+' ? (w - band[0]) / (band[1] - band[0]) : c === '-' ? (band[1] - w) / (band[1] - band[0]) : c;
+    });
+  }
+  function hexOf(rgb) {
+    return '#' + rgb.map(function (c) { var v = Math.round(clamp(c, 0, 1) * 255).toString(16); return v.length < 2 ? '0' + v : v; }).join('');
+  }
+  // a stream's colours from its Project's source wavelengths; the UI accent is the (mean) colour lifted a little
+  function streamColors(s, wavelengths) {
+    var rgbs = (wavelengths || []).map(wavelengthRGB).filter(Boolean);
+    s.rgbs = rgbs.length ? rgbs : null;
+    if (!rgbs.length) { s.accent = NEUTRAL_ACCENT; return; }
+    var m = [0, 0, 0];
+    rgbs.forEach(function (c) { m[0] += c[0]; m[1] += c[1]; m[2] += c[2]; });
+    var top = Math.max(m[0], m[1], m[2], 1e-6);
+    s.accent = hexOf(m.map(function (c) { return (c / top) * 0.84 + 0.16; }));
+  }
+
   // ================================================================================================ live client
   var live = {
     home: null, streams: {}, order: [], liveSeq: null, resyncing: false, buffer: [], es: null, connected: false,
@@ -50,7 +78,7 @@
 
   function newStream(sum) {
     return {
-      id: sum.stream_id, order: live.order.length, accent: ACCENTS[live.order.length % ACCENTS.length],
+      id: sum.stream_id, order: live.order.length, accent: NEUTRAL_ACCENT, rgbs: null,
       label: sum.label || sum.stream_id, attempt: 0, recTimes: [], paths: 0
     };
   }
@@ -61,6 +89,7 @@
     if (!s) { s = live.streams[sum.stream_id] = newStream(sum); live.order.push(s.id); created = true; }
     var fresh = sum.attempt !== s.attempt;
     s.label = sum.label || s.label;
+    streamColors(s, sum.wavelengths_nm);
     if (fresh) {
       s.attempt = sum.attempt;
       s.paths = 0; s.recTimes = []; s.snapshot = null; s.end = null; s.resultAt = null;
@@ -257,7 +286,7 @@
     });
     // protect a reveal (and the first seconds of its hold) and an edit's ease from stream switches
     var holdFor = camDir.shot ? t - camDir.shot.t0 : 0;
-    var busy = camDir.mode === 'reveal' || (camDir.mode === 'reveal-hold' && holdFor < 5);
+    var busy = camDir.mode === 'reveal' || (camDir.mode === 'reveal-hold' && holdFor < 8);
     var editBusy = camDir.mode === 'edit' && t - (show.editAt || 0) < 12;
     var id = selector.tick(t, list, busy, editBusy);
     if (id !== show.streamId) {
@@ -317,16 +346,17 @@
         t = tabEls[id] = el('div', 'tab');
         t.setAttribute('role', 'tab');
         t.tabIndex = 0;
-        t.style.setProperty('--accent', s.accent);
         t.appendChild(el('span', 'glyph'));
         t.appendChild(el('span', 'label'));
         t.appendChild(el('span', 'att'));
         t.appendChild(el('span', 'count'));
+        t.appendChild(el('span', 'rx'));
         var pick = function () { selector.hold(id, now()); autoEl.classList.remove('on'); tick(true); renderTabs(); };
         t.addEventListener('click', pick);
         t.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
         tabsEl.appendChild(t);
       }
+      if (t._accent !== s.accent) { t._accent = s.accent; t.style.setProperty('--accent', s.accent); }
       var cls = 'tab ' + (s.status || 'running');
       if (id === show.streamId) cls += ' on';
       if (!selector.auto && id === selector.featured) cls += ' held';
@@ -351,10 +381,11 @@
   }
   autoEl.addEventListener('click', function () { selector.resume(); renderTabs(); tick(true); });
 
-  // data flows: packets run along a lane from the left edge to each background tab; the tab on air sends its
-  // packets down into the scene
+  // data flows: each background stream's records rise as packets straight into its own tab (a comet with a short
+  // trail; a burst on a phase change, a larger one and a flare on a result); a soft shaft under each running background
+  // tab carries its activity between packets. The tab on air drops its packets into the scene. 2D canvas only.
   var flowCv = $('flows'), fctx = flowCv.getContext('2d');
-  var packets = [];
+  var packets = [], flares = [];
   var flowDpr = Math.min(window.devicePixelRatio || 1, 1.5);
   function sizeFlows() {
     flowCv.width = Math.round(window.innerWidth * flowDpr);
@@ -362,77 +393,104 @@
   }
   sizeFlows();
   window.addEventListener('resize', sizeFlows);
-  // lanes rise along the left edge from the feed (bottom left), run under the strip and turn up into each tab
-  function laneOf(id) {
+  function tabBox(id) {
     var t = tabEls[id];
     if (!t) return null;
     var r = t.getBoundingClientRect();
-    var idx = live.streams[id].order % 6;
-    return { on: id === show.streamId, x0: 9 + idx * 5, yb: window.innerHeight * 0.66 - idx * 4,
-      x: r.left + Math.min(30, r.width * 0.25) + idx * 2, top: r.bottom - 1, y0: r.bottom + 12 + idx * 5 };
+    return { on: id === show.streamId, cx: r.left + r.width / 2, w: r.width, bottom: r.bottom - 1 };
   }
-  function lanePoint(l, u) {
-    // (x0, yb) up to (x0, y0 + rad) -> corner -> right to (x - rad, y0) -> corner -> up to (x, top)
-    var rad = 8, v0 = Math.max(l.yb - l.y0 - rad, 0), h1 = Math.max(l.x - l.x0 - 2 * rad, 0), arc = Math.PI * rad / 2,
-      v1 = Math.max(l.y0 - rad - l.top, 0);
-    var total = v0 + arc + h1 + arc + v1, d = u * total, a;
-    if (d < v0) return [l.x0, l.yb - d];
-    d -= v0;
-    if (d < arc) { a = d / rad; return [l.x0 + rad - Math.cos(a) * rad, l.y0 + rad - Math.sin(a) * rad]; }
-    d -= arc;
-    if (d < h1) return [l.x0 + rad + d, l.y0];
-    d -= h1;
-    if (d < arc) { a = d / rad; return [l.x - rad + Math.sin(a) * rad, l.y0 - rad + Math.cos(a) * rad]; }
-    d -= arc;
-    return [l.x, l.y0 - rad - d];
+  function spawnPacket(id, kind, delay) {
+    var big = kind === 'phase' || kind === 'result';
+    packets.push({ id: id, t0: now() + (delay || 0), dur: (big ? 0.95 : 1.15) + Math.random() * 0.35, big: big,
+      a: (Math.random() * 2 - 1) * (big ? 0.7 : 1), b: big ? 0.07 + Math.random() * 0.12 : 0.13 + Math.random() * 0.16,
+      j: Math.random() * 2 - 1 });
+    if (packets.length > 220) packets.shift();
   }
-  function spawnPacket(id, big) {
-    packets.push({ id: id, t0: now(), dur: big ? 1.6 : 1.25 + Math.random() * 0.25, big: !!big, hit: false });
-    if (packets.length > 160) packets.shift();
+  var lastBurst = {};
+  function burst(id, kind) {
+    var t = now();
+    // the closing phases arrive within a second: one full burst, then a few packets each
+    var n = kind === 'result' ? 16 : (t - (lastBurst[id] || -9) < 1.2 ? 3 : 10);
+    if (kind !== 'result') lastBurst[id] = t;
+    for (var i = 0; i < n; i++) spawnPacket(id, kind, i * (kind === 'result' ? 0.035 : 0.05));
+    if (kind === 'result') flares.push({ id: id, t0: now() + 0.9, big: true });
+  }
+  // a packet's path into its tab: rises from below, bends toward the tab and enters it from straight under
+  function packetPoint(p, box, u, H) {
+    var sx = box.cx + p.a * Math.max(120, box.w * 0.9), sy = H * (p.b + 0.08);
+    var tx = box.cx + p.j * box.w * 0.18, ty = box.bottom;
+    var c1x = sx, c1y = sy - (sy - ty) * 0.55, c2x = tx, c2y = ty + Math.min(60, (sy - ty) * 0.35);
+    var v = 1 - u;
+    return [v * v * v * sx + 3 * v * v * u * c1x + 3 * v * u * u * c2x + u * u * u * tx,
+      v * v * v * sy + 3 * v * v * u * c1y + 3 * v * u * u * c2y + u * u * u * ty];
   }
   function drawFlows(t) {
-    var W = flowCv.width, H = flowCv.height;
+    var W = flowCv.width, H = flowCv.height, h = window.innerHeight;
     fctx.setTransform(1, 0, 0, 1, 0, 0);
     fctx.clearRect(0, 0, W, H);
     fctx.setTransform(flowDpr, 0, 0, flowDpr, 0, 0);
     fctx.globalCompositeOperation = 'lighter';
-    // faint lanes of background streams that are running
+    var boxes = {};
+    live.order.forEach(function (id) { boxes[id] = tabBox(id); });
+    // shafts under the running background tabs
     live.order.forEach(function (id) {
-      var s = live.streams[id], l = laneOf(id);
-      if (!l || l.on) return;
+      var s = live.streams[id], box = boxes[id];
+      if (!box || box.on || s.status !== 'running') return;
       var act = clamp(recentRate(s, t) / 2, 0, 1);
-      if (s.status !== 'running' && act < 0.05) return;
-      fctx.strokeStyle = hexA(s.accent, 0.05 + 0.10 * act);
-      fctx.lineWidth = 1;
+      var len = 46 + 80 * act, half = box.w * 0.16;
+      var g = fctx.createLinearGradient(0, box.bottom, 0, box.bottom + len);
+      g.addColorStop(0, hexA(s.accent, 0.07 + 0.12 * act));
+      g.addColorStop(1, hexA(s.accent, 0));
+      fctx.fillStyle = g;
       fctx.beginPath();
-      for (var k = 0; k <= 80; k++) { var p = lanePoint(l, k / 80); if (k) fctx.lineTo(p[0], p[1]); else fctx.moveTo(p[0], p[1]); }
-      fctx.stroke();
+      fctx.moveTo(box.cx - half, box.bottom); fctx.lineTo(box.cx + half, box.bottom);
+      fctx.lineTo(box.cx + half * 0.25, box.bottom + len); fctx.lineTo(box.cx - half * 0.25, box.bottom + len);
+      fctx.fill();
     });
     packets = packets.filter(function (p) {
-      var s = live.streams[p.id], l = laneOf(p.id);
-      if (!s || !l) return false;
+      var s = live.streams[p.id], box = boxes[p.id];
+      if (!s || !box) return false;
       var u = (t - p.t0) / p.dur;
-      if (u >= 1) {
-        if (!p.hit) { p.hit = true; hitTab(p.id, p.big); }
-        return false;
-      }
-      if (l.on) return false;   // the stream on air shows its records in the scene itself
-      var e = u * u * (3 - 2 * u) * 0.35 + u * 0.65;
-      var head = lanePoint(l, e), tailLen = p.big ? 0.12 : 0.06;
-      var tail = lanePoint(l, Math.max(0, e - tailLen));
+      if (u < 0) return true;
+      if (u >= 1) { hitTab(p.id, p.big, t); return false; }
+      if (box.on) return true;   // the stream on air shows its records in the scene itself
+      var e = 0.25 * u + 0.75 * u * u;                 // accelerates into the tab
+      var fade = clamp(u / 0.18, 0, 1);
+      var trail = p.big ? 0.22 : 0.16, N = 8;
+      var head = packetPoint(p, box, e, h), tail = packetPoint(p, box, Math.max(0, e - trail), h);
       var gr = fctx.createLinearGradient(tail[0], tail[1], head[0], head[1]);
       gr.addColorStop(0, hexA(s.accent, 0));
-      gr.addColorStop(1, hexA(s.accent, 0.9));
+      gr.addColorStop(1, hexA(s.accent, (p.big ? 1 : 0.85) * fade));
       fctx.strokeStyle = gr;
-      fctx.lineWidth = p.big ? 2.4 : 1.6;
+      fctx.lineWidth = p.big ? 2.6 : 1.9;
+      fctx.lineCap = 'round';
       fctx.beginPath();
-      for (var k = 0; k <= 12; k++) {
-        var q = lanePoint(l, Math.max(0, e - tailLen) + tailLen * k / 12);
+      for (var k = 0; k <= N; k++) {
+        var q = packetPoint(p, box, Math.max(0, e - trail) + trail * k / N, h);
         if (k) fctx.lineTo(q[0], q[1]); else fctx.moveTo(q[0], q[1]);
       }
       fctx.stroke();
-      fctx.fillStyle = hexA('#ffffff', 0.85);
-      fctx.beginPath(); fctx.arc(head[0], head[1], p.big ? 2.2 : 1.4, 0, Math.PI * 2); fctx.fill();
+      fctx.fillStyle = hexA(s.accent, 0.28 * fade);
+      fctx.beginPath(); fctx.arc(head[0], head[1], p.big ? 6 : 4.2, 0, Math.PI * 2); fctx.fill();
+      fctx.fillStyle = hexA('#ffffff', 0.95 * fade);
+      fctx.beginPath(); fctx.arc(head[0], head[1], p.big ? 2.1 : 1.5, 0, Math.PI * 2); fctx.fill();
+      return true;
+    });
+    // flares where a burst lands: a bright arc that opens under the tab
+    flares = flares.filter(function (f) {
+      var s = live.streams[f.id], box = boxes[f.id];
+      if (!s || !box) return false;
+      var u = (t - f.t0) / 0.9;
+      if (u < 0) return true;
+      if (u >= 1) return false;
+      var rx = box.w * (0.25 + 0.55 * u), ry = 8 + 22 * u;
+      fctx.strokeStyle = hexA(s.accent, 0.9 * (1 - u));
+      fctx.lineWidth = 2.2 * (1 - u) + 0.6;
+      fctx.beginPath(); fctx.ellipse(box.cx, box.bottom, rx, ry, 0, 0, Math.PI); fctx.stroke();
+      var g = fctx.createRadialGradient(box.cx, box.bottom, 0, box.cx, box.bottom, rx);
+      g.addColorStop(0, hexA(s.accent, 0.35 * (1 - u))); g.addColorStop(1, hexA(s.accent, 0));
+      fctx.fillStyle = g;
+      fctx.beginPath(); fctx.ellipse(box.cx, box.bottom, rx, ry * 1.6, 0, 0, Math.PI); fctx.fill();
       return true;
     });
   }
@@ -440,9 +498,12 @@
     var n = parseInt(hex.slice(1), 16);
     return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a.toFixed(3) + ')';
   }
-  function hitTab(id, big) {
+  function hitTab(id, big, at) {
     var t = tabEls[id];
     if (!t) return;
+    if (!big && at - (t._hitAt || 0) < 0.15) return;
+    t._hitAt = at;
+    if (big && at - (t._flareAt || 0) > 0.6) { t._flareAt = at; flares.push({ id: id, t0: at, big: false }); }
     t.classList.remove('hit');
     void t.offsetWidth;
     t.classList.add('hit');
@@ -542,6 +603,7 @@
     show.cardMode = key;
     if (!mode) { cardEl.classList.remove('show'); return; }
     cardEl.innerHTML = '';
+    cardEl.style.setProperty('--accent', s.accent);
     var snap = s.snapshot, targets = snap.targets || [];
     var met = targets.filter(function (x) { return x.assessment === 'MET'; }).length;
     var head = el('div', 'head');
@@ -625,12 +687,13 @@
         camDir.onBeat();
         if (data.phaseChanged) show.sweepAt = t;
       }
-      spawnPacket(s.id, data.phaseChanged);
+      if (data.phaseChanged) burst(s.id, 'phase');
+      else { spawnPacket(s.id, 'rec'); if (Math.random() < 0.5) spawnPacket(s.id, 'rec', 0.12); }
       return;
     }
     if (kind === 'result') {
       selector.event('result', data.id, t, data.attempt);
-      spawnPacket(data.id, true);
+      burst(data.id, 'result');
       tick(true);
       return;
     }
@@ -669,6 +732,7 @@
     // light
     var m = show.model;
     if (m) {
+      m.setLight(s ? s.rgbs : null);
       var st = m.state, res = resultVisible();
       var head = res ? (camDir.revealHead === null ? 0 : camDir.revealHead) : 0;
       st.head = head;

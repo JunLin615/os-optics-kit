@@ -21,7 +21,7 @@
   // ------------------------------------------------------------------------------------------------ shaders
   var COMMON = [
     'uniform float uTime, uActivity, uSweep, uSweepW, uFocus, uFocusR, uFade, uFogD;',
-    'uniform vec3 uAxis, uFocusP, uCenter, uHorizon, uLift;',
+    'uniform vec3 uAxis, uFocusP, uCenter, uHorizon, uLift, uSideV;',
     'float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }',
     'float fogK(vec3 w) { vec3 d = w - uCenter; return exp(-dot(d, d) / (uFogD * uFogD)); }',
     // the backdrop's colour along a view direction (the floor and hardware fade into exactly this)
@@ -109,6 +109,9 @@
     '  gl_FragColor = vec4(mix(bgCol(-e), col, fogK(vW)) * uFade, 1.0);',
     '}'].join('\n');
 
+  // a lens face: almost clear body; what reads is reflection. A studio of lights (a soft key, a long strip light
+  // over the bench, a cool kicker from behind) mirrored in the curved face bends into arcs that show the curvature;
+  // an AR-coating tint on the reflection; a glint sweeping diagonally across each face as the sweep runs down the bench
   var GLASS_F = [COMMON,
     'uniform vec3 uTint, uRim, uKey, uUp; uniform float uBody, uEdge, uLevel;',
     'varying vec3 vW; varying vec3 vN;',
@@ -116,18 +119,44 @@
     '  vec3 n = normalize(vN); vec3 e = normalize(cameraPosition - vW);',
     '  float nv = abs(dot(n, e));',
     '  if (dot(n, e) < 0.0) n = -n;',
-    '  float fres = pow(1.0 - nv, 3.0);',
+    '  float fres = 0.04 + 0.96 * pow(1.0 - nv, 5.0);',
+    '  float soft = pow(1.0 - nv, 2.0);',
     '  vec3 r = reflect(-e, n);',
-    '  float box = smoothstep(0.80, 0.97, dot(r, uKey)) * 0.9 + smoothstep(0.1, 0.95, dot(r, uUp)) * 0.22 + smoothstep(0.75, 0.98, dot(r, -uKey)) * 0.25;',
-    '  float ax = dot(vW, uAxis);',
-    '  float sweep = exp(-pow((ax - uSweep) / uSweepW, 2.0));',
+    // two bar lights across the bench (along `side`): one overhead, one low and warm; a curved face bends them into arcs
+    '  vec3 rq = r - uSideV * dot(r, uSideV); float ql = length(rq); rq = ql > 1e-4 ? rq / ql : uUp;',
+    '  float qa = abs(dot(rq, uAxis));',
+    '  float strip = smoothstep(0.972, 0.996, dot(rq, uUp) * 0.80 + qa * 0.60) * smoothstep(0.15, 0.55, ql);',
+    '  float strip2 = smoothstep(0.985, 0.998, qa * 0.94 - dot(rq, uUp) * 0.34) * smoothstep(0.15, 0.55, ql);',
+    '  float key = pow(max(dot(r, uKey), 0.0), 40.0) * 1.6 + smoothstep(0.55, 0.95, dot(r, uKey)) * 0.18;',
+    '  float kick = smoothstep(0.70, 0.97, dot(r, -uKey)) * 0.35;',
+    '  float env = 0.05 + 0.20 * smoothstep(-0.3, 0.8, dot(r, uUp));',
+    '  vec3 coat = mix(vec3(0.62, 0.42, 1.0), vec3(0.45, 1.0, 0.70), smoothstep(0.25, 0.85, nv));',
+    '  vec3 refl = vec3(0.92, 0.96, 1.0) * (strip * 1.1 + key) + vec3(1.0, 0.88, 0.72) * strip2 * 0.45 + vec3(0.55, 0.75, 1.0) * kick;',
+    '  float sd = dot(vW, uAxis) + dot(vW - uCenter, normalize(uUp - uSideV)) * 1.1;',
+    '  float sweep = exp(-pow((sd - uSweep) / (uSweepW * 0.55), 2.0));',
     '  vec3 fp = vW - uFocusP;',
     '  float focus = uFocus * exp(-dot(fp, fp) / (uFocusR * uFocusR));',
-    '  vec3 col = uTint * uBody + uRim * fres * (0.75 + uEdge) + vec3(0.92, 0.97, 1.0) * box * (0.25 + 0.75 * fres);',
-    '  col += uRim * sweep * (0.10 + 0.9 * fres) * (0.55 + 0.45 * uActivity);',
-    '  col += vec3(1.0, 0.82, 0.48) * focus * (0.18 + 0.9 * fres);',
-    '  float a = clamp(uBody * 0.9 + fres * 0.65 + box * 0.35 + sweep * 0.12 + focus * 0.25, 0.0, 0.92) * uLevel;',
+    '  vec3 col = uTint * uBody + coat * env * (0.25 + fres * 2.0) + refl * (0.35 + 0.65 * fres) * mix(vec3(1.0), coat, 0.25);',
+    '  col += vec3(0.85, 0.95, 1.0) * sweep * (0.22 + 0.7 * soft) * (0.55 + 0.45 * uActivity);',
+    '  col += uRim * soft * 0.32 + coat * soft * soft * 0.25;',
+    '  col += vec3(1.0, 0.82, 0.48) * focus * (0.18 + 0.9 * soft);',
+    '  float lum = dot(refl, vec3(0.3, 0.5, 0.2));',
+    '  float a = clamp(uBody * 0.6 + fres * 0.55 + soft * 0.22 + lum * 0.55 + sweep * 0.30 + focus * 0.25, 0.0, 0.9) * uLevel;',
     '  gl_FragColor = vec4(col * uFade, a);',
+    '}'].join('\n');
+
+  // a lens edge (ground side wall, flat annulus): dark and quiet so the faces, not the barrels, read
+  var EDGE_F = [COMMON,
+    'uniform vec3 uRim; uniform float uLevel;',
+    'varying vec3 vW; varying vec3 vN;',
+    'void main() {',
+    '  vec3 n = normalize(vN); vec3 e = normalize(cameraPosition - vW);',
+    '  float nv = abs(dot(n, e));',
+    '  float fres = pow(1.0 - nv, 4.0);',
+    '  float sd = dot(vW, uAxis) + dot(vW - uCenter, normalize(uLift - uSideV)) * 1.1;',
+    '  float sweep = exp(-pow((sd - uSweep) / (uSweepW * 0.55), 2.0));',
+    '  vec3 col = vec3(0.020, 0.026, 0.034) + uRim * (fres * 0.05 + sweep * 0.05);',
+    '  gl_FragColor = vec4(col * uFade, (0.10 + fres * 0.06 + sweep * 0.04) * uLevel);',
     '}'].join('\n');
 
   var LINE_V = [
@@ -135,14 +164,18 @@
     'void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }'
   ].join('\n');
   var LINE_F = [COMMON,
-    'uniform vec3 uColor; uniform float uAlpha;',
+    'uniform vec3 uColor; uniform float uAlpha, uGlint;',
     'varying vec3 vW;',
     'void main() {',
-    '  float ax = dot(vW, uAxis);',
-    '  float sweep = exp(-pow((ax - uSweep) / uSweepW, 2.0));',
+    // a rim catches the light on one side (it turns slowly), the rest of the ring stays dim: rims, not hoops
+    '  vec3 d = vW - uCenter;',
+    '  float ang = atan(dot(d, uLift), dot(d, uSideV));',
+    '  float glint = pow(0.5 + 0.5 * cos(ang - 2.25 - 0.35 * sin(uTime * 0.21)), 4.0);',
+    '  float sd = dot(vW, uAxis) + dot(d, normalize(uLift - uSideV)) * 1.1;',
+    '  float sweep = exp(-pow((sd - uSweep) / (uSweepW * 0.55), 2.0));',
     '  vec3 fp = vW - uFocusP;',
     '  float focus = uFocus * exp(-dot(fp, fp) / (uFocusR * uFocusR));',
-    '  vec3 col = uColor * (uAlpha * (1.0 + 1.6 * sweep)) + vec3(1.0, 0.8, 0.45) * focus * 0.9;',
+    '  vec3 col = uColor * (uAlpha * (mix(1.0, 0.07 + 1.8 * glint, uGlint) + 1.8 * sweep)) + vec3(1.0, 0.8, 0.45) * focus * 0.9;',
     '  gl_FragColor = vec4(col * fogK(vW) * uFade, 1.0);',
     '}'].join('\n');
 
@@ -180,7 +213,9 @@
     '  col += vec3(0.08, 0.16, 0.2) * grid * 0.2;',
     '  col += vec3(0.25, 0.55, 0.7) * (1.0 - smoothstep(0.0, fw * 3.0, edge)) * 0.8;',
     '  vec3 fp = vW - uFocusP;',
-    '  col += vec3(1.0, 0.82, 0.48) * uFocus * exp(-dot(fp, fp) / (uFocusR * uFocusR)) * 0.12;',
+    // an edited image plane: its face warms and its frame lights up while the attempt computes
+    '  float fk = uFocus * exp(-dot(fp, fp) / (uFocusR * uFocusR));',
+    '  col += vec3(1.0, 0.82, 0.48) * fk * (0.10 + grid * 0.25) + vec3(1.0, 0.85, 0.55) * fk * (1.0 - smoothstep(0.0, fw * 6.0, edge)) * 0.9;',
     '  float hr = length(vW - uHintP);',
     '  col += uHintCol * uHint * (exp(-hr * hr / (uHalfU * uHalfU * 0.03)) * 0.35 + exp(-hr * hr / (uHalfU * uHalfU * 0.003)) * 0.25) * (0.7 + 0.3 * sin(uTime * 1.7));',
     '  for (int i = 0; i < ' + MAX_SPOTS + '; i++) {',
@@ -193,9 +228,9 @@
 
   // camera-facing ribbon: one quad per polyline segment
   var RIBBON_V = [
-    'attribute vec3 aDir; attribute float aSide; attribute float aS; attribute float aW; attribute float aSeed;',
-    'uniform float uWidth;',
-    'varying float vSide; varying float vS; varying float vSeed; varying vec3 vW;',
+    'attribute vec3 aDir; attribute float aSide; attribute float aS; attribute float aW; attribute float aSeed; attribute float aSrc;',
+    'uniform float uWidth, uNCol; uniform vec3 uCols[4];',
+    'varying float vSide; varying float vS; varying float vSeed; varying vec3 vW; varying vec3 vCol;',
     'void main() {',
     '  vec4 w = modelMatrix * vec4(position, 1.0);',
     '  vec3 toCam = normalize(cameraPosition - w.xyz);',
@@ -206,11 +241,12 @@
     '  float width = max(uWidth * aW, dist * 0.0018);',
     '  w.xyz += off * aSide * width;',
     '  vSide = aSide; vS = aS; vSeed = aSeed; vW = w.xyz;',
+    '  vCol = uNCol > 0.5 ? uCols[int(mod(aSrc + 0.5, uNCol))] : vec3(1.0);',
     '  gl_Position = projectionMatrix * viewMatrix * w;',
     '}'].join('\n');
   var RIBBON_F = [COMMON,
     'uniform vec3 uColor; uniform float uLevel, uHead, uCore, uHalo, uPulse[' + MAX_PULSES + '], uFlow, uSoft;',
-    'varying float vSide; varying float vS; varying float vSeed; varying vec3 vW;',
+    'varying float vSide; varying float vS; varying float vSeed; varying vec3 vW; varying vec3 vCol;',
     'void main() {',
     '  if (vS > uHead + 0.002) discard;',
     '  float x = vSide;',
@@ -221,21 +257,23 @@
     '  float head = exp(-pow((vS - uHead) / 0.02, 2.0)) * step(uHead, 1.2) * 2.5;',
     '  float drift = mix(1.0, 0.65 + 0.35 * flow, uSoft);',
     '  float k = prof * uLevel * (drift + pulse * (0.9 + 0.8 * uActivity) + head);',
-    '  vec3 col = uColor * k + vec3(1.0) * exp(-x * x * 40.0) * (pulse * 0.25 + head * 0.4) * uLevel * uCore;',
+    '  vec3 col = uColor * vCol * k + mix(vec3(1.0), vCol, 0.5) * exp(-x * x * 40.0) * (pulse * 0.25 + head * 0.4) * uLevel * uCore;',
     '  gl_FragColor = vec4(col * fogK(vW) * uFade, 1.0);',
     '}'].join('\n');
 
   // the schematic light envelope: a soft tube of revolution, bright at its silhouette
   var ENV_V = [
-    'attribute float aS;',
-    'varying vec3 vW; varying vec3 vN; varying float vS;',
+    'attribute float aS; attribute float aSrc;',
+    'uniform float uNCol; uniform vec3 uCols[4];',
+    'varying vec3 vW; varying vec3 vN; varying float vS; varying vec3 vCol;',
     'void main() {',
     '  vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vS = aS;',
+    '  vCol = uNCol > 0.5 ? uCols[int(mod(aSrc + 0.5, uNCol))] : vec3(1.0);',
     '  gl_Position = projectionMatrix * viewMatrix * w;',
     '}'].join('\n');
   var ENV_F = [COMMON,
     'uniform vec3 uColor; uniform float uLevel, uPulse[' + MAX_PULSES + '], uGlassA, uGlassB;',
-    'varying vec3 vW; varying vec3 vN; varying float vS;',
+    'varying vec3 vW; varying vec3 vN; varying float vS; varying vec3 vCol;',
     'void main() {',
     '  vec3 e = normalize(cameraPosition - vW);',
     '  float nv = abs(dot(normalize(vN), e));',
@@ -247,7 +285,7 @@
     '  float ends = smoothstep(0.0, 0.05, vS) * (1.0 - smoothstep(0.985, 1.0, vS));',
     '  float endOn = 1.0 - 0.85 * pow(abs(dot(e, uAxis)), 3.0);',
     '  float k = ((0.03 + rim * 0.35) * drift * (1.0 - 0.5 * inGlass) + pulse * (0.06 + rim * 0.4) * (0.5 + 0.7 * uActivity)) * endOn;',
-    '  gl_FragColor = vec4(uColor * k * ends * uLevel * fogK(vW) * uFade, 1.0);',
+    '  gl_FragColor = vec4(uColor * vCol * k * ends * uLevel * fogK(vW) * uFade, 1.0);',
     '}'].join('\n');
 
   // billboards: glows, dust, comets, reticles
@@ -374,7 +412,7 @@
   }
   // ribbon geometry from polylines: [{points: [Vector3...], width, seed}], s = axial parameter of each point
   function ribbonGeometry(lines, sOf) {
-    var pos = [], dir = [], side = [], ss = [], ww = [], seed = [], idx = [];
+    var pos = [], dir = [], side = [], ss = [], ww = [], seed = [], src = [], idx = [];
     lines.forEach(function (ln) {
       var p = ln.points;
       for (var i = 0; i + 1 < p.length; i++) {
@@ -386,7 +424,7 @@
         var base = pos.length / 3;
         [[a2, -1, sOf(a)], [a2, 1, sOf(a)], [b2, 1, sOf(b)], [b2, -1, sOf(b)]].forEach(function (q) {
           pos.push(q[0].x, q[0].y, q[0].z); dir.push(d.x, d.y, d.z); side.push(q[1]); ss.push(q[2]);
-          ww.push(ln.width); seed.push(ln.seed || 0);
+          ww.push(ln.width); seed.push(ln.seed || 0); src.push(ln.src || 0);
         });
         idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
@@ -398,6 +436,7 @@
     g.setAttribute('aS', new T.Float32BufferAttribute(ss, 1));
     g.setAttribute('aW', new T.Float32BufferAttribute(ww, 1));
     g.setAttribute('aSeed', new T.Float32BufferAttribute(seed, 1));
+    g.setAttribute('aSrc', new T.Float32BufferAttribute(src, 1));
     g.setIndex(idx);
     return g;
   }
@@ -454,7 +493,7 @@
       uFocus: { value: 0 }, uFocusR: { value: 20 }, uFade: { value: 1 }, uFogD: { value: 600 },
       uAxis: { value: new T.Vector3(1, 0, 0) }, uFocusP: { value: new T.Vector3() },
       uCenter: { value: new T.Vector3() }, uHorizon: { value: new T.Vector3(0.028, 0.040, 0.056) },
-      uLift: { value: new T.Vector3(0, 0, 1) }
+      uLift: { value: new T.Vector3(0, 0, 1) }, uSideV: { value: new T.Vector3(0, -1, 0) }
     };
     this.pulses = [];   // axial parameters 0..1 (beyond: inactive)
     this.pulseU = { value: new Float32Array(MAX_PULSES).fill(-9) };
@@ -506,6 +545,7 @@
     this.U.uFocusR.value = f.radius;
     this.U.uSweepW.value = f.length * 0.035;
     this.U.uLift.value.copy(f.lift);
+    this.U.uSideV.value.copy(f.side);
     this.bgU.uSide.value.copy(f.side);
     this.camera.near = f.length * 0.004;
     this.camera.far = f.length * 60;
@@ -543,6 +583,11 @@
     this.frameCount = 0;
     this.lastCam = new T.Vector3(1e9, 0, 0);
     this.state = { schem: 0, traced: 0, head: 0, spot: 0, hint: 0, srcLevel: 0, burst: 0 };
+    // the schematic light's colours (one per source, cycled): the featured stream's wavelengths, set by setLight
+    this.lightCols = { value: [new T.Vector3(1, 0.86, 0.62), new T.Vector3(1, 0.86, 0.62), new T.Vector3(1, 0.86, 0.62), new T.Vector3(1, 0.86, 0.62)] };
+    this.lightN = { value: 1 };
+    this.lightGain = 1;
+    this.lightKey = '';
     this.computeFrame();
     this.buildParts();
     this.buildBench();
@@ -756,17 +801,19 @@
     var self = this, U = this.stage.U, f = this.frame;
     var key = new T.Vector3().addScaledVector(f.lift, 0.8).addScaledVector(f.side, 0.45).addScaledVector(f.axis, -0.4).normalize();
     var glassU = merge(U, { uTint: { value: new T.Vector3(0.10, 0.17, 0.24) }, uRim: { value: new T.Vector3(0.55, 0.82, 1.0) },
-      uKey: { value: key }, uUp: { value: f.lift.clone() }, uBody: { value: 0.2 }, uEdge: { value: 0.0 }, uLevel: { value: 1 } });
-    var edgeU = merge(U, { uTint: { value: new T.Vector3(0.30, 0.40, 0.48) }, uRim: { value: new T.Vector3(0.45, 0.62, 0.78) },
-      uKey: { value: key }, uUp: { value: f.lift.clone() }, uBody: { value: 0.32 }, uEdge: { value: 0.1 }, uLevel: { value: 0.6 } });
+      uKey: { value: key }, uUp: { value: f.lift.clone() }, uBody: { value: 0.07 }, uEdge: { value: 0.0 }, uLevel: { value: 1 } });
+    var edgeU = merge(U, { uRim: { value: new T.Vector3(0.45, 0.62, 0.78) }, uLevel: { value: 1 } });
     var glassMat = shader(glassU, WORLD_V, GLASS_F, { transparent: true, depthWrite: false });
-    var edgeMat = shader(edgeU, WORLD_V, GLASS_F, { transparent: true, depthWrite: false });
+    var edgeMat = shader(edgeU, WORLD_V, EDGE_F, { transparent: true, depthWrite: false });
     this.disposables.push(glassMat, edgeMat);
-    this.lineU = merge(U, { uColor: { value: new T.Vector3(0.55, 0.80, 1.0) }, uAlpha: { value: 0.55 } });
+    // face rims (where a face meets its edge) glint; the barrel's own outline (no surface) stays a whisper
+    this.lineU = merge(U, { uColor: { value: new T.Vector3(0.62, 0.86, 1.0) }, uAlpha: { value: 0.5 }, uGlint: { value: 1 } });
     var lineMat = shader(this.lineU, LINE_V, LINE_F, { additive: true });
-    this.faintLineU = merge(U, { uColor: { value: new T.Vector3(0.55, 0.80, 1.0) }, uAlpha: { value: 0.16 } });
+    this.faintLineU = merge(U, { uColor: { value: new T.Vector3(0.55, 0.80, 1.0) }, uAlpha: { value: 0.16 }, uGlint: { value: 1 } });
     var faintMat = shader(this.faintLineU, LINE_V, LINE_F, { additive: true });
-    this.disposables.push(lineMat, faintMat);
+    this.barrelLineU = merge(U, { uColor: { value: new T.Vector3(0.50, 0.70, 0.90) }, uAlpha: { value: 0.07 }, uGlint: { value: 1 } });
+    var barrelMat = shader(this.barrelLineU, LINE_V, LINE_F, { additive: true });
+    this.disposables.push(lineMat, faintMat, barrelMat);
     this.srcU = merge(U, { uColor: { value: new T.Vector3(1.0, 0.75, 0.4) }, uLevel: { value: 0.5 } });
     var emitMat = shader(this.srcU, WORLD_V, EMIT_F);
     this.disposables.push(emitMat);
@@ -808,7 +855,7 @@
         var pts = b64(o.points, Float32Array), sides = b64(o.sides, Float32Array), feat = b64(o.feature, Uint8Array);
         var geo = new T.BufferGeometry();
         geo.setAttribute('position', new T.BufferAttribute(new Float32Array(pts.length), 3));
-        var line = new T.LineSegments(geo, o.faint ? faintMat : lineMat);
+        var line = new T.LineSegments(geo, o.faint ? faintMat : o.surface ? lineMat : barrelMat);
         line.frustumCulled = false;
         line.renderOrder = 11;
         self.disposables.push(geo);
@@ -851,7 +898,7 @@
     var xI = this.image ? this.image.center.dot(a) : f.axEnd;
     var halfPlane = this.image ? Math.min(Math.abs(this.image.size.dot(s)), Math.abs(this.image.size.dot(l))) / 2 : f.radius;
     var frontC = this.onAxis(xF);
-    var geoPos = [], geoNor = [], geoS = [], idx = [];
+    var geoPos = [], geoNor = [], geoS = [], geoSrc = [], idx = [];
     var RING = 36, STEPS = 46;
     this.glassS = [this.sOf(frontC), this.sOf(this.onAxis(xB))];
     this.envMarks = [];
@@ -894,7 +941,7 @@
           var ang = j / RING * Math.PI * 2;
           var n = s.clone().multiplyScalar(Math.cos(ang)).addScaledVector(l, Math.sin(ang));
           var p = q.c.clone().addScaledVector(n, q.r);
-          geoPos.push(p.x, p.y, p.z); geoNor.push(n.x, n.y, n.z); geoS.push(sv);
+          geoPos.push(p.x, p.y, p.z); geoNor.push(n.x, n.y, n.z); geoS.push(sv); geoSrc.push(si);
           if (i > 0 && j < RING) {
             var A = base + (i - 1) * (RING + 1) + j, B = A + 1, C = base + i * (RING + 1) + j, D = C + 1;
             idx.push(A, C, B, B, C, D);
@@ -909,7 +956,7 @@
           var q = at(x);
           return q.c.clone().addScaledVector(s, fp[0] * q.r * 0.66).addScaledVector(l, fp[1] * q.r * 0.66);
         });
-        self.schematicLines.push({ points: pts, width: fi === 0 ? f.radius * 0.05 : f.radius * 0.07, seed: Math.random() });
+        self.schematicLines.push({ points: pts, width: fi === 0 ? f.radius * 0.05 : f.radius * 0.07, seed: Math.random(), src: si });
       });
       self.envMarks.push(latI.clone().add(self.onAxis(xI)));
     });
@@ -918,13 +965,15 @@
     g.setAttribute('position', new T.Float32BufferAttribute(geoPos, 3));
     g.setAttribute('normal', new T.Float32BufferAttribute(geoNor, 3));
     g.setAttribute('aS', new T.Float32BufferAttribute(geoS, 1));
+    g.setAttribute('aSrc', new T.Float32BufferAttribute(geoSrc, 1));
     g.setIndex(idx);
-    this.envU = merge(U, { uColor: { value: new T.Vector3(1.0, 0.86, 0.62) }, uLevel: { value: 0 }, uPulse: this.stage.pulseU,
-      uGlassA: { value: this.glassS[0] }, uGlassB: { value: this.glassS[1] } });
+    this.envU = merge(U, { uColor: { value: new T.Vector3(1.0, 1.0, 1.0) }, uLevel: { value: 0 }, uPulse: this.stage.pulseU,
+      uGlassA: { value: this.glassS[0] }, uGlassB: { value: this.glassS[1] }, uCols: this.lightCols, uNCol: this.lightN });
     var env = new T.Mesh(g, shader(this.envU, ENV_V, ENV_F, { additive: true }));
     this.add(env, 20);
-    this.schemU = merge(U, { uColor: { value: new T.Vector3(1.0, 0.84, 0.58) }, uLevel: { value: 0 }, uHead: { value: 2 },
-      uCore: { value: 0.22 }, uHalo: { value: 0.16 }, uPulse: this.stage.pulseU, uFlow: { value: 1 }, uWidth: { value: 1 }, uSoft: { value: 0.45 } });
+    this.schemU = merge(U, { uColor: { value: new T.Vector3(1.0, 1.0, 1.0) }, uLevel: { value: 0 }, uHead: { value: 2 },
+      uCore: { value: 0.22 }, uHalo: { value: 0.16 }, uPulse: this.stage.pulseU, uFlow: { value: 1 }, uWidth: { value: 1 }, uSoft: { value: 0.45 },
+      uCols: this.lightCols, uNCol: this.lightN });
     var rays = new T.Mesh(ribbonGeometry(this.schematicLines, function (p) { return self.sOf(p); }),
       shader(this.schemU, RIBBON_V, RIBBON_F, { additive: true }));
     rays.frustumCulled = false;
@@ -963,9 +1012,9 @@
       // keep pure spectral colours luminous: lift the floor of each channel a little
       col = col.clone().multiplyScalar(0.8).addScalar(0.16);
       var uP = merge(U, { uColor: { value: col }, uLevel: { value: 0 }, uHead: { value: 0 }, uCore: { value: 1.1 }, uHalo: { value: 0.32 },
-        uPulse: self.stage.pulseU, uFlow: { value: 0.5 }, uWidth: { value: 1 }, uSoft: { value: 0.35 } });
+        uPulse: self.stage.pulseU, uFlow: { value: 0.5 }, uWidth: { value: 1 }, uSoft: { value: 0.35 }, uCols: self.lightCols, uNCol: { value: 0 } });
       var uQ = merge(U, { uColor: { value: col }, uLevel: { value: 0 }, uHead: { value: 0 }, uCore: { value: 0.7 }, uHalo: { value: 0.12 },
-        uPulse: self.stage.pulseU, uFlow: { value: 0.5 }, uWidth: { value: 1 }, uSoft: { value: 0.5 } });
+        uPulse: self.stage.pulseU, uFlow: { value: 0.5 }, uWidth: { value: 1 }, uSoft: { value: 0.5 }, uCols: self.lightCols, uNCol: { value: 0 } });
       var sOf = function (p) { return self.sOf(p); };
       if (primary.length) {
         var mp = new T.Mesh(ribbonGeometry(primary, sOf), shader(uP, RIBBON_V, RIBBON_F, { additive: true }));
@@ -1006,6 +1055,30 @@
     }
   };
   Model.prototype.hasTraced = function () { return this.tracedGroups.length > 0; };
+
+  // the featured stream's light colours: display colours of its wavelengths ([[r, g, b]...], the Engine's beam mapping)
+  // or none (a neutral warm white). Schematic light is a softer, less saturated version, levelled for brightness.
+  var NEUTRAL = [1.0, 0.86, 0.62];
+  function softLight(rgb) { return rgb.map(function (c) { return c * 0.74 + 0.26; }); }
+  function lum(c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+  Model.prototype.setLight = function (rgbs) {
+    var key = JSON.stringify(rgbs || null);
+    if (key === this.lightKey) return;
+    this.lightKey = key;
+    var soft = rgbs && rgbs.length ? rgbs.slice(0, 4).map(softLight) : [NEUTRAL];
+    var self = this;
+    soft.forEach(function (c, i) { self.lightCols.value[i].set(c[0], c[1], c[2]); });
+    this.lightN.value = soft.length;
+    var mean = [0, 0, 0];
+    soft.forEach(function (c) { mean[0] += c[0] / soft.length; mean[1] += c[1] / soft.length; mean[2] += c[2] / soft.length; });
+    this.lightGain = clamp(0.85 / Math.max(lum(mean), 0.05), 0.85, 1.7);
+    var hot = new T.Vector3(mean[0], mean[1], mean[2]);
+    if (this.srcU) this.srcU.uColor.value.copy(hot);
+    if (this.srcGlowU) this.srcGlowU.uColor.value.copy(hot);
+    if (this.floorU) this.floorU.uLightCol.value.copy(hot);
+    if (this.sensorU) this.sensorU.uHintCol.value.copy(hot);
+    if (this.cometU) this.cometU.uColor.value.set(mean[0] * 0.6 + 0.4, mean[1] * 0.6 + 0.4, mean[2] * 0.6 + 0.4);
+  };
 
   // ---------------------------------------------------------------- ambient: dust, source glows, comets
   Model.prototype.buildAmbient = function () {
@@ -1067,7 +1140,10 @@
     var moved = cam.position.distanceToSquared(this.lastCam) > Math.pow(this.frame.length * 0.0005, 2);
     if (moved && (this.frameCount % 2 === 0 || this.outlines.length < 6)) { this.updateOutlines(cam); this.lastCam.copy(cam.position); }
     var st = this.state;
-    if (this.envU) { this.envU.uLevel.value = st.schem * 0.30 * this.schemNorm; this.schemU.uLevel.value = st.schem * 0.45 * this.schemNorm; }
+    if (this.envU) {
+      this.envU.uLevel.value = st.schem * 0.30 * this.schemNorm * this.lightGain;
+      this.schemU.uLevel.value = st.schem * 0.45 * this.schemNorm * this.lightGain;
+    }
     var self = this;
     this.tracedGroups.forEach(function (g) {
       g.uP.uLevel.value = st.traced; g.uQ.uLevel.value = st.traced * 0.85;

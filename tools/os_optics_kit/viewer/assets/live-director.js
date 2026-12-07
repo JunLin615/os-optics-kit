@@ -113,7 +113,7 @@
       shot.pose = function (tau) {
         var img = self.imagePoint();
         var tgt = self.lensCenter();
-        var eye = self.at(img, 0.34, -0.62, 0.22);
+        var eye = self.at(img, 0.10, -0.75, 0.26);   // beside the image plane: its housing stays at the frame edge
         return { eye: self.orbit(eye, img, -0.08 + tau * 0.008), target: tgt, fov: 30 };
       };
     } else if (kind === 'travel') {

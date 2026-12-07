@@ -57,6 +57,15 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   background: var(--accent); opacity: 0.85;
 }
 .tab .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the receiver: where a background stream's data lands (its colour; flares on every packet) */
+.tab .rx {
+  position: absolute; left: 12px; right: 12px; bottom: 0; height: 1px; border-radius: 1px;
+  background: var(--accent); opacity: 0.22; transition: opacity 0.45s ease-out, box-shadow 0.45s ease-out;
+}
+.tab.running .rx { opacity: 0.4; }
+.tab.on .rx { opacity: 0; }
+.tab.hit .rx { opacity: 1; box-shadow: 0 0 10px 1px var(--accent); transition: none; }
+.tab.landed .rx { opacity: 1; box-shadow: 0 0 16px 2px var(--accent); }
 .tab .att { font: 500 10px/1 var(--mono); color: var(--dim); opacity: 0.8; }
 .tab .count { font: 500 11px/1 var(--mono); color: var(--dim); letter-spacing: 0; }
 .tab.on .count { color: #b7cad9; }
@@ -116,6 +125,10 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   opacity: 0; transform: translateY(10px); transition: opacity 0.6s, transform 0.6s, padding 0.6s;
 }
 .card.show { opacity: 1; transform: none; }
+.card::before {
+  content: ""; position: absolute; left: 14px; top: -1px; width: 36px; height: 2px; border-radius: 2px;
+  background: var(--accent, #9fdcff); box-shadow: 0 0 8px var(--accent, #9fdcff);
+}
 .card.compact { padding: 8px 12px; min-width: 0; }
 .card.compact .rows, .card.compact .plots { display: none; }
 .card .head { display: flex; align-items: center; justify-content: space-between; gap: 14px; font: 600 10px/1 var(--mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--dim); }
