@@ -553,12 +553,17 @@
     camdirEl.classList.toggle('on', camDir.directed);
     camdirEl.setAttribute('aria-pressed', camDir.directed ? 'true' : 'false');
   }
+  // the choice lasts for this tab's session (a trip to the audit page and back keeps it); ?camera= wins
+  var CAM_KEY = 'os-optics-kit.live.camera';
   function setDirected(on) {
     camDir.setDirected(on);
     renderCamdir();
+    try { sessionStorage.setItem(CAM_KEY, on ? 'directed' : 'wide'); } catch (e) { /* storage off: this page only */ }
   }
   camdirEl.addEventListener('click', function () { setDirected(!camDir.directed); });
-  if (/[?&]camera=wide(&|$)/.test(location.search)) camDir.setDirected(false);
+  var camQ = /[?&]camera=(wide|directed)(&|$)/.exec(location.search), camS = null;
+  try { camS = sessionStorage.getItem(CAM_KEY); } catch (e) { camS = null; }
+  if ((camQ ? camQ[1] : camS) === 'wide') camDir.setDirected(false);
   renderCamdir();
   // overflow: the featured tab stays in view; a wheel scrolls the row; the edges fade where tabs continue
   tabsNav.addEventListener('wheel', function (e) {
@@ -700,7 +705,8 @@
   }
   // the director starts its ease back to HOME: the flight leaves once the panels are mostly back in view
   function returnHome(reason) {
-    if (reason === 'reveal') return; // an in-place reveal hands its result over when its light is done
+    // an in-place reveal hands its result over when its light is done; a camera toggle hands nothing over
+    if (reason === 'reveal' || reason === 'toggle') return;
     var s = featured();
     if (!s || !isCurrent(s) || s.landed === s.attempt) return;
     show.landWanted = { id: s.id, attempt: s.attempt, at: now() };
@@ -815,7 +821,11 @@
     if (kind === 'conn') { $('onair').classList.toggle('lost', !live.connected); return; }
     if (kind === 'start') {
       // keep the model this stream showed in its previous attempt for edit deltas
-      if (show.model && show.model.owner === data.id) show.prevModelFor[data.id + '#' + (data.attempt - 1)] = show.model;
+      if (show.model && show.model.owner === data.id) {
+        // only the stream's previous attempt is ever read: drop its older ones (each holds a whole bench)
+        for (var pk in show.prevModelFor) if (pk.indexOf(data.id + '#') === 0) delete show.prevModelFor[pk];
+        show.prevModelFor[data.id + '#' + (data.attempt - 1)] = show.model;
+      }
       var s0 = data;
       var verb = s0.changes && s0.changes.ops && s0.changes.ops.length ? 'edit' : 'run';
       selector.event('start', data.id, t, data.attempt, verb === 'edit');

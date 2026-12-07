@@ -682,13 +682,27 @@
     if (o.material) this.disposables.push(o.material);
     return o;
   };
-  // the bench's geometry (its GPU buffers) goes; its materials are left to the garbage collector, so the shader programs
-  // they share with every other bench stay compiled (disposing the last user of a program deletes it, and the next
-  // bench that needs it would compile it again, mid-show)
+  // the bench's geometry and materials go. One material per shader program stays with the stage (never disposed), so
+  // the program stays compiled for the next bench (disposing a program's last user deletes it, and the next bench
+  // that needs it would compile it again, mid-show); every other material is disposed, so the renderer forgets it
   Model.prototype.dispose = function () {
-    this.disposables.forEach(function (d) { if (d && d.isBufferGeometry) d.dispose(); });
+    var keep = this.stage && (this.stage.keepers || (this.stage.keepers = new Map()));
+    this.disposables.forEach(function (d) {
+      if (!d || typeof d.dispose !== 'function') return;
+      if (d.isMaterial && keep) {
+        var key = programKey(d);
+        if (!keep.has(key)) { keep.set(key, d); return; }
+        if (keep.get(key) === d) return;
+      }
+      d.dispose();
+    });
     this.disposables = [];
   };
+  // what makes three.js compile a separate program for a material (a superset: a few more keepers, never fewer)
+  function programKey(m) {
+    return [m.type, m.vertexShader || '', m.fragmentShader || '', m.side, m.blending, m.transparent, m.depthWrite,
+      m.depthTest, m.vertexColors, JSON.stringify(m.defines || null), m.wireframe].join('|');
+  }
   Model.prototype.add = function (mesh, order) {
     if (order !== undefined) mesh.renderOrder = order;
     this.track(mesh);

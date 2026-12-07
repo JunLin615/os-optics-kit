@@ -131,7 +131,7 @@
     this.cmds = [];           // {t, seat}: commands (dispatches) only, never Engine progress
     this.cmdTotal = 0;
     this.seatHit = Object.create(null);  // seat key -> time of its latest progress record
-    this.logged = Object.create(null);   // stream id#attempt -> its command is in the list
+    this.logged = Object.create(null);   // stream id -> the latest attempt whose command is in the list
     this.seatEls = Object.create(null);        // seat key -> {root, act, runs, rows: {stream id -> row}}
     this.bins = Object.create(null);           // second -> {seat key -> records}
     this.ticks = [];          // {t, seat, kind: 'dispatch'|'result', all}
@@ -543,7 +543,7 @@
   }
   Panels.prototype.logAction = function (s, verb, target, kind) {
     var cmd = verb === 'run' || verb === 'edit';
-    if (cmd) this.logged[s.id + '#' + s.attempt] = true;
+    if (cmd && !(this.logged[s.id] >= s.attempt)) this.logged[s.id] = s.attempt;
     var row = {
       seat: s.seat, verb: verb, sid: s.id, attempt: s.attempt,
       cls: cmd ? verb : verb === 'result' ? 'result' + (kind === 'unmet' ? ' unmet' : '') : 'bad',
@@ -591,16 +591,18 @@
     box.className = 'log-in ' + (this.logStep % 2 ? 'stepA' : 'stepB');
     this.logShown = (this.logShown || 0) + 1;
   };
-  // rows for what was dispatched before the page connected: each stream's current attempt at its start time
+  // rows for what was dispatched while the page was not connected (first load, or a reconnect): each stream's
+  // current attempt at its start time, once. Every backfilled command counts in the total; the rate bars and lane
+  // ticks only get the ones inside their window
   Panels.prototype.backfill = function (t) {
-    if (this.backfilled) return;
+    var first = !this.backfilled;
     this.backfilled = true;
     var live = this.ctx.live, self = this, nowMs = Date.now();
     var rows = [];
     live.order.forEach(function (id) {
       var s = live.streams[id];
-      if (!s || !s.attempt || !s.seat || self.logged[s.id + '#' + s.attempt]) return;
-      self.logged[s.id + '#' + s.attempt] = true;
+      if (!s || !s.attempt || !s.seat || self.logged[s.id] >= s.attempt) return;
+      self.logged[s.id] = s.attempt;
       var ms = s.startedAt ? Date.parse(s.startedAt) : NaN;
       if (!isFinite(ms) || ms > nowMs) ms = nowMs;
       var edit = !!(s.changes && s.changes.ops && s.changes.ops.length);
@@ -609,12 +611,21 @@
         p: shortProject(s.projectName) + (edit && s.editFor === s.attempt && s.editTxt ? ' ' + s.label : ''), ms: ms });
       var age = (nowMs - ms) / 1000;
       if (age < RATE_BIN * RATE_N) { self.command(s.seat, t - age, false); self.ticks.push({ t: t - age, seat: s.seat, kind: 'dispatch' }); }
+      else self.cmdTotal++;
     });
+    if (!rows.length) return;
+    this.cmds.sort(function (a, b) { return a.t - b.t; });
+    if (!first) {
+      // after a reconnect the missed commands are newer than the list: they step in on the beat, oldest first
+      rows.sort(function (a, b) { return a.ms - b.ms; });
+      this.logQ.push.apply(this.logQ, rows);
+      if (this.logQ.length > LOG_MAX) this.logQ.splice(0, this.logQ.length - LOG_MAX);
+      return;
+    }
     rows.sort(function (a, b) { return b.ms - a.ms; });
     var frag = document.createDocumentFragment();
     rows.slice(0, LOG_MAX).forEach(function (r) { frag.appendChild(self.logRow(r, false)); });
     this.logIn.appendChild(frag);
-    this.cmds.sort(function (a, b) { return a.t - b.t; });
   };
 
   // ---- 02 activity: one lane per seat. The lane's band, its records per second over the last two minutes (a
@@ -869,7 +880,7 @@
     var self = this;
     this.rc = new Map();
     this.box(this.seatsEl); this.box(this.resultsEl); this.box(this.recentEl); this.box(this.featEl); this.box(this.traceCv);
-    this.box(this.rateCv); this.box(this.logEl);
+    this.box(this.rateCv); this.box(this.logEl); this.box(this.statusEl);
     if (this.logIn.firstChild) this.box(this.logIn.firstChild);
     var sp = this.featEl.querySelector('.f-spots');
     if (sp) this.box(sp);

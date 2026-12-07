@@ -139,6 +139,10 @@
   Flows.prototype.cancel = function (prefix) {
     this.flights = this.flights.filter(function (f) { return f.key.indexOf(prefix) !== 0; });
     this.impulses = this.impulses.filter(function (b) { return b.key.indexOf(prefix) !== 0; });
+    // a cancelled flight's lance and light go with it (its link would otherwise fade with a frozen lance)
+    for (var k in this.links) {
+      if (k.indexOf(prefix) === 0) { var L = this.links[k]; L.lead = null; L.parts.length = 0; L.want = 0; }
+    }
   };
 
   // a command: a bolt from `from` to `to` (functions returning {x, y} or null, read every frame; the target is eased so

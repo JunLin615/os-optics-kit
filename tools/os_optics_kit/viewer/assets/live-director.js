@@ -100,7 +100,7 @@
     this.layoutAnim = null;
     this.safe = { x0: 0.25, x1: 0.73, y0: 0.12, y1: 0.84 };
     this.onReturnHome = null;   // fn(reason): an ease back to HOME starts
-    this.homeReason = null;     // why the camera is (going) home: switch|attempt|compute|reveal|result|result-interrupted|settled|idle
+    this.homeReason = null;     // why the camera is (going) home: switch|attempt|compute|reveal|toggle|result|result-interrupted|settled|idle
     this.homeAt = 0;            // when the camera arrives (arrived) home
     this.closeLeft = 0;         // close-ups left in the current sequence
     this.revealedAt = Object.create(null);       // model owner (stream id) -> last full reveal (a repeat soon after is revealed in place)
@@ -134,6 +134,9 @@
       this.queue = [];
       this.closeLeft = 0;
       this.homeReason = 'switch';
+      // the previous stream's edit is not this bench's: its focus and glow end here (onAttempt sets the new one)
+      this.focus = null;
+      if (this.mode === 'edit') this.mode = 'compute';
       this.play(this.shotFor('home', { hold: TIMING.homeFirst }), 'cut', 0, 'switch');
     }
   };
@@ -553,7 +556,7 @@
         var left = TIMING.fixedEdit[0] - (this.now - this.attemptAt);
         hold = [Math.max(left, 2), Math.max(left, 2) + 0.5];
       }
-      this.play(this.shotFor('home', { hold: hold }), 'ease', TIMING.toggleEase, reason || undefined);
+      this.play(this.shotFor('home', { hold: hold }), 'ease', TIMING.toggleEase, reason || 'toggle');
       // a held result leaves for its panel now (a return from a close-up hands it over in play(); from HOME do it here)
       if (reason === 'result' && !wasClose && this.onReturnHome) {
         try { this.onReturnHome('result'); } catch (e) { if (window.console) console.error(e); }
@@ -569,7 +572,8 @@
       this.queue.push({ shot: this.shotFor('edit', { focus: this.focus, hold: TIMING.editHold }), transition: 'ease', dur: TIMING.editEase, mode: 'edit' });
       this.closeLeft = 1;
     }
-    this.play(this.shotFor('home', { hold: h }), 'ease', TIMING.toggleEase);
+    // a toggle hands nothing over: its own reason, so a stale 'result' does not hold the selector again
+    this.play(this.shotFor('home', { hold: h }), 'ease', TIMING.toggleEase, this.inPlace ? 'reveal' : 'toggle');
   };
 
   Camera.prototype.userActive = function (active) {
