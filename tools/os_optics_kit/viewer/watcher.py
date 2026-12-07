@@ -51,7 +51,7 @@ class ViewerState:
         self._error_key: tuple[str, str, str | None] | None = None
         self._updated_at: str = _utc_now()
         self._closed: bool = False
-        self._subscribers: set[queue.Queue[tuple[str, dict[str, Any]] | None]] = set()
+        self._subscribers: set[queue.Queue[Any]] = set()
 
     def next_revision(self) -> int:
         with self._lock:
@@ -125,7 +125,7 @@ class ViewerState:
         })
 
     def _broadcast_locked(self, event_name: str, payload: dict[str, Any]) -> None:
-        stale: list[queue.Queue[tuple[str, dict[str, Any]] | None]] = []
+        stale: list[queue.Queue[Any]] = []
         for sub in list(self._subscribers):
             try:
                 sub.put_nowait((event_name, payload))
@@ -192,8 +192,13 @@ class ViewerState:
                 return self._snapshot_cache.get(current_snap_id), current_snap_id, current_rev
             return None, current_snap_id, current_rev
 
-    def subscribe(self) -> queue.Queue[tuple[str, dict[str, Any]] | None]:
-        sub: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue(maxsize=64)
+    def subscribe(self, sub: queue.Queue[Any] | None = None) -> queue.Queue[Any]:
+        """A queue of ``(event, payload)`` state changes, ``None`` when the state closes.
+
+        Live mode passes its own queue, which also receives the hub's ``live`` messages: one SSE connection then
+        carries both, in the order they happened."""
+        if sub is None:
+            sub = queue.Queue(maxsize=64)
         with self._lock:
             if self._closed:
                 sub.put_nowait(None)
@@ -201,7 +206,7 @@ class ViewerState:
             self._subscribers.add(sub)
         return sub
 
-    def unsubscribe(self, sub: queue.Queue[tuple[str, dict[str, Any]] | None]) -> None:
+    def unsubscribe(self, sub: queue.Queue[Any]) -> None:
         with self._lock:
             self._subscribers.discard(sub)
 

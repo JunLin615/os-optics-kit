@@ -26,6 +26,15 @@
   var snapshotFailures = 0;
   var snapshotRetryTimer = null;
   var eventsOpen = false;
+  // The audit page of one live stream (/audit?stream=ID) reads that stream's session from the same endpoints.
+  var streamQuery = (function () {
+    try {
+      var id = new URLSearchParams(window.location.search).get("stream");
+      return id ? "?stream=" + encodeURIComponent(id) : "";
+    } catch (_e) {
+      return "";
+    }
+  })();
 
   var CHANNEL_COLORS = {
     DETECTED: "#0d8a5f",
@@ -1805,7 +1814,7 @@
 
   function fetchSnapshot() {
     var mySeq = ++snapshotRequestSeq;
-    return fetch("/api/snapshot", { cache: "no-store" })
+    return fetch("/api/snapshot" + streamQuery, { cache: "no-store" })
       .then(function (r) {
         if (!r.ok) {
           throw new Error("HTTP " + r.status);
@@ -1848,7 +1857,7 @@
       window.setInterval(fetchSnapshot, 1000);
       return;
     }
-    var es = new EventSource("/api/events");
+    var es = new EventSource("/api/events" + streamQuery);
     es.addEventListener("open", function () {
       eventsOpen = true;
       liveState = "live";

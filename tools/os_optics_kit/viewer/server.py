@@ -11,10 +11,11 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 import json
+from pathlib import Path
 import queue
 import socket
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import uuid
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 import webbrowser
@@ -23,6 +24,9 @@ from .._engine import engine_version
 from .._version import __version__ as KIT_VERSION
 from .snapshot import SnapshotError
 from .watcher import ViewerSession
+
+if TYPE_CHECKING:
+    from ..live.hub import LiveHub
 
 ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 ASSET_MEDIA_TYPES = {
@@ -33,7 +37,12 @@ ASSET_MEDIA_TYPES = {
     ".txt": "text/plain; charset=utf-8",
     ".svg": "image/svg+xml",
 }
-KIT_ASSETS = ("index.html", "viewer.css", "viewer.js", "engine-boot.js")
+KIT_ASSETS = (
+    "index.html", "viewer.css", "viewer.js", "engine-boot.js",
+    "live.html", "live.css", "live.js", "live-scene.js", "live-director.js",
+)
+#: SSE queue of a live-mode connection: state events and live messages share it, the oldest dropped when full.
+LIVE_SSE_QUEUE_SIZE = 512
 # The engine's viewer code is the same for every snapshot, so it is served from /engine-assets/ independently of the
 # bounded snapshot cache: evicting a run must never stop an engine-view page that is still starting from running.
 # Only the page under /engine-view/<snapshot_id>/ and its view.json are bound to a snapshot.
@@ -125,6 +134,7 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
         heartbeat_interval: float = 10.0,
     ) -> None:
         self.viewer_session = session
+        self.live_hub: LiveHub | None = None
         self.host_label = host_label
         self.heartbeat_interval = heartbeat_interval
         self.engine_version_str = engine_version()
@@ -135,18 +145,35 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
             self.address_family = socket.AF_INET6
         super().__init__(server_address, handler_cls)
 
-    def server_metadata(self) -> dict[str, Any]:
+    def server_metadata(self, session: ViewerSession | None = None, session_key: str | None = None) -> dict[str, Any]:
         port = self.server_address[1]
-        return {
+        session = session or self.viewer_session
+        meta = {
             "host": self.host_label,
             "port": port,
             "url": f"http://{_url_host(self.host_label)}:{port}/",
             "instance_id": self.instance_id,
             "read_only": True,
-            "poll_interval_s": self.viewer_session.poll_interval,
+            "poll_interval_s": session.poll_interval,
             "kit_version": KIT_VERSION,
             "engine_version": self.engine_version_str,
         }
+        if session_key is not None:
+            # A stream's session is replaced on each attempt and numbers its revisions from 1 again; a distinct
+            # instance id makes an open audit page start over instead of taking the new revisions for stale ones.
+            meta["instance_id"] = f"{self.instance_id}.{session_key}"
+            meta["stream_session"] = session_key
+        return meta
+
+    def find_cached(self, snapshot_id: str) -> Any:
+        """A snapshot by id in the main session, then (live mode) in every stream session."""
+        built, _cur_id, _cur_rev = self.viewer_session.state.get_cached_snapshot(snapshot_id=snapshot_id)
+        if built is None and self.live_hub is not None:
+            for session in self.live_hub.sessions():
+                built, _cur_id, _cur_rev = session.state.get_cached_snapshot(snapshot_id=snapshot_id)
+                if built is not None:
+                    break
+        return built
 
 
 class _ViewerHandler(BaseHTTPRequestHandler):
@@ -252,7 +279,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 return req_snap_id, None, False
         return req_snap_id, req_rev, True
 
-    def _serve_sse(self) -> None:
+    def _serve_sse(self, session: ViewerSession | None = None) -> None:
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-store")
@@ -266,8 +293,11 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         # request. Set after the headers, because sending "Connection: keep-alive" resets this flag.
         self.close_connection = True
 
-        state = self.server.viewer_session.state
-        sub = state.subscribe()
+        hub = self.server.live_hub if session is None else None
+        state = (session or self.server.viewer_session).state
+        sub = state.subscribe(queue.Queue(maxsize=LIVE_SSE_QUEUE_SIZE) if hub is not None else None)
+        if hub is not None:
+            hub.subscribe(sub)
         try:
             initial = state.event_payload()
             self._write_sse_event("state", initial)
@@ -286,6 +316,109 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             return
         finally:
             state.unsubscribe(sub)
+            if hub is not None:
+                hub.unsubscribe(sub)
+
+    def _cached(self, snapshot_id: str | None, revision: int | None = None) -> tuple[Any, str | None, int]:
+        """``get_cached_snapshot`` of the main session; in live mode an id it lacks is looked up in the streams."""
+        built, cur_id, cur_rev = self.server.viewer_session.state.get_cached_snapshot(
+            snapshot_id=snapshot_id, revision=revision)
+        if built is None and snapshot_id is not None and revision is None and self.server.live_hub is not None:
+            built = self.server.find_cached(snapshot_id)
+        return built, cur_id, cur_rev
+
+    def _send_not_found(self, code: str, message: str, *, head: bool) -> None:
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": {"code": code, "message": message}}, head=head)
+
+    def _send_scene(self, session: ViewerSession, query: str, *, head: bool) -> None:
+        """The scene document of exactly ``?snapshot_id=`` (409 once evicted), else of the session's latest."""
+        req_snap_id, req_rev, query_ok = self._parse_snapshot_query(query)
+        if not query_ok:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": {
+                "code": "INVALID_REVISION", "message": "rev query parameter must be an integer"}}, head=head)
+            return
+        built, cur_id, cur_rev = session.state.get_cached_snapshot(snapshot_id=req_snap_id, revision=req_rev)
+        if built is None or built.scene_document is None:
+            if req_snap_id is None and req_rev is None:
+                self._send_not_found("SCENE_UNAVAILABLE", "no valid scene document available yet", head=head)
+            else:
+                self._send_superseded(requested_snapshot_id=req_snap_id, requested_revision=req_rev,
+                                      current_snapshot_id=cur_id, current_revision=cur_rev, head=head)
+            return
+        self._send_json(HTTPStatus.OK, built.scene_document, head=head, extra_headers=(
+            ("X-Viewer-Revision", str(built.snapshot["revision"])),
+            ("X-Viewer-Snapshot-Id", str(built.snapshot["snapshot_id"])),
+        ))
+
+    def _send_envelope(self, session: ViewerSession, session_key: str | None, *, head: bool) -> None:
+        envelope = session.state.envelope(self.server.server_metadata(session, session_key))
+        active = envelope.get("snapshot") or envelope.get("last_valid_snapshot")
+        snap_headers: list[tuple[str, str]] = [("X-Viewer-Revision", str(envelope["revision"]))]
+        if isinstance(active, dict) and active.get("snapshot_id"):
+            snap_headers.append(("X-Viewer-Snapshot-Id", str(active["snapshot_id"])))
+        self._send_json(HTTPStatus.OK, envelope, head=head, extra_headers=tuple(snap_headers))
+
+    def _handle_live(self, path: str, query: str, *, head: bool) -> bool:
+        """Live-mode routes; False leaves the request to the classic routes."""
+        hub = self.server.live_hub
+        assert hub is not None
+        if path == "/":
+            self._send_bytes(HTTPStatus.OK, _kit_asset_bytes("live.html"), "text/html; charset=utf-8", head=head)
+            return True
+        if path == "/audit":
+            self._send_bytes(HTTPStatus.OK, _kit_asset_bytes("index.html"), "text/html; charset=utf-8", head=head)
+            return True
+        if path == "/api/live/state":
+            self._send_json(HTTPStatus.OK, hub.state(), head=head)
+            return True
+        if path == "/api/live/home/scene":
+            self._send_scene(self.server.viewer_session, query, head=head)
+            return True
+        stream_param = parse_qs(query).get("stream", [None])[0]
+        if path.startswith("/api/live/streams/"):
+            parts = path[len("/api/live/streams/"):].split("/")
+            if len(parts) != 2 or parts[1] not in ("scene", "snapshot"):
+                self._send_not_found("NOT_FOUND", f"not found: {path}", head=head)
+                return True
+            stream_id, leaf = unquote(parts[0]), parts[1]
+        elif path in ("/api/snapshot", "/api/events") and stream_param is not None:
+            stream_id, leaf = stream_param, path
+        elif path.startswith("/api/live/"):
+            self._send_not_found("NOT_FOUND", f"not found: {path}", head=head)
+            return True
+        else:
+            return False
+        # The id is checked against the stream grammar (in stream_session) before it names anything.
+        known, session, session_key = hub.stream_session(stream_id)
+        if not known:
+            self._send_not_found("STREAM_NOT_FOUND", f"no live stream {stream_id!r}", head=head)
+            return True
+        if leaf == "/api/events":
+            if session is None or head:
+                # A stream between sessions: an empty event stream, which the browser reconnects to shortly.
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache, no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if not head:
+                    self.wfile.write(b"retry: 1000\n\n")
+                    self.wfile.flush()
+                return True
+            self._serve_sse(session)
+            return True
+        if session is None:
+            if leaf == "scene":
+                self._send_not_found("SCENE_UNAVAILABLE", "the stream has no scene yet", head=head)
+            else:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": {
+                    "code": "STREAM_SESSION_PENDING", "message": "the stream's view is being prepared"}}, head=head)
+            return True
+        if leaf == "scene":
+            self._send_scene(session, query, head=head)
+        else:
+            self._send_envelope(session, session_key, head=head)
+        return True
 
     def _write_sse_event(self, event_name: str, payload: dict[str, Any]) -> None:
         seq = payload.get("state_seq")
@@ -306,6 +439,9 @@ class _ViewerHandler(BaseHTTPRequestHandler):
 
         parsed = urlsplit(self.path)
         path = parsed.path
+
+        if self.server.live_hub is not None and self._handle_live(path, parsed.query, head=head):
+            return
 
         if path in ("/", "/index.html"):
             self._send_bytes(HTTPStatus.OK, _kit_asset_bytes("index.html"), "text/html; charset=utf-8", head=head)
@@ -353,12 +489,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/snapshot":
-            envelope = self.server.viewer_session.state.envelope(self.server.server_metadata())
-            active = envelope.get("snapshot") or envelope.get("last_valid_snapshot")
-            snap_headers: list[tuple[str, str]] = [("X-Viewer-Revision", str(envelope["revision"]))]
-            if isinstance(active, dict) and active.get("snapshot_id"):
-                snap_headers.append(("X-Viewer-Snapshot-Id", str(active["snapshot_id"])))
-            self._send_json(HTTPStatus.OK, envelope, head=head, extra_headers=tuple(snap_headers))
+            self._send_envelope(self.server.viewer_session, None, head=head)
             return
 
         if path == "/api/scene-document":
@@ -372,7 +503,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 return
             state = self.server.viewer_session.state
             if req_snap_id is not None or req_rev is not None:
-                built, cur_id, cur_rev = state.get_cached_snapshot(snapshot_id=req_snap_id, revision=req_rev)
+                built, cur_id, cur_rev = self._cached(req_snap_id, req_rev)
                 if built is None or built.scene_document is None:
                     self._send_superseded(
                         requested_snapshot_id=req_snap_id,
@@ -467,7 +598,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                         head=head,
                     )
                     return
-                built, cur_id, cur_rev = state.get_cached_snapshot(snapshot_id=req_snap_id)
+                built, cur_id, cur_rev = self._cached(req_snap_id)
                 if built is None or built.scene_document is None:
                     self._send_superseded(
                         requested_snapshot_id=req_snap_id,
@@ -509,7 +640,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
 
             # Bare /engine-view/<snapshot_id> without trailing slash: validate cache before redirecting.
             req_snap_id = unquote(rest)
-            built, cur_id, cur_rev = state.get_cached_snapshot(snapshot_id=req_snap_id)
+            built, cur_id, cur_rev = self._cached(req_snap_id)
             if built is None or built.scene_document is None:
                 self._send_superseded(
                     requested_snapshot_id=req_snap_id,
@@ -569,6 +700,9 @@ class LocalViewerServer:
         host: str = "127.0.0.1",
         port: int = 0,
         heartbeat_interval: float = 10.0,
+        live_channel: str | Path | None = None,
+        live_poll_interval: float = 0.1,
+        stream_poll_interval: float = 0.4,
     ) -> None:
         host_ok = validate_loopback_host(host)
         if not isinstance(port, int) or not (0 <= port <= 65535):
@@ -582,6 +716,14 @@ class LocalViewerServer:
             host_label=host_ok,
             heartbeat_interval=heartbeat_interval,
         )
+        self.live_hub: LiveHub | None = None
+        if live_channel is not None:
+            from ..live.hub import LiveHub
+
+            self.live_hub = LiveHub(live_channel, session, poll_interval=live_poll_interval,
+                                    stream_poll_interval=stream_poll_interval)
+            self._httpd.live_hub = self.live_hub
+            self.live_hub.start()
         self._thread = threading.Thread(target=self._httpd.serve_forever, name="os-optics-kit-viewer-http", daemon=True)
         self._thread.start()
         self._closed = False
@@ -601,7 +743,7 @@ class LocalViewerServer:
     def startup_info(self) -> dict[str, Any]:
         ev = self.session.state.event_payload()
         snap = self.session.state.envelope().get("snapshot") or {}
-        return {
+        info: dict[str, Any] = {
             "status": "READY",
             "url": self.url,
             "host": self.host,
@@ -622,6 +764,10 @@ class LocalViewerServer:
                 "health": f"{self.url}api/health",
             },
         }
+        if self.live_hub is not None:
+            info["live"] = {"channel": self.live_hub.channel.as_posix(), "url": self.url}
+            info["endpoints"].update({"audit": f"{self.url}audit", "live_state": f"{self.url}api/live/state"})
+        return info
 
     def open_browser(self) -> bool:
         try:
@@ -633,6 +779,8 @@ class LocalViewerServer:
         if self._closed:
             return
         self._closed = True
+        if self.live_hub is not None:
+            self.live_hub.close()
         self.session.close()
         self._httpd.shutdown()
         self._httpd.server_close()
