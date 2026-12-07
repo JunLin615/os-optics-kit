@@ -2,8 +2,12 @@
    a brief unfurl of every action. Right: results (the featured stream's spot plots large, its earlier attempts as a
    trail, other streams' latest results compact). Bottom: the instrument deck: recent commands (seat, verb, target),
    one activity lane per seat (Engine progress records over recent time, with its commands and results marked), the
-   command rate with its recent history, and the numbers. Commands (a seat dispatching a run or an edit) are counted
+   interaction rate with its recent history, and the numbers. Commands (a seat dispatching a run or an edit) are counted
    apart from Engine progress records. Every item names its own stream and attempt.
+   The rate counts events: every live interaction observed on the channel counts one, by its seat: a dispatch (a run
+   or an edit starting), an Engine progress record, and a run's end (a result handed back, a failure or a stop; the
+   result's snapshot is that end's payload, not another event). The big number is events per second over the last
+   EV_WIN seconds; the bars are events per second in each RATE_BIN; commands keep their own count and marks.
    Exposes window.LivePanels. */
 (function () {
   'use strict';
@@ -19,7 +23,8 @@
   function rgba(rgb, a) { return 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + clamp(a, 0, 1).toFixed(3) + ')'; }
   var NICE = [0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
   var TRACE_S = 120;          // the activity lanes' window (s)
-  var RATE_BIN = 10, RATE_N = 30; // the command-rate history: 10 s bins over five minutes
+  var RATE_BIN = 10, RATE_N = 30; // the rate history: 10 s bins over five minutes
+  var EV_WIN = 10;            // the rate now: events per second over the last 10 s
   var LOG_MAX = 28;           // command rows kept (the deck shows what fits)
   var RECENT_FINISHED_S = 50; // a finished run stays as a row on its seat this long
 
@@ -130,6 +135,10 @@
     this.logStep = 0;
     this.cmds = [];           // {t, seat}: commands (dispatches) only, never Engine progress
     this.cmdTotal = 0;
+    this.evT = [];            // times of the events of the last EV_WIN s (dispatches, progress records, ends)
+    this.evBins = Object.create(null);   // RATE_BIN index -> {seat key -> {seat, n}}: events per bin
+    this.evTotal = 0;
+    this.evShown = 0;         // the rate the number shows (eases toward the measured one)
     this.seatHit = Object.create(null);  // seat key -> time of its latest progress record
     this.logged = Object.create(null);   // stream id -> the latest attempt whose command is in the list
     this.seatEls = Object.create(null);        // seat key -> {root, act, runs, rows: {stream id -> row}}
@@ -518,7 +527,19 @@
     var b = this.bins[sec] || (this.bins[sec] = Object.create(null));
     b[s.seat.key] = (b[s.seat.key] || 0) + 1;
   };
-  // a dispatch is a command (counted in the rate); a result is marked on its seat's lane only
+  // an interaction observed live on the channel (see the counting convention at the top): it feeds the rate only
+  Panels.prototype.event = function (s, kind, t) {
+    if (!s || !s.seat) return;
+    if (this.evT0 === undefined) this.evT0 = t;   // the page watches from its first event, drawn or not (a hidden tab)
+    this.evT.push(t);
+    if (this.evT.length > 6000) this.evT.splice(0, this.evT.length - 6000);
+    var bi = Math.floor(t / RATE_BIN);
+    var b = this.evBins[bi] || (this.evBins[bi] = Object.create(null));
+    var e = b[s.seat.key] || (b[s.seat.key] = { seat: s.seat, n: 0 });
+    e.n++;
+    this.evTotal++;
+  };
+  // a dispatch is a command (counted and marked apart from the events); a result is marked on its seat's lane only
   Panels.prototype.tick = function (s, kind, t, all) {
     this.ticks.push({ t: t, seat: s.seat, kind: kind, all: all });
     if (this.ticks.length > 300) this.ticks.shift();
@@ -754,18 +775,29 @@
     }
   };
 
-  // ---- 03 rate: commands in the last minute, and per 10 s over five minutes (stacked by seat)
+  // ---- 03 rate: events per second now, and per 10 s over five minutes (stacked by seat), with each command marked
+  // above its bin. The number is the observed interactions, so it moves with the Engine's tracing; the command
+  // total beside it counts commands only
+  function evFmt(v) { return v <= 0 ? '0' : v < 9.95 ? v.toFixed(1) : v.toFixed(0); }
   Panels.prototype.drawRate = function (t) {
     var cv = this.rateCv, g = cv.getContext('2d');
     var tb = this.box(cv), w = Math.round(tb.width), h = Math.round(tb.height);
     var self = this;
-    var lastMin = 0;
     this.cmds = this.cmds.filter(function (c) { return t - c.t < RATE_BIN * RATE_N + RATE_BIN; });
-    this.cmds.forEach(function (c) { if (t - c.t < 60) lastMin++; });
-    var v = String(lastMin);
+    var k0 = 0;
+    while (k0 < this.evT.length && t - this.evT[k0] >= EV_WIN) k0++;
+    if (k0) this.evT.splice(0, k0);
+    // the measured rate over the window (the page's first seconds: over the time it has watched)
+    var span = Math.min(EV_WIN, Math.max(1, t - (this.evT0 === undefined ? (this.evT0 = t) : this.evT0)));
+    var rate = this.evT.length / span;
+    this.evShown += (rate - this.evShown) * 0.45;
+    if (Math.abs(rate - this.evShown) < 0.05) this.evShown = rate;
+    var v = evFmt(this.evShown);
     if (this.rateB.textContent !== v) this.rateB.textContent = v;
-    var tot = this.cmdTotal ? 'Σ ' + this.cmdTotal : '';
+    var tot = this.cmdTotal ? 'Σ ' + this.cmdTotal + ' cmd' : '';
     if (this.rateN.textContent !== tot) this.rateN.textContent = tot;
+    var b0 = Math.floor(t / RATE_BIN);
+    for (var bk in this.evBins) if (b0 - (+bk) >= RATE_N) delete this.evBins[bk];
     if (!w || !h) return;
     var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
@@ -774,35 +806,58 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     // bins aligned to the wall of 10 s, the newest (still filling) at the right
-    var b0 = Math.floor(t / RATE_BIN);
-    var bins = [];
-    for (var i = 0; i < RATE_N; i++) bins.push([]);
+    var bins = [], cmdBins = [];
+    for (var i = 0; i < RATE_N; i++) {
+      var eb = this.evBins[b0 - (RATE_N - 1 - i)], parts = [], sum = 0;
+      if (eb) for (var sk in eb) { parts.push(eb[sk]); sum += eb[sk].n; }
+      parts.sort(function (p, q) { return p.seat.order - q.seat.order; });
+      bins.push({ parts: parts, rate: sum / RATE_BIN });
+      cmdBins.push([]);
+    }
     this.cmds.forEach(function (c) {
       var i = RATE_N - 1 - (b0 - Math.floor(c.t / RATE_BIN));
-      if (i >= 0 && i < RATE_N) bins[i].push(c);
+      if (i >= 0 && i < RATE_N) cmdBins[i].push(c);
     });
-    var top = 4;
-    bins.forEach(function (b) { top = Math.max(top, b.length); });
-    var gap = w / RATE_N > 6 ? 2 : 1, bw = w / RATE_N - gap;
-    var base = h - 1, unit = (h - 3) / top;
+    // a scale that steps (1, 2, 5 ...) so a quiet minute stays low and a burst does not jitter the axis
+    var peak = 0.5;
+    bins.forEach(function (b) { peak = Math.max(peak, b.rate); });
+    var top = Math.ceil(peak / 10) * 10;
+    for (var ni = 0; ni < NICE.length; ni++) if (NICE[ni] >= peak) { top = NICE[ni]; break; }
+    var mark = 7;                                  // room above the bars for the command marks
+    var gut = 20;                                  // the scale's number sits right of the bars, never over them
+    var pw = Math.max(RATE_N * 2, w - gut);
+    var gap = pw / RATE_N > 6 ? 2 : 1, bw = pw / RATE_N - gap;
+    var base = h - 1, ph = Math.max(4, h - 3 - mark), unit = ph / top;
     bins.forEach(function (b, i) {
-      var x = Math.round(i * (bw + gap));
+      var x = Math.round(i * (bw + gap)), bwr = Math.max(1, Math.round(bw));
       // the slot (the history's frame), brighter toward now
       g.fillStyle = 'rgba(150, 200, 235, ' + (0.03 + 0.04 * i / RATE_N).toFixed(3) + ')';
-      g.fillRect(x, 0, Math.max(1, Math.round(bw)), h);
-      var y = base;
-      b.sort(function (p, q) { return p.seat.order - q.seat.order; });
-      b.forEach(function (c) {
-        var rgb = rgbOf(c.seat.color);
+      g.fillRect(x, mark, bwr, h - mark);
+      var y = base, now = i === RATE_N - 1;
+      b.parts.forEach(function (p) {
+        var hh = p.n / RATE_BIN * unit;
+        g.fillStyle = rgba(rgbOf(p.seat.color), now ? 0.95 : 0.72);
+        g.fillRect(x, y - hh, bwr, Math.max(1, hh - (hh > 3 ? 1 : 0)));
+        y -= hh;
+      });
+      if (now && b.parts.length) { g.fillStyle = 'rgba(255, 255, 255, 0.55)'; g.fillRect(x, Math.round(y), bwr, 1); }
+      // commands: a short seat-coloured dash each, stacked down from the top of the slot
+      cmdBins[i].sort(function (p, q) { return p.seat.order - q.seat.order; });
+      cmdBins[i].slice(0, 3).forEach(function (c, j) {
         var fresh = clamp(1 - (t - c.t) / 1.5, 0, 1);
-        g.fillStyle = rgba(rgb, 0.72 + 0.28 * fresh);
-        g.fillRect(x, Math.round(y - unit + 1), Math.max(1, Math.round(bw)), Math.max(1, Math.round(unit - 1)));
-        if (fresh > 0) { g.fillStyle = 'rgba(255, 255, 255, ' + (0.6 * fresh).toFixed(2) + ')'; g.fillRect(x, Math.round(y - unit + 1), Math.max(1, Math.round(bw)), 1); }
-        y -= unit;
+        g.fillStyle = fresh > 0 ? 'rgba(255, 255, 255, ' + (0.6 + 0.4 * fresh).toFixed(2) + ')' : rgba(rgbOf(c.seat.color), 0.95);
+        g.fillRect(x, j * 2 + (j ? 1 : 0), bwr, 1.5);
       });
     });
     g.fillStyle = 'rgba(150, 200, 235, 0.25)';
-    g.fillRect(0, base, w, 1);
+    g.fillRect(0, base, pw, 1);
+    // the scale: its top as a hairline and a number
+    g.fillStyle = 'rgba(150, 200, 235, 0.14)';
+    g.fillRect(0, base - ph, pw, 1);
+    g.font = '500 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    g.fillStyle = 'rgba(170, 205, 230, 0.55)';
+    g.textAlign = 'right'; g.textBaseline = 'top';
+    g.fillText(evFmt(top), w, base - ph - 4);
   };
   Panels.prototype.renderNums = function () {
     var live = this.ctx.live, self = this;
@@ -951,7 +1006,8 @@
       }),
       feat: this.feat.key, recent: this.recentKey,
       deck: { commands: this.cmdTotal, rows: this.logIn.children.length, queued: this.logQ.length,
-        lastMin: this.cmds.filter(function (c) { return performance.now() / 1000 - c.t < 60; }).length }
+        lastMin: this.cmds.filter(function (c) { return performance.now() / 1000 - c.t < 60; }).length,
+        events: this.evTotal, eventsWindow: this.evT.length, rateShown: this.rateB.textContent }
     };
   };
 

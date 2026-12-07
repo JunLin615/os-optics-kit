@@ -833,6 +833,8 @@
       s0.editTxt = txt; s0.editFor = s0.attempt;
       panels.action(s0, verb, txt || shortName(s0), verb);
       panels.tick(s0, 'dispatch', t);
+      // an event of the rate only when seen live (a start the page reads from the state on a resync was not)
+      if (!live.resyncing) panels.event(s0, 'dispatch', t);
       s0.pend += 6;
       flows.cancel('R:' + s0.id + '#'); flows.cancel('B:' + s0.id + '#');
       dispatchImpulse(s0, verb);
@@ -842,6 +844,7 @@
     if (kind === 'progress') {
       var s = data.s;
       panels.record(s, t);
+      panels.event(s, 'progress', t);
       if (s.id === show.streamId) {
         stage.addPulse();
         if (show.model) show.model.spawnComets(data.phaseChanged ? 8 : 2 + Math.round(show.activity * 2));
@@ -860,6 +863,7 @@
       return;
     }
     if (kind === 'end') {
+      panels.event(data, 'end', t);
       if (data.status === 'failed' || data.status === 'cancelled') panels.action(data, data.status === 'failed' ? 'fail' : 'stop', shortName(data), 'bad');
       tick(true);
       return;

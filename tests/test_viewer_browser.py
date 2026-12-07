@@ -1447,3 +1447,80 @@ def test_live_camera_direction_toggles_between_directed_and_fixed_wide(tmp_path)
                     assert not errors, errors
                 finally:
                     browser.close()
+
+
+# ------------------------------------------------------------------------------------------------- live rate instrument
+_LIVE_DECK_JS = """() => { const L = window.__live, d = L.panels.debug().deck;
+  return {events: d.events, commands: d.commands, rows: d.rows, big: document.querySelector('#rate-v b').textContent,
+          total: document.getElementById('rate-n').textContent,
+          unit: document.querySelector('.dp-rate .dp-h em').textContent}; }"""
+
+
+def test_live_rate_counts_observed_events_and_keeps_commands_apart(tmp_path):
+    """Kit #116: the deck's 03 RATE instrument reads ev/s and counts every live interaction on the channel by its seat
+    (a dispatch, each Engine progress record, a run's end): the events total rises by exactly those and the big number
+    leaves 0, while the command total (and "Σ 1 cmd") counts the one dispatch only, before and after more progress."""
+    if REQUIRE_BROWSER:
+        import playwright.sync_api  # noqa: F401
+    else:
+        pytest.importorskip("os_optics")
+        pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    browser_path = render.find_browser(None)
+    if not browser_path:
+        if REQUIRE_BROWSER:
+            pytest.fail("Chrome/Chromium is required when OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1")
+        pytest.skip("Chrome/Chromium is not installed")
+    from os_optics_kit.live.channel import ChannelWriter, utc_now
+
+    project = ROOT / "cases" / "three-group-zoom" / "project.json"
+    channel = tmp_path / "channel"  # empty when the page connects: nothing is backfilled as a command
+    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0,
+                               live_channel=channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": 1280, "height": 800})
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(server.url, wait_until="domcontentloaded")
+                    page.wait_for_function("() => { const L = window.__live; return !!(L && L.panels && L.live.connected "
+                                           "&& L.live.liveSeq !== null && !L.live.resyncing && L.panels.backfilled); }",
+                                           timeout=30000)
+                    st = page.evaluate(_LIVE_DECK_JS)
+                    assert (st["unit"], st["events"], st["commands"], st["total"]) == ("ev/s", 0, 0, ""), st
+
+                    # one dispatch and three Engine progress records, seen live: four events, one command
+                    writer = ChannelWriter(channel, "s1")
+                    assert writer.begin({"label": "S", "agent": "agent-a", "project_name": "zoom",
+                                         "started_at": utc_now()}) == 1
+                    for done in range(1, 4):
+                        writer.event({"event": "progress", "phase": "trace", "done": done, "total": 20, "unit": "paths"})
+                    page.wait_for_function("() => window.__live.panels.debug().deck.events >= 4", timeout=15000)
+                    page.wait_for_function("() => document.querySelector('#rate-v b').textContent !== '0'",
+                                           timeout=5000)
+                    st = page.evaluate(_LIVE_DECK_JS)
+                    assert (st["events"], st["commands"], st["rows"], st["total"]) == (4, 1, 1, "Σ 1 cmd"), st
+                    assert float(st["big"]) > 0, st
+
+                    # more progress: more events, still the one command
+                    for done in range(4, 9):
+                        writer.event({"event": "progress", "phase": "trace", "done": done, "total": 20, "unit": "paths"})
+                    page.wait_for_function("() => window.__live.panels.debug().deck.events >= 9", timeout=15000)
+                    st = page.evaluate(_LIVE_DECK_JS)
+                    assert (st["events"], st["commands"], st["rows"], st["total"]) == (9, 1, 1, "Σ 1 cmd"), st
+                    assert float(st["big"]) > 0, st
+
+                    # the run's end is one more event, not a command
+                    writer.end(exit_code=0, run_dir=str(tmp_path / "run"), execution_outcome="COMPLETED")
+                    page.wait_for_function("() => window.__live.panels.debug().deck.events >= 10", timeout=15000)
+                    page.wait_for_function("() => window.__live.live.streams.s1.status === 'finished'", timeout=5000)
+                    st = page.evaluate(_LIVE_DECK_JS)
+                    assert (st["events"], st["commands"], st["rows"], st["total"]) == (10, 1, 1, "Σ 1 cmd"), st
+                    assert not errors, errors
+                finally:
+                    browser.close()
