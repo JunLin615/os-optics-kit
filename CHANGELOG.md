@@ -7,6 +7,15 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- `os-optics-kit view PATH --live` broadcasts optical work in progress (#116, first prototype): one featured 3D bench
+  with an automatic camera and stream director, schematic light before a run's traced rays exist, data flows during
+  the Engine's computation and a reveal of the traced rays, spot and targets when the run lands, and a browser-style
+  tab per concurrent run (click to hold, AUTO to resume). The audit page stays at `/audit` (`/audit?stream=ID`, key
+  `A`). `os-optics-kit live run P.json --out-dir RUN` is `os-optics project run --progress json` with the progress
+  records copied to a live channel outside the run directory; its output, run directory and exit code are the
+  Engine's. `os-optics-kit live demo` copies the Sonnar case, runs edited variants concurrently and opens the
+  broadcast. Without `--live` and `live`, nothing runs differently. Guide: `docs/en/viewer.md` ("Live broadcast");
+  skill pages `tools/live.md` and `tools/view.md`.
 - `os-optics-kit dfx` screens a Project for manufacture, assembly and test (DFM, DFA, DFT) against a capability
   profile (#81). It is opt-in and read-only: nothing else in the kit runs it. `dfx check SOURCE` (a Project, a saved
   run with `--project`, or an assembly plan directory) selects any combination of families with `--family`, rules

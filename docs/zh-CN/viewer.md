@@ -35,6 +35,30 @@ os-optics-kit view project.json --evaluate
 
 按 `Ctrl-C` 即可干净关闭查看器。
 
+## 实况直播
+
+`os-optics-kit view PATH --live` 把页面变成一场正在进行的光学计算的直播：一个主 3D 光学平台画面，由自动导播调度镜头；每个正在进行的运行各有一个浏览器式标签页。该模式需要显式开启，其他行为不变。
+
+```bash
+# 一条命令：复制 Sonnar 案例，同时运行三个变体，然后逐个修改并重新运行
+os-optics-kit live demo
+
+# 你自己的工作：先打开直播页面，再以带实况数据的方式运行同一文件夹中的 Project
+os-optics-kit view project.json --live
+os-optics-kit live run project.json --out-dir run
+os-optics-kit live run variant.json --out-dir run-variant
+```
+
+`live demo` 把 `sonnar-telephoto-lens` 案例复制到 `./os-optics-live-demo`，用 `edit` 写出它的变体（可见光谱的 F、d、C 谱线，随后是一个透镜半径或像面位置），打开直播页面，并以 10 秒间隔依次启动运行，使它们相互重叠。一次运行需要一到两分钟，每个并发运行约占 1.2 GB 内存：小机器可用 `--streams 2`，`--streams 4` 与 `--rounds 3` 会让演示更长。最后一个运行结束后，页面继续展示结果，直到按 `Ctrl-C`；再次执行同一命令即可重新开始。
+
+`live run` 就是 `os-optics project run --progress json`，只是把进度记录复制到一个实况通道：运行目录之外的一个文件夹（默认按 Project 所在文件夹，在系统临时目录中各建一个；两条命令都可用 `--channel DIR` 另行指定）。它的输出、运行目录与退出码与 `os-optics project run` 完全相同。直播页面读取通道，所以页面关闭或卡顿都不会拖慢运行；不经 `live` 的运行没有任何变化。
+
+页面上：
+
+- 导播自动选择主画面中的运行与镜头：光轴全景、编辑所改动的元件、引擎计算时沿平台行进的光、结果到达时的像面。某个运行的追迹光线尚未产生时，平台上的光是自由绘制的；追迹光线、光斑与结果卡片只来自该运行自己已完成、已校验的运行目录。
+- 点击标签页即可锁定该运行（镜头仍在运动）；点击 **AUTO** 交还导播选择。拖动可自由观察，停顿片刻后导播继续。
+- 按 `A` 打开当前运行的审计页面（即下文介绍的页面，地址 `/audit?stream=ID`），按 `Esc` 返回。
+
 ## 页面展示内容
 
 - **交互式 3D 光路与追迹光线** — 直接复用引擎自带的离线 3D 场景视图（零外部 CDN），明确区分光线分支数、可绘制光线数与观测面交叉记录数（完整兼容 `--ray-data summary` 与无观测面运行），底部附光线分支色标、功率与终止状态。

@@ -1,7 +1,7 @@
 ---
 name: view
 description: Open a read-only local browser viewer for a native Project JSON or saved run directory and follow live updates.
-version: 0.1.0
+version: 0.2.0
 command: os-optics-kit view
 requires: os-optics>=0.15,<0.16
 kind: tool
@@ -25,10 +25,15 @@ kind: tool
 ```text
 os-optics-kit view PATH [--host 127.0.0.1] [--port 0]
   [--project PROJECT.json] [--run RUN_DIR] [--configuration ID]
-  [--poll-interval 0.4] [--no-open] [--evaluate] [--once]
+  [--poll-interval 0.4] [--no-open] [--evaluate] [--once] [--live [--channel DIR]]
 ```
 
 `PATH` is a native Project JSON file or a saved run directory. `--host` accepts loopback addresses only (`127.0.0.1`, `localhost`, `::1`). A Project with no `--run` opens in geometry-preview mode (uncomputed, never presented as a computed result); `--evaluate` performs one local run in a temporary directory without editing `PATH` or auto-rerunning on subsequent edits.
+
+`--live` opens a broadcast for a person to watch: one directed 3D scene and a tab per run started with
+`os-optics-kit live run` (`tools/live.md`) on the same channel (default: the Project's folder). The audit page
+above moves to `/audit` (`/audit?stream=ID` for one run). Nothing on the page is meant for an agent to read; use
+`summary RUN` for results.
 
 ## Outputs
 
@@ -41,6 +46,7 @@ os-optics-kit view run
 os-optics-kit view project.json --run run
 os-optics-kit view project.json --evaluate --no-open
 os-optics-kit view project.json --once
+os-optics-kit view project.json --live
 ```
 
 ## Limits
@@ -49,4 +55,5 @@ Strictly read-only (GET/HEAD on loopback only). Never edits inputs, never combin
 
 ## Version
 
+0.2.0: `--live` broadcast with `live run` streams and the `/audit` page.
 0.1.0 (os-optics-kit 0.4.0): first version, verified with os-optics 0.13.0.

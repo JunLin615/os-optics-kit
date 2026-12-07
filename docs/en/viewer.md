@@ -37,6 +37,42 @@ Useful options:
 
 Press `Ctrl-C` to stop the server cleanly.
 
+## Live broadcast
+
+`os-optics-kit view PATH --live` turns the page into a broadcast of optical work in progress: one featured 3D bench,
+directed automatically, and a browser-style tab for every run that is going on. It is opt-in; nothing else changes.
+
+```bash
+# One command: copy the Sonnar case, run three variants at once, then edit and rerun each of them
+os-optics-kit live demo
+
+# Your own work: open the broadcast, then run Projects of the same folder with a live feed
+os-optics-kit view project.json --live
+os-optics-kit live run project.json --out-dir run
+os-optics-kit live run variant.json --out-dir run-variant
+```
+
+`live demo` copies the `sonnar-telephoto-lens` case into `./os-optics-live-demo`, writes its variants with `edit`
+(the F, d and C lines of the visible spectrum, then a lens radius or the image plane), opens the broadcast and starts
+the runs ten seconds apart so they overlap. A run takes one to two minutes, and every concurrent run needs about
+1.2 GB of memory: `--streams 2` suits a small machine, `--streams 4` and `--rounds 3` make a longer show. The page
+keeps showing the results after the last run until `Ctrl-C`; the same command again starts over.
+
+`live run` is `os-optics project run --progress json` with its progress records copied to a live channel, a folder
+outside the run directory (by default one per Project folder in the system temporary folder; `--channel DIR` on both
+commands chooses another). Its output, run directory and exit code are those of `os-optics project run`. The
+broadcast reads the channel, so a closed or slow page never slows a run, and a run without `live` is unchanged.
+
+On the page:
+
+- The director chooses the featured run and the shot: a wide view of the optical axis, the element an edit changed,
+  the light travelling along the bench while the Engine computes, the image plane when a result lands. Before a run's
+  traced rays exist the light on the bench is drawn freely; traced rays, spots and the result card come only from
+  that run's own completed, verified run directory.
+- Click a tab to keep that run on screen (the camera keeps moving); **AUTO** returns the choice to the director.
+  Drag to look around; the director resumes after a pause.
+- `A` opens the audit page of the featured run (the page described above, at `/audit?stream=ID`); `Esc` returns.
+
 ## What the page shows
 
 - **Interactive 3D optical path & traced rays** — reuses the engine's local 3D viewer directly (offline, zero CDN), distinguishes traced branches, drawable rays and recorded plane-crossing rows (working cleanly on `--ray-data summary` runs and runs without observation planes), and pairs the view with branch color chips showing power and termination.
