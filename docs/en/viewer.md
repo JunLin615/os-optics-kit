@@ -37,6 +37,103 @@ Useful options:
 
 Press `Ctrl-C` to stop the server cleanly.
 
+## Live broadcast
+
+`os-optics-kit view PATH --live` turns the page into a broadcast of optical work in progress. At the centre is one
+detailed 3D bench, directed automatically. On the left are the seats (the agents or workers) that start runs, on the
+right the results, and along the bottom an instrument deck. Each workstream gets a browser-style tab. It is opt-in;
+nothing else changes.
+
+```bash
+# One command: five lens cases of the kit, worked on at once by three seats
+os-optics-kit live demo
+
+# Your own work: open the broadcast, then run Projects of the same folder with a live feed
+os-optics-kit view project.json --live
+os-optics-kit live run project.json --out-dir run --agent A1
+os-optics-kit live run variant.json --out-dir run-variant --agent A2 --project-name "My lens"
+```
+
+### The demo
+
+`live demo` copies five lens cases into `./os-optics-live-demo`:
+
+- the Sonnar telephoto;
+- the MWIR imager;
+- the aspheric lens;
+- the achromatic objective;
+- the three-group zoom.
+
+It deals them to seats A1-A3, opens the broadcast and runs them:
+
+- **A1** runs the Sonnar as three wavelength lines, each edited once more.
+- **A2 and A3** run the other lenses: the MWIR imager refocused once, the aspheric lens once (about 3 minutes), a
+  focus sweep of the achromatic objective, and the zoom from 35 to 105 mm.
+
+The first run of a workstream is its lens case as shipped or an `edit` of it; every later attempt is an `edit` of the
+previous one. Each is an ordinary `live run`.
+
+On an idle machine the show takes about 6 minutes; it takes longer on a busy one. With the default
+`--max-heavy 4`, at most four long runs go at once, each needing about 1.2 GB and one CPU core.
+
+| To | Use |
+| --- | --- |
+| Lighten the load | `--max-heavy 2` |
+| Show only the Sonnar | `--lenses 1` |
+| Lengthen the show | `--rounds 3` |
+| Choose the lenses | `--case NAME`, repeated |
+| Broadcast variants of your own lens | `--project P.json` |
+
+The page keeps showing the results after the last run until `Ctrl-C`. The same command again starts over.
+
+### `live run` and the channel
+
+`live run` is `os-optics project run --progress json` with its progress records copied to a live channel, a folder
+outside the run directory:
+
+- **Channel location:** by default one per Project folder under your own cache folder:
+  `%LOCALAPPDATA%\os-optics-kit\live` on Windows, `~/.cache/os-optics-kit/live` elsewhere. `--channel DIR` on both
+  commands chooses another.
+- **Behaviour:** its output, run directory and exit code are those of `os-optics project run`, and a signal stops it
+  as it stops that command.
+- **Seat:** `--agent NAME` names the seat that started the run. The default is the `OS_OPTICS_KIT_LIVE_AGENT`
+  environment variable, which an orchestrator can set once per worker.
+- **Design name:** `--project-name` names the design. The default is the Project's folder for `project.json`, else
+  its file name.
+- **Workstream:** `--stream-id` and `--label` name the workstream; each run of one stream id is its next attempt.
+- **Names:** `--agent`, `--project-name` and `--label` take 1 to 48 printable characters; another value is refused.
+  Default names are shortened to fit.
+
+The broadcast reads the channel, so a closed or slow page never slows a run, and a run without `live` is unchanged. A
+tab shows a result only when its run directory holds the run that attempt wrote.
+
+### On the page
+
+- **Shots:** the director returns to a wide operations shot (seats, bench, results) and moves in for close-ups:
+  - the glass while the Engine computes;
+  - the element an edit changed;
+  - the light reaching the image plane when a result lands.
+- **Light on the bench:** before a run's traced rays exist, the light is drawn freely. Traced rays come only from
+  that run's own completed, verified run directory.
+- **Flows:** each seat's commands shoot to their work, streams of light carry the Engine's progress from a seat to
+  every workstream it runs, and a result flies from the bench to the results and back to its seat.
+- **Brand corner:** the upper left shows OS Optics with links to opensci-optics.com and GitHub; they open in a new
+  tab, so the broadcast keeps running.
+- **Deck:** the recent commands of every seat, an activity lane per seat (Engine progress over the last two minutes,
+  with its commands and results marked), the interaction rate in events per second with its last five minutes, and
+  the run counts. An event is one interaction seen live: a dispatched run or edit, an Engine progress record, or a
+  run's end (its result, a failure or a stop). Commands keep their own list, marks and total (`Σ … cmd`).
+- **Results:** a result shows its targets and its spot diagrams, the run's own pupil rays on the image plane. Earlier
+  attempts of the stream stay beside it.
+- **Holding a run:** click a tab to keep that run on screen (the camera keeps moving); **AUTO** returns the choice to
+  the director. Drag to look around; the director resumes after a pause.
+- **Fixed wide camera:** `D` or **DIRECT** switches the camera between directed shots and a fixed wide view. Fixed
+  wide never moves on its own: results light the bench in place and still fly to the results. It reframes only when
+  the bench or the window changes. It is independent of holding a run; `?camera=wide` opens the page with it. The
+  choice is kept for the browser tab, including a trip to the audit page.
+- **Keys:** `A` opens the audit page of the featured run (the page described above, at `/audit?stream=ID`); `Esc`
+  returns. `D` toggles the fixed wide camera. `F` toggles full screen.
+
 ## What the page shows
 
 - **Interactive 3D optical path & traced rays** — reuses the engine's local 3D viewer directly (offline, zero CDN), distinguishes traced branches, drawable rays and recorded plane-crossing rows (working cleanly on `--ray-data summary` runs and runs without observation planes), and pairs the view with branch color chips showing power and termination.

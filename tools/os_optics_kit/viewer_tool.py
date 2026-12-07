@@ -5,6 +5,7 @@ Usage:
                           [--project PROJECT.json] [--run RUN_DIR]
                           [--configuration ID] [--poll-interval 0.4]
                           [--no-open] [--evaluate] [--once]
+                          [--live [--channel DIR]]
 
 PATH is a native Project JSON file or a saved run directory written by ``os-optics project run``.
 The viewer is strictly read-only: it binds loopback only, serves GET/HEAD only, and never modifies
@@ -18,6 +19,11 @@ temporary directory (without rewriting the input Project and without re-running 
 When serving, prints one compact JSON startup record on stdout, opens the default browser unless
 ``--no-open`` is set, live-follows updates over Server-Sent Events, and stops cleanly on Ctrl-C /
 SIGTERM. Pass ``--once`` to print one snapshot envelope JSON on stdout and exit without serving.
+
+``--live`` serves the broadcast page at / and the classic page at /audit (``/audit?stream=ID`` for one stream), and
+follows the live channel that ``os-optics-kit live run`` writes: by default the channel of PATH's folder (the
+Project's folder; for a run directory, that of --project, else the run directory's parent), or ``--channel DIR``.
+PATH is the home scene shown before any stream starts. The startup record then holds "live": {"channel", "url"}.
 
 Exit codes: 0 clean stop or snapshot printed, 4 invalid input, refused host, or missing engine.
 """
@@ -60,6 +66,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Explicit one-shot local evaluation for a Project JSON with no --run (writes to a temporary directory; never modifies input or auto-reruns on edits)",
     )
+    parser.add_argument("--live", action="store_true",
+                        help="broadcast mode: follow the live channel of 'os-optics-kit live run' "
+                             "(classic page at /audit)")
+    parser.add_argument("--channel", type=Path, default=None,
+                        help="live channel folder (with --live; default: the channel of PATH's folder)")
     parser.add_argument(
         "--once",
         action="store_true",
@@ -124,6 +135,19 @@ def main(argv: list[str] | None = None) -> int:
                 run=args.run,
                 configuration=args.configuration,
             )
+            if args.channel is not None and not args.live:
+                raise SnapshotError("USAGE", "--channel can only be used with --live")
+            if args.live and args.once:
+                raise SnapshotError("USAGE", "--live serves a broadcast and cannot be combined with --once")
+            live_channel = None
+            if args.live:
+                from .live.channel import default_channel
+
+                if args.channel is not None:
+                    live_channel = args.channel.resolve()
+                else:
+                    # A run directory stands where its Project would: its parent folder names the channel.
+                    live_channel = default_channel(spec.project_path or spec.input_path)
             if args.evaluate:
                 if spec.kind != "project":
                     raise SnapshotError("USAGE", "--evaluate can only be used with a Project JSON file (not a run directory)")
@@ -144,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
                     payload = envelope
                 else:
                     session.start()
-                    server = LocalViewerServer(session, host=host, port=args.port)
+                    server = LocalViewerServer(session, host=host, port=args.port, live_channel=live_channel)
                     payload = server.startup_info()
             except Exception:
                 session.close()

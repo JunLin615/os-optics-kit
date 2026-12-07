@@ -21,7 +21,8 @@ options. Read the page before its command.
 - `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — IDs, units, edits by ID.
 - `tools/summary.md` — `summary RUN` — execution, target assessments, power budget, integrity.
 - `tools/compare.md` — `compare RUN_A RUN_B` — what an edit changed; freshness.
-- `tools/view.md` — `view P.json|RUN` — live read-only 3D viewer.
+- `tools/view.md` — `view P.json|RUN` — live read-only 3D viewer; `--live` broadcast.
+- `tools/live.md` — `live run P.json --out-dir RUN`, `live demo` — a run with a live feed; a demo broadcast.
 
 ## Studies
 

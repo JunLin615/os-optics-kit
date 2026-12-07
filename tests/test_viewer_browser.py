@@ -1326,3 +1326,327 @@ def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browse
                      and p.name != rvc.EVIDENCE_INDEX)
     assert sorted(index["files"]) == written and index["dirs"] == ["engine"], (index, written)
     assert (area / "sibling.txt").read_text(encoding="utf-8") == "sibling sentinel\n"
+
+
+# ------------------------------------------------------------------------------------------------ live camera direction
+_LIVE_CAM_JS = """() => { const L = window.__live, d = L.director, e = L.stage.camera.position, b = document.getElementById('camdir');
+  return {cam: L.camera(), eye: [e.x, e.y, e.z], fitD: d.fitCur ? d.fitCur.D : null, shot: d.shot && d.shot.kind,
+          mode: d.mode, layoutK: d.layoutK, from: !!d.from, auto: L.selector.auto,
+          btnOn: b.classList.contains('on'), pressed: b.getAttribute('aria-pressed'), text: b.textContent}; }"""
+# samples the camera in the page every 100 ms for `ms`: the largest eye travel relative to the HOME distance, the shots,
+# the largest layoutK seen
+_LIVE_SAMPLE_JS = """(ms) => new Promise(res => { const L = window.__live, d = L.director, c = L.stage.camera.position;
+  const e0 = c.clone(); let dev = 0, k = 0; const shots = new Set();
+  const iv = setInterval(() => { dev = Math.max(dev, c.distanceTo(e0) / d.fitCur.D); k = Math.max(k, d.layoutK); shots.add(d.shot.kind); }, 100);
+  setTimeout(() => { clearInterval(iv); res({dev: dev, layoutK: k, shots: Array.from(shots)}); }, ms); })"""
+
+
+def test_live_camera_direction_toggles_between_directed_and_fixed_wide(tmp_path):
+    """Kit #116: `D` and the #camdir control switch the live camera between directed and fixed wide, independent of the
+    stream selection (AUTO stays on). Fixed wide holds the camera still (no drift, no close-up); a result is revealed in
+    place and handed to the page without camera motion; an edit glows in place. Toggling mid close-up eases back to
+    HOME; toggling back to direction with an edit pending eases onto the edit. ?camera=wide starts fixed wide."""
+    if REQUIRE_BROWSER:
+        import playwright.sync_api  # noqa: F401
+    else:
+        pytest.importorskip("os_optics")
+        pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    browser_path = render.find_browser(None)
+    if not browser_path:
+        if REQUIRE_BROWSER:
+            pytest.fail("Chrome/Chromium is required when OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1")
+        pytest.skip("Chrome/Chromium is not installed")
+    from os_optics_kit.live.channel import ChannelWriter
+
+    project = ROOT / "cases" / "three-group-zoom" / "project.json"
+    # one running stream without geometry yet: it is on air (the page leaves the director's mode alone) over the home
+    # bench, which the director frames
+    ChannelWriter(tmp_path / "channel", "s1").begin({"label": "S"})
+    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0,
+                               live_channel=tmp_path / "channel") as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": 1280, "height": 800})
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(server.url, wait_until="domcontentloaded")
+                    page.wait_for_function("() => { const L = window.__live; return !!(L && L.director.model && L.director.fitCur "
+                                           "&& L.show.streamId === 's1'); }", timeout=30000)
+                    st = page.evaluate(_LIVE_CAM_JS)
+                    assert (st["cam"], st["btnOn"], st["pressed"], st["text"], st["auto"]) == ("directed", True, "true", "DIRECT", True), st
+
+                    # a close-up on air, then D: an ease back to HOME, and the camera stays there
+                    page.evaluate("() => { const d = window.__live.director; d.mode = 'compute'; "
+                                  "d.play(d.shotFor('glass', {hold: [60, 60]}), 'ease', 0.4); }")
+                    page.wait_for_function("() => window.__live.director.layoutK > 0.99", timeout=15000)
+                    page.keyboard.press("d")
+                    st = page.evaluate(_LIVE_CAM_JS)
+                    assert (st["cam"], st["btnOn"], st["pressed"], st["auto"]) == ("wide", False, "false", True), st
+                    page.wait_for_function("() => { const d = window.__live.director; return d.layoutK === 0 && !d.from; }",
+                                           timeout=15000)
+                    still = page.evaluate(_LIVE_SAMPLE_JS, 1500)
+                    assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
+
+                    # a drag still turns the camera; after a pause it eases back to the same fixed wide view
+                    wide = page.evaluate(_LIVE_CAM_JS)
+                    page.mouse.move(640, 420)
+                    page.mouse.down()
+                    for step in range(1, 11):
+                        page.mouse.move(640 + step * 14, 420 + step * 3)
+                    page.mouse.up()
+                    dragged = page.evaluate(_LIVE_CAM_JS)
+                    assert max(abs(a - b) for a, b in zip(dragged["eye"], wide["eye"])) > 0.01 * wide["fitD"], dragged
+                    page.wait_for_function("() => { const d = window.__live.director; return !d.paused && !d.from; }",
+                                           timeout=20000)
+                    back = page.evaluate(_LIVE_CAM_JS)
+                    assert max(abs(a - b) for a, b in zip(back["eye"], wide["eye"])) < 1e-6 * wide["fitD"], (back, wide)
+
+                    # a result: the light runs in place, the page gets the hand-over, the camera never moves
+                    page.evaluate("() => { const d = window.__live.director; window.__got = []; const f = d.onReturnHome; "
+                                  "d.onReturnHome = r => { window.__got.push(r); if (f) f(r); }; d.onResult(false); }")
+                    st = page.evaluate(_LIVE_CAM_JS)
+                    assert st["mode"] == "reveal", st
+                    still = page.evaluate(_LIVE_SAMPLE_JS, 5500)
+                    assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
+                    assert page.evaluate("() => window.__got") == ["result"]
+                    assert page.evaluate("() => window.__live.director.revealHead") == 1.2
+
+                    # an edit: glows in place (mode edit), no ease onto it
+                    page.evaluate("() => { const d = window.__live.director, f = d.model.frame; "
+                                  "d.onAttempt({point: f.center.clone(), radius: f.radius}, true); }")
+                    still = page.evaluate(_LIVE_SAMPLE_JS, 2500)
+                    assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
+                    assert page.evaluate(_LIVE_CAM_JS)["mode"] == "edit"
+
+                    # back to direction (the control): the pending edit gets its ease
+                    page.click("#camdir")
+                    st = page.evaluate(_LIVE_CAM_JS)
+                    assert (st["cam"], st["btnOn"], st["pressed"], st["auto"]) == ("directed", True, "true", True), st
+                    page.wait_for_function("() => { const d = window.__live.director; return d.shot.kind === 'edit' && d.layoutK > 0.5; }",
+                                           timeout=20000)
+                    page.keyboard.press("D")
+                    page.wait_for_function("() => { const d = window.__live.director; return d.layoutK === 0 && !d.from && d.shot.kind === 'home'; }",
+                                           timeout=15000)
+                    assert page.evaluate(_LIVE_CAM_JS)["cam"] == "wide"
+
+                    # ?camera=wide starts fixed wide
+                    page2 = browser.new_page(viewport={"width": 1024, "height": 768})
+                    page2.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+                    page2.wait_for_function("() => { const L = window.__live; return !!(L && L.director.model && L.director.fitCur); }",
+                                            timeout=30000)
+                    st = page2.evaluate(_LIVE_CAM_JS)
+                    assert (st["cam"], st["btnOn"], st["pressed"]) == ("wide", False, "false"), st
+                    still = page2.evaluate(_LIVE_SAMPLE_JS, 1500)
+                    assert still["dev"] < 1e-6 and still["shots"] == ["home"], still
+                    assert not errors, errors
+                finally:
+                    browser.close()
+
+
+# ------------------------------------------------------------------------------------------------- live rate instrument
+_LIVE_DECK_JS = """() => { const L = window.__live, d = L.panels.debug().deck;
+  return {events: d.events, commands: d.commands, rows: d.rows, big: document.querySelector('#rate-v b').textContent,
+          total: document.getElementById('rate-n').textContent,
+          unit: document.querySelector('.dp-rate .dp-h em').textContent}; }"""
+
+
+def test_live_rate_counts_observed_events_and_keeps_commands_apart(tmp_path):
+    """Kit #116: the deck's 03 RATE instrument reads ev/s and counts every live interaction on the channel by its seat
+    (a dispatch, each Engine progress record, a run's end): the events total rises by exactly those and the big number
+    leaves 0, while the command total (and "Σ 1 cmd") counts the one dispatch only, before and after more progress."""
+    if REQUIRE_BROWSER:
+        import playwright.sync_api  # noqa: F401
+    else:
+        pytest.importorskip("os_optics")
+        pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    browser_path = render.find_browser(None)
+    if not browser_path:
+        if REQUIRE_BROWSER:
+            pytest.fail("Chrome/Chromium is required when OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1")
+        pytest.skip("Chrome/Chromium is not installed")
+    from os_optics_kit.live.channel import ChannelWriter, utc_now
+
+    project = ROOT / "cases" / "three-group-zoom" / "project.json"
+    channel = tmp_path / "channel"  # empty when the page connects: nothing is backfilled as a command
+    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0,
+                               live_channel=channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": 1280, "height": 800})
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(server.url, wait_until="domcontentloaded")
+                    page.wait_for_function("() => { const L = window.__live; return !!(L && L.panels && L.live.connected "
+                                           "&& L.live.liveSeq !== null && !L.live.resyncing && L.panels.backfilled); }",
+                                           timeout=30000)
+                    st = page.evaluate(_LIVE_DECK_JS)
+                    assert (st["unit"], st["events"], st["commands"], st["total"]) == ("ev/s", 0, 0, ""), st
+
+                    # one dispatch and three Engine progress records, seen live: four events, one command
+                    writer = ChannelWriter(channel, "s1")
+                    assert writer.begin({"label": "S", "agent": "agent-a", "project_name": "zoom",
+                                         "started_at": utc_now()}) == 1
+                    for done in range(1, 4):
+                        writer.event({"event": "progress", "phase": "trace", "done": done, "total": 20, "unit": "paths"})
+                    page.wait_for_function("() => window.__live.panels.debug().deck.events >= 4", timeout=15000)
+                    page.wait_for_function("() => document.querySelector('#rate-v b').textContent !== '0'",
+                                           timeout=5000)
+                    st = page.evaluate(_LIVE_DECK_JS)
+                    assert (st["events"], st["commands"], st["rows"], st["total"]) == (4, 1, 1, "Σ 1 cmd"), st
+                    assert float(st["big"]) > 0, st
+
+                    # more progress: more events, still the one command
+                    for done in range(4, 9):
+                        writer.event({"event": "progress", "phase": "trace", "done": done, "total": 20, "unit": "paths"})
+                    page.wait_for_function("() => window.__live.panels.debug().deck.events >= 9", timeout=15000)
+                    st = page.evaluate(_LIVE_DECK_JS)
+                    assert (st["events"], st["commands"], st["rows"], st["total"]) == (9, 1, 1, "Σ 1 cmd"), st
+                    assert float(st["big"]) > 0, st
+
+                    # the run's end is one more event, not a command
+                    writer.end(exit_code=0, run_dir=str(tmp_path / "run"), execution_outcome="COMPLETED")
+                    page.wait_for_function("() => window.__live.panels.debug().deck.events >= 10", timeout=15000)
+                    page.wait_for_function("() => window.__live.live.streams.s1.status === 'finished'", timeout=5000)
+                    st = page.evaluate(_LIVE_DECK_JS)
+                    assert (st["events"], st["commands"], st["rows"], st["total"]) == (10, 1, 1, "Σ 1 cmd"), st
+                    assert not errors, errors
+                finally:
+                    browser.close()
+
+
+# ------------------------------------------------------------------------------------------------- live brand corner
+# the brand corner, the tabs and the seats: rects, the links' texts/targets, and what sits at each link's centre
+_LIVE_BRAND_JS = """() => { const r = el => { const b = el.getBoundingClientRect();
+    return {left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height}; };
+  const brand = document.getElementById('brand'), links = Array.from(brand.querySelectorAll('a'));
+  const tab = document.querySelector('#tabs-track .tab'), seat = document.querySelector('#seats .seat');
+  return {brand: r(brand), opacity: getComputedStyle(brand).opacity, visibility: getComputedStyle(brand).visibility,
+          texts: Array.from(brand.querySelectorAll('.brand-name, a')).map(e => e.textContent.trim()),
+          brandText: brand.innerText.replace(/\\s+/g, ' ').trim(),
+          links: links.map(a => { const b = a.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
+            return {cls: a.className, text: a.textContent.trim(), href: a.href, target: a.target, rel: a.rel, rect: r(a),
+                    hit: document.elementFromPoint(x, y) === a}; }),
+          tabs: r(document.getElementById('tabs')), tab: tab && r(tab),
+          ntabs: document.querySelectorAll('#tabs-track .tab').length,
+          seats: r(document.getElementById('seats')), seat: seat && r(seat),
+          nseats: document.querySelectorAll('#seats .seat').length,
+          connected: window.__live.live.connected}; }"""
+_TWO_FRAMES_JS = "() => new Promise(res => requestAnimationFrame(() => requestAnimationFrame(() => res(true))))"
+
+
+def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(tmp_path):
+    """Kit #116: the live page's brand corner sits at the upper left, at a wide (1920x1080) and a narrow (900x700)
+    size: the workstream tabs start right of it and the agent seats below it; it reads "OS Optics", "GitHub" and
+    "opensci-optics.com", both links fit inside it and are the element at their own centre. A close-up (--k = 1)
+    moves the seats away but leaves the brand in place at full opacity. Each link opens in a new page (no opener),
+    while the live page keeps its URL and its connection."""
+    if REQUIRE_BROWSER:
+        import playwright.sync_api  # noqa: F401
+    else:
+        pytest.importorskip("os_optics")
+        pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    browser_path = render.find_browser(None)
+    if not browser_path:
+        if REQUIRE_BROWSER:
+            pytest.fail("Chrome/Chromium is required when OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1")
+        pytest.skip("Chrome/Chromium is not installed")
+    from os_optics_kit.live.channel import ChannelWriter, utc_now
+
+    project = ROOT / "cases" / "three-group-zoom" / "project.json"
+    channel = tmp_path / "channel"
+    # four running streams on two agents: four tabs, two seats
+    for sid, agent in (("s1", "agent-a"), ("s2", "agent-a"), ("s3", "agent-b"), ("s4", "agent-b")):
+        ChannelWriter(channel, sid).begin({"label": sid.upper(), "agent": agent, "project_name": "zoom",
+                                           "started_at": utc_now()})
+    sites = {"https://opensci-optics.com/": "brand-url", "https://github.com/JunLin615/os-optics": "brand-gh"}
+    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0,
+                               live_channel=channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    context = browser.new_context(viewport={"width": 1920, "height": 1080})
+                    # the two sites never leave this machine: each answers with a tiny local page
+                    routed: list[str] = []
+
+                    def fulfill(route):
+                        routed.append(route.request.url)
+                        route.fulfill(status=200, content_type="text/html",
+                                      body="<!doctype html><title>stand-in</title><p>stand-in</p>")
+                    context.route("https://opensci-optics.com/**", fulfill)
+                    context.route("https://github.com/**", fulfill)
+                    page = context.new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    # fixed wide: the director never sets --k itself, so the forced close-up below holds
+                    live_url = server.url + "?camera=wide"
+                    page.goto(live_url, wait_until="domcontentloaded")
+                    page.wait_for_function("() => { const L = window.__live; return !!(L && L.live.connected "
+                                           "&& document.querySelectorAll('#tabs-track .tab').length === 4 "
+                                           "&& document.querySelectorAll('#seats .seat').length === 2); }",
+                                           timeout=30000)
+
+                    for width, height, brand_w in ((1920, 1080, 240), (900, 700, 142)):
+                        size = f"{width}x{height}"
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.wait_for_function(f"() => Math.abs(document.getElementById('brand')"
+                                               f".getBoundingClientRect().width - {brand_w}) < 0.5", timeout=10000)
+                        page.evaluate(_TWO_FRAMES_JS)
+                        st = page.evaluate(_LIVE_BRAND_JS)
+                        assert (st["ntabs"], st["nseats"], st["opacity"], st["visibility"]) == (4, 2, "1", "visible"), (size, st)
+                        assert st["texts"] == ["OS Optics", "GitHub", "opensci-optics.com"], (size, st["texts"])
+                        assert st["brandText"] == "OS Optics GitHub opensci-optics.com", (size, st["brandText"])
+                        assert {a["href"]: a["cls"] for a in st["links"]} == sites, (size, st["links"])
+                        b = st["brand"]
+                        for a in st["links"]:
+                            assert a["target"] == "_blank" and "noopener" in a["rel"].split(), (size, a)
+                            # the link fits inside the corner, and nothing covers its centre
+                            assert (a["rect"]["left"] >= b["left"] and a["rect"]["right"] <= b["right"]
+                                    and a["rect"]["top"] >= b["top"] and a["rect"]["bottom"] <= b["bottom"]), (size, a, b)
+                            assert a["rect"]["width"] > 0 and a["rect"]["height"] > 0 and a["hit"], (size, a)
+                        # tabs start right of the corner, seats below it
+                        assert st["tabs"]["left"] >= b["right"] and st["tab"]["left"] >= b["right"], (size, st)
+                        assert st["seats"]["top"] >= b["bottom"] and st["seat"]["top"] >= b["bottom"], (size, st)
+
+                        # a close-up: the seats recede, the brand stays where it is at full opacity
+                        page.evaluate("() => document.getElementById('live-app').style.setProperty('--k', '1')")
+                        page.evaluate(_TWO_FRAMES_JS)
+                        cu = page.evaluate(_LIVE_BRAND_JS)
+                        assert cu["seats"]["left"] < st["seats"]["left"] - 20, (size, st["seats"], cu["seats"])
+                        assert (cu["brand"], cu["opacity"], cu["visibility"]) == (b, "1", "visible"), (size, cu)
+                        assert all(a["hit"] for a in cu["links"]), (size, cu["links"])
+                        page.evaluate("() => document.getElementById('live-app').style.setProperty('--k', '0')")
+                        page.evaluate(_TWO_FRAMES_JS)
+
+                        # each link opens a new page; the broadcast stays on its own URL, connected
+                        for url, cls in sites.items():
+                            with context.expect_page(timeout=10000) as opened:
+                                page.click(f"#brand a.{cls}")
+                            popup = opened.value
+                            popup.wait_for_load_state("domcontentloaded", timeout=10000)
+                            assert popup.url == url, (size, popup.url)
+                            assert popup.evaluate("() => window.opener") is None, (size, url)
+                            popup.close()
+                            assert page.url == live_url, (size, page.url)
+                            assert page.evaluate("() => window.__live.live.connected") is True, (size, url)
+                    assert sorted(routed) == sorted(list(sites) * 2), routed
+                    assert len(context.pages) == 1, [p.url for p in context.pages]
+                    assert not errors, errors
+                finally:
+                    browser.close()

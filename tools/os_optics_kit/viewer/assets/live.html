@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OS Optics Live</title>
+<link rel="stylesheet" href="/assets/live.css">
+</head>
+<body>
+<div id="live-app">
+  <div id="stage" class="stage"></div>
+  <div class="vignette"></div>
+  <div id="curtain" class="curtain"></div>
+  <aside id="seats" class="seats" aria-label="Seats"></aside>
+  <aside id="results" class="results" aria-label="Results"></aside>
+  <footer id="status" class="status deck">
+    <section class="dp dp-log"><header class="dp-h"><b>01</b><span>commands</span><em id="log-n"></em></header><div id="cmdlog" class="log"><div id="cmdlog-in" class="log-in"></div></div></section>
+    <section class="dp dp-act"><header class="dp-h"><b>02</b><span>activity</span><em>rec/s</em></header><div class="act-body"><canvas id="trace" class="trace"></canvas><i class="scan"></i></div></section>
+    <section class="dp dp-rate"><header class="dp-h"><b>03</b><span>rate</span><em>ev/s</em></header><div class="rate-body"><div class="rate-v" id="rate-v"><b>0</b><span id="rate-n"></span></div><canvas id="rate" class="rate"></canvas></div></section>
+    <section class="dp dp-nums"><div id="nums" class="nums"></div></section>
+  </footer>
+  <canvas id="flows" class="flows"></canvas>
+  <div id="brand" class="brand">
+    <div class="brand-row"><span class="brand-name">OS Optics</span><a class="brand-gh" href="https://github.com/JunLin615/os-optics" target="_blank" rel="noopener noreferrer">GitHub</a></div>
+    <a class="brand-url" href="https://opensci-optics.com/" target="_blank" rel="noopener noreferrer">opensci-optics.com</a>
+  </div>
+  <header id="top" class="top">
+    <nav id="tabs" class="tabs" aria-label="Workstreams"><div id="tabs-track" class="tabs-track" role="tablist"></div></nav>
+    <div class="top-end">
+      <button id="camdir" class="camdir" type="button"></button>
+      <button id="auto" class="auto on" type="button" title="Automatic stream selection">AUTO</button>
+      <span class="onair" id="onair"><i></i>LIVE</span>
+    </div>
+  </header>
+  <div id="tag" class="tag">
+    <div class="tag-k" id="tag-k"></div>
+    <div class="tag-v"><span class="beat" id="beat"><i></i><i></i><i></i><i></i></span><span id="tag-v"></span><span class="tag-n" id="tag-n"></span></div>
+  </div>
+</div>
+<script src="/assets/three.bundle.js"></script>
+<script src="/assets/live-scene.js"></script>
+<script src="/assets/live-director.js"></script>
+<script src="/assets/live-panels.js"></script>
+<script src="/assets/live-flows.js"></script>
+<script src="/assets/live.js"></script>
+</body>
+</html>

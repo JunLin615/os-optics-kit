@@ -74,6 +74,10 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "viewer_tool",
         "local read-only live viewer for a native Project JSON or saved run directory",
     ),
+    "live": (
+        "live_tool",
+        "opt-in live telemetry: run a Project with a progress feed for 'view --live'; a demo broadcast",
+    ),
     "import-prescription": ("import_prescription", "convert a .zmx, .seq or .len prescription to a native Project"),
     "modulator": ("modulator", "generic SLM/DMD profiles and drive patterns (.npy + SHA-256) for MODULATOR devices"),
     "cad": ("cad_tool", "import STEP, IGES or STL parts: optics as exact surfaces, mechanics as opaque facets"),
