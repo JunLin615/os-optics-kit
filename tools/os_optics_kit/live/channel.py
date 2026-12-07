@@ -57,13 +57,41 @@ def default_stream_id(project_path: str | Path) -> str:
     return f"{name}-{hashlib.sha1(str(resolved).encode('utf-8')).hexdigest()[:6]}"
 
 
+def channels_root() -> Path:
+    """The user's own folder of default channels: never a shared temporary folder another user could plant files in.
+
+    Windows: %LOCALAPPDATA%\\os-optics-kit\\live; elsewhere $XDG_CACHE_HOME/os-optics-kit/live (~/.cache by default)."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    else:
+        base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "os-optics-kit" / "live"
+
+
 def default_channel(project_path: str | Path) -> Path:
     """The channel shared by every Project of one folder, so ``live run`` and ``view --live`` meet without options."""
     parent = str(Path(project_path).resolve().parent)
     if os.name == "nt":
         parent = parent.lower()  # one folder has one channel whatever the case of the path it was named by
     digest = hashlib.sha256(parent.encode("utf-8")).hexdigest()[:16]
-    return Path(tempfile.gettempdir()) / "os-optics-kit-live" / digest
+    return channels_root() / digest
+
+
+def file_identity(path: str | Path) -> dict[str, Any] | None:
+    """``{"sha256", "size", "mtime_ns"}`` of a file, or None when it cannot be read.
+
+    A run's manifest is deterministic (an identical rerun writes identical bytes), so its identity includes the
+    modification time: the Engine moves a new manifest into place, which gives it a new time."""
+    try:
+        path = Path(path)
+        before = path.stat()
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        after = path.stat()
+    except OSError:
+        return None
+    if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+        return None  # replaced while being read
+    return {"sha256": digest, "size": after.st_size, "mtime_ns": after.st_mtime_ns}
 
 
 def _replace(src: Path, dst: Path) -> None:
@@ -139,7 +167,7 @@ class ChannelWriter:
         ``fields`` are the stream document's other members. Returns the attempt, or None when the channel cannot be
         written."""
         try:
-            self.stream_dir.mkdir(parents=True, exist_ok=True)
+            self.stream_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             attempt = max(_attempts_in(self.stream_dir), default=0) + 1
             while True:
                 try:
@@ -170,7 +198,10 @@ class ChannelWriter:
         except (OSError, ValueError) as exc:
             self._fail(exc if isinstance(exc, OSError) else OSError(str(exc)))
 
-    def end(self, *, exit_code: int, run_dir: str, execution_outcome: str | None) -> None:
+    def end(self, *, exit_code: int, run_dir: str, execution_outcome: str | None,
+            run_manifest: dict[str, Any] | None = None) -> None:
+        """Record the attempt's end. ``run_manifest`` is the identity of the run's manifest when this attempt wrote
+        one (None when it left the run directory as it was): only that manifest is this attempt's result."""
         if self._handle is not None:
             try:
                 self._handle.close()
@@ -181,7 +212,7 @@ class ChannelWriter:
             return
         doc = {"schema": END_SCHEMA, "schema_version": SCHEMA_VERSION, "stream_id": self.stream_id,
                "attempt": self.attempt, "exit_code": exit_code, "finished_at": utc_now(), "run_dir": run_dir,
-               "execution_outcome": execution_outcome, "events": self.events}
+               "execution_outcome": execution_outcome, "run_manifest": run_manifest, "events": self.events}
         try:
             atomic_write_json(self.stream_dir / f"end-{self.attempt}.json", doc)
         except OSError as exc:
@@ -223,6 +254,10 @@ class StreamTail:
 
     def counters(self) -> dict[str, int]:
         return {"events": self.events, "gaps": self.gaps, "malformed": self.malformed, "last_seq": self.last_seq}
+
+
+def _attempt_key(doc: dict[str, Any]) -> tuple[Any, ...]:
+    return doc.get("attempt"), doc.get("started_at"), doc.get("pid")
 
 
 def _valid_stream_doc(doc: Any, stream_id: str) -> bool:
@@ -278,7 +313,8 @@ class ChannelReader:
 
     @staticmethod
     def _stream_event(tail: StreamTail) -> dict[str, Any]:
-        return {"kind": "stream", "stream_id": tail.stream_id, "attempt": tail.attempt, "stream": tail.doc}
+        return {"kind": "stream", "stream_id": tail.stream_id, "attempt": tail.attempt, "stream": tail.doc,
+                "counters": tail.counters()}
 
     def _poll_stream(self, tail: StreamTail, stream_dir: Path, out: list[dict[str, Any]]) -> None:
         stream_path = stream_dir / "stream.json"
@@ -291,9 +327,12 @@ class ChannelReader:
             doc = _read_json_file(stream_path)
             if _valid_stream_doc(doc, tail.stream_id):
                 tail.stream_stat = stat_key
-                if doc["attempt"] > tail.attempt:
-                    # Finish what the old attempt wrote before following the new one, so nothing is reordered.
-                    self._read_attempt(tail, stream_dir, out)
+                if _attempt_key(doc) != _attempt_key(tail.doc):
+                    if doc["attempt"] > tail.attempt:
+                        # Finish what the old attempt wrote before following the new one, so nothing is reordered.
+                        self._read_attempt(tail, stream_dir, out)
+                    # A lower or equal number is a stream whose files were removed and started over: its old files
+                    # are gone, so there is nothing of the old attempt left to read.
                     tail.doc = doc
                     tail.attempt = doc["attempt"]
                     tail.offset = tail.last_seq = tail.events = tail.gaps = tail.malformed = 0
@@ -311,7 +350,8 @@ class ChannelReader:
         self._read_events(tail, stream_dir / f"events-{tail.attempt}.jsonl", out)
         if end is not None:
             tail.end = end
-            out.append({"kind": "end", "stream_id": tail.stream_id, "attempt": tail.attempt, "end": end})
+            out.append({"kind": "end", "stream_id": tail.stream_id, "attempt": tail.attempt, "end": end,
+                        "counters": tail.counters()})
 
     def _read_events(self, tail: StreamTail, path: Path, out: list[dict[str, Any]]) -> None:
         try:
@@ -341,11 +381,12 @@ class ChannelReader:
             base = {"stream_id": tail.stream_id, "attempt": tail.attempt}
             if seq > tail.last_seq + 1:
                 tail.gaps += 1
-                out.append({"kind": "gap", **base, "missing_from": tail.last_seq + 1, "missing_to": seq - 1})
+                out.append({"kind": "gap", **base, "missing_from": tail.last_seq + 1, "missing_to": seq - 1,
+                            "counters": tail.counters()})
             tail.last_seq = seq
             tail.events += 1
             t = line.get("t")
             out.append({"kind": "progress", **base, "seq": seq,
                         "t": float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)
                         else None,
-                        "rec": line["rec"]})
+                        "rec": line["rec"], "counters": tail.counters()})

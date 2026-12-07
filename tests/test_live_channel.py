@@ -26,6 +26,7 @@ from os_optics_kit.live.channel import (
     ChannelReader,
     ChannelWriter,
     atomic_write_json,
+    channels_root,
     default_channel,
     default_label,
     default_stream_id,
@@ -106,9 +107,10 @@ class NamesTests(unittest.TestCase):
             self.assertRegex(default_stream_id(usual), r"^bench-[0-9a-f]{6}$")
             self.assertRegex(default_stream_id(named), r"^my-lens-v2-[0-9a-f]{6}$")
             self.assertTrue(valid_stream_id(default_stream_id(named)))
-            # Every Project of one folder shares one channel, under the system temporary directory.
+            # Every Project of one folder shares one channel, in the user's own cache folder (never a shared /tmp).
             self.assertEqual(default_channel(usual), default_channel(named))
-            self.assertEqual(default_channel(usual).parent.name, "os-optics-kit-live")
+            self.assertEqual(default_channel(usual).parent, channels_root())
+            self.assertEqual(channels_root().parts[-2:], ("os-optics-kit", "live"))
             self.assertNotEqual(default_channel(usual), default_channel(tmp / "elsewhere" / "p.json"))
 
 
@@ -342,7 +344,7 @@ class LiveRunTests(unittest.TestCase):
             self.assertTrue((channel / "streams" / "bench" / "end-1.json").is_file())
 
     @unittest.skipIf(os.name == "nt", "POSIX signals")
-    def test_sigterm_stops_the_run_like_ctrl_c(self):
+    def _stopped(self, signum: int) -> tuple[subprocess.Popen, str, dict]:
         with TempDir() as tmp:
             project, channel = _project(tmp), tmp / "channel"
             proc = subprocess.Popen(
@@ -357,13 +359,50 @@ class LiveRunTests(unittest.TestCase):
             while not (events.is_file() and events.read_text(encoding="utf-8").count("\n") >= 2):
                 self.assertLess(time.monotonic(), deadline, "the run never reached its wait")
                 time.sleep(0.05)
-            proc.send_signal(signal.SIGTERM)
+            proc.send_signal(signum)
             out, _err = proc.communicate(timeout=30)
-            self.assertEqual(proc.returncode, 130)
-            self.assertEqual(json.loads(out)["status"], "CANCELLED")
             end = json.loads((channel / "streams" / "s" / "end-1.json").read_text(encoding="utf-8"))
-            self.assertEqual((end["exit_code"], end["execution_outcome"]), (130, "CANCELLED"))
+            return proc, out, end
 
+    def test_ctrl_c_cancels_the_run_as_it_cancels_a_plain_run(self):
+        proc, out, end = self._stopped(signal.SIGINT)
+        self.assertEqual(proc.returncode, 130)
+        self.assertEqual(json.loads(out)["status"], "CANCELLED")
+        self.assertEqual((end["exit_code"], end["execution_outcome"], end["run_manifest"]), (130, "CANCELLED", None))
+
+    def test_sigterm_ends_the_run_as_it_ends_a_plain_run(self):
+        # The signal is passed on unchanged: a run started in the background (SIGINT ignored) still stops.
+        proc, out, end = self._stopped(signal.SIGTERM)
+        self.assertEqual((proc.returncode, out), (128 + signal.SIGTERM, ""))
+        self.assertEqual((end["exit_code"], end["execution_outcome"]), (128 + signal.SIGTERM, None))
+
+
+class DemoPlanTests(unittest.TestCase):
+    def test_variants_of_the_sonnar_case(self):
+        from os_optics_kit.live import demo
+
+        document = json.loads((ROOT / "cases" / "sonnar-telephoto-lens" / "project.json").read_text(encoding="utf-8"))
+        plan = demo.plan_variants(document, 3, 2)
+        self.assertEqual([v["id"] for v in plan], ["d-line", "f-line", "c-line"])
+        self.assertIsNone(plan[0]["rounds"][0])  # the case as it is
+        self.assertEqual({op["changes"]["wavelength_nm"] for op in plan[1]["rounds"][0]}, {486.1327})
+        self.assertEqual({op["instance_id"] for op in plan[2]["rounds"][0]}, {"SRC0", "SRC1", "SRC2"})
+        second = [v["rounds"][1][0] for v in plan]  # every variant is edited again: a lens radius or the image plane
+        self.assertEqual({op["op"] for op in second}, {"set_optical_model_value", "set_observation_pose"})
+
+    def test_a_folder_the_demo_did_not_write_is_refused(self):
+        from os_optics_kit.live import demo
+
+        with TempDir() as tmp:
+            (tmp / "mine.txt").write_text("keep", encoding="utf-8")
+            with self.assertRaises(demo.DemoError):
+                demo._prepare_dest(tmp)
+            self.assertEqual((tmp / "mine.txt").read_text(encoding="utf-8"), "keep")
+            fresh = tmp / "demo"
+            demo._prepare_dest(fresh)
+            (fresh / "runs").mkdir()
+            demo._prepare_dest(fresh)  # its own folder: cleared and reused
+            self.assertFalse((fresh / "runs").exists())
 
 if __name__ == "__main__":
     unittest.main()

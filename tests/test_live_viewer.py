@@ -3,6 +3,7 @@ sessions and the current-result rule, with real ``os-optics-kit live run`` runs 
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
@@ -286,6 +287,49 @@ class LiveViewerTests(unittest.TestCase):
             status, envelope, _ = _http_get_status_json(f"{server.url}api/live/streams/zoom/snapshot")
             self.assertEqual(envelope["snapshot"]["snapshot_id"], current["snapshot"]["snapshot_id"])
             self.assertEqual(Path(envelope["snapshot"]["source"]["run_dir"]), (tmp / "run2").resolve())
+
+    def test_a_result_belongs_to_the_attempt_that_wrote_it(self):
+        with TempDir() as tmp:
+            channel, run = tmp / "channel", tmp / "run"
+            server = self._server(channel)
+            live = _Live(self._sse(server))
+            first = _live_run(FAST_PROJECT, run, channel, "zoom")
+            first.communicate(timeout=300)
+            result = live.until(lambda m: m["kind"] == "snapshot" and m["attempt"] == 1
+                                and m["snapshot"]["is_current_result"], timeout=60)
+            end1 = json.loads((channel / "streams/zoom/end-1.json").read_text(encoding="utf-8"))
+            self.assertEqual(end1["run_manifest"]["sha256"],
+                             hashlib.sha256((run / "manifest.json").read_bytes()).hexdigest())
+
+            # Another process writes a different run into the same directory afterwards (an agent's plain run of an
+            # edited Project): the stream keeps its own attempt's result, never the newcomer.
+            edited = tmp / "edited.json"
+            document = json.loads(FAST_PROJECT.read_text(encoding="utf-8"))
+            document["observations"][0]["pose"]["position_mm"][0] += 1.0
+            edited.write_text(json.dumps(document), encoding="utf-8")
+            plain = subprocess.run([sys.executable, "-m", "os_optics", "project", "run", str(edited), "--out-dir",
+                                    str(run)], capture_output=True, text=True, timeout=300)
+            self.assertIn(plain.returncode, (0, 1, 2), plain.stderr)
+            time.sleep(2.0)  # several watcher polls
+            _status, state, _ = _http_get_status_json(f"{server.url}api/live/state")
+            [stream] = state["streams"]
+            self.assertEqual(stream["snapshot"]["snapshot_id"], result["snapshot"]["snapshot_id"])
+            self.assertEqual(stream["snapshot"]["targets"], result["snapshot"]["targets"])
+
+            # Attempt 2 stops before it writes anything (a memory limit): the run there is not its result.
+            second = subprocess.Popen([sys.executable, *KIT, "live", "run", str(FAST_PROJECT), "--out-dir", str(run),
+                                       "--channel", str(channel), "--stream-id", "zoom", "--", "--max-memory-mib", "1"],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            second.communicate(timeout=300)
+            end2 = live.until(lambda m: m["kind"] == "end" and m["attempt"] == 2)
+            self.assertIsNone(end2["end"]["run_manifest"])
+            time.sleep(2.0)
+            _status, state, _ = _http_get_status_json(f"{server.url}api/live/state")
+            [stream] = state["streams"]
+            self.assertEqual(stream["attempt"], 2)
+            self.assertFalse((stream["snapshot"] or {}).get("is_current_result"))
+            self.assertFalse(any(m["kind"] == "snapshot" and m["attempt"] == 2 and m["snapshot"]["is_current_result"]
+                                 for _t, m in live.seen))
 
     def test_view_live_command(self):
         with TempDir() as tmp:

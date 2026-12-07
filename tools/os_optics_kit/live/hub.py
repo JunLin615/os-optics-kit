@@ -11,21 +11,26 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 import queue
 import threading
+import time
 from typing import Any
 
 from ..interop import json_safe
 from ..viewer.snapshot import TargetSpec
 from ..viewer.watcher import ViewerSession
-from .channel import ChannelReader, valid_stream_id
+from .channel import ChannelReader, file_identity, valid_stream_id
 
 LIVE_STATE_SCHEMA = "os-optics-kit.live.state"
 LIVE_STATE_SCHEMA_VERSION = 1
 SUBSCRIBER_QUEUE_SIZE = 512
 FINISHED_EXIT_CODES = (0, 1, 2, 3)
 CANCELLED_EXIT_CODE = 130
+# A stream with no activity for this long before the viewer started is history, not part of the broadcast: it gets no
+# tab and no session unless it starts a new attempt.
+RETENTION_S = 12 * 3600
 
 def offer(sub: queue.Queue[Any], item: Any) -> None:
     """Put without waiting; a full queue drops its oldest item first."""
@@ -49,13 +54,22 @@ def _same_dir(a: Any, b: Any) -> bool:
         return False
 
 
+def owns_run(end: dict[str, Any] | None, run_dir: Any) -> bool:
+    """Whether the run directory still holds the manifest the attempt itself wrote (its end record's identity)."""
+    manifest = (end or {}).get("run_manifest")
+    if not isinstance(manifest, dict) or not isinstance(run_dir, str):
+        return False
+    return file_identity(Path(run_dir) / "manifest.json") == manifest
+
+
 def compact_summary(envelope: dict[str, Any], *, attempt_run_dir: str | None = None,
-                    attempt_ended: bool = True) -> dict[str, Any] | None:
+                    attempt_ended: bool = True, attempt_owns_run: bool = True) -> dict[str, Any] | None:
     """A short view of a session's snapshot for the broadcast page.
 
     ``is_current_result`` is the integrity rule: a computed run whose files verify, CURRENT against its Project,
-    shown by the session while it is ok, from the attempt's own run directory, once that attempt has ended. A
-    preview, a stale or historical run, a run of another attempt or a torn read is never the current result."""
+    shown by the session while it is ok, from the attempt's own run directory, once that attempt has ended and while
+    that directory holds the manifest the attempt wrote. A preview, a stale or historical run, a run of another
+    attempt or of another process writing there, or a torn read is never the current result."""
     snap = envelope.get("snapshot") or envelope.get("last_valid_snapshot")
     if not isinstance(snap, dict):
         return None
@@ -64,7 +78,8 @@ def compact_summary(envelope: dict[str, Any], *, attempt_run_dir: str | None = N
     source = snap.get("source") or {}
     computed = snap.get("result_mode") == "computed_run"
     current = (computed and envelope.get("status") == "ok" and integrity.get("checked") is True
-               and integrity.get("consistent") is True and freshness == "CURRENT" and attempt_ended)
+               and integrity.get("consistent") is True and freshness == "CURRENT" and attempt_ended
+               and attempt_owns_run)
     if current and attempt_run_dir is not None:
         current = _same_dir(source.get("root_run_dir") or source.get("run_dir"), attempt_run_dir)
     ledger = snap.get("power_ledger") or {}
@@ -106,6 +121,7 @@ class _Stream:
     token: int = 0  # increases with every session build requested for this stream
     installed: int = 0  # token of the installed session (a build older than it is discarded)
     summary: dict[str, Any] | None = None
+    frozen: bool = False  # the attempt's result is on screen; its session no longer follows the run directory
 
     def status(self) -> str:
         if self.end is None:
@@ -159,6 +175,8 @@ class LiveHub:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._closed = False
+        self._started = time.time()
+        self._history: dict[str, int] = {}  # stream id -> attempt left out as history (RETENTION_S)
 
     # -- lifecycle ---------------------------------------------------------------------------------------------
 
@@ -243,6 +261,11 @@ class LiveHub:
                 return
             for event in events:
                 self._apply_locked(event)
+            # A malformed line is counted without a message: the state shows the reader's count at once.
+            for stream in self._streams.values():
+                tail = self._reader.streams.get(stream.stream_id)
+                if tail is not None and tail.attempt == stream.attempt:
+                    stream.counters = tail.counters()
             self._drain_sessions_locked()
 
     def _emit_locked(self, message: dict[str, Any]) -> None:
@@ -258,6 +281,8 @@ class LiveHub:
         tail = self._reader.streams.get(stream_id)
         if kind == "stream":
             doc = event["stream"]
+            if stream is None and self._is_history(stream_id, event["attempt"]):
+                return
             if stream is None:
                 stream = _Stream(stream_id, tail.order if tail else len(self._streams) + 1, event["attempt"], doc)
                 self._streams[stream_id] = stream
@@ -266,14 +291,16 @@ class LiveHub:
                 self._detach_locked(stream)
                 stream.attempt, stream.doc = event["attempt"], doc
                 stream.last = stream.first_t = stream.last_t = stream.end = stream.summary = None
-            stream.counters = tail.counters() if tail else {}
+                stream.frozen = False
+            stream.counters = dict(event.get("counters") or {})
             self._build_locked(stream, run_dir=None)
             self._emit_locked({"kind": "stream", **base, "stream": stream.as_dict()})
             return
         if stream is None or event["attempt"] != stream.attempt:
             return
-        if tail is not None:
-            stream.counters = tail.counters()
+        # The counters as they were at this record, so a message never counts records that follow it.
+        if event.get("counters"):
+            stream.counters = dict(event["counters"])
         if kind == "progress":
             stream.last = event["rec"]
             if event["t"] is not None:
@@ -288,9 +315,27 @@ class LiveHub:
             stream.end = event["end"]
             self._emit_locked({"kind": "end", **base, "end": stream.end})
             run_dir = stream.doc.get("run_dir")
-            if (stream.end.get("exit_code") in FINISHED_EXIT_CODES and isinstance(run_dir, str)
-                    and Path(run_dir, "manifest.json").is_file()):
-                self._build_locked(stream, run_dir=Path(run_dir))
+            # Only a run this attempt wrote (its end names the manifest it moved into place) becomes its result.
+            if stream.end.get("exit_code") in FINISHED_EXIT_CODES and owns_run(stream.end, run_dir):
+                self._build_locked(stream, run_dir=Path(str(run_dir)))
+
+    def _is_history(self, stream_id: str, attempt: int) -> bool:
+        """A stream idle since long before the viewer started stays out, until it starts a new attempt."""
+        known = self._history.get(stream_id)
+        if known is not None:
+            if attempt <= known:
+                return True
+            del self._history[stream_id]
+            return False
+        try:
+            folder = self.channel / "streams" / stream_id
+            latest = max(entry.stat().st_mtime for entry in os.scandir(folder))
+        except (OSError, ValueError):
+            return False
+        if latest < self._started - RETENTION_S:
+            self._history[stream_id] = attempt
+            return True
+        return False
 
     def _detach_locked(self, stream: _Stream) -> None:
         session, sub = stream.session, stream.sub
@@ -345,8 +390,15 @@ class LiveHub:
         for stream in self._streams.values():
             if stream.session is None or stream.sub is None or not _drained(stream.sub):
                 continue
+            ended = stream.end is not None
             summary = compact_summary(stream.session.state.envelope(), attempt_run_dir=stream.doc.get("run_dir"),
-                                      attempt_ended=stream.end is not None)
+                                      attempt_ended=ended,
+                                      attempt_owns_run=ended and owns_run(stream.end, stream.doc.get("run_dir")))
+            if summary is not None and summary.get("is_current_result") and not stream.frozen:
+                # The attempt's result is on screen: stop following its run directory, so a later run written there
+                # (an agent's next plain run, another stream) can never appear as this attempt's result.
+                stream.frozen = True
+                stream.session.stop_following()
             if summary != stream.summary:
                 stream.summary = summary
                 self._emit_locked({"kind": "snapshot", "stream_id": stream.stream_id, "attempt": stream.attempt,

@@ -354,6 +354,10 @@ class ViewerSession:
         while not self._stop.wait(self.poll_interval):
             self.poll_once()
 
+    def stop_following(self) -> None:
+        """Stop watching the files; the published snapshots stay served until ``close``."""
+        self._stop.set()
+
     def close(self) -> None:
         if self._closed:
             return

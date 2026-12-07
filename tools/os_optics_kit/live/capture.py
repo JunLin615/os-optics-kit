@@ -19,7 +19,8 @@ import threading
 from typing import IO, Any, Sequence
 
 from .._engine import require_engine
-from .channel import ChannelWriter, default_channel, default_label, default_stream_id, utc_now, valid_stream_id
+from .channel import (ChannelWriter, default_channel, default_label, default_stream_id, file_identity, utc_now,
+                      valid_stream_id)
 
 __all__ = ["LiveRunError", "default_channel", "default_stream_id", "run_stream"]
 
@@ -60,30 +61,44 @@ def _change_targets(ops: Any) -> list[str]:
 
 
 def _changes(project: Path, project_sha256: str) -> dict[str, Any] | None:
-    """The ``os-optics-kit edit`` record beside the Project, only when it describes exactly these Project bytes."""
+    """The ``os-optics-kit edit`` record beside the Project, only when it describes exactly these Project bytes.
+
+    Total: whatever the file holds, the answer is a record or None, never an error that would refuse the run."""
     record_path = project.with_name(project.stem + ".changes.json")
     try:
         record = json.loads(record_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        output = record.get("output") if isinstance(record, dict) else None
+        if not isinstance(output, dict) or output.get("sha256") != project_sha256:
+            return None
+        return {"file": record_path.as_posix(), "ops": record.get("ops"),
+                "targets": _change_targets(record.get("ops"))}
+    except Exception:  # noqa: BLE001 - a sidecar never stops a run
         return None
-    if not isinstance(record, dict) or (record.get("output") or {}).get("sha256") != project_sha256:
-        return None
-    return {"file": record_path.as_posix(), "ops": record.get("ops"), "targets": _change_targets(record.get("ops"))}
 
 
 def _project_facts(data: bytes) -> tuple[Any, list[float]]:
-    """The Project's compute budget and its sources' distinct wavelengths (the broadcast colours a stream by them)."""
+    """The Project's compute budget and its sources' distinct wavelengths (the broadcast colours a stream by them).
+
+    Total: an unreadable or unusual Project gives (None, []); the Engine reports what is wrong with it."""
+    try:
+        return _read_project_facts(data)
+    except Exception:  # noqa: BLE001 - these facts only colour the broadcast; they never stop a run
+        return None, []
+
+
+def _read_project_facts(data: bytes) -> tuple[Any, list[float]]:
     try:
         document = json.loads(data.decode("utf-8"))
     except ValueError:
-        return None, []  # the Engine reports an unreadable Project itself
+        return None, []
     if not isinstance(document, dict):
         return None, []
     wavelengths: list[float] = []
     for component in document.get("components") or []:
         model = component.get("source_model") if isinstance(component, dict) else None
         value: Any = model.get("wavelength_nm") if isinstance(model, dict) else None
-        scale = _NM_PER_UNIT.get(value.get("unit", "nm")) if isinstance(value, dict) else 1.0
+        unit = value.get("unit", "nm") if isinstance(value, dict) else "nm"
+        scale = _NM_PER_UNIT.get(unit) if isinstance(unit, str) else None
         try:
             number = round(float(value["value"] if isinstance(value, dict) else value) * (scale or math.nan), 6)
         except (TypeError, ValueError, KeyError):
@@ -133,13 +148,19 @@ def _drain_stderr(pipe: IO[bytes], writer: ChannelWriter, stderr: IO[str]) -> No
 
 
 def _execution_outcome(stdout: bytes) -> str | None:
+    """The summary's execution outcome; a stopped run's summary states it only under ``outcome.execution``."""
     try:
         summary = json.loads(stdout.decode("utf-8"))
     except ValueError:
         return None
-    execution = summary.get("execution") if isinstance(summary, dict) else None
-    outcome = execution.get("outcome") if isinstance(execution, dict) else None
-    return outcome if isinstance(outcome, str) else None
+    if not isinstance(summary, dict):
+        return None
+    for holder in (summary, summary.get("outcome")):
+        execution = holder.get("execution") if isinstance(holder, dict) else None
+        outcome = execution.get("outcome") if isinstance(execution, dict) else None
+        if isinstance(outcome, str):
+            return outcome
+    return None
 
 
 def run_stream(
@@ -176,8 +197,12 @@ def run_stream(
     data = project_path.read_bytes()
     project_sha256 = hashlib.sha256(data).hexdigest()
     budget, wavelengths = _project_facts(data)
+    changes = _changes(project_path, project_sha256)
+    manifest = run_dir / "manifest.json"
+    manifest_before = file_identity(manifest)
 
-    command = [sys.executable, "-m", "os_optics", "project", "run", str(project_path), "--out-dir", str(run_dir),
+    # The paths as given, so the summary the agent reads names them as `os-optics project run` would.
+    command = [sys.executable, "-m", "os_optics", "project", "run", str(project), "--out-dir", str(out_dir),
                "--progress", "json", *engine_args]
     # POSIX: the child gets its own session so a terminal Ctrl-C reaches it once, through the handler below, not
     # twice (a second interrupt could cut the Engine's own cancellation short). Windows: the child stays in the
@@ -199,7 +224,7 @@ def run_stream(
             "pid": proc.pid,
             "compute_budget": budget,
             "wavelengths_nm": wavelengths,
-            "changes": _changes(project_path, project_sha256),
+            "changes": changes,
             "engine_args": list(engine_args),
         })
         if writer.error is not None:
@@ -227,8 +252,12 @@ def run_stream(
                 returncode = proc.wait()
         if drain is not None:
             drain.join(timeout=5)
+        # The attempt's result is the manifest it moved into place; an attempt that stopped early leaves the run
+        # directory as it found it, and an earlier run there is not this attempt's result.
+        manifest_after = file_identity(manifest)
         writer.end(exit_code=_exit_code(returncode), run_dir=run_dir.as_posix(),
-                   execution_outcome=_execution_outcome(output))
+                   execution_outcome=_execution_outcome(output),
+                   run_manifest=manifest_after if manifest_after != manifest_before else None)
     _write_bytes(stdout, output)
     return _exit_code(returncode)
 
@@ -246,16 +275,22 @@ def _interrupt(proc: subprocess.Popen[bytes]) -> None:
 
 
 def _forward_signals(proc: subprocess.Popen[bytes]) -> dict[int, Any]:
-    """SIGINT and SIGTERM stop the child as Ctrl-C does (the Engine records CANCELLED and exits 130)."""
+    """Pass SIGINT, SIGTERM and SIGHUP on to the child unchanged, so it stops as a plain run would: Ctrl-C makes
+    the Engine record CANCELLED and exit 130, SIGTERM ends it as it ends `os-optics project run`. A signal this
+    process ignores (SIGINT of a background job) stays ignored, as it is for the child."""
 
-    def forward(_signum: int, _frame: Any) -> None:
+    def forward(signum: int, _frame: Any) -> None:
         if os.name == "nt":
             return  # the console delivered Ctrl-C to the child too; keep reading its output
-        _interrupt(proc)
+        if proc.poll() is None:
+            try:
+                proc.send_signal(signum)
+            except OSError:
+                pass
 
     previous: dict[int, Any] = {}
-    for name in ("SIGINT", "SIGTERM"):
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
         signum = getattr(signal, name, None)
-        if signum is not None:
+        if signum is not None and signal.getsignal(signum) is not signal.SIG_IGN:
             previous[signum] = signal.signal(signum, forward)
     return previous
