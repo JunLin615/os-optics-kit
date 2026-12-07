@@ -593,7 +593,7 @@
     live: live, seats: seatList, isCurrent: isCurrent, featuredId: function () { return show.streamId; },
     U: { fmtValue: fmtValue, words: words, wavelengthRGB: wavelengthRGB }
   });
-  var flows = new window.LiveFlows.Flows($('flows'));
+  var flows = new window.LiveFlows.Flows($('flows')), FS = window.LiveFlows.styles;
 
   // the director's layout: 0 = HOME (operations-wide), 1 = close. Until the director provides layoutK, it is read from
   // the shot on screen (wide shots are HOME), eased here.
@@ -678,25 +678,25 @@
     var key = 'R:' + s.id + '#' + attempt;
     var cols = s.rgbs && s.rgbs.length ? s.rgbs : [s.accent];
     var ok = function () { return s.attempt === attempt && isCurrent(s); };
-    flows.flight(key, function () { return ok() ? from() : null; }, function () { return ok() ? panels.resultAnchor(s) : null; }, {
-      color: s.accent, colors: cols, strength: 0.9, n: 7, alpha: 0.2, bulge: 26, spread0: 6, spread1: 10, out: [1, 0], inn: [1, 0],
-      count: 18, dur: 3.4, cometDur: 1.3, size: 1.3, sink: true,
-      onArrive: function () {
-        if (!ok()) return;
-        s.landed = attempt; s.landedAt = now();
-        flows.flight('B:' + s.id + '#' + attempt, function () { return ok() ? panels.resultAnchor(s) : null; },
-          function () { return ok() ? panels.runAnchor(s) : null; }, {
-            color: s.accent, strength: 0.45, n: 4, alpha: 0.11, bulge: 34, spread0: 4, spread1: 3, out: [-1, 0], inn: [-1, 0],
-            count: 5, gap: 0.12, dur: 3.6, cometDur: 1.7, size: 0.9, trail: 0.12, sink: false,
-            onArrive: function () {
-              if (!ok()) return;
-              var sc = window.LivePanels.score(s.snapshot.targets);
-              panels.action(s, 'result', sc.total ? sc.met + '/' + sc.total + ' met' : words(s.snapshot.execution_outcome || 'done').toLowerCase(),
-                sc.all ? 'met' : 'unmet');
-            }
-          });
-      }
-    });
+    // the handoff: a lance of the result's own light (its wavelengths) leads a dense burst from the image plane to the
+    // card, which ignites on arrival; then the seat's colour runs back to the seat, where it lands with a smaller flare
+    flows.flight(key, function () { return ok() ? from() : null; }, function () { return ok() ? panels.resultAnchor(s) : null; },
+      Object.assign(FS.result(s.wave || s.accent, cols), {
+        onArrive: function () {
+          if (!ok()) return;
+          s.landed = attempt; s.landedAt = now();
+          flows.flight('B:' + s.id + '#' + attempt, function () { return ok() ? panels.resultAnchor(s) : null; },
+            function () { return ok() ? seatHub(s.seat) || panels.runAnchor(s) : null; }, Object.assign(FS.ret(s.accent), {
+              onArrive: function () {
+                if (!ok()) return;
+                flows.ring('H:' + s.seat.key);
+                var sc = window.LivePanels.score(s.snapshot.targets);
+                panels.action(s, 'result', sc.total ? sc.met + '/' + sc.total + ' met' : words(s.snapshot.execution_outcome || 'done').toLowerCase(),
+                  sc.all ? 'met' : 'unmet');
+              }
+            }));
+        }
+      }));
   }
   // the director starts its ease back to HOME: the flight leaves once the panels are mostly back in view
   function returnHome(reason) {
@@ -825,6 +825,7 @@
       panels.tick(s0, 'dispatch', t);
       s0.pend += 6;
       flows.cancel('R:' + s0.id + '#'); flows.cancel('B:' + s0.id + '#');
+      dispatchImpulse(s0, verb);
       tick(true);
       return;
     }
@@ -861,37 +862,93 @@
   // the deck's command list: what was dispatched before this page connected (each stream's current attempt)
   live.listeners.push(function (kind) { if (kind === 'resync') panels.backfill(now()); });
 
-  // the flows of this frame: each running stream's strands from its seat to its work (the lens on air, else its tab);
-  // comets only for records that arrived
-  function declareFlows(t, k) {
-    var fid = show.streamId;
+  // the flows of this frame. Every seat has a hub just right of its column, where its workstreams fan out: a short
+  // feeder from each running row to the hub, then a bundle from the hub to the work (the featured stream: the part of
+  // the bench it works on; the others: their tabs). Highlights run on the bundles at the Engine progress rate (a steady
+  // trickle) plus a burst per record; the motes under it all quicken with the work on air and keep off the bench.
+  function seatHub(seat) {
+    var head = panels.seatAnchor(seat);
+    if (!head) return null;
+    var lo = head.y, hi = head.y, x = head.x;
     live.order.forEach(function (id) {
       var s = live.streams[id];
+      if (s.seat !== seat) return;
       var a = panels.runAnchor(s);
-      if (!a) return;
-      var key = null;
+      if (a) { lo = Math.min(lo, a.y); hi = Math.max(hi, a.y); x = a.x; }
+    });
+    return { x: x + 18 * flows.S, y: (lo + hi) / 2 };
+  }
+  // where a stream's work is on screen: the featured stream's bench part, else its tab
+  function workTarget(s) {
+    var p = s.id === show.streamId ? workPoint(s) : null;
+    if (p) return { x: p.x, y: p.y, inn: [1, 0] };
+    p = tabPoint(s.id);
+    return p ? { x: p.x, y: p.y, inn: [0, -1] } : null;
+  }
+  // a command dispatched by a seat: a bolt from its hub to the work it starts
+  function dispatchImpulse(s, verb) {
+    var attempt = s.attempt;
+    s.pend = 0;   // the attempt's first light follows the bolt (onArrive), not ahead of it
+    flows.impulse('I:' + s.id + '#' + attempt, function () { return seatHub(s.seat); },
+      function () { return s.attempt === attempt ? workTarget(s) : null; }, Object.assign(FS.dispatch(s.accent, verb === 'edit'), {
+        hub: 'H:' + s.seat.key, onArrive: function () { if (s.attempt === attempt) s.pend += 5; }
+      }));
+  }
+  var flowsAt = 0, seatsCol = $('seats'), resultsCol = $('results'), deckEl = $('status');
+  function declareFlows(t, k) {
+    var fid = show.streamId, S = flows.S, fdt = clamp(t - flowsAt, 0, 0.1);
+    flowsAt = t;
+    var bySeat = Object.create(null), total = 0, tints = [];
+    live.order.forEach(function (id) {
+      var s = live.streams[id];
+      var b = bySeat[s.seat.key] || (bySeat[s.seat.key] = { seat: s.seat, n: 0, rate: 0 });
+      if (s.status === 'running') {
+        var r = recentRate(s, t);
+        b.n++; b.rate += r; total += r;
+      }
+    });
+    seatList().forEach(function (seat) {
+      var b = bySeat[seat.key];
+      if (!b) return;
+      b.hub = seatHub(seat);
+      if (b.hub) flows.hub('H:' + seat.key, b.hub, seat.color, b.n ? 0.35 + 0.65 * clamp(b.rate / 3, 0, 1) : 0, b.n);
+      if (b.n) tints.push(window.LiveFlows.rgbOf(seat.color));
+    });
+    live.order.forEach(function (id) {
+      var s = live.streams[id];
+      var a = panels.runAnchor(s), hub = bySeat[s.seat.key] && bySeat[s.seat.key].hub;
+      if (!a || !hub) return;
+      var key = null, running = s.status === 'running';
+      var rate = running ? recentRate(s, t) : 0, lv = clamp(rate / 2.5, 0, 1);
+      if (running) flows.link('F:' + id + '#' + s.attempt, a, hub, FS.feeder(s.accent));
       if (id === fid) {
         var p = workPoint(s);
         if (p) {
           key = 'L:' + id + '#' + s.attempt;
-          var act = s.status === 'running' ? 0.4 + 0.6 * show.activity : 0.16;
-          flows.link(key, a, p, { color: s.accent, strength: act * Math.pow(1 - k, 1.6), n: 12, alpha: 0.42, bulge: 30, spread0: 26,
-            spread1: 10, out: [1, 0], inn: [1, 0], width: 0.8, sinkR: 6 });
+          flows.link(key, hub, p, FS.featured(s.accent, running, lv, show.activity, k, S));
         }
-      } else if (s.status === 'running') {
+      } else if (running) {
         var tp = tabPoint(id);
         if (tp) {
           key = 'T:' + id + '#' + s.attempt;
-          flows.link(key, a, tp, { color: s.accent, strength: 0.6 * (1 - 0.7 * k), n: 4, alpha: 0.13, bulge: 14, spread0: 2,
-            spread1: 6, out: [1, 0], inn: [0, -1], k1: 0.5, k2: 0.55, width: 0.7, glow: false, sink: false });
+          flows.link(key, hub, tp, FS.background(s.accent, lv, k, S));
         }
       }
       if (key && s.pend > 0) {
-        var big = id === fid;
-        flows.pulse(key, Math.min(s.pend, big ? 4 : 2), { dur: big ? 1.35 : 1.6, size: big ? 1.05 : 0.8, gap: 0.09, trail: big ? 0.16 : 0.12 });
+        flows.pulse(key, Math.min(s.pend, id === fid ? 6 : 3), FS.burst(id === fid));
         s.pend = 0;
       } else if (!key) s.pend = 0;
     });
+    flows.activity = approach(flows.activity, clamp(total / 6, 0, 1), 1.2, fdt);
+    flows.tints = tints;
+    // the bench on screen (the motes keep off it)
+    var m = show.model, an = m && anchors(), sa = an && toScreen(an.source || an.lens), ia = an && toScreen(an.image);
+    if (sa && ia) {
+      var dx = ia.x - sa.x, dy = ia.y - sa.y;
+      flows.bench = { a: sa, b: ia, r: 50 * S + 0.2 * Math.sqrt(dx * dx + dy * dy) };
+    } else flows.bench = null;
+    var sb = panels.box(seatsCol), rb = panels.box(resultsCol), db = deckEl ? panels.box(deckEl) : null;
+    flows.field = { x0: sb.right, x1: rb.left, y1: db && db.height ? db.top : window.innerHeight };
   }
 
   // a featured result still waiting to land: the director's return to HOME carries it; failing that, its own clock
