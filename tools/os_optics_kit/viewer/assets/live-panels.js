@@ -1,7 +1,9 @@
 /* Live broadcast: the operations panels drawn over the 3D stage. Left: the seats (who works), each with its runs and
    a brief unfurl of every action. Right: results (the featured stream's spot plots large, its earlier attempts as a
-   trail, other streams' latest results compact). Bottom: one activity trace from real progress records, with
-   dispatch and result ticks in seat colours, and three numbers. Every item names its own stream and attempt.
+   trail, other streams' latest results compact). Bottom: the instrument deck: recent commands (seat, verb, target),
+   one activity lane per seat (Engine progress records over recent time, with its commands and results marked), the
+   command rate with its recent history, and the numbers. Commands (a seat dispatching a run or an edit) are counted
+   apart from Engine progress records. Every item names its own stream and attempt.
    Exposes window.LivePanels. */
 (function () {
   'use strict';
@@ -16,7 +18,9 @@
   function rgbOf(hex) { var n = parseInt(String(hex).slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
   function rgba(rgb, a) { return 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + clamp(a, 0, 1).toFixed(3) + ')'; }
   var NICE = [0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
-  var TRACE_S = 180;          // the activity trace's window (s)
+  var TRACE_S = 120;          // the activity lanes' window (s)
+  var RATE_BIN = 10, RATE_N = 30; // the command-rate history: 10 s bins over five minutes
+  var LOG_MAX = 28;           // command rows kept (the deck shows what fits)
   var RECENT_FINISHED_S = 50; // a finished run stays as a row on its seat this long
 
   // the met fraction of a result's targets
@@ -114,6 +118,20 @@
     this.statusEl = document.getElementById('status');
     this.traceCv = document.getElementById('trace');
     this.numsEl = document.getElementById('nums');
+    this.logEl = document.getElementById('cmdlog');
+    this.logIn = document.getElementById('cmdlog-in');
+    this.logN = document.getElementById('log-n');
+    this.rateCv = document.getElementById('rate');
+    this.rateV = document.getElementById('rate-v');
+    this.rateB = this.rateV.querySelector('b');
+    this.rateN = document.getElementById('rate-n');
+    this.logQ = [];           // command rows waiting for their beat
+    this.logAt = 0;           // when the last row stepped in
+    this.logStep = 0;
+    this.cmds = [];           // {t, seat}: commands (dispatches) only, never Engine progress
+    this.cmdTotal = 0;
+    this.seatHit = Object.create(null);  // seat key -> time of its latest progress record
+    this.logged = Object.create(null);   // stream id#attempt -> its command is in the list
     this.seatEls = Object.create(null);        // seat key -> {root, act, runs, rows: {stream id -> row}}
     this.bins = Object.create(null);           // second -> {seat key -> records}
     this.ticks = [];          // {t, seat, kind: 'dispatch'|'result', all}
@@ -203,6 +221,7 @@
 
   // an action of a seat unfurls briefly: verb + target, a pulse, then it recedes
   Panels.prototype.action = function (s, verb, target, kind) {
+    this.logAction(s, verb, target, kind);
     var S = this.seatBox(s.seat);
     S.queue.push({ verb: verb, target: target, kind: kind || verb, sid: s.id });
     if (S.queue.length > 3) S.queue.splice(0, S.queue.length - 3);
@@ -491,17 +510,115 @@
     });
   };
 
-  // ---------------------------------------------------------------- strip
+  // ---------------------------------------------------------------- the deck
   Panels.prototype.record = function (s, t) {
     s.hitAt = t;
+    this.seatHit[s.seat.key] = t;
     var sec = Math.floor(t);
     var b = this.bins[sec] || (this.bins[sec] = Object.create(null));
     b[s.seat.key] = (b[s.seat.key] || 0) + 1;
   };
+  // a dispatch is a command (counted in the rate); a result is marked on its seat's lane only
   Panels.prototype.tick = function (s, kind, t, all) {
     this.ticks.push({ t: t, seat: s.seat, kind: kind, all: all });
     if (this.ticks.length > 300) this.ticks.shift();
+    if (kind === 'dispatch') this.command(s.seat, t, true);
   };
+  Panels.prototype.command = function (seat, t, live) {
+    this.cmds.push({ t: t, seat: seat });
+    if (this.cmds.length > 400) this.cmds.shift();
+    this.cmdTotal++;
+    if (live) {
+      this.rateStep = (this.rateStep || 0) + 1;
+      this.rateV.className = 'rate-v ' + (this.rateStep % 2 ? 'hitA' : 'hitB');
+    }
+    this.rateAt = 0;
+  };
+
+  // ---- 01 commands: a row per seat action (run / edit dispatched, a result handed back, a failure)
+  function clock(ms) {
+    var d = new Date(ms);
+    function p2(v) { return (v < 10 ? '0' : '') + v; }
+    return p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+  }
+  Panels.prototype.logAction = function (s, verb, target, kind) {
+    var cmd = verb === 'run' || verb === 'edit';
+    if (cmd) this.logged[s.id + '#' + s.attempt] = true;
+    var row = {
+      seat: s.seat, verb: verb, sid: s.id, attempt: s.attempt,
+      cls: cmd ? verb : verb === 'result' ? 'result' + (kind === 'unmet' ? ' unmet' : '') : 'bad',
+      // a run names its lens; an edit and a result say what, then whose
+      x: verb === 'run' ? s.label : target,
+      p: shortProject(s.projectName) + (verb === 'run' ? '' : ' ' + s.label),
+      ms: Date.now()
+    };
+    this.logQ.push(row);
+    if (this.logQ.length > LOG_MAX) this.logQ.splice(0, this.logQ.length - LOG_MAX);
+  };
+  Panels.prototype.logRow = function (r, fresh) {
+    var n = el('div', 'lr ' + r.cls + (fresh ? ' new' : ' old'));
+    n.style.setProperty('--seat', r.seat.color);
+    n.appendChild(el('span', 'lt', clock(r.ms)));
+    n.appendChild(el('span', 'ls', r.seat.name));
+    n.appendChild(el('span', 'lv', r.verb));
+    n.appendChild(el('span', 'lx', r.x));
+    if (r.p) n.appendChild(el('span', 'lp', r.p));
+    n.appendChild(el('span', 'la', r.attempt > 1 ? '#' + r.attempt : ''));
+    return n;
+  };
+  // rows step in one at a time: a burst of commands keeps a beat instead of landing as one block
+  Panels.prototype.runLog = function (t) {
+    if (!this.logQ.length) return;
+    // a long backlog (a hidden tab coming back): all but the last few go in at once, quietly
+    if (this.logQ.length > 8) {
+      var self = this, frag = document.createDocumentFragment();
+      this.logQ.splice(0, this.logQ.length - 8).reverse().forEach(function (r) { frag.appendChild(self.logRow(r, false)); });
+      if (this.logIn.firstChild) this.logIn.firstChild.classList.remove('top', 'new');
+      this.logIn.insertBefore(frag, this.logIn.firstChild);
+    }
+    var gap = this.logQ.length > 6 ? 0.16 : this.logQ.length > 2 ? 0.26 : 0.38;
+    if (t - this.logAt < gap) return;
+    this.logAt = t;
+    var r = this.logQ.shift();
+    var box = this.logIn;
+    var prev = box.firstChild;
+    if (prev) prev.classList.remove('top', 'new');
+    var n = this.logRow(r, true);
+    n.classList.add('top');
+    box.insertBefore(n, prev);
+    while (box.children.length > LOG_MAX) box.removeChild(box.lastChild);
+    this.logStep++;
+    box.className = 'log-in ' + (this.logStep % 2 ? 'stepA' : 'stepB');
+    this.logShown = (this.logShown || 0) + 1;
+  };
+  // rows for what was dispatched before the page connected: each stream's current attempt at its start time
+  Panels.prototype.backfill = function (t) {
+    if (this.backfilled) return;
+    this.backfilled = true;
+    var live = this.ctx.live, self = this, nowMs = Date.now();
+    var rows = [];
+    live.order.forEach(function (id) {
+      var s = live.streams[id];
+      if (!s || !s.attempt || !s.seat || self.logged[s.id + '#' + s.attempt]) return;
+      self.logged[s.id + '#' + s.attempt] = true;
+      var ms = s.startedAt ? Date.parse(s.startedAt) : NaN;
+      if (!isFinite(ms) || ms > nowMs) ms = nowMs;
+      var edit = !!(s.changes && s.changes.ops && s.changes.ops.length);
+      rows.push({ seat: s.seat, verb: edit ? 'edit' : 'run', sid: s.id, attempt: s.attempt, cls: edit ? 'edit' : 'run',
+        x: edit && s.editFor === s.attempt && s.editTxt ? s.editTxt : s.label,
+        p: shortProject(s.projectName) + (edit && s.editFor === s.attempt && s.editTxt ? ' ' + s.label : ''), ms: ms });
+      var age = (nowMs - ms) / 1000;
+      if (age < RATE_BIN * RATE_N) { self.command(s.seat, t - age, false); self.ticks.push({ t: t - age, seat: s.seat, kind: 'dispatch' }); }
+    });
+    rows.sort(function (a, b) { return b.ms - a.ms; });
+    var frag = document.createDocumentFragment();
+    rows.slice(0, LOG_MAX).forEach(function (r) { frag.appendChild(self.logRow(r, false)); });
+    this.logIn.appendChild(frag);
+    this.cmds.sort(function (a, b) { return a.t - b.t; });
+  };
+
+  // ---- 02 activity: one lane per seat. The lane's band, its records per second over the last two minutes (a
+  // shared square-root scale), a head at "now" that flares with each record, command ticks and result diamonds
   Panels.prototype.drawTrace = function (t) {
     var cv = this.traceCv, g = cv.getContext('2d');
     var tb = this.box(cv), w = Math.round(tb.width), h = Math.round(tb.height);
@@ -514,57 +631,108 @@
     g.clearRect(0, 0, w, h);
     var seats = this.ctx.seats();
     var now = Math.floor(t), frac = t - now;
-    var n = TRACE_S, dx = w / n;
-    var self = this;
-    // per seat: records per second, lightly smoothed, as a filled line
+    var n = TRACE_S, self = this;
+    var gut = w < 260 ? 38 : 54;                   // the lane's name and its rate now
+    var x0 = gut, cw = w - gut - 6, dx = cw / n;
+    var L = Math.max(seats.length, 1), gapY = L > 4 ? 3 : 5, lh = (h - gapY * (L - 1)) / L;
     var series = seats.map(function (seat) {
-      var v = new Array(n + 1);
-      for (var i = 0; i <= n; i++) { var b = self.bins[now - n + i]; v[i] = b ? (b[seat.key] || 0) : 0; }
+      var v = new Array(n + 2);
+      for (var i = 0; i <= n + 1; i++) { var b = self.bins[now - n + i]; v[i] = b ? (b[seat.key] || 0) : 0; }
       var sm = v.map(function (x, i) { return (v[i - 1] || 0) * 0.25 + x * 0.5 + (v[i + 1] || 0) * 0.25; });
-      return { seat: seat, v: sm };
+      var r = 0; for (var k2 = n - 4; k2 <= n; k2++) r += v[k2] || 0;   // the last five seconds
+      return { seat: seat, v: sm, rate: r / (4 + frac) };
     });
-    var top = 3;
+    var top = 2;
     series.forEach(function (sr) { sr.v.forEach(function (x) { top = Math.max(top, x); }); });
-    var base = h - 4, span = h - 12;
-    g.globalCompositeOperation = 'lighter';
-    // a faint baseline and minute marks
-    g.fillStyle = 'rgba(150, 190, 220, 0.10)';
-    g.fillRect(0, base, w, 1);
-    for (var m = 60; m < n; m += 60) {
-      var mx = w - (m + frac) * dx;
-      g.fillRect(Math.round(mx), base - 3, 1, 3);
-    }
-    series.forEach(function (sr) {
+    var sq = Math.sqrt(top);
+    var font = lh < 22 ? 9 : 10;
+    // the time grid: every 30 s
+    g.fillStyle = 'rgba(150, 190, 220, 0.07)';
+    for (var m = 30; m < n; m += 30) g.fillRect(Math.round(x0 + cw - m * dx), 0, 1, h);
+    series.forEach(function (sr, li) {
       var rgb = rgbOf(sr.seat.color);
+      var y0 = li * (lh + gapY), base = y0 + lh - 1.5, span = lh - (lh > 30 ? 8 : 4);
+      // the band
+      var band = g.createLinearGradient(x0, 0, x0 + cw, 0);
+      band.addColorStop(0, rgba(rgb, 0.015)); band.addColorStop(1, rgba(rgb, 0.075));
+      g.fillStyle = band; g.fillRect(x0, y0, cw, lh);
+      g.fillStyle = rgba(rgb, 0.22); g.fillRect(x0, base, cw, 1);
+      g.fillStyle = rgba(rgb, 0.9); g.fillRect(0, y0, 2, lh);
+      // name and rate
+      var since = t - (self.seatHit[sr.seat.key] || -99);
+      var hot = clamp(1 - since / 0.8, 0, 1);
+      g.font = '600 ' + font + 'px ' + 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      g.textBaseline = 'top';
+      g.fillStyle = rgba(rgb, 0.95);
+      var nm = sr.seat.name.length > 7 ? sr.seat.name.slice(0, 6) + '…' : sr.seat.name;
+      g.fillText(nm, 7, y0 + (lh > 30 ? 3 : 1));
+      if (lh >= font * 2 + 4) {
+        g.textBaseline = 'bottom';
+        g.fillStyle = 'rgba(230, 240, 248, ' + (0.55 + 0.45 * hot).toFixed(2) + ')';
+        g.font = '400 ' + (font + 2) + 'px ' + 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        g.fillText(sr.rate >= 9.95 ? sr.rate.toFixed(0) : sr.rate.toFixed(1), 7, y0 + lh - 1);
+      }
+      // the trace (fills toward the lane's base), drawn additively so the ticks and the head glow over it
+      g.save();
+      g.beginPath(); g.rect(x0, y0, cw, lh); g.clip();
+      g.globalCompositeOperation = 'lighter';
       g.beginPath();
       for (var i = 0; i <= n; i++) {
-        var x = (i - frac) * dx, y = base - (sr.v[i] / top) * span;
+        var x = x0 + (i - frac) * dx, y = base - Math.sqrt(sr.v[i]) / sq * span;
         if (i) g.lineTo(x, y); else g.moveTo(x, y);
       }
-      g.strokeStyle = rgba(rgb, 0.75);
-      g.lineWidth = 1.1;
-      g.stroke();
-      g.lineTo(w, base); g.lineTo(-frac * dx, base); g.closePath();
-      var gr = g.createLinearGradient(0, base - span, 0, base);
-      gr.addColorStop(0, rgba(rgb, 0.16)); gr.addColorStop(1, rgba(rgb, 0.02));
-      g.fillStyle = gr;
-      g.fill();
+      var headY = base - Math.sqrt(sr.v[n]) / sq * span;
+      g.strokeStyle = rgba(rgb, 0.85); g.lineWidth = 1.2; g.stroke();
+      g.lineTo(x0 + cw, base); g.lineTo(x0 - frac * dx, base); g.closePath();
+      var gr = g.createLinearGradient(0, y0, 0, base);
+      gr.addColorStop(0, rgba(rgb, 0.32)); gr.addColorStop(1, rgba(rgb, 0.03));
+      g.fillStyle = gr; g.fill();
+      // every second's records as a tick along the base (a barcode of the Engine's progress)
+      var sk = sr.seat.key;
+      for (var j = 0; j <= n; j++) {
+        var bj = self.bins[now - n + j], c = bj ? (bj[sk] || 0) : 0;
+        if (!c) continue;
+        g.fillStyle = rgba(rgb, Math.min(0.25 + c * 0.12, 0.85));
+        g.fillRect(x0 + (j - frac) * dx, base - 3, Math.max(1, dx * 0.6), 3);
+      }
+      // the head at now: flares with each record of this seat
+      var hx = x0 + cw - frac * dx;
+      var rg = g.createRadialGradient(hx, headY, 0, hx, headY, 4 + hot * 12);
+      rg.addColorStop(0, rgba(rgb, 0.5 + 0.5 * hot)); rg.addColorStop(1, rgba(rgb, 0));
+      g.fillStyle = rg; g.fillRect(hx - 18, headY - 18, 36, 36);
+      g.fillStyle = 'rgba(255, 255, 255, ' + (0.5 + 0.5 * hot).toFixed(2) + ')';
+      g.fillRect(hx - 1, headY - 1, 2, 2);
+      g.restore();
     });
-    // ticks: a dispatch rises from the baseline; a result lands as a diamond on top
+    // the grid's ages, on the last lane's base
+    g.font = '500 8px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    g.textBaseline = 'bottom';
+    g.fillStyle = 'rgba(150, 190, 220, 0.45)';
+    for (var m2 = 30; m2 < n; m2 += 30) g.fillText('-' + m2 + 's', Math.round(x0 + cw - m2 * dx) + 3, h - 4);
+    // ticks: a command rises through its seat's lane; a result is a diamond at the lane's top (filled: all met)
+    var laneOf = Object.create(null);
+    seats.forEach(function (seat, li) { laneOf[seat.key] = li; });
     this.ticks = this.ticks.filter(function (k) { return t - k.t < n + 2; });
+    g.globalCompositeOperation = 'lighter';
     this.ticks.forEach(function (k) {
-      var x = w - (t - k.t) * dx;
+      var li = laneOf[k.seat.key];
+      if (li === undefined) return;
+      var y0 = li * (lh + gapY);
+      var x = Math.round(x0 + cw - (t - k.t) * dx);
+      if (x < x0) return;
       var rgb = rgbOf(k.seat.color);
+      var age = t - k.t, fresh = clamp(1 - age / 2.5, 0, 1);
       if (k.kind === 'dispatch') {
-        g.fillStyle = rgba(rgb, 0.85);
-        g.fillRect(Math.round(x), base - 9, 1, 9);
-        g.beginPath(); g.arc(Math.round(x) + 0.5, base - 10, 1.6, 0, Math.PI * 2); g.fill();
+        g.fillStyle = rgba(rgb, 0.55 + 0.45 * fresh);
+        g.fillRect(x, y0 + 2, 1, lh - 3);
+        g.beginPath(); g.moveTo(x - 3, y0 + 1); g.lineTo(x + 4, y0 + 1); g.lineTo(x + 0.5, y0 + 6); g.closePath(); g.fill();
+        if (fresh > 0) { g.fillStyle = rgba(rgb, 0.35 * fresh); g.fillRect(x - 3, y0, 7, lh); }
       } else {
-        var y = 4.5;
-        g.beginPath(); g.moveTo(x, y - 3.5); g.lineTo(x + 3.5, y); g.lineTo(x, y + 3.5); g.lineTo(x - 3.5, y); g.closePath();
+        var y = y0 + 6, r = 3.6 + fresh * 2;
+        g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath();
         if (k.all) { g.fillStyle = rgba(rgb, 0.95); g.fill(); } else { g.strokeStyle = rgba(rgb, 0.95); g.lineWidth = 1.2; g.stroke(); }
-        g.fillStyle = rgba(rgb, 0.16);
-        g.fillRect(Math.round(x), y + 4, 1, base - y - 4);
+        g.fillStyle = rgba(rgb, 0.14 + 0.2 * fresh);
+        g.fillRect(x, y + r, 1, lh - (y - y0) - r - 1);
       }
     });
     g.globalCompositeOperation = 'source-over';
@@ -573,6 +741,57 @@
       this.binsPruned = t;
       Object.keys(this.bins).forEach(function (k) { if (+k < now - n - 4) delete self.bins[k]; });
     }
+  };
+
+  // ---- 03 rate: commands in the last minute, and per 10 s over five minutes (stacked by seat)
+  Panels.prototype.drawRate = function (t) {
+    var cv = this.rateCv, g = cv.getContext('2d');
+    var tb = this.box(cv), w = Math.round(tb.width), h = Math.round(tb.height);
+    var self = this;
+    var lastMin = 0;
+    this.cmds = this.cmds.filter(function (c) { return t - c.t < RATE_BIN * RATE_N + RATE_BIN; });
+    this.cmds.forEach(function (c) { if (t - c.t < 60) lastMin++; });
+    var v = String(lastMin);
+    if (this.rateB.textContent !== v) this.rateB.textContent = v;
+    var tot = this.cmdTotal ? 'Σ ' + this.cmdTotal : '';
+    if (this.rateN.textContent !== tot) this.rateN.textContent = tot;
+    if (!w || !h) return;
+    var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    // bins aligned to the wall of 10 s, the newest (still filling) at the right
+    var b0 = Math.floor(t / RATE_BIN);
+    var bins = [];
+    for (var i = 0; i < RATE_N; i++) bins.push([]);
+    this.cmds.forEach(function (c) {
+      var i = RATE_N - 1 - (b0 - Math.floor(c.t / RATE_BIN));
+      if (i >= 0 && i < RATE_N) bins[i].push(c);
+    });
+    var top = 4;
+    bins.forEach(function (b) { top = Math.max(top, b.length); });
+    var gap = w / RATE_N > 6 ? 2 : 1, bw = w / RATE_N - gap;
+    var base = h - 1, unit = (h - 3) / top;
+    bins.forEach(function (b, i) {
+      var x = Math.round(i * (bw + gap));
+      // the slot (the history's frame), brighter toward now
+      g.fillStyle = 'rgba(150, 200, 235, ' + (0.03 + 0.04 * i / RATE_N).toFixed(3) + ')';
+      g.fillRect(x, 0, Math.max(1, Math.round(bw)), h);
+      var y = base;
+      b.sort(function (p, q) { return p.seat.order - q.seat.order; });
+      b.forEach(function (c) {
+        var rgb = rgbOf(c.seat.color);
+        var fresh = clamp(1 - (t - c.t) / 1.5, 0, 1);
+        g.fillStyle = rgba(rgb, 0.72 + 0.28 * fresh);
+        g.fillRect(x, Math.round(y - unit + 1), Math.max(1, Math.round(bw)), Math.max(1, Math.round(unit - 1)));
+        if (fresh > 0) { g.fillStyle = 'rgba(255, 255, 255, ' + (0.6 * fresh).toFixed(2) + ')'; g.fillRect(x, Math.round(y - unit + 1), Math.max(1, Math.round(bw)), 1); }
+        y -= unit;
+      });
+    });
+    g.fillStyle = 'rgba(150, 200, 235, 0.25)';
+    g.fillRect(0, base, w, 1);
   };
   Panels.prototype.renderNums = function () {
     var live = this.ctx.live, self = this;
@@ -623,8 +842,10 @@
       this.renderRecent(fid);
       this.renderNums();
     }
-    // the trace moves ~1 px per second of history: ten redraws a second are enough
+    this.runLog(t);
+    // the lanes move a few px per second of history: ten redraws a second are enough; the rate four times a second
     if (t - (this.traceAt || 0) > 0.1) { this.traceAt = t; this.drawTrace(t); }
+    if (t - (this.rateAt || 0) > 0.25) { this.rateAt = t; this.drawRate(t); }
   };
 
   // at once (an event or a switch): the featured card and the recent list follow their streams without waiting a frame
@@ -648,6 +869,8 @@
     var self = this;
     this.rc = new Map();
     this.box(this.seatsEl); this.box(this.resultsEl); this.box(this.recentEl); this.box(this.featEl); this.box(this.traceCv);
+    this.box(this.rateCv); this.box(this.logEl);
+    if (this.logIn.firstChild) this.box(this.logIn.firstChild);
     var sp = this.featEl.querySelector('.f-spots');
     if (sp) this.box(sp);
     Object.keys(this.seatEls).forEach(function (k) {
@@ -688,6 +911,20 @@
     }
     return { x: col.left - 2, y: box.top + Math.min(box.height, 120) / 2 };
   };
+  // the deck's ends for strands (optional): the newest command row's left edge; a seat's lane head (its "now")
+  Panels.prototype.commandAnchor = function () {
+    var r = this.logIn.firstChild;
+    if (!r) return null;
+    var b = this.box(r);
+    return { x: b.left + 4, y: b.top + b.height / 2 };
+  };
+  Panels.prototype.laneAnchor = function (seat) {
+    var seats = this.ctx.seats(), li = seats.indexOf(seat);
+    if (li < 0) return null;
+    var b = this.box(this.traceCv), L = Math.max(seats.length, 1), gapY = L > 4 ? 3 : 5;
+    var lh = (b.height - gapY * (L - 1)) / L;
+    return { x: b.right - 6, y: b.top + li * (lh + gapY) + lh / 2 };
+  };
   Panels.prototype.rects = function () {
     return {
       seats: this.seatsEl.getBoundingClientRect(), results: this.resultsEl.getBoundingClientRect(),
@@ -701,7 +938,9 @@
         var S = self.seatEls[k];
         return [S.seat.name, Object.keys(S.rows), S.showing ? S.av.textContent + ' ' + S.at.textContent : null];
       }),
-      feat: this.feat.key, recent: this.recentKey
+      feat: this.feat.key, recent: this.recentKey,
+      deck: { commands: this.cmdTotal, rows: this.logIn.children.length, queued: this.logQ.length,
+        lastMin: this.cmds.filter(function (c) { return performance.now() / 1000 - c.t < 60; }).length }
     };
   };
 

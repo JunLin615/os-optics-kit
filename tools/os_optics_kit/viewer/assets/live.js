@@ -648,7 +648,7 @@
     return p && p.visible !== false ? p : null;
   }
 
-  // the safe rect for the HOME shot: between the seats and the results, under the tabs, above the status strip
+  // the safe rect for the HOME shot: between the seats and the results, under the tabs, above the instrument deck
   function safeRect() {
     var W = window.innerWidth, H = window.innerHeight;
     var seats = $('seats'), results = $('results'), status = $('status'), top = $('top');
@@ -656,7 +656,7 @@
     var x0 = (seats.offsetLeft + seats.offsetWidth + gap) / W;
     var x1 = (results.offsetLeft - gap) / W;
     var y0 = (top.offsetTop + top.offsetHeight + clamp(H * 0.05, 16, 56)) / H;
-    var y1 = (status.offsetTop - clamp(H * 0.04, 12, 44)) / H;
+    var y1 = (status.offsetTop - clamp(H * 0.03, 10, 32)) / H;
     if (x1 - x0 < 0.3) { var c = (x0 + x1) / 2; x0 = c - 0.15; x1 = c + 0.15; }
     return { x0: +x0.toFixed(4), x1: +x1.toFixed(4), y0: +y0.toFixed(4), y1: +y1.toFixed(4) };
   }
@@ -858,6 +858,8 @@
   live.listeners.push(function (kind) {
     if (kind === 'start' || kind === 'end' || kind === 'snapshot' || kind === 'resync') panels.refresh(now());
   });
+  // the deck's command list: what was dispatched before this page connected (each stream's current attempt)
+  live.listeners.push(function (kind) { if (kind === 'resync') panels.backfill(now()); });
 
   // the flows of this frame: each running stream's strands from its seat to its work (the lens on air, else its tab);
   // comets only for records that arrived
