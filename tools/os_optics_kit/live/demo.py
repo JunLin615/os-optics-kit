@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--streams", type=int, default=3, help="concurrent variants, 1 to 4 (default 3)")
     parser.add_argument("--rounds", type=int, default=2, help="runs per variant, 1 to 3 (default 2)")
     parser.add_argument("--stagger-s", type=float, default=10.0, help="seconds between the first runs' starts")
-    parser.add_argument("--gap-s", type=float, default=12.0,
+    parser.add_argument("--gap-s", type=float, default=25.0,
                         help="seconds between a variant's result and its next, edited run")
     parser.add_argument("--port", type=int, default=0, help="viewer port on 127.0.0.1 (default: a free port)")
     parser.add_argument("--no-open", action="store_true", help="do not open the browser")
