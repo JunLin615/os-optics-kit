@@ -297,6 +297,13 @@ class LiveViewerTests(unittest.TestCase):
             first.communicate(timeout=300)
             result = live.until(lambda m: m["kind"] == "snapshot" and m["attempt"] == 1
                                 and m["snapshot"]["is_current_result"], timeout=60)
+            # The accepted result's spot diagrams follow from its own run directory: the run's pupil rays on its plane.
+            spotted = live.until(lambda m: m["kind"] == "snapshot" and m["attempt"] == 1
+                                 and m["snapshot"].get("spots"), timeout=60)
+            self.assertEqual(spotted["snapshot"]["snapshot_id"], result["snapshot"]["snapshot_id"])
+            for field in spotted["snapshot"]["spots"]:
+                self.assertEqual(field["observation_id"], "image")
+                self.assertTrue(field["rays"] and all(ray["points"] for ray in field["rays"]))
             end1 = json.loads((channel / "streams/zoom/end-1.json").read_text(encoding="utf-8"))
             self.assertEqual(end1["run_manifest"]["sha256"],
                              hashlib.sha256((run / "manifest.json").read_bytes()).hexdigest())
@@ -328,6 +335,10 @@ class LiveViewerTests(unittest.TestCase):
             [stream] = state["streams"]
             self.assertEqual(stream["attempt"], 2)
             self.assertFalse((stream["snapshot"] or {}).get("is_current_result"))
+            # Attempt 1's result stays in the stream's history, as it was accepted.
+            [earlier] = stream["history"]
+            self.assertEqual((earlier["attempt"], earlier["targets"]), (1, result["snapshot"]["targets"]))
+            self.assertEqual(len(earlier["spots"]), len(spotted["snapshot"]["spots"]))
             self.assertFalse(any(m["kind"] == "snapshot" and m["attempt"] == 2 and m["snapshot"]["is_current_result"]
                                  for _t, m in live.seen))
 

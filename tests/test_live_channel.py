@@ -325,11 +325,34 @@ class LiveRunTests(unittest.TestCase):
             self.assertEqual(stream["wavelengths_nm"], [532.0, 632.8])  # distinct, in nm, the tab's colours
             self.assertEqual(stream["engine_args"], ["--ray-data", "summary"])
             self.assertIsNone(stream["changes"])
+            self.assertEqual((stream["agent"], stream["project_name"]), (None, "bench"))
             lines = [json.loads(x) for x in (stream_dir / "events-1.jsonl").read_text(encoding="utf-8").splitlines()]
             self.assertEqual([x["seq"] for x in lines], [1, 2, 3, 4])
             self.assertEqual([x["rec"]["event"] for x in lines], ["phase_started", "progress", "progress", "progress"])
             end = json.loads((stream_dir / "end-1.json").read_text(encoding="utf-8"))
             self.assertEqual((end["exit_code"], end["execution_outcome"], end["events"]), (1, "COMPLETED", 4))
+
+    def test_seat_and_project_names(self):
+        with TempDir() as tmp:
+            project, channel = _project(tmp), tmp / "channel"
+            env = {**self._env(tmp, "ok"), capture.AGENT_ENV: "worker 7"}
+            with mock.patch.dict(os.environ, env), mock.patch("os_optics_kit.live.capture.require_engine"):
+                for sid, extra in (("a", {}), ("b", {"agent": " A1 ", "project_name": "Sonnar  f/2.4"})):
+                    capture.run_stream(project, tmp / f"run-{sid}", channel=channel, stream_id=sid,
+                                       stdout=io.StringIO(), stderr=io.StringIO(), **extra)
+            docs = {sid: json.loads((channel / "streams" / sid / "stream.json").read_text(encoding="utf-8"))
+                    for sid in ("a", "b")}
+            # The environment names the seat when --agent does not; names are trimmed, the label follows the project.
+            self.assertEqual((docs["a"]["agent"], docs["a"]["project_name"], docs["a"]["label"]),
+                             ("worker 7", "bench", "bench"))
+            self.assertEqual((docs["b"]["agent"], docs["b"]["project_name"], docs["b"]["label"]),
+                             ("A1", "Sonnar f/2.4", "Sonnar f/2.4"))
+            for bad in ({"agent": ""}, {"agent": "x" * 49}, {"project_name": "a\tb\x00"}, {"label": " "}):
+                with self.subTest(bad=bad), mock.patch("os_optics_kit.live.capture.require_engine"):
+                    with self.assertRaises(capture.LiveRunError) as caught:
+                        capture.run_stream(project, tmp / "run-x", channel=channel, stream_id="x", **bad)
+                    self.assertEqual(caught.exception.code, "NAME_INVALID")
+            self.assertFalse((channel / "streams" / "x").exists())
 
     def test_run_stream_in_process(self):
         with TempDir() as tmp:
@@ -375,6 +398,53 @@ class LiveRunTests(unittest.TestCase):
         proc, out, end = self._stopped(signal.SIGTERM)
         self.assertEqual((proc.returncode, out), (128 + signal.SIGTERM, ""))
         self.assertEqual((end["exit_code"], end["execution_outcome"]), (128 + signal.SIGTERM, None))
+
+
+class SpotDiagramTests(unittest.TestCase):
+    @staticmethod
+    def _run(root: Path, *, crossing: bool = True) -> Path:
+        """A run directory with two fields (on axis and tilted) of two wavelengths on a plane at x = 10."""
+        def ray(y: float, z: float, direction: tuple[float, float, float]) -> dict:
+            surfaces = [None, "L/S1", "observation/image"] + ([] if crossing else ["L/S2"])
+            points = [[0.0, 0.0, 0.0], [5.0, y, z], [10.0, y, z]] + ([] if crossing else [[12.0, y, z]])
+            if not crossing:
+                surfaces[2] = "L/S9"
+            return {"surface_ids": surfaces, "points_mm": points, "directions": [list(direction)] * len(points)}
+
+        def path(wavelength: float, direction: tuple[float, float, float], offset: float) -> dict:
+            rays = [ray(offset + 0.001 * k, 0.002 * (k % 3), direction) for k in range(30)]
+            return {"wavelength_nm": wavelength, "chief": {"directions": [list(direction)]}, "pupil": {"rays": rays}}
+
+        tilted = (0.9961946980917455, 0.08715574274765817, 0.0)  # 5 deg
+        paths = [path(w, d, o) for d, o in (((1.0, 0.0, 0.0), 0.0), (tilted, 0.9)) for w in (486.1, 656.3)]
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "ray_data.json").write_text(json.dumps({"paths": paths}), encoding="utf-8")
+        plane = {"normal": [1.0, 0.0, 0.0], "origin_mm": [10.0, 0.0, 0.0], "u_axis": [0.0, 1.0, 0.0],
+                 "v_axis": [0.0, 0.0, 1.0]}
+        (root / "simulation_result.json").write_text(json.dumps(
+            {"observations": [{"observation_id": "image", "plane": plane}]}), encoding="utf-8")
+        return root
+
+    def test_fields_wavelengths_and_plane_axes(self):
+        from os_optics_kit.live.results import spot_diagrams, thinned
+
+        with TempDir() as tmp:
+            spots = spot_diagrams(self._run(tmp / "run"))
+            self.assertEqual([f["field_deg"] for f in spots], [0.0, 5.0])
+            for field in spots:
+                self.assertEqual(field["observation_id"], "image")
+                self.assertEqual([r["wavelength_nm"] for r in field["rays"]], [486.1, 656.3])
+                self.assertEqual([len(r["points"]) for r in field["rays"]], [30, 30])
+                # relative to the field's centroid, in the plane's (u, v) axes: u spans 0.029 mm, v 0.004 mm
+                us = [p[0] for r in field["rays"] for p in r["points"]]
+                self.assertAlmostEqual(min(us) + max(us), 0.0, places=3)
+                self.assertGreater(field["extent_mm"], 0.01)
+                self.assertGreater(field["rms_mm"], 0.0)
+            self.assertEqual([len(r["points"]) for r in thinned(spots, 5)[0]["rays"]], [5, 5])
+            self.assertEqual([len(r["points"]) for r in spot_diagrams(tmp / "run", max_points=12)[1]["rays"]],
+                             [12, 12])
+            self.assertEqual(spot_diagrams(self._run(tmp / "miss", crossing=False)), [])
+            self.assertEqual(spot_diagrams(tmp / "absent"), [])
 
 
 class DemoPlanTests(unittest.TestCase):

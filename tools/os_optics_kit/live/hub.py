@@ -22,6 +22,7 @@ from ..interop import json_safe
 from ..viewer.snapshot import TargetSpec
 from ..viewer.watcher import ViewerSession
 from .channel import ChannelReader, file_identity, valid_stream_id
+from .results import spot_diagrams, thinned
 
 LIVE_STATE_SCHEMA = "os-optics-kit.live.state"
 LIVE_STATE_SCHEMA_VERSION = 1
@@ -31,6 +32,9 @@ CANCELLED_EXIT_CODE = 130
 # A stream with no activity for this long before the viewer started is history, not part of the broadcast: it gets no
 # tab and no session unless it starts a new attempt.
 RETENTION_S = 12 * 3600
+# Earlier results of a stream kept for the page (newest last), with thinned spot diagrams.
+HISTORY_SIZE = 6
+HISTORY_POINTS = 24
 
 def offer(sub: queue.Queue[Any], item: Any) -> None:
     """Put without waiting; a full queue drops its oldest item first."""
@@ -122,6 +126,8 @@ class _Stream:
     installed: int = 0  # token of the installed session (a build older than it is discarded)
     summary: dict[str, Any] | None = None
     frozen: bool = False  # the attempt's result is on screen; its session no longer follows the run directory
+    spots: list[dict[str, Any]] | None = None  # the current result's spot diagrams, once read
+    history: list[dict[str, Any]] = field(default_factory=list)  # earlier attempts' current results
 
     def status(self) -> str:
         if self.end is None:
@@ -136,6 +142,8 @@ class _Stream:
         return {
             "stream_id": self.stream_id,
             "label": self.doc.get("label"),
+            "agent": self.doc.get("agent"),
+            "project_name": self.doc.get("project_name"),
             "attempt": self.attempt,
             "project": self.doc.get("project"),
             "run_dir": self.doc.get("run_dir"),
@@ -152,6 +160,23 @@ class _Stream:
             "last_t": self.last_t,
             "end": self.end,
             "snapshot": self.summary,
+            "history": list(self.history),
+        }
+
+    def result_record(self) -> dict[str, Any] | None:
+        """This attempt's current result as a history entry, or None when it has none."""
+        summary = self.summary or {}
+        if not summary.get("is_current_result"):
+            return None
+        return {
+            "attempt": self.attempt,
+            "label": self.doc.get("label"),
+            "changes": self.doc.get("changes"),
+            "finished_at": (self.end or {}).get("finished_at"),
+            "requirement_outcome": summary.get("requirement_outcome"),
+            "execution_outcome": summary.get("execution_outcome"),
+            "targets": summary.get("targets"),
+            "spots": thinned(summary.get("spots") or [], HISTORY_POINTS),
         }
 
 
@@ -287,11 +312,16 @@ class LiveHub:
                 stream = _Stream(stream_id, tail.order if tail else len(self._streams) + 1, event["attempt"], doc)
                 self._streams[stream_id] = stream
             else:
-                # A new attempt: its predecessor's session and result leave the stage at once.
+                # A new attempt: its predecessor's session and result leave the stage at once; the result itself
+                # joins the stream's history.
+                record = stream.result_record()
+                if record is not None:
+                    stream.history = [*stream.history, record][-HISTORY_SIZE:]
                 self._detach_locked(stream)
                 stream.attempt, stream.doc = event["attempt"], doc
                 stream.last = stream.first_t = stream.last_t = stream.end = stream.summary = None
                 stream.frozen = False
+                stream.spots = None
             stream.counters = dict(event.get("counters") or {})
             self._build_locked(stream, run_dir=None)
             self._emit_locked({"kind": "stream", **base, "stream": stream.as_dict()})
@@ -399,10 +429,33 @@ class LiveHub:
                 # (an agent's next plain run, another stream) can never appear as this attempt's result.
                 stream.frozen = True
                 stream.session.stop_following()
+                self._workers.submit(self._read_spots, stream.stream_id, stream.attempt, stream.doc.get("run_dir"),
+                                     stream.end)
+            if summary is not None and stream.spots is not None and summary.get("is_current_result"):
+                summary = {**summary, "spots": stream.spots}
             if summary != stream.summary:
                 stream.summary = summary
                 self._emit_locked({"kind": "snapshot", "stream_id": stream.stream_id, "attempt": stream.attempt,
                                    "snapshot": summary})
+
+
+    def _read_spots(self, stream_id: str, attempt: int, run_dir: Any, end: dict[str, Any] | None) -> None:
+        """Read the accepted result's spot diagrams (worker thread); kept only if the run directory still holds that
+        attempt's run once read."""
+        if not isinstance(run_dir, str):
+            return
+        spots = spot_diagrams(run_dir)
+        if not owns_run(end, run_dir):
+            return
+        with self._lock:
+            stream = self._streams.get(stream_id)
+            if self._closed or stream is None or stream.attempt != attempt or not stream.frozen:
+                return
+            stream.spots = spots
+            if stream.summary is not None and stream.summary.get("is_current_result"):
+                stream.summary = {**stream.summary, "spots": spots}
+                self._emit_locked({"kind": "snapshot", "stream_id": stream_id, "attempt": attempt,
+                                   "snapshot": stream.summary})
 
 
 def _drained(sub: queue.Queue[Any]) -> bool:

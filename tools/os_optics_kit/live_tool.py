@@ -2,7 +2,7 @@
 
 Usage:
   os-optics-kit live run PROJECT.json --out-dir RUN [--channel DIR] [--stream-id ID] [--label TEXT]
-                         [-- EXTRA ENGINE ARGS]
+                         [--agent NAME] [--project-name TEXT] [-- EXTRA ENGINE ARGS]
   os-optics-kit live demo [DEMO ARGS]   (os-optics-kit live demo --help)
 
 ``live run`` runs ``os-optics project run PROJECT.json --out-dir RUN --progress json [EXTRA]`` and appends the
@@ -11,11 +11,13 @@ reads. Its stdout is the run's own summary JSON, its exit code the run's exit co
 printed. Ctrl-C (or SIGTERM) stops the run as it stops ``os-optics project run`` (exit 130). A run never waits on a
 viewer, and continues when the channel cannot be written.
 
-The default channel is shared by every Project of one folder (a folder under the system temporary directory named by
+The default channel is shared by every Project of one folder (a folder under your own cache folder named by
 a hash of the Project's folder), so ``live run DIR/a.json`` and ``view DIR/b.json --live`` meet without options;
 ``--channel DIR`` on both overrides it. The default stream id is the Project's name and a short hash of its path;
 each run of a stream is a new attempt. A Project written by ``os-optics-kit edit`` carries its edit
-(``NAME.changes.json``) into the stream.
+(``NAME.changes.json``) into the stream. ``--agent`` names the seat that started the run (default: the
+OS_OPTICS_KIT_LIVE_AGENT environment variable), so the broadcast shows who works on what; ``--project-name`` groups
+variants of one design (default: the Project's folder for project.json, else its file name).
 
 Exit codes: the run's (0-3 and 130 as ``os-optics project run``); 4 refused input (missing Project, invalid stream
 id, --out-dir and the channel nested, missing Engine), as a JSON error on stderr.
@@ -48,7 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
                      "Project's folder)")
     run.add_argument("--stream-id", default=None, help="stream id [a-z0-9][a-z0-9._-]{0,63} (default: from the "
                      "Project's name and path)")
-    run.add_argument("--label", default=None, help="short stream label (default: the Project's name)")
+    run.add_argument("--label", default=None, help="short workstream label (default: the Project name)")
+    run.add_argument("--agent", default=None, help="the seat (agent or worker) running it (default: "
+                     "$OS_OPTICS_KIT_LIVE_AGENT)")
+    run.add_argument("--project-name", default=None, help="the design it works on (default: the Project's folder "
+                     "or file name)")
     sub.add_parser("demo", help="a demo broadcast of several live runs (os-optics-kit live demo --help)",
                    add_help=False)
     return parser
@@ -83,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.action != "run":
             raise LiveRunError("USAGE", "choose an action: run or demo (os-optics-kit live --help)")
         return run_stream(args.project, args.out_dir, channel=args.channel, stream_id=args.stream_id,
-                          label=args.label, engine_args=engine_args)
+                          label=args.label, agent=args.agent, project_name=args.project_name,
+                          engine_args=engine_args)
     except SystemExit as exc:
         return exit_status(exc)
     except LiveRunError as exc:

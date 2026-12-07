@@ -38,6 +38,9 @@ class LiveRunError(ValueError):
 
 
 _NM_PER_UNIT = {"nm": 1.0, "um": 1e3, "mm": 1e6, "m": 1e9}
+#: The seat (agent or worker) a run belongs to when ``--agent`` is not given: an orchestrator sets it once per worker.
+AGENT_ENV = "OS_OPTICS_KIT_LIVE_AGENT"
+NAME_MAX = 48
 _ID_KEYS = ("instance_id", "observation_id", "target_id", "model_id")
 _SELECTOR_KEYS = ("ids", "instances", "groups")
 
@@ -108,6 +111,17 @@ def _read_project_facts(data: bytes) -> tuple[Any, list[float]]:
     return document.get("compute_budget"), wavelengths
 
 
+def clean_name(value: str | None, option: str) -> str | None:
+    """A short display name: whitespace collapsed, 1 to NAME_MAX printable characters; None stays None."""
+    if value is None:
+        return None
+    text = " ".join(str(value).split())
+    if not text or len(text) > NAME_MAX or not text.isprintable():
+        raise LiveRunError("NAME_INVALID", f"{option} must be 1 to {NAME_MAX} printable characters",
+                           option=option, value=str(value)[:80])
+    return text
+
+
 def _inside(path: Path, other: Path) -> bool:
     return path == other or other in path.parents
 
@@ -170,6 +184,8 @@ def run_stream(
     channel: str | Path | None = None,
     stream_id: str | None = None,
     label: str | None = None,
+    agent: str | None = None,
+    project_name: str | None = None,
     engine_args: Sequence[str] = (),
     stdout: IO[str] | None = None,
     stderr: IO[str] | None = None,
@@ -177,7 +193,9 @@ def run_stream(
     """Run the Project with a progress feed into the live channel; return the Engine's exit code.
 
     Raises ``LiveRunError`` for refused input (missing Project, bad stream id, run directory and channel nested) and
-    the kit's dependency error when the Engine is not installed."""
+    the kit's dependency error when the Engine is not installed. ``agent`` names the seat (an agent or worker) that
+    started the run (default: the ``OS_OPTICS_KIT_LIVE_AGENT`` environment variable, else none); ``project_name``
+    the Project the stream works on (default: the Project's folder for ``project.json``, else its file name)."""
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
     project_path = Path(project).resolve()
@@ -193,6 +211,10 @@ def run_stream(
     if not valid_stream_id(stream_id):
         raise LiveRunError("STREAM_ID_INVALID", "--stream-id must match [a-z0-9][a-z0-9._-]{0,63}",
                            stream_id=stream_id)
+    label = clean_name(label, "--label")
+    agent = clean_name(agent if agent is not None else (os.environ.get(AGENT_ENV) or None), "--agent")
+    project_name = clean_name(project_name if project_name is not None else default_label(project_path),
+                              "--project-name")
     require_engine()  # after the input checks, as the other commands do
     data = project_path.read_bytes()
     project_sha256 = hashlib.sha256(data).hexdigest()
@@ -216,7 +238,9 @@ def run_stream(
     previous: dict[int, Any] = {}
     try:
         writer.begin({
-            "label": label if label is not None else default_label(project_path),
+            "label": label if label is not None else project_name,
+            "agent": agent,
+            "project_name": project_name,
             "project": project_path.as_posix(),
             "project_sha256": project_sha256,
             "run_dir": run_dir.as_posix(),
