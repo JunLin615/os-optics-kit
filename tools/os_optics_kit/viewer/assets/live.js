@@ -983,6 +983,34 @@
     });
   }
 
+  // the brand corner follows the layout: its frame fades with --k (CSS); past halfway it slims to one line and its GitHub
+  // link leaves (inert: no click, no focus) until the wide shot
+  var brandEl = $('brand'), brandGh = brandEl && brandEl.querySelector('.brand-gh');
+  var brandMoving = brandEl ? Array.prototype.slice.call(brandEl.querySelectorAll('.brand-name, .brand-url, .brand-gh')) : [];
+  function brandSlim(on) {
+    if (!brandEl || brandEl.classList.contains('slim') === on) return;
+    // the words glide from where they were drawn; into the line the address moves first (it makes room for the name),
+    // out of it the name rises first (it clears the address's way)
+    var glide = typeof brandEl.animate === 'function';
+    var was = brandMoving.map(function (e) {
+      var r = e.getBoundingClientRect();    // where it is drawn now, mid-glide included; then the glide stops there
+      if (glide) e.getAnimations().forEach(function (a) { if (a.id === 'brand-glide') a.cancel(); });
+      return r;
+    });
+    brandEl.classList.toggle('slim', on);
+    if (brandGh) brandGh.inert = on;
+    if (!glide) return;
+    brandMoving.forEach(function (e, i) {
+      var r = e.getBoundingClientRect(), a = was[i];
+      if (!r.height || !a.height) return;
+      var leads = e.classList.contains('brand-url') === on;
+      e.animate([{ translate: (a.left - r.left) + 'px ' + (a.top - r.top) + 'px', scale: String(a.height / r.height) },
+                 { translate: '0px 0px', scale: '1' }],
+                { id: 'brand-glide', delay: leads ? 0 : 220, duration: leads ? 480 : 620, fill: 'backwards',
+                  easing: 'cubic-bezier(0.3, 0, 0.2, 1)' });
+    });
+  }
+
   // ================================================================================================ frame loop
   var appEl = $('live-app');
   var last = now(), frameTimes = [], qualityAt = 0, raf = 0, ticker = 0, safeAt = 0;
@@ -1027,6 +1055,7 @@
     if (Math.abs(k - show.k) > 0.002 || (k !== show.k && (k === 0 || k === 1))) {
       show.k = k;
       appEl.style.setProperty('--k', k.toFixed(3));
+      if (k > 0.55 || k < 0.45) brandSlim(k > 0.5);
     }
     holdStage();
     // light

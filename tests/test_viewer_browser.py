@@ -1532,7 +1532,11 @@ _LIVE_BRAND_JS = """() => { const r = el => { const b = el.getBoundingClientRect
     return {left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height}; };
   const brand = document.getElementById('brand'), links = Array.from(brand.querySelectorAll('a'));
   const tab = document.querySelector('#tabs-track .tab'), seat = document.querySelector('#seats .seat');
-  return {brand: r(brand), opacity: getComputedStyle(brand).opacity, visibility: getComputedStyle(brand).visibility,
+  const cs = getComputedStyle(brand), gh = brand.querySelector('.brand-gh'), line = document.createRange();
+  line.selectNodeContents(brand.querySelector('.brand-url'));
+  return {brand: r(brand), opacity: cs.opacity, visibility: cs.visibility, slim: brand.classList.contains('slim'),
+          frame: [cs.borderTopColor, cs.backgroundImage], gh: [getComputedStyle(gh).visibility, gh.inert],
+          name: r(brand.querySelector('.brand-name')), urlText: r(line), topBottom: r(document.getElementById('top')).bottom,
           texts: Array.from(brand.querySelectorAll('.brand-name, a')).map(e => e.textContent.trim()),
           brandText: brand.innerText.replace(/\\s+/g, ' ').trim(),
           links: links.map(a => { const b = a.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
@@ -1544,14 +1548,19 @@ _LIVE_BRAND_JS = """() => { const r = el => { const b = el.getBoundingClientRect
           nseats: document.querySelectorAll('#seats .seat').length,
           connected: window.__live.live.connected}; }"""
 _TWO_FRAMES_JS = "() => new Promise(res => requestAnimationFrame(() => requestAnimationFrame(() => res(true))))"
+# the director's layout has settled at k (0 HOME, 1 close-up) and the brand's words have stopped gliding
+_LIVE_SETTLED_JS = """(k) => window.__live.show.k === k
+  && !document.getAnimations().some(a => a.id === 'brand-glide' && a.playState !== 'finished')"""
 
 
 def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(tmp_path):
     """Kit #116: the live page's brand corner sits at the upper left, at a wide (1920x1080) and a narrow (900x700)
     size: the workstream tabs start right of it and the agent seats below it; it reads "OS Optics", "GitHub" and
-    "opensci-optics.com", both links fit inside it and are the element at their own centre. A close-up (--k = 1)
-    moves the seats away but leaves the brand in place at full opacity. Each link opens in a new page (no opener),
-    while the live page keeps its URL and its connection."""
+    "opensci-optics.com", both links fit inside it and are the element at their own centre. As the director pushes into
+    a close-up, its frame and background fade and it slims to one line under the tabs, "OS Optics · opensci-optics.com":
+    the website is still a link, the GitHub link takes no click and no focus. `D` back to the fixed wide view restores
+    the corner with its GitHub link. Each link opens in a new page (no opener), while the live page keeps its URL and
+    its connection."""
     if REQUIRE_BROWSER:
         import playwright.sync_api  # noqa: F401
     else:
@@ -1568,10 +1577,7 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
 
     project = ROOT / "cases" / "three-group-zoom" / "project.json"
     channel = tmp_path / "channel"
-    # four running streams on two agents: four tabs, two seats
-    for sid, agent in (("s1", "agent-a"), ("s2", "agent-a"), ("s3", "agent-b"), ("s4", "agent-b")):
-        ChannelWriter(channel, sid).begin({"label": sid.upper(), "agent": agent, "project_name": "zoom",
-                                           "started_at": utc_now()})
+    channel.mkdir()
     sites = {"https://opensci-optics.com/": "brand-url", "https://github.com/JunLin615/os-optics": "brand-gh"}
     with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
         session.load_initial()
@@ -1594,7 +1600,65 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
                     page = context.new_page()
                     errors: list[str] = []
                     page.on("pageerror", lambda e: errors.append(str(e)))
-                    # fixed wide: the director never sets --k itself, so the forced close-up below holds
+
+                    def opens(click, url, where):
+                        with context.expect_page(timeout=10000) as opened:
+                            click()
+                        popup = opened.value
+                        popup.wait_for_load_state("domcontentloaded", timeout=10000)
+                        assert popup.url == url, (where, popup.url)
+                        assert popup.evaluate("() => window.opener") is None, (where, url)
+                        popup.close()
+                        assert page.evaluate("() => window.__live.live.connected") is True, (where, url)
+
+                    # no stream yet: the director frames the home bench. It pushes into a close-up...
+                    page.goto(server.url, wait_until="domcontentloaded")
+                    page.wait_for_function("() => { const L = window.__live; return !!(L && L.live.connected "
+                                           "&& L.director.fitCur && L.camera() === 'directed'); }", timeout=30000)
+                    page.wait_for_function(_LIVE_SETTLED_JS, arg=0, timeout=10000)
+                    st = page.evaluate(_LIVE_BRAND_JS)
+                    assert (st["slim"], st["brandText"], st["gh"]) == (False, "OS Optics GitHub opensci-optics.com",
+                                                                       ["visible", False]), st
+                    page.evaluate("() => { const d = window.__live.director; d.mode = 'compute'; "
+                                  "d.play(d.shotFor('glass', {hold: [60, 60]}), 'ease', 0.6); }")
+                    page.wait_for_function(_LIVE_SETTLED_JS, arg=1, timeout=15000)
+                    # ...the frame and background are gone; one line under the tabs; the GitHub link is hidden, inert
+                    for width, height in ((900, 700), (1920, 1080)):
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.evaluate(_TWO_FRAMES_JS)
+                        cu = page.evaluate(_LIVE_BRAND_JS)
+                        assert cu["slim"] and cu["brandText"] == "OS Optics · opensci-optics.com", (width, cu)
+                        alphas = re.findall(r"rgba\([^)]*,\s*([\d.]+)\)", " ".join(cu["frame"]))
+                        assert len(alphas) == 3 and all(float(a) == 0 for a in alphas), (width, cu["frame"])
+                        assert cu["urlText"]["top"] >= cu["topBottom"] and cu["name"]["top"] >= cu["topBottom"], (width, cu)
+                        assert abs(cu["name"]["bottom"] - cu["urlText"]["bottom"]) < 4, (width, cu["name"], cu["urlText"])
+                        assert cu["urlText"]["left"] > cu["name"]["right"], (width, cu["name"], cu["urlText"])
+                        gh, url = ({a["cls"]: a for a in cu["links"]}[c] for c in ("brand-gh", "brand-url"))
+                        assert cu["gh"] == ["hidden", True] and not gh["hit"] and url["hit"], (width, cu)
+                    # keyboard focus passes the GitHub link by; a click where it was opens nothing
+                    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+                    focused = []
+                    for _ in range(4):
+                        page.keyboard.press("Tab")
+                        focused.append(page.evaluate("() => document.activeElement.className"))
+                    assert focused[0] == "brand-url" and not any("brand-gh" in f for f in focused), focused
+                    page.evaluate("() => document.activeElement.blur()")
+                    page.mouse.click(gh["rect"]["left"] + gh["rect"]["width"] / 2, gh["rect"]["top"] + gh["rect"]["height"] / 2)
+                    page.wait_for_timeout(800)
+                    assert len(context.pages) == 1, [p.url for p in context.pages]
+                    opens(lambda: page.click("#brand a.brand-url"), "https://opensci-optics.com/", "close-up")
+                    # D: back to the fixed wide view, the corner whole again with its GitHub link
+                    page.keyboard.press("d")
+                    page.wait_for_function(_LIVE_SETTLED_JS, arg=0, timeout=15000)
+                    back = page.evaluate(_LIVE_BRAND_JS)
+                    assert (back["slim"], back["brandText"], back["gh"]) == (False, st["brandText"], ["visible", False]), back
+                    assert (back["brand"], back["frame"], back["links"]) == (st["brand"], st["frame"], st["links"]), back
+                    opens(lambda: page.click("#brand a.brand-gh"), "https://github.com/JunLin615/os-optics", "wide")
+
+                    # four running streams on two agents: four tabs, two seats
+                    for sid, agent in (("s1", "agent-a"), ("s2", "agent-a"), ("s3", "agent-b"), ("s4", "agent-b")):
+                        ChannelWriter(channel, sid).begin({"label": sid.upper(), "agent": agent, "project_name": "zoom",
+                                                           "started_at": utc_now()})
                     live_url = server.url + "?camera=wide"
                     page.goto(live_url, wait_until="domcontentloaded")
                     page.wait_for_function("() => { const L = window.__live; return !!(L && L.live.connected "
@@ -1623,29 +1687,18 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
                         # tabs start right of the corner, seats below it
                         assert st["tabs"]["left"] >= b["right"] and st["tab"]["left"] >= b["right"], (size, st)
                         assert st["seats"]["top"] >= b["bottom"] and st["seat"]["top"] >= b["bottom"], (size, st)
-
-                        # a close-up: the seats recede, the brand stays where it is at full opacity
+                        # the close-up layout (--k = 1) moves the seats away
                         page.evaluate("() => document.getElementById('live-app').style.setProperty('--k', '1')")
                         page.evaluate(_TWO_FRAMES_JS)
-                        cu = page.evaluate(_LIVE_BRAND_JS)
-                        assert cu["seats"]["left"] < st["seats"]["left"] - 20, (size, st["seats"], cu["seats"])
-                        assert (cu["brand"], cu["opacity"], cu["visibility"]) == (b, "1", "visible"), (size, cu)
-                        assert all(a["hit"] for a in cu["links"]), (size, cu["links"])
+                        assert page.evaluate(_LIVE_BRAND_JS)["seats"]["left"] < st["seats"]["left"] - 20, size
                         page.evaluate("() => document.getElementById('live-app').style.setProperty('--k', '0')")
                         page.evaluate(_TWO_FRAMES_JS)
 
                         # each link opens a new page; the broadcast stays on its own URL, connected
                         for url, cls in sites.items():
-                            with context.expect_page(timeout=10000) as opened:
-                                page.click(f"#brand a.{cls}")
-                            popup = opened.value
-                            popup.wait_for_load_state("domcontentloaded", timeout=10000)
-                            assert popup.url == url, (size, popup.url)
-                            assert popup.evaluate("() => window.opener") is None, (size, url)
-                            popup.close()
+                            opens(lambda: page.click(f"#brand a.{cls}"), url, size)
                             assert page.url == live_url, (size, page.url)
-                            assert page.evaluate("() => window.__live.live.connected") is True, (size, url)
-                    assert sorted(routed) == sorted(list(sites) * 2), routed
+                    assert sorted(routed) == sorted(list(sites) * 3), routed
                     assert len(context.pages) == 1, [p.url for p in context.pages]
                     assert not errors, errors
                 finally:
