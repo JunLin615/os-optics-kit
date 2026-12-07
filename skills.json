@@ -188,6 +188,18 @@
       "sha256": "75162f782fa4d14de83664cacbb36cb3d796e0830ab1bbc28d9d67cb1c13422f"
     },
     {
+      "name": "live",
+      "kind": "tool",
+      "description": "Run a Project with a live progress feed for a person watching `view --live`, or start a demo broadcast of concurrent real runs of a lens case.",
+      "version": "0.1.0",
+      "command": "os-optics-kit live",
+      "requires": "os-optics>=0.15,<0.16",
+      "path": "tools/live.md",
+      "pages": [],
+      "tokens": 500,
+      "sha256": "7f2da695b9d93e9becd2945bc1d045487b602bf6156871a21ccc24cabd167fea"
+    },
+    {
       "name": "measurements",
       "kind": "tool",
       "description": "Subtract backgrounds from detector CSV data, optionally normalize by a reference channel, and fit a straight line with residuals, a plot and a provenance record; the input file is never modified. Use it to analyze a measured response curve.",
@@ -385,13 +397,13 @@
       "name": "view",
       "kind": "tool",
       "description": "Open a read-only local browser viewer for a native Project JSON or saved run directory and follow live updates.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "command": "os-optics-kit view",
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/view.md",
       "pages": [],
-      "tokens": 608,
-      "sha256": "731cbb608f82b7903247e69569ddede9e249ff6bc345ceebf5e7ffe28ad09142"
+      "tokens": 731,
+      "sha256": "27976303f0616a1208a4dcbf90577353fc437edec19ecfcbc6946e875d61c9b6"
     },
     {
       "name": "zoom",
@@ -414,8 +426,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "11db9ccc840d01379f85abd1c6ff53299a0de48259168564f7bd6f051704c4ba",
-      "tokens": 857
+      "sha256": "5080e658be702c2572f245040bf7456042bc2b5c8e6d66323f045cf1e81418f4",
+      "tokens": 889
     },
     {
       "path": "contrib/contrib-case.md",
@@ -506,6 +518,11 @@
       "path": "tools/import-prescription.md",
       "sha256": "46b3266dfc13523eed7a65ed75572deb3c6221907ae0352e2ee559e1890257f2",
       "tokens": 834
+    },
+    {
+      "path": "tools/live.md",
+      "sha256": "7f2da695b9d93e9becd2945bc1d045487b602bf6156871a21ccc24cabd167fea",
+      "tokens": 500
     },
     {
       "path": "tools/measurements.md",
@@ -624,8 +641,8 @@
     },
     {
       "path": "tools/view.md",
-      "sha256": "731cbb608f82b7903247e69569ddede9e249ff6bc345ceebf5e7ffe28ad09142",
-      "tokens": 608
+      "sha256": "27976303f0616a1208a4dcbf90577353fc437edec19ecfcbc6946e875d61c9b6",
+      "tokens": 731
     },
     {
       "path": "tools/zoom.md",

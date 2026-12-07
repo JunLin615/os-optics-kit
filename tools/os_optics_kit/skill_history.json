@@ -266,6 +266,7 @@
       "1823d226ec3bc75a3c7345e5387b1f1896bcfbdcee4cb2c33b009a5d137f9940",
       "1d3a6dbd87d0cf60da2e4e007049dd1a4ece8c1b1748f1afb197feca549bda49",
       "2943ba5f48f97f2e62ef444f619dea5074117a7a3e93b0c3b901991cb006a842",
+      "5080e658be702c2572f245040bf7456042bc2b5c8e6d66323f045cf1e81418f4",
       "d0db2a2e5b172a77e635d4e19246956900a6770d9f1a4aa1212dffbb229ef373"
     ],
     "contrib/contrib-case.md": [
@@ -328,6 +329,9 @@
     ],
     "tools/import-prescription.md": [
       "46b3266dfc13523eed7a65ed75572deb3c6221907ae0352e2ee559e1890257f2"
+    ],
+    "tools/live.md": [
+      "7f2da695b9d93e9becd2945bc1d045487b602bf6156871a21ccc24cabd167fea"
     ],
     "tools/measurements.md": [
       "6c66e2edd54bbc815033e42b1faebfa401880b9f96f299f79517c68b57ffff0e"
@@ -405,6 +409,7 @@
       "363117954c1b92090a8bbc0b435c0e5425d6940fb07fbe7f0a25748fcb38ded6"
     ],
     "tools/view.md": [
+      "27976303f0616a1208a4dcbf90577353fc437edec19ecfcbc6946e875d61c9b6",
       "731cbb608f82b7903247e69569ddede9e249ff6bc345ceebf5e7ffe28ad09142"
     ],
     "tools/zoom.md": [
