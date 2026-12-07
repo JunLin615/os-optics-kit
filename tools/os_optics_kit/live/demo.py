@@ -25,6 +25,7 @@ import json
 import math
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -200,11 +201,14 @@ def _kit(*args: str) -> list[str]:
     return [sys.executable, "-m", "os_optics_kit", *args]
 
 
-def _start_viewer(project: Path, channel: Path, port: int, no_open: bool, log: Path) -> tuple[subprocess.Popen, dict]:
+def _start_viewer(project: Path, channel: Path, port: int, no_open: bool, log: Path,
+                  holder: list[subprocess.Popen]) -> dict:
+    """Start the viewer (kept in ``holder`` at once, so a stop while it starts still stops it) and read its URL."""
     command = _kit("view", str(project), "--live", "--channel", str(channel), "--port", str(port))
     if no_open:
         command.append("--no-open")
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log.open("ab"), text=True, encoding="utf-8")
+    holder.append(proc)
     assert proc.stdout is not None
     line = proc.stdout.readline()
     try:
@@ -214,7 +218,7 @@ def _start_viewer(project: Path, channel: Path, port: int, no_open: bool, log: P
         raise DemoError("VIEWER_FAILED", f"the viewer did not start; see {log}", log=log.as_posix()) from None
     # Keep reading the viewer's stdout so it never blocks on a full pipe.
     threading.Thread(target=proc.stdout.read, daemon=True).start()
-    return proc, ready
+    return ready
 
 
 class _Stream(threading.Thread):
@@ -265,9 +269,23 @@ class _Stream(threading.Thread):
                 pass
 
 
+def _stop_on_signals() -> None:
+    """SIGTERM and SIGHUP (a closed terminal) stop the demo as Ctrl-C does, so its runs and viewer stop too."""
+
+    def interrupt(_signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    if threading.current_thread() is not threading.main_thread():
+        return
+    for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
+        signum = getattr(signal, name, None)
+        if signum is not None:
+            signal.signal(signum, interrupt)
+
+
 def _stop_all(streams: list[_Stream], viewer: subprocess.Popen | None, stop: threading.Event) -> None:
     stop.set()
-    deadline = time.monotonic() + 15.0
+    deadline = time.monotonic() + 5.0  # Ctrl-C reached the runs too: let them record CANCELLED first
     for stream in streams:
         stream.join(timeout=max(0.0, deadline - time.monotonic()))
         stream.terminate()
@@ -291,9 +309,10 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return exit_status(exc)
     streams: list[_Stream] = []
-    viewer: subprocess.Popen | None = None
+    viewers: list[subprocess.Popen] = []
     stop = threading.Event()
     try:
+        _stop_on_signals()
         if not 1 <= args.streams <= 4:
             raise DemoError("USAGE", "--streams must be 1 to 4")
         if not 1 <= args.rounds <= 3:
@@ -308,7 +327,8 @@ def main(argv: list[str] | None = None) -> int:
         (dest / "logs").mkdir()
         base = _copy_source(args.project, dest / "projects")
         variants = plan_variants(json.loads(base.read_text(encoding="utf-8")), args.streams, args.rounds)
-        viewer, ready = _start_viewer(base, dest / "channel", args.port, args.no_open, dest / "logs" / "viewer.log")
+        ready = _start_viewer(base, dest / "channel", args.port, args.no_open, dest / "logs" / "viewer.log", viewers)
+        viewer = viewers[0]
         for index, variant in enumerate(variants):
             streams.append(_Stream(variant, base, dest, index * args.stagger_s, args.gap_s, stop))
         _print({"status": "READY", "url": ready.get("url"), "dest": dest.as_posix(),
@@ -333,4 +353,4 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"error": error}, ensure_ascii=True, separators=(",", ":")), file=sys.stderr, flush=True)
         return ERROR_EXIT
     finally:
-        _stop_all(streams, viewer, stop)
+        _stop_all(streams, viewers[0] if viewers else None, stop)
