@@ -205,7 +205,7 @@ class LiveViewerTests(unittest.TestCase):
             self.assertEqual(page, (ROOT / "tools/os_optics_kit/viewer/assets/live.html").read_bytes())
             status, audit, _ = _http_get_bytes(f"{server.url}audit?stream=s1")
             self.assertIn(b"OS Optics Local Viewer", audit)
-            for asset in ("live.css", "live.js", "live-scene.js", "live-director.js"):
+            for asset in ("live.css", "live.js", "live-scene.js", "live-director.js", "live-scene-worker.js"):
                 self.assertEqual(_http_get_bytes(f"{server.url}assets/{asset}")[0], 200, asset)
             for path in ("api/live/streams/nope/scene", "api/live/streams/nope/snapshot", "api/snapshot?stream=nope",
                          "api/events?stream=nope", "api/live/streams/..%2Fx/scene", "api/live/streams/s1/other"):

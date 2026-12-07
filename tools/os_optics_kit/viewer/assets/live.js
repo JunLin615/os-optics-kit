@@ -6,7 +6,7 @@
   var T = window.OPENSCI_THREE;
   var LS = window.LiveScene, LD = window.LiveDirector;
   var NEUTRAL_ACCENT = '#a9c3d6';
-  var MODEL_CACHE = 3;
+  var MODEL_CACHE = 5;   // stream benches kept built (a five-design show switches among ready benches)
   // seat colours: categorical, by first appearance (a seat is WHO works; the 3D light keeps its wavelengths)
   var SEAT_COLORS = ['#5fd4ff', '#ffb24a', '#c39bff', '#6ff0a8', '#ff7d9f', '#e6e15c', '#7f9dff', '#ff9a62',
     '#4fe0d2', '#f28be6', '#b8e86b', '#ffd27a'];
@@ -259,11 +259,55 @@
     var key = modelKey(streamId, snap);
     if (models[key]) { models[key].used = now(); return models[key].model; }
     if (loading[key] || (failed[key] && now() - failed[key] < 3)) return null;
+    loadModel(streamId, snap);
+    return null;
+  }
+  // a scene document arrives parsed and decoded: from a worker (fetch, JSON parse and base64 decode off the main
+  // thread), or, where the worker is unavailable, fetched here and decoded in slices between frames
+  var sceneWorker = null, sceneJobs = Object.create(null), sceneJobSeq = 0;
+  function loadSceneHere(url) {
+    return fetchJSON(url).then(function (doc) { return LS.prepare ? LS.prepare(doc) : doc; });
+  }
+  function startSceneWorker() {
+    var w;
+    try { w = new Worker('/assets/live-scene-worker.js'); } catch (e) { return false; }
+    w.onmessage = function (e) {
+      var job = sceneJobs[e.data && e.data.id];
+      if (!job) return;
+      delete sceneJobs[e.data.id];
+      if (e.data.error) { var err = new Error(e.data.error); err.status = e.data.status; job.reject(err); } else job.resolve(e.data.doc);
+    };
+    w.onerror = function (e) {
+      // the worker could not start (or broke): every waiting load and every later one runs here instead
+      if (e && e.preventDefault) e.preventDefault();
+      sceneWorker = false;
+      var jobs = sceneJobs; sceneJobs = Object.create(null);
+      Object.keys(jobs).forEach(function (id) { loadSceneHere(jobs[id].url).then(jobs[id].resolve, jobs[id].reject); });
+      try { w.terminate(); } catch (x) { /* gone */ }
+    };
+    return w;
+  }
+  function loadScene(url) {
+    if (sceneWorker === null && typeof Worker === 'function') sceneWorker = startSceneWorker();
+    if (!sceneWorker) return loadSceneHere(url);
+    return new Promise(function (resolve, reject) {
+      var id = ++sceneJobSeq;
+      sceneJobs[id] = { url: url, resolve: resolve, reject: reject };
+      sceneWorker.postMessage({ id: id, url: url });
+    });
+  }
+  // a bench is ready when its scene is loaded, the model built step by step and its shader programs compiled: then it
+  // goes on stage without stopping the frame loop
+  function loadModel(streamId, snap) {
+    var key = modelKey(streamId, snap);
     loading[key] = true;
-    fetchJSON(sceneUrl(streamId, snap)).then(function (doc) {
-      delete loading[key];
-      var model = new LS.Model(stage, doc);
+    return loadScene(sceneUrl(streamId, snap)).then(function (doc) {
+      return LS.Model.build ? LS.Model.build(stage, doc) : new LS.Model(stage, doc);
+    }).then(function (model) {
       model.key = key; model.owner = streamId || HOME; model.snapshotId = snap.snapshot_id;
+      return stage.precompile ? stage.precompile(model) : model;
+    }).then(function (model) {
+      delete loading[key];
       models[key] = { model: model, used: now() };
       evict();
       tick(true);
@@ -272,19 +316,55 @@
       failed[key] = now();
       if (e && e.status === 409) resync();   // superseded: the state names the newer snapshot
     });
-    return null;
   }
-  // an LRU of parsed stream scenes; the home scene stays (it is the fallback geometry while a stream's scene loads)
+  // a cached bench whose stream has moved on to another snapshot (or is gone) will not be featured again
+  function staleModel(k) {
+    var m = models[k].model, s = live.streams[m.owner];
+    return m.owner === HOME || !s || !s.snapshot || s.snapshot.snapshot_id !== m.snapshotId;
+  }
+  // an LRU of parsed stream scenes, superseded ones first; the home scene stays (it is the fallback geometry while a
+  // stream's scene loads)
   function evict() {
     var keys = Object.keys(models).filter(function (k) { return k.indexOf(HOME + ':') !== 0 || !live.home || k !== modelKey(null, live.home); });
     if (keys.length <= MODEL_CACHE) return;
-    keys.sort(function (a, b) { return models[a].used - models[b].used; });
+    keys.sort(function (a, b) { return (staleModel(b) - staleModel(a)) || models[a].used - models[b].used; });
     keys.slice(0, keys.length - MODEL_CACHE).forEach(function (k) {
       if (show.model === models[k].model) return;
       models[k].model.dispose();
       delete models[k];
     });
   }
+  // in idle time, one at a time: the benches the director is likely to feature next (a result still to land, then
+  // running streams by their latest start), while the cache has room beside the featured one; a switch then puts a
+  // ready bench on stage. Never during a reveal.
+  var warming = false;
+  function prewarm() {
+    if (warming || document.hidden || camDir.mode === 'reveal') return;
+    var fid = show.streamId, fs = featured();
+    var held = 0;
+    Object.keys(models).forEach(function (k) { if (!staleModel(k)) held++; });
+    if (fs && fs.snapshot && !models[modelKey(fs.id, fs.snapshot)]) held++;    // the featured bench's own place
+    if (held >= MODEL_CACHE) return;
+    var t = now();
+    var cands = live.order.map(function (id) { return live.streams[id]; }).filter(function (s) {
+      if (s.id === fid || !s.snapshot) return false;
+      var k = modelKey(s.id, s.snapshot);
+      return !models[k] && !loading[k] && !(failed[k] && t - failed[k] < 10);
+    });
+    if (!cands.length) return;
+    var rank = function (s) { return isCurrent(s) && s.landed !== s.attempt ? 2 : s.status === 'running' ? 1 : 0; };
+    cands.sort(function (a, b) {
+      return rank(b) - rank(a) || Math.max(b.attemptSeenAt || 0, b.resultAt || 0) - Math.max(a.attemptSeenAt || 0, a.resultAt || 0);
+    });
+    var s = cands[0], snap = s.snapshot;
+    warming = true;
+    var go = function () {
+      if (s.snapshot !== snap || models[modelKey(s.id, snap)] || loading[modelKey(s.id, snap)]) { warming = false; return; }
+      loadModel(s.id, snap).then(function () { warming = false; }, function () { warming = false; });
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(go, { timeout: 2000 }); else setTimeout(go, 200);
+  }
+  setInterval(prewarm, 1500);
 
   function featured() { return show.streamId ? live.streams[show.streamId] : null; }
 
@@ -321,6 +401,7 @@
     if (own !== show.ownBench) { show.ownBench = own; $('curtain').classList.toggle('hold', !own); }
   }
   function curtain(fn) {
+    wantedModel();   // the newly featured stream's bench starts loading now, under the curtain
     var c = $('curtain');
     c.classList.add('down');
     setTimeout(function () { fn(); c.classList.remove('down'); }, 190);

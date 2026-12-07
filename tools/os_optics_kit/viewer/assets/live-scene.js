@@ -8,11 +8,48 @@
   var ADD = 2;          // THREE.AdditiveBlending (not exported by the bundle)
   var MAX_PULSES = 8;
   var MAX_SPOTS = 8;
+  var DYNAMIC_DRAW = 35048;   // THREE.DynamicDrawUsage (not exported by the bundle)
 
-  function b64(s, Kind) {
+  // base64 -> bytes: the browser's own decoder where it has one (several times faster than atob and a loop)
+  var NATIVE_B64 = typeof Uint8Array.fromBase64 === 'function';
+  function bytesOf(s) {
+    if (NATIVE_B64) return Uint8Array.fromBase64(s);
     var bin = atob(s), bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new Kind(bytes.buffer);
+    return bytes;
+  }
+  // a scene field as a typed array: base64 text, or the bytes prepare() decoded ahead of the build
+  function b64(s, Kind) {
+    var bytes = typeof s === 'string' ? bytesOf(s) : s;
+    return new Kind(bytes.buffer, bytes.byteOffset, bytes.byteLength / Kind.BYTES_PER_ELEMENT);
+  }
+  // decode a scene document's binary fields ahead of its build, a few milliseconds at a time between frames, so that
+  // loading a bench (a large design carries ~10 MB of mesh and outline data) never holds the frame loop for long
+  var B64_FIELDS = { meshes: ['positions', 'indices', 'normals'], outlines: ['points', 'sides', 'feature'] };
+  function prepare(doc, budgetMs) {
+    var jobs = [];
+    (doc.parts || []).forEach(function (p) {
+      Object.keys(B64_FIELDS).forEach(function (kind) {
+        (p[kind] || []).forEach(function (o) {
+          B64_FIELDS[kind].forEach(function (f) { if (typeof o[f] === 'string') jobs.push([o, f]); });
+        });
+      });
+    });
+    var budget = budgetMs || 4, i = 0;
+    return new Promise(function (resolve, reject) {
+      function slice() {
+        try {
+          var t0 = performance.now();
+          while (i < jobs.length) {
+            var j = jobs[i++];
+            j[0][j[1]] = bytesOf(j[0][j[1]]);
+            if (performance.now() - t0 > budget) break;
+          }
+        } catch (e) { reject(e); return; }
+        if (i < jobs.length) setTimeout(slice, 0); else resolve(doc);
+      }
+      slice();
+    });
   }
   function v3(a) { return new T.Vector3(a[0], a[1], a[2]); }
   function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
@@ -555,6 +592,16 @@
 
   // a world point on screen: CSS px in the viewport (the page's overlay coordinates); visible when in front of the camera
   // and inside the canvas. Uses the camera as last posed (call after the frame's pose is applied, e.g. after render).
+  // compile the shader programs a bench needs before it goes on stage (in parallel where the browser supports it), so
+  // the first frame that shows it, e.g. the first traced result, does not stop for a compile; resolves with the model
+  Stage.prototype.precompile = function (model) {
+    var r = this.renderer;
+    if (typeof r.compileAsync !== 'function') return Promise.resolve(model);
+    try {
+      return r.compileAsync(model.group, this.camera, this.scene).then(function () { return model; }, function () { return model; });
+    } catch (e) { return Promise.resolve(model); }
+  };
+
   Stage.prototype.toScreen = function (v) {
     var cam = this.camera;
     cam.updateMatrixWorld();
@@ -596,7 +643,8 @@
 
   // ------------------------------------------------------------------------------------------------ Model
   // One scene document as a bench: built once per snapshot, disposed when evicted from the page's LRU.
-  function Model(stage, doc) {
+  // new Model(stage, doc) builds at once; Model.build(stage, doc) builds step by step between frames (a promise)
+  function Model(stage, doc, deferred) {
     this.stage = stage;
     this.doc = doc;
     this.group = new T.Group();
@@ -611,21 +659,34 @@
     this.lightGain = 1;
     this.lightKey = '';
     this.focus = null;      // {point, radius} of the edit on air (the director sets it), for anchors()
-    this.computeFrame();
-    this.buildParts();
-    this.buildBench();
-    this.buildSchematic();
-    this.buildTraced();
-    this.buildAmbient();
+    if (deferred) return;
+    for (var i = 0; i < BUILD_STEPS.length; i++) this[BUILD_STEPS[i]]();
   }
+  var BUILD_STEPS = ['computeFrame', 'buildParts', 'buildBench', 'buildSchematic', 'buildTraced', 'buildAmbient'];
+  Model.build = function (stage, doc) {
+    var m = new Model(stage, doc, true), i = 0;
+    return new Promise(function (resolve, reject) {
+      function step() {
+        try {
+          m[BUILD_STEPS[i++]]();
+          if (BUILD_STEPS[i] === 'buildBench') m[BUILD_STEPS[i++]]();   // two small steps run together
+        } catch (e) { m.dispose(); reject(e); return; }
+        if (i < BUILD_STEPS.length) setTimeout(step, 0); else resolve(m);
+      }
+      step();
+    });
+  };
 
   Model.prototype.track = function (o) {
     if (o.geometry) this.disposables.push(o.geometry);
     if (o.material) this.disposables.push(o.material);
     return o;
   };
+  // the bench's geometry (its GPU buffers) goes; its materials are left to the garbage collector, so the shader programs
+  // they share with every other bench stay compiled (disposing the last user of a program deletes it, and the next
+  // bench that needs it would compile it again, mid-show)
   Model.prototype.dispose = function () {
-    this.disposables.forEach(function (d) { if (d && d.dispose) d.dispose(); });
+    this.disposables.forEach(function (d) { if (d && d.isBufferGeometry) d.dispose(); });
     this.disposables = [];
   };
   Model.prototype.add = function (mesh, order) {
@@ -877,7 +938,7 @@
       (p.outlines || []).forEach(function (o) {
         var pts = b64(o.points, Float32Array), sides = b64(o.sides, Float32Array), feat = b64(o.feature, Uint8Array);
         var geo = new T.BufferGeometry();
-        geo.setAttribute('position', new T.BufferAttribute(new Float32Array(pts.length), 3));
+        geo.setAttribute('position', new T.BufferAttribute(new Float32Array(pts.length), 3).setUsage(DYNAMIC_DRAW));
         var line = new T.LineSegments(geo, o.faint ? faintMat : o.surface ? lineMat : barrelMat);
         line.frustumCulled = false;
         line.renderOrder = 11;
@@ -1223,7 +1284,11 @@
         }
       }
       o.line.geometry.setDrawRange(0, count / 3);
-      attribute.needsUpdate = true;
+      // upload only the kept segments (a large design has ~150k candidate edges, a few thousand drawn)
+      if (count > 0) {
+        if (attribute.addUpdateRange) attribute.addUpdateRange(0, count);
+        attribute.needsUpdate = true;
+      }
     });
   };
 
@@ -1321,5 +1386,5 @@
     return p && p.facts && p.facts.position_mm ? p.facts.position_mm : null;
   };
 
-  window.LiveScene = { Stage: Stage, Model: Model, MAX_PULSES: MAX_PULSES };
+  window.LiveScene = { Stage: Stage, Model: Model, prepare: prepare, MAX_PULSES: MAX_PULSES };
 })();
