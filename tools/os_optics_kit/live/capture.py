@@ -122,6 +122,14 @@ def clean_name(value: str | None, option: str) -> str | None:
     return text
 
 
+def fitted_name(value: str) -> str:
+    """A default display name made to fit (a long folder name, an odd character): never refused, cut to NAME_MAX."""
+    text = " ".join("".join(c if c.isprintable() else " " for c in str(value)).split())
+    if len(text) > NAME_MAX:
+        text = text[:NAME_MAX - 1].rstrip() + "\u2026"
+    return text or "Project"
+
+
 def _inside(path: Path, other: Path) -> bool:
     return path == other or other in path.parents
 
@@ -212,9 +220,12 @@ def run_stream(
         raise LiveRunError("STREAM_ID_INVALID", "--stream-id must match [a-z0-9][a-z0-9._-]{0,63}",
                            stream_id=stream_id)
     label = clean_name(label, "--label")
-    agent = clean_name(agent if agent is not None else (os.environ.get(AGENT_ENV) or None), "--agent")
-    project_name = clean_name(project_name if project_name is not None else default_label(project_path),
-                              "--project-name")
+    if agent is not None:
+        agent = clean_name(agent, "--agent")
+    elif (os.environ.get(AGENT_ENV) or "").strip():
+        agent = fitted_name(os.environ[AGENT_ENV])
+    project_name = (clean_name(project_name, "--project-name") if project_name is not None
+                    else fitted_name(default_label(project_path)))
     require_engine()  # after the input checks, as the other commands do
     data = project_path.read_bytes()
     project_sha256 = hashlib.sha256(data).hexdigest()

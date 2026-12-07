@@ -516,6 +516,7 @@
     this.renderer.domElement.style.height = h + 'px';
     this.camera.aspect = w / Math.max(h, 1);
     this.camera.updateProjectionMatrix();
+    this.rect = null;
   };
 
   Stage.prototype.buildBackground = function () {
@@ -552,6 +553,26 @@
     this.camera.updateProjectionMatrix();
   };
 
+  // a world point on screen: CSS px in the viewport (the page's overlay coordinates); visible when in front of the camera
+  // and inside the canvas. Uses the camera as last posed (call after the frame's pose is applied, e.g. after render).
+  Stage.prototype.toScreen = function (v) {
+    var cam = this.camera;
+    cam.updateMatrixWorld();
+    var p = this._proj || (this._proj = new T.Vector3());
+    p.copy(v).applyMatrix4(cam.matrixWorldInverse);
+    var front = p.z < 0;
+    p.applyMatrix4(cam.projectionMatrix);
+    var r = this.rect || this.measure();
+    var x = r.left + (p.x + 1) / 2 * r.width, y = r.top + (1 - p.y) / 2 * r.height;
+    return { x: x, y: y, visible: front && x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height };
+  };
+  // the canvas's box in the viewport (CSS px), cached per resize and frame
+  Stage.prototype.measure = function () {
+    var b = this.renderer.domElement.getBoundingClientRect();
+    this.rect = { left: b.left, top: b.top, width: b.width || 1, height: b.height || 1 };
+    return this.rect;
+  };
+
   Stage.prototype.addPulse = function () {
     this.pulses.push({ s: -0.03, v: 0.42 + Math.random() * 0.12 });
     if (this.pulses.length > MAX_PULSES) this.pulses.shift();
@@ -570,6 +591,7 @@
     this.bgU.uInvVP.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse);
     if (this.model) this.model.update(t, dt, cam, self);
     this.renderer.render(this.scene, cam);
+    this.measure();
   };
 
   // ------------------------------------------------------------------------------------------------ Model
@@ -588,6 +610,7 @@
     this.lightN = { value: 1 };
     this.lightGain = 1;
     this.lightKey = '';
+    this.focus = null;      // {point, radius} of the edit on air (the director sets it), for anchors()
     this.computeFrame();
     this.buildParts();
     this.buildBench();
@@ -1260,6 +1283,37 @@
         if (memSurf[index]) out = { surface: memSurf[index].surface_id, radius_mm: memSurf[index].radius_mm };
       });
     });
+    return out;
+  };
+  // screen anchors for the page's flows: lens centre, image-plane centre (the spot centroid once traced), first source,
+  // the edited element of the attempt on air (set by the director's onAttempt) or null. World-space Vector3s (copies).
+  Model.prototype.anchors = function () {
+    var f = this.frame, ms = this.members;
+    var lens = ms.length ? this.onAxis((ms[0].axial + ms[ms.length - 1].axial) / 2) : f.center.clone();
+    var image;
+    if (this.spots && this.spots.length && this.hasTraced()) {
+      image = new T.Vector3();
+      this.spots.forEach(function (s) { image.add(s.center); });
+      image.multiplyScalar(1 / this.spots.length);
+    } else image = this.image ? this.image.center.clone() : this.onAxis(f.axEnd);
+    var source = this.sources.length ? this.sources[0].pos.clone() : this.onAxis(f.axStart);
+    return { lens: lens, image: image, source: source, focus: this.focus ? this.focus.point.clone() : null };
+  };
+  // points that bound the whole bench as drawn (every part's box, the rail ends at table height): the HOME fit
+  Model.prototype.extentPoints = function () {
+    if (this._extent) return this._extent;
+    var f = this.frame, out = [];
+    this.doc.parts.forEach(function (p) {
+      var a = p.bounds.min_mm, b = p.bounds.max_mm;
+      for (var i = 0; i < 8; i++) out.push(new T.Vector3(i & 1 ? b[0] : a[0], i & 2 ? b[1] : a[1], i & 4 ? b[2] : a[2]));
+    });
+    var R = f.radius, floorAt = f.floor - f.center.dot(f.lift);
+    [f.axStart - f.length * 0.12, f.axEnd + f.length * 0.1].forEach(function (x) {
+      [-1, 1].forEach(function (k) {
+        out.push(this.onAxis(x).addScaledVector(f.lift, floorAt + R * 0.3).addScaledVector(f.side, k * R * 0.2));
+      }, this);
+    }, this);
+    this._extent = out;
     return out;
   };
   Model.prototype.partPosition = function (id) {

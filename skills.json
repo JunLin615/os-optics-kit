@@ -190,14 +190,14 @@
     {
       "name": "live",
       "kind": "tool",
-      "description": "Run a Project with a live progress feed for a person watching `view --live`, or start a demo broadcast of concurrent real runs of a lens case.",
-      "version": "0.1.0",
+      "description": "Run a Project with a live progress feed for a person watching `view --live`, or start a demo broadcast of real lens runs by several seats.",
+      "version": "0.2.0",
       "command": "os-optics-kit live",
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/live.md",
       "pages": [],
-      "tokens": 499,
-      "sha256": "0d2dc7448c0d322791ca9d5400686ddfb93557e8952bd4b04741293ce5917ea9"
+      "tokens": 673,
+      "sha256": "0b0de16515af5ab4f3229445f192343d600a75431aa2e4935abf7c7cc3faff30"
     },
     {
       "name": "measurements",
@@ -402,8 +402,8 @@
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/view.md",
       "pages": [],
-      "tokens": 731,
-      "sha256": "27976303f0616a1208a4dcbf90577353fc437edec19ecfcbc6946e875d61c9b6"
+      "tokens": 739,
+      "sha256": "609e728447011b5bc326ba7a839de810dc02940afbbbcb08f9430e1244a90539"
     },
     {
       "name": "zoom",
@@ -521,8 +521,8 @@
     },
     {
       "path": "tools/live.md",
-      "sha256": "0d2dc7448c0d322791ca9d5400686ddfb93557e8952bd4b04741293ce5917ea9",
-      "tokens": 499
+      "sha256": "0b0de16515af5ab4f3229445f192343d600a75431aa2e4935abf7c7cc3faff30",
+      "tokens": 673
     },
     {
       "path": "tools/measurements.md",
@@ -641,8 +641,8 @@
     },
     {
       "path": "tools/view.md",
-      "sha256": "27976303f0616a1208a4dcbf90577353fc437edec19ecfcbc6946e875d61c9b6",
-      "tokens": 731
+      "sha256": "609e728447011b5bc326ba7a839de810dc02940afbbbcb08f9430e1244a90539",
+      "tokens": 739
     },
     {
       "path": "tools/zoom.md",

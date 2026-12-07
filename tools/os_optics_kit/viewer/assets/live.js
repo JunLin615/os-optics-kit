@@ -1,11 +1,15 @@
-/* Live broadcast page: the live client (state + SSE), stream tabs and data flows, and the show that ties the selected
-   stream to the 3D stage and the director. Talks only to /api/live/*, /api/events and /audit. */
+/* Live broadcast page: the live client (state + SSE), the seats / workstream tabs / results / status panels, the flows
+   of light between them, and the show that ties the featured stream to the 3D stage and the director. Talks only to
+   /api/live/*, /api/events and /audit. */
 (function () {
   'use strict';
   var T = window.OPENSCI_THREE;
   var LS = window.LiveScene, LD = window.LiveDirector;
   var NEUTRAL_ACCENT = '#a9c3d6';
   var MODEL_CACHE = 3;
+  // seat colours: categorical, by first appearance (a seat is WHO works; the 3D light keeps its wavelengths)
+  var SEAT_COLORS = ['#5fd4ff', '#ffb24a', '#c39bff', '#6ff0a8', '#ff7d9f', '#e6e15c', '#7f9dff', '#ff9a62',
+    '#4fe0d2', '#f28be6', '#b8e86b', '#ffd27a'];
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -51,23 +55,41 @@
   function hexOf(rgb) {
     return '#' + rgb.map(function (c) { var v = Math.round(clamp(c, 0, 1) * 255).toString(16); return v.length < 2 ? '0' + v : v; }).join('');
   }
-  // a stream's colours from its Project's source wavelengths; the UI accent is the (mean) colour lifted a little
+  function hexA(hex, a) {
+    var n = parseInt(hex.slice(1), 16);
+    return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a.toFixed(3) + ')';
+  }
+  // a stream's light colours from its Project's source wavelengths; `wave` (the tab glyph) is their mean, lifted
   function streamColors(s, wavelengths) {
     var rgbs = (wavelengths || []).map(wavelengthRGB).filter(Boolean);
     s.rgbs = rgbs.length ? rgbs : null;
-    if (!rgbs.length) { s.accent = NEUTRAL_ACCENT; return; }
+    if (!rgbs.length) { s.wave = NEUTRAL_ACCENT; return; }
     var m = [0, 0, 0];
     rgbs.forEach(function (c) { m[0] += c[0]; m[1] += c[1]; m[2] += c[2]; });
     var top = Math.max(m[0], m[1], m[2], 1e-6);
-    s.accent = hexOf(m.map(function (c) { return (c / top) * 0.84 + 0.16; }));
+    s.wave = hexOf(m.map(function (c) { return (c / top) * 0.84 + 0.16; }));
   }
 
   // ================================================================================================ live client
   var live = {
-    home: null, streams: {}, order: [], liveSeq: null, resyncing: false, buffer: [], es: null, connected: false,
-    listeners: []
+    // maps keyed by names from the channel have no prototype ('constructor' is a valid agent or stream id)
+    home: null, streams: Object.create(null), order: [], liveSeq: null, resyncing: false, buffer: [], es: null,
+    connected: false, listeners: [], seats: Object.create(null), seatOrder: [], projects: Object.create(null)
   };
   function emit(kind, data) { live.listeners.forEach(function (f) { f(kind, data); }); }
+
+  // a seat per agent name (null: the one implicit local seat), coloured by first appearance
+  function seatFor(agent) {
+    var key = agent === null || agent === undefined || agent === '' ? '' : String(agent);
+    var seat = live.seats[key];
+    if (!seat) {
+      var i = live.seatOrder.length;
+      seat = live.seats[key] = { key: key, name: key || 'local', color: SEAT_COLORS[i % SEAT_COLORS.length], order: i };
+      live.seatOrder.push(key);
+    }
+    return seat;
+  }
+  function seatList() { return live.seatOrder.map(function (k) { return live.seats[k]; }); }
 
   function fetchJSON(url) {
     return fetch(url, { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
@@ -78,8 +100,9 @@
 
   function newStream(sum) {
     return {
-      id: sum.stream_id, order: live.order.length, accent: NEUTRAL_ACCENT, rgbs: null,
-      label: sum.label || sum.stream_id, attempt: 0, recTimes: [], paths: 0
+      id: sum.stream_id, order: live.order.length, accent: NEUTRAL_ACCENT, wave: NEUTRAL_ACCENT, rgbs: null,
+      label: sum.label || sum.stream_id, attempt: 0, recTimes: [], paths: 0, history: [], landed: null, landedAt: 0,
+      pend: 0
     };
   }
   // a stream summary (state or a `stream` message): a new attempt resets everything attempt-bound
@@ -89,19 +112,32 @@
     if (!s) { s = live.streams[sum.stream_id] = newStream(sum); live.order.push(s.id); created = true; }
     var fresh = sum.attempt !== s.attempt;
     s.label = sum.label || s.label;
+    s.agent = sum.agent === undefined ? null : sum.agent;
+    s.seat = seatFor(s.agent);
+    s.accent = s.seat.color;
+    s.projectName = sum.project_name || s.projectName || s.label;
+    if (!(s.projectName in live.projects)) live.projects[s.projectName] = Object.keys(live.projects).length;
     streamColors(s, sum.wavelengths_nm);
     if (fresh) {
       s.attempt = sum.attempt;
-      s.paths = 0; s.recTimes = []; s.snapshot = null; s.end = null; s.resultAt = null;
+      s.paths = 0; s.recTimes = []; s.snapshot = null; s.end = null; s.resultAt = null; s.endedAt = null;
+      s.landed = null; s.pend = 0;
       s.attemptSeenAt = now();
       s.startedAt = sum.started_at;
     }
+    // earlier results of this stream by the same seat on the same Project only (a reused stream id keeps them apart)
+    var hist = (sum.history || []).filter(function (x) {
+      return (x.agent === undefined || (x.agent === null ? null : x.agent) === s.agent) &&
+        (x.project_name === undefined || x.project_name === sum.project_name);
+    });
+    if (hist.length !== s.history.length) s.priorAt = now();
+    s.history = hist;
     s.changes = sum.changes || null;
     s.status = sum.status || 'running';
     s.phase = sum.phase || null;
     s.last = sum.last || null;
     s.counters = Object.assign({ events: 0, gaps: 0, malformed: 0, last_seq: 0 }, sum.counters || {});
-    if (sum.end && sum.end.attempt === s.attempt) s.end = sum.end;
+    if (sum.end && sum.end.attempt === s.attempt) { s.end = sum.end; if (!s.endedAt) s.endedAt = now(); }
     if (sum.snapshot) s.snapshot = sum.snapshot;
     if (s.last && /path/.test(s.last.unit || '')) s.paths = Math.max(s.paths, s.last.done || 0);
     if (fresh && !fromState) emit('start', s);
@@ -140,6 +176,7 @@
     } else if (m.kind === 'end') {
       s.end = m.end;
       s.status = statusOf(m.end);
+      s.endedAt = now();
       emit('end', s);
     } else if (m.kind === 'snapshot') {
       s.snapshot = m.snapshot;
@@ -157,7 +194,9 @@
       (st.streams || []).forEach(function (sum) { applySummary(sum, true); });
       Object.keys(live.streams).forEach(function (id) {
         var s = live.streams[id];
-        if (s.snapshot && isCurrent(s) && !s.resultAt) s.resultAt = now();
+        // results that were already there when the page (re)read the state are simply in place: no flight
+        if (s.snapshot && isCurrent(s) && !s.resultAt) { s.resultAt = now(); s.landed = s.attempt; s.landedAt = now() - 60; }
+        if (s.end && !s.endedAt) s.endedAt = now() - 60;
       });
       live.liveSeq = st.live_seq;
       live.resyncing = false;
@@ -201,16 +240,17 @@
   controls.addEventListener('start', function () { camDir.userActive(true); });
   controls.addEventListener('end', function () { camDir.userActive(false); });
 
-  var models = {};          // key -> {model, used}
-  var loading = {};         // key -> true
-  var failed = {};          // key -> time of the last failure
+  var models = Object.create(null);          // key -> {model, used}
+  var loading = Object.create(null);         // key -> true
+  var failed = Object.create(null);          // key -> time of the last failure
   var show = {
     key: null, streamId: null, attempt: null, model: null, revealedFor: null, homeModel: null,
-    activity: 0, sweepAt: 3, sweepT: -1, focus: 0, cardMode: '', lastTag: '', prevModelFor: {}
+    activity: 0, sweepAt: 3, sweepT: -1, focus: 0, lastTag: '', prevModelFor: Object.create(null), k: 0, fallbackK: 0
   };
   camDir.onCut = function () { show.flash = 1; };
 
-  function modelKey(streamId, snap) { return (streamId || 'home') + ':' + snap.snapshot_id; }
+  var HOME = '~home'; // the home scene's owner: '~' is outside the stream id pattern, so no stream can claim it
+  function modelKey(streamId, snap) { return (streamId || HOME) + ':' + snap.snapshot_id; }
   function sceneUrl(streamId, snap) {
     var q = '?snapshot_id=' + encodeURIComponent(snap.snapshot_id);
     return streamId ? '/api/live/streams/' + encodeURIComponent(streamId) + '/scene' + q : '/api/live/home/scene' + q;
@@ -223,7 +263,7 @@
     fetchJSON(sceneUrl(streamId, snap)).then(function (doc) {
       delete loading[key];
       var model = new LS.Model(stage, doc);
-      model.key = key; model.owner = streamId || 'home'; model.snapshotId = snap.snapshot_id;
+      model.key = key; model.owner = streamId || HOME; model.snapshotId = snap.snapshot_id;
       models[key] = { model: model, used: now() };
       evict();
       tick(true);
@@ -236,7 +276,7 @@
   }
   // an LRU of parsed stream scenes; the home scene stays (it is the fallback geometry while a stream's scene loads)
   function evict() {
-    var keys = Object.keys(models).filter(function (k) { return k.indexOf('home:') !== 0 || !live.home || k !== modelKey(null, live.home); });
+    var keys = Object.keys(models).filter(function (k) { return k.indexOf(HOME + ':') !== 0 || !live.home || k !== modelKey(null, live.home); });
     if (keys.length <= MODEL_CACHE) return;
     keys.sort(function (a, b) { return models[a].used - models[b].used; });
     keys.slice(0, keys.length - MODEL_CACHE).forEach(function (k) {
@@ -257,6 +297,9 @@
       // its snapshot is still loading: keep what is on screen if it is this stream's geometry, else home
       if (show.model && show.model.owner === s.id) return show.model;
     }
+    // a new attempt before its first snapshot: this stream's previous bench stays (the page holds the stage dark
+    // for any other stream's bench)
+    if (s && !s.snapshot && show.model && show.model.owner === s.id) return show.model;
     if (live.home) {
       var h = ensureModel(null, live.home);
       if (h) return h;
@@ -271,6 +314,12 @@
     return !!(s && m && isCurrent(s) && m.owner === s.id && m.snapshotId === s.snapshot.snapshot_id && m.hasTraced());
   }
 
+  // a featured stream's bench is its own: until its scene is on the stage, the stage stays dark
+  function holdStage() {
+    var s = featured();
+    var own = !s || !!(show.model && show.model.owner === s.id);
+    if (own !== show.ownBench) { show.ownBench = own; $('curtain').classList.toggle('hold', !own); }
+  }
   function curtain(fn) {
     var c = $('curtain');
     c.classList.add('down');
@@ -282,17 +331,23 @@
     var t = now();
     var list = live.order.map(function (id) {
       var s = live.streams[id];
-      return { id: id, attempt: s.attempt, running: s.status === 'running', finished: s.status !== 'running' };
+      return { id: id, attempt: s.attempt, running: s.status === 'running', finished: s.status !== 'running',
+        resultAt: isCurrent(s) ? s.resultAt : null };
     });
     // protect a reveal (and the first seconds of its hold) and an edit's ease from stream switches
     var holdFor = camDir.shot ? t - camDir.shot.t0 : 0;
-    var busy = camDir.mode === 'reveal' || (camDir.mode === 'reveal-hold' && holdFor < 8);
-    var editBusy = camDir.mode === 'edit' && t - (show.editAt || 0) < 12;
+    var busy = typeof camDir.isBusy === 'function' ? camDir.isBusy(t)
+      : camDir.mode === 'reveal' || (camDir.mode === 'reveal-hold' && holdFor < 8);
+    var editBusy = (typeof camDir.editBusy === 'function' ? camDir.editBusy() : camDir.mode === 'edit') && t - (show.editAt || 0) < 12;
     var id = selector.tick(t, list, busy, editBusy);
     if (id !== show.streamId) {
       var prev = show.streamId;
       show.streamId = id;
       show.attempt = null;
+      // the previous stream's result leaves the stage and the card at once
+      if (show.model && show.model.state) { show.model.state.traced = 0; show.model.state.spot = 0; }
+      show.landWanted = null;
+      panels.refresh(t);
       if (prev !== null || id !== null) {
         curtain(function () { applyModel(true); });
         renderTabs();
@@ -312,12 +367,14 @@
       show.model = m;
       stage.setModel(m);
       camDir.setModel(m, { keepShot: keep });
-      if (m.owner === 'home' && !s) camDir.mode = 'idle';
+      if (m.owner === HOME && !s) camDir.mode = 'idle';
       evict();
     }
+    holdStage();
     if (!show.model) return;
-    if (s && show.attempt !== s.attempt) {
-      // a new attempt on air (or a switch to this stream): direct it from its state
+    if (s && show.attempt !== s.attempt && show.model.owner === s.id) {
+      // a new attempt on air (or a switch to this stream): direct it from its state, located on its own bench only
+      // (while another Project's bench stands in, the stage is held dark and the attempt waits for its geometry)
       show.attempt = s.attempt;
       show.revealedFor = null;
       var freshStart = now() - (s.attemptSeenAt || 0) < 15 && s.status === 'running';
@@ -332,14 +389,23 @@
       var freshResult = s.resultAt && now() - s.resultAt < 12;
       camDir.onResult(!freshResult);
     }
-    if (!s && show.model.owner === 'home' && camDir.mode !== 'idle' && camDir.mode !== 'settled') camDir.mode = 'idle';
+    if (!s && show.model.owner === HOME && camDir.mode !== 'idle' && camDir.mode !== 'settled') camDir.mode = 'idle';
   }
 
-  // ================================================================================================ tabs + overlay
-  var tabsEl = $('tabs'), autoEl = $('auto');
-  var tabEls = {};
+  // ================================================================================================ tabs
+  // a tab per workstream: seat accent, project, workstream label, attempt, status; grouped by seat, then project
+  var tabsNav = $('tabs'), tabsEl = $('tabs-track'), autoEl = $('auto');
+  var tabEls = Object.create(null);
+  function tabOrder() {
+    return live.order.slice().sort(function (a, b) {
+      var x = live.streams[a], y = live.streams[b];
+      return x.seat.order - y.seat.order || live.projects[x.projectName] - live.projects[y.projectName] || x.order - y.order;
+    });
+  }
   function renderTabs() {
-    live.order.forEach(function (id) {
+    var ids = tabOrder();
+    var prevSeat = null;
+    ids.forEach(function (id, i) {
       var s = live.streams[id];
       var t = tabEls[id];
       if (!t) {
@@ -347,184 +413,206 @@
         t.setAttribute('role', 'tab');
         t.tabIndex = 0;
         t.appendChild(el('span', 'glyph'));
-        t.appendChild(el('span', 'label'));
+        var txt = el('span', 'txt');
+        txt.appendChild(el('span', 'proj'));
+        txt.appendChild(el('span', 'label'));
+        t.appendChild(txt);
         t.appendChild(el('span', 'att'));
-        t.appendChild(el('span', 'count'));
+        t.appendChild(el('span', 'st'));
         t.appendChild(el('span', 'rx'));
         var pick = function () { selector.hold(id, now()); autoEl.classList.remove('on'); tick(true); renderTabs(); };
         t.addEventListener('click', pick);
         t.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-        tabsEl.appendChild(t);
       }
+      if (tabsEl.children[i] !== t) tabsEl.insertBefore(t, tabsEl.children[i] || null);
       if (t._accent !== s.accent) { t._accent = s.accent; t.style.setProperty('--accent', s.accent); }
+      if (t._wave !== s.wave) { t._wave = s.wave; t.style.setProperty('--wave', s.wave); }
       var cls = 'tab ' + (s.status || 'running');
+      if (prevSeat !== null && prevSeat !== s.seat.key) cls += ' grp';
+      prevSeat = s.seat.key;
       if (id === show.streamId) cls += ' on';
       if (!selector.auto && id === selector.featured) cls += ' held';
+      var st = '';
       if (s.status === 'finished') {
         if (!isCurrent(s)) cls += ' pending';
-        else if (s.snapshot.requirement_outcome && !/PASS|MET/.test(s.snapshot.requirement_outcome)) cls += ' unmet';
-      }
-      if (t.className.indexOf('hit') >= 0) cls += ' hit';
-      if (t.className.indexOf('landed') >= 0) cls += ' landed';
+        else {
+          var sc = window.LivePanels.score(s.snapshot.targets);
+          st = sc.total ? sc.met + '/' + sc.total : '';
+          if (!sc.all) cls += ' unmet';
+        }
+      } else if (s.status === 'failed') st = '✕';
+      else if (s.status === 'cancelled') st = '–';
+      else if (s.paths > 0) st = compact(s.paths);
       t.className = cls;
       t.setAttribute('aria-selected', id === show.streamId ? 'true' : 'false');
-      t.children[1].textContent = s.label;
+      t.title = s.seat.name + ' · ' + s.projectName + ' · ' + s.label + ' #' + s.attempt;
+      var tx = t.children[1];
+      if (tx.children[0].textContent !== s.projectName) tx.children[0].textContent = s.projectName;
+      if (tx.children[1].textContent !== s.label) tx.children[1].textContent = s.label;
       t.children[2].textContent = s.attempt > 1 ? '#' + s.attempt : '';
-      var count = t.children[3];
-      if (s.paths > 0) {
-        count.textContent = compact(s.paths);
-        var u = el('small', null, 'paths');
-        count.appendChild(u);
-      } else count.textContent = '';
+      t.children[3].textContent = st;
     });
     autoEl.classList.toggle('on', selector.auto);
+    show.tabsDirty = true;
   }
   autoEl.addEventListener('click', function () { selector.resume(); renderTabs(); tick(true); });
-
-  // data flows: each background stream's records rise as packets straight into its own tab (a comet with a short
-  // trail; a burst on a phase change, a larger one and a flare on a result); a soft shaft under each running background
-  // tab carries its activity between packets. The tab on air drops its packets into the scene. 2D canvas only.
-  var flowCv = $('flows'), fctx = flowCv.getContext('2d');
-  var packets = [], flares = [];
-  var flowDpr = Math.min(window.devicePixelRatio || 1, 1.5);
-  function sizeFlows() {
-    flowCv.width = Math.round(window.innerWidth * flowDpr);
-    flowCv.height = Math.round(window.innerHeight * flowDpr);
+  // overflow: the featured tab stays in view; a wheel scrolls the row; the edges fade where tabs continue
+  tabsNav.addEventListener('wheel', function (e) {
+    if (tabsNav.scrollWidth <= tabsNav.clientWidth) return;
+    tabsNav.scrollLeft += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY);
+    show.tabsScrolledAt = now();
+    e.preventDefault();
+  }, { passive: false });
+  function keepTabInView(t) {
+    var over = tabsNav.scrollWidth > tabsNav.clientWidth + 1;
+    tabsNav.classList.toggle('fl', over && tabsNav.scrollLeft > 2);
+    tabsNav.classList.toggle('fr', over && tabsNav.scrollLeft < tabsNav.scrollWidth - tabsNav.clientWidth - 2);
+    if (!over || t - (show.tabsScrolledAt || -99) < 6) return;
+    var tab = tabEls[show.streamId];
+    if (!tab) return;
+    var l = tab.offsetLeft, r = l + tab.offsetWidth, pad = 48;
+    var want = tabsNav.scrollLeft;
+    if (l - pad < want) want = Math.max(0, l - pad);
+    else if (r + pad > want + tabsNav.clientWidth) want = r + pad - tabsNav.clientWidth;
+    if (Math.abs(want - tabsNav.scrollLeft) > 1) tabsNav.scrollLeft = approach(tabsNav.scrollLeft, want, 6, 1 / 30);
   }
-  sizeFlows();
-  window.addEventListener('resize', sizeFlows);
-  function tabBox(id) {
+  function tabPoint(id) {
     var t = tabEls[id];
     if (!t) return null;
-    var r = t.getBoundingClientRect();
-    return { on: id === show.streamId, cx: r.left + r.width / 2, w: r.width, bottom: r.bottom - 1 };
+    var r = panels.box(t), nav = panels.box(tabsNav);
+    var cx = clamp(r.left + r.width / 2, nav.left + 8, nav.right - 8);
+    return { x: cx, y: r.bottom - 1 };
   }
-  function spawnPacket(id, kind, delay) {
-    var big = kind === 'phase' || kind === 'result';
-    packets.push({ id: id, t0: now() + (delay || 0), dur: (big ? 0.95 : 1.15) + Math.random() * 0.35, big: big,
-      a: (Math.random() * 2 - 1) * (big ? 0.7 : 1), b: big ? 0.07 + Math.random() * 0.12 : 0.13 + Math.random() * 0.16,
-      j: Math.random() * 2 - 1 });
-    if (packets.length > 220) packets.shift();
+
+  // ================================================================================================ panels + flows
+  var panels = new window.LivePanels.Panels({
+    live: live, seats: seatList, isCurrent: isCurrent, featuredId: function () { return show.streamId; },
+    U: { fmtValue: fmtValue, words: words, wavelengthRGB: wavelengthRGB }
+  });
+  var flows = new window.LiveFlows.Flows($('flows'));
+
+  // the director's layout: 0 = HOME (operations-wide), 1 = close. Until the director provides layoutK, it is read from
+  // the shot on screen (wide shots are HOME), eased here.
+  var hasLayoutApi = typeof camDir.layoutK === 'number';
+  function layoutK() {
+    if (typeof camDir.layoutK === 'number') return camDir.layoutK;
+    return show.fallbackK;
   }
-  var lastBurst = {};
-  function burst(id, kind) {
-    var t = now();
-    // the closing phases arrive within a second: one full burst, then a few packets each
-    var n = kind === 'result' ? 16 : (t - (lastBurst[id] || -9) < 1.2 ? 3 : 10);
-    if (kind !== 'result') lastBurst[id] = t;
-    for (var i = 0; i < n; i++) spawnPacket(id, kind, i * (kind === 'result' ? 0.035 : 0.05));
-    if (kind === 'result') flares.push({ id: id, t0: now() + 0.9, big: true });
+  function fallbackLayout(dt) {
+    var kind = camDir.shot && camDir.shot.kind;
+    var homeShot = !kind || kind === 'wide' || kind === 'high' || camDir.paused;
+    show.fallbackK = approach(show.fallbackK, homeShot ? 0 : 1, 1.6, dt);
   }
-  // a packet's path into its tab: rises from below, bends toward the tab and enters it from straight under
-  function packetPoint(p, box, u, H) {
-    var sx = box.cx + p.a * Math.max(120, box.w * 0.9), sy = H * (p.b + 0.08);
-    var tx = box.cx + p.j * box.w * 0.18, ty = box.bottom;
-    var c1x = sx, c1y = sy - (sy - ty) * 0.55, c2x = tx, c2y = ty + Math.min(60, (sy - ty) * 0.35);
-    var v = 1 - u;
-    return [v * v * v * sx + 3 * v * v * u * c1x + 3 * v * u * u * c2x + u * u * u * tx,
-      v * v * v * sy + 3 * v * v * u * c1y + 3 * v * u * u * c2y + u * u * u * ty];
+
+  // scene points on screen (CSS px) and the featured model's anchors, from the director's lane when it provides them
+  var tmpV = new T.Vector3();
+  function toScreen(v) {
+    if (!v) return null;
+    if (typeof stage.toScreen === 'function') return stage.toScreen(v);
+    tmpV.copy(v).project(stage.camera);
+    var W = window.innerWidth, H = window.innerHeight;
+    return { x: (tmpV.x + 1) / 2 * W, y: (1 - tmpV.y) / 2 * H, visible: tmpV.z > -1 && tmpV.z < 1 && Math.abs(tmpV.x) < 1.1 && Math.abs(tmpV.y) < 1.1 };
   }
-  function drawFlows(t) {
-    var W = flowCv.width, H = flowCv.height, h = window.innerHeight;
-    fctx.setTransform(1, 0, 0, 1, 0, 0);
-    fctx.clearRect(0, 0, W, H);
-    fctx.setTransform(flowDpr, 0, 0, flowDpr, 0, 0);
-    fctx.globalCompositeOperation = 'lighter';
-    var boxes = {};
-    live.order.forEach(function (id) { boxes[id] = tabBox(id); });
-    // shafts under the running background tabs
-    live.order.forEach(function (id) {
-      var s = live.streams[id], box = boxes[id];
-      if (!box || box.on || s.status !== 'running') return;
-      var act = clamp(recentRate(s, t) / 2, 0, 1);
-      var len = 46 + 80 * act, half = box.w * 0.16;
-      var g = fctx.createLinearGradient(0, box.bottom, 0, box.bottom + len);
-      g.addColorStop(0, hexA(s.accent, 0.07 + 0.12 * act));
-      g.addColorStop(1, hexA(s.accent, 0));
-      fctx.fillStyle = g;
-      fctx.beginPath();
-      fctx.moveTo(box.cx - half, box.bottom); fctx.lineTo(box.cx + half, box.bottom);
-      fctx.lineTo(box.cx + half * 0.25, box.bottom + len); fctx.lineTo(box.cx - half * 0.25, box.bottom + len);
-      fctx.fill();
-    });
-    packets = packets.filter(function (p) {
-      var s = live.streams[p.id], box = boxes[p.id];
-      if (!s || !box) return false;
-      var u = (t - p.t0) / p.dur;
-      if (u < 0) return true;
-      if (u >= 1) { hitTab(p.id, p.big, t); return false; }
-      if (box.on) return true;   // the stream on air shows its records in the scene itself
-      var e = 0.25 * u + 0.75 * u * u;                 // accelerates into the tab
-      var fade = clamp(u / 0.18, 0, 1);
-      var trail = p.big ? 0.22 : 0.16, N = 8;
-      var head = packetPoint(p, box, e, h), tail = packetPoint(p, box, Math.max(0, e - trail), h);
-      var gr = fctx.createLinearGradient(tail[0], tail[1], head[0], head[1]);
-      gr.addColorStop(0, hexA(s.accent, 0));
-      gr.addColorStop(1, hexA(s.accent, (p.big ? 1 : 0.85) * fade));
-      fctx.strokeStyle = gr;
-      fctx.lineWidth = p.big ? 2.6 : 1.9;
-      fctx.lineCap = 'round';
-      fctx.beginPath();
-      for (var k = 0; k <= N; k++) {
-        var q = packetPoint(p, box, Math.max(0, e - trail) + trail * k / N, h);
-        if (k) fctx.lineTo(q[0], q[1]); else fctx.moveTo(q[0], q[1]);
-      }
-      fctx.stroke();
-      fctx.fillStyle = hexA(s.accent, 0.28 * fade);
-      fctx.beginPath(); fctx.arc(head[0], head[1], p.big ? 6 : 4.2, 0, Math.PI * 2); fctx.fill();
-      fctx.fillStyle = hexA('#ffffff', 0.95 * fade);
-      fctx.beginPath(); fctx.arc(head[0], head[1], p.big ? 2.1 : 1.5, 0, Math.PI * 2); fctx.fill();
-      return true;
-    });
-    // flares where a burst lands: a bright arc that opens under the tab
-    flares = flares.filter(function (f) {
-      var s = live.streams[f.id], box = boxes[f.id];
-      if (!s || !box) return false;
-      var u = (t - f.t0) / 0.9;
-      if (u < 0) return true;
-      if (u >= 1) return false;
-      var rx = box.w * (0.25 + 0.55 * u), ry = 8 + 22 * u;
-      fctx.strokeStyle = hexA(s.accent, 0.9 * (1 - u));
-      fctx.lineWidth = 2.2 * (1 - u) + 0.6;
-      fctx.beginPath(); fctx.ellipse(box.cx, box.bottom, rx, ry, 0, 0, Math.PI); fctx.stroke();
-      var g = fctx.createRadialGradient(box.cx, box.bottom, 0, box.cx, box.bottom, rx);
-      g.addColorStop(0, hexA(s.accent, 0.35 * (1 - u))); g.addColorStop(1, hexA(s.accent, 0));
-      fctx.fillStyle = g;
-      fctx.beginPath(); fctx.ellipse(box.cx, box.bottom, rx, ry * 1.6, 0, 0, Math.PI); fctx.fill();
-      return true;
-    });
-  }
-  function hexA(hex, a) {
-    var n = parseInt(hex.slice(1), 16);
-    return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a.toFixed(3) + ')';
-  }
-  function hitTab(id, big, at) {
-    var t = tabEls[id];
-    if (!t) return;
-    if (!big && at - (t._hitAt || 0) < 0.15) return;
-    t._hitAt = at;
-    if (big && at - (t._flareAt || 0) > 0.6) { t._flareAt = at; flares.push({ id: id, t0: at, big: false }); }
-    t.classList.remove('hit');
-    void t.offsetWidth;
-    t.classList.add('hit');
-    clearTimeout(t._hit);
-    t._hit = setTimeout(function () { t.classList.remove('hit'); }, 260);
-    if (big) {
-      t.classList.remove('landed'); void t.offsetWidth; t.classList.add('landed');
-      clearTimeout(t._land);
-      t._land = setTimeout(function () { t.classList.remove('landed'); }, 1700);
+  function anchors() {
+    var m = show.model;
+    if (!m) return null;
+    if (typeof m.anchors === 'function') return m.anchors();
+    var ms = m.members || [];
+    var lens = ms.length ? m.onAxis((ms[0].axial + ms[ms.length - 1].axial) / 2) : m.frame.center.clone();
+    var image = m.image ? m.image.center.clone() : m.onAxis(m.frame.axEnd);
+    if (m.spots && m.spots.length) {
+      image = new T.Vector3();
+      m.spots.forEach(function (sp) { image.add(sp.center); });
+      image.multiplyScalar(1 / m.spots.length);
     }
+    return { lens: lens, image: image, source: null, focus: show.focusPoint ? show.focusPoint.point : null };
   }
-  function recentRate(s, t) {
-    var n = 0;
-    for (var i = s.recTimes.length - 1; i >= 0 && t - s.recTimes[i] < 2.5; i--) n++;
-    return n / 2.5;
+  // the featured stream's work point on screen: the edited element while its attempt computes, else the lens
+  function workPoint(s) {
+    var m = show.model;
+    if (!m || m.owner !== s.id) return null;
+    var a = anchors();
+    if (!a) return null;
+    var p = toScreen(s.status === 'running' && a.focus ? a.focus : a.lens);
+    return p && p.visible !== false ? p : null;
+  }
+  function imagePoint(s) {
+    var m = show.model;
+    if (!m || m.owner !== s.id) return null;
+    var a = anchors();
+    var p = a && toScreen(a.image);
+    return p && p.visible !== false ? p : null;
   }
 
-  // ================================================================================================ edges: tag + card
-  var tagEl = $('tag'), tagK = $('tag-k'), tagV = $('tag-v'), tagN = $('tag-n'), beatEl = $('beat');
-  var cardEl = $('card');
+  // the safe rect for the HOME shot: between the seats and the results, under the tabs, above the status strip
+  function safeRect() {
+    var W = window.innerWidth, H = window.innerHeight;
+    var seats = $('seats'), results = $('results'), status = $('status'), top = $('top');
+    var gap = clamp(W * 0.05, 28, 110);
+    var x0 = (seats.offsetLeft + seats.offsetWidth + gap) / W;
+    var x1 = (results.offsetLeft - gap) / W;
+    var y0 = (top.offsetTop + top.offsetHeight + clamp(H * 0.05, 16, 56)) / H;
+    var y1 = (status.offsetTop - clamp(H * 0.04, 12, 44)) / H;
+    if (x1 - x0 < 0.3) { var c = (x0 + x1) / 2; x0 = c - 0.15; x1 = c + 0.15; }
+    return { x0: +x0.toFixed(4), x1: +x1.toFixed(4), y0: +y0.toFixed(4), y1: +y1.toFixed(4) };
+  }
+  function pushSafeRect(force) {
+    var r = safeRect(), key = JSON.stringify(r);
+    show.safe = r;
+    if (!force && key === show.safeKey) return;
+    show.safeKey = key;
+    if (typeof camDir.setSafeRect === 'function') camDir.setSafeRect(r);
+  }
+  window.addEventListener('resize', function () { show.feat = null; setTimeout(function () { pushSafeRect(true); }, 60); });
 
+  // the result of a stream lands in the results column: a flight of its light from where it is (the image plane of
+  // the bench on screen, else its tab), then a faint return strand to its seat, where the result unfurls
+  function landResult(s, from) {
+    var attempt = s.attempt;
+    if (!isCurrent(s) || s.landed === attempt || s.landing === attempt) return;
+    s.landing = attempt;
+    var key = 'R:' + s.id + '#' + attempt;
+    var cols = s.rgbs && s.rgbs.length ? s.rgbs : [s.accent];
+    var ok = function () { return s.attempt === attempt && isCurrent(s); };
+    flows.flight(key, function () { return ok() ? from() : null; }, function () { return ok() ? panels.resultAnchor(s) : null; }, {
+      color: s.accent, colors: cols, strength: 0.9, n: 7, alpha: 0.2, bulge: 26, spread0: 6, spread1: 10, out: [1, 0], inn: [1, 0],
+      count: 18, dur: 3.4, cometDur: 1.3, size: 1.3, sink: true,
+      onArrive: function () {
+        if (!ok()) return;
+        s.landed = attempt; s.landedAt = now();
+        flows.flight('B:' + s.id + '#' + attempt, function () { return ok() ? panels.resultAnchor(s) : null; },
+          function () { return ok() ? panels.runAnchor(s) : null; }, {
+            color: s.accent, strength: 0.45, n: 4, alpha: 0.11, bulge: 34, spread0: 4, spread1: 3, out: [-1, 0], inn: [-1, 0],
+            count: 5, gap: 0.12, dur: 3.6, cometDur: 1.7, size: 0.9, trail: 0.12, sink: false,
+            onArrive: function () {
+              if (!ok()) return;
+              var sc = window.LivePanels.score(s.snapshot.targets);
+              panels.action(s, 'result', sc.total ? sc.met + '/' + sc.total + ' met' : words(s.snapshot.execution_outcome || 'done').toLowerCase(),
+                sc.all ? 'met' : 'unmet');
+            }
+          });
+      }
+    });
+  }
+  // the director starts its ease back to HOME: the flight leaves once the panels are mostly back in view
+  function returnHome(reason) {
+    if (reason === 'reveal') return; // an in-place reveal hands its result over when its light is done
+    var s = featured();
+    if (!s || !isCurrent(s) || s.landed === s.attempt) return;
+    show.landWanted = { id: s.id, attempt: s.attempt, at: now() };
+  }
+  function launchLanding(t, k) {
+    var w = show.landWanted;
+    if (!w) return;
+    var s = live.streams[w.id];
+    if (!s || s.attempt !== w.attempt || w.id !== show.streamId) { show.landWanted = null; return; }
+    if (k > 0.3 && t - w.at < 7) return;
+    show.landWanted = null;
+    landResult(s, function () { return imagePoint(s) || tabPoint(s.id); });
+  }
+  camDir.onReturnHome = returnHome;
+
+  // ================================================================================================ action text
   // a short human line for the edit of an attempt (the edit record's ops), with deltas against the geometry the
   // page saw before the edit (this stream's previous model or the home scene) when it has the number
   function editText(changes, before) {
@@ -559,16 +647,37 @@
     });
     return out.slice(0, 2).join(' · ') + (out.length > 2 ? ' · +' + (out.length - 2) : '');
   }
+  // the geometry an edit is measured against: this stream's own earlier bench only (never another Project's)
+  function beforeModel(s) {
+    var prev = show.prevModelFor[s.id + '#' + (s.attempt - 1)];
+    if (prev) return prev;
+    var own = null;
+    Object.keys(models).forEach(function (k) {
+      var m = models[k].model;
+      if (m.owner === s.id && (!s.snapshot || m.snapshotId !== s.snapshot.snapshot_id) && (!own || models[k].used > own.used)) own = models[k];
+    });
+    return own ? own.model : null;
+  }
+  function shortName(s) {
+    var p = String(s.projectName || '');
+    var first = p.split(/\s+/)[0];
+    var proj = p.length <= 10 ? p : (first.length <= 14 ? first : p.slice(0, 13) + '…');
+    return proj + ' ' + s.label;
+  }
 
+  // ================================================================================================ featured tag
+  // the featured stream's caption in the close-up (the pass-1 corner tag); in HOME the panels carry it
+  var tagEl = $('tag'), tagK = $('tag-k'), tagV = $('tag-v'), tagN = $('tag-n'), beatEl = $('beat');
   function updateTag(t) {
     var s = featured();
     if (!s) { tagEl.classList.remove('show'); return; }
     tagEl.style.setProperty('--accent', s.accent);
-    var k = s.label + (s.attempt > 1 ? '  ·  #' + s.attempt : '');
+    var k = s.seat.name + '  ·  ' + s.projectName + '  ·  ' + s.label + (s.attempt > 1 ? '  ·  #' + s.attempt : '');
     var v = '', n = '', edit = false;
-    var before = show.prevModelFor[s.id + '#' + (s.attempt - 1)] || (models[live.home && modelKey(null, live.home)] || {}).model;
     if (s.changes && (camDir.mode === 'edit' || (s.status === 'running' && t - (s.attemptSeenAt || 0) < 14))) {
-      v = editText(s.changes, before); edit = !!v;
+      // measured once, when the attempt started (later this stream's cache also holds the edited bench)
+      v = s.editFor === s.attempt ? s.editTxt : editText(s.changes, show.prevModelFor[s.id + '#' + (s.attempt - 1)] || null);
+      edit = !!v;
     }
     if (!v) {
       if (s.status === 'running') v = s.phase ? words(s.phase) : 'starting';
@@ -586,85 +695,13 @@
     }
     tagEl.classList.add('show');
     // the beat meter: a rhythm of arriving records, not a fraction of work
-    var bars = beatEl.children, act = show.activity;
-    for (var i = 0; i < bars.length; i++) {
-      var h = s.status === 'running' ? 3 + act * 10 * (0.5 + 0.5 * Math.abs(Math.sin(t * (5 + i * 1.7) + i))) : 3;
-      bars[i].style.height = h.toFixed(1) + 'px';
+    if (show.k > 0.05) {
+      var bars = beatEl.children, act = show.activity;
+      for (var i = 0; i < bars.length; i++) {
+        var h = s.status === 'running' ? 3 + act * 10 * (0.5 + 0.5 * Math.abs(Math.sin(t * (5 + i * 1.7) + i))) : 3;
+        bars[i].style.height = h.toFixed(1) + 'px';
+      }
     }
-  }
-
-  function updateCard(t) {
-    var s = featured();
-    var vis = resultVisible() && camDir.revealHead !== null && camDir.revealHead >= 1;
-    var mode = vis ? (camDir.mode === 'settled' && t - (show.settledAt || t) > 8 ? 'compact' : 'full') : '';
-    if (camDir.mode !== 'settled') show.settledAt = null; else if (!show.settledAt) show.settledAt = t;
-    var key = mode + '|' + (s ? s.id + '#' + s.attempt + '|' + (s.snapshot && s.snapshot.snapshot_id) : '');
-    if (key === show.cardMode) return;
-    show.cardMode = key;
-    if (!mode) { cardEl.classList.remove('show'); return; }
-    cardEl.innerHTML = '';
-    cardEl.style.setProperty('--accent', s.accent);
-    var snap = s.snapshot, targets = snap.targets || [];
-    var met = targets.filter(function (x) { return x.assessment === 'MET'; }).length;
-    var head = el('div', 'head');
-    head.appendChild(el('span', null, s.label + (s.attempt > 1 ? ' · #' + s.attempt : '')));
-    var verdict = targets.length ? met + '/' + targets.length + ' met' : (snap.execution_outcome ? words(snap.execution_outcome).toLowerCase() : '');
-    head.appendChild(el('span', 'verdict' + (targets.length && met < targets.length ? ' unmet' : ''), verdict));
-    cardEl.appendChild(head);
-    var rows = el('div', 'rows');
-    targets.forEach(function (x) {
-      rows.appendChild(el('span', 'id', words(x.id)));
-      var f = fmtValue(x.value, x.unit);
-      var val = el('span', 'val', f.v);
-      val.appendChild(el('small', null, f.u + (x.bounds && typeof x.bounds.maximum === 'number' ? '  ≤ ' + fmtValue(x.bounds.maximum, x.unit).v : '')));
-      rows.appendChild(val);
-      var cls = x.assessment === 'MET' ? 'chip' : x.assessment === 'UNMET' ? 'chip unmet' : 'chip other';
-      rows.appendChild(el('span', cls, x.assessment || '—'));
-    });
-    cardEl.appendChild(rows);
-    var spots = show.model && show.model.spots;
-    if (spots && spots.length) cardEl.appendChild(spotPlots(spots));
-    cardEl.classList.toggle('compact', mode === 'compact');
-    cardEl.classList.add('show');
-  }
-
-  // measured spot plots: each field's ray end points on the image plane around their centroid, one common scale
-  function spotPlots(spots) {
-    var wrap = el('div', 'plots');
-    var ax = show.model.frame.side, ay = show.model.frame.lift;
-    var spread = 0;
-    var rel = spots.map(function (sp) {
-      var c = new T.Vector3();
-      sp.points.forEach(function (p) { c.add(p); });
-      c.multiplyScalar(1 / sp.points.length);
-      return sp.points.map(function (p) {
-        var d = p.clone().sub(c), x = d.dot(ax), y = d.dot(ay);
-        spread = Math.max(spread, Math.abs(x), Math.abs(y));
-        return [x, y];
-      });
-    });
-    var nice = [0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5];
-    var half = nice.filter(function (v) { return v >= spread * 1.25; })[0] || spread * 1.25 || 0.001;
-    spots.slice(0, 4).forEach(function (sp, i) {
-      var cv = el('canvas');
-      var px = 64 * Math.min(window.devicePixelRatio || 1, 2);
-      cv.width = px; cv.height = px;
-      var g = cv.getContext('2d');
-      var k = px / 2 / half * 0.82;
-      g.strokeStyle = 'rgba(150,200,235,0.14)'; g.lineWidth = 1;
-      g.beginPath(); g.arc(px / 2, px / 2, half * k, 0, Math.PI * 2); g.stroke();
-      g.beginPath(); g.moveTo(px / 2, 6); g.lineTo(px / 2, px - 6); g.moveTo(6, px / 2); g.lineTo(px - 6, px / 2); g.stroke();
-      var col = sp.rgb.map(function (c) { return Math.round(clamp(c * 0.85 + 0.12, 0, 1) * 255); });
-      g.fillStyle = 'rgba(' + col.join(',') + ',0.95)';
-      g.shadowColor = 'rgba(' + col.join(',') + ',0.9)'; g.shadowBlur = 4 * px / 64;
-      rel[i].forEach(function (p) {
-        g.beginPath(); g.arc(px / 2 + p[0] * k, px / 2 - p[1] * k, 1.6 * px / 64, 0, Math.PI * 2); g.fill();
-      });
-      wrap.appendChild(cv);
-    });
-    var sc = fmtValue(half, 'mm');
-    wrap.appendChild(el('span', 'scale', '○ ' + sc.v + ' ' + sc.u));
-    return wrap;
   }
 
   // ================================================================================================ events -> show
@@ -675,33 +712,103 @@
     if (kind === 'start') {
       // keep the model this stream showed in its previous attempt for edit deltas
       if (show.model && show.model.owner === data.id) show.prevModelFor[data.id + '#' + (data.attempt - 1)] = show.model;
-      selector.event('start', data.id, t, data.attempt);
+      var s0 = data;
+      var verb = s0.changes && s0.changes.ops && s0.changes.ops.length ? 'edit' : 'run';
+      selector.event('start', data.id, t, data.attempt, verb === 'edit');
+      var txt = verb === 'edit' ? editText(s0.changes, beforeModel(s0)) : '';
+      s0.editTxt = txt; s0.editFor = s0.attempt;
+      panels.action(s0, verb, txt || shortName(s0), verb);
+      panels.tick(s0, 'dispatch', t);
+      s0.pend += 6;
+      flows.cancel('R:' + s0.id + '#'); flows.cancel('B:' + s0.id + '#');
       tick(true);
       return;
     }
     if (kind === 'progress') {
       var s = data.s;
+      panels.record(s, t);
       if (s.id === show.streamId) {
         stage.addPulse();
         if (show.model) show.model.spawnComets(data.phaseChanged ? 8 : 2 + Math.round(show.activity * 2));
         camDir.onBeat();
         if (data.phaseChanged) show.sweepAt = t;
       }
-      if (data.phaseChanged) burst(s.id, 'phase');
-      else { spawnPacket(s.id, 'rec'); if (Math.random() < 0.5) spawnPacket(s.id, 'rec', 0.12); }
+      s.pend = Math.min(s.pend + (data.phaseChanged ? 3 : 1), 14);
       return;
     }
     if (kind === 'result') {
       selector.event('result', data.id, t, data.attempt);
-      burst(data.id, 'result');
+      panels.tick(data, 'result', t, window.LivePanels.score(data.snapshot.targets).all);
+      // a background stream's result flies from its tab now; the featured one waits for the return to HOME
+      if (data.id !== show.streamId) landResult(data, function () { return tabPoint(data.id); });
       tick(true);
       return;
     }
-    if (kind === 'end' || kind === 'snapshot' || kind === 'home' || kind === 'resync') tick(true);
+    if (kind === 'end') {
+      if (data.status === 'failed' || data.status === 'cancelled') panels.action(data, data.status === 'failed' ? 'fail' : 'stop', shortName(data), 'bad');
+      tick(true);
+      return;
+    }
+    if (kind === 'snapshot' || kind === 'home' || kind === 'resync') tick(true);
+  });
+  live.listeners.push(function (kind) {
+    if (kind === 'start' || kind === 'end' || kind === 'snapshot' || kind === 'resync') panels.refresh(now());
   });
 
+  // the flows of this frame: each running stream's strands from its seat to its work (the lens on air, else its tab);
+  // comets only for records that arrived
+  function declareFlows(t, k) {
+    var fid = show.streamId;
+    live.order.forEach(function (id) {
+      var s = live.streams[id];
+      var a = panels.runAnchor(s);
+      if (!a) return;
+      var key = null;
+      if (id === fid) {
+        var p = workPoint(s);
+        if (p) {
+          key = 'L:' + id + '#' + s.attempt;
+          var act = s.status === 'running' ? 0.4 + 0.6 * show.activity : 0.16;
+          flows.link(key, a, p, { color: s.accent, strength: act * Math.pow(1 - k, 1.6), n: 12, alpha: 0.42, bulge: 30, spread0: 26,
+            spread1: 10, out: [1, 0], inn: [1, 0], width: 0.8, sinkR: 6 });
+        }
+      } else if (s.status === 'running') {
+        var tp = tabPoint(id);
+        if (tp) {
+          key = 'T:' + id + '#' + s.attempt;
+          flows.link(key, a, tp, { color: s.accent, strength: 0.6 * (1 - 0.7 * k), n: 4, alpha: 0.13, bulge: 14, spread0: 2,
+            spread1: 6, out: [1, 0], inn: [0, -1], k1: 0.5, k2: 0.55, width: 0.7, glow: false, sink: false });
+        }
+      }
+      if (key && s.pend > 0) {
+        var big = id === fid;
+        flows.pulse(key, Math.min(s.pend, big ? 4 : 2), { dur: big ? 1.35 : 1.6, size: big ? 1.05 : 0.8, gap: 0.09, trail: big ? 0.16 : 0.12 });
+        s.pend = 0;
+      } else if (!key) s.pend = 0;
+    });
+  }
+
+  // a featured result still waiting to land: the director's return to HOME carries it; failing that, its own clock
+  function pendingLanding(t) {
+    var s = featured();
+    if (s && isCurrent(s) && s.landed !== s.attempt && s.landing !== s.attempt) {
+      var mode = camDir.mode;
+      if (!hasLayoutApi && show.prevMode === 'reveal-hold' && mode === 'settled') returnHome();
+      else if (t - (s.resultAt || t) > 32 && !show.landWanted) returnHome();
+    }
+    show.prevMode = camDir.mode;
+    // a result that lands while another stream is on air (e.g. after a switch away) flies from its tab
+    live.order.forEach(function (id) {
+      var x = live.streams[id];
+      if (id !== show.streamId && isCurrent(x) && x.landed !== x.attempt && x.landing !== x.attempt) {
+        landResult(x, function () { return tabPoint(x.id); });
+      }
+    });
+  }
+
   // ================================================================================================ frame loop
-  var last = now(), frameTimes = [], qualityAt = 0, raf = 0, ticker = 0;
+  var appEl = $('live-app');
+  var last = now(), frameTimes = [], qualityAt = 0, raf = 0, ticker = 0, safeAt = 0;
   var fixedQuality = /[?&]quality=fixed/.test(location.search);
   function frame() {
     raf = 0;
@@ -711,6 +818,12 @@
     frameTimes.push(t - last);
     last = t;
     if (t - ticker > 0.5) { ticker = t; tick(false); }
+    // this frame's layout reads first (the panels, the tabs), then the writes
+    var tabList = [tabsNav];
+    for (var tid in tabEls) tabList.push(tabEls[tid]);
+    panels.beginFrame(tabList);
+    keepTabInView(t);
+    if (t - safeAt > 1) { safeAt = t; pushSafeRect(false); hasLayoutApi = typeof camDir.layoutK === 'number'; }
     var s = featured();
     // rhythm: progress records drive activity (pulse rate and brightness), never a percentage
     var rate = s && s.status === 'running' ? recentRate(s, t) : 0;
@@ -729,6 +842,16 @@
       controls.update();
       camDir.observe(cam.position, controls.target, cam.fov);
     }
+    // layout: the panels recede as the director moves into a close-up
+    fallbackLayout(dt);
+    // while the stage is held dark (the featured bench is loading) the operations view stays up
+    show.holdK = approach(show.holdK || 0, show.ownBench === false ? 1 : 0, 3, dt);
+    var k = clamp(layoutK() || 0, 0, 1) * (1 - show.holdK);
+    if (Math.abs(k - show.k) > 0.002 || (k !== show.k && (k === 0 || k === 1))) {
+      show.k = k;
+      appEl.style.setProperty('--k', k.toFixed(3));
+    }
+    holdStage();
     // light
     var m = show.model;
     if (m) {
@@ -758,16 +881,37 @@
       if (!fp) stage.U.uFocusR.value = f.radius;
     }
     stage.render(t, dt);
-    drawFlows(t);
+    panels.update(t, k);
+    tabGlow(t);
+    pendingLanding(t);
+    launchLanding(t, k);
+    declareFlows(t, k);
+    flows.k = k;
+    flows.draw(t, dt, 1);
     updateTag(t);
-    updateCard(t);
     adapt(t);
+  }
+  // a background tab's receiver brightens as its records arrive (after their comets' flight)
+  function tabGlow(t) {
+    live.order.forEach(function (id) {
+      var s = live.streams[id], tb = tabEls[id];
+      if (!tb) return;
+      var since = t - (s.hitAt || -9) - 1.3;
+      var g = id !== show.streamId && s.status === 'running' && since > 0 ? clamp(1 - since / 0.6, 0, 1) : 0;
+      if (Math.abs((tb._glow || 0) - g) > 0.03) { tb._glow = g; tb.style.setProperty('--hit', g.toFixed(2)); }
+    });
+  }
+  function recentRate(s, t) {
+    var n = 0;
+    for (var i = s.recTimes.length - 1; i >= 0 && t - s.recTimes[i] < 2.5; i--) n++;
+    return n / 2.5;
   }
   // adaptive quality: drop the pixel ratio when frames are slow, recover when fast
   function adapt(t) {
     if (frameTimes.length < 60) return;
     var avg = frameTimes.reduce(function (a, b) { return a + b; }, 0) / frameTimes.length;
     frameTimes = [];
+    show.frameMs = avg * 1000;
     if (fixedQuality || t - qualityAt < 4) return;
     if (avg > 0.034 && stage.quality > 0.55) { stage.setQuality(Math.max(0.55, stage.quality * 0.8)); qualityAt = t; }
     else if (avg < 0.018 && stage.quality < 1) { stage.setQuality(Math.min(1, stage.quality * 1.15)); qualityAt = t; }
@@ -788,7 +932,11 @@
     }
   });
 
-  window.__live = { live: live, show: show, director: camDir, selector: selector, stage: stage };
+  window.__live = {
+    live: live, show: show, director: camDir, selector: selector, stage: stage, panels: panels, flows: flows,
+    layoutK: function () { return show.k; }, safeRect: function () { return show.safe; }
+  };
+  pushSafeRect(true);
   connect();
   raf = requestAnimationFrame(frame);
 })();

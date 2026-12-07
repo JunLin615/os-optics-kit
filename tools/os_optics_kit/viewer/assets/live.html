@@ -10,10 +10,17 @@
 <div id="live-app">
   <div id="stage" class="stage"></div>
   <div class="vignette"></div>
+  <div id="curtain" class="curtain"></div>
+  <aside id="seats" class="seats" aria-label="Seats"></aside>
+  <aside id="results" class="results" aria-label="Results"></aside>
+  <footer id="status" class="status">
+    <canvas id="trace" class="trace"></canvas>
+    <div id="nums" class="nums"></div>
+  </footer>
   <canvas id="flows" class="flows"></canvas>
-  <header class="strip">
-    <nav id="tabs" class="tabs" aria-label="Streams"></nav>
-    <div class="strip-end">
+  <header id="top" class="top">
+    <nav id="tabs" class="tabs" aria-label="Workstreams"><div id="tabs-track" class="tabs-track" role="tablist"></div></nav>
+    <div class="top-end">
       <button id="auto" class="auto on" type="button" title="Automatic stream selection">AUTO</button>
       <span class="onair" id="onair"><i></i>LIVE</span>
     </div>
@@ -22,12 +29,12 @@
     <div class="tag-k" id="tag-k"></div>
     <div class="tag-v"><span class="beat" id="beat"><i></i><i></i><i></i><i></i></span><span id="tag-v"></span><span class="tag-n" id="tag-n"></span></div>
   </div>
-  <aside id="card" class="card"></aside>
-  <div id="curtain" class="curtain"></div>
 </div>
 <script src="/assets/three.bundle.js"></script>
 <script src="/assets/live-scene.js"></script>
 <script src="/assets/live-director.js"></script>
+<script src="/assets/live-panels.js"></script>
+<script src="/assets/live-flows.js"></script>
 <script src="/assets/live.js"></script>
 </body>
 </html>

@@ -30,8 +30,8 @@ os-optics-kit view PATH [--host 127.0.0.1] [--port 0]
 
 `PATH` is a native Project JSON file or a saved run directory. `--host` accepts loopback addresses only (`127.0.0.1`, `localhost`, `::1`). A Project with no `--run` opens in geometry-preview mode (uncomputed, never presented as a computed result); `--evaluate` performs one local run in a temporary directory without editing `PATH` or auto-rerunning on subsequent edits.
 
-`--live` opens a broadcast for a person to watch: one directed 3D scene and a tab per run started with
-`os-optics-kit live run` (`tools/live.md`) on the same channel (default: the Project's folder). The audit page
+`--live` opens a broadcast for a person to watch: one directed 3D scene and a tab per workstream (`--stream-id`) of
+`os-optics-kit live run` (`tools/live.md`) on the same channel (default: one per Project folder in the user's cache). The audit page
 above moves to `/audit` (`/audit?stream=ID` for one run). Nothing on the page is meant for an agent to read; use
 `summary RUN` for results.
 

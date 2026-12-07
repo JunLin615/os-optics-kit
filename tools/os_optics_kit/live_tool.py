@@ -17,10 +17,11 @@ a hash of the Project's folder), so ``live run DIR/a.json`` and ``view DIR/b.jso
 each run of a stream is a new attempt. A Project written by ``os-optics-kit edit`` carries its edit
 (``NAME.changes.json``) into the stream. ``--agent`` names the seat that started the run (default: the
 OS_OPTICS_KIT_LIVE_AGENT environment variable), so the broadcast shows who works on what; ``--project-name`` groups
-variants of one design (default: the Project's folder for project.json, else its file name).
+variants of one design (default: the Project's folder for project.json, else its file name). Names given take 1 to 48
+printable characters; default names are shortened to fit.
 
 Exit codes: the run's (0-3 and 130 as ``os-optics project run``); 4 refused input (missing Project, invalid stream
-id, --out-dir and the channel nested, missing Engine), as a JSON error on stderr.
+id or name, --out-dir and the channel nested, missing Engine), as a JSON error on stderr.
 """
 
 from __future__ import annotations

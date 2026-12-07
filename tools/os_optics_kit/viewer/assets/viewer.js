@@ -1907,6 +1907,15 @@
   el("btn-lang-en").addEventListener("click", function () { setLang("en"); });
   el("btn-lang-zh").addEventListener("click", function () { setLang("zh"); });
 
+  // The audit page of a live broadcast: Esc goes back to the broadcast (outside full screen, where Esc leaves it).
+  if (window.location.pathname === "/audit") {
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !document.fullscreenElement && !event.defaultPrevented) {
+        window.location.assign("/");
+      }
+    });
+  }
+
   applyStaticLabels();
   fetchSnapshot();
   connectEvents();

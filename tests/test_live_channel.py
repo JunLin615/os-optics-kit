@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import signal
 import subprocess
@@ -353,6 +354,20 @@ class LiveRunTests(unittest.TestCase):
                         capture.run_stream(project, tmp / "run-x", channel=channel, stream_id="x", **bad)
                     self.assertEqual(caught.exception.code, "NAME_INVALID")
             self.assertFalse((channel / "streams" / "x").exists())
+            # Defaults are made to fit, never refused: a long folder name, an odd character, a blank seat variable.
+            long_dir = tmp / ("lens-" + "x" * 60)
+            long_dir.mkdir()
+            shutil.copy(project, long_dir / "project.json")
+            with mock.patch.dict(os.environ, {**env, capture.AGENT_ENV: "  "}), \
+                    mock.patch("os_optics_kit.live.capture.require_engine"):
+                capture.run_stream(long_dir / "project.json", tmp / "run-long", channel=channel, stream_id="long",
+                                   stdout=io.StringIO(), stderr=io.StringIO())
+            doc = json.loads((channel / "streams" / "long" / "stream.json").read_text(encoding="utf-8"))
+            self.assertIsNone(doc["agent"])
+            self.assertEqual(len(doc["project_name"]), capture.NAME_MAX)
+            self.assertTrue(doc["project_name"].startswith("lens-xxx") and doc["project_name"].endswith("\u2026"))
+            self.assertEqual(capture.fitted_name("a\u200db\tc"), "a b c")
+            self.assertEqual(capture.fitted_name("\x00"), "Project")
 
     def test_run_stream_in_process(self):
         with TempDir() as tmp:

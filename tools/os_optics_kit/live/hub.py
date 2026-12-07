@@ -171,6 +171,8 @@ class _Stream:
         return {
             "attempt": self.attempt,
             "label": self.doc.get("label"),
+            "agent": self.doc.get("agent"),
+            "project_name": self.doc.get("project_name"),
             "changes": self.doc.get("changes"),
             "finished_at": (self.end or {}).get("finished_at"),
             "requirement_outcome": summary.get("requirement_outcome"),

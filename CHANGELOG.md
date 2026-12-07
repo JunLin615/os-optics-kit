@@ -13,8 +13,12 @@ that are not in a release yet come first, under "Unreleased".
   tab per concurrent run (click to hold, AUTO to resume). The audit page stays at `/audit` (`/audit?stream=ID`, key
   `A`). `os-optics-kit live run P.json --out-dir RUN` is `os-optics project run --progress json` with the progress
   records copied to a live channel outside the run directory; its output, run directory and exit code are the
-  Engine's. `os-optics-kit live demo` copies the Sonnar case, runs edited variants concurrently and opens the
-  broadcast. Without `--live` and `live`, nothing runs differently. Guide: `docs/en/viewer.md` ("Live broadcast");
+  Engine's; `--agent` (or `OS_OPTICS_KIT_LIVE_AGENT`) names the seat that runs it and `--project-name` the design.
+  The page shows seats on the left, the featured bench in the centre with close-ups and returns to a wide operations
+  shot, results with the run's own spot diagrams and earlier attempts on the right, and a status strip.
+  `os-optics-kit live demo` runs five lens cases of the kit at once by seats A1-A3 (the Sonnar as three wavelength
+  lines, the MWIR imager, the aspheric lens, a focus sweep and a zoom series) and opens the broadcast. Without
+  `--live` and `live`, nothing runs differently. Guide: `docs/en/viewer.md` ("Live broadcast");
   skill pages `tools/live.md` and `tools/view.md`.
 - `os-optics-kit dfx` screens a Project for manufacture, assembly and test (DFM, DFA, DFT) against a capability
   profile (#81). It is opt-in and read-only: nothing else in the kit runs it. `dfx check SOURCE` (a Project, a saved
