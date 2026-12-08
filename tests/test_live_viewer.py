@@ -20,13 +20,14 @@ import unittest
 
 from os_optics_kit.live import registry
 from os_optics_kit.live.channel import ChannelWriter, atomic_write_json, file_identity
-from os_optics_kit.live.hub import LiveHub
+from os_optics_kit.live.hub import LiveHub, run_binding
 from os_optics_kit.study.store import process_state
 from os_optics_kit.viewer import LocalViewerServer, ViewerSession, resolve_target
 from tests.test_viewer import _http_get_bytes, _http_get_status_json, _SSEClient
 from tests.workflow_fixtures import KIT, ROOT, TempDir, quiet_environment, requires_engine
 
 FAST_PROJECT = ROOT / "cases" / "three-group-zoom" / "project.json"  # about 1.3 s per run
+LASER_PROJECT = ROOT / "cases" / "ideal-lens-focus" / "project.json"  # one 532 nm beam
 LATENCY_LIMIT_S = 1.0
 STATE_SCHEMA = "os-optics-kit.live.state"
 CASE_KEYS = {"case_key", "case_id", "legacy", "archived", "title", "created_at", "created_t", "order", "agents",
@@ -115,16 +116,18 @@ class _Case:
 
     def attempt(self, n: int, version_id: str | None, *, project: Path | None, run_dir: Path, host: str = "elsewhere",
                 wrapper_pid: int | None = None, started_t: float | None = None, agent: str | None = None,
-                namespace: str | None = None) -> Path:
-        """``namespace``: the process namespace its wrapper ran in (default: this process's, as ``live run``)."""
+                namespace: str | None = None, project_bytes: bytes | None = None) -> Path:
+        """``namespace``: the process namespace its wrapper ran in (default: this process's, as ``live run``);
+        ``project_bytes``: the bytes it registered (default: the Project file's)."""
         t = time.time() if started_t is None else started_t
-        data = project.read_bytes() if project is not None else b""
+        data = project_bytes if project_bytes is not None else project.read_bytes() if project is not None else b""
         events = self.folder / "attempts" / f"events-{n}.jsonl"
         atomic_write_json(self.folder / "attempts" / f"{n}.json", {
             "schema": "os-optics-kit.live.attempt", "schema_version": 1, "case_id": self.case_id, "attempt": n,
             "version_id": version_id, "label": None, "agent": agent,
             "project": project.as_posix() if project is not None else None,
-            "project_sha256": hashlib.sha256(data).hexdigest(), "document_sha256": None,
+            "project_sha256": hashlib.sha256(data).hexdigest(), "document_sha256": registry.document_digest(data),
+            "engine_project": project.as_posix() if project is not None else None,
             "run_dir": run_dir.as_posix(), "started_at": _iso(t), "started_t": t, "pid": None,
             "wrapper_pid": wrapper_pid, "host": host,
             "process_namespace": registry.process_namespace() if namespace is None else namespace,
@@ -136,12 +139,65 @@ class _Case:
     def beat(self, n: int) -> None:
         atomic_write_json(self.folder / "attempts" / f"beat-{n}.json", {"t": time.time(), "wrapper_pid": 1})
 
-    def end(self, n: int, version_id: str | None, run_dir: Path, *, exit_code: int = 0, events: int = 0) -> None:
+    def end(self, n: int, version_id: str | None, run_dir: Path, *, exit_code: int = 0, events: int = 0,
+            recorded: bool = False, binding: dict | None = None) -> None:
+        """``recorded``: the end names the manifest the run directory holds now, with ``run_project_sha256`` and
+        ``input_binding`` against this attempt's registered Project ("exact": the run's project.json holds its bytes
+        or, canonically formatted by the Engine, its document); ``binding`` overrides those two fields (``{}``: an
+        earlier wrapper's end without them)."""
         t = time.time()
+        manifest = file_identity(run_dir / "manifest.json") if recorded else None
+        if manifest is not None:
+            registered = json.loads((self.folder / "attempts" / f"{n}.json").read_text(encoding="utf-8"))
+            data = (run_dir / "project.json").read_bytes()
+            exact = (hashlib.sha256(data).hexdigest() == registered["project_sha256"]
+                     or registry.document_digest(data) == registered["document_sha256"])
+            fields: dict = {"run_project_sha256": hashlib.sha256(data).hexdigest(),
+                            "input_binding": "exact" if exact else "changed"}
+        else:
+            fields = {"run_project_sha256": None, "input_binding": None}
+        if binding is not None:
+            fields = binding
         atomic_write_json(self.folder / "attempts" / f"end-{n}.json", {
             "schema": "os-optics-kit.live.end", "schema_version": 1, "case_id": self.case_id,
             "version_id": version_id, "attempt": n, "exit_code": exit_code, "finished_at": _iso(t), "finished_t": t,
-            "run_dir": run_dir.as_posix(), "execution_outcome": None, "run_manifest": None, "events": events})
+            "run_dir": run_dir.as_posix(), "execution_outcome": None, "run_manifest": manifest, "events": events,
+            **fields})
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _engine_run(project: Path, run_dir: Path) -> None:
+    """A real Engine run (``os-optics project run``: the run's project.json holds the file's exact bytes)."""
+    done = subprocess.run([sys.executable, "-m", "os_optics", "project", "run", str(project), "--out-dir",
+                           str(run_dir)], capture_output=True, text=True, timeout=300)
+    assert done.returncode in (0, 1, 2, 3), done.stderr
+
+
+def _pair(tmp: Path) -> tuple[Path, Path]:
+    """The reviewer's two revisions: a 532 nm Project and the same Project at 633 nm."""
+    p532 = tmp / "p532.json"
+    p532.write_bytes(LASER_PROJECT.read_bytes())
+    document = json.loads(LASER_PROJECT.read_text(encoding="utf-8"))
+
+    def retune(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "wavelength_nm" and value == 532.0:
+                    node[key] = 633.0
+                else:
+                    retune(value)
+        elif isinstance(node, list):
+            for item in node:
+                retune(item)
+
+    retune(document)
+    p633 = tmp / "p633.json"
+    p633.write_text(json.dumps(document, indent=2), encoding="utf-8")
+    assert b"633" in p633.read_bytes() and p532.read_bytes() != p633.read_bytes()
+    return p532, p633
 
 
 def _append(path: Path, *lines: bytes) -> None:
@@ -625,6 +681,302 @@ class LiveViewerTests(unittest.TestCase):
             time.sleep(1.0)
             attempts = _attempts(self._state(again), "zoom")
             self.assertEqual((attempts[1]["result_state"], attempts[2]["result_state"]), ("replaced", "none"))
+
+    def _preview_of(self, server: LocalViewerServer, path: str, copy: Path) -> dict:
+        """The envelope of ``path``: a geometry preview of the version copy ``copy``, never a run."""
+        envelope = self._envelope(server, path)
+        source = envelope["snapshot"]["source"]
+        self.assertEqual((envelope["snapshot"]["result_mode"], source["input_path"], source["run_dir"]),
+                         ("geometry_preview", copy.as_posix(), None), path)
+        return envelope
+
+    def test_a_run_of_other_project_content_is_never_the_versions_result(self):
+        """The review's case: an attempt of v1 (the 532 nm bytes) whose run directory holds a real run of the 633 nm
+        revision. Whatever its end record says (nothing, a wrong "exact", "changed"), the run is other-input: never
+        verified, never a run session or snapshot, never what the case shows; its routes serve v1's preview."""
+        with TempDir() as tmp:
+            channel = tmp / "channel"
+            p532, p633 = _pair(tmp)
+            run633, run532, good = tmp / "run633", tmp / "run532", tmp / "good"
+            _engine_run(p633, run633)
+            _engine_run(p532, run532)
+            _engine_run(p532, good)
+            sha532 = _sha256(p532)
+            self.assertEqual((_sha256(run532 / "project.json"), _sha256(good / "project.json")), (sha532, sha532))
+            self.assertNotEqual(_sha256(run633 / "project.json"), sha532)
+            case = _Case(channel, "r")
+            case.version("v1", 1, p532.read_bytes())
+            copy = case.folder / "versions" / "v1.project.json"
+            # 1 failed before running; 2-4 name the 633 nm run (an earlier wrapper's end without the binding
+            # fields, a lying "exact", the truthful "changed"); 5 names a run of its own bytes, but its end says the
+            # Engine read other content, whose bytes the directory no longer holds ("changed" alone decides).
+            runs = {1: tmp / "none", 2: run633, 3: run633, 4: run633, 5: run532}
+            ends = {2: {}, 3: {"run_project_sha256": sha532, "input_binding": "exact"},
+                    4: {"run_project_sha256": _sha256(run633 / "project.json"), "input_binding": "changed"},
+                    5: {"run_project_sha256": _sha256(run633 / "project.json"), "input_binding": "changed"}}
+            for n, run_dir in runs.items():
+                case.attempt(n, "v1", project=p532, run_dir=run_dir)
+                case.beat(n)
+
+            server = self._server(channel)
+            live = _Live(self._sse(server))
+            live.until(lambda m: m["kind"] == "attempt" and m["attempt"] == 5)
+            case.end(1, "v1", runs[1], exit_code=4)
+            for n in (2, 3, 4, 5):
+                case.end(n, "v1", runs[n], recorded=True, binding=ends[n])
+            for n in (2, 3, 4, 5):
+                live.until(lambda m, n=n: m["kind"] == "attempt" and m["attempt"] == n
+                           and m["data"]["result_state"] == "other-input")
+            time.sleep(2.0)  # the background verifier and the liveness pass had their turns
+
+            def never_a_result(srv: LocalViewerServer, seen: list[dict], shows: int = 1) -> None:
+                attempts = _attempts(self._state(srv), "r")
+                self.assertEqual([attempts[n]["result_state"] for n in (1, 2, 3, 4, 5)],
+                                 ["none", "other-input", "other-input", "other-input", "other-input"])
+                self.assertFalse(any((attempts[n]["snapshot"] or {}).get("is_current_result") for n in range(1, 6)))
+                self.assertFalse(any(m["kind"] == "attempt" and m["attempt"] in (2, 3, 4, 5)
+                                     and m["data"]["result_state"] in ("pending", "verified") for m in seen))
+                self.assertFalse(any(m["kind"] == "snapshot" and m["attempt"] in (2, 3, 4, 5)
+                                     and m["snapshot"]["is_current_result"] for m in seen))
+                # Its routes serve v1's preview (pinned on request), never the run of the other content.
+                for n in (2, 3, 4, 5):
+                    for path in (f"api/live/cases/r/attempts/{n}/snapshot", f"api/snapshot?stream=r/{n}"):
+                        envelope = self._preview_of(srv, path, copy)
+                        self.assertNotIn(runs[n].as_posix(), json.dumps(envelope))
+                    snap_id = self._envelope(srv, f"api/live/cases/r/attempts/{n}/snapshot")["snapshot"]["snapshot_id"]
+                    status, scene, _ = _http_get_status_json(
+                        f"{srv.url}api/live/cases/r/attempts/{n}/scene?snapshot_id={snap_id}")
+                    self.assertEqual(status, 200)
+                    self.assertTrue(scene["parts"])
+                    self.assertEqual(_http_get_bytes(f"{srv.url}audit?stream=r/{n}")[0], 200)
+                hub = srv.live_hub
+                assert hub is not None
+                self.assertFalse([s.spec.run_dir for s in hub.sessions()
+                                  if s.spec.run_dir is not None and s.spec.run_dir.name in ("run633", "run532")])
+                # The case shows its newest result, else its newest attempt that is not a run of other content.
+                self.assertEqual(hub.resolve("r"), ("r", shows))
+
+            never_a_result(server, [m for _t, m in live.seen])
+            self._preview_of(server, "api/snapshot?stream=r", copy)
+            # A restarted viewer reads the same ends the same way.
+            server.close()
+            again = self._server(channel)
+            live = _Live(self._sse(again))
+            never_a_result(again, [])
+
+            # (b) A run bound to its bytes is still verified, and becomes what the case shows.
+            case.attempt(6, "v1", project=p532, run_dir=good)
+            case.end(6, "v1", good, recorded=True)
+            self._wait_state(again, lambda s: _attempts(s, "r").get(6, {}).get("result_state") == "verified")
+            self.assertEqual(self._run_dir_of(again, "api/snapshot?stream=r"), good.resolve())
+            never_a_result(again, [m for _t, m in live.seen], shows=6)
+
+            # Its project.json rewritten in place (the manifest unchanged): bound again, now other content.
+            (good / "project.json").write_bytes(p633.read_bytes())
+            gone = live.until(lambda m: m["kind"] == "attempt" and m["attempt"] == 6
+                              and m["data"]["result_state"] == "other-input", timeout=10)
+            self.assertFalse(gone["data"]["snapshot"]["is_current_result"])
+            self.assertNotIn("spots", gone["data"]["snapshot"])
+            self._preview_of(again, "api/live/cases/r/attempts/6/snapshot", copy)
+            self.assertEqual(again.live_hub.resolve("r") if again.live_hub else None, ("r", 1))
+
+    def test_two_attempts_sharing_a_run_directory(self):
+        """Sequential reuse of one out-dir: the earlier result is replaced, the later verified. Two revisions racing
+        on one out-dir, the earlier's end naming the later's manifest: the earlier is other-input, not verified."""
+        with TempDir() as tmp:
+            channel = tmp / "channel"
+            p532, p633 = _pair(tmp)
+            case = _Case(channel, "s")
+            case.version("v1", 1, p532.read_bytes())
+            case.version("v2", 2, p633.read_bytes(), parent="v1")
+            server = self._server(channel)
+            live = _Live(self._sse(server))
+
+            shared = tmp / "shared"
+            case.attempt(1, "v1", project=p532, run_dir=shared)
+            _engine_run(p532, shared)
+            case.end(1, "v1", shared, recorded=True)
+            live.until(lambda m: m["kind"] == "attempt" and m["attempt"] == 1
+                       and m["data"]["result_state"] == "verified", timeout=60)
+            case.attempt(2, "v2", project=p633, run_dir=shared)
+            _engine_run(p633, shared)
+            case.end(2, "v2", shared, recorded=True)
+            live.until(lambda m: m["kind"] == "attempt" and m["attempt"] == 1
+                       and m["data"]["result_state"] == "replaced", timeout=10)
+            live.until(lambda m: m["kind"] == "attempt" and m["attempt"] == 2
+                       and m["data"]["result_state"] == "verified", timeout=60)
+
+            race = tmp / "race"
+            case.attempt(3, "v1", project=p532, run_dir=race)
+            case.attempt(4, "v2", project=p633, run_dir=race)
+            _engine_run(p532, race)
+            _engine_run(p633, race)  # the later run overwrote the directory before the earlier's wrapper looked
+            case.end(3, "v1", race, recorded=True, binding={})  # an end without the binding fields
+            case.end(4, "v2", race, recorded=True)
+            live.until(lambda m: m["kind"] == "attempt" and m["attempt"] == 4
+                       and m["data"]["result_state"] == "verified", timeout=60)
+            time.sleep(1.5)
+            attempts = _attempts(self._state(server), "s")
+            self.assertEqual([attempts[n]["result_state"] for n in (1, 2, 3, 4)],
+                             ["replaced", "verified", "other-input", "verified"])
+            self.assertEqual(attempts[3]["end"]["run_manifest"], attempts[4]["end"]["run_manifest"])
+            self.assertFalse(any(m["kind"] == "attempt" and m["attempt"] == 3
+                                 and m["data"]["result_state"] in ("pending", "verified") for _t, m in live.seen))
+            self.assertEqual(self._run_dir_of(server, "api/live/cases/s/attempts/4/snapshot"), race.resolve())
+            self._preview_of(server, "api/live/cases/s/attempts/3/snapshot",
+                             case.folder / "versions" / "v1.project.json")
+            self.assertEqual(self._run_dir_of(server, "api/snapshot?stream=s"), race.resolve())
+
+    def test_run_binding_rules(self):
+        """``run_binding`` on hand-made run directories: (i) the manifest named, (ii) the end's input_binding,
+        (iii) project.json and the manifest's project entry against the registered Project (its bytes, or its
+        document as the Engine writes it back canonically formatted)."""
+        with TempDir() as tmp:
+            run = tmp / "run"
+            run.mkdir()
+            data = b'{"p": 1,  "q": [1.5]}'  # not in the Engine's canonical form
+            canonical = (json.dumps(json.loads(data), indent=2, sort_keys=True) + "\n").encode()
+            sha, doc = hashlib.sha256(data).hexdigest(), registry.document_digest(data)
+            other = b'{"p": 2, "q": [1.5]}'
+
+            def write(project: bytes | None, listed: str | None = "match") -> dict:
+                time.sleep(0.01)  # a new manifest time
+                if project is None:
+                    (run / "project.json").unlink(missing_ok=True)
+                else:
+                    (run / "project.json").write_bytes(project)
+                if listed == "match":
+                    listed = hashlib.sha256(project or b"").hexdigest()
+                files = [] if listed is None else [{"name": "project.json", "role": "project", "sha256": listed}]
+                (run / "manifest.json").write_text(json.dumps({"files": files}), encoding="utf-8")
+                identity = file_identity(run / "manifest.json")
+                assert identity is not None
+                return identity
+
+            def binding(end: dict, *registered) -> str:
+                return run_binding(end, run.as_posix(), *registered)
+
+            ours = (sha, doc)
+            self.assertEqual(binding({"run_manifest": None}, *ours), "none")
+            for project, expected in ((data, "own"), (canonical, "own"), (other, "other-input"),
+                                      (None, "other-input")):
+                end = {"run_manifest": write(project)}
+                self.assertEqual(binding(end, *ours), expected, project)
+                self.assertEqual(binding(end), "own", project)  # an earlier kit's attempt: (iii) does not apply
+                self.assertEqual(binding({**end, "input_binding": "exact"}, *ours), expected, project)
+            # The manifest must list exactly the project.json the directory holds.
+            for listed in (hashlib.sha256(other).hexdigest(), None):
+                self.assertEqual(binding({"run_manifest": write(canonical, listed)}, *ours), "other-input", listed)
+            # (ii): "changed" makes it other-input, unless the very bytes it judged are there and hold the
+            # registered document (a formatting difference only); with no registered digest it always does.
+            end = {"run_manifest": write(canonical), "input_binding": "changed"}
+            for ran, registered, expected in ((hashlib.sha256(canonical).hexdigest(), ours, "own"),
+                                              (hashlib.sha256(other).hexdigest(), ours, "other-input"),
+                                              (None, ours, "other-input"),
+                                              (hashlib.sha256(canonical).hexdigest(), (), "other-input")):
+                self.assertEqual(binding({**end, "run_project_sha256": ran}, *registered), expected, (ran, registered))
+            end = {"run_manifest": write(other), "input_binding": "changed",
+                   "run_project_sha256": hashlib.sha256(other).hexdigest()}
+            self.assertEqual(binding(end, *ours), "other-input")
+            # (i): another manifest, none, or no run directory named.
+            manifest = write(data)
+            self.assertEqual(binding({"run_manifest": {**manifest, "mtime_ns": 1}}, *ours), "replaced")
+            self.assertEqual(run_binding({"run_manifest": manifest}, None, *ours), "replaced")
+            (run / "manifest.json").unlink()
+            self.assertEqual(binding({"run_manifest": manifest}, *ours), "replaced")
+
+    def test_a_result_is_bound_again_where_it_is_accepted(self):
+        """Every path that accepts a result checks the binding itself: the background verification and the run
+        session's Project (``_session_spec``) refuse a run directory whose project.json is no longer the attempt's
+        bytes, although its end was bound when read."""
+        with TempDir() as tmp:
+            p532, p633 = _pair(tmp)
+            run = tmp / "run"
+            _engine_run(p532, run)
+            case = _Case(tmp / "channel", "z")
+            case.version("v1", 1, p532.read_bytes())
+            case.attempt(1, "v1", project=p532, run_dir=run)
+            case.end(1, "v1", run, recorded=True)
+            home = ViewerSession(resolve_target(FAST_PROJECT), poll_interval=0.2)
+            home.load_initial()
+            self.addCleanup(home.close)
+            hub = LiveHub(tmp / "channel", home, stream_poll_interval=0.2)
+            self.addCleanup(hub.close)
+            hub._plan_locked = lambda: None  # type: ignore[method-assign]  # no session builds: the steps by hand
+            hub.poll_once()  # not started: no verifier thread
+            with hub._lock:
+                att = hub._cases["z"].attempts[1]
+                self.assertEqual(att.result_state, "pending")
+                job = hub._next_to_verify()
+            assert job is not None
+            inputs = job[1]
+            spec = LiveHub._session_spec(inputs)
+            assert spec is not None
+            self.assertEqual(spec.input_path, run / "project.json")
+            (run / "project.json").write_bytes(p633.read_bytes())  # the manifest is left as it was
+            self.assertIsNone(LiveHub._session_spec(inputs))
+            self.assertIsNotNone(LiveHub._session_spec({**inputs, "kind": "preview"}))
+            hub._verify(job[0], inputs)
+            self.assertEqual(att.result_state, "other-input")
+            self.assertFalse((att.summary or {}).get("is_current_result"))
+
+    def test_archived_cases_stay_browsable(self):
+        """A case idle for longer than the retention before the viewer started is archived, and still complete:
+        listed with its versions and attempts, its result verified in the background, its case, attempt and
+        version routes and ``?stream=`` (case or attempt key) served, a pinned attempt given its run session."""
+        with TempDir() as tmp:
+            channel = tmp / "channel"
+            run = tmp / "r-old"
+            stale = time.time() - registry.RETENTION_S - 3600
+            old = _Case(channel, "old", title="Old design", created_t=stale)
+            old.version("v1", 1, FAST_PROJECT.read_bytes())
+            old.attempt(1, "v1", project=FAST_PROJECT, run_dir=run, started_t=stale, agent="A7")
+            _engine_run(FAST_PROJECT, run)
+            old.end(1, "v1", run, recorded=True)
+            for path in [*old.folder.rglob("*"), old.folder]:
+                os.utime(path, (stale, stale))
+            now = _Case(channel, "now", title="Live design")
+            now.version("v1", 1, FAST_PROJECT.read_bytes())
+            now.attempt(1, "v1", project=FAST_PROJECT, run_dir=tmp / "r-now")
+            now.beat(1)
+
+            server = self._server(channel)
+            state = self._wait_state(server, lambda s: _attempts(s, "old")[1]["result_state"] == "verified")
+            docs = {c["case_key"]: c for c in state["cases"]}
+            self.assertEqual((docs["old"]["archived"], docs["now"]["archived"]), (True, False))
+            self.assertEqual(([v["version_id"] for v in docs["old"]["versions"]], docs["old"]["current_version"],
+                              docs["old"]["title"], docs["old"]["agents"]), (["v1"], "v1", "Old design", ["A7"]))
+            [attempt] = docs["old"]["attempts"]
+            self.assertEqual((attempt["attempt_key"], attempt["status"]), ("old/1", "finished"))
+            self.assertTrue(attempt["snapshot"]["is_current_result"])  # verified without a session kept open
+            hub = server.live_hub
+            assert hub is not None
+            self.assertFalse([s for s in hub.sessions() if s.spec.run_dir is not None])
+
+            status, doc, _ = _http_get_status_json(f"{server.url}api/live/cases/old")
+            self.assertEqual((status, doc["archived"], [a["attempt_key"] for a in doc["attempts"]]),
+                             (200, True, ["old/1"]))
+            status, copy, _ = _http_get_bytes(f"{server.url}api/live/cases/old/versions/v1/project")
+            self.assertEqual((status, copy), (200, FAST_PROJECT.read_bytes()))
+            for path in ("api/live/cases/old/attempts/1/snapshot", "api/snapshot?stream=old/1",
+                         "api/snapshot?stream=old", "api/live/streams/old/snapshot"):
+                envelope = self._envelope(server, path)
+                self.assertEqual((Path(envelope["snapshot"]["source"]["run_dir"]),
+                                  envelope["snapshot"]["result_mode"]), (run.resolve(), "computed_run"), path)
+            snap_id = self._envelope(server, "api/live/cases/old/attempts/1/snapshot")["snapshot"]["snapshot_id"]
+            status, scene, _ = _http_get_status_json(
+                f"{server.url}api/live/cases/old/attempts/1/scene?snapshot_id={snap_id}")
+            self.assertEqual(status, 200)
+            self.assertTrue(scene["parts"])
+            for ref in ("old", "old/1"):
+                sse = _SSEClient(server.host, server.port, f"/api/events?stream={ref}")
+                self.addCleanup(sse.close)
+                self.assertEqual(sse.events.get(timeout=10)[0], "state", ref)
+            self.assertEqual(_http_get_bytes(f"{server.url}audit?stream=old/1")[0], 200)
+            # The pin gave the archived attempt its run session; browsing never brings the case back.
+            self.assertEqual([Path(s.spec.run_dir).resolve() for s in hub.sessions() if s.spec.run_dir is not None],
+                             [run.resolve()])
+            self.assertTrue(next(c for c in self._state(server)["cases"] if c["case_key"] == "old")["archived"])
 
     def test_streams_of_earlier_kits(self):
         with TempDir() as tmp:
