@@ -8,7 +8,8 @@
 
 ``{"kind": "case", "case_key", "new": bool}`` a case appeared, or its case.json, current.json or versions changed
 (the case's documents are on ``follower.cases[case_key]``);
-``{"kind": "attempt", "case_key", "attempt"}`` an attempt appeared (its start document is on the attempt's tail);
+``{"kind": "attempt", "case_key", "attempt", "counters"}`` an attempt appeared (its start document is on the attempt's
+tail; the counters as they are before any of its records, which follow as their own events);
 ``{"kind": "progress", "case_key", "attempt", "seq", "t", "rec", "counters"}`` one accepted record, in seq order;
 ``{"kind": "gap", "case_key", "attempt", "missing_from", "missing_to", "counters"}`` before the record after a jump;
 ``{"kind": "end", "case_key", "attempt", "end", "counters"}`` after the attempt's last record.
@@ -326,7 +327,7 @@ class ChannelFollower:
                               attempts_dir / f"end-{n}.json", attempts_dir / f"beat-{n}.json")
             self._read_beat(att)  # its liveness is judged at first sight: by its heartbeat, not its start time
             tail.attempts[n] = att
-            out.append({"kind": "attempt", "case_key": tail.case_key, "attempt": n})
+            out.append({"kind": "attempt", "case_key": tail.case_key, "attempt": n, "counters": att.counters()})
         for n in sorted(tail.attempts):
             self._read_attempt(tail.attempts[n], out)
 
@@ -381,8 +382,9 @@ class ChannelFollower:
                 doc = {**legacy_attempt(self.channel, stream_id, n, stream=tail.meta,
                                         end=end if _valid_end(end, n) else {}),
                        "started_t": _first_t(tail.folder / f"events-{n}.jsonl")}
-            tail.attempts[n] = AttemptTail(tail.case_key, n, doc, tail.folder / f"events-{n}.jsonl", end_path, None)
-            out.append({"kind": "attempt", "case_key": tail.case_key, "attempt": n})
+            att = AttemptTail(tail.case_key, n, doc, tail.folder / f"events-{n}.jsonl", end_path, None)
+            tail.attempts[n] = att
+            out.append({"kind": "attempt", "case_key": tail.case_key, "attempt": n, "counters": att.counters()})
         for n in sorted(tail.attempts):
             self._read_attempt(tail.attempts[n], out)
 

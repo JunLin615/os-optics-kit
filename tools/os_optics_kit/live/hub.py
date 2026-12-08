@@ -618,7 +618,9 @@ class LiveHub:
             att_tail = tail.attempts.get(n)
             if att_tail is None or n in case.attempts:
                 return
-            att = _Attempt(case_key, n, att_tail, counters=att_tail.counters(), used=time.monotonic())
+            # The counters as they were when the attempt appeared: its records follow as their own messages, so the
+            # attempt message never counts a record the page has not been sent yet.
+            att = _Attempt(case_key, n, att_tail, counters=dict(event.get("counters") or {}), used=time.monotonic())
             case.attempts[n] = att
             started = att.started_t
             if case.archived and started is not None and started >= self._started - RETENTION_S:
