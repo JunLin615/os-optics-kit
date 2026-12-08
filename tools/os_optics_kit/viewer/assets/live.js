@@ -989,8 +989,8 @@
   var brandMoving = brandEl ? Array.prototype.slice.call(brandEl.querySelectorAll('.brand-name, .brand-url, .brand-gh')) : [];
   function brandSlim(on) {
     if (!brandEl || brandEl.classList.contains('slim') === on) return;
-    // the words glide from where they were drawn; into the line the address moves first (it makes room for the name),
-    // out of it the name rises first (it clears the address's way)
+    // the words glide together from where they were drawn: the name shrinks (or grows) in place and the address arcs
+    // around it, across while it is under the name's line, up beside the name (or, back, down first, then across)
     var glide = typeof brandEl.animate === 'function';
     var was = brandMoving.map(function (e) {
       var r = e.getBoundingClientRect();    // where it is drawn now, mid-glide included; then the glide stops there
@@ -1003,11 +1003,14 @@
     brandMoving.forEach(function (e, i) {
       var r = e.getBoundingClientRect(), a = was[i];
       if (!r.height || !a.height) return;
-      var leads = e.classList.contains('brand-url') === on;
-      e.animate([{ translate: (a.left - r.left) + 'px ' + (a.top - r.top) + 'px', scale: String(a.height / r.height) },
-                 { translate: '0px 0px', scale: '1' }],
-                { id: 'brand-glide', delay: leads ? 0 : 220, duration: leads ? 480 : 620, fill: 'backwards',
-                  easing: 'cubic-bezier(0.3, 0, 0.2, 1)' });
+      var url = e.classList.contains('brand-url'), dx = a.left - r.left, dy = a.top - r.top, s = a.height / r.height;
+      var n = url ? 8 : 1, frames = [];
+      for (var j = 0; j <= n; j++) {
+        var q = j / n, early = Math.pow(1 - q, 4), late = 1 - Math.pow(q, 4);   // the share of the way still to go
+        var fx = url ? (on ? early : late) : 1 - q, fy = url ? (on ? late : early) : 1 - q;
+        frames.push({ translate: dx * fx + 'px ' + dy * fy + 'px', scale: String(1 + (s - 1) * (1 - q)) });
+      }
+      e.animate(frames, { id: 'brand-glide', duration: 620, easing: 'cubic-bezier(0.3, 0, 0.2, 1)' });
     });
   }
 
