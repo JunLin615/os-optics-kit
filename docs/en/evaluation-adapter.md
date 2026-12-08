@@ -140,8 +140,9 @@ The result says what it left out: `lagged` lists the skipped kinds the problem r
 then); a skipped objective or constraint has `value` null and `lagged: true` (a constraint also `margin` and
 `satisfied` null) and a null residual; `objective` is null when an objective was skipped, `residual_objective` is
 null and `dls_compatible` false; `feasible` is false when a computed constraint is violated (or computed readings lost
-pupil rays under `ray_loss: "infeasible"`), else null. The computed numbers and identity hashes are those of the full
-evaluation. Without `skip` the evaluation is the full one.
+pupil rays under `ray_loss: "infeasible"`), else null. The computed numbers and `engine_input_hash` are those of the
+full evaluation; `result_hash` also covers the target readings, which are not computed when `target` is skipped, so it
+then differs. Without `skip` the evaluation is the full one.
 
 A session evaluates one candidate at a time: do not call one `Adapter`, or adapters that share a session, from
 several threads. For parallel evaluation, create one `Adapter` per process.

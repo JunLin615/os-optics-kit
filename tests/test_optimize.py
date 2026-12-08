@@ -1106,6 +1106,77 @@ def test_convergence_on_a_lagged_jacobian_is_confirmed_on_a_full_one(named, tmp_
 
 
 @scipy_needed
+def test_a_trf_stop_on_a_step_from_a_lagged_jacobian_is_confirmed(named, monkeypatch, tmp_path):
+    """An ``ftol`` stop of ``trf`` is tested on the step the previous Jacobian gave: SciPy forms the Jacobian at the
+    accepted point before it stops, so the last Jacobian begun is not the one the stop rests on. Here the first leg
+    stops (status 2) on a step from a lagged Jacobian while the Jacobian at its last point is full; the stop is still
+    confirmed, and only a leg whose stop rests on a full Jacobian ends the search."""
+    import numpy as np
+    import scipy.optimize
+
+    real = scipy.optimize.least_squares
+    legs = []
+
+    def least_squares(fun, x0, **kwargs):
+        asked = []
+
+        def counted(z):
+            asked.append(np.array(z, copy=True))
+            return fun(z)
+
+        res = real(counted, x0, **kwargs)
+        legs.append({"status": int(res.status), "accepted": bool(np.array_equal(asked[-1], res.x))})
+        return res
+
+    real_legs = solvers._legs
+
+    def spy(run_leg, start, settings, lag):
+        def leg(z, cap):
+            begun = len(lag.log)
+            out = run_leg(z, cap)
+            legs[-1]["full"] = [entry["full"] for entry in lag.log[begun:]]
+            return out
+        return real_legs(leg, start, settings, lag)
+
+    monkeypatch.setattr(scipy.optimize, "least_squares", least_squares)
+    monkeypatch.setattr(solvers, "_legs", spy)
+    spec = _mtf_spec({"sources": ["mtf"], "refresh_every": 2}, minimum=1.0)
+    spec["solver"]["tolerances"] = {"ftol": 1e-2, "xtol": 1e-15, "gtol": 1e-15}
+    MtfSession.made.clear()
+    result = named(spec, tmp_path / "out", session_factory=MtfSession)
+    first = legs[0]
+    assert first["status"] == 2 and first["accepted"] and first["full"][-2:] == [False, True]  # the case at issue
+
+    def deciding(leg):  # the Jacobian the leg's stop was tested on
+        return leg["full"][-2] if leg["status"] in (2, 3, 4) and leg["accepted"] else leg["full"][-1]
+
+    assert len(legs) >= 2 and result["counts"]["lagged"]["confirmations"] == len(legs) - 1
+    assert not any(deciding(leg) for leg in legs[:-1]) and deciding(legs[-1])
+    assert result["termination"]["reason"] in ("CONVERGED", "CONVERGED_INFEASIBLE")
+    assert result["termination"]["last_jacobian_lagged"] is False
+
+
+@scipy_needed
+@pytest.mark.parametrize("cap", [36, 37, 40])
+def test_slsqp_lag_confirmation_counts_iterations_against_max_iterations(named, tmp_path, cap):
+    """Under ``slsqp`` ``max_iterations`` is SciPy's ``maxiter``: the legs share it in iterations, not in function
+    calls. This search converges on a lagged Jacobian after 36 iterations (45 objective calls) and its confirmation
+    takes one more; a cap of 37 or more converges within the cap, a cap of 36 leaves no room and says so."""
+    MtfSession.made.clear()
+    spec = _mtf_spec({"sources": ["mtf"], "refresh_every": 1000}, method="slsqp")
+    spec["solver"]["max_iterations"] = cap
+    result = named(spec, tmp_path / "out", session_factory=MtfSession)
+    termination, counts = result["termination"], result["counts"]
+    assert counts["iterations"] <= cap
+    if cap == 36:
+        assert termination["reason"] == "ITERATION_LIMIT" and counts["iterations"] == 36
+        assert counts["lagged"]["confirmations"] == 0 and "left no room" in termination["solver_message"]
+    else:
+        assert termination["reason"] == "CONVERGED" and counts["iterations"] == 37
+        assert counts["lagged"]["confirmations"] == 1 and termination["last_jacobian_lagged"] is False
+
+
+@scipy_needed
 @pytest.mark.parametrize("method", ["trf", "slsqp"])
 def test_refresh_every_one_is_no_lag(named, tmp_path, method):
     """``refresh_every: 1`` refreshes every Jacobian: the search is the one without ``solver.lagged``; only the spec

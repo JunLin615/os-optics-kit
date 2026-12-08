@@ -127,7 +127,8 @@ result = adapter.evaluate({"refocus": 0.3})   # 或 adapter.evaluate([0.3])，�
 `as_dict()` 才有该键）；被跳过的目标量或约束 `value` 为 null 且 `lagged: true`（约束的 `margin` 与 `satisfied` 也为
 null），其残差为 null；有目标量被跳过时 `objective` 为 null，`residual_objective` 为 null，`dls_compatible` 为假；
 计算出的约束被违反时（或在 `ray_loss: "infeasible"` 下计算出的读数丢失了光瞳光线）`feasible` 为 false，否则为 null。
-计算出的数值与标识哈希和完整评估相同。不给 `skip` 时即为完整评估。
+计算出的数值与 `engine_input_hash` 和完整评估相同；`result_hash` 还涵盖目标读数，跳过 `target` 时不计算这些读数，
+因此此时会不同。不给 `skip` 时即为完整评估。
 
 一个会话一次只评估一个候选：不要从多个线程调用同一个 `Adapter`，或共享同一会话的多个适配器。并行评估时，
 每个进程创建一个 `Adapter`。

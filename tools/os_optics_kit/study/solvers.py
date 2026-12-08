@@ -397,6 +397,7 @@ class _Lag:
         self.off = False  # every Jacobian is full from now on (a second confirmation)
         self.rows: dict[str, list[list[float]]] = {}
         self.log: list[dict[str, Any]] = []
+        self.deciding: bool | None = None  # whether the Jacobian the solver's last stop rests on was full
         self.lagged_rows = 0
         self.confirmations = 0
 
@@ -438,6 +439,14 @@ class _Lag:
             jacobian[i] = list(row)
         self.lagged_rows += len(rows)
 
+    def settle(self, back: int) -> bool:
+        """Record and return whether the Jacobian the solver's stop rests on was full: the last one begun, or with
+        ``back`` 1 the one before it (``trf`` after an ``ftol``/``xtol`` stop on an accepted step, which forms the
+        Jacobian at the new point before it stops)."""
+        entry = self.log[-1 - back] if len(self.log) > back else (self.log[-1] if self.log else None)
+        self.deciding = True if entry is None else bool(entry["full"])
+        return self.deciding
+
     def confirm(self) -> None:
         """The solver converged on a lagged Jacobian: its next Jacobian is full; from the second confirmation on,
         every Jacobian is."""
@@ -450,7 +459,9 @@ class _Lag:
         return {"sources": list(self.sources), "refresh_every": self.every, "jacobians": len(self.log),
                 "full_jacobians": full, "lagged_jacobians": len(self.log) - full, "lagged_rows": self.lagged_rows,
                 "lagged_evaluations": sum(1 for r in records if r.lagged), "confirmations": self.confirmations,
-                "last_jacobian_lagged": bool(self.log) and not self.log[-1]["full"], "log": list(self.log)}
+                "last_jacobian_lagged": (not self.deciding if self.deciding is not None
+                                         else bool(self.log) and not self.log[-1]["full"]),
+                "log": list(self.log)}
 
 
 def _jacobian(values: Callable[..., list[float]], z: Sequence[float], space: _Space,
@@ -551,23 +562,25 @@ def _final_point(evaluator: Evaluator, space: _Space, z: Sequence[float], outcom
                            "best feasible evaluation, not the solver's optimum.").strip()
 
 
-def _legs(run_leg: Callable[[Any, int | None], tuple[Any, bool, int, int]], start: Any, settings: Settings,
+def _legs(run_leg: Callable[[Any, int | None], tuple[Any, bool, int, int, int]], start: Any, settings: Settings,
           lag: _Lag | None) -> tuple[Any, bool, int, int, str]:
-    """Run the solver (``run_leg(z0, max_iterations) -> (res, converged, iterations, calls)``) and, while it converges
-    on a lagged Jacobian, again from its last point with a full Jacobian (``_Lag.confirm``); without a lag, one leg.
-    Returns the last leg's result, whether it converged, the iterations and calls of every leg and a note for the
-    solver message (empty unless a convergence could not be confirmed)."""
-    iterations = calls = 0
+    """Run the solver (``run_leg(z0, cap) -> (res, converged, iterations, used, back)``) and, while it converges on a
+    lagged Jacobian, again from its last point with a full Jacobian (``_Lag.confirm``); without a lag, one leg.
+    ``used`` is what the leg spent of ``max_iterations`` in the cap's own unit (``trf`` ``nfev``, ``slsqp`` ``nit``);
+    ``back``: which Jacobian the stop rests on (``_Lag.settle``). Returns the last leg's result, whether it converged,
+    the iterations and the ``used`` of every leg and a note for the solver message (empty unless a convergence could
+    not be confirmed)."""
+    iterations = used = 0
     z = start
     while True:  # at most three legs: from the second confirmation on, every Jacobian is full
-        cap = None if settings.max_iterations is None else settings.max_iterations - calls
-        res, converged, leg_iterations, leg_calls = run_leg(z, cap)
-        iterations, calls = iterations + leg_iterations, calls + leg_calls
-        if lag is None or not converged or lag.full:
-            return res, converged, iterations, calls, ""
-        if settings.max_iterations is not None and calls >= settings.max_iterations:
-            return res, False, iterations, calls, (" The solver converged on lagged Jacobian rows and the iteration cap "
-                                                   "left no room to confirm it on a full Jacobian.")
+        cap = None if settings.max_iterations is None else settings.max_iterations - used
+        res, converged, leg_iterations, leg_used, back = run_leg(z, cap)
+        iterations, used = iterations + leg_iterations, used + leg_used
+        if lag is None or lag.settle(back) or not converged:
+            return res, converged, iterations, used, ""
+        if settings.max_iterations is not None and used >= settings.max_iterations:
+            return res, False, iterations, used, (" The solver converged on lagged Jacobian rows and the iteration cap "
+                                                  "left no room to confirm it on a full Jacobian.")
         lag.confirm()
         z = res.x
 
@@ -583,12 +596,21 @@ def _trf(evaluator: Evaluator, space: _Space, settings: Settings, outcome: Solve
     def jacobian(z: Sequence[float]) -> Any:
         return np.asarray(_jacobian(residuals, z, space, settings, evaluator.prefetch, lag), dtype=float)
 
-    def leg(z0: Any, cap: int | None) -> tuple[Any, bool, int, int]:
-        res = least_squares(lambda z: np.asarray(residuals(z), dtype=float), z0, jac=jacobian,
-                            bounds=(np.asarray(space.low), np.asarray(space.high)), method="trf",
-                            x_scale=1.0 if settings.x_scale == "variables" else "jac", ftol=settings.ftol,
-                            xtol=settings.xtol, gtol=settings.gtol, max_nfev=cap)
-        return res, res.status > 0, int(res.njev or 0), int(res.nfev)
+    def leg(z0: Any, cap: int | None) -> tuple[Any, bool, int, int, int]:
+        begun = [0]  # Jacobians begun when the solver last asked for its residuals
+
+        def fun(z: Any) -> Any:
+            begun[0] = 0 if lag is None else lag.count
+            return np.asarray(residuals(z), dtype=float)
+
+        res = least_squares(fun, z0, jac=jacobian, bounds=(np.asarray(space.low), np.asarray(space.high)),
+                            method="trf", x_scale=1.0 if settings.x_scale == "variables" else "jac",
+                            ftol=settings.ftol, xtol=settings.xtol, gtol=settings.gtol, max_nfev=cap)
+        # An ftol/xtol stop (status 2-4) is tested on the step the previous Jacobian gave; when that step was
+        # accepted, SciPy forms the Jacobian at the new point (after the last residuals) before it stops. A gtol stop
+        # (status 1) is tested on the last Jacobian.
+        back = int(lag is not None and res.status in (2, 3, 4) and lag.count > begun[0])
+        return res, res.status > 0, int(res.njev or 0), int(res.nfev), back
 
     res, converged, iterations, calls, note = _legs(leg, np.zeros(len(space.start)), settings, lag)
     outcome.status, outcome.message = int(res.status), str(res.message) + note
@@ -619,17 +641,19 @@ def _slsqp(evaluator: Evaluator, space: _Space, settings: Settings, outcome: Sol
                                                                   evaluator.prefetch, lag, "constraint"),
                                                         dtype=float)})
 
-    def leg(z0: Any, cap: int | None) -> tuple[Any, bool, int, int]:
+    def leg(z0: Any, cap: int | None) -> tuple[Any, bool, int, int, int]:
         options: dict[str, Any] = {"ftol": settings.ftol}
         if cap is not None:
             options["maxiter"] = cap
-        before = calls[0]
         res = minimize(lambda z: objective(z)[0], z0, method="SLSQP",
                        jac=lambda z: np.asarray(_jacobian(objective, z, space, settings, evaluator.prefetch, lag,
                                                           "objective")[0], dtype=float),
                        bounds=Bounds(np.asarray(space.low), np.asarray(space.high)), constraints=constraints,
                        options=options)
-        return res, res.status == 0, int(getattr(res, "nit", 0) or 0), calls[0] - before
+        # max_iterations is SLSQP's maxiter: a leg uses its iterations. SLSQP tests convergence on the gradients at
+        # its last point (it forms them before it stops), which is the last Jacobian begun.
+        nit = int(getattr(res, "nit", 0) or 0)
+        return res, res.status == 0, nit, nit, 0
 
     res, converged, iterations, _, note = _legs(leg, np.zeros(len(space.start)), settings, lag)
     outcome.status, outcome.message = int(res.status), str(res.message) + note

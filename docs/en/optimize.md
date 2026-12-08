@@ -182,7 +182,10 @@ solver may need more iterations or stop a little short of the optimum.
   evaluates the best Project again in full, as without the option.
 - When the solver converges on a lagged Jacobian, the search continues from that point with a full Jacobian, and
   from the second such restart on with full Jacobians only. `CONVERGED` therefore always rests on fresh derivatives;
-  `counts.lagged.confirmations` counts the restarts.
+  `counts.lagged.confirmations` counts the restarts. The Jacobian a stop rests on is the one its test used: for
+  `slsqp` and a `trf` `gtol` stop the Jacobian at the last point, for a `trf` `ftol`/`xtol` stop after an accepted
+  step the Jacobian that gave that step. The restarts share `max_iterations` in its own unit (`trf` function
+  evaluations, `slsqp` iterations).
 - With `--workers` the workers evaluate lagged probes the same way. The calling process decides the refreshes, so the
   history does not depend on the worker count.
 - A lagged probe's history line adds `"lagged": ["solids"]`. For those sources its value, margin, `satisfied` and
@@ -239,8 +242,8 @@ itself), `history.jsonl` (one line per engine evaluation: `index`, `role` (`star
 
 - `termination`: `reason` (`CONVERGED`, `CONVERGED_INFEASIBLE`, `BUDGET_EXHAUSTED`, `ITERATION_LIMIT`,
   `SOLVER_STOPPED`, `INTERRUPTED`), the solver's message and status, its last point (`solver_x`) and that point's
-  evaluation index (`solver_index`), and with `solver.lagged` whether the last Jacobian was lagged
-  (`last_jacobian_lagged`);
+  evaluation index (`solver_index`), and with `solver.lagged` whether the Jacobian the solver's stop rests on was
+  lagged (`last_jacobian_lagged`);
 - `counts`: `evaluations` (by role), `cache_hits`, `iterations` (null when the budget stopped the solver before it
   returned), `seconds`, `verification_evaluations`, `workers`, `parallel_seconds`, `pool`
   ([Parallel probes](#parallel-probes)), and `lagged` with `solver.lagged`;

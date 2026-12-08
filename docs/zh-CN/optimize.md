@@ -154,7 +154,10 @@ os-optics-kit optimize aspheric-lens/studies/optimize-aspheric.json --out opt-as
 - `best`、`closest`、`feasible_count` 与 `infeasible_reasons` 只取自完整计算，验证仍会完整地重新计算最佳 Project，
   与不设该选项时相同。
 - 求解器在滞后的雅可比矩阵上收敛时，搜索从该点以一个完整的雅可比矩阵继续；从第二次这样的重新开始起，只用完整的
-  雅可比矩阵。因此 `CONVERGED` 总是基于新算的导数；`counts.lagged.confirmations` 记录重新开始的次数。
+  雅可比矩阵。因此 `CONVERGED` 总是基于新算的导数；`counts.lagged.confirmations` 记录重新开始的次数。停止所依据的
+  雅可比矩阵是其判据所用的那一个：`slsqp` 与 `trf` 的 `gtol` 停止用最后一点的雅可比矩阵，`trf` 在接受一步后的
+  `ftol`/`xtol` 停止用给出该步的雅可比矩阵。各次重新开始按 `max_iterations` 自身的单位共用它（`trf` 为函数计算次数，
+  `slsqp` 为迭代次数）。
 - 使用 `--workers` 时，工作进程以同样方式计算滞后探测。刷新由调用进程决定，因此历史与工作进程数无关。
 - 滞后探测的历史行增加 `"lagged": ["solids"]`。对这些来源，其数值、裕量、`satisfied` 与残差为 null，`feasible` 为
   null（计算出的约束不满足时为 false）。`result.json` 增加 `counts.lagged`（`sources`、`refresh_every`、开始的
@@ -204,7 +207,7 @@ Linux，16 个逻辑 CPU 与其他任务大量共享，1 分钟负载 54 到 105
 
 - `termination`：`reason`（`CONVERGED`、`CONVERGED_INFEASIBLE`、`BUDGET_EXHAUSTED`、`ITERATION_LIMIT`、
   `SOLVER_STOPPED`、`INTERRUPTED`）、求解器的消息与状态、其最后一点（`solver_x`）及该点的计算序号（`solver_index`），
-  设置 `solver.lagged` 时还有最后一个雅可比矩阵是否滞后（`last_jacobian_lagged`）；
+  设置 `solver.lagged` 时还有求解器停止所依据的雅可比矩阵是否滞后（`last_jacobian_lagged`）；
 - `counts`：`evaluations`（按角色）、`cache_hits`、`iterations`（预算在求解器返回前终止搜索时为 null）、`seconds`、
   `verification_evaluations`、`workers`、`parallel_seconds`、`pool`（[并行探测](#并行探测)），设置
   `solver.lagged` 时还有 `lagged`；
