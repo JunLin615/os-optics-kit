@@ -86,27 +86,9 @@ def sample_path(study_dir, sample_id):
 
 # --------------------------------------------------------------------------------------------- atomic writers
 
-def write_text_atomic(path, text):
-    """Write ``text`` (LF) through a uniquely named temporary file next to ``path``."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
-    for attempt in range(20):
-        try:
-            os.replace(tmp, path)
-            return path
-        except PermissionError:  # the target is open in another process for a moment (Windows)
-            if attempt == 19:
-                tmp.unlink(missing_ok=True)
-                raise
-            time.sleep(0.05)
-    return path
-
-
-def write_json_atomic(path, document):
-    return write_text_atomic(path, wc.json_text(document))
+# The kit's one atomic writer (unique temporary name, retried move, temporary removed on failure).
+write_text_atomic = wc.write_text_atomic
+write_json_atomic = wc.write_json_atomic
 
 
 def remove_tree(path):
