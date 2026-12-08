@@ -1013,6 +1013,26 @@
       e.animate(frames, { id: 'brand-glide', duration: 620, easing: 'cubic-bezier(0.3, 0, 0.2, 1)' });
     });
   }
+  // the corner's width holds its close-up line in both states, so the tabs never move: a hidden copy of the line is
+  // measured with the fonts at hand (they differ by platform), on load, once the fonts are ready and on resize
+  var brandLine = '';
+  function brandFit() {
+    if (!brandEl) return;
+    var copy = brandEl.cloneNode(true);
+    copy.removeAttribute('id');
+    copy.classList.add('slim');
+    copy.setAttribute('aria-hidden', 'true');
+    copy.inert = true;
+    copy.style.cssText = 'visibility: hidden; width: max-content; left: 0; top: 0';
+    brandEl.parentNode.appendChild(copy);
+    var w = copy.getBoundingClientRect().width;   // its borders included: the line keeps 3 px or more at the right
+    copy.remove();
+    var line = Math.ceil(w) + 2 + 'px';
+    if (line !== brandLine) document.documentElement.style.setProperty('--brand-line', brandLine = line);
+  }
+  brandFit();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(brandFit);
+  window.addEventListener('resize', brandFit);
 
   // ================================================================================================ frame loop
   var appEl = $('live-app');

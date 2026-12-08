@@ -21,11 +21,11 @@
   --row: 19px;
   --side-bottom: calc(var(--deck-h) + var(--deck-b) + 18px);
   --edge: 14px;
-  /* the brand corner (upper left): the tabs start right of it, the seats below it. Its width also fits its close-up
-     line, which grows with the website's size (0.7vw), so the tabs never move */
+  /* the brand corner (upper left): the tabs start right of it, the seats below it. It is at least as wide as its
+     close-up line (--brand-line, measured by the page with the fonts at hand), so the tabs never move */
   --brand-x: 22px;
   --brand-y: 8px;
-  --brand-w: clamp(215px, calc(29px + 11.32vw), 240px);
+  --brand-w: max(clamp(188px, 12.6vw, 240px), var(--brand-line, 0px));
   --brand-h: calc(var(--side-top) - var(--brand-y) - 14px);
   --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --sans: "Inter", "Segoe UI", "Helvetica Neue", "Noto Sans", "Noto Sans CJK SC", Arial, sans-serif;
@@ -482,7 +482,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 /* narrow: the panels collapse to slim forms; tabs compress to their labels */
 @media (max-width: 900px) {
   :root { --top-h: 40px; --seats-w: 62px; --results-w: 150px; --side-top: 62px; --deck-x: 10px; --deck-b: 10px; --row: 16px;
-    --brand-x: 10px; --brand-y: 6px; --brand-w: 193px; --brand-h: calc(var(--side-top) - var(--brand-y) - 10px); }
+    --brand-x: 10px; --brand-y: 6px; --brand-w: max(142px, var(--brand-line, 0px)); --brand-h: calc(var(--side-top) - var(--brand-y) - 10px); }
   .top { padding: 0 8px 0 calc(var(--brand-x) + var(--brand-w) + 8px); gap: 8px; }
   .brand { gap: 5px; padding: 0 7px 0 9px; }
   .brand-name { font-size: 13px; }

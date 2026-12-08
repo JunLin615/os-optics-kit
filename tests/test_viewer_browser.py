@@ -1598,7 +1598,7 @@ def _assert_brand_line(cu: dict, wide: dict, where: str) -> None:
 
 
 def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(tmp_path):
-    """Kit #116: the live page's brand corner sits at the upper left (1920x1080, where it is 240 px wide; 1280x720;
+    """Kit #116: the live page's brand corner sits at the upper left (1920x1080, where it is at least 240 px wide; 1280x720;
     900x700): the workstream tabs start right of it and the agent seats below it; it reads "OS Optics", "GitHub" and
     "opensci-optics.com", both links fit inside it and are the element at their own centre. In a close-up its frame and
     background are gone and it is one line at the left end of the tab row, "OS Optics · opensci-optics.com": the same
@@ -1719,8 +1719,6 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
                         assert st["brandText"] == "OS Optics GitHub opensci-optics.com", (size, st["brandText"])
                         assert {a["href"]: a["cls"] for a in st["links"]} == sites, (size, st["links"])
                         b = st["brand"]
-                        if width == 1920:
-                            assert abs(b["width"] - 240) < 0.5, (size, b)
                         for a in st["links"]:
                             assert a["target"] == "_blank" and "noopener" in a["rel"].split(), (size, a)
                             # the link fits inside the corner, and nothing covers its centre
@@ -1735,6 +1733,9 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
                         cu = measure(width, height)
                         assert cu["seats"]["left"] < st["seats"]["left"] - 20, (size, cu["seats"], st["seats"])
                         _assert_brand_line(cu, st, f"close-up {size}")
+                        if width == 1920:  # 240 px, as before, unless these fonts make the line longer: then just enough
+                            slack = cu["brand"]["right"] - cu["urlText"]["right"]
+                            assert abs(b["width"] - 240) < 0.5 or (b["width"] > 240 and slack < 4.5), (size, b, slack)
                         assert cu["tab"]["left"] >= b["right"], (size, cu["tab"], b)
                         opens(lambda: page.click("#brand a.brand-url"), "https://opensci-optics.com/", f"close-up {size}")
                         assert page.url == live_url, (size, page.url)
