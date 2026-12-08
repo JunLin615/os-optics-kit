@@ -32,7 +32,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any
+from typing import Any, TypeGuard
 
 from .channel import END_SCHEMA, STREAM_SCHEMA as LEGACY_STREAM_SCHEMA
 from .registry import (ATTEMPT_SCHEMA, CASE_SCHEMA, DESIGNS as DESIGNS_DIR, LATE_S, LEGACY as LEGACY_DIR, LOST_S,
@@ -105,7 +105,7 @@ def epoch(iso: Any) -> float | None:
         return None
 
 
-def _is_int(value: Any) -> bool:
+def _is_int(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
@@ -365,15 +365,15 @@ class ChannelFollower:
                 if doc != tail.meta:
                     tail.meta = doc
                     out.append({"kind": "case", "case_key": tail.case_key, "new": False})
-        newest = tail.meta.get("attempt")
-        numbers = self._legacy_numbers(tail.folder) | ({newest} if _is_int(newest) else set())
+        newest = tail.meta.get("attempt") if _is_int(tail.meta.get("attempt")) else None
+        numbers = self._legacy_numbers(tail.folder) | ({newest} if newest is not None else set())
         for n in sorted(numbers - set(tail.attempts)):
             end_path = tail.folder / f"end-{n}.json"
             if n == newest:
                 doc = tail.meta
             else:
                 end = read_json(end_path)
-                if not _valid_end(end, n) and _is_int(newest) and n > newest:
+                if not _valid_end(end, n) and newest is not None and n > newest:
                     continue  # its stream.json is being written: it will carry the attempt's document
                 # What is known of an earlier attempt (stream.json held only the newest): the stream's own facts
                 # and its end record's run directory (registry.legacy_attempt, as ``live case show`` lists it), and
@@ -478,19 +478,6 @@ def end_status(end: dict[str, Any]) -> str:
 
 def attempt_liveness(doc: dict[str, Any], end: dict[str, Any] | None, beat: dict[str, Any] | None, *, now: float,
                      host: str, lost_s: float = LOST_S) -> dict[str, Any]:
-    """``registry.attempt_status`` with the hub's own ``lost_s`` in place of LOST_S (late after min(LATE_S, lost_s)).
-    Callers re-read the end record before publishing "lost"."""
-    found = attempt_status(doc, end, beat, now=now, host=host)
-    if (end is not None or lost_s == LOST_S or found["liveness"] == "unverified"
-            or found["lost_reason"] == "process-gone"):
-        return found
-    beat_t = _number((beat or {}).get("t"))
-    since = beat_t if beat_t is not None else _number(doc.get("started_t"))
-    if since is None:
-        return found
-    age = now - since
-    if age <= min(LATE_S, lost_s):
-        return {"status": "running", "liveness": "alive" if beat_t is not None else "starting", "lost_reason": None}
-    if age <= lost_s:
-        return {"status": "running", "liveness": "late", "lost_reason": None}
-    return {"status": "lost", "liveness": None, "lost_reason": "no-heartbeat"}
+    """``registry.attempt_status`` (the one liveness rule of the CLI and the viewer) with the hub's ``lost_s``: late
+    after min(LATE_S, lost_s), lost after lost_s. Callers re-read the end record before publishing "lost"."""
+    return attempt_status(doc, end, beat, now=now, host=host, late_s=min(LATE_S, lost_s), lost_s=lost_s)

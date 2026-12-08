@@ -629,9 +629,10 @@ class LiveHub:
             for other in case.attempts.values():
                 self._supersede_locked(case, other)
             return
-        att = case.attempts.get(n)
-        if att is None:
+        found = case.attempts.get(n)
+        if found is None:
             return
+        att = found
         # The counters as they were at this record, so a message never counts records that follow it.
         if event.get("counters"):
             att.counters = dict(event["counters"])
@@ -722,9 +723,14 @@ class LiveHub:
             return None
         if att.running:
             return "preview"
-        if att.has_run and (att is candidate or pinned):
+        if att.has_run and att is candidate:
             return "run"
-        return "preview" if pinned else None
+        if not pinned:
+            return None
+        # A pinned attempt shows the run it recorded (verified or not: the audit page states its freshness), else
+        # its Project.
+        recorded = att.end is not None and att.result_state in ("pending", "verified", "not-current")
+        return "run" if recorded and "run" not in att.unbuildable else "preview"
 
     def _plan_locked(self) -> None:
         """Build the sessions the policy wants, close previews nobody wants, keep at most ``idle_sessions`` others."""

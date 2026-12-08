@@ -47,6 +47,8 @@ KIT_ASSETS = (
 LIVE_SSE_QUEUE_SIZE = 512
 #: An open event stream of one live attempt renews the attempt's pin this often (well inside the hub's PIN_TTL_S).
 SSE_KEEPALIVE_S = 10.0
+#: The live design cases: ``<route>/<case_key>``, ``.../attempts/<n>/scene|snapshot``, ``.../versions/<id>/project``.
+LIVE_CASES_ROUTE = "/api/live/cases"
 # The engine's viewer code is the same for every snapshot, so it is served from /engine-assets/ independently of the
 # bounded snapshot cache: evicting a run must never stop an engine-view page that is still starting from running.
 # Only the page under /engine-view/<snapshot_id>/ and its view.json are bound to a snapshot.
@@ -385,8 +387,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         if path == "/api/live/home/scene":
             self._send_scene(self.server.viewer_session, query, head=head)
             return True
-        if path.startswith("/api/live/cases/"):
-            self._handle_case_route(hub, path[len("/api/live/cases/"):], query, head=head)
+        if path.startswith(LIVE_CASES_ROUTE + "/"):
+            self._handle_case_route(hub, path[len(LIVE_CASES_ROUTE) + 1:], query, head=head)
             return True
         stream_param = parse_qs(query).get("stream", [None])[0]
         if path.startswith("/api/live/streams/"):
@@ -438,7 +440,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             else:
                 self._send_bytes(HTTPStatus.OK, body, "application/json; charset=utf-8", head=head)
             return
-        self._send_not_found("NOT_FOUND", f"not found: /api/live/cases/{rest[:200]}", head=head)
+        self._send_not_found("NOT_FOUND", f"not found: {LIVE_CASES_ROUTE}/{rest[:200]}", head=head)
 
     def _serve_attempt(self, hub: LiveHub, case_key: str, n: int, leaf: str, query: str, *, head: bool) -> None:
         """``scene``, ``snapshot`` or ``events`` of one attempt's session (the request pins the attempt)."""
