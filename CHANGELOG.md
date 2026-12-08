@@ -72,22 +72,45 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit view PATH --live` broadcasts optical work in progress (#116, first prototype): one featured 3D bench
   with an automatic camera and stream director, schematic light before a run's traced rays exist, data flows during
   the Engine's computation and a reveal of the traced rays, spot and targets when the run lands, and a browser-style
-  tab per concurrent run (click to hold, AUTO to resume). The audit page stays at `/audit` (`/audit?stream=ID`, key
-  `A`). `os-optics-kit live run P.json --out-dir RUN` is `os-optics project run --progress json` with the progress
-  records copied to a live channel outside the run directory; its output, run directory and exit code are the
-  Engine's; `--agent` (or `OS_OPTICS_KIT_LIVE_AGENT`) names the seat that runs it and `--project-name` the design.
-  The page shows seats on the left, the featured bench in the centre with close-ups and returns to a wide operations
-  shot, results with the run's own spot diagrams and earlier attempts on the right, and a lower instrument deck (recent
+  tab per design case (click to hold, AUTO to resume). The audit page stays at `/audit` (`/audit?stream=CASE/N` for
+  attempt N, key `A`). `os-optics-kit live run P.json --out-dir RUN` is `os-optics project run --progress json` with
+  the progress records copied to a live channel outside the run directory; its output, run directory and exit code
+  are the Engine's; `--agent` (or `OS_OPTICS_KIT_LIVE_AGENT`) names the agent that runs it.
+  The page shows a seat per design case with its agents on the left, the featured bench in the centre with close-ups
+  and returns to a wide operations shot, results with the run's own spot diagrams and its parent versions' results on
+  the right, and a lower instrument deck (recent
   commands, an activity lane per seat, the interaction rate in events per second: dispatches, Engine progress records
   and run ends, with commands counted apart). Command bolts, progress streams and a result handoff flow
   between them. An upper-left brand corner links to opensci-optics.com and GitHub (in a new tab); in a close-up it fades
   to one line with the website link at the left end of the tab row. `D` (or DIRECT) switches the camera between
   directed shots and a fixed wide view (`?camera=wide`); scenes load in a worker and are built in slices, so switching
   streams does not stall the page.
-  `os-optics-kit live demo` runs five lens cases of the kit at once by seats A1-A3 (the Sonnar as three wavelength
-  lines, the MWIR imager, the aspheric lens, a focus sweep and a zoom series) and opens the broadcast. Without
-  `--live` and `live`, nothing runs differently. Guide: `docs/en/viewer.md` ("Live broadcast");
-  skill pages `tools/live.md` and `tools/view.md`.
+  A tab is one design case, not one Project file: `live run --case ID` (with `--case-title`, `--label`) keeps a
+  design's tab and seat across new file names, and each run registers a version of it in the channel
+  (`designs/<case>/`: versions with their parent, attempts, the current version). Content equal to a version is a
+  retry of it; the parent is `--parent VERSION`, `--parent-project FILE` or `--root`, else the `edit` record beside
+  the Project, else the current version, never a file name or time; `--keep-current` leaves the current version.
+  An edit's base that is not a version yet is registered first from the record's base file (`registered_as`
+  `base`, warning `BASE_REGISTERED`, `parent_basis` `unknown` where its own ancestry is not available).
+  Before the run, `live run` refuses an unknown parent, a conflicting `--version`, an edit base it cannot verify and
+  a run directory another live run is writing (`PARENT_NOT_FOUND`, `VERSION_CONFLICT`, `BASE_NOT_REGISTERED`,
+  `RUN_DIR_BUSY`, exit 4) and writes its case, version and attempt on stderr (`{"live": ...}`). It gives the Engine
+  a private copy of the registered bytes in the Project's folder (`.NAME.live-*.json`, removed after the run), and
+  a result is shown only for the version whose content it computed: without the copy `live run` warns
+  `LIVE_INPUT_UNPINNED`, and a run of other content warns `LIVE_INPUT_CHANGED` and has no result (`other-input`,
+  "other input" on the page).
+  `live case list|show|current` reads the version trees and sets the current version. Each tab opens a version tree
+  (keyboard reachable) for inspecting any version or attempt without changing the current version; parallel branches
+  and retries of one case are followed at once, a quiet long run stays running on its heartbeat and a run whose
+  `live run` is gone becomes lost. A design case with no activity in the 12 hours before the viewer started is
+  archived: no tab or seat and never on air by AUTO until a new attempt starts, but **Earlier N** after the tabs
+  opens its version tree (`live case list` marks it `archived`). `OS_OPTICS_KIT_LIVE_CHANNEL` sets the channel of
+  `live run`, `live case` and `view --live`; channels of earlier kits (`streams/`) are shown read-only, and
+  `--stream-id`, `--project-name` remain aliases.
+  `os-optics-kit live demo` runs five lens cases of the kit at once by seats A1-A3, one design case each (the Sonnar
+  as three wavelength branches of one case, the MWIR imager, the aspheric lens, a focus sweep with one branch back
+  and a zoom series with one retry) and opens the broadcast. Without `--live` and `live`, nothing runs differently.
+  Guide: `docs/en/viewer.md` ("Live broadcast"); skill pages `tools/live.md` and `tools/view.md`.
 - `os-optics-kit dfx` screens a Project for manufacture, assembly and test (DFM, DFA, DFT) against a capability
   profile (#81). It is opt-in and read-only: nothing else in the kit runs it. `dfx check SOURCE` (a Project, a saved
   run with `--project`, or an assembly plan directory) selects any combination of families with `--family`, rules

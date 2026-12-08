@@ -25,13 +25,17 @@
     <a class="brand-url" href="https://opensci-optics.com/" target="_blank" rel="noopener noreferrer">opensci-optics.com</a>
   </div>
   <header id="top" class="top">
-    <nav id="tabs" class="tabs" aria-label="Workstreams"><div id="tabs-track" class="tabs-track" role="tablist"></div></nav>
+    <nav id="tabs" class="tabs" aria-label="Design cases"><div id="tabs-track" class="tabs-track" role="group"></div></nav>
+    <button id="earlier" class="earlier" type="button" aria-haspopup="dialog" aria-controls="earlier-list" aria-expanded="false" hidden></button>
     <div class="top-end">
       <button id="camdir" class="camdir" type="button"></button>
-      <button id="auto" class="auto on" type="button" title="Automatic stream selection">AUTO</button>
+      <button id="auto" class="auto on" type="button" title="Automatic selection (Escape)">AUTO</button>
       <span class="onair" id="onair"><i></i>LIVE</span>
     </div>
   </header>
+  <div id="vtree" class="vtree" role="dialog" hidden></div>
+  <div id="earlier-list" class="earlier-list" role="dialog" aria-label="Earlier design cases" hidden></div>
+  <div id="note" class="stage-note" role="status"></div>
   <div id="tag" class="tag">
     <div class="tag-k" id="tag-k"></div>
     <div class="tag-v"><span class="beat" id="beat"><i></i><i></i><i></i><i></i></span><span id="tag-v"></span><span class="tag-n" id="tag-n"></span></div>

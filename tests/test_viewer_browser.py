@@ -26,6 +26,7 @@ Missing optional dependencies skip these checks locally unless
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -1328,6 +1329,162 @@ def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browse
     assert (area / "sibling.txt").read_text(encoding="utf-8") == "sibling sentinel\n"
 
 
+# ------------------------------------------------------------------------------------------------ live: shared helpers
+def _live_browser_path() -> str:
+    """Chromium for the live page tests (skips, or fails under OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1, without it)."""
+    if REQUIRE_BROWSER:
+        import os_optics  # noqa: F401
+        import playwright.sync_api  # noqa: F401
+    else:
+        pytest.importorskip("os_optics")
+        pytest.importorskip("playwright.sync_api")
+    browser_path = render.find_browser(None)
+    if not browser_path:
+        if REQUIRE_BROWSER:
+            pytest.fail("Chrome/Chromium is required when OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1")
+        pytest.skip("Chrome/Chromium is not installed")
+    return browser_path
+
+
+@contextlib.contextmanager
+def _live_server(channel: Path, *, lost_s: float | None = None, port: int = 0):
+    """A real ``view --live`` server (the zoom case as its home scene) over ``channel`` (``port`` 0: a free one)."""
+    project = ROOT / "cases" / "three-group-zoom" / "project.json"
+    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=port, heartbeat_interval=2.0, live_channel=channel,
+                               live_lost_s=lost_s) as server:
+            yield server
+
+
+def _live_project(path: Path, power_w: float, *, compute_budget: dict | None = None) -> Path:
+    """A small Project (the detector case at ``power_w``): every power is another content, so another version."""
+    doc = _fixture_a()
+    for comp in doc["components"]:
+        if comp["instance_id"] == "SRC":
+            comp["source_model"]["power_w"] = power_w
+    if compute_budget is not None:
+        doc["compute_budget"] = compute_budget
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    return path
+
+
+def _live_run(channel: Path, project: Path, out_dir: Path, **options) -> dict:
+    """``live run`` of ``project`` (the Engine for real, a verified result); returns its ``{"live": ...}`` identity."""
+    import io
+
+    from os_optics_kit.live.capture import run_stream
+
+    err = io.StringIO()
+    code = run_stream(project, out_dir, channel=channel, stdout=io.StringIO(), stderr=err, **options)
+    assert code in (0, 1, 2, 3), (code, err.getvalue())
+    found = [json.loads(line)["live"] for line in err.getvalue().splitlines() if line.startswith('{"live"')]
+    assert len(found) == 1 and found[0]["attempt"], err.getvalue()
+    return found[0]
+
+
+class _LiveAttempt:
+    """An attempt written the way ``live run`` writes one (registration, the attempt claim, heartbeats every second
+    from a thread, progress records on demand), with no Engine behind it. ``wrapper_pid``: the process it names as its
+    wrapper (default this one: alive); ``host``: the machine it names (another one: judged by heartbeats only);
+    ``started_ago``: how long ago it says it started; ``run_dir``: the run directory it names; ``project_sha256``: the
+    registered bytes' digest it names (as this kit's ``live run`` does; default none, as earlier kits wrote)."""
+
+    def __init__(self, channel: Path, case: str, project: Path, *, beat: bool = True, wrapper_pid: int | None = None,
+                 host: str | None = None, wavelengths: tuple[float, ...] = (550.0,), started_ago: float = 0.0,
+                 run_dir: Path | None = None, project_sha256: str | None = None, **options) -> None:
+        import socket
+        from datetime import datetime, timezone
+
+        from os_optics_kit.live import registry
+        from os_optics_kit.study.store import process_state
+
+        self.reg = registry.register(channel, case, project, Path(project).read_bytes(), **options)
+        self.writer = registry.AttemptWriter(channel, case, self.reg.version_id)
+        pid = os.getpid() if wrapper_pid is None else wrapper_pid
+        token = process_state(pid)[1]
+        now = time.time() - started_ago
+        self.n = self.writer.begin({
+            "label": options.get("label"), "agent": options.get("agent"), "project": Path(project).as_posix(),
+            "run_dir": (Path(run_dir) if run_dir is not None else Path(project).parent / f"run-{case}").as_posix(),
+            "started_at": datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "started_t": now, "pid": pid, "wrapper_pid": pid, "host": host or socket.gethostname(),
+            "process_started": token, "compute_budget": None, "wavelengths_nm": list(wavelengths), "changes": None,
+            "engine_args": [], **({"project_sha256": project_sha256} if project_sha256 else {})})
+        assert self.n is not None, self.writer.error
+        self.key = f"{case}/{self.n}"
+        self.version = self.reg.version_id
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        if beat:
+            self.writer.beat()
+            self._thread = threading.Thread(target=self._beat, daemon=True)
+            self._thread.start()
+
+    def _beat(self) -> None:
+        while not self._stop.wait(1.0):
+            self.writer.beat()
+
+    def progress(self, done: int, total: int = 20) -> None:
+        self.writer.event({"event": "progress", "phase": "trace", "done": done, "total": total, "unit": "paths"})
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+    def end(self, exit_code: int = 0, *, run_dir: Path | None = None, manifest: bool = False,
+            finished_ago: float = 0.0) -> None:
+        """The end record: with ``manifest``, naming the manifest ``run_dir`` holds now as this attempt's result (as
+        ``live run`` does after the Engine moved it into place); ``finished_ago``: its finish time that long ago."""
+        from unittest import mock
+
+        from os_optics_kit.live import registry
+        from os_optics_kit.live.channel import file_identity
+
+        self.stop()
+        folder = Path(run_dir) if run_dir is not None else Path(self.writer.channel).parent / "no-run"
+        identity = file_identity(folder / "manifest.json") if manifest else None
+        if manifest:
+            assert identity is not None, folder
+        stamp = registry._stamp
+        with mock.patch.object(registry, "_stamp", lambda t=None: stamp(time.time() - finished_ago if t is None else t)):
+            self.writer.end(exit_code=exit_code, run_dir=folder.as_posix(), execution_outcome=None, run_manifest=identity)
+
+
+def _dead_pid() -> int:
+    """The id of a process that has exited (and been reaped) on this machine."""
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+# one row per tab: its case key (from the toggle's case), classes, texts, accent; the seats' heads
+_LIVE_TABS_JS = """() => { const L = window.__live;
+  const tabs = Array.from(document.querySelectorAll('#tabs-track .tabw')).map(w => { const t = w.querySelector('.tab');
+    return {cls: t.className, title: t.querySelector('.label').textContent, who: t.querySelector('.who').textContent,
+            act: t.querySelector('.act').textContent, st: t.querySelector('.st').textContent,
+            accent: w.style.getPropertyValue('--accent'), toggle: w.querySelector('.vt-toggle').getAttribute('aria-label')}; });
+  return {order: L.live.caseOrder.slice(), tabs: tabs,
+          seats: Array.from(document.querySelectorAll('#seats .seat .seat-name')).map(e => e.textContent),
+          seatRows: L.panels.debug().seats.map(s => [s[3], s[1]]), nums: L.panels.debug().nums,
+          show: {caseKey: L.show.caseKey, attemptKey: L.show.attemptKey, pinned: L.show.pinned, auto: L.selector.auto}}; }"""
+# the version tree: open, its rows (version, level, badges, attempts), where focus is
+_LIVE_TREE_JS = """() => { const v = document.getElementById('vtree'), a = document.activeElement;
+  return {open: !v.hidden, label: v.getAttribute('aria-label'), role: v.getAttribute('role'),
+          tree: !!v.querySelector('[role=tree]'), focus: a ? (a.getAttribute('data-f') || a.className) : null,
+          inside: v.contains(a), focusTag: a ? a.tagName : null,
+          rows: Array.from(v.querySelectorAll('[role=treeitem]')).map(r => ({v: r.getAttribute('data-v'),
+            level: r.getAttribute('aria-level'), expanded: r.getAttribute('aria-expanded'),
+            selected: r.getAttribute('aria-selected'), guide: (r.querySelector('.vt-g') || {}).textContent || '',
+            badges: Array.from(r.querySelectorAll('.vt-b')).map(b => b.textContent),
+            score: (r.querySelector('.vt-score') || {}).textContent || '',
+            atts: Array.from(r.querySelectorAll('.vt-att')).map(b => [b.getAttribute('data-a'), b.textContent]),
+            audits: Array.from(r.querySelectorAll('a.vt-audit')).map(u => [u.getAttribute('href'), u.target])}))}; }"""
+
+
 # ------------------------------------------------------------------------------------------------ live camera direction
 _LIVE_CAM_JS = """() => { const L = window.__live, d = L.director, e = L.stage.camera.position, b = document.getElementById('camdir');
   return {cam: L.camera(), eye: [e.x, e.y, e.z], fitD: d.fitCur ? d.fitCur.D : null, shot: d.shot && d.shot.kind,
@@ -1346,107 +1503,94 @@ def test_live_camera_direction_toggles_between_directed_and_fixed_wide(tmp_path)
     stream selection (AUTO stays on). Fixed wide holds the camera still (no drift, no close-up); a result is revealed in
     place and handed to the page without camera motion; an edit glows in place. Toggling mid close-up eases back to
     HOME; toggling back to direction with an edit pending eases onto the edit. ?camera=wide starts fixed wide."""
-    if REQUIRE_BROWSER:
-        import playwright.sync_api  # noqa: F401
-    else:
-        pytest.importorskip("os_optics")
-        pytest.importorskip("playwright.sync_api")
+    browser_path = _live_browser_path()
     from playwright.sync_api import sync_playwright
 
-    browser_path = render.find_browser(None)
-    if not browser_path:
-        if REQUIRE_BROWSER:
-            pytest.fail("Chrome/Chromium is required when OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1")
-        pytest.skip("Chrome/Chromium is not installed")
-    from os_optics_kit.live.channel import ChannelWriter
+    # one running design case without geometry (its Project is no Project: no preview, no scene): it is on air (the
+    # page leaves the director's mode alone) over the home bench, which the director frames
+    blank = tmp_path / "blank.json"
+    blank.write_text('{"note": "not a Project"}', encoding="utf-8")
+    attempt = _LiveAttempt(tmp_path / "channel", "s1", blank, label="S")
+    with _live_server(tmp_path / "channel") as server:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                errors: list[str] = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(server.url, wait_until="domcontentloaded")
+                page.wait_for_function("() => { const L = window.__live; return !!(L && L.director.model && L.director.fitCur "
+                                       "&& L.show.caseKey === 's1'); }", timeout=30000)
+                st = page.evaluate(_LIVE_CAM_JS)
+                assert (st["cam"], st["btnOn"], st["pressed"], st["text"], st["auto"]) == ("directed", True, "true", "DIRECT", True), st
 
-    project = ROOT / "cases" / "three-group-zoom" / "project.json"
-    # one running stream without geometry yet: it is on air (the page leaves the director's mode alone) over the home
-    # bench, which the director frames
-    ChannelWriter(tmp_path / "channel", "s1").begin({"label": "S"})
-    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
-        session.load_initial()
-        session.start()
-        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0,
-                               live_channel=tmp_path / "channel") as server:
-            with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
-                try:
-                    page = browser.new_page(viewport={"width": 1280, "height": 800})
-                    errors: list[str] = []
-                    page.on("pageerror", lambda e: errors.append(str(e)))
-                    page.goto(server.url, wait_until="domcontentloaded")
-                    page.wait_for_function("() => { const L = window.__live; return !!(L && L.director.model && L.director.fitCur "
-                                           "&& L.show.streamId === 's1'); }", timeout=30000)
-                    st = page.evaluate(_LIVE_CAM_JS)
-                    assert (st["cam"], st["btnOn"], st["pressed"], st["text"], st["auto"]) == ("directed", True, "true", "DIRECT", True), st
+                # a close-up on air, then D: an ease back to HOME, and the camera stays there
+                page.evaluate("() => { const d = window.__live.director; d.mode = 'compute'; "
+                              "d.play(d.shotFor('glass', {hold: [60, 60]}), 'ease', 0.4); }")
+                page.wait_for_function("() => window.__live.director.layoutK > 0.99", timeout=15000)
+                page.keyboard.press("d")
+                st = page.evaluate(_LIVE_CAM_JS)
+                assert (st["cam"], st["btnOn"], st["pressed"], st["auto"]) == ("wide", False, "false", True), st
+                page.wait_for_function("() => { const d = window.__live.director; return d.layoutK === 0 && !d.from; }",
+                                       timeout=15000)
+                still = page.evaluate(_LIVE_SAMPLE_JS, 1500)
+                assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
 
-                    # a close-up on air, then D: an ease back to HOME, and the camera stays there
-                    page.evaluate("() => { const d = window.__live.director; d.mode = 'compute'; "
-                                  "d.play(d.shotFor('glass', {hold: [60, 60]}), 'ease', 0.4); }")
-                    page.wait_for_function("() => window.__live.director.layoutK > 0.99", timeout=15000)
-                    page.keyboard.press("d")
-                    st = page.evaluate(_LIVE_CAM_JS)
-                    assert (st["cam"], st["btnOn"], st["pressed"], st["auto"]) == ("wide", False, "false", True), st
-                    page.wait_for_function("() => { const d = window.__live.director; return d.layoutK === 0 && !d.from; }",
-                                           timeout=15000)
-                    still = page.evaluate(_LIVE_SAMPLE_JS, 1500)
-                    assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
+                # a drag still turns the camera; after a pause it eases back to the same fixed wide view
+                wide = page.evaluate(_LIVE_CAM_JS)
+                page.mouse.move(640, 420)
+                page.mouse.down()
+                for step in range(1, 11):
+                    page.mouse.move(640 + step * 14, 420 + step * 3)
+                page.mouse.up()
+                dragged = page.evaluate(_LIVE_CAM_JS)
+                assert max(abs(a - b) for a, b in zip(dragged["eye"], wide["eye"])) > 0.01 * wide["fitD"], dragged
+                page.wait_for_function("() => { const d = window.__live.director; return !d.paused && !d.from; }",
+                                       timeout=20000)
+                back = page.evaluate(_LIVE_CAM_JS)
+                assert max(abs(a - b) for a, b in zip(back["eye"], wide["eye"])) < 1e-6 * wide["fitD"], (back, wide)
 
-                    # a drag still turns the camera; after a pause it eases back to the same fixed wide view
-                    wide = page.evaluate(_LIVE_CAM_JS)
-                    page.mouse.move(640, 420)
-                    page.mouse.down()
-                    for step in range(1, 11):
-                        page.mouse.move(640 + step * 14, 420 + step * 3)
-                    page.mouse.up()
-                    dragged = page.evaluate(_LIVE_CAM_JS)
-                    assert max(abs(a - b) for a, b in zip(dragged["eye"], wide["eye"])) > 0.01 * wide["fitD"], dragged
-                    page.wait_for_function("() => { const d = window.__live.director; return !d.paused && !d.from; }",
-                                           timeout=20000)
-                    back = page.evaluate(_LIVE_CAM_JS)
-                    assert max(abs(a - b) for a, b in zip(back["eye"], wide["eye"])) < 1e-6 * wide["fitD"], (back, wide)
+                # a result: the light runs in place, the page gets the hand-over, the camera never moves
+                page.evaluate("() => { const d = window.__live.director; window.__got = []; const f = d.onReturnHome; "
+                              "d.onReturnHome = r => { window.__got.push(r); if (f) f(r); }; d.onResult(false); }")
+                st = page.evaluate(_LIVE_CAM_JS)
+                assert st["mode"] == "reveal", st
+                still = page.evaluate(_LIVE_SAMPLE_JS, 5500)
+                assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
+                assert page.evaluate("() => window.__got") == ["result"]
+                assert page.evaluate("() => window.__live.director.revealHead") == 1.2
 
-                    # a result: the light runs in place, the page gets the hand-over, the camera never moves
-                    page.evaluate("() => { const d = window.__live.director; window.__got = []; const f = d.onReturnHome; "
-                                  "d.onReturnHome = r => { window.__got.push(r); if (f) f(r); }; d.onResult(false); }")
-                    st = page.evaluate(_LIVE_CAM_JS)
-                    assert st["mode"] == "reveal", st
-                    still = page.evaluate(_LIVE_SAMPLE_JS, 5500)
-                    assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
-                    assert page.evaluate("() => window.__got") == ["result"]
-                    assert page.evaluate("() => window.__live.director.revealHead") == 1.2
+                # an edit: glows in place (mode edit), no ease onto it
+                page.evaluate("() => { const d = window.__live.director, f = d.model.frame; "
+                              "d.onAttempt({point: f.center.clone(), radius: f.radius}, true); }")
+                still = page.evaluate(_LIVE_SAMPLE_JS, 2500)
+                assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
+                assert page.evaluate(_LIVE_CAM_JS)["mode"] == "edit"
 
-                    # an edit: glows in place (mode edit), no ease onto it
-                    page.evaluate("() => { const d = window.__live.director, f = d.model.frame; "
-                                  "d.onAttempt({point: f.center.clone(), radius: f.radius}, true); }")
-                    still = page.evaluate(_LIVE_SAMPLE_JS, 2500)
-                    assert still["dev"] < 1e-6 and still["shots"] == ["home"] and still["layoutK"] == 0, still
-                    assert page.evaluate(_LIVE_CAM_JS)["mode"] == "edit"
+                # back to direction (the control): the pending edit gets its ease
+                page.click("#camdir")
+                st = page.evaluate(_LIVE_CAM_JS)
+                assert (st["cam"], st["btnOn"], st["pressed"], st["auto"]) == ("directed", True, "true", True), st
+                page.wait_for_function("() => { const d = window.__live.director; return d.shot.kind === 'edit' && d.layoutK > 0.5; }",
+                                       timeout=20000)
+                page.keyboard.press("D")
+                page.wait_for_function("() => { const d = window.__live.director; return d.layoutK === 0 && !d.from && d.shot.kind === 'home'; }",
+                                       timeout=15000)
+                assert page.evaluate(_LIVE_CAM_JS)["cam"] == "wide"
 
-                    # back to direction (the control): the pending edit gets its ease
-                    page.click("#camdir")
-                    st = page.evaluate(_LIVE_CAM_JS)
-                    assert (st["cam"], st["btnOn"], st["pressed"], st["auto"]) == ("directed", True, "true", True), st
-                    page.wait_for_function("() => { const d = window.__live.director; return d.shot.kind === 'edit' && d.layoutK > 0.5; }",
-                                           timeout=20000)
-                    page.keyboard.press("D")
-                    page.wait_for_function("() => { const d = window.__live.director; return d.layoutK === 0 && !d.from && d.shot.kind === 'home'; }",
-                                           timeout=15000)
-                    assert page.evaluate(_LIVE_CAM_JS)["cam"] == "wide"
-
-                    # ?camera=wide starts fixed wide
-                    page2 = browser.new_page(viewport={"width": 1024, "height": 768})
-                    page2.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
-                    page2.wait_for_function("() => { const L = window.__live; return !!(L && L.director.model && L.director.fitCur); }",
-                                            timeout=30000)
-                    st = page2.evaluate(_LIVE_CAM_JS)
-                    assert (st["cam"], st["btnOn"], st["pressed"]) == ("wide", False, "false"), st
-                    still = page2.evaluate(_LIVE_SAMPLE_JS, 1500)
-                    assert still["dev"] < 1e-6 and still["shots"] == ["home"], still
-                    assert not errors, errors
-                finally:
-                    browser.close()
+                # ?camera=wide starts fixed wide
+                page2 = browser.new_page(viewport={"width": 1024, "height": 768})
+                page2.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+                page2.wait_for_function("() => { const L = window.__live; return !!(L && L.director.model && L.director.fitCur); }",
+                                        timeout=30000)
+                st = page2.evaluate(_LIVE_CAM_JS)
+                assert (st["cam"], st["btnOn"], st["pressed"]) == ("wide", False, "false"), st
+                still = page2.evaluate(_LIVE_SAMPLE_JS, 1500)
+                assert still["dev"] < 1e-6 and still["shots"] == ["home"], still
+                assert not errors, errors
+            finally:
+                browser.close()
+    attempt.stop()
 
 
 # ------------------------------------------------------------------------------------------------- live rate instrument
@@ -1460,70 +1604,57 @@ def test_live_rate_counts_observed_events_and_keeps_commands_apart(tmp_path):
     """Kit #116: the deck's 03 RATE instrument reads ev/s and counts every live interaction on the channel by its seat
     (a dispatch, each Engine progress record, a run's end): the events total rises by exactly those and the big number
     leaves 0, while the command total (and "Σ 1 cmd") counts the one dispatch only, before and after more progress."""
-    if REQUIRE_BROWSER:
-        import playwright.sync_api  # noqa: F401
-    else:
-        pytest.importorskip("os_optics")
-        pytest.importorskip("playwright.sync_api")
+    browser_path = _live_browser_path()
     from playwright.sync_api import sync_playwright
 
-    browser_path = render.find_browser(None)
-    if not browser_path:
-        if REQUIRE_BROWSER:
-            pytest.fail("Chrome/Chromium is required when OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1")
-        pytest.skip("Chrome/Chromium is not installed")
-    from os_optics_kit.live.channel import ChannelWriter, utc_now
-
-    project = ROOT / "cases" / "three-group-zoom" / "project.json"
     channel = tmp_path / "channel"  # empty when the page connects: nothing is backfilled as a command
-    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
-        session.load_initial()
-        session.start()
-        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0,
-                               live_channel=channel) as server:
-            with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
-                try:
-                    page = browser.new_page(viewport={"width": 1280, "height": 800})
-                    errors: list[str] = []
-                    page.on("pageerror", lambda e: errors.append(str(e)))
-                    page.goto(server.url, wait_until="domcontentloaded")
-                    page.wait_for_function("() => { const L = window.__live; return !!(L && L.panels && L.live.connected "
-                                           "&& L.live.liveSeq !== null && !L.live.resyncing && L.panels.backfilled); }",
-                                           timeout=30000)
-                    st = page.evaluate(_LIVE_DECK_JS)
-                    assert (st["unit"], st["events"], st["commands"], st["total"]) == ("ev/s", 0, 0, ""), st
+    blank = tmp_path / "blank.json"
+    blank.write_text('{"note": "not a Project"}', encoding="utf-8")
+    writer = None
+    with _live_server(channel) as server:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                errors: list[str] = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(server.url, wait_until="domcontentloaded")
+                page.wait_for_function("() => { const L = window.__live; return !!(L && L.panels && L.live.connected "
+                                       "&& L.live.liveSeq !== null && !L.live.resyncing && L.panels.backfilled); }",
+                                       timeout=30000)
+                st = page.evaluate(_LIVE_DECK_JS)
+                assert (st["unit"], st["events"], st["commands"], st["total"]) == ("ev/s", 0, 0, ""), st
 
-                    # one dispatch and three Engine progress records, seen live: four events, one command
-                    writer = ChannelWriter(channel, "s1")
-                    assert writer.begin({"label": "S", "agent": "agent-a", "project_name": "zoom",
-                                         "started_at": utc_now()}) == 1
-                    for done in range(1, 4):
-                        writer.event({"event": "progress", "phase": "trace", "done": done, "total": 20, "unit": "paths"})
-                    page.wait_for_function("() => window.__live.panels.debug().deck.events >= 4", timeout=15000)
-                    page.wait_for_function("() => document.querySelector('#rate-v b').textContent !== '0'",
-                                           timeout=5000)
-                    st = page.evaluate(_LIVE_DECK_JS)
-                    assert (st["events"], st["commands"], st["rows"], st["total"]) == (4, 1, 1, "Σ 1 cmd"), st
-                    assert float(st["big"]) > 0, st
+                # one dispatch and three Engine progress records, seen live: four events, one command
+                writer = _LiveAttempt(channel, "s1", blank, label="S", agent="agent-a", title="zoom")
+                assert writer.n == 1
+                for done in range(1, 4):
+                    writer.progress(done)
+                page.wait_for_function("() => window.__live.panels.debug().deck.events >= 4", timeout=15000)
+                page.wait_for_function("() => document.querySelector('#rate-v b').textContent !== '0'",
+                                       timeout=5000)
+                st = page.evaluate(_LIVE_DECK_JS)
+                assert (st["events"], st["commands"], st["rows"], st["total"]) == (4, 1, 1, "Σ 1 cmd"), st
+                assert float(st["big"]) > 0, st
 
-                    # more progress: more events, still the one command
-                    for done in range(4, 9):
-                        writer.event({"event": "progress", "phase": "trace", "done": done, "total": 20, "unit": "paths"})
-                    page.wait_for_function("() => window.__live.panels.debug().deck.events >= 9", timeout=15000)
-                    st = page.evaluate(_LIVE_DECK_JS)
-                    assert (st["events"], st["commands"], st["rows"], st["total"]) == (9, 1, 1, "Σ 1 cmd"), st
-                    assert float(st["big"]) > 0, st
+                # more progress: more events, still the one command
+                for done in range(4, 9):
+                    writer.progress(done)
+                page.wait_for_function("() => window.__live.panels.debug().deck.events >= 9", timeout=15000)
+                st = page.evaluate(_LIVE_DECK_JS)
+                assert (st["events"], st["commands"], st["rows"], st["total"]) == (9, 1, 1, "Σ 1 cmd"), st
+                assert float(st["big"]) > 0, st
 
-                    # the run's end is one more event, not a command
-                    writer.end(exit_code=0, run_dir=str(tmp_path / "run"), execution_outcome="COMPLETED")
-                    page.wait_for_function("() => window.__live.panels.debug().deck.events >= 10", timeout=15000)
-                    page.wait_for_function("() => window.__live.live.streams.s1.status === 'finished'", timeout=5000)
-                    st = page.evaluate(_LIVE_DECK_JS)
-                    assert (st["events"], st["commands"], st["rows"], st["total"]) == (10, 1, 1, "Σ 1 cmd"), st
-                    assert not errors, errors
-                finally:
-                    browser.close()
+                # the run's end is one more event, not a command
+                writer.stop()
+                writer.writer.end(exit_code=0, run_dir=str(tmp_path / "run"), execution_outcome="COMPLETED")
+                page.wait_for_function("() => window.__live.panels.debug().deck.events >= 10", timeout=15000)
+                page.wait_for_function("() => window.__live.live.atts['s1/1'].status === 'finished'", timeout=5000)
+                st = page.evaluate(_LIVE_DECK_JS)
+                assert (st["events"], st["commands"], st["rows"], st["total"]) == (10, 1, 1, "Σ 1 cmd"), st
+                assert not errors, errors
+            finally:
+                browser.close()
 
 
 # ------------------------------------------------------------------------------------------------- live brand corner
@@ -1606,153 +1737,1165 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
     in the wide corner; the tabs stay where they were. The website is still a link, the GitHub link takes no click and
     no focus. `D` back to the fixed wide view restores the corner exactly, with its GitHub link. Each link opens in a new
     page (no opener), while the live page keeps its URL and its connection."""
-    if REQUIRE_BROWSER:
-        import playwright.sync_api  # noqa: F401
-    else:
-        pytest.importorskip("os_optics")
-        pytest.importorskip("playwright.sync_api")
+    browser_path = _live_browser_path()
     from playwright.sync_api import sync_playwright
 
-    browser_path = render.find_browser(None)
-    if not browser_path:
-        if REQUIRE_BROWSER:
-            pytest.fail("Chrome/Chromium is required when OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1")
-        pytest.skip("Chrome/Chromium is not installed")
-    from os_optics_kit.live.channel import ChannelWriter, utc_now
-
-    project = ROOT / "cases" / "three-group-zoom" / "project.json"
     channel = tmp_path / "channel"
     channel.mkdir()
     sites = {"https://opensci-optics.com/": "brand-url", "https://github.com/JunLin615/os-optics": "brand-gh"}
-    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
-        session.load_initial()
-        session.start()
-        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0,
-                               live_channel=channel) as server:
+    blank = tmp_path / "blank.json"
+    blank.write_text('{"note": "not a Project"}', encoding="utf-8")
+    attempts: list = []
+    with _live_server(channel) as server:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                context = browser.new_context(viewport={"width": 1920, "height": 1080})
+                # the two sites never leave this machine: each answers with a tiny local page
+                routed: list[str] = []
+
+                def fulfill(route):
+                    routed.append(route.request.url)
+                    route.fulfill(status=200, content_type="text/html",
+                                  body="<!doctype html><title>stand-in</title><p>stand-in</p>")
+                context.route("https://opensci-optics.com/**", fulfill)
+                context.route("https://github.com/**", fulfill)
+                page = context.new_page()
+                errors: list[str] = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+
+                def opens(click, url, where):
+                    with context.expect_page(timeout=10000) as opened:
+                        click()
+                    popup = opened.value
+                    popup.wait_for_load_state("domcontentloaded", timeout=10000)
+                    assert popup.url == url, (where, popup.url)
+                    assert popup.evaluate("() => window.opener") is None, (where, url)
+                    popup.close()
+                    assert page.evaluate("() => window.__live.live.connected") is True, (where, url)
+
+                def measure(width, height):
+                    page.set_viewport_size({"width": width, "height": height})
+                    page.evaluate(_TWO_FRAMES_JS)
+                    page.wait_for_function(_BRAND_STILL_JS, arg=[width, height], timeout=10000)
+                    return page.evaluate(_LIVE_BRAND_JS)
+
+                # no stream yet: the director frames the home bench, the wide corner at both sizes...
+                page.goto(server.url, wait_until="domcontentloaded")
+                page.wait_for_function("() => { const L = window.__live; return !!(L && L.live.connected "
+                                       "&& L.director.fitCur && L.camera() === 'directed'); }", timeout=30000)
+                page.wait_for_function(_LIVE_SETTLED_JS, arg=0, timeout=10000)
+                wide = {(w, h): measure(w, h) for w, h in ((900, 700), (1920, 1080))}
+                st = wide[(1920, 1080)]
+                assert (st["slim"], st["brandText"], st["gh"]) == (False, "OS Optics GitHub opensci-optics.com",
+                                                                   ["visible", False]), st
+                # ...and pushes into a close-up: the one line in the tab row, the GitHub link hidden and inert
+                page.evaluate("() => { const d = window.__live.director; d.mode = 'compute'; "
+                              "d.play(d.shotFor('glass', {hold: [60, 60]}), 'ease', 0.6); }")
+                page.wait_for_function(_LIVE_SETTLED_JS, arg=1, timeout=15000)
+                for (width, height), ref in wide.items():
+                    cu = measure(width, height)
+                    _assert_brand_line(cu, ref, f"close-up {width}x{height}")
+                gh = {a["cls"]: a for a in cu["links"]}["brand-gh"]
+                # keyboard focus passes the GitHub link by; a click where it was opens nothing
+                page.evaluate("() => document.activeElement && document.activeElement.blur()")
+                focused = []
+                for _ in range(4):
+                    page.keyboard.press("Tab")
+                    focused.append(page.evaluate("() => document.activeElement.className"))
+                assert focused[0] == "brand-url" and not any("brand-gh" in f for f in focused), focused
+                page.evaluate("() => document.activeElement.blur()")
+                page.mouse.click(gh["rect"]["left"] + gh["rect"]["width"] / 2, gh["rect"]["top"] + gh["rect"]["height"] / 2)
+                page.wait_for_timeout(800)
+                assert len(context.pages) == 1, [p.url for p in context.pages]
+                opens(lambda: page.click("#brand a.brand-url"), "https://opensci-optics.com/", "close-up")
+                # D: back to the fixed wide view, the corner whole again with its GitHub link
+                page.keyboard.press("d")
+                page.wait_for_function(_LIVE_SETTLED_JS, arg=0, timeout=15000)
+                back = measure(1920, 1080)
+                assert (back["slim"], back["brandText"], back["gh"]) == (False, st["brandText"], ["visible", False]), back
+                for part in ("brand", "frame", "links", "name", "urlText", "tabs"):
+                    assert back[part] == st[part], (part, back[part], st[part])
+                opens(lambda: page.click("#brand a.brand-gh"), "https://github.com/JunLin615/os-optics", "wide")
+
+                # four running design cases of two agents: a tab and a seat per case
+                for sid, agent in (("s1", "agent-a"), ("s2", "agent-a"), ("s3", "agent-b"), ("s4", "agent-b")):
+                    attempts.append(_LiveAttempt(channel, sid, blank, label=sid.upper(), agent=agent,
+                                                 title="zoom " + sid))
+                live_url = server.url + "?camera=wide"
+                page.goto(live_url, wait_until="domcontentloaded")
+                page.wait_for_function("() => { const L = window.__live; return !!(L && L.live.connected "
+                                       "&& document.querySelectorAll('#tabs-track .tab').length === 4 "
+                                       "&& document.querySelectorAll('#seats .seat').length === 4); }",
+                                       timeout=30000)
+
+                for width, height in ((1920, 1080), (1280, 720), (900, 700)):
+                    size = f"{width}x{height}"
+                    st = measure(width, height)
+                    assert (st["ntabs"], st["nseats"], st["opacity"], st["visibility"]) == (4, 4, "1", "visible"), (size, st)
+                    assert st["texts"] == ["OS Optics", "GitHub", "opensci-optics.com"], (size, st["texts"])
+                    assert st["brandText"] == "OS Optics GitHub opensci-optics.com", (size, st["brandText"])
+                    assert {a["href"]: a["cls"] for a in st["links"]} == sites, (size, st["links"])
+                    b = st["brand"]
+                    for a in st["links"]:
+                        assert a["target"] == "_blank" and "noopener" in a["rel"].split(), (size, a)
+                        # the link fits inside the corner, and nothing covers its centre
+                        assert (a["rect"]["left"] >= b["left"] and a["rect"]["right"] <= b["right"]
+                                and a["rect"]["top"] >= b["top"] and a["rect"]["bottom"] <= b["bottom"]), (size, a, b)
+                        assert a["rect"]["width"] > 0 and a["rect"]["height"] > 0 and a["hit"], (size, a)
+                    # tabs start right of the corner, seats below it
+                    assert st["tabs"]["left"] >= b["right"] and st["tab"]["left"] >= b["right"], (size, st)
+                    assert st["seats"]["top"] >= b["bottom"] and st["seat"]["top"] >= b["bottom"], (size, st)
+                    # the close-up: the seats move away, the line sits among the live tabs, the website opens
+                    page.evaluate(_LIVE_CLOSE_UP_JS, True)
+                    cu = measure(width, height)
+                    assert cu["seats"]["left"] < st["seats"]["left"] - 20, (size, cu["seats"], st["seats"])
+                    _assert_brand_line(cu, st, f"close-up {size}")
+                    if width == 1920:  # 240 px, as before, unless these fonts make the line longer: then just enough
+                        slack = cu["brand"]["right"] - cu["urlText"]["right"]
+                        assert abs(b["width"] - 240) < 0.5 or (b["width"] > 240 and slack < 4.5), (size, b, slack)
+                    assert cu["tab"]["left"] >= b["right"], (size, cu["tab"], b)
+                    opens(lambda: page.click("#brand a.brand-url"), "https://opensci-optics.com/", f"close-up {size}")
+                    assert page.url == live_url, (size, page.url)
+                    # back to the wide corner, exactly as it was
+                    page.evaluate(_LIVE_CLOSE_UP_JS, False)
+                    back = measure(width, height)
+                    for part in ("brand", "frame", "gh", "links", "name", "urlText", "tabs", "tab", "seats"):
+                        assert back[part] == st[part], (size, part, back[part], st[part])
+
+                    # each link opens a new page; the broadcast stays on its own URL, connected
+                    for url, cls in sites.items():
+                        opens(lambda: page.click(f"#brand a.{cls}"), url, size)
+                        assert page.url == live_url, (size, page.url)
+                # the website: once in the close-up, then per size in the close-up and the wide corner; GitHub: wide
+                url, gh_url = sites
+                assert sorted(routed) == sorted([url] * 7 + [gh_url] * 4), routed
+                assert len(context.pages) == 1, [p.url for p in context.pages]
+                assert not errors, errors
+            finally:
+                browser.close()
+
+
+# ------------------------------------------------------------------------------------------- live design cases and history
+# a page with the live hub connected and its state read
+_LIVE_READY_JS = """() => { const L = window.__live; return !!(L && L.live.connected && L.live.liveSeq !== null
+  && !L.live.resyncing && L.director.fitCur); }"""
+# every attempt the page holds: status, liveness, version, verified, when its result counts from, page clock
+_LIVE_ATTS_JS = """() => { const L = window.__live, out = {};
+  Object.keys(L.live.atts).forEach(k => { const a = L.live.atts[k];
+    out[k] = {status: a.status, liveness: a.liveness, version: a.versionId, current: L.isCurrent(a), resultAt: a.resultAt,
+              landed: a.landed, superseded: a.superseded}; });
+  return {atts: out, now: L.now()}; }"""
+# records every flight the flows layer starts from the page's first script on (a result's hand-over flies 'R:<attempt>')
+_LIVE_FLIGHT_LOG_JS = """(() => { window.__flights = []; let v;
+  Object.defineProperty(window, 'LiveFlows', {configurable: true, get: () => v, set: x => { v = x;
+    const f = x.Flows.prototype.flight;
+    x.Flows.prototype.flight = function (key) { window.__flights.push(key); return f.apply(this, arguments); }; }}); })();"""
+
+
+def _live_page(browser, url: str, *, width: int = 1440, height: int = 900, flights: bool = False):
+    """A live page at ``url`` with its errors collected (``flights``: every flight recorded in ``window.__flights``)."""
+    page = browser.new_page(viewport={"width": width, "height": height})
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    if flights:
+        page.add_init_script(_LIVE_FLIGHT_LOG_JS)
+    page.goto(url, wait_until="domcontentloaded")
+    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+    return page, errors
+
+
+def _wait_atts(page, condition: str, timeout: float = 30000) -> dict:
+    """Waits until ``condition`` (a JS expression over ``A``, the page's attempts by key) holds; returns the attempts."""
+    page.wait_for_function("() => { const L = window.__live, A = L.live.atts; try { return !!(" + condition + "); } "
+                           "catch (e) { return false; } }", timeout=timeout)
+    return page.evaluate(_LIVE_ATTS_JS)["atts"]
+
+
+def test_live_page_keeps_one_tab_and_one_seat_per_design_case(tmp_path):
+    """One tab and one seat per design case, whatever its versions, attempts, agents and Project file names: a case
+    that gets new versions (other files, a branch, another agent) and a second running attempt keeps its one tab (same
+    place, same accent) and its one seat; the attempts list under the case; the deck counts attempts and results."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    first = _live_run(channel, _live_project(tmp_path / "w1" / "alpha.json", 0.001), tmp_path / "run-a1",
+                      case="alpha", case_title="Alpha lens", agent="agent-a")
+    assert (first["version"], first["attempt"]) == ("v1", 1), first
+    beta = _LiveAttempt(channel, "beta", _live_project(tmp_path / "b1" / "beta.json", 0.004), title="Beta",
+                        agent="agent-b")
+    beta2 = None
+    try:
+        with _live_server(channel) as server:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
                 try:
-                    context = browser.new_context(viewport={"width": 1920, "height": 1080})
-                    # the two sites never leave this machine: each answers with a tiny local page
-                    routed: list[str] = []
+                    page, errors = _live_page(browser, server.url)
+                    _wait_atts(page, "A['alpha/1'] && L.isCurrent(A['alpha/1']) && A['beta/1']")
+                    before = page.evaluate(_LIVE_TABS_JS)
+                    assert before["order"] == ["alpha", "beta"], before
+                    assert [t["title"] for t in before["tabs"]] == ["Alpha lens", "Beta"], before
 
-                    def fulfill(route):
-                        routed.append(route.request.url)
-                        route.fulfill(status=200, content_type="text/html",
-                                      body="<!doctype html><title>stand-in</title><p>stand-in</p>")
-                    context.route("https://opensci-optics.com/**", fulfill)
-                    context.route("https://github.com/**", fulfill)
-                    page = context.new_page()
-                    errors: list[str] = []
-                    page.on("pageerror", lambda e: errors.append(str(e)))
-
-                    def opens(click, url, where):
-                        with context.expect_page(timeout=10000) as opened:
-                            click()
-                        popup = opened.value
-                        popup.wait_for_load_state("domcontentloaded", timeout=10000)
-                        assert popup.url == url, (where, popup.url)
-                        assert popup.evaluate("() => window.opener") is None, (where, url)
-                        popup.close()
-                        assert page.evaluate("() => window.__live.live.connected") is True, (where, url)
-
-                    def measure(width, height):
-                        page.set_viewport_size({"width": width, "height": height})
-                        page.evaluate(_TWO_FRAMES_JS)
-                        page.wait_for_function(_BRAND_STILL_JS, arg=[width, height], timeout=10000)
-                        return page.evaluate(_LIVE_BRAND_JS)
-
-                    # no stream yet: the director frames the home bench, the wide corner at both sizes...
-                    page.goto(server.url, wait_until="domcontentloaded")
-                    page.wait_for_function("() => { const L = window.__live; return !!(L && L.live.connected "
-                                           "&& L.director.fitCur && L.camera() === 'directed'); }", timeout=30000)
-                    page.wait_for_function(_LIVE_SETTLED_JS, arg=0, timeout=10000)
-                    wide = {(w, h): measure(w, h) for w, h in ((900, 700), (1920, 1080))}
-                    st = wide[(1920, 1080)]
-                    assert (st["slim"], st["brandText"], st["gh"]) == (False, "OS Optics GitHub opensci-optics.com",
-                                                                       ["visible", False]), st
-                    # ...and pushes into a close-up: the one line in the tab row, the GitHub link hidden and inert
-                    page.evaluate("() => { const d = window.__live.director; d.mode = 'compute'; "
-                                  "d.play(d.shotFor('glass', {hold: [60, 60]}), 'ease', 0.6); }")
-                    page.wait_for_function(_LIVE_SETTLED_JS, arg=1, timeout=15000)
-                    for (width, height), ref in wide.items():
-                        cu = measure(width, height)
-                        _assert_brand_line(cu, ref, f"close-up {width}x{height}")
-                    gh = {a["cls"]: a for a in cu["links"]}["brand-gh"]
-                    # keyboard focus passes the GitHub link by; a click where it was opens nothing
-                    page.evaluate("() => document.activeElement && document.activeElement.blur()")
-                    focused = []
-                    for _ in range(4):
-                        page.keyboard.press("Tab")
-                        focused.append(page.evaluate("() => document.activeElement.className"))
-                    assert focused[0] == "brand-url" and not any("brand-gh" in f for f in focused), focused
-                    page.evaluate("() => document.activeElement.blur()")
-                    page.mouse.click(gh["rect"]["left"] + gh["rect"]["width"] / 2, gh["rect"]["top"] + gh["rect"]["height"] / 2)
-                    page.wait_for_timeout(800)
-                    assert len(context.pages) == 1, [p.url for p in context.pages]
-                    opens(lambda: page.click("#brand a.brand-url"), "https://opensci-optics.com/", "close-up")
-                    # D: back to the fixed wide view, the corner whole again with its GitHub link
-                    page.keyboard.press("d")
-                    page.wait_for_function(_LIVE_SETTLED_JS, arg=0, timeout=15000)
-                    back = measure(1920, 1080)
-                    assert (back["slim"], back["brandText"], back["gh"]) == (False, st["brandText"], ["visible", False]), back
-                    for part in ("brand", "frame", "links", "name", "urlText", "tabs"):
-                        assert back[part] == st[part], (part, back[part], st[part])
-                    opens(lambda: page.click("#brand a.brand-gh"), "https://github.com/JunLin615/os-optics", "wide")
-
-                    # four running streams on two agents: four tabs, two seats
-                    for sid, agent in (("s1", "agent-a"), ("s2", "agent-a"), ("s3", "agent-b"), ("s4", "agent-b")):
-                        ChannelWriter(channel, sid).begin({"label": sid.upper(), "agent": agent, "project_name": "zoom",
-                                                           "started_at": utc_now()})
-                    live_url = server.url + "?camera=wide"
-                    page.goto(live_url, wait_until="domcontentloaded")
-                    page.wait_for_function("() => { const L = window.__live; return !!(L && L.live.connected "
-                                           "&& document.querySelectorAll('#tabs-track .tab').length === 4 "
-                                           "&& document.querySelectorAll('#seats .seat').length === 2); }",
-                                           timeout=30000)
-
-                    for width, height in ((1920, 1080), (1280, 720), (900, 700)):
-                        size = f"{width}x{height}"
-                        st = measure(width, height)
-                        assert (st["ntabs"], st["nseats"], st["opacity"], st["visibility"]) == (4, 2, "1", "visible"), (size, st)
-                        assert st["texts"] == ["OS Optics", "GitHub", "opensci-optics.com"], (size, st["texts"])
-                        assert st["brandText"] == "OS Optics GitHub opensci-optics.com", (size, st["brandText"])
-                        assert {a["href"]: a["cls"] for a in st["links"]} == sites, (size, st["links"])
-                        b = st["brand"]
-                        for a in st["links"]:
-                            assert a["target"] == "_blank" and "noopener" in a["rel"].split(), (size, a)
-                            # the link fits inside the corner, and nothing covers its centre
-                            assert (a["rect"]["left"] >= b["left"] and a["rect"]["right"] <= b["right"]
-                                    and a["rect"]["top"] >= b["top"] and a["rect"]["bottom"] <= b["bottom"]), (size, a, b)
-                            assert a["rect"]["width"] > 0 and a["rect"]["height"] > 0 and a["hit"], (size, a)
-                        # tabs start right of the corner, seats below it
-                        assert st["tabs"]["left"] >= b["right"] and st["tab"]["left"] >= b["right"], (size, st)
-                        assert st["seats"]["top"] >= b["bottom"] and st["seat"]["top"] >= b["bottom"], (size, st)
-                        # the close-up: the seats move away, the line sits among the live tabs, the website opens
-                        page.evaluate(_LIVE_CLOSE_UP_JS, True)
-                        cu = measure(width, height)
-                        assert cu["seats"]["left"] < st["seats"]["left"] - 20, (size, cu["seats"], st["seats"])
-                        _assert_brand_line(cu, st, f"close-up {size}")
-                        if width == 1920:  # 240 px, as before, unless these fonts make the line longer: then just enough
-                            slack = cu["brand"]["right"] - cu["urlText"]["right"]
-                            assert abs(b["width"] - 240) < 0.5 or (b["width"] > 240 and slack < 4.5), (size, b, slack)
-                        assert cu["tab"]["left"] >= b["right"], (size, cu["tab"], b)
-                        opens(lambda: page.click("#brand a.brand-url"), "https://opensci-optics.com/", f"close-up {size}")
-                        assert page.url == live_url, (size, page.url)
-                        # back to the wide corner, exactly as it was
-                        page.evaluate(_LIVE_CLOSE_UP_JS, False)
-                        back = measure(width, height)
-                        for part in ("brand", "frame", "gh", "links", "name", "urlText", "tabs", "tab", "seats"):
-                            assert back[part] == st[part], (size, part, back[part], st[part])
-
-                        # each link opens a new page; the broadcast stays on its own URL, connected
-                        for url, cls in sites.items():
-                            opens(lambda: page.click(f"#brand a.{cls}"), url, size)
-                            assert page.url == live_url, (size, page.url)
-                    # the website: once in the close-up, then per size in the close-up and the wide corner; GitHub: wide
-                    url, gh_url = sites
-                    assert sorted(routed) == sorted([url] * 7 + [gh_url] * 4), routed
-                    assert len(context.pages) == 1, [p.url for p in context.pages]
+                    # while the page watches: two more versions of alpha from other files (the second a branch from
+                    # v1, by another agent), and a second attempt of beta on a new version from another file
+                    second = _live_run(channel, _live_project(tmp_path / "w2" / "alpha-wider.json", 0.002),
+                                       tmp_path / "run-a2", case="alpha", agent="agent-a")
+                    third = _live_run(channel, _live_project(tmp_path / "w3" / "project.json", 0.003),
+                                      tmp_path / "run-a3", case="alpha", parent="v1", agent="agent-c")
+                    assert [(r["version"], r["parent"], r["attempt"]) for r in (second, third)] == [
+                        ("v2", "v1", 2), ("v3", "v1", 3)], (second, third)
+                    beta2 = _LiveAttempt(channel, "beta", _live_project(tmp_path / "b2" / "beta-next.json", 0.005),
+                                         agent="agent-b")
+                    assert (beta2.version, beta2.n) == ("v2", 2)
+                    atts = _wait_atts(page, "A['alpha/3'] && L.isCurrent(A['alpha/3']) && L.isCurrent(A['alpha/2']) "
+                                            "&& A['beta/2'] && A['beta/2'].status === 'running'")
+                    assert sorted(atts) == ["alpha/1", "alpha/2", "alpha/3", "beta/1", "beta/2"], atts
+                    assert [atts[k]["version"] for k in ("alpha/1", "alpha/2", "alpha/3", "beta/1", "beta/2")] == [
+                        "v1", "v2", "v3", "v1", "v2"], atts
+                    page.wait_for_function("() => window.__live.panels.debug().nums.done === '3'", timeout=15000)
+                    after = page.evaluate(_LIVE_TABS_JS)
+                    # still two tabs, two seats, in place, same accents
+                    assert after["order"] == ["alpha", "beta"], after
+                    assert [(t["title"], t["accent"]) for t in after["tabs"]] == [
+                        (t["title"], t["accent"]) for t in before["tabs"]], (before, after)
+                    assert len({t["accent"] for t in after["tabs"]}) == 2, after
+                    assert [t["toggle"] for t in after["tabs"]] == ["Version history of Alpha lens",
+                                                                   "Version history of Beta"], after
+                    assert after["seats"] == ["Alpha lens", "Beta"], after
+                    assert sorted(k for k, _rows in after["seatRows"]) == ["alpha", "beta"], after
+                    assert page.evaluate("() => document.querySelectorAll('#tabs-track .tab').length") == 2
+                    assert page.evaluate("() => document.querySelectorAll('#seats .seat').length") == 2
+                    # the attempts sit under their case; its agents are the seat's
+                    cases = page.evaluate("""() => { const C = window.__live.live.cases;
+                      return Object.keys(C).sort().map(k => [k, C[k].attList.map(a => a.id), Object.keys(C[k].versions).sort(),
+                                                             C[k].current, C[k].agents.slice().sort()]); }""")
+                    assert cases == [["alpha", ["alpha/1", "alpha/2", "alpha/3"], ["v1", "v2", "v3"], "v3",
+                                      ["agent-a", "agent-c"]],
+                                     ["beta", ["beta/1", "beta/2"], ["v1", "v2"], "v2", ["agent-b"]]], cases
+                    # beta runs two attempts (two versions) on one tab; the deck: two running, three done
+                    assert after["tabs"][1]["act"] == "2 branches running", after
+                    assert (after["nums"]["running"], after["nums"]["done"]) == ("2", "3"), after
                     assert not errors, errors
                 finally:
                     browser.close()
+    finally:
+        beta.stop()
+        if beta2 is not None:
+            beta2.stop()
+
+
+def test_live_version_tree_opens_and_moves_with_the_keyboard(tmp_path):
+    """The version-tree disclosure beside a case's tab: Tab from the tab reaches its toggle, Enter opens the popover
+    (a dialog holding a tree) with focus on the version on air. The tree shows the branch (v2 and v3 both from v1),
+    CURRENT on v3, RUNNING and ON AIR on v2 (a running attempt), each version's attempts (verified, running, lost) and
+    an audit link per attempt opening in a new page. Up/Down/Home/End move between versions, Left collapses then goes
+    to the parent, Right enters the attempts and moves along them, Escape closes and puts focus back on the toggle
+    without touching the selection."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    projects = [_live_project(tmp_path / f"p{k}" / "lens.json", 0.001 * k) for k in (1, 2, 3)]
+    _live_run(channel, projects[0], tmp_path / "run-1", case="alpha", case_title="Alpha lens", agent="agent-a")
+    _live_run(channel, projects[1], tmp_path / "run-2", case="alpha", agent="agent-a")
+    _live_run(channel, projects[2], tmp_path / "run-3", case="alpha", parent="v1", agent="agent-b")
+    # results from before the page (a fresh one would be revealed on air first)
+    _age_channel_results(channel, 300.0)
+    # v2 runs again (v3 stays current); a v1 attempt whose wrapper is gone is lost
+    running = _LiveAttempt(channel, "alpha", projects[1], keep_current=True, agent="agent-a")
+    lost = _LiveAttempt(channel, "alpha", projects[0], keep_current=True, beat=False, wrapper_pid=_dead_pid())
+    assert (running.key, running.version, lost.key, lost.version) == ("alpha/4", "v2", "alpha/5", "v1")
+    try:
+        with _live_server(channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page, errors = _live_page(browser, server.url)
+                    _wait_atts(page, "L.isCurrent(A['alpha/3']) && L.isCurrent(A['alpha/2']) && L.isCurrent(A['alpha/1']) "
+                                     "&& A['alpha/4'].status === 'running' && A['alpha/5'].status === 'lost' "
+                                     "&& L.show.attemptKey === 'alpha/4'")
+                    toggle = "#tabs-track .tabw .vt-toggle"
+                    assert page.get_attribute(toggle, "aria-expanded") == "false"
+                    assert page.get_attribute(toggle, "aria-controls") == "vtree"
+                    page.focus("#tabs-track .tab")
+                    page.keyboard.press("Tab")
+                    assert page.evaluate("() => document.activeElement.classList.contains('vt-toggle')")
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
+                    tree = page.evaluate(_LIVE_TREE_JS)
+                    assert page.get_attribute(toggle, "aria-expanded") == "true"
+                    assert (tree["role"], tree["label"], tree["tree"], tree["inside"]) == (
+                        "dialog", "Version history of Alpha lens", True, True), tree
+                    assert tree["focus"] == "v:v2", tree
+                    rows = {r["v"]: r for r in tree["rows"]}
+                    assert [r["v"] for r in tree["rows"]] == ["v1", "v2", "v3"], tree
+                    assert [(r["level"], r["guide"]) for r in tree["rows"]] == [("1", ""), ("2", "├─"), ("2", "└─")], tree
+                    assert rows["v3"]["badges"] == ["CURRENT"], rows
+                    assert rows["v2"]["badges"] == ["RUNNING", "ON AIR"] and rows["v2"]["selected"] == "true", rows
+                    assert rows["v1"]["badges"] == [] and rows["v1"]["selected"] == "false", rows
+                    assert [a for a, _ in rows["v1"]["atts"]] == ["alpha/1", "alpha/5"], rows
+                    assert [a for a, _ in rows["v2"]["atts"]] == ["alpha/2", "alpha/4"], rows
+                    assert [a for a, _ in rows["v3"]["atts"]] == ["alpha/3"], rows
+                    chips = {a: t for r in tree["rows"] for a, t in r["atts"]}
+                    assert chips["alpha/4"] == "a4 ⟳" and chips["alpha/5"] == "a5 lost", chips
+                    for key, version in (("alpha/1", "v1"), ("alpha/2", "v2"), ("alpha/3", "v3")):
+                        # a verified attempt: its score (or a tick); its version shows its latest verified score
+                        assert chips[key].startswith(key.replace("alpha/", "a") + " ") and chips[key][-1] != "⟳", chips
+                        assert rows[version]["score"] and rows[version]["score"] == chips[key].split(" ", 1)[1], rows
+                    assert rows["v1"]["audits"][0] == ["/audit?stream=alpha%2F1", "_blank"], rows
+
+                    # moving through the versions
+                    def press(key):
+                        page.keyboard.press(key)
+                        return page.evaluate(_LIVE_TREE_JS)
+                    assert press("ArrowDown")["focus"] == "v:v3"
+                    assert press("ArrowDown")["focus"] == "v:v3"
+                    assert press("ArrowUp")["focus"] == "v:v2"
+                    assert press("Home")["focus"] == "v:v1"
+                    assert press("End")["focus"] == "v:v3"
+                    t = press("ArrowLeft")      # v3's attempts fold away
+                    assert t["focus"] == "v:v3" and {r["v"]: r for r in t["rows"]}["v3"]["expanded"] == "false", t
+                    assert press("ArrowLeft")["focus"] == "v:v1"   # then to its parent
+                    assert press("ArrowRight")["focus"] == "a:alpha/1"
+                    assert press("ArrowRight")["focus"] == "u:alpha/1"
+                    assert press("ArrowRight")["focus"] == "a:alpha/5"
+                    assert press("ArrowLeft")["focus"] == "u:alpha/1"
+                    t = press("Escape")
+                    assert (t["open"], t["focusTag"], t["inside"]) == (False, "BUTTON", False), t
+                    assert page.evaluate("() => document.activeElement.classList.contains('vt-toggle')")
+                    assert page.get_attribute(toggle, "aria-expanded") == "false"
+                    show = page.evaluate(_LIVE_TABS_JS)["show"]
+                    assert (show["auto"], show["pinned"], show["attemptKey"]) == (True, None, "alpha/4"), show
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        running.stop()
+
+
+def test_live_historical_pin_holds_against_new_activity_until_auto(tmp_path):
+    """Picking a historical version in the tree pins the stage to that attempt (the case's tab held, marked as
+    history; AUTO off). New activity elsewhere (progress, a new case starting, a fresh verified result) and minutes of
+    page time never take the stage from it; closing the tree keeps it. The AUTO button returns to automatic selection:
+    the case shows its own current result, and the selector moves on to other cases again."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    _live_run(channel, _live_project(tmp_path / "p1" / "lens.json", 0.001), tmp_path / "run-1", case="alpha",
+              case_title="Alpha lens", agent="agent-a")
+    _live_run(channel, _live_project(tmp_path / "p2" / "lens.json", 0.002), tmp_path / "run-2", case="alpha",
+              agent="agent-a")
+    beta = _LiveAttempt(channel, "beta", _live_project(tmp_path / "b" / "beta.json", 0.004), title="Beta",
+                        agent="agent-b")
+    gamma = None
+    try:
+        with _live_server(channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page, errors = _live_page(browser, server.url)
+                    _wait_atts(page, "L.isCurrent(A['alpha/1']) && L.isCurrent(A['alpha/2']) && A['beta/1']")
+                    # the tree of alpha, by pointer this time; its v1 row picks v1's verified attempt
+                    page.click("#tabs-track .tabw:first-child .vt-toggle")
+                    page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
+                    page.click("#vtree [role=treeitem][data-v='v1'] .vt-id")
+                    page.wait_for_function("() => window.__live.show.attemptKey === 'alpha/1'", timeout=10000)
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    assert (st["show"]["caseKey"], st["show"]["pinned"], st["show"]["auto"]) == ("alpha", "alpha/1", False), st
+                    assert {"held", "hist", "on"} <= set(st["tabs"][0]["cls"].split()), st
+                    assert page.evaluate("() => document.getElementById('auto').classList.contains('on')") is False
+                    assert page.evaluate("() => !!document.querySelector(\"#vtree .vt-att.pin[data-a='alpha/1']\")")
+                    page.wait_for_function("() => /history/.test(document.getElementById('tag').textContent)",
+                                           timeout=10000)
+                    # Escape closes the tree; the pin stays
+                    page.keyboard.press("Escape")
+                    assert page.evaluate("() => document.getElementById('vtree').hidden") is True
+                    assert page.evaluate(_LIVE_TABS_JS)["show"]["pinned"] == "alpha/1"
+
+                    # activity elsewhere: progress on beta, a new case starting, a fresh verified result in another
+                    for done in range(1, 6):
+                        beta.progress(done)
+                    gamma = _LiveAttempt(channel, "gamma", _live_project(tmp_path / "g" / "gamma.json", 0.006),
+                                         title="Gamma", agent="agent-c")
+                    _live_run(channel, _live_project(tmp_path / "d" / "delta.json", 0.007), tmp_path / "run-d",
+                              case="delta", case_title="Delta", agent="agent-d")
+                    _wait_atts(page, "A['gamma/1'] && A['delta/1'] && L.isCurrent(A['delta/1']) "
+                                     "&& A['delta/1'].resultAt !== null")
+                    seen = page.evaluate("""() => { const L = window.__live, out = [];
+                      for (let i = 0; i < 60; i++) { L.advance(5); out.push([L.show.caseKey, L.show.attemptKey, L.selector.featured]); }
+                      return out; }""")
+                    assert all(s == ["alpha", "alpha/1", "alpha"] for s in seen), seen
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    assert (st["show"]["pinned"], st["show"]["auto"]) == ("alpha/1", False), st
+                    assert st["order"] == ["alpha", "beta", "gamma", "delta"], st
+
+                    # AUTO: the case shows its own current result, and the stage moves on again
+                    page.click("#auto")
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    assert (st["show"]["pinned"], st["show"]["auto"]) == (None, True), st
+                    assert st["show"]["caseKey"] != "alpha" or st["show"]["attemptKey"] == "alpha/2", st
+                    assert "hist" not in st["tabs"][0]["cls"].split(), st
+                    moved = page.evaluate("""() => { const L = window.__live, out = [];
+                      for (let i = 0; i < 40; i++) { L.advance(5); out.push(L.show.caseKey); }
+                      return out; }""")
+                    assert {"beta", "gamma"} <= set(moved), moved
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        beta.stop()
+        if gamma is not None:
+            gamma.stop()
+
+
+def _age_channel_results(channel: Path, seconds: float) -> None:
+    """Moves every ended attempt's start and finish times ``seconds`` into the past (old results, before the page)."""
+    from datetime import datetime, timezone
+
+    def stamp(t: float) -> str:
+        return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    for end_path in sorted(channel.glob("designs/*/attempts/end-*.json")):
+        n = end_path.stem.split("-", 1)[1]
+        end = json.loads(end_path.read_text(encoding="utf-8"))
+        end["finished_t"] -= seconds
+        end["finished_at"] = stamp(end["finished_t"])
+        end_path.write_text(json.dumps(end), encoding="utf-8")
+        doc_path = end_path.with_name(f"{n}.json")
+        doc = json.loads(doc_path.read_text(encoding="utf-8"))
+        doc["started_t"] -= seconds
+        doc["started_at"] = stamp(doc["started_t"])
+        doc_path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_live_page_shows_as_current_only_what_the_restarted_viewer_verified(tmp_path):
+    """A page that reconnects to a restarted viewer takes that viewer's word on every result: a run directory another
+    run rewrote while no viewer ran is not current on the page (its earlier verification is not carried over), and an
+    untouched result is current again once the new viewer has verified it, without a new result flight."""
+    browser_path = _live_browser_path()
+    import socket
+
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    one = _live_project(tmp_path / "p" / "one.json", 0.001)
+    two = _live_project(tmp_path / "p" / "two.json", 0.002)
+    _live_run(channel, one, tmp_path / "run-1", case="solo", case_title="Solo")
+    _live_run(channel, two, tmp_path / "run-2", case="solo")
+    _age_channel_results(channel, 300.0)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=browser_path)
+        try:
+            with _live_server(channel, port=port) as server:
+                page, errors = _live_page(browser, server.url, flights=True)
+                _wait_atts(page, "A['solo/1'] && L.isCurrent(A['solo/1']) && A['solo/2'] && L.isCurrent(A['solo/2'])",
+                           90000)
+            page.wait_for_function("() => !window.__live.live.connected", timeout=20000)
+            # no viewer runs: an ordinary run of another Project replaces attempt 1's run directory
+            done = subprocess.run([sys.executable, "-m", "os_optics", "project", "run", str(two), "--out-dir",
+                                   str(tmp_path / "run-1")], capture_output=True, text=True, timeout=300)
+            assert done.returncode in (0, 1, 2, 3), done.stderr[-2000:]
+            with _live_server(channel, port=port) as server:
+                page.wait_for_function("() => window.__live.live.connected && !window.__live.live.resyncing",
+                                       timeout=30000)
+                atts = page.evaluate(_LIVE_ATTS_JS)["atts"]
+                assert atts["solo/1"]["current"] is False, atts
+                atts = _wait_atts(page, "A['solo/2'] && L.isCurrent(A['solo/2'])", 90000)
+                assert atts["solo/1"]["current"] is False, atts
+                import urllib.request
+
+                with urllib.request.urlopen(server.url + "api/live/state", timeout=30) as reply:
+                    state = json.loads(reply.read().decode("utf-8"))
+                kept = {a["attempt_key"]: a["result_state"] for c in state["cases"] for a in c["attempts"]}
+                assert kept == {"solo/1": "replaced", "solo/2": "verified"}, kept
+                assert not [f for f in page.evaluate("() => window.__flights") if f.startswith("R:")]
+                assert errors == [], errors
+        finally:
+            browser.close()
+
+
+def test_live_reload_keeps_tab_order_and_accents_and_does_not_replay_old_results(tmp_path):
+    """Tabs keep the order cases were created in (not their names') and their accents across a reload; results that
+    finished longer ago than the page's freshness window (NEW_RESULT_S) are in place on load and on reload: no result
+    flight, no pending result in the selector, each result counted from its durable finish time."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    _live_run(channel, _live_project(tmp_path / "z" / "zeta.json", 0.001), tmp_path / "run-z", case="zeta",
+              case_title="Zeta", agent="agent-z")
+    _live_run(channel, _live_project(tmp_path / "a" / "alpha.json", 0.002), tmp_path / "run-a", case="alpha",
+              case_title="Alpha", agent="agent-a")
+    _age_channel_results(channel, 300.0)
+    mid = _LiveAttempt(channel, "mid", _live_project(tmp_path / "m" / "mid.json", 0.003), title="Mid",
+                       agent="agent-m")
+    try:
+        with _live_server(channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    looks = []
+                    page, errors = _live_page(browser, server.url, flights=True)
+                    for round_ in ("load", "reload"):
+                        if round_ == "reload":
+                            page.reload(wait_until="domcontentloaded")
+                            page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                        _wait_atts(page, "L.isCurrent(A['zeta/1']) && L.isCurrent(A['alpha/1']) && A['mid/1']")
+                        page.evaluate("() => new Promise(r => setTimeout(r, 2500))")   # flights would start now
+                        st = page.evaluate(_LIVE_TABS_JS)
+                        looks.append([(t["title"], t["accent"]) for t in st["tabs"]])
+                        assert st["order"] == ["zeta", "alpha", "mid"], (round_, st)
+                        info = page.evaluate("""() => { const L = window.__live, A = L.live.atts;
+                          return {now: L.now(), skew: L.live.skew, flights: window.__flights.slice(),
+                                  pending: L.selector.pending.map(p => [p.kind, p.attempt]),
+                                  res: ['zeta/1', 'alpha/1'].map(k => [k, A[k].resultAt, A[k].finishedT, A[k].landed])}; }""")
+                        assert not [f for f in info["flights"] if f.startswith(("R:", "B:"))], (round_, info)
+                        assert not [p for p in info["pending"] if p[0] == "result"], (round_, info)
+                        for key, result_at, finished_t, landed in info["res"]:
+                            # in place, counted from when it finished (about five minutes before the page's clock)
+                            assert landed is True, (round_, key, info)
+                            assert abs(result_at - (finished_t - info["skew"])) < 1.0, (round_, key, info)
+                            assert info["now"] - result_at > 250, (round_, key, info)
+                    assert looks[0] == looks[1], looks
+                    assert [title for title, _accent in looks[0]] == ["Zeta", "Alpha", "Mid"], looks
+                    assert len({accent for _title, accent in looks[0]}) == 3, looks
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        mid.stop()
+
+
+def test_live_lost_attempts_are_never_rotated_on_air_while_quiet_runs_stay(tmp_path):
+    """A lost attempt (its wrapper gone) is never a candidate: its case is not rotated on air, and a case whose newer
+    attempt is lost keeps showing its running one. A quiet attempt that beats without progress, and a late one (another
+    machine, no heartbeat for a while, not yet lost), stay running and take their turns."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    project = {k: _live_project(tmp_path / k / "lens.json", p) for k, p in
+               (("gone", 0.001), ("quiet", 0.002), ("late", 0.003), ("m1", 0.004), ("m2", 0.005))}
+    attempts = [
+        _LiveAttempt(channel, "gone", project["gone"], title="Gone", beat=False, wrapper_pid=_dead_pid()),
+        _LiveAttempt(channel, "quiet", project["quiet"], title="Quiet"),
+        _LiveAttempt(channel, "late", project["late"], title="Late", beat=False, host="another-machine.invalid",
+                     started_ago=30.0),
+        _LiveAttempt(channel, "mixed", project["m1"], title="Mixed"),
+        _LiveAttempt(channel, "mixed", project["m2"], beat=False, wrapper_pid=_dead_pid()),
+    ]
+    assert [a.key for a in attempts] == ["gone/1", "quiet/1", "late/1", "mixed/1", "mixed/2"]
+    try:
+        with _live_server(channel, lost_s=120.0) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page, errors = _live_page(browser, server.url)
+                    atts = _wait_atts(page, "A['gone/1'] && A['gone/1'].status === 'lost' && A['mixed/2'] "
+                                            "&& A['mixed/2'].status === 'lost' && A['late/1'] "
+                                            "&& A['late/1'].liveness === 'late' && A['quiet/1'] && A['mixed/1']")
+                    assert (atts["quiet/1"]["status"], atts["quiet/1"]["liveness"]) == ("running", "alive"), atts
+                    assert (atts["mixed/1"]["status"], atts["mixed/1"]["liveness"]) == ("running", "alive"), atts
+                    assert atts["late/1"]["status"] == "running", atts
+                    cases = {c["id"]: c for c in page.evaluate("() => window.__live.cases()")}
+                    assert (cases["gone"]["running"], cases["gone"]["atts"]) == (False, {}), cases
+                    assert (cases["quiet"]["running"], cases["quiet"]["fresh"]) == (True, True), cases
+                    assert (cases["late"]["running"], cases["late"]["fresh"]) == (True, False), cases
+                    assert cases["mixed"]["atts"] == {"mixed/1": "running"}, cases
+                    assert page.evaluate("() => window.__live.autoPick('mixed')") == "mixed/1"
+                    tabs = {t["title"]: t["cls"].split() for t in page.evaluate(_LIVE_TABS_JS)["tabs"]}
+                    assert "lost" in tabs["Gone"] and "running" in tabs["Quiet"] and "running" in tabs["Mixed"], tabs
+
+                    # ten minutes of page time: the stage rotates among the running cases, never onto a lost attempt
+                    seen = page.evaluate("""() => { const L = window.__live, out = [];
+                      for (let i = 0; i < 120; i++) { L.advance(5); out.push([L.show.caseKey, L.show.attemptKey]); }
+                      return out; }""")
+                    on_air = {case for case, _att in seen}
+                    assert "gone" not in on_air and ["mixed", "mixed/2"] not in seen, seen
+                    assert {"quiet", "late", "mixed"} <= on_air, seen
+                    assert all(att == case + "/1" for case, att in seen), seen
+                    # the same rule from a fresh selector over the page's cases (no camera to wait for)
+                    picks = page.evaluate("""() => { const L = window.__live, S = new window.LiveDirector.Selector(), out = [];
+                      S.camera = {isBusy: () => false, editBusy: () => false, atHome: () => true};
+                      const cases = L.cases();
+                      for (let t = 0; t < 900; t += 3) out.push(S.tick(t, cases, false, false));
+                      return out; }""")
+                    assert "gone" not in picks and {"quiet", "late", "mixed"} <= set(picks), picks
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        for attempt in attempts:
+            attempt.stop()
+
+
+def _engine_run(project: Path, out_dir: Path) -> Path:
+    """An ordinary Engine run of ``project`` into ``out_dir`` (a real, verifiable result); returns ``out_dir``."""
+    done = subprocess.run([sys.executable, "-m", "os_optics", "project", "run", str(project), "--out-dir", str(out_dir)],
+                          capture_output=True, text=True, timeout=300)
+    assert done.returncode in (0, 1, 2, 3), done.stderr[-2000:]
+    return out_dir
+
+
+# the stage as the page shows it: the attempt on air, whose bench is on the stage, the curtain, the note
+_LIVE_STAGE_JS = """() => { const L = window.__live, m = L.show.model;
+  return {caseKey: L.show.caseKey, attemptKey: L.show.attemptKey, pinned: L.show.pinned,
+          bench: m ? m.attemptKey : null, owner: m ? m.owner : null, revealedFor: L.show.revealedFor,
+          hold: document.getElementById('curtain').classList.contains('hold'),
+          note: document.getElementById('note').textContent}; }"""
+
+
+def test_live_parallel_branch_result_on_the_case_on_air_is_revealed_and_lands(tmp_path):
+    """A verified result of another attempt of the case on air (a parallel branch that was never on air while it ran)
+    is shown there at the next calm moment: the stage switches to it with nothing landed yet, reveals it, and it lands
+    from the stage (one result flight); then AUTO goes back to the case's running attempt."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    branch_project = _live_project(tmp_path / "b" / "lens-branch.json", 0.002)
+    run_b = _engine_run(branch_project, tmp_path / "run-b")
+    # the trunk runs; the branch (v2 from v1) started earlier, before the page, so AUTO shows the trunk
+    trunk = _LiveAttempt(channel, "alpha", _live_project(tmp_path / "t" / "lens.json", 0.001), title="Alpha")
+    branch = _LiveAttempt(channel, "alpha", branch_project, parent="v1", keep_current=True, started_ago=30.0,
+                          run_dir=run_b)
+    assert (trunk.key, branch.key, branch.version) == ("alpha/1", "alpha/2", "v2")
+    try:
+        with _live_server(channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page, errors = _live_page(browser, server.url + "?camera=wide", flights=True)
+                    for done in range(1, 4):
+                        trunk.progress(done)
+                    _wait_atts(page, "A['alpha/2'] && A['alpha/2'].status === 'running' && L.show.attemptKey === 'alpha/1' "
+                                     "&& L.show.model && L.show.model.attemptKey === 'alpha/1'")
+                    branch.end(0, run_dir=run_b, manifest=True)
+                    # the first frame the branch is on air: verified, nothing landed or flown yet
+                    first = page.wait_for_function("""() => { const L = window.__live, a = L.live.atts['alpha/2'];
+                      if (L.show.attemptKey !== 'alpha/2') return false;
+                      return {current: L.isCurrent(a), landed: a.landed, resultAt: a.resultAt, caseKey: L.show.caseKey,
+                              flights: window.__flights.filter(f => f === 'R:alpha/2').length}; }""",
+                                                   timeout=60000).json_value()
+                    assert first == {"current": True, "landed": False, "resultAt": first["resultAt"],
+                                     "caseKey": "alpha", "flights": 0}, first
+                    assert first["resultAt"] is not None, first
+                    # revealed on its own bench, then landed from the stage: one result flight
+                    _wait_atts(page, "A['alpha/2'].landed && L.show.revealedFor === 'alpha/2'", 60000)
+                    flights = page.evaluate("() => window.__flights.filter(f => f.startsWith('R:'))")
+                    assert flights == ["R:alpha/2"], flights
+                    # AUTO goes back to the running trunk; the case never left the stage
+                    page.wait_for_function("() => window.__live.show.attemptKey === 'alpha/1'", timeout=30000)
+                    st = page.evaluate(_LIVE_STAGE_JS)
+                    assert (st["caseKey"], st["pinned"]) == ("alpha", None), st
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        trunk.stop()
+        branch.stop()
+
+
+def test_live_result_verified_long_after_a_live_end_is_still_new(tmp_path):
+    """A result whose end the page saw live is new however long its verification took (here the end names a finish
+    two minutes back): it is revealed and flies to its card, and the director hears of it, instead of being placed as
+    history the way a result read from the state is."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    project = _live_project(tmp_path / "p" / "lens.json", 0.001)
+    run = _engine_run(project, tmp_path / "run")
+    solo = _LiveAttempt(channel, "solo", project, title="Solo", run_dir=run)
+    try:
+        with _live_server(channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page, errors = _live_page(browser, server.url + "?camera=wide", flights=True)
+                    _wait_atts(page, "A['solo/1'] && L.show.attemptKey === 'solo/1'")
+                    solo.end(0, run_dir=run, manifest=True, finished_ago=120.0)
+                    got = page.wait_for_function("""() => { const L = window.__live, a = L.live.atts['solo/1'];
+                      if (!L.isCurrent(a)) return false;
+                      return {endedLive: a.endedLive, landed: a.landed, resultAt: a.resultAt, age: L.serverNow() - a.finishedT,
+                              revealed: L.selector.lastReveal['solo'] !== undefined}; }""", timeout=60000).json_value()
+                    assert got["endedLive"] is True and got["age"] > 100, got
+                    assert got["resultAt"] is not None and got["landed"] is False and got["revealed"] is True, got
+                    _wait_atts(page, "A['solo/1'].landed && L.show.revealedFor === 'solo/1'", 60000)
+                    assert page.evaluate("() => window.__flights.filter(f => f.startsWith('R:'))") == ["R:solo/1"]
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        solo.stop()
+
+
+def test_live_finished_attempts_without_a_result_say_why_and_the_case_strip_is_not_a_tablist(tmp_path):
+    """A finished attempt without a current result is never shown as verified: its version-tree chip, its case's tab
+    line and its seat row say why ("no result", "replaced", "not current"), dimmed, and the tab is not left "pending".
+    A case with no attempt is idle (no running glyph). Escape closes an open version tree wherever focus is, and an
+    empty one. The case strip is a group of buttons (aria-current on the case on air), not a tablist holding other
+    controls. Starts read from the state on a reconnect are not counted as observed events."""
+    browser_path = _live_browser_path()
+    import urllib.request
+
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.live import registry
+
+    channel = tmp_path / "channel"
+    blank = tmp_path / "blank.json"
+    blank.write_text('{"note": "not a Project"}', encoding="utf-8")
+    project = _live_project(tmp_path / "m" / "lens.json", 0.001)
+    # three finished attempts of one case: no manifest; a manifest another run replaced; (v2) a run with no Project left
+    # to check it against (its file, the run directory's copy and the version's copy are gone)
+    none = _LiveAttempt(channel, "mixed", project, title="Mixed")
+    none.end(0)
+    rd2, rd3 = tmp_path / "rd2", tmp_path / "rd3"
+    for folder in (rd2, rd3):
+        folder.mkdir()
+        (folder / "manifest.json").write_text('{"run": 1}', encoding="utf-8")
+    replaced = _LiveAttempt(channel, "mixed", project, run_dir=rd2)
+    replaced.end(0, run_dir=rd2, manifest=True)
+    (rd2 / "manifest.json").write_text('{"run": 2, "another": true}', encoding="utf-8")
+    gone = _live_project(tmp_path / "m2" / "lens.json", 0.002)
+    stale = _LiveAttempt(channel, "mixed", gone, run_dir=rd3)
+    assert stale.version == "v2"
+    stale.end(0, run_dir=rd3, manifest=True)
+    gone.unlink()
+    (channel / "designs" / "mixed" / "versions" / "v2.project.json").unlink()
+    plain = _LiveAttempt(channel, "plain", project, title="Plain")
+    plain.end(0)
+    # a case registered with no attempt yet, and a bare case with no version either
+    registry.register(channel, "idle", project, project.read_bytes(), title="Idle")
+    bare = channel / "designs" / "bare"
+    bare.mkdir(parents=True)
+    at, t = registry._stamp()
+    (bare / "case.json").write_text(json.dumps({"schema": registry.CASE_SCHEMA, "schema_version": 1, "case_id": "bare",
+                                                "title": "Bare", "created_at": at, "created_t": t,
+                                                "created_by": None}), encoding="utf-8")
+    late = None
+    try:
+        with _live_server(channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page, errors = _live_page(browser, server.url)
+                    _wait_atts(page, "A['mixed/3'] && A['mixed/3'].resultState === 'not-current' "
+                                     "&& A['mixed/2'].resultState === 'replaced' && A['mixed/1'].resultState === 'none' "
+                                     "&& A['plain/1'] && L.live.cases['idle'] && L.live.cases['bare']")
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    tabs = {t["title"]: t for t in st["tabs"]}
+                    assert sorted(tabs) == ["Bare", "Idle", "Mixed", "Plain"], tabs
+                    for title, act in (("Mixed", "v2 not current"), ("Plain", "v1 no result")):
+                        cls = tabs[title]["cls"].split()
+                        assert {"finished", "stale"} <= set(cls) and "pending" not in cls, (title, tabs[title])
+                        assert (tabs[title]["act"], tabs[title]["st"]) == (act, ""), (title, tabs[title])
+                    for title in ("Idle", "Bare"):
+                        cls = tabs[title]["cls"].split()
+                        assert "idle" in cls and "running" not in cls, (title, tabs[title])
+                    # the seat rows of the ended attempts (shown a while after their end) say why too
+                    rows = page.evaluate("() => Array.from(document.querySelectorAll('#seats .run.stale')).map(r => r.title)")
+                    assert rows and all(re.search(r" · (no result|replaced|not current): \w", r) for r in rows), rows
+
+                    # the strip: a labelled group of case buttons, one current (on air), toggles beside them
+                    aria = page.evaluate("""() => ({tablists: document.querySelectorAll('[role=tablist], [role=tab]').length,
+                      track: document.getElementById('tabs-track').getAttribute('role'),
+                      label: document.getElementById('tabs').getAttribute('aria-label'),
+                      roles: Array.from(document.querySelectorAll('#tabs-track .tab')).map(t => t.getAttribute('role')),
+                      selected: document.querySelectorAll('#tabs-track [aria-selected]').length,
+                      current: Array.from(document.querySelectorAll('#tabs-track .tab[aria-current=true]'))
+                        .map(t => t.querySelector('.label').textContent),
+                      onAir: window.__live.live.cases[window.__live.show.caseKey].title})""")
+                    assert (aria["tablists"], aria["track"], aria["label"], aria["selected"]) == (
+                        0, "group", "Design cases", 0), aria
+                    assert aria["roles"] == ["button"] * 4 and aria["current"] == [aria["onAir"]], aria
+                    # Enter on a case button still holds it
+                    page.focus("#tabs-track .tabw:nth-child(4) .tab")
+                    page.keyboard.press("Enter")
+                    st = page.evaluate(_LIVE_TABS_JS)["show"]
+                    assert (st["caseKey"], st["auto"]) == ("bare", False), st
+                    page.click("#auto")
+
+                    # the tree of Mixed: every chip says why there is no result, none is a tick
+                    page.click("#tabs-track .tabw:nth-child(1) .vt-toggle")
+                    page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
+                    chips = page.evaluate("""() => Array.from(document.querySelectorAll('#vtree .vt-att'))
+                      .map(b => [b.getAttribute('data-a'), b.textContent, b.className])""")
+                    assert [(k, text) for k, text, _cls in chips] == [
+                        ("mixed/1", "a1 no result"), ("mixed/2", "a2 replaced"), ("mixed/3", "a3 not current")], chips
+                    assert all("stale" in cls.split() and "✓" not in text for _k, text, cls in chips), chips
+                    # Escape closes it with focus outside it (AUTO keeps its choice)
+                    page.focus("#auto")
+                    page.keyboard.press("Escape")
+                    assert page.evaluate("() => document.getElementById('vtree').hidden") is True
+                    assert page.evaluate("() => document.activeElement.classList.contains('vt-toggle')")
+                    assert page.evaluate(_LIVE_TABS_JS)["show"]["auto"] is True
+                    # the bare case's tree has no row: focus is in the dialog, which Escape closes
+                    page.click("#tabs-track .tabw:nth-child(4) .vt-toggle")
+                    page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
+                    tree = page.evaluate(_LIVE_TREE_JS)
+                    assert tree["rows"] == [] and tree["inside"] is True, tree
+                    assert page.evaluate("() => document.querySelector('#vtree .vt-empty').hidden") is False
+                    page.keyboard.press("Escape")
+                    tree = page.evaluate(_LIVE_TREE_JS)
+                    assert (tree["open"], tree["focusTag"]) == (False, "BUTTON"), tree
+
+                    # a reconnect: a start the page reads from the state is no observed event
+                    page.evaluate("() => window.__live.live.es.close()")
+                    late = _LiveAttempt(channel, "late", project, title="Late")
+                    deadline = time.time() + 30
+                    while True:
+                        with urllib.request.urlopen(server.url + "api/live/state", timeout=30) as reply:
+                            state = json.loads(reply.read().decode("utf-8"))
+                        if any(c["case_key"] == "late" and c["attempts"] for c in state["cases"]):
+                            break
+                        assert time.time() < deadline, state
+                        time.sleep(0.2)
+                    before = page.evaluate("() => window.__live.panels.debug().deck.events")
+                    page.evaluate("() => window.__live.resync()")
+                    _wait_atts(page, "A['late/1'] && !L.live.resyncing")
+                    assert page.evaluate("() => window.__live.panels.debug().deck.events") == before
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        if late is not None:
+            late.stop()
+
+
+def test_live_featured_attempt_without_a_view_asks_for_it_and_never_holds_the_stage_dark(tmp_path):
+    """A featured attempt with no snapshot is asked for at once (a version-tree pin, a held tab) and again while it has
+    none, so its view comes in seconds, not at the next keep-alive. An attempt that cannot get one (its Project is no
+    Project; no Project at all, past the wait) never keeps the stage dark: the stage shows the home bench and a note
+    says why."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    blank = tmp_path / "blank.json"
+    blank.write_text('{"note": "not a Project"}', encoding="utf-8")
+    beta = _LiveAttempt(channel, "beta", _live_project(tmp_path / "b" / "beta.json", 0.004), title="Beta")
+    # finished attempts with no result (so no session of their own): a Project; no Project; no file at all
+    ended = []
+    for case, project in (("alpha", _live_project(tmp_path / "a" / "alpha.json", 0.001)), ("gamma", blank),
+                          ("delta", _live_project(tmp_path / "d" / "delta.json", 0.003))):
+        attempt = _LiveAttempt(channel, case, project, title=case.title())
+        attempt.end(0)
+        ended.append(attempt)
+    (tmp_path / "d" / "delta.json").unlink()
+    (channel / "designs" / "delta" / "versions" / "v1.project.json").unlink()
+    asked: list[tuple[str, float]] = []
+    try:
+        with _live_server(channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page, errors = _live_page(browser, server.url + "?camera=wide")
+                    page.on("request", lambda r: asked.append((r.url, time.monotonic()))
+                            if r.url.endswith("/snapshot") else None)
+
+                    def asks(case: str) -> list[float]:
+                        return [t for url, t in asked if f"/cases/{case}/attempts/1/snapshot" in url]
+                    _wait_atts(page, "A['alpha/1'] && A['gamma/1'] && A['delta/1'] && L.show.caseKey === 'beta' "
+                                     "&& L.show.model && L.show.model.attemptKey === 'beta/1'")
+                    assert page.evaluate("() => window.__live.live.atts['alpha/1'].snapshot") is None
+
+                    # a version-tree pin of an attempt with no view yet: asked for at once, its own bench in seconds
+                    t0 = time.monotonic()
+                    page.evaluate("() => window.__live.pin('alpha/1')")
+                    page.wait_for_function("() => { const L = window.__live; return !!(L.live.atts['alpha/1'].snapshot "
+                                           "&& L.show.model && L.show.model.attemptKey === 'alpha/1'); }", timeout=20000)
+                    assert asks("alpha") and asks("alpha")[0] - t0 < 2.0, (asks("alpha"), t0)
+                    st = page.evaluate(_LIVE_STAGE_JS)
+                    assert (st["attemptKey"], st["hold"], st["note"]) == ("alpha/1", False, ""), st
+
+                    # a held tab whose attempt's Project is no Project: asked for at once; no dark stage, a note
+                    t0 = time.monotonic()
+                    page.evaluate("() => window.__live.hold('gamma')")
+                    page.wait_for_function("""() => !document.getElementById('curtain').classList.contains('hold')
+                      && /cannot be shown/.test(document.getElementById('note').textContent)""", timeout=15000)
+                    assert asks("gamma") and asks("gamma")[0] - t0 < 2.0, (asks("gamma"), t0)
+                    st = page.evaluate(_LIVE_STAGE_JS)
+                    assert (st["caseKey"], st["attemptKey"], st["owner"]) == ("gamma", "gamma/1", "~home"), st
+                    assert st["note"] == "Gamma · v1 · a1: its Project cannot be shown · showing the home bench", st
+
+                    # no Project at all (the hub keeps preparing): dark while it may still come, asked for again, then
+                    # the home bench with a note
+                    page.evaluate("() => window.__live.hold('delta')")
+                    page.wait_for_function("() => document.getElementById('curtain').classList.contains('hold')",
+                                           timeout=5000)
+                    page.wait_for_function("() => window.__live.show.view && window.__live.show.view.key === 'delta/1' "
+                                           "&& window.__live.show.view.askedAt > -1e9", timeout=5000)
+                    n = len(asks("delta"))
+                    assert n >= 1, asked
+                    page.evaluate("() => window.__live.advance(4)")
+                    page.wait_for_function(f"() => window.__live.show.view.askedAt > {page.evaluate('() => window.__live.now()') - 2}",
+                                           timeout=5000)
+                    page.wait_for_timeout(500)
+                    assert len(asks("delta")) > n, asked
+                    assert page.evaluate(_LIVE_STAGE_JS)["hold"] is True
+                    page.evaluate("() => window.__live.advance(16)")
+                    page.wait_for_function("() => !document.getElementById('curtain').classList.contains('hold')",
+                                           timeout=5000)
+                    st = page.evaluate(_LIVE_STAGE_JS)
+                    assert st["note"] == "Delta · v1 · a1: no view yet · showing the home bench", st
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        beta.stop()
+
+
+# ------------------------------------------------------------------------------------------- live archived cases (Earlier)
+# the Earlier picker: its button, its list (open, options), where focus is
+_LIVE_EARLIER_JS = """() => { const b = document.getElementById('earlier'), d = document.getElementById('earlier-list'),
+    a = document.activeElement;
+  return {shown: !b.hidden, text: b.textContent, expanded: b.getAttribute('aria-expanded'), on: b.classList.contains('on'),
+          open: !d.hidden, role: d.getAttribute('role'), listbox: !!d.querySelector('[role=listbox]'),
+          options: Array.from(d.querySelectorAll('[role=option]')).map(o => [o.getAttribute('data-k'),
+            o.querySelector('.ea-title').textContent, o.querySelector('.ea-meta').textContent]),
+          focus: a ? (a.id || a.getAttribute('data-k') || a.getAttribute('data-f') || a.className) : null,
+          inPicker: d.contains(a)}; }"""
+
+
+def _archive_case(channel: Path, case: str, seconds: float) -> None:
+    """Back-dates every file of design case ``case`` (and its folders) ``seconds`` into the past: a viewer started now
+    archives it (the retention rule reads file times)."""
+    folder = channel / "designs" / case
+    t = time.time() - seconds
+    for path in sorted([*folder.rglob("*"), folder], key=lambda p: len(p.parts), reverse=True):
+        os.utime(path, (t, t))
+
+
+def test_live_archived_case_is_browsed_from_the_earlier_picker_and_never_aired_by_auto(tmp_path):
+    """A case with no file newer than the retention window before the viewer started is archived: no tab, no seat, not
+    counted by the deck, never featured by AUTO and no result flight. "Earlier 1" at the end of the case strip opens,
+    by keyboard (Enter/Space, Up/Down, Escape back to the button) and by pointer, a list of it; its entry opens its
+    version tree, whose attempt pins it as history (the stage shows it, the caption says so) without moving its current
+    version, until AUTO returns to the live case. A reload lists it again and replays nothing. A new attempt in it
+    un-archives it: it leaves the picker and gets its tab and seat."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.live.registry import RETENTION_S
+
+    channel = tmp_path / "channel"
+    olden_project = _live_project(tmp_path / "o" / "olden.json", 0.001)
+    olden = _live_run(channel, olden_project, tmp_path / "run-o", case="olden", case_title="Olden lens", agent="agent-o")
+    assert (olden["version"], olden["attempt"]) == ("v1", 1), olden
+    # its attempt started and finished, and every file of it was written, more than the window before the viewer
+    _age_channel_results(channel, RETENTION_S + 3600.0)
+    _archive_case(channel, "olden", RETENTION_S + 3600.0)
+    fresh = _LiveAttempt(channel, "fresh", _live_project(tmp_path / "f" / "fresh.json", 0.004), title="Fresh",
+                         agent="agent-f")
+    again = None
+    try:
+        with _live_server(channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page, errors = _live_page(browser, server.url + "?camera=wide", flights=True)
+                    _wait_atts(page, "A['olden/1'] && L.isCurrent(A['olden/1']) && A['fresh/1'] "
+                                     "&& A['fresh/1'].status === 'running' && L.show.caseKey === 'fresh'", 120000)
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    assert page.evaluate("() => window.__live.live.cases['olden'].archived") is True
+                    assert (st["order"], [t["title"] for t in st["tabs"]], st["seats"]) == (
+                        ["fresh"], ["Fresh"], ["Fresh"]), st
+                    assert st["nums"]["done"] == "0", st          # its ended attempt is not counted
+                    deck = page.evaluate("() => window.__live.panels.debug()")
+                    assert deck["deck"]["commands"] == 1 and "olden" not in deck["recentCases"], deck
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["shown"], ea["text"], ea["expanded"], ea["open"], ea["on"]) == (
+                        True, "Earlier 1", "false", False, False), ea
+                    assert [c["id"] for c in page.evaluate("() => window.__live.cases()")] == ["fresh"]
+                    # minutes of page time: AUTO never puts it on air
+                    seen = page.evaluate("""() => { const L = window.__live, out = [];
+                      for (let i = 0; i < 40; i++) { L.advance(5); out.push(L.show.caseKey); } return out; }""")
+                    assert set(seen) == {"fresh"}, seen
+
+                    # the keyboard: Enter opens the list on its one entry; Up/Down stay on it; Escape returns to the
+                    # button; Space opens it again
+                    page.focus("#earlier")
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => !document.getElementById('earlier-list').hidden", timeout=5000)
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["role"], ea["listbox"], ea["expanded"], ea["focus"], ea["inPicker"]) == (
+                        "dialog", True, "true", "olden", True), ea
+                    assert [(k, title) for k, title, _meta in ea["options"]] == [("olden", "Olden lens")], ea
+                    meta = ea["options"][0][2]
+                    assert re.fullmatch(r"agent-o · \d{4}-\d\d-\d\d \d\d:\d\d · current v1", meta), meta
+                    for key in ("ArrowDown", "ArrowUp", "End", "Home"):
+                        page.keyboard.press(key)
+                        assert page.evaluate(_LIVE_EARLIER_JS)["focus"] == "olden", key
+                    page.keyboard.press("d")                     # its keys only: no camera toggle from inside
+                    assert page.evaluate("() => window.__live.camera()") == "wide"
+                    page.keyboard.press("Escape")
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["open"], ea["focus"], ea["expanded"]) == (False, "earlier", "false"), ea
+                    assert page.evaluate(_LIVE_TABS_JS)["show"]["auto"] is True
+                    # Tab out of the open list closes it (the next press of the button opens it again)
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => !document.getElementById('earlier-list').hidden", timeout=5000)
+                    page.keyboard.press("Tab")
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["open"], ea["expanded"]) == (False, "false"), ea
+                    page.focus("#earlier")
+                    page.keyboard.press(" ")
+                    page.wait_for_function("() => !document.getElementById('earlier-list').hidden", timeout=5000)
+                    assert page.evaluate(_LIVE_EARLIER_JS)["focus"] == "olden"
+
+                    # Enter on it: its version tree, focus on its current version; Right reaches its attempt, Enter pins
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
+                    tree = page.evaluate(_LIVE_TREE_JS)
+                    assert page.evaluate(_LIVE_EARLIER_JS)["open"] is False
+                    assert (tree["label"], tree["inside"], tree["focus"]) == ("Version history of Olden lens", True,
+                                                                             "v:v1"), tree
+                    assert [(r["v"], r["badges"]) for r in tree["rows"]] == [("v1", ["CURRENT"])], tree
+                    assert [a for a, _text in tree["rows"][0]["atts"]] == ["olden/1"], tree
+                    page.keyboard.press("ArrowRight")
+                    assert page.evaluate(_LIVE_TREE_JS)["focus"] == "a:olden/1"
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => window.__live.show.attemptKey === 'olden/1'", timeout=10000)
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    assert (st["show"]["caseKey"], st["show"]["pinned"], st["show"]["auto"]) == (
+                        "olden", "olden/1", False), st
+                    assert st["order"] == ["fresh"] and "on" not in st["tabs"][0]["cls"].split(), st
+                    assert page.evaluate(_LIVE_EARLIER_JS)["on"] is True
+                    # Escape closes the tree and returns focus to the Earlier button; the pin stays
+                    page.keyboard.press("Escape")
+                    tree = page.evaluate(_LIVE_TREE_JS)
+                    assert tree["open"] is False and page.evaluate(_LIVE_EARLIER_JS)["focus"] == "earlier", tree
+                    # the stage shows it (its own bench and result), captioned as history; the card is its own
+                    page.wait_for_function("""() => { const L = window.__live, m = L.show.model;
+                      return !!(m && m.attemptKey === 'olden/1' && L.show.revealedFor === 'olden/1'
+                                && /Olden lens/.test(document.getElementById('tag-k').textContent)
+                                && /history/.test(document.getElementById('tag-k').textContent)); }""", timeout=60000)
+                    card = page.evaluate("""() => { const f = document.querySelector('#results .feat');
+                      return {cls: f.className, proj: (f.querySelector('.f-proj') || {}).textContent,
+                              att: (f.querySelector('.f-att') || {}).textContent}; }""")
+                    assert "hist" in card["cls"].split() and card["proj"] == "Olden lens", card
+                    assert card["att"] == "a1 · history", card
+                    held = page.evaluate("""() => { const L = window.__live, out = [];
+                      for (let i = 0; i < 20; i++) { L.advance(5); out.push(L.show.attemptKey); } return out; }""")
+                    assert set(held) == {"olden/1"}, held
+                    assert page.evaluate("() => window.__live.live.cases['olden'].current") == "v1"
+                    # AUTO: back to the live case, and never to the archived one
+                    page.click("#auto")
+                    page.wait_for_function("() => window.__live.show.caseKey === 'fresh'", timeout=10000)
+                    seen = page.evaluate("""() => { const L = window.__live, out = [];
+                      for (let i = 0; i < 40; i++) { L.advance(5); out.push(L.show.caseKey); } return out; }""")
+                    assert set(seen) == {"fresh"}, seen
+                    assert page.evaluate(_LIVE_EARLIER_JS)["on"] is False
+                    flights = page.evaluate("() => window.__flights.filter(f => /^[RB]:/.test(f))")
+                    assert flights == [], flights
+                    assert not errors, errors
+
+                    # a reload: listed again, no tab, nothing replayed; the pointer opens it and its tree
+                    page.reload(wait_until="domcontentloaded")
+                    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                    _wait_atts(page, "A['olden/1'] && L.isCurrent(A['olden/1']) && A['fresh/1']")
+                    page.evaluate("() => new Promise(r => setTimeout(r, 2500))")   # flights would start now
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    assert (st["order"], st["seats"]) == (["fresh"], ["Fresh"]), st
+                    page.click("#earlier")
+                    page.wait_for_function("() => !document.getElementById('earlier-list').hidden", timeout=5000)
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["text"], [k for k, _t, _m in ea["options"]]) == ("Earlier 1", ["olden"]), ea
+                    page.click("#earlier-list [role=option][data-k='olden']")
+                    page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
+                    assert page.evaluate(_LIVE_TREE_JS)["label"] == "Version history of Olden lens"
+                    page.mouse.click(700, 500)                     # outside: closes
+                    assert page.evaluate("() => document.getElementById('vtree').hidden") is True
+                    flights = page.evaluate("() => window.__flights.filter(f => /^[RB]:/.test(f))")
+                    assert flights == [] and not page.evaluate("() => window.__live.selector.pending.length"), flights
+
+                    # a new attempt in it: un-archived, it leaves the picker and gets its tab and seat
+                    page.click("#earlier")
+                    page.wait_for_function("() => !document.getElementById('earlier-list').hidden", timeout=5000)
+                    again = _LiveAttempt(channel, "olden", olden_project, agent="agent-o")
+                    assert again.key == "olden/2"
+                    _wait_atts(page, "A['olden/2'] && L.live.caseOrder.indexOf('olden') >= 0 && !L.live.cases['olden'].archived")
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    assert (st["order"], [t["title"] for t in st["tabs"]]) == (["fresh", "olden"], ["Fresh", "Olden lens"]), st
+                    # focus that was in the list moves to the case's new tab, not to nothing
+                    held = page.evaluate("() => { const a = document.activeElement, w = a && a.closest('.tabw');"
+                                         " return w ? w.querySelector('.label').textContent : (a ? a.tagName : null); }")
+                    assert held == "Olden lens", held
+                    page.wait_for_function("() => document.querySelectorAll('#seats .seat').length === 2", timeout=5000)
+                    assert page.evaluate(_LIVE_TABS_JS)["seats"] == ["Fresh", "Olden lens"]
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["shown"], ea["open"], ea["options"]) == (False, False, []), ea
+                    page.evaluate("() => new Promise(r => setTimeout(r, 1500))")
+                    flights = page.evaluate("() => window.__flights.filter(f => /^[RB]:/.test(f))")
+                    assert flights == [], flights               # its old result stays in place
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        fresh.stop()
+        if again is not None:
+            again.stop()
+
+
+def test_live_attempt_whose_run_holds_other_input_says_so_and_is_never_its_result(tmp_path):
+    """A finished attempt whose run directory holds a run of other Project content than its version's (result_state
+    "other-input") has no result: its tab line, version-tree chip, seat row, featured card and caption say "other
+    input", dimmed, with a title that explains it; never a tick or a score, never current (whatever a snapshot says),
+    never the result the selector or the deck counts."""
+    browser_path = _live_browser_path()
+    import hashlib
+
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    registered = _live_project(tmp_path / "p" / "lens.json", 0.001)
+    other = _live_project(tmp_path / "q" / "other.json", 0.002)
+    run = _engine_run(other, tmp_path / "run")
+    # the version is registered with one content; the run directory it names holds the Engine's run of another
+    mixed = _LiveAttempt(channel, "mixed", registered, title="Mixed", agent="agent-m", run_dir=run,
+                         project_sha256=hashlib.sha256(registered.read_bytes()).hexdigest())
+    mixed.end(0, run_dir=run, manifest=True)
+    _age_channel_results(channel, 300.0)
+    why = "the run directory holds a run of other Project content"
+    with _live_server(channel) as server:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                page, errors = _live_page(browser, server.url + "?camera=wide")
+                # the hub's own verdict (the run is bound to the Project the attempt registered), never injected
+                _wait_atts(page, "A['mixed/1'] && A['mixed/1'].resultState === 'other-input'", 90000)
+                page.evaluate("() => window.__live.hold('mixed')")
+                got = page.wait_for_function("""() => { const L = window.__live, a = L.live.atts['mixed/1'];
+                  const f = document.querySelector('#results .feat .f-phase.stale'), tag = document.getElementById('tag-v');
+                  if (!f || tag.textContent !== 'other input') return false;
+                  const t = document.querySelector('#tabs-track .tab'), row = document.querySelector('#seats .run');
+                  return {current: L.isCurrent(a), forced: L.isCurrent(Object.assign({}, a,
+                            {snapshot: {is_current_result: true, snapshot_id: 'x', targets: []}})),
+                          tabCls: t.className, act: t.querySelector('.act').textContent, st: t.querySelector('.st').textContent,
+                          tabTitle: t.title, row: [row.className, row.title], card: [f.textContent, f.title],
+                          sel: L.cases()[0], met: L.panels.debug().nums.met}; }""", timeout=20000).json_value()
+                assert (got["current"], got["forced"]) == (False, False), got
+                assert {"finished", "stale"} <= set(got["tabCls"].split()) and "pending" not in got["tabCls"], got
+                assert (got["act"], got["st"]) == ("v1 other input", ""), got
+                assert got["tabTitle"].endswith("v1 other input: " + why), got
+                assert "stale" in got["row"][0].split() and got["row"][1].endswith(" · other input: " + why), got
+                assert got["card"] == ["other input", why], got
+                assert (got["sel"]["id"], got["sel"]["atts"], got["sel"]["resultAt"]) == ("mixed", {}, None), got
+                assert got["met"] == "—", got
+                page.click("#tabs-track .tabw:first-child .vt-toggle")
+                page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
+                chip = page.evaluate("""() => { const b = document.querySelector("#vtree .vt-att[data-a='mixed/1']");
+                  return [b.textContent, b.className, b.title,
+                          document.querySelector("#vtree [data-v='v1'] .vt-score") === null]; }""")
+                assert chip[0] == "a1 other input" and "stale" in chip[1].split(), chip
+                assert "(result other input: " + why + ")" in chip[2] and chip[3] is True, chip
+                assert not errors, errors
+            finally:
+                browser.close()

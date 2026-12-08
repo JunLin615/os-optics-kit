@@ -20,10 +20,12 @@ When serving, prints one compact JSON startup record on stdout, opens the defaul
 ``--no-open`` is set, live-follows updates over Server-Sent Events, and stops cleanly on Ctrl-C /
 SIGTERM. Pass ``--once`` to print one snapshot envelope JSON on stdout and exit without serving.
 
-``--live`` serves the broadcast page at / and the classic page at /audit (``/audit?stream=ID`` for one stream), and
-follows the live channel that ``os-optics-kit live run`` writes: by default the channel of PATH's folder (the
-Project's folder; for a run directory, that of --project, else the run directory's parent), or ``--channel DIR``.
-PATH is the home scene shown before any stream starts. The startup record then holds "live": {"channel", "url"}.
+``--live`` serves the broadcast page at / and the classic page at /audit (``/audit?stream=CASE/N`` for one attempt
+of a design case, ``?stream=CASE`` for the attempt the case shows; an id that names no case, an earlier kit's stream
+``~ID``), and follows the live channel that ``os-optics-kit live run`` writes: ``--channel DIR``, else the folder in
+the environment variable OS_OPTICS_KIT_LIVE_CHANNEL, else the channel of PATH's folder (the Project's folder; for a run
+directory, that of --project, else the run directory's parent). PATH is the home scene shown before any attempt
+starts. The startup record then holds "live": {"channel", "url"}.
 
 Exit codes: 0 clean stop or snapshot printed, 4 invalid input, refused host, or missing engine.
 """
@@ -70,7 +72,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="broadcast mode: follow the live channel of 'os-optics-kit live run' "
                              "(classic page at /audit)")
     parser.add_argument("--channel", type=Path, default=None,
-                        help="live channel folder (with --live; default: the channel of PATH's folder)")
+                        help="live channel folder (with --live; default: $OS_OPTICS_KIT_LIVE_CHANNEL, else the "
+                             "channel of PATH's folder)")
     parser.add_argument(
         "--once",
         action="store_true",
@@ -146,7 +149,8 @@ def main(argv: list[str] | None = None) -> int:
                 if args.channel is not None:
                     live_channel = args.channel.resolve()
                 else:
-                    # A run directory stands where its Project would: its parent folder names the channel.
+                    # $OS_OPTICS_KIT_LIVE_CHANNEL when set; else a run directory stands where its Project would: its
+                    # parent folder names the channel.
                     live_channel = default_channel(spec.project_path or spec.input_path)
             if args.evaluate:
                 if spec.kind != "project":
@@ -168,7 +172,13 @@ def main(argv: list[str] | None = None) -> int:
                     payload = envelope
                 else:
                     session.start()
-                    server = LocalViewerServer(session, host=host, port=args.port, live_channel=live_channel)
+                    live_options: dict[str, Any] = {}
+                    if live_channel is not None:
+                        from .live.hub import lost_s_from_env
+
+                        live_options["live_lost_s"] = lost_s_from_env()
+                    server = LocalViewerServer(session, host=host, port=args.port, live_channel=live_channel,
+                                               **live_options)
                     payload = server.startup_info()
             except Exception:
                 session.close()

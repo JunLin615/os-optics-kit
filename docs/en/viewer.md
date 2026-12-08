@@ -40,23 +40,22 @@ Press `Ctrl-C` to stop the server cleanly.
 ## Live broadcast
 
 `os-optics-kit view PATH --live` turns the page into a broadcast of optical work in progress. At the centre is one
-detailed 3D bench, directed automatically. On the left are the seats (the agents or workers) that start runs, on the
-right the results, and along the bottom an instrument deck. Each workstream gets a browser-style tab. It is opt-in;
-nothing else changes.
+detailed 3D bench, directed automatically. On the left is one seat per design case with the agents (or workers) that
+run it, on the right the results, and along the bottom an instrument deck. Each design case gets a browser-style tab,
+and each tab opens the case's version history. It is opt-in; nothing else changes.
 
 ```bash
 # One command: five lens cases of the kit, worked on at once by three seats
 os-optics-kit live demo
 
 # Your own work: open the broadcast, then run Projects of the same folder with a live feed
-os-optics-kit view project.json --live
-os-optics-kit live run project.json --out-dir run --agent A1
-os-optics-kit live run variant.json --out-dir run-variant --agent A2 --project-name "My lens"
+os-optics-kit view doublet-1.json --live
+os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-title "Cemented doublet" --agent A1
 ```
 
 ### The demo
 
-`live demo` copies five lens cases into `./os-optics-live-demo`:
+`live demo` copies five lens cases of the kit's case library into `./os-optics-live-demo`:
 
 - the Sonnar telephoto;
 - the MWIR imager;
@@ -64,14 +63,17 @@ os-optics-kit live run variant.json --out-dir run-variant --agent A2 --project-n
 - the achromatic objective;
 - the three-group zoom.
 
-It deals them to seats A1-A3, opens the broadcast and runs them:
+Each lens is one design case of the broadcast (`sonnar`, `mwir`, `aspheric`, `achromat`, `zoom`). The demo deals the
+lenses to seats A1-A3, opens the broadcast and runs them:
 
-- **A1** runs the Sonnar as three wavelength lines, each edited once more.
+- **A1** runs the Sonnar as three branches of one design. The shipped design (d line) is the root version. The F and
+  C lines start from it (`--parent`), and each line is edited once more on its own branch.
 - **A2 and A3** run the other lenses: the MWIR imager refocused once, the aspheric lens once (about 3 minutes), a
-  focus sweep of the achromatic objective, and the zoom from 35 to 105 mm.
+  focus sweep of the achromatic objective that goes back to an earlier version once (a branch), and the zoom from 35
+  to 105 mm with one position run twice (a retry).
 
-The first run of a workstream is its lens case as shipped or an `edit` of it; every later attempt is an `edit` of the
-previous one. Each is an ordinary `live run`.
+Every run writes a new Project file, an `edit` of an earlier one, and is an ordinary `live run --case`. The tab of a
+lens stays the same across all its file names.
 
 On an idle machine the show takes about 6 minutes; it takes longer on a busy one. With the default
 `--max-heavy 4`, at most four long runs go at once, each needing about 1.2 GB and one CPU core.
@@ -84,7 +86,10 @@ On an idle machine the show takes about 6 minutes; it takes longer on a busy one
 | Choose the lenses | `--case NAME`, repeated |
 | Broadcast variants of your own lens | `--project P.json` |
 
-The page keeps showing the results after the last run until `Ctrl-C`. The same command again starts over.
+`live demo` prints one JSON line when the page is ready (`READY`, with its URL, design cases and seats) and one when
+the runs have ended (`RUNS_ENDED`, the runs of each case with their versions and attempts). The page keeps showing
+the results after the last run until `Ctrl-C` (exit status 130); with `--exit-when-done` the demo stops it once the
+runs have ended (exit status 0). Refused input exits with status 4. The same command again starts over.
 
 ### `live run` and the channel
 
@@ -92,48 +97,211 @@ The page keeps showing the results after the last run until `Ctrl-C`. The same c
 outside the run directory:
 
 - **Channel location:** by default one per Project folder under your own cache folder:
-  `%LOCALAPPDATA%\os-optics-kit\live` on Windows, `~/.cache/os-optics-kit/live` elsewhere. `--channel DIR` on both
-  commands chooses another.
+  `%LOCALAPPDATA%\os-optics-kit\live` on Windows, `~/.cache/os-optics-kit/live` elsewhere. The
+  `OS_OPTICS_KIT_LIVE_CHANNEL` environment variable replaces that default for `live run`, `live case` and
+  `view --live`; `--channel DIR` overrides both.
 - **Behaviour:** its output, run directory and exit code are those of `os-optics project run`, and a signal stops it
-  as it stops that command.
-- **Seat:** `--agent NAME` names the seat that started the run. The default is the `OS_OPTICS_KIT_LIVE_AGENT`
-  environment variable, which an orchestrator can set once per worker.
-- **Design name:** `--project-name` names the design. The default is the Project's folder for `project.json`, else
-  its file name.
-- **Workstream:** `--stream-id` and `--label` name the workstream; each run of one stream id is its next attempt.
-- **Names:** `--agent`, `--project-name` and `--label` take 1 to 48 printable characters; another value is refused.
-  Default names are shortened to fit.
+  as it stops that command. A channel that cannot be written never fails the run: a warning goes to stderr and the
+  run continues without a broadcast.
+- **Input:** `live run` reads the Project once and registers those bytes as the version. The Engine gets a private
+  copy of the same bytes in the Project's own folder (`.NAME.live-*.json` for `NAME.json`),
+  removed when the run ends (a copy left by a killed `live run` is removed by a later run beside it). So the run computes exactly the registered version, even when the file is edited
+  meanwhile, and pattern files still resolve from the Project's folder. Where the Engine's output names the copy,
+  `live run` prints the path you gave instead. When the copy cannot be written (a read-only folder, for example),
+  the Engine reads the file itself and a `LIVE_INPUT_UNPINNED` warning goes to stderr: an edit before the Engine
+  starts is then detected after the run. When the Project the Engine computed (`RUN/project.json`) is not the
+  registered version, `live run` warns `LIVE_INPUT_CHANGED` with the version and both digests, keeps the Engine's
+  exit status, and the attempt has no result for its version (`other-input`).
+- **Run directory:** one live run at a time per run directory. A `live run` into a run directory that another live
+  run is still writing is refused with exit status 4 before anything is written (`RUN_DIR_BUSY`); give it another
+  `--out-dir`. Running into the same directory again later is fine: the later run replaces the earlier one, whose
+  result becomes `replaced`.
+- **Design case:** `--case ID` names the design the run works on: one tab and one seat on the page. Keep the same
+  `--case` for every revision of a design, whatever the Project file is called. `--case-title` is its display name
+  (the default is the Project's name, on the first run).
+- **Seat:** `--agent NAME` names who started the run. The default is the `OS_OPTICS_KIT_LIVE_AGENT` environment
+  variable, which an orchestrator can set once per worker.
+- **Note:** `--label` is a short note on this run's version, shown in the version history.
+- **Names:** `--agent`, `--case-title` and `--label` take 1 to 48 printable characters; another value is refused.
+  Default names are shortened to fit. Case and version ids are 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`,
+  starting with a letter or digit. A version id may not end in `.project` (the name of a version's Project copy);
+  one that does is refused (`VERSION_ID_INVALID`).
+
+`--stream-id` and `--project-name` of earlier kits still work as `--case` and `--case-title`.
 
 The broadcast reads the channel, so a closed or slow page never slows a run, and a run without `live` is unchanged. A
-tab shows a result only when its run directory holds the run that attempt wrote.
+result is shown only when its run directory still holds the run that attempt wrote, computed from its version's
+Project content.
+
+### Versions of a design case
+
+A design case is a tree of versions:
+
+- **Version:** one Project content of the case, `v1`, `v2`, ... in order of registration (or the id given with
+  `--version`). A run whose Project content equals a version of the case is another attempt of that version (a
+  retry), whatever the file is called. A version is never changed afterwards.
+- **Parent:** the version it was derived from, or none for a root. A run declares it with `--parent VERSION` (an id,
+  or `vN`), `--parent-project FILE` (the version holding that file's content) or `--root`. A run that declares
+  nothing gets the version holding the content its edit record (`NAME.changes.json` beside the Project, written by
+  `edit`) started from. Without an edit record, or with one that changed nothing, it gets the case's current
+  version, else no parent. File names, titles and times never decide a parent.
+- **Attempt:** one `live run`, numbered 1, 2, ... across the case. Several attempts of one version are retries; an
+  attempt that has not ended when a later attempt of the same version starts is shown as superseded.
+- **Current version:** the version the agent works from. Each run makes its version current, unless
+  `--keep-current`; `live case current` sets it. Looking at history on the page never changes it.
+
+When a run cannot be registered as asked, `live run` refuses with exit status 4 before the Engine starts, with a JSON
+error on stderr: `PARENT_NOT_FOUND` (no such version, or no version holds that Project content), `VERSION_CONFLICT`
+(`--version` names a version with other content), `PARENT_IS_SELF`, `BASE_NOT_REGISTERED` (below) or `RUN_DIR_BUSY`.
+A retry of an existing version that declares another parent than the version records runs as an attempt of that
+version, with a `PARENT_MISMATCH` warning: versions are never changed.
+
+An edit may start from content that is not a version of the case yet, for example an edit of a file that was never
+run with `live run`:
+
+- **The base file still holds it:** when the file the edit started from (the record's `base.file`) still holds that
+  content, `live run` first registers it as a version of its own, marked `"registered_as": "base"`. Such a version
+  has no attempt and no label, and it does not become current. Its parent follows the same rule from its own edit
+  record, up to 16 levels back: a version of the case, or another base registered the same way. A base without an
+  edit record is a root. When its record's base is neither a version of the case nor available, the base has no
+  parent and `parent_basis` `unknown`: its ancestry is not known. The run's version then has the base as its parent
+  (`edit-record`). A `BASE_REGISTERED` warning names the versions registered this way.
+- **The base file is gone or holds other content:** `live run` refuses with exit status 4 before anything is written
+  (`BASE_NOT_REGISTERED`, with the case, the base's digest and file, and the case's versions). Declare the parent
+  with `--parent VERSION` or `--parent-project FILE`, or start a new root with `--root`.
+
+After registration, `live run` writes one line to stderr, so an agent can read which version and attempt it got:
+
+```json
+{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL"}}
+```
+
+`parent_basis` says how the parent was found (`root`, `explicit`, `edit-record`, `current` or `unknown`); `created`
+is false for a retry; `registered_bases` lists the base versions registered for this run, oldest first; `channel` is
+the channel folder. Stdout stays the Engine's.
+
+Serial revisions with new file names, one design case:
+
+```bash
+os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-title "Cemented doublet"
+os-optics-kit edit doublet-1.json --edits thinner.json --out doublet-2.json
+os-optics-kit live run doublet-2.json --out-dir run-2 --case doublet
+```
+
+`doublet-2.json` becomes `v2` with parent `v1` (its edit record names `v1`). Running the same file again is a retry,
+attempt 3 of `v2`:
+
+```bash
+os-optics-kit live run doublet-2.json --out-dir run-2b --case doublet
+```
+
+A branch from an earlier version:
+
+```bash
+os-optics-kit edit doublet-1.json --edits wider-stop.json --out doublet-3.json
+os-optics-kit live run doublet-3.json --out-dir run-3 --case doublet --parent v1 --label "wider stop"
+```
+
+Five design cases in parallel by one agent, on one channel:
+
+```bash
+export OS_OPTICS_KIT_LIVE_CHANNEL="$PWD/live" OS_OPTICS_KIT_LIVE_AGENT=A1
+os-optics-kit view sonnar.json --live &
+os-optics-kit live run sonnar.json --out-dir runs/sonnar-1 --case sonnar &
+os-optics-kit live run mwir.json --out-dir runs/mwir-1 --case mwir &
+os-optics-kit live run asphere.json --out-dir runs/asphere-1 --case asphere &
+os-optics-kit live run achromat.json --out-dir runs/achromat-1 --case achromat &
+os-optics-kit live run zoom.json --out-dir runs/zoom-1 --case zoom &
+wait
+```
+
+Branches of one case may run at once as well; give each its `--parent`, since the current version moves with every
+run.
+
+### Reading the history: `live case`
+
+```bash
+os-optics-kit live case list --project doublet-1.json
+os-optics-kit live case show doublet --project doublet-1.json
+os-optics-kit live case current doublet v1 --project doublet-1.json
+```
+
+Each prints one JSON document. The channel is `--channel DIR`, else the one `live run` uses for the Project given
+with `--project P.json`, else `OS_OPTICS_KIT_LIVE_CHANNEL`.
+
+- `list`: every design case of the channel with its title, current version, counts of versions, attempts and running
+  attempts, its agents, its latest attempt and `archived` (true when the case has had no activity for 12 hours).
+- `show CASE`: the case's versions with their parents, children, edit records and attempts, and a `tree` of text
+  lines. Each attempt has its status (`running`, `finished`, `failed`, `cancelled` or `lost`), `superseded`, its run
+  directory and `result`: `recorded` (the run directory still holds that attempt's run), `replaced` (it now holds
+  another run), `other-input` (it holds a run of other Project content than the attempt's version) or `none`.
+- `current CASE VERSION`: makes that version current and prints the previous one.
+
+Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VERSION_NOT_FOUND`).
+
+### Older channels and runs that declare no case
+
+- A channel written by an earlier kit (its `streams/` folder) is shown read-only: each old stream is a case
+  `~ID` with its attempts and no versions, and its results stay verifiable. Nothing writes `streams/` any more. An
+  earlier viewer does not show runs of this kit: update the viewer too.
+- A `live run` without `--case` joins the one case whose versions its edit record names. Otherwise its case id is
+  derived from the Project's name and path, one tab per Project file as before. Agents should pass `--case`.
+- `?stream=ID` (an audit link of an earlier kit) opens the design case `ID` when there is one, else the earlier
+  kit's stream `~ID`; `?stream=CASE/N` names attempt N.
 
 ### On the page
 
+- **Tabs:** one per design case, in the order the cases first appeared. A tab never moves or disappears while the
+  page is open. It shows the case's status, title, the agent of its newest attempt (all agents in its tooltip) and
+  what it does now (`v3 · trace 41%`, `2 branches running`) or its latest result (`v3 4/5`, `v3 failed`). Left and
+  Right move between tabs; Enter or Space selects one.
+- **Earlier cases:** a design case with no activity in the 12 hours before the viewer started is archived (`live case
+  list` shows it with `"archived": true`). It has no tab and no seat, and AUTO never puts it on air, but it stays
+  browseable: **Earlier N**, at the end of the tab row when there are N archived cases, lists them with their title,
+  agent, last activity and current version. Enter or a click on one opens its version tree; picking a version or
+  attempt there holds it as history, as in any other case, and AUTO returns to the live cases. A new attempt of an
+  archived case moves it back to a tab.
+- **Version history:** the small button after each tab opens the case's version tree: one row per version, children
+  under their parents, with badges for the current version, running attempts, what is on air, the latest result,
+  the agent and the version's note or edit. Under each version are its attempts (`a1 ✕`, `a2 4/5`, `a3 ⟳`, `lost`,
+  `superseded`), each with a link to its audit page. An attempt whose run directory holds a run of other Project
+  content has no result: it is dimmed and marked `other input`, like `replaced` and `not current`. Up and Down move
+  between rows, Right and Left open and close a row or enter its attempts, Enter or Space picks, Esc closes.
+- **Holding and history:** click a tab to keep that design case on screen (the camera keeps moving). Pick a version
+  or attempt in the tree to inspect it: the page holds that attempt, marked `v2 · a1 · history`, and new activity
+  never moves it. **AUTO** returns the choice to the director. Inspecting history never changes the case's current
+  version. Drag to look around; the director resumes after a pause.
+- **Running, late or lost:** while `live run` lives it writes a heartbeat every 5 seconds, so a long run stays
+  running however rarely the Engine reports progress. A heartbeat older than 20 seconds marks the run late (still
+  running). A run whose `live run` process is gone, or whose heartbeat is older than 60 seconds, is lost and is never
+  put on air.
 - **Shots:** the director returns to a wide operations shot (seats, bench, results) and moves in for close-ups:
   - the glass while the Engine computes;
   - the element an edit changed;
   - the light reaching the image plane when a result lands.
 - **Light on the bench:** before a run's traced rays exist, the light is drawn freely. Traced rays come only from
   that run's own completed, verified run directory.
-- **Flows:** each seat's commands shoot to their work, streams of light carry the Engine's progress from a seat to
-  every workstream it runs, and a result flies from the bench to the results and back to its seat.
+- **Flows:** each agent's commands shoot to their work, streams of light carry the Engine's progress from a seat to
+  every attempt it runs (parallel branches fan out), and a result flies from the bench to the results and back to
+  its seat.
 - **Brand corner:** the upper left shows OS Optics with links to opensci-optics.com and GitHub; they open in a new
   tab, so the broadcast keeps running. In a close-up it fades to one line at the left end of the tab row, OS Optics ·
   opensci-optics.com (still a link); the tabs stay in place. The wide shot brings back the panel and its GitHub link.
-- **Deck:** the recent commands of every seat, an activity lane per seat (Engine progress over the last two minutes,
-  with its commands and results marked), the interaction rate in events per second with its last five minutes, and
-  the run counts. An event is one interaction seen live: a dispatched run or edit, an Engine progress record, or a
-  run's end (its result, a failure or a stop). Commands keep their own list, marks and total (`Σ … cmd`).
-- **Results:** a result shows its targets and its spot diagrams, the run's own pupil rays on the image plane. Earlier
-  attempts of the stream stay beside it.
-- **Holding a run:** click a tab to keep that run on screen (the camera keeps moving); **AUTO** returns the choice to
-  the director. Drag to look around; the director resumes after a pause.
+- **Deck:** the recent commands, an activity lane per seat (Engine progress over the last two minutes, with its
+  commands and results marked), the interaction rate in events per second with its last five minutes, and the run
+  counts. An event is one interaction seen live: a dispatched run or edit, an Engine progress record, or a run's end
+  (its result, a failure or a stop). Commands keep their own list, marks and total (`Σ … cmd`).
+- **Results:** a result shows its targets and its spot diagrams, the run's own pupil rays on the image plane. The
+  results of its parent versions stay beside it, and every other case shows its newest result.
 - **Fixed wide camera:** `D` or **DIRECT** switches the camera between directed shots and a fixed wide view. Fixed
   wide never moves on its own: results light the bench in place and still fly to the results. It reframes only when
   the bench or the window changes. It is independent of holding a run; `?camera=wide` opens the page with it. The
   choice is kept for the browser tab, including a trip to the audit page.
-- **Keys:** `A` opens the audit page of the featured run (the page described above, at `/audit?stream=ID`); `Esc`
-  returns. `D` toggles the fixed wide camera. `F` toggles full screen.
+- **Keys:** `A` opens the audit page of the attempt on air (the page described above, at `/audit?stream=CASE/N`, for
+  example `/audit?stream=doublet/3`); `Esc` returns. `D` toggles the fixed wide camera. `F` toggles full screen.
+
+`OS_OPTICS_KIT_LIVE_LOST_S` (seconds, at least 5) shortens the time after which `view --live` calls a silent run
+lost; it exists for tests.
 
 ## What the page shows
 
