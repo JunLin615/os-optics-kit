@@ -743,7 +743,9 @@
   Selector.prototype.event = function (kind, id, now, attempt, edited) {
     this.pending = this.pending.filter(function (p) { return p.attempt !== attempt; });
     if (kind === 'result') {
-      if (id === this.featured) { this.lastReveal[id] = now; return; }   // revealed on air
+      // revealed on air: the page shows a result of the case on air there, its featured attempt's at once, another
+      // attempt's (a parallel branch) at the next calm moment
+      if (id === this.featured) { this.lastReveal[id] = now; return; }
       var urgent = now - (this.lastReveal[id] === undefined ? -1e9 : this.lastReveal[id]) > SEL.repeat;
       this.pending.push({ id: id, attempt: attempt, kind: kind, at: now, prio: urgent ? 3 : 1, edited: false });
     } else if (kind === 'start') this.pending.push({ id: id, attempt: attempt, kind: kind, at: now, prio: 2, edited: !!edited });

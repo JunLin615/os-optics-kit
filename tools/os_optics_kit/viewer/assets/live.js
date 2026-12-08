@@ -15,6 +15,9 @@
   var NEW_RESULT_S = 45;
   var HINT_S = 30;       // the attempt a switch was for stays on air this long (and through a reveal)
   var PIN_KEEP_S = 30;   // a pinned attempt's view is asked for this often (the hub keeps a pinned session alive)
+  // a featured attempt without a view (snapshot) of its own is asked for at once and this often (the request pins it in
+  // the hub, which builds its session); the stage stays dark for it this long at most, then shows what it can with a note
+  var VIEW_ASK_S = 3, VIEW_WAIT_S = 15;
   // case colours: categorical, by a hash of the case key with linear probing against earlier cases (stable across
   // reloads; the 3D light keeps its wavelengths)
   var SEAT_COLORS = ['#5fd4ff', '#ffb24a', '#c39bff', '#6ff0a8', '#ff7d9f', '#e6e15c', '#7f9dff', '#ff9a62',
@@ -157,7 +160,7 @@
       id: key, caseKey: C.key, n: n, seat: C.seat, accent: C.color || NEUTRAL_ACCENT, wave: NEUTRAL_ACCENT, rgbs: null,
       versionId: null, label: '', agent: null, status: 'running', liveness: null, superseded: false, phase: null,
       last: null, counters: { events: 0, gaps: 0, malformed: 0, last_seq: 0 }, recTimes: [], paths: 0, pend: 0,
-      snapshot: null, end: null, endedAt: null, finishedT: null, resultAt: null, landed: false, landedAt: 0,
+      snapshot: null, end: null, endedAt: null, endedLive: false, finishedT: null, resultAt: null, landed: false, landedAt: 0,
       attemptSeenAt: null, startedAt: null, startedT: null, activeAt: null, changes: null, resultState: 'none'
     };
   }
@@ -180,14 +183,17 @@
     var ft = num(finishedT) !== null ? finishedT : end ? num(end.finished_t) : null;
     a.finishedT = ft;
     a.endedAt = how === 'live' ? now() : pageTime(a.finishedT, now());
+    a.endedLive = how === 'live';
     if (how === 'live') out.push(['end', a]);
   }
-  // a verified result is new only when it finished within NEW_RESULT_S of the server's clock (or, without times, when
-  // it arrives live); else it is in place already
+  // a verified result is new when it arrives live for an attempt whose end the page saw live (however long its
+  // verification took), or when it finished within NEW_RESULT_S of the server's clock (without times: when it arrives
+  // live); else (read from the state, older) it is in place already
   function checkResult(a, how, out) {
     if (a.resultAt !== null || !isCurrent(a)) return;
     var sn = serverNow();
-    var fresh = num(a.finishedT) !== null && sn !== null ? sn - a.finishedT <= NEW_RESULT_S : how === 'live';
+    var fresh = (how === 'live' && a.endedLive) ||
+      (num(a.finishedT) !== null && sn !== null ? sn - a.finishedT <= NEW_RESULT_S : how === 'live');
     var C = live.cases[a.caseKey];
     if (fresh && C && !C.archived) { a.resultAt = now(); out.push(['result', a]); }
     else { a.resultAt = a.endedAt === null ? now() : a.endedAt; a.landed = true; a.landedAt = a.resultAt; }
@@ -287,6 +293,9 @@
     } else if (m.kind === 'gap') {
       a.counters.gaps += 1;
     } else if (m.kind === 'end') {
+      // an end that names the manifest it wrote has a result on the way (the hub's attempt message follows with its
+      // verdict): never "no result" in between
+      if (m.end && m.end.run_manifest && typeof m.end.run_manifest === 'object' && a.resultState === 'none') a.resultState = 'pending';
       if (!a.end && m.end) endAttempt(a, m.end, m.end.finished_t, null, 'live', out);
       checkResult(a, 'live', out);
     } else if (m.kind === 'snapshot') {
@@ -316,8 +325,9 @@
         if (C) (doc.attempts || []).forEach(function (d) { applyAttempt(C, d, how, out); });
       });
       live.liveSeq = st.live_seq;
-      live.resyncing = false;
+      // what the state holds is not live: its listeners still see live.resyncing (a start read here is no rate event)
       flush(out);
+      live.resyncing = false;
       var buf = live.buffer; live.buffer = [];
       buf.forEach(applyMessage);
       emit('home'); emit('tabs'); emit('resync');
@@ -439,7 +449,9 @@
     caseKey: null, attemptKey: null, pinned: null, pinnedShown: null, attempt: null, model: null, revealedFor: null,
     activity: 0, sweepAt: 3, sweepT: -1, focus: 0, lastTag: '', k: 0, fallbackK: 0,
     autoAtt: Object.create(null),      // case key -> the attempt AUTO shows for it (kept while it stays eligible)
-    wantAtt: Object.create(null),      // case key -> {key, at}: a start on the case on air, waiting for a calm moment
+    wantAtt: Object.create(null),      // case key -> {key, at, result}: a start, or a verified result of another
+                                       // attempt (a parallel branch), on the case on air, waiting for a calm moment
+    view: null,                        // {key, since, askedAt, inflight, gone}: the featured attempt's own view
     benches: []                        // [{caseKey, versionId, model}]: recent benches per version (edit deltas)
   };
   camDir.onCut = function () { show.flash = 1; };
@@ -569,13 +581,48 @@
     if (window.requestIdleCallback) window.requestIdleCallback(go, { timeout: 2000 }); else setTimeout(go, 200);
   }
   setInterval(prewarm, 1500);
-  // the hub keeps a pinned attempt's view while the page asks for it
-  setInterval(function () {
-    var a = show.pinned ? live.atts[show.pinned] : null;
-    if (a && !document.hidden) fetchJSON(attemptPath(a) + '/snapshot').catch(function () { /* building, or gone */ });
-  }, PIN_KEEP_S * 1000);
 
   function featured() { return show.attemptKey ? live.atts[show.attemptKey] || null : null; }
+
+  // the featured attempt's own view. Without one it is asked for at once and every VIEW_ASK_S (then PIN_KEEP_S): the
+  // request pins the attempt in the hub, which builds its session, and the snapshot follows as a live message. A pinned
+  // attempt is asked for every PIN_KEEP_S (the hub keeps a pinned session alive). The reply says when there is none to
+  // come: the hub has no such attempt (404), or its session has nothing to show and says why (its Project cannot be
+  // read as one; the session keeps waiting for the file, and a snapshot it builds later still comes as a message)
+  function keepView(t) {
+    var a = featured();
+    if (!a) { show.view = null; return; }
+    var v = show.view;
+    if (!v || v.key !== a.id) v = show.view = { key: a.id, since: t, askedAt: -1e9, inflight: false, gone: null };
+    if (a.snapshot) v.gone = null;
+    var every = !a.snapshot ? (t - v.since < VIEW_WAIT_S ? VIEW_ASK_S : PIN_KEEP_S) : show.pinned === a.id ? PIN_KEEP_S : 0;
+    if (!every || v.inflight || document.hidden || t - v.askedAt < every) return;
+    v.askedAt = t;
+    v.inflight = true;
+    fetchJSON(attemptPath(a) + '/snapshot').then(function (env) {
+      v.inflight = false;
+      var snap = env && (env.snapshot || env.last_valid_snapshot);
+      v.gone = !snap && env && env.error ? 'error' : null;
+    }, function (e) {
+      v.inflight = false;
+      if (e && e.status === 404) v.gone = 'gone';   // else (503): still being prepared
+    });
+  }
+  // why the featured attempt has no view of its own and will not get one soon (null: it has one, or it may still come)
+  function viewMissing(a) {
+    var v = show.view;
+    if (!a || a.snapshot || !v || v.key !== a.id) return null;
+    return v.gone || (now() - v.since >= VIEW_WAIT_S ? 'wait' : null);
+  }
+  // the bench of a case most recently on stage that is still built (another attempt's geometry of the same design)
+  function caseBench(ck) {
+    var best = null;
+    Object.keys(models).forEach(function (k) {
+      var m = models[k];
+      if (m.model.owner === ck && (!best || m.used > best.used)) best = m;
+    });
+    return best ? best.model : null;
+  }
 
   // the model to show for the featured attempt: its own latest snapshot; before it has one, its case's geometry on
   // stage, else the home geometry
@@ -587,9 +634,12 @@
       // its snapshot is still loading: keep what is on screen if it is this case's geometry, else home
       if (show.model && show.model.owner === a.caseKey) return show.model;
     }
-    // a new attempt before its first snapshot: its case's bench stays (the page holds the stage dark for any other
-    // case's bench)
+    // an attempt without a snapshot (a new one, one whose view is being built, one with none to show): its case's
+    // bench stays, else another of its case's built benches comes (the page holds the stage dark for any other case's
+    // bench while the attempt's own view may still come)
     if (a && !a.snapshot && show.model && show.model.owner === a.caseKey) return show.model;
+    var cb = a && !a.snapshot ? caseBench(a.caseKey) : null;
+    if (cb) return cb;
     if (live.home) {
       var h = ensureModel(null, live.home);
       if (h) return h;
@@ -604,11 +654,21 @@
     return !!(a && m && isCurrent(a) && m.attemptKey === a.id && m.snapshotId === a.snapshot.snapshot_id && m.hasTraced());
   }
 
-  // a featured case's bench is its own: until its scene is on the stage, the stage stays dark
+  // a featured case's bench is its own: until its scene is on the stage, the stage stays dark; never for an attempt
+  // that has no view to come (the stage shows what it has, and the note says why)
+  var noteEl = $('note');
   function holdStage() {
-    var a = featured();
-    var own = !a || !!(show.model && show.model.owner === a.caseKey);
+    var a = featured(), m = show.model;
+    var miss = viewMissing(a);
+    var own = !a || !!(m && m.owner === a.caseKey) || !!miss;
     if (own !== show.ownBench) { show.ownBench = own; $('curtain').classList.toggle('hold', !own); }
+    var note = '';
+    if (miss && m && m.attemptKey !== a.id) {
+      note = titleOf(a) + ' · ' + vtag(a) + ': ' + (miss === 'gone' ? 'no longer in the channel' : miss === 'error'
+        ? 'its Project cannot be shown' : 'no view yet') + ' · ' + (m.owner === a.caseKey
+        ? 'showing ' + (m.versionId ? m.versionId + "'s" : 'its case\'s') + ' bench' : 'showing the home bench');
+    }
+    if (noteEl && noteEl.textContent !== note) noteEl.textContent = note;
   }
   function curtain(fn) {
     wantedModel();   // the newly featured attempt's bench starts loading now, under the curtain
@@ -631,12 +691,13 @@
     });
   }
   // the attempt a case on air shows: the pinned one; else AUTO's choice, which stays while it runs, while its result
-  // is still to land or to come, and through a reveal; a start on the case waits for a calm moment
+  // is still to land or to come, and through a reveal; a start on the case, or a result of another of its attempts,
+  // waits for a calm moment (a result while it is current and still to land: it is revealed and lands from the stage)
   function displayFor(C, t, busy) {
     var p = show.pinned ? live.atts[show.pinned] : null;
     if (p && p.caseKey === C.key) return p.id;
     var want = show.wantAtt[C.key];
-    if (want && (!isRunning(live.atts[want.key]) || t - want.at > 25)) { delete show.wantAtt[C.key]; want = null; }
+    if (want && (!wantStands(want) || t - want.at > 25)) { delete show.wantAtt[C.key]; want = null; }
     if (want && !busy) { delete show.wantAtt[C.key]; show.autoAtt[C.key] = want.key; return want.key; }
     var cur = live.atts[show.autoAtt[C.key]];
     if (cur && cur.caseKey === C.key) {
@@ -649,6 +710,16 @@
     var pick = autoPick(C);
     show.autoAtt[C.key] = pick ? pick.id : null;
     return pick ? pick.id : null;
+  }
+
+  function wantStands(want) {
+    var w = live.atts[want.key];
+    return want.result ? isCurrent(w) && !w.landed && !w.landing : isRunning(w);
+  }
+  // a result of the case on air that waits to be shown there (it lands from the stage, not from its tab)
+  function wantedResult(a) {
+    var w = show.wantAtt[a.caseKey];
+    return !!w && w.result && w.key === a.id && a.caseKey === show.caseKey && !show.pinned && now() - w.at <= 25;
   }
 
   // director-level choice of case, attempt and model; called on events and a few times per second
@@ -742,6 +813,7 @@
     show.pinned = null;
     selector.hold(ck, now());
     tick(true);
+    keepView(now());   // its view asked for now, not at the next frame
     renderTabs();
   }
   function pinAttempt(key) {
@@ -750,6 +822,7 @@
     show.pinned = key;
     selector.hold(a.caseKey, now());
     tick(true);
+    keepView(now());
     renderTabs();
   }
   function resumeAuto() {
@@ -770,7 +843,8 @@
     if (a.liveness === 'late' && !pct) return 'quiet';
     return (a.phase ? words(a.phase) : 'starting') + pct;
   }
-  // a case's line: what runs ("v3 · trace 41%", "2 branches running"), else its latest attempt's outcome
+  // a case's line: what runs ("v3 · trace 41%", "2 branches running"), else its latest attempt's outcome ("v3 4/5",
+  // "v3 failed", "v3 replaced"); idle before its first attempt
   function caseLine(C) {
     var run = C.attList.filter(isRunning);
     if (run.length > 1) return { status: 'running', txt: run.length + ' branches running', st: '' };
@@ -779,13 +853,15 @@
       return { status: 'running', txt: (r.versionId || 'a' + r.n) + ' · ' + phaseText(r), st: r.paths > 0 ? compact(r.paths) : '' };
     }
     var a = C.attList[C.attList.length - 1];
-    if (!a) return { status: 'running', txt: '', st: '' };
+    if (!a) return { status: 'idle', txt: C.current || '', st: '' };
     var v = a.versionId || 'a' + a.n;
     if (isCurrent(a)) {
       var sc = LP.score(a.snapshot.targets);
       return { status: 'finished', txt: v, st: sc.total ? sc.met + '/' + sc.total : '✓', unmet: !sc.all };
     }
-    if (a.status === 'finished') return { status: 'finished', txt: v, st: '', pending: true };
+    var word = LP.resultWord(a, isCurrent);
+    if (word === 'pending') return { status: 'finished', txt: v, st: '', pending: true };
+    if (word) return { status: 'finished', txt: v + ' ' + word, st: '', stale: true };
     if (a.status === 'failed') return { status: 'failed', txt: v + ' failed', st: '✕' };
     if (a.status === 'cancelled') return { status: 'cancelled', txt: v + ' stopped', st: '–' };
     if (a.status === 'lost' || a.liveness === 'lost') return { status: 'lost', txt: v + ' lost', st: '' };
@@ -803,8 +879,8 @@
   function makeTab(ck) {
     var E = { wrap: el('span', 'tabw'), tab: el('div', 'tab'), glyph: el('span', 'glyph'), who: el('span', 'who'),
       act: el('span', 'act'), label: el('span', 'label'), st: el('span', 'st'), toggle: el('button', 'vt-toggle') };
-    E.wrap.setAttribute('role', 'presentation');
-    E.tab.setAttribute('role', 'tab');
+    // a case selector, not a tab: there are no tab panels, and its version-tree toggle sits beside it in the group
+    E.tab.setAttribute('role', 'button');
     E.tab.tabIndex = 0;
     E.tab.appendChild(E.glyph);
     var txt = el('span', 'txt'), sub = el('span', 'sub');
@@ -843,12 +919,12 @@
       if (E._wave !== wave) { E._wave = wave; E.tab.style.setProperty('--wave', wave); }
       var line = caseLine(C);
       var on = ck === show.caseKey;
-      var cls = 'tab ' + line.status + (line.unmet ? ' unmet' : '') + (line.pending ? ' pending' : '');
+      var cls = 'tab ' + line.status + (line.unmet ? ' unmet' : '') + (line.pending ? ' pending' : '') + (line.stale ? ' stale' : '');
       if (on) cls += ' on';
       if (on && !selector.auto) cls += ' held';
       if (on && show.pinned && live.atts[show.pinned] && live.atts[show.pinned].caseKey === ck) cls += ' hist';
       if (E.tab.className !== cls) E.tab.className = cls;
-      E.tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) E.tab.setAttribute('aria-current', 'true'); else E.tab.removeAttribute('aria-current');
       var agent = newestAgent(C);
       var agents = C.agents.length ? C.agents.join(', ') : (agent || 'local');
       var title = C.title + ' · ' + (C.agents.length > 1 ? 'agents: ' : 'agent: ') + agents;
@@ -1145,7 +1221,11 @@
     }
     if (!v) {
       if (isRunning(a)) v = a.phase ? words(a.phase) : 'starting';
-      else if (a.status === 'finished') v = isCurrent(a) ? (a.snapshot.execution_outcome ? words(a.snapshot.execution_outcome).toLowerCase() : 'done') : 'finishing';
+      else if (a.status === 'finished') {
+        var rw = LP.resultWord(a, isCurrent);
+        v = !rw ? (a.snapshot.execution_outcome ? words(a.snapshot.execution_outcome).toLowerCase() : 'done')
+          : rw === 'pending' ? 'finishing' : rw === 'no result' ? rw : 'result ' + rw;
+      }
       else if (a.superseded) v = 'superseded';
       else v = a.status;
     }
@@ -1180,8 +1260,12 @@
       var verb = a0.changes && a0.changes.ops && a0.changes.ops.length ? 'edit' : 'run';
       // pending events carry their durable times (a start read from the state started when it started)
       selector.event('start', a0.caseKey, Math.min(a0.attemptSeenAt === null ? t : a0.attemptSeenAt, t), a0.id, verb === 'edit');
-      // the case on air shows its new attempt at the next calm moment (AUTO only: a pinned attempt stays)
-      if (a0.caseKey === show.caseKey && !show.pinned) show.wantAtt[a0.caseKey] = { key: a0.id, at: t };
+      // the case on air shows its new attempt at the next calm moment (AUTO only: a pinned attempt stays); a result
+      // waiting there goes first (the new attempt follows it: AUTO picks the running attempt once it landed)
+      var w0 = show.wantAtt[a0.caseKey];
+      if (a0.caseKey === show.caseKey && !show.pinned && !(w0 && w0.result && wantStands(w0))) {
+        show.wantAtt[a0.caseKey] = { key: a0.id, at: t };
+      }
       var txt = verb === 'edit' ? editText(a0.changes, beforeModel(a0)) : '';
       a0.editTxt = txt;
       panels.action(a0, verb, txt || shortName(a0), verb);
@@ -1211,8 +1295,14 @@
       if (!data.seat) return;
       selector.event('result', data.caseKey, Math.min(data.endedAt === null ? t : data.endedAt, t), data.id);
       panels.tick(data, 'result', t, LP.score(data.snapshot.targets).all);
-      // a background attempt's result flies from its tab now; the featured one waits for the return to HOME
-      if (data.id !== show.attemptKey) landResult(data, function () { return tabPoint(data.caseKey); });
+      // a result of another attempt of the case on air (a parallel branch): shown there at the next calm moment,
+      // revealed and landed from the stage like the featured one's (AUTO only: a pinned attempt stays)
+      if (data.caseKey === show.caseKey && data.id !== show.attemptKey && !show.pinned) {
+        show.wantAtt[data.caseKey] = { key: data.id, at: t, result: true };
+      } else if (data.id !== show.attemptKey) {
+        // a background case's result flies from its tab now; the featured one waits for the return to HOME
+        landResult(data, function () { return tabPoint(data.caseKey); });
+      }
       tick(true);
       return;
     }
@@ -1329,7 +1419,9 @@
     // a result that lands while another attempt is on air (e.g. after a switch away) flies from its tab
     visibleCases().forEach(function (C) {
       C.attList.forEach(function (x) {
-        if (x.id !== show.attemptKey && isCurrent(x) && !x.landed && !x.landing) landResult(x, function () { return tabPoint(x.caseKey); });
+        if (x.id !== show.attemptKey && isCurrent(x) && !x.landed && !x.landing && !wantedResult(x)) {
+          landResult(x, function () { return tabPoint(x.caseKey); });
+        }
       });
     });
   }
@@ -1397,6 +1489,7 @@
     frameTimes.push(t - last);
     last = t;
     if (t - ticker > 0.5) { ticker = t; tick(false); }
+    keepView(t);
     // this frame's layout reads first (the panels, the tabs), then the writes
     var tabList = [tabsNav];
     for (var tid in tabEls) tabList.push(tabEls[tid].tab);
@@ -1504,8 +1597,8 @@
   });
 
   // ================================================================================================ keys
-  // A: the audit page of what is on air; D: camera direction; F: full screen; Escape: back to AUTO. Ignored while focus
-  // is in the version tree (its own keys)
+  // A: the audit page of what is on air; D: camera direction; F: full screen; Escape: closes an open version tree (focus
+  // anywhere), else back to AUTO. Ignored while focus is in the version tree (its own keys)
   document.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
     if (vtree.contains(document.activeElement)) return;
@@ -1517,8 +1610,9 @@
     } else if (e.key === 'f' || e.key === 'F') {
       if (document.fullscreenElement) document.exitFullscreen();
       else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});
-    } else if (e.key === 'Escape' && !vtree.isOpen() && !selector.auto) {
-      resumeAuto();
+    } else if (e.key === 'Escape') {
+      if (vtree.isOpen()) vtree.close(true);
+      else if (!selector.auto) resumeAuto();
     }
   });
 
@@ -1528,6 +1622,7 @@
     camera: function () { return camDir.directed ? 'directed' : 'wide'; }, setCamera: function (mode) { setDirected(mode !== 'wide'); },
     // for tests and tools: the page and server clocks, the selection, a director tick now
     now: now, serverNow: serverNow, pin: pinAttempt, hold: holdCase, auto: resumeAuto, tick: function () { tick(true); },
+    resync: resync,
     advance: function (s) { clockAhead += Math.max(0, +s || 0); tick(true); return now(); },
     isRunning: isRunning, isCurrent: isCurrent, cases: selectorCases,
     autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; }
