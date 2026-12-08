@@ -2,7 +2,9 @@
 
 The agent-visible output is the Engine's: the child's stdout (the run summary JSON) is passed through unchanged, its
 non-JSON stderr lines too, and the exit code is the child's. Only the JSON progress records on stderr are diverted,
-to the channel, and nothing is printed about them. The channel is a sidecar outside the run directory.
+to the channel. Before the Engine starts, the run is registered as an attempt of a version of a design case
+(``registry.py``) and one ``{"live": {...}}`` line on stderr names that identity. The channel is a sidecar outside
+the run directory.
 """
 
 from __future__ import annotations
@@ -15,26 +17,17 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import socket
 import threading
 from typing import IO, Any, Sequence
 
 from .._engine import require_engine
-from .channel import (ChannelWriter, default_channel, default_label, default_stream_id, file_identity, utc_now,
-                      valid_stream_id)
+from ..study.store import process_state
+from . import registry
+from .channel import default_channel, default_label, default_stream_id, file_identity
+from .registry import AttemptWriter, LiveRunError, Registration, valid_id
 
 __all__ = ["LiveRunError", "default_channel", "default_stream_id", "run_stream"]
-
-
-class LiveRunError(ValueError):
-    """Refused input (exit 4): nothing was started."""
-
-    def __init__(self, code: str, message: str, **details: Any) -> None:
-        super().__init__(message)
-        self.code = code
-        self.details = details
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"code": self.code, "message": str(self), **self.details}
 
 
 _NM_PER_UNIT = {"nm": 1.0, "um": 1e3, "mm": 1e6, "m": 1e9}
@@ -64,7 +57,9 @@ def _change_targets(ops: Any) -> list[str]:
 
 
 def _changes(project: Path, project_sha256: str) -> dict[str, Any] | None:
-    """The ``os-optics-kit edit`` record beside the Project, only when it describes exactly these Project bytes.
+    """The ``os-optics-kit edit`` record beside the Project, only when it describes exactly these Project bytes:
+    ``{"file", "ops", "targets", "base_document_sha256"}`` (the last names the content the edit started from, so the
+    registry can link the version to its parent).
 
     Total: whatever the file holds, the answer is a record or None, never an error that would refuse the run."""
     record_path = project.with_name(project.stem + ".changes.json")
@@ -73,8 +68,11 @@ def _changes(project: Path, project_sha256: str) -> dict[str, Any] | None:
         output = record.get("output") if isinstance(record, dict) else None
         if not isinstance(output, dict) or output.get("sha256") != project_sha256:
             return None
+        base = record.get("base")
+        base_digest = base.get("document_sha256") if isinstance(base, dict) else None
         return {"file": record_path.as_posix(), "ops": record.get("ops"),
-                "targets": _change_targets(record.get("ops"))}
+                "targets": _change_targets(record.get("ops")),
+                "base_document_sha256": base_digest if isinstance(base_digest, str) else None}
     except Exception:  # noqa: BLE001 - a sidecar never stops a run
         return None
 
@@ -150,7 +148,7 @@ def _write_bytes(stream: IO[str], data: bytes) -> None:
         stream.flush()
 
 
-def _drain_stderr(pipe: IO[bytes], writer: ChannelWriter, stderr: IO[str]) -> None:
+def _drain_stderr(pipe: IO[bytes], writer: AttemptWriter, stderr: IO[str]) -> None:
     for raw in iter(pipe.readline, b""):
         record = None
         stripped = raw.strip()
@@ -185,14 +183,73 @@ def _execution_outcome(stdout: bytes) -> str | None:
     return None
 
 
+def _warn(stderr: IO[str], code: str, message: str, **details: Any) -> None:
+    try:
+        print(json.dumps({"warning": {"code": code, "message": message, **details}}), file=stderr, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def _alias(value: Any, alias: Any, option: str, alias_option: str) -> Any:
+    """The value of an option given by its name or by its older alias (both: they must agree)."""
+    if value is not None and alias is not None and value != alias:
+        raise LiveRunError("USAGE", f"{option} and {alias_option} name the same thing; give one of them",
+                           option=option, value=value, alias=alias_option, alias_value=alias)
+    return value if value is not None else alias
+
+
+def _undeclared_case(channel_dir: Path, project_path: Path, changes: dict[str, Any] | None) -> str:
+    """The case of a run that names none: the one case of the channel holding the version its edit record started
+    from, else the old per-Project-file id (the Project's name and a short hash of its path). Total."""
+    base = (changes or {}).get("base_document_sha256")
+    if isinstance(base, str):
+        try:
+            found = registry.cases_with_digest(channel_dir, base)
+        except Exception:  # noqa: BLE001 - a channel that cannot be read only loses the lineage
+            found = []
+        if len(found) == 1:
+            return found[0]
+    return default_stream_id(project_path)
+
+
+class _Beater:
+    """Replaces the attempt's heartbeat now and every ``interval`` seconds from a daemon thread until stopped."""
+
+    def __init__(self, writer: AttemptWriter, interval: float) -> None:
+        self.writer = writer
+        self.interval = interval
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="os-optics-kit-live-beat", daemon=True)
+
+    def start(self) -> None:
+        self.writer.beat()
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval):
+            self.writer.beat()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout=5)
+
+
 def run_stream(
     project: str | Path,
     out_dir: str | Path,
     *,
     channel: str | Path | None = None,
-    stream_id: str | None = None,
+    case: str | None = None,
+    case_title: str | None = None,
+    version: str | None = None,
+    parent: str | None = None,
+    parent_project: str | Path | None = None,
+    root: bool = False,
+    keep_current: bool = False,
     label: str | None = None,
     agent: str | None = None,
+    stream_id: str | None = None,
     project_name: str | None = None,
     engine_args: Sequence[str] = (),
     stdout: IO[str] | None = None,
@@ -200,10 +257,19 @@ def run_stream(
 ) -> int:
     """Run the Project with a progress feed into the live channel; return the Engine's exit code.
 
-    Raises ``LiveRunError`` for refused input (missing Project, bad stream id, run directory and channel nested) and
-    the kit's dependency error when the Engine is not installed. ``agent`` names the seat (an agent or worker) that
-    started the run (default: the ``OS_OPTICS_KIT_LIVE_AGENT`` environment variable, else none); ``project_name``
-    the Project the stream works on (default: the Project's folder for ``project.json``, else its file name)."""
+    ``case`` is the design case the run belongs to (alias ``stream_id``; default: the case of the edit the Project
+    came from when exactly one case holds its base, else an id from the Project's name and path); ``case_title`` its
+    display name (alias ``project_name``; default on creation: the Project's folder for ``project.json``, else its
+    file name). The run is an attempt of the version of its content: ``version`` names a new one, ``parent`` /
+    ``parent_project`` / ``root`` declare its parent (default: the edit record's base, else the case's current
+    version); it becomes the case's current version unless ``keep_current``. ``label`` is a short note of the
+    run/version; ``agent`` the seat that started it (default: the ``OS_OPTICS_KIT_LIVE_AGENT`` environment variable,
+    else none).
+
+    Raises ``LiveRunError`` for refused input (missing Project, bad ids or names, run directory and channel nested,
+    a parent or version the case refuses) before anything starts, and the kit's dependency error when the Engine is
+    not installed. A channel that cannot be written never fails the run: a ``LIVE_CHANNEL_UNWRITABLE`` warning on
+    stderr, and the run goes on without a broadcast."""
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
     project_path = Path(project).resolve()
@@ -215,22 +281,44 @@ def run_stream(
     if _inside(run_dir, channel_dir) or _inside(channel_dir, run_dir):
         raise LiveRunError("CHANNEL_IN_RUN", "the live channel is a sidecar: --out-dir and the channel must not "
                            "contain one another", out_dir=run_dir.as_posix(), channel=channel_dir.as_posix())
-    stream_id = stream_id if stream_id is not None else default_stream_id(project_path)
-    if not valid_stream_id(stream_id):
-        raise LiveRunError("STREAM_ID_INVALID", "--stream-id must match [a-z0-9][a-z0-9._-]{0,63}",
-                           stream_id=stream_id)
+    case = _alias(case, stream_id, "--case", "--stream-id")
+    case_title = _alias(case_title, project_name, "--case-title", "--project-name")
+    if case is not None and not valid_id(case):
+        raise LiveRunError("CASE_ID_INVALID", "--case must match [a-z0-9][a-z0-9._-]{0,63}", case=case)
+    for option, value in (("--version", version), ("--parent", parent)):
+        if value is not None and not valid_id(value):
+            raise LiveRunError("VERSION_ID_INVALID", f"{option} must match [a-z0-9][a-z0-9._-]{{0,63}}",
+                               option=option, value=value)
+    if sum((parent is not None, parent_project is not None, bool(root))) > 1:
+        raise LiveRunError("USAGE", "give at most one of --parent, --parent-project and --root")
+    if parent_project is not None and not Path(parent_project).is_file():
+        missing = Path(parent_project).resolve().as_posix()
+        raise LiveRunError("PARENT_NOT_FOUND", f"--parent-project file not found: {missing}",
+                           parent_project=missing)
     label = clean_name(label, "--label")
     if agent is not None:
         agent = clean_name(agent, "--agent")
     elif (os.environ.get(AGENT_ENV) or "").strip():
         agent = fitted_name(os.environ[AGENT_ENV])
-    project_name = (clean_name(project_name, "--project-name") if project_name is not None
-                    else fitted_name(default_label(project_path)))
+    case_title = clean_name(case_title, "--case-title")
     require_engine()  # after the input checks, as the other commands do
     data = project_path.read_bytes()
     project_sha256 = hashlib.sha256(data).hexdigest()
     budget, wavelengths = _project_facts(data)
     changes = _changes(project_path, project_sha256)
+    case_id = case if case is not None else _undeclared_case(channel_dir, project_path, changes)
+    registration: Registration | None = None
+    try:
+        registration = registry.register(
+            channel_dir, case_id, project_path, data, version=version, parent=parent, parent_project=parent_project,
+            root=root, keep_current=keep_current, title=case_title,
+            default_title=fitted_name(default_label(project_path)), label=label, agent=agent, changes=changes)
+    except LiveRunError:
+        raise  # a refusal: nothing has started
+    except (OSError, ValueError) as exc:  # the channel cannot be written or locked: run without a broadcast
+        _warn(stderr, "LIVE_CHANNEL_UNWRITABLE", f"{type(exc).__name__}: {exc}", channel=channel_dir.as_posix())
+    for warning in registration.warnings if registration is not None else ():
+        _warn(stderr, **warning)
     manifest = run_dir / "manifest.json"
     manifest_before = file_identity(manifest)
 
@@ -242,29 +330,47 @@ def run_stream(
     # console group and receives Ctrl-C directly; the wrapper only waits.
     popen_extra: dict[str, Any] = {"start_new_session": True} if os.name != "nt" else {}
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **popen_extra)
-    writer = ChannelWriter(channel_dir, stream_id)
+    writer = AttemptWriter(channel_dir, case_id, registration.version_id if registration else None)
+    beater: _Beater | None = None
     returncode: int | None = None
     output = b""
     drain: threading.Thread | None = None
     previous: dict[int, Any] = {}
     try:
-        writer.begin({
-            "label": label if label is not None else project_name,
-            "agent": agent,
-            "project_name": project_name,
-            "project": project_path.as_posix(),
-            "project_sha256": project_sha256,
-            "run_dir": run_dir.as_posix(),
-            "started_at": utc_now(),
-            "pid": proc.pid,
-            "compute_budget": budget,
-            "wavelengths_nm": wavelengths,
-            "changes": changes,
-            "engine_args": list(engine_args),
-        })
-        if writer.error is not None:
-            print(json.dumps({"warning": {"code": "LIVE_CHANNEL_UNWRITABLE", "message": writer.error,
-                                          "channel": channel_dir.as_posix()}}), file=stderr, flush=True)
+        if registration is not None:
+            started_at, started_t = registry._stamp()
+            _alive, token = process_state(os.getpid())
+            writer.begin({
+                "label": label,
+                "agent": agent,
+                "project": project_path.as_posix(),
+                "project_sha256": project_sha256,
+                "document_sha256": registration.document_sha256,
+                "run_dir": run_dir.as_posix(),
+                "started_at": started_at,
+                "started_t": started_t,
+                "pid": proc.pid,
+                "wrapper_pid": os.getpid(),
+                "host": socket.gethostname(),
+                "process_started": token,
+                "compute_budget": budget,
+                "wavelengths_nm": wavelengths,
+                "changes": changes,
+                "engine_args": list(engine_args),
+            })
+            if writer.error is not None:
+                _warn(stderr, "LIVE_CHANNEL_UNWRITABLE", writer.error, channel=channel_dir.as_posix())
+            try:
+                print(json.dumps({"live": {
+                    "case": case_id, "version": registration.version_id, "number": registration.number,
+                    "parent": registration.parent, "parent_basis": registration.parent_basis,
+                    "attempt": writer.attempt if writer.active else None, "created": registration.created,
+                    "channel": channel_dir.as_posix()}}), file=stderr, flush=True)
+            except (OSError, ValueError):
+                pass
+            if writer.active:
+                beater = _Beater(writer, registry.BEAT_S)
+                beater.start()
         assert proc.stderr is not None and proc.stdout is not None
         drain = threading.Thread(target=_drain_stderr, args=(proc.stderr, writer, stderr),
                                  name="os-optics-kit-live-stderr", daemon=True)
@@ -287,6 +393,8 @@ def run_stream(
                 returncode = proc.wait()
         if drain is not None:
             drain.join(timeout=5)
+        if beater is not None:
+            beater.stop()
         # The attempt's result is the manifest it moved into place; an attempt that stopped early leaves the run
         # directory as it found it, and an earlier run there is not this attempt's result.
         manifest_after = file_identity(manifest)
