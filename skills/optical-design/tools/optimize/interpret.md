@@ -22,7 +22,12 @@
    with its `conditions` (target, plane, source, wavelength: the worst field), `ray_loss`.
 3. `counts`: physical `evaluations` (by role: `start`, `step`, `jacobian`), `cache_hits`,
    `iterations`, `seconds`. A run that spends most evaluations on `jacobian` with little progress
-   has a poorly scaled variable: revisit `scale`.
+   has a poorly scaled variable: revisit `scale`. When a costly source (solid check, MTF) dominates
+   each probe: `solver.difference: "forward"` first (n probes per Jacobian, not 2n; less accurate
+   derivatives), then opt-in `solver.lagged: {"sources": [...], "refresh_every": N}`, which reuses
+   those rows from the last full Jacobian (the first, then every N-th; steps, `best` and convergence
+   stay full; `slsqp` lags constraint sources only). `counts.lagged` shows what was reused. Skipping
+   a source is not offered: a zero row hides its constraint from the solver.
 
 Composing:
 

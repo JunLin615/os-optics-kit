@@ -23,6 +23,28 @@ that are not in a release yet come first, under "Unreleased".
   (`study.compensation:run_compensated_session`). On the 12-sample beam-expander sweep (`--workers 1`, a shared
   16-CPU Linux server) the median sample took 0.108 s instead of 0.255 s and the execution 1.42 s instead of 3.14 s.
   The default evaluator is unchanged.
+- `optimize` spec `solver.lagged: {"sources": [kinds], "refresh_every": N}` (opt-in) lags the Jacobian rows of
+  costly sources (#132). At a lagged Jacobian the probes leave out the listed source kinds
+  (`Adapter.evaluate(x, skip=...)`, which states what it did not compute) and those rows are copied from the last
+  full Jacobian: the first one, then every N-th. The start, steps and the solver's last point are evaluated in full;
+  `best`, `closest`, `feasible_count` and `infeasible_reasons` come from full evaluations only; a convergence on a
+  lagged Jacobian continues from that point on a full one, so `CONVERGED` never rests on lagged rows. Lagged history
+  lines carry `lagged: [kinds]`; `result.json` adds `counts.lagged` and `termination.last_jacobian_lagged`. Refused
+  before any evaluation: a kind nothing reads, under `slsqp` a kind an objective reads, under `trf` every row lagged,
+  a missing `refresh_every`. Without the option the outputs are unchanged. The optimize guide documents forward
+  differences as the first lever, the lag's trade-off and why skipping a source is not offered.
+- `optimize --workers N` (`solver.workers`, `optimize.run(..., workers=N)`) evaluates the finite-difference probes
+  of each Jacobian on warm worker processes (#131). Each of the min(N, 2 x variables) spawned workers builds the
+  problem and its engine session once from the run's `spec.json`; probe i always runs on worker i mod N; the start,
+  the steps and the verification stay in the calling process. The probes are recorded in probe order with a serial
+  run's indices, and repeats, cache hits and the budget are settled as before, so `history.jsonl` and `result.json`
+  are the same for every N except each evaluation's `seconds` and the timing counts; N is not written to
+  `spec.json` or `settings`. `result.json` `counts` adds `workers`, `parallel_seconds` and `pool` (null with one
+  worker; else its size, start-up, per-worker start-up, build and first-evaluation seconds, the probe batches,
+  fallbacks and respawns). N above the logical CPUs is `BUDGET_INVALID`; a worker that dies is replaced and its
+  probe evaluated in the calling process; a worker that sees another problem stops the run
+  (`PROBE_POOL_MISMATCH`); Ctrl-C ends the run `INTERRUPTED` (exit 130) with no worker left. With one worker the
+  outputs are unchanged apart from the three new count keys.
 - `edit` change records and `compare` input differences open lists (#136). One structural diff
   (`os_optics_kit.project_diff`) serves both: list elements are matched by their `*_id` member when they carry one
   (`surface_id`, `member_id`, ...) and by index otherwise, so a one-radius edit is one field,

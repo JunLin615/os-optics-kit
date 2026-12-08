@@ -133,6 +133,17 @@ for a candidate. Reason codes:
 | `AGGREGATE_NOT_FINITE` | every residual is finite, but `objective` or `residual_objective` exceeds the float range (a residual near 1e154 or above squares past it); `overflowed` names which, `residuals` and `largest_residual` keep the finite values. Larger scales or smaller weights bring them into range |
 | `ENGINE_ERROR` | any other Engine error |
 
+Partial evaluation. `adapter.evaluate(x, skip={"solids"})` computes every source except those of the listed kinds
+(`target`, `mtf`, `paraxial`, `solids`, `rays`): the session is asked only for what the other sources need, so the
+skipped analyses do not run. The optimizer uses it for [lagged Jacobian rows](optimize.md#expensive-constraint-sources).
+The result says what it left out: `lagged` lists the skipped kinds the problem reads (`as_dict()` has the key only
+then); a skipped objective or constraint has `value` null and `lagged: true` (a constraint also `margin` and
+`satisfied` null) and a null residual; `objective` is null when an objective was skipped, `residual_objective` is
+null and `dls_compatible` false; `feasible` is false when a computed constraint is violated (or computed readings lost
+pupil rays under `ray_loss: "infeasible"`), else null. The computed numbers and `engine_input_hash` are those of the
+full evaluation; `result_hash` also covers the target readings, which are not computed when `target` is skipped, so it
+then differs. Without `skip` the evaluation is the full one.
+
 A session evaluates one candidate at a time: do not call one `Adapter`, or adapters that share a session, from
 several threads. For parallel evaluation, create one `Adapter` per process.
 

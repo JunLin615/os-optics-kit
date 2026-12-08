@@ -6,6 +6,8 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import math
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -643,6 +645,683 @@ def test_new_sources_are_validated_when_the_problem_is_built():
                          ray_loss="ignore")
 
 
+# --------------------------------------------------------------------------------------------- workers (#131)
+
+def _normalized(out):
+    """history.jsonl and result.json of a run without what depends on the worker count: the seconds of each
+    evaluation, the timing counts and the count keys that describe the workers."""
+    lines = [{k: v for k, v in line.items() if k != "seconds"} for line in _history(out)]
+    result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    for key in ("seconds", "workers", "parallel_seconds", "pool"):
+        result["counts"].pop(key)
+    for part in (result["verification"] or {}).values():
+        if isinstance(part, dict):
+            part.pop("seconds", None)
+    return lines, result
+
+
+@pytest.fixture
+def named(monkeypatch):
+    """``optimize.run`` on fakes worker processes can import by name (``fake`` uses a closure as session factory)."""
+    monkeypatch.setattr(optimize, "_base_identity", lambda document: {"project_hash": "h", "engine_input_hash": "i",
+                                                                      "catalog_version": None})
+
+    def run(spec, out, *, session_factory=QuadraticSession, **kw):
+        return optimize.run(spec, out, session_factory=session_factory, adapter_options={"edit": _set}, **kw)
+
+    return run
+
+
+def _enough_cpus(monkeypatch, workers):
+    """Machines with fewer logical CPUs than ``workers`` refuse them (BUDGET_INVALID); the fakes need no CPU."""
+    from os_optics_kit.study import resources
+
+    real = resources.cpu_count()
+    monkeypatch.setattr(resources, "cpu_count", lambda: max(real, workers))
+
+
+def _pool_processes(monkeypatch):
+    """Keep every ProbePool a run starts, to check its processes afterwards."""
+    from os_optics_kit.study import probe_pool
+
+    pools, start = [], probe_pool.ProbePool.start
+
+    def keep(self):
+        pools.append(self)
+        return start(self)
+
+    monkeypatch.setattr(probe_pool.ProbePool, "start", keep)
+    return pools
+
+
+def _no_process_left(pools):
+    import multiprocessing
+
+    for pool in pools:
+        for worker in [*pool.slots, *pool._pool]:
+            if worker is not None:
+                assert not worker.process.is_alive() and worker.process.exitcode is not None
+    assert multiprocessing.active_children() == []
+
+
+@scipy_needed
+@pytest.mark.parametrize("method, workers, given", [("trf", 4, "argument"), ("slsqp", 3, "spec")])
+def test_workers_do_not_change_history_or_result(named, tmp_path, monkeypatch, method, workers, given):
+    """--workers 1 and N give the same history.jsonl and result.json except seconds and the timing counts; N is how
+    the search ran, so spec.json and ``settings`` do not record it."""
+    _enough_cpus(monkeypatch, workers)
+    pools = _pool_processes(monkeypatch)
+    spec = _spec(constraints=[{"name": "a_floor", "source": {"target": "a"}, "minimum": 1.5}],
+                 verify={"ops": [{"op": "set_x", "name": "b", "value": -2.5}]})
+    spec["variables"][0]["nominal"] = 2.0  # a feasible start: both methods have a best Project
+    serial = named(spec, tmp_path / "serial", method=method)
+    if given == "spec":
+        spec["solver"]["workers"] = workers
+        parallel = named(spec, tmp_path / "parallel", method=method)
+    else:
+        parallel = named(spec, tmp_path / "parallel", method=method, workers=workers)
+    assert _normalized(tmp_path / "serial") == _normalized(tmp_path / "parallel")
+    for name in ("spec.json", "best-project.json"):
+        assert (tmp_path / "serial" / name).read_bytes() == (tmp_path / "parallel" / name).read_bytes()
+    assert "workers" not in parallel["settings"] and "workers" not in json.loads(
+        (tmp_path / "parallel" / "spec.json").read_text(encoding="utf-8"))["solver"]
+    assert serial["counts"]["workers"] == 1 and serial["counts"]["pool"] is None
+    assert serial["counts"]["parallel_seconds"] == 0.0
+    counts = parallel["counts"]
+    assert counts["workers"] == workers and counts["parallel_seconds"] > 0
+    pool = counts["pool"]
+    assert pool["workers"] == min(workers, 4)  # at most one worker per probe of a Jacobian: 2 x 2 variables
+    assert sum(b["probes"] for b in pool["batches"]) == counts["by_role"]["jacobian"]
+    assert pool["fallbacks"] == 0 and pool["respawns"] == 0 and isinstance(pool["start_seconds"], float)
+    assert all(isinstance(d["init_s"], float) and isinstance(d["first_evaluation_s"], float)
+               for d in pool["workers_detail"])
+    assert parallel["verification"]["reproduction"]["status"] == "REPRODUCED"
+    _no_process_left(pools)
+
+
+@scipy_needed
+@pytest.mark.parametrize("budget", [3, 7])
+def test_budget_exhausted_mid_jacobian_stops_at_the_same_index(named, tmp_path, monkeypatch, budget):
+    """2 variables, 4 probes per Jacobian: both budgets end inside a Jacobian, at the same evaluation for every N."""
+    _enough_cpus(monkeypatch, 3)
+    runs = {workers: named(_spec(), tmp_path / f"w{workers}", max_evaluations=budget, workers=workers)
+            for workers in (1, 2, 3)}
+    reference = _normalized(tmp_path / "w1")
+    assert reference[0][-1]["role"] == "jacobian" and runs[1]["counts"]["by_role"]["jacobian"] % 4 != 0
+    for workers, result in runs.items():
+        assert result["termination"]["reason"] == "BUDGET_EXHAUSTED" and result["counts"]["evaluations"] == budget
+        assert [line["index"] for line in _history(tmp_path / f"w{workers}")] == list(range(budget))
+        assert _normalized(tmp_path / f"w{workers}") == reference
+
+
+class _InProcess:
+    """An executor that evaluates here, and logs the positions it was given."""
+
+    def __init__(self, adapter):
+        self.adapter, self.positions = adapter, []
+
+    def map(self, probes):
+        self.positions.append([p for p, _ in probes])
+        return [(self.adapter.evaluate(list(x)), 0.0) for _, x in probes]
+
+
+def test_prefetch_counts_hits_and_stops_at_the_budget_like_serial():
+    problem = optimize.load_spec(_spec(), edit=_set)["problem"]
+    calls = [([0.0, 0.0], "start"), "prefetch", ([0.1, 0.0], "jacobian"), ([0.0, 0.0], "jacobian"),
+             ([0.1, 0.0], "jacobian"), ([0.0, 0.1], "jacobian"), ([0.0, 0.0], "jacobian"), ([0.2, 0.0], "step"),
+             "prefetch", ([0.3, 0.0], "jacobian"), ([0.2, 0.0], "jacobian"), ([0.2, 0.1], "jacobian"),
+             ([0.2, 0.0], "jacobian")]
+    batches = [[c[0] for c in calls[2:7]], [c[0] for c in calls[9:13]]]
+
+    def play(executor_of, budget):
+        session = QuadraticSession()
+        adapter = ea.Adapter(problem, session=session, edit=_set)
+        executor = executor_of(adapter)
+        evaluator = solvers.Evaluator(adapter, budget, executor=executor)
+        batch = iter(batches)
+        stopped = None
+        try:
+            for call in calls:
+                if call == "prefetch":
+                    evaluator.prefetch(next(batch), "jacobian")
+                else:
+                    evaluator(*call)
+        except solvers.BudgetExhausted:
+            stopped = len(evaluator.records)
+        return ([(r.index, r.role, r.x, r.result.as_dict()) for r in evaluator.records], evaluator.cache_hits,
+                stopped, executor)
+
+    for budget in (100, 6, 4, 1):
+        serial = play(lambda adapter: None, budget)
+        parallel = play(_InProcess, budget)
+        assert parallel[:3] == serial[:3]
+    assert play(_InProcess, 100)[3].positions == [[0, 3], [0, 2]]  # cached and repeated probes are not sent
+    assert play(_InProcess, 4)[3].positions == [[0, 3]]  # the second batch does not fit: nothing is sent
+    assert serial[2] == 1  # budget 1: the start, then the first probe stops
+
+
+def test_probe_positions_are_pinned_to_slots():
+    from os_optics_kit.study.probe_pool import slot_queues
+
+    assert slot_queues([0, 1, 2, 3, 4, 5], 4) == [[0, 4], [1, 5], [2], [3]]
+    # positions dropped as cached do not move the others: position p always goes to slot p mod W
+    assert slot_queues([1, 3, 4, 9], 3) == [[1, 3], [0, 2], []]
+
+
+def test_probe_reply_round_trip_is_exact():
+    """A worker returns ``dict(vars(CandidateResult))`` pickled: NaN, infinities, -0.0, tuples and numpy scalars in
+    readings, reasons and members arrive bit for bit, so the history and result are the ones this process writes."""
+    import pickle
+
+    import numpy as np
+
+    nan, inf = float("nan"), float("inf")
+    valid = ea.CandidateResult(
+        x={"a": -0.0, "b": 1e-300}, valid=True, residuals=[0.5, -0.0], residual_names=["objective:o", "constraint:c"],
+        objective=0.25, residual_objective=0.25, dls_compatible=True,
+        objectives=[{"name": "o", "source": {"target": "a"}, "value": np.float64(1.5), "goal": 1.0,
+                     "scaled_error": 0.5, "reading": {"members": [(1, nan), (2, -inf)], "rays": np.int64(7)}}],
+        constraints=[{"name": "c", "source": {"mtf": {"observation": "img"}}, "value": 0.6, "minimum": 0.5,
+                      "maximum": None, "margin": np.float64(0.1), "satisfied": True,
+                      "members": [{"value": inf, "line": ("SRC#0", 587.56)}]}],
+        feasible=True, evaluation={"complete": True}, identity={"result_hash": "r"}, infeasible=[],
+        ray_loss=[{"name": "o", "pupil_rays_lost": 3}])
+    invalid = ea.CandidateResult(
+        x={"a": 1.0, "b": nan}, valid=False, residuals=[1000.0, 1000.0], residual_names=["o", "c"],
+        reason={"code": "RESIDUAL_NOT_FINITE", "not_finite": ["c"], "reading": {"value": nan, "bound": -inf}})
+    for original in (valid, invalid):
+        rebuilt = ea.CandidateResult(**pickle.loads(pickle.dumps(dict(vars(original)))))
+        assert pickle.dumps(rebuilt, protocol=5) == pickle.dumps(original, protocol=5)
+        assert rebuilt.as_dict() == original.as_dict()
+        line = [optimize.history_line(solvers.EvaluationRecord(3, {"a": 1.0}, "jacobian", r, 0.1))
+                for r in (original, rebuilt)]
+        assert json.dumps(wc.json_safe(line[0])) == json.dumps(wc.json_safe(line[1]))
+
+
+class SlowSession(QuadraticSession):
+    """QuadraticSession taking 0.4 s per evaluation (worker processes import it by name)."""
+
+    def evaluate(self, document, outputs=(), targets=None):
+        import time
+
+        time.sleep(0.4)
+        return super().evaluate(document, outputs, targets)
+
+
+@scipy_needed
+def test_ctrl_c_with_workers_is_interrupted_and_leaves_no_process(named, monkeypatch, tmp_path):
+    import _thread
+    import threading
+
+    from os_optics_kit.study import probe_pool
+
+    _enough_cpus(monkeypatch, 2)
+    pools = _pool_processes(monkeypatch)
+    real_map, timers = probe_pool.ProbePool.map, []
+
+    def interrupted_map(self, probes):  # Ctrl-C arrives while the workers evaluate the first Jacobian's probes
+        timers.append(threading.Timer(0.6, _thread.interrupt_main))
+        timers[-1].start()
+        return real_map(self, probes)
+
+    monkeypatch.setattr(probe_pool.ProbePool, "map", interrupted_map)
+    out = tmp_path / "out"
+    result = named(_spec(), out, session_factory=SlowSession, workers=2)
+    for timer in timers:
+        timer.cancel()
+    assert result["status"] == "INTERRUPTED" and result["termination"]["reason"] == "INTERRUPTED"
+    assert optimize.EXIT_CODES[result["status"]] == 130 and result["verification"] is None
+    lines = _history(out)
+    assert [line["index"] for line in lines] == list(range(result["counts"]["evaluations"]))
+    assert lines[0]["role"] == "start" and len(timers) == 1
+    assert json.loads((out / "result.json").read_text(encoding="utf-8"))["status"] == "INTERRUPTED"
+    _no_process_left(pools)
+
+
+class CrashingSession(QuadraticSession):
+    """Ends its worker process abruptly on the first evaluation any worker makes (a marker file says it happened);
+    never in the calling process."""
+
+    def evaluate(self, document, outputs=(), targets=None):
+        import multiprocessing
+        import os
+
+        marker = os.environ.get("OS_OPTICS_KIT_TEST_CRASH_MARKER")
+        if marker and multiprocessing.parent_process() is not None:
+            try:
+                os.close(os.open(marker, os.O_CREAT | os.O_EXCL))
+            except FileExistsError:
+                pass
+            else:
+                os._exit(3)
+        return super().evaluate(document, outputs, targets)
+
+
+@scipy_needed
+def test_a_lost_worker_probe_is_evaluated_here_with_the_same_history(named, monkeypatch, tmp_path):
+    _enough_cpus(monkeypatch, 2)
+    pools = _pool_processes(monkeypatch)
+    monkeypatch.setenv("OS_OPTICS_KIT_TEST_CRASH_MARKER", str(tmp_path / "crashed"))
+    runs = {workers: named(_spec(), tmp_path / f"w{workers}", session_factory=CrashingSession, workers=workers)
+            for workers in (1, 2)}
+    assert (tmp_path / "crashed").exists()
+    assert _normalized(tmp_path / "w1") == _normalized(tmp_path / "w2")
+    pool = runs[2]["counts"]["pool"]
+    assert pool["fallbacks"] >= 1 and pool["respawns"] == 1 and runs[2]["status"] == "CONVERGED"
+    _no_process_left(pools)
+
+
+def test_worker_functions_go_by_name():
+    from os_optics_kit.study import probe_pool
+
+    assert probe_pool.reference(QuadraticSession, "f") == f"{QuadraticSession.__module__}:QuadraticSession"
+    assert probe_pool.reference(_set, "edit") == f"{_set.__module__}:_set" and probe_pool.reference(None, "x") is None
+    with pytest.raises(wc.WorkflowError) as refused:
+        probe_pool.reference(QuadraticSession(), "session_factory")
+    assert refused.value.code == "BAD_ARGUMENT" and refused.value.details["argument"] == "session_factory"
+
+
+@pytest.mark.parametrize("change, code", [
+    ({"workers": 10_000}, "BUDGET_INVALID"),
+    ({"workers": 2, "session_factory": lambda: QuadraticSession()}, "BAD_ARGUMENT"),
+    ({"workers": 2, "adapter_options": {"edit": lambda document, ops: _set(document, ops)}}, "BAD_ARGUMENT"),
+    ({"workers": 0}, "SPEC_INVALID"),
+    ({"workers": True}, "SPEC_INVALID"),
+])
+def test_workers_are_refused_before_anything_is_evaluated_or_written(monkeypatch, tmp_path, change, code):
+    from os_optics_kit.study import probe_pool
+
+    monkeypatch.setattr(optimize, "_base_identity", lambda document: {"project_hash": "h"})
+    monkeypatch.setattr(probe_pool.ProbePool, "start", lambda self: pytest.fail("no pool may start"))
+    session = QuadraticSession()
+    kw = {"session": session, "session_factory": QuadraticSession, "adapter_options": {"edit": _set}, **change}
+    with pytest.raises(wc.WorkflowError) as refused:
+        optimize.run(_spec(), tmp_path / "out", **kw)
+    assert refused.value.code == code
+    assert session.calls == 0 and not (tmp_path / "out").exists()
+
+
+class BrokenSession:
+    """A session that cannot start."""
+
+    def __init__(self):
+        raise RuntimeError("no licence for this session")
+
+
+@pytest.mark.parametrize("case, code", [("digest", "PROBE_POOL_MISMATCH"), ("session", "PROBE_POOL_FAILED")])
+def test_a_worker_that_cannot_build_the_run_stops_it(tmp_path, case, code):
+    """No silent fallback: a worker whose spec.json gives another problem, or whose session cannot start, refuses."""
+    from os_optics_kit.study import probe_pool
+
+    loaded = optimize.load_spec(_spec(), edit=_set)
+    wc.write_json(tmp_path / "spec.json", loaded["spec"])
+    adapter = ea.Adapter(loaded["problem"], session=QuadraticSession(), edit=_set)
+    digest = probe_pool.problem_digest(loaded["problem"])
+    assert probe_pool.problem_digest(optimize.load_spec(tmp_path / "spec.json", edit=_set)["problem"]) == digest
+    refs = {"session_factory": probe_pool.reference(BrokenSession if case == "session" else QuadraticSession, "f"),
+            "edit": probe_pool.reference(_set, "edit")}
+    with probe_pool.ProbePool(1, tmp_path / "spec.json", digest="0" * 64 if case == "digest" else digest, refs=refs,
+                              fallback=adapter.evaluate) as pool:
+        pool.start()
+        with pytest.raises(wc.WorkflowError) as refused:
+            pool.map([(0, [0.5, 0.5])])
+    assert refused.value.code == code and pool.fallbacks == 0
+    _no_process_left([pool])
+
+
+# --------------------------------------------------------------------------------------------- lagged rows (#132)
+
+class MtfSession:
+    """Rosenbrock's residuals as targets, ``r1 = 10 (b - a^2)`` and ``r2 = 1 - a``, and the MTF of plane ``image`` at
+    20/mm, ``0.9 - 0.1 (a - 1)^2 - 0.05 (b - 1)^2``, from ``results().imaging`` (an analysis run on request). Each
+    evaluation logs the outputs asked for and whether the imaging analysis ran (``log``; ``made`` keeps every
+    session of this process)."""
+
+    made: list = []
+
+    def __init__(self):
+        self.log = []
+        MtfSession.made.append(self)
+
+    def evaluate(self, document, outputs=(), targets=None):
+        x = document.get("x", {})
+        a, b = float(x.get("a", 0.0)), float(x.get("b", 0.0))
+        entry = {"outputs": tuple(outputs), "imaging": False, "x": (a, b)}
+        self.log.append(entry)
+
+        def imaging(observation, request):
+            entry["imaging"] = True
+            return _analysis([("F0", 587.5618, 0.9 - 0.1 * (a - 1) ** 2 - 0.05 * (b - 1) ** 2)])
+
+        values = {"r1": 10.0 * (b - a * a), "r2": 1.0 - a}
+        return SimpleNamespace(result=SimpleNamespace(targets=[_target(k, v) for k, v in values.items()],
+                                                      evaluation=_scope(), paths=[]),
+                               identity={"engine_version": "fake", "engine_build_id": "fake", "project_hash": "h",
+                                         "engine_input_hash": json.dumps(x, sort_keys=True), "result_hash": "r"},
+                               model_scope_issues=(), results=lambda: SimpleNamespace(imaging=imaging))
+
+
+def _mtf_spec(lagged=None, method="trf", minimum=0.6, max_evaluations=400):
+    spec = {"description": "Rosenbrock's valley from (-1.2, 1) under an MTF floor, for the lagged-row tests",
+            "project": {"targets": [{"target_id": "r1"}, {"target_id": "r2"}], "x": {"a": -1.2, "b": 1.0}},
+            "variables": [{"name": n, "ops": [{"op": "set_x", "name": n, "value": "$value"}], "bounds": [-5, 5],
+                           "nominal": v} for n, v in (("a", -1.2), ("b", 1.0))],
+            "objectives": [{"name": "r1", "source": {"target": "r1"}}, {"name": "r2", "source": {"target": "r2"}}],
+            "constraints": [{"name": "mtf_floor", "source": {"mtf": {"observation": "image", "frequency_cyc_per_mm": 20}},
+                             "minimum": minimum, "scale": 0.1}],
+            "solver": {"method": method, "max_evaluations": max_evaluations,
+                       "tolerances": {"ftol": 1e-10, "xtol": 1e-10, "gtol": 1e-10}}}
+    if lagged is not None:
+        spec["solver"]["lagged"] = lagged
+    return spec
+
+
+@scipy_needed
+@pytest.mark.parametrize("method", ["trf", "slsqp"])
+@pytest.mark.parametrize("every", [2, 3])
+def test_lagged_mtf_rows_refresh_at_the_first_jacobian_and_every_n(named, monkeypatch, tmp_path, method, every):
+    """A lagged MTF row is computed at the first Jacobian and then every ``refresh_every``-th: in between the probes
+    skip the imaging analysis (their lines say ``lagged: ["mtf"]``) and the row is the last full Jacobian's, while
+    the fresh rows are the finite differences of the current probes. Steps and the start are always full."""
+    jacobians = []
+    real = solvers._jacobian
+
+    def spy(values, z, space, settings, prefetch=None, lag=None, name="residuals"):
+        out = real(values, z, space, settings, prefetch, lag, name)
+        jacobians.append({"name": name, "z": list(z), "entry": dict(lag.log[-1]), "rows": [list(r) for r in out]})
+        return out
+
+    monkeypatch.setattr(solvers, "_jacobian", spy)
+    MtfSession.made.clear()
+    result = named(_mtf_spec({"sources": ["mtf"], "refresh_every": every}, method=method), tmp_path / "out",
+                   session_factory=MtfSession)
+    lines = _history(tmp_path / "out")
+    log = [line for line in MtfSession.made[0].log]
+    assert len(log) == len(lines)
+    # the lag log: full at the first Jacobian and whenever refresh_every Jacobians have passed (or a confirmation)
+    entries = list({j["entry"]["jacobian"]: j["entry"] for j in jacobians}.values())
+    assert entries[0]["full"] is True and entries[0]["jacobian"] == 0
+    for before, entry in zip(entries, entries[1:]):
+        assert entry["age"] <= every - 1
+        if entry["full"] and not entry.get("confirmation"):
+            assert before["age"] == every - 1  # refreshed exactly when due, not earlier
+        if not entry["full"]:
+            assert entry["age"] == before["age"] + 1
+    lagged_entries = [e for e in entries if not e["full"]]
+    assert lagged_entries, "the run must lag some Jacobians"
+    # the history: only the probes of lagged Jacobians are lagged, and they did not run the imaging analysis
+    for line, call in zip(lines, log):
+        assert ("lagged" in line) == (not call["imaging"])
+        if "lagged" in line:
+            assert line["role"] == "jacobian" and line["lagged"] == ["mtf"]
+            assert line["constraints"]["mtf_floor"] == {"value": None, "margin": None, "satisfied": None}
+            assert line["feasible"] is None and line["residuals"].get("constraint:mtf_floor") is None
+            assert "plane_readings" not in call["outputs"]
+    assert all(line["role"] == "jacobian" for line in lines if "lagged" in line)
+    # lagged rows are the stored rows of the last full Jacobian of the same values function
+    mtf_row = 2 if method == "trf" else 0
+    name = "residuals" if method == "trf" else "constraint"
+    stored = None
+    for j in jacobians:
+        if j["name"] != name:
+            continue
+        if j["entry"]["full"]:
+            stored = j["rows"][mtf_row]
+        else:
+            assert j["rows"][mtf_row] == stored
+            assert all(math.isfinite(v) for row in j["rows"] for v in row)
+    counts = result["counts"]["lagged"]
+    assert counts["sources"] == ["mtf"] and counts["refresh_every"] == every
+    assert counts["jacobians"] == len(entries) and counts["lagged_jacobians"] == len(lagged_entries)
+    assert counts["full_jacobians"] + counts["lagged_jacobians"] == counts["jacobians"]
+    assert counts["lagged_evaluations"] == sum(1 for line in lines if "lagged" in line)
+    assert counts["lagged_rows"] == len(lagged_entries)  # one lagged row (the MTF floor) per lagged Jacobian
+    assert result["settings"]["lagged"] == {"sources": ["mtf"], "refresh_every": every}
+    if result["termination"]["reason"] == "CONVERGED":
+        assert result["termination"]["last_jacobian_lagged"] is False
+    # best, closest and the feasible counts come from full evaluations; the best is verified in full
+    full = [line for line in lines if "lagged" not in line]
+    assert result["feasible_count"] == sum(1 for line in full if line["valid"] and line["feasible"] is True)
+    assert result["best"] is not None and "lagged" not in lines[result["best"]["index"]]
+    assert result["verification"]["reproduction"]["status"] == "REPRODUCED"
+
+
+@scipy_needed
+@pytest.mark.parametrize("method, every", [("trf", 3), ("slsqp", 1000)])
+def test_convergence_on_a_lagged_jacobian_is_confirmed_on_a_full_one(named, tmp_path, method, every):
+    """Both solvers stop here on a lagged Jacobian; the search then goes on from that point with a full Jacobian, so
+    CONVERGED never rests on lagged rows."""
+    MtfSession.made.clear()
+    result = named(_mtf_spec({"sources": ["mtf"], "refresh_every": every}, method=method), tmp_path / "out",
+                   session_factory=MtfSession)
+    lag = result["counts"]["lagged"]
+    assert lag["confirmations"] >= 1 and lag["lagged_jacobians"] >= 1
+    assert result["termination"]["reason"] in ("CONVERGED", "CONVERGED_INFEASIBLE")
+    assert result["termination"]["last_jacobian_lagged"] is False
+    lines = _history(tmp_path / "out")
+    probes = [line for line in lines if line["role"] == "jacobian"]
+    restart = max(i for i, line in enumerate(probes) if "lagged" in line) + 1
+    assert restart < len(probes)  # full probes follow the last lagged ones: the confirming Jacobian
+    assert lines[result["termination"]["solver_index"]].get("lagged") is None
+
+
+@scipy_needed
+def test_a_trf_stop_on_a_step_from_a_lagged_jacobian_is_confirmed(named, monkeypatch, tmp_path):
+    """An ``ftol`` stop of ``trf`` is tested on the step the previous Jacobian gave: SciPy forms the Jacobian at the
+    accepted point before it stops, so the last Jacobian begun is not the one the stop rests on. Here the first leg
+    stops (status 2) on a step from a lagged Jacobian while the Jacobian at its last point is full; the stop is still
+    confirmed, and only a leg whose stop rests on a full Jacobian ends the search."""
+    import numpy as np
+    import scipy.optimize
+
+    real = scipy.optimize.least_squares
+    legs = []
+
+    def least_squares(fun, x0, **kwargs):
+        asked = []
+
+        def counted(z):
+            asked.append(np.array(z, copy=True))
+            return fun(z)
+
+        res = real(counted, x0, **kwargs)
+        legs.append({"status": int(res.status), "accepted": bool(np.array_equal(asked[-1], res.x))})
+        return res
+
+    real_legs = solvers._legs
+
+    def spy(run_leg, start, settings, lag):
+        def leg(z, cap):
+            begun = len(lag.log)
+            out = run_leg(z, cap)
+            legs[-1]["full"] = [entry["full"] for entry in lag.log[begun:]]
+            return out
+        return real_legs(leg, start, settings, lag)
+
+    monkeypatch.setattr(scipy.optimize, "least_squares", least_squares)
+    monkeypatch.setattr(solvers, "_legs", spy)
+    spec = _mtf_spec({"sources": ["mtf"], "refresh_every": 2}, minimum=1.0)
+    spec["solver"]["tolerances"] = {"ftol": 1e-2, "xtol": 1e-15, "gtol": 1e-15}
+    MtfSession.made.clear()
+    result = named(spec, tmp_path / "out", session_factory=MtfSession)
+    first = legs[0]
+    assert first["status"] == 2 and first["accepted"] and first["full"][-2:] == [False, True]  # the case at issue
+
+    def deciding(leg):  # the Jacobian the leg's stop was tested on
+        return leg["full"][-2] if leg["status"] in (2, 3, 4) and leg["accepted"] else leg["full"][-1]
+
+    assert len(legs) >= 2 and result["counts"]["lagged"]["confirmations"] == len(legs) - 1
+    assert not any(deciding(leg) for leg in legs[:-1]) and deciding(legs[-1])
+    assert result["termination"]["reason"] in ("CONVERGED", "CONVERGED_INFEASIBLE")
+    assert result["termination"]["last_jacobian_lagged"] is False
+
+
+@scipy_needed
+@pytest.mark.parametrize("cap", [36, 37, 40])
+def test_slsqp_lag_confirmation_counts_iterations_against_max_iterations(named, tmp_path, cap):
+    """Under ``slsqp`` ``max_iterations`` is SciPy's ``maxiter``: the legs share it in iterations, not in function
+    calls. This search converges on a lagged Jacobian after 36 iterations (45 objective calls) and its confirmation
+    takes one more; a cap of 37 or more converges within the cap, a cap of 36 leaves no room and says so."""
+    MtfSession.made.clear()
+    spec = _mtf_spec({"sources": ["mtf"], "refresh_every": 1000}, method="slsqp")
+    spec["solver"]["max_iterations"] = cap
+    result = named(spec, tmp_path / "out", session_factory=MtfSession)
+    termination, counts = result["termination"], result["counts"]
+    assert counts["iterations"] <= cap
+    if cap == 36:
+        assert termination["reason"] == "ITERATION_LIMIT" and counts["iterations"] == 36
+        assert counts["lagged"]["confirmations"] == 0 and "left no room" in termination["solver_message"]
+    else:
+        assert termination["reason"] == "CONVERGED" and counts["iterations"] == 37
+        assert counts["lagged"]["confirmations"] == 1 and termination["last_jacobian_lagged"] is False
+
+
+@scipy_needed
+@pytest.mark.parametrize("method", ["trf", "slsqp"])
+def test_refresh_every_one_is_no_lag(named, tmp_path, method):
+    """``refresh_every: 1`` refreshes every Jacobian: the search is the one without ``solver.lagged``; only the spec
+    as run, ``settings`` and the lag's own keys record the option."""
+    MtfSession.made.clear()
+    named(_mtf_spec(method=method), tmp_path / "plain", session_factory=MtfSession)
+    named(_mtf_spec({"sources": ["mtf"], "refresh_every": 1}, method=method), tmp_path / "lag",
+          session_factory=MtfSession)
+    plain_lines, plain = _normalized(tmp_path / "plain")
+    lag_lines, lag = _normalized(tmp_path / "lag")
+    assert plain_lines == lag_lines and not any("lagged" in line for line in lag_lines)
+    counts = lag["counts"].pop("lagged")
+    assert counts["lagged_jacobians"] == counts["lagged_rows"] == counts["lagged_evaluations"] == 0
+    assert counts["full_jacobians"] == counts["jacobians"] >= 1 and counts["confirmations"] == 0
+    assert lag["termination"].pop("last_jacobian_lagged") is False
+    assert lag["settings"].pop("lagged") == {"sources": ["mtf"], "refresh_every": 1}
+    for doc in (plain, lag):
+        doc["identity"].pop("spec_as_run_sha256")
+    assert lag == plain
+    assert "lagged" not in plain["counts"] and "last_jacobian_lagged" not in plain["termination"]
+    assert "lagged" not in plain["settings"]
+
+
+@pytest.mark.parametrize("lagged, path", [
+    ("mtf", "solver.lagged"),
+    ({"sources": ["mtf"], "refresh_every": 2, "every": 2}, "solver.lagged"),
+    ({"sources": [], "refresh_every": 2}, "solver.lagged.sources"),
+    ({"sources": "mtf", "refresh_every": 2}, "solver.lagged.sources"),
+    ({"sources": ["power"], "refresh_every": 2}, "solver.lagged.sources"),
+    ({"sources": ["mtf", "mtf"], "refresh_every": 2}, "solver.lagged.sources"),
+    ({"sources": ["mtf"]}, "solver.lagged.refresh_every"),
+    ({"sources": ["mtf"], "refresh_every": 0}, "solver.lagged.refresh_every"),
+    ({"sources": ["mtf"], "refresh_every": True}, "solver.lagged.refresh_every"),
+    ({"sources": ["mtf"], "refresh_every": 2.0}, "solver.lagged.refresh_every"),
+    ({"sources": ["solids"], "refresh_every": 2}, "solver.lagged.sources"),  # nothing reads solids
+    ({"sources": ["target", "mtf"], "refresh_every": 2}, "solver.lagged.sources"),  # trf: every row lagged
+    ({"sources": ["target"], "refresh_every": 2, "method": "slsqp"}, "solver.lagged.sources"),  # an objective reads it
+])
+def test_lagged_specs_are_refused_before_any_evaluation(monkeypatch, tmp_path, lagged, path):
+    monkeypatch.setattr(optimize, "_base_identity", lambda document: {"project_hash": "h"})
+    lagged = copy.deepcopy(lagged)
+    method = lagged.pop("method", "trf") if isinstance(lagged, dict) else "trf"
+    session = MtfSession()
+    with pytest.raises(wc.WorkflowError) as refused:
+        optimize.run(_mtf_spec(lagged, method=method), tmp_path / "out", session=session,
+                     session_factory=MtfSession, adapter_options={"edit": _set})
+    assert refused.value.code == "SPEC_INVALID" and refused.value.details["path"] == path
+    assert session.log == [] and not (tmp_path / "out").exists()
+
+
+def test_the_solver_api_refuses_lagged_settings_it_cannot_run():
+    problem = optimize.load_spec(_mtf_spec(), edit=_set)["problem"]
+    for sources, every in ((("mtf",), 0), ((), 2), (("power",), 2), (("mtf", "mtf"), 2), ("mtf", 2)):
+        with pytest.raises(solvers.SettingsError):
+            solvers.Lagged(sources, every)
+    for method, sources in (("trf", ("target", "mtf")), ("trf", ("solids",)), ("slsqp", ("target",))):
+        settings = solvers.Settings(method=method, lagged=solvers.Lagged(sources, 2))
+        session = MtfSession()
+        with pytest.raises(solvers.SettingsError, match="lagged"):
+            solvers.solve(ea.Adapter(problem, session=session, edit=_set), settings)
+        assert session.log == []
+    assert solvers.Settings().as_dict() == solvers.Settings(lagged=None).as_dict()
+    assert "lagged" not in solvers.Settings().as_dict()
+
+
+def test_the_slsqp_objective_refusal_names_the_kind():
+    with pytest.raises(wc.WorkflowError, match="objective reads target") as refused:
+        optimize.load_spec(_mtf_spec({"sources": ["target"], "refresh_every": 3}, method="slsqp"), edit=_set)
+    assert refused.value.details["method"] == "slsqp"
+    loaded = optimize.load_spec(_mtf_spec({"sources": ["mtf"], "refresh_every": 3}, method="slsqp"), edit=_set)
+    assert loaded["spec"]["solver"]["lagged"] == {"sources": ["mtf"], "refresh_every": 3}
+
+
+def test_a_partial_evaluation_states_what_it_did_not_compute():
+    targets = [{"target_id": "spot_OFF", "metric": "spot_rms_mm", "observation_id": "image", "source_id": "OFF",
+                "parameters": []}]
+    problem = _sources_problem(ea.Constraint("thick", {"solids": {"component": "AS", "quantity": "min_thickness_mm"}},
+                                             minimum=3.0, scale=0.5),
+                               ea.Constraint("kept", {"rays": {"target": "spot_OFF"}}, minimum=0.8, scale=0.01),
+                               targets=targets)
+    session = SourcesSession(solids=SOLIDS, arrivals=[_arrival("OFF", 96, 86)])
+    adapter = ea.Adapter(problem, session=session, edit=lambda d, ops: d)
+    full = adapter.evaluate({})
+    assert full.valid and full.feasible is True and "lagged" not in full.as_dict() and full.lagged == []
+    partial = adapter.evaluate({}, skip={"solids", "mtf"})  # mtf: no source reads it, so it is not listed
+    assert session.outputs == [("plane_readings", "solid_check"), ("plane_readings",)]
+    assert partial.valid and partial.lagged == ["solids"] and partial.as_dict()["lagged"] == ["solids"]
+    thick, kept = partial.constraints
+    assert thick == {"name": "thick", "source": problem.constraints[0].source, "value": None, "minimum": 3.0,
+                     "maximum": None, "margin": None, "satisfied": None, "lagged": True}
+    assert kept == full.constraints[1]  # the computed source is the full evaluation's, number for number
+    assert partial.residuals == [None, full.residuals[1]]
+    assert partial.feasible is None and partial.infeasible == []  # not established without every source
+    assert partial.objective == full.objective == 0.0 and partial.residual_objective is None
+    assert partial.dls_compatible is False
+    json.dumps(partial.as_dict(), allow_nan=False)
+    session.arrivals = [_arrival("OFF", 96, 60)]  # a computed constraint violated: infeasible all the same
+    violated = adapter.evaluate({}, skip=("solids",))
+    assert violated.feasible is False and violated.infeasible == ["CONSTRAINT_VIOLATED"]
+    with pytest.raises(ValueError, match="power"):
+        adapter.evaluate({}, skip=("power",))
+    trimmed = ea.Adapter(problem, session=SourcesSession(), edit=lambda d, ops: d).evaluate({"z": 1}, skip=("solids",))
+    assert not trimmed.valid and trimmed.lagged == ["solids"]  # an invalid partial result is still partial
+
+
+def test_a_partial_record_never_serves_a_full_request():
+    problem = optimize.load_spec(_mtf_spec(), edit=_set)["problem"]
+    session = MtfSession()
+    evaluator = solvers.Evaluator(ea.Adapter(problem, session=session, edit=_set), 10)
+    probe = [0.5, 0.5]
+    lagged = evaluator(probe, "jacobian", ("mtf",))
+    assert lagged.lagged == ["mtf"] and evaluator.records[0].lagged == ("mtf",)
+    assert evaluator(probe, "jacobian", ("mtf",)) is lagged and evaluator.cache_hits == 1
+    full = evaluator(probe, "step")  # a step on a lagged probe is evaluated again, in full
+    assert full.lagged == [] and len(evaluator.records) == 2 and evaluator.records[1].role == "step"
+    assert evaluator.cache[tuple(probe)].result is full and evaluator(probe, "jacobian", ("mtf",)) is full
+    assert [entry["imaging"] for entry in session.log] == [False, True] and evaluator.cache_hits == 2
+
+
+def test_best_and_closest_take_full_evaluations_only():
+    def record(index, objective, feasible, lagged=()):
+        result = SimpleNamespace(valid=True, feasible=feasible, objective=objective, residuals=[objective, 0.0],
+                                 constraints=[{"margin": 1.0}])
+        return solvers.EvaluationRecord(index, {}, "jacobian", result, 0.0, lagged=lagged)
+
+    records = [record(0, 5.0, True), record(1, 0.1, None, ("mtf",)), record(2, 3.0, False)]
+    assert solvers.best(records).index == 0 and solvers.closest(records).index == 2
+    assert solvers.best(records[1:2]) is None and solvers.closest(records[1:2]) is None
+
+
+@scipy_needed
+@pytest.mark.parametrize("method", ["trf", "slsqp"])
+def test_lagged_rows_with_workers_equal_serial(named, monkeypatch, tmp_path, method):
+    """Workers evaluate the lagged probes with the same skip set; the refreshes and the rows are decided here."""
+    _enough_cpus(monkeypatch, 3)
+    pools = _pool_processes(monkeypatch)
+    spec = _mtf_spec({"sources": ["mtf"], "refresh_every": 2}, method=method, max_evaluations=60)
+    runs = {workers: named(spec, tmp_path / f"w{workers}", session_factory=MtfSession, workers=workers)
+            for workers in (1, 3)}
+    assert _normalized(tmp_path / "w1") == _normalized(tmp_path / "w3")
+    assert runs[3]["counts"]["lagged"]["lagged_evaluations"] > 0 and runs[3]["counts"]["pool"]["fallbacks"] == 0
+    assert (tmp_path / "w1" / "spec.json").read_bytes() == (tmp_path / "w3" / "spec.json").read_bytes()
+    _no_process_left(pools)
+
+
 # --------------------------------------------------------------------------------------------- set_optical_model_value
 
 MODELS = {"optical_models": [{"model_id": "L", "model": {"surfaces": [
@@ -863,3 +1542,138 @@ def test_engine_narrowed_mtf_request_gives_the_full_requests_numbers():
     assert imaging_results.curves(small, line_ids=["SRC2_1#0"]) == imaging_results.curves(full, line_ids=["SRC2_1#0"])
     for name in ("geometric_spot_rms_radius", "strehl_ratio"):
         assert imaging_results.scalar(small, "SRC2_1#0", name) == imaging_results.scalar(full, "SRC2_1#0", name)
+
+
+@engine
+@pytest.mark.parametrize("method", ["trf", "slsqp"])
+def test_engine_expander_workers_equal_serial(tmp_path, method):
+    from tests.workflow_fixtures import invoke
+
+    for workers in ("1", "2"):
+        code, stdout, stderr = invoke(optimize.main, [str(EXPANDER / "optimize-expander.json"), "--out",
+                                                      str(tmp_path / workers), "--method", method, "--workers", workers])
+        assert code == 0 and stdout["status"] == "CONVERGED", stderr
+    assert _normalized(tmp_path / "1") == _normalized(tmp_path / "2")
+    assert (tmp_path / "1" / "best-project.json").read_bytes() == (tmp_path / "2" / "best-project.json").read_bytes()
+
+
+@engine
+def test_engine_aspheric_workers_equal_serial_to_a_budget_stop_inside_a_jacobian(tmp_path, monkeypatch):
+    """Five variables: the start and 7 of the first Jacobian's 10 probes, then BUDGET_EXHAUSTED, for 1 and 3 workers;
+    every reading, hash and index the same."""
+    from tests.workflow_fixtures import invoke
+
+    _enough_cpus(monkeypatch, 3)
+    spec = ROOT / "cases" / "aspheric-lens" / "studies" / "optimize-aspheric.json"
+    for workers in ("1", "3"):
+        code, stdout, stderr = invoke(optimize.main, [str(spec), "--out", str(tmp_path / workers),
+                                                      "--max-evaluations", "8", "--workers", workers])
+        assert code == 2 and stdout["termination"] == "BUDGET_EXHAUSTED", stderr
+    lines, result = _normalized(tmp_path / "3")
+    assert (lines, result) == _normalized(tmp_path / "1")
+    assert [line["role"] for line in lines] == ["start", *["jacobian"] * 7]
+    assert result["verification"]["reproduction"]["status"] == "REPRODUCED"
+
+
+@engine
+@pytest.mark.skipif(os.name != "posix" or os.environ.get("OS_OPTICS_KIT_SLOW_TESTS") != "1",
+                    reason="opt-in (OS_OPTICS_KIT_SLOW_TESTS=1), POSIX: a real SIGINT to the command's process group")
+def test_engine_cli_sigint_with_workers_exits_130_and_leaves_no_process(tmp_path):
+    import signal
+    import subprocess
+    import time
+
+    out = tmp_path / "out"
+    command = [sys.executable, "-m", "os_optics_kit", "optimize",
+               str(ROOT / "cases" / "aspheric-lens" / "studies" / "optimize-aspheric.json"), "--out", str(out),
+               "--workers", "2", "--max-evaluations", "40"]
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline and process.poll() is None:  # the start is written: the Jacobian runs next
+        if (out / "history.jsonl").is_file() and (out / "history.jsonl").read_text(encoding="utf-8").strip():
+            break
+        time.sleep(0.1)
+    time.sleep(1.0)
+    os.killpg(process.pid, signal.SIGINT)  # Ctrl-C in a terminal: the whole process group
+    stdout, stderr = process.communicate(timeout=120)
+    assert process.returncode == 130, stderr
+    assert json.loads(stdout)["status"] == "INTERRUPTED"
+    result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    assert result["status"] == "INTERRUPTED" and result["counts"]["evaluations"] == len(_history(out))
+    time.sleep(0.5)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(process.pid, 0)  # no worker of the group is left
+
+
+slow = pytest.mark.skipif(os.environ.get("OS_OPTICS_KIT_SLOW_TESTS") != "1",
+                          reason="opt-in (OS_OPTICS_KIT_SLOW_TESTS=1): a long Engine optimization")
+
+
+@engine
+def test_engine_partial_evaluation_keeps_the_computed_numbers():
+    """Leaving out the optical-solid check (a lagged ``solids`` row) changes none of the numbers that are computed:
+    the same spot values, EFL and ray shares, and the same input and result hashes."""
+    loaded = optimize.load_spec(ROOT / "cases" / "aspheric-lens" / "studies" / "optimize-aspheric.json")
+    adapter = ea.Adapter(loaded["problem"])
+    full, partial = adapter.evaluate(adapter.nominal()), adapter.evaluate(adapter.nominal(), skip=("solids",))
+    assert full.valid and partial.valid and partial.lagged == ["solids"] and full.lagged == []
+    assert full.feasible is True and partial.feasible is None
+    assert partial.objectives == full.objectives and partial.objective == full.objective
+    for before, after in zip(full.constraints, partial.constraints):
+        if "solids" in before["source"]:
+            assert after["lagged"] is True and after["value"] is None and after["margin"] is None
+        else:
+            assert after == before
+    assert [r for r, kind in zip(partial.residuals, loaded["problem"].source_kinds()) if kind != "solids"] == \
+        [r for r, kind in zip(full.residuals, loaded["problem"].source_kinds()) if kind != "solids"]
+    for key in ("engine_input_hash", "result_hash"):
+        assert partial.identity[key] == full.identity[key]
+
+
+@engine
+@slow
+def test_engine_aspheric_lagged_solids_best_is_verified(tmp_path):
+    """The aspheric lens with its solid check lagged (23 evaluations: the second Jacobian is lagged): the best Project
+    is a full evaluation and holds every constraint when evaluated again in full."""
+    spec = json.loads((ROOT / "cases" / "aspheric-lens" / "studies" / "optimize-aspheric.json").read_text("utf-8"))
+    spec["solver"]["lagged"] = {"sources": ["solids"], "refresh_every": 3}
+    result = optimize.run(spec, tmp_path / "out", spec_dir=ROOT / "cases" / "aspheric-lens" / "studies",
+                          max_evaluations=23)
+    lines = _history(tmp_path / "out")
+    assert result["status"] != "NO_FEASIBLE" and result["counts"]["lagged"]["lagged_evaluations"] == 10
+    probes = [line["index"] for line in lines if line["role"] == "jacobian"]
+    assert [line["index"] for line in lines if "lagged" in line] == probes[10:20]  # the second Jacobian's probes
+    assert all(line["role"] == "jacobian" and line["lagged"] == ["solids"] for line in lines if "lagged" in line)
+    assert "lagged" not in lines[result["best"]["index"]]
+    reproduction = result["verification"]["reproduction"]
+    assert reproduction["status"] == "REPRODUCED" and reproduction["feasible"] is True
+    assert all(c["satisfied"] is True for c in result["best"]["constraints"])
+
+
+@engine
+@slow
+def test_engine_achromatic_mtf_rows_lag_between_full_jacobians(tmp_path):
+    """A real MTF floor (achromatic-imaging with its case imaging request: an EXACT curve) lagged with
+    ``refresh_every`` 2: the first Jacobian computes the MTF, the second skips it, the third computes it again."""
+    case = ROOT / "cases" / "achromatic-imaging"
+    request = json.loads((case / "imaging-request.json").read_text(encoding="utf-8"))
+    request.pop("frequencies_cyc_per_mm")
+    spec = {"description": "the image plane under an MTF floor at 20/mm", "project": "project.json",
+            "variables": [{"name": "image_x", "unit": "mm", "bounds": [76.38, 76.58], "scale": 0.02,
+                           "ops": [{"op": "set_observation_pose", "observation_id": "image",
+                                    "position_mm": ["$value", 0.0, 0.0]}]}],
+            "objectives": [{"name": "spot_d", "source": {"target": "pupil_spot_d"}, "scale": 0.001}],
+            "constraints": [{"name": "mtf20_d", "minimum": 0.5, "scale": 0.1, "source": {"mtf": {
+                "observation": "image", "frequency_cyc_per_mm": 20, "wavelength_nm": 587.56}}}],
+            "imaging": request,
+            "solver": {"method": "trf", "max_evaluations": 10, "lagged": {"sources": ["mtf"], "refresh_every": 2}}}
+    result = optimize.run(spec, tmp_path / "out", spec_dir=case)
+    lines = _history(tmp_path / "out")
+    probes = [(line["index"], "lagged" in line) for line in lines if line["role"] == "jacobian"]
+    assert probes[:2] == [(1, False), (2, False)]  # the first Jacobian is full
+    lagged = [index for index, flag in probes if flag]
+    assert lagged and all(lines[i]["constraints"]["mtf20_d"]["value"] is None for i in lagged)
+    assert any(not flag and index > lagged[-1] for index, flag in probes)  # refreshed after the lagged Jacobian
+    assert all(line["constraints"]["mtf20_d"]["value"] is not None for line in lines if line["role"] != "jacobian")
+    assert result["best"] is not None and "lagged" not in lines[result["best"]["index"]]
+    assert result["verification"]["reproduction"]["status"] == "REPRODUCED"

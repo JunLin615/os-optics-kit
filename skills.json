@@ -242,7 +242,7 @@
       "name": "optimize",
       "kind": "tool",
       "description": "Bounded local optimization of a Project from a JSON spec (trf least squares or SLSQP): named variables, objectives and constraints with margins, a hard evaluation budget, a full history and the best feasible Project, re-checked in a fresh session. Use it to refine a fixed layout.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "command": "os-optics-kit optimize",
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/optimize.md",
@@ -250,8 +250,8 @@
         "tools/optimize/interpret.md",
         "tools/optimize/spec.md"
       ],
-      "tokens": 807,
-      "sha256": "90af57716e524b0a27d3ed8e14c870383e1bf1f826082633f5e8fbef8ceb9197"
+      "tokens": 891,
+      "sha256": "9b65bdb137781c72fefa8402f5188ce2844fc599cbb0c04f7ba4ae8b2475a4cb"
     },
     {
       "name": "plot",
@@ -552,13 +552,13 @@
     },
     {
       "path": "tools/optimize.md",
-      "sha256": "90af57716e524b0a27d3ed8e14c870383e1bf1f826082633f5e8fbef8ceb9197",
-      "tokens": 807
+      "sha256": "9b65bdb137781c72fefa8402f5188ce2844fc599cbb0c04f7ba4ae8b2475a4cb",
+      "tokens": 891
     },
     {
       "path": "tools/optimize/interpret.md",
-      "sha256": "e4b82a4b8890b1a1c526d059929c891765d854e8ccd1b09c2a31ba3e69025624",
-      "tokens": 672
+      "sha256": "c3fe85a02482d13872163f7c89aa9a0a7c393a8f880e2a159a514d32f73796f1",
+      "tokens": 804
     },
     {
       "path": "tools/optimize/spec.md",

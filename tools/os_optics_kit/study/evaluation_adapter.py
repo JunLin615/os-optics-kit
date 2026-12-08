@@ -106,6 +106,16 @@ or null in every result, and so are the residuals these two reasons carry (``RES
 non-finite ones in ``not_finite`` and keeps them as null), so such a result serializes as strict JSON
 (``json.dumps(result.as_dict(), allow_nan=False)``).
 
+Partial evaluation. ``Adapter.evaluate(x, skip=KINDS)`` computes every source except those of the kinds in ``skip``
+(``SOURCE_KINDS``; an optimizer's lagged Jacobian rows): the session is asked only for what the other sources need
+(``Problem.outputs(skip)``), and nothing is read for a skipped source. Such a result is partial and says so:
+``lagged`` lists the skipped kinds the problem reads; a skipped objective or constraint has ``value`` null and
+``lagged: true`` (a constraint also ``margin`` and ``satisfied`` null) and its residual is null; ``objective`` is null
+when an objective was skipped, ``residual_objective`` is null and ``dls_compatible`` false; ``feasible`` is false when
+a computed constraint is violated (or, under ``ray_loss: infeasible``, a computed reading lost pupil rays), else null:
+feasibility is not established without every source. A candidate only a skipped source would make invalid (an MTF
+analysis the Engine refuses, for example) is scored on its computed sources. ``skip=()`` is the full evaluation.
+
 A session evaluates one candidate at a time: an :class:`Adapter` and its session are not for use from several threads
 at once. Evaluate in parallel with one Adapter per process.
 """
@@ -118,7 +128,7 @@ import json
 import math
 import numbers
 import sys
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Collection, Mapping, Sequence
 
 from ..imaging_results import basis_facts as _basis_facts, quantity_kind as _quantity_kind
 from ..workflow_common import VALUE_USES, target_value_use, value_usable
@@ -364,16 +374,24 @@ class Problem:
     def residual_names(self) -> list[str]:
         return [f"objective:{o.name}" for o in self.objectives] + [f"constraint:{c.name}" for c in self.constraints]
 
-    def target_ids(self) -> list[str]:
+    def source_kinds(self) -> list[str]:
+        """The source kind of each residual row, in residual order (objectives, then constraints)."""
+        return [next(iter(item.source)) for item in self.sourced()]
+
+    def target_ids(self, skip: Collection[str] = ()) -> list[str]:
         out: list[str] = []
+        if "target" in skip:
+            return out
         for item in self.sourced():
             tid = item.source.get("target")
             if tid is not None and tid not in out:
                 out.append(tid)
         return out
 
-    def mtf_observations(self) -> list[str]:
+    def mtf_observations(self, skip: Collection[str] = ()) -> list[str]:
         out: list[str] = []
+        if "mtf" in skip:
+            return out
         for c in self.constraints:
             if "mtf" in c.source and c.source["mtf"]["observation"] not in out:
                 out.append(c.source["mtf"]["observation"])
@@ -383,14 +401,14 @@ class Problem:
         """Whether an objective or constraint reads a source of ``kind`` (``SOURCE_KINDS``)."""
         return any(kind in item.source for item in self.sourced())
 
-    def outputs(self) -> tuple[str, ...]:
+    def outputs(self, skip: Collection[str] = ()) -> tuple[str, ...]:
         """What the session is asked for: ``requirements`` for target sources, ``plane_readings`` for MTF and rays
         sources, ``solid_check`` for solids sources (nothing for paraxial sources alone: the evaluation then only lowers the
-        Project, which gives the identity)."""
-        out = ["requirements"] if self.target_ids() else []
-        if self.mtf_observations() or (self.uses("rays") and not out):
+        Project, which gives the identity). ``skip``: source kinds left out (a partial evaluation)."""
+        out = ["requirements"] if self.target_ids(skip) else []
+        if self.mtf_observations(skip) or (self.uses("rays") and "rays" not in skip and not out):
             out.append("plane_readings")
-        if self.uses("solids"):
+        if self.uses("solids") and "solids" not in skip:
             out.append("solid_check")
         return tuple(out)
 
@@ -415,16 +433,21 @@ class CandidateResult:
     infeasible: list[str] = field(default_factory=list)
     #: Every objective or constraint reading a target that lost pupil rays: ``name``, ``target``, launched, arrived.
     ray_loss: list[dict[str, Any]] = field(default_factory=list)
+    #: The source kinds a partial evaluation skipped (``Adapter.evaluate(x, skip=...)``); empty for a full one.
+    lagged: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         """The result as plain data that serializes as strict JSON: a non-finite number anywhere (an echoed candidate
-        value or Engine reading) is written as ``None``."""
-        return _json_safe({"x": dict(self.x), "valid": self.valid, "feasible": self.feasible, "objective": self.objective,
-                "residual_objective": self.residual_objective, "dls_compatible": self.dls_compatible,
-                "residuals": list(self.residuals), "residual_names": list(self.residual_names),
-                "value_use": self.value_use, "objectives": self.objectives, "constraints": self.constraints,
-                "infeasible": list(self.infeasible), "ray_loss": self.ray_loss,
-                "reason": self.reason, "evaluation": self.evaluation, "identity": self.identity})
+        value or Engine reading) is written as ``None``. ``lagged`` only for a partial evaluation."""
+        out = {"x": dict(self.x), "valid": self.valid, "feasible": self.feasible, "objective": self.objective,
+               "residual_objective": self.residual_objective, "dls_compatible": self.dls_compatible,
+               "residuals": list(self.residuals), "residual_names": list(self.residual_names),
+               "value_use": self.value_use, "objectives": self.objectives, "constraints": self.constraints,
+               "infeasible": list(self.infeasible), "ray_loss": self.ray_loss,
+               "reason": self.reason, "evaluation": self.evaluation, "identity": self.identity}
+        if self.lagged:
+            out["lagged"] = list(self.lagged)
+        return _json_safe(out)
 
 
 def _json_safe(value: Any) -> Any:
@@ -583,20 +606,26 @@ class Adapter:
             raise _Refused("EDIT_REFUSED", "parameters", str(exc), error_code=getattr(exc, "code", type(exc).__name__),
                            details=_details(exc)) from None
 
-    def evaluate(self, x: Mapping[str, Any] | Sequence[Any]) -> CandidateResult:
-        """One candidate: never raises, never drops it (module docstring)."""
+    def evaluate(self, x: Mapping[str, Any] | Sequence[Any], *, skip: Collection[str] = ()) -> CandidateResult:
+        """One candidate: never raises, never drops it (module docstring). ``skip``: source kinds not computed (a
+        partial result, module docstring "Partial evaluation"); a kind outside ``SOURCE_KINDS`` raises ``ValueError``."""
         problem = self.problem
+        unknown = sorted(set(skip) - set(SOURCE_KINDS))
+        if unknown:
+            raise ValueError(f"skip names source kinds ({', '.join(SOURCE_KINDS)}), not {', '.join(unknown)}")
+        skipped = tuple(kind for kind in SOURCE_KINDS if kind in skip and problem.uses(kind))
         result = CandidateResult(x={}, valid=False, residuals=[problem.invalid_residual] * self.size,
-                                 residual_names=problem.residual_names, value_use=problem.value_use)
+                                 residual_names=problem.residual_names, value_use=problem.value_use,
+                                 lagged=list(skipped))
         try:
             values = self.values_of(x)
             result.x = {k: float(v) if _real(v) else v for k, v in values.items()}
             document = self.candidate(values)
-            ev = self._run(document)
+            ev = self._run(document, skipped)
             result.evaluation = _scope_of(ev)
             result.identity = ev.identity
-            readings = self._readings(ev, document)
-            self._score(result, readings)
+            readings = self._readings(ev, document, skipped)
+            self._score(result, readings, skipped)
         except _Refused as refused:
             if not result.x and isinstance(x, Mapping):
                 result.x = {str(k): v for k, v in x.items()}  # the candidate as given, for a refused variable set
@@ -623,10 +652,10 @@ class Adapter:
         result.objectives, result.constraints = [], []
         result.infeasible, result.ray_loss = [], []
 
-    def _run(self, document: dict[str, Any]) -> Any:
-        targets = self.problem.target_ids()
+    def _run(self, document: dict[str, Any], skip: Collection[str] = ()) -> Any:
+        targets = self.problem.target_ids(skip)
         try:
-            return self.session.evaluate(document, outputs=self.problem.outputs(), targets=targets or None)
+            return self.session.evaluate(document, outputs=self.problem.outputs(skip), targets=targets or None)
         except Exception as exc:  # classified by the Engine's exception names (the session may be any object)
             names = {cls.__name__ for cls in type(exc).__mro__}
             if "LocalRunError" in names:
@@ -637,16 +666,16 @@ class Adapter:
                 raise _Refused("RUN_STOPPED", "evaluation", str(exc)) from None
             raise
 
-    def _readings(self, ev: Any, document: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    def _readings(self, ev: Any, document: dict[str, Any], skip: Collection[str] = ()) -> dict[str, dict[str, Any]]:
         """Every source's reading: ``value``, ``value_kind``, the Engine's facts about it and where it came from;
         target readings under ``target:ID``, MTF readings under ``mtf:INDEX`` (the constraint's position), paraxial
-        and solids readings under ``_reading_key``."""
+        and solids readings under ``_reading_key``. None for a source of a kind in ``skip``."""
         out: dict[str, dict[str, Any]] = {}
         by_target = {t.target_id: t for t in ev.result.targets}
         not_evaluated = {t["target_id"] for t in _scope_of(ev)["targets_not_evaluated"]}
         findings = _scope_findings(getattr(ev, "model_scope_issues", None))
         declared = {t.get("target_id"): t for t in document.get("targets") or [] if isinstance(t, dict)}
-        for tid in self.problem.target_ids():
+        for tid in self.problem.target_ids(skip):
             t = by_target.get(tid)
             if t is None:
                 out[f"target:{tid}"] = {"value": None, "state": "NOT_COMPUTED", "value_kind": "NO_VALUE",
@@ -656,12 +685,12 @@ class Adapter:
             out[f"target:{tid}"] = _target_reading(t, findings)
             if t.metric in PUPIL_METRICS and tid in declared:
                 out[f"target:{tid}"].update(_pupil_counts(ev, declared[tid]))
-        for observation in self.problem.mtf_observations():
+        for observation in self.problem.mtf_observations(skip):
             out.update(self._mtf(ev, observation))
         analyses: dict[str, dict[str, Any]] = {}
         for item in self.problem.sourced():
             key = _reading_key(item.source)
-            if key in out:
+            if key in out or next(iter(item.source)) in skip:
                 continue
             if "paraxial" in item.source:
                 out[key] = self._paraxial_reading(document, item.source["paraxial"], analyses)
@@ -774,11 +803,19 @@ class Adapter:
                            f"state {first.get('state') or first.get('status')})", quantity=key, reading=reading)
         return reading
 
-    def _score(self, result: CandidateResult, readings: dict[str, dict[str, Any]]) -> None:
+    def _score(self, result: CandidateResult, readings: dict[str, dict[str, Any]], skip: Collection[str] = ()) -> None:
         problem = self.problem
-        errors, weights, residuals = [], [], []
+        errors, weights = [], []
+        residuals: list[float | None] = []
         ray_loss: list[dict[str, Any]] = []
+        objective_skipped = False
         for o in problem.objectives:
+            if next(iter(o.source)) in skip:  # a partial evaluation: not computed, stated as such
+                objective_skipped = True
+                residuals.append(None)
+                result.objectives.append({"name": o.name, "source": o.source, "value": None, "goal": o.goal,
+                                          "scaled_error": None, "lagged": True})
+                continue
             reading = self._reading(readings, _reading_key(o.source), o.name)
             ray_loss.extend(_lost(o.name, o.source, reading))
             error = (reading["value"] - o.goal) / o.scale
@@ -789,6 +826,11 @@ class Adapter:
                                       "scaled_error": error, **_facts(reading)})
         satisfied_all: list[bool | None] = []
         for index, c in enumerate(problem.constraints):
+            if next(iter(c.source)) in skip:
+                residuals.append(None)
+                result.constraints.append({"name": c.name, "source": c.source, "value": None, "minimum": c.minimum,
+                                           "maximum": c.maximum, "margin": None, "satisfied": None, "lagged": True})
+                continue
             key = _reading_key(c.source, index)
             reading = self._reading(readings, key, c.name)
             ray_loss.extend(_lost(c.name, c.source, reading))
@@ -810,34 +852,39 @@ class Adapter:
                 entry["members"] = [{**m, "margin": margin} for m, margin in zip(members, margins)]
                 entry["imaging_request"] = reading["imaging_request"]
             result.constraints.append(entry)
-        if not all(math.isfinite(r) for r in residuals):
-            not_finite = [name for name, r in zip(problem.residual_names, residuals) if not math.isfinite(r)]
+        computed = [r for r in residuals if r is not None]
+        if not all(math.isfinite(r) for r in computed):
+            not_finite = [name for name, r in zip(problem.residual_names, residuals) if r is not None and not math.isfinite(r)]
             raise _Refused("RESIDUAL_NOT_FINITE", "results",
                            f"a residual is not a finite number: {', '.join(not_finite)}", not_finite=not_finite,
-                           residuals=[float(r) if math.isfinite(r) else None for r in residuals])
+                           residuals=[float(r) if r is not None and math.isfinite(r) else None for r in residuals])
         objective = aggregate(errors, weights, problem.aggregation)
-        residual_objective = float(sum(r * r for r in residuals))
+        residual_objective = float(sum(r * r for r in computed))
         overflowed = [name for name, total in (("objective", objective), ("residual_objective", residual_objective))
                       if not math.isfinite(total)]
         if overflowed:
-            largest = max(abs(r) for r in residuals)
+            largest = max(abs(r) for r in computed)
             verb = "exceeds" if len(overflowed) == 1 else "exceed"
             advice = ("larger scales or smaller weights bring the residuals into range" if "residual_objective" in overflowed
                       else "smaller weights bring the objective into range")
             raise _Refused("AGGREGATE_NOT_FINITE", "results",
                            f"{' and '.join(overflowed)} {verb} the float range (largest residual {largest:.6g}); {advice}",
                            overflowed=overflowed, aggregation=problem.aggregation,
-                           residuals=[float(r) for r in residuals], largest_residual=float(largest))
-        result.objective = objective
-        result.residuals = residuals
-        result.residual_objective = residual_objective
-        result.dls_compatible = problem.aggregation == "sum_squares"
+                           residuals=[None if r is None else float(r) for r in residuals],
+                           largest_residual=float(largest))
+        partial = len(computed) != len(residuals)
+        result.objective = None if objective_skipped else objective
+        result.residuals = residuals  # type: ignore[assignment]  # null only for the rows of skipped sources
+        result.residual_objective = None if partial else residual_objective
+        result.dls_compatible = problem.aggregation == "sum_squares" and not partial
         result.feasible = False if False in satisfied_all else (None if None in satisfied_all else True)
         result.ray_loss = ray_loss
         result.infeasible = ["CONSTRAINT_VIOLATED"] if False in satisfied_all else []
         if ray_loss and problem.ray_loss == "infeasible":
             result.infeasible.append("RAYS_LOST")
             result.feasible = False
+        if partial and result.feasible is True:
+            result.feasible = None  # not established without the skipped sources
         result.valid = True
 
 

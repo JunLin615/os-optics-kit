@@ -121,6 +121,15 @@ result = adapter.evaluate({"refocus": 0.3})   # 或 adapter.evaluate([0.3])，�
 | `AGGREGATE_NOT_FINITE` | 每个残差都有限，但 `objective` 或 `residual_objective` 超出浮点范围（约 1e154 及以上的残差平方后即超出）；`overflowed` 指明是哪一个，`residuals` 和 `largest_residual` 保留有限值。增大尺度或减小权重可使其回到范围内 |
 | `ENGINE_ERROR` | 引擎的其他错误 |
 
+部分评估。`adapter.evaluate(x, skip={"solids"})` 计算除所列类型（`target`、`mtf`、`paraxial`、`solids`、`rays`）
+以外的每个来源：只向会话请求其余来源所需的内容，因此被跳过的分析不会运行。优化器用它实现
+[滞后的雅可比矩阵行](optimize.md#昂贵的约束来源)。结果说明它省略了什么：`lagged` 列出问题读取且被跳过的类型（只有此时
+`as_dict()` 才有该键）；被跳过的目标量或约束 `value` 为 null 且 `lagged: true`（约束的 `margin` 与 `satisfied` 也为
+null），其残差为 null；有目标量被跳过时 `objective` 为 null，`residual_objective` 为 null，`dls_compatible` 为假；
+计算出的约束被违反时（或在 `ray_loss: "infeasible"` 下计算出的读数丢失了光瞳光线）`feasible` 为 false，否则为 null。
+计算出的数值与 `engine_input_hash` 和完整评估相同；`result_hash` 还涵盖目标读数，跳过 `target` 时不计算这些读数，
+因此此时会不同。不给 `skip` 时即为完整评估。
+
 一个会话一次只评估一个候选：不要从多个线程调用同一个 `Adapter`，或共享同一会话的多个适配器。并行评估时，
 每个进程创建一个 `Adapter`。
 

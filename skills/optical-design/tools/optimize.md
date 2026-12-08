@@ -1,7 +1,7 @@
 ---
 name: optimize
 description: Bounded local optimization of a Project from a JSON spec (trf least squares or SLSQP): named variables, objectives and constraints with margins, a hard evaluation budget, a full history and the best feasible Project, re-checked in a fresh session. Use it to refine a fixed layout.
-version: 0.1.0
+version: 0.2.0
 command: os-optics-kit optimize
 requires: os-optics>=0.15,<0.16
 kind: tool
@@ -34,10 +34,12 @@ kind: tool
   pupil rays that arrive), `{"paraxial": {components, wavelength_nm,
   quantity}}`, `{"solids": {quantity, component?, member?}}`, `{"mtf": {...}}` (constraint only).
 - `ray_loss`: `infeasible` (default) or `report`; `value_use`, `imaging`, `aggregation`.
-- `solver`: `method` `trf` | `slsqp`, `max_evaluations`, `tolerances`, `diff_step` (variable scales).
+- `solver`: `method` `trf` | `slsqp`, `max_evaluations`, `tolerances`, `diff_step` (variable scales),
+  `workers`, `lagged`.
 - `verify`: `ops` (e.g. denser pupil sampling), `imaging`, reproduction `tolerances`.
 
-CLI: `--out DIR`, `--method`, `--max-evaluations`, `--overwrite`. Python: `os_optics_kit.optimize.run`.
+CLI: `--out DIR`, `--method`, `--max-evaluations`, `--workers N`, `--overwrite`. Python:
+`os_optics_kit.optimize.run`.
 
 ## Outputs
 
@@ -62,7 +64,10 @@ L2 moves to a 200.0573 mm separation (the ABCD optimum): `CONVERGED`, exit 0.
 - Local search from the nominal; fixed layout. Spot RMS counts arriving rays only: lost rays are
   reported, and infeasible by default.
 - `trf` needs `aggregation: sum_squares`; MTF is a constraint, not an objective.
+- `--workers N` evaluates each Jacobian's probes on N warm processes (N <= logical CPUs). It pays
+  when a probe takes about a second or more; history and result do not depend on N (only `seconds`).
 
 ## Version
 
+0.2.0: `--workers N` (parallel probes, results independent of N); `solver.lagged` (costly sources).
 0.1.0 (os-optics-kit 0.6.0): first version, verified with os-optics 0.14.0.
