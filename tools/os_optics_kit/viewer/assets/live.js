@@ -1,13 +1,22 @@
-/* Live broadcast page: the live client (state + SSE), the seats / workstream tabs / results / status panels, the flows
-   of light between them, and the show that ties the featured stream to the 3D stage and the director. Talks only to
-   /api/live/*, /api/events and /audit. */
+/* Live broadcast page: the live client (state + SSE), the seats / design-case tabs / version trees / results / status
+   panels, the flows of light between them, and the show that ties the featured attempt to the 3D stage and the
+   director. A design case is one lens design of the channel (one tab, one seat); its versions form a tree (parent
+   links); each `live run` of a version is an attempt. Messages apply to their own attempt, whatever else runs.
+   Talks only to /api/live/*, /api/events and /audit. */
 (function () {
   'use strict';
   var T = window.OPENSCI_THREE;
-  var LS = window.LiveScene, LD = window.LiveDirector;
+  var LS = window.LiveScene, LD = window.LiveDirector, LP = window.LivePanels;
   var NEUTRAL_ACCENT = '#a9c3d6';
-  var MODEL_CACHE = 5;   // stream benches kept built (a five-design show switches among ready benches)
-  // seat colours: categorical, by first appearance (a seat is WHO works; the 3D light keeps its wavelengths)
+  var MODEL_CACHE = 5;   // attempt benches kept built (a five-design show switches among ready benches)
+  var STATE_SCHEMA_VERSION = 2;
+  // a verified result that finished longer ago than this (server clock) when the page learns of it is history: it is
+  // placed as landed, with no flight, no ignition and no director "result" event (a reload never re-reveals)
+  var NEW_RESULT_S = 45;
+  var HINT_S = 30;       // the attempt a switch was for stays on air this long (and through a reveal)
+  var PIN_KEEP_S = 30;   // a pinned attempt's view is asked for this often (the hub keeps a pinned session alive)
+  // case colours: categorical, by a hash of the case key with linear probing against earlier cases (stable across
+  // reloads; the 3D light keeps its wavelengths)
   var SEAT_COLORS = ['#5fd4ff', '#ffb24a', '#c39bff', '#6ff0a8', '#ff7d9f', '#e6e15c', '#7f9dff', '#ff9a62',
     '#4fe0d2', '#f28be6', '#b8e86b', '#ffd27a'];
 
@@ -18,7 +27,9 @@
     if (text !== undefined) n.textContent = text;
     return n;
   }
-  function now() { return performance.now() / 1000; }
+  // the page clock (s); tests move it ahead through window.__live.advance instead of waiting
+  var clockAhead = 0;
+  function now() { return performance.now() / 1000 + clockAhead; }
   function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
   function approach(cur, target, rate, dt) { return cur + (target - cur) * (1 - Math.exp(-rate * dt)); }
   function compact(n) {
@@ -37,6 +48,12 @@
     return { v: a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(3) : v.toPrecision(3), u: unit || '' };
   }
   function signed(x, digits) { return (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(digits); }
+  function num(x) { return typeof x === 'number' && isFinite(x) ? x : null; }
+  function hashKey(s) {
+    var h = 2166136261;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
 
   // a wavelength's display colour: the Engine's mapping for scene beams (os_optics.optical_view.colors), so a tab, its
   // schematic light and its traced light agree. Pure presentation.
@@ -55,13 +72,9 @@
   function hexOf(rgb) {
     return '#' + rgb.map(function (c) { var v = Math.round(clamp(c, 0, 1) * 255).toString(16); return v.length < 2 ? '0' + v : v; }).join('');
   }
-  function hexA(hex, a) {
-    var n = parseInt(hex.slice(1), 16);
-    return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a.toFixed(3) + ')';
-  }
-  // a stream's light colours from its Project's source wavelengths; `wave` (the tab glyph) is their mean, lifted
+  // an attempt's light colours from its Project's source wavelengths; `wave` (the tab glyph) is their mean, lifted
   function streamColors(s, wavelengths) {
-    var rgbs = (wavelengths || []).map(wavelengthRGB).filter(Boolean);
+    var rgbs = (Array.isArray(wavelengths) ? wavelengths : []).map(wavelengthRGB).filter(Boolean);
     s.rgbs = rgbs.length ? rgbs : null;
     if (!rgbs.length) { s.wave = NEUTRAL_ACCENT; return; }
     var m = [0, 0, 0];
@@ -71,118 +84,216 @@
   }
 
   // ================================================================================================ live client
+  // live.cases: case key -> case (meta, versions, its attempts in attempt order); live.atts: attempt key -> attempt (what
+  // the panels, flows and stage follow: status, liveness, last record, paths, snapshot, end, changes, landing...).
+  // Maps keyed by names from the channel have no prototype ('constructor' is a valid case id)
   var live = {
-    // maps keyed by names from the channel have no prototype ('constructor' is a valid agent or stream id)
-    home: null, streams: Object.create(null), order: [], liveSeq: null, resyncing: false, buffer: [], es: null,
-    connected: false, listeners: [], seats: Object.create(null), seatOrder: [], projects: Object.create(null)
+    home: null, cases: Object.create(null), caseOrder: [], atts: Object.create(null), liveSeq: null, resyncing: false,
+    buffer: [], es: null, connected: false, listeners: [], loaded: false, skew: null, serverTime: null
   };
   function emit(kind, data) { live.listeners.forEach(function (f) { f(kind, data); }); }
+  function flush(out) { out.forEach(function (e) { emit(e[0], e[1]); }); }
 
-  // a seat per agent name (null: the one implicit local seat), coloured by first appearance
-  function seatFor(agent) {
-    var key = agent === null || agent === undefined || agent === '' ? '' : String(agent);
-    var seat = live.seats[key];
-    if (!seat) {
-      var i = live.seatOrder.length;
-      seat = live.seats[key] = { key: key, name: key || 'local', color: SEAT_COLORS[i % SEAT_COLORS.length], order: i };
-      live.seatOrder.push(key);
+  // the server's clock: a durable event time t (server epoch s) is page time now() - (server_time - t)
+  function clockFrom(serverTime) {
+    if (num(serverTime) === null) return;
+    live.serverTime = serverTime;
+    live.skew = serverTime - now();
+  }
+  function pageTime(t, fallback) {
+    if (num(t) === null || live.skew === null) return fallback;
+    return Math.min(t - live.skew, now());
+  }
+  function serverNow() { return live.skew === null ? null : now() + live.skew; }
+
+  // a case's colour: its key's hash into the palette, probing on past colours earlier cases hold (all held: the least)
+  function caseColor(key) {
+    var used = Object.create(null), n = SEAT_COLORS.length, i0 = hashKey(key) % n;
+    live.caseOrder.forEach(function (k) { var c = live.cases[k].color; used[c] = (used[c] || 0) + 1; });
+    var best = null;
+    for (var j = 0; j < n; j++) {
+      var c = SEAT_COLORS[(i0 + j) % n];
+      if (!used[c]) return c;
+      if (best === null || used[c] < used[best]) best = c;
     }
-    return seat;
+    return best;
   }
-  function seatList() { return live.seatOrder.map(function (k) { return live.seats[k]; }); }
-
-  function fetchJSON(url) {
-    return fetch(url, { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
-      if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
-      return r.json();
-    });
+  // a case gets its tab (and seat) the first time it is seen not archived; from then on it never moves or leaves
+  function revealCase(C) {
+    C.color = caseColor(C.key);
+    C.order = live.caseOrder.length;
+    live.caseOrder.push(C.key);
+    C.seat = { key: C.key, name: C.title, color: C.color, order: C.order };
+    C.attList.forEach(function (a) { a.seat = C.seat; a.accent = C.color; });
+  }
+  function applyCase(doc) {
+    var key = doc && doc.case_key;
+    if (typeof key !== 'string' || !key) return null;
+    var C = live.cases[key];
+    if (!C) {
+      C = live.cases[key] = { key: key, attList: [], versions: Object.create(null), order: -1, seat: null, color: null,
+        agents: [], title: null, createdT: 0, current: null };
+    }
+    if (doc.case_id !== undefined) C.id = doc.case_id;
+    C.legacy = !!doc.legacy;
+    C.archived = !!doc.archived;
+    C.title = String(doc.title || C.title || doc.case_id || key);
+    if (num(doc.created_t) !== null) C.createdT = doc.created_t;
+    if (Array.isArray(doc.agents)) {
+      C.agents = doc.agents.filter(function (x) { return x !== null && x !== undefined && x !== ''; }).map(String);
+    }
+    if (doc.current_version !== undefined) C.current = doc.current_version === null ? null : String(doc.current_version);
+    if (Array.isArray(doc.versions)) {
+      doc.versions.forEach(function (v) { if (v && typeof v.version_id === 'string') C.versions[v.version_id] = v; });
+    }
+    if (C.order < 0 && !C.archived) revealCase(C);
+    else if (C.seat) C.seat.name = C.title;
+    return C;
   }
 
-  function newStream(sum) {
+  function attKey(caseKey, n) { return caseKey + '/' + n; }
+  function newAtt(C, key, n) {
     return {
-      id: sum.stream_id, order: live.order.length, accent: NEUTRAL_ACCENT, wave: NEUTRAL_ACCENT, rgbs: null,
-      label: sum.label || sum.stream_id, attempt: 0, recTimes: [], paths: 0, history: [], landed: null, landedAt: 0,
-      pend: 0
+      id: key, caseKey: C.key, n: n, seat: C.seat, accent: C.color || NEUTRAL_ACCENT, wave: NEUTRAL_ACCENT, rgbs: null,
+      versionId: null, label: '', agent: null, status: 'running', liveness: null, superseded: false, phase: null,
+      last: null, counters: { events: 0, gaps: 0, malformed: 0, last_seq: 0 }, recTimes: [], paths: 0, pend: 0,
+      snapshot: null, end: null, endedAt: null, finishedT: null, resultAt: null, landed: false, landedAt: 0,
+      attemptSeenAt: null, startedAt: null, startedT: null, activeAt: null, changes: null, resultState: 'none'
     };
-  }
-  // a stream summary (state or a `stream` message): a new attempt resets everything attempt-bound
-  function applySummary(sum, fromState) {
-    var s = live.streams[sum.stream_id];
-    var created = false;
-    if (!s) { s = live.streams[sum.stream_id] = newStream(sum); live.order.push(s.id); created = true; }
-    var fresh = sum.attempt !== s.attempt;
-    s.label = sum.label || s.label;
-    s.agent = sum.agent === undefined ? null : sum.agent;
-    s.seat = seatFor(s.agent);
-    s.accent = s.seat.color;
-    s.projectName = sum.project_name || s.projectName || s.label;
-    if (!(s.projectName in live.projects)) live.projects[s.projectName] = Object.keys(live.projects).length;
-    streamColors(s, sum.wavelengths_nm);
-    if (fresh) {
-      s.attempt = sum.attempt;
-      s.paths = 0; s.recTimes = []; s.snapshot = null; s.end = null; s.resultAt = null; s.endedAt = null;
-      s.landed = null; s.pend = 0;
-      s.attemptSeenAt = now();
-      s.startedAt = sum.started_at;
-    }
-    // earlier results of this stream by the same seat on the same Project only (a reused stream id keeps them apart)
-    var hist = (sum.history || []).filter(function (x) {
-      return (x.agent === undefined || (x.agent === null ? null : x.agent) === s.agent) &&
-        (x.project_name === undefined || x.project_name === sum.project_name);
-    });
-    if (hist.length !== s.history.length) s.priorAt = now();
-    s.history = hist;
-    s.changes = sum.changes || null;
-    s.status = sum.status || 'running';
-    s.phase = sum.phase || null;
-    s.last = sum.last || null;
-    s.counters = Object.assign({ events: 0, gaps: 0, malformed: 0, last_seq: 0 }, sum.counters || {});
-    if (sum.end && sum.end.attempt === s.attempt) { s.end = sum.end; if (!s.endedAt) s.endedAt = now(); }
-    if (sum.snapshot) s.snapshot = sum.snapshot;
-    if (s.last && /path/.test(s.last.unit || '')) s.paths = Math.max(s.paths, s.last.done || 0);
-    if (fresh && !fromState) emit('start', s);
-    if (fresh && fromState && !created) emit('start', s);
-    if (created) emit('tabs');
-    return s;
   }
   function statusOf(end) {
     if (!end) return 'running';
     if (end.exit_code === 130) return 'cancelled';
     return end.exit_code >= 0 && end.exit_code <= 3 ? 'finished' : 'failed';
   }
+  // the integrity rule as the page applies it: the hub's verdict on this attempt's own result, after its end
+  function isCurrent(a) {
+    return !!(a && a.snapshot && a.snapshot.is_current_result === true && a.end);
+  }
+  // running for the broadcast: it runs, is not lost and no retry of its version replaced it (a quiet, late run is)
+  function isRunning(a) {
+    return !!a && a.status === 'running' && a.liveness !== 'lost' && !a.superseded;
+  }
+  function endAttempt(a, end, finishedT, status, how, out) {
+    a.end = end;
+    a.status = status || statusOf(end);
+    var ft = num(finishedT) !== null ? finishedT : end ? num(end.finished_t) : null;
+    a.finishedT = ft;
+    a.endedAt = how === 'live' ? now() : pageTime(a.finishedT, now());
+    if (how === 'live') out.push(['end', a]);
+  }
+  // a verified result is new only when it finished within NEW_RESULT_S of the server's clock (or, without times, when
+  // it arrives live); else it is in place already
+  function checkResult(a, how, out) {
+    if (a.resultAt !== null || !isCurrent(a)) return;
+    var sn = serverNow();
+    var fresh = num(a.finishedT) !== null && sn !== null ? sn - a.finishedT <= NEW_RESULT_S : how === 'live';
+    var C = live.cases[a.caseKey];
+    if (fresh && C && !C.archived) { a.resultAt = now(); out.push(['result', a]); }
+    else { a.resultAt = a.endedAt === null ? now() : a.endedAt; a.landed = true; a.landedAt = a.resultAt; }
+  }
+  // an attempt document (state or an `attempt` message). how: 'first' (the page's first state), 'state' (a later
+  // re-read), 'live' (a message)
+  function applyAttempt(C, d, how, out) {
+    var n = parseInt(d && d.attempt, 10);
+    if (!(n >= 1)) return null;
+    var key = typeof d.attempt_key === 'string' && d.attempt_key ? d.attempt_key : attKey(C.key, n);
+    var a = live.atts[key], created = !a;
+    if (created) {
+      a = live.atts[key] = newAtt(C, key, n);
+      C.attList.push(a);
+      C.attList.sort(function (x, y) { return x.n - y.n; });
+    }
+    a.versionId = d.version_id === null || d.version_id === undefined ? null : String(d.version_id);
+    a.label = d.label ? String(d.label) : '';
+    a.agent = d.agent === undefined || d.agent === '' ? null : d.agent;
+    a.changes = d.changes || null;
+    if (created || d.wavelengths_nm !== undefined) streamColors(a, d.wavelengths_nm);
+    if (d.started_at) a.startedAt = d.started_at;
+    if (num(d.started_t) !== null) a.startedT = d.started_t;
+    if (a.attemptSeenAt === null) a.attemptSeenAt = how === 'live' ? now() : pageTime(a.startedT, now());
+    var wasStatus = a.status;
+    a.liveness = d.liveness || null;
+    a.lostReason = d.lost_reason || null;
+    a.superseded = !!d.superseded;
+    if (d.status && !a.end) a.status = String(d.status);
+    if (d.phase) a.phase = d.phase;
+    // a new attempt seen live: every record of it follows as its own message (the hub may read records in the same
+    // poll as the attempt and count them on the attempt message already), so the page counts from nothing
+    var c = created && how === 'live' ? {} : d.counters || {};
+    if (!(created && how === 'live') && !(num(c.last_seq) !== null && c.last_seq < a.counters.last_seq)) {
+      a.counters = Object.assign({ events: 0, gaps: 0, malformed: 0, last_seq: 0 }, c);
+      if (d.last) a.last = d.last;
+    }
+    if (num(d.last_t) !== null && a.activeAt === null) a.activeAt = pageTime(d.last_t, null);
+    a.beatT = num(d.beat_t);
+    a.resultState = d.result_state || a.resultState || 'none';
+    if (a.last && /path/.test(a.last.unit || '')) a.paths = Math.max(a.paths, a.last.done || 0);
+    if (d.end && !a.end) endAttempt(a, d.end, d.finished_t, d.status, how, out);
+    else if (a.end && d.status) a.status = String(d.status);
+    if (d.snapshot) a.snapshot = d.snapshot;
+    else if (d.snapshot === null && a.resultState === 'none') a.snapshot = null;
+    if (a.agent !== null && C.agents.indexOf(String(a.agent)) < 0) C.agents.unshift(String(a.agent));
+    if (created && a.status === 'running') {
+      // a start seen live; on a re-read (a reconnect), one that started within NEW_RESULT_S
+      var sn = serverNow();
+      if (how === 'live' || (how === 'state' && num(a.startedT) !== null && sn !== null && sn - a.startedT <= NEW_RESULT_S)) {
+        out.push(['start', a]);
+      }
+    }
+    if (!created && how !== 'first' && wasStatus !== a.status && a.status === 'lost') out.push(['lost', a]);
+    checkResult(a, how, out);
+    return a;
+  }
 
   function applyMessage(m) {
     if (live.liveSeq !== null && m.live_seq <= live.liveSeq) return;        // already applied (duplicate / pre-resync)
     if (live.liveSeq !== null && m.live_seq > live.liveSeq + 1) { resync(); return; }  // dropped messages: re-read
     live.liveSeq = m.live_seq;
+    clockFrom(m.server_time);
+    var out = [];
     if (m.kind === 'home') { live.home = m.snapshot; emit('home'); return; }
-    if (m.kind === 'stream') { applySummary(m.stream, false); emit('tabs'); return; }
-    var s = live.streams[m.stream_id];
-    if (!s) { resync(); return; }
-    if (m.attempt !== s.attempt) return;   // a late message of another attempt never touches this one
-    if (m.kind === 'progress') {
-      if (m.seq <= s.counters.last_seq) return;
-      s.counters.events += 1;
-      s.counters.last_seq = m.seq;
-      s.last = m.rec || null;
-      var prevPhase = s.phase;
-      s.phase = (m.rec && m.rec.phase) || s.phase;
-      if (m.rec && /path/.test(m.rec.unit || '')) s.paths = Math.max(s.paths, m.rec.done || 0);
-      s.recTimes.push(now());
-      if (s.recTimes.length > 40) s.recTimes.shift();
-      emit('progress', { s: s, phaseChanged: prevPhase !== s.phase, rec: m.rec });
-    } else if (m.kind === 'gap') {
-      s.counters.gaps += 1;
-    } else if (m.kind === 'end') {
-      s.end = m.end;
-      s.status = statusOf(m.end);
-      s.endedAt = now();
-      emit('end', s);
-    } else if (m.kind === 'snapshot') {
-      s.snapshot = m.snapshot;
-      if (isCurrent(s) && !s.resultAt) { s.resultAt = now(); emit('result', s); }
-      emit('snapshot', s);
+    if (m.kind === 'case') {
+      var known = !!live.cases[m.case_key];
+      var C0 = applyCase(Object.assign({}, m.case || {}, { case_key: m.case_key }));
+      if (!C0) return;
+      if (!known) emit('case', C0);
+      emit('tabs');
+      return;
     }
+    var C = live.cases[m.case_key];
+    if (!C) { resync(); return; }
+    if (m.kind === 'attempt') {
+      if (!applyAttempt(C, m.data || {}, 'live', out)) return;
+      flush(out);
+      emit('tabs');
+      return;
+    }
+    var a = live.atts[attKey(m.case_key, m.attempt)];
+    if (!a) { resync(); return; }
+    if (m.kind === 'progress') {
+      if (m.seq <= a.counters.last_seq) return;
+      a.counters.events += 1;
+      a.counters.last_seq = m.seq;
+      a.last = m.rec || null;
+      var prevPhase = a.phase;
+      a.phase = (m.rec && m.rec.phase) || a.phase;
+      if (m.rec && /path/.test(m.rec.unit || '')) a.paths = Math.max(a.paths, m.rec.done || 0);
+      a.recTimes.push(now());
+      a.activeAt = now();
+      if (a.recTimes.length > 40) a.recTimes.shift();
+      emit('progress', { s: a, phaseChanged: prevPhase !== a.phase, rec: m.rec });
+    } else if (m.kind === 'gap') {
+      a.counters.gaps += 1;
+    } else if (m.kind === 'end') {
+      if (!a.end && m.end) endAttempt(a, m.end, m.end.finished_t, null, 'live', out);
+      checkResult(a, 'live', out);
+    } else if (m.kind === 'snapshot') {
+      a.snapshot = m.snapshot || a.snapshot;
+      checkResult(a, 'live', out);
+      out.push(['snapshot', a]);
+    }
+    flush(out);
     emit('tabs');
   }
 
@@ -190,22 +301,35 @@
     if (live.resyncing) return;
     live.resyncing = true;
     fetchJSON('/api/live/state').then(function (st) {
+      if (!st || st.schema_version !== STATE_SCHEMA_VERSION || !Array.isArray(st.cases)) throw new Error('live state schema');
+      var how = live.loaded ? 'state' : 'first';
+      live.loaded = true;
+      clockFrom(st.server_time);
       live.home = st.home || null;
-      (st.streams || []).forEach(function (sum) { applySummary(sum, true); });
-      Object.keys(live.streams).forEach(function (id) {
-        var s = live.streams[id];
-        // results that were already there when the page (re)read the state are simply in place: no flight
-        if (s.snapshot && isCurrent(s) && !s.resultAt) { s.resultAt = now(); s.landed = s.attempt; s.landedAt = now() - 60; }
-        if (s.end && !s.endedAt) s.endedAt = now() - 60;
+      var out = [];
+      // new cases take their tabs in (created_t, case_key) order, after every case already shown
+      st.cases.filter(function (d) { return d && typeof d.case_key === 'string'; }).sort(function (x, y) {
+        return (num(x.created_t) || 0) - (num(y.created_t) || 0) || (x.case_key < y.case_key ? -1 : x.case_key > y.case_key ? 1 : 0);
+      }).forEach(function (doc) {
+        var C = applyCase(doc);
+        if (C) (doc.attempts || []).forEach(function (d) { applyAttempt(C, d, how, out); });
       });
       live.liveSeq = st.live_seq;
       live.resyncing = false;
+      flush(out);
       var buf = live.buffer; live.buffer = [];
       buf.forEach(applyMessage);
       emit('home'); emit('tabs'); emit('resync');
     }).catch(function () {
       live.resyncing = false;
       setTimeout(resync, 2000);
+    });
+  }
+
+  function fetchJSON(url) {
+    return fetch(url, { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+      return r.json();
     });
   }
 
@@ -226,9 +350,74 @@
     });
   }
 
-  // the integrity rule as the page applies it: the hub's verdict, for this stream's current attempt, after its end
-  function isCurrent(s) {
-    return !!(s && s.snapshot && s.snapshot.is_current_result === true && s.end && s.end.attempt === s.attempt);
+  // ------------------------------------------------------------------------------------------------ case helpers
+  function visibleCases() { return live.caseOrder.map(function (k) { return live.cases[k]; }); }
+  function caseOf(a) { return a ? live.cases[a.caseKey] || null : null; }
+  function titleOf(a) { var C = caseOf(a); return C ? C.title : ''; }
+  // an attempt's short name: its version and number ("v3 · a2"); a legacy attempt has its number only
+  function vtag(a) { return (a.versionId ? a.versionId + ' · ' : '') + 'a' + a.n; }
+  function newestBy(list, f) {
+    var best = null, bv = -Infinity;
+    list.forEach(function (x) { var v = f(x); if (v !== null && v !== undefined && v >= bv) { bv = v; best = x; } });
+    return best;
+  }
+  // a case's newest verified result (by its durable finish time)
+  function newestResult(C) {
+    return newestBy(C.attList.filter(isCurrent), function (a) { return num(a.finishedT) !== null ? a.finishedT : a.endedAt; });
+  }
+  // the attempt a case shows when the director picks it: its live attempt with the newest progress or start (fresh
+  // before quiet), else its newest verified result, else its newest attempt
+  function autoPick(C) {
+    var run = C.attList.filter(isRunning);
+    if (run.length) {
+      run.sort(function (x, y) {
+        return ((x.liveness === 'late') - (y.liveness === 'late')) ||
+          Math.max(y.activeAt || -1e9, y.attemptSeenAt || -1e9) - Math.max(x.activeAt || -1e9, x.attemptSeenAt || -1e9) || y.n - x.n;
+      });
+      return run[0];
+    }
+    return newestResult(C) || C.attList[C.attList.length - 1] || null;
+  }
+  // the version tree's parent chain of an attempt's version, nearest first (never guessed: recorded parents only)
+  function ancestors(a) {
+    var C = caseOf(a), out = [], seen = Object.create(null);
+    var v = C && a.versionId ? C.versions[a.versionId] : null;
+    while (v && typeof v.parent === 'string' && !seen[v.parent] && C.versions[v.parent]) {
+      seen[v.parent] = true;
+      v = C.versions[v.parent];
+      out.push(v.version_id);
+    }
+    return out;
+  }
+  // a version's newest verified result that has landed
+  function landedOf(C, versionId, except) {
+    return newestBy(C.attList.filter(function (x) {
+      return x.versionId === versionId && x.id !== except && isCurrent(x) && x.landed;
+    }), function (x) { return x.n; });
+  }
+  // the earlier result the featured card shows while this attempt has none: the same version's, else the nearest
+  // ancestor's; a legacy (unversioned) attempt: its case's latest earlier attempt's
+  function priorResult(a) {
+    var C = caseOf(a);
+    if (!C) return null;
+    if (!a.versionId) {
+      return newestBy(C.attList.filter(function (x) { return x.n < a.n && isCurrent(x) && x.landed; }), function (x) { return x.n; });
+    }
+    var same = landedOf(C, a.versionId, a.id);
+    if (same) return same;
+    var anc = ancestors(a);
+    for (var i = 0; i < anc.length; i++) { var r = landedOf(C, anc[i], null); if (r) return r; }
+    return null;
+  }
+  // the trail under the featured card: the parent chain's verified results, oldest ancestor first (newest last); a
+  // legacy attempt: its case's earlier attempts' results
+  function trailOf(a) {
+    var C = caseOf(a);
+    if (!C) return [];
+    if (!a.versionId) return C.attList.filter(function (x) { return x.n < a.n && isCurrent(x) && x.landed; });
+    var out = [];
+    ancestors(a).forEach(function (v) { var r = landedOf(C, v, null); if (r) out.unshift(r); });
+    return out;
   }
 
   // ================================================================================================ stage + show
@@ -244,22 +433,28 @@
   var loading = Object.create(null);         // key -> true
   var failed = Object.create(null);          // key -> time of the last failure
   var show = {
-    key: null, streamId: null, attempt: null, model: null, revealedFor: null, homeModel: null,
-    activity: 0, sweepAt: 3, sweepT: -1, focus: 0, lastTag: '', prevModelFor: Object.create(null), k: 0, fallbackK: 0
+    // caseKey: the case on air; attemptKey: the attempt it shows; pinned: an attempt the viewer picked from a version
+    // tree (AUTO never moves it); attempt: the attempt the director was last told about
+    caseKey: null, attemptKey: null, pinned: null, pinnedShown: null, attempt: null, model: null, revealedFor: null,
+    activity: 0, sweepAt: 3, sweepT: -1, focus: 0, lastTag: '', k: 0, fallbackK: 0,
+    autoAtt: Object.create(null),      // case key -> the attempt AUTO shows for it (kept while it stays eligible)
+    wantAtt: Object.create(null),      // case key -> {key, at}: a start on the case on air, waiting for a calm moment
+    benches: []                        // [{caseKey, versionId, model}]: recent benches per version (edit deltas)
   };
   camDir.onCut = function () { show.flash = 1; };
 
-  var HOME = '~home'; // the home scene's owner: '~' is outside the stream id pattern, so no stream can claim it
-  function modelKey(streamId, snap) { return (streamId || HOME) + ':' + snap.snapshot_id; }
-  function sceneUrl(streamId, snap) {
+  var HOME = '~home'; // the home scene's owner: never a case key or an attempt key
+  function modelKey(a, snap) { return (a ? a.id : HOME) + ':' + snap.snapshot_id; }
+  function attemptPath(a) { return '/api/live/cases/' + encodeURIComponent(a.caseKey) + '/attempts/' + a.n; }
+  function sceneUrl(a, snap) {
     var q = '?snapshot_id=' + encodeURIComponent(snap.snapshot_id);
-    return streamId ? '/api/live/streams/' + encodeURIComponent(streamId) + '/scene' + q : '/api/live/home/scene' + q;
+    return a ? attemptPath(a) + '/scene' + q : '/api/live/home/scene' + q;
   }
-  function ensureModel(streamId, snap) {
-    var key = modelKey(streamId, snap);
+  function ensureModel(a, snap) {
+    var key = modelKey(a, snap);
     if (models[key]) { models[key].used = now(); return models[key].model; }
     if (loading[key] || (failed[key] && now() - failed[key] < 3)) return null;
-    loadModel(streamId, snap);
+    loadModel(a, snap);
     return null;
   }
   // a scene document arrives parsed and decoded: from a worker (fetch, JSON parse and base64 decode off the main
@@ -297,14 +492,15 @@
     });
   }
   // a bench is ready when its scene is loaded, the model built step by step and its shader programs compiled: then it
-  // goes on stage without stopping the frame loop
-  function loadModel(streamId, snap) {
-    var key = modelKey(streamId, snap);
+  // goes on stage without stopping the frame loop. A bench belongs to its case (owner), attempt and version
+  function loadModel(a, snap) {
+    var key = modelKey(a, snap);
     loading[key] = true;
-    return loadScene(sceneUrl(streamId, snap)).then(function (doc) {
+    return loadScene(sceneUrl(a, snap)).then(function (doc) {
       return LS.Model.build ? LS.Model.build(stage, doc) : new LS.Model(stage, doc);
     }).then(function (model) {
-      model.key = key; model.owner = streamId || HOME; model.snapshotId = snap.snapshot_id;
+      model.key = key; model.owner = a ? a.caseKey : HOME; model.attemptKey = a ? a.id : null;
+      model.versionId = a ? a.versionId : null; model.snapshotId = snap.snapshot_id;
       return stage.precompile ? stage.precompile(model) : model;
     }).then(function (model) {
       delete loading[key];
@@ -317,13 +513,13 @@
       if (e && e.status === 409) resync();   // superseded: the state names the newer snapshot
     });
   }
-  // a cached bench whose stream has moved on to another snapshot (or is gone) will not be featured again
+  // a cached bench whose attempt has moved on to another snapshot (or is gone) will not be featured again
   function staleModel(k) {
-    var m = models[k].model, s = live.streams[m.owner];
-    return m.owner === HOME || !s || !s.snapshot || s.snapshot.snapshot_id !== m.snapshotId;
+    var m = models[k].model, a = m.attemptKey ? live.atts[m.attemptKey] : null;
+    return m.owner === HOME || !a || !a.snapshot || a.snapshot.snapshot_id !== m.snapshotId;
   }
-  // an LRU of parsed stream scenes, superseded ones first; the home scene stays (it is the fallback geometry while a
-  // stream's scene loads)
+  // an LRU of parsed attempt scenes, superseded ones first; the home scene stays (it is the fallback geometry while an
+  // attempt's scene loads)
   function evict() {
     var keys = Object.keys(models).filter(function (k) { return k.indexOf(HOME + ':') !== 0 || !live.home || k !== modelKey(null, live.home); });
     if (keys.length <= MODEL_CACHE) return;
@@ -335,208 +531,352 @@
     });
   }
   // in idle time, one at a time: the benches the director is likely to feature next (a result still to land, then
-  // running streams by their latest start), while the cache has room beside the featured one; a switch then puts a
+  // running cases by their latest start), while the cache has room beside the featured one; a switch then puts a
   // ready bench on stage. Never during a reveal.
   var warming = false;
   function prewarm() {
     if (warming || document.hidden || camDir.mode === 'reveal') return;
-    var fid = show.streamId, fs = featured();
+    var fa = featured();
     var held = 0;
     Object.keys(models).forEach(function (k) { if (!staleModel(k)) held++; });
-    if (fs && fs.snapshot && !models[modelKey(fs.id, fs.snapshot)]) held++;    // the featured bench's own place
+    if (fa && fa.snapshot && !models[modelKey(fa, fa.snapshot)]) held++;    // the featured bench's own place
     if (held >= MODEL_CACHE) return;
-    var t = now();
-    var cands = live.order.map(function (id) { return live.streams[id]; }).filter(function (s) {
-      if (s.id === fid || !s.snapshot) return false;
-      var k = modelKey(s.id, s.snapshot);
+    var t = now(), seen = Object.create(null), cands = [];
+    visibleCases().forEach(function (C) {
+      var pick = live.atts[show.autoAtt[C.key]] || autoPick(C);
+      C.attList.forEach(function (a) {
+        if (a === pick || (isCurrent(a) && !a.landed)) cands.push(a);
+      });
+    });
+    cands = cands.filter(function (a) {
+      if (seen[a.id] || a === fa || !a.snapshot) return false;
+      seen[a.id] = true;
+      var k = modelKey(a, a.snapshot);
       return !models[k] && !loading[k] && !(failed[k] && t - failed[k] < 10);
     });
     if (!cands.length) return;
-    var rank = function (s) { return isCurrent(s) && s.landed !== s.attempt ? 2 : s.status === 'running' ? 1 : 0; };
+    var rank = function (a) { return isCurrent(a) && !a.landed ? 2 : isRunning(a) ? 1 : 0; };
     cands.sort(function (a, b) {
       return rank(b) - rank(a) || Math.max(b.attemptSeenAt || 0, b.resultAt || 0) - Math.max(a.attemptSeenAt || 0, a.resultAt || 0);
     });
-    var s = cands[0], snap = s.snapshot;
+    var a = cands[0], snap = a.snapshot;
     warming = true;
     var go = function () {
-      if (s.snapshot !== snap || models[modelKey(s.id, snap)] || loading[modelKey(s.id, snap)]) { warming = false; return; }
-      loadModel(s.id, snap).then(function () { warming = false; }, function () { warming = false; });
+      if (a.snapshot !== snap || models[modelKey(a, snap)] || loading[modelKey(a, snap)]) { warming = false; return; }
+      loadModel(a, snap).then(function () { warming = false; }, function () { warming = false; });
     };
     if (window.requestIdleCallback) window.requestIdleCallback(go, { timeout: 2000 }); else setTimeout(go, 200);
   }
   setInterval(prewarm, 1500);
+  // the hub keeps a pinned attempt's view while the page asks for it
+  setInterval(function () {
+    var a = show.pinned ? live.atts[show.pinned] : null;
+    if (a && !document.hidden) fetchJSON(attemptPath(a) + '/snapshot').catch(function () { /* building, or gone */ });
+  }, PIN_KEEP_S * 1000);
 
-  function featured() { return show.streamId ? live.streams[show.streamId] : null; }
+  function featured() { return show.attemptKey ? live.atts[show.attemptKey] || null : null; }
 
-  // the model to show for the featured stream: its own latest snapshot; before it has one, the home geometry
+  // the model to show for the featured attempt: its own latest snapshot; before it has one, its case's geometry on
+  // stage, else the home geometry
   function wantedModel() {
-    var s = featured();
-    if (s && s.snapshot) {
-      var m = ensureModel(s.id, s.snapshot);
+    var a = featured();
+    if (a && a.snapshot) {
+      var m = ensureModel(a, a.snapshot);
       if (m) return m;
-      // its snapshot is still loading: keep what is on screen if it is this stream's geometry, else home
-      if (show.model && show.model.owner === s.id) return show.model;
+      // its snapshot is still loading: keep what is on screen if it is this case's geometry, else home
+      if (show.model && show.model.owner === a.caseKey) return show.model;
     }
-    // a new attempt before its first snapshot: this stream's previous bench stays (the page holds the stage dark
-    // for any other stream's bench)
-    if (s && !s.snapshot && show.model && show.model.owner === s.id) return show.model;
+    // a new attempt before its first snapshot: its case's bench stays (the page holds the stage dark for any other
+    // case's bench)
+    if (a && !a.snapshot && show.model && show.model.owner === a.caseKey) return show.model;
     if (live.home) {
       var h = ensureModel(null, live.home);
       if (h) return h;
     }
-    // nothing else loaded yet: keep the geometry on screen (results stay hidden: resultVisible checks the owner)
+    // nothing else loaded yet: keep the geometry on screen (results stay hidden: resultVisible checks the attempt)
     return show.model;
   }
 
-  // a result is visible only for the featured stream's current attempt, from its own snapshot's model
+  // a result is visible only for the featured attempt, from its own snapshot's model
   function resultVisible() {
-    var s = featured(), m = show.model;
-    return !!(s && m && isCurrent(s) && m.owner === s.id && m.snapshotId === s.snapshot.snapshot_id && m.hasTraced());
+    var a = featured(), m = show.model;
+    return !!(a && m && isCurrent(a) && m.attemptKey === a.id && m.snapshotId === a.snapshot.snapshot_id && m.hasTraced());
   }
 
-  // a featured stream's bench is its own: until its scene is on the stage, the stage stays dark
+  // a featured case's bench is its own: until its scene is on the stage, the stage stays dark
   function holdStage() {
-    var s = featured();
-    var own = !s || !!(show.model && show.model.owner === s.id);
+    var a = featured();
+    var own = !a || !!(show.model && show.model.owner === a.caseKey);
     if (own !== show.ownBench) { show.ownBench = own; $('curtain').classList.toggle('hold', !own); }
   }
   function curtain(fn) {
-    wantedModel();   // the newly featured stream's bench starts loading now, under the curtain
+    wantedModel();   // the newly featured attempt's bench starts loading now, under the curtain
     var c = $('curtain');
     c.classList.add('down');
     setTimeout(function () { fn(); c.classList.remove('down'); }, 190);
   }
 
-  // director-level choice of stream and model; called on events and a few times per second
+  // the selector's view of the cases
+  function selectorCases() {
+    return visibleCases().map(function (C) {
+      var atts = Object.create(null), running = false, fresh = false;
+      C.attList.forEach(function (a) {
+        if (isRunning(a)) { atts[a.id] = 'running'; running = true; if (a.liveness !== 'late') fresh = true; }
+        else if (isCurrent(a)) atts[a.id] = 'result';
+      });
+      var r = newestResult(C);
+      return { id: C.key, running: running, fresh: fresh, finished: !running, atts: atts,
+        resultAt: r ? (r.endedAt === null ? r.resultAt : r.endedAt) : null };
+    });
+  }
+  // the attempt a case on air shows: the pinned one; else AUTO's choice, which stays while it runs, while its result
+  // is still to land or to come, and through a reveal; a start on the case waits for a calm moment
+  function displayFor(C, t, busy) {
+    var p = show.pinned ? live.atts[show.pinned] : null;
+    if (p && p.caseKey === C.key) return p.id;
+    var want = show.wantAtt[C.key];
+    if (want && (!isRunning(live.atts[want.key]) || t - want.at > 25)) { delete show.wantAtt[C.key]; want = null; }
+    if (want && !busy) { delete show.wantAtt[C.key]; show.autoAtt[C.key] = want.key; return want.key; }
+    var cur = live.atts[show.autoAtt[C.key]];
+    if (cur && cur.caseKey === C.key) {
+      var onAir = cur.id === show.attemptKey;
+      var keep = isRunning(cur) || (onAir && busy) || (isCurrent(cur) && !cur.landed) ||
+        (onAir && t - (show.hintAt || -1e9) < HINT_S) ||
+        (cur.end && cur.resultState === 'pending' && t - (cur.endedAt || 0) < HINT_S);
+      if (keep) return cur.id;
+    }
+    var pick = autoPick(C);
+    show.autoAtt[C.key] = pick ? pick.id : null;
+    return pick ? pick.id : null;
+  }
+
+  // director-level choice of case, attempt and model; called on events and a few times per second
   function tick(force) {
     var t = now();
-    var list = live.order.map(function (id) {
-      var s = live.streams[id];
-      return { id: id, attempt: s.attempt, running: s.status === 'running', finished: s.status !== 'running',
-        resultAt: isCurrent(s) ? s.resultAt : null };
-    });
-    // protect a reveal (and the first seconds of its hold) and an edit's ease from stream switches
+    var list = selectorCases();
+    // protect a reveal (and the first seconds of its hold) and an edit's ease from switches
     var holdFor = camDir.shot ? t - camDir.shot.t0 : 0;
     var busy = typeof camDir.isBusy === 'function' ? camDir.isBusy(t)
       : camDir.mode === 'reveal' || (camDir.mode === 'reveal-hold' && holdFor < 8);
     var editBusy = (typeof camDir.editBusy === 'function' ? camDir.editBusy() : camDir.mode === 'edit') && t - (show.editAt || 0) < 12;
-    var id = selector.tick(t, list, busy, editBusy);
-    if (id !== show.streamId) {
-      var prev = show.streamId;
-      show.streamId = id;
-      show.attempt = null;
-      // the previous stream's result leaves the stage and the card at once
+    var ck = selector.tick(t, list, busy, editBusy);
+    var caseChanged = ck !== show.caseKey;
+    if (caseChanged && ck && selector.why && live.atts[selector.why.attempt] && live.atts[selector.why.attempt].caseKey === ck) {
+      // the event that brought the case on air is what it shows
+      show.autoAtt[ck] = selector.why.attempt;
+      show.hintAt = t;
+    }
+    var C = ck ? live.cases[ck] : null;
+    var ak = C ? displayFor(C, t, busy || editBusy) : null;
+    var pinChanged = show.pinned !== show.pinnedShown;
+    if (caseChanged || ak !== show.attemptKey || pinChanged) {
+      var prev = show.caseKey;
+      show.caseKey = ck;
+      show.attemptKey = ak;
+      show.pinnedShown = show.pinned;
+      // the previous attempt's result leaves the stage and the card at once
       if (show.model && show.model.state) { show.model.state.traced = 0; show.model.state.spot = 0; }
       show.landWanted = null;
       panels.refresh(t);
-      if (prev !== null || id !== null) {
+      renderTabs();
+      if ((caseChanged && (prev !== null || ck !== null)) || pinChanged) {
+        show.attempt = null;
         curtain(function () { applyModel(true); });
-        renderTabs();
         return;
       }
     }
     applyModel(force);
   }
 
+  function rememberBench(m) {
+    if (!m || m.owner === HOME || !m.versionId) return;
+    show.benches = show.benches.filter(function (b) { return !(b.caseKey === m.owner && b.versionId === m.versionId); });
+    show.benches.push({ caseKey: m.owner, versionId: m.versionId, model: m });
+    if (show.benches.length > 8) show.benches.shift();
+  }
+
   function applyModel() {
-    var s = featured();
+    var a = featured();
     var m = wantedModel();
     if (m && m !== show.model) {
-      // the same stream getting its own (or newer) geometry keeps the director's plan; a switch starts fresh
-      var keep = show.modelStream === show.streamId && show.model !== null;
-      show.modelStream = show.streamId;
+      // the same case getting its own (or newer) geometry keeps the director's plan; a switch starts fresh
+      var keep = show.modelCase === show.caseKey && show.model !== null;
+      show.modelCase = show.caseKey;
       show.model = m;
       stage.setModel(m);
       camDir.setModel(m, { keepShot: keep });
-      if (m.owner === HOME && !s) camDir.mode = 'idle';
+      rememberBench(m);
+      if (m.owner === HOME && !a) camDir.mode = 'idle';
       evict();
     }
     holdStage();
     if (!show.model) return;
-    if (s && show.attempt !== s.attempt && show.model.owner === s.id) {
-      // a new attempt on air (or a switch to this stream): direct it from its state, located on its own bench only
-      // (while another Project's bench stands in, the stage is held dark and the attempt waits for its geometry)
-      show.attempt = s.attempt;
+    if (a && show.attempt !== a.id && show.model.owner === a.caseKey) {
+      // a new attempt on air (or a switch to this case): direct it from its state, located on its case's bench only
+      // (while another case's bench stands in, the stage is held dark and the attempt waits for its geometry)
+      show.attempt = a.id;
       show.revealedFor = null;
-      var freshStart = now() - (s.attemptSeenAt || 0) < 15 && s.status === 'running';
-      var focus = s.changes ? show.model.locate(s.changes.targets, s.changes.ops) : null;
+      var running = a.status === 'running' && a.liveness !== 'lost';
+      var freshStart = now() - (a.attemptSeenAt || 0) < 15 && running;
+      var focus = a.changes ? show.model.locate(a.changes.targets, a.changes.ops) : null;
       show.focusPoint = focus;
       if (focus && freshStart) show.editAt = now();
-      if (s.status === 'running') camDir.onAttempt(focus, freshStart);
-      else if (!isCurrent(s)) camDir.onSettled();
+      if (running) camDir.onAttempt(focus, freshStart);
+      else if (!isCurrent(a)) camDir.onSettled();
     }
-    if (s && resultVisible() && show.revealedFor !== s.id + '#' + s.attempt) {
-      show.revealedFor = s.id + '#' + s.attempt;
-      var freshResult = s.resultAt && now() - s.resultAt < 12;
+    if (a && resultVisible() && show.revealedFor !== a.id) {
+      show.revealedFor = a.id;
+      var freshResult = a.resultAt !== null && !a.landed && now() - a.resultAt < 12;
       camDir.onResult(!freshResult);
     }
-    if (!s && show.model.owner === HOME && camDir.mode !== 'idle' && camDir.mode !== 'settled') camDir.mode = 'idle';
+    if (!a && show.model.owner === HOME && camDir.mode !== 'idle' && camDir.mode !== 'settled') camDir.mode = 'idle';
+  }
+
+  // ================================================================================================ selection
+  // a tab holds its case (AUTO off; the stage follows the case's display attempt); a version-tree pick pins one attempt
+  // (AUTO off; nothing moves it); AUTO hands the choice back to the director. None of them touches a case's current
+  // version
+  function holdCase(ck) {
+    if (!live.cases[ck]) return;
+    show.pinned = null;
+    selector.hold(ck, now());
+    tick(true);
+    renderTabs();
+  }
+  function pinAttempt(key) {
+    var a = live.atts[key];
+    if (!a) return;
+    show.pinned = key;
+    selector.hold(a.caseKey, now());
+    tick(true);
+    renderTabs();
+  }
+  function resumeAuto() {
+    show.pinned = null;
+    selector.resume();
+    renderTabs();
+    tick(true);
   }
 
   // ================================================================================================ tabs
-  // a tab per workstream: seat accent, project, workstream label, attempt, status; grouped by seat, then project
+  // a tab per design case, in the order first seen: status glyph, title, agent chip, its activity or latest result;
+  // beside it the version-tree disclosure
   var tabsNav = $('tabs'), tabsEl = $('tabs-track'), autoEl = $('auto');
-  var tabEls = Object.create(null);
-  function tabOrder() {
-    return live.order.slice().sort(function (a, b) {
-      var x = live.streams[a], y = live.streams[b];
-      return x.seat.order - y.seat.order || live.projects[x.projectName] - live.projects[y.projectName] || x.order - y.order;
+  var tabEls = Object.create(null);         // case key -> {wrap, tab, toggle, ...}
+  function phaseText(a) {
+    var r = a.last, pct = '';
+    if (r && num(r.total) && r.total > 0 && num(r.done) !== null) pct = ' ' + Math.round(clamp(r.done / r.total, 0, 1) * 100) + '%';
+    if (a.liveness === 'late' && !pct) return 'quiet';
+    return (a.phase ? words(a.phase) : 'starting') + pct;
+  }
+  // a case's line: what runs ("v3 · trace 41%", "2 branches running"), else its latest attempt's outcome
+  function caseLine(C) {
+    var run = C.attList.filter(isRunning);
+    if (run.length > 1) return { status: 'running', txt: run.length + ' branches running', st: '' };
+    if (run.length === 1) {
+      var r = run[0];
+      return { status: 'running', txt: (r.versionId || 'a' + r.n) + ' · ' + phaseText(r), st: r.paths > 0 ? compact(r.paths) : '' };
+    }
+    var a = C.attList[C.attList.length - 1];
+    if (!a) return { status: 'running', txt: '', st: '' };
+    var v = a.versionId || 'a' + a.n;
+    if (isCurrent(a)) {
+      var sc = LP.score(a.snapshot.targets);
+      return { status: 'finished', txt: v, st: sc.total ? sc.met + '/' + sc.total : '✓', unmet: !sc.all };
+    }
+    if (a.status === 'finished') return { status: 'finished', txt: v, st: '', pending: true };
+    if (a.status === 'failed') return { status: 'failed', txt: v + ' failed', st: '✕' };
+    if (a.status === 'cancelled') return { status: 'cancelled', txt: v + ' stopped', st: '–' };
+    if (a.status === 'lost' || a.liveness === 'lost') return { status: 'lost', txt: v + ' lost', st: '' };
+    if (a.superseded) return { status: 'lost', txt: v + ' superseded', st: '' };
+    return { status: 'running', txt: v, st: '' };
+  }
+  function newestAgent(C) {
+    for (var i = C.attList.length - 1; i >= 0; i--) if (C.attList[i].agent !== null) return String(C.attList[i].agent);
+    return C.agents[0] || null;
+  }
+  function focusTab(i) {
+    var k = live.caseOrder[(i + live.caseOrder.length) % live.caseOrder.length];
+    if (tabEls[k]) tabEls[k].tab.focus();
+  }
+  function makeTab(ck) {
+    var E = { wrap: el('span', 'tabw'), tab: el('div', 'tab'), glyph: el('span', 'glyph'), who: el('span', 'who'),
+      act: el('span', 'act'), label: el('span', 'label'), st: el('span', 'st'), toggle: el('button', 'vt-toggle') };
+    E.wrap.setAttribute('role', 'presentation');
+    E.tab.setAttribute('role', 'tab');
+    E.tab.tabIndex = 0;
+    E.tab.appendChild(E.glyph);
+    var txt = el('span', 'txt'), sub = el('span', 'sub');
+    sub.appendChild(E.who); sub.appendChild(E.act);
+    txt.appendChild(sub); txt.appendChild(E.label);
+    E.tab.appendChild(txt);
+    E.tab.appendChild(E.st);
+    E.tab.appendChild(el('span', 'rx'));
+    E.tab.addEventListener('click', function () { holdCase(ck); });
+    E.tab.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); holdCase(ck); }
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        focusTab(live.cases[ck].order + (e.key === 'ArrowRight' ? 1 : -1));
+      }
     });
+    E.toggle.type = 'button';
+    E.toggle.setAttribute('aria-expanded', 'false');
+    E.toggle.setAttribute('aria-controls', 'vtree');
+    E.toggle.setAttribute('aria-haspopup', 'dialog');
+    E.toggle.appendChild(el('i'));
+    E.toggle.addEventListener('click', function () { vtree.toggle(ck); });
+    E.wrap.appendChild(E.tab);
+    E.wrap.appendChild(E.toggle);
+    return E;
   }
   function renderTabs() {
-    var ids = tabOrder();
-    var prevSeat = null;
-    ids.forEach(function (id, i) {
-      var s = live.streams[id];
-      var t = tabEls[id];
-      if (!t) {
-        t = tabEls[id] = el('div', 'tab');
-        t.setAttribute('role', 'tab');
-        t.tabIndex = 0;
-        t.appendChild(el('span', 'glyph'));
-        var txt = el('span', 'txt');
-        txt.appendChild(el('span', 'proj'));
-        txt.appendChild(el('span', 'label'));
-        t.appendChild(txt);
-        t.appendChild(el('span', 'att'));
-        t.appendChild(el('span', 'st'));
-        t.appendChild(el('span', 'rx'));
-        var pick = function () { selector.hold(id, now()); autoEl.classList.remove('on'); tick(true); renderTabs(); };
-        t.addEventListener('click', pick);
-        t.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-      }
-      if (tabsEl.children[i] !== t) tabsEl.insertBefore(t, tabsEl.children[i] || null);
-      if (t._accent !== s.accent) { t._accent = s.accent; t.style.setProperty('--accent', s.accent); }
-      if (t._wave !== s.wave) { t._wave = s.wave; t.style.setProperty('--wave', s.wave); }
-      var cls = 'tab ' + (s.status || 'running');
-      if (prevSeat !== null && prevSeat !== s.seat.key) cls += ' grp';
-      prevSeat = s.seat.key;
-      if (id === show.streamId) cls += ' on';
-      if (!selector.auto && id === selector.featured) cls += ' held';
-      var st = '';
-      if (s.status === 'finished') {
-        if (!isCurrent(s)) cls += ' pending';
-        else {
-          var sc = window.LivePanels.score(s.snapshot.targets);
-          st = sc.total ? sc.met + '/' + sc.total : '';
-          if (!sc.all) cls += ' unmet';
-        }
-      } else if (s.status === 'failed') st = '✕';
-      else if (s.status === 'cancelled') st = '–';
-      else if (s.paths > 0) st = compact(s.paths);
-      t.className = cls;
-      t.setAttribute('aria-selected', id === show.streamId ? 'true' : 'false');
-      t.title = s.seat.name + ' · ' + s.projectName + ' · ' + s.label + ' #' + s.attempt;
-      var tx = t.children[1];
-      if (tx.children[0].textContent !== s.projectName) tx.children[0].textContent = s.projectName;
-      if (tx.children[1].textContent !== s.label) tx.children[1].textContent = s.label;
-      t.children[2].textContent = s.attempt > 1 ? '#' + s.attempt : '';
-      t.children[3].textContent = st;
+    live.caseOrder.forEach(function (ck, i) {
+      var C = live.cases[ck];
+      var E = tabEls[ck] || (tabEls[ck] = makeTab(ck));
+      if (tabsEl.children[i] !== E.wrap) tabsEl.insertBefore(E.wrap, tabsEl.children[i] || null);
+      var fa = featured();
+      var lead = fa && fa.caseKey === ck ? fa : autoPick(C);
+      var wave = lead ? lead.wave : NEUTRAL_ACCENT;
+      if (E._accent !== C.color) { E._accent = C.color; E.wrap.style.setProperty('--accent', C.color); }
+      if (E._wave !== wave) { E._wave = wave; E.tab.style.setProperty('--wave', wave); }
+      var line = caseLine(C);
+      var on = ck === show.caseKey;
+      var cls = 'tab ' + line.status + (line.unmet ? ' unmet' : '') + (line.pending ? ' pending' : '');
+      if (on) cls += ' on';
+      if (on && !selector.auto) cls += ' held';
+      if (on && show.pinned && live.atts[show.pinned] && live.atts[show.pinned].caseKey === ck) cls += ' hist';
+      if (E.tab.className !== cls) E.tab.className = cls;
+      E.tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      var agent = newestAgent(C);
+      var agents = C.agents.length ? C.agents.join(', ') : (agent || 'local');
+      var title = C.title + ' · ' + (C.agents.length > 1 ? 'agents: ' : 'agent: ') + agents;
+      if (E.tab.title !== title) E.tab.title = title;
+      if (E.label.textContent !== C.title) E.label.textContent = C.title;
+      var who = agent || '';
+      if (E.who.textContent !== who) { E.who.textContent = who; E.who.title = agents; }
+      if (E.act.textContent !== line.txt) E.act.textContent = line.txt;
+      if (E.st.textContent !== line.st) E.st.textContent = line.st;
+      var lab = 'Version history of ' + C.title;
+      if (E.toggle.getAttribute('aria-label') !== lab) E.toggle.setAttribute('aria-label', lab);
+      var open = vtree.caseKey === ck && vtree.isOpen();
+      E.toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      E.toggle.classList.toggle('open', open);
     });
     autoEl.classList.toggle('on', selector.auto);
+    vtree.render();
     show.tabsDirty = true;
   }
-  autoEl.addEventListener('click', function () { selector.resume(); renderTabs(); tick(true); });
+  autoEl.addEventListener('click', resumeAuto);
+
+  // the version tree of one case: a popover under its tab (LivePanels.VersionTree draws it and handles its keys)
+  var vtree = new LP.VersionTree({
+    live: live, isCurrent: isCurrent, isRunning: isRunning, editSummary: function (ch) { return editText(ch, null); },
+    onAir: function () { return show.attemptKey; }, pinned: function () { return show.pinned; },
+    anchor: function (ck) { return tabEls[ck] ? tabEls[ck].tab : null; },
+    toggle: function (ck) { return tabEls[ck] ? tabEls[ck].toggle : null; },
+    pick: pinAttempt, changed: function () { renderTabs(); }
+  });
 
   // camera direction: directed (the director's shots) or fixed wide (HOME, still); independent of AUTO / pinned.
   // `D` or the button toggles; ?camera=wide starts fixed wide. A drag still turns the camera; it eases back after.
@@ -572,31 +912,34 @@
     show.tabsScrolledAt = now();
     e.preventDefault();
   }, { passive: false });
+  tabsNav.addEventListener('scroll', function () { if (vtree.isOpen()) vtree.place(); });
   function keepTabInView(t) {
     var over = tabsNav.scrollWidth > tabsNav.clientWidth + 1;
     tabsNav.classList.toggle('fl', over && tabsNav.scrollLeft > 2);
     tabsNav.classList.toggle('fr', over && tabsNav.scrollLeft < tabsNav.scrollWidth - tabsNav.clientWidth - 2);
-    if (!over || t - (show.tabsScrolledAt || -99) < 6) return;
-    var tab = tabEls[show.streamId];
-    if (!tab) return;
-    var l = tab.offsetLeft, r = l + tab.offsetWidth, pad = 48;
+    if (!over || t - (show.tabsScrolledAt || -99) < 6 || vtree.isOpen()) return;
+    var E = tabEls[show.caseKey];
+    if (!E) return;
+    var l = E.wrap.offsetLeft, r = l + E.wrap.offsetWidth, pad = 48;
     var want = tabsNav.scrollLeft;
     if (l - pad < want) want = Math.max(0, l - pad);
     else if (r + pad > want + tabsNav.clientWidth) want = r + pad - tabsNav.clientWidth;
     if (Math.abs(want - tabsNav.scrollLeft) > 1) tabsNav.scrollLeft = approach(tabsNav.scrollLeft, want, 6, 1 / 30);
   }
-  function tabPoint(id) {
-    var t = tabEls[id];
-    if (!t) return null;
-    var r = panels.box(t), nav = panels.box(tabsNav);
+  function tabPoint(ck) {
+    var E = tabEls[ck];
+    if (!E) return null;
+    var r = panels.box(E.tab), nav = panels.box(tabsNav);
     var cx = clamp(r.left + r.width / 2, nav.left + 8, nav.right - 8);
     return { x: cx, y: r.bottom - 1 };
   }
 
   // ================================================================================================ panels + flows
-  var panels = new window.LivePanels.Panels({
-    live: live, seats: seatList, isCurrent: isCurrent, featuredId: function () { return show.streamId; },
-    U: { fmtValue: fmtValue, words: words, wavelengthRGB: wavelengthRGB }
+  var panels = new LP.Panels({
+    live: live, seats: function () { return visibleCases().map(function (C) { return C.seat; }); },
+    isCurrent: isCurrent, isRunning: isRunning, featuredId: function () { return show.attemptKey; },
+    pinned: function () { return show.pinned; }, caseOf: caseOf, vtag: vtag, prior: priorResult, trail: trailOf,
+    newestResult: newestResult, newestAgent: newestAgent, U: { fmtValue: fmtValue, words: words, wavelengthRGB: wavelengthRGB }
   });
   var flows = new window.LiveFlows.Flows($('flows')), FS = window.LiveFlows.styles;
 
@@ -636,20 +979,20 @@
     }
     return { lens: lens, image: image, source: null, focus: show.focusPoint ? show.focusPoint.point : null };
   }
-  // the featured stream's work point on screen: the edited element while its attempt computes, else the lens
-  function workPoint(s) {
+  // the featured attempt's work point on screen: the edited element while it computes, else the lens
+  function workPoint(a) {
     var m = show.model;
-    if (!m || m.owner !== s.id) return null;
-    var a = anchors();
-    if (!a) return null;
-    var p = toScreen(s.status === 'running' && a.focus ? a.focus : a.lens);
+    if (!m || m.owner !== a.caseKey) return null;
+    var an = anchors();
+    if (!an) return null;
+    var p = toScreen(a.status === 'running' && an.focus ? an.focus : an.lens);
     return p && p.visible !== false ? p : null;
   }
-  function imagePoint(s) {
+  function imagePoint(a) {
     var m = show.model;
-    if (!m || m.owner !== s.id) return null;
-    var a = anchors();
-    var p = a && toScreen(a.image);
+    if (!m || m.owner !== a.caseKey) return null;
+    var an = anchors();
+    var p = an && toScreen(an.image);
     return p && p.visible !== false ? p : null;
   }
 
@@ -672,31 +1015,33 @@
     show.safeKey = key;
     if (typeof camDir.setSafeRect === 'function') camDir.setSafeRect(r);
   }
-  window.addEventListener('resize', function () { show.feat = null; setTimeout(function () { pushSafeRect(true); }, 60); });
+  window.addEventListener('resize', function () {
+    show.feat = null;
+    setTimeout(function () { pushSafeRect(true); if (vtree.isOpen()) vtree.place(); }, 60);
+  });
 
-  // the result of a stream lands in the results column: a flight of its light from where it is (the image plane of
-  // the bench on screen, else its tab), then a faint return strand to its seat, where the result unfurls
-  function landResult(s, from) {
-    var attempt = s.attempt;
-    if (!isCurrent(s) || s.landed === attempt || s.landing === attempt) return;
-    s.landing = attempt;
-    var key = 'R:' + s.id + '#' + attempt;
-    var cols = s.rgbs && s.rgbs.length ? s.rgbs : [s.accent];
-    var ok = function () { return s.attempt === attempt && isCurrent(s); };
+  // an attempt's result lands in the results column: a flight of its light from where it is (the image plane of the
+  // bench on screen, else its case's tab), then a faint return strand to its seat, where the result unfurls
+  function landResult(a, from) {
+    if (!isCurrent(a) || a.landed || a.landing) return;
+    a.landing = true;
+    var cols = a.rgbs && a.rgbs.length ? a.rgbs : [a.accent];
+    var ok = function () { return isCurrent(a); };
     // the handoff: a lance of the result's own light (its wavelengths) leads a dense burst from the image plane to the
     // card, which ignites on arrival; then the seat's colour runs back to the seat, where it lands with a smaller flare
-    flows.flight(key, function () { return ok() ? from() : null; }, function () { return ok() ? panels.resultAnchor(s) : null; },
-      Object.assign(FS.result(s.wave || s.accent, cols), {
+    flows.flight('R:' + a.id, function () { return ok() ? from() : null; }, function () { return ok() ? panels.resultAnchor(a) : null; },
+      Object.assign(FS.result(a.wave || a.accent, cols), {
         onArrive: function () {
+          a.landing = false;
           if (!ok()) return;
-          s.landed = attempt; s.landedAt = now();
-          flows.flight('B:' + s.id + '#' + attempt, function () { return ok() ? panels.resultAnchor(s) : null; },
-            function () { return ok() ? seatHub(s.seat) || panels.runAnchor(s) : null; }, Object.assign(FS.ret(s.accent), {
+          a.landed = true; a.landedAt = now();
+          flows.flight('B:' + a.id, function () { return ok() ? panels.resultAnchor(a) : null; },
+            function () { return ok() && a.seat ? seatHub(a.seat) || panels.runAnchor(a) : null; }, Object.assign(FS.ret(a.accent), {
               onArrive: function () {
-                if (!ok()) return;
-                flows.ring('H:' + s.seat.key);
-                var sc = window.LivePanels.score(s.snapshot.targets);
-                panels.action(s, 'result', sc.total ? sc.met + '/' + sc.total + ' met' : words(s.snapshot.execution_outcome || 'done').toLowerCase(),
+                if (!ok() || !a.seat) return;
+                flows.ring('H:' + a.caseKey);
+                var sc = LP.score(a.snapshot.targets);
+                panels.action(a, 'result', sc.total ? sc.met + '/' + sc.total + ' met' : words(a.snapshot.execution_outcome || 'done').toLowerCase(),
                   sc.all ? 'met' : 'unmet');
               }
             }));
@@ -707,24 +1052,24 @@
   function returnHome(reason) {
     // an in-place reveal hands its result over when its light is done; a camera toggle hands nothing over
     if (reason === 'reveal' || reason === 'toggle') return;
-    var s = featured();
-    if (!s || !isCurrent(s) || s.landed === s.attempt) return;
-    show.landWanted = { id: s.id, attempt: s.attempt, at: now() };
+    var a = featured();
+    if (!a || !isCurrent(a) || a.landed) return;
+    show.landWanted = { key: a.id, at: now() };
   }
   function launchLanding(t, k) {
     var w = show.landWanted;
     if (!w) return;
-    var s = live.streams[w.id];
-    if (!s || s.attempt !== w.attempt || w.id !== show.streamId) { show.landWanted = null; return; }
+    var a = live.atts[w.key];
+    if (!a || w.key !== show.attemptKey) { show.landWanted = null; return; }
     if (k > 0.3 && t - w.at < 7) return;
     show.landWanted = null;
-    landResult(s, function () { return imagePoint(s) || tabPoint(s.id); });
+    landResult(a, function () { return imagePoint(a) || tabPoint(a.caseKey); });
   }
   camDir.onReturnHome = returnHome;
 
   // ================================================================================================ action text
-  // a short human line for the edit of an attempt (the edit record's ops), with deltas against the geometry the
-  // page saw before the edit (this stream's previous model or the home scene) when it has the number
+  // a short human line for the edit of an attempt (the edit record's ops), with deltas against the parent version's
+  // bench when the page has it (else without numbers)
   function editText(changes, before) {
     if (!changes || !changes.ops) return '';
     var out = [], seen = {};
@@ -750,51 +1095,60 @@
         } else txt = name + ' ' + words(field) + ' → ' + op.value;
       } else if (op.op === 'transform') {
         txt = (op.selector && op.selector.ids ? op.selector.ids.join(', ') : 'selection') + ' moved';
-      } else {
-        txt = words(op.op.replace(/^set_/, '')) + (op.instance_id || op.target_id || op.model_id ? ' ' + (op.instance_id || op.target_id || op.model_id) : '');
+      } else if (op.op) {
+        txt = words(String(op.op).replace(/^set_/, '')) + (op.instance_id || op.target_id || op.model_id ? ' ' + (op.instance_id || op.target_id || op.model_id) : '');
       }
       if (txt && !seen[txt]) { seen[txt] = true; out.push(txt); }
     });
     return out.slice(0, 2).join(' · ') + (out.length > 2 ? ' · +' + (out.length - 2) : '');
   }
-  // the geometry an edit is measured against: this stream's own earlier bench only (never another Project's)
-  function beforeModel(s) {
-    var prev = show.prevModelFor[s.id + '#' + (s.attempt - 1)];
-    if (prev) return prev;
+  // the geometry an edit is measured against: the parent version's bench (cached or recently on stage), never
+  // another version's and never another case's
+  function beforeModel(a) {
+    var C = caseOf(a), v = C && a.versionId ? C.versions[a.versionId] : null;
+    var parent = v && typeof v.parent === 'string' ? v.parent : null;
+    if (!parent) return null;
     var own = null;
     Object.keys(models).forEach(function (k) {
       var m = models[k].model;
-      if (m.owner === s.id && (!s.snapshot || m.snapshotId !== s.snapshot.snapshot_id) && (!own || models[k].used > own.used)) own = models[k];
+      if (m.owner === a.caseKey && m.versionId === parent && (!own || models[k].used > own.used)) own = models[k];
     });
-    return own ? own.model : null;
+    if (own) return own.model;
+    for (var i = show.benches.length - 1; i >= 0; i--) {
+      var b = show.benches[i];
+      if (b.caseKey === a.caseKey && b.versionId === parent) return b.model;
+    }
+    return null;
   }
-  function shortName(s) {
-    var p = String(s.projectName || '');
+  function shortName(a) {
+    var p = titleOf(a);
     var first = p.split(/\s+/)[0];
     var proj = p.length <= 10 ? p : (first.length <= 14 ? first : p.slice(0, 13) + '…');
-    return proj + ' ' + s.label;
+    return proj + ' ' + vtag(a);
   }
 
   // ================================================================================================ featured tag
-  // the featured stream's caption in the close-up (the pass-1 corner tag); in HOME the panels carry it
+  // the featured attempt's caption in the close-up (the pass-1 corner tag); in HOME the panels carry it
   var tagEl = $('tag'), tagK = $('tag-k'), tagV = $('tag-v'), tagN = $('tag-n'), beatEl = $('beat');
   function updateTag(t) {
-    var s = featured();
-    if (!s) { tagEl.classList.remove('show'); return; }
-    tagEl.style.setProperty('--accent', s.accent);
-    var k = s.seat.name + '  ·  ' + s.projectName + '  ·  ' + s.label + (s.attempt > 1 ? '  ·  #' + s.attempt : '');
+    var a = featured();
+    if (!a || !a.seat) { tagEl.classList.remove('show'); return; }
+    tagEl.style.setProperty('--accent', a.accent);
+    var who = a.agent !== null ? String(a.agent) : 'local';
+    var k = who + '  ·  ' + titleOf(a) + '  ·  ' + vtag(a) + (show.pinned === a.id ? '  ·  history' : '');
     var v = '', n = '', edit = false;
-    if (s.changes && (camDir.mode === 'edit' || (s.status === 'running' && t - (s.attemptSeenAt || 0) < 14))) {
-      // measured once, when the attempt started (later this stream's cache also holds the edited bench)
-      v = s.editFor === s.attempt ? s.editTxt : editText(s.changes, show.prevModelFor[s.id + '#' + (s.attempt - 1)] || null);
+    if (a.changes && (camDir.mode === 'edit' || (a.status === 'running' && t - (a.attemptSeenAt || 0) < 14))) {
+      // measured once, when the attempt started (against its parent version's bench)
+      v = a.editTxt !== undefined ? a.editTxt : editText(a.changes, beforeModel(a));
       edit = !!v;
     }
     if (!v) {
-      if (s.status === 'running') v = s.phase ? words(s.phase) : 'starting';
-      else if (s.status === 'finished') v = isCurrent(s) ? (s.snapshot.execution_outcome ? words(s.snapshot.execution_outcome).toLowerCase() : 'done') : 'finishing';
-      else v = s.status;
+      if (isRunning(a)) v = a.phase ? words(a.phase) : 'starting';
+      else if (a.status === 'finished') v = isCurrent(a) ? (a.snapshot.execution_outcome ? words(a.snapshot.execution_outcome).toLowerCase() : 'done') : 'finishing';
+      else if (a.superseded) v = 'superseded';
+      else v = a.status;
     }
-    if (s.paths > 0) n = s.paths.toLocaleString('en-US') + ' paths';
+    if (a.paths > 0) n = a.paths.toLocaleString('en-US') + ' paths';
     var key = k + '|' + v + '|' + n + '|' + edit;
     if (key !== show.lastTag) {
       show.lastTag = key;
@@ -808,7 +1162,7 @@
     if (show.k > 0.05) {
       var bars = beatEl.children, act = show.activity;
       for (var i = 0; i < bars.length; i++) {
-        var h = s.status === 'running' ? 3 + act * 10 * (0.5 + 0.5 * Math.abs(Math.sin(t * (5 + i * 1.7) + i))) : 3;
+        var h = a.status === 'running' ? 3 + act * 10 * (0.5 + 0.5 * Math.abs(Math.sin(t * (5 + i * 1.7) + i))) : 3;
         bars[i].style.height = h.toFixed(1) + 'px';
       }
     }
@@ -820,32 +1174,30 @@
     if (kind === 'tabs') { renderTabs(); return; }
     if (kind === 'conn') { $('onair').classList.toggle('lost', !live.connected); return; }
     if (kind === 'start') {
-      // keep the model this stream showed in its previous attempt for edit deltas
-      if (show.model && show.model.owner === data.id) {
-        // only the stream's previous attempt is ever read: drop its older ones (each holds a whole bench)
-        for (var pk in show.prevModelFor) if (pk.indexOf(data.id + '#') === 0) delete show.prevModelFor[pk];
-        show.prevModelFor[data.id + '#' + (data.attempt - 1)] = show.model;
-      }
-      var s0 = data;
-      var verb = s0.changes && s0.changes.ops && s0.changes.ops.length ? 'edit' : 'run';
-      selector.event('start', data.id, t, data.attempt, verb === 'edit');
-      var txt = verb === 'edit' ? editText(s0.changes, beforeModel(s0)) : '';
-      s0.editTxt = txt; s0.editFor = s0.attempt;
-      panels.action(s0, verb, txt || shortName(s0), verb);
-      panels.tick(s0, 'dispatch', t);
+      var a0 = data;
+      if (!a0.seat) return;
+      var verb = a0.changes && a0.changes.ops && a0.changes.ops.length ? 'edit' : 'run';
+      // pending events carry their durable times (a start read from the state started when it started)
+      selector.event('start', a0.caseKey, Math.min(a0.attemptSeenAt === null ? t : a0.attemptSeenAt, t), a0.id, verb === 'edit');
+      // the case on air shows its new attempt at the next calm moment (AUTO only: a pinned attempt stays)
+      if (a0.caseKey === show.caseKey && !show.pinned) show.wantAtt[a0.caseKey] = { key: a0.id, at: t };
+      var txt = verb === 'edit' ? editText(a0.changes, beforeModel(a0)) : '';
+      a0.editTxt = txt;
+      panels.action(a0, verb, txt || shortName(a0), verb);
+      panels.tick(a0, 'dispatch', t);
       // an event of the rate only when seen live (a start the page reads from the state on a resync was not)
-      if (!live.resyncing) panels.event(s0, 'dispatch', t);
-      s0.pend += 6;
-      flows.cancel('R:' + s0.id + '#'); flows.cancel('B:' + s0.id + '#');
-      dispatchImpulse(s0, verb);
+      if (!live.resyncing) panels.event(a0, 'dispatch', t);
+      a0.pend += 6;
+      dispatchImpulse(a0, verb);
       tick(true);
       return;
     }
     if (kind === 'progress') {
       var s = data.s;
+      if (!s.seat) return;
       panels.record(s, t);
       panels.event(s, 'progress', t);
-      if (s.id === show.streamId) {
+      if (s.id === show.attemptKey) {
         stage.addPulse();
         if (show.model) show.model.spawnComets(data.phaseChanged ? 8 : 2 + Math.round(show.activity * 2));
         camDir.onBeat();
@@ -855,103 +1207,102 @@
       return;
     }
     if (kind === 'result') {
-      selector.event('result', data.id, t, data.attempt);
-      panels.tick(data, 'result', t, window.LivePanels.score(data.snapshot.targets).all);
-      // a background stream's result flies from its tab now; the featured one waits for the return to HOME
-      if (data.id !== show.streamId) landResult(data, function () { return tabPoint(data.id); });
+      if (!data.seat) return;
+      selector.event('result', data.caseKey, Math.min(data.endedAt === null ? t : data.endedAt, t), data.id);
+      panels.tick(data, 'result', t, LP.score(data.snapshot.targets).all);
+      // a background attempt's result flies from its tab now; the featured one waits for the return to HOME
+      if (data.id !== show.attemptKey) landResult(data, function () { return tabPoint(data.caseKey); });
       tick(true);
       return;
     }
     if (kind === 'end') {
+      if (!data.seat) return;
       panels.event(data, 'end', t);
       if (data.status === 'failed' || data.status === 'cancelled') panels.action(data, data.status === 'failed' ? 'fail' : 'stop', shortName(data), 'bad');
       tick(true);
       return;
     }
-    if (kind === 'snapshot' || kind === 'home' || kind === 'resync') tick(true);
+    if (kind === 'lost') {
+      if (data.seat) panels.action(data, 'lost', shortName(data), 'bad');
+      tick(true);
+      return;
+    }
+    if (kind === 'snapshot' || kind === 'home' || kind === 'resync' || kind === 'case') tick(true);
   });
   live.listeners.push(function (kind) {
-    if (kind === 'start' || kind === 'end' || kind === 'snapshot' || kind === 'resync') panels.refresh(now());
+    if (kind === 'start' || kind === 'end' || kind === 'snapshot' || kind === 'resync' || kind === 'lost') panels.refresh(now());
   });
-  // the deck's command list: what was dispatched before this page connected (each stream's current attempt)
+  // the deck's command list: what was dispatched before this page connected (every attempt in the state)
   live.listeners.push(function (kind) { if (kind === 'resync') panels.backfill(now()); });
 
-  // the flows of this frame. Every seat has a hub just right of its column, where its workstreams fan out: a short
-  // feeder from each running row to the hub, then a bundle from the hub to the work (the featured stream: the part of
-  // the bench it works on; the others: their tabs). Highlights run on the bundles at the Engine progress rate (a steady
-  // trickle) plus a burst per record; the motes under it all quicken with the work on air and keep off the bench.
+  // the flows of this frame. Every seat (a case) has a hub just right of its column, where its attempts fan out: a
+  // short feeder from each running row to the hub, then a bundle from the hub to the work (the featured attempt: the
+  // part of the bench it works on; the others: their case's tab). Highlights run on the bundles at the Engine progress
+  // rate (a steady trickle) plus a burst per record; the motes under it all quicken with the work on air and keep off
+  // the bench. Keys: H:<case key>, F:/L:/T:/I:/R:/B:<attempt key>
   function seatHub(seat) {
     var head = panels.seatAnchor(seat);
     if (!head) return null;
     var lo = head.y, hi = head.y, x = head.x;
-    live.order.forEach(function (id) {
-      var s = live.streams[id];
-      if (s.seat !== seat) return;
-      var a = panels.runAnchor(s);
-      if (a) { lo = Math.min(lo, a.y); hi = Math.max(hi, a.y); x = a.x; }
+    var C = live.cases[seat.key];
+    (C ? C.attList : []).forEach(function (a) {
+      var an = panels.rowAnchor(a);
+      if (an) { lo = Math.min(lo, an.y); hi = Math.max(hi, an.y); x = an.x; }
     });
     return { x: x + 18 * flows.S, y: (lo + hi) / 2 };
   }
-  // where a stream's work is on screen: the featured stream's bench part, else its tab
-  function workTarget(s) {
-    var p = s.id === show.streamId ? workPoint(s) : null;
+  // where an attempt's work is on screen: the featured attempt's bench part, else its case's tab
+  function workTarget(a) {
+    var p = a.id === show.attemptKey ? workPoint(a) : null;
     if (p) return { x: p.x, y: p.y, inn: [1, 0] };
-    p = tabPoint(s.id);
+    p = tabPoint(a.caseKey);
     return p ? { x: p.x, y: p.y, inn: [0, -1] } : null;
   }
   // a command dispatched by a seat: a bolt from its hub to the work it starts
-  function dispatchImpulse(s, verb) {
-    var attempt = s.attempt;
-    s.pend = 0;   // the attempt's first light follows the bolt (onArrive), not ahead of it
-    flows.impulse('I:' + s.id + '#' + attempt, function () { return seatHub(s.seat); },
-      function () { return s.attempt === attempt ? workTarget(s) : null; }, Object.assign(FS.dispatch(s.accent, verb === 'edit'), {
-        hub: 'H:' + s.seat.key, onArrive: function () { if (s.attempt === attempt) s.pend += 5; }
+  function dispatchImpulse(a, verb) {
+    a.pend = 0;   // the attempt's first light follows the bolt (onArrive), not ahead of it
+    flows.impulse('I:' + a.id, function () { return a.seat ? seatHub(a.seat) : null; },
+      function () { return isRunning(a) ? workTarget(a) : null; }, Object.assign(FS.dispatch(a.accent, verb === 'edit'), {
+        hub: 'H:' + a.caseKey, onArrive: function () { a.pend += 5; }
       }));
   }
   var flowsAt = 0, seatsCol = $('seats'), resultsCol = $('results'), deckEl = $('status');
   function declareFlows(t, k) {
-    var fid = show.streamId, S = flows.S, fdt = clamp(t - flowsAt, 0, 0.1);
+    var fid = show.attemptKey, S = flows.S, fdt = clamp(t - flowsAt, 0, 0.1);
     flowsAt = t;
-    var bySeat = Object.create(null), total = 0, tints = [];
-    live.order.forEach(function (id) {
-      var s = live.streams[id];
-      var b = bySeat[s.seat.key] || (bySeat[s.seat.key] = { seat: s.seat, n: 0, rate: 0 });
-      if (s.status === 'running') {
-        var r = recentRate(s, t);
-        b.n++; b.rate += r; total += r;
-      }
-    });
-    seatList().forEach(function (seat) {
-      var b = bySeat[seat.key];
-      if (!b) return;
-      b.hub = seatHub(seat);
-      if (b.hub) flows.hub('H:' + seat.key, b.hub, seat.color, b.n ? 0.35 + 0.65 * clamp(b.rate / 3, 0, 1) : 0, b.n);
-      if (b.n) tints.push(window.LiveFlows.rgbOf(seat.color));
-    });
-    live.order.forEach(function (id) {
-      var s = live.streams[id];
-      var a = panels.runAnchor(s), hub = bySeat[s.seat.key] && bySeat[s.seat.key].hub;
-      if (!a || !hub) return;
-      var key = null, running = s.status === 'running';
-      var rate = running ? recentRate(s, t) : 0, lv = clamp(rate / 2.5, 0, 1);
-      if (running) flows.link('F:' + id + '#' + s.attempt, a, hub, FS.feeder(s.accent));
-      if (id === fid) {
-        var p = workPoint(s);
-        if (p) {
-          key = 'L:' + id + '#' + s.attempt;
-          flows.link(key, hub, p, FS.featured(s.accent, running, lv, show.activity, k, S));
+    var total = 0, tints = [];
+    visibleCases().forEach(function (C) {
+      var n = 0, rate = 0;
+      var act = C.attList.filter(function (a) { return a.status === 'running' || a.id === fid; });
+      act.forEach(function (a) { if (isRunning(a)) { var r = recentRate(a, t); n++; rate += r; total += r; } });
+      var hub = seatHub(C.seat);
+      if (hub) flows.hub('H:' + C.key, hub, C.color, n ? 0.35 + 0.65 * clamp(rate / 3, 0, 1) : 0, n);
+      if (n) tints.push(window.LiveFlows.rgbOf(C.color));
+      if (!hub) return;
+      act.forEach(function (a) {
+        var an = panels.runAnchor(a);
+        if (!an) return;
+        var key = null, running = isRunning(a);
+        var r = running ? recentRate(a, t) : 0, lv = clamp(r / 2.5, 0, 1);
+        if (running) flows.link('F:' + a.id, an, hub, FS.feeder(a.accent));
+        if (a.id === fid) {
+          var p = workPoint(a);
+          if (p) {
+            key = 'L:' + a.id;
+            flows.link(key, hub, p, FS.featured(a.accent, running, lv, show.activity, k, S));
+          }
+        } else if (running) {
+          var tp = tabPoint(C.key);
+          if (tp) {
+            key = 'T:' + a.id;
+            flows.link(key, hub, tp, FS.background(a.accent, lv, k, S));
+          }
         }
-      } else if (running) {
-        var tp = tabPoint(id);
-        if (tp) {
-          key = 'T:' + id + '#' + s.attempt;
-          flows.link(key, hub, tp, FS.background(s.accent, lv, k, S));
-        }
-      }
-      if (key && s.pend > 0) {
-        flows.pulse(key, Math.min(s.pend, id === fid ? 6 : 3), FS.burst(id === fid));
-        s.pend = 0;
-      } else if (!key) s.pend = 0;
+        if (key && a.pend > 0) {
+          flows.pulse(key, Math.min(a.pend, a.id === fid ? 6 : 3), FS.burst(a.id === fid));
+          a.pend = 0;
+        } else if (!key) a.pend = 0;
+      });
     });
     flows.activity = approach(flows.activity, clamp(total / 6, 0, 1), 1.2, fdt);
     flows.tints = tints;
@@ -967,19 +1318,18 @@
 
   // a featured result still waiting to land: the director's return to HOME carries it; failing that, its own clock
   function pendingLanding(t) {
-    var s = featured();
-    if (s && isCurrent(s) && s.landed !== s.attempt && s.landing !== s.attempt) {
+    var a = featured();
+    if (a && isCurrent(a) && !a.landed && !a.landing) {
       var mode = camDir.mode;
       if (!hasLayoutApi && show.prevMode === 'reveal-hold' && mode === 'settled') returnHome();
-      else if (t - (s.resultAt || t) > 32 && !show.landWanted) returnHome();
+      else if (t - (a.resultAt || t) > 32 && !show.landWanted) returnHome();
     }
     show.prevMode = camDir.mode;
-    // a result that lands while another stream is on air (e.g. after a switch away) flies from its tab
-    live.order.forEach(function (id) {
-      var x = live.streams[id];
-      if (id !== show.streamId && isCurrent(x) && x.landed !== x.attempt && x.landing !== x.attempt) {
-        landResult(x, function () { return tabPoint(x.id); });
-      }
+    // a result that lands while another attempt is on air (e.g. after a switch away) flies from its tab
+    visibleCases().forEach(function (C) {
+      C.attList.forEach(function (x) {
+        if (x.id !== show.attemptKey && isCurrent(x) && !x.landed && !x.landing) landResult(x, function () { return tabPoint(x.caseKey); });
+      });
     });
   }
 
@@ -1048,13 +1398,13 @@
     if (t - ticker > 0.5) { ticker = t; tick(false); }
     // this frame's layout reads first (the panels, the tabs), then the writes
     var tabList = [tabsNav];
-    for (var tid in tabEls) tabList.push(tabEls[tid]);
+    for (var tid in tabEls) tabList.push(tabEls[tid].tab);
     panels.beginFrame(tabList);
     keepTabInView(t);
     if (t - safeAt > 1) { safeAt = t; pushSafeRect(false); hasLayoutApi = typeof camDir.layoutK === 'number'; }
-    var s = featured();
+    var a = featured();
     // rhythm: progress records drive activity (pulse rate and brightness), never a percentage
-    var rate = s && s.status === 'running' ? recentRate(s, t) : 0;
+    var rate = a && a.status === 'running' ? recentRate(a, t) : 0;
     show.activity = approach(show.activity, clamp(rate / 2.2, 0, 1), 1.5, dt);
     stage.U.uActivity.value = show.activity;
     // camera
@@ -1084,19 +1434,20 @@
     // light
     var m = show.model;
     if (m) {
-      m.setLight(s ? s.rgbs : null);
+      m.setLight(a ? a.rgbs : null);
       var st = m.state, res = resultVisible();
       var head = res ? (camDir.revealHead === null ? 0 : camDir.revealHead) : 0;
       st.head = head;
       st.traced = res ? approach(st.traced, 1, 4, dt) : 0;           // never fades out slowly: off at once
-      var schemTarget = res ? clamp(1 - head * 1.1, 0, 1) : (s ? (s.status === 'running' ? 1 : 0.55) : 0.6);
+      var running = !!a && a.status === 'running';
+      var schemTarget = res ? clamp(1 - head * 1.1, 0, 1) : (a ? (running ? 1 : 0.55) : 0.6);
       st.schem = approach(st.schem, schemTarget, res ? 6 : 1.2, dt);
       var spotWas = st.spot;
       st.spot = res && head >= 1 ? approach(st.spot, 1, 2.5, dt) : 0;
       if (spotWas === 0 && st.spot > 0) st.burst = 1;
       st.burst = Math.max(0, st.burst - dt * 0.7);
-      st.hint = approach(st.hint, res ? 0 : (s && s.status === 'running' ? 0.35 + 0.65 * show.activity : 0.25), 1.5, dt);
-      st.srcLevel = approach(st.srcLevel, res ? 1 : (s && s.status === 'running' ? 0.55 + 0.45 * show.activity : 0.35), 2, dt);
+      st.hint = approach(st.hint, res ? 0 : (running ? 0.35 + 0.65 * show.activity : 0.25), 1.5, dt);
+      st.srcLevel = approach(st.srcLevel, res ? 1 : (running ? 0.55 + 0.45 * show.activity : 0.35), 2, dt);
       // a slow sweep of light across the glass every few seconds, and one on every phase change
       var f = m.frame;
       if (t >= show.sweepAt) { show.sweepT = t; show.sweepAt = t + 6.5 + Math.random() * 3 - show.activity * 2; }
@@ -1104,7 +1455,7 @@
       stage.U.uSweep.value = su >= 0 && su <= 1 ? f.axStart - f.length * 0.1 + su * f.length * 1.25 : -1e7;
       // the edited element glows while its attempt computes
       var fp = show.focusPoint;
-      var wantFocus = fp && s && s.status === 'running' ? (camDir.mode === 'edit' ? 1 : 0.35) : 0;
+      var wantFocus = fp && running ? (camDir.mode === 'edit' ? 1 : 0.35) : 0;
       if (fp) { stage.U.uFocusP.value.copy(fp.point); stage.U.uFocusR.value = Math.max(fp.radius * 0.7, f.radius * 0.5); }
       stage.U.uFocus.value = approach(stage.U.uFocus.value, wantFocus, 1.5, dt);
       if (!fp) stage.U.uFocusR.value = f.radius;
@@ -1122,23 +1473,25 @@
   }
   // a background tab's receiver brightens as its records arrive (after their comets' flight)
   function tabGlow(t) {
-    live.order.forEach(function (id) {
-      var s = live.streams[id], tb = tabEls[id];
-      if (!tb) return;
-      var since = t - (s.hitAt || -9) - 1.3;
-      var g = id !== show.streamId && s.status === 'running' && since > 0 ? clamp(1 - since / 0.6, 0, 1) : 0;
-      if (Math.abs((tb._glow || 0) - g) > 0.03) { tb._glow = g; tb.style.setProperty('--hit', g.toFixed(2)); }
+    visibleCases().forEach(function (C) {
+      var E = tabEls[C.key];
+      if (!E) return;
+      var hit = -9, running = false;
+      C.attList.forEach(function (a) { if (a.status === 'running') { running = true; hit = Math.max(hit, a.hitAt || -9); } });
+      var since = t - hit - 1.3;
+      var g = C.key !== show.caseKey && running && since > 0 ? clamp(1 - since / 0.6, 0, 1) : 0;
+      if (Math.abs((E._glow || 0) - g) > 0.03) { E._glow = g; E.tab.style.setProperty('--hit', g.toFixed(2)); }
     });
   }
-  function recentRate(s, t) {
+  function recentRate(a, t) {
     var n = 0;
-    for (var i = s.recTimes.length - 1; i >= 0 && t - s.recTimes[i] < 2.5; i--) n++;
+    for (var i = a.recTimes.length - 1; i >= 0 && t - a.recTimes[i] < 2.5; i--) n++;
     return n / 2.5;
   }
   // adaptive quality: drop the pixel ratio when frames are slow, recover when fast
   function adapt(t) {
     if (frameTimes.length < 60) return;
-    var avg = frameTimes.reduce(function (a, b) { return a + b; }, 0) / frameTimes.length;
+    var avg = frameTimes.reduce(function (x, y) { return x + y; }, 0) / frameTimes.length;
     frameTimes = [];
     show.frameMs = avg * 1000;
     if (fixedQuality || t - qualityAt < 4) return;
@@ -1150,23 +1503,33 @@
   });
 
   // ================================================================================================ keys
+  // A: the audit page of what is on air; D: camera direction; F: full screen; Escape: back to AUTO. Ignored while focus
+  // is in the version tree (its own keys)
   document.addEventListener('keydown', function (e) {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    if (vtree.contains(document.activeElement)) return;
     if (e.key === 'a' || e.key === 'A') {
-      var id = show.streamId;
+      var id = show.attemptKey;
       location.assign(id ? '/audit?stream=' + encodeURIComponent(id) : '/audit');
     } else if (e.key === 'd' || e.key === 'D') {
       if (!e.repeat) setDirected(!camDir.directed);
     } else if (e.key === 'f' || e.key === 'F') {
       if (document.fullscreenElement) document.exitFullscreen();
       else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});
+    } else if (e.key === 'Escape' && !vtree.isOpen() && !selector.auto) {
+      resumeAuto();
     }
   });
 
   window.__live = {
-    live: live, show: show, director: camDir, selector: selector, stage: stage, panels: panels, flows: flows,
+    live: live, show: show, director: camDir, selector: selector, stage: stage, panels: panels, flows: flows, vtree: vtree,
     layoutK: function () { return show.k; }, safeRect: function () { return show.safe; },
-    camera: function () { return camDir.directed ? 'directed' : 'wide'; }, setCamera: function (mode) { setDirected(mode !== 'wide'); }
+    camera: function () { return camDir.directed ? 'directed' : 'wide'; }, setCamera: function (mode) { setDirected(mode !== 'wide'); },
+    // for tests and tools: the page and server clocks, the selection, a director tick now
+    now: now, serverNow: serverNow, pin: pinAttempt, hold: holdCase, auto: resumeAuto, tick: function () { tick(true); },
+    advance: function (s) { clockAhead += Math.max(0, +s || 0); tick(true); return now(); },
+    isRunning: isRunning, isCurrent: isCurrent, cases: selectorCases,
+    autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; }
   };
   pushSafeRect(true);
   connect();
