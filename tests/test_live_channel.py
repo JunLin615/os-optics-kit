@@ -317,6 +317,9 @@ class LiveRunTests(unittest.TestCase):
                 ([str(project), "--out-dir", str(tmp / "run"), "--case", "a", "--stream-id", "b"], "USAGE"),
                 ([str(project), "--out-dir", str(tmp / "run"), "--version", "V1"], "VERSION_ID_INVALID"),
                 ([str(project), "--out-dir", str(tmp / "run"), "--parent", "../v1"], "VERSION_ID_INVALID"),
+                # <id>.project.json is the Project copy of version <id>: no version id ends in .project
+                ([str(project), "--out-dir", str(tmp / "run"), "--version", "v1.project"], "VERSION_ID_INVALID"),
+                ([str(project), "--out-dir", str(tmp / "run"), "--parent", "v1.project"], "VERSION_ID_INVALID"),
                 ([str(project), "--out-dir", str(tmp / "run"), "--root", "--parent", "v1"], "USAGE"),
                 ([str(project), "--out-dir", str(tmp / "run"), "--root", "--parent-project", str(project)], "USAGE"),
                 ([str(project), "--out-dir", str(tmp / "run"), "--parent-project", str(tmp / "nope.json")],
@@ -393,6 +396,7 @@ class LiveRunTests(unittest.TestCase):
             self.assertIsNone(attempt["changes"])
             self.assertNotEqual(attempt["pid"], attempt["wrapper_pid"])  # the Engine child and the live run
             self.assertEqual(attempt["host"], socket.gethostname())
+            self.assertEqual(attempt["process_namespace"], registry.process_namespace())
             self.assertIsInstance(attempt["started_t"], float)
             lines = [json.loads(x) for x in (folder / "attempts" / "events-1.jsonl").read_text(
                 encoding="utf-8").splitlines()]
@@ -465,6 +469,32 @@ class LiveRunTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(json.loads(out.getvalue())["status"], "FAIL")
             self.assertTrue((channel / "designs" / "bench" / "attempts" / "end-1.json").is_file())
+
+    def test_a_claimed_attempt_beats_and_ends_when_its_events_file_fails(self):
+        """The attempt was claimed but its events file cannot be opened: the live line names the attempt, and it
+        beats (so it is not judged lost while the run goes on) and ends like any other."""
+        real_open = open
+
+        def refuse_events(file, *args, **kwargs):
+            if Path(file).name.startswith("events-"):
+                raise OSError(24, "Too many open files")
+            return real_open(file, *args, **kwargs)
+
+        with TempDir() as tmp:
+            project, channel = _project(tmp), tmp / "channel"
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.dict(os.environ, self._env(tmp, "ok")), \
+                    mock.patch("os_optics_kit.live.capture.require_engine"), \
+                    mock.patch("os_optics_kit.live.registry.open", side_effect=refuse_events, create=True):
+                code = capture.run_stream(project, tmp / "run", channel=channel, case="bench", stdout=out,
+                                          stderr=err)
+            self.assertEqual(code, 1)
+            lines = [json.loads(line) for line in err.getvalue().splitlines() if line.startswith("{")]
+            self.assertEqual(lines[0]["warning"]["code"], "LIVE_CHANNEL_UNWRITABLE")
+            self.assertEqual(next(x["live"] for x in lines if "live" in x)["attempt"], 1)
+            attempts = channel / "designs" / "bench" / "attempts"
+            self.assertEqual(sorted(p.name for p in attempts.iterdir()), ["1.json", "beat-1.json", "end-1.json"])
+            self.assertEqual(_read(attempts / "end-1.json")["events"], 0)
 
     def test_the_channel_never_fails_the_run(self):
         with TempDir() as tmp:

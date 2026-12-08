@@ -21,8 +21,9 @@ import unittest
 from unittest import mock
 
 from os_optics_kit import live_tool
-from os_optics_kit.live import capture, registry
+from os_optics_kit.live import capture, hub, registry
 from os_optics_kit.live.channel import CHANNEL_ENV, ChannelWriter, default_stream_id, file_identity
+from os_optics_kit.live.follow import ChannelFollower
 from os_optics_kit.study.store import process_state
 from tests.test_live_channel import RUN_LIVE_TOOL, fake_env
 from tests.workflow_fixtures import ROOT, TempDir
@@ -212,6 +213,35 @@ class RegistrationTests(unittest.TestCase):
             self.assertEqual(sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*")), before)
             self.assertEqual(registry.read_current(channel, "lens")["version_id"], "v1")
 
+    def test_no_version_id_ends_in_project(self):
+        """``versions/<id>.project.json`` is the Project copy of version <id>: a version ``<id>.project`` would write
+        its record over that copy and could never be listed, so such ids are refused wherever a version is named."""
+        with TempDir() as tmp:
+            channel, projects = tmp / "channel", tmp / "projects"
+            _register(channel, _write(projects, "one.json", _lens(1)))
+            folder = channel / "designs" / "lens"
+            copy = (folder / "versions" / "v1.project.json").read_bytes()
+            for kwargs in ({"version": "v1.project"}, {"parent": "v1.project"}):
+                with self.subTest(kwargs=kwargs), self.assertRaises(registry.LiveRunError) as caught:
+                    _register(channel, _write(projects, "two.json", _lens(2)), **kwargs)
+                self.assertEqual(caught.exception.code, "VERSION_ID_INVALID")
+                self.assertIn("not ending in .project", str(caught.exception))
+            with self.assertRaises(registry.LiveRunError) as caught:
+                registry.set_current(channel, "lens", "v1.project")
+            self.assertEqual(caught.exception.code, "VERSION_ID_INVALID")
+            self.assertEqual((folder / "versions" / "v1.project.json").read_bytes(), copy)
+            self.assertEqual(sorted(p.name for p in (folder / "versions").iterdir()), ["v1.json", "v1.project.json"])
+            self.assertFalse(registry.valid_version_id("v1.project"))
+            self.assertTrue(registry.valid_version_id("v1.projects"))
+            # A channel an earlier build of this kit let write such a record: the viewer lists the versions the CLI
+            # lists (the record is a Project copy's name, never a version).
+            record = {**_read(folder / "versions" / "v1.json"), "version_id": "v1.project", "number": 2}
+            (folder / "versions" / "v1.project.json").write_text(json.dumps(record), encoding="utf-8")
+            follower = ChannelFollower(channel)
+            follower.poll()
+            self.assertEqual(list(follower.cases["lens"].versions), list(registry.read_versions(channel, "lens")))
+            self.assertEqual(list(registry.read_versions(channel, "lens")), ["v1"])
+
     def test_parent_mismatch_warns_only_for_declared_parents(self):
         with TempDir() as tmp:
             channel, projects = tmp / "channel", tmp / "projects"
@@ -386,8 +416,8 @@ class ConcurrencyTests(unittest.TestCase):
 class LivenessTests(unittest.TestCase):
     NOW = 1_000_000.0
 
-    def _status(self, doc, end=None, beat=None, host="here"):
-        return registry.attempt_status(doc, end, beat, now=self.NOW, host=host)
+    def _status(self, doc, end=None, beat=None, host="here", namespace="ns-here"):
+        return registry.attempt_status(doc, end, beat, now=self.NOW, host=host, namespace=namespace)
 
     def test_ended(self):
         for code, status in ((0, "finished"), (3, "finished"), (130, "cancelled"), (4, "failed"), (1, "finished"),
@@ -410,7 +440,7 @@ class LivenessTests(unittest.TestCase):
         here = socket.gethostname()
         _alive, token = process_state(os.getpid())
         doc = {"schema": registry.ATTEMPT_SCHEMA, "host": here, "wrapper_pid": os.getpid(),
-               "process_started": token, "started_t": self.NOW}
+               "process_started": token, "process_namespace": "ns-here", "started_t": self.NOW}
         self.assertEqual(self._status(doc, beat={"t": self.NOW}, host=here)["status"], "running")
         # a process that reuses the id is not the wrapper; a wrapper that is gone is lost at once
         if token is not None:
@@ -418,6 +448,36 @@ class LivenessTests(unittest.TestCase):
                              {"status": "lost", "liveness": None, "lost_reason": "process-gone"})
         self.assertEqual(self._status({**doc, "wrapper_pid": _dead_pid()}, beat={"t": self.NOW}, host=here)
                          ["lost_reason"], "process-gone")
+
+    def test_a_wrapper_in_another_process_namespace(self):
+        """The same host name in another PID namespace or boot (WSL beside Windows, a sandbox, a container sharing
+        the host name): its pid names nothing here, so the attempt is judged by its heartbeat alone; so is one whose
+        start names no namespace."""
+        here, dead = socket.gethostname(), _dead_pid()
+        doc = {"schema": registry.ATTEMPT_SCHEMA, "host": here, "wrapper_pid": dead, "process_started": None,
+               "process_namespace": "ns-here", "started_t": self.NOW - 1}
+        self.assertEqual(self._status(doc, beat={"t": self.NOW - 1}, host=here)["lost_reason"], "process-gone")
+        for other in ({**doc, "process_namespace": "ns-there"}, {**doc, "process_namespace": None},
+                      {key: value for key, value in doc.items() if key != "process_namespace"}):
+            with self.subTest(namespace=other.get("process_namespace", "absent")):
+                self.assertEqual(self._status(other, beat={"t": self.NOW - 1}, host=here),
+                                 {"status": "running", "liveness": "alive", "lost_reason": None})
+                self.assertEqual(self._status(other, beat={"t": self.NOW - registry.LOST_S - 1}, host=here),
+                                 {"status": "lost", "liveness": None, "lost_reason": "no-heartbeat"})
+
+    def test_the_namespace_is_recorded_with_the_attempt(self):
+        namespace = registry.process_namespace()
+        if sys.platform.startswith("linux") and namespace is not None:
+            self.assertRegex(namespace, r"^linux:pid:\[[0-9]+\]:[0-9a-f-]+$")
+        elif not sys.platform.startswith("linux"):
+            self.assertEqual(namespace, sys.platform)
+        with TempDir() as channel:
+            writer = registry.AttemptWriter(channel, "lens", "v1")
+            self.assertEqual(writer.begin({"wrapper_pid": os.getpid()}), 1)
+            self.assertEqual(registry.read_attempt(channel, "lens", 1)["process_namespace"], namespace)
+            given = registry.AttemptWriter(channel, "lens", "v1")
+            self.assertEqual(given.begin({"process_namespace": "ns-given"}), 2)
+            self.assertEqual(registry.read_attempt(channel, "lens", 2)["process_namespace"], "ns-given")
 
     def test_legacy_attempts(self):
         legacy = {"schema": "os-optics-kit.live.stream", "pid": os.getpid()}
@@ -621,6 +681,25 @@ class CaseDocumentTests(unittest.TestCase):
             self.assertIsNone(registry.case_tree(channel, "nope"))
             self.assertIsNone(registry.case_tree(channel, "~nope"))
 
+    def test_a_deep_serial_chain(self):
+        """A serial chain is as deep as it is long: drawn without recursion (Python's limit is about 1000 frames)."""
+        depth = 1500
+        with TempDir() as tmp:
+            channel = tmp / "channel"
+            _register(channel, _write(tmp / "projects", "a.json", _lens(1)))
+            folder = channel / "designs" / "lens" / "versions"
+            record = _read(folder / "v1.json")
+            for number in range(2, depth + 1):  # written directly: registering each would take half a minute
+                _write(folder, f"v{number}.json", {**record, "version_id": f"v{number}", "number": number,
+                                                   "parent": f"v{number - 1}", "parent_basis": "current"})
+            registry.set_current(channel, "lens", f"v{depth}")
+            tree = registry.case_tree(channel, "lens")["tree"]
+            self.assertEqual(len(tree), depth)
+            self.assertEqual(tree[:3], ["v1 · root", "└─ v2 · current", "   └─ v3 · current"])
+            self.assertEqual(tree[-1], "   " * (depth - 2) + f"└─ v{depth} · current · CURRENT")
+            code, shown, _err = _cli(["case", "show", "lens", "--channel", str(channel)])
+            self.assertEqual((code, len(shown["tree"])), (0, depth))
+
     def test_superseded_retry(self):
         with TempDir() as tmp:
             channel = self._channel(tmp)
@@ -644,6 +723,17 @@ class CaseDocumentTests(unittest.TestCase):
                                               "started_at": "2026-01-01T00:00:00.000Z", "finished_at": None})
             self.assertEqual((zoom["case_key"], zoom["attempts"], zoom["latest"], zoom["current"]["version_id"]),
                              ("zoom", 0, None, "v1"))
+            # archived as the viewer archives it: no file of the case newer than RETENTION_S
+            self.assertEqual([c["archived"] for c in document["cases"]], [False, False])
+            stale = time.time() - registry.RETENTION_S - 60
+            for path in registry.case_folders(channel, "zoom"):
+                for each in path.iterdir():
+                    os.utime(each, (stale, stale))
+            self.assertEqual([(c["case_key"], c["archived"]) for c in registry.case_list(channel)["cases"]],
+                             [("lens", False), ("zoom", True)])
+            self.assertFalse(registry.case_list(channel, now=stale + 60)["cases"][1]["archived"])
+            # the hub archives with the same rule and the same constant
+            self.assertIs(hub.RETENTION_S, registry.RETENTION_S)
 
     def test_cli_documents(self):
         with TempDir() as tmp:

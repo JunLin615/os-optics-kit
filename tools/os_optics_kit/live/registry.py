@@ -27,12 +27,14 @@ from __future__ import annotations
 import contextlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import functools
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import socket
+import sys
 import time
 import uuid
 from typing import Any, BinaryIO, Iterator
@@ -42,12 +44,13 @@ from ..study.store import _sharing_retry, _try_lock, _unlock, process_state
 from .channel import (END_SCHEMA, STREAM_SCHEMA, _read_json_file, file_identity, valid_stream_id)
 
 __all__ = [
-    "ATTEMPT_SCHEMA", "BEAT_S", "CASE_SCHEMA", "CURRENT_SCHEMA", "LATE_S", "LOST_S", "VERSION_SCHEMA",
+    "ATTEMPT_SCHEMA", "BEAT_S", "CASE_SCHEMA", "CURRENT_SCHEMA", "LATE_S", "LOST_S", "RETENTION_S", "VERSION_SCHEMA",
     "AttemptWriter", "ChannelUnavailable", "LiveRunError", "Registration", "attempt_numbers", "attempt_status",
-    "case_dir", "case_list", "case_tree", "cases_with_digest", "document_digest", "legacy_attempt",
-    "legacy_attempt_numbers", "legacy_end", "legacy_stream", "legacy_stream_ids", "list_case_ids", "read_attempt",
-    "read_beat", "read_case", "read_current", "read_end", "read_versions", "register", "resolve_version",
-    "result_state", "set_current", "valid_id",
+    "case_dir", "case_folders", "case_list", "case_tree", "cases_with_digest", "document_digest", "legacy_attempt",
+    "legacy_attempt_numbers", "legacy_end", "legacy_stream", "legacy_stream_ids", "list_case_ids", "newest_mtime",
+    "process_namespace", "read_attempt", "read_beat", "read_case", "read_current", "read_end", "read_versions",
+    "register", "resolve_version", "result_state", "set_current", "valid_id", "valid_version_id",
+    "version_id_error",
 ]
 
 CASE_SCHEMA = "os-optics-kit.live.case"
@@ -60,6 +63,9 @@ LEGACY = "streams"
 #: Seconds between heartbeats of a running attempt; an attempt whose last beat is older than LATE_S is "late",
 #: older than LOST_S "lost".
 BEAT_S, LATE_S, LOST_S = 5.0, 20.0, 60.0
+#: A case with no file newer than this (before the viewer started; before now for ``live case list``) is archived:
+#: the viewer gives it no tab and no session until it gets a new attempt.
+RETENTION_S = 12 * 3600
 #: Seconds registration waits for the case lock (held only while another run registers) before giving up.
 LOCK_WAIT_S = 10.0
 #: Known version ids a PARENT_NOT_FOUND refusal lists.
@@ -69,6 +75,9 @@ _ATTEMPT_NAME = re.compile(r"(?:events-|end-)?([1-9][0-9]{0,8})\.(?:json|jsonl)"
 _LEGACY_NAME = re.compile(r"(?:events-([1-9][0-9]{0,8})\.jsonl|end-([1-9][0-9]{0,8})\.json)")
 _NUMBERED = re.compile(r"v([1-9][0-9]{0,8})")
 _VERSION_FILE = re.compile(r"([a-z0-9][a-z0-9._-]{0,63})\.json")
+#: ``versions/<id>.project.json`` is a version's Project copy, so no version id ends in this.
+_COPY_SUFFIX = ".project"
+_VERSION_GRAMMAR = "[a-z0-9][a-z0-9._-]{0,63}, not ending in .project"
 
 
 class LiveRunError(ValueError):
@@ -90,6 +99,19 @@ class ChannelUnavailable(OSError):
 def valid_id(value: object) -> bool:
     """The grammar of case and version ids: ``[a-z0-9][a-z0-9._-]{0,63}``."""
     return valid_stream_id(value)
+
+
+def valid_version_id(value: object) -> bool:
+    """A version id: ``valid_id`` and not ending in ``.project`` (its record would be another version's Project
+    copy, ``versions/<id>.project.json``)."""
+    return valid_id(value) and isinstance(value, str) and not value.endswith(_COPY_SUFFIX)
+
+
+def version_id_error(option: str, value: Any) -> LiveRunError | None:
+    """The VERSION_ID_INVALID refusal of a version id given as ``option``, or None when it is valid."""
+    if value is None or valid_version_id(value):
+        return None
+    return LiveRunError("VERSION_ID_INVALID", f"{option} must match {_VERSION_GRAMMAR}", option=option, value=value)
 
 
 def _stamp(t: float | None = None) -> tuple[str, float]:
@@ -315,18 +337,34 @@ def legacy_attempt(channel: str | Path, stream_id: str, n: int, stream: dict[str
 
 # ---------------------------------------------------------------------------------------------- liveness
 
+@functools.lru_cache(maxsize=1)
+def process_namespace() -> str | None:
+    """Where this process's ids name the same processes: on Linux its PID namespace and boot
+    (``/proc/self/ns/pid``, the kernel's boot_id), elsewhere the platform; None when Linux hides them. A host name
+    alone is not enough: WSL and Windows share one, and a sandbox or container has PID namespaces of its own."""
+    if not sys.platform.startswith("linux"):
+        return sys.platform
+    try:
+        pid_ns = os.readlink("/proc/self/ns/pid")
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return None
+    return f"linux:{pid_ns}:{boot}" if pid_ns and boot else None
+
+
 def attempt_status(doc: dict[str, Any] | None, end: dict[str, Any] | None, beat: dict[str, Any] | None, *,
-                   now: float, host: str | None = None, late_s: float | None = None,
+                   now: float, host: str | None = None, namespace: str | None = None, late_s: float | None = None,
                    lost_s: float | None = None) -> dict[str, Any]:
     """``{"status", "liveness", "lost_reason"}`` of one attempt.
 
     Ended: exit 130 "cancelled", 0-3 "finished", else "failed". Not ended, written by this kit: "lost"
-    ("process-gone") when its wrapper ran on this host and is gone; else by the age of its last heartbeat (of its
-    start before the first): "running" "alive" ("starting" before any beat) up to LATE_S, "running" "late" up to
-    LOST_S, then "lost" ("no-heartbeat"). Not ended, written by an earlier kit (no heartbeat): "running"
-    "unverified" while its Engine process lives, else "lost". Callers re-read the end record before they publish
-    "lost": an end written between the two reads wins. ``late_s``/``lost_s`` replace LATE_S/LOST_S (the viewer's
-    test knob)."""
+    ("process-gone") when its wrapper ran on this host in this process namespace (``process_namespace``; the
+    caller's by default) and is gone; else by the age of its last heartbeat (of its start before the first):
+    "running" "alive" ("starting" before any beat) up to LATE_S, "running" "late" up to LOST_S, then "lost"
+    ("no-heartbeat"). An attempt that names no namespace is judged by its heartbeat alone. Not ended, written by an
+    earlier kit (no heartbeat): "running" "unverified" while its Engine process lives, else "lost". Callers re-read
+    the end record before they publish "lost": an end written between the two reads wins. ``late_s``/``lost_s``
+    replace LATE_S/LOST_S (the viewer's test knob)."""
     late_s = LATE_S if late_s is None else late_s
     lost_s = LOST_S if lost_s is None else lost_s
     if isinstance(end, dict):
@@ -341,7 +379,10 @@ def attempt_status(doc: dict[str, Any] | None, end: dict[str, Any] | None, beat:
         alive, _token = process_state(doc.get("pid"))
         return ({"status": "running", "liveness": "unverified", "lost_reason": None} if alive
                 else {"status": "lost", "liveness": None, "lost_reason": "process-gone"})
-    if doc.get("host") is not None and doc.get("host") == host and doc.get("wrapper_pid") is not None:
+    namespace = process_namespace() if namespace is None else namespace
+    # A pid means the wrapper only where it was written: the same host and the same process namespace.
+    if (doc.get("host") is not None and doc.get("host") == host and doc.get("wrapper_pid") is not None
+            and isinstance(doc.get("process_namespace"), str) and doc.get("process_namespace") == namespace):
         alive, token = process_state(doc.get("wrapper_pid"))
         saved = doc.get("process_started")
         if not alive or (saved is not None and token is not None and saved != token):
@@ -465,9 +506,8 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
     if not valid_id(case_id):
         raise LiveRunError("CASE_ID_INVALID", "--case must match [a-z0-9][a-z0-9._-]{0,63}", case_id=case_id)
     for option, value in (("--version", version), ("--parent", parent)):
-        if value is not None and not valid_id(value):
-            raise LiveRunError("VERSION_ID_INVALID", f"{option} must match [a-z0-9][a-z0-9._-]{{0,63}}",
-                               option=option, value=value)
+        if (refusal := version_id_error(option, value)) is not None:
+            raise refusal
     if sum((parent is not None, parent_project is not None, bool(root))) > 1:
         raise LiveRunError("USAGE", "give at most one of --parent, --parent-project and --root")
     digest = document_digest(project_bytes)
@@ -600,15 +640,17 @@ def _write_current(folder: Path, case_id: str, version_id: str, by: str | None, 
 def set_current(channel: str | Path, case_id: str, version_ref: str, by: str | None = None, *,
                 now: float | None = None) -> dict[str, Any]:
     """Point the case's current version at ``version_ref`` (an id or ``vN``); ``{"case_id", "current",
-    "previous"}``. Refuses CASE_NOT_FOUND and VERSION_NOT_FOUND (LiveRunError); ChannelUnavailable when it cannot
-    write."""
+    "previous"}``. Refuses CASE_NOT_FOUND, VERSION_NOT_FOUND and, for an id ending in ``.project`` (which no version
+    can have), VERSION_ID_INVALID (LiveRunError); ChannelUnavailable when it cannot write."""
+    if valid_id(version_ref) and (refusal := version_id_error("VERSION", version_ref)) is not None:
+        raise refusal
     if read_case(channel, case_id) is None:
         raise LiveRunError("CASE_NOT_FOUND", f"the channel has no case {case_id!r}", case_id=case_id,
                            channel=Path(channel).as_posix())
     folder = case_dir(channel, case_id)
     with _case_lock(folder):
         versions = read_versions(channel, case_id)
-        version_id = resolve_version(versions, version_ref) if valid_id(version_ref) else None
+        version_id = resolve_version(versions, version_ref) if valid_version_id(version_ref) else None
         if version_id is None:
             raise LiveRunError("VERSION_NOT_FOUND", f"case {case_id!r} has no version {version_ref!r}",
                                case_id=case_id, version=version_ref, versions=_known(versions))
@@ -683,11 +725,12 @@ class AttemptWriter:
                 n += 1
 
     def begin(self, fields: dict[str, Any]) -> int | None:
-        """Claim the next attempt and create its events file. ``fields`` are the start document's other members.
+        """Claim the next attempt and create its events file. ``fields`` are the start document's other members;
+        ``process_namespace`` (where its ``wrapper_pid`` names a process) is this process's unless they give one.
         Returns the attempt, or None when the channel cannot be written."""
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
-            self.attempt = self._claim(fields)
+            self.attempt = self._claim({"process_namespace": process_namespace(), **fields})
             self._handle = open(self.folder / f"events-{self.attempt}.jsonl", "ab")  # noqa: SIM115
             return self.attempt
         except (OSError, ValueError, TypeError) as exc:  # also a value strict JSON cannot hold
@@ -771,13 +814,14 @@ def _mark_superseded(entries: list[dict[str, Any]]) -> None:
 
 
 def case_attempts(channel: str | Path, case_key: str, *, now: float | None = None, host: str | None = None,
-                  late_s: float | None = None, lost_s: float | None = None) -> list[dict[str, Any]]:
+                  namespace: str | None = None, late_s: float | None = None,
+                  lost_s: float | None = None) -> list[dict[str, Any]]:
     """Every attempt of a case (``case_id``) or legacy stream (``~<id>``) with its status (``attempt_status``,
     re-read before "lost") and ``superseded``, in attempt order. Attempts with neither a readable start document
     nor an end record are not there yet and left out."""
     now = time.time() if now is None else now
     host = socket.gethostname() if host is None else host
-    limits = {"late_s": late_s, "lost_s": lost_s}
+    limits = {"namespace": namespace, "late_s": late_s, "lost_s": lost_s}
     entries = []
     if case_key.startswith("~"):
         stream_id = case_key[1:]
@@ -797,7 +841,7 @@ def case_attempts(channel: str | Path, case_key: str, *, now: float | None = Non
         beat = read_beat(channel, case_key, n)
         entry = _attempt_entry(case_key, n, doc, end, beat, now=now, host=host, **limits)
         if entry["status"] == "lost" and (end := read_end(channel, case_key, n)) is not None:
-            entry = _attempt_entry(case_key, n, doc, end, None, now=now, host=host)  # it ended meanwhile
+            entry = _attempt_entry(case_key, n, doc, end, None, now=now, host=host, **limits)  # ended meanwhile
         entries.append(entry)
     _mark_superseded(entries)
     return entries
@@ -866,8 +910,11 @@ def case_tree(channel: str | Path, case_key: str, now: float | None = None) -> d
     for entry in entries:
         (rows[entry["version_id"]]["attempts"] if entry["version_id"] in rows else unversioned).append(entry)
     lines: list[str] = []
-
-    def draw(version_id: str, prefix: str, last: bool, depth: int) -> None:
+    # Pre-order with an explicit stack (a serial chain is as deep as it is long): roots and children pushed in
+    # reverse, so they are drawn in number order.
+    stack = [(vid, "", True, 0) for vid, row in reversed(rows.items()) if row.get("parent") not in rows]
+    while stack:
+        version_id, prefix, last, depth = stack.pop()
         row = rows[version_id]
         text = version_id + (f" {row['label']}" if row.get("label") else "")
         text += " · root" if row.get("parent") is None else f" · {row.get('parent_basis')}"
@@ -877,12 +924,8 @@ def case_tree(channel: str | Path, case_key: str, now: float | None = None) -> d
             text += " · CURRENT"
         lines.append(text if depth == 0 else prefix + ("└─ " if last else "├─ ") + text)
         below = "" if depth == 0 else prefix + ("   " if last else "│  ")
-        for index, child in enumerate(row["children"]):
-            draw(child, below, index == len(row["children"]) - 1, depth + 1)
-
-    for version_id, row in rows.items():
-        if row.get("parent") not in rows:
-            draw(version_id, "", True, 0)
+        kids = row["children"]
+        stack.extend((kids[i], below, i == len(kids) - 1, depth + 1) for i in range(len(kids) - 1, -1, -1))
     lines += [_brief(entry) for entry in unversioned]
     current_doc = None
     if current is not None and current_id is not None:
@@ -895,8 +938,34 @@ def case_tree(channel: str | Path, case_key: str, now: float | None = None) -> d
             "tree": lines}
 
 
+def newest_mtime(*folders: Path) -> float:
+    """The newest modification time of the files in ``folders`` (not their subfolders' files); 0 when none reads."""
+    latest = 0.0
+    for folder in folders:
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        latest = max(latest, entry.stat().st_mtime)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return latest
+
+
+def case_folders(channel: str | Path, case_key: str) -> tuple[Path, ...]:
+    """The folders whose files date a case's activity (the retention rule): a case's own, its versions and attempts;
+    a legacy stream's folder."""
+    if case_key.startswith("~"):
+        return (Path(channel) / LEGACY / case_key[1:],)
+    folder = case_dir(channel, case_key)
+    return folder, folder / "versions", folder / "attempts"
+
+
 def case_list(channel: str | Path, now: float | None = None) -> dict[str, Any]:
-    """The document ``live case list`` prints: every case and legacy stream, by creation time then key."""
+    """The document ``live case list`` prints: every case and legacy stream, by creation time then key. ``archived``:
+    no file of the case is newer than ``now - RETENTION_S`` (the viewer's rule, with now for its start)."""
     now = time.time() if now is None else now
     keys = list_case_ids(channel) + [f"~{stream_id}" for stream_id in legacy_stream_ids(channel)]
     found = []
@@ -909,8 +978,10 @@ def case_list(channel: str | Path, now: float | None = None) -> dict[str, Any]:
         current = None if meta["legacy"] else read_current(channel, case_key)
         current_id = current.get("version_id") if current else None
         latest = entries[-1] if entries else None
-        found.append({**meta, "current": ({"version_id": current_id, "number": versions[current_id]["number"]}
-                                          if current_id in versions else None),
+        archived = newest_mtime(*case_folders(channel, case_key)) < now - RETENTION_S
+        found.append({**meta, "archived": archived,
+                      "current": ({"version_id": current_id, "number": versions[current_id]["number"]}
+                                  if current_id in versions else None),
                       "versions": len(versions), "attempts": len(entries),
                       "running": sum(entry["status"] == "running" for entry in entries), "agents": _agents(entries),
                       "latest": None if latest is None else {

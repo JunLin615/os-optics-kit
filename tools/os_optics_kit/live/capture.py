@@ -286,9 +286,8 @@ def run_stream(
     if case is not None and not valid_id(case):
         raise LiveRunError("CASE_ID_INVALID", "--case must match [a-z0-9][a-z0-9._-]{0,63}", case=case)
     for option, value in (("--version", version), ("--parent", parent)):
-        if value is not None and not valid_id(value):
-            raise LiveRunError("VERSION_ID_INVALID", f"{option} must match [a-z0-9][a-z0-9._-]{{0,63}}",
-                               option=option, value=value)
+        if (refusal := registry.version_id_error(option, value)) is not None:
+            raise refusal
     if sum((parent is not None, parent_project is not None, bool(root))) > 1:
         raise LiveRunError("USAGE", "give at most one of --parent, --parent-project and --root")
     if parent_project is not None and not Path(parent_project).is_file():
@@ -352,6 +351,7 @@ def run_stream(
                 "pid": proc.pid,
                 "wrapper_pid": os.getpid(),
                 "host": socket.gethostname(),
+                "process_namespace": registry.process_namespace(),  # where wrapper_pid names this process
                 "process_started": token,
                 "compute_budget": budget,
                 "wavelengths_nm": wavelengths,
@@ -364,11 +364,11 @@ def run_stream(
                 print(json.dumps({"live": {
                     "case": case_id, "version": registration.version_id, "number": registration.number,
                     "parent": registration.parent, "parent_basis": registration.parent_basis,
-                    "attempt": writer.attempt if writer.active else None, "created": registration.created,
+                    "attempt": writer.attempt, "created": registration.created,
                     "channel": channel_dir.as_posix()}}), file=stderr, flush=True)
             except (OSError, ValueError):
                 pass
-            if writer.active:
+            if writer.attempt is not None:  # claimed: it beats even when its events file could not be opened
                 beater = _Beater(writer, registry.BEAT_S)
                 beater.start()
         assert proc.stderr is not None and proc.stdout is not None
