@@ -353,8 +353,8 @@
         "tools/study/recipe.md",
         "tools/study/session.md"
       ],
-      "tokens": 900,
-      "sha256": "a6495e76960df6cef4c39ec5c9d953ea0b623b688be7aeebdd1dbb3593a1948e"
+      "tokens": 897,
+      "sha256": "8b2265a38eaca371b8e7da938f6186bfc6252cc723293345d61ec3881af329c5"
     },
     {
       "name": "summary",
@@ -377,8 +377,8 @@
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/sweep.md",
       "pages": [],
-      "tokens": 803,
-      "sha256": "b9e8bbc6dd9f7a232534a0d7e2fabf6c969576c3f6d29e97269a44dcb431ef3d"
+      "tokens": 800,
+      "sha256": "94b33f441bbf46c942fd36b96a20fe7cd17c536d665ddfe367ca618308acca50"
     },
     {
       "name": "tolerance",
@@ -391,8 +391,8 @@
       "pages": [
         "tools/tolerance/compensation.md"
       ],
-      "tokens": 899,
-      "sha256": "2a978c084a2ad822a4c078944335490a2204119cfa4689a2548b17322943a14b"
+      "tokens": 896,
+      "sha256": "234cf70a6fc52a7c6fbf258da62a17c34fcfe7def25b8ac4b48843fd2632ca3c"
     },
     {
       "name": "view",
@@ -612,8 +612,8 @@
     },
     {
       "path": "tools/study.md",
-      "sha256": "a6495e76960df6cef4c39ec5c9d953ea0b623b688be7aeebdd1dbb3593a1948e",
-      "tokens": 900
+      "sha256": "8b2265a38eaca371b8e7da938f6186bfc6252cc723293345d61ec3881af329c5",
+      "tokens": 897
     },
     {
       "path": "tools/study/recipe.md",
@@ -622,8 +622,8 @@
     },
     {
       "path": "tools/study/session.md",
-      "sha256": "bfce94fb3cbec37c529bd16d11289d277ec7ad1c7ea73d8015adfae453132327",
-      "tokens": 574
+      "sha256": "753fd5c9bd0006b4742397dcf1a58ed69b4760a260a80877d35c1fb076e4c9f6",
+      "tokens": 611
     },
     {
       "path": "tools/summary.md",
@@ -632,13 +632,13 @@
     },
     {
       "path": "tools/sweep.md",
-      "sha256": "b9e8bbc6dd9f7a232534a0d7e2fabf6c969576c3f6d29e97269a44dcb431ef3d",
-      "tokens": 803
+      "sha256": "94b33f441bbf46c942fd36b96a20fe7cd17c536d665ddfe367ca618308acca50",
+      "tokens": 800
     },
     {
       "path": "tools/tolerance.md",
-      "sha256": "2a978c084a2ad822a4c078944335490a2204119cfa4689a2548b17322943a14b",
-      "tokens": 899
+      "sha256": "234cf70a6fc52a7c6fbf258da62a17c34fcfe7def25b8ac4b48843fd2632ca3c",
+      "tokens": 896
     },
     {
       "path": "tools/tolerance/compensation.md",

@@ -117,7 +117,7 @@ os-optics-kit optimize aspheric-lens/studies/optimize-aspheric.json --out opt-as
   （`PROBE_POOL_MISMATCH`，退出码 4）。Ctrl-C 会停止工作进程，运行以 `INTERRUPTED`（退出码 130）结束，已完成的探测
   被记录；不会留下工作进程。
 - 一次探测耗时约一秒或更长时，工作进程才有收益。启动一个工作进程（spawn 与引擎导入）在轻负载机器上约需 1.5 到
-  2.5 s，与起点计算重叠。扩束器的探测约 10 ms，没有收益；非球面镜头的探测约 1.3 s。
+  2.5 s，与起点计算重叠。扩束器的探测约 10 ms，没有收益；在 os-optics 0.15.0 上，非球面镜头的探测约 1.3 s。
 
 在非球面镜头上测得（`studies/optimize-aspheric.json`，五个变量，每个雅可比矩阵十次探测；os-optics 0.15.0，Linux，
 16 个逻辑 CPU 与其他任务共享，因此每行给出负载）。热雅可比矩阵指工作进程完成首次探测之后的雅可比矩阵。

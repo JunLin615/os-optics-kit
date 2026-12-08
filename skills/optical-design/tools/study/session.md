@@ -13,7 +13,8 @@ reported `CAPABILITY_NOT_COMPUTED` extends that evaluation with `plane_bounds`, 
 - Same outcomes, statuses, target values, assessments, warnings and hashes of project, input and Engine
   build as `run_project`; the record's `result_hash` is its own. `evaluation.not_computed` lists what was
   skipped (power ledger, untraced light, plane bounds, run record, view); `summary.json` `evaluation`
-  states it. No plane `power_upper_bound_W` where no target needed one.
+  states it. No plane `power_upper_bound_W` where no target needed one; `budgets_exhausted` omits a
+  budget only a skipped part exhausted (untraced-light probes): an empty cell says nothing about it.
 - Invalid optical solids: the `run_project` refusal record (`RUN_REFUSED`, `evaluation.fallback`).
   Limits, Ctrl-C, refusals: as `run_project`.
 - Compensated tolerance: every as-built, solver and compensated evaluation uses the session.
@@ -24,7 +25,8 @@ reported `CAPABILITY_NOT_COMPUTED` extends that evaluation with `plane_bounds`, 
 sample, serially, verifies it (`project verify`) and compares it with the record (`kept_run`:
 `verified`, `agrees`, `differences`). `failed`: FAIL, OUT_OF_MODEL, UNKNOWN. `best`: the sweep's best
 sample, the nominal `s0000` of sensitivity and tolerance; refused for candidates. A kept run costs a
-complete run (minutes on an aspheric lens). `--evaluator run_project` accepts only `all`.
+complete run (minutes on an aspheric lens on os-optics 0.15.0). `--evaluator run_project` accepts
+only `all`.
 
 ## Resume
 

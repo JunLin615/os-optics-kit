@@ -20,7 +20,7 @@ verifies and is the one its record names (same ``result_hash`` in ``kept_run``, 
 journal ``kept_run_reused``; otherwise the run is made again (``kept_run_replaced`` when one was there, else ``kept``).
 A sample that is not chosen loses its run directory and ``kept_run`` (``kept_run_removed``), so a narrower rule on
 ``--resume`` prunes the study. The runs are made one after another in this process; on aspheric-like designs each one
-is a complete run (minutes). ``study.json`` ``kept_runs`` records the outcome.
+is a complete run (minutes on os-optics 0.15.0). ``study.json`` ``kept_runs`` records the outcome.
 """
 
 from __future__ import annotations

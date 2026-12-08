@@ -139,7 +139,7 @@ os-optics-kit optimize aspheric-lens/studies/optimize-aspheric.json --out opt-as
   no worker process is left.
 - Workers pay when a probe costs about a second or more. Starting a worker (spawn and engine import) takes about
   1.5 to 2.5 s on a lightly loaded machine and overlaps the start evaluation. The beam expander's probes take about
-  10 ms, so it gains nothing; the aspheric lens's take about 1.3 s.
+  10 ms, so it gains nothing; the aspheric lens's take about 1.3 s on os-optics 0.15.0.
 
 Measured on the aspheric lens (`studies/optimize-aspheric.json`, five variables, ten probes per Jacobian;
 os-optics 0.15.0, Linux, 16 logical CPUs shared with other jobs, so the load is given with each row). A warm

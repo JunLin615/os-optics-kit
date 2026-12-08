@@ -247,16 +247,17 @@ rounds of the `sweep` command with each evaluator; the values are the medians:
 | `run_project` | 6.92 | 3.14 | 0.255 s | 7.3 MB | 19-37 |
 | `session` | 5.10 | 1.42 | 0.108 s | 0.18 MB | 19-37 |
 
-The session evaluated each sample 2.4 times faster and the execution step 2.2 times faster; the command, which
-also starts Python, imports the Engine, checks the catalog and aggregates, 1.4 times. One run of
+With os-optics 0.15.0 the session evaluated each sample 2.4 times faster and the execution step 2.2 times faster;
+the command, which also starts Python, imports the Engine, checks the catalog and aggregates, 1.4 times. Engine
+changes after 0.15.0 make the session faster than this. With os-optics 0.15.0, one run of
 `python scripts/check_session_parity.py` (load 20-34; tolerance specs at 8 samples) gave execution times from
 1.2 times faster (`tolerance_expander_refocus.json`, 7.3 against 8.9 s) to 5.5 times
 (`sensitivity_imaging.json`, 3.5 against 19.5 s), with equal results for all 13 specs.
-The aspheric tolerance study `tests/data/tolerance_aspheric_64.json` (64 samples and the nominal, nine spot
-targets) ran with `session` in 281 s of execution with one worker and 142 s with four, every target value exact; the
-machine was busy (load 31-65; the one-worker command got 46 % of a CPU), so these are not the times of an idle
-machine. One complete `run_project` run of this lens took 364 s (load 8-19), 361 s of it in the untraced-light
-analysis.
+On os-optics 0.15.0 the aspheric tolerance study `tests/data/tolerance_aspheric_64.json` (64 samples and the
+nominal, nine spot targets) ran with `session` in 281 s of execution with one worker and 142 s with four, every
+target value exact; the machine was busy (load 31-65; the one-worker command got 46 % of a CPU), so these are not
+the times of an idle machine. One complete `run_project` run of this lens took 364 s on os-optics 0.15.0
+(load 8-19), 361 s of it in the untraced-light analysis.
 
 The gain is the part of a complete run that the requirements do not read (on these designs the untraced-light
 analysis, the power ledger and the run files), so it depends on the design: measure a pilot with both evaluators.
