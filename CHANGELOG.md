@@ -7,6 +7,13 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- The Kit's files are written by one atomic writer (#135). `edit`, `dfx`, `cad export`, `present`, `plot`, `zoom`,
+  `modulator place` and the other tools used a writer whose temporary file had one name per process and whose move
+  into place was tried once: threads writing the same file collided (830 of 1,600 writes failed in a test of 8
+  threads), on Windows a file open for a moment in a viewer, scanner or editor refused the write
+  (`PermissionError` [WinError 5]), and a failed write left `.NAME.tmp-PID` behind. They now share the study store's
+  writer: a unique temporary name per write, the move retried for about 1 s while Windows refuses it, and the
+  temporary file removed whenever the write fails.
 - `os-optics-kit view PATH --live` broadcasts optical work in progress (#116, first prototype): one featured 3D bench
   with an automatic camera and stream director, schematic light before a run's traced rays exist, data flows during
   the Engine's computation and a reveal of the traced rays, spot and targets when the run lands, and a browser-style
