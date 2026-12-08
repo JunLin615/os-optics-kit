@@ -1,0 +1,921 @@
+"""The design-case tree of a live channel: one case per lens design, each a tree of versions run as attempts.
+
+    CHANNEL/designs/<case_id>/case.json                    atomic replace (title, creation)
+    CHANNEL/designs/<case_id>/registry.lock                OS file lock of registration; never removed
+    CHANNEL/designs/<case_id>/current.json                 atomic replace: the case's current version
+    CHANNEL/designs/<case_id>/versions/<id>.json           written once, immutable afterwards
+    CHANNEL/designs/<case_id>/versions/<id>.project.json   the exact Project bytes (written before the record)
+    CHANNEL/designs/<case_id>/attempts/<n>.json            attempt start document: the exclusive claim of n
+    CHANNEL/designs/<case_id>/attempts/events-<n>.jsonl    progress lines {"seq", "t", "rec"}
+    CHANNEL/designs/<case_id>/attempts/beat-<n>.json       heartbeat, replaced every BEAT_S while the run lives
+    CHANNEL/designs/<case_id>/attempts/end-<n>.json        end record, written once when the attempt ends
+
+A version is one Project content (its ``document_sha256``); its parent is declared (``--parent``, ``--parent-project``,
+``--root``), taken from the ``os-optics-kit edit`` record beside the Project, or the case's current version; ancestry
+is never guessed from names, titles or times. Registration runs under the case's lock (an operating-system lock that
+ends with its process, so a killed writer never leaves it held). Attempts are claimed without the lock, by a hard
+link of a complete start document (exclusive create where the file system has no hard links).
+
+The readers here are total: a file that is missing, half-written or not the document it should be reads as missing,
+so the CLI and the viewer can read a channel while any number of writers work in it. Earlier kits wrote
+``CHANNEL/streams/<id>/`` (one stream per Project file); the ``legacy_*`` readers present such a stream as the case
+``~<id>`` without versions. Nothing writes ``streams/`` any more.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import time
+import uuid
+from typing import Any, BinaryIO, Iterator
+
+from .. import workflow_common as wc
+from ..study.store import _sharing_retry, _try_lock, _unlock, process_state
+from .channel import (END_SCHEMA, STREAM_SCHEMA, _read_json_file, file_identity, valid_stream_id)
+
+__all__ = [
+    "ATTEMPT_SCHEMA", "BEAT_S", "CASE_SCHEMA", "CURRENT_SCHEMA", "LATE_S", "LOST_S", "VERSION_SCHEMA",
+    "AttemptWriter", "ChannelUnavailable", "LiveRunError", "Registration", "attempt_numbers", "attempt_status",
+    "case_dir", "case_list", "case_tree", "cases_with_digest", "document_digest", "legacy_attempt",
+    "legacy_attempt_numbers", "legacy_end", "legacy_stream", "legacy_stream_ids", "list_case_ids", "read_attempt",
+    "read_beat", "read_case", "read_current", "read_end", "read_versions", "register", "resolve_version",
+    "result_state", "set_current", "valid_id",
+]
+
+CASE_SCHEMA = "os-optics-kit.live.case"
+VERSION_SCHEMA = "os-optics-kit.live.version"
+CURRENT_SCHEMA = "os-optics-kit.live.current"
+ATTEMPT_SCHEMA = "os-optics-kit.live.attempt"
+SCHEMA_VERSION = 1
+DESIGNS = "designs"
+LEGACY = "streams"
+#: Seconds between heartbeats of a running attempt; an attempt whose last beat is older than LATE_S is "late",
+#: older than LOST_S "lost".
+BEAT_S, LATE_S, LOST_S = 5.0, 20.0, 60.0
+#: Seconds registration waits for the case lock (held only while another run registers) before giving up.
+LOCK_WAIT_S = 10.0
+#: Known version ids a PARENT_NOT_FOUND refusal lists.
+LIST_MAX = 50
+
+_ATTEMPT_NAME = re.compile(r"(?:events-|end-)?([1-9][0-9]{0,8})\.(?:json|jsonl)")
+_LEGACY_NAME = re.compile(r"(?:events-([1-9][0-9]{0,8})\.jsonl|end-([1-9][0-9]{0,8})\.json)")
+_NUMBERED = re.compile(r"v([1-9][0-9]{0,8})")
+_VERSION_FILE = re.compile(r"([a-z0-9][a-z0-9._-]{0,63})\.json")
+
+
+class LiveRunError(ValueError):
+    """Refused input (exit 4): nothing was started."""
+
+    def __init__(self, code: str, message: str, **details: Any) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details = details
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"code": self.code, "message": str(self), **self.details}
+
+
+class ChannelUnavailable(OSError):
+    """The channel cannot be written or its case lock not taken: the run goes on without a broadcast."""
+
+
+def valid_id(value: object) -> bool:
+    """The grammar of case and version ids: ``[a-z0-9][a-z0-9._-]{0,63}``."""
+    return valid_stream_id(value)
+
+
+def _stamp(t: float | None = None) -> tuple[str, float]:
+    """``(ISO time in UTC with milliseconds and Z, epoch seconds)`` of one instant (now by default)."""
+    t = time.time() if t is None else float(t)
+    iso = datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return iso, t
+
+
+def _iso_t(value: Any) -> float | None:
+    """Epoch seconds of an ISO time (as the old channel wrote them), or None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+def _number(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def document_digest(project_bytes: bytes) -> str:
+    """The content identity of a Project: ``canonical_digest`` of its JSON object (the digest ``edit`` records as
+    ``base.document_sha256``), or the sha256 of the raw bytes when they are not a JSON object."""
+    try:
+        document = json.loads(project_bytes.decode("utf-8"))
+        if isinstance(document, dict):
+            return wc.canonical_digest(document)
+    except (ValueError, TypeError):
+        pass
+    return hashlib.sha256(project_bytes).hexdigest()
+
+
+# ------------------------------------------------------------------------------------------------------- paths
+
+def case_dir(channel: str | Path, case_id: str) -> Path:
+    return Path(channel) / DESIGNS / case_id
+
+
+def _attempts_dir(channel: str | Path, case_id: str) -> Path:
+    return case_dir(channel, case_id) / "attempts"
+
+
+def _versions_dir(channel: str | Path, case_id: str) -> Path:
+    return case_dir(channel, case_id) / "versions"
+
+
+def _listdir(path: Path) -> list[str]:
+    try:
+        return os.listdir(path)
+    except OSError:
+        return []
+
+
+# ------------------------------------------------------------------------------------------------------- reads
+
+def _doc(path: Path, schema: str) -> dict[str, Any] | None:
+    doc = _read_json_file(path)
+    return doc if isinstance(doc, dict) and doc.get("schema") == schema else None
+
+
+def list_case_ids(channel: str | Path) -> list[str]:
+    """The ids of the cases whose ``case.json`` reads, sorted (a case being created appears once it is written)."""
+    return sorted(name for name in _listdir(Path(channel) / DESIGNS)
+                  if valid_id(name) and read_case(channel, name) is not None)
+
+
+def read_case(channel: str | Path, case_id: str) -> dict[str, Any] | None:
+    if not valid_id(case_id):
+        return None
+    doc = _doc(case_dir(channel, case_id) / "case.json", CASE_SCHEMA)
+    return doc if doc is not None and doc.get("case_id") == case_id else None
+
+
+def _valid_version(doc: Any, case_id: str, version_id: str) -> bool:
+    return (isinstance(doc, dict) and doc.get("schema") == VERSION_SCHEMA and doc.get("case_id") == case_id
+            and doc.get("version_id") == version_id and _count(doc.get("number"))
+            and isinstance(doc.get("document_sha256"), str))
+
+
+def _version_ids_on_disk(channel: str | Path, case_id: str) -> set[str]:
+    """Every version id that has a record file, readable or not (an id on disk is never given out again)."""
+    found = set()
+    for name in _listdir(_versions_dir(channel, case_id)):
+        match = _VERSION_FILE.fullmatch(name)
+        if match and not name.endswith(".project.json"):
+            found.add(match.group(1))
+    return found
+
+
+def read_versions(channel: str | Path, case_id: str) -> dict[str, dict[str, Any]]:
+    """``{version_id: record}`` of the case's readable version records, in number order."""
+    if not valid_id(case_id):
+        return {}
+    folder = _versions_dir(channel, case_id)
+    found = {}
+    for version_id in _version_ids_on_disk(channel, case_id):
+        doc = _read_json_file(folder / f"{version_id}.json")
+        if _valid_version(doc, case_id, version_id):
+            found[version_id] = doc
+    return dict(sorted(found.items(), key=lambda item: (item[1]["number"], item[0])))
+
+
+def resolve_version(versions: dict[str, dict[str, Any]], ref: str | None) -> str | None:
+    """The version a reference names: a version id, else ``vN`` naming the version numbered N; else None."""
+    if ref is None:
+        return None
+    if ref in versions:
+        return ref
+    match = _NUMBERED.fullmatch(ref)
+    if match:
+        number = int(match.group(1))
+        for version_id, record in versions.items():
+            if record["number"] == number:
+                return version_id
+    return None
+
+
+def read_current(channel: str | Path, case_id: str) -> dict[str, Any] | None:
+    if not valid_id(case_id):
+        return None
+    doc = _doc(case_dir(channel, case_id) / "current.json", CURRENT_SCHEMA)
+    return doc if doc is not None and doc.get("case_id") == case_id and valid_id(doc.get("version_id")) else None
+
+
+def attempt_numbers(channel: str | Path, case_id: str) -> list[int]:
+    """Every attempt number with a start document, an events file or an end record, ascending."""
+    if not valid_id(case_id):
+        return []
+    found = set()
+    for name in _listdir(_attempts_dir(channel, case_id)):
+        match = _ATTEMPT_NAME.fullmatch(name)
+        if match and (name.endswith(".jsonl") == name.startswith("events-")):
+            found.add(int(match.group(1)))
+    return sorted(found)
+
+
+def read_attempt(channel: str | Path, case_id: str, n: int) -> dict[str, Any] | None:
+    """The start document of attempt ``n``, or None (also while an exclusive-create claim is half-written)."""
+    if not valid_id(case_id):
+        return None
+    doc = _doc(_attempts_dir(channel, case_id) / f"{n}.json", ATTEMPT_SCHEMA)
+    return doc if doc is not None and doc.get("attempt") == n and doc.get("case_id") == case_id else None
+
+
+def read_end(channel: str | Path, case_id: str, n: int) -> dict[str, Any] | None:
+    if not valid_id(case_id):
+        return None
+    doc = _doc(_attempts_dir(channel, case_id) / f"end-{n}.json", END_SCHEMA)
+    return doc if doc is not None and doc.get("attempt") == n else None
+
+
+def read_beat(channel: str | Path, case_id: str, n: int) -> dict[str, Any] | None:
+    if not valid_id(case_id):
+        return None
+    doc = _read_json_file(_attempts_dir(channel, case_id) / f"beat-{n}.json")
+    return doc if isinstance(doc, dict) and _number(doc.get("t")) is not None else None
+
+
+def cases_with_digest(channel: str | Path, digest: str) -> list[str]:
+    """The cases holding a version of this document digest (how a run that names no case finds its edit's case)."""
+    return [case_id for case_id in list_case_ids(channel)
+            if any(v["document_sha256"] == digest for v in read_versions(channel, case_id).values())]
+
+
+# ------------------------------------------------------------------------------------------- legacy streams/
+
+def legacy_stream_ids(channel: str | Path) -> list[str]:
+    """The streams an earlier kit wrote (``streams/<id>/`` with a stream document or attempt files), sorted."""
+    root = Path(channel) / LEGACY
+    return sorted(name for name in _listdir(root) if valid_id(name)
+                  and (legacy_stream(channel, name) is not None or legacy_attempt_numbers(channel, name)))
+
+
+def legacy_stream(channel: str | Path, stream_id: str) -> dict[str, Any] | None:
+    """The stream document (its latest attempt's metadata), or None."""
+    if not valid_id(stream_id):
+        return None
+    doc = _doc(Path(channel) / LEGACY / stream_id / "stream.json", STREAM_SCHEMA)
+    return doc if doc is not None and doc.get("stream_id") == stream_id and _count(doc.get("attempt")) else None
+
+
+def legacy_attempt_numbers(channel: str | Path, stream_id: str) -> list[int]:
+    if not valid_id(stream_id):
+        return []
+    found = set()
+    for name in _listdir(Path(channel) / LEGACY / stream_id):
+        match = _LEGACY_NAME.fullmatch(name)
+        if match:
+            found.add(int(match.group(1) or match.group(2)))
+    return sorted(found)
+
+
+def legacy_end(channel: str | Path, stream_id: str, n: int) -> dict[str, Any] | None:
+    if not valid_id(stream_id):
+        return None
+    doc = _doc(Path(channel) / LEGACY / stream_id / f"end-{n}.json", END_SCHEMA)
+    return doc if doc is not None and doc.get("attempt") == n else None
+
+
+def legacy_attempt(channel: str | Path, stream_id: str, n: int, stream: dict[str, Any] | None = None,
+                   end: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Attempt ``n`` of a legacy stream: the stream document when it is that attempt's (full metadata), else what
+    the stream document says of the stream as a whole (Project, label, agent) and the end record of the run
+    (run directory). Never a v2 attempt: ``attempt_status`` judges it by its Engine process alone."""
+    stream = legacy_stream(channel, stream_id) if stream is None else stream
+    if stream is not None and stream.get("attempt") == n:
+        return dict(stream)
+    end = legacy_end(channel, stream_id, n) if end is None else end
+    base = {key: stream.get(key) for key in ("label", "agent", "project_name", "project")} if stream else {}
+    return {"schema": STREAM_SCHEMA, "stream_id": stream_id, "attempt": n, **base,
+            "run_dir": (end or {}).get("run_dir")}
+
+
+# ---------------------------------------------------------------------------------------------- liveness
+
+def attempt_status(doc: dict[str, Any] | None, end: dict[str, Any] | None, beat: dict[str, Any] | None, *,
+                   now: float, host: str | None = None, late_s: float | None = None,
+                   lost_s: float | None = None) -> dict[str, Any]:
+    """``{"status", "liveness", "lost_reason"}`` of one attempt.
+
+    Ended: exit 130 "cancelled", 0-3 "finished", else "failed". Not ended, written by this kit: "lost"
+    ("process-gone") when its wrapper ran on this host and is gone; else by the age of its last heartbeat (of its
+    start before the first): "running" "alive" ("starting" before any beat) up to LATE_S, "running" "late" up to
+    LOST_S, then "lost" ("no-heartbeat"). Not ended, written by an earlier kit (no heartbeat): "running"
+    "unverified" while its Engine process lives, else "lost". Callers re-read the end record before they publish
+    "lost": an end written between the two reads wins. ``late_s``/``lost_s`` replace LATE_S/LOST_S (the viewer's
+    test knob)."""
+    late_s = LATE_S if late_s is None else late_s
+    lost_s = LOST_S if lost_s is None else lost_s
+    if isinstance(end, dict):
+        code = end.get("exit_code")
+        status = ("cancelled" if code == 130 else
+                  "finished" if isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 3 else
+                  "failed")
+        return {"status": status, "liveness": None, "lost_reason": None}
+    doc = doc if isinstance(doc, dict) else {}
+    host = socket.gethostname() if host is None else host
+    if doc and doc.get("schema") != ATTEMPT_SCHEMA and beat is None:  # an earlier kit's attempt
+        alive, _token = process_state(doc.get("pid"))
+        return ({"status": "running", "liveness": "unverified", "lost_reason": None} if alive
+                else {"status": "lost", "liveness": None, "lost_reason": "process-gone"})
+    if doc.get("host") is not None and doc.get("host") == host and doc.get("wrapper_pid") is not None:
+        alive, token = process_state(doc.get("wrapper_pid"))
+        saved = doc.get("process_started")
+        if not alive or (saved is not None and token is not None and saved != token):
+            return {"status": "lost", "liveness": None, "lost_reason": "process-gone"}
+    beat_t = _number((beat or {}).get("t"))
+    since = beat_t if beat_t is not None else _number(doc.get("started_t"))
+    age = now - since if since is not None else float("inf")
+    if age <= late_s:
+        return {"status": "running", "liveness": "alive" if beat_t is not None else "starting", "lost_reason": None}
+    if age <= lost_s:
+        return {"status": "running", "liveness": "late", "lost_reason": None}
+    return {"status": "lost", "liveness": None, "lost_reason": "no-heartbeat"}
+
+
+def result_state(end: dict[str, Any] | None, run_dir: Any) -> str:
+    """"recorded" while the run directory holds the manifest the attempt wrote, "replaced" when it wrote one that
+    is no longer there, "none" when it wrote none."""
+    manifest = (end or {}).get("run_manifest")
+    if not isinstance(manifest, dict):
+        return "none"
+    if isinstance(run_dir, str) and file_identity(Path(run_dir) / "manifest.json") == manifest:
+        return "recorded"
+    return "replaced"
+
+
+# ----------------------------------------------------------------------------------------------- writes
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    """``write_text_atomic`` for exact bytes: a unique temporary file moved into place, retried while Windows
+    refuses the move for a moment."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp")
+    try:
+        with open(tmp, "wb") as handle:
+            handle.write(data)
+        for attempt in range(wc.REPLACE_ATTEMPTS):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == wc.REPLACE_ATTEMPTS - 1:
+                    raise
+                time.sleep(wc.REPLACE_PAUSE_S)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        raise
+
+
+@contextlib.contextmanager
+def _case_lock(folder: Path, wait_s: float | None = None) -> Iterator[None]:
+    """Hold the case's ``registry.lock`` (an OS lock that ends with its process; the file is never removed, so two
+    callers can never lock two files). Raises ChannelUnavailable after ``wait_s`` (LOCK_WAIT_S) or when the file
+    system cannot lock."""
+    wait_s = LOCK_WAIT_S if wait_s is None else wait_s
+    try:
+        fd = _sharing_retry(lambda: os.open(folder / "registry.lock", os.O_CREAT | os.O_RDWR, 0o600))
+    except OSError as exc:
+        raise ChannelUnavailable(f"{folder.as_posix()}/registry.lock cannot be opened: {exc}") from None
+    try:
+        deadline = time.monotonic() + wait_s
+        while True:
+            try:
+                _try_lock(fd)
+                break
+            except (BlockingIOError, PermissionError):  # held by another registration
+                if time.monotonic() > deadline:
+                    raise ChannelUnavailable(f"{folder.as_posix()}/registry.lock is held by another registration "
+                                             f"for more than {wait_s:g} s") from None
+                time.sleep(0.01)
+            except OSError as exc:  # the file system cannot lock
+                raise ChannelUnavailable(f"{folder.as_posix()}/registry.lock cannot be locked: {exc}") from None
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                _unlock(fd)
+    finally:
+        os.close(fd)
+
+
+@dataclass
+class Registration:
+    """What ``register`` decided: the version this run is an attempt of, and how it got there."""
+
+    case_id: str
+    version_id: str
+    number: int
+    parent: str | None
+    parent_basis: str
+    created: bool
+    current_moved: bool
+    document_sha256: str = ""
+    warnings: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _known(versions: dict[str, dict[str, Any]]) -> list[str]:
+    return list(versions)[:LIST_MAX]
+
+
+def _lowest_with(versions: dict[str, dict[str, Any]], digest: str | None) -> str | None:
+    if digest is None:
+        return None
+    return next((vid for vid, record in versions.items() if record["document_sha256"] == digest), None)
+
+
+def register(channel: str | Path, case_id: str, project_path: str | Path, project_bytes: bytes, *,
+             version: str | None = None, parent: str | None = None, parent_project: str | Path | None = None,
+             root: bool = False, keep_current: bool = False, title: str | None = None,
+             default_title: str | None = None, label: str | None = None, agent: str | None = None,
+             changes: dict[str, Any] | None = None, now: float | None = None) -> Registration:
+    """Register a run of ``project_bytes`` in case ``case_id``: find or create its version, move the current
+    pointer (unless ``keep_current``). Idempotent: a retry of the same content registers nothing new.
+
+    The parent of a new version: ``parent`` (a version id or ``vN``), the lowest-numbered version of
+    ``parent_project``'s content, None with ``root``; else the version the edit record (``changes`` with
+    ``base_document_sha256``) names in this case, else the current version, else none. ``version`` names the version
+    (it must hold this content when it exists). Refusals (``LiveRunError``: CASE_ID_INVALID, VERSION_ID_INVALID,
+    USAGE, PARENT_NOT_FOUND, PARENT_IS_SELF, VERSION_CONFLICT) change nothing; a channel that cannot be written or
+    locked raises ``ChannelUnavailable``. ``title`` replaces the case title when it differs; ``default_title`` names
+    a new case when no title is given."""
+    if not valid_id(case_id):
+        raise LiveRunError("CASE_ID_INVALID", "--case must match [a-z0-9][a-z0-9._-]{0,63}", case_id=case_id)
+    for option, value in (("--version", version), ("--parent", parent)):
+        if value is not None and not valid_id(value):
+            raise LiveRunError("VERSION_ID_INVALID", f"{option} must match [a-z0-9][a-z0-9._-]{{0,63}}",
+                               option=option, value=value)
+    if sum((parent is not None, parent_project is not None, bool(root))) > 1:
+        raise LiveRunError("USAGE", "give at most one of --parent, --parent-project and --root")
+    digest = document_digest(project_bytes)
+    project_sha256 = hashlib.sha256(project_bytes).hexdigest()
+    parent_file = parent_digest = None
+    if parent_project is not None:
+        parent_file = Path(parent_project).resolve().as_posix()
+        try:
+            parent_digest = document_digest(Path(parent_project).read_bytes())
+        except OSError:
+            parent_digest = None
+    folder = case_dir(channel, case_id)
+    declared = parent is not None or parent_project is not None
+
+    def parent_not_found(versions: dict[str, dict[str, Any]]) -> LiveRunError:
+        if parent is not None:
+            return LiveRunError("PARENT_NOT_FOUND", f"case {case_id!r} has no version {parent!r}", case_id=case_id,
+                                parent=parent, versions=_known(versions))
+        return LiveRunError("PARENT_NOT_FOUND", f"case {case_id!r} has no version of the content of "
+                            f"{parent_file}", case_id=case_id, parent_project=parent_file,
+                            document_sha256=parent_digest, versions=_known(versions))
+
+    if declared and not folder.is_dir():
+        raise parent_not_found({})  # refused without creating the case
+    try:
+        (folder / "versions").mkdir(parents=True, exist_ok=True)
+        (folder / "attempts").mkdir(exist_ok=True)
+    except OSError as exc:
+        raise ChannelUnavailable(f"{folder.as_posix()} cannot be created: {exc}") from None
+    with _case_lock(folder):
+        versions = read_versions(channel, case_id)
+        taken = _version_ids_on_disk(channel, case_id)
+        case_doc = read_case(channel, case_id)
+        current = read_current(channel, case_id)
+        warnings: list[dict[str, Any]] = []
+        # 1. the declared or derived parent
+        if version is not None and parent == version and version not in versions:
+            raise LiveRunError("PARENT_IS_SELF", f"version {version!r} cannot be its own parent", case_id=case_id,
+                               version=version)
+        if parent is not None:
+            parent_id = resolve_version(versions, parent)
+            if parent_id is None:
+                raise parent_not_found(versions)
+            basis = "explicit"
+        elif parent_project is not None:
+            parent_id = _lowest_with(versions, parent_digest)
+            if parent_id is None:
+                raise parent_not_found(versions)
+            basis = "explicit"
+        elif root:
+            parent_id, basis = None, "root"
+        else:
+            base = (changes or {}).get("base_document_sha256")
+            parent_id = _lowest_with(versions, base if isinstance(base, str) else None)
+            basis = "edit-record"
+            if parent_id is None:
+                parent_id = current["version_id"] if current and current["version_id"] in versions else None
+                basis = "current" if parent_id is not None else "root"
+        # 2. the version of this content
+        existing = None
+        version_id: str | None = None
+        if version is not None:
+            existing = versions.get(version)
+            if existing is not None and existing["document_sha256"] != digest:
+                raise LiveRunError("VERSION_CONFLICT", f"version {version!r} of case {case_id!r} holds other "
+                                   "content; give a new --version or none", case_id=case_id, version=version,
+                                   document_sha256=digest, version_document_sha256=existing["document_sha256"])
+            if existing is None and version in taken:
+                raise LiveRunError("VERSION_CONFLICT", f"version {version!r} of case {case_id!r} exists but cannot "
+                                   "be read; give a new --version or none", case_id=case_id, version=version)
+            version_id = version
+        else:
+            version_id = _lowest_with(versions, digest)
+            existing = versions.get(version_id) if version_id is not None else None
+        stamp_at, stamp_t = _stamp(now)
+        if existing is not None:
+            if (declared or root) and existing.get("parent") != parent_id:
+                warnings.append({"code": "PARENT_MISMATCH", "message": (
+                    f"version {existing['version_id']!r} already exists with parent {existing.get('parent')!r}; "
+                    f"versions are immutable, so this run is another attempt of it (declared parent "
+                    f"{parent_id!r} ignored)"), "case_id": case_id, "version": existing["version_id"],
+                    "recorded_parent": existing.get("parent"), "declared_parent": parent_id})
+            registration = Registration(case_id, existing["version_id"], existing["number"], existing.get("parent"),
+                                        existing.get("parent_basis") or "root", False, False, digest, warnings)
+        else:
+            numbers = [record["number"] for record in versions.values()]
+            numbers += [int(m.group(1)) for m in map(_NUMBERED.fullmatch, taken) if m]
+            number = max(numbers, default=0) + 1
+            if version_id is None:
+                while f"v{number}" in taken:
+                    number += 1
+                version_id = f"v{number}"
+            registration = Registration(case_id, version_id, number, parent_id, basis, True, False, digest, warnings)
+        try:
+            # 3. the case document: created once; its title replaced only by a run that gives a different one
+            if case_doc is None:
+                wc.write_json_atomic(folder / "case.json", {
+                    "schema": CASE_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": case_id,
+                    "title": title or default_title or case_id, "created_at": stamp_at, "created_t": stamp_t,
+                    "created_by": agent})
+            elif title is not None and title != case_doc.get("title"):
+                wc.write_json_atomic(folder / "case.json", {**case_doc, "title": title})
+            # 4. a new version: its Project copy first, then the record that makes it exist
+            if registration.created:
+                copy_name = f"{version_id}.project.json"
+                _write_bytes_atomic(folder / "versions" / copy_name, project_bytes)
+                wc.write_json_atomic(folder / "versions" / f"{version_id}.json", {
+                    "schema": VERSION_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": case_id,
+                    "version_id": version_id, "number": registration.number, "parent": parent_id,
+                    "parent_basis": basis, "document_sha256": digest, "project_sha256": project_sha256,
+                    "project": Path(project_path).resolve().as_posix(), "project_copy": f"versions/{copy_name}",
+                    "label": label, "agent": agent, "created_at": stamp_at, "created_t": stamp_t,
+                    "changes": changes})
+            # 5. the current pointer follows the run unless asked to stay
+            if not keep_current and (current is None or current.get("version_id") != registration.version_id):
+                _write_current(folder, case_id, registration.version_id, agent, "run", stamp_at, stamp_t)
+                registration.current_moved = True
+        except (OSError, ValueError) as exc:
+            raise ChannelUnavailable(f"{folder.as_posix()} cannot be written: {exc}") from None
+    return registration
+
+
+def _write_current(folder: Path, case_id: str, version_id: str, by: str | None, reason: str, at: str,
+                   t: float) -> None:
+    wc.write_json_atomic(folder / "current.json", {
+        "schema": CURRENT_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": case_id, "version_id": version_id,
+        "set_at": at, "set_t": t, "by": by, "reason": reason})
+
+
+def set_current(channel: str | Path, case_id: str, version_ref: str, by: str | None = None, *,
+                now: float | None = None) -> dict[str, Any]:
+    """Point the case's current version at ``version_ref`` (an id or ``vN``); ``{"case_id", "current",
+    "previous"}``. Refuses CASE_NOT_FOUND and VERSION_NOT_FOUND (LiveRunError); ChannelUnavailable when it cannot
+    write."""
+    if read_case(channel, case_id) is None:
+        raise LiveRunError("CASE_NOT_FOUND", f"the channel has no case {case_id!r}", case_id=case_id,
+                           channel=Path(channel).as_posix())
+    folder = case_dir(channel, case_id)
+    with _case_lock(folder):
+        versions = read_versions(channel, case_id)
+        version_id = resolve_version(versions, version_ref) if valid_id(version_ref) else None
+        if version_id is None:
+            raise LiveRunError("VERSION_NOT_FOUND", f"case {case_id!r} has no version {version_ref!r}",
+                               case_id=case_id, version=version_ref, versions=_known(versions))
+        current = read_current(channel, case_id)
+        previous = current.get("version_id") if current else None
+        if previous != version_id:
+            at, t = _stamp(now)
+            try:
+                _write_current(folder, case_id, version_id, by, "set", at, t)
+            except OSError as exc:
+                raise ChannelUnavailable(f"{folder.as_posix()} cannot be written: {exc}") from None
+    return {"case_id": case_id, "current": version_id, "previous": previous}
+
+
+class AttemptWriter:
+    """Writes one attempt of one case. Every method swallows OS errors: the run never depends on the channel."""
+
+    def __init__(self, channel: str | Path, case_id: str, version_id: str | None = None) -> None:
+        if not valid_id(case_id):
+            raise ValueError(f"invalid case id {case_id!r}")
+        self.channel = Path(channel)
+        self.case_id = case_id
+        self.version_id = version_id
+        self.folder = _attempts_dir(channel, case_id)
+        self.attempt: int | None = None
+        self.events = 0
+        self.error: str | None = None
+        self._handle: BinaryIO | None = None
+
+    @property
+    def active(self) -> bool:
+        return self._handle is not None
+
+    def _fail(self, exc: BaseException) -> None:
+        self.error = f"{type(exc).__name__}: {exc}"
+        if self._handle is not None:
+            with contextlib.suppress(OSError):
+                self._handle.close()
+            self._handle = None
+
+    def _claim(self, fields: dict[str, Any]) -> int:
+        """Claim the next free attempt number with a complete start document: hard-link a unique temporary file to
+        ``<n>.json`` (taken: try n + 1); exclusive create where the file system has no hard links."""
+        n = max(attempt_numbers(self.channel, self.case_id), default=0) + 1
+        linking = hasattr(os, "link")
+        while True:
+            doc = {"schema": ATTEMPT_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": self.case_id,
+                   "attempt": n, "version_id": self.version_id, **fields}
+            text = wc.json_text(doc)
+            target = self.folder / f"{n}.json"
+            if linking:
+                tmp = self.folder / f".claim-{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp"
+                try:
+                    with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+                        handle.write(text)
+                    try:
+                        os.link(tmp, target)
+                        return n
+                    except FileExistsError:
+                        n += 1
+                        continue
+                    except OSError:
+                        linking = False  # no hard links here (some network and FAT file systems)
+                finally:
+                    with contextlib.suppress(OSError):
+                        tmp.unlink()
+            try:
+                with open(target, "x", encoding="utf-8", newline="\n") as handle:
+                    handle.write(text)  # readers take a half-written document for "not there yet"
+                return n
+            except FileExistsError:
+                n += 1
+
+    def begin(self, fields: dict[str, Any]) -> int | None:
+        """Claim the next attempt and create its events file. ``fields`` are the start document's other members.
+        Returns the attempt, or None when the channel cannot be written."""
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            self.attempt = self._claim(fields)
+            self._handle = open(self.folder / f"events-{self.attempt}.jsonl", "ab")  # noqa: SIM115
+            return self.attempt
+        except (OSError, ValueError, TypeError) as exc:  # also a value strict JSON cannot hold
+            self._fail(exc)
+            return self.attempt
+
+    def event(self, record: dict[str, Any]) -> None:
+        """Append one Engine record as one line, in a single write, flushed (a reader never sees two half lines)."""
+        if self._handle is None:
+            return
+        self.events += 1
+        try:
+            line = json.dumps({"seq": self.events, "t": time.time(), "rec": record}, ensure_ascii=False,
+                              separators=(",", ":"), allow_nan=False) + "\n"
+            self._handle.write(line.encode("utf-8"))
+            self._handle.flush()
+        except (OSError, ValueError) as exc:
+            self._fail(exc)
+
+    def beat(self, now: float | None = None) -> bool:
+        """Replace the heartbeat of the attempt; False when it could not be written."""
+        if self.attempt is None:
+            return False
+        try:
+            wc.write_json_atomic(self.folder / f"beat-{self.attempt}.json",
+                                 {"t": time.time() if now is None else now, "wrapper_pid": os.getpid()})
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def end(self, *, exit_code: int, run_dir: str, execution_outcome: str | None,
+            run_manifest: dict[str, Any] | None = None) -> None:
+        """Record the attempt's end. ``run_manifest`` is the identity of the run's manifest when this attempt wrote
+        one (None when it left the run directory as it was): only that manifest is this attempt's result."""
+        if self._handle is not None:
+            with contextlib.suppress(OSError):
+                self._handle.close()
+            self._handle = None
+        if self.attempt is None:
+            return
+        at, t = _stamp()
+        doc = {"schema": END_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": self.case_id,
+               "version_id": self.version_id, "attempt": self.attempt, "exit_code": exit_code, "finished_at": at,
+               "finished_t": t, "run_dir": run_dir, "execution_outcome": execution_outcome,
+               "run_manifest": run_manifest, "events": self.events}
+        try:
+            wc.write_json_atomic(self.folder / f"end-{self.attempt}.json", doc)
+        except (OSError, ValueError) as exc:
+            self._fail(exc)
+
+
+# --------------------------------------------------------------------------------------- the CLI documents
+
+def _attempt_entry(case_key: str, n: int, doc: dict[str, Any] | None, end: dict[str, Any] | None,
+                   beat: dict[str, Any] | None, *, now: float, host: str, **limits: Any) -> dict[str, Any]:
+    status = attempt_status(doc, end, beat, now=now, host=host, **limits)
+    doc, end_doc = doc or {}, end or {}
+    run_dir = end_doc.get("run_dir") or doc.get("run_dir")
+    finished_t = _number(end_doc.get("finished_t"))
+    started_t = _number(doc.get("started_t"))
+    return {"attempt": n, "attempt_key": f"{case_key}/{n}", **status, "superseded": False,
+            "version_id": doc.get("version_id") or end_doc.get("version_id"), "agent": doc.get("agent"),
+            "label": doc.get("label"), "started_at": doc.get("started_at"),
+            "started_t": started_t if started_t is not None else _iso_t(doc.get("started_at")),
+            "finished_at": end_doc.get("finished_at"),
+            "finished_t": finished_t if finished_t is not None else _iso_t(end_doc.get("finished_at")),
+            "beat_t": _number((beat or {}).get("t")), "exit_code": end_doc.get("exit_code"),
+            "execution_outcome": end_doc.get("execution_outcome"), "run_dir": run_dir,
+            "run_manifest": end_doc.get("run_manifest"), "result": result_state(end, run_dir)}
+
+
+def _mark_superseded(entries: list[dict[str, Any]]) -> None:
+    """A not-ended attempt with a later attempt of the same version is superseded (a retry replaced it)."""
+    latest: dict[str, int] = {}
+    for entry in entries:
+        if entry["version_id"] is not None:
+            latest[entry["version_id"]] = max(latest.get(entry["version_id"], 0), entry["attempt"])
+    for entry in entries:
+        entry["superseded"] = (entry["status"] in ("running", "lost") and entry["version_id"] is not None
+                               and latest[entry["version_id"]] > entry["attempt"])
+
+
+def case_attempts(channel: str | Path, case_key: str, *, now: float | None = None, host: str | None = None,
+                  late_s: float | None = None, lost_s: float | None = None) -> list[dict[str, Any]]:
+    """Every attempt of a case (``case_id``) or legacy stream (``~<id>``) with its status (``attempt_status``,
+    re-read before "lost") and ``superseded``, in attempt order. Attempts with neither a readable start document
+    nor an end record are not there yet and left out."""
+    now = time.time() if now is None else now
+    host = socket.gethostname() if host is None else host
+    limits = {"late_s": late_s, "lost_s": lost_s}
+    entries = []
+    if case_key.startswith("~"):
+        stream_id = case_key[1:]
+        stream = legacy_stream(channel, stream_id)
+        for n in legacy_attempt_numbers(channel, stream_id):
+            end = legacy_end(channel, stream_id, n)
+            legacy_doc = legacy_attempt(channel, stream_id, n, stream, end)
+            entry = _attempt_entry(case_key, n, legacy_doc, end, None, now=now, host=host, **limits)
+            if entry["status"] == "lost" and (end := legacy_end(channel, stream_id, n)) is not None:
+                entry = _attempt_entry(case_key, n, legacy_doc, end, None, now=now, host=host, **limits)
+            entries.append(entry)
+        return entries
+    for n in attempt_numbers(channel, case_key):
+        doc, end = read_attempt(channel, case_key, n), read_end(channel, case_key, n)
+        if doc is None and end is None:
+            continue  # a claim being written, or files without their start: not there yet
+        beat = read_beat(channel, case_key, n)
+        entry = _attempt_entry(case_key, n, doc, end, beat, now=now, host=host, **limits)
+        if entry["status"] == "lost" and (end := read_end(channel, case_key, n)) is not None:
+            entry = _attempt_entry(case_key, n, doc, end, None, now=now, host=host)  # it ended meanwhile
+        entries.append(entry)
+    _mark_superseded(entries)
+    return entries
+
+
+def _case_meta(channel: str | Path, case_key: str) -> dict[str, Any] | None:
+    if case_key.startswith("~"):
+        stream_id = case_key[1:]
+        stream = legacy_stream(channel, stream_id)
+        if stream is None and not legacy_attempt_numbers(channel, stream_id):
+            return None
+        stream = stream or {}
+        created_at = stream.get("started_at")
+        created_t = _iso_t(created_at)
+        if created_t is None:
+            with contextlib.suppress(OSError):
+                created_t = (Path(channel) / LEGACY / stream_id).stat().st_mtime
+        return {"case_key": case_key, "case_id": stream_id, "legacy": True,
+                "title": stream.get("project_name") or stream.get("label") or stream_id, "created_at": created_at,
+                "created_t": created_t, "created_by": stream.get("agent")}
+    doc = read_case(channel, case_key)
+    if doc is None:
+        return None
+    return {"case_key": case_key, "case_id": case_key, "legacy": False, "title": doc.get("title"),
+            "created_at": doc.get("created_at"), "created_t": _number(doc.get("created_t")),
+            "created_by": doc.get("created_by")}
+
+
+def _agents(entries: list[dict[str, Any]]) -> list[str]:
+    found: list[str] = []
+    for entry in reversed(entries):
+        if isinstance(entry["agent"], str) and entry["agent"] not in found:
+            found.append(entry["agent"])
+    return found
+
+
+def _brief(entry: dict[str, Any]) -> str:
+    text = f"a{entry['attempt']} {entry['status']}"
+    if entry["status"] in ("finished", "failed") and entry["exit_code"] is not None:
+        text += f" {entry['exit_code']}"
+    if entry["liveness"] == "late":
+        text += " late"
+    if entry["superseded"]:
+        text += " superseded"
+    return text
+
+
+def case_tree(channel: str | Path, case_key: str, now: float | None = None) -> dict[str, Any] | None:
+    """The document ``live case show`` prints, or None when the channel has no such case (``~<id>``: a legacy
+    stream). Versions in number order, each with its children and attempts; attempts of no known version (all of
+    a legacy stream's) under ``unversioned_attempts``; ``tree`` draws the versions as text lines."""
+    meta = _case_meta(channel, case_key)
+    if meta is None:
+        return None
+    entries = case_attempts(channel, case_key, now=now)
+    versions = {} if meta["legacy"] else read_versions(channel, case_key)
+    current = None if meta["legacy"] else read_current(channel, case_key)
+    current_id = current.get("version_id") if current and current.get("version_id") in versions else None
+    rows: dict[str, dict[str, Any]] = {}
+    for version_id, record in versions.items():
+        rows[version_id] = {**record, "children": [], "attempts": []}
+    for version_id, record in versions.items():
+        if record.get("parent") in rows:
+            rows[record["parent"]]["children"].append(version_id)
+    unversioned: list[dict[str, Any]] = []
+    for entry in entries:
+        (rows[entry["version_id"]]["attempts"] if entry["version_id"] in rows else unversioned).append(entry)
+    lines: list[str] = []
+
+    def draw(version_id: str, prefix: str, last: bool, depth: int) -> None:
+        row = rows[version_id]
+        text = version_id + (f" {row['label']}" if row.get("label") else "")
+        text += " · root" if row.get("parent") is None else f" · {row.get('parent_basis')}"
+        if row["attempts"]:
+            text += " · " + ", ".join(_brief(entry) for entry in row["attempts"])
+        if version_id == current_id:
+            text += " · CURRENT"
+        lines.append(text if depth == 0 else prefix + ("└─ " if last else "├─ ") + text)
+        below = "" if depth == 0 else prefix + ("   " if last else "│  ")
+        for index, child in enumerate(row["children"]):
+            draw(child, below, index == len(row["children"]) - 1, depth + 1)
+
+    for version_id, row in rows.items():
+        if row.get("parent") not in rows:
+            draw(version_id, "", True, 0)
+    lines += [_brief(entry) for entry in unversioned]
+    current_doc = None
+    if current is not None and current_id is not None:
+        current_doc = {"version_id": current_id, "number": versions[current_id]["number"],
+                       "set_at": current.get("set_at"), "set_t": current.get("set_t"), "by": current.get("by"),
+                       "reason": current.get("reason")}
+    return {"channel": Path(channel).as_posix(),
+            "case": {**meta, "current": current_doc, "versions": list(rows.values()),
+                     "unversioned_attempts": unversioned},
+            "tree": lines}
+
+
+def case_list(channel: str | Path, now: float | None = None) -> dict[str, Any]:
+    """The document ``live case list`` prints: every case and legacy stream, by creation time then key."""
+    now = time.time() if now is None else now
+    keys = list_case_ids(channel) + [f"~{stream_id}" for stream_id in legacy_stream_ids(channel)]
+    found = []
+    for case_key in keys:
+        meta = _case_meta(channel, case_key)
+        if meta is None:
+            continue
+        entries = case_attempts(channel, case_key, now=now)
+        versions = {} if meta["legacy"] else read_versions(channel, case_key)
+        current = None if meta["legacy"] else read_current(channel, case_key)
+        current_id = current.get("version_id") if current else None
+        latest = entries[-1] if entries else None
+        found.append({**meta, "current": ({"version_id": current_id, "number": versions[current_id]["number"]}
+                                          if current_id in versions else None),
+                      "versions": len(versions), "attempts": len(entries),
+                      "running": sum(entry["status"] == "running" for entry in entries), "agents": _agents(entries),
+                      "latest": None if latest is None else {
+                          key: latest[key] for key in ("attempt", "version_id", "status", "started_at",
+                                                       "finished_at")}})
+    found.sort(key=lambda item: (item["created_t"] if item["created_t"] is not None else float("inf"),
+                                 item["case_key"]))
+    return {"channel": Path(channel).as_posix(), "cases": found}

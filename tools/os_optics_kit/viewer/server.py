@@ -15,7 +15,8 @@ from pathlib import Path
 import queue
 import socket
 import threading
-from typing import TYPE_CHECKING, Any
+import time
+from typing import TYPE_CHECKING, Any, Callable
 import uuid
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 import webbrowser
@@ -44,6 +45,8 @@ KIT_ASSETS = (
 )
 #: SSE queue of a live-mode connection: state events and live messages share it, the oldest dropped when full.
 LIVE_SSE_QUEUE_SIZE = 512
+#: An open event stream of one live attempt renews the attempt's pin this often (well inside the hub's PIN_TTL_S).
+SSE_KEEPALIVE_S = 10.0
 # The engine's viewer code is the same for every snapshot, so it is served from /engine-assets/ independently of the
 # bounded snapshot cache: evicting a run must never stop an engine-view page that is still starting from running.
 # Only the page under /engine-view/<snapshot_id>/ and its view.json are bound to a snapshot.
@@ -160,14 +163,15 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
             "engine_version": self.engine_version_str,
         }
         if session_key is not None:
-            # A stream's session is replaced on each attempt and numbers its revisions from 1 again; a distinct
-            # instance id makes an open audit page start over instead of taking the new revisions for stale ones.
+            # A live attempt's session is replaced (preview, then its run; closed and built again) and numbers its
+            # revisions from 1 again; a distinct instance id makes an open audit page start over instead of taking
+            # the new revisions for stale ones.
             meta["instance_id"] = f"{self.instance_id}.{session_key}"
             meta["stream_session"] = session_key
         return meta
 
     def find_cached(self, snapshot_id: str) -> Any:
-        """A snapshot by id in the main session, then (live mode) in every stream session."""
+        """A snapshot by id in the main session, then (live mode) in every live attempt's session."""
         built, _cur_id, _cur_rev = self.viewer_session.state.get_cached_snapshot(snapshot_id=snapshot_id)
         if built is None and self.live_hub is not None:
             for session in self.live_hub.sessions():
@@ -280,7 +284,9 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 return req_snap_id, None, False
         return req_snap_id, req_rev, True
 
-    def _serve_sse(self, session: ViewerSession | None = None) -> None:
+    def _serve_sse(self, session: ViewerSession | None = None, keepalive: Callable[[], Any] | None = None) -> None:
+        """The state events of ``session`` (default: the main session; in live mode with the hub's ``live`` messages).
+        ``keepalive`` is called about every 10 s while the connection lasts (a live attempt's pin)."""
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-store")
@@ -299,12 +305,16 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         sub = state.subscribe(queue.Queue(maxsize=LIVE_SSE_QUEUE_SIZE) if hub is not None else None)
         if hub is not None:
             hub.subscribe(sub)
+        kept = time.monotonic()
         try:
             initial = state.event_payload()
             self._write_sse_event("state", initial)
             while True:
+                if keepalive is not None and time.monotonic() - kept >= SSE_KEEPALIVE_S:
+                    kept = time.monotonic()
+                    keepalive()
                 try:
-                    item = sub.get(timeout=self.server.heartbeat_interval)
+                    item = sub.get(timeout=min(self.server.heartbeat_interval, SSE_KEEPALIVE_S))
                 except queue.Empty:
                     self.wfile.write(b": heartbeat\n\n")
                     self.wfile.flush()
@@ -321,7 +331,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 hub.unsubscribe(sub)
 
     def _cached(self, snapshot_id: str | None, revision: int | None = None) -> tuple[Any, str | None, int]:
-        """``get_cached_snapshot`` of the main session; in live mode an id it lacks is looked up in the streams."""
+        """``get_cached_snapshot`` of the main session; in live mode an id it lacks is looked up in the attempts."""
         built, cur_id, cur_rev = self.server.viewer_session.state.get_cached_snapshot(
             snapshot_id=snapshot_id, revision=revision)
         if built is None and snapshot_id is not None and revision is None and self.server.live_hub is not None:
@@ -375,28 +385,70 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         if path == "/api/live/home/scene":
             self._send_scene(self.server.viewer_session, query, head=head)
             return True
+        if path.startswith("/api/live/cases/"):
+            self._handle_case_route(hub, path[len("/api/live/cases/"):], query, head=head)
+            return True
         stream_param = parse_qs(query).get("stream", [None])[0]
         if path.startswith("/api/live/streams/"):
+            # Kept from the first live viewer: resolved as ?stream=<id>.
             parts = path[len("/api/live/streams/"):].split("/")
             if len(parts) != 2 or parts[1] not in ("scene", "snapshot"):
                 self._send_not_found("NOT_FOUND", f"not found: {path}", head=head)
                 return True
-            stream_id, leaf = unquote(parts[0]), parts[1]
+            ref, leaf = unquote(parts[0]), parts[1]
         elif path in ("/api/snapshot", "/api/events") and stream_param is not None:
-            stream_id, leaf = stream_param, path
+            ref, leaf = stream_param, ("snapshot" if path == "/api/snapshot" else "events")
         elif path.startswith("/api/live/"):
             self._send_not_found("NOT_FOUND", f"not found: {path}", head=head)
             return True
         else:
             return False
-        # The id is checked against the stream grammar (in stream_session) before it names anything.
-        known, session, session_key = hub.stream_session(stream_id)
-        if not known:
-            self._send_not_found("STREAM_NOT_FOUND", f"no live stream {stream_id!r}", head=head)
+        # An attempt key <case_key>/<n>, a case key or an earlier stream id, checked against the grammars before it
+        # names anything.
+        target = hub.resolve(ref)
+        if target is None:
+            self._send_not_found("STREAM_NOT_FOUND", f"no live attempt, case or stream {ref[:200]!r}", head=head)
             return True
-        if leaf == "/api/events":
+        self._serve_attempt(hub, target[0], target[1], leaf, query, head=head)
+        return True
+
+    def _handle_case_route(self, hub: LiveHub, rest: str, query: str, *, head: bool) -> None:
+        """``<case_key>``, ``<case_key>/attempts/<n>/scene|snapshot``, ``<case_key>/versions/<version_id>/project``."""
+        parts = [unquote(part) for part in rest.split("/")]  # split before unquoting: %2F never makes a segment
+        case_key = parts[0]
+        if len(parts) == 1:
+            doc = hub.case_doc(case_key)
+            if doc is None:
+                self._send_not_found("CASE_NOT_FOUND", f"no live case {case_key[:200]!r}", head=head)
+            else:
+                self._send_json(HTTPStatus.OK, doc, head=head)
+            return
+        if len(parts) == 4 and parts[1] == "attempts" and parts[3] in ("scene", "snapshot"):
+            number = parts[2]
+            if not (number.isascii() and number.isdigit() and not number.startswith("0") and len(number) <= 9):
+                self._send_not_found("ATTEMPT_NOT_FOUND", f"no attempt {number[:20]!r}", head=head)
+                return
+            self._serve_attempt(hub, case_key, int(number), parts[3], query, head=head)
+            return
+        if len(parts) == 4 and parts[1] == "versions" and parts[3] == "project":
+            found, body = hub.version_project(case_key, parts[2])
+            if body is None:
+                self._send_not_found(found, f"no Project copy of version {parts[2][:80]!r} of {case_key[:80]!r}",
+                                     head=head)
+            else:
+                self._send_bytes(HTTPStatus.OK, body, "application/json; charset=utf-8", head=head)
+            return
+        self._send_not_found("NOT_FOUND", f"not found: /api/live/cases/{rest[:200]}", head=head)
+
+    def _serve_attempt(self, hub: LiveHub, case_key: str, n: int, leaf: str, query: str, *, head: bool) -> None:
+        """``scene``, ``snapshot`` or ``events`` of one attempt's session (the request pins the attempt)."""
+        found, session, session_key = hub.attempt_session(case_key, n)
+        if found != "ok":
+            self._send_not_found(found, f"no live attempt {case_key[:200]}/{n}", head=head)
+            return
+        if leaf == "events":
             if session is None or head:
-                # A stream between sessions: an empty event stream, which the browser reconnects to shortly.
+                # An attempt between sessions: an empty event stream, which the browser reconnects to shortly.
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache, no-store")
@@ -405,21 +457,20 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 if not head:
                     self.wfile.write(b"retry: 1000\n\n")
                     self.wfile.flush()
-                return True
-            self._serve_sse(session)
-            return True
+                return
+            self._serve_sse(session, keepalive=lambda: hub.attempt_session(case_key, n))
+            return
         if session is None:
             if leaf == "scene":
-                self._send_not_found("SCENE_UNAVAILABLE", "the stream has no scene yet", head=head)
+                self._send_not_found("SCENE_UNAVAILABLE", "the attempt has no scene yet", head=head)
             else:
                 self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": {
-                    "code": "STREAM_SESSION_PENDING", "message": "the stream's view is being prepared"}}, head=head)
-            return True
+                    "code": "STREAM_SESSION_PENDING", "message": "the attempt's view is being prepared"}}, head=head)
+            return
         if leaf == "scene":
             self._send_scene(session, query, head=head)
         else:
             self._send_envelope(session, session_key, head=head)
-        return True
 
     def _write_sse_event(self, event_name: str, payload: dict[str, Any]) -> None:
         seq = payload.get("state_seq")
@@ -704,6 +755,7 @@ class LocalViewerServer:
         live_channel: str | Path | None = None,
         live_poll_interval: float = 0.1,
         stream_poll_interval: float = 0.4,
+        live_lost_s: float | None = None,
     ) -> None:
         host_ok = validate_loopback_host(host)
         if not isinstance(port, int) or not (0 <= port <= 65535):
@@ -721,8 +773,9 @@ class LocalViewerServer:
         if live_channel is not None:
             from ..live.hub import LiveHub
 
+            options: dict[str, Any] = {} if live_lost_s is None else {"lost_s": live_lost_s}
             self.live_hub = LiveHub(live_channel, session, poll_interval=live_poll_interval,
-                                    stream_poll_interval=stream_poll_interval)
+                                    stream_poll_interval=stream_poll_interval, **options)
             self._httpd.live_hub = self.live_hub
             self.live_hub.start()
         self._thread = threading.Thread(target=self._httpd.serve_forever, name="os-optics-kit-viewer-http", daemon=True)
