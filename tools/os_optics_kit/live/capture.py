@@ -315,7 +315,7 @@ def run_stream(
             default_title=fitted_name(default_label(project_path)), label=label, agent=agent, changes=changes)
     except LiveRunError:
         raise  # a refusal: nothing has started
-    except (OSError, ValueError) as exc:  # the channel cannot be written or locked: run without a broadcast
+    except Exception as exc:  # noqa: BLE001 - a channel that cannot be written or locked never stops a run
         _warn(stderr, "LIVE_CHANNEL_UNWRITABLE", f"{type(exc).__name__}: {exc}", channel=channel_dir.as_posix())
     for warning in registration.warnings if registration is not None else ():
         _warn(stderr, **warning)

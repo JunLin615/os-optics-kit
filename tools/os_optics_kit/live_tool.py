@@ -66,6 +66,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from typing import Any
 
 from .live.capture import AGENT_ENV, LiveRunError, clean_name, fitted_name, run_stream
 from .live.registry import ChannelUnavailable
@@ -78,9 +79,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = ArgumentParser(prog=PROG, description=__doc__.split("\n")[0] if __doc__ else "",
                             formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     sub = parser.add_subparsers(dest="action", metavar="{run,case,demo}")
+    examples = __doc__[__doc__.index("Examples"):__doc__.index("The channel:")] if __doc__ else ""
     run = sub.add_parser("run", help="run a Project with a progress feed for 'view --live'",
                          description="Run a Project with a progress feed for 'view --live' (extra Engine arguments "
-                                     "after --).")
+                                     "after --).", formatter_class=argparse.RawDescriptionHelpFormatter,
+                         epilog=examples)
     run.add_argument("project", type=Path, help="native Project JSON file")
     run.add_argument("--out-dir", type=Path, required=True, help="run directory (as os-optics project run)")
     run.add_argument("--channel", type=Path, default=None, help="live channel folder (default: "
@@ -158,6 +161,7 @@ def _case(args: argparse.Namespace) -> int:
     if args.case_action is None:
         raise LiveRunError("USAGE", "choose an action: list, show or current (os-optics-kit live case --help)")
     channel = _case_channel(args)
+    document: dict[str, Any] | None
     if args.case_action == "list":
         document = registry.case_list(channel)
     elif args.case_action == "show":
@@ -172,7 +176,7 @@ def _case(args: argparse.Namespace) -> int:
         if agent is None and (os.environ.get(AGENT_ENV) or "").strip():
             agent = fitted_name(os.environ[AGENT_ENV])
         document = registry.set_current(channel, args.case, args.version, agent)
-    sys.stdout.write(json.dumps(document, ensure_ascii=False, indent=1) + "\n")
+    sys.stdout.write(json.dumps(document, ensure_ascii=True, indent=1) + "\n")
     sys.stdout.flush()
     return 0
 
