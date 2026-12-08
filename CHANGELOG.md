@@ -111,6 +111,12 @@ that are not in a release yet come first, under "Unreleased".
   published GitHub release. The checks remain available locally: `scripts/check_alignment.py` (`--engine
   VERSION|latest`, `--optional`), `scripts/engine_release.py --candidate latest`, `scripts/report_alignment.py`
   (`--publish` files an observation issue) and `scripts/released_viewer_check.py`.
+- The evaluation adapter (and so `os-optics-kit optimize`) reads `paraxial` sources through the session's
+  `paraxial_analysis` when the Engine's `EvaluationSession` has it (os-optics#206) (#141): the analysis runs on the
+  candidate the session has just evaluated, compiles none of its elements again and leaves the session's Engine
+  products in place. With an Engine without the method it calls `os_optics.local.paraxial_analysis` as before, and a
+  `paraxial=` function given to `Adapter` still comes first. Values, margins and residuals are unchanged; only the
+  time per candidate drops.
 
 ## 0.6.0
 
