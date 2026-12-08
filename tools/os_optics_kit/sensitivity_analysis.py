@@ -89,10 +89,12 @@ from . import workflow_common as wc
 from . import sweep_parameters as sweep
 from ._engine import matplotlib_missing_message
 from .edit_project import EditError, apply_edits
-from .study import aggregate as agg, execute as ex, options as opts, requests as rq, store
+from .study import aggregate as agg, execute as ex, keep, options as opts, requests as rq, store
 
 PROG = "os-optics-kit sensitivity"
 KIND = "opensci-example.sensitivity"
+#: The nominal sample of a sensitivity or tolerance study (the one ``--keep-runs best`` keeps).
+NOMINAL_ID = "s0000"
 EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "INCOMPLETE": 2, **opts.EXIT_CODES}
 DEFAULT_THRESHOLD = 0.01
 #: target changes at or below this fraction of the target's magnitude are treated as floating-point round-off
@@ -364,13 +366,15 @@ def offset_request(sample_id, base, parameters, offsets, *, build, targets, labe
 
 
 def execute(study_dir, kind, *, aggregate, workers=1, scheduler=None, evaluator=None, limits=None, resume=False,
-            on_progress=None):
-    """Execute a planned study and aggregate it with ``aggregate(study_dir)``; a cancelled execution returns the
-    CANCELLED document instead."""
+            on_progress=None, keep_runs=None):
+    """Execute a planned study, keep the runs ``keep_runs`` chooses (``study.keep``; a session study only; best: the
+    nominal ``s0000``) and aggregate it with ``aggregate(study_dir)``; a cancelled execution returns the CANCELLED
+    document instead."""
     execution = ex.execute_study(study_dir, workers=workers, scheduler=scheduler, evaluator=evaluator, limits=limits,
                                  resume=resume, on_progress=on_progress)
     if execution.state == "CANCELLED":
         return opts.cancelled_summary(study_dir, kind, execution)
+    keep.after_execution(study_dir, keep_runs, best=NOMINAL_ID, limits=limits)
     return aggregate(study_dir)
 
 
@@ -660,7 +664,7 @@ def rank(entries):
 # --------------------------------------------------------------------------------------------- study
 
 def plan_sensitivity(spec, study_dir, *, base=None, build=None, base_path=None, spec_dir=None, overwrite=False,
-                     resume=False, plots=True, report=True, outputs=None):
+                     resume=False, plots=True, report=True, outputs=None, evaluator="run_project", keep_runs=None):
     """Validate ``spec`` and write the planned study: s0000 nominal, then per parameter and step the -h and +h
     samples, every request written before any run. Returns the study directory."""
     document, base_info = resolve_base(spec, spec_dir=spec_dir, base=base, base_path=base_path, build=build)
@@ -694,26 +698,29 @@ def plan_sensitivity(spec, study_dir, *, base=None, build=None, base_path=None, 
         seed=None, sampling="deterministic finite-difference plan",
         budget={"max_evaluations": normalized["max_evaluations"], "samples": normalized["samples"]},
         stop_on=[], analysis={"target_units": units, "resolution": resolution},
-        present={"plots": bool(plots), "report": bool(report)})
-    store.plan_study(study_dir, header, requests, resume=resuming)
+        present={"plots": bool(plots), "report": bool(report)}, **opts.session_keys(evaluator, keep_runs))
+    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project")
     return study_dir
 
 
 def run_sensitivity(spec, study_dir, *, base=None, build=None, base_path=None, spec_dir=None, overwrite=False,
                     plots=True, report=True, workers=1, scheduler=None, evaluator=None, limits=None, resume=False,
-                    plan_only=False, outputs=None, on_progress=None):
+                    plan_only=False, outputs=None, on_progress=None, keep_runs=None):
     """Plan, execute and analyse the study described by ``spec`` (module docstring); returns the summary.
 
     ``base``: the base Project document; ``build(values) -> ProjectDocumentV2``: Python alternative to op templates
     (``values``: parameter name -> nominal + perturbation, in the parameter's unit; nominal = build of the
-    nominals). Without either, the spec's ``design`` or ``base_project`` is used. Execution arguments as in
-    ``sweep_parameters.run_sweep``."""
+    nominals). Without either, the spec's ``design`` or ``base_project`` is used. Execution arguments (and
+    ``keep_runs``: best is the nominal) as in ``sweep_parameters.run_sweep``."""
+    mode, evaluator = opts.study_mode(evaluator, study_dir, resume)
+    keep_rule = opts.keep_rule(keep_runs, mode, study_dir, resume)
     study_dir = plan_sensitivity(spec, study_dir, base=base, build=build, base_path=base_path, spec_dir=spec_dir,
-                                 overwrite=overwrite, resume=resume, plots=plots, report=report, outputs=outputs)
+                                 overwrite=overwrite, resume=resume, plots=plots, report=report, outputs=outputs,
+                                 evaluator=mode, keep_runs=keep_rule)
     if plan_only:
         return opts.planned_summary(study_dir, KIND)
     return execute(study_dir, KIND, aggregate=aggregate_sensitivity, workers=workers, scheduler=scheduler,
-                   evaluator=evaluator, limits=limits, resume=resume, on_progress=on_progress)
+                   evaluator=evaluator, limits=limits, resume=resume, on_progress=on_progress, keep_runs=keep_rule)
 
 
 def aggregate_sensitivity(study_dir, *, plots=None, report=None):

@@ -76,7 +76,7 @@ import argparse
 from pathlib import Path
 
 from . import workflow_common as wc
-from .study import aggregate as agg, evaluators, execute as ex, options as opts, progress, requests as rq, store
+from .study import aggregate as agg, evaluators, execute as ex, keep, options as opts, progress, requests as rq, store
 
 PROG = "os-optics-kit study"
 CANDIDATE_KIND = "os-optics-kit.candidate-study"
@@ -133,8 +133,10 @@ def compact_generic(summary, limit=TOP_ROWS):
 
 # --------------------------------------------------------------------------------------------- candidates
 
-def plan_candidates(projects, study_dir, *, targets=None, overwrite=False, resume=False, outputs=None):
-    """Plan one sample per Project (``[(label, document, file)]`` or paths), in the given order."""
+def plan_candidates(projects, study_dir, *, targets=None, overwrite=False, resume=False, outputs=None,
+                    evaluator="run_project", keep_runs=None):
+    """Plan one sample per Project (``[(label, document, file)]`` or paths), in the given order; ``evaluator`` /
+    ``keep_runs``: the evaluator mode and keep rule the study records (``sweep_parameters.plan_sweep``)."""
     items = []
     for item in projects:
         if isinstance(item, (str, Path)):
@@ -167,23 +169,42 @@ def plan_candidates(projects, study_dir, *, targets=None, overwrite=False, resum
                     "targets": targets},
         parameters=[{"name": "candidate", "unit": ""}], row_labels=["candidate"], candidates=candidates,
         base_project=None, seed=None, sampling="candidate list",
-        budget={"max_evaluations": None, "samples": len(items)}, stop_on=[])
-    store.plan_study(study_dir, header, requests, resume=resuming)
+        budget={"max_evaluations": None, "samples": len(items)}, stop_on=[], **opts.session_keys(evaluator, keep_runs))
+    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project")
     return study_dir
 
 
 def run_candidates(projects, study_dir, *, targets=None, overwrite=False, workers=1, scheduler=None,
-                   evaluator=None, limits=None, resume=False, plan_only=False, outputs=None, on_progress=None):
-    """Plan, execute and aggregate a candidate study; returns the summary (or the PLANNED / CANCELLED document)."""
+                   evaluator=None, limits=None, resume=False, plan_only=False, outputs=None, on_progress=None,
+                   keep_runs=None):
+    """Plan, execute and aggregate a candidate study; returns the summary (or the PLANNED / CANCELLED document).
+    ``evaluator`` and ``keep_runs`` as in ``sweep_parameters.run_sweep`` (a candidate study has no best sample:
+    ``keep_runs="best"`` is refused)."""
+    mode, evaluator = opts.study_mode(evaluator, study_dir, resume)
+    keep_rule = opts.keep_rule(keep_runs, mode, study_dir, resume, best=False)
     study_dir = plan_candidates(projects, study_dir, targets=targets, overwrite=overwrite, resume=resume,
-                                outputs=outputs)
+                                outputs=outputs, evaluator=mode, keep_runs=keep_rule)
     if plan_only:
         return opts.planned_summary(study_dir, CANDIDATE_KIND)
     execution = ex.execute_study(study_dir, workers=workers, scheduler=scheduler, evaluator=evaluator, limits=limits,
                                  resume=resume, on_progress=on_progress)
     if execution.state == "CANCELLED":
         return opts.cancelled_summary(study_dir, CANDIDATE_KIND, execution)
+    keep.after_execution(study_dir, keep_rule, limits=limits)
     return agg.aggregate_generic(study_dir)
+
+
+def best_sample(kind, study_dir):
+    """``(has a best sample, its id or a function giving it)`` of a study kind, for ``--keep-runs best``."""
+    from . import sensitivity_analysis as sa
+    from . import sweep_parameters as sp
+    from . import tolerance_study as ts
+
+    if kind == sp.KIND:
+        return True, (lambda: sp.best_sample_id(study_dir))
+    if kind in (sa.KIND, ts.KIND):
+        return True, sa.NOMINAL_ID
+    return False, None
 
 
 # --------------------------------------------------------------------------------------------- status
@@ -244,14 +265,16 @@ def _parser():
     run = commands.add_parser("run", help="execute the samples of a planned study that still need a result, then "
                                           "aggregate it")
     run.add_argument("study_dir", type=Path, metavar="STUDY_DIR")
-    opts.add_execution_options(run, plan_only=False, outputs=False)
+    opts.add_execution_options(run, plan_only=False, outputs=False, evaluator=False)
     run.add_argument("--scheduler", choices=("serial", "process"),
                      help="serial (this process) or process (worker pool); default: serial for one worker; serial "
                           "with --workers auto runs serially")
-    run.add_argument("--evaluator", metavar="module:function",
-                     help="evaluate each request with this function instead of one Engine run (--resume keeps only "
-                          "the samples this evaluator produced); default: the evaluator study.json records (another "
-                          "one is refused with EVALUATOR_MISMATCH), else one Engine run")
+    run.add_argument("--evaluator", metavar="run_project|session|module:function",
+                     help="run_project (one Engine run per sample), session (one EvaluationSession per process, no "
+                          "run directory; the study's identity must record it), or a function evaluating each "
+                          "request (--resume keeps only the samples this evaluator produced); default: the "
+                          "evaluator study.json records (another one is refused: EVALUATOR_MISMATCH, or "
+                          "STUDY_IDENTITY_CHANGED between run_project and session), else one Engine run")
     show = commands.add_parser("status", help="plan, record states, execution and journal of a study (no Engine run)")
     show.add_argument("study_dir", type=Path, metavar="STUDY_DIR")
     again = commands.add_parser("aggregate", help="table, summary and the tool's analysis from saved records "
@@ -299,11 +322,17 @@ def main(argv=None):
                                      **execution)
             return summary if summary["status"] in opts.EXIT_CODES else compact_generic(summary)
         execution = opts.execution_arguments(args)
+        study = store.read_study(args.study_dir)
+        kind = study.get("kind")
+        has_best, best = best_sample(kind, args.study_dir)
+        mode = store.identity_evaluator(study["identity"])
+        keep.check_rule(args.keep_runs if args.keep_runs is not None else study.get("keep_runs"), mode,
+                        best=has_best)  # refused before anything runs
         result = ex.execute_study(args.study_dir, workers=execution["workers"], scheduler=args.scheduler,
                                   evaluator=args.evaluator, limits=execution["limits"], resume=execution["resume"])
-        kind = store.read_study(args.study_dir).get("kind")
         if result.state == "CANCELLED":
             return opts.cancelled_summary(args.study_dir, kind, result)
+        keep.after_execution(args.study_dir, args.keep_runs, best=best, limits=execution["limits"])
         _summary, compact = aggregate_study(args.study_dir)
         return compact
 

@@ -5,7 +5,11 @@ the samples to run and their measured or assumed run time, see ``resources.sugge
 (continue a planned or interrupted study in --out),
 ``--plan-only`` (write the plan and stop; ``os-optics-kit study run`` executes it), ``--time-limit-s S`` and
 ``--max-memory-mib M`` (per evaluation, enforced at Engine checkpoints), ``--ray-data full|summary`` (requested
-outputs: ``summary`` keeps chief rays only).
+outputs: ``summary`` keeps chief rays only), ``--evaluator run_project|session`` (``session``: one
+``EvaluationSession`` per process, the selected targets' requirements only, no run directory; recorded in the study
+identity, so a resume never mixes the two; default on ``--resume`` the study's own, else ``run_project``) and
+``--keep-runs none|failed|best|all`` (complete verified runs of the chosen samples of a session study, ``keep.py``;
+default ``none`` for session, ``all`` for run_project, which accepts no other rule).
 """
 
 from __future__ import annotations
@@ -14,7 +18,8 @@ import argparse
 from pathlib import Path
 
 from .. import workflow_common as wc
-from . import store
+from . import evaluators, store
+from .keep import KEEP_RULES, check_rule
 from .progress import run_command
 
 #: Exit code of a study that was cancelled (Ctrl-C or the API): the study stays resumable.
@@ -48,8 +53,50 @@ def workers_argument(text):
         raise argparse.ArgumentTypeError(str(exc)) from None
 
 
-def add_execution_options(parser, *, plan_only=True, outputs=True):
-    group = parser.add_argument_group("execution (the samples are independent; results do not depend on these)")
+EVALUATOR_HELP = ("run_project: one complete Engine run per sample, written to samples/<id>/run; session: one "
+                  "EvaluationSession per worker process computes the requirements of every target and the "
+                  "optical-solid check, writes no run directory and is recorded in the study identity (a resume "
+                  "refuses the other one); default: on --resume the study's own, else run_project")
+KEEP_HELP = ("session evaluator only: write a complete, verified run (run_project) for the chosen samples after "
+             "the study: none (session default), failed (FAIL, OUT_OF_MODEL, UNKNOWN), best (the sweep's best sample; "
+             "the nominal of sensitivity and tolerance) or all (the run_project default; the only rule it accepts)")
+
+
+def study_mode(evaluator, study_dir, resume):
+    """``(mode, evaluator)`` of a planning tool: the evaluator mode its plan records (``run_project`` or ``session``;
+    None for a custom evaluator, whose study records the ``run_project`` identity as before) and the evaluator to
+    execute with (a mode name becomes None for ``run_project``, the default or the recorded one, and
+    ``evaluators.SESSION_EVALUATOR`` for ``session``). Without ``evaluator`` a resume keeps the planned study's
+    mode."""
+    if evaluator is None:
+        mode = (store.recorded_mode(study_dir) if resume else None) or "run_project"
+        return mode, (evaluators.SESSION_EVALUATOR if mode == "session" else None)
+    mode = evaluators.evaluator_mode(evaluator)
+    if mode == "run_project" and isinstance(evaluator, str) and evaluator in evaluators.EVALUATORS:
+        return mode, None
+    if mode == "session":
+        return mode, evaluators.SESSION_EVALUATOR
+    return mode, evaluator
+
+
+def keep_rule(keep_runs, mode, study_dir, resume, *, best=True):
+    """The keep rule of a planning tool (``keep.check_rule``); without ``keep_runs`` a resume keeps the rule the
+    planned session study records."""
+    if keep_runs is None and resume and mode == "session" and store.has_study(study_dir):
+        keep_runs = store.read_study(study_dir).get("keep_runs")
+    return check_rule(keep_runs, mode, best=best)
+
+
+def session_keys(mode, keep_runs, evaluator=evaluators.SESSION_EVALUATOR):
+    """The ``study.json`` keys a session study records (none for another mode, whose study keeps its bytes): the
+    ``evaluator`` its samples are evaluated with (``study run`` uses it and refuses another) and ``keep_runs``."""
+    if mode != "session":
+        return {}
+    return {"evaluator": evaluator, "keep_runs": keep_runs}
+
+
+def add_execution_options(parser, *, plan_only=True, outputs=True, evaluator=True):
+    group = parser.add_argument_group("execution (the samples are independent; outcomes and values do not depend on these)")
     group.add_argument("--workers", type=workers_argument, default=1, metavar="N|auto",
                        help=f"worker processes (default 1: serial in this process; {AUTO_HELP})")
     group.add_argument("--resume", action="store_true",
@@ -67,6 +114,9 @@ def add_execution_options(parser, *, plan_only=True, outputs=True):
         group.add_argument("--ray-data", choices=("full", "summary"), default="full",
                            help="ray data kept in each run directory (summary: chief rays only; results and hashes "
                                 "are the same)")
+    if evaluator:
+        group.add_argument("--evaluator", choices=tuple(evaluators.EVALUATORS), help=EVALUATOR_HELP)
+    group.add_argument("--keep-runs", choices=KEEP_RULES, help=KEEP_HELP)
     return group
 
 
@@ -77,6 +127,10 @@ def execution_arguments(args):
            "limits": limits if any(v is not None for v in limits.values()) else None}
     if hasattr(args, "ray_data"):
         out["outputs"] = {"ray_data": args.ray_data}
+    if isinstance(getattr(args, "evaluator", None), str) and args.evaluator in evaluators.EVALUATORS:
+        out["evaluator"] = args.evaluator
+    if getattr(args, "keep_runs", None) is not None:
+        out["keep_runs"] = args.keep_runs
     return out
 
 

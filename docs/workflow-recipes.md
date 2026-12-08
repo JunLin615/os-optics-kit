@@ -339,7 +339,9 @@ os-optics-kit study bench --samples 24                        # 1, 2, 4 workers 
 | `--plan-only` | write the plan and stop (`PLANNED`, exit 0); `study run` executes it with the planning tool's analysis and presentation choice |
 | `--time-limit-s S`, `--max-memory-mib M` | per evaluation, read at Engine checkpoints (each phase change and inside long phases); the run stops at the next checkpoint: state `CANCELLED`, error code `RUN_STOPPED`, problem code `TIME_LIMIT` / `MEMORY_LIMIT` (`error_problems` in `table.csv`); a worker still busy 5 s past its time limit is terminated and recorded the same way; the serial scheduler has no other preemption |
 | `--ray-data full\|summary` | requested outputs: `summary` keeps chief rays only (same results and hashes) |
-| `--scheduler serial\|process`, `--evaluator module:function` | `study run` only: scheduler kind (`serial` with `--workers auto` runs serially); replace the Engine call by `f(request, sample_dir, limits) -> record` (default: the evaluator `study.json` records, as a compensated tolerance study does, else one Engine run; another one is refused with `EVALUATOR_MISMATCH`) |
+| `--evaluator run_project\|session` | `run_project` (default): one complete Engine run per sample in `samples/<id>/run`. `session`: one Engine `EvaluationSession` per worker computes only `requirements` and `solid_check` (plus `surface_exposures` for a power-rated design; a target reported `CAPABILITY_NOT_COMPUTED` extends it with `plane_bounds`, then `complete`); no run directory; outcomes, statuses, values, assessments, warnings and project/input/build hashes equal `run_project`'s, `result_hash`, `run_dir`, `seconds`, `execution` differ, and `budgets_exhausted` lists only budgets a computed part exhausted (one only a not-computed capability such as `untraced_light` exhausted is absent); record `evaluation` {outputs, extended, complete, not_computed}; invalid optical solids give the `run_project` refusal record (`evaluation.fallback`). The mode is in the study identity: without `--evaluator` a resume and `study run` use the recorded one, the other is refused (`STUDY_IDENTITY_CHANGED`, `saved_evaluator`) ([Studies](en/studies.md#session-evaluator-and-kept-runs)) |
+| `--keep-runs none\|failed\|best\|all` | session studies: after execution, one complete `run_project` run per chosen sample (serial), verified as `project verify` does and compared with the record (`run_dir`, `kept_run` {rule, state, result_hash, verified, agrees, differences, seconds}; `study.json` `kept_runs`). `none` default; `failed` = FAIL, OUT_OF_MODEL, UNKNOWN; `best` = the sweep's best sample, the nominal `s0000` of sensitivity and tolerance (refused for candidates); a resume re-checks kept runs (an unverifiable one is made again) and a narrower rule removes runs. `run_project` accepts only `all` (`BAD_ARGUMENT`) |
+| `--scheduler serial\|process`, `--evaluator module:function` | `study run` only: scheduler kind (`serial` with `--workers auto` runs serially); replace the Engine call by `f(request, sample_dir, limits) -> record` (default: the evaluator `study.json` records, as a compensated tolerance or session study does, else one Engine run; another one is refused with `EVALUATOR_MISMATCH`) |
 
 Files: `study.json` (tool keys + `schema` `os-optics-kit.study`, `identity` {plan hash,
 Engine version and build, catalog version and sha256, kit version}, `execution` {scheduler,
@@ -373,6 +375,7 @@ A scheduler object passed to `execute_study` and cancelled runs nothing until it
 
 ```bash
 os-optics-kit sweep SPEC.json [--base BASE.json] --out STUDY_DIR [--workers N|auto] [--resume] [--plan-only]
+    [--evaluator run_project|session] [--keep-runs none|failed|best|all]
 ```
 
 | Key | Meaning |

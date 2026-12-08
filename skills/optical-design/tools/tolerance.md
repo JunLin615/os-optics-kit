@@ -1,7 +1,7 @@
 ---
 name: tolerance
 description: Seeded tolerance study - draw independent offsets from declared uniform or truncated-normal distributions, save the sample set before any run, run and count every sample, and report target distributions, optionally after solving compensators. Use it to estimate how often a design meets its targets.
-version: 0.4.0
+version: 0.5.0
 command: os-optics-kit tolerance
 requires: os-optics>=0.15,<0.16
 kind: tool
@@ -32,12 +32,12 @@ kind: tool
   (spec, checks, states, runs): `tools/tolerance/compensation.md`.
 
 Options: `--out STUDY_DIR`, `--seed N`, `--samples N`, `--zero-tolerance` (all offsets 0),
-`--draw-only` (write the sample set and stop; not with `--plan-only`), `--verify-seed STUDY_DIR`,
+`--draw-only` (write the sample set, stop; not with `--plan-only`), `--verify-seed STUDY_DIR`,
 `--overwrite`, `--no-plots`, `--no-report`, `--no-compensation` (same samples, as-built only).
-Execution (`tools/study.md`): `--workers N|auto` (worker processes, same results as one), `--resume`
-(continue a planned or interrupted study), `--plan-only` (then run the printed `next` command),
+Execution (`tools/study.md`): `--workers N|auto` (same results as one), `--resume`
+(continue a planned or stopped study), `--plan-only` (then run the printed `next`),
 `--time-limit-s`, `--max-memory-mib` (per evaluation), `--ray-data summary`. A larger `--samples` with `--resume` keeps
-the samples already run.
+the samples run. `--evaluator session`: `tools/study/session.md`.
 
 ## Outputs
 
@@ -72,5 +72,6 @@ os-optics-kit tolerance --verify-seed tol
 
 ## Version
 
+0.5.0: `--evaluator session`, `--keep-runs`.
 0.4.0 (os-optics-kit 0.5.0): caller-declared compensation, for os-optics 0.14.
 0.3.0 (os-optics-kit 0.4.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.

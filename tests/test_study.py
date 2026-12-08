@@ -772,6 +772,118 @@ class EvaluatorIdentityTests(unittest.TestCase):
             self.assertNotIn("x", store.read_record(study_dir, "s0001")["parameters"])
 
 
+class EvaluatorModeTests(unittest.TestCase):
+    """The evaluator mode (run_project / session) in the study identity, the keep rules and the session block of a
+    summary, without an Engine (the session evaluator itself: tests/test_study_session.py)."""
+
+    def test_identity_records_the_session_mode_only(self):
+        entries = [store.plan_entry(request) for request in fake_requests([1.0])]
+        plain = store.study_identity(entries, {}, {})
+        self.assertNotIn("evaluator", plain)
+        self.assertEqual(store.study_identity(entries, {}, {}, evaluator="run_project"), plain)
+        self.assertEqual(store.study_identity(entries, {}, {}, evaluator="session"), {**plain, "evaluator": "session"})
+        with TempDir() as tmp:
+            store.plan_study(tmp / "a", header(), fake_requests([1.0]))
+            store.plan_study(tmp / "b", header(), fake_requests([1.0]), evaluator="run_project")
+            self.assertEqual((tmp / "a" / "study.json").read_bytes(), (tmp / "b" / "study.json").read_bytes())
+            self.assertNotIn("evaluator", store.read_study(tmp / "a")["identity"])
+            store.plan_study(tmp / "c", header(), fake_requests([1.0]), evaluator="session")
+            self.assertEqual(store.read_study(tmp / "c")["identity"]["evaluator"], "session")
+            self.assertEqual((store.recorded_mode(tmp / "a"), store.recorded_mode(tmp / "c"),
+                              store.recorded_mode(tmp / "none")), ("run_project", "session", None))
+
+    def test_identity_differences_names_the_evaluator(self):
+        saved = {"plan_hash": "p", "engine": {}, "catalog": {}}
+        self.assertEqual(store.identity_differences(saved, saved, evaluator="session"), ["evaluator"])
+        self.assertEqual(store.identity_differences(saved, saved, evaluator="run_project"), [])
+        self.assertEqual(store.identity_differences(saved, saved), [])  # a custom evaluator has no mode
+        session = {**saved, "evaluator": "session"}
+        self.assertEqual(store.identity_differences(session, saved, evaluator="run_project"), ["evaluator"])
+        with self.assertRaises(wc.WorkflowError) as caught:
+            store.require_same_identity(session, saved, evaluator="run_project")
+        error = caught.exception
+        self.assertEqual((error.code, error.details["changed"], error.details["saved_evaluator"],
+                          error.details["given_evaluator"]), ("STUDY_IDENTITY_CHANGED", ["evaluator"], "session",
+                                                              "run_project"))
+        for text in ("evaluated with the session evaluator", "cannot be resumed with run_project",
+                     "--evaluator session", "--overwrite"):
+            self.assertIn(text, str(error))
+
+    def test_evaluator_modes_and_names(self):
+        self.assertEqual(evaluators.evaluator_mode(None), "run_project")
+        for given, mode in (("run_project", "run_project"), ("session", "session"),
+                            (evaluators.DEFAULT_EVALUATOR, "run_project"), (evaluators.SESSION_EVALUATOR, "session"),
+                            (evaluators.run_session, "session"), (evaluators.run_project, "run_project"),
+                            ("os_optics_kit.study.compensation:run_compensated", "run_project"),
+                            ("os_optics_kit.study.compensation:run_compensated_session", "session"),
+                            (FAKE, None), (fake_evaluator, None)):
+            self.assertEqual(evaluators.evaluator_mode(given), mode, given)
+        compensated = evaluators.COMPENSATED_EVALUATORS["run_project"]
+        self.assertEqual(execute.builtin_name("session"), evaluators.SESSION_EVALUATOR)
+        self.assertEqual(execute.builtin_name("run_project"), evaluators.DEFAULT_EVALUATOR)
+        self.assertEqual(execute.builtin_name("session", compensated), evaluators.COMPENSATED_EVALUATORS["session"])
+        self.assertEqual(execute.builtin_name(FAKE, compensated), FAKE)
+        from os_optics_kit.study import compensation
+
+        self.assertEqual(evaluators.COMPENSATED_EVALUATORS, {"run_project": compensation.EVALUATOR,
+                                                            "session": compensation.SESSION_EVALUATOR})
+
+    def test_keep_rules(self):
+        from os_optics_kit.study import keep
+
+        self.assertEqual((keep.check_rule(None, "session"), keep.check_rule(None, "run_project"),
+                          keep.check_rule(None, None)), ("none", "all", "all"))
+        self.assertEqual(keep.check_rule("all", "run_project"), "all")
+        for rule, mode, best in (("best", "run_project", True), ("none", "run_project", True),
+                                 ("failed", None, True), ("best", "session", False), ("some", "session", True)):
+            with self.assertRaises(wc.WorkflowError) as caught:
+                keep.check_rule(rule, mode, best=best)
+            self.assertEqual(caught.exception.code, "BAD_ARGUMENT", (rule, mode))
+        session = evaluators.SESSION_EVALUATOR
+        pairs = [({"sample_id": sid}, {"state": state, "error": error, "outcome": outcome, "evaluator": ev})
+                 for sid, state, error, outcome, ev in (
+                     ("s1", "COMPLETED", None, "PASS", session), ("s2", "COMPLETED", None, "FAIL", session),
+                     ("s3", "COMPLETED", None, "UNKNOWN", session), ("s4", "COMPLETED", {"code": "RUN_REFUSED"},
+                                                                     "ERROR", session),
+                     ("s5", "REFUSED", {"code": "EDIT_REFUSED"}, "ERROR", None),
+                     ("s6", "CANCELLED", {"code": "RUN_STOPPED"}, "ERROR", session),
+                     ("s7", "COMPLETED", None, "OUT_OF_MODEL", session))]
+        self.assertEqual(keep.kept_samples(pairs, "none"), [])
+        self.assertEqual(keep.kept_samples(pairs, "all"), ["s1", "s2", "s3", "s7"])
+        self.assertEqual(keep.kept_samples(pairs, "failed"), ["s2", "s3", "s7"])
+        self.assertEqual(keep.kept_samples(pairs, "best", "s2"), ["s2"])
+        self.assertEqual(keep.kept_samples(pairs, "best", None), [])
+
+    def test_evaluator_differences(self):
+        record = {"outcome": "PASS", "status": "PASS", "in_model_scope": True, "requirements": {"met": ["t"]},
+                  "model_scope_issues": [], "out_of_model_issues": [], "warnings": [], "error": None,
+                  "execution": {"outcome": "COMPLETED", "budgets": {"exhausted": [], "exhausted_by_phase": {}}},
+                  "targets": [{"id": "t", "value": 1.0, "unit": "mm", "status": "PASS", "assessment": "MET",
+                               "quantity_state": None, "applicability_issue_codes": [],
+                               "observation_power_state": "NOT_COMPUTED", "power_upper_bound_W": None}],
+                  "identity": {"project_hash": "p", "input_hash": "i", "engine_build_id": "b",
+                               "catalog_version": None, "result_hash": "r1"}}
+        other = json.loads(json.dumps(record))
+        other["identity"]["result_hash"] = "r2"  # evaluator-dependent
+        other["targets"][0].update(observation_power_state="EXACT", power_upper_bound_W=1e-3)
+        other["issues"] = [{"code": "EXPOSURE_BOUND_WITHHELD", "status": "NOT_APPLICABLE"}]
+        other["execution"]["budgets"] = {"exhausted": ["max_paths"],
+                                         "exhausted_by_phase": {"untraced_light": ["max_paths"]}}
+        self.assertEqual(wc.evaluator_differences(record, other, not_computed=["untraced_light"]), [])
+        self.assertEqual(wc.evaluator_differences(record, other), ["execution.budgets.exhausted"])
+        other["targets"][0]["value"] = 1.0 + 1e-15
+        other["status"] = "FAIL"
+        self.assertEqual(wc.evaluator_differences(record, other, not_computed=["untraced_light"]),
+                         ["status", "targets.t.value"])
+
+    def test_a_run_project_summary_has_no_evaluation_block(self):
+        with TempDir() as tmp:
+            store.plan_study(tmp / "plain", header(parameters=[{"name": "x", "unit": "mm"}]), fake_requests([1.0]))
+            execute.execute_study(tmp / "plain", evaluator=FAKE)
+            self.assertNotIn("evaluation", aggregate.aggregate_generic(tmp / "plain"))
+            self.assertIsNone(aggregate.evaluation_block(tmp / "plain"))
+
+
 class CancellationTests(unittest.TestCase):
     def plan(self, root, requests):
         store.plan_study(root, header(parameters=[{"name": "x", "unit": "mm"}]), requests)
