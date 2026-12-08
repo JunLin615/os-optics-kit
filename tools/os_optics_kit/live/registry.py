@@ -337,8 +337,7 @@ def attempt_status(doc: dict[str, Any] | None, end: dict[str, Any] | None, beat:
         return {"status": status, "liveness": None, "lost_reason": None}
     doc = doc if isinstance(doc, dict) else {}
     host = socket.gethostname() if host is None else host
-    legacy = doc.get("schema") == STREAM_SCHEMA or (doc and "wrapper_pid" not in doc and beat is None)
-    if legacy:
+    if doc and doc.get("schema") != ATTEMPT_SCHEMA and beat is None:  # an earlier kit's attempt
         alive, _token = process_state(doc.get("pid"))
         return ({"status": "running", "liveness": "unverified", "lost_reason": None} if alive
                 else {"status": "lost", "liveness": None, "lost_reason": "process-gone"})
