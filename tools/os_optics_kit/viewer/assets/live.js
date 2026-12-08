@@ -1,7 +1,8 @@
 /* Live broadcast page: the live client (state + SSE), the seats / design-case tabs / version trees / results / status
    panels, the flows of light between them, and the show that ties the featured attempt to the 3D stage and the
    director. A design case is one lens design of the channel (one tab, one seat); its versions form a tree (parent
-   links); each `live run` of a version is an attempt. Messages apply to their own attempt, whatever else runs.
+   links); each `live run` of a version is an attempt. Messages apply to their own attempt, whatever else runs. An
+   archived case (inactive before the viewer started) has no tab and no seat: its history opens from the Earlier picker.
    Talks only to /api/live/*, /api/events and /audit. */
 (function () {
   'use strict';
@@ -169,9 +170,10 @@
     if (end.exit_code === 130) return 'cancelled';
     return end.exit_code >= 0 && end.exit_code <= 3 ? 'finished' : 'failed';
   }
-  // the integrity rule as the page applies it: the hub's verdict on this attempt's own result, after its end
+  // the integrity rule as the page applies it: the hub's verdict on this attempt's own result, after its end; a run of
+  // other Project content than its version's is never its result, whatever a snapshot says
   function isCurrent(a) {
-    return !!(a && a.snapshot && a.snapshot.is_current_result === true && a.end);
+    return !!(a && a.snapshot && a.snapshot.is_current_result === true && a.end && a.resultState !== 'other-input');
   }
   // running for the broadcast: it runs, is not lost and no retry of its version replaced it (a quiet, late run is)
   function isRunning(a) {
@@ -677,8 +679,12 @@
     setTimeout(function () { fn(); c.classList.remove('down'); }, 190);
   }
 
-  // the selector's view of the cases
+  // the selector's view of the cases: those with a tab, and an archived case (no tab) only while one of its attempts
+  // is pinned from the Earlier picker, with nothing AUTO could pick (no running attempt, no result): AUTO returns to the
+  // cases with tabs
   function selectorCases() {
+    var p = show.pinned ? live.atts[show.pinned] : null, PC = p ? live.cases[p.caseKey] : null;
+    var extra = PC && PC.order < 0 ? [{ id: PC.key, running: false, fresh: false, finished: true, atts: {}, resultAt: null }] : [];
     return visibleCases().map(function (C) {
       var atts = Object.create(null), running = false, fresh = false;
       C.attList.forEach(function (a) {
@@ -688,7 +694,7 @@
       var r = newestResult(C);
       return { id: C.key, running: running, fresh: fresh, finished: !running, atts: atts,
         resultAt: r ? (r.endedAt === null ? r.resultAt : r.endedAt) : null };
-    });
+    }).concat(extra);
   }
   // the attempt a case on air shows: the pinned one; else AUTO's choice, which stays while it runs, while its result
   // is still to land or to come, and through a reveal; a start on the case, or a result of another of its attempts,
@@ -861,7 +867,7 @@
     }
     var word = LP.resultWord(a, isCurrent);
     if (word === 'pending') return { status: 'finished', txt: v, st: '', pending: true };
-    if (word) return { status: 'finished', txt: v + ' ' + word, st: '', stale: true };
+    if (word) return { status: 'finished', txt: v + ' ' + word, st: '', stale: true, why: LP.resultWhy(word) };
     if (a.status === 'failed') return { status: 'failed', txt: v + ' failed', st: '✕' };
     if (a.status === 'cancelled') return { status: 'cancelled', txt: v + ' stopped', st: '–' };
     if (a.status === 'lost' || a.liveness === 'lost') return { status: 'lost', txt: v + ' lost', st: '' };
@@ -927,7 +933,8 @@
       if (on) E.tab.setAttribute('aria-current', 'true'); else E.tab.removeAttribute('aria-current');
       var agent = newestAgent(C);
       var agents = C.agents.length ? C.agents.join(', ') : (agent || 'local');
-      var title = C.title + ' · ' + (C.agents.length > 1 ? 'agents: ' : 'agent: ') + agents;
+      var title = C.title + ' · ' + (C.agents.length > 1 ? 'agents: ' : 'agent: ') + agents +
+        (line.why ? ' · ' + line.txt + ': ' + line.why : '');
       if (E.tab.title !== title) E.tab.title = title;
       if (E.label.textContent !== C.title) E.label.textContent = C.title;
       var who = agent || '';
@@ -941,6 +948,9 @@
       E.toggle.classList.toggle('open', open);
     });
     autoEl.classList.toggle('on', selector.auto);
+    var onAir = show.caseKey ? live.cases[show.caseKey] : null;
+    earlier.button.classList.toggle('on', !!onAir && onAir.order < 0);
+    earlier.render();
     vtree.render();
     show.tabsDirty = true;
   }
@@ -950,9 +960,31 @@
   var vtree = new LP.VersionTree({
     live: live, isCurrent: isCurrent, isRunning: isRunning, editSummary: function (ch) { return editText(ch, null); },
     onAir: function () { return show.attemptKey; }, pinned: function () { return show.pinned; },
-    anchor: function (ck) { return tabEls[ck] ? tabEls[ck].tab : null; },
-    toggle: function (ck) { return tabEls[ck] ? tabEls[ck].toggle : null; },
+    // an archived case has no tab: its tree hangs under the Earlier button, which takes focus back
+    anchor: function (ck) { return tabEls[ck] ? tabEls[ck].tab : earlier.button; },
+    toggle: function (ck) { return tabEls[ck] ? tabEls[ck].toggle : earlier.button; },
     pick: pinAttempt, changed: function () { renderTabs(); }
+  });
+
+  // the archived cases (no tab, no seat, never featured by AUTO, no flights, not in the rates), browsable from the
+  // Earlier picker at the end of the case strip: a pick opens the case's version tree, whose picks pin like any other
+  // (a case that was shown with a tab keeps it: tabs never leave while the page lives)
+  function lastActivity(C) {
+    var t = num(C.createdT) || 0;
+    C.attList.forEach(function (a) { t = Math.max(t, num(a.finishedT) || 0, num(a.startedT) || 0, num(a.beatT) || 0); });
+    Object.keys(C.versions).forEach(function (v) { t = Math.max(t, num(C.versions[v].created_t) || 0); });
+    return t || null;
+  }
+  function earlierCases() {
+    return Object.keys(live.cases).map(function (k) { return live.cases[k]; }).filter(function (C) {
+      return C.archived && C.order < 0;
+    }).map(function (C) {
+      return { key: C.key, title: C.title, agent: newestAgent(C), lastT: lastActivity(C), current: C.current };
+    }).sort(function (x, y) { return (y.lastT || 0) - (x.lastT || 0) || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0); });
+  }
+  var earlier = new LP.Earlier({
+    cases: earlierCases, open: function (ck) { vtree.open(ck); },
+    onOpen: function () { if (vtree.isOpen()) vtree.close(false); }
   });
 
   // camera direction: directed (the director's shots) or fixed wide (HOME, still); independent of AUTO / pinned.
@@ -1094,7 +1126,7 @@
   }
   window.addEventListener('resize', function () {
     show.feat = null;
-    setTimeout(function () { pushSafeRect(true); if (vtree.isOpen()) vtree.place(); }, 60);
+    setTimeout(function () { pushSafeRect(true); if (vtree.isOpen()) vtree.place(); if (earlier.isOpen()) earlier.place(); }, 60);
   });
 
   // an attempt's result lands in the results column: a flight of its light from where it is (the image plane of the
@@ -1209,7 +1241,8 @@
   var tagEl = $('tag'), tagK = $('tag-k'), tagV = $('tag-v'), tagN = $('tag-n'), beatEl = $('beat');
   function updateTag(t) {
     var a = featured();
-    if (!a || !a.seat) { tagEl.classList.remove('show'); return; }
+    // an archived case's attempt has no seat; it is on air only as a pin from the Earlier picker
+    if (!a || (!a.seat && show.pinned !== a.id)) { tagEl.classList.remove('show'); return; }
     tagEl.style.setProperty('--accent', a.accent);
     var who = a.agent !== null ? String(a.agent) : 'local';
     var k = who + '  ·  ' + titleOf(a) + '  ·  ' + vtag(a) + (show.pinned === a.id ? '  ·  history' : '');
@@ -1224,7 +1257,7 @@
       else if (a.status === 'finished') {
         var rw = LP.resultWord(a, isCurrent);
         v = !rw ? (a.snapshot.execution_outcome ? words(a.snapshot.execution_outcome).toLowerCase() : 'done')
-          : rw === 'pending' ? 'finishing' : rw === 'no result' ? rw : 'result ' + rw;
+          : rw === 'pending' ? 'finishing' : rw === 'no result' || rw === 'other input' ? rw : 'result ' + rw;
       }
       else if (a.superseded) v = 'superseded';
       else v = a.status;
@@ -1597,11 +1630,12 @@
   });
 
   // ================================================================================================ keys
-  // A: the audit page of what is on air; D: camera direction; F: full screen; Escape: closes an open version tree (focus
-  // anywhere), else back to AUTO. Ignored while focus is in the version tree (its own keys)
+  // A: the audit page of what is on air; D: camera direction; F: full screen; Escape: closes an open version tree or
+  // Earlier picker (focus anywhere), else back to AUTO. Ignored while focus is in the version tree or the picker (their
+  // own keys)
   document.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
-    if (vtree.contains(document.activeElement)) return;
+    if (vtree.contains(document.activeElement) || earlier.contains(document.activeElement)) return;
     if (e.key === 'a' || e.key === 'A') {
       var id = show.attemptKey;
       location.assign(id ? '/audit?stream=' + encodeURIComponent(id) : '/audit');
@@ -1612,17 +1646,19 @@
       else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});
     } else if (e.key === 'Escape') {
       if (vtree.isOpen()) vtree.close(true);
+      else if (earlier.isOpen()) earlier.close(true);
       else if (!selector.auto) resumeAuto();
     }
   });
 
   window.__live = {
     live: live, show: show, director: camDir, selector: selector, stage: stage, panels: panels, flows: flows, vtree: vtree,
+    earlier: earlier,
     layoutK: function () { return show.k; }, safeRect: function () { return show.safe; },
     camera: function () { return camDir.directed ? 'directed' : 'wide'; }, setCamera: function (mode) { setDirected(mode !== 'wide'); },
     // for tests and tools: the page and server clocks, the selection, a director tick now
     now: now, serverNow: serverNow, pin: pinAttempt, hold: holdCase, auto: resumeAuto, tick: function () { tick(true); },
-    resync: resync,
+    resync: resync, render: function () { renderTabs(); panels.refresh(now()); },
     advance: function (s) { clockAhead += Math.max(0, +s || 0); tick(true); return now(); },
     isRunning: isRunning, isCurrent: isCurrent, cases: selectorCases,
     autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; }

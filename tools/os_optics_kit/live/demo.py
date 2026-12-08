@@ -309,8 +309,10 @@ def lens_workstreams(case: str | None, document: dict[str, Any], streams: int,
     ``case`` None (a --project) and the Sonnar: wavelength lines (``plan_variants``) as branches of one design case:
     the first line's first run is the root version, every other line starts from it (``--parent``) and each line's
     later runs continue its own branch (``--parent`` = the line's previous version: the case's current version moves
-    between parallel branches, so a branch names its parent). The other lenses run in series and declare nothing
-    (each new file's edit record names its parent): MWIR the design, then refocused; aspheric one run; achromat a focus
+    between parallel branches, so a branch names its parent). The other lenses run in series: the first run declares
+    ``--root`` (it starts the design case: else the lens's shipped file, the base its edit records, would be
+    registered as a version before it), the later ones declare nothing (each new file's edit record names its
+    parent): MWIR the design, then refocused; aspheric one run; achromat a focus
     sweep of 2 + 2 x ``rounds`` runs whose last goes back to the version before the previous one (an explicit branch);
     zoom 35 to 105 mm in 1 + 2 x ``rounds`` positions with the second position run twice (a retry: the same file, a
     second attempt of the same version)."""
@@ -350,6 +352,7 @@ def lens_workstreams(case: str | None, document: dict[str, Any], streams: int,
             steps[k]["base"] = k - 1 if k > 3 else 1  # the step after the retry edits the retried file
     else:
         raise DemoError("UNKNOWN_CASE", f"no demo plan for case {case!r}")
+    steps[0]["parent"] = "root"  # the shipped file is the base of the first edit, not a version of the case
     return [{"id": case_id, "case_id": case_id, "label": spec["label"], "attempts": steps, "heavy": spec["heavy"]}]
 
 

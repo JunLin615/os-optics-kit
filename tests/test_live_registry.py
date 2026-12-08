@@ -26,7 +26,7 @@ from os_optics_kit.live.channel import CHANNEL_ENV, ChannelWriter, default_strea
 from os_optics_kit.live.follow import ChannelFollower
 from os_optics_kit.study.store import process_state
 from tests.test_live_channel import RUN_LIVE_TOOL, fake_env
-from tests.workflow_fixtures import ROOT, TempDir
+from tests.workflow_fixtures import ROOT, TempDir, invoke, requires_engine
 
 #: A registration and one attempt in a child process, started when the file ``go`` appears.
 WORKER = textwrap.dedent('''
@@ -80,6 +80,33 @@ def _read(path: Path) -> dict:
 
 def _register(channel: Path, path: Path, case_id: str = "lens", **kwargs) -> registry.Registration:
     return registry.register(channel, case_id, path, path.read_bytes(), **kwargs)
+
+
+def _edit(base: Path, name: str, document: dict, *, base_file: str | None = None,
+          base_digest: str | None = None) -> Path:
+    """An edited Project with the parts of the record ``os-optics-kit edit`` writes beside it that the registry reads
+    (``base.document_sha256``, ``base.file``, ``output.sha256``)."""
+    out = _write(base.parent, name, document)
+    digest = base_digest if base_digest is not None else registry.document_digest(base.read_bytes())
+    record = {"kind": "os-optics-kit.edit", "ops": [{"op": "set_optical_model_value", "model_id": "L1",
+                                                    "path": "/radius", "value": 0}],
+              "base": {"document_sha256": digest, "file": base_file if base_file is not None else base.as_posix()},
+              "output": {"sha256": hashlib.sha256(out.read_bytes()).hexdigest()}}
+    _write(base.parent, f"{Path(name).stem}.changes.json", record)
+    return out
+
+
+def _register_edit(channel: Path, path: Path, case_id: str = "lens", **kwargs) -> registry.Registration:
+    """``register`` as ``live run`` calls it: with the edit record beside the Project."""
+    data = path.read_bytes()
+    changes = registry.edit_record(path, hashlib.sha256(data).hexdigest())
+    return registry.register(channel, case_id, path, data, changes=changes, **kwargs)
+
+
+def _files(folder: Path) -> dict:
+    """Every file under ``folder`` with its bytes: what a refusal must leave as it was."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(folder.rglob("*"))
+            if path.is_file()}
 
 
 def _dead_pid() -> int:
@@ -592,6 +619,83 @@ class LineageThroughLiveRunTests(unittest.TestCase):
             code, live, _err = self._run(tmp, lone)
             self.assertEqual((live["version"], live["attempt"], live["created"]), ("v1", 2, False))
 
+    @requires_engine
+    def test_an_edit_of_an_unregistered_base_through_the_cli(self):
+        """The review's repro: A is v1 (current) of case c; B is a Project never run there; C is ``os-optics-kit
+        edit B``. C's parent is B (registered as a base version), not the current v1. An edit of a base that is gone
+        refuses, and declared ancestry recovers."""
+        from os_optics_kit import cli
+
+        with TempDir() as tmp:
+            projects = tmp / "projects"
+            projects.mkdir()
+            source = json.loads((ROOT / "cases" / "ideal-lens-focus" / "project.json").read_text(encoding="utf-8"))
+
+            def lens(nm: float, name: str) -> Path:
+                document = json.loads(json.dumps(source))
+                document["components"][0]["source_model"]["wavelength_nm"] = nm
+                return _write(projects, name, document)
+
+            def edit(base: Path, nm: float, name: str) -> Path:
+                ops = _write(tmp, f"ops-{name}", [{"op": "set_source_model", "instance_id": "SRC",
+                                                    "changes": {"wavelength_nm": nm}}])
+                code, _out, err = invoke(cli.main, ["edit", str(base), "--edits", str(ops),
+                                                    "--out", str(projects / name)])
+                self.assertEqual(code, 0, err)
+                return projects / name
+
+            a = lens(532.0, "A.json")
+            code, live, _err = self._run(tmp, a, "--case", "c")
+            self.assertEqual((live["version"], live["parent_basis"], live["registered_bases"]), ("v1", "root", []))
+            b = lens(600.0, "B.json")
+            c = edit(b, 633.0, "C.json")
+            code, live, err = self._run(tmp, c, "--case", "c")
+            self.assertEqual((code, live["version"], live["parent"], live["parent_basis"], live["registered_bases"]),
+                             (1, "v3", "v2", "edit-record", ["v2"]))
+            warnings = [json.loads(x)["warning"] for x in err.splitlines() if x.startswith('{"warning"')]
+            self.assertIn(("BASE_REGISTERED", ["v2"]),
+                          [(w["code"], w.get("registered_bases")) for w in warnings])
+            channel = tmp / "channel"
+            versions = registry.read_versions(channel, "c")
+            self.assertEqual((versions["v2"]["registered_as"], versions["v2"]["parent"],
+                              versions["v2"]["parent_basis"], versions["v2"]["project"]),
+                             ("base", None, "root", b.resolve().as_posix()))
+            self.assertEqual(registry.read_current(channel, "c")["version_id"], "v3")
+            # an edit of a base that is gone (or holds other content now): refused, nothing written
+            e = lens(610.0, "E.json")
+            d1, d2 = edit(e, 640.0, "D1.json"), edit(e, 650.0, "D2.json")
+            before = _files(channel)
+            for change in ("delete", "modify"):
+                if change == "delete":
+                    e.unlink()
+                else:
+                    lens(611.0, "E.json")
+                with self.subTest(change=change):
+                    status, live, err = self._run(tmp, d1, "--case", "c")
+                    self.assertEqual((status, live), (4, None))
+                    error = json.loads(err)["error"]
+                    self.assertEqual((error["code"], error["base_file"], error["versions"]),
+                                     ("BASE_NOT_REGISTERED", e.as_posix(), ["v1", "v2", "v3"]))
+                    self.assertEqual(_files(channel), before)
+                    self.assertFalse((tmp / "runs" / "D1").exists())
+            code, live, _err = self._run(tmp, d1, "--case", "c", "--root")
+            self.assertEqual((code, live["version"], live["parent"], live["parent_basis"]), (1, "v4", None, "root"))
+            code, live, _err = self._run(tmp, d2, "--case", "c", "--parent", "v1")
+            self.assertEqual((code, live["version"], live["parent"], live["parent_basis"]),
+                             (1, "v5", "v1", "explicit"))
+            # a further edit of the registered base links to it; a Project without a record follows current
+            code, live, _err = self._run(tmp, edit(b, 700.0, "F.json"), "--case", "c")
+            self.assertEqual((live["version"], live["parent"], live["registered_bases"]), ("v6", "v2", []))
+            code, live, _err = self._run(tmp, lens(710.0, "G.json"), "--case", "c")
+            self.assertEqual((live["version"], live["parent"], live["parent_basis"]), ("v7", "v6", "current"))
+            # an edit of an edit, neither base registered: both registered, oldest first
+            x = lens(720.0, "X.json")
+            z = edit(edit(x, 730.0, "Y.json"), 740.0, "Z.json")
+            code, live, _err = self._run(tmp, z, "--case", "c")
+            self.assertEqual((live["version"], live["parent"], live["registered_bases"]), ("v10", "v9", ["v8", "v9"]))
+            versions = registry.read_versions(channel, "c")
+            self.assertEqual((versions["v8"]["parent_basis"], versions["v9"]["parent"]), ("root", "v8"))
+
     def test_refusals_through_the_cli_start_nothing(self):
         with TempDir() as tmp:
             projects = tmp / "projects"
@@ -720,7 +824,8 @@ class CaseDocumentTests(unittest.TestCase):
                               lens["running"], lens["agents"]),
                              ("lens", "Lens", {"version_id": "v1", "number": 1}, 4, 4, 2, ["A2", "A1"]))
             self.assertEqual(lens["latest"], {"attempt": 4, "version_id": "v4", "status": "running",
-                                              "started_at": "2026-01-01T00:00:00.000Z", "finished_at": None})
+                                              "started_at": "2026-01-01T00:00:00.000Z", "finished_at": None,
+                                              "result": "none"})
             self.assertEqual((zoom["case_key"], zoom["attempts"], zoom["latest"], zoom["current"]["version_id"]),
                              ("zoom", 0, None, "v1"))
             # archived as the viewer archives it: no file of the case newer than RETENTION_S
@@ -762,6 +867,258 @@ class CaseDocumentTests(unittest.TestCase):
                     code, out, err = _cli(argv)
                     self.assertEqual((code, out), (4, None))
                     self.assertEqual(json.loads(err)["error"]["code"], code_expected)
+
+
+class BaseRegistrationTests(unittest.TestCase):
+    """An edit record names the content its Project was edited from. The case holds it: that version is the parent.
+    It does not, but the base file still holds it: the base is registered as a version first. Neither: refused
+    (BASE_NOT_REGISTERED), never the current version (that ancestry would be false)."""
+
+    def test_an_unregistered_base_is_registered_first(self):
+        with TempDir() as tmp:
+            channel, projects = tmp / "channel", tmp / "projects"
+            _register(channel, _write(projects, "a.json", _lens(1)), agent="A1")  # v1, current
+            base = _write(projects, "b.json", _lens(2))  # never run in this case
+            edited = _edit(base, "c.json", _lens(3))
+            reg = _register_edit(channel, edited, agent="A2")
+            self.assertEqual((reg.version_id, reg.parent, reg.parent_basis, reg.created, reg.registered_bases),
+                             ("v3", "v2", "edit-record", True, ["v2"]))
+            [warning] = reg.warnings
+            self.assertEqual((warning["code"], warning["registered_bases"], warning["base_files"]),
+                             ("BASE_REGISTERED", ["v2"], [base.resolve().as_posix()]))
+            versions = registry.read_versions(channel, "lens")
+            v2 = versions["v2"]
+            self.assertEqual((v2["registered_as"], v2["parent"], v2["parent_basis"], v2["label"], v2["agent"],
+                              v2["project"], v2["changes"]),
+                             ("base", None, "root", None, "A2", base.resolve().as_posix(), None))
+            self.assertEqual(v2["document_sha256"], registry.document_digest(base.read_bytes()))
+            folder = channel / "designs" / "lens"
+            self.assertEqual((folder / "versions" / "v2.project.json").read_bytes(), base.read_bytes())
+            self.assertNotIn("registered_as", versions["v3"])
+            self.assertEqual(versions["v3"]["changes"]["base_file"], base.as_posix())
+            # a base has no attempt and never moves the current pointer; the run's own version does
+            self.assertEqual(registry.attempt_numbers(channel, "lens"), [])
+            self.assertEqual(registry.read_current(channel, "lens")["version_id"], "v3")
+            self.assertEqual(registry.case_tree(channel, "lens")["tree"],
+                             ["v1 · root", "v2 · root · base", "└─ v3 · edit-record · CURRENT"])
+            _assert_whole(self, folder)
+            # a retry of the edited content needs no base, even once the base file is gone
+            base.unlink()
+            again = _register_edit(channel, edited)
+            self.assertEqual((again.version_id, again.created, again.registered_bases, again.warnings),
+                             ("v3", False, [], []))
+            # a later edit of the registered base links to it directly
+            second = _edit(_write(projects, "b.json", _lens(2)), "d.json", _lens(4))
+            reg = _register_edit(channel, second)
+            self.assertEqual((reg.version_id, reg.parent, reg.parent_basis, reg.registered_bases),
+                             ("v4", "v2", "edit-record", []))
+
+    def test_bases_of_bases(self):
+        with TempDir() as tmp:
+            channel, projects = tmp / "channel", tmp / "projects"
+            first = _write(projects, "a.json", _lens(1))
+            _register(channel, first)  # v1
+            # an edit of an edit, neither base registered: both are, oldest first, each linked to its own base
+            x = _write(projects, "x.json", _lens(10))
+            y = _edit(x, "y.json", _lens(11))
+            z = _edit(y, "z.json", _lens(12))
+            reg = _register_edit(channel, z)
+            versions = registry.read_versions(channel, "lens")
+            self.assertEqual((reg.version_id, reg.parent, reg.registered_bases), ("v4", "v3", ["v2", "v3"]))
+            self.assertEqual([(v, versions[v]["parent"], versions[v]["parent_basis"]) for v in ("v2", "v3")],
+                             [("v2", None, "root"), ("v3", "v2", "edit-record")])
+            self.assertEqual(versions["v3"]["changes"]["base_document_sha256"], versions["v2"]["document_sha256"])
+            # a base edited from a version of the case links to that version
+            s1 = _edit(first, "s.json", _lens(20))
+            s2 = _edit(s1, "s2.json", _lens(21))
+            reg = _register_edit(channel, s2)
+            versions = registry.read_versions(channel, "lens")
+            self.assertEqual((reg.parent, reg.registered_bases), ("v5", ["v5"]))
+            self.assertEqual((versions["v5"]["parent"], versions["v5"]["parent_basis"]), ("v1", "edit-record"))
+            # a base whose own base is gone: registered, its parent unknown (derived from content not available)
+            p = _write(projects, "p.json", _lens(30))
+            q = _edit(p, "q.json", _lens(31))
+            r = _edit(q, "r.json", _lens(32))
+            p.unlink()
+            reg = _register_edit(channel, r)
+            versions = registry.read_versions(channel, "lens")
+            [base_id] = reg.registered_bases
+            self.assertEqual((versions[base_id]["parent"], versions[base_id]["parent_basis"]), (None, "unknown"))
+            self.assertIn(f"{base_id} · unknown · base", registry.case_tree(channel, "lens")["tree"])
+            # a cycle of records (k says it came from l, l from k): followed once, never forever
+            k_doc, l_doc = _lens(40), _lens(41)
+            k_path, l_path = projects / "k.json", projects / "l.json"
+            k = _edit(_write(projects, "l.json", l_doc), "k.json", k_doc)
+            _edit(k, "l.json", l_doc)
+            self.assertEqual(registry.edit_record(l_path, hashlib.sha256(l_path.read_bytes()).hexdigest())
+                             ["base_document_sha256"], registry.document_digest(k_path.read_bytes()))
+            j = _edit(k, "j.json", _lens(42))
+            reg = _register_edit(channel, j)
+            versions = registry.read_versions(channel, "lens")
+            older, newer = reg.registered_bases
+            self.assertEqual((versions[newer]["project"], versions[newer]["parent"]), (k.resolve().as_posix(), older))
+            self.assertEqual((versions[older]["project"], versions[older]["parent"],
+                              versions[older]["parent_basis"]), (l_path.resolve().as_posix(), None, "unknown"))
+
+    def test_the_depth_is_bounded(self):
+        with TempDir() as tmp:
+            channel, projects = tmp / "channel", tmp / "projects"
+            chain = [_write(projects, "e0.json", _lens(100))]
+            for i in range(1, 21):
+                chain.append(_edit(chain[-1], f"e{i}.json", _lens(100 + i)))
+            reg = _register_edit(channel, chain[-1])
+            self.assertEqual(len(reg.registered_bases), registry.BASE_DEPTH)
+            versions = registry.read_versions(channel, "lens")
+            oldest = versions[reg.registered_bases[0]]
+            self.assertEqual((oldest["project"], oldest["parent"], oldest["parent_basis"]),
+                             (chain[20 - registry.BASE_DEPTH].resolve().as_posix(), None, "unknown"))
+            self.assertEqual(reg.parent, reg.registered_bases[-1])
+
+    def test_no_op_edits_and_the_ordinary_default(self):
+        with TempDir() as tmp:
+            channel, projects = tmp / "channel", tmp / "projects"
+            _register(channel, _write(projects, "a.json", _lens(1)))
+            # no edit record: the current version, as before
+            reg = _register_edit(channel, _write(projects, "b.json", _lens(2)))
+            self.assertEqual((reg.version_id, reg.parent, reg.parent_basis), ("v2", "v1", "current"))
+            # a record whose base is this very content (a no-op edit): as if there were none, even with its base gone
+            same = _lens(3)
+            noop = _edit(_write(projects, "gone.json", same), "c.json", same)
+            (projects / "gone.json").unlink()
+            reg = _register_edit(channel, noop)
+            self.assertEqual((reg.version_id, reg.parent, reg.parent_basis, reg.registered_bases),
+                             ("v3", "v2", "current", []))
+            # a declared parent wins over the edit record (whose base is gone)
+            base = _write(projects, "gone2.json", _lens(4))
+            edited = _edit(base, "d.json", _lens(5))
+            base.unlink()
+            reg = _register_edit(channel, edited, parent="v1")
+            self.assertEqual((reg.parent, reg.parent_basis, reg.registered_bases), ("v1", "explicit", []))
+
+    def test_a_base_that_is_gone_refuses_and_writes_nothing(self):
+        with TempDir() as tmp:
+            channel, projects = tmp / "channel", tmp / "projects"
+            _register(channel, _write(projects, "a.json", _lens(1)))
+            base = _write(projects, "b.json", _lens(2))
+            edited = _edit(base, "c.json", _lens(3))
+            other = _edit(base, "c2.json", _lens(4))
+            digest = registry.document_digest(base.read_bytes())
+            folder = channel / "designs" / "lens"
+            before = _files(folder)
+            for change in ("delete", "modify"):
+                if change == "delete":
+                    base.unlink()
+                else:
+                    _write(projects, "b.json", _lens(99))  # the file now holds other content
+                with self.subTest(change=change), self.assertRaises(registry.LiveRunError) as caught:
+                    _register_edit(channel, edited)
+                error = caught.exception.as_dict()
+                self.assertEqual((error["code"], error["case_id"], error["base_document_sha256"],
+                                  error["base_file"], error["versions"]),
+                                 ("BASE_NOT_REGISTERED", "lens", digest, base.as_posix(), ["v1"]))
+                self.assertIn("--parent VERSION or --parent-project FILE, or start a new root with --root",
+                              error["message"])
+                self.assertEqual(_files(folder), before)
+            # declared ancestry recovers
+            reg = _register_edit(channel, edited, root=True)
+            self.assertEqual((reg.version_id, reg.parent, reg.parent_basis), ("v2", None, "root"))
+            reg = _register_edit(channel, other, parent="v1")
+            self.assertEqual((reg.version_id, reg.parent, reg.parent_basis), ("v3", "v1", "explicit"))
+            # a new case is refused without being created
+            with self.assertRaises(registry.LiveRunError) as caught:
+                _register_edit(channel, edited, case_id="fresh")
+            self.assertEqual((caught.exception.code, caught.exception.details["versions"]),
+                             ("BASE_NOT_REGISTERED", []))
+            self.assertFalse((channel / "designs" / "fresh").exists())
+
+    def test_a_relative_base_file_resolves_beside_the_record(self):
+        with TempDir() as tmp:
+            channel, projects = tmp / "channel", tmp / "projects"
+            _register(channel, _write(projects, "a.json", _lens(1)))
+            base = _write(projects, "b.json", _lens(2))
+            edited = _edit(base, "c.json", _lens(3), base_file="b.json")  # as `edit b.json ...` run in projects/
+            elsewhere = tmp / "elsewhere"
+            elsewhere.mkdir()
+            cwd = os.getcwd()
+            os.chdir(elsewhere)
+            try:
+                reg = _register_edit(channel, edited)
+            finally:
+                os.chdir(cwd)
+            self.assertEqual((reg.parent, reg.registered_bases), ("v2", ["v2"]))
+            self.assertEqual(registry.read_versions(channel, "lens")["v2"]["project"], base.resolve().as_posix())
+
+
+class ResultStateTests(unittest.TestCase):
+    """An attempt's result is its version's only while the run directory holds the manifest it wrote, of the bytes
+    it registered: "recorded", else "replaced", "other-input" or "none" (``registry.result_state``)."""
+
+    @staticmethod
+    def _run_dir(run: Path, project: bytes, listed: bytes | None = None) -> dict:
+        """A run directory as the Engine writes it (project.json and a manifest naming it); its manifest identity."""
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "project.json").write_bytes(project)
+        sha = hashlib.sha256(project if listed is None else listed).hexdigest()
+        (run / "manifest.json").write_text(json.dumps({"t": time.time_ns(), "files": [
+            {"name": "project.json", "role": "project", "sha256": sha}]}), encoding="utf-8")
+        return file_identity(run / "manifest.json")
+
+    def test_result_states(self):
+        with TempDir() as tmp:
+            run = tmp / "run"
+            registered = b'{"a": 1}'
+            sha = hashlib.sha256(registered).hexdigest()
+            doc = {"schema": registry.ATTEMPT_SCHEMA, "project_sha256": sha}
+            end = {"run_manifest": self._run_dir(run, registered), "run_project_sha256": sha,
+                   "input_binding": "exact"}
+
+            def state(end_doc=end, attempt=doc):
+                return registry.result_state(end_doc, run.as_posix(), attempt)
+
+            self.assertEqual(state(), "recorded")
+            self.assertEqual(state({**end, "run_manifest": None}), "none")
+            self.assertEqual(state({**end, "input_binding": "changed"}), "other-input")
+            # project.json replaced under the same manifest
+            (run / "project.json").write_bytes(b'{"a": 2}')
+            self.assertEqual(state(), "other-input")
+            (run / "project.json").write_bytes(registered)
+            self.assertEqual(state(), "recorded")
+            # a manifest whose project entry names other content
+            end = {**end, "run_manifest": self._run_dir(run, registered, listed=b'{"a": 2}')}
+            self.assertEqual(state(end), "other-input")
+            # the Engine's own form of the registered Project (not its bytes) is bound by run_project_sha256
+            engine_form = b'{\n  "a": 1.0\n}\n'
+            end = {"run_manifest": self._run_dir(run, engine_form),
+                   "run_project_sha256": hashlib.sha256(engine_form).hexdigest(), "input_binding": "exact"}
+            self.assertEqual(state(end), "recorded")
+            # without the end's check (an attempt of the first version of this layout) the raw bytes are the measure
+            self.assertEqual(state({"run_manifest": end["run_manifest"]}), "other-input")
+            # a legacy stream's attempt: its raw project_sha256 is not compared, its manifest alone decides
+            legacy = {"schema": "os-optics-kit.live.stream", "project_sha256": sha}
+            self.assertEqual(state({"run_manifest": end["run_manifest"]}, legacy), "recorded")
+            # another run moved in: replaced, whatever its binding said
+            self._run_dir(run, registered)
+            self.assertEqual(state({**end, "input_binding": "changed"}), "replaced")
+
+    def test_case_show_and_list_name_other_input(self):
+        with TempDir() as tmp:
+            channel, run = tmp / "channel", tmp / "run"
+            project = _write(tmp / "projects", "a.json", _lens(1))
+            reg = _register(channel, project)
+            registered = project.read_bytes()
+            identity = self._run_dir(run, registered)
+            for binding in ("exact", "changed"):
+                writer = registry.AttemptWriter(channel, "lens", reg.version_id)
+                writer.begin({"project_sha256": hashlib.sha256(registered).hexdigest(), "run_dir": run.as_posix(),
+                              "host": "elsewhere", "wrapper_pid": 1, "started_t": time.time()})
+                writer.end(exit_code=0, run_dir=run.as_posix(), execution_outcome="COMPLETED", run_manifest=identity,
+                           run_project_sha256=hashlib.sha256(registered).hexdigest(), input_binding=binding)
+            attempts = registry.case_tree(channel, "lens")["case"]["versions"][0]["attempts"]
+            self.assertEqual([a["result"] for a in attempts], ["recorded", "other-input"])
+            self.assertEqual(registry.case_list(channel)["cases"][0]["latest"]["result"], "other-input")
+            code, shown, _err = _cli(["case", "show", "lens", "--channel", str(channel)])
+            self.assertEqual((code, [a["result"] for a in shown["case"]["versions"][0]["attempts"]]),
+                             (0, ["recorded", "other-input"]))
 
 
 class LegacyStreamTests(unittest.TestCase):

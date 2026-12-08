@@ -33,8 +33,9 @@ os-optics-kit view PATH [--host 127.0.0.1] [--port 0]
 `--live` opens a broadcast for a person to watch: one directed 3D scene and a tab per design case (`--case`) of
 `os-optics-kit live run` (`tools/live.md`) on the same channel (default: one per Project folder in the user's cache;
 `$OS_OPTICS_KIT_LIVE_CHANNEL` replaces it). Each tab opens its version tree; picking a version or attempt inspects
-history without changing the current version. A case with no activity in the 12 hours before the viewer started
-is archived: no tab until a new attempt starts (`live case show CASE` still prints its history). The audit page
+history without changing the current version. An attempt whose run directory holds other Project content shows
+`other input`, no result. A case idle for the 12 hours before the viewer started is archived: no tab or seat, never
+on air by AUTO, but **Earlier N** after the tabs lists it and opens its version tree. The audit page
 above moves to `/audit` (`/audit?stream=CASE/N` for attempt N). Nothing on the page is meant for an agent to read; use `summary RUN` and `live case show CASE`.
 
 ## Outputs
@@ -57,6 +58,6 @@ Strictly read-only (GET/HEAD on loopback only). Never edits inputs, never combin
 
 ## Version
 
-0.3.0: `--live` shows one tab per design case with its version tree.
+0.3.0: `--live` shows one tab per design case with its version tree, archived cases under Earlier.
 0.2.0: `--live` broadcast with `live run` streams and the `/audit` page.
 0.1.0 (os-optics-kit 0.4.0): first version, verified with os-optics 0.13.0.

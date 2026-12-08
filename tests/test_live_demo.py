@@ -71,18 +71,21 @@ class EnsemblePlanTests(unittest.TestCase):
         self.assertEqual(plan["sonnar-c"]["attempts"][0]["parent"], ["sonnar-d", 0])
         self.assertIsNone(d[0]["ops"])  # the root is the design as shipped
 
-    def test_serial_lenses_declare_nothing_but_the_achromat_branch_and_zoom_retry(self):
+    def test_serial_lenses_declare_a_root_then_nothing_but_the_achromat_branch_and_zoom_retry(self):
+        # The first run starts the design case (--root): the edit it is would otherwise register the lens's shipped
+        # file, its base, as a version of the case first.
         plan = {w["id"]: w for w in demo.plan_show(_lenses(), rounds=1)}
         for lens in ("mwir", "aspheric"):
-            self.assertTrue(all(s["parent"] is None and not s["retry"] for s in plan[lens]["attempts"]))
+            self.assertEqual([s["parent"] for s in plan[lens]["attempts"]][:1], ["root"])
+            self.assertTrue(all(s["parent"] is None and not s["retry"] for s in plan[lens]["attempts"][1:]))
         achromat = plan["achromat"]["attempts"]
         self.assertEqual([(s["parent"], s["base"]) for s in achromat],
-                         [(None, -1), (None, 0), (None, 1), (["achromat", 1], 1)])  # v1 -> v2 -> {v3, v4}
+                         [("root", -1), (None, 0), (None, 1), (["achromat", 1], 1)])  # v1 -> v2 -> {v3, v4}
         zoom = plan["zoom"]["attempts"]
         self.assertEqual([(s["label"], s["base"], s["retry"]) for s in zoom],
                          [("35 mm", -1, False), ("70 mm", 0, False), ("70 mm, retry", 1, True),
                           ("105 mm", 1, False)])
-        self.assertTrue(all(s["parent"] is None for s in zoom))
+        self.assertEqual([s["parent"] for s in zoom], ["root", None, None, None])
 
     def test_workstream_files_are_new_names_and_a_retry_writes_none(self):
         with TempDir() as tmp:

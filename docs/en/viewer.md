@@ -103,6 +103,19 @@ outside the run directory:
 - **Behaviour:** its output, run directory and exit code are those of `os-optics project run`, and a signal stops it
   as it stops that command. A channel that cannot be written never fails the run: a warning goes to stderr and the
   run continues without a broadcast.
+- **Input:** `live run` reads the Project once and registers those bytes as the version. The Engine gets a private
+  copy of the same bytes in the Project's own folder (`.NAME.live-HEX.json` for `NAME.json`, `HEX` 12 hex digits),
+  removed when the run ends. So the run computes exactly the registered version, even when the file is edited
+  meanwhile, and pattern files still resolve from the Project's folder. Where the Engine's output names the copy,
+  `live run` prints the path you gave instead. When the copy cannot be written (a read-only folder, for example),
+  the Engine reads the file itself and a `LIVE_INPUT_UNPINNED` warning goes to stderr: an edit before the Engine
+  starts is then detected after the run. When the Project the Engine computed (`RUN/project.json`) is not the
+  registered version, `live run` warns `LIVE_INPUT_CHANGED` with the version and both digests, keeps the Engine's
+  exit status, and the attempt has no result for its version (`other-input`).
+- **Run directory:** one live run at a time per run directory. A `live run` into a run directory that another live
+  run is still writing is refused with exit status 4 before anything is written (`RUN_DIR_BUSY`); give it another
+  `--out-dir`. Running into the same directory again later is fine: the later run replaces the earlier one, whose
+  result becomes `replaced`.
 - **Design case:** `--case ID` names the design the run works on: one tab and one seat on the page. Keep the same
   `--case` for every revision of a design, whatever the Project file is called. `--case-title` is its display name
   (the default is the Project's name, on the first run).
@@ -117,7 +130,8 @@ outside the run directory:
 `--stream-id` and `--project-name` of earlier kits still work as `--case` and `--case-title`.
 
 The broadcast reads the channel, so a closed or slow page never slows a run, and a run without `live` is unchanged. A
-result is shown only when its run directory still holds the run that attempt wrote.
+result is shown only when its run directory still holds the run that attempt wrote, computed from its version's
+Project content.
 
 ### Versions of a design case
 
@@ -128,8 +142,9 @@ A design case is a tree of versions:
   retry), whatever the file is called. A version is never changed afterwards.
 - **Parent:** the version it was derived from, or none for a root. A run declares it with `--parent VERSION` (an id,
   or `vN`), `--parent-project FILE` (the version holding that file's content) or `--root`. A run that declares
-  nothing gets the version named by the edit record beside its Project (`NAME.changes.json`, written by `edit`),
-  else the case's current version, else no parent. File names, titles and times never decide a parent.
+  nothing gets the version holding the content its edit record (`NAME.changes.json` beside the Project, written by
+  `edit`) started from. Without an edit record, or with one that changed nothing, it gets the case's current
+  version, else no parent. File names, titles and times never decide a parent.
 - **Attempt:** one `live run`, numbered 1, 2, ... across the case. Several attempts of one version are retries; an
   attempt that has not ended when a later attempt of the same version starts is shown as superseded.
 - **Current version:** the version the agent works from. Each run makes its version current, unless
@@ -137,18 +152,33 @@ A design case is a tree of versions:
 
 When a run cannot be registered as asked, `live run` refuses with exit status 4 before the Engine starts, with a JSON
 error on stderr: `PARENT_NOT_FOUND` (no such version, or no version holds that Project content), `VERSION_CONFLICT`
-(`--version` names a version with other content) or `PARENT_IS_SELF`. A retry of an existing version that declares
-another parent than the version records runs as an attempt of that version, with a `PARENT_MISMATCH` warning:
-versions are never changed.
+(`--version` names a version with other content), `PARENT_IS_SELF`, `BASE_NOT_REGISTERED` (below) or `RUN_DIR_BUSY`.
+A retry of an existing version that declares another parent than the version records runs as an attempt of that
+version, with a `PARENT_MISMATCH` warning: versions are never changed.
+
+An edit may start from content that is not a version of the case yet, for example an edit of a file that was never
+run with `live run`:
+
+- **The base file still holds it:** when the file the edit started from (the record's `base.file`) still holds that
+  content, `live run` first registers it as a version of its own, marked `"registered_as": "base"`. Such a version
+  has no attempt and no label, and it does not become current. Its parent follows the same rule from its own edit
+  record, up to 16 levels back: a version of the case, or another base registered the same way. A base without an
+  edit record is a root. When its record's base is neither a version of the case nor available, the base has no
+  parent and `parent_basis` `unknown`: its ancestry is not known. The run's version then has the base as its parent
+  (`edit-record`). A `BASE_REGISTERED` warning names the versions registered this way.
+- **The base file is gone or holds other content:** `live run` refuses with exit status 4 before anything is written
+  (`BASE_NOT_REGISTERED`, with the case, the base's digest and file, and the case's versions). Declare the parent
+  with `--parent VERSION` or `--parent-project FILE`, or start a new root with `--root`.
 
 After registration, `live run` writes one line to stderr, so an agent can read which version and attempt it got:
 
 ```json
-{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"channel":"CHANNEL"}}
+{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL"}}
 ```
 
-`parent_basis` says how the parent was found (`root`, `explicit`, `edit-record` or `current`); `created` is false for
-a retry; `channel` is the channel folder. Stdout stays the Engine's.
+`parent_basis` says how the parent was found (`root`, `explicit`, `edit-record`, `current` or `unknown`); `created`
+is false for a retry; `registered_bases` lists the base versions registered for this run, oldest first; `channel` is
+the channel folder. Stdout stays the Engine's.
 
 Serial revisions with new file names, one design case:
 
@@ -204,7 +234,7 @@ with `--project P.json`, else `OS_OPTICS_KIT_LIVE_CHANNEL`.
 - `show CASE`: the case's versions with their parents, children, edit records and attempts, and a `tree` of text
   lines. Each attempt has its status (`running`, `finished`, `failed`, `cancelled` or `lost`), `superseded`, its run
   directory and `result`: `recorded` (the run directory still holds that attempt's run), `replaced` (it now holds
-  another run) or `none`.
+  another run), `other-input` (it holds a run of other Project content than the attempt's version) or `none`.
 - `current CASE VERSION`: makes that version current and prints the previous one.
 
 Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VERSION_NOT_FOUND`).
@@ -224,14 +254,19 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
 - **Tabs:** one per design case, in the order the cases first appeared. A tab never moves or disappears while the
   page is open. It shows the case's status, title, the agent of its newest attempt (all agents in its tooltip) and
   what it does now (`v3 · trace 41%`, `2 branches running`) or its latest result (`v3 4/5`, `v3 failed`). Left and
-  Right move between tabs; Enter or Space selects one. A design case with no activity in the 12 hours before the
-  viewer started is archived: it gets no tab until a new attempt starts. `os-optics-kit live case show CASE` still
-  prints its history, and `live case list` shows it with `"archived": true`.
+  Right move between tabs; Enter or Space selects one.
+- **Earlier cases:** a design case with no activity in the 12 hours before the viewer started is archived (`live case
+  list` shows it with `"archived": true`). It has no tab and no seat, and AUTO never puts it on air, but it stays
+  browseable: **Earlier N**, at the end of the tab row when there are N archived cases, lists them with their title,
+  agent, last activity and current version. Enter or a click on one opens its version tree; picking a version or
+  attempt there holds it as history, as in any other case, and AUTO returns to the live cases. A new attempt of an
+  archived case moves it back to a tab.
 - **Version history:** the small button after each tab opens the case's version tree: one row per version, children
   under their parents, with badges for the current version, running attempts, what is on air, the latest result,
   the agent and the version's note or edit. Under each version are its attempts (`a1 ✕`, `a2 4/5`, `a3 ⟳`, `lost`,
-  `superseded`), each with a link to its audit page. Up and Down move between rows, Right and Left open and close a
-  row or enter its attempts, Enter or Space picks, Esc closes.
+  `superseded`), each with a link to its audit page. An attempt whose run directory holds a run of other Project
+  content has no result: it is dimmed and marked `other input`, like `replaced` and `not current`. Up and Down move
+  between rows, Right and Left open and close a row or enter its attempts, Enter or Space picks, Esc closes.
 - **Holding and history:** click a tab to keep that design case on screen (the camera keeps moving). Pick a version
   or attempt in the tree to inspect it: the page holds that attempt, marked `v2 · a1 · history`, and new activity
   never moves it. **AUTO** returns the choice to the director. Inspecting history never changes the case's current

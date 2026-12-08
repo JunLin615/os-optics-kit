@@ -83,6 +83,8 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 
 - **通道位置：** 默认按 Project 所在文件夹，在你自己的缓存目录下各建一个：Windows 为 `%LOCALAPPDATA%\os-optics-kit\live`，其他系统为 `~/.cache/os-optics-kit/live`。环境变量 `OS_OPTICS_KIT_LIVE_CHANNEL` 为 `live run`、`live case` 与 `view --live` 替换这一默认位置；`--channel DIR` 优先于二者。
 - **行为：** 它的输出、运行目录与退出码与 `os-optics project run` 完全相同，收到信号时也与该命令一样停止。通道无法写入时绝不会让运行失败：stderr 上给出一条警告，运行照常继续，只是不再直播。
+- **输入：** `live run` 只读取一次 Project，并把这些字节登记为版本。引擎得到的是同一字节在 Project 所在文件夹中的一份私有副本（对 `NAME.json` 为 `.NAME.live-HEX.json`，`HEX` 为 12 位十六进制数），运行结束时删除。因此即使文件在此期间被编辑，运行计算的也正是所登记的版本，图案文件也仍从 Project 所在文件夹解析。引擎输出中出现该副本路径的地方，`live run` 改为输出你给出的路径。副本无法写出时（例如文件夹只读），引擎直接读取原文件，stderr 上给出 `LIVE_INPUT_UNPINNED` 警告：此时引擎启动前的编辑要到运行之后才能发现。引擎所计算的 Project（`RUN/project.json`）不是所登记的版本时，`live run` 给出 `LIVE_INPUT_CHANGED` 警告（注明版本与两个摘要），退出码仍是引擎的，该次尝试对其版本没有结果（`other-input`）。
+- **运行目录：** 每个运行目录同一时间只有一个实况运行。若另一个实况运行仍在写某个运行目录，向它发起的 `live run` 会在写出任何内容之前以退出码 4 拒绝（`RUN_DIR_BUSY`）；请另给一个 `--out-dir`。之后再向同一目录运行没有问题：较晚的运行取代较早的运行，后者的结果变为 `replaced`。
 - **设计：** `--case ID` 指明这次运行所做的设计：页面上的一个标签页和一个席位。同一设计的每次修订都使用同一个 `--case`，不论 Project 文件叫什么名字。`--case-title` 是它的显示名称（默认在首次运行时取 Project 的名称）。
 - **席位：** `--agent NAME` 指明发起运行的是谁，默认取环境变量 `OS_OPTICS_KIT_LIVE_AGENT`，调度程序可为每个工作进程设置一次。
 - **备注：** `--label` 是对本次运行所属版本的简短备注，显示在版本历史中。
@@ -90,26 +92,31 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 
 早期版本的 `--stream-id` 与 `--project-name` 仍然可用，分别等同于 `--case` 与 `--case-title`。
 
-直播页面读取通道，所以页面关闭或卡顿都不会拖慢运行；不经 `live` 的运行没有任何变化。只有当运行目录中保存的仍是该次尝试写入的结果时，页面才会显示它。
+直播页面读取通道，所以页面关闭或卡顿都不会拖慢运行；不经 `live` 的运行没有任何变化。只有当运行目录中保存的仍是该次尝试写入、并由其版本的 Project 内容计算得到的结果时，页面才会显示它。
 
 ### 设计的版本
 
 一个设计是一棵版本树：
 
 - **版本：** 设计的一份 Project 内容，按登记顺序为 `v1`、`v2`……（或用 `--version` 指定的 id）。若一次运行的 Project 内容与该设计的某个版本相同，它就是该版本的又一次尝试（重试），与文件名无关。版本登记后不再改变。
-- **父版本：** 它所派生自的版本；根版本没有父版本。运行可用 `--parent VERSION`（id 或 `vN`）、`--parent-project FILE`（内容与该文件相同的版本）或 `--root` 声明。未作声明的运行取其 Project 旁的编辑记录（由 `edit` 写出的 `NAME.changes.json`）所指的版本，否则取该设计的当前版本，否则没有父版本。文件名、标题和时间从不决定父版本。
+- **父版本：** 它所派生自的版本；根版本没有父版本。运行可用 `--parent VERSION`（id 或 `vN`）、`--parent-project FILE`（内容与该文件相同的版本）或 `--root` 声明。未作声明的运行取其编辑记录（Project 旁由 `edit` 写出的 `NAME.changes.json`）编辑前内容所在的版本；没有编辑记录，或编辑记录未作任何改动时，取该设计的当前版本，否则没有父版本。文件名、标题和时间从不决定父版本。
 - **尝试：** 一次 `live run`，在整个设计内依次编号 1、2……。同一版本的多次尝试即为重试；同一版本的较晚尝试开始时尚未结束的尝试显示为已被取代（superseded）。
 - **当前版本：** Agent 当前所依据的版本。每次运行都会把它的版本设为当前版本（`--keep-current` 时除外）；`live case current` 可直接设置。在页面上查看历史从不改变它。
 
-当一次运行无法按要求登记时，`live run` 会在引擎启动之前以退出码 4 拒绝，并在 stderr 给出 JSON 错误：`PARENT_NOT_FOUND`（没有这个版本，或没有版本具有该 Project 内容）、`VERSION_CONFLICT`（`--version` 指定的版本内容不同）或 `PARENT_IS_SELF`。对已有版本的重试若声明了与该版本记录不同的父版本，仍作为该版本的一次尝试运行，并给出 `PARENT_MISMATCH` 警告：版本从不改变。
+当一次运行无法按要求登记时，`live run` 会在引擎启动之前以退出码 4 拒绝，并在 stderr 给出 JSON 错误：`PARENT_NOT_FOUND`（没有这个版本，或没有版本具有该 Project 内容）、`VERSION_CONFLICT`（`--version` 指定的版本内容不同）、`PARENT_IS_SELF`、`BASE_NOT_REGISTERED`（见下文）或 `RUN_DIR_BUSY`。对已有版本的重试若声明了与该版本记录不同的父版本，仍作为该版本的一次尝试运行，并给出 `PARENT_MISMATCH` 警告：版本从不改变。
+
+编辑的起点可能还不是该设计的版本，例如对一个从未用 `live run` 运行过的文件所作的编辑：
+
+- **编辑前的文件仍保存该内容：** 若编辑所依据的文件（编辑记录中的 `base.file`）仍是该内容，`live run` 会先把它登记为一个独立的版本，标为 `"registered_as": "base"`。这样的版本没有尝试、没有备注，也不会成为当前版本。它的父版本按同一规则由它自己的编辑记录确定，最多向前追溯 16 层：该设计的某个版本，或以同样方式登记的另一个基础版本。没有编辑记录的基础版本是根版本。若其编辑记录所依据的内容既不是该设计的版本、也无从获得，该基础版本没有父版本，`parent_basis` 为 `unknown`：它的来历未知。随后本次运行的版本以该基础版本为父版本（`edit-record`）。`BASE_REGISTERED` 警告列出以这种方式登记的版本。
+- **编辑前的文件已不存在或内容已变：** `live run` 在写出任何内容之前以退出码 4 拒绝（`BASE_NOT_REGISTERED`，注明设计、基础内容的摘要与文件以及该设计的版本）。请用 `--parent VERSION` 或 `--parent-project FILE` 声明父版本，或用 `--root` 开始一个新的根版本。
 
 登记之后，`live run` 在 stderr 写出一行，Agent 可从中读到它得到的版本与尝试：
 
 ```json
-{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"channel":"CHANNEL"}}
+{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL"}}
 ```
 
-`parent_basis` 说明父版本是如何确定的（`root`、`explicit`、`edit-record` 或 `current`）；重试时 `created` 为 false；`channel` 是通道文件夹。stdout 仍是引擎的输出。
+`parent_basis` 说明父版本是如何确定的（`root`、`explicit`、`edit-record`、`current` 或 `unknown`）；重试时 `created` 为 false；`registered_bases` 按从旧到新列出为本次运行登记的基础版本；`channel` 是通道文件夹。stdout 仍是引擎的输出。
 
 同一设计的连续修订，每次使用新的文件名：
 
@@ -158,7 +165,7 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 每条命令输出一个 JSON 文档。通道依次取 `--channel DIR`、`live run` 为 `--project P.json` 所给 Project 使用的通道、`OS_OPTICS_KIT_LIVE_CHANNEL`。
 
 - `list`：通道中的每个设计，及其标题、当前版本、版本数、尝试数与正在运行的尝试数、参与的 Agent、最近一次尝试以及 `archived`（设计已有 12 小时没有任何活动时为 true）。
-- `show CASE`：该设计的各个版本，及其父版本、子版本、编辑记录与尝试，另有一组文本行 `tree`。每次尝试给出状态（`running`、`finished`、`failed`、`cancelled` 或 `lost`）、`superseded`、运行目录与 `result`：`recorded`（运行目录中仍是该次尝试的运行）、`replaced`（现在是另一次运行）或 `none`。
+- `show CASE`：该设计的各个版本，及其父版本、子版本、编辑记录与尝试，另有一组文本行 `tree`。每次尝试给出状态（`running`、`finished`、`failed`、`cancelled` 或 `lost`）、`superseded`、运行目录与 `result`：`recorded`（运行目录中仍是该次尝试的运行）、`replaced`（现在是另一次运行）、`other-input`（其中的运行所用的 Project 内容不是该次尝试的版本）或 `none`。
 - `current CASE VERSION`：把该版本设为当前版本，并输出之前的当前版本。
 
 未知的设计与版本以退出码 4 拒绝（`CASE_NOT_FOUND`、`VERSION_NOT_FOUND`）。
@@ -171,8 +178,9 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 
 ### 页面上
 
-- **标签页：** 每个设计一个，按设计首次出现的顺序排列。页面打开期间，标签页从不移动或消失。它显示设计的状态、标题、最近一次尝试的 Agent（提示框中列出全部 Agent），以及当前在做什么（`v3 · trace 41%`、`2 branches running`）或最近的结果（`v3 4/5`、`v3 failed`）。左右方向键在标签页之间移动，Enter 或空格键选中。在查看器启动前 12 小时内没有任何活动的设计会被归档：在新的尝试开始之前，它没有标签页。`os-optics-kit live case show CASE` 仍可输出它的历史，`live case list` 中它带有 `"archived": true`。
-- **版本历史：** 每个标签页后的小按钮打开该设计的版本树：每个版本一行，子版本位于父版本之下，并以徽标标出当前版本、正在运行的尝试、正在播出的内容、最近的结果、Agent 以及版本的备注或编辑。每个版本下列出它的尝试（`a1 ✕`、`a2 4/5`、`a3 ⟳`、`lost`、`superseded`），各带一个指向其审计页面的链接。上下方向键在行之间移动，右左方向键展开、收起一行或进入其尝试，Enter 或空格键选中，Esc 关闭。
+- **标签页：** 每个设计一个，按设计首次出现的顺序排列。页面打开期间，标签页从不移动或消失。它显示设计的状态、标题、最近一次尝试的 Agent（提示框中列出全部 Agent），以及当前在做什么（`v3 · trace 41%`、`2 branches running`）或最近的结果（`v3 4/5`、`v3 failed`）。左右方向键在标签页之间移动，Enter 或空格键选中。
+- **较早的设计：** 在查看器启动前 12 小时内没有任何活动的设计会被归档（`live case list` 中它带有 `"archived": true`）。它没有标签页和席位，AUTO 也绝不会播出它，但仍可浏览：存在 N 个已归档设计时，标签栏末尾显示 **Earlier N**，列出它们的标题、Agent、最近活动时间与当前版本。按 Enter 或点击其中一项即打开它的版本树；在其中选中版本或尝试，即与其他设计一样作为历史锁定查看，AUTO 则回到正在进行的设计。已归档设计有新的尝试时，它重新获得标签页。
+- **版本历史：** 每个标签页后的小按钮打开该设计的版本树：每个版本一行，子版本位于父版本之下，并以徽标标出当前版本、正在运行的尝试、正在播出的内容、最近的结果、Agent 以及版本的备注或编辑。每个版本下列出它的尝试（`a1 ✕`、`a2 4/5`、`a3 ⟳`、`lost`、`superseded`），各带一个指向其审计页面的链接。若某次尝试的运行目录中保存的是由其他 Project 内容计算的运行，该尝试没有结果：它显示为暗色并标为 `other input`，与 `replaced`、`not current` 一样。上下方向键在行之间移动，右左方向键展开、收起一行或进入其尝试，Enter 或空格键选中，Esc 关闭。
 - **锁定与历史：** 点击标签页即可锁定该设计（镜头仍在运动）。在版本树中选中一个版本或尝试即可查看它：页面锁定该次尝试，标为 `v2 · a1 · history`，新的活动不会把它移走。点击 **AUTO** 交还导播选择。查看历史从不改变设计的当前版本。拖动可自由观察，停顿片刻后导播继续。
 - **运行中、迟滞或失联：** `live run` 存活期间每 5 秒写一次心跳，因此长时间运行无论引擎多久才报告一次进度，都保持为运行中。心跳超过 20 秒未更新时标为迟滞（仍在运行）。`live run` 进程已不存在，或心跳超过 60 秒未更新的运行为失联（lost），绝不会被播出。
 - **镜头：** 导播会回到运营全景（席位、平台、结果），并推近拍摄特写：

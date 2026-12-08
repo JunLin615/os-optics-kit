@@ -50,16 +50,23 @@ that are not in a release yet come first, under "Unreleased".
   (`designs/<case>/`: versions with their parent, attempts, the current version). Content equal to a version is a
   retry of it; the parent is `--parent VERSION`, `--parent-project FILE` or `--root`, else the `edit` record beside
   the Project, else the current version, never a file name or time; `--keep-current` leaves the current version.
-  `live run` refuses an unknown parent or a conflicting `--version` before the run (`PARENT_NOT_FOUND`,
-  `VERSION_CONFLICT`, exit 4) and writes its case, version and attempt on stderr (`{"live": ...}`).
+  An edit's base that is not a version yet is registered first from the record's base file (`registered_as`
+  `base`, warning `BASE_REGISTERED`, `parent_basis` `unknown` where its own ancestry is not available).
+  Before the run, `live run` refuses an unknown parent, a conflicting `--version`, an edit base it cannot verify and
+  a run directory another live run is writing (`PARENT_NOT_FOUND`, `VERSION_CONFLICT`, `BASE_NOT_REGISTERED`,
+  `RUN_DIR_BUSY`, exit 4) and writes its case, version and attempt on stderr (`{"live": ...}`). It gives the Engine
+  a private copy of the registered bytes in the Project's folder (`.NAME.live-HEX.json`, removed after the run), and
+  a result is shown only for the version whose content it computed: without the copy `live run` warns
+  `LIVE_INPUT_UNPINNED`, and a run of other content warns `LIVE_INPUT_CHANGED` and has no result (`other-input`,
+  "other input" on the page).
   `live case list|show|current` reads the version trees and sets the current version. Each tab opens a version tree
   (keyboard reachable) for inspecting any version or attempt without changing the current version; parallel branches
   and retries of one case are followed at once, a quiet long run stays running on its heartbeat and a run whose
   `live run` is gone becomes lost. A design case with no activity in the 12 hours before the viewer started is
-  archived: no tab until a new attempt starts (`live case list` marks it `archived`, `live case show` keeps its
-  history). `OS_OPTICS_KIT_LIVE_CHANNEL` sets the channel of `live run`, `live case` and
-  `view --live`; channels of earlier kits (`streams/`) are shown read-only, and `--stream-id`, `--project-name`
-  remain aliases.
+  archived: no tab or seat and never on air by AUTO until a new attempt starts, but **Earlier N** after the tabs
+  opens its version tree (`live case list` marks it `archived`). `OS_OPTICS_KIT_LIVE_CHANNEL` sets the channel of
+  `live run`, `live case` and `view --live`; channels of earlier kits (`streams/`) are shown read-only, and
+  `--stream-id`, `--project-name` remain aliases.
   `os-optics-kit live demo` runs five lens cases of the kit at once by seats A1-A3, one design case each (the Sonnar
   as three wavelength branches of one case, the MWIR imager, the aspheric lens, a focus sweep with one branch back
   and a zoom series with one retry) and opens the broadcast. Without `--live` and `live`, nothing runs differently.

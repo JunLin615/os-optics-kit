@@ -12,16 +12,25 @@ Usage:
 ``live run`` runs ``os-optics project run PROJECT.json --out-dir RUN --progress json [EXTRA]`` and appends the
 Engine's progress records to a live channel, a folder outside RUN that ``os-optics-kit view PROJECT.json --live``
 reads. Its stdout is the run's own summary JSON, its exit code the run's exit code; on stderr one line
-{"live": {"case", "version", "number", "parent", "parent_basis", "attempt", "created", "channel"}} names what the
-run was recorded as. Ctrl-C (or SIGTERM) stops the run as it stops ``os-optics project run`` (exit 130). A run never
-waits on a viewer, and continues when the channel cannot be written.
+{"live": {"case", "version", "number", "parent", "parent_basis", "attempt", "created", "registered_bases",
+"channel"}} names what the run was recorded as. Ctrl-C (or SIGTERM) stops the run as it stops ``os-optics project
+run`` (exit 130). A run never waits on a viewer, and continues when the channel cannot be written.
+
+The Engine runs the bytes the version records: a private copy of them (.NAME.live-<hex>.json beside the Project,
+removed when the Engine exits, its name shown as the Project's in what the Engine prints), so an edit of the file
+during the run never reaches it. A folder that takes no new file runs the file itself, with a LIVE_INPUT_UNPINNED
+warning; a run of other content is then told by a LIVE_INPUT_CHANGED warning, and ``live case show`` gives that
+attempt the result "other-input" (else "recorded", "replaced" once another run moved into RUN, or "none"). One
+live run at a time writes RUN: another is refused (RUN_DIR_BUSY); runs one after another may share it.
 
 A design case (``--case ID``, [a-z0-9][a-z0-9._-]{0,63}) is one lens design: one tab of the broadcast, whatever the
 file names of its Projects. Keep the same --case for every revision of a design. Each distinct Project content is a
 version of the case (v1, v2, ... or ``--version ID``, the same grammar but not ending in .project); each run is an
 attempt of its version. A new version's parent is ``--parent VERSION`` (an id or vN), the version holding the content
 of ``--parent-project FILE``, none with ``--root``; else the version the ``os-optics-kit edit`` record beside the
-Project (NAME.changes.json) started from, else the case's current version. Running a version makes it the case's
+Project (NAME.changes.json) started from (its base file is registered as a version first when the case does not
+hold that content: BASE_REGISTERED; a base file that is gone refuses: BASE_NOT_REGISTERED, declare the parent), else
+the case's current version. Running a version makes it the case's
 current version unless ``--keep-current``. ``--case-title`` names the case (default: the Project's folder for
 project.json, else its file name); ``--label`` notes this run's version; ``--agent`` names the seat that started the
 run (default: the OS_OPTICS_KIT_LIVE_AGENT environment variable). Names take 1 to 48 printable characters.
@@ -56,7 +65,7 @@ no tab until its next run). ``case show ~ID`` shows a stream an earlier kit wrot
 
 Exit codes: ``live run``: the run's (0-3 and 130 as ``os-optics project run``); 4 refused input before anything
 started (missing Project, invalid id or name, --out-dir and the channel nested, PARENT_NOT_FOUND, PARENT_IS_SELF,
-VERSION_CONFLICT, USAGE, missing Engine), as a JSON error on stderr. ``live case``: 0, or 4 (CASE_NOT_FOUND,
+VERSION_CONFLICT, BASE_NOT_REGISTERED, RUN_DIR_BUSY, USAGE, missing Engine), as a JSON error on stderr. ``live case``: 0, or 4 (CASE_NOT_FOUND,
 VERSION_NOT_FOUND, VERSION_ID_INVALID, USAGE).
 """
 

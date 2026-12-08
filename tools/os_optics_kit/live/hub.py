@@ -8,8 +8,10 @@ no attempt ever overwrites another's progress, end, session or result.
 Viewer sessions (``ViewerSession``) are per attempt and built on worker threads, so a slow build never delays progress:
 
 - a geometry preview of its Project while an attempt runs (and is not lost);
-- once it ended with exit code 0-3 and its run directory still holds the manifest it wrote, the session of its run,
-  kept for the newest such attempt of each case and for attempts pinned through the attempt routes (``PIN_TTL_S``);
+- once it ended with exit code 0-3 and its run directory still holds the run it wrote of its own version's Project
+  (``run_binding``), the session of its run, kept for the newest such attempt of each case and for attempts pinned
+  through the attempt routes (``PIN_TTL_S``); a run of other Project content (``other-input``) is never a result:
+  no run session, never verified, never the attempt a case shows, its routes serve its version's preview;
 - every other ended attempt with a run manifest is verified once in the background (one worker, newest first): a
   session is built, its summary taken and the session closed, so every recorded result is verified again after a
   restart without keeping a session per result open;
@@ -25,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -41,10 +44,11 @@ from ..viewer.watcher import ViewerSession
 from .channel import file_identity
 from .follow import (CANCELLED_EXIT_CODE, FINISHED_EXIT_CODES, LOST_S, AttemptTail, CaseTail, ChannelFollower,
                      attempt_liveness, end_status, epoch, valid_case_key, valid_id)
-from .registry import RETENTION_S, process_namespace, valid_version_id
+from .registry import RETENTION_S, document_digest, process_namespace, valid_version_id
 from .results import spot_diagrams, thinned
 
-__all__ = ["CANCELLED_EXIT_CODE", "FINISHED_EXIT_CODES", "LiveHub", "compact_summary", "offer", "owns_run"]
+__all__ = ["CANCELLED_EXIT_CODE", "FINISHED_EXIT_CODES", "LiveHub", "compact_summary", "offer", "owns_run",
+           "run_binding"]
 
 LIVE_STATE_SCHEMA = "os-optics-kit.live.state"
 LIVE_STATE_SCHEMA_VERSION = 2
@@ -104,6 +108,90 @@ def owns_run(end: dict[str, Any] | None, run_dir: Any) -> bool:
     if not isinstance(manifest, dict) or not isinstance(run_dir, str):
         return False
     return file_identity(Path(run_dir) / "manifest.json") == manifest
+
+
+def _read_identified(path: Path) -> tuple[dict[str, Any] | None, bytes | None]:
+    """``channel.file_identity`` of a file and the bytes it was computed from (one read)."""
+    try:
+        before = path.stat()
+        data = path.read_bytes()
+        after = path.stat()
+    except OSError:
+        return None, None
+    if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+        return None, None  # replaced while being read
+    return {"sha256": hashlib.sha256(data).hexdigest(), "size": after.st_size, "mtime_ns": after.st_mtime_ns}, data
+
+
+def _listed_project_sha256(manifest: bytes) -> str | None:
+    """``files[role=project].sha256`` of a run manifest, or None."""
+    try:
+        doc = json.loads(manifest.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    files = doc.get("files") if isinstance(doc, dict) else None
+    listed = [f.get("sha256") for f in files or [] if isinstance(f, dict) and f.get("role") == "project"]
+    return listed[0] if len(listed) == 1 and isinstance(listed[0], str) else None
+
+
+def _same_input(data: bytes | None, project_sha256: Any, document_sha256: Any) -> bool:
+    """``data`` (a run's ``project.json``) is the Project the attempt registered: its exact bytes, or the same
+    document (the Engine writes the Project it ran in its canonical form, so a file formatted otherwise is not
+    copied byte for byte)."""
+    if data is None:
+        return False
+    if isinstance(project_sha256, str) and hashlib.sha256(data).hexdigest() == project_sha256:
+        return True
+    return isinstance(document_sha256, str) and document_digest(data) == document_sha256
+
+
+def run_binding(end: dict[str, Any] | None, run_dir: Any, project_sha256: Any = None,
+                document_sha256: Any = None) -> str:
+    """Whether the run directory holds the attempt's result for its own version.
+
+    "none": the attempt recorded no run; "replaced": (i) the directory no longer holds the manifest the attempt's end
+    record names; "other-input": it does, but (ii) the end record says the run read other content
+    (``input_binding`` "changed"), or (iii) the run's ``project.json`` is not the Project the attempt registered
+    (``project_sha256``: its bytes, ``document_sha256``: its document) or not the one the manifest lists; "own"
+    otherwise. (iii) needs no end-record field, so an earlier wrapper's end, or one that claims "exact" wrongly,
+    cannot bind a run of another revision (two runs sharing an out-dir). A "changed" verdict made on the very bytes
+    the directory still holds, which (iii) finds to be the registered document (the Engine's canonical copy of it),
+    is a formatting difference, not other content. ``project_sha256`` None (an earlier kit's attempt): (iii) does
+    not apply."""
+    end = end or {}
+    manifest = end.get("run_manifest")
+    if not isinstance(manifest, dict):
+        return "none"
+    if not isinstance(run_dir, str):
+        return "replaced"
+    root = Path(run_dir)
+    identity, listing = _read_identified(root / "manifest.json")
+    if identity is None or identity != manifest or listing is None:
+        return "replaced"
+    try:
+        data: bytes | None = (root / "project.json").read_bytes()
+    except OSError:
+        data = None
+    ran = hashlib.sha256(data).hexdigest() if data is not None else None
+    same = _same_input(data, project_sha256, document_sha256)
+    found = "own"
+    if end.get("input_binding") == "changed" and not (same and end.get("run_project_sha256") == ran):
+        found = "other-input"
+    elif isinstance(project_sha256, str) and not (same and _listed_project_sha256(listing) == ran):
+        found = "other-input"
+    if found == "other-input" and file_identity(root / "manifest.json") != manifest:
+        return "replaced"  # read after the manifest: a run moved in meanwhile is reported as what it is
+    return found
+
+
+def _project_stat(run_dir: Any) -> tuple[int, int] | None:
+    if not isinstance(run_dir, str):
+        return None
+    try:
+        st = (Path(run_dir) / "project.json").stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
 
 
 def _manifest_moved(end: dict[str, Any] | None, run_dir: Any) -> bool:
@@ -198,6 +286,8 @@ class _Attempt:
     liveness: str | None = "starting"
     lost_reason: str | None = None
     superseded: bool = False
+    # none | pending | verified | not-current | replaced | other-input (its run directory holds a run of other
+    # Project content than the attempt registered: a finished attempt without a result for its version)
     result_state: str = "none"
     summary: dict[str, Any] | None = None
     # its session
@@ -216,10 +306,26 @@ class _Attempt:
     verifying: bool = False
     verify_tries: int = 0
     verify_after: float = 0.0
+    legacy: bool = False  # an earlier kit's stream: its attempts are not bound to registered bytes
+    bound_stat: tuple[int, int] | None = None  # the run's project.json (mtime_ns, size) when last bound
 
     @property
     def doc(self) -> dict[str, Any]:
         return self.tail.doc
+
+    @property
+    def bound_sha256(self) -> str | None:
+        """The bytes this kit registered for the attempt (check (iii)); None for an earlier kit's attempt."""
+        value = self.doc.get("project_sha256")
+        return value if isinstance(value, str) and not self.legacy else None
+
+    @property
+    def bound_document(self) -> str | None:
+        value = self.doc.get("document_sha256")
+        return value if isinstance(value, str) and not self.legacy else None
+
+    def binding(self) -> str:
+        return run_binding(self.end, self.run_dir, self.bound_sha256, self.bound_document)
 
     @property
     def key(self) -> str:
@@ -567,15 +673,32 @@ class LiveHub:
             self._liveness_at = now
             self._follower.read_beats()
             with self._lock:
-                recorded = [(att, att.end, att.run_dir) for case in self._cases.values()
-                            for att in case.attempts.values()
-                            if att.end is not None and att.result_state in ("pending", "verified", "not-current")]
-            moved = [att for att, end, run_dir in recorded if _manifest_moved(end, run_dir)]  # stats, unlocked
+                recorded = [(att, att.end, att.run_dir, (att.bound_sha256, att.bound_document), att.bound_stat,
+                             att.result_state)
+                            for case in self._cases.values() for att in case.attempts.values()
+                            if att.end is not None
+                            and att.result_state in ("pending", "verified", "not-current", "other-input")]
+            # Stats, unlocked: a new manifest replaces the result; a project.json changed under an unchanged
+            # manifest is bound again (it may now be a run of other content).
+            moved: list[_Attempt] = []
+            rebound: list[tuple[_Attempt, tuple[int, int] | None, str]] = []
+            for att, end, run_dir, bound, stat, state in recorded:
+                if _manifest_moved(end, run_dir):
+                    moved.append(att)
+                elif state != "other-input" and _project_stat(run_dir) != stat:
+                    now_stat = _project_stat(run_dir)
+                    rebound.append((att, now_stat, run_binding(end, run_dir, *bound)))
             with self._lock:
                 if self._closed:
                     return
                 for att in moved:
                     self._replaced_locked(att)
+                for att, now_stat, binding in rebound:
+                    att.bound_stat = now_stat
+                    if binding == "other-input":
+                        self._other_input_locked(att)
+                    elif binding != "own":
+                        self._replaced_locked(att)
                 self._liveness_locked()
         with self._lock:
             if self._closed:
@@ -622,7 +745,8 @@ class LiveHub:
                 return
             # The counters as they were when the attempt appeared: its records follow as their own messages, so the
             # attempt message never counts a record the page has not been sent yet.
-            att = _Attempt(case_key, n, att_tail, counters=dict(event.get("counters") or {}), used=time.monotonic())
+            att = _Attempt(case_key, n, att_tail, counters=dict(event.get("counters") or {}), used=time.monotonic(),
+                           legacy=tail.legacy)
             case.attempts[n] = att
             started = att.started_t
             if case.archived and started is not None and started >= self._started - RETENTION_S:
@@ -656,8 +780,12 @@ class LiveHub:
             att.status, att.liveness, att.lost_reason = end_status(att.end), None, None
             att.superseded = False
             if isinstance(att.end.get("run_manifest"), dict):
-                # Only a run this attempt wrote (its end names the manifest it moved into place) becomes its result.
-                att.result_state = "pending" if owns_run(att.end, att.run_dir) else "replaced"
+                # Only a run this attempt wrote (its end names the manifest it moved into place) of the bytes it
+                # registered becomes its result.
+                att.bound_stat = _project_stat(att.run_dir)  # before the read: a later change is seen as a change
+                binding = att.binding()
+                att.result_state = ("pending" if binding == "own" else
+                                    "other-input" if binding == "other-input" else "replaced")
             self._emit_locked({"kind": "end", **base, "end": att.end})
             self._emit_attempt_locked(att)
             if att.result_state == "pending":
@@ -710,6 +838,27 @@ class LiveHub:
             self._detach_locked(att)
         self._emit_attempt_locked(att)
 
+    def _other_input_locked(self, att: _Attempt) -> None:
+        """The run directory holds a run of other Project content than the attempt's version: never its result."""
+        if att.result_state in ("other-input", "replaced"):
+            return
+        att.result_state = "other-input"
+        att.spots = None
+        if att.summary is not None and (att.summary.get("is_current_result") or "spots" in att.summary):
+            att.summary = {key: value for key, value in att.summary.items() if key != "spots"}
+            att.summary["is_current_result"] = False
+            self._emit_locked({"kind": "snapshot", "case_key": att.case_key, "attempt": att.n,
+                               "snapshot": att.summary})
+        if att.session_kind == "run" or att.building == "run":
+            self._detach_locked(att)  # a pinned request then gets its version's preview
+        self._emit_attempt_locked(att)
+
+    def _unbound_locked(self, att: _Attempt, binding: str) -> None:
+        if binding == "other-input":
+            self._other_input_locked(att)
+        else:
+            self._replaced_locked(att)
+
     # -- sessions --------------------------------------------------------------------------------------------------
 
     def _display_attempt(self, case: _Case) -> _Attempt | None:
@@ -720,7 +869,10 @@ class LiveHub:
         verified = [a for a in attempts if a.result_state == "verified"]
         if verified:
             return _newest(verified, lambda a: (a.finished_t or 0.0, a.n))
-        return _newest(attempts, lambda a: a.n)
+        # An attempt whose run directory holds a run of other content is never what a case shows, unless the case
+        # has nothing else (its routes then serve its version's preview, never that run).
+        own = [a for a in attempts if a.result_state != "other-input"]
+        return _newest(own or attempts, lambda a: a.n)
 
     def _wanted(self, case: _Case, att: _Attempt, candidate: _Attempt | None, now: float) -> str | None:
         pinned = att.pinned_until >= now
@@ -733,7 +885,7 @@ class LiveHub:
         if not pinned:
             return None
         # A pinned attempt shows the run it recorded (verified or not: the audit page states its freshness), else
-        # its Project.
+        # its Project; a run of other content (other-input) is never shown as the attempt's: its version's preview.
         recorded = att.end is not None and att.result_state in ("pending", "verified", "not-current")
         return "run" if recorded and "run" not in att.unbuildable else "preview"
 
@@ -773,6 +925,7 @@ class LiveHub:
     def _session_inputs(self, att: _Attempt, kind: str) -> dict[str, Any]:
         case = self._cases[att.case_key]
         return {"project": att.doc.get("project"), "project_sha256": att.doc.get("project_sha256"),
+                "bound_sha256": att.bound_sha256, "bound_document": att.bound_document, "end": att.end,
                 "version_copy": self._version_copy(case.tail, att.version_id), "run_dir": att.run_dir, "kind": kind}
 
     def _build_locked(self, att: _Attempt, kind: str) -> None:
@@ -803,11 +956,23 @@ class LiveHub:
         the Engine's own copy in the run directory (the run is checked against it), else the channel's copy of the
         version (written once); for a preview the version's copy (never the run directory's: it may be an earlier
         run's). The attempt's own Project file, which the agent edits on, comes last (channels without version copies):
-        while it still holds the attempt's bytes, or named without its digest by an earlier kit."""
+        while it still holds the attempt's bytes, or named without its digest by an earlier kit. A run of an attempt
+        that registered its Project is shown only with the Engine's copy of that Project (its bytes, or its document
+        canonically formatted); anything else is a run of other content, never this attempt's result: no session."""
         run = inputs["kind"] == "run"
         run_dir = Path(inputs["run_dir"]) if run and isinstance(inputs["run_dir"], str) else None
         if run and run_dir is None:
             return None
+        bound = inputs.get("bound_sha256")
+        if run_dir is not None and isinstance(bound, str):
+            copy = run_dir / "project.json"
+            try:
+                data: bytes | None = copy.read_bytes()
+            except OSError:
+                data = None
+            if not _same_input(data, bound, inputs.get("bound_document")):
+                return None
+            return TargetSpec(kind="project", input_path=copy, project_path=copy, run_dir=run_dir)
         candidates: list[Path] = []
         if run_dir is not None:
             candidates.append(run_dir / "project.json")
@@ -841,12 +1006,17 @@ class LiveHub:
     def _build_session(self, case_key: str, n: int, token: int, inputs: dict[str, Any]) -> None:
         spec = self._session_spec(inputs)
         if spec is None:
+            run = inputs["kind"] == "run"
+            binding = (run_binding(inputs["end"], inputs["run_dir"], inputs["bound_sha256"], inputs["bound_document"])
+                       if run else "own")
             with self._lock:
                 att = self._attempt(case_key, n)
                 if att is not None and att.token == token:
                     att.building = None
                     att.unbuildable.add(inputs["kind"])
-                    if inputs["kind"] == "run" and att.result_state == "pending":
+                    if run and att.result_state in ("pending", "verified", "not-current") and binding != "own":
+                        self._unbound_locked(att, binding)
+                    elif run and att.result_state == "pending":
                         att.result_state = "not-current"  # no Project left to check the run against
                         self._emit_attempt_locked(att)
             return
@@ -885,7 +1055,8 @@ class LiveHub:
         ended = att.end is not None
         run = att.session_kind == "run"
         envelope = att.session.state.envelope()
-        owned = run and ended and att.result_state != "replaced" and owns_run(att.end, att.run_dir)
+        binding = att.binding() if run and ended and att.result_state not in ("replaced", "other-input") else None
+        owned = binding == "own"
         summary = compact_summary(envelope, attempt_run_dir=att.run_dir, attempt_ended=ended,
                                   attempt_owns_run=owned)
         before = att.result_state
@@ -897,9 +1068,10 @@ class LiveHub:
                     # there (an agent's next plain run, another attempt) can never appear as this attempt's result.
                     att.frozen = True
                     att.session.stop_following()
-                    self._workers.submit(self._read_spots, att.case_key, att.n, att.run_dir, att.end)
+                    self._workers.submit(self._read_spots, att.case_key, att.n, att.run_dir, att.end,
+                                         (att.bound_sha256, att.bound_document))
             elif not owned:
-                self._replaced_locked(att)
+                self._unbound_locked(att, binding or "replaced")
                 return
             elif envelope.get("status") in ("ok", "error") and att.result_state == "pending":
                 att.result_state = "not-current"
@@ -915,13 +1087,14 @@ class LiveHub:
         if att.result_state != before:
             self._emit_attempt_locked(att)
 
-    def _read_spots(self, case_key: str, n: int, run_dir: Any, end: dict[str, Any] | None) -> None:
+    def _read_spots(self, case_key: str, n: int, run_dir: Any, end: dict[str, Any] | None,
+                    bound: tuple[str | None, str | None]) -> None:
         """Read the accepted result's spot diagrams (worker thread); kept only if the run directory still holds that
-        attempt's run once read."""
+        attempt's run of its own bytes once read."""
         if not isinstance(run_dir, str):
             return
         spots = spot_diagrams(run_dir)
-        if not owns_run(end, run_dir):
+        if run_binding(end, run_dir, *bound) != "own":
             return
         with self._lock:
             att = self._attempt(case_key, n)
@@ -973,10 +1146,11 @@ class LiveHub:
 
     def _verify(self, att: _Attempt, inputs: dict[str, Any]) -> None:
         """Build the attempt's run session once, take its summary (and thinned spot diagrams), close it."""
-        end, run_dir = att.end, att.run_dir
+        end, run_dir = inputs["end"], inputs["run_dir"]
+        bound = inputs["bound_sha256"], inputs["bound_document"]
         summary: dict[str, Any] | None = None
         status = None
-        spec = self._session_spec(inputs) if owns_run(end, run_dir) else None
+        spec = self._session_spec(inputs) if run_binding(end, run_dir, *bound) == "own" else None
         if spec is not None:
             session, _sub = self._new_session(spec)
             try:
@@ -989,13 +1163,13 @@ class LiveHub:
         spots = None
         if summary is not None and summary.get("is_current_result"):
             spots = thinned(spot_diagrams(str(run_dir)), HISTORY_POINTS)
-        owned = owns_run(end, run_dir)  # still, once read
+        binding = run_binding(end, run_dir, *bound)  # still, once read
         with self._lock:
             att.verifying = False
             if self._closed or att.result_state != "pending":
                 return
-            if not owned:
-                self._replaced_locked(att)
+            if binding != "own":
+                self._unbound_locked(att, binding)
                 return
             if summary is not None and summary.get("is_current_result"):
                 att.result_state = "verified"
