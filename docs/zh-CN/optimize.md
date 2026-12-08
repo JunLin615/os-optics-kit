@@ -19,7 +19,7 @@ os-optics-kit optimize studies/optimize-expander.json --out opt-slsqp --method s
 os-optics-kit optimize studies/optimize-expander-infeasible.json --out strict
 ```
 
-选项：`--method trf|slsqp` 与 `--max-evaluations N` 覆盖规格中的 `solver`；`--overwrite` 替换 `--out` 中上一次运行
+选项：`--method trf|slsqp`、`--max-evaluations N` 与 `--workers N` 覆盖规格中的 `solver`；`--overwrite` 替换 `--out` 中上一次运行
 的文件（否则目录必须是新的或空的）。SciPy 与 numpy 随 os-optics 安装。
 
 ## 规格
@@ -50,7 +50,7 @@ os-optics-kit optimize studies/optimize-expander-infeasible.json --out strict
 | `aggregation`、`value_use`、`imaging`、`invalid_residual` | 同评估适配器 |
 | `ray_loss` | `infeasible`（默认）或 `report`：光瞳光线丢失意味着什么 |
 | `active_margin` | 约束的 \|margin\| 不超过此值时视为起作用（默认 1e-3） |
-| `solver` | `method`（`trf`、`slsqp`）、`max_evaluations`（默认 200）、`max_iterations`、`tolerances`（`ftol`、`xtol`、`gtol`；默认 1e-8）、`diff_step`（默认 1e-3 个变量尺度）、`difference`（`central`、`forward`）、`x_scale`（`variables`、`jac`） |
+| `solver` | `method`（`trf`、`slsqp`）、`max_evaluations`（默认 200）、`max_iterations`、`tolerances`（`ftol`、`xtol`、`gtol`；默认 1e-8）、`diff_step`（默认 1e-3 个变量尺度）、`difference`（`central`、`forward`）、`x_scale`（`variables`、`jac`）、`workers`（默认 1；见[并行探测](#并行探测)） |
 | `verify` | 施加在最佳 Project 上做第二次检查的 `ops` 与 `imaging`（例如更密的光瞳采样），以及复现检查的 `tolerances`（`relative` 1e-9、`absolute` 1e-12） |
 
 量的来源：`{"target": ID}`（声明的目标）、`{"rays": {"target": ID}}`（光斑目标的光瞳光线到达其平面的比例）、
@@ -78,7 +78,7 @@ nominal 为 `NOMINAL_AMBIGUOUS`，带配置却未给出 `configuration` 的 Proj
 - `max_evaluations` 是引擎计算次数的硬上限，起点与每次探测都计入：会超出上限的那次计算不运行。
 - 可行性取自适配器：每个约束都成立，并且在 `ray_loss: infeasible` 下，没有目标量或约束读到丢失了光瞳光线的目标。
   最佳候选是目标函数最小的可行计算。
-- 搜索是确定的：同一规格与引擎给出同样顺序的同样计算。
+- 搜索是确定的：同一规格与引擎给出同样顺序的同样计算，与工作进程数无关。
 
 丢失的光线。光斑 RMS（`spot_rms_mm`）只统计到达平面的光瞳光线，因此搜索可能靠渐晕把光斑变小。在默认的
 `ray_loss: infeasible` 下，丢失光瞳光线的候选设计不可行。起点已经丢失光线时，请设置 `ray_loss: report`，并用
@@ -88,6 +88,48 @@ nominal 为 `NOMINAL_AMBIGUOUS`，带配置却未给出 `configuration` 的 Proj
 起作用的约束。`trf` 把每个约束当作二次罚项，因此约束起作用时它会收敛到约束之外不远处。此时其最后一点不可行：终止原因为
 `CONVERGED_INFEASIBLE`，状态为 `STOPPED`，`best` 为最佳的可行计算。最后一点与每个限值的差距在 1e-6（以约束尺度计）以内时（SLSQP 落在起作用的非线性约束上即如此），视为在限值上。预计约束会起作用时，请用 `slsqp`，或减小约束的
 `scale`（罚项更陡）。
+
+## 并行探测
+
+有限差分探测占搜索计算的大部分：n 个变量的中心差分雅可比矩阵需要 2n 次探测。`--workers N`（或 `solver.workers`，或
+`optimize.run(..., workers=N)`）在工作进程上并行计算每个雅可比矩阵的探测：
+
+```bash
+os-optics-kit cases copy aspheric-lens --dest .
+os-optics-kit optimize aspheric-lens/studies/optimize-aspheric.json --out opt-aspheric --workers 10
+```
+
+- 进程池有 min(N, 2n) 个进程，以 `spawn` 方式在计算起点的同时启动，每个进程使用一个数值库线程。每个工作进程从
+  `DIR/spec.json` 构建一次问题与自己的引擎会话，并在整个运行中保留；发给工作进程的只有候选向量，传回的只有计算结果。
+  雅可比矩阵的第 i 个探测总是在第 i mod（池大小）个工作进程上运行。起点、求解器的步以及验证都留在调用进程中。
+- **结果与 N 无关。** 探测按探测顺序记录，序号与串行运行相同；重复点、缓存命中与预算的处理与不用工作进程时相同：
+  预算在雅可比矩阵中途用尽时，停在同一次计算。除每次计算的 `seconds` 与计时计数外，`history.jsonl` 与
+  `result.json` 对任何 N 都相同。N 是搜索的运行方式，不是计算内容，因此不写入 `spec.json` 或 `settings`。
+- `counts.workers` 为 N，`counts.parallel_seconds` 为等待探测批次的墙钟时间，`counts.pool`（一个工作进程时为 null）
+  描述进程池：`workers`（池大小）、`start_seconds`（从启动到看到每个工作进程就绪）、`batches`（每个雅可比矩阵批次的
+  探测数与秒数；第一批包含启动时间）、`workers_detail`（每个工作进程的 `startup_s` 引擎导入、`ready_s`、`init_s` 问题
+  与会话构建、`first_evaluation_s`）、`fallbacks` 与 `respawns`。
+- N 超过逻辑 CPU 数时被拒绝（`BUDGET_INVALID`）。在 Python 中，`session_factory`（也用于创建工作进程的会话）以及
+  `edit`、`paraxial` 函数必须是工作进程能导入的模块级函数或类（否则为 `BAD_ARGUMENT`），脚本必须用
+  `if __name__ == "__main__":` 保护入口。
+- 工作进程意外退出（被终止、内存不足）不会丢失探测：调用进程计算该探测，结果相同，并在下一个雅可比矩阵时重新启动该
+  工作进程（`fallbacks`、`respawns`）。工作进程从 `spec.json` 得到的问题与调用进程不同时，运行停止
+  （`PROBE_POOL_MISMATCH`，退出码 4）。Ctrl-C 会停止工作进程，运行以 `INTERRUPTED`（退出码 130）结束，已完成的探测
+  被记录；不会留下工作进程。
+- 一次探测耗时约一秒或更长时，工作进程才有收益。启动一个工作进程（spawn 与引擎导入）在轻负载机器上约需 1.5 到
+  2.5 s，与起点计算重叠。扩束器的探测约 10 ms，没有收益；非球面镜头的探测约 1.3 s。
+
+在非球面镜头上测得（`studies/optimize-aspheric.json`，五个变量，每个雅可比矩阵十次探测；os-optics 0.15.0，Linux，
+16 个逻辑 CPU 与其他任务共享，因此每行给出负载）。热雅可比矩阵指工作进程完成首次探测之后的雅可比矩阵。
+
+| 测量 | 1 个工作进程 | 10 个工作进程 | 比值 | 1 分钟负载 |
+| --- | --- | --- | --- | --- |
+| `--max-evaluations 23` 的第二个雅可比矩阵，各两次运行 | 13.4 s、16.4 s | 5.15 s、3.90 s | 2.6×、4.2× | 21 到 34 |
+| 在新探测点上的热雅可比矩阵，重复四次 | 65 到 109 s | 11.5 到 16.0 s | 5.1× 到 7.1× | 52 到 79 |
+| 进程池启动（从 spawn 到每个工作进程就绪） | | 3.8 s；13.9 与 14.5 s | | 23；21 到 70 |
+
+每次重复中工作进程的结果都与调用进程的结果相同。在高负载机器上，工作进程中的一次探测比单独运行时更慢（4 到 15 s，
+单独约 1.3 s），因此比值取决于同时运行的其他任务。
 
 ## 读取结果
 
@@ -106,7 +148,7 @@ nominal 为 `NOMINAL_AMBIGUOUS`，带配置却未给出 `configuration` 的 Proj
 - `termination`：`reason`（`CONVERGED`、`CONVERGED_INFEASIBLE`、`BUDGET_EXHAUSTED`、`ITERATION_LIMIT`、
   `SOLVER_STOPPED`、`INTERRUPTED`）、求解器的消息与状态、其最后一点（`solver_x`）及该点的计算序号（`solver_index`）；
 - `counts`：`evaluations`（按角色）、`cache_hits`、`iterations`（预算在求解器返回前终止搜索时为 null）、`seconds`、
-  `verification_evaluations`；
+  `verification_evaluations`、`workers`、`parallel_seconds`、`pool`（[并行探测](#并行探测)）；
 - `variables`：每个 nominal 及其读取来源（`given`、`base`、`default`）；
 - `best` 与 `start`：候选、目标函数、每个目标量与约束的数值、裕量、`active` 及其 `conditions`（目标、平面、光源、
   波长、量、起决定作用的间隙）、`active_constraints`、`worst_residual`、`ray_loss`、标识；没有可行设计时由 `closest`
@@ -151,9 +193,9 @@ result = optimize.run("studies/optimize-expander.json", "opt", method="slsqp")
 print(result["status"], result["best"]["candidate"], result["counts"]["evaluations"])
 ```
 
-`optimize.run(spec, out_dir, *, session=None, session_factory=None, adapter_options=None)` 写出目录并返回
-`result.json`；`optimize.load_spec` 只校验规格而不计算。`os_optics_kit.study.solvers` 包含求解器：
-`solve(adapter, Settings(...), recorder)` 驱动任意评估适配器 `Adapter`，返回每次计算及停止原因；`best` 与 `closest`
-从中挑选。
+`optimize.run(spec, out_dir, *, session=None, session_factory=None, adapter_options=None, workers=None)` 写出目录
+并返回 `result.json`；`optimize.load_spec` 只校验规格而不计算。`os_optics_kit.study.solvers` 包含求解器：
+`solve(adapter, Settings(...), recorder, executor=None)` 驱动任意评估适配器 `Adapter`，返回每次计算及停止原因；
+`best` 与 `closest` 从中挑选。`os_optics_kit.study.probe_pool.ProbePool` 是 `--workers` 的执行器。
 
 相关：[评估适配器](evaluation-adapter.md)、[研究](studies.md)、用 `os-optics-kit sensitivity` 给变量排序并检查最优解。

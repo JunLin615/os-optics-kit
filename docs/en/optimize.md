@@ -22,8 +22,9 @@ os-optics-kit optimize studies/optimize-expander.json --out opt-slsqp --method s
 os-optics-kit optimize studies/optimize-expander-infeasible.json --out strict
 ```
 
-Options: `--method trf|slsqp` and `--max-evaluations N` override the spec's `solver`; `--overwrite` replaces the
-files of an earlier run in `--out` (a new or empty directory otherwise). SciPy and numpy come with os-optics.
+Options: `--method trf|slsqp`, `--max-evaluations N` and `--workers N` override the spec's `solver`; `--overwrite`
+replaces the files of an earlier run in `--out` (a new or empty directory otherwise). SciPy and numpy come with
+os-optics.
 
 ## The spec
 
@@ -53,7 +54,7 @@ files of an earlier run in `--out` (a new or empty directory otherwise). SciPy a
 | `aggregation`, `value_use`, `imaging`, `invalid_residual` | as in the evaluation adapter |
 | `ray_loss` | `infeasible` (default) or `report`: what lost pupil rays mean |
 | `active_margin` | a constraint is active when its \|margin\| is at most this (default 1e-3) |
-| `solver` | `method` (`trf`, `slsqp`), `max_evaluations` (default 200), `max_iterations`, `tolerances` (`ftol`, `xtol`, `gtol`; default 1e-8), `diff_step` (default 1e-3 variable scales), `difference` (`central`, `forward`), `x_scale` (`variables`, `jac`) |
+| `solver` | `method` (`trf`, `slsqp`), `max_evaluations` (default 200), `max_iterations`, `tolerances` (`ftol`, `xtol`, `gtol`; default 1e-8), `diff_step` (default 1e-3 variable scales), `difference` (`central`, `forward`), `x_scale` (`variables`, `jac`), `workers` (default 1; see [Parallel probes](#parallel-probes)) |
 | `verify` | `ops` and `imaging` applied to the best Project for a second check (for example denser pupil sampling), `tolerances` (`relative` 1e-9, `absolute` 1e-12) of the reproduction |
 
 Quantity sources: `{"target": ID}` (a declared target), `{"rays": {"target": ID}}` (the share of a spot target's
@@ -85,7 +86,8 @@ with `SPEC_INVALID` and the `path` of the offending field (exit 4); a nominal wh
   would exceed it is not run.
 - Feasibility is the adapter's: every constraint holds and, under `ray_loss: infeasible`, no objective or constraint
   read a target that lost pupil rays. The best candidate is the feasible evaluation with the smallest objective.
-- The search is deterministic: the same spec and engine give the same evaluations in the same order.
+- The search is deterministic: the same spec and engine give the same evaluations in the same order, with any
+  number of workers.
 
 Lost rays. A spot RMS (`spot_rms_mm`) counts only the pupil rays that reach the plane, so a search can shrink a spot
 by vignetting it. Under the default `ray_loss: infeasible` a candidate that loses pupil rays is not feasible. When
@@ -99,6 +101,58 @@ converges just outside it. Its last point is then not feasible: the termination 
 the status `STOPPED`, with the best feasible evaluation as `best`. A last point within 1e-6 of every limit (in
 constraint scales), as SLSQP lands on a binding nonlinear constraint, counts as on it. Use `slsqp`, or a smaller constraint `scale` (a
 stiffer penalty), when a constraint is expected to bind.
+
+## Parallel probes
+
+Finite-difference probes are most of a search's evaluations: a central-difference Jacobian of n variables is 2n
+probes. `--workers N` (or `solver.workers`, or `optimize.run(..., workers=N)`) evaluates the probes of each
+Jacobian concurrently on worker processes:
+
+```bash
+os-optics-kit cases copy aspheric-lens --dest .
+os-optics-kit optimize aspheric-lens/studies/optimize-aspheric.json --out opt-aspheric --workers 10
+```
+
+- The pool has min(N, 2n) processes, started with the `spawn` method while the start is evaluated, each with one
+  numerical-library thread. Each worker builds the problem and its own engine session once from `DIR/spec.json`
+  and keeps them for the whole run; only candidate vectors go to a worker and only the evaluated result comes
+  back. Probe i of a Jacobian always runs on worker i mod (pool size). The start and the solver's steps, and the
+  verification, stay in the calling process.
+- **The results do not depend on N.** The probes are recorded in probe order with the indices a serial run gives
+  them, and repeats, cache hits and the budget are settled as without workers: a budget that runs out in the
+  middle of a Jacobian stops at the same evaluation. `history.jsonl` and `result.json` are the same for every N
+  except each evaluation's `seconds` and the timing counts. N is how the search runs, not what it computes, so it
+  is not written to `spec.json` or `settings`.
+- `counts.workers` is N, `counts.parallel_seconds` the wall time spent on probe batches, and `counts.pool` (null
+  with one worker) the pool: `workers` (its size), `start_seconds` (from spawning until every worker was seen
+  ready), `batches` (probes and seconds of each Jacobian's batch; the first includes the start-up),
+  `workers_detail` (each worker's `startup_s` engine import, `ready_s`, `init_s` problem and session build and
+  `first_evaluation_s`), `fallbacks` and `respawns`.
+- N above the logical CPUs is refused (`BUDGET_INVALID`). From Python, `session_factory` (which also makes the
+  workers' sessions) and the `edit` and `paraxial` functions must be module-level functions or classes the
+  workers can import (`BAD_ARGUMENT` otherwise), and a script must guard its entry point with
+  `if __name__ == "__main__":`.
+- A worker that dies (killed, out of memory) loses no probe: the calling process evaluates it, with the same
+  result, and the worker is started again for the next Jacobian (`fallbacks`, `respawns`). A worker whose
+  `spec.json` gives another problem than the calling process's stops the run (`PROBE_POOL_MISMATCH`, exit 4).
+  Ctrl-C stops the workers and ends the run `INTERRUPTED` (exit 130) with the probes that had finished recorded;
+  no worker process is left.
+- Workers pay when a probe costs about a second or more. Starting a worker (spawn and engine import) takes about
+  1.5 to 2.5 s on a lightly loaded machine and overlaps the start evaluation. The beam expander's probes take about
+  10 ms, so it gains nothing; the aspheric lens's take about 1.3 s.
+
+Measured on the aspheric lens (`studies/optimize-aspheric.json`, five variables, ten probes per Jacobian;
+os-optics 0.15.0, Linux, 16 logical CPUs shared with other jobs, so the load is given with each row). A warm
+Jacobian is one after the workers' first probes.
+
+| Measurement | 1 worker | 10 workers | Ratio | 1-minute load |
+| --- | --- | --- | --- | --- |
+| Second Jacobian of `--max-evaluations 23`, two runs each | 13.4 s, 16.4 s | 5.15 s, 3.90 s | 2.6×, 4.2× | 21 to 34 |
+| Warm Jacobian on fresh probe points, four repeats | 65 to 109 s | 11.5 to 16.0 s | 5.1× to 7.1× | 52 to 79 |
+| Pool start-up (spawn until every worker is ready) | | 3.8 s; 13.9 and 14.5 s | | 23; 21 to 70 |
+
+The workers' results were equal to the calling process's in every repeat. On a loaded machine a probe takes longer
+in a worker than alone (4 to 15 s against 1.3 s), so the ratio depends on what else runs.
 
 ## Read the result
 
@@ -118,7 +172,8 @@ itself), `history.jsonl` (one line per engine evaluation: `index`, `role` (`star
   `SOLVER_STOPPED`, `INTERRUPTED`), the solver's message and status, its last point (`solver_x`) and that point's
   evaluation index (`solver_index`);
 - `counts`: `evaluations` (by role), `cache_hits`, `iterations` (null when the budget stopped the solver before it
-  returned), `seconds`, `verification_evaluations`;
+  returned), `seconds`, `verification_evaluations`, `workers`, `parallel_seconds`, `pool`
+  ([Parallel probes](#parallel-probes));
 - `variables`: each nominal and where it was read (`given`, `base`, `default`);
 - `best` and `start`: candidate, objective, each objective and constraint with value, margin, `active` and its
   `conditions` (target, plane, source, wavelength, quantity, binding gap), `active_constraints`, `worst_residual`,
@@ -167,10 +222,11 @@ result = optimize.run("studies/optimize-expander.json", "opt", method="slsqp")
 print(result["status"], result["best"]["candidate"], result["counts"]["evaluations"])
 ```
 
-`optimize.run(spec, out_dir, *, session=None, session_factory=None, adapter_options=None)` writes the directory and
-returns `result.json`; `optimize.load_spec` validates a spec without evaluating it. `os_optics_kit.study.solvers`
-holds the solvers: `solve(adapter, Settings(...), recorder)` drives any evaluation-adapter `Adapter` and returns
-every evaluation with the stopping reason; `best` and `closest` pick from them.
+`optimize.run(spec, out_dir, *, session=None, session_factory=None, adapter_options=None, workers=None)` writes the
+directory and returns `result.json`; `optimize.load_spec` validates a spec without evaluating it.
+`os_optics_kit.study.solvers` holds the solvers: `solve(adapter, Settings(...), recorder, executor=None)` drives any
+evaluation-adapter `Adapter` and returns every evaluation with the stopping reason; `best` and `closest` pick from
+them. `os_optics_kit.study.probe_pool.ProbePool` is the executor of `--workers`.
 
 Related: [Evaluation adapter](evaluation-adapter.md), [Studies](studies.md), `os-optics-kit sensitivity` to rank
 variables and check an optimum.
