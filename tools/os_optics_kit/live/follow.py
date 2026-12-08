@@ -32,7 +32,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any
+from typing import Any, TypeGuard
 
 from .channel import END_SCHEMA, STREAM_SCHEMA as LEGACY_STREAM_SCHEMA
 from .registry import (ATTEMPT_SCHEMA, CASE_SCHEMA, DESIGNS as DESIGNS_DIR, LATE_S, LEGACY as LEGACY_DIR, LOST_S,
@@ -105,7 +105,7 @@ def epoch(iso: Any) -> float | None:
         return None
 
 
-def _is_int(value: Any) -> bool:
+def _is_int(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
@@ -365,15 +365,15 @@ class ChannelFollower:
                 if doc != tail.meta:
                     tail.meta = doc
                     out.append({"kind": "case", "case_key": tail.case_key, "new": False})
-        newest = tail.meta.get("attempt")
-        numbers = self._legacy_numbers(tail.folder) | ({newest} if _is_int(newest) else set())
+        newest = tail.meta.get("attempt") if _is_int(tail.meta.get("attempt")) else None
+        numbers = self._legacy_numbers(tail.folder) | ({newest} if newest is not None else set())
         for n in sorted(numbers - set(tail.attempts)):
             end_path = tail.folder / f"end-{n}.json"
             if n == newest:
                 doc = tail.meta
             else:
                 end = read_json(end_path)
-                if not _valid_end(end, n) and _is_int(newest) and n > newest:
+                if not _valid_end(end, n) and newest is not None and n > newest:
                     continue  # its stream.json is being written: it will carry the attempt's document
                 # What is known of an earlier attempt (stream.json held only the newest): the stream's own facts
                 # and its end record's run directory (registry.legacy_attempt, as ``live case show`` lists it), and

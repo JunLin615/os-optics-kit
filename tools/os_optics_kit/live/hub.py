@@ -629,9 +629,10 @@ class LiveHub:
             for other in case.attempts.values():
                 self._supersede_locked(case, other)
             return
-        att = case.attempts.get(n)
-        if att is None:
+        found = case.attempts.get(n)
+        if found is None:
             return
+        att = found
         # The counters as they were at this record, so a message never counts records that follow it.
         if event.get("counters"):
             att.counters = dict(event["counters"])
