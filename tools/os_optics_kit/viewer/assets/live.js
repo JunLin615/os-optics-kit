@@ -1173,7 +1173,8 @@
       var a0 = data;
       if (!a0.seat) return;
       var verb = a0.changes && a0.changes.ops && a0.changes.ops.length ? 'edit' : 'run';
-      selector.event('start', a0.caseKey, t, a0.id, verb === 'edit');
+      // pending events carry their durable times (a start read from the state started when it started)
+      selector.event('start', a0.caseKey, Math.min(a0.attemptSeenAt === null ? t : a0.attemptSeenAt, t), a0.id, verb === 'edit');
       // the case on air shows its new attempt at the next calm moment (AUTO only: a pinned attempt stays)
       if (a0.caseKey === show.caseKey && !show.pinned) show.wantAtt[a0.caseKey] = { key: a0.id, at: t };
       var txt = verb === 'edit' ? editText(a0.changes, beforeModel(a0)) : '';
@@ -1203,7 +1204,7 @@
     }
     if (kind === 'result') {
       if (!data.seat) return;
-      selector.event('result', data.caseKey, t, data.id);
+      selector.event('result', data.caseKey, Math.min(data.endedAt === null ? t : data.endedAt, t), data.id);
       panels.tick(data, 'result', t, LP.score(data.snapshot.targets).all);
       // a background attempt's result flies from its tab now; the featured one waits for the return to HOME
       if (data.id !== show.attemptKey) landResult(data, function () { return tabPoint(data.caseKey); });
@@ -1522,7 +1523,8 @@
     camera: function () { return camDir.directed ? 'directed' : 'wide'; }, setCamera: function (mode) { setDirected(mode !== 'wide'); },
     // for tests and tools: the page and server clocks, the selection, a director tick now
     now: now, serverNow: serverNow, pin: pinAttempt, hold: holdCase, auto: resumeAuto, tick: function () { tick(true); },
-    isRunning: isRunning, isCurrent: isCurrent, autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; }
+    isRunning: isRunning, isCurrent: isCurrent, cases: selectorCases,
+    autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; }
   };
   pushSafeRect(true);
   connect();
