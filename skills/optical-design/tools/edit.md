@@ -41,6 +41,7 @@ list element added, removed or moved is one field with `change`. Stdout: one JSO
 `ALREADY_APPLIED` or `DESCRIBED`, with `--run` the run's outcome.
 Exit 0 edited / described; with `--run` 1 FAIL, 2 UNKNOWN, 3 out of model scope; 4 refused edit or
 invalid input (JSON error on stderr with the operation index and code).
+For `live run`, keep `--case` on `NEW.json`: its record names the parent version.
 
 ## Minimal example
 

@@ -1,17 +1,21 @@
-"""The live channel (writer and reader) and ``os-optics-kit live run`` against a stand-in Engine: no Engine needed.
+"""The live channel (the legacy stream writer and reader) and ``os-optics-kit live run`` against a stand-in Engine:
+no Engine needed. The design-case registry has its own tests (test_live_registry.py).
 
 The stand-in is a package named ``os_optics`` on the child's PYTHONPATH whose ``__main__`` prints progress records
-on stderr and a summary on stdout, as ``os-optics project run --progress json`` does.
+on stderr and a summary on stdout, as ``os-optics project run --progress json`` does (and moves a manifest into the
+run directory when it completes).
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
 import shutil
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import textwrap
@@ -20,8 +24,9 @@ import unittest
 from unittest import mock
 
 from os_optics_kit import live_tool
-from os_optics_kit.live import capture
+from os_optics_kit.live import capture, registry
 from os_optics_kit.live.channel import (
+    CHANNEL_ENV,
     END_SCHEMA,
     STREAM_SCHEMA,
     ChannelReader,
@@ -31,12 +36,13 @@ from os_optics_kit.live.channel import (
     default_channel,
     default_label,
     default_stream_id,
+    folder_channel,
     valid_stream_id,
 )
-from tests.workflow_fixtures import ROOT, TempDir
+from tests.workflow_fixtures import ROOT, TempDir, requires_engine
 
 FAKE_ENGINE = textwrap.dedent('''
-    import json, os, sys, time
+    import hashlib, json, os, sys, time
     def rec(event, phase, done=0):
         line = {"event": event, "phase": phase, "phases": [phase], "completed_phases": [], "done": done,
                 "total": None, "unit": "beam paths", "elapsed_s": 0.0, "memory_bytes": 1, "peak_memory_bytes": 1}
@@ -45,8 +51,20 @@ FAKE_ENGINE = textwrap.dedent('''
     assert args[:2] == ["project", "run"] and "--progress" in args, args
     out_dir = args[args.index("--out-dir") + 1]
     mode = os.environ.get("FAKE_ENGINE_MODE", "ok")
+    if mode == "echo":  # a refusal that names the Project path it was given, in the forms an Engine may print it
+        sys.stderr.write("error: cannot read the project: " + repr(args[2]) + "\\n")
+        print(json.dumps({"status": "ERROR", "given": args[2], "absolute": os.path.abspath(args[2])}))
+        print(json.dumps({"raw": os.path.abspath(args[2])}, ensure_ascii=False))
+        raise SystemExit(64)
     rec("phase_started", "lower")
     sys.stderr.write("a plain warning line\\n" + json.dumps({"warning": {"code": "W"}}) + "\\n"); sys.stderr.flush()
+    if mode == "hold":  # waits until the test's release file exists (bounded), then ends as a cancelled run
+        rec("phase_started", "untraced_light")
+        release, give_up = os.environ["FAKE_ENGINE_RELEASE"], time.monotonic() + 120
+        while not os.path.exists(release) and time.monotonic() < give_up:
+            time.sleep(0.05)
+        print(json.dumps({"status": "CANCELLED", "execution": {"outcome": "CANCELLED"}}, indent=1))
+        raise SystemExit(130)
     if mode == "wait":
         try:
             rec("phase_started", "untraced_light")
@@ -58,9 +76,25 @@ FAKE_ENGINE = textwrap.dedent('''
     for done in (1, 2, 3):
         rec("progress", "untraced_light", done)
     os.makedirs(out_dir, exist_ok=True)
+    # As the Engine does: the Project it read (here as read: already the Engine's form) and the manifest naming it.
+    with open(args[2], "rb") as handle:
+        project = handle.read()
+    with open(os.path.join(out_dir, "project.json"), "wb") as handle:
+        handle.write(project)
+    tmp = os.path.join(out_dir, "manifest.json.tmp")
+    with open(tmp, "w") as handle:
+        handle.write(json.dumps({"run": time.time_ns(), "pid": os.getpid(), "files": [
+            {"name": "project.json", "role": "project", "sha256": hashlib.sha256(project).hexdigest()}]}))
+    os.replace(tmp, os.path.join(out_dir, "manifest.json"))
     print(json.dumps({"status": "FAIL", "execution": {"outcome": "COMPLETED"}, "extra": sys.argv[-1]}, indent=1))
     raise SystemExit(1)
 ''')
+
+
+#: ``live_tool.main`` in a child process with the Engine check passed (the stand-in Engine is not a real one).
+RUN_LIVE_TOOL = ("import sys\nfrom unittest import mock\nfrom os_optics_kit import live_tool\n"
+                 "with mock.patch('os_optics_kit.live.capture.require_engine'):\n"
+                 "    raise SystemExit(live_tool.main(sys.argv[1:]))")
 
 
 def _fake_engine(root: Path) -> Path:
@@ -69,6 +103,21 @@ def _fake_engine(root: Path) -> Path:
     (package / "__init__.py").write_text("", encoding="utf-8")
     (package / "__main__.py").write_text(FAKE_ENGINE, encoding="utf-8")
     return package.parent
+
+
+def fake_env(tmp: Path, mode: str) -> dict:
+    """The environment of a child that runs the stand-in Engine (``mode``: ok | wait | hold, which also needs
+    ``FAKE_ENGINE_RELEASE``) and this kit's sources."""
+    env = dict(os.environ)
+    engine = tmp / "fake_engine"
+    if not engine.is_dir():
+        _fake_engine(tmp)
+    env["PYTHONPATH"] = os.pathsep.join([str(engine), str(ROOT / "tools"), env.get("PYTHONPATH", "")])
+    env["FAKE_ENGINE_MODE"] = mode
+    env.pop(CHANNEL_ENV, None)
+    # The per-user run-directory locks (channels_root's parent) of the test, not of the user running it.
+    env["XDG_CACHE_HOME"] = env["LOCALAPPDATA"] = str(tmp / "user-cache")
+    return env
 
 
 def _project(root: Path, name: str = "project.json") -> Path:
@@ -87,6 +136,10 @@ def _line(seq, rec=None, t=1.0) -> bytes:
             + "\n").encode()
 
 
+def _read(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def _stream_doc(stream_id: str, attempt: int, **extra) -> dict:
     return {"schema": STREAM_SCHEMA, "schema_version": 1, "stream_id": stream_id, "attempt": attempt,
             "started_at": extra.pop("started_at", "2026-01-01T00:00:00.000Z"), **extra}
@@ -100,7 +153,7 @@ class NamesTests(unittest.TestCase):
             self.assertFalse(valid_stream_id(bad), bad)
 
     def test_defaults_follow_the_project(self):
-        with TempDir() as tmp:
+        with TempDir() as tmp, mock.patch.dict(os.environ, {CHANNEL_ENV: ""}):
             usual = _project(tmp)
             named = _project(tmp, "My Lens (v2).json")
             self.assertEqual(default_label(usual), "bench")
@@ -113,9 +166,16 @@ class NamesTests(unittest.TestCase):
             self.assertEqual(default_channel(usual).parent, channels_root())
             self.assertEqual(channels_root().parts[-2:], ("os-optics-kit", "live"))
             self.assertNotEqual(default_channel(usual), default_channel(tmp / "elsewhere" / "p.json"))
+            # The environment names one channel for every Project (an orchestrator's workers in many folders).
+            with mock.patch.dict(os.environ, {CHANNEL_ENV: str(tmp / "shared")}):
+                self.assertEqual(default_channel(usual), tmp / "shared")
+                self.assertEqual(default_channel(tmp / "elsewhere" / "p.json"), tmp / "shared")
+                self.assertEqual(folder_channel(usual).parent, channels_root())
 
 
 class WriterReaderTests(unittest.TestCase):
+    """The stream layout earlier kits wrote (``streams/``), which the viewer still reads."""
+
     def test_attempts_events_and_end(self):
         with TempDir() as channel:
             reader = ChannelReader(channel)
@@ -253,16 +313,19 @@ class ChangesTests(unittest.TestCase):
             changes = capture._changes(project, sha)
             self.assertEqual(changes["targets"], ["SRC0", "M1", "L1", "L2", "G", "spot"])
             self.assertEqual(changes["ops"], ops)
+            self.assertIsNone(changes["base_document_sha256"])  # a record without its base links nothing
             self.assertIsNone(capture._changes(project, "0" * 64))  # an edit of other bytes is not this Project's
+            # The base the edit started from (``base.document_sha256``) is what links the version to its parent.
+            record.write_text(json.dumps({"ops": ops, "output": {"sha256": sha},
+                                          "base": {"document_sha256": "b" * 64}}), encoding="utf-8")
+            self.assertEqual(capture._changes(project, sha)["base_document_sha256"], "b" * 64)
+            record.write_text("[1, 2", encoding="utf-8")
+            self.assertIsNone(capture._changes(project, sha))
 
 
 class LiveRunTests(unittest.TestCase):
     def _env(self, tmp: Path, mode: str) -> dict:
-        env = dict(os.environ)
-        env["PYTHONPATH"] = os.pathsep.join([str(_fake_engine(tmp)), str(ROOT / "tools"),
-                                             env.get("PYTHONPATH", "")])
-        env["FAKE_ENGINE_MODE"] = mode
-        return env
+        return fake_env(tmp, mode)
 
     def test_refused_input_exits_4_before_anything_runs(self):
         with TempDir() as tmp:
@@ -271,7 +334,19 @@ class LiveRunTests(unittest.TestCase):
                 ([str(tmp / "missing.json"), "--out-dir", str(tmp / "run")], "INPUT_NOT_FOUND"),
                 ([str(project), "--out-dir", str(tmp / "ch" / "run"), "--channel", str(tmp / "ch")], "CHANNEL_IN_RUN"),
                 ([str(project), "--out-dir", str(tmp / "run"), "--channel", str(tmp / "run" / "ch")], "CHANNEL_IN_RUN"),
-                ([str(project), "--out-dir", str(tmp / "run"), "--stream-id", "Bad/Id"], "STREAM_ID_INVALID"),
+                ([str(project), "--out-dir", str(tmp / "run"), "--stream-id", "Bad/Id"], "CASE_ID_INVALID"),
+                ([str(project), "--out-dir", str(tmp / "run"), "--case", "Bad/Id"], "CASE_ID_INVALID"),
+                ([str(project), "--out-dir", str(tmp / "run"), "--case", "a", "--stream-id", "b"], "USAGE"),
+                ([str(project), "--out-dir", str(tmp / "run"), "--version", "V1"], "VERSION_ID_INVALID"),
+                ([str(project), "--out-dir", str(tmp / "run"), "--parent", "../v1"], "VERSION_ID_INVALID"),
+                # <id>.project.json is the Project copy of version <id>: no version id ends in .project
+                ([str(project), "--out-dir", str(tmp / "run"), "--version", "v1.project"], "VERSION_ID_INVALID"),
+                ([str(project), "--out-dir", str(tmp / "run"), "--parent", "v1.project"], "VERSION_ID_INVALID"),
+                ([str(project), "--out-dir", str(tmp / "run"), "--root", "--parent", "v1"], "USAGE"),
+                ([str(project), "--out-dir", str(tmp / "run"), "--root", "--parent-project", str(project)], "USAGE"),
+                ([str(project), "--out-dir", str(tmp / "run"), "--parent-project", str(tmp / "nope.json")],
+                 "PARENT_NOT_FOUND"),
+                ([str(project), "--out-dir", str(tmp / "run"), "--case-title", " "], "NAME_INVALID"),
             ]
             for argv, code in cases:
                 out, err = io.StringIO(), io.StringIO()
@@ -306,67 +381,113 @@ class LiveRunTests(unittest.TestCase):
         with TempDir() as tmp:
             project, channel, run = _project(tmp), tmp / "channel", tmp / "run"
             done = subprocess.run(
-                [sys.executable, "-c", "import sys\nfrom unittest import mock\nfrom os_optics_kit import live_tool\n"
-                 "with mock.patch('os_optics_kit.live.capture.require_engine'):\n"
-                 "    raise SystemExit(live_tool.main(sys.argv[1:]))",
+                [sys.executable, "-c", RUN_LIVE_TOOL,
                  "run", str(project), "--out-dir", str(run), "--channel", str(channel), "--label", "Bench",
                  "--", "--ray-data", "summary"],
                 capture_output=True, text=True, timeout=60, env=self._env(tmp, "ok"))
-            # The agent sees the Engine's stdout and exit code and its plain stderr lines, nothing about progress.
+            # The agent sees the Engine's stdout and exit code and its plain stderr lines, nothing about progress;
+            # one "live" line first names the case, version and attempt the run was recorded as.
             self.assertEqual(done.returncode, 1, done.stderr)
             self.assertEqual(json.loads(done.stdout)["extra"], "summary")
-            self.assertEqual(done.stderr, 'a plain warning line\n{"warning": {"code": "W"}}\n')
-            [stream_dir] = (channel / "streams").iterdir()
-            stream = json.loads((stream_dir / "stream.json").read_text(encoding="utf-8"))
-            self.assertEqual(stream["stream_id"], default_stream_id(project))
-            self.assertEqual((stream["attempt"], stream["label"]), (1, "Bench"))
-            self.assertEqual(stream["project"], project.resolve().as_posix())
-            self.assertEqual(stream["run_dir"], run.resolve().as_posix())
-            self.assertEqual(stream["compute_budget"], {"max_paths": 64})
-            self.assertEqual(stream["wavelengths_nm"], [532.0, 632.8])  # distinct, in nm, the tab's colours
-            self.assertEqual(stream["engine_args"], ["--ray-data", "summary"])
-            self.assertIsNone(stream["changes"])
-            self.assertEqual((stream["agent"], stream["project_name"]), (None, "bench"))
-            lines = [json.loads(x) for x in (stream_dir / "events-1.jsonl").read_text(encoding="utf-8").splitlines()]
+            first, rest = done.stderr.split("\n", 1)
+            self.assertEqual(rest, 'a plain warning line\n{"warning": {"code": "W"}}\n')
+            case_id = default_stream_id(project)  # no --case: the old per-Project-file id
+            self.assertEqual(json.loads(first), {"live": {
+                "case": case_id, "version": "v1", "number": 1, "parent": None, "parent_basis": "root",
+                "attempt": 1, "created": True, "registered_bases": [], "channel": channel.as_posix()}})
+            self.assertEqual([p.name for p in channel.iterdir()], ["designs"])  # nothing writes streams/ any more
+            folder = channel / "designs" / case_id
+            case = _read(folder / "case.json")
+            self.assertEqual((case["schema"], case["case_id"], case["title"], case["created_by"]),
+                             (registry.CASE_SCHEMA, case_id, "bench", None))
+            version = _read(folder / "versions" / "v1.json")
+            self.assertEqual((version["label"], version["parent"], version["project"]),
+                             ("Bench", None, project.resolve().as_posix()))
+            self.assertEqual((folder / "versions" / "v1.project.json").read_bytes(), project.read_bytes())
+            self.assertEqual(_read(folder / "current.json")["version_id"], "v1")
+            attempt = _read(folder / "attempts" / "1.json")
+            self.assertEqual((attempt["schema"], attempt["case_id"], attempt["attempt"], attempt["version_id"]),
+                             (registry.ATTEMPT_SCHEMA, case_id, 1, "v1"))
+            self.assertEqual((attempt["label"], attempt["agent"]), ("Bench", None))
+            self.assertEqual(attempt["project"], project.resolve().as_posix())
+            self.assertEqual(attempt["document_sha256"], version["document_sha256"])
+            self.assertEqual(attempt["run_dir"], run.resolve().as_posix())
+            self.assertEqual(attempt["compute_budget"], {"max_paths": 64})
+            self.assertEqual(attempt["wavelengths_nm"], [532.0, 632.8])  # distinct, in nm, the tab's colours
+            self.assertEqual(attempt["engine_args"], ["--ray-data", "summary"])
+            self.assertIsNone(attempt["changes"])
+            self.assertNotEqual(attempt["pid"], attempt["wrapper_pid"])  # the Engine child and the live run
+            self.assertEqual(attempt["host"], socket.gethostname())
+            self.assertEqual(attempt["process_namespace"], registry.process_namespace())
+            self.assertIsInstance(attempt["started_t"], float)
+            lines = [json.loads(x) for x in (folder / "attempts" / "events-1.jsonl").read_text(
+                encoding="utf-8").splitlines()]
             self.assertEqual([x["seq"] for x in lines], [1, 2, 3, 4])
             self.assertEqual([x["rec"]["event"] for x in lines], ["phase_started", "progress", "progress", "progress"])
-            end = json.loads((stream_dir / "end-1.json").read_text(encoding="utf-8"))
+            end = _read(folder / "attempts" / "end-1.json")
             self.assertEqual((end["exit_code"], end["execution_outcome"], end["events"]), (1, "COMPLETED", 4))
+            self.assertEqual((end["case_id"], end["version_id"], end["attempt"]), (case_id, "v1", 1))
+            self.assertGreaterEqual(end["finished_t"], attempt["started_t"])
+            self.assertEqual(end["run_manifest"], capture.file_identity(run / "manifest.json"))
+            # The Engine ran a private copy of the registered bytes beside the Project, gone once it exited; the run
+            # directory holds a run of exactly those bytes.
+            engine_project = Path(attempt["engine_project"])
+            self.assertEqual(engine_project.parent, project.resolve().parent)
+            self.assertRegex(engine_project.name, r"^\.project\.live-[0-9a-f]{6}-\d+-[0-9a-f]{8}\.json$")
+            self.assertEqual(sorted(p.name for p in project.parent.iterdir()), ["project.json"])
+            sha = capture.hashlib.sha256(project.read_bytes()).hexdigest()
+            self.assertEqual((end["run_project_sha256"], end["input_binding"]), (sha, "exact"))
+            self.assertEqual(registry.case_tree(channel, case_id)["case"]["versions"][0]["attempts"][0]["result"],
+                             "recorded")
+            beat = _read(folder / "attempts" / "beat-1.json")
+            self.assertEqual(beat["wrapper_pid"], attempt["wrapper_pid"])
+            self.assertEqual(sorted(p.name for p in (folder / "attempts").iterdir()),
+                             ["1.json", "beat-1.json", "end-1.json", "events-1.jsonl"])  # no claim left behind
 
-    def test_seat_and_project_names(self):
+    def test_seat_and_case_names(self):
         with TempDir() as tmp:
             project, channel = _project(tmp), tmp / "channel"
             env = {**self._env(tmp, "ok"), capture.AGENT_ENV: "worker 7"}
             with mock.patch.dict(os.environ, env), mock.patch("os_optics_kit.live.capture.require_engine"):
-                for sid, extra in (("a", {}), ("b", {"agent": " A1 ", "project_name": "Sonnar  f/2.4"})):
+                for sid, extra in (("a", {}), ("b", {"agent": " A1 ", "project_name": "Sonnar  f/2.4"}),
+                                   ("c", {"agent": "A2", "case_title": "Zoom", "label": "wide end"})):
                     capture.run_stream(project, tmp / f"run-{sid}", channel=channel, stream_id=sid,
                                        stdout=io.StringIO(), stderr=io.StringIO(), **extra)
-            docs = {sid: json.loads((channel / "streams" / sid / "stream.json").read_text(encoding="utf-8"))
-                    for sid in ("a", "b")}
-            # The environment names the seat when --agent does not; names are trimmed, the label follows the project.
-            self.assertEqual((docs["a"]["agent"], docs["a"]["project_name"], docs["a"]["label"]),
-                             ("worker 7", "bench", "bench"))
-            self.assertEqual((docs["b"]["agent"], docs["b"]["project_name"], docs["b"]["label"]),
-                             ("A1", "Sonnar f/2.4", "Sonnar f/2.4"))
-            for bad in ({"agent": ""}, {"agent": "x" * 49}, {"project_name": "a\tb\x00"}, {"label": " "}):
+            docs = {sid: (_read(channel / "designs" / sid / "case.json"),
+                          _read(channel / "designs" / sid / "attempts" / "1.json")) for sid in "abc"}
+            # The environment names the seat when --agent does not; names are trimmed; no label unless given.
+            self.assertEqual((docs["a"][1]["agent"], docs["a"][0]["title"], docs["a"][1]["label"]),
+                             ("worker 7", "bench", None))
+            self.assertEqual((docs["b"][1]["agent"], docs["b"][0]["title"], docs["b"][0]["created_by"]),
+                             ("A1", "Sonnar f/2.4", "A1"))
+            self.assertEqual((docs["c"][0]["title"], docs["c"][1]["label"]), ("Zoom", "wide end"))
+            for bad in ({"agent": ""}, {"agent": "x" * 49}, {"project_name": "a\tb\x00"}, {"label": " "},
+                        {"case_title": "y" * 49}):
                 with self.subTest(bad=bad), mock.patch("os_optics_kit.live.capture.require_engine"):
                     with self.assertRaises(capture.LiveRunError) as caught:
-                        capture.run_stream(project, tmp / "run-x", channel=channel, stream_id="x", **bad)
+                        capture.run_stream(project, tmp / "run-x", channel=channel, case="x", **bad)
                     self.assertEqual(caught.exception.code, "NAME_INVALID")
-            self.assertFalse((channel / "streams" / "x").exists())
+            self.assertFalse((channel / "designs" / "x").exists())
+            # A later run with another title renames the case; one without a title leaves it.
+            with mock.patch.dict(os.environ, env), mock.patch("os_optics_kit.live.capture.require_engine"):
+                capture.run_stream(project, tmp / "run-c2", channel=channel, case="c", case_title="Zoom II",
+                                   stdout=io.StringIO(), stderr=io.StringIO())
+                capture.run_stream(project, tmp / "run-c3", channel=channel, case="c",
+                                   stdout=io.StringIO(), stderr=io.StringIO())
+            self.assertEqual(_read(channel / "designs" / "c" / "case.json")["title"], "Zoom II")
             # Defaults are made to fit, never refused: a long folder name, an odd character, a blank seat variable.
             long_dir = tmp / ("lens-" + "x" * 60)
             long_dir.mkdir()
             shutil.copy(project, long_dir / "project.json")
             with mock.patch.dict(os.environ, {**env, capture.AGENT_ENV: "  "}), \
                     mock.patch("os_optics_kit.live.capture.require_engine"):
-                capture.run_stream(long_dir / "project.json", tmp / "run-long", channel=channel, stream_id="long",
+                capture.run_stream(long_dir / "project.json", tmp / "run-long", channel=channel, case="long",
                                    stdout=io.StringIO(), stderr=io.StringIO())
-            doc = json.loads((channel / "streams" / "long" / "stream.json").read_text(encoding="utf-8"))
-            self.assertIsNone(doc["agent"])
-            self.assertEqual(len(doc["project_name"]), capture.NAME_MAX)
-            self.assertTrue(doc["project_name"].startswith("lens-xxx") and doc["project_name"].endswith("\u2026"))
-            self.assertEqual(capture.fitted_name("a\u200db\tc"), "a b c")
+            self.assertIsNone(_read(channel / "designs" / "long" / "attempts" / "1.json")["agent"])
+            title = _read(channel / "designs" / "long" / "case.json")["title"]
+            self.assertEqual(len(title), capture.NAME_MAX)
+            self.assertTrue(title.startswith("lens-xxx") and title.endswith("…"))
+            self.assertEqual(capture.fitted_name("a‍b\tc"), "a b c")
             self.assertEqual(capture.fitted_name("\x00"), "Project")
 
     def test_run_stream_in_process(self):
@@ -375,31 +496,89 @@ class LiveRunTests(unittest.TestCase):
             out, err = io.StringIO(), io.StringIO()
             with mock.patch.dict(os.environ, self._env(tmp, "ok")), \
                     mock.patch("os_optics_kit.live.capture.require_engine"):
-                code = capture.run_stream(project, tmp / "run", channel=channel, stream_id="bench", stdout=out,
+                code = capture.run_stream(project, tmp / "run", channel=channel, case="bench", stdout=out,
                                           stderr=err)
             self.assertEqual(code, 1)
             self.assertEqual(json.loads(out.getvalue())["status"], "FAIL")
-            self.assertTrue((channel / "streams" / "bench" / "end-1.json").is_file())
+            self.assertTrue((channel / "designs" / "bench" / "attempts" / "end-1.json").is_file())
+
+    def test_a_claimed_attempt_beats_and_ends_when_its_events_file_fails(self):
+        """The attempt was claimed but its events file cannot be opened: the live line names the attempt, and it
+        beats (so it is not judged lost while the run goes on) and ends like any other."""
+        real_open = open
+
+        def refuse_events(file, *args, **kwargs):
+            if Path(file).name.startswith("events-"):
+                raise OSError(24, "Too many open files")
+            return real_open(file, *args, **kwargs)
+
+        with TempDir() as tmp:
+            project, channel = _project(tmp), tmp / "channel"
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.dict(os.environ, self._env(tmp, "ok")), \
+                    mock.patch("os_optics_kit.live.capture.require_engine"), \
+                    mock.patch("os_optics_kit.live.registry.open", side_effect=refuse_events, create=True):
+                code = capture.run_stream(project, tmp / "run", channel=channel, case="bench", stdout=out,
+                                          stderr=err)
+            self.assertEqual(code, 1)
+            lines = [json.loads(line) for line in err.getvalue().splitlines() if line.startswith("{")]
+            self.assertEqual(lines[0]["warning"]["code"], "LIVE_CHANNEL_UNWRITABLE")
+            self.assertEqual(next(x["live"] for x in lines if "live" in x)["attempt"], 1)
+            attempts = channel / "designs" / "bench" / "attempts"
+            self.assertEqual(sorted(p.name for p in attempts.iterdir()), ["1.json", "beat-1.json", "end-1.json"])
+            self.assertEqual(_read(attempts / "end-1.json")["events"], 0)
+
+    def test_the_channel_never_fails_the_run(self):
+        with TempDir() as tmp:
+            project = _project(tmp)
+            blocker = tmp / "file"
+            blocker.write_text("x", encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.dict(os.environ, self._env(tmp, "ok")), \
+                    mock.patch("os_optics_kit.live.capture.require_engine"):
+                code = capture.run_stream(project, tmp / "run", channel=blocker / "channel", case="bench",
+                                          stdout=out, stderr=err)
+            # The Engine ran and its answer is the agent's; the channel only warned.
+            self.assertEqual((code, json.loads(out.getvalue())["status"]), (1, "FAIL"))
+            warning = json.loads(err.getvalue().splitlines()[0])["warning"]
+            self.assertEqual(warning["code"], "LIVE_CHANNEL_UNWRITABLE")
+            self.assertNotIn('"live"', err.getvalue())
+            # A writer that cannot claim an attempt (or write a value JSON cannot hold) never raises either.
+            writer = registry.AttemptWriter(blocker / "channel", "s", "v1")
+            self.assertIsNone(writer.begin({}))
+            self.assertIsNotNone(writer.error)
+            writer.event({"done": 1})
+            self.assertFalse(writer.beat())
+            writer.end(exit_code=0, run_dir="/r", execution_outcome=None)
+            odd = registry.AttemptWriter(tmp / "channel", "s", "v1")
+            self.assertIsNone(odd.begin({"compute_budget": object()}))
+            self.assertFalse(odd.active)
 
     @unittest.skipIf(os.name == "nt", "POSIX signals")
     def _stopped(self, signum: int) -> tuple[subprocess.Popen, str, dict]:
         with TempDir() as tmp:
             project, channel = _project(tmp), tmp / "channel"
             proc = subprocess.Popen(
-                [sys.executable, "-c", "import sys\nfrom unittest import mock\nfrom os_optics_kit import live_tool\n"
-                 "with mock.patch('os_optics_kit.live.capture.require_engine'):\n"
-                 "    raise SystemExit(live_tool.main(sys.argv[1:]))",
-                 "run", str(project), "--out-dir", str(tmp / "run"), "--channel", str(channel),
-                 "--stream-id", "s"],
+                [sys.executable, "-c", RUN_LIVE_TOOL,
+                 "run", str(project), "--out-dir", str(tmp / "run"), "--channel", str(channel), "--case", "s"],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self._env(tmp, "wait"))
-            events = channel / "streams" / "s" / "events-1.jsonl"
-            deadline = time.monotonic() + 30
-            while not (events.is_file() and events.read_text(encoding="utf-8").count("\n") >= 2):
-                self.assertLess(time.monotonic(), deadline, "the run never reached its wait")
-                time.sleep(0.05)
-            proc.send_signal(signum)
-            out, _err = proc.communicate(timeout=30)
-            end = json.loads((channel / "streams" / "s" / "end-1.json").read_text(encoding="utf-8"))
+            events = channel / "designs" / "s" / "attempts" / "events-1.jsonl"
+            try:
+                deadline = time.monotonic() + 30
+                while not (events.is_file() and events.read_text(encoding="utf-8").count("\n") >= 2):
+                    self.assertLess(time.monotonic(), deadline, "the run never reached its wait")
+                    time.sleep(0.05)
+                proc.send_signal(signum)
+                out, _err = proc.communicate(timeout=30)
+            finally:
+                if proc.poll() is None:  # a failed wait: stop the run (and its Engine) as Ctrl-C would
+                    proc.send_signal(signal.SIGINT)
+                    try:
+                        proc.communicate(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.communicate()
+            end = _read(channel / "designs" / "s" / "attempts" / "end-1.json")
             return proc, out, end
 
     def test_ctrl_c_cancels_the_run_as_it_cancels_a_plain_run(self):
@@ -407,12 +586,343 @@ class LiveRunTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 130)
         self.assertEqual(json.loads(out)["status"], "CANCELLED")
         self.assertEqual((end["exit_code"], end["execution_outcome"], end["run_manifest"]), (130, "CANCELLED", None))
+        self.assertEqual(registry.attempt_status(None, end, None, now=time.time())["status"], "cancelled")
 
     def test_sigterm_ends_the_run_as_it_ends_a_plain_run(self):
         # The signal is passed on unchanged: a run started in the background (SIGINT ignored) still stops.
         proc, out, end = self._stopped(signal.SIGTERM)
         self.assertEqual((proc.returncode, out), (128 + signal.SIGTERM, ""))
         self.assertEqual((end["exit_code"], end["execution_outcome"]), (128 + signal.SIGTERM, None))
+
+
+
+def _live_run(argv: list[str], env: dict) -> tuple[int, str, str, list[dict]]:
+    """``live_tool.main(["run", *argv])`` in this process: exit code, stdout, stderr and its JSON stderr lines."""
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.dict(os.environ, env), mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+        code = live_tool.main(["run", *argv])
+    lines = [json.loads(x) for x in err.getvalue().splitlines() if x.startswith("{")]
+    return code, out.getvalue(), err.getvalue(), lines
+
+
+def _warnings(lines: list[dict]) -> dict:
+    return {line["warning"]["code"]: line["warning"] for line in lines if "warning" in line}
+
+
+def _engine_env(tmp: Path) -> dict:
+    """This process's environment for a real Engine child, with the test's own per-user lock folder."""
+    env = {key: value for key, value in os.environ.items() if key != CHANNEL_ENV}
+    env["XDG_CACHE_HOME"] = env["LOCALAPPDATA"] = str(tmp / "user-cache")
+    return env
+
+
+@requires_engine
+class PinnedInputTests(unittest.TestCase):
+    """The Engine runs the bytes ``live run`` registered (a private copy beside the Project), and the end record
+    says whether the run directory holds a run of them. With the real Engine."""
+
+    SOURCE = ROOT / "cases" / "ideal-lens-focus" / "project.json"
+
+    def _projects(self, tmp: Path) -> tuple[Path, bytes, bytes]:
+        """``projects/project.json`` (532 nm, the case's bytes) and the bytes of the same design at 633 nm, written
+        as the Engine writes a Project (so a run of them holds exactly these bytes)."""
+        original = self.SOURCE.read_bytes()
+        document = json.loads(original)
+        self.assertEqual((json.dumps(document, indent=2, sort_keys=True) + "\n").encode(), original)
+        document["components"][0]["source_model"]["wavelength_nm"] = 633.0
+        other = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode()
+        folder = tmp / "projects"
+        folder.mkdir()
+        (folder / "project.json").write_bytes(original)
+        return folder / "project.json", original, other
+
+    @staticmethod
+    def _rewriting(project: Path, data: bytes):
+        """Popen as capture uses it, rewriting the original Project file just before the real child starts."""
+        real_popen = subprocess.Popen
+
+        def popen(*args, **kwargs):
+            project.write_bytes(data)
+            return real_popen(*args, **kwargs)
+
+        return mock.patch("os_optics_kit.live.capture.subprocess.Popen", side_effect=popen)
+
+    def test_an_edit_before_the_engine_starts_does_not_reach_the_run(self):
+        with TempDir() as tmp:
+            project, original, other = self._projects(tmp)
+            channel, run = tmp / "channel", tmp / "run"
+            with self._rewriting(project, other):
+                code, _out, _err, lines = _live_run([str(project), "--out-dir", str(run), "--channel", str(channel),
+                                                     "--case", "c"], _engine_env(tmp))
+            self.assertEqual(code, 0)
+            self.assertEqual(project.read_bytes(), other)  # the file did change before the child started
+            folder = channel / "designs" / "c"
+            self.assertEqual((run / "project.json").read_bytes(), (folder / "versions" / "v1.project.json").read_bytes())
+            self.assertEqual((run / "project.json").read_bytes(), original)  # 532 nm: the registered design
+            end = _read(folder / "attempts" / "end-1.json")
+            self.assertEqual((end["input_binding"], end["run_project_sha256"]),
+                             ("exact", hashlib.sha256(original).hexdigest()))
+            self.assertNotIn("LIVE_INPUT_CHANGED", _warnings(lines))
+            attempt = registry.case_tree(channel, "c")["case"]["versions"][0]["attempts"][0]
+            self.assertEqual(attempt["result"], "recorded")
+            engine_project = Path(_read(folder / "attempts" / "1.json")["engine_project"])
+            self.assertEqual(engine_project.parent, project.resolve().parent)
+            self.assertTrue(engine_project.name.startswith(".project.live-"))
+            self.assertEqual(sorted(p.name for p in project.parent.iterdir()), ["project.json"])  # copy removed
+
+    def test_without_a_private_copy_the_change_is_detected(self):
+        with TempDir() as tmp:
+            project, original, other = self._projects(tmp)
+            channel, run = tmp / "channel", tmp / "run"
+            unwritable = mock.patch("os_optics_kit.live.capture._private_copy",
+                                    side_effect=OSError(30, "Read-only file system"))
+            with self._rewriting(project, other), unwritable:
+                code, _out, _err, lines = _live_run([str(project), "--out-dir", str(run), "--channel", str(channel),
+                                                     "--case", "c"], _engine_env(tmp))
+            self.assertEqual(code, 0)  # the Engine's own exit code
+            warnings = _warnings(lines)
+            self.assertEqual(warnings["LIVE_INPUT_UNPINNED"]["project"], project.resolve().as_posix())
+            folder = channel / "designs" / "c"
+            end = _read(folder / "attempts" / "end-1.json")
+            sha_other = hashlib.sha256(other).hexdigest()
+            self.assertEqual((end["input_binding"], end["run_project_sha256"]), ("changed", sha_other))
+            changed = warnings["LIVE_INPUT_CHANGED"]
+            self.assertEqual((changed["case_id"], changed["version"], changed["attempt"], changed["project_sha256"],
+                              changed["run_project_sha256"]),
+                             ("c", "v1", 1, hashlib.sha256(original).hexdigest(), sha_other))
+            self.assertEqual(_read(folder / "attempts" / "1.json")["engine_project"], project.resolve().as_posix())
+            attempt = registry.case_tree(channel, "c")["case"]["versions"][0]["attempts"][0]
+            self.assertEqual(attempt["result"], "other-input")
+
+    def test_a_project_not_in_the_engines_form_is_bound_exactly(self):
+        """``edit`` and hand-written Projects are not the Engine's canonical form, which the Engine writes into
+        RUN/project.json: the binding compares the Engine's reading of the registered bytes, not raw bytes."""
+        with TempDir() as tmp:
+            project, original, _other = self._projects(tmp)
+            document = json.loads(original)
+            document["components"][0]["source_model"]["wavelength_nm"] = 532  # an integer, written as edit writes
+            project.write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
+            channel, run = tmp / "channel", tmp / "run"
+            code, _out, _err, lines = _live_run([str(project), "--out-dir", str(run), "--channel", str(channel),
+                                                 "--case", "c"], _engine_env(tmp))
+            self.assertEqual(code, 0)
+            end = _read(channel / "designs" / "c" / "attempts" / "end-1.json")
+            run_bytes = (run / "project.json").read_bytes()
+            self.assertNotEqual(run_bytes, project.read_bytes())
+            self.assertEqual((end["input_binding"], end["run_project_sha256"]),
+                             ("exact", hashlib.sha256(run_bytes).hexdigest()))
+            self.assertEqual(registry.manifest_project_sha256(run / "manifest.json"), end["run_project_sha256"])
+            self.assertEqual(_warnings(lines), {})
+            attempt = registry.case_tree(channel, "c")["case"]["versions"][0]["attempts"][0]
+            self.assertEqual(attempt["result"], "recorded")
+
+    def test_pattern_files_resolve_beside_the_project(self):
+        """A FILE modulator pattern is read from the Project's folder: the private copy sits there, so ``live run``
+        runs exactly what ``os-optics project run`` runs."""
+        import numpy as np  # an Engine dependency
+
+        with TempDir() as tmp:
+            folder = tmp / "dmd"
+            folder.mkdir()
+            source = (ROOT / "cases" / "dmd-diffraction-orders" / "project.json").read_text(encoding="utf-8")
+            (pattern,) = [c["modulator_pattern"] for c in json.loads(source)["components"]
+                          if c.get("modulator_pattern")]
+            self.assertEqual((pattern["kind"], pattern["file_name"]), ("FILE", "dmd-stripes.npy"))
+            # The case's pattern written with NumPy alone (no kit pattern code, no Engine helper): 8-mirror stripes
+            # on its 1920 x 1080 mirrors. The Project binds the SHA-256 of the file as written here.
+            stripes = (np.mod(np.arange(1920) / 8, 1.0) < 0.5).astype(np.uint8)
+            np.save(folder / "dmd-stripes.npy", np.broadcast_to(stripes, (1080, 1920)).copy())
+            digest = hashlib.sha256((folder / "dmd-stripes.npy").read_bytes()).hexdigest()
+            (folder / "project.json").write_text(source.replace(pattern["sha256"], digest), encoding="utf-8")
+            plain = subprocess.run([sys.executable, "-m", "os_optics", "project", "run", str(folder / "project.json"),
+                                    "--out-dir", str(tmp / "plain")], capture_output=True, timeout=300,
+                                   env=_engine_env(tmp))
+            self.assertEqual(plain.returncode, 0, plain.stderr)
+            code, out, _err, _lines = _live_run([str(folder / "project.json"), "--out-dir", str(tmp / "live"),
+                                                 "--channel", str(tmp / "channel"), "--case", "dmd"], _engine_env(tmp))
+            self.assertEqual(code, 0)
+
+            def files(run: Path) -> dict:
+                return {f["name"]: f["sha256"] for f in _read(run / "manifest.json")["files"]}
+
+            self.assertIn("dmd-stripes.npy", files(tmp / "live"))
+            self.assertEqual(files(tmp / "live"), files(tmp / "plain"))
+            self.assertEqual(json.loads(out)["project_hash"], json.loads(plain.stdout)["project_hash"])
+            attempt = _read(tmp / "channel" / "designs" / "dmd" / "attempts" / "1.json")
+            self.assertEqual(Path(attempt["engine_project"]).parent, folder.resolve())
+            self.assertEqual(_read(tmp / "channel" / "designs" / "dmd" / "attempts" / "end-1.json")["input_binding"],
+                             "exact")
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["dmd-stripes.npy", "project.json"])
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                     "an unreadable file needs POSIX permissions and a user other than root")
+    def test_a_refusal_names_the_project_not_the_copy(self):
+        """The Engine cannot read what it was given and says so with the path: the agent reads its own path."""
+        with TempDir() as tmp:
+            project, _original, _other = self._projects(tmp)
+            real_copy = capture._private_copy
+
+            def unreadable_copy(given, data):
+                copy = real_copy(given, data)
+                os.chmod(copy, 0)
+                return copy
+
+            with mock.patch("os_optics_kit.live.capture._private_copy", side_effect=unreadable_copy):
+                code, out, err, _lines = _live_run([str(project), "--out-dir", str(tmp / "run"),
+                                                    "--channel", str(tmp / "channel"), "--case", "c"],
+                                                   _engine_env(tmp))
+            self.assertEqual(code, 64, err)
+            self.assertIn(f"cannot read the project: [Errno 13] Permission denied: '{project}'", err)
+            self.assertNotIn(".live-", out + err)
+            self.assertEqual(sorted(p.name for p in project.parent.iterdir()), ["project.json"])
+
+
+class PrivateCopySweepTests(unittest.TestCase):
+    def test_a_copy_a_killed_run_left_is_removed_by_the_next_run_beside_it(self):
+        """Only this host's copies of a process that is gone, older than STALE_COPY_S: a running run's copy, a fresh
+        one, another host's or another Project's stay."""
+        with TempDir() as tmp:
+            gone = subprocess.Popen([sys.executable, "-c", "pass"])
+            gone.wait()
+            tag = capture._host_tag()
+            old = time.time() - capture.STALE_COPY_S - 60
+            files = {
+                "stale": f".p.live-{tag}-{gone.pid}-00000000.json",
+                "running": f".p.live-{tag}-{os.getpid()}-00000001.json",
+                "fresh": f".p.live-{tag}-{gone.pid}-00000002.json",
+                "other-host": f".p.live-{'0' * 6 if tag != '0' * 6 else '1' * 6}-{gone.pid}-00000003.json",
+                "other-project": f".q.live-{tag}-{gone.pid}-00000004.json",
+            }
+            for key, name in files.items():
+                (tmp / name).write_text("{}", encoding="utf-8")
+                if key != "fresh":
+                    os.utime(tmp / name, (old, old))
+            copy = capture._private_copy(str(tmp / "p.json"), b"{}")
+            try:
+                left = {key for key, name in files.items() if (tmp / name).exists()}
+                self.assertEqual(left, {"running", "fresh", "other-host", "other-project"})
+                self.assertRegex(Path(copy).name, rf"^\.p\.live-{tag}-{os.getpid()}-[0-9a-f]{{8}}\.json$")
+            finally:
+                os.remove(copy)
+
+
+class PathMapTests(unittest.TestCase):
+    def test_the_engines_output_names_the_project_as_given(self):
+        """Every form of the private copy's path the Engine prints (as given, absolute, JSON-escaped, raw) reads as
+        the Project's path; the stand-in Engine echoes the path it was given."""
+        with TempDir() as tmp:
+            folder = tmp / "bench"
+            folder.mkdir()
+            project = folder / "lentille-é.json"
+            project.write_text(json.dumps({"schema": "opensci.project"}), encoding="utf-8")
+            given = os.path.join("bench", project.name)
+            done = subprocess.run(
+                [sys.executable, "-c", RUN_LIVE_TOOL, "run", given, "--out-dir", "run", "--channel", "channel",
+                 "--case", "c"], capture_output=True, timeout=60, cwd=tmp, env=fake_env(tmp, "echo"))
+            self.assertEqual(done.returncode, 64)
+            stdout, stderr = done.stdout.decode("utf-8"), done.stderr.decode("utf-8")
+            self.assertNotIn(".live-", stdout + stderr)
+            self.assertNotIn(".live-", json.dumps(stdout))
+            first, second = (json.loads(line) for line in stdout.splitlines())
+            self.assertEqual((first["given"], first["absolute"]), (given, str(tmp / given)))
+            self.assertIn("\\u00e9", stdout.splitlines()[0])  # the JSON-escaped form was mapped too
+            self.assertEqual(second["raw"], str(tmp / given))
+            self.assertIn(f"error: cannot read the project: {given!r}", stderr)
+            attempt = _read(tmp / "channel" / "designs" / "c" / "attempts" / "1.json")
+            self.assertRegex(Path(attempt["engine_project"]).name, r"^\.lentille-é\.live-[0-9a-f]{6}-\d+-[0-9a-f]{8}\.json$")
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), [project.name])
+
+    def test_mapping_pairs(self):
+        pairs = capture._path_map(os.path.join("d", ".a b.live-0123456789ab.json"), os.path.join("d", "a b.json"))
+        self.assertEqual(capture._mapped(b'x "d/.a b.live-0123456789ab.json" y', pairs), b'x "d/a b.json" y')
+        pairs = capture._path_map(".q\"é.live-0123456789ab.json", "q\"é.json")
+        text = json.dumps({"p": "/x/.q\"é.live-0123456789ab.json"}).encode()
+        self.assertEqual(json.loads(capture._mapped(text, pairs)), {"p": "/x/q\"é.json"})
+
+
+class RunDirLockTests(unittest.TestCase):
+    """One live run at a time writes a run directory: another is refused (RUN_DIR_BUSY) before it writes anything;
+    one after another is fine, and the later result replaces the earlier."""
+
+    def test_a_busy_run_directory_is_refused_and_free_again_afterwards(self):
+        with TempDir() as tmp:
+            project, channel, run = _project(tmp), tmp / "channel", tmp / "run"
+            other = _project(tmp, "other.json")
+            other.write_text(json.dumps({"schema": "opensci.project", "components": []}), encoding="utf-8")
+            # The first run's stand-in Engine holds until the release file exists (no signal, so on Windows too);
+            # it gives up by itself after 120 s should the test never write it.
+            release = tmp / "release-first"
+            first = subprocess.Popen(
+                [sys.executable, "-c", RUN_LIVE_TOOL, "run", str(project), "--out-dir", str(run), "--channel",
+                 str(channel), "--case", "s"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                env={**fake_env(tmp, "hold"), "FAKE_ENGINE_RELEASE": str(release)})
+            events = channel / "designs" / "s" / "attempts" / "events-1.jsonl"
+            try:
+                deadline = time.monotonic() + 30
+                while not (events.is_file() and events.read_text(encoding="utf-8").count("\n") >= 2):
+                    self.assertLess(time.monotonic(), deadline, "the first run never reached its wait")
+                    time.sleep(0.05)
+                before = sorted(p.relative_to(channel).as_posix() for p in channel.rglob("*"))
+                with mock.patch("os_optics_kit.live.capture.require_engine"):
+                    for argv in ([str(other), "--case", "s"], [str(other), "--case", "t"],
+                                 [str(project), "--case", "s"]):
+                        code, out, err, _lines = _live_run([*argv, "--out-dir", str(run), "--channel", str(channel)],
+                                                           fake_env(tmp, "ok"))
+                        self.assertEqual((code, out), (4, ""), argv)
+                        error = json.loads(err)["error"]
+                        self.assertEqual((error["code"], error["out_dir"]), ("RUN_DIR_BUSY", run.resolve().as_posix()))
+                        self.assertIn("give another --out-dir", error["message"])
+                # nothing was written: no version, no case, no attempt, no run
+                self.assertEqual(sorted(p.relative_to(channel).as_posix() for p in channel.rglob("*")), before)
+                self.assertFalse(run.exists())
+            finally:
+                release.write_text("go", encoding="utf-8")  # first, so the Engine ends even if the wrapper is killed
+                try:
+                    first.communicate(timeout=60)
+                except subprocess.TimeoutExpired:
+                    first.kill()
+                    first.communicate()
+            self.assertEqual(first.returncode, 130)
+            end = _read(channel / "designs" / "s" / "attempts" / "end-1.json")
+            self.assertEqual((end["exit_code"], end["execution_outcome"], end["run_manifest"]), (130, "CANCELLED", None))
+            # free again: one run after another into the same directory; the later result replaces the earlier
+            with mock.patch("os_optics_kit.live.capture.require_engine"):
+                for argv in ([str(project), "--case", "s"], [str(other), "--case", "s"]):
+                    code, _out, _err, _lines = _live_run([*argv, "--out-dir", str(run), "--channel", str(channel)],
+                                                         fake_env(tmp, "ok"))
+                    self.assertEqual(code, 1)
+            results = {(a["version_id"], a["attempt"]): a["result"] for v in
+                       registry.case_tree(channel, "s")["case"]["versions"] for a in v["attempts"]}
+            self.assertEqual(results, {("v1", 1): "none", ("v1", 2): "replaced", ("v2", 3): "recorded"})
+
+    def test_a_lock_that_cannot_be_taken_never_stops_the_run(self):
+        with TempDir() as tmp:
+            project = _project(tmp)
+            blocker = tmp / "not-a-folder"
+            blocker.write_text("x", encoding="utf-8")
+            env = {**fake_env(tmp, "ok"), "XDG_CACHE_HOME": str(blocker), "LOCALAPPDATA": str(blocker)}
+            with mock.patch("os_optics_kit.live.capture.require_engine"):
+                code, out, _err, lines = _live_run([str(project), "--out-dir", str(tmp / "run"),
+                                                    "--channel", str(tmp / "channel"), "--case", "s"], env)
+            self.assertEqual((code, json.loads(out)["status"]), (1, "FAIL"))
+            self.assertEqual(_warnings(lines), {"W": {"code": "W"}})  # the stand-in's own warning line only
+            self.assertEqual(_read(tmp / "channel" / "designs" / "s" / "attempts" / "end-1.json")["input_binding"],
+                             "exact")
+
+    def test_the_lock_is_per_folder(self):
+        with TempDir() as tmp, mock.patch.dict(os.environ, fake_env(tmp, "ok")):
+            first = capture._run_dir_lock(tmp / "a")
+            try:
+                self.assertIsNotNone(first)
+                second = capture._run_dir_lock(tmp / "b")  # another folder: its own lock
+                capture._release(second)
+                with self.assertRaises(capture.LiveRunError) as caught:
+                    capture._run_dir_lock(tmp / "a")
+                self.assertEqual(caught.exception.code, "RUN_DIR_BUSY")
+                self.assertTrue((channels_root().parent / "run-dirs").is_dir())
+            finally:
+                capture._release(first)
+            capture._release(capture._run_dir_lock(tmp / "a"))  # released: free again
 
 
 class SpotDiagramTests(unittest.TestCase):

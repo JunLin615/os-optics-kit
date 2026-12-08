@@ -1,7 +1,7 @@
 ---
 name: live
-description: Run a Project with a live progress feed for a person watching `view --live`, or start a demo broadcast of real lens runs by several seats.
-version: 0.2.0
+description: Run a Project as a version of a design case with a live feed for a person watching `view --live`, or start a demo broadcast of real lens runs.
+version: 0.3.0
 command: os-optics-kit live
 requires: os-optics>=0.15,<0.16
 kind: tool
@@ -11,53 +11,66 @@ kind: tool
 
 ## When to use
 
-- A person watches the work in `os-optics-kit view P.json --live` and wants to see a run as it computes.
-- Several agents or workers run Projects at once: give each its seat (`--agent`, or `OS_OPTICS_KIT_LIVE_AGENT` in
-  its environment) so the page shows who works on what.
-- Showing the kit: `live demo` broadcasts five lens cases run at once by seats A1-A3.
+- Someone watches `os-optics-kit view P.json --live`.
+- You revise one or several designs: each design is one `--case` (one tab) whose runs form a version tree.
 
 ## When not to use
 
-- Nobody watches: run `os-optics project run` as usual; `live` adds nothing to the result.
+- No one watches: `os-optics project run`.
 - Reading a result: use `summary RUN`.
 
 ## Inputs
 
 ```text
-os-optics-kit live run P.json --out-dir RUN [--channel DIR] [--stream-id ID] [--label TEXT] [--agent NAME]
-                        [--project-name TEXT] [-- ENGINE ARGS]
-os-optics-kit live demo [--dest DIR] [--lenses 5 | --case NAME ... | --project P.json] [--seats 3]
-                        [--max-heavy 4] [--rounds 2] [--port 0] [--no-open]
+os-optics-kit live run P.json --out-dir RUN --case ID [--case-title TEXT] [--label TEXT] [--agent NAME]
+    [--parent VERSION | --parent-project FILE | --root] [--version ID] [--keep-current] [--channel DIR] [-- ENGINE ARGS]
+os-optics-kit live case list|show CASE|current CASE VERSION [--channel DIR | --project P.json]
+os-optics-kit live demo [--lenses 5 | --case NAME ...] [--max-heavy 4] [--no-open] [--exit-when-done]
 ```
 
-`live run` runs `os-optics project run P.json --out-dir RUN --progress json` and copies the progress records to
-the channel, a folder outside `RUN` (default: one per Project folder in the user's cache folder). Arguments
-after `--` go to the Engine. Each `--stream-id` is one tab (a workstream, `--label`); a repeated id is the next
-attempt in that tab. `--agent` names the seat (default `$OS_OPTICS_KIT_LIVE_AGENT`), `--project-name` the design
-(default: the Project's folder or file name). Names: 1-48 printable characters (defaults are shortened). An edit record `P.changes.json` beside the Project (from `edit`)
-names what changed.
+`live run` is `os-optics project run --progress json` feeding a channel (one per Project folder, or
+`$OS_OPTICS_KIT_LIVE_CHANNEL`). Keep `--case` across a design's revisions and file names. Same content as
+a version: a retry. Parent: declared, else the version the `edit` record beside P started from, else the current
+version. A run makes its version current (not with `--keep-current`): name `--parent` for parallel branches.
+`--agent` (default `$OS_OPTICS_KIT_LIVE_AGENT`), `--case-title`, `--label`: 1-48 printable characters.
 
 ## Outputs
 
-`live run`: the stdout, run directory and exit code of `os-optics project run`; no progress is printed. `live demo`:
-one JSON record when the page is ready (URL, seats, streams) and one when the runs have ended; it serves until
-Ctrl-C.
-Exit 4 on refused input (JSON error on stderr), 130 on Ctrl-C.
+`live run`: stdout, run directory and exit code of `os-optics project run` on a copy of the registered bytes
+(`.NAME.live-*.json` beside P, removed after). stderr: `{"live":{"case","version","number","parent",
+"parent_basis","attempt","created","registered_bases","channel"}}`. Exit 4 before the run: `PARENT_NOT_FOUND`,
+`VERSION_CONFLICT`, `PARENT_IS_SELF`, `VERSION_ID_INVALID`, `RUN_DIR_BUSY` (`--out-dir` busy),
+`BASE_NOT_REGISTERED` (the edit's base is no version, its file gone or changed: give `--parent`, `--parent-project` or
+`--root`). Warnings: `PARENT_MISMATCH`; `BASE_REGISTERED` (the base file
+made a version; its parent maybe `unknown`); `LIVE_INPUT_UNPINNED` (no copy); `LIVE_INPUT_CHANGED` (other content ran: no result).
+`live case`: one JSON document (`show`: versions, attempts with status, `result` `recorded|replaced|other-input|none`,
+a `tree`). `live demo`: JSON lines `READY`, `RUNS_ENDED`; serves until Ctrl-C (exit 130) unless
+`--exit-when-done` (0); 4 on refused input.
 
 ## Minimal example
 
 ```sh
-os-optics-kit view project.json --live
-os-optics-kit live run project.json --out-dir run --agent A1
-os-optics-kit live demo --max-heavy 2
+os-optics-kit view d1.json --live
+os-optics-kit live run d1.json --out-dir r1 --case doublet
+os-optics-kit edit d1.json --edits e.json --out d2.json
+os-optics-kit live run d2.json --out-dir r2 --case doublet
+os-optics-kit live run d1.json --out-dir r3 --case doublet --keep-current
+os-optics-kit live run d3.json --out-dir r4 --case doublet --parent v1 --keep-current &
+os-optics-kit live run d4.json --out-dir r5 --case doublet --parent-project d2.json --keep-current &
+os-optics-kit live run m.json --out-dir m --case mwir &
+wait
+os-optics-kit live case show doublet --project d1.json
 ```
+
+`d2.json` is `v2` (parent `v1`), `r3` attempt 3 of `v1`; branches `d3`, `d4` (parents `v1`, `v2`) and case `mwir`
+run at once; `v2` stays current.
 
 ## Limits
 
-The feed is coarse Engine progress (phases and counts), never rays. A closed or slow page never slows the run.
-Each concurrent long run (Sonnar, MWIR imager, aspheric lens) needs about 1.2 GB of memory and one CPU core.
+Coarse progress, never rays. A closed page never slows a run; an unwritable channel only warns.
 
 ## Version
 
-0.2.0: seats and design names (`--agent`, `--project-name`); `live demo` runs five lens cases by three seats.
+0.3.0: design cases with version trees (`--case`, `--parent`, `live case`).
+0.2.0: seats (`--agent`) and `live demo`.
 0.1.0: first version, verified with os-optics 0.15.0.

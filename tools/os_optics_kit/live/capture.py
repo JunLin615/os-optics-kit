@@ -2,83 +2,185 @@
 
 The agent-visible output is the Engine's: the child's stdout (the run summary JSON) is passed through unchanged, its
 non-JSON stderr lines too, and the exit code is the child's. Only the JSON progress records on stderr are diverted,
-to the channel, and nothing is printed about them. The channel is a sidecar outside the run directory.
+to the channel. Before the Engine starts, the run is registered as an attempt of a version of a design case
+(``registry.py``) and one ``{"live": {...}}`` line on stderr names that identity. The channel is a sidecar outside
+the run directory.
+
+The Engine runs the bytes that were registered: a private copy of them in the Project's own folder (so its pattern
+files resolve as they do for the Project), whose name is mapped back to the Project's in what the Engine prints. The
+end record states whether the run directory holds a run of those bytes (``input_binding``). One live run at a time
+writes a run directory (a per-user lock; RUN_DIR_BUSY).
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
+import secrets
 import signal
 import subprocess
 import sys
+import socket
 import threading
+import time
 from typing import IO, Any, Sequence
 
 from .._engine import require_engine
-from .channel import (ChannelWriter, default_channel, default_label, default_stream_id, file_identity, utc_now,
-                      valid_stream_id)
+from ..study.store import _sharing_retry, _try_lock, _unlock, process_state
+from . import registry
+from .channel import channels_root, default_channel, default_label, default_stream_id, file_identity
+from .registry import AttemptWriter, LiveRunError, Registration, valid_id
 
 __all__ = ["LiveRunError", "default_channel", "default_stream_id", "run_stream"]
-
-
-class LiveRunError(ValueError):
-    """Refused input (exit 4): nothing was started."""
-
-    def __init__(self, code: str, message: str, **details: Any) -> None:
-        super().__init__(message)
-        self.code = code
-        self.details = details
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"code": self.code, "message": str(self), **self.details}
 
 
 _NM_PER_UNIT = {"nm": 1.0, "um": 1e3, "mm": 1e6, "m": 1e9}
 #: The seat (agent or worker) a run belongs to when ``--agent`` is not given: an orchestrator sets it once per worker.
 AGENT_ENV = "OS_OPTICS_KIT_LIVE_AGENT"
 NAME_MAX = 48
-_ID_KEYS = ("instance_id", "observation_id", "target_id", "model_id")
-_SELECTOR_KEYS = ("ids", "instances", "groups")
+#: The ``os-optics-kit edit`` record beside a Project, when it describes exactly these bytes (``registry.edit_record``).
+_changes = registry.edit_record
 
 
-def _change_targets(ops: Any) -> list[str]:
-    """The object ids an edit names, in order of first mention: what the broadcast eases toward."""
-    found: list[str] = []
-    for op in ops if isinstance(ops, list) else []:
-        if not isinstance(op, dict):
-            continue
-        values: list[Any] = [op.get(key) for key in _ID_KEYS]
-        selector = op.get("selector")
-        if isinstance(selector, dict):
-            for key in _SELECTOR_KEYS:
-                items = selector.get(key)
-                values += items if isinstance(items, list) else [items]
-        for value in values:
-            if isinstance(value, str) and value and value not in found:
-                found.append(value)
-    return found
+#: Seconds after which a private copy whose ``live run`` is gone is surely no longer read (the Engine reads its
+#: Project once, at its start), so the next run beside it removes it.
+STALE_COPY_S = 300.0
 
 
-def _changes(project: Path, project_sha256: str) -> dict[str, Any] | None:
-    """The ``os-optics-kit edit`` record beside the Project, only when it describes exactly these Project bytes.
+def _host_tag() -> str:
+    return hashlib.sha256(socket.gethostname().encode("utf-8")).hexdigest()[:6]
 
-    Total: whatever the file holds, the answer is a record or None, never an error that would refuse the run."""
-    record_path = project.with_name(project.stem + ".changes.json")
+
+def _sweep_copies(folder: str, stem: str, now: float | None = None) -> None:
+    """Remove private copies a ``live run`` killed outright (SIGKILL, power loss) left beside the Project: written on
+    this host, by a process that no longer lives, more than STALE_COPY_S ago. Another host's copies, or a running
+    run's, are never touched. Total."""
+    now = time.time() if now is None else now
+    prefix = f".{stem}.live-{_host_tag()}-"
     try:
-        record = json.loads(record_path.read_text(encoding="utf-8"))
-        output = record.get("output") if isinstance(record, dict) else None
-        if not isinstance(output, dict) or output.get("sha256") != project_sha256:
-            return None
-        return {"file": record_path.as_posix(), "ops": record.get("ops"),
-                "targets": _change_targets(record.get("ops"))}
-    except Exception:  # noqa: BLE001 - a sidecar never stops a run
+        names = [n for n in os.listdir(folder or ".") if n.startswith(prefix) and n.endswith(".json")]
+    except OSError:
+        return
+    for name in names:
+        pid_text = name[len(prefix):].split("-", 1)[0]
+        path = os.path.join(folder, name)
+        try:
+            if not pid_text.isdigit() or now - os.stat(path).st_mtime < STALE_COPY_S:
+                continue
+            alive, _token = process_state(int(pid_text))
+            if not alive:
+                os.remove(path)
+        except (OSError, ValueError):
+            continue
+
+
+def _private_copy(project: str, data: bytes) -> str:
+    """Write ``data`` to a new file ``.<stem>.live-<host>-<pid>-<hex>.json`` beside the Project (created exclusively)
+    and return its path in the form the Project was given, for the Engine to run: the Engine reads the registered
+    bytes, and the Project's pattern files resolve from the same folder. The host and process in the name let a later
+    run remove a copy a killed run left (``_sweep_copies``). Raises OSError when the folder takes no new file."""
+    folder, name = os.path.split(project)
+    stem = Path(name).stem
+    _sweep_copies(folder, stem)
+    for _ in range(3):
+        copy = os.path.join(folder, f".{stem}.live-{_host_tag()}-{os.getpid()}-{secrets.token_hex(4)}.json")
+        try:
+            handle = open(copy, "xb")  # noqa: SIM115 - removed below when the write fails
+        except FileExistsError:
+            continue
+        try:
+            with handle:
+                handle.write(data)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.remove(copy)
+            raise
+        return copy
+    raise FileExistsError(f"no free private copy name beside {project}")
+
+
+def _path_map(copy: str, project: str) -> list[tuple[bytes, bytes]]:
+    """Byte replacements that turn the private copy's file name back into the Project's wherever the Engine prints
+    it: as is (any folder form around it then reads as the Project's path as given) and JSON-escaped."""
+    copy_name, name = os.path.basename(copy), os.path.basename(project)
+    pairs: list[tuple[bytes, bytes]] = []
+    for pair in ((os.fsencode(copy_name), os.fsencode(name)),
+                 (json.dumps(copy_name)[1:-1].encode("ascii"), json.dumps(name)[1:-1].encode("ascii"))):
+        if pair not in pairs:
+            pairs.append(pair)
+    return pairs
+
+
+def _mapped(data: bytes, pairs: list[tuple[bytes, bytes]]) -> bytes:
+    for old, new in pairs:
+        data = data.replace(old, new)
+    return data
+
+
+def _engine_form_matches(run_bytes: bytes, data: bytes) -> bool:
+    """Whether ``run_bytes`` (a run's ``project.json``) is the Engine's own form of the Project ``data``: the Engine
+    writes the Project it parsed in its canonical form (defaults filled in, numbers as it holds them), so a Project
+    written another way (``edit`` output, a hand-written file) is compared as the Engine reads it. False when the
+    Engine cannot read ``data``: a run of it would not exist."""
+    try:
+        from os_optics.local import load_project
+
+        return bool(json.loads(run_bytes.decode("utf-8")) == load_project(data).payload())
+    except Exception:  # noqa: BLE001 - any failure is "not shown to be the same content"
+        return False
+
+
+def _input_binding(run_dir: Path, data: bytes, project_sha256: str) -> tuple[str | None, str]:
+    """``(run_project_sha256, input_binding)`` of a run that wrote a new manifest: the sha256 of ``RUN/project.json``
+    (None when it cannot be read) and "exact" when it holds the registered bytes or the Engine's form of them, else
+    "changed"."""
+    try:
+        run_bytes = (run_dir / "project.json").read_bytes()
+    except OSError:
+        return None, "changed"
+    run_sha = hashlib.sha256(run_bytes).hexdigest()
+    if run_sha == project_sha256 or _engine_form_matches(run_bytes, data):
+        return run_sha, "exact"
+    return run_sha, "changed"
+
+
+def _run_dir_lock(run_dir: Path) -> int | None:
+    """Take this user's lock of the run directory (``run-dirs/<hash>.lock`` beside the channels folder, so it holds
+    across channels) and return its descriptor; release with ``_release``. RUN_DIR_BUSY while another live run holds
+    it. None when the lock cannot be taken for another reason: the run goes on without it (``input_binding`` still
+    tells a result of other content)."""
+    key = run_dir.as_posix()
+    if os.name == "nt":
+        key = key.lower()  # one folder, one lock, whatever the case of the path it was named by
+    path = channels_root().parent / "run-dirs" / (hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".lock")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = _sharing_retry(lambda: os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+    except OSError:
         return None
+    try:
+        _try_lock(fd)
+    except (BlockingIOError, PermissionError):  # held by another live run
+        os.close(fd)
+        raise LiveRunError("RUN_DIR_BUSY", f"another live run is writing {run_dir.as_posix()}; give another "
+                           "--out-dir", out_dir=run_dir.as_posix()) from None
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
 
 
+def _release(fd: int | None) -> None:
+    if fd is None:
+        return
+    with contextlib.suppress(OSError):
+        _unlock(fd)
+    with contextlib.suppress(OSError):
+        os.close(fd)
 def _project_facts(data: bytes) -> tuple[Any, list[float]]:
     """The Project's compute budget and its sources' distinct wavelengths (the broadcast colours a stream by them).
 
@@ -150,7 +252,8 @@ def _write_bytes(stream: IO[str], data: bytes) -> None:
         stream.flush()
 
 
-def _drain_stderr(pipe: IO[bytes], writer: ChannelWriter, stderr: IO[str]) -> None:
+def _drain_stderr(pipe: IO[bytes], writer: AttemptWriter, stderr: IO[str],
+                  pairs: list[tuple[bytes, bytes]] | None = None) -> None:
     for raw in iter(pipe.readline, b""):
         record = None
         stripped = raw.strip()
@@ -164,7 +267,7 @@ def _drain_stderr(pipe: IO[bytes], writer: ChannelWriter, stderr: IO[str]) -> No
             writer.event(record)
             continue
         try:
-            _write_bytes(stderr, raw)
+            _write_bytes(stderr, _mapped(raw, pairs or []))
         except (OSError, ValueError):
             pass  # a closed stderr must not stop the drain: the child would block on a full pipe
 
@@ -185,14 +288,73 @@ def _execution_outcome(stdout: bytes) -> str | None:
     return None
 
 
+def _warn(stderr: IO[str], code: str, message: str, **details: Any) -> None:
+    try:
+        print(json.dumps({"warning": {"code": code, "message": message, **details}}), file=stderr, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def _alias(value: Any, alias: Any, option: str, alias_option: str) -> Any:
+    """The value of an option given by its name or by its older alias (both: they must agree)."""
+    if value is not None and alias is not None and value != alias:
+        raise LiveRunError("USAGE", f"{option} and {alias_option} name the same thing; give one of them",
+                           option=option, value=value, alias=alias_option, alias_value=alias)
+    return value if value is not None else alias
+
+
+def _undeclared_case(channel_dir: Path, project_path: Path, changes: dict[str, Any] | None) -> str:
+    """The case of a run that names none: the one case of the channel holding the version its edit record started
+    from, else the old per-Project-file id (the Project's name and a short hash of its path). Total."""
+    base = (changes or {}).get("base_document_sha256")
+    if isinstance(base, str):
+        try:
+            found = registry.cases_with_digest(channel_dir, base)
+        except Exception:  # noqa: BLE001 - a channel that cannot be read only loses the lineage
+            found = []
+        if len(found) == 1:
+            return found[0]
+    return default_stream_id(project_path)
+
+
+class _Beater:
+    """Replaces the attempt's heartbeat now and every ``interval`` seconds from a daemon thread until stopped."""
+
+    def __init__(self, writer: AttemptWriter, interval: float) -> None:
+        self.writer = writer
+        self.interval = interval
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="os-optics-kit-live-beat", daemon=True)
+
+    def start(self) -> None:
+        self.writer.beat()
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval):
+            self.writer.beat()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout=5)
+
+
 def run_stream(
     project: str | Path,
     out_dir: str | Path,
     *,
     channel: str | Path | None = None,
-    stream_id: str | None = None,
+    case: str | None = None,
+    case_title: str | None = None,
+    version: str | None = None,
+    parent: str | None = None,
+    parent_project: str | Path | None = None,
+    root: bool = False,
+    keep_current: bool = False,
     label: str | None = None,
     agent: str | None = None,
+    stream_id: str | None = None,
     project_name: str | None = None,
     engine_args: Sequence[str] = (),
     stdout: IO[str] | None = None,
@@ -200,10 +362,24 @@ def run_stream(
 ) -> int:
     """Run the Project with a progress feed into the live channel; return the Engine's exit code.
 
-    Raises ``LiveRunError`` for refused input (missing Project, bad stream id, run directory and channel nested) and
-    the kit's dependency error when the Engine is not installed. ``agent`` names the seat (an agent or worker) that
-    started the run (default: the ``OS_OPTICS_KIT_LIVE_AGENT`` environment variable, else none); ``project_name``
-    the Project the stream works on (default: the Project's folder for ``project.json``, else its file name)."""
+    ``case`` is the design case the run belongs to (alias ``stream_id``; default: the case of the edit the Project
+    came from when exactly one case holds its base, else an id from the Project's name and path); ``case_title`` its
+    display name (alias ``project_name``; default on creation: the Project's folder for ``project.json``, else its
+    file name). The run is an attempt of the version of its content: ``version`` names a new one, ``parent`` /
+    ``parent_project`` / ``root`` declare its parent (default: the edit record's base, else the case's current
+    version); it becomes the case's current version unless ``keep_current``. ``label`` is a short note of the
+    run/version; ``agent`` the seat that started it (default: the ``OS_OPTICS_KIT_LIVE_AGENT`` environment variable,
+    else none).
+
+    The Engine runs a private copy of the bytes registered (``_private_copy``; LIVE_INPUT_UNPINNED when the
+    Project's folder takes none, and the original file is run); the end record's ``input_binding`` says whether the
+    run directory then holds a run of them (LIVE_INPUT_CHANGED when not).
+
+    Raises ``LiveRunError`` for refused input (missing Project, bad ids or names, run directory and channel nested,
+    a parent or version the case refuses, an edit record whose base is gone: BASE_NOT_REGISTERED, another live run
+    writing the run directory: RUN_DIR_BUSY) before anything starts, and the kit's dependency error when the Engine
+    is not installed. A channel that cannot be written never fails the run: a ``LIVE_CHANNEL_UNWRITABLE`` warning on
+    stderr, and the run goes on without a broadcast."""
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
     project_path = Path(project).resolve()
@@ -215,58 +391,133 @@ def run_stream(
     if _inside(run_dir, channel_dir) or _inside(channel_dir, run_dir):
         raise LiveRunError("CHANNEL_IN_RUN", "the live channel is a sidecar: --out-dir and the channel must not "
                            "contain one another", out_dir=run_dir.as_posix(), channel=channel_dir.as_posix())
-    stream_id = stream_id if stream_id is not None else default_stream_id(project_path)
-    if not valid_stream_id(stream_id):
-        raise LiveRunError("STREAM_ID_INVALID", "--stream-id must match [a-z0-9][a-z0-9._-]{0,63}",
-                           stream_id=stream_id)
+    case = _alias(case, stream_id, "--case", "--stream-id")
+    case_title = _alias(case_title, project_name, "--case-title", "--project-name")
+    if case is not None and not valid_id(case):
+        raise LiveRunError("CASE_ID_INVALID", "--case must match [a-z0-9][a-z0-9._-]{0,63}", case=case)
+    for option, value in (("--version", version), ("--parent", parent)):
+        if (refusal := registry.version_id_error(option, value)) is not None:
+            raise refusal
+    if sum((parent is not None, parent_project is not None, bool(root))) > 1:
+        raise LiveRunError("USAGE", "give at most one of --parent, --parent-project and --root")
+    if parent_project is not None and not Path(parent_project).is_file():
+        missing = Path(parent_project).resolve().as_posix()
+        raise LiveRunError("PARENT_NOT_FOUND", f"--parent-project file not found: {missing}",
+                           parent_project=missing)
     label = clean_name(label, "--label")
     if agent is not None:
         agent = clean_name(agent, "--agent")
     elif (os.environ.get(AGENT_ENV) or "").strip():
         agent = fitted_name(os.environ[AGENT_ENV])
-    project_name = (clean_name(project_name, "--project-name") if project_name is not None
-                    else fitted_name(default_label(project_path)))
+    case_title = clean_name(case_title, "--case-title")
     require_engine()  # after the input checks, as the other commands do
     data = project_path.read_bytes()
     project_sha256 = hashlib.sha256(data).hexdigest()
-    budget, wavelengths = _project_facts(data)
-    changes = _changes(project_path, project_sha256)
+    lock = _run_dir_lock(run_dir)  # RUN_DIR_BUSY: refused before anything is written
+    copy: str | None = None
+    try:
+        budget, wavelengths = _project_facts(data)
+        changes = _changes(project_path, project_sha256)
+        case_id = case if case is not None else _undeclared_case(channel_dir, project_path, changes)
+        registration: Registration | None = None
+        try:
+            registration = registry.register(
+                channel_dir, case_id, project_path, data, version=version, parent=parent,
+                parent_project=parent_project, root=root, keep_current=keep_current, title=case_title,
+                default_title=fitted_name(default_label(project_path)), label=label, agent=agent, changes=changes)
+        except LiveRunError:
+            raise  # a refusal: nothing has started
+        except Exception as exc:  # noqa: BLE001 - a channel that cannot be written or locked never stops a run
+            _warn(stderr, "LIVE_CHANNEL_UNWRITABLE", f"{type(exc).__name__}: {exc}", channel=channel_dir.as_posix())
+        for warning in registration.warnings if registration is not None else ():
+            _warn(stderr, **warning)
+        # The Engine runs the registered bytes: a private copy beside the Project, removed when the Engine exits.
+        try:
+            copy = _private_copy(str(project), data)
+        except OSError as exc:
+            _warn(stderr, "LIVE_INPUT_UNPINNED", "the Project's folder takes no private copy, so the Engine reads the "
+                  "file as it is when it starts; an edit before then is detected after the run",
+                  project=project_path.as_posix(), reason=f"{type(exc).__name__}: {exc}")
+        pairs = _path_map(copy, str(project)) if copy is not None else []
+        engine_project = Path(copy).resolve() if copy is not None else project_path
+        return _run_engine(
+            project, out_dir, run_dir, channel_dir, case_id, registration, data, project_sha256, copy, pairs,
+            engine_project, budget=budget, wavelengths=wavelengths, changes=changes, label=label, agent=agent,
+            engine_args=engine_args, stdout=stdout, stderr=stderr)
+    finally:
+        if copy is not None:
+            with contextlib.suppress(OSError):
+                os.remove(copy)
+        _release(lock)
+
+
+def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel_dir: Path, case_id: str,
+                registration: Registration | None, data: bytes, project_sha256: str, copy: str | None,
+                pairs: list[tuple[bytes, bytes]], engine_project: Path, *, budget: Any, wavelengths: list[float],
+                changes: dict[str, Any] | None, label: str | None, agent: str | None, engine_args: Sequence[str],
+                stdout: IO[str], stderr: IO[str]) -> int:
+    """Start the Engine on ``copy`` (else the Project as given), feed the attempt and end it (``run_stream``)."""
+    project_path = Path(project).resolve()
     manifest = run_dir / "manifest.json"
     manifest_before = file_identity(manifest)
 
-    # The paths as given, so the summary the agent reads names them as `os-optics project run` would.
-    command = [sys.executable, "-m", "os_optics", "project", "run", str(project), "--out-dir", str(out_dir),
-               "--progress", "json", *engine_args]
+    # The paths as given, so the summary the agent reads names them as `os-optics project run` would (the copy's
+    # name is mapped back to the Project's).
+    command = [sys.executable, "-m", "os_optics", "project", "run", copy if copy is not None else str(project),
+               "--out-dir", str(out_dir), "--progress", "json", *engine_args]
     # POSIX: the child gets its own session so a terminal Ctrl-C reaches it once, through the handler below, not
     # twice (a second interrupt could cut the Engine's own cancellation short). Windows: the child stays in the
     # console group and receives Ctrl-C directly; the wrapper only waits.
     popen_extra: dict[str, Any] = {"start_new_session": True} if os.name != "nt" else {}
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **popen_extra)
-    writer = ChannelWriter(channel_dir, stream_id)
+    writer = AttemptWriter(channel_dir, case_id, registration.version_id if registration else None)
+    beater: _Beater | None = None
     returncode: int | None = None
     output = b""
     drain: threading.Thread | None = None
     previous: dict[int, Any] = {}
+    run_project_sha256: str | None = None
+    binding: str | None = None
     try:
-        writer.begin({
-            "label": label if label is not None else project_name,
-            "agent": agent,
-            "project_name": project_name,
-            "project": project_path.as_posix(),
-            "project_sha256": project_sha256,
-            "run_dir": run_dir.as_posix(),
-            "started_at": utc_now(),
-            "pid": proc.pid,
-            "compute_budget": budget,
-            "wavelengths_nm": wavelengths,
-            "changes": changes,
-            "engine_args": list(engine_args),
-        })
-        if writer.error is not None:
-            print(json.dumps({"warning": {"code": "LIVE_CHANNEL_UNWRITABLE", "message": writer.error,
-                                          "channel": channel_dir.as_posix()}}), file=stderr, flush=True)
+        if registration is not None:
+            started_at, started_t = registry._stamp()
+            _alive, token = process_state(os.getpid())
+            writer.begin({
+                "label": label,
+                "agent": agent,
+                "project": project_path.as_posix(),
+                "project_sha256": project_sha256,
+                "document_sha256": registration.document_sha256,
+                "engine_project": engine_project.as_posix(),  # what the Engine was given: the private copy
+                "run_dir": run_dir.as_posix(),
+                "started_at": started_at,
+                "started_t": started_t,
+                "pid": proc.pid,
+                "wrapper_pid": os.getpid(),
+                "host": socket.gethostname(),
+                "process_namespace": registry.process_namespace(),  # where wrapper_pid names this process
+                "process_started": token,
+                "compute_budget": budget,
+                "wavelengths_nm": wavelengths,
+                "changes": changes,
+                "engine_args": list(engine_args),
+            })
+            if writer.error is not None:
+                _warn(stderr, "LIVE_CHANNEL_UNWRITABLE", writer.error, channel=channel_dir.as_posix())
+            try:
+                print(json.dumps({"live": {
+                    "case": case_id, "version": registration.version_id, "number": registration.number,
+                    "parent": registration.parent, "parent_basis": registration.parent_basis,
+                    "attempt": writer.attempt, "created": registration.created,
+                    "registered_bases": registration.registered_bases,
+                    "channel": channel_dir.as_posix()}}), file=stderr, flush=True)
+            except (OSError, ValueError):
+                pass
+            if writer.attempt is not None:  # claimed: it beats even when its events file could not be opened
+                beater = _Beater(writer, registry.BEAT_S)
+                beater.start()
         assert proc.stderr is not None and proc.stdout is not None
-        drain = threading.Thread(target=_drain_stderr, args=(proc.stderr, writer, stderr),
+        drain = threading.Thread(target=_drain_stderr, args=(proc.stderr, writer, stderr, pairs),
                                  name="os-optics-kit-live-stderr", daemon=True)
         drain.start()
         if threading.current_thread() is threading.main_thread():
@@ -287,13 +538,27 @@ def run_stream(
                 returncode = proc.wait()
         if drain is not None:
             drain.join(timeout=5)
+        if beater is not None:
+            beater.stop()
+        if copy is not None:
+            with contextlib.suppress(OSError):
+                os.remove(copy)  # the Engine has exited (run_stream removes it too when the Engine never started)
         # The attempt's result is the manifest it moved into place; an attempt that stopped early leaves the run
-        # directory as it found it, and an earlier run there is not this attempt's result.
+        # directory as it found it, and an earlier run there is not this attempt's result. That run must also be
+        # of the registered bytes (the Engine's own copy in RUN/project.json): else it belongs to other content.
         manifest_after = file_identity(manifest)
+        run_manifest = manifest_after if manifest_after != manifest_before else None
+        if run_manifest is not None:
+            run_project_sha256, binding = _input_binding(run_dir, data, project_sha256)
         writer.end(exit_code=_exit_code(returncode), run_dir=run_dir.as_posix(),
-                   execution_outcome=_execution_outcome(output),
-                   run_manifest=manifest_after if manifest_after != manifest_before else None)
-    _write_bytes(stdout, output)
+                   execution_outcome=_execution_outcome(output), run_manifest=run_manifest,
+                   run_project_sha256=run_project_sha256, input_binding=binding)
+    if binding == "changed":
+        _warn(stderr, "LIVE_INPUT_CHANGED", "the run directory holds a run of other Project content than the version "
+              "this attempt registered (the file changed before the Engine read it, or another run wrote there); "
+              "that result is not the version's", case_id=case_id, version=registration.version_id if registration else None,
+              attempt=writer.attempt, project_sha256=project_sha256, run_project_sha256=run_project_sha256)
+    _write_bytes(stdout, _mapped(output, pairs))
     return _exit_code(returncode)
 
 
