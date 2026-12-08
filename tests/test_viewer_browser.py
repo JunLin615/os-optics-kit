@@ -1985,6 +1985,8 @@ def test_live_version_tree_opens_and_moves_with_the_keyboard(tmp_path):
     _live_run(channel, projects[0], tmp_path / "run-1", case="alpha", case_title="Alpha lens", agent="agent-a")
     _live_run(channel, projects[1], tmp_path / "run-2", case="alpha", agent="agent-a")
     _live_run(channel, projects[2], tmp_path / "run-3", case="alpha", parent="v1", agent="agent-b")
+    # results from before the page (a fresh one would be revealed on air first)
+    _age_channel_results(channel, 300.0)
     # v2 runs again (v3 stays current); a v1 attempt whose wrapper is gone is lost
     running = _LiveAttempt(channel, "alpha", projects[1], keep_current=True, agent="agent-a")
     lost = _LiveAttempt(channel, "alpha", projects[0], keep_current=True, beat=False, wrapper_pid=_dead_pid())
