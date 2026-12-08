@@ -63,6 +63,9 @@ resume with a changed plan therefore runs the compensated samples again (the nom
 leaves these settings as they are (a description, whether a nominal was given or read from the base Project) keeps
 them. An evaluation interrupted after its as-built run is run again on resume: the saved as-built run directory alone
 is not the evaluator's result.
+
+``SESSION_EVALUATOR`` (``run_compensated_session``, a tolerance study planned with ``--evaluator session``) makes
+the same three stages with ``evaluators.run_session``: no run directory, ``compensated:run_dir`` empty.
 """
 
 from __future__ import annotations
@@ -75,6 +78,8 @@ from .. import workflow_common as wc
 from . import evaluators, store
 
 EVALUATOR = "os_optics_kit.study.compensation:run_compensated"
+#: The same with every Engine evaluation made by ``evaluators.run_session`` (``--evaluator session``).
+SESSION_EVALUATOR = "os_optics_kit.study.compensation:run_compensated_session"
 PLAN_LABEL = "compensation_plan"
 STAGES = ("nominal", "as_built", "compensated")
 SOLVED, FAILED, NOT_EVALUATED = "SOLVED", "FAILED", "NOT_EVALUATED"
@@ -583,6 +588,15 @@ def run_compensated(request, sample_dir, limits=None, run=None):
 
 
 run_compensated.engine_runs = engine_runs  # type: ignore[attr-defined]
+
+
+def run_compensated_session(request, sample_dir, limits=None):
+    """``run_compensated`` with every evaluation (as-built, trials, compensated) made by ``evaluators.run_session``:
+    no run directory is written; the solve reads the same target values."""
+    return run_compensated(request, sample_dir, limits, run=evaluators.run_session)
+
+
+run_compensated_session.engine_runs = engine_runs  # type: ignore[attr-defined]
 
 
 # --------------------------------------------------------------------------------------------- aggregation

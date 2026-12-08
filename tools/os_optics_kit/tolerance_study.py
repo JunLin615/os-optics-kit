@@ -385,7 +385,7 @@ def zero_offset_check(rows, nominal_row, targets):
 # --------------------------------------------------------------------------------------------- study
 
 def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_tolerance, plots, report,
-          compensation=True):
+          compensation=True, evaluator="run_project", keep_runs=None):
     """Validate ``spec`` and draw its samples: ``(normalized, document, header, targets, drawn)``."""
     document, base_info = sa.resolve_base(spec, spec_dir=spec_dir, base=base, base_path=base_path, build=build)
     normalized = normalize_spec(spec, build=build, base=document, seed=seed, samples=samples,
@@ -406,6 +406,9 @@ def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_toleran
         comp_mod.check_documents(plan, document, _sample_documents(document, parameters, drawn, build), parameters)
         budget["runs_max"] = comp_mod.runs_max(plan, normalized["samples"])
         compensated["evaluator"] = comp_mod.EVALUATOR
+    if evaluator == "session":  # a session study records its evaluator (the compensated one with a plan)
+        compensated = opts.session_keys(evaluator, keep_runs, comp_mod.SESSION_EVALUATOR if plan is not None
+                                        else evaluators.SESSION_EVALUATOR)
     header = store.study_header(
         KIND, spec=spec,
         options={"seed": normalized["seed"], "samples": normalized["samples"],
@@ -434,12 +437,15 @@ def _sample_documents(document, parameters, drawn, build):
 
 def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spec_dir=None, overwrite=False,
                    seed=None, samples=None, zero_tolerance=False, resume=False, plots=True, report=True,
-                   outputs=None, compensation=True):
+                   outputs=None, compensation=True, evaluator="run_project", keep_runs=None):
     """Validate ``spec``, draw the samples and write the planned study: samples.csv and sampling.json, then s0000
-    nominal and one request per drawn sample, all before any run. Returns ``(study_dir, normalized, digest)``."""
+    nominal and one request per drawn sample, all before any run. ``evaluator`` / ``keep_runs``: the evaluator
+    mode and keep rule the study records (``sweep_parameters.plan_sweep``). Returns ``(study_dir, normalized,
+    digest)``."""
     normalized, document, header, targets, drawn = _draw(
         spec, base=base, build=build, base_path=base_path, spec_dir=spec_dir, seed=seed, samples=samples,
-        zero_tolerance=zero_tolerance, plots=plots, report=report, compensation=compensation)
+        zero_tolerance=zero_tolerance, plots=plots, report=report, compensation=compensation,
+        evaluator=evaluator or "run_project", keep_runs=keep_runs)
     parameters = normalized["parameters"]
     plan = normalized.get("compensation")
     sample_labels = {"role": "sample"} if plan is None else {
@@ -450,7 +456,7 @@ def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, sp
         requests.append(sa.offset_request(sample_id, document, parameters, offsets, build=build, targets=targets,
                                           labels=sample_labels, outputs=outputs))
     study_dir, resuming = sa.prepare_dir(study_dir, overwrite, resume)
-    store.plan_study(study_dir, header, requests, resume=resuming)
+    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project")
     digest = write_samples(study_dir, normalized, drawn)
     return study_dir, normalized, digest
 
@@ -477,7 +483,7 @@ def draw_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, sp
 def run_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spec_dir=None, overwrite=False,
                   seed=None, samples=None, zero_tolerance=False, draw_only=False, plots=True, report=True,
                   workers=1, scheduler=None, evaluator=None, limits=None, resume=False, plan_only=False, outputs=None,
-                  on_progress=None, compensation=True):
+                  on_progress=None, compensation=True, keep_runs=None):
     """Draw, save, run and analyse the tolerance samples of ``spec`` (module docstring); returns the summary.
 
     ``base`` / ``build`` as in sensitivity_analysis.run_sensitivity (``build(values)`` gets nominal + offset of
@@ -485,7 +491,9 @@ def run_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spe
     samples.csv, sampling.json) and stops (it does not take ``resume`` or ``plan_only``). Execution arguments as in ``sweep_parameters.run_sweep``.
     ``compensation``: False ignores the spec's ``compensation`` object (``study.compensation``); with one, the
     study records and uses the evaluator ``study.compensation.run_compensated`` (``EVALUATOR_MISMATCH`` for the
-    default ``run_project``, which would skip the compensation)."""
+    default ``run_project``, which would skip the compensation); with ``evaluator="session"`` it records and uses
+    ``study.compensation.run_compensated_session``. ``keep_runs``: as in ``sweep_parameters.run_sweep`` (best: the
+    nominal ``s0000``; a kept run is the as-built run)."""
     raw = spec.get("compensation") if compensation else None
     if (isinstance(raw, dict) and raw.get("enabled", True) is not False and evaluator is not None
             and evaluators.evaluator_name(evaluator) == evaluators.DEFAULT_EVALUATOR):
@@ -502,21 +510,25 @@ def run_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spe
                                    "--plan-only; give --plan-only alone to write the sample set and the plan")
         return draw_tolerance(spec, study_dir, base=base, build=build, base_path=base_path, spec_dir=spec_dir,
                               overwrite=overwrite, seed=seed, samples=samples, zero_tolerance=zero_tolerance)
+    mode, evaluator = opts.study_mode(evaluator, study_dir, resume)
+    keep_rule = opts.keep_rule(keep_runs, mode, study_dir, resume)
     study_dir, normalized, digest = plan_tolerance(
         spec, study_dir, base=base, build=build, base_path=base_path, spec_dir=spec_dir, overwrite=overwrite,
         seed=seed, samples=samples, zero_tolerance=zero_tolerance, resume=resume, plots=plots, report=report,
-        outputs=outputs, compensation=compensation)
-    if evaluator is None and normalized.get("compensation") is not None:
-        evaluator = comp_mod.EVALUATOR
+        outputs=outputs, compensation=compensation, evaluator=mode, keep_runs=keep_rule)
+    compensated = comp_mod.SESSION_EVALUATOR if mode == "session" else comp_mod.EVALUATOR
+    if normalized.get("compensation") is not None and (evaluator is None or mode == "session"):
+        evaluator = compensated
     if plan_only:
         planned = opts.planned_summary(study_dir, KIND, {"samples_csv_sha256": digest})
         if normalized.get("compensation") is not None:
-            planned["next"] = progress.run_command(study_dir, resume=False, evaluator=comp_mod.EVALUATOR)
-            planned["evaluator"] = comp_mod.EVALUATOR
+            planned["next"] = progress.run_command(study_dir, resume=False, evaluator=compensated)
+            planned["evaluator"] = compensated
             planned["runs_max"] = comp_mod.runs_max(normalized["compensation"], normalized["samples"])
         return planned
     return sa.execute(study_dir, KIND, aggregate=aggregate_tolerance, workers=workers, scheduler=scheduler,
-                      evaluator=evaluator, limits=limits, resume=resume, on_progress=on_progress)
+                      evaluator=evaluator, limits=limits, resume=resume, on_progress=on_progress,
+                      keep_runs=keep_rule)
 
 
 def aggregate_tolerance(study_dir, *, plots=None, report=None):
@@ -592,7 +604,8 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
     if plan is not None:
         summary["compensation"] = comp_mod.summarize(
             rows, plan, targets, units, nominal_row,
-            next_command=progress.run_command(study_dir, resume=True, evaluator=comp_mod.EVALUATOR))
+            next_command=progress.run_command(study_dir, resume=True,
+                                              evaluator=study.get("evaluator") or comp_mod.EVALUATOR))
     agg.write_summary(study_dir, summary)
     skipped = sa.matplotlib_missing() if plots else "plots disabled"
     if skipped is None:

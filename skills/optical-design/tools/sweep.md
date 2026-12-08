@@ -1,7 +1,7 @@
 ---
 name: sweep
 description: Run a bounded one- or two-parameter sweep of a Project from a JSON spec; every sample's Project and run are saved, counted by outcome, and ranked by an optional objective under constraints. Use it to explore a design parameter.
-version: 0.3.0
+version: 0.4.0
 command: os-optics-kit sweep
 requires: os-optics>=0.15,<0.16
 kind: tool
@@ -34,7 +34,8 @@ kind: tool
 Options: `--out STUDY_DIR` (new or empty), `--overwrite`.
 Execution (`tools/study.md`): `--workers N|auto` (worker processes, same results as one), `--resume`
 (continue a planned or interrupted study), `--plan-only` (then `os-optics-kit study run DIR`),
-`--time-limit-s`, `--max-memory-mib` (per evaluation), `--ray-data summary`.
+`--time-limit-s`, `--max-memory-mib` (per evaluation), `--ray-data summary`; `--evaluator session` and
+`--keep-runs` (`best`: the best sample's run): `tools/study/session.md`.
 
 ## Outputs
 
@@ -70,4 +71,5 @@ os-optics-kit sweep sweep.json --out study
 
 ## Version
 
+0.4.0 (unreleased): `--evaluator session`, `--keep-runs`.
 0.3.0 (os-optics-kit 0.4.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.

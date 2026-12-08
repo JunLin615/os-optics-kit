@@ -15,6 +15,15 @@ the peak memory of the record. Limits act at the Engine's checkpoints: the time 
 when the Engine reports progress (every phase change, and at most every 0.1 s inside a phase) and stop the run at the
 next checkpoint.
 
+``run_session`` (``--evaluator session``, opt-in) evaluates the request with the Engine's ``EvaluationSession``: one
+session per process (a worker process keeps its own for its lifetime, so catalogs, compiled elements and the Engine's
+products are reused across samples), asked for ``SESSION_OUTPUTS`` (the requirements of every declared target and the
+optical-solid check; the plan adds the beam trace, the plane readings, the ray paths and the model scope). It writes
+``project.json`` and no run directory. A target the scope cannot decide (``CAPABILITY_NOT_COMPUTED``) escalates the
+evaluation (``plane_bounds``, then ``complete``); invalid optical solids fall back to the default evaluator's refusal
+record; a refusal, a stop or an Engine exception gives the record the default evaluator gives. The record's
+``evaluation`` block states what was not computed; its ``identity.result_hash`` is the hash of that selective result.
+
 A caller may pass another evaluator to ``execute_study`` (a function, or ``"module:function"`` for worker
 processes), for example one that evaluates the request with a different tool. Its ``module:function`` name is its
 identity on resume; a function without one (a closure, a lambda, a ``functools.partial``, a bound method) has none,
@@ -24,6 +33,7 @@ so a resume runs its samples again.
 from __future__ import annotations
 
 import importlib
+import json
 from pathlib import Path
 import shutil
 import time
@@ -31,11 +41,27 @@ import time
 from .. import workflow_common as wc
 
 DEFAULT_EVALUATOR = "os_optics_kit.study.evaluators:run_project"
+SESSION_EVALUATOR = "os_optics_kit.study.evaluators:run_session"
+#: The compensated tolerance evaluators (``study.compensation``), by mode; named here so no import cycle is needed.
+COMPENSATED_EVALUATORS = {"run_project": "os_optics_kit.study.compensation:run_compensated",
+                          "session": "os_optics_kit.study.compensation:run_compensated_session"}
+#: The built-in evaluator modes (``--evaluator``) and their ``module:function``.
+EVALUATORS = {"run_project": DEFAULT_EVALUATOR, "session": SESSION_EVALUATOR}
+#: ``module:function`` of every built-in evaluator -> its mode.
+MODES = {DEFAULT_EVALUATOR: "run_project", SESSION_EVALUATOR: "session",
+         **{name: mode for mode, name in COMPENSATED_EVALUATORS.items()}}
+#: What a session sample asks the Engine for (the plan adds beam trace, plane readings, ray paths, model scope).
+SESSION_OUTPUTS = ("requirements", "solid_check")
+#: Added for a design that states a power rating: its exposure warnings decide the status.
+RATED_OUTPUTS = ("surface_exposures",)
+#: The escalation of a target the session scope cannot decide, in order.
+ESCALATION = (("plane_bounds",), ("complete",))
 #: Seconds between two progress reports of a monitored run (the granularity of the time limit inside a phase).
 PROGRESS_INTERVAL_S = 0.1
 MIB = 1024 * 1024
 
 _CANCEL = None  # an Event-like object set when the study is cancelled (installed by the scheduler)
+_SESSION = None  # this process's EvaluationSession (run_session; a worker process keeps one for its lifetime)
 
 
 def set_cancel_event(event):
@@ -80,18 +106,10 @@ def normalize_limits(limits):
     return out
 
 
-def run_project(request, sample_dir, limits=None):
-    """Run the request's Project once with the installed Engine and return the sample record."""
+def _monitor(limits, started, stop):
+    """The ``RunMonitor`` of one evaluation: the memory limit, and a stop when the time limit has passed or the study
+    was cancelled (``stop["code"]`` names which)."""
     from os_optics.run_monitor import RunMonitor
-
-    limits = normalize_limits(limits)
-    outputs = request["outputs"]
-    sample_dir = Path(sample_dir)
-    run_dir = sample_dir / "run"
-    if run_dir.exists():  # files of an interrupted or superseded evaluation of this sample
-        shutil.rmtree(run_dir, ignore_errors=True)
-    started = time.monotonic()
-    stop = {"code": None}
 
     def on_progress(_report):
         if monitor.cancelled:
@@ -106,14 +124,148 @@ def run_project(request, sample_dir, limits=None):
     monitor = RunMonitor(on_progress, interval_s=PROGRESS_INTERVAL_S,
                          max_memory_bytes=None if limits["max_memory_mib"] is None
                          else limits["max_memory_mib"] * MIB)
-    record = wc.run_sample(request["project"], sample_dir, targets=request["selected_targets"],
-                           write_run=outputs["run_directory"], monitor=monitor, ray_data=outputs["ray_data"])
+    return monitor
+
+
+def _settle_stop(record, stop):
+    """A run the caller stopped names why (``TIME_LIMIT``, ``STUDY_CANCELLED``; ``INTERRUPTED`` for Ctrl-C inside the
+    Engine, which also cancels the study)."""
     if (record.get("error") or {}).get("code") == "RUN_STOPPED":
         for problem in record["error"]["problems"]:
             if problem.get("code") == "CALLER":  # cancelled here: by the study, the time limit or Ctrl-C
                 problem["code"] = stop["code"] or "INTERRUPTED"
                 if stop["code"] is None:  # Ctrl-C inside the Engine run: it stops the whole study
                     request_cancel()
+
+
+def _clear_run(sample_dir):
+    run_dir = Path(sample_dir) / "run"
+    if run_dir.exists():  # files of an interrupted or superseded evaluation of this sample
+        shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def run_project(request, sample_dir, limits=None):
+    """Run the request's Project once with the installed Engine and return the sample record."""
+    limits = normalize_limits(limits)
+    outputs = request["outputs"]
+    sample_dir = Path(sample_dir)
+    _clear_run(sample_dir)
+    started = time.monotonic()
+    stop = {"code": None}
+    monitor = _monitor(limits, started, stop)
+    record = wc.run_sample(request["project"], sample_dir, targets=request["selected_targets"],
+                           write_run=outputs["run_directory"], monitor=monitor, ray_data=outputs["ray_data"])
+    _settle_stop(record, stop)
+    progress = monitor.summary()
+    record["timing"] = {"run_s": record["seconds"], "phase_seconds": progress["phase_seconds"]}
+    record["peak_memory_bytes"] = progress["peak_memory_bytes"]
+    return record
+
+
+# --------------------------------------------------------------------------------------------- session evaluator
+
+def worker_session():
+    """This process's ``os_optics.local.EvaluationSession`` (made at the first call, kept for the process's
+    lifetime: a worker process of a study reuses it for every sample it evaluates)."""
+    global _SESSION
+    if _SESSION is None:
+        from os_optics.local import EvaluationSession
+
+        _SESSION = EvaluationSession()
+    return _SESSION
+
+
+def reset_session():
+    """Drop this process's session (after an unexpected Engine exception or a memory-limit stop; tests): the next
+    evaluation starts a new one."""
+    global _SESSION
+    _SESSION = None
+
+
+def evaluator_mode(evaluator):
+    """``"run_project"`` or ``"session"`` of a built-in evaluator (given by mode, ``module:function`` or as the
+    function itself; the compensated ones included), None for any other evaluator."""
+    if evaluator is None:
+        return "run_project"
+    if isinstance(evaluator, str) and evaluator in EVALUATORS:
+        return evaluator
+    return MODES.get(evaluator_name(evaluator))
+
+
+def session_outputs(project):
+    """What a session sample of ``project`` (a ``ProjectDocumentV2``) asks the Engine for: ``SESSION_OUTPUTS``, and
+    ``RATED_OUTPUTS`` for a design that states a power rating."""
+    rated = any(getattr(part, "power_ratings", None) for part in project.components)
+    return SESSION_OUTPUTS + (RATED_OUTPUTS if rated else ())
+
+
+def run_session(request, sample_dir, limits=None):
+    """Evaluate the request's Project with this process's ``EvaluationSession`` (module docstring) and return the
+    sample record; no run directory is written."""
+    from os_optics.local import LocalRunError, load_project
+    from os_optics.run_control import RunStopped
+
+    limits = normalize_limits(limits)
+    selected = request["selected_targets"]
+    sample_dir = Path(sample_dir)
+    sample_dir.mkdir(parents=True, exist_ok=True)
+    _clear_run(sample_dir)
+    started = time.monotonic()
+    clock = time.perf_counter()
+    stop = {"code": None}
+    monitor = _monitor(limits, started, stop)
+    project_file = wc.write_json(sample_dir / "project.json", request["project"])
+    try:
+        project = load_project(json.loads(json.dumps(wc.json_safe(request["project"]))))
+    except LocalRunError as exc:
+        return _finish(wc.error_record("load", "PROJECT_REFUSED", wc._problems(exc), sample_dir=sample_dir,
+                                       project_file=project_file, seconds=time.perf_counter() - clock,
+                                       selected=selected), monitor, stop)
+    record = wc._empty_record(sample_dir, project_file, selected)
+    record["identity"]["project_hash"] = project.content_hash()
+    outputs = session_outputs(project)
+    extended = []
+    session = worker_session()
+    try:
+        evaluation = session.evaluate(project, outputs=outputs, monitor=monitor)
+        if evaluation.optical_solids is None or evaluation.optical_solids.valid:
+            for step in ESCALATION:
+                if not wc.capability_not_computed(evaluation):
+                    break
+                evaluation = evaluation.extend(step, monitor=monitor)
+                extended.extend(step)
+    except RunStopped as exc:
+        if exc.cause == "MEMORY_LIMIT":
+            reset_session()
+        problem = {"code": exc.cause, "message": exc.message, "phase": exc.phase}
+        record.update({"error": {"stage": "run", "code": "RUN_STOPPED", "problems": [problem]},
+                       "seconds": time.perf_counter() - clock})
+        return _finish(record, monitor, stop)
+    except LocalRunError as exc:
+        record.update({"error": {"stage": "run", "code": "RUN_REFUSED", "problems": wc._problems(exc)},
+                       "seconds": time.perf_counter() - clock})
+        return _finish(record, monitor, stop)
+    except Exception as exc:  # noqa: BLE001 - an unexpected Engine failure is a recorded ERROR sample, not a crash
+        reset_session()
+        record.update({"error": {"stage": "run", "code": "ENGINE_EXCEPTION", "problems": wc._problems(exc)},
+                       "seconds": time.perf_counter() - clock})
+        return _finish(record, monitor, stop)
+    if evaluation.optical_solids is not None and not evaluation.optical_solids.valid:
+        # the record, and so the complete run, is refused for invalid optical solids: give the default evaluator's
+        # refusal record (it refuses while lowering, before any trace)
+        record = wc.run_sample(request["project"], sample_dir, targets=selected, write_run=False, monitor=monitor)
+        record["evaluation"] = {"evaluator": "session", "outputs": list(outputs), "extended": [], "complete": False,
+                                "not_computed": [], "fallback": "run_optical_project",
+                                "reason": "OPTICAL_SOLIDS_INVALID"}
+        record["seconds"] = time.perf_counter() - clock
+        return _finish(record, monitor, stop)
+    record.update(wc.sample_from_evaluation(evaluation, selected, outputs=outputs, extended=extended))
+    record["seconds"] = time.perf_counter() - clock
+    return _finish(record, monitor, stop)
+
+
+def _finish(record, monitor, stop):
+    _settle_stop(record, stop)
     progress = monitor.summary()
     record["timing"] = {"run_s": record["seconds"], "phase_seconds": progress["phase_seconds"]}
     record["peak_memory_bytes"] = progress["peak_memory_bytes"]

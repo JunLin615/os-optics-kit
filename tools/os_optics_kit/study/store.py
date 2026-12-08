@@ -253,16 +253,35 @@ def read_request(study_dir, sample_id):
 
 # --------------------------------------------------------------------------------------------- identity
 
-def study_identity(entries, engine, catalog):
-    """``identity`` block of ``study.json`` from the plan, ``wc.engine_identity()`` and ``wc.catalog_identity()``."""
-    return {"plan_hash": plan_hash(entries),
-            "engine": {"version": engine.get("engine_version"), "build_id": engine.get("engine_build_id")},
-            "catalog": {"version": catalog.get("catalog_version"), "sha256": catalog.get("sha256")},
-            "kit_version": __version__}
+def study_identity(entries, engine, catalog, evaluator="run_project"):
+    """``identity`` block of ``study.json`` from the plan, ``wc.engine_identity()`` and ``wc.catalog_identity()``;
+    ``evaluator``: the evaluator mode (``run_project`` or ``session``), recorded as ``"evaluator": "session"`` only for
+    the session evaluator (a ``run_project`` study's identity, and a study planned before the key existed, have none:
+    they read as ``run_project``)."""
+    identity = {"plan_hash": plan_hash(entries),
+                "engine": {"version": engine.get("engine_version"), "build_id": engine.get("engine_build_id")},
+                "catalog": {"version": catalog.get("catalog_version"), "sha256": catalog.get("sha256")},
+                "kit_version": __version__}
+    if evaluator == "session":
+        identity["evaluator"] = "session"
+    return identity
 
 
-def identity_differences(saved, current, *, plan=True):
-    """Names of the identity fields that differ (``plan_hash``, ``engine.build_id``, ``catalog.version``, ...)."""
+def identity_evaluator(identity):
+    """The evaluator mode a study identity records: ``session``, else ``run_project``."""
+    return (identity or {}).get("evaluator") or "run_project"
+
+
+def recorded_mode(study_dir):
+    """The evaluator mode of the planned study in ``study_dir`` (None when it holds none)."""
+    if not has_study(study_dir):
+        return None
+    return identity_evaluator(read_study(study_dir)["identity"])
+
+
+def identity_differences(saved, current, *, plan=True, evaluator=None):
+    """Names of the identity fields that differ (``plan_hash``, ``engine.build_id``, ``catalog.version``, ...);
+    ``evaluator``: the evaluator mode of the execution or plan, compared with the saved one (``evaluator``)."""
     saved, current = saved or {}, current or {}
     fields = []
     if plan and saved.get("plan_hash") != current.get("plan_hash"):
@@ -271,6 +290,8 @@ def identity_differences(saved, current, *, plan=True):
         for key in keys:
             if (saved.get(group) or {}).get(key) != (current.get(group) or {}).get(key):
                 fields.append(f"{group}.{key}")
+    if evaluator is not None and identity_evaluator(saved) != evaluator:
+        fields.append("evaluator")
     return fields
 
 
@@ -279,16 +300,29 @@ REPLAN_HINT = ("plan it again with its planning command and --overwrite (sweep, 
                "study candidates)")
 
 
-def require_same_identity(saved, current, *, plan=True, study_dir=None, resuming=True):
-    """Refuse a run or a resume (``STUDY_IDENTITY_CHANGED``) when the saved identity differs from the current one."""
-    fields = identity_differences(saved, current, plan=plan)
-    if fields:
-        what = "resumed" if resuming else "run as planned"
+def require_same_identity(saved, current, *, plan=True, study_dir=None, resuming=True, evaluator=None):
+    """Refuse a run or a resume (``STUDY_IDENTITY_CHANGED``) when the saved identity differs from the current one;
+    ``evaluator``: the evaluator mode asked for, refused when the study was evaluated with the other one (details
+    ``saved_evaluator`` and ``given_evaluator``)."""
+    fields = identity_differences(saved, current, plan=plan, evaluator=evaluator)
+    if not fields:
+        return
+    what = "resumed" if resuming else "run as planned"
+    folder = None if study_dir is None else Path(study_dir).as_posix()
+    if "evaluator" in fields:
+        saved_mode = identity_evaluator(saved)
+        others = [field for field in fields if field != "evaluator"]
+        also = f" ({', '.join(others)} of study.json differ too)" if others else ""
         raise wc.WorkflowError(
-            "STUDY_IDENTITY_CHANGED", f"the study cannot be {what}: {', '.join(fields)} of study.json differ from "
-            f"the plan and the installed Engine and catalog; {REPLAN_HINT} to start it with the installed Engine "
-            "and catalog", changed=fields, saved=saved, current=current,
-            study_dir=None if study_dir is None else Path(study_dir).as_posix())
+            "STUDY_IDENTITY_CHANGED", f"this study was evaluated with the {saved_mode} evaluator and cannot be "
+            f"{what} with {evaluator}: their sample records are not interchangeable (a session record holds the "
+            f"selective evaluation and leaves out what it did not compute){also}. Resume with --evaluator "
+            f"{saved_mode}, or plan it again with --overwrite", changed=fields, saved=saved, current=current,
+            saved_evaluator=saved_mode, given_evaluator=evaluator, study_dir=folder)
+    raise wc.WorkflowError(
+        "STUDY_IDENTITY_CHANGED", f"the study cannot be {what}: {', '.join(fields)} of study.json differ from "
+        f"the plan and the installed Engine and catalog; {REPLAN_HINT} to start it with the installed Engine "
+        "and catalog", changed=fields, saved=saved, current=current, study_dir=folder)
 
 
 def read_study(study_dir):
@@ -351,7 +385,7 @@ def prepare_study_dir(study_dir, *, overwrite=False, resume=False, files=(), dir
     return study_dir, False
 
 
-def plan_study(study_dir, header, requests, *, resume=False):
+def plan_study(study_dir, header, requests, *, resume=False, evaluator="run_project"):
     """Write a planned study: ``study.json`` (``header`` + schema, identity, execution), requests and plan.
 
     ``header``: the planning tool's own ``study.json`` keys; it must hold ``engine`` (``wc.engine_identity()``) and
@@ -359,10 +393,12 @@ def plan_study(study_dir, header, requests, *, resume=False):
     saved Engine build and catalog release must equal the current ones (``STUDY_IDENTITY_CHANGED`` otherwise) and
     the saved ``kind`` must equal the header's; the plan is replaced, and samples whose request is unchanged are
     reused by the next execution. Refused (``STUDY_RUNNING``) while an execution runs: it holds the study's
-    ownership while it writes. Returns ``(study, entries)``."""
+    ownership while it writes. ``evaluator``: the evaluator mode (``run_project`` or ``session``) the identity
+    records; a resume refuses the other one. Returns ``(study, entries)``."""
     study_dir = Path(study_dir)
     entries = [plan_entry(validate_request(request)) for request in requests]
-    identity = study_identity(entries, header.get("engine") or {}, header.get("installed_catalog") or {})
+    identity = study_identity(entries, header.get("engine") or {}, header.get("installed_catalog") or {},
+                              evaluator=evaluator)
     study_dir.mkdir(parents=True, exist_ok=True)
     with owned(study_dir):
         previous = None
@@ -372,7 +408,8 @@ def plan_study(study_dir, header, requests, *, resume=False):
                 raise wc.WorkflowError("STUDY_KIND_CHANGED", f"{study_dir.as_posix()} holds a study of kind "
                                        f"{previous.get('kind')!r}, not {header.get('kind')!r}; choose another "
                                        "directory or --overwrite", study_dir=study_dir.as_posix())
-            require_same_identity(previous["identity"], identity, plan=False, study_dir=study_dir)
+            require_same_identity(previous["identity"], identity, plan=False, study_dir=study_dir,
+                                  evaluator=evaluator)
         study = {**header, "schema": STUDY_SCHEMA, "schema_version": STUDY_SCHEMA_VERSION, "identity": identity,
                  "execution": {"state": "PLANNED"}}
         if previous is not None:

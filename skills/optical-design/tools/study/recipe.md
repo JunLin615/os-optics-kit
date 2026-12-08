@@ -11,8 +11,8 @@ os-optics-kit --help
 os-optics-kit skills list
 ```
 
-Select the targets the task needs (`targets` in the spec, `--targets` for candidates). Every run computes
-the full result; selecting targets decides the outcome class, not the work done.
+Select the targets the task needs (spec `targets`, `--targets` for candidates). A default run
+computes everything, `--evaluator session` what targets need (`tools/study/session.md`).
 
 ## 2. Time a pilot
 

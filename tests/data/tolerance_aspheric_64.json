@@ -1,0 +1,96 @@
+{
+ "description": "64-sample tolerance of the aspheric-lens case (cases/aspheric-lens/project.json as --base) with its nine spot targets: axial position and decenter of the lens assembly AS. Evidence for kit #133: scripts/check_session_parity.py --aspheric-tolerance runs it with --evaluator session.",
+ "targets": [
+  "spot_rms_f0deg_486.133nm",
+  "spot_rms_f0deg_587.562nm",
+  "spot_rms_f0deg_656.273nm",
+  "spot_rms_f12.5deg_486.133nm",
+  "spot_rms_f12.5deg_587.562nm",
+  "spot_rms_f12.5deg_656.273nm",
+  "spot_rms_f25deg_486.133nm",
+  "spot_rms_f25deg_587.562nm",
+  "spot_rms_f25deg_656.273nm"
+ ],
+ "samples": 64,
+ "seed": 20261208,
+ "parameters": [
+  {
+   "name": "AS_axial",
+   "unit": "mm",
+   "nominal": 0,
+   "distribution": {
+    "kind": "uniform",
+    "low": -0.05,
+    "high": 0.05
+   },
+   "ops": [
+    {
+     "op": "transform",
+     "selector": {
+      "ids": [
+       "AS"
+      ]
+     },
+     "frame": "design",
+     "translation_mm": [
+      "$value",
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "AS_decenter_y",
+   "unit": "mm",
+   "nominal": 0,
+   "distribution": {
+    "kind": "normal",
+    "sigma": 0.02,
+    "truncate_sigma": 3
+   },
+   "ops": [
+    {
+     "op": "transform",
+     "selector": {
+      "ids": [
+       "AS"
+      ]
+     },
+     "frame": "design",
+     "translation_mm": [
+      0,
+      "$value",
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "AS_decenter_z",
+   "unit": "mm",
+   "nominal": 0,
+   "distribution": {
+    "kind": "normal",
+    "sigma": 0.02,
+    "truncate_sigma": 3
+   },
+   "ops": [
+    {
+     "op": "transform",
+     "selector": {
+      "ids": [
+       "AS"
+      ]
+     },
+     "frame": "design",
+     "translation_mm": [
+      0,
+      0,
+      "$value"
+     ]
+    }
+   ]
+  }
+ ]
+}

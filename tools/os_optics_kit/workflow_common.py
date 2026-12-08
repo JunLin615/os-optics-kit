@@ -747,6 +747,99 @@ def read_saved_run(run_dir, selected=None, *, require_integrity=False):
     return summary, fields
 
 
+#: The issue code of a target the evaluation's scope could not decide (a capability it did not compute would).
+CAPABILITY_NOT_COMPUTED = "CAPABILITY_NOT_COMPUTED"
+
+
+def capability_not_computed(evaluation):
+    """Ids of the targets of an ``EvaluationSession`` ``Evaluation`` that carry ``CAPABILITY_NOT_COMPUTED``: a
+    capability outside the evaluation's scope would decide them."""
+    return [target.target_id for target in evaluation.result.targets
+            if CAPABILITY_NOT_COMPUTED in (target.issue_codes or ())]
+
+
+def sample_from_evaluation(evaluation, selected=None, *, outputs=(), extended=()):
+    """Outcome fields of a sample record from an ``EvaluationSession`` ``Evaluation`` (no run directory), built as
+    ``sample_from_summary`` builds them from a run: ``summarize_results(evaluation.results(),
+    status=evaluation.status)``, then ``sample_from_summary``; ``identity`` from ``Evaluation.identity``
+    (``input_hash`` is its ``engine_input_hash``; ``result_hash`` is the hash of this evaluation's result, not of a
+    complete run); and the record's ``evaluation`` block: ``evaluator`` ``session``, the ``outputs`` asked for, the
+    capabilities it was ``extended`` with, whether it is ``complete`` and the capabilities it did ``not_computed``."""
+    summary = summarize_results(evaluation.results(), status=evaluation.status)
+    fields = sample_from_summary(summary, selected)
+    ident = evaluation.identity
+    fields["identity"] = {"engine_version": ident.get("engine_version"), "engine_build_id": ident.get("engine_build_id"),
+                          "catalog_version": ident.get("catalog_version"), "project_hash": ident.get("project_hash"),
+                          "input_hash": ident.get("engine_input_hash"), "result_hash": ident.get("result_hash")}
+    fields["evaluation"] = {"evaluator": "session", "outputs": list(outputs), "extended": list(extended),
+                            "complete": bool(evaluation.complete),
+                            "not_computed": [item["capability"] for item in evaluation.not_computed()]}
+    return fields
+
+
+#: Record fields two evaluators of one request must agree on (``evaluator_differences``).
+COMPARED_FIELDS = ("outcome", "status", "in_model_scope", "requirements", "model_scope_issues", "out_of_model_issues",
+                   "warnings")
+COMPARED_TARGET_KEYS = ("value", "unit", "status", "assessment", "quantity_state", "applicability_issue_codes",
+                        "issue_codes")
+COMPARED_IDENTITY = ("project_hash", "input_hash", "engine_build_id", "catalog_version")
+
+
+def _compared_budgets(record, not_computed):
+    """The budgets a record's evaluation exhausted, without those only a capability in ``not_computed`` exhausted."""
+    budgets = ((record.get("execution") or {}).get("budgets") or {})
+    by_phase = budgets.get("exhausted_by_phase") or {}
+    out = set()
+    for budget in budgets.get("exhausted") or []:
+        phases = [phase for phase, names in by_phase.items() if budget in (names or [])]
+        if not phases or any(phase not in not_computed for phase in phases):
+            out.add(budget)
+    return sorted(out)
+
+
+def evaluator_differences(a, b, *, not_computed=()):
+    """Field paths in which two records of the same request, made by two evaluators, differ (empty: they agree).
+
+    Compared (equality, no tolerance): ``outcome``, ``status``, ``in_model_scope``, ``requirements``,
+    ``model_scope_issues``, ``out_of_model_issues``, ``warnings``, the error code, ``execution.outcome``, the
+    exhausted budgets, per target ``value``, ``unit``, ``status``, ``assessment``, ``quantity_state``,
+    ``applicability_issue_codes`` and ``issue_codes``, and the identity's ``project_hash``, ``input_hash``,
+    ``engine_build_id`` and ``catalog_version``. Not compared, because they depend on the evaluator: the result
+    hash, run directory, timing, the issues that are not warnings, the targets' plane power facts
+    (``observation_power_state``, ``power_complete``, ``power_upper_bound_W``) and ``execution.budgets`` beyond
+    the exhausted names; ``not_computed``: capabilities one of the two did not compute, so a budget only they
+    exhausted is not compared either."""
+    diffs = []
+    for key in COMPARED_FIELDS:
+        if a.get(key) != b.get(key):
+            diffs.append(key)
+    if (a.get("error") or {}).get("code") != (b.get("error") or {}).get("code"):
+        diffs.append("error.code")
+    if (a.get("execution") or {}).get("outcome") != (b.get("execution") or {}).get("outcome"):
+        diffs.append("execution.outcome")
+    skipped = set(not_computed or ())
+    if _compared_budgets(a, skipped) != _compared_budgets(b, skipped):
+        diffs.append("execution.budgets.exhausted")
+    targets_a = {t.get("id"): t for t in a.get("targets") or []}
+    targets_b = {t.get("id"): t for t in b.get("targets") or []}
+    if list(targets_a) != list(targets_b):
+        diffs.append("targets")
+    for ident in targets_a:
+        if ident not in targets_b:
+            continue
+        for key in COMPARED_TARGET_KEYS:
+            left, right = targets_a[ident].get(key), targets_b[ident].get(key)
+            if key == "issue_codes":
+                left, right = list(left or []), list(right or [])
+            if left != right:
+                diffs.append(f"targets.{ident}.{key}")
+    identity_a, identity_b = a.get("identity") or {}, b.get("identity") or {}
+    for key in COMPARED_IDENTITY:
+        if identity_a.get(key) != identity_b.get(key):
+            diffs.append(f"identity.{key}")
+    return diffs
+
+
 # --------------------------------------------------------------------------------------------- freshness
 
 def freshness(project, run_dir, *, verify=True):

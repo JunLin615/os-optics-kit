@@ -83,20 +83,26 @@ def error_document(exc):
     return dependency_error(exc) or {"code": getattr(exc, "code", None) or type(exc).__name__, "message": str(exc)}
 
 
-def summarize_results(results, *, artifacts=None, details=False):
+def summarize_results(results, *, artifacts=None, details=False, status=None):
     """Return JSON-safe results using the public RunResults API; never simulate.
 
     All targets and diagnostics are retained. Only the power overview is reduced;
     complete power entries and rays remain in the supplied artifact files. ``integrity``
     (``checked``, ``consistent``, ``problems``) states whether the run's files match their recorded hashes; a run
     that does not verify is summarized as stored, with that record.
+
+    ``status``: the status to use when the results record no validation status (an in-memory selective evaluation,
+    ``EvaluationSession``: pass ``Evaluation.status``); a run directory always records one, and it wins. A power
+    budget the results did not compute (``ResultsError`` ``NOT_COMPUTED``) is reported as
+    ``{"available": false, "not_computed": true}``.
     """
     description = results.describe()
     integrity = description["integrity"]
     statuses = description["status"]
+    given = status
     status = statuses.get("validation_status")
     if status is None:
-        status = statuses["engine_status"]
+        status = given if given is not None else statuses["engine_status"]
     if status not in EXIT_CODES:
         raise ValueError(f"Unsupported result status: {status}")
     compact = results.targets()
@@ -115,7 +121,14 @@ def summarize_results(results, *, artifacts=None, details=False):
 
     execution = (compact.get("outcome") or {}).get("execution") or {}
     requirement_outcome = settle(status, execution, compact["model_scope_issues"], targets)
-    power = results.power_budget()
+    from os_optics.results import ResultsError
+
+    try:
+        power = results.power_budget()
+    except ResultsError as exc:  # only a part the results did not compute is tolerated
+        if getattr(exc, "code", None) != "NOT_COMPUTED":
+            raise
+        power = {"available": False, "not_computed": True}
     summary = {
         "status": status,
         "outcome": compact["outcome"],
@@ -127,7 +140,7 @@ def summarize_results(results, *, artifacts=None, details=False):
         "validation_status": statuses.get("validation_status"),
         "targets": targets,
         "power_budget": {key: power[key] for key in (
-            "available", "total_input_W", "total_sinks", "residual_W", "tolerance_W", "conserved"
+            "available", "not_computed", "total_input_W", "total_sinks", "residual_W", "tolerance_W", "conserved"
         ) if key in power},
         "issues": [issue.model_dump(mode="json") for issue in results.result.issues],
         "model_scope_issues": statuses.get("model_scope_issues", []),

@@ -8,7 +8,7 @@
 | 步骤 | 写出 | 命令 |
 | --- | --- | --- |
 | 规划 | `study.json`、`plan.jsonl`、`requests/<id>.json`（运行前写好每个样本的 Project） | `sweep` / `sensitivity` / `tolerance` 加 `--plan-only`，`study candidates ... --plan-only` |
-| 执行 | `samples/<id>/{project.json, run/, sample.json}`、`journal.jsonl` | `study run STUDY [--workers N]` |
+| 执行 | `samples/<id>/{project.json, run/, sample.json}`、`journal.jsonl`（`--evaluator session` 时没有 `run/`，见下文） | `study run STUDY [--workers N]` |
 | 汇总 | `table.csv`、`summary.json`（以及工具自己的分析、图和报告） | `study aggregate STUDY` |
 | 展示 | 结果图、报告、比较和演示材料 | `plot`、`report`、`compare`、`present` |
 
@@ -114,7 +114,8 @@ os-optics-kit study run refocus-plan --evaluator os_optics_kit.study.compensatio
 
 求解在评估器 `os_optics_kit.study.compensation:run_compensated` 中进行，`study.json` 记录了它。`--plan-only` 给出的
 `next` 命令包含它；用 `study run` 运行或续跑该研究时，请以 `--evaluator` 传入它。`tolerance SPEC --resume` 会使用
-它。未经它执行的样本报告为 `NOT_EVALUATED`（`COMPENSATION_NOT_RUN`）。规格的键、求解器、检查和运行次数见
+它。使用 `--evaluator session` 时，求解在 `os_optics_kit.study.compensation:run_compensated_session` 中进行，它用[会话评估器](#会话评估器与保留的运行)评估每个装配后、求解过程中和补偿后的 Project。未经两者之一执行的样本报告为
+`NOT_EVALUATED`（`COMPENSATION_NOT_RUN`）。规格的键、求解器、检查和运行次数见
 `os-optics-kit skills show tolerance compensation.md`。
 
 ## 候选设计与外部搜索代码
@@ -160,6 +161,70 @@ if __name__ == "__main__":
 [评估适配器](evaluation-adapter.md)（`os_optics_kit.study.evaluation_adapter`）把一个 Project 变成以具名、有界的
 变量为自变量的函数，返回目标与约束的定长残差向量，以及其背后的每个数值、裕量和原因。只把相互独立的批次交给
 执行器。
+
+## 会话评估器与保留的运行
+
+默认情况下，每个样本是一次完整的引擎运行（`run_optical_project`），写入 `samples/<id>/run`：即评估器
+`run_project`。在 `sweep`、`sensitivity`、`tolerance` 和 `study candidates` 上加 `--evaluator session`（与
+`--plan-only` 同用时，`study run` 随后沿用它），则改为每个工作进程使用一个引擎 `EvaluationSession` 评估样本，
+并且只向它请求需求结论所需的内容：
+
+```bash
+os-optics-kit sweep sweep.json --base project.json --out study --evaluator session
+os-optics-kit sweep sweep.json --base project.json --out study --evaluator session --keep-runs best
+os-optics project verify study/samples/s0002/run      # 最佳样本保留的运行
+```
+
+- **计算什么。** 输出 `requirements` 和 `solid_check`（设计声明了功率额定值时再加 `surface_exposures`）：各目标的
+  数值与评定、模型适用范围以及光学实体检查。引擎报告为 `CAPABILITY_NOT_COMPUTED` 的目标会让同一次评估先扩展
+  `plane_bounds`，再扩展为全部计算（`complete`）；记录在 `evaluation.extended` 中列出这些扩展。其余能力都不计算：
+  记录的 `evaluation.not_computed` 列出它们（通常为 `power_ledger`、`untraced_light`、`plane_bounds`、
+  `beam_pairs`、`record`、`view`），`summary.json` 中的 `evaluation` 块给出其并集及其含义。会话样本没有 `run/`
+  目录、光线数据、单次运行的图，也不能 `project verify`。
+- **同样的记录。** 记录与运行的记录经由同一摘要构建（`summarize_results`，再 `sample_from_summary`），其 Project、
+  输入和引擎构建哈希取自评估的标识，因此与运行的相同。它的 `result_hash` 是选择性结果的哈希，而不是完整运行的
+  哈希。表格列 `result_hash`、`run_dir`、`seconds` 和 `execution`（及其 `compensated:*` 形式）取决于评估器；
+  其他各列、结果计数和分析都相同。目标的平面功率上界 `power_upper_bound_W`（在记录和 `summary.json` 中）在
+  `session` 下为 null，除非计算了 `plane_bounds`。`python scripts/check_session_parity.py --out DIR` 对案例库中
+  每个基于需求的研究规格按精确相等检查这一点，`--aspheric-tolerance` 运行 `tests/data/tolerance_aspheric_64.json`。
+- **安全回退。** 光学实体无效的设计（例如透镜重叠）按 `run_project` 的方式评估，但不写出运行：记录是同样的
+  `RUN_REFUSED` 拒绝，其 `evaluation.fallback` 为 `run_optical_project`。被拒绝的 Project、因时间或内存限制而
+  停止以及 Ctrl-C，得到与 `run_project` 相同的形式（`PROJECT_REFUSED`、`RUN_STOPPED`、退出码 130）。意外的
+  引擎异常记录为 `ENGINE_EXCEPTION`，该工作进程随后新建会话；因内存限制停止时也如此。
+- **每个研究一种评估器。** 评估器模式是研究标识的一部分。未给出 `--evaluator` 时，`study run` 和带 `--resume`
+  的规划命令使用记录的模式，并拒绝另一种（`STUDY_IDENTITY_CHANGED`，附 `saved_evaluator` 和
+  `given_evaluator`）：两者的记录不可互换。要更换，请用 `--overwrite` 重新规划。`run_project` 研究的文件不变。
+
+`--keep-runs none|failed|best|all` 在会话研究执行之后，用 `run_project` 为选中的样本生成完整且经过校验的运行，
+在命令自身的进程中逐个进行：`none`（默认）不保留；`failed` 选结果为 `FAIL`、`OUT_OF_MODEL` 或 `UNKNOWN` 的样本；
+`best` 选扫描的最佳样本，或灵敏度、公差研究的标称样本 `s0000`（候选研究没有最佳样本，拒绝该规则）；`all` 选
+每个已完成的样本。每个保留的运行都按 `os-optics project verify` 的方式读回，并与会话记录比较：记录保留自己的
+数值，并增加 `run_dir` 和 `kept_run`（`result_hash`、`verified`、`agrees`、前若干条 `differences`、`seconds`；
+运行被拒绝或停止时为 `state` `FAILED` 及其 `error`）。`study.json` 的 `kept_runs` 统计它们（`agree`、
+`disagree`、`failed`）。续跑时会重新检查保留的运行：不再通过校验或不是记录所指的运行会重新生成（日志中为
+`kept_run_replaced`），通过的保留（`kept_run_reused`），更窄的规则会删除不再选中的运行。`run_project` 自己
+写出每个运行：它只接受 `--keep-runs all`（否则为 `BAD_ARGUMENT`）。
+
+在一台共享的 Linux 服务器上测量（16 个逻辑 CPU，同时运行着其他任务：给出 1 分钟平均负载），os-optics 0.15.0，
+目录发布版 2026-10-28.1。扩束器扫描（12 个样本，`cases/beam-expander/studies/beam_expander_l2_sweep.json`，
+基于交换 L2 后的设计，`--workers 1`）用两种评估器交替各运行 `sweep` 命令五轮；数值为中位数：
+
+| 评估器 | 命令总时间 s | 执行 s | `timing.run_s` 中位数 | 研究目录 | 负载 |
+| --- | --- | --- | --- | --- | --- |
+| `run_project` | 6.92 | 3.14 | 0.255 s | 7.3 MB | 19-37 |
+| `session` | 5.10 | 1.42 | 0.108 s | 0.18 MB | 19-37 |
+
+会话评估每个样本快 2.4 倍，执行步骤快 2.2 倍；命令总时间还包括启动 Python、导入引擎、检查目录和汇总，快
+1.4 倍。`python scripts/check_session_parity.py` 运行一次（负载 20-34；公差规格取 8 个样本）的执行时间从快
+1.2 倍（`tolerance_expander_refocus.json`，7.3 s 对 8.9 s）到快 5.5 倍（`sensitivity_imaging.json`，3.5 s 对
+19.5 s）不等，13 个规格的结果全部相同。
+非球面公差研究 `tests/data/tolerance_aspheric_64.json`（64 个样本加标称样本，九个光斑目标）用 `session` 运行，
+一个工作进程执行 281 s，四个工作进程 142 s，所有目标值均为精确值；当时机器繁忙（负载 31-65，单进程命令只得到
+46 % 的 CPU），因此这些不是空闲机器上的时间。该透镜的一次完整 `run_project` 运行耗时 364 s（负载 8-19），其中
+361 s 用于未追迹光分析。
+
+节省的是完整运行中需求不读取的部分（在这些设计上是未追迹光分析、功率账目和运行文件），因此取决于设计：请用两种
+评估器各测一次试验。保留一个运行的代价是一次完整运行。
 
 ## 何时值得并行
 
