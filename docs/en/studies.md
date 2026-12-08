@@ -8,7 +8,7 @@ The kit runs them in four steps that each read and write one study directory:
 | Step | Writes | Command |
 | --- | --- | --- |
 | Plan | `study.json`, `plan.jsonl`, `requests/<id>.json` (every sample's Project, before any run) | `sweep` / `sensitivity` / `tolerance` with `--plan-only`, `study candidates ... --plan-only` |
-| Execute | `samples/<id>/{project.json, run/, sample.json}`, `journal.jsonl` | `study run STUDY [--workers N]` |
+| Execute | `samples/<id>/{project.json, run/, sample.json}`, `journal.jsonl` (no `run/` with `--evaluator session`, below) | `study run STUDY [--workers N]` |
 | Aggregate | `table.csv`, `summary.json` (and the tool's own analysis, plots, report) | `study aggregate STUDY` |
 | Present | figures, reports, comparisons, presentation material | `plot`, `report`, `compare`, `present` |
 
@@ -128,7 +128,10 @@ offset 0 and at both bounds; a spec that fails is refused (`SPEC_INVALID`, `NOMI
 
 The solves run in the evaluator `os_optics_kit.study.compensation:run_compensated`, which `study.json` records. The
 `next` command that `--plan-only` prints names it; pass it as `--evaluator` when you run or resume the study with
-`study run`. `tolerance SPEC --resume` uses it. A sample executed without it is reported `NOT_EVALUATED`
+`study run`. `tolerance SPEC --resume` uses it. With `--evaluator session` the solves run in
+`os_optics_kit.study.compensation:run_compensated_session`, which evaluates every as-built, solver and
+compensated Project with the [session evaluator](#session-evaluator-and-kept-runs). A sample executed without
+either is reported `NOT_EVALUATED`
 (`COMPENSATION_NOT_RUN`). The spec keys, the solver, the checks and the number of runs:
 `os-optics-kit skills show tolerance compensation.md`.
 
@@ -177,6 +180,81 @@ evaluates one design per call instead: the [evaluation adapter](evaluation-adapt
 (`os_optics_kit.study.evaluation_adapter`) turns a Project into a function of named, bounded variables and returns a
 fixed-length vector of objective and constraint residuals, with every value, margin and reason behind it. Hand only
 the independent batches to the executor.
+
+## Session evaluator and kept runs
+
+By default every sample is one complete Engine run (`run_optical_project`), written to `samples/<id>/run`: the
+evaluator `run_project`. `--evaluator session` on `sweep`, `sensitivity`, `tolerance` and `study candidates` (with
+`--plan-only`, `study run` then uses it) evaluates the samples with one Engine `EvaluationSession` per worker
+process instead, and asks it only for what the requirement outcomes need:
+
+```bash
+os-optics-kit sweep sweep.json --base project.json --out study --evaluator session
+os-optics-kit sweep sweep.json --base project.json --out study --evaluator session --keep-runs best
+os-optics project verify study/samples/s0002/run      # the kept run of the best sample
+```
+
+- **What is computed.** The outputs `requirements` and `solid_check` (and `surface_exposures` for a design that
+  states a power rating): the targets' values and assessments, the model scope and the optical-solid check. A
+  target that the Engine reports `CAPABILITY_NOT_COMPUTED` extends the same evaluation with `plane_bounds`, then
+  with everything (`complete`); the record lists them under `evaluation.extended`. Every other capability is not
+  computed: the record's `evaluation.not_computed` lists them (typically `power_ledger`, `untraced_light`,
+  `plane_bounds`, `beam_pairs`, `record`, `view`), and `summary.json` has an `evaluation` block with their union
+  and what that means. No `run/` directory, ray data, plots of a run or `project verify` exist for a session sample.
+- **The same record.** A record is built through the same summary as a run's (`summarize_results`, then
+  `sample_from_summary`), and its project, input and Engine-build hashes come from the evaluation's identity, so
+  they equal the run's. Its `result_hash` is the hash of the selective result, not of a complete run. The table
+  columns `result_hash`, `run_dir`, `seconds` and `execution` (and their `compensated:*` forms) depend on the
+  evaluator; every other column, the outcome counts and the analysis are equal. A target's plane power bound
+  `power_upper_bound_W` (in the records and `summary.json`) is null under `session` unless `plane_bounds` was
+  computed. `python scripts/check_session_parity.py --out DIR` checks this for every requirement-based study spec
+  of the case library, with exact equality, and `--aspheric-tolerance` runs `tests/data/tolerance_aspheric_64.json`.
+- **Safe fallbacks.** A design whose optical solids are invalid (overlapping lenses, say) is evaluated as
+  `run_project` would, without writing a run: the record is the same `RUN_REFUSED` refusal and its
+  `evaluation.fallback` names `run_optical_project`. A refused Project, a stop at a time or memory limit and
+  Ctrl-C give the shapes `run_project` gives (`PROJECT_REFUSED`, `RUN_STOPPED`, exit 130). An unexpected Engine
+  exception is recorded as `ENGINE_EXCEPTION` and the worker starts a new session; so does a memory-limit stop.
+- **One evaluator per study.** The evaluator mode is part of the study identity. `study run` and a planning
+  command with `--resume` use the recorded one when no `--evaluator` is given, and refuse the other one
+  (`STUDY_IDENTITY_CHANGED`, with `saved_evaluator` and `given_evaluator`): records of the two are not
+  interchangeable. Plan again with `--overwrite` to change it. A `run_project` study's files are unchanged.
+
+`--keep-runs none|failed|best|all` makes complete, verified runs for chosen samples of a session study after it
+executed, with `run_project`, one after another in the command's process: `none` (the default) keeps none;
+`failed` the samples whose outcome is `FAIL`, `OUT_OF_MODEL` or `UNKNOWN`; `best` the sweep's best sample, or the
+nominal `s0000` of a sensitivity or tolerance study (a candidate study has none and refuses it); `all` every
+completed sample. Each kept run is read back as `os-optics project verify` reads it and compared with the session
+record: the record keeps its own numbers and gains `run_dir` and `kept_run` (`result_hash`, `verified`, `agrees`,
+the first `differences`, `seconds`; `state` `FAILED` with the `error` when the run was refused or stopped).
+`study.json` `kept_runs` counts them (`agree`, `disagree`, `failed`). A resume checks the kept runs again: a run that
+no longer verifies or is not the one its record names is made again (`kept_run_replaced` in the journal), one that
+does is kept (`kept_run_reused`), and a narrower rule removes the runs it no longer chooses. `run_project` writes
+every run itself: it accepts only `--keep-runs all` (`BAD_ARGUMENT` otherwise).
+
+Measured on a shared Linux server (16 logical CPUs, other jobs running: the 1-minute load average is given) with
+os-optics 0.15.0 and catalog release 2026-10-28.1. The beam-expander sweep (12 samples,
+`cases/beam-expander/studies/beam_expander_l2_sweep.json` on the swapped-L2 base, `--workers 1`) ran five interleaved
+rounds of the `sweep` command with each evaluator; the values are the medians:
+
+| Evaluator | Command s | Execution s | Median `timing.run_s` | Study directory | Load |
+| --- | --- | --- | --- | --- | --- |
+| `run_project` | 6.92 | 3.14 | 0.255 s | 7.3 MB | 19-37 |
+| `session` | 5.10 | 1.42 | 0.108 s | 0.18 MB | 19-37 |
+
+The session evaluated each sample 2.4 times faster and the execution step 2.2 times faster; the command, which
+also starts Python, imports the Engine, checks the catalog and aggregates, 1.4 times. One run of
+`python scripts/check_session_parity.py` (load 20-34; tolerance specs at 8 samples) gave execution times from
+1.2 times faster (`tolerance_expander_refocus.json`, 7.3 against 8.9 s) to 5.5 times
+(`sensitivity_imaging.json`, 3.5 against 19.5 s), with equal results for all 13 specs.
+The aspheric tolerance study `tests/data/tolerance_aspheric_64.json` (64 samples and the nominal, nine spot
+targets) ran with `session` in 281 s of execution with one worker and 142 s with four, every target value exact; the
+machine was busy (load 31-65; the one-worker command got 46 % of a CPU), so these are not the times of an idle
+machine. One complete `run_project` run of this lens took 364 s (load 8-19), 361 s of it in the untraced-light
+analysis.
+
+The gain is the part of a complete run that the requirements do not read (on these designs the untraced-light
+analysis, the power ledger and the run files), so it depends on the design: measure a pilot with both evaluators.
+A kept run costs one complete run.
 
 ## When parallel runs pay
 

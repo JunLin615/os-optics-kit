@@ -92,13 +92,14 @@ class ExecutionSummary:
 
 # --------------------------------------------------------------------------------------------- identity
 
-def current_identity(entries):
-    """The identity of a plan with the installed Engine and catalog (None fields where no Engine is installed)."""
+def current_identity(entries, evaluator=None):
+    """The identity of a plan with the installed Engine and catalog (None fields where no Engine is installed);
+    ``evaluator``: the evaluator mode (``session`` is recorded in it)."""
     try:
         engine, catalog = wc.engine_identity(), wc.catalog_identity()
     except ImportError:
         engine, catalog = {}, {}
-    return store.study_identity(entries, engine, catalog)
+    return store.study_identity(entries, engine, catalog, evaluator=evaluator or "run_project")
 
 
 # --------------------------------------------------------------------------------------------- records
@@ -328,6 +329,16 @@ def engine_runs_per_evaluation(entries, evaluator_name, evaluator_function=None)
     return max([1, *[int(n) for n in runs if isinstance(n, int) and not isinstance(n, bool)]])
 
 
+def builtin_name(evaluator, recorded=None):
+    """``evaluator`` with a mode name (``run_project``, ``session``: ``evaluators.EVALUATORS``) replaced by its
+    ``module:function``; for a study that records a compensated evaluator, the compensated one of that mode."""
+    if not isinstance(evaluator, str) or evaluator not in evaluators.EVALUATORS:
+        return evaluator
+    if recorded in evaluators.COMPENSATED_EVALUATORS.values():
+        return evaluators.COMPENSATED_EVALUATORS[evaluator]
+    return evaluators.EVALUATORS[evaluator]
+
+
 def _evaluator_choice(evaluator, recorded=None):
     """``(name or None, function or None)``: a ``module:function`` text, or a function (named when importable).
 
@@ -413,10 +424,17 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
              blas_threads):
     study = store.read_study(study_dir)
     entries = store.read_plan(study_dir)
-    # first: an evaluator the study does not accept is refused before anything is written or run
-    evaluator_name, evaluator_function = _evaluator_choice(evaluator, recorded_evaluator(study))
-    store.require_same_identity(study["identity"], current_identity(entries), study_dir=study_dir,
-                                resuming=bool(resume))
+    recorded = recorded_evaluator(study)
+    evaluator = builtin_name(evaluator, recorded)
+    # first: an evaluator the study does not accept is refused before anything is written or run; a built-in
+    # evaluator of the other mode than the study's (run_project / session) changes the identity
+    mode = evaluators.evaluator_mode(evaluator if evaluator is not None else recorded)
+    if mode is not None:
+        store.require_same_identity(study["identity"], study["identity"], study_dir=study_dir,
+                                    resuming=bool(resume), evaluator=mode)
+    evaluator_name, evaluator_function = _evaluator_choice(evaluator, recorded)
+    store.require_same_identity(study["identity"], current_identity(entries, evaluator=mode), study_dir=study_dir,
+                                resuming=bool(resume), evaluator=mode)
     stop_on = list(study.get("stop_on") or []) if stop_on is None else list(stop_on)
     unknown = [item for item in stop_on if item not in wc.OUTCOMES]
     if unknown:

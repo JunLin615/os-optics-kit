@@ -170,7 +170,36 @@ def write_table(study_dir, rows, table_columns=None, name="table.csv"):
     return table_columns
 
 
+#: What the ``evaluation`` block of a session study's summary means.
+SESSION_MEANING = (
+    "every sample was evaluated with the session evaluator: its target values and assessments are those of the "
+    "Engine's selective evaluation (requirements and the optical-solid check); the capabilities in not_computed were "
+    "not computed, so facts only they give (plane power bounds, budgets of the untraced-light analysis, non-warning "
+    "issues of those parts) are absent, not implied; result_hash is the hash of that selective result, and a row has a "
+    "run_dir only when keep_runs kept a verified complete run for it")
+
+
+def evaluation_block(study_dir):
+    """The summary's ``evaluation`` block of a session study, or of a study with a keep step (``study.json``
+    ``kept_runs``): ``evaluator``, ``keep_runs`` (the keep step's record), ``not_computed`` (the union over the
+    samples' records) and ``meaning``; None for any other study, whose summary keeps its bytes."""
+    study = wc.read_json(Path(study_dir) / store.STUDY_FILE)
+    mode = store.identity_evaluator(study.get("identity"))
+    kept = study.get("kept_runs")
+    if mode != "session" and kept is None:
+        return None
+    not_computed = set()
+    for _entry, record in collect_records(study_dir):
+        not_computed.update((record.get("evaluation") or {}).get("not_computed") or ())
+    return {"evaluator": mode, "keep_runs": kept, "not_computed": sorted(not_computed),
+            "meaning": SESSION_MEANING if mode == "session" else None}
+
+
 def write_summary(study_dir, summary):
+    """Write ``summary.json``; a session study's summary gains its ``evaluation`` block (``evaluation_block``)."""
+    block = evaluation_block(study_dir)
+    if block is not None:
+        summary["evaluation"] = block
     return store.write_json_atomic(Path(study_dir) / "summary.json", summary)
 
 

@@ -79,7 +79,7 @@ from pathlib import Path
 
 from . import workflow_common as wc
 from .edit_project import EditError, apply_edits, normalize_ops
-from .study import aggregate as agg, execute as ex, options as opts, requests as rq, store
+from .study import aggregate as agg, execute as ex, keep, options as opts, requests as rq, store
 
 PROG = "os-optics-kit sweep"
 KIND = "opensci-example.parameter-sweep"
@@ -362,15 +362,16 @@ def select_best(rows, constraints, objective, value_use="exact"):
 # --------------------------------------------------------------------------------------------- sweep
 
 def plan_sweep(spec, study_dir, *, base=None, build=None, documents=None, base_path=None, overwrite=False,
-               resume=False, outputs=None):
+               resume=False, outputs=None, evaluator="run_project", keep_runs=None):
     """Validate ``spec`` and write the planned study (``study.json``, ``plan.jsonl``, ``requests/``); nothing runs.
 
     ``documents``: the Project of every grid point in sample order, built by the caller (an alternative to ops and
     ``build``); an entry ``{"refusal": {stage, code, problems}}`` stands for a grid point the caller could not
     build. A sample whose ops the Engine refuses, or whose ``build`` raises a WorkflowError, becomes a refused
     request (recorded ERROR, never run). The ops are normalized once, at the first grid point: unit and op-shape
-    errors do not depend on the value and refuse the spec before anything runs.
-    Returns ``(study_dir, normalized spec)``."""
+    errors do not depend on the value and refuse the spec before anything runs. ``evaluator``: the evaluator mode
+    the study records (``run_project``, ``session``: ``study.options.study_mode``); ``keep_runs``: the keep rule a
+    session study records. Returns ``(study_dir, normalized spec)``."""
     normalized = normalize_spec(spec, build=build if build is not None else documents)
     if build is None and documents is None and base is None:
         raise wc.WorkflowError("SPEC_INVALID", "a base Project is required unless a build function is given")
@@ -419,9 +420,20 @@ def plan_sweep(spec, study_dir, *, base=None, build=None, documents=None, base_p
         else ("documents supplied by the caller" if documents is not None else None),
         seed=None, sampling="deterministic grid",
         budget={"max_evaluations": normalized["max_evaluations"], "samples": normalized["samples"]},
-        stop_on=normalized["stop_on"])
-    store.plan_study(study_dir, header, requests, resume=resuming)
+        stop_on=normalized["stop_on"], **opts.session_keys(evaluator, keep_runs))
+    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project")
     return study_dir, normalized
+
+
+def best_sample_id(study_dir):
+    """The id of the sweep's best sample from its saved records (as ``aggregate_sweep`` chooses it), or None."""
+    study = store.read_study(study_dir)
+    normalized = study["normalized"]
+    value_use = normalized.get("value_use", "exact")
+    rows = [add_derived(row, normalized["derived"], value_use)
+            for row in agg.rows_from_records(study_dir, agg.collect_records(study_dir), normalized["parameters"])]
+    best, _feasible = select_best(rows, normalized["constraints"], normalized["objective"], value_use)
+    return None if best is None else best["sample_id"]
 
 
 def aggregate_sweep(study_dir):
@@ -461,22 +473,28 @@ def aggregate_sweep(study_dir):
 
 def run_sweep(spec, study_dir, *, base=None, build=None, documents=None, base_path=None, overwrite=False,
               workers=1, scheduler=None, evaluator=None, limits=None, resume=False, plan_only=False, outputs=None,
-              on_progress=None):
+              on_progress=None, keep_runs=None):
     """Plan, execute and aggregate the sweep described by ``spec`` (module docstring); returns the summary.
 
     ``base``: the base Project document (needed unless ``build`` or ``documents`` is given).
     ``build(params) -> ProjectDocumentV2``: Python alternative to op templates; ``params`` maps each parameter name
     to its value in the parameter's unit. ``documents``: prebuilt Projects in sample order. ``workers``,
-    ``scheduler``, ``evaluator``, ``limits``, ``resume``, ``on_progress``: see ``study.execute_study``;
-    ``plan_only``: stop after planning (status ``PLANNED``); a cancelled execution returns status ``CANCELLED``."""
+    ``scheduler``, ``evaluator``, ``limits``, ``resume``, ``on_progress``: see ``study.execute_study``
+    (``evaluator`` also takes ``"run_project"`` or ``"session"``, ``study.options``); ``keep_runs``: ``none``,
+    ``failed``, ``best`` or ``all`` (``study.keep``; a session study only); ``plan_only``: stop after planning
+    (status ``PLANNED``); a cancelled execution returns status ``CANCELLED``."""
+    mode, evaluator = opts.study_mode(evaluator, study_dir, resume)
+    keep_rule = opts.keep_rule(keep_runs, mode, study_dir, resume)
     study_dir, normalized = plan_sweep(spec, study_dir, base=base, build=build, documents=documents,
-                                       base_path=base_path, overwrite=overwrite, resume=resume, outputs=outputs)
+                                       base_path=base_path, overwrite=overwrite, resume=resume, outputs=outputs,
+                                       evaluator=mode, keep_runs=keep_rule)
     if plan_only:
         return opts.planned_summary(study_dir, KIND)
     execution = ex.execute_study(study_dir, workers=workers, scheduler=scheduler, evaluator=evaluator, limits=limits,
                                  resume=resume, stop_on=normalized["stop_on"], on_progress=on_progress)
     if execution.state == "CANCELLED":
         return opts.cancelled_summary(study_dir, KIND, execution)
+    keep.after_execution(study_dir, keep_rule, best=lambda: best_sample_id(study_dir), limits=limits)
     return aggregate_sweep(study_dir)
 
 

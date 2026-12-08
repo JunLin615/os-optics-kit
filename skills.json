@@ -345,15 +345,16 @@
       "name": "study",
       "kind": "tool",
       "description": "Run independent Engine evaluations as a resumable study, serially or in worker processes; plan, execute, aggregate and present as separate steps. Use it for sweeps, tolerance samples, candidate Projects and batches handed over by your own search code.",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "command": "os-optics-kit study",
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/study.md",
       "pages": [
-        "tools/study/recipe.md"
+        "tools/study/recipe.md",
+        "tools/study/session.md"
       ],
-      "tokens": 897,
-      "sha256": "4f969038e72156d535f5a8440017ccdb236b69a91c60b84d49336074841fde9e"
+      "tokens": 900,
+      "sha256": "a6495e76960df6cef4c39ec5c9d953ea0b623b688be7aeebdd1dbb3593a1948e"
     },
     {
       "name": "summary",
@@ -371,27 +372,27 @@
       "name": "sweep",
       "kind": "tool",
       "description": "Run a bounded one- or two-parameter sweep of a Project from a JSON spec; every sample's Project and run are saved, counted by outcome, and ranked by an optional objective under constraints. Use it to explore a design parameter.",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "command": "os-optics-kit sweep",
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/sweep.md",
       "pages": [],
-      "tokens": 764,
-      "sha256": "db802f69ba81533b64e689079d815c078bc7df40dba69730df15fbb57b0d7f38"
+      "tokens": 803,
+      "sha256": "b9e8bbc6dd9f7a232534a0d7e2fabf6c969576c3f6d29e97269a44dcb431ef3d"
     },
     {
       "name": "tolerance",
       "kind": "tool",
       "description": "Seeded tolerance study - draw independent offsets from declared uniform or truncated-normal distributions, save the sample set before any run, run and count every sample, and report target distributions, optionally after solving compensators. Use it to estimate how often a design meets its targets.",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "command": "os-optics-kit tolerance",
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/tolerance.md",
       "pages": [
         "tools/tolerance/compensation.md"
       ],
-      "tokens": 882,
-      "sha256": "f07dcbcdb81f51171c68680b9227fcc3c3556d847082b2f887b19d35841700d9"
+      "tokens": 899,
+      "sha256": "2a978c084a2ad822a4c078944335490a2204119cfa4689a2548b17322943a14b"
     },
     {
       "name": "view",
@@ -611,13 +612,18 @@
     },
     {
       "path": "tools/study.md",
-      "sha256": "4f969038e72156d535f5a8440017ccdb236b69a91c60b84d49336074841fde9e",
-      "tokens": 897
+      "sha256": "a6495e76960df6cef4c39ec5c9d953ea0b623b688be7aeebdd1dbb3593a1948e",
+      "tokens": 900
     },
     {
       "path": "tools/study/recipe.md",
-      "sha256": "3e05728d6e9081e5c68a29bbe51e4ebb57cc00d20f2d6ca7a16ec3aca99241ce",
-      "tokens": 900
+      "sha256": "21e4d15dfd9d39eeedeae4cb1005c536138ef51c6253fff26ae56d4e8bc83bff",
+      "tokens": 899
+    },
+    {
+      "path": "tools/study/session.md",
+      "sha256": "bfce94fb3cbec37c529bd16d11289d277ec7ad1c7ea73d8015adfae453132327",
+      "tokens": 574
     },
     {
       "path": "tools/summary.md",
@@ -626,13 +632,13 @@
     },
     {
       "path": "tools/sweep.md",
-      "sha256": "db802f69ba81533b64e689079d815c078bc7df40dba69730df15fbb57b0d7f38",
-      "tokens": 764
+      "sha256": "b9e8bbc6dd9f7a232534a0d7e2fabf6c969576c3f6d29e97269a44dcb431ef3d",
+      "tokens": 803
     },
     {
       "path": "tools/tolerance.md",
-      "sha256": "f07dcbcdb81f51171c68680b9227fcc3c3556d847082b2f887b19d35841700d9",
-      "tokens": 882
+      "sha256": "2a978c084a2ad822a4c078944335490a2204119cfa4689a2548b17322943a14b",
+      "tokens": 899
     },
     {
       "path": "tools/tolerance/compensation.md",
