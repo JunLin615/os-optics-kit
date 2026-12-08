@@ -1,5 +1,6 @@
-"""``os-optics-kit live demo``: the ensemble plan (seats, workstreams, edits, pacing) and its input checks without the
-Engine; one short real ensemble of the two quick lens cases with the Engine."""
+"""``os-optics-kit live demo``: the ensemble plan (design cases, seats, workstreams, edits, parents, pacing) and its
+input checks without the Engine; one short real ensemble of the two quick lens cases with the Engine (their versions,
+the achromat's branch and the zoom's retry in the channel)."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from os_optics_kit.live import demo
 from os_optics_kit.live.channel import valid_stream_id
+from os_optics_kit.workflow_common import canonical_digest
 from tests.workflow_fixtures import KIT, ROOT, TempDir, quiet_environment, requires_engine
 
 CASES = ROOT / "cases"
@@ -38,23 +40,57 @@ def _main(argv: list[str]) -> tuple[int, str, str]:
 
 
 class EnsemblePlanTests(unittest.TestCase):
-    def test_default_ensemble_seats_and_workstreams(self):
+    def test_default_ensemble_cases_seats_and_workstreams(self):
         plan = demo.plan_show(_lenses())
-        self.assertEqual(demo.seat_table(plan), {"A1": ["sonnar-d", "sonnar-f", "sonnar-c"],
-                                                 "A2": ["mwir", "achromat"], "A3": ["aspheric", "zoom"]})
+        self.assertEqual(demo.seat_table(plan), {"A1": ["sonnar"], "A2": ["mwir", "achromat"],
+                                                 "A3": ["aspheric", "zoom"]})
+        self.assertEqual([(c["case"], c["title"], c["agent"], c["runs"]) for c in demo.case_table(plan)],
+                         [("sonnar", "Sonnar telephoto", "A1", 6), ("mwir", "MWIR imager", "A2", 2),
+                          ("aspheric", "Aspheric f/3.5", "A3", 1), ("achromat", "Achromatic objective", "A2", 6),
+                          ("zoom", "Three-group zoom", "A3", 6)])
         ids = [w["id"] for w in plan]
-        self.assertEqual(len(ids), len(set(ids)))
-        self.assertTrue(all(valid_stream_id(i) for i in ids))
-        self.assertEqual({w["project_name"] for w in plan},
-                         {"Sonnar telephoto", "MWIR imager", "Aspheric f/3.5", "Achromatic objective",
-                          "Three-group zoom"})
-        for ws in plan:  # names and labels are what `live run --agent/--project-name/--label` accepts
-            for text in (ws["seat"], ws["project_name"], ws["label"]):
+        self.assertEqual(ids, ["sonnar-d", "sonnar-f", "sonnar-c", "mwir", "aspheric", "achromat", "zoom"])
+        self.assertTrue(all(valid_stream_id(w["id"]) and valid_stream_id(w["case_id"]) for w in plan))
+        for ws in plan:  # what `live run --agent/--case-title/--label` accepts
+            for text in (ws["seat"], ws["title"], *(step["label"] for step in ws["attempts"])):
                 self.assertTrue(1 <= len(text) <= 48 and text.isprintable(), text)
         heavy = [w for w in plan if w["heavy"]]
         self.assertEqual(sorted(w["id"] for w in heavy), ["aspheric", "mwir", "sonnar-c", "sonnar-d", "sonnar-f"])
         # A1 dispatches several long runs that overlap: its three lines start within the first minute.
         self.assertTrue(all(w["delay_s"] <= 60 for w in plan if w["seat"] == "A1"))
+
+    def test_sonnar_lines_are_branches_of_one_case(self):
+        plan = {w["id"]: w for w in demo.plan_show(_lenses(), rounds=3)}
+        self.assertEqual({plan[i]["case_id"] for i in ("sonnar-d", "sonnar-f", "sonnar-c")}, {"sonnar"})
+        d, f = plan["sonnar-d"]["attempts"], plan["sonnar-f"]["attempts"]
+        self.assertEqual([(s["parent"], s["base"]) for s in d], [("root", -1), (["sonnar-d", 0], 0),
+                                                                 (["sonnar-d", 1], 1)])
+        # F and C start from the root version (the shipped design), then continue their own line explicitly
+        self.assertEqual([(s["parent"], s["base"]) for s in f], [(["sonnar-d", 0], -1), (["sonnar-f", 0], 0),
+                                                                 (["sonnar-f", 1], 1)])
+        self.assertEqual(plan["sonnar-c"]["attempts"][0]["parent"], ["sonnar-d", 0])
+        self.assertIsNone(d[0]["ops"])  # the root is the design as shipped
+
+    def test_serial_lenses_declare_nothing_but_the_achromat_branch_and_zoom_retry(self):
+        plan = {w["id"]: w for w in demo.plan_show(_lenses(), rounds=1)}
+        for lens in ("mwir", "aspheric"):
+            self.assertTrue(all(s["parent"] is None and not s["retry"] for s in plan[lens]["attempts"]))
+        achromat = plan["achromat"]["attempts"]
+        self.assertEqual([(s["parent"], s["base"]) for s in achromat],
+                         [(None, -1), (None, 0), (None, 1), (["achromat", 1], 1)])  # v1 -> v2 -> {v3, v4}
+        zoom = plan["zoom"]["attempts"]
+        self.assertEqual([(s["label"], s["base"], s["retry"]) for s in zoom],
+                         [("35 mm", -1, False), ("70 mm", 0, False), ("70 mm, retry", 1, True),
+                          ("105 mm", 1, False)])
+        self.assertTrue(all(s["parent"] is None for s in zoom))
+
+    def test_workstream_files_are_new_names_and_a_retry_writes_none(self):
+        with TempDir() as tmp:
+            base = tmp / "three-group-zoom" / "project.json"
+            plan = {w["id"]: w for w in demo.plan_show(_lenses(), rounds=1)}
+            stream = demo._Workstream({**plan["zoom"]}, base, tmp, demo._Show(1, 0.0, threading.Event()))
+            self.assertEqual([stream.file_of(i).name for i in range(-1, 4)],
+                             ["project.json", "zoom-1.json", "zoom-2.json", "zoom-2.json", "zoom-3.json"])
 
     def test_start_order_and_gaps(self):
         plan = {w["id"]: w for w in demo.plan_show(_lenses(), stagger_s=10.0, gap_s=25.0)}
@@ -75,9 +111,9 @@ class EnsemblePlanTests(unittest.TestCase):
         self.assertEqual({i: len(w["attempts"]) for i, w in plan.items()},
                          {"sonnar-d": 2, "sonnar-f": 2, "sonnar-c": 2, "mwir": 2, "aspheric": 1, "achromat": 6,
                           "zoom": 6})
-        self.assertIsNone(plan["sonnar-d"]["attempts"][0])
-        self.assertEqual({op["changes"]["wavelength_nm"] for op in plan["sonnar-f"]["attempts"][0]}, {486.1327})
-        self.assertEqual(plan["mwir"]["attempts"][1][0]["op"], "set_observation_pose")
+        self.assertEqual({op["changes"]["wavelength_nm"] for op in plan["sonnar-f"]["attempts"][0]["ops"]},
+                         {486.1327})
+        self.assertEqual(plan["mwir"]["attempts"][1]["ops"][0]["op"], "set_observation_pose")
         short = {w["id"]: len(w["attempts"]) for w in demo.plan_show(_lenses(), rounds=1)}
         self.assertEqual((short["sonnar-d"], short["achromat"], short["zoom"]), (1, 4, 4))
 
@@ -103,23 +139,40 @@ class EnsemblePlanTests(unittest.TestCase):
 
     def test_one_lens_is_one_seat_and_seats_deal_in_turn(self):
         sonnar = demo.plan_show(_lenses(("sonnar-telephoto-lens",)), seats=3)
-        self.assertEqual(demo.seat_table(sonnar), {"A1": ["sonnar-d", "sonnar-f", "sonnar-c"]})
+        self.assertEqual(demo.seat_table(sonnar), {"A1": ["sonnar"]})
+        self.assertEqual([w["seat"] for w in sonnar], ["A1"] * 3)
         alone = demo.plan_show(_lenses(), seats=1)
         self.assertEqual(set(demo.seat_table(alone)), {"A1"})
         two = demo.plan_show(_lenses(), seats=2)
         self.assertEqual(demo.seat_table(two)["A2"], ["mwir", "aspheric", "achromat", "zoom"])
         five = demo.plan_show(_lenses(), seats=5)
-        self.assertEqual(demo.seat_table(five), {"A1": ["sonnar-d", "sonnar-f", "sonnar-c"], "A2": ["mwir"],
-                                                 "A3": ["aspheric"], "A4": ["achromat"], "A5": ["zoom"]})
+        self.assertEqual(demo.seat_table(five), {"A1": ["sonnar"], "A2": ["mwir"], "A3": ["aspheric"],
+                                                 "A4": ["achromat"], "A5": ["zoom"]})
         # the first lens is A1's, whichever it is
         quick = demo.plan_show(_lenses(("three-group-zoom", "achromatic-imaging")), seats=2)
         self.assertEqual(demo.seat_table(quick), {"A1": ["zoom"], "A2": ["achromat"]})
 
-    def test_own_project_is_the_wavelength_variants(self):
+    def test_own_project_is_one_case_of_wavelength_branches(self):
         plan = demo.plan_show([(None, "my lens", _document("sonnar-telephoto-lens"))], streams=2, rounds=3)
-        self.assertEqual([(w["id"], w["seat"], len(w["attempts"])) for w in plan],
-                         [("d-line", "A1", 3), ("f-line", "A1", 3)])
-        self.assertTrue(all(w["heavy"] and w["project_name"] == "my lens" for w in plan))
+        self.assertEqual([(w["id"], w["case_id"], w["seat"], len(w["attempts"])) for w in plan],
+                         [("d-line", "project", "A1", 3), ("f-line", "project", "A1", 3)])
+        self.assertTrue(all(w["heavy"] and w["title"] == "my lens" for w in plan))
+        self.assertEqual(plan[1]["attempts"][0]["parent"], ["d-line", 0])
+
+    def test_identity_line_and_registered_version_are_total(self):
+        with TempDir() as tmp:
+            log = tmp / "run.log"
+            log.write_text('{"warning":{"code":"X"}}\n{"live":{"case":"zoom","version":"v2","attempt":3}}\n'
+                           "not json\n", encoding="utf-8")
+            self.assertEqual(demo._identity(log), {"case": "zoom", "version": "v2", "attempt": 3})
+            self.assertEqual(demo._identity(tmp / "missing.log"), {})
+            (tmp / "half.log").write_text('{"live":{"case"', encoding="utf-8")
+            self.assertEqual(demo._identity(tmp / "half.log"), {})
+            project = tmp / "p.json"
+            project.write_text('{"b": 1, "a": 2}', encoding="utf-8")
+            self.assertEqual(demo._document_digest(project), canonical_digest({"a": 2, "b": 1}))
+            self.assertIsNone(demo._registered_version(tmp / "no-channel", "zoom", project))
+            self.assertIsNone(demo._registered_version(tmp / "no-channel", "zoom", tmp / "missing.json"))
 
 
 class ChoiceAndInputTests(unittest.TestCase):
@@ -241,7 +294,7 @@ class EnsembleRunTests(unittest.TestCase):
                                  "--stagger-s", "0", "--gap-s", "0", "--no-open", *extra],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
 
-    def test_quick_ensemble_streams_carry_seats_projects_and_runs(self):
+    def test_quick_ensemble_cases_versions_and_attempts(self):
         with TempDir() as tmp:
             dest = tmp / "show"
             proc = self._demo(dest, "--exit-when-done")
@@ -250,21 +303,66 @@ class EnsembleRunTests(unittest.TestCase):
             ready, ended = [json.loads(line) for line in out.splitlines()]
             self.assertEqual((ready["status"], ended["status"]), ("READY", "RUNS_ENDED"))
             self.assertEqual(ready["seats"], {"A1": ["achromat"], "A2": ["zoom"]})
-            expected = {"achromat": ("A1", "Achromatic objective"), "zoom": ("A2", "Three-group zoom")}
-            for sid, (seat, name) in expected.items():
-                doc = json.loads((dest / "channel" / "streams" / sid / "stream.json").read_text(encoding="utf-8"))
-                self.assertEqual((doc["agent"], doc["project_name"], doc["attempt"]), (seat, name, 4))
-                self.assertIsNotNone(doc["changes"])  # every quick attempt is an edit with its change record
-                for attempt in range(1, 5):
-                    self.assertTrue((dest / "runs" / sid / f"a{attempt}" / "manifest.json").is_file())
-                    self.assertTrue((dest / "channel" / "streams" / sid / f"end-{attempt}.json").is_file())
-            runs = {s["id"]: s["runs"] for s in ended["streams"]}
-            self.assertEqual({sid: [r["attempt"] for r in r_] for sid, r_ in runs.items()},
-                             {"achromat": [1, 2, 3, 4], "zoom": [1, 2, 3, 4]})
-            self.assertTrue(all(r["exit_code"] in (0, 1) for r_ in runs.values() for r in r_))
-            # the focus sweep ends on the design focus: its last attempt meets every target
+            self.assertEqual(ready["cases"], [{"case": "achromat", "title": "Achromatic objective", "agent": "A1",
+                                               "runs": 4},
+                                              {"case": "zoom", "title": "Three-group zoom", "agent": "A2",
+                                               "runs": 4}])
+            designs = dest / "channel" / "designs"
+            self.assertFalse((dest / "channel" / "streams").exists())  # nothing writes the old layout
+
+            def read(path: Path) -> dict:
+                return json.loads(path.read_text(encoding="utf-8"))
+
+            for case_id, (seat, title) in {"achromat": ("A1", "Achromatic objective"),
+                                           "zoom": ("A2", "Three-group zoom")}.items():
+                doc = read(designs / case_id / "case.json")
+                self.assertEqual((doc["case_id"], doc["title"], doc["created_by"]), (case_id, title, seat))
+                for n in range(1, 5):  # four attempts, each ended, each run directory holds its run
+                    attempt = read(designs / case_id / "attempts" / f"{n}.json")
+                    self.assertEqual(attempt["agent"], seat)
+                    self.assertIsNotNone(attempt["changes"])  # every quick run is an edit with its change record
+                    self.assertTrue((designs / case_id / "attempts" / f"end-{n}.json").is_file())
+                for step in range(1, 5):
+                    self.assertTrue((dest / "runs" / case_id / f"r{step}" / "manifest.json").is_file())
+            # new file names every revision; one design case each, so identity never follows a file name
+            self.assertEqual(sorted(p.name for p in (dest / "projects" / "three-group-zoom").glob("zoom-*.json")
+                                    if not p.name.endswith(".changes.json")),
+                             ["zoom-1.json", "zoom-2.json", "zoom-3.json"])
+
+            def versions(case_id: str) -> dict:
+                folder = designs / case_id / "versions"
+                return {p.stem: read(p) for p in folder.glob("*.json") if not p.name.endswith(".project.json")}
+
+            # the achromat's sweep goes back to v2 once: v1 -> v2 -> {v3, v4}
+            achromat = versions("achromat")
+            self.assertEqual({v: (r["parent"], r["parent_basis"]) for v, r in achromat.items()},
+                             {"v1": (None, "root"), "v2": ("v1", "edit-record"), "v3": ("v2", "edit-record"),
+                              "v4": ("v2", "explicit")})
+            self.assertEqual(achromat["v4"]["label"], "design focus, from v2")
+            self.assertEqual(read(designs / "achromat" / "current.json")["version_id"], "v4")
+            # the zoom runs its second position twice: one version, two attempts
+            zoom = versions("zoom")
+            self.assertEqual({v: r["parent"] for v, r in zoom.items()}, {"v1": None, "v2": "v1", "v3": "v2"})
+            self.assertEqual([read(designs / "zoom" / "attempts" / f"{n}.json")["version_id"] for n in range(1, 5)],
+                             ["v1", "v2", "v2", "v3"])
+
+            runs = {case["case"]: case["runs"] for case in ended["cases"]}
+            self.assertEqual({c: [(r["version"], r["attempt"]) for r in rs] for c, rs in runs.items()},
+                             {"achromat": [("v1", 1), ("v2", 2), ("v3", 3), ("v4", 4)],
+                              "zoom": [("v1", 1), ("v2", 2), ("v2", 3), ("v3", 4)]})
+            self.assertEqual([r["created"] for r in runs["zoom"]], [True, True, False, True])
+            self.assertTrue(all(r["exit_code"] in (0, 1) for rs in runs.values() for r in rs))
+            # the focus sweep ends on the design focus: its last run meets every target
             self.assertEqual(runs["achromat"][-1]["met"], "5/5")
-            self.assertEqual(ready["streams"][0]["project_name"], "Achromatic objective")
+            self.assertEqual(ready["streams"][0]["title"], "Achromatic objective")
+
+            # The history an agent reads back: live case show.
+            show = subprocess.run([sys.executable, *KIT, "live", "case", "show", "zoom", "--channel",
+                                   str(dest / "channel")], capture_output=True, text=True, encoding="utf-8",
+                                  timeout=60)
+            self.assertEqual(show.returncode, 0, show.stderr)
+            tree = {v["version_id"]: v for v in json.loads(show.stdout)["case"]["versions"]}
+            self.assertEqual([a["attempt"] for a in tree["v2"]["attempts"]], [2, 3])
 
             # A second start reuses its own folder, and a foreign non-empty one is refused.
             (dest / "runs" / "stale").mkdir()

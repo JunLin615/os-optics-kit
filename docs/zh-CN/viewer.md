@@ -37,21 +37,20 @@ os-optics-kit view project.json --evaluate
 
 ## 实况直播
 
-`os-optics-kit view PATH --live` 把页面变成一场正在进行的光学计算的直播。画面中央是一个由自动导播调度镜头的精细 3D 光学平台，左侧是发起运行的席位（Agent 或工作进程），右侧是计算结果，底部是一组仪表面板。每个工作流各有一个浏览器式标签页。该模式需要显式开启，其他行为不变。
+`os-optics-kit view PATH --live` 把页面变成一场正在进行的光学计算的直播。画面中央是一个由自动导播调度镜头的精细 3D 光学平台，左侧每个设计（case）各有一个席位，并标出运行它的 Agent（或工作进程），右侧是计算结果，底部是一组仪表面板。每个设计各有一个浏览器式标签页，每个标签页都能展开该设计的版本历史。该模式需要显式开启，其他行为不变。
 
 ```bash
 # 一条命令：三个席位同时处理套件中的五个透镜案例
 os-optics-kit live demo
 
 # 你自己的工作：先打开直播页面，再以带实况数据的方式运行同一文件夹中的 Project
-os-optics-kit view project.json --live
-os-optics-kit live run project.json --out-dir run --agent A1
-os-optics-kit live run variant.json --out-dir run-variant --agent A2 --project-name "My lens"
+os-optics-kit view doublet-1.json --live
+os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-title "Cemented doublet" --agent A1
 ```
 
 ### 演示
 
-`live demo` 把五个透镜案例复制到 `./os-optics-live-demo`：
+`live demo` 把套件案例库中的五个透镜案例复制到 `./os-optics-live-demo`：
 
 - Sonnar 长焦镜头；
 - 中波红外成像镜头；
@@ -59,13 +58,12 @@ os-optics-kit live run variant.json --out-dir run-variant --agent A2 --project-n
 - 消色差物镜；
 - 三组元变焦镜头。
 
-它把这些案例分给席位 A1–A3，打开直播页面并开始运行：
+每个透镜是直播中的一个设计（`sonnar`、`mwir`、`aspheric`、`achromat`、`zoom`）。演示把这些透镜分给席位 A1–A3，打开直播页面并开始运行：
 
-- **A1** 以三条波长谱线运行 Sonnar，每条谱线再修改并重跑一次。
-- **A2 与 A3** 运行其余透镜：中波红外镜头重新调焦一次，非球面镜头运行一次（约 3 分钟），消色差物镜做一组调焦扫描，变焦镜头从 35 mm 变到 105 mm。
+- **A1** 把 Sonnar 作为同一设计的三个分支运行：原样的设计（d 线）是根版本，F 线与 C 线从它出发（`--parent`），每条谱线再在自己的分支上修改并重跑一次。
+- **A2 与 A3** 运行其余透镜：中波红外镜头重新调焦一次，非球面镜头运行一次（约 3 分钟），消色差物镜做一组调焦扫描，其间有一次回到较早的版本（一个分支），变焦镜头从 35 mm 变到 105 mm，其中一个位置运行两次（一次重试）。
 
-每个工作流的第一次运行是镜头案例原样，或在它基础上做的一次 `edit`；之后的每次尝试都是在上一次的基础上做一次 `edit`。每次都是一次普通的
-`live run`。
+每次运行都写出一个新的 Project 文件（在较早文件基础上做的一次 `edit`），且都是一次普通的 `live run --case`。无论文件名如何变化，一个透镜的标签页始终是同一个。
 
 在空闲机器上整场演示约 6 分钟，机器繁忙时会更长。默认 `--max-heavy 4` 时，最多同时进行四个长时间运行，每个约占 1.2 GB 内存和一个 CPU 核。
 
@@ -83,29 +81,112 @@ os-optics-kit live run variant.json --out-dir run-variant --agent A2 --project-n
 
 `live run` 就是 `os-optics project run --progress json`，只是把进度记录复制到一个实况通道，即运行目录之外的一个文件夹：
 
-- **通道位置：** 默认按 Project 所在文件夹，在你自己的缓存目录下各建一个：Windows 为 `%LOCALAPPDATA%\os-optics-kit\live`，其他系统为 `~/.cache/os-optics-kit/live`。两条命令都可用 `--channel DIR` 另行指定。
-- **行为：** 它的输出、运行目录与退出码与 `os-optics project run` 完全相同，收到信号时也与该命令一样停止。
-- **席位：** `--agent NAME` 指明发起运行的席位，默认取环境变量 `OS_OPTICS_KIT_LIVE_AGENT`，调度程序可为每个工作进程设置一次。
-- **设计名称：** `--project-name` 指明所做的设计，默认为 `project.json` 所在文件夹名，否则为文件名。
-- **工作流：** `--stream-id` 与 `--label` 指明工作流；同一 stream id 的每次运行是它的下一次尝试。
-- **名称：** `--agent`、`--project-name` 与 `--label` 取 1 到 48 个可打印字符，其他值会被拒绝；默认名称会截短以适应长度。
+- **通道位置：** 默认按 Project 所在文件夹，在你自己的缓存目录下各建一个：Windows 为 `%LOCALAPPDATA%\os-optics-kit\live`，其他系统为 `~/.cache/os-optics-kit/live`。环境变量 `OS_OPTICS_KIT_LIVE_CHANNEL` 为 `live run`、`live case` 与 `view --live` 替换这一默认位置；`--channel DIR` 优先于二者。
+- **行为：** 它的输出、运行目录与退出码与 `os-optics project run` 完全相同，收到信号时也与该命令一样停止。通道无法写入时绝不会让运行失败：stderr 上给出一条警告，运行照常继续，只是不再直播。
+- **设计：** `--case ID` 指明这次运行所做的设计：页面上的一个标签页和一个席位。同一设计的每次修订都使用同一个 `--case`，不论 Project 文件叫什么名字。`--case-title` 是它的显示名称（默认在首次运行时取 Project 的名称）。
+- **席位：** `--agent NAME` 指明发起运行的是谁，默认取环境变量 `OS_OPTICS_KIT_LIVE_AGENT`，调度程序可为每个工作进程设置一次。
+- **备注：** `--label` 是对本次运行所属版本的简短备注，显示在版本历史中。
+- **名称：** `--agent`、`--case-title` 与 `--label` 取 1 到 48 个可打印字符，其他值会被拒绝；默认名称会截短以适应长度。设计与版本的 id 为 1 到 64 个由 `a-z`、`0-9`、`.`、`_`、`-` 组成的字符，以字母或数字开头。
 
-直播页面读取通道，所以页面关闭或卡顿都不会拖慢运行；不经 `live` 的运行没有任何变化。只有当运行目录中保存的正是该次尝试写入的结果时，标签页才会显示结果。
+早期版本的 `--stream-id` 与 `--project-name` 仍然可用，分别等同于 `--case` 与 `--case-title`。
+
+直播页面读取通道，所以页面关闭或卡顿都不会拖慢运行；不经 `live` 的运行没有任何变化。只有当运行目录中保存的仍是该次尝试写入的结果时，页面才会显示它。
+
+### 设计的版本
+
+一个设计是一棵版本树：
+
+- **版本：** 设计的一份 Project 内容，按登记顺序为 `v1`、`v2`……（或用 `--version` 指定的 id）。若一次运行的 Project 内容与该设计的某个版本相同，它就是该版本的又一次尝试（重试），与文件名无关。版本登记后不再改变。
+- **父版本：** 它所派生自的版本；根版本没有父版本。运行可用 `--parent VERSION`（id 或 `vN`）、`--parent-project FILE`（内容与该文件相同的版本）或 `--root` 声明。未作声明的运行取其 Project 旁的编辑记录（由 `edit` 写出的 `NAME.changes.json`）所指的版本，否则取该设计的当前版本，否则没有父版本。文件名、标题和时间从不决定父版本。
+- **尝试：** 一次 `live run`，在整个设计内依次编号 1、2……。同一版本的多次尝试即为重试；同一版本的较晚尝试开始时尚未结束的尝试显示为已被取代（superseded）。
+- **当前版本：** Agent 当前所依据的版本。每次运行都会把它的版本设为当前版本（`--keep-current` 时除外）；`live case current` 可直接设置。在页面上查看历史从不改变它。
+
+当一次运行无法按要求登记时，`live run` 会在引擎启动之前以退出码 4 拒绝，并在 stderr 给出 JSON 错误：`PARENT_NOT_FOUND`（没有这个版本，或没有版本具有该 Project 内容）、`VERSION_CONFLICT`（`--version` 指定的版本内容不同）或 `PARENT_IS_SELF`。对已有版本的重试若声明了与该版本记录不同的父版本，仍作为该版本的一次尝试运行，并给出 `PARENT_MISMATCH` 警告：版本从不改变。
+
+登记之后，`live run` 在 stderr 写出一行，Agent 可从中读到它得到的版本与尝试：
+
+```json
+{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"channel":"CHANNEL"}}
+```
+
+`parent_basis` 说明父版本是如何确定的（`root`、`explicit`、`edit-record` 或 `current`）；重试时 `created` 为 false；`channel` 是通道文件夹。stdout 仍是引擎的输出。
+
+同一设计的连续修订，每次使用新的文件名：
+
+```bash
+os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-title "Cemented doublet"
+os-optics-kit edit doublet-1.json --edits thinner.json --out doublet-2.json
+os-optics-kit live run doublet-2.json --out-dir run-2 --case doublet
+```
+
+`doublet-2.json` 成为 `v2`，父版本为 `v1`（它的编辑记录指向 `v1`）。再次运行同一文件即为重试，是 `v2` 的第 3 次尝试：
+
+```bash
+os-optics-kit live run doublet-2.json --out-dir run-2b --case doublet
+```
+
+从较早的版本分出一个分支：
+
+```bash
+os-optics-kit edit doublet-1.json --edits wider-stop.json --out doublet-3.json
+os-optics-kit live run doublet-3.json --out-dir run-3 --case doublet --parent v1 --label "wider stop"
+```
+
+一个 Agent 在同一通道上并行处理五个设计：
+
+```bash
+export OS_OPTICS_KIT_LIVE_CHANNEL="$PWD/live" OS_OPTICS_KIT_LIVE_AGENT=A1
+os-optics-kit view sonnar.json --live &
+os-optics-kit live run sonnar.json --out-dir runs/sonnar-1 --case sonnar &
+os-optics-kit live run mwir.json --out-dir runs/mwir-1 --case mwir &
+os-optics-kit live run asphere.json --out-dir runs/asphere-1 --case asphere &
+os-optics-kit live run achromat.json --out-dir runs/achromat-1 --case achromat &
+os-optics-kit live run zoom.json --out-dir runs/zoom-1 --case zoom &
+wait
+```
+
+同一设计的多个分支也可以同时运行；由于每次运行都会移动当前版本，请为每个分支给出 `--parent`。
+
+### 查看历史：`live case`
+
+```bash
+os-optics-kit live case list --project doublet-1.json
+os-optics-kit live case show doublet --project doublet-1.json
+os-optics-kit live case current doublet v1 --project doublet-1.json
+```
+
+每条命令输出一个 JSON 文档。通道依次取 `--channel DIR`、`live run` 为 `--project P.json` 所给 Project 使用的通道、`OS_OPTICS_KIT_LIVE_CHANNEL`。
+
+- `list`：通道中的每个设计，及其标题、当前版本、版本数、尝试数与正在运行的尝试数、参与的 Agent 和最近一次尝试。
+- `show CASE`：该设计的各个版本，及其父版本、子版本、编辑记录与尝试，另有一组文本行 `tree`。每次尝试给出状态（`running`、`finished`、`failed`、`cancelled` 或 `lost`）、`superseded`、运行目录与 `result`：`recorded`（运行目录中仍是该次尝试的运行）、`replaced`（现在是另一次运行）或 `none`。
+- `current CASE VERSION`：把该版本设为当前版本，并输出之前的当前版本。
+
+未知的设计与版本以退出码 4 拒绝（`CASE_NOT_FOUND`、`VERSION_NOT_FOUND`）。
+
+### 旧通道与未声明设计的运行
+
+- 早期版本写出的通道（其中的 `streams/` 文件夹）以只读方式显示：每个旧工作流是一个设计 `~ID`，带有它的尝试，没有版本，其结果仍可校验。现在不再有任何程序写入 `streams/`。早期版本的查看器看不到本版本的运行：请同时更新查看器。
+- 未给出 `--case` 的 `live run` 会加入其编辑记录所指版本所属的那一个设计；否则它的设计 id 由 Project 的名称与路径得出，与以前一样每个 Project 文件一个标签页。Agent 应当给出 `--case`。
 
 ### 页面上
 
+- **标签页：** 每个设计一个，按设计首次出现的顺序排列。页面打开期间，标签页从不移动或消失。它显示设计的状态、标题、最近一次尝试的 Agent（提示框中列出全部 Agent），以及当前在做什么（`v3 · trace 41%`、`2 branches running`）或最近的结果（`v3 4/5`、`v3 failed`）。左右方向键在标签页之间移动，Enter 或空格键选中。
+- **版本历史：** 每个标签页后的小按钮打开该设计的版本树：每个版本一行，子版本位于父版本之下，并以徽标标出当前版本、正在运行的尝试、正在播出的内容、最近的结果、Agent 以及版本的备注或编辑。每个版本下列出它的尝试（`a1 ✕`、`a2 4/5`、`a3 ⟳`、`lost`、`superseded`），各带一个指向其审计页面的链接。上下方向键在行之间移动，右左方向键展开、收起一行或进入其尝试，Enter 或空格键选中，Esc 关闭。
+- **锁定与历史：** 点击标签页即可锁定该设计（镜头仍在运动）。在版本树中选中一个版本或尝试即可查看它：页面锁定该次尝试，标为 `v2 · a1 · history`，新的活动不会把它移走。点击 **AUTO** 交还导播选择。查看历史从不改变设计的当前版本。拖动可自由观察，停顿片刻后导播继续。
+- **运行中、迟滞或失联：** `live run` 存活期间每 5 秒写一次心跳，因此长时间运行无论引擎多久才报告一次进度，都保持为运行中。心跳超过 20 秒未更新时标为迟滞（仍在运行）。`live run` 进程已不存在，或心跳超过 60 秒未更新的运行为失联（lost），绝不会被播出。
 - **镜头：** 导播会回到运营全景（席位、平台、结果），并推近拍摄特写：
   - 引擎计算时的镜片；
   - 编辑所改动的元件；
   - 结果到达时射向像面的光。
 - **平台上的光：** 某个运行的追迹光线尚未产生时，平台上的光是自由绘制的；追迹光线只来自该运行自己已完成、已校验的运行目录。
-- **光流：** 席位发出的每条命令射向它的工作；光流把引擎的进度从席位送往它所运行的每个工作流；结果从平台飞向结果栏，再回到它的席位。
+- **光流：** 每个 Agent 发出的命令射向它的工作；光流把引擎的进度从席位送往它所运行的每次尝试（并行分支呈扇形展开）；结果从平台飞向结果栏，再回到它的席位。
 - **品牌角：** 左上角显示 OS Optics，并链接到 opensci-optics.com 与 GitHub；链接在新标签页打开，直播不受影响。特写时它淡为标签栏左端的一行 OS Optics · opensci-optics.com（仍是链接），标签页位置不变；回到全景时面板与 GitHub 链接复原。
-- **仪表面板：** 各席位最近的命令；每个席位一条活动轨迹（最近两分钟的引擎进度，并标出其命令与结果）；交互速率（每秒事件数，ev/s）及其最近五分钟的变化；运行计数。一个事件是页面实时看到的一次交互：一次运行或编辑的派发、一条引擎进度记录，或一次运行的结束（结果、失败或停止）。命令另有自己的列表、标记与总数（`Σ … cmd`）。
-- **结果：** 结果显示该运行的指标与点列图，即该运行自己的光瞳光线在像面上的落点；同一工作流先前的尝试保留在旁边。
-- **锁定运行：** 点击标签页即可锁定该运行（镜头仍在运动）；点击 **AUTO** 交还导播选择。拖动可自由观察，停顿片刻后导播继续。
+- **仪表面板：** 最近的命令；每个席位一条活动轨迹（最近两分钟的引擎进度，并标出其命令与结果）；交互速率（每秒事件数，ev/s）及其最近五分钟的变化；运行计数。一个事件是页面实时看到的一次交互：一次运行或编辑的派发、一条引擎进度记录，或一次运行的结束（结果、失败或停止）。命令另有自己的列表、标记与总数（`Σ … cmd`）。
+- **结果：** 结果显示该运行的指标与点列图，即该运行自己的光瞳光线在像面上的落点；其各级父版本的结果保留在旁边，其他每个设计显示各自最新的结果。
 - **固定全景：** 按 `D` 或点击 **DIRECT**，在导播镜头与固定全景之间切换。固定全景下镜头不会自行移动：结果在平台上原地点亮，并照常飞向结果栏；只有平台或窗口变化时才重新取景。它与锁定运行互不影响；`?camera=wide` 打开页面即为固定全景。该选择在当前浏览器标签页内保留（包括往返审计页面）。
-- **按键：** 按 `A` 打开当前运行的审计页面（即下文介绍的页面，地址 `/audit?stream=ID`），按 `Esc` 返回；按 `D` 切换固定全景；按 `F` 切换全屏。
+- **按键：** 按 `A` 打开正在播出的尝试的审计页面（即下文介绍的页面，地址 `/audit?stream=CASE/N`，例如 `/audit?stream=doublet/3`），按 `Esc` 返回；按 `D` 切换固定全景；按 `F` 切换全屏。
+
+`OS_OPTICS_KIT_LIVE_LOST_S`（秒，至少 5）缩短 `view --live` 判定无声运行失联的时间；它仅供测试使用。
 
 ## 页面展示内容
 

@@ -5,26 +5,31 @@ Usage:
                           [--streams N] [--rounds N] [--max-heavy N] [--stagger-s S] [--gap-s S]
                           [--port PORT] [--no-open] [--exit-when-done]
 
-Default: five lens cases of the kit, worked on at once by seats A1-A3. A1 runs the Sonnar telephoto as three
-wavelength lines (d, F, C), each edited once more (a lens radius or the image plane); the MWIR imager (refocused
-once), the aspheric lens (one run of ~3 min), an achromatic objective (a focus sweep) and a three-group zoom (35 to
-105 mm, the variator and compensator moved as the case's zoom study solved them) are dealt to A2 and A3. The first
-run of a lens is the case as shipped or an ``edit`` of it, every later attempt an ``edit`` of the previous one (with
-its change record); each is an ordinary ``os-optics-kit live run`` into
-DEST/runs/STREAM/aN. At most --max-heavy of the long runs (~1.2 GB and one CPU core each) run at once; the quick
-attempts are spread between the long results, so each result can be watched. The show takes 6-10 minutes.
+Default: five lens cases of the kit, worked on at once by seats A1-A3. Each lens is one design case of the live
+channel (one tab: sonnar, mwir, aspheric, achromat, zoom), and each run registers a version of it. A1 runs the Sonnar
+telephoto as three branches of one design: the shipped design (d line) is the root version, the F and C lines are
+versions whose parent is that root (``live run --parent``), and each line is edited once more on its own branch (a
+lens radius or the image plane). The MWIR imager (refocused once), the aspheric lens (one run of ~3 min), an
+achromatic objective (a focus sweep that goes back to an earlier version once, a branch) and a three-group zoom (35
+to 105 mm, the variator and compensator moved as the case's zoom study solved them, one position run twice: a retry,
+the same version's second attempt) are dealt to A2 and A3. Every run writes a new Project file
+(DEST/projects/LENS/ID-N.json, an ``edit`` of an earlier one with its change record), so a design's identity is its
+``--case``, never a file name. Each is an ordinary ``os-optics-kit live run --case ID`` into DEST/runs/ID/rN. At most
+--max-heavy of the long runs (~1.2 GB and one CPU core each) run at once; the quick runs are spread between the long
+results, so each result can be watched. The show takes 6-10 minutes.
 
 --case NAME (repeatable; the first is A1's) or --lenses N (the first N of: sonnar-telephoto-lens,
-midwave-infrared-imager, aspheric-lens, achromatic-imaging, three-group-zoom) choose the lenses; one lens is A1's
-alone. --project P.json broadcasts wavelength variants of your own Project instead.
+midwave-infrared-imager, aspheric-lens, achromatic-imaging, three-group-zoom) choose the lenses from the kit's case
+library; one lens is A1's alone. --project P.json broadcasts wavelength branches of your own Project instead (design
+case "project").
 
 The viewer keeps serving after the last run until Ctrl-C (``--exit-when-done`` stops it instead). Ctrl-C stops the
 runs (the Engine records them as CANCELLED) and the viewer. Run the same command again to restart: a DEST the demo
 wrote before (it holds ``.os-optics-kit-live-demo.json``) is cleared first; any other non-empty DEST is refused.
 
-Stdout: one compact JSON record when the viewer is ready (its URL, seats and streams) and one when the runs have
-ended (each attempt's exit code and outcome). Exit codes: 0 every run ended (whatever its targets' outcome), 4 refused
-input, 130 Ctrl-C.
+Stdout: one compact JSON record when the viewer is ready (its URL, the design cases with their seats, the workstreams)
+and one when the runs have ended (per case, each run's version, parent, attempt number, exit code and outcome). Exit
+codes: 0 every run ended (whatever its targets' outcome), 4 refused input, 130 Ctrl-C.
 """
 
 from __future__ import annotations
@@ -54,8 +59,10 @@ LINES = (("d-line", "d 587.6 nm", None), ("f-line", "F 486.1 nm", 486.1327), ("c
 REVEAL_S = 18.0  # the page needs about this long to show one result; quick runs never land closer together
 IDLE_GAPS = 3.0  # no result for this many --gap-s: the next quick attempt may run ahead of the long runs
 
+OWN_CASE = "project"  # the design case of a --project show
 # The lenses of the ensemble, in their default order (--lenses N takes the first N).
-#   id: stream id prefix; heavy: a long run (one of --max-heavy slots); est: seconds, GB of one run on a desktop CPU.
+#   id: the design case id (``live run --case``) and workstream id prefix; name: the case title; label: the first
+#   run's note; heavy: a long run (one of --max-heavy slots); est: seconds, GB of one run on a desktop CPU.
 LENSES: dict[str, dict[str, Any]] = {
     "sonnar-telephoto-lens": {"id": "sonnar", "name": "Sonnar telephoto", "heavy": True, "est": (85, 1.3)},
     "midwave-infrared-imager": {"id": "mwir", "name": "MWIR imager", "label": "3-5 µm", "heavy": True,
@@ -195,14 +202,23 @@ def plan_variants(document: dict[str, Any], streams: int, rounds: int) -> list[d
     return variants
 
 
+def _sweep_shifts(attempts: int) -> list[float]:
+    """The focus sweep's defocus per attempt in mm: alternating sides, a shrinking step, ending on the design focus."""
+    return [0.0 if attempts == 1 else round(FOCUS_SWEEP_MM * (attempts - 1 - k) / (attempts - 1) * (-1) ** k, 3)
+            for k in range(attempts)]
+
+
 def _focus_sweep(document: dict[str, Any], attempts: int) -> list[list[dict[str, Any]] | None]:
     """Defocus to alternating sides with a shrinking step, ending on the design focus (+1.2, -0.96, ..., 0 mm)."""
     out: list[list[dict[str, Any]] | None] = []
-    for k in range(attempts):
-        shift = 0.0 if attempts == 1 else FOCUS_SWEEP_MM * (attempts - 1 - k) / (attempts - 1) * (-1) ** k
-        op = _refocus_op(document, round(shift, 3))
+    for shift in _sweep_shifts(attempts):
+        op = _refocus_op(document, shift)
         out.append([op] if op else None)
     return out
+
+
+def _zoom_picks(attempts: int) -> list[tuple[float, float, float]]:
+    return [ZOOM_MM[round(k * (len(ZOOM_MM) - 1) / max(1, attempts - 1))] for k in range(attempts)]
 
 
 def _zoom_series(document: dict[str, Any], attempts: int) -> list[list[dict[str, Any]] | None]:
@@ -211,42 +227,75 @@ def _zoom_series(document: dict[str, Any], attempts: int) -> list[list[dict[str,
     poses: dict[str, list[Any]] = {g: p for g, p in found.items() if g in ("G2", "G3") and isinstance(p, list)}
     if len(poses) != 2:
         return [None] * attempts
-    picks = [ZOOM_MM[round(k * (len(ZOOM_MM) - 1) / max(1, attempts - 1))] for k in range(attempts)]
     return [[{"op": "set_component_pose", "instance_id": group, "position_mm": [x, *poses[group][1:]]}
-             for group, x in (("G2", v), ("G3", c))] for _efl, v, c in picks]
+             for group, x in (("G2", v), ("G3", c))] for _efl, v, c in _zoom_picks(attempts)]
+
+
+def _step(ops: list[dict[str, Any]] | None, label: str, base: int, parent: Any = None,
+          retry: bool = False) -> dict[str, Any]:
+    """One run of a workstream. ``base``: the index of this workstream's earlier step whose Project file is edited
+    (or, with ``retry``, run again unchanged), -1 for the lens's own Project. ``parent``: None (declare nothing: the
+    edit record or the case's current version decides), ``"root"`` (``--root``) or ``[workstream id, step index]``
+    (``--parent`` = the version that step registered)."""
+    return {"ops": ops, "label": label, "base": base, "parent": parent, "retry": retry}
 
 
 def lens_workstreams(case: str | None, document: dict[str, Any], streams: int,
                      rounds: int) -> list[dict[str, Any]]:
-    """A lens's workstreams: ``[{"id", "label", "attempts": [ops or None, ...], "heavy"}]``.
+    """A lens's workstreams: ``[{"id", "case_id", "label", "attempts": [step, ...], "heavy"}]`` (steps: ``_step``).
 
-    ``case`` None (a --project) and the Sonnar: wavelength lines (``plan_variants``). MWIR: the design, then refocused.
-    Aspheric: one run. Achromat: a focus sweep, zoom: 35 to 105 mm, each 2 + 2 x ``rounds`` attempts."""
+    ``case`` None (a --project) and the Sonnar: wavelength lines (``plan_variants``) as branches of one design case:
+    the first line's first run is the root version, every other line starts from it (``--parent``) and each line's
+    later runs continue its own branch (``--parent`` = the line's previous version: the case's current version moves
+    between parallel branches, so a branch names its parent). The other lenses run in series and declare nothing
+    (each new file's edit record names its parent): MWIR the design, then refocused; aspheric one run; achromat a focus
+    sweep of 2 + 2 x ``rounds`` runs whose last goes back to the version before the previous one (an explicit branch);
+    zoom 35 to 105 mm in 1 + 2 x ``rounds`` positions with the second position run twice (a retry: the same file, a
+    second attempt of the same version)."""
     spec = LENSES.get(case or "", {})
-    prefix = spec.get("id")
+    case_id = spec.get("id", OWN_CASE)
     quick = 2 + 2 * rounds
     if case is None or case == DEFAULT_CASE:
-        return [{"id": f"{prefix}-{v['id'].split('-')[0]}" if prefix else v["id"], "label": v["label"],
-                 "attempts": v["rounds"], "heavy": True} for v in plan_variants(document, streams, rounds)]
+        variants = plan_variants(document, streams, rounds)
+        ids = [f"{case_id}-{v['id'].split('-')[0]}" if case else v["id"] for v in variants]
+        out = []
+        for index, variant in enumerate(variants):
+            steps = [_step(ops, variant["label"], r - 1,
+                           [ids[index], r - 1] if r else ("root" if index == 0 else [ids[0], 0]))
+                     for r, ops in enumerate(variant["rounds"])]
+            out.append({"id": ids[index], "case_id": case_id, "label": variant["label"], "attempts": steps,
+                        "heavy": True})
+        return out
     if case == "midwave-infrared-imager":
-        later = [_refocus_op(document, 0.1 * r) for r in range(1, rounds)]
-        attempts = [None, *[[op] if op else None for op in later]]
+        steps = [_step(None, spec["label"], -1)]
+        for r in range(1, rounds):
+            op = _refocus_op(document, 0.1 * r)
+            steps.append(_step([op] if op else None, f"refocus +{0.1 * r:.1f} mm", r - 1))
     elif case == "aspheric-lens":
-        attempts = [None]
+        steps = [_step(None, spec["label"], -1)]
     elif case == "achromatic-imaging":
-        attempts = _focus_sweep(document, quick)
+        shifts = _sweep_shifts(quick)
+        steps = [_step(ops, f"defocus {shift:+.2f} mm" if shift else "design focus", k - 1)
+                 for k, (ops, shift) in enumerate(zip(_focus_sweep(document, quick), shifts))]
+        back = quick - 3  # the last run starts again from the version before the previous one
+        steps[-1].update(base=back, parent=["achromat", back])  # labelled with that version's id when it runs
     elif case == "three-group-zoom":
-        attempts = _zoom_series(document, quick)
+        picks = _zoom_picks(quick - 1)
+        steps = [_step(ops, f"{efl:g} mm", k - 1)
+                 for k, (ops, (efl, _v, _c)) in enumerate(zip(_zoom_series(document, quick - 1), picks))]
+        steps.insert(2, _step(None, f"{picks[1][0]:g} mm, retry", 1, retry=True))
+        for k in range(3, len(steps)):
+            steps[k]["base"] = k - 1 if k > 3 else 1  # the step after the retry edits the retried file
     else:
         raise DemoError("UNKNOWN_CASE", f"no demo plan for case {case!r}")
-    return [{"id": prefix, "label": spec["label"], "attempts": attempts, "heavy": spec["heavy"]}]
+    return [{"id": case_id, "case_id": case_id, "label": spec["label"], "attempts": steps, "heavy": spec["heavy"]}]
 
 
 def plan_show(lenses: list[tuple[str | None, str, dict[str, Any]]], *, seats: int = 3, streams: int = 3,
               rounds: int = 2, stagger_s: float = 10.0, gap_s: float = 25.0) -> list[dict[str, Any]]:
     """Every workstream of the show with its seat and timing (no Engine needed).
 
-    ``lenses``: ``[(case or None, project name, document)]``, the first is the lead lens. Seats: the lead lens's
+    ``lenses``: ``[(case or None, title, document)]``, the first is the lead lens. Seats: the lead lens's
     workstreams are A1's; the other lenses are dealt in turn to A2..AN (A1 when ``seats`` is 1). Starts: the long
     workstreams ``stagger_s`` apart (the lead's first two, then the others' longest first, then the lead's others;
     at most --max-heavy run at once, the rest wait for a slot), the quick lenses in between. Gaps: ``gap_s`` after a
@@ -258,7 +307,7 @@ def plan_show(lenses: list[tuple[str | None, str, dict[str, Any]]], *, seats: in
     for index, (case, name, document) in enumerate(lenses):
         seat = "A1" if index == 0 else others[(index - 1) % len(others)]
         for ws in lens_workstreams(case, document, streams, rounds):
-            plan.append({**ws, "seat": seat, "case": case, "project_name": name, "lens": index,
+            plan.append({**ws, "seat": seat, "case": case, "title": name, "lens": index,
                          "est_s": LENSES.get(case or "", {}).get("est", (90, 1.3))[0]})
     heavy = [w for w in plan if w["heavy"]]
     lead = [w for w in heavy if w["lens"] == 0]
@@ -278,10 +327,23 @@ def plan_show(lenses: list[tuple[str | None, str, dict[str, Any]]], *, seats: in
 
 
 def seat_table(plan: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Seat -> the design cases it works on, in plan order."""
     table: dict[str, list[str]] = {}
     for ws in plan:
-        table.setdefault(ws["seat"], []).append(ws["id"])
+        cases = table.setdefault(ws["seat"], [])
+        if ws["case_id"] not in cases:
+            cases.append(ws["case_id"])
     return dict(sorted(table.items(), key=lambda item: int(item[0][1:])))
+
+
+def case_table(plan: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The design cases of the show: ``[{"case", "title", "agent", "runs"}]`` in plan order."""
+    table: dict[str, dict[str, Any]] = {}
+    for ws in plan:
+        entry = table.setdefault(ws["case_id"], {"case": ws["case_id"], "title": ws["title"], "agent": ws["seat"],
+                                                 "runs": 0})
+        entry["runs"] += len(ws["attempts"])
+    return list(table.values())
 
 
 def choose_lenses(cases: list[str] | None, lenses: int | None, project: Path | None) -> list[str | None]:
@@ -397,6 +459,53 @@ def _outcome(summary: Path) -> dict[str, Any]:
     return out
 
 
+def _identity(log: Path) -> dict[str, Any]:
+    """The ``{"live": {...}}`` line ``live run`` writes on stderr once its version is registered (empty when absent:
+    an unwritable channel, a refusal). Total."""
+    try:
+        lines = log.read_bytes().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return {}
+    for line in lines:
+        if line.startswith('{"live"'):
+            try:
+                doc = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(doc, dict) and isinstance(doc.get("live"), dict):
+                return doc["live"]
+    return {}
+
+
+def _document_digest(project: Path) -> str | None:
+    """The content identity a version records (``document_sha256``, ``registry.document_digest``); None when the
+    file cannot be read."""
+    from .registry import document_digest
+
+    try:
+        return document_digest(project.read_bytes())
+    except OSError:
+        return None
+
+
+def _registered_version(channel: Path, case_id: str, project: Path) -> str | None:
+    """The version of ``case_id`` that holds ``project``'s content (the lowest-numbered one, as ``live run`` reuses
+    it), read from the channel's registry; None while there is none. Total: a registry being written reads as
+    missing."""
+    digest = _document_digest(project)
+    if digest is None:
+        return None
+    try:
+        from . import registry
+
+        versions = registry.read_versions(channel, case_id)
+        found = [(v.get("number"), v.get("version_id")) for v in versions.values()
+                 if isinstance(v, dict) and v.get("document_sha256") == digest and isinstance(v.get("number"), int)]
+    except Exception:  # noqa: BLE001 - the demo then runs that step without declaring a parent
+        return None
+    return min(found)[1] if found else None
+
+
 # ------------------------------------------------------------------------------------------------ processes
 
 def _kit(*args: str) -> list[str]:
@@ -490,44 +599,95 @@ class _Show:
 
 
 class _Workstream(threading.Thread):
-    """Runs one workstream's attempts in turn: edit, wait for a slot, ``live run``, wait for its end, pause."""
+    """Runs one workstream's steps in turn: edit, find the declared parent version, wait for a slot, ``live run``,
+    wait for its end, pause."""
 
-    def __init__(self, ws: dict[str, Any], base: Path, dest: Path, show: _Show) -> None:
+    PARENT_POLL_S = 0.25
+
+    def __init__(self, ws: dict[str, Any], base: Path, dest: Path, show: _Show,
+                 peers: dict[str, _Workstream] | None = None) -> None:
         super().__init__(name=f"live-demo-{ws['id']}", daemon=True)
         self.ws, self.base, self.dest, self.show = ws, base, dest, show
+        self.peers = peers if peers is not None else {}
         self.results: list[dict[str, Any]] = []
         self.proc: subprocess.Popen | None = None
         self.error: str | None = None
         self.ran = 0
+        self.files: list[Path] = []  # the Project file of each step written so far
+
+    @property
+    def channel(self) -> Path:
+        return self.dest / "channel"
+
+    def file_of(self, index: int) -> Path:
+        """Step ``index``'s Project file, ``projects/LENS/ID-N.json`` for the N-th file the workstream writes (a retry
+        writes none: it runs its base step's file again); the lens's own Project for -1."""
+        steps = self.ws["attempts"]
+        while index >= 0 and steps[index]["retry"]:
+            index = steps[index]["base"]
+        written = sum(1 for step in steps[:index + 1] if not step["retry"])
+        return self.base if index < 0 else self.base.parent / f"{self.ws['id']}-{written}.json"
 
     def run(self) -> None:
         try:
-            self._attempts()
+            self._steps()
         finally:
             if self.ws["heavy"]:
                 self.show.forfeit(len(self.ws["attempts"]) - self.ran)
 
-    def _attempts(self) -> None:
+    def _parent_version(self, parent: list[Any]) -> str | None:
+        """The version id step ``parent = [workstream, index]`` registered. Another workstream's step is waited for
+        (it may not have started yet) until it is registered or that workstream has ended; None when it never was
+        (the run then declares no parent)."""
+        ws_id, index = parent
+        if ws_id == self.ws["id"]:
+            for result in self.results:
+                if result["step"] == index + 1 and result.get("version"):
+                    return result["version"]
+            return _registered_version(self.channel, self.ws["case_id"], self.file_of(index))
+        producer = self.peers.get(ws_id)
+        if producer is None:
+            return None
+        project = producer.file_of(index)
+        while not self.show.stop.is_set():
+            ended = producer.ident is not None and not producer.is_alive()  # started and done (read first)
+            found = _registered_version(self.channel, self.ws["case_id"], project) if project.is_file() else None
+            if found or ended:
+                return found
+            self.show.stop.wait(self.PARENT_POLL_S)
+        return None
+
+    def _steps(self) -> None:
         ws, stop = self.ws, self.show.stop
         sid = ws["id"]
-        previous = self.base
         if stop.wait(ws["delay_s"]):
             return
-        for number, ops in enumerate(ws["attempts"], start=1):
-            project = self.base.parent / f"{sid}-{number}.json"
-            try:
-                _write_variant(previous, ops, project)
-            except Exception as exc:  # noqa: BLE001 - one variant that the Engine refuses must not stop the others
-                self.error = f"{type(exc).__name__}: {exc}"
-                return
-            previous = project
-            run_dir = self.dest / "runs" / sid / f"a{number}"
+        for number, step in enumerate(ws["attempts"], start=1):
+            project = self.file_of(number - 1)
+            if not step["retry"]:
+                try:
+                    _write_variant(self.file_of(step["base"]), step["ops"], project)
+                except Exception as exc:  # noqa: BLE001 - one variant that the Engine refuses must not stop the others
+                    self.error = f"{type(exc).__name__}: {exc}"
+                    return
+            declared: list[str] = []
+            label = step["label"]
+            if step["parent"] == "root":
+                declared = ["--root"]
+            elif step["parent"]:
+                version = self._parent_version(step["parent"])
+                if stop.is_set():
+                    return
+                declared = ["--parent", version] if version else []
+                if version and step["parent"] != [sid, number - 2] and step["parent"][0] == sid:
+                    label = f"{label}, from {version}"  # a branch back to an earlier version of this line
+            run_dir = self.dest / "runs" / sid / f"r{number}"
             run_dir.parent.mkdir(parents=True, exist_ok=True)
-            summary = run_dir.parent / f"a{number}.summary.json"
-            log = self.dest / "logs" / f"{sid}-a{number}.log"
-            command = _kit("live", "run", str(project), "--out-dir", str(run_dir), "--channel",
-                           str(self.dest / "channel"), "--stream-id", sid, "--label", ws["label"],
-                           "--agent", ws["seat"], "--project-name", ws["project_name"])
+            summary = run_dir.parent / f"r{number}.summary.json"
+            log = self.dest / "logs" / f"{sid}-r{number}.log"
+            command = _kit("live", "run", str(project), "--out-dir", str(run_dir), "--channel", str(self.channel),
+                           "--case", ws["case_id"], "--case-title", ws["title"], *declared, "--label", label,
+                           "--agent", ws["seat"])
             if not self.show.acquire(ws["heavy"], ws["after_heavy"][number - 1], ws["est_s"]):
                 return
             started = self.show.now()
@@ -538,7 +698,12 @@ class _Workstream(threading.Thread):
             finally:
                 self.ran += 1
                 self.show.release(ws["heavy"])
-            self.results.append({"attempt": number, "exit_code": code, **_outcome(summary), "start_s": started,
+            live = _identity(log)
+            self.results.append({"step": number, "project": project.name, "label": label,
+                                 "version": live.get("version"), "number": live.get("number"),
+                                 "parent": live.get("parent"), "parent_basis": live.get("parent_basis"),
+                                 "attempt": live.get("attempt"), "created": live.get("created"),
+                                 "exit_code": code, **_outcome(summary), "start_s": started,
                                  "end_s": self.show.now(), "run_dir": run_dir.as_posix()})
             if code == INTERRUPTED_EXIT or stop.is_set():
                 return
@@ -552,6 +717,18 @@ class _Workstream(threading.Thread):
                 proc.terminate()
             except OSError:
                 pass
+
+
+def ended_cases(plan: list[dict[str, Any]], streams: list[_Workstream]) -> list[dict[str, Any]]:
+    """RUNS_ENDED per design case: ``case_table`` with ``runs`` = every run of its workstreams (``workstream``,
+    ``step``, ``version``, ``parent``, ``attempt``, exit code and outcome), in attempt order (runs without one last)."""
+    out = case_table(plan)
+    for entry in out:
+        runs = [{"workstream": s.ws["id"], **r} for s in streams if s.ws["case_id"] == entry["case"]
+                for r in s.results]
+        entry["runs"] = sorted(runs, key=lambda r: (not isinstance(r.get("attempt"), int), r.get("attempt") or 0,
+                                                    r["start_s"]))
+    return out
 
 
 def _stop_on_signals() -> dict[int, Any]:
@@ -641,10 +818,13 @@ def main(argv: list[str] | None = None) -> int:
                               dest / "logs" / "viewer.log", viewers)
         viewer = viewers[0]
         show = _Show(args.max_heavy, min(REVEAL_S, args.gap_s), stop, idle_s=IDLE_GAPS * args.gap_s)
-        streams = [_Workstream(ws, bases[ws["case"]], dest, show) for ws in plan]
+        peers: dict[str, _Workstream] = {}
+        streams = [_Workstream(ws, bases[ws["case"]], dest, show, peers) for ws in plan]
+        peers.update((stream.ws["id"], stream) for stream in streams)
         _print({"status": "READY", "url": ready.get("url"), "dest": dest.as_posix(),
-                "channel": (dest / "channel").as_posix(), "seats": seat_table(plan), "max_heavy": args.max_heavy,
-                "streams": [{"id": w["id"], "seat": w["seat"], "project_name": w["project_name"],
+                "channel": (dest / "channel").as_posix(), "cases": case_table(plan), "seats": seat_table(plan),
+                "max_heavy": args.max_heavy,
+                "streams": [{"id": w["id"], "case": w["case_id"], "seat": w["seat"], "title": w["title"],
                              "label": w["label"], "runs": len(w["attempts"]), "heavy": w["heavy"],
                              "start_s": w["delay_s"]} for w in plan]})
         show.start()
@@ -655,8 +835,9 @@ def main(argv: list[str] | None = None) -> int:
             if viewer.poll() is not None:
                 raise DemoError("VIEWER_STOPPED", "the viewer stopped; see logs/viewer.log")
         _print({"status": "RUNS_ENDED", "url": ready.get("url"), "elapsed_s": show.now(),
-                "streams": [{"id": s.ws["id"], "seat": s.ws["seat"], "runs": s.results, "error": s.error}
-                            for s in streams]})
+                "cases": ended_cases(plan, streams),
+                "streams": [{"id": s.ws["id"], "case": s.ws["case_id"], "seat": s.ws["seat"], "runs": s.results,
+                             "error": s.error} for s in streams]})
         if not args.exit_when_done:
             while viewer.poll() is None:
                 time.sleep(0.5)

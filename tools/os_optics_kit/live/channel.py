@@ -1,4 +1,7 @@
-"""The live channel: a directory of append-only files, one stream per Project, one events file per attempt.
+"""The live channel: a folder of append-only files beside the runs, written by ``live run``, read by ``view --live``.
+
+This kit writes the design-case tree ``CHANNEL/designs/<case_id>/`` (``registry.py``: cases, versions, attempts).
+Earlier kits wrote one stream per Project, one events file per attempt, which is still read:
 
     CHANNEL/streams/<stream_id>/stream.json          current attempt, replaced atomically when an attempt starts
     CHANNEL/streams/<stream_id>/events-<attempt>.jsonl
@@ -68,7 +71,24 @@ def channels_root() -> Path:
     return Path(base) / "os-optics-kit" / "live"
 
 
+#: A channel folder that replaces the per-folder default of ``live run``, ``live case`` and ``view --live`` (an
+#: orchestrator sets it once for all its workers; ``--channel`` still wins).
+CHANNEL_ENV = "OS_OPTICS_KIT_LIVE_CHANNEL"
+
+
 def default_channel(project_path: str | Path) -> Path:
+    """The channel a Project's runs use without ``--channel``: ``$OS_OPTICS_KIT_LIVE_CHANNEL`` when it is set, else
+    the channel shared by every Project of the Project's folder (``folder_channel``)."""
+    return env_channel() or folder_channel(project_path)
+
+
+def env_channel() -> Path | None:
+    """``$OS_OPTICS_KIT_LIVE_CHANNEL`` as a resolved folder, or None when it is not set."""
+    configured = (os.environ.get(CHANNEL_ENV) or "").strip()
+    return Path(configured).expanduser().resolve() if configured else None
+
+
+def folder_channel(project_path: str | Path) -> Path:
     """The channel shared by every Project of one folder, so ``live run`` and ``view --live`` meet without options."""
     parent = str(Path(project_path).resolve().parent)
     if os.name == "nt":
@@ -135,7 +155,9 @@ def _attempts_in(stream_dir: Path) -> set[int]:
 
 
 class ChannelWriter:
-    """Writes one attempt of one stream. Every method swallows OS errors: the run never depends on the channel."""
+    """Writes one attempt of one stream in the layout of earlier kits (``streams/``). ``live run`` no longer uses it
+    (``registry.AttemptWriter`` writes ``designs/``); it stays to produce the channels earlier kits left, which the
+    viewer still reads. Every method swallows OS errors: the run never depends on the channel."""
 
     def __init__(self, channel: str | Path, stream_id: str) -> None:
         if not valid_stream_id(stream_id):

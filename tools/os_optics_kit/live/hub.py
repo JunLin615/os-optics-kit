@@ -1,19 +1,36 @@
 """The viewer side of live mode: follows a channel and turns it into ``live`` messages for the SSE clients.
 
-One hub thread polls the channel (0.1 s) and passes every progress record on at once, in order, never coalesced.
-Each stream also gets its own ``ViewerSession``: a geometry preview of its Project while an attempt runs, the
-attempt's run once it has ended. Sessions are built on worker threads, so a slow preview never delays progress.
-A slow subscriber loses its oldest messages (it sees the ``live_seq`` jump and re-reads the state); the channel,
-the hub and the run never wait on it.
+One hub thread polls the channel (0.1 s, ``follow.ChannelFollower``) and passes every progress record on at once, in
+order, never coalesced. A channel holds design cases; a case holds versions and attempts (``live run`` of a version),
+and several attempts of one case can run at once (parallel branches, retries): each attempt is tracked on its own, so
+no attempt ever overwrites another's progress, end, session or result.
+
+Viewer sessions (``ViewerSession``) are per attempt and built on worker threads, so a slow build never delays progress:
+
+- a geometry preview of its Project while an attempt runs (and is not lost);
+- once it ended with exit code 0-3 and its run directory still holds the manifest it wrote, the session of its run,
+  kept for the newest such attempt of each case and for attempts pinned through the attempt routes (``PIN_TTL_S``);
+- every other ended attempt with a run manifest is verified once in the background (one worker, newest first): a
+  session is built, its summary taken and the session closed, so every recorded result is verified again after a
+  restart without keeping a session per result open;
+- at most ``IDLE_SESSIONS`` other run sessions stay open (least recently used closed first), closed off the hub thread.
+
+Liveness (heartbeat age, the wrapper's process) is re-evaluated about every second. A slow subscriber loses its oldest
+messages (it sees the ``live_seq`` jump and re-reads the state); the channel, the hub and the run never wait on it.
 """
 
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import hashlib
+import math
 import os
 from pathlib import Path
 import queue
+import re
+import socket
 import threading
 import time
 from typing import Any
@@ -21,20 +38,34 @@ from typing import Any
 from ..interop import json_safe
 from ..viewer.snapshot import TargetSpec
 from ..viewer.watcher import ViewerSession
-from .channel import ChannelReader, file_identity, valid_stream_id
+from .channel import file_identity
+from .follow import (CANCELLED_EXIT_CODE, FINISHED_EXIT_CODES, LOST_S, AttemptTail, CaseTail, ChannelFollower,
+                     attempt_liveness, end_status, epoch, valid_case_key, valid_id)
 from .results import spot_diagrams, thinned
 
+__all__ = ["CANCELLED_EXIT_CODE", "FINISHED_EXIT_CODES", "LiveHub", "compact_summary", "offer", "owns_run"]
+
 LIVE_STATE_SCHEMA = "os-optics-kit.live.state"
-LIVE_STATE_SCHEMA_VERSION = 1
+LIVE_STATE_SCHEMA_VERSION = 2
 SUBSCRIBER_QUEUE_SIZE = 512
-FINISHED_EXIT_CODES = (0, 1, 2, 3)
-CANCELLED_EXIT_CODE = 130
-# A stream with no activity for this long before the viewer started is history, not part of the broadcast: it gets no
-# tab and no session unless it starts a new attempt.
+# A case with no file newer than this before the viewer started is archived: listed in the state, but no tab and no
+# session, until it gets a new attempt.
 RETENTION_S = 12 * 3600
-# Earlier results of a stream kept for the page (newest last), with thinned spot diagrams.
-HISTORY_SIZE = 6
+#: An attempt requested through the attempt routes keeps (or gets) a session for this long after the last request.
+PIN_TTL_S = 120.0
+#: Run sessions of ended, unpinned attempts other than each case's newest result kept open (least recently used
+#: closed first).
+IDLE_SESSIONS = 10
+LIVENESS_INTERVAL_S = 1.0
+#: Points per wavelength kept for a result's spot diagrams when it is verified in the background.
 HISTORY_POINTS = 24
+#: A background verification that met a transient read (a file being moved) is tried again this often, this many times.
+VERIFY_RETRY_S = 2.0
+VERIFY_TRIES = 3
+#: Environment variable of ``view --live``: the hub's ``lost_s`` (seconds, at least 5). A test knob.
+LOST_S_ENV = "OS_OPTICS_KIT_LIVE_LOST_S"
+_ATTEMPT_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
+
 
 def offer(sub: queue.Queue[Any], item: Any) -> None:
     """Put without waiting; a full queue drops its oldest item first."""
@@ -47,6 +78,15 @@ def offer(sub: queue.Queue[Any], item: Any) -> None:
                 sub.get_nowait()
             except queue.Empty:
                 pass
+
+
+def lost_s_from_env(default: float = LOST_S) -> float:
+    """``OS_OPTICS_KIT_LIVE_LOST_S`` when it is a finite number of at least 5 seconds, else ``default``."""
+    try:
+        value = float(os.environ.get(LOST_S_ENV, ""))
+    except ValueError:
+        return default
+    return value if math.isfinite(value) and value >= 5.0 else default
 
 
 def _same_dir(a: Any, b: Any) -> bool:
@@ -64,6 +104,19 @@ def owns_run(end: dict[str, Any] | None, run_dir: Any) -> bool:
     if not isinstance(manifest, dict) or not isinstance(run_dir, str):
         return False
     return file_identity(Path(run_dir) / "manifest.json") == manifest
+
+
+def _manifest_moved(end: dict[str, Any] | None, run_dir: Any) -> bool:
+    """One stat: the run directory's manifest is no longer the one the attempt wrote (a new run moves a new manifest
+    into place, which gives it a new time)."""
+    manifest = (end or {}).get("run_manifest")
+    if not isinstance(manifest, dict) or not isinstance(run_dir, str):
+        return False
+    try:
+        st = (Path(run_dir) / "manifest.json").stat()
+    except OSError:
+        return True
+    return (st.st_mtime_ns, st.st_size) != (manifest.get("mtime_ns"), manifest.get("size"))
 
 
 def compact_summary(envelope: dict[str, Any], *, attempt_run_dir: str | None = None,
@@ -108,111 +161,256 @@ def compact_summary(envelope: dict[str, Any], *, attempt_run_dir: str | None = N
     })
 
 
+def _iso(t: float | None) -> str | None:
+    if t is None:
+        return None
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _sha256_file(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _float(value: Any) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        return float(value)
+    return None
+
+
+def _int(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 @dataclass
-class _Stream:
-    stream_id: str
-    order: int
-    attempt: int
-    doc: dict[str, Any]
+class _Attempt:
+    case_key: str
+    n: int
+    tail: AttemptTail
     counters: dict[str, int] = field(default_factory=dict)
     last: dict[str, Any] | None = None
     first_t: float | None = None
     last_t: float | None = None
     end: dict[str, Any] | None = None
+    status: str = "running"
+    liveness: str | None = "starting"
+    lost_reason: str | None = None
+    superseded: bool = False
+    result_state: str = "none"
+    summary: dict[str, Any] | None = None
+    # its session
     session: ViewerSession | None = None
     sub: queue.Queue[Any] | None = None
     session_key: str | None = None
-    token: int = 0  # increases with every session build requested for this stream
+    session_kind: str | None = None  # "preview" | "run"
+    token: int = 0  # increases with every session build requested for this attempt
     installed: int = 0  # token of the installed session (a build older than it is discarded)
-    summary: dict[str, Any] | None = None
+    building: str | None = None  # kind of the build in flight
+    unbuildable: set[str] = field(default_factory=set)  # kinds with no Project to show (not tried again)
     frozen: bool = False  # the attempt's result is on screen; its session no longer follows the run directory
-    spots: list[dict[str, Any]] | None = None  # the current result's spot diagrams, once read
-    history: list[dict[str, Any]] = field(default_factory=list)  # earlier attempts' current results
+    spots: list[dict[str, Any]] | None = None
+    pinned_until: float = 0.0
+    used: float = 0.0
+    verifying: bool = False
+    verify_tries: int = 0
+    verify_after: float = 0.0
 
-    def status(self) -> str:
+    @property
+    def doc(self) -> dict[str, Any]:
+        return self.tail.doc
+
+    @property
+    def key(self) -> str:
+        return f"{self.case_key}/{self.n}"
+
+    @property
+    def version_id(self) -> str | None:
+        value = self.doc.get("version_id")
+        return value if isinstance(value, str) else None
+
+    @property
+    def started_t(self) -> float | None:
+        value = _float(self.doc.get("started_t"))
+        return value if value is not None else epoch(self.doc.get("started_at"))
+
+    @property
+    def finished_t(self) -> float | None:
         if self.end is None:
-            return "running"
-        code = self.end.get("exit_code")
-        if code == CANCELLED_EXIT_CODE:
-            return "cancelled"
-        return "finished" if code in FINISHED_EXIT_CODES else "failed"
+            return None
+        value = _float(self.end.get("finished_t"))
+        return value if value is not None else epoch(self.end.get("finished_at"))
+
+    @property
+    def run_dir(self) -> str | None:
+        value = self.doc.get("run_dir") or (self.end or {}).get("run_dir")
+        return value if isinstance(value, str) else None
+
+    @property
+    def running(self) -> bool:
+        return self.end is None and self.status == "running"
+
+    @property
+    def has_run(self) -> bool:
+        """Ended (exit 0-3) with a run it wrote, as far as known: not replaced, not found to fail verification."""
+        return (self.end is not None and self.end.get("exit_code") in FINISHED_EXIT_CODES
+                and self.result_state in ("pending", "verified"))
 
     def as_dict(self) -> dict[str, Any]:
         last = self.last or {}
+        doc = self.doc
         return {
-            "stream_id": self.stream_id,
-            "label": self.doc.get("label"),
-            "agent": self.doc.get("agent"),
-            "project_name": self.doc.get("project_name"),
-            "attempt": self.attempt,
-            "project": self.doc.get("project"),
-            "run_dir": self.doc.get("run_dir"),
-            "started_at": self.doc.get("started_at"),
-            "compute_budget": self.doc.get("compute_budget"),
-            "wavelengths_nm": self.doc.get("wavelengths_nm") or [],
-            "changes": self.doc.get("changes"),
-            "status": self.status(),
+            "attempt_key": self.key,
+            "attempt": self.n,
+            "version_id": self.version_id,
+            "label": doc.get("label"),
+            "agent": doc.get("agent"),
+            "project": doc.get("project"),
+            "run_dir": self.run_dir,
+            "started_at": doc.get("started_at") or _iso(self.started_t),
+            "started_t": self.started_t,
+            "compute_budget": doc.get("compute_budget"),
+            "wavelengths_nm": doc.get("wavelengths_nm") or [],
+            "changes": doc.get("changes"),
+            "engine_args": doc.get("engine_args") or [],
+            "status": self.status,
+            "liveness": self.liveness,
+            "lost_reason": self.lost_reason,
+            "superseded": self.superseded,
             "phase": last.get("phase"),
             "completed_phases": list(last.get("completed_phases") or []),
             "last": self.last,
             "counters": dict(self.counters),
             "first_t": self.first_t,
             "last_t": self.last_t,
+            "beat_t": _float((self.tail.beat or {}).get("t")),
             "end": self.end,
+            "finished_t": self.finished_t,
             "snapshot": self.summary,
-            "history": list(self.history),
+            "result_state": self.result_state,
         }
 
-    def result_record(self) -> dict[str, Any] | None:
-        """This attempt's current result as a history entry, or None when it has none."""
-        summary = self.summary or {}
-        if not summary.get("is_current_result"):
-            return None
-        return {
-            "attempt": self.attempt,
-            "label": self.doc.get("label"),
-            "agent": self.doc.get("agent"),
-            "project_name": self.doc.get("project_name"),
-            "changes": self.doc.get("changes"),
-            "finished_at": (self.end or {}).get("finished_at"),
-            "requirement_outcome": summary.get("requirement_outcome"),
-            "execution_outcome": summary.get("execution_outcome"),
-            "targets": summary.get("targets"),
-            "spots": thinned(summary.get("spots") or [], HISTORY_POINTS),
+    def flags(self) -> tuple[Any, ...]:
+        """What an ``attempt`` message is sent for when it changes."""
+        return self.status, self.liveness, self.lost_reason, self.superseded, self.result_state
+
+
+@dataclass
+class _Case:
+    tail: CaseTail
+    archived: bool = False
+    attempts: dict[int, _Attempt] = field(default_factory=dict)
+    emitted: dict[str, Any] | None = None
+
+    @property
+    def key(self) -> str:
+        return self.tail.case_key
+
+    def as_dict(self, *, with_attempts: bool = True) -> dict[str, Any]:
+        tail = self.tail
+        meta = tail.meta
+        attempts = [self.attempts[n] for n in sorted(self.attempts)]
+        agents: list[str] = []
+        for att in sorted(attempts, key=lambda a: (a.started_t or 0.0, a.n), reverse=True):
+            agent = att.doc.get("agent")
+            if isinstance(agent, str) and agent not in agents:
+                agents.append(agent)
+        if tail.legacy:
+            title = meta.get("project_name") or meta.get("label") or tail.case_id
+            created_at = _iso(tail.created_t)
+            if isinstance(meta.get("agent"), str) and meta["agent"] not in agents:
+                agents.append(meta["agent"])
+        else:
+            title = meta.get("title") or tail.case_id
+            created_at = meta.get("created_at")
+            creator = meta.get("created_by")
+            if isinstance(creator, str) and creator not in agents:
+                agents.append(creator)
+        versions_by_id = tail.versions  # replaced (never changed in place) by the follower
+        children: dict[str, list[tuple[int, str]]] = {}
+        for vid, record in versions_by_id.items():
+            parent = record.get("parent")
+            if isinstance(parent, str):
+                children.setdefault(parent, []).append((_int(record.get("number")), vid))
+        versions = []
+        for vid, record in sorted(versions_by_id.items(), key=lambda item: (_int(item[1].get("number")), item[0])):
+            versions.append({
+                "version_id": vid, "number": record.get("number"), "parent": record.get("parent"),
+                "parent_basis": record.get("parent_basis"), "label": record.get("label"),
+                "agent": record.get("agent"), "created_at": record.get("created_at"),
+                "created_t": record.get("created_t"), "project": record.get("project"),
+                "document_sha256": record.get("document_sha256"),
+                "children": [c for _n, c in sorted(children.get(vid, []))], "changes": record.get("changes"),
+            })
+        current = tail.current or {}
+        out: dict[str, Any] = {
+            "case_key": tail.case_key,
+            "case_id": tail.case_id,
+            "legacy": tail.legacy,
+            "archived": self.archived,
+            "title": title,
+            "created_at": created_at,
+            "created_t": tail.created_t,
+            "order": tail.order,
+            "agents": agents,
+            "current_version": current.get("version_id"),
+            "current_set_at": current.get("set_at"),
+            "versions": versions,
         }
+        if with_attempts:
+            out["attempts"] = [att.as_dict() for att in attempts]
+        return out
+
+
+def _newest(attempts: list[_Attempt], key: Any) -> _Attempt | None:
+    return max(attempts, key=key, default=None)
 
 
 class LiveHub:
-    """Follows ``channel_dir`` and publishes ``live`` messages; owns the per-stream viewer sessions."""
+    """Follows ``channel_dir`` and publishes ``live`` messages; owns the per-attempt viewer sessions.
+
+    ``lost_s``: seconds without a heartbeat after which a running attempt is lost (``OS_OPTICS_KIT_LIVE_LOST_S`` for
+    ``view --live``); ``idle_sessions`` and ``pin_ttl_s`` as ``IDLE_SESSIONS`` and ``PIN_TTL_S``."""
 
     def __init__(self, channel_dir: str | Path, home_session: ViewerSession, *, poll_interval: float = 0.1,
-                 stream_poll_interval: float = 0.4) -> None:
+                 stream_poll_interval: float = 0.4, lost_s: float = LOST_S, idle_sessions: int = IDLE_SESSIONS,
+                 pin_ttl_s: float = PIN_TTL_S) -> None:
         self.channel = Path(channel_dir)
         self.home_session = home_session
         self.poll_interval = float(poll_interval)
         self.stream_poll_interval = float(stream_poll_interval)
-        self._reader = ChannelReader(self.channel)
+        self.lost_s = float(lost_s)
+        self.idle_sessions = int(idle_sessions)
+        self.pin_ttl_s = float(pin_ttl_s)
+        self.host = socket.gethostname()
+        self._follower = ChannelFollower(self.channel)
         self._lock = threading.RLock()
-        self._streams: dict[str, _Stream] = {}
+        self._cases: dict[str, _Case] = {}
         self._subscribers: set[queue.Queue[Any]] = set()
         self._live_seq = 0
         self._home_sub = home_session.state.subscribe()
         self._home_summary = compact_summary(home_session.state.envelope())
         self._workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="os-optics-kit-live-session")
+        self._closer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="os-optics-kit-live-close")
+        self._verify_wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._verifier: threading.Thread | None = None
         self._closed = False
         self._started = time.time()
-        self._history: dict[str, int] = {}  # stream id -> attempt left out as history (RETENTION_S)
+        self._liveness_at = 0.0
 
     # -- lifecycle ---------------------------------------------------------------------------------------------
 
     def start(self) -> None:
         if self._thread is not None:
             return
-        self.poll_once()  # streams already in the channel are listed before the first page asks
+        self.poll_once()  # cases already in the channel are listed before the first page asks
         self._thread = threading.Thread(target=self._loop, name="os-optics-kit-live-hub", daemon=True)
         self._thread.start()
+        self._verifier = threading.Thread(target=self._verify_loop, name="os-optics-kit-live-verify", daemon=True)
+        self._verifier.start()
 
     def _loop(self) -> None:
         while not self._stop.wait(self.poll_interval):
@@ -226,16 +424,22 @@ class LiveHub:
             if self._closed:
                 return
             self._closed = True
-            sessions = [(s.session, s.sub) for s in self._streams.values() if s.session is not None]
-            for s in self._streams.values():
-                s.session = s.sub = None
+            sessions = []
+            for case in self._cases.values():
+                for att in case.attempts.values():
+                    if att.session is not None:
+                        sessions.append(att.session)
+                    att.session = att.sub = None
             subscribers = list(self._subscribers)
             self._subscribers.clear()
         self._stop.set()
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=2.0)
+        self._verify_wake.set()
+        for thread in (self._thread, self._verifier):
+            if thread is not None and thread.is_alive():
+                thread.join(timeout=5.0)
         self._workers.shutdown(wait=True, cancel_futures=True)
-        for session, _sub in sessions:
+        self._closer.shutdown(wait=True)
+        for session in sessions:
             session.close()
         self.home_session.state.unsubscribe(self._home_sub)
         for sub in subscribers:
@@ -260,151 +464,396 @@ class LiveHub:
                 "schema": LIVE_STATE_SCHEMA,
                 "schema_version": LIVE_STATE_SCHEMA_VERSION,
                 "live_seq": self._live_seq,
+                "server_time": time.time(),
                 "channel": self.channel.as_posix(),
                 "home": self._home_summary,
-                "streams": [s.as_dict() for s in sorted(self._streams.values(), key=lambda s: s.order)],
+                "cases": [case.as_dict() for case in sorted(self._cases.values(), key=lambda c: c.tail.order)],
             })
 
-    def stream_session(self, stream_id: str) -> tuple[bool, ViewerSession | None, str | None]:
-        """``(known, session, session_key)``: whether the stream exists and its current session, if built yet."""
-        if not valid_stream_id(stream_id):
-            return False, None, None
+    def case_doc(self, case_key: str) -> dict[str, Any] | None:
+        """The case's CaseDoc (as in the state), or None for an unknown case."""
+        if not valid_case_key(case_key):
+            return None
         with self._lock:
-            stream = self._streams.get(stream_id)
-            if stream is None:
-                return False, None, None
-            return True, stream.session, stream.session_key
+            case = self._cases.get(case_key)
+            return json_safe(case.as_dict()) if case is not None else None
+
+    def resolve(self, ref: str) -> tuple[str, int] | None:
+        """``(case_key, attempt)`` named by ``ref``: an attempt key ``<case_key>/<n>``, a case key (its display attempt:
+        the newest running, else the newest verified result, else the newest) or an earlier kit's stream id (its
+        ``~<id>`` case when present, else the case with that id). None when it names nothing."""
+        if not isinstance(ref, str):
+            return None
+        with self._lock:
+            if "/" in ref:
+                case_key, _sep, number = ref.rpartition("/")
+                if not valid_case_key(case_key) or not _ATTEMPT_NUMBER.fullmatch(number):
+                    return None
+                case = self._cases.get(case_key)
+                return (case_key, int(number)) if case is not None and int(number) in case.attempts else None
+            if not valid_case_key(ref):
+                return None
+            case = self._cases.get(ref)
+            if valid_id(ref) and ("~" + ref) in self._cases:
+                case = self._cases["~" + ref]
+            if case is None:
+                return None
+            att = self._display_attempt(case)
+            return (case.key, att.n) if att is not None else None
+
+    def attempt_session(self, case_key: str, n: int, *, pin: bool = True
+                        ) -> tuple[str, ViewerSession | None, str | None]:
+        """``(found, session, session_key)`` of one attempt, ``found`` one of "ok", "CASE_NOT_FOUND",
+        "ATTEMPT_NOT_FOUND". A request pins the attempt for ``PIN_TTL_S``: it gets or keeps a session (built on a
+        worker; None until then)."""
+        if not valid_case_key(case_key):
+            return "CASE_NOT_FOUND", None, None
+        with self._lock:
+            case = self._cases.get(case_key)
+            if case is None:
+                return "CASE_NOT_FOUND", None, None
+            att = case.attempts.get(n)
+            if att is None:
+                return "ATTEMPT_NOT_FOUND", None, None
+            now = time.monotonic()
+            att.used = now
+            if pin:
+                fresh = att.pinned_until < now
+                att.pinned_until = now + self.pin_ttl_s
+                if fresh and not self._closed:
+                    self._plan_locked()  # build at once rather than at the next poll
+            return "ok", att.session, att.session_key
+
+    def version_project(self, case_key: str, version_id: str) -> tuple[str, bytes | None]:
+        """``("ok", bytes)`` of the Project copy the channel holds for one version, else ``(code, None)`` with code
+        CASE_NOT_FOUND, VERSION_NOT_FOUND or PROJECT_UNAVAILABLE."""
+        if not valid_case_key(case_key):
+            return "CASE_NOT_FOUND", None
+        with self._lock:
+            case = self._cases.get(case_key)
+            if case is None:
+                return "CASE_NOT_FOUND", None
+            path = self._version_copy(case.tail, version_id) if valid_id(version_id) else None
+            if path is None or version_id not in case.tail.versions:
+                return "VERSION_NOT_FOUND", None
+        try:
+            return "ok", path.read_bytes()
+        except OSError:
+            return "PROJECT_UNAVAILABLE", None
 
     def sessions(self) -> list[ViewerSession]:
         with self._lock:
-            return [s.session for s in self._streams.values() if s.session is not None]
+            return [att.session for case in self._cases.values() for att in case.attempts.values()
+                    if att.session is not None]
 
     # -- polling ---------------------------------------------------------------------------------------------------
 
     def poll_once(self) -> None:
-        events = self._reader.poll()
+        events = self._follower.poll()
         with self._lock:
             if self._closed:
                 return
             for event in events:
                 self._apply_locked(event)
             # A malformed line is counted without a message: the state shows the reader's count at once.
-            for stream in self._streams.values():
-                tail = self._reader.streams.get(stream.stream_id)
-                if tail is not None and tail.attempt == stream.attempt:
-                    stream.counters = tail.counters()
+            for case in self._cases.values():
+                for att in case.attempts.values():
+                    if att.end is None:
+                        att.counters = att.tail.counters()
+        now = time.monotonic()
+        if now - self._liveness_at >= LIVENESS_INTERVAL_S:
+            self._liveness_at = now
+            self._follower.read_beats()
+            with self._lock:
+                recorded = [(att, att.end, att.run_dir) for case in self._cases.values()
+                            for att in case.attempts.values()
+                            if att.end is not None and att.result_state in ("pending", "verified", "not-current")]
+            moved = [att for att, end, run_dir in recorded if _manifest_moved(end, run_dir)]  # stats, unlocked
+            with self._lock:
+                if self._closed:
+                    return
+                for att in moved:
+                    self._replaced_locked(att)
+                self._liveness_locked()
+        with self._lock:
+            if self._closed:
+                return
             self._drain_sessions_locked()
+            self._plan_locked()
 
     def _emit_locked(self, message: dict[str, Any]) -> None:
         self._live_seq += 1
-        payload = json_safe({"live_seq": self._live_seq, **message})
+        if not self._subscribers:
+            return
+        payload = json_safe({"live_seq": self._live_seq, "server_time": time.time(), **message})
         for sub in list(self._subscribers):
             offer(sub, ("live", payload))
 
+    def _emit_case_locked(self, case: _Case) -> None:
+        doc = case.as_dict(with_attempts=False)
+        if doc != case.emitted:
+            case.emitted = doc
+            self._emit_locked({"kind": "case", "case_key": case.key, "case": doc})
+
+    def _emit_attempt_locked(self, att: _Attempt) -> None:
+        self._emit_locked({"kind": "attempt", "case_key": att.case_key, "attempt": att.n, "data": att.as_dict()})
+
     def _apply_locked(self, event: dict[str, Any]) -> None:
-        kind, stream_id = event["kind"], event["stream_id"]
-        base = {"stream_id": stream_id, "attempt": event["attempt"]}
-        stream = self._streams.get(stream_id)
-        tail = self._reader.streams.get(stream_id)
-        if kind == "stream":
-            doc = event["stream"]
-            if stream is None and self._is_history(stream_id, event["attempt"]):
+        kind, case_key = event["kind"], event["case_key"]
+        tail = self._follower.cases.get(case_key)
+        if kind == "case":
+            if tail is None:
                 return
-            if stream is None:
-                stream = _Stream(stream_id, tail.order if tail else len(self._streams) + 1, event["attempt"], doc)
-                self._streams[stream_id] = stream
-            else:
-                # A new attempt: its predecessor's session and result leave the stage at once; the result itself
-                # joins the stream's history.
-                record = stream.result_record()
-                if record is not None:
-                    stream.history = [*stream.history, record][-HISTORY_SIZE:]
-                self._detach_locked(stream)
-                stream.attempt, stream.doc = event["attempt"], doc
-                stream.last = stream.first_t = stream.last_t = stream.end = stream.summary = None
-                stream.frozen = False
-                stream.spots = None
-            stream.counters = dict(event.get("counters") or {})
-            self._build_locked(stream, run_dir=None)
-            self._emit_locked({"kind": "stream", **base, "stream": stream.as_dict()})
+            case = self._cases.get(case_key)
+            if case is None:
+                case = _Case(tail, archived=tail.latest_mtime < self._started - RETENTION_S)
+                self._cases[case_key] = case
+            self._emit_case_locked(case)
             return
-        if stream is None or event["attempt"] != stream.attempt:
+        case = self._cases.get(case_key)
+        if case is None or tail is None:
             return
+        n = event["attempt"]
+        if kind == "attempt":
+            att_tail = tail.attempts.get(n)
+            if att_tail is None or n in case.attempts:
+                return
+            att = _Attempt(case_key, n, att_tail, counters=att_tail.counters(), used=time.monotonic())
+            case.attempts[n] = att
+            started = att.started_t
+            if case.archived and started is not None and started >= self._started - RETENTION_S:
+                case.archived = False  # new activity brings an archived case back
+            self._evaluate_locked(case, att, time.time())
+            self._emit_case_locked(case)  # its agents, its archived flag
+            self._emit_attempt_locked(att)
+            for other in case.attempts.values():
+                self._supersede_locked(case, other)
+            return
+        found = case.attempts.get(n)
+        if found is None:
+            return
+        att = found
         # The counters as they were at this record, so a message never counts records that follow it.
         if event.get("counters"):
-            stream.counters = dict(event["counters"])
+            att.counters = dict(event["counters"])
+        base = {"case_key": case_key, "attempt": n}
         if kind == "progress":
-            stream.last = event["rec"]
+            att.last = event["rec"]
             if event["t"] is not None:
-                stream.first_t = stream.first_t if stream.first_t is not None else event["t"]
-                stream.last_t = event["t"]
+                att.first_t = att.first_t if att.first_t is not None else event["t"]
+                att.last_t = event["t"]
             self._emit_locked({"kind": "progress", **base, "seq": event["seq"], "t": event["t"],
                                "rec": event["rec"]})
         elif kind == "gap":
             self._emit_locked({"kind": "gap", **base, "missing_from": event["missing_from"],
                                "missing_to": event["missing_to"]})
         elif kind == "end":
-            stream.end = event["end"]
-            self._emit_locked({"kind": "end", **base, "end": stream.end})
-            run_dir = stream.doc.get("run_dir")
-            # Only a run this attempt wrote (its end names the manifest it moved into place) becomes its result.
-            if stream.end.get("exit_code") in FINISHED_EXIT_CODES and owns_run(stream.end, run_dir):
-                self._build_locked(stream, run_dir=Path(str(run_dir)))
+            att.end = event["end"]
+            att.status, att.liveness, att.lost_reason = end_status(att.end), None, None
+            att.superseded = False
+            if isinstance(att.end.get("run_manifest"), dict):
+                # Only a run this attempt wrote (its end names the manifest it moved into place) becomes its result.
+                att.result_state = "pending" if owns_run(att.end, att.run_dir) else "replaced"
+            self._emit_locked({"kind": "end", **base, "end": att.end})
+            self._emit_attempt_locked(att)
+            if att.result_state == "pending":
+                self._verify_wake.set()
 
-    def _is_history(self, stream_id: str, attempt: int) -> bool:
-        """A stream idle since long before the viewer started stays out, until it starts a new attempt."""
-        known = self._history.get(stream_id)
-        if known is not None:
-            if attempt <= known:
-                return True
-            del self._history[stream_id]
+    # -- liveness --------------------------------------------------------------------------------------------------
+
+    def _evaluate_locked(self, case: _Case, att: _Attempt, now: float) -> bool:
+        """Re-evaluate one attempt's status; True when its flags changed."""
+        if att.end is not None:
             return False
+        before = att.flags()
+        found = attempt_liveness(att.doc, None, att.tail.beat, now=now, host=self.host, lost_s=self.lost_s)
+        if found["status"] == "lost" and self._follower.reread_end(case.key, att.n) is not None:
+            return False  # it ended meanwhile: the next poll passes the end on, in order
+        att.status, att.liveness, att.lost_reason = found["status"], found["liveness"], found["lost_reason"]
+        return att.flags() != before
+
+    def _supersede_locked(self, case: _Case, att: _Attempt) -> None:
+        """A not-ended attempt with a later attempt of the same version is superseded."""
+        flag = (att.end is None and att.version_id is not None
+                and any(o.n > att.n and o.version_id == att.version_id for o in case.attempts.values()))
+        if flag != att.superseded:
+            att.superseded = flag
+            self._emit_attempt_locked(att)
+
+    def _liveness_locked(self) -> None:
+        now = time.time()
+        mono = time.monotonic()
+        for case in self._cases.values():
+            for att in case.attempts.values():
+                if att.end is None and self._evaluate_locked(case, att, now):
+                    self._emit_attempt_locked(att)
+                if att.pinned_until and att.pinned_until < mono:
+                    att.pinned_until = 0.0
+
+    def _replaced_locked(self, att: _Attempt) -> None:
+        """The run directory now holds another run: the attempt's result is no longer current."""
+        if att.result_state == "replaced":
+            return
+        att.result_state = "replaced"
+        att.spots = None
+        if att.summary is not None and (att.summary.get("is_current_result") or "spots" in att.summary):
+            att.summary = {key: value for key, value in att.summary.items() if key != "spots"}
+            att.summary["is_current_result"] = False
+            self._emit_locked({"kind": "snapshot", "case_key": att.case_key, "attempt": att.n,
+                               "snapshot": att.summary})
+        if att.session_kind == "run" or att.building == "run":
+            self._detach_locked(att)
+        self._emit_attempt_locked(att)
+
+    # -- sessions --------------------------------------------------------------------------------------------------
+
+    def _display_attempt(self, case: _Case) -> _Attempt | None:
+        attempts = list(case.attempts.values())
+        running = [a for a in attempts if a.running and not a.superseded]
+        if running:
+            return _newest(running, lambda a: (max(a.last_t or 0.0, a.started_t or 0.0), a.n))
+        verified = [a for a in attempts if a.result_state == "verified"]
+        if verified:
+            return _newest(verified, lambda a: (a.finished_t or 0.0, a.n))
+        return _newest(attempts, lambda a: a.n)
+
+    def _wanted(self, case: _Case, att: _Attempt, candidate: _Attempt | None, now: float) -> str | None:
+        pinned = att.pinned_until >= now
+        if case.archived and not pinned:
+            return None
+        if att.running:
+            return "preview"
+        if att.has_run and att is candidate:
+            return "run"
+        if not pinned:
+            return None
+        # A pinned attempt shows the run it recorded (verified or not: the audit page states its freshness), else
+        # its Project.
+        recorded = att.end is not None and att.result_state in ("pending", "verified", "not-current")
+        return "run" if recorded and "run" not in att.unbuildable else "preview"
+
+    def _plan_locked(self) -> None:
+        """Build the sessions the policy wants, close previews nobody wants, keep at most ``idle_sessions`` others."""
+        now = time.monotonic()
+        idle: list[_Attempt] = []
+        for case in self._cases.values():
+            # The run session a case keeps: its newest result, verified or still to be verified.
+            candidate = _newest([a for a in case.attempts.values() if a.has_run],
+                                lambda a: (a.finished_t or 0.0, a.n))
+            for att in case.attempts.values():
+                want = self._wanted(case, att, candidate, now)
+                if want is None:
+                    if att.session_kind == "preview" or att.building == "preview":
+                        self._detach_locked(att)  # a preview of an attempt no longer running shows nothing new
+                    elif att.session is not None:
+                        idle.append(att)
+                    continue
+                att.used = now
+                have = att.building or (att.session_kind if att.session is not None else None)
+                if have != want and want not in att.unbuildable:
+                    self._build_locked(att, want)
+        if len(idle) > self.idle_sessions:
+            idle.sort(key=lambda a: a.used)
+            for att in idle[:len(idle) - self.idle_sessions]:
+                self._detach_locked(att)
+
+    def _version_copy(self, tail: CaseTail, version_id: str | None) -> Path | None:
+        if tail.legacy or not isinstance(version_id, str) or not valid_id(version_id):
+            return None
+        copy = (tail.versions.get(version_id) or {}).get("project_copy")
+        if isinstance(copy, str) and copy == f"versions/{version_id}.project.json":
+            return tail.folder / copy
+        return tail.folder / "versions" / f"{version_id}.project.json"
+
+    def _session_inputs(self, att: _Attempt, kind: str) -> dict[str, Any]:
+        case = self._cases[att.case_key]
+        return {"project": att.doc.get("project"), "project_sha256": att.doc.get("project_sha256"),
+                "version_copy": self._version_copy(case.tail, att.version_id), "run_dir": att.run_dir, "kind": kind}
+
+    def _build_locked(self, att: _Attempt, kind: str) -> None:
+        att.token += 1
+        att.building = kind
         try:
-            folder = self.channel / "streams" / stream_id
-            latest = max(entry.stat().st_mtime for entry in os.scandir(folder))
-        except (OSError, ValueError):
-            return False
-        if latest < self._started - RETENTION_S:
-            self._history[stream_id] = attempt
-            return True
-        return False
+            self._workers.submit(self._build_session, att.case_key, att.n, att.token, self._session_inputs(att, kind))
+        except RuntimeError:  # the hub is closing
+            att.building = None
 
-    def _detach_locked(self, stream: _Stream) -> None:
-        session, sub = stream.session, stream.sub
-        stream.session = stream.sub = stream.session_key = None
-        stream.installed = stream.token
+    def _detach_locked(self, att: _Attempt) -> None:
+        session, sub = att.session, att.sub
+        att.session = att.sub = att.session_key = att.session_kind = att.building = None
+        att.installed = att.token  # a build still in flight is discarded when it finishes
+        att.frozen = False
         if session is not None:
             if sub is not None:
                 session.state.unsubscribe(sub)
             # Closing joins the session's watcher, which may be mid-build: never on the hub thread.
-            threading.Thread(target=session.close, name="os-optics-kit-live-close", daemon=True).start()
+            try:
+                self._closer.submit(session.close)
+            except RuntimeError:  # the hub is closing: close here
+                session.close()
 
-    def _build_locked(self, stream: _Stream, *, run_dir: Path | None) -> None:
-        project = stream.doc.get("project")
-        if not isinstance(project, str) or not Path(project).is_absolute():
-            return
-        project_path = Path(project)
-        spec = TargetSpec(kind="project", input_path=project_path, project_path=project_path, run_dir=run_dir)
-        stream.token += 1
-        self._workers.submit(self._build_session, stream.stream_id, stream.attempt, stream.token, spec)
+    @staticmethod
+    def _session_spec(inputs: dict[str, Any]) -> TargetSpec | None:
+        """The Project a session shows: the attempt's file while it still holds the attempt's bytes; else, for a run,
+        the Engine's own copy in the run directory; else the channel's copy of the version. A preview never takes the
+        run directory's copy (it may be an earlier run's); a Project named without its digest comes last."""
+        run = inputs["kind"] == "run"
+        run_dir = Path(inputs["run_dir"]) if run and isinstance(inputs["run_dir"], str) else None
+        if run and run_dir is None:
+            return None
+        candidates: list[Path] = []
+        project = inputs["project"]
+        project = Path(project) if isinstance(project, str) and Path(project).is_absolute() else None
+        sha = inputs["project_sha256"]
+        if project is not None and isinstance(sha, str) and _sha256_file(project) == sha:
+            candidates.append(project)
+        if run_dir is not None:
+            candidates.append(run_dir / "project.json")
+        if inputs["version_copy"] is not None:
+            candidates.append(inputs["version_copy"])
+        if project is not None and not isinstance(sha, str):
+            candidates.append(project)  # an earlier kit's attempt that names a Project without its digest
+        for path in candidates:
+            if path.is_file():
+                return TargetSpec(kind="project", input_path=path, project_path=path, run_dir=run_dir)
+        return None
 
-    def _build_session(self, stream_id: str, attempt: int, token: int, spec: TargetSpec) -> None:
+    def _new_session(self, spec: TargetSpec) -> tuple[ViewerSession, queue.Queue[Any]]:
         session = ViewerSession(spec, poll_interval=self.stream_poll_interval, max_cached_snapshots=2)
         sub = session.state.subscribe()  # before the first build, so its publish becomes a snapshot message
         try:
             session.load_initial()
         except Exception:  # noqa: BLE001 - the session's watcher retries and publishes the problem
             pass
+        return session, sub
+
+    def _attempt(self, case_key: str, n: int) -> _Attempt | None:
+        case = self._cases.get(case_key)
+        return case.attempts.get(n) if case is not None else None
+
+    def _build_session(self, case_key: str, n: int, token: int, inputs: dict[str, Any]) -> None:
+        spec = self._session_spec(inputs)
+        if spec is None:
+            with self._lock:
+                att = self._attempt(case_key, n)
+                if att is not None and att.token == token:
+                    att.building = None
+                    att.unbuildable.add(inputs["kind"])
+                    if inputs["kind"] == "run" and att.result_state == "pending":
+                        att.result_state = "not-current"  # no Project left to check the run against
+                        self._emit_attempt_locked(att)
+            return
+        session, sub = self._new_session(spec)
         session.start()
         old: tuple[ViewerSession | None, queue.Queue[Any] | None] = (None, None)
         with self._lock:
-            stream = self._streams.get(stream_id)
-            accept = (not self._closed and stream is not None and stream.attempt == attempt
-                      and token > stream.installed)
-            if accept and stream is not None:
-                old = (stream.session, stream.sub)
-                stream.session, stream.sub, stream.installed = session, sub, token
-                stream.session_key = f"{stream_id}.{attempt}.{token}"
+            att = self._attempt(case_key, n)
+            accept = not self._closed and att is not None and token == att.token and token > att.installed
+            if accept and att is not None:
+                old = (att.session, att.sub)
+                att.session, att.sub, att.installed = session, sub, token
+                att.session_kind, att.building, att.frozen = inputs["kind"], None, False
+                att.session_key = f"{case_key}.{n}.{token}"
         if not accept:
             session.close()
             return
@@ -419,29 +868,45 @@ class LiveHub:
             if summary != self._home_summary:
                 self._home_summary = summary
                 self._emit_locked({"kind": "home", "snapshot": summary})
-        for stream in self._streams.values():
-            if stream.session is None or stream.sub is None or not _drained(stream.sub):
-                continue
-            ended = stream.end is not None
-            summary = compact_summary(stream.session.state.envelope(), attempt_run_dir=stream.doc.get("run_dir"),
-                                      attempt_ended=ended,
-                                      attempt_owns_run=ended and owns_run(stream.end, stream.doc.get("run_dir")))
-            if summary is not None and summary.get("is_current_result") and not stream.frozen:
-                # The attempt's result is on screen: stop following its run directory, so a later run written there
-                # (an agent's next plain run, another stream) can never appear as this attempt's result.
-                stream.frozen = True
-                stream.session.stop_following()
-                self._workers.submit(self._read_spots, stream.stream_id, stream.attempt, stream.doc.get("run_dir"),
-                                     stream.end)
-            if summary is not None and stream.spots is not None and summary.get("is_current_result"):
-                summary = {**summary, "spots": stream.spots}
-            if summary != stream.summary:
-                stream.summary = summary
-                self._emit_locked({"kind": "snapshot", "stream_id": stream.stream_id, "attempt": stream.attempt,
-                                   "snapshot": summary})
+        for case in self._cases.values():
+            for att in case.attempts.values():
+                if att.session is not None and att.sub is not None and _drained(att.sub):
+                    self._session_changed_locked(att)
 
+    def _session_changed_locked(self, att: _Attempt) -> None:
+        assert att.session is not None
+        ended = att.end is not None
+        run = att.session_kind == "run"
+        envelope = att.session.state.envelope()
+        owned = run and ended and att.result_state != "replaced" and owns_run(att.end, att.run_dir)
+        summary = compact_summary(envelope, attempt_run_dir=att.run_dir, attempt_ended=ended,
+                                  attempt_owns_run=owned)
+        before = att.result_state
+        if run and att.result_state in ("pending", "not-current", "verified"):
+            if summary is not None and summary.get("is_current_result"):
+                att.result_state = "verified"
+                if not att.frozen:
+                    # The attempt's result is on screen: stop following its run directory, so a later run written
+                    # there (an agent's next plain run, another attempt) can never appear as this attempt's result.
+                    att.frozen = True
+                    att.session.stop_following()
+                    self._workers.submit(self._read_spots, att.case_key, att.n, att.run_dir, att.end)
+            elif not owned:
+                self._replaced_locked(att)
+                return
+            elif envelope.get("status") in ("ok", "error") and att.result_state == "pending":
+                att.result_state = "not-current"
+        if not run and att.summary is not None and att.summary.get("is_current_result"):
+            return  # a pinned preview never hides a verified result
+        if summary is not None and att.spots is not None and summary.get("is_current_result"):
+            summary = {**summary, "spots": att.spots}
+        if summary != att.summary:
+            att.summary = summary
+            self._emit_locked({"kind": "snapshot", "case_key": att.case_key, "attempt": att.n, "snapshot": summary})
+        if att.result_state != before:
+            self._emit_attempt_locked(att)
 
-    def _read_spots(self, stream_id: str, attempt: int, run_dir: Any, end: dict[str, Any] | None) -> None:
+    def _read_spots(self, case_key: str, n: int, run_dir: Any, end: dict[str, Any] | None) -> None:
         """Read the accepted result's spot diagrams (worker thread); kept only if the run directory still holds that
         attempt's run once read."""
         if not isinstance(run_dir, str):
@@ -450,14 +915,94 @@ class LiveHub:
         if not owns_run(end, run_dir):
             return
         with self._lock:
-            stream = self._streams.get(stream_id)
-            if self._closed or stream is None or stream.attempt != attempt or not stream.frozen:
+            att = self._attempt(case_key, n)
+            if self._closed or att is None or att.result_state != "verified":
                 return
-            stream.spots = spots
-            if stream.summary is not None and stream.summary.get("is_current_result"):
-                stream.summary = {**stream.summary, "spots": spots}
-                self._emit_locked({"kind": "snapshot", "stream_id": stream_id, "attempt": attempt,
-                                   "snapshot": stream.summary})
+            att.spots = spots
+            if att.summary is not None and att.summary.get("is_current_result"):
+                att.summary = {**att.summary, "spots": spots}
+                self._emit_locked({"kind": "snapshot", "case_key": case_key, "attempt": n, "snapshot": att.summary})
+
+    # -- background verification ------------------------------------------------------------------------------------
+
+    def _next_to_verify(self) -> tuple[_Attempt, dict[str, Any]] | None:
+        """The newest ended attempt with a recorded run still to verify that no run session is checking (cases with a
+        tab first)."""
+        now = time.monotonic()
+        best: tuple[Any, _Attempt] | None = None
+        for case in self._cases.values():
+            for att in case.attempts.values():
+                if (att.result_state != "pending" or att.verifying or att.verify_after > now
+                        or att.session_kind == "run" or att.building == "run"):
+                    continue
+                rank = (not case.archived, att.finished_t or 0.0, att.n)
+                if best is None or rank > best[0]:
+                    best = (rank, att)
+        if best is None:
+            return None
+        att = best[1]
+        att.verifying = True
+        return att, self._session_inputs(att, "run")
+
+    def _verify_loop(self) -> None:
+        while not self._stop.is_set():
+            with self._lock:
+                job = None if self._closed else self._next_to_verify()
+            if job is None:
+                self._verify_wake.wait(0.5)
+                self._verify_wake.clear()
+                continue
+            att, inputs = job
+            try:
+                self._verify(att, inputs)
+            except Exception:  # noqa: BLE001 - one unreadable run must not stop the others' verification
+                with self._lock:
+                    att.verifying = False
+                    if att.result_state == "pending":
+                        att.result_state = "not-current"
+                        self._emit_attempt_locked(att)
+
+    def _verify(self, att: _Attempt, inputs: dict[str, Any]) -> None:
+        """Build the attempt's run session once, take its summary (and thinned spot diagrams), close it."""
+        end, run_dir = att.end, att.run_dir
+        summary: dict[str, Any] | None = None
+        status = None
+        spec = self._session_spec(inputs) if owns_run(end, run_dir) else None
+        if spec is not None:
+            session, _sub = self._new_session(spec)
+            try:
+                envelope = session.state.envelope()
+                status = envelope.get("status")
+                summary = compact_summary(envelope, attempt_run_dir=run_dir, attempt_ended=True,
+                                          attempt_owns_run=True)
+            finally:
+                session.close()
+        spots = None
+        if summary is not None and summary.get("is_current_result"):
+            spots = thinned(spot_diagrams(str(run_dir)), HISTORY_POINTS)
+        owned = owns_run(end, run_dir)  # still, once read
+        with self._lock:
+            att.verifying = False
+            if self._closed or att.result_state != "pending":
+                return
+            if not owned:
+                self._replaced_locked(att)
+                return
+            if summary is not None and summary.get("is_current_result"):
+                att.result_state = "verified"
+                att.spots = spots
+                summary = {**summary, "spots": spots}
+            elif spec is not None and status not in ("ok", "error") and att.verify_tries + 1 < VERIFY_TRIES:
+                att.verify_tries += 1  # a transient read (a file being moved): verified again shortly
+                att.verify_after = time.monotonic() + VERIFY_RETRY_S
+                return
+            else:
+                att.result_state = "not-current"
+            if att.session is None and summary is not None:
+                att.summary = summary
+                self._emit_locked({"kind": "snapshot", "case_key": att.case_key, "attempt": att.n,
+                                   "snapshot": summary})
+            self._emit_attempt_locked(att)
 
 
 def _drained(sub: queue.Queue[Any]) -> bool:
