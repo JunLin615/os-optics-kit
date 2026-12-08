@@ -359,9 +359,11 @@
     "tools/optimize.md": [
       "4b6db714fb97039390671809ae14e1bcac7a3d40d2f792e0508433235ab9ba69",
       "90af57716e524b0a27d3ed8e14c870383e1bf1f826082633f5e8fbef8ceb9197",
+      "9b65bdb137781c72fefa8402f5188ce2844fc599cbb0c04f7ba4ae8b2475a4cb",
       "b79884108fd06a8727aecda98c8772c50d3adcdce70436788980a015883b97de"
     ],
     "tools/optimize/interpret.md": [
+      "c3fe85a02482d13872163f7c89aa9a0a7c393a8f880e2a159a514d32f73796f1",
       "e4b82a4b8890b1a1c526d059929c891765d854e8ccd1b09c2a31ba3e69025624"
     ],
     "tools/optimize/spec.md": [

@@ -50,7 +50,7 @@ os-optics-kit optimize studies/optimize-expander-infeasible.json --out strict
 | `aggregation`、`value_use`、`imaging`、`invalid_residual` | 同评估适配器 |
 | `ray_loss` | `infeasible`（默认）或 `report`：光瞳光线丢失意味着什么 |
 | `active_margin` | 约束的 \|margin\| 不超过此值时视为起作用（默认 1e-3） |
-| `solver` | `method`（`trf`、`slsqp`）、`max_evaluations`（默认 200）、`max_iterations`、`tolerances`（`ftol`、`xtol`、`gtol`；默认 1e-8）、`diff_step`（默认 1e-3 个变量尺度）、`difference`（`central`、`forward`）、`x_scale`（`variables`、`jac`）、`workers`（默认 1；见[并行探测](#并行探测)） |
+| `solver` | `method`（`trf`、`slsqp`）、`max_evaluations`（默认 200）、`max_iterations`、`tolerances`（`ftol`、`xtol`、`gtol`；默认 1e-8）、`diff_step`（默认 1e-3 个变量尺度）、`difference`（`central`、`forward`）、`x_scale`（`variables`、`jac`）、`workers`（默认 1；见[并行探测](#并行探测)）、`lagged`（`sources`、`refresh_every`；见[昂贵的约束来源](#昂贵的约束来源)） |
 | `verify` | 施加在最佳 Project 上做第二次检查的 `ops` 与 `imaging`（例如更密的光瞳采样），以及复现检查的 `tolerances`（`relative` 1e-9、`absolute` 1e-12） |
 
 量的来源：`{"target": ID}`（声明的目标）、`{"rays": {"target": ID}}`（光斑目标的光瞳光线到达其平面的比例）、
@@ -131,6 +131,62 @@ os-optics-kit optimize aspheric-lens/studies/optimize-aspheric.json --out opt-as
 每次重复中工作进程的结果都与调用进程的结果相同。在高负载机器上，工作进程中的一次探测比单独运行时更慢（4 到 15 s，
 单独约 1.3 s），因此比值取决于同时运行的其他任务。
 
+## 昂贵的约束来源
+
+雅可比矩阵的每次探测都计算每个来源。当某个来源比其他来源昂贵得多时（例如光学实体检查或 MTF 下限），规格中有两个选项
+可以降低这部分开销。
+
+**首选手段：前向差分。** `solver.difference: "forward"` 每个变量只取一次探测而不是两次，因此每个雅可比矩阵需要 n 次
+探测而不是 2n 次，对所有来源都有效。代价是精度：导数误差从步长 h（`diff_step`）的 O(h²) 增大到 O(h)。响应弯曲的量
+得到的斜率不够准确，求解器可能需要更多迭代，或在离最优点稍远处停止。
+
+**滞后行**（可选）让昂贵的来源只在部分雅可比矩阵中计算：
+
+```json
+"solver": {"method": "trf", "lagged": {"sources": ["solids"], "refresh_every": 3}}
+```
+
+- 在滞后的雅可比矩阵中，探测不计算所列类型（`target`、`mtf`、`paraxial`、`solids`、`rays`）的来源，这些行沿用上一个
+  完整雅可比矩阵的行；其余各行照常由探测计算。
+- 第一个雅可比矩阵是完整的，此后每第 `refresh_every` 个也是完整的。取 3 时，第 0、3、6……个雅可比矩阵完整，沿用的行
+  最多落后两个雅可比矩阵。`refresh_every` 必须给出；取 1 时每个雅可比矩阵都完整，搜索与不设 `lagged` 时相同。
+- 起点、每一步以及求解器的最后一点都完整计算。滞后探测从不代替完整计算：步落在某个滞后探测的候选上时会重新计算。
+- `best`、`closest`、`feasible_count` 与 `infeasible_reasons` 只取自完整计算，验证仍会完整地重新计算最佳 Project，
+  与不设该选项时相同。
+- 求解器在滞后的雅可比矩阵上收敛时，搜索从该点以一个完整的雅可比矩阵继续；从第二次这样的重新开始起，只用完整的
+  雅可比矩阵。因此 `CONVERGED` 总是基于新算的导数；`counts.lagged.confirmations` 记录重新开始的次数。
+- 使用 `--workers` 时，工作进程以同样方式计算滞后探测。刷新由调用进程决定，因此历史与工作进程数无关。
+- 滞后探测的历史行增加 `"lagged": ["solids"]`。对这些来源，其数值、裕量、`satisfied` 与残差为 null，`feasible` 为
+  null（计算出的约束不满足时为 false）。`result.json` 增加 `counts.lagged`（`sources`、`refresh_every`、开始的
+  `jacobians`、`full_jacobians`、`lagged_jacobians`、`lagged_rows`、`lagged_evaluations`、`confirmations`）与
+  `termination.last_jacobian_lagged`。不设该选项时这两个键都不出现，输出不变。
+- 以下情况以 `SPEC_INVALID`（`path` 为 `solver.lagged...`）拒绝：所列类型没有任何目标量或约束读取；在 `slsqp` 下有
+  目标量读取所列类型（SLSQP 的目标函数梯度是覆盖所有目标量的一行，因此只有约束来源可以滞后）；在 `trf` 下所有残差行
+  都会滞后。
+
+取舍：滞后的行是在更早的点上求得的导数。在量的斜率变化快的地方，求解器按过时的斜率迈步，可能需要更多迭代，或在完整
+搜索能收敛的地方用尽预算；在两次刷新之间开始起作用的 MTF 下限或厚度限值是典型情形。只有滞后来源才会使其无效的探测，
+按其他来源评分。
+
+**为什么不提供在探测中跳过来源。** 跳过的来源会使其雅可比矩阵行为零。SLSQP 会把该约束线性化为平坦并直接越过它，
+`trf` 看不到其罚项的梯度。这与[方法](#方法)中 `rays` 限值所述的失败相同。滞后保留真实的梯度，只是较旧。
+
+在非球面镜头上测得（`studies/optimize-aspheric.json` 加 `"lagged": {"sources": ["solids"], ...}`，`trf`，一个工作进程；
+Linux，16 个逻辑 CPU 与其他任务大量共享，1 分钟负载 54 到 105，每个进程约得到四分之一个 CPU）。每行的各组同时运行，
+因此负载相同；CPU 为进程的用户与系统时间，受负载的干扰小于墙钟时间。
+
+| 运行 | 滞后计算 | 墙钟时间变化 | CPU 时间变化 |
+| --- | --- | --- | --- |
+| 单次探测，完整与 `skip: solids` 交替 30 对（os-optics 0.15.0） | | −14 %（中位数） | −18 %（中位数），−23 %（平均） |
+| `--max-evaluations 23`，`refresh_every` 3，三次运行（os-optics 0.15.0） | 23 次中 10 次 | −9.9 %、+1.0 %、−3.8 % | −7.7 %、−6.2 %、−5.2 % |
+| `--max-evaluations 23`，`refresh_every` 3，两次运行（引擎 main） | 23 次中 10 次 | −1.7 %、−9.1 % | −7.9 %、−8.3 % |
+| 规格自身的 150 次计算，`refresh_every` 3，两次运行（os-optics 0.15.0） | 150 次中 80 次 | −12.0 %、−10.2 % | −9.6 %、−8.5 % |
+| 规格自身的 150 次计算，`refresh_every` 8，两次运行（os-optics 0.15.0） | 150 次中 109 次 | −13.8 %、−12.0 % | −13.3 %、−11.5 % |
+
+在这里，滞后光学实体检查约节省一次探测的五分之一，且只有滞后的探测能节省，因此整次运行约节省 5 % 到 14 %，达不到
+四分之一。滞后探测计算出的数值与完整探测相同，哈希也相同。每次滞后运行的最佳设计都是完整计算，均为
+`REPRODUCED`，在更密采样下仍可行；150 次计算时其目标函数为 94.14，不滞后时为 94.09。
+
 ## 读取结果
 
 | 状态 | 退出码 | 含义 |
@@ -142,18 +198,22 @@ os-optics-kit optimize aspheric-lens/studies/optimize-aspheric.json --out opt-as
 
 `--out` 中有 `spec.json`（实际运行的规格：补全默认值，内联基础 Project，可单独再次运行）、`history.jsonl`（每次
 引擎计算一行：`index`、`role`（`start`、`step`、`jacobian`）、`candidate`、目标函数、数值、裕量、`infeasible`、
-`rays_lost`、`reason`、`seconds`、标识哈希）、`result.json` 与 `best-project.json`。`result.json`（schema
+`rays_lost`、`reason`、`seconds`、标识哈希，[滞后探测](#昂贵的约束来源)还有 `lagged`）、`result.json` 与
+`best-project.json`。`result.json`（schema
 `os-optics-kit.optimize` v1）：
 
 - `termination`：`reason`（`CONVERGED`、`CONVERGED_INFEASIBLE`、`BUDGET_EXHAUSTED`、`ITERATION_LIMIT`、
-  `SOLVER_STOPPED`、`INTERRUPTED`）、求解器的消息与状态、其最后一点（`solver_x`）及该点的计算序号（`solver_index`）；
+  `SOLVER_STOPPED`、`INTERRUPTED`）、求解器的消息与状态、其最后一点（`solver_x`）及该点的计算序号（`solver_index`），
+  设置 `solver.lagged` 时还有最后一个雅可比矩阵是否滞后（`last_jacobian_lagged`）；
 - `counts`：`evaluations`（按角色）、`cache_hits`、`iterations`（预算在求解器返回前终止搜索时为 null）、`seconds`、
-  `verification_evaluations`、`workers`、`parallel_seconds`、`pool`（[并行探测](#并行探测)）；
+  `verification_evaluations`、`workers`、`parallel_seconds`、`pool`（[并行探测](#并行探测)），设置
+  `solver.lagged` 时还有 `lagged`；
 - `variables`：每个 nominal 及其读取来源（`given`、`base`、`default`）；
 - `best` 与 `start`：候选、目标函数、每个目标量与约束的数值、裕量、`active` 及其 `conditions`（目标、平面、光源、
   波长、量、起决定作用的间隙）、`active_constraints`、`worst_residual`、`ray_loss`、标识；没有可行设计时由 `closest`
   代替 `best`；
-- `feasible_count`、`infeasible_reasons`（`CONSTRAINT_VIOLATED`、`RAYS_LOST`、无效候选的原因码）；
+- `feasible_count`、`infeasible_reasons`（`CONSTRAINT_VIOLATED`、`RAYS_LOST`、无效候选的原因码；设置
+  `solver.lagged` 时只计完整计算）；
 - `verification`：`reproduction` 在新会话中评估写出的 `best-project.json`，比较每个数值、裕量与残差（`REPRODUCED`
   或 `MISMATCH`）；`dense` 施加 `verify` 的操作与成像设置后再评估一次，列出每个数值的前后值以及可行性是否改变；
 - `identity`：引擎版本与构建、目录、基础 Project 哈希、`start_reproduces_base`、规格摘要。

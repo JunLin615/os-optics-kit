@@ -250,8 +250,8 @@
         "tools/optimize/interpret.md",
         "tools/optimize/spec.md"
       ],
-      "tokens": 889,
-      "sha256": "b79884108fd06a8727aecda98c8772c50d3adcdce70436788980a015883b97de"
+      "tokens": 891,
+      "sha256": "9b65bdb137781c72fefa8402f5188ce2844fc599cbb0c04f7ba4ae8b2475a4cb"
     },
     {
       "name": "plot",
@@ -551,13 +551,13 @@
     },
     {
       "path": "tools/optimize.md",
-      "sha256": "b79884108fd06a8727aecda98c8772c50d3adcdce70436788980a015883b97de",
-      "tokens": 889
+      "sha256": "9b65bdb137781c72fefa8402f5188ce2844fc599cbb0c04f7ba4ae8b2475a4cb",
+      "tokens": 891
     },
     {
       "path": "tools/optimize/interpret.md",
-      "sha256": "e4b82a4b8890b1a1c526d059929c891765d854e8ccd1b09c2a31ba3e69025624",
-      "tokens": 672
+      "sha256": "c3fe85a02482d13872163f7c89aa9a0a7c393a8f880e2a159a514d32f73796f1",
+      "tokens": 804
     },
     {
       "path": "tools/optimize/spec.md",

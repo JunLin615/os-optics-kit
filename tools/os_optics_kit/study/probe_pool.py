@@ -8,8 +8,8 @@ one Jacobian concurrently and returns their results in the order given; the solv
   numerical-library thread each, the Engine imported once, ``(function, job)`` messages over a pipe, Ctrl-C ignored in
   the workers. Each worker builds the run's ``Problem``, ``Adapter`` and Engine session once, on its first probe, from
   the run's ``spec.json`` and keeps them for the whole run. Only the candidate vector goes to a worker (with the path
-  of ``spec.json``, the problem's digest and the ``module:name`` of the caller's session factory, edit and paraxial
-  functions); the fields of the ``CandidateResult`` come back, pickled, so every number arrives bit for bit.
+  of ``spec.json``, the problem's digest, the ``module:name`` of the caller's session factory, edit and paraxial
+  functions and, for a lagged probe, the source kinds it leaves out); the fields of the ``CandidateResult`` come back, pickled, so every number arrives bit for bit.
 * **Locality.** The probe at position ``p`` of a Jacobian's probe list (``up0, down0, up1, ...``) runs on worker slot
   ``p mod W`` on every Jacobian, so a worker's Engine session sees the same variable's probes each time.
 * **Identity.** A worker whose ``spec.json`` gives a problem with another digest than the calling process's refuses to

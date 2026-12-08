@@ -35,7 +35,7 @@ kind: tool
   quantity}}`, `{"solids": {quantity, component?, member?}}`, `{"mtf": {...}}` (constraint only).
 - `ray_loss`: `infeasible` (default) or `report`; `value_use`, `imaging`, `aggregation`.
 - `solver`: `method` `trf` | `slsqp`, `max_evaluations`, `tolerances`, `diff_step` (variable scales),
-  `workers`.
+  `workers`, `lagged`.
 - `verify`: `ops` (e.g. denser pupil sampling), `imaging`, reproduction `tolerances`.
 
 CLI: `--out DIR`, `--method`, `--max-evaluations`, `--workers N`, `--overwrite`. Python:
@@ -69,5 +69,5 @@ L2 moves to a 200.0573 mm separation (the ABCD optimum): `CONVERGED`, exit 0.
 
 ## Version
 
-0.2.0: `--workers N` (`solver.workers`): parallel finite-difference probes, results independent of N.
+0.2.0: `--workers N` (parallel probes, results independent of N); `solver.lagged` (costly sources).
 0.1.0 (os-optics-kit 0.6.0): first version, verified with os-optics 0.14.0.

@@ -54,7 +54,7 @@ os-optics.
 | `aggregation`, `value_use`, `imaging`, `invalid_residual` | as in the evaluation adapter |
 | `ray_loss` | `infeasible` (default) or `report`: what lost pupil rays mean |
 | `active_margin` | a constraint is active when its \|margin\| is at most this (default 1e-3) |
-| `solver` | `method` (`trf`, `slsqp`), `max_evaluations` (default 200), `max_iterations`, `tolerances` (`ftol`, `xtol`, `gtol`; default 1e-8), `diff_step` (default 1e-3 variable scales), `difference` (`central`, `forward`), `x_scale` (`variables`, `jac`), `workers` (default 1; see [Parallel probes](#parallel-probes)) |
+| `solver` | `method` (`trf`, `slsqp`), `max_evaluations` (default 200), `max_iterations`, `tolerances` (`ftol`, `xtol`, `gtol`; default 1e-8), `diff_step` (default 1e-3 variable scales), `difference` (`central`, `forward`), `x_scale` (`variables`, `jac`), `workers` (default 1; see [Parallel probes](#parallel-probes)), `lagged` (`sources`, `refresh_every`; see [Expensive constraint sources](#expensive-constraint-sources)) |
 | `verify` | `ops` and `imaging` applied to the best Project for a second check (for example denser pupil sampling), `tolerances` (`relative` 1e-9, `absolute` 1e-12) of the reproduction |
 
 Quantity sources: `{"target": ID}` (a declared target), `{"rays": {"target": ID}}` (the share of a spot target's
@@ -154,6 +154,74 @@ Jacobian is one after the workers' first probes.
 The workers' results were equal to the calling process's in every repeat. On a loaded machine a probe takes longer
 in a worker than alone (4 to 15 s against 1.3 s), so the ratio depends on what else runs.
 
+## Expensive constraint sources
+
+Every probe of a Jacobian evaluates every source. When one source costs much more than the others, for example the
+optical-solid check or an MTF floor, two spec options reduce that cost.
+
+**First lever: forward differences.** `solver.difference: "forward"` takes one probe per variable instead of two, so
+a Jacobian costs n probes instead of 2n, for every source. The price is accuracy: the derivative error grows from
+O(h²) to O(h) in the step h (`diff_step`). A quantity with a curved response gets a less accurate slope, so the
+solver may need more iterations or stop a little short of the optimum.
+
+**Lagged rows** (opt-in) evaluate the expensive sources at fewer Jacobians:
+
+```json
+"solver": {"method": "trf", "lagged": {"sources": ["solids"], "refresh_every": 3}}
+```
+
+- At a lagged Jacobian the probes leave out the sources of the listed kinds (`target`, `mtf`, `paraxial`, `solids`,
+  `rays`), and those Jacobian rows are copied from the last full Jacobian. The other rows are computed from the
+  probes as usual.
+- The first Jacobian is full, and then every `refresh_every`-th one. With 3, Jacobians 0, 3, 6, ... are full and a
+  reused row is at most two Jacobians old. `refresh_every` is required; with 1 every Jacobian is full and the search
+  is the one without `lagged`.
+- The start, every step and the solver's last point are evaluated in full. A lagged probe never stands in for a full
+  evaluation: a step that lands on a lagged probe's candidate evaluates it again.
+- `best`, `closest`, `feasible_count` and `infeasible_reasons` come from full evaluations only, and the verification
+  evaluates the best Project again in full, as without the option.
+- When the solver converges on a lagged Jacobian, the search continues from that point with a full Jacobian, and
+  from the second such restart on with full Jacobians only. `CONVERGED` therefore always rests on fresh derivatives;
+  `counts.lagged.confirmations` counts the restarts.
+- With `--workers` the workers evaluate lagged probes the same way. The calling process decides the refreshes, so the
+  history does not depend on the worker count.
+- A lagged probe's history line adds `"lagged": ["solids"]`. For those sources its value, margin, `satisfied` and
+  residual are null, and its `feasible` is null (false when a computed constraint fails). `result.json` adds
+  `counts.lagged` (`sources`, `refresh_every`, `jacobians` begun, `full_jacobians`, `lagged_jacobians`,
+  `lagged_rows`, `lagged_evaluations`, `confirmations`) and `termination.last_jacobian_lagged`. Without the option
+  neither key appears and the outputs are unchanged.
+- The spec is refused with `SPEC_INVALID` (`path` `solver.lagged...`) when a listed kind is read by no objective or
+  constraint, when under `slsqp` an objective reads a listed kind (SLSQP's objective gradient is one row over every
+  objective, so only constraint sources can lag), and when under `trf` every residual row would lag.
+
+The trade-off: a lagged row is a derivative taken at an earlier point. Where the quantity's slope changes quickly, the
+solver steps on a stale slope. It may need more iterations, or run out of budget where a full search converges; an
+MTF floor or a thickness limit that becomes active between refreshes is the typical case. A probe that only a lagged
+source would make invalid is scored on its other sources.
+
+**Why skipping a source at the probes is not offered.** A skipped source would leave its Jacobian rows at zero.
+SLSQP would then linearize that constraint as flat and step through it, and `trf` would see no gradient of its
+penalty. This is the failure described for `rays` limits under [Method](#method). A lag keeps a real gradient, only
+an older one.
+
+Measured on the aspheric lens (`studies/optimize-aspheric.json` with `"lagged": {"sources": ["solids"], ...}`,
+`trf`, one worker; Linux, 16 logical CPUs heavily shared with other jobs, 1-minute load 54 to 105, so each process
+got about a quarter of a CPU). The arms of each row ran at the same time, so they saw the same load; CPU is the
+process's user and system time, which the load disturbs less than the wall time.
+
+| Run | Lagged evaluations | Wall time change | CPU time change |
+| --- | --- | --- | --- |
+| One probe, full against `skip: solids`, 30 interleaved pairs (os-optics 0.15.0) | | −14 % (median) | −18 % (median), −23 % (mean) |
+| `--max-evaluations 23`, `refresh_every` 3, three runs (os-optics 0.15.0) | 10 of 23 | −9.9 %, +1.0 %, −3.8 % | −7.7 %, −6.2 %, −5.2 % |
+| `--max-evaluations 23`, `refresh_every` 3, two runs (engine main) | 10 of 23 | −1.7 %, −9.1 % | −7.9 %, −8.3 % |
+| The spec's 150 evaluations, `refresh_every` 3, two runs (os-optics 0.15.0) | 80 of 150 | −12.0 %, −10.2 % | −9.6 %, −8.5 % |
+| The spec's 150 evaluations, `refresh_every` 8, two runs (os-optics 0.15.0) | 109 of 150 | −13.8 %, −12.0 % | −13.3 %, −11.5 % |
+
+Lagging the solid check saves about a fifth of a probe here, and only the lagged probes save it, so a whole run saves
+about 5 to 14 %; it does not reach a quarter. The computed numbers of a lagged probe equal the full
+probe's, hashes included. Every lagged run's best was a full evaluation, `REPRODUCED` and feasible with denser
+sampling; at 150 evaluations its objective was 94.14 against 94.09 without the lag.
+
 ## Read the result
 
 | Status | Exit | Meaning |
@@ -165,20 +233,23 @@ in a worker than alone (4 to 15 s against 1.3 s), so the ratio depends on what e
 
 `--out` holds `spec.json` (the spec as run, defaults filled in and the base Project inlined: it runs again by
 itself), `history.jsonl` (one line per engine evaluation: `index`, `role` (`start`, `step`, `jacobian`),
-`candidate`, objective, values, margins, `infeasible`, `rays_lost`, `reason`, `seconds`, identity hashes),
+`candidate`, objective, values, margins, `infeasible`, `rays_lost`, `reason`, `seconds`, identity hashes, and
+`lagged` on a [lagged probe](#expensive-constraint-sources)),
 `result.json` and `best-project.json`. `result.json` (schema `os-optics-kit.optimize` v1):
 
 - `termination`: `reason` (`CONVERGED`, `CONVERGED_INFEASIBLE`, `BUDGET_EXHAUSTED`, `ITERATION_LIMIT`,
   `SOLVER_STOPPED`, `INTERRUPTED`), the solver's message and status, its last point (`solver_x`) and that point's
-  evaluation index (`solver_index`);
+  evaluation index (`solver_index`), and with `solver.lagged` whether the last Jacobian was lagged
+  (`last_jacobian_lagged`);
 - `counts`: `evaluations` (by role), `cache_hits`, `iterations` (null when the budget stopped the solver before it
   returned), `seconds`, `verification_evaluations`, `workers`, `parallel_seconds`, `pool`
-  ([Parallel probes](#parallel-probes));
+  ([Parallel probes](#parallel-probes)), and `lagged` with `solver.lagged`;
 - `variables`: each nominal and where it was read (`given`, `base`, `default`);
 - `best` and `start`: candidate, objective, each objective and constraint with value, margin, `active` and its
   `conditions` (target, plane, source, wavelength, quantity, binding gap), `active_constraints`, `worst_residual`,
   `ray_loss`, identity; `closest` replaces `best` when nothing is feasible;
-- `feasible_count`, `infeasible_reasons` (`CONSTRAINT_VIOLATED`, `RAYS_LOST`, an invalid candidate's reason code);
+- `feasible_count`, `infeasible_reasons` (`CONSTRAINT_VIOLATED`, `RAYS_LOST`, an invalid candidate's reason code;
+  full evaluations only with `solver.lagged`);
 - `verification`: `reproduction` evaluates `best-project.json` as written in a fresh session and compares every
   value, margin and residual (`REPRODUCED` or `MISMATCH`); `dense` evaluates it again with the `verify` ops and
   imaging and lists each value before and after and whether feasibility changed;
