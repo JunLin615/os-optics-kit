@@ -433,20 +433,23 @@ class LivenessTests(unittest.TestCase):
                                      str(tmp / "run"), "--channel", str(channel), "--case", "lens"],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=fake_env(tmp, "wait"))
             events = channel / "designs" / "lens" / "attempts" / "events-1.jsonl"
-            deadline = time.monotonic() + 30
-            while not (events.is_file() and events.read_text(encoding="utf-8").count("\n") >= 2):
-                self.assertLess(time.monotonic(), deadline, "the run never reached its wait")
-                time.sleep(0.05)
-            doc = registry.read_attempt(channel, "lens", 1)
-            [entry] = registry.case_attempts(channel, "lens")
-            self.assertEqual((entry["status"], entry["liveness"]), ("running", "alive"))
-            self.assertIsNotNone(registry.read_beat(channel, "lens", 1))
-            proc.kill()  # the wrapper dies without writing its end
-            proc.wait()
             try:
-                os.kill(doc["pid"], signal.SIGKILL)  # its Engine child, in its own session, is not ours to leave
-            except OSError:
-                pass
+                deadline = time.monotonic() + 30
+                while not (events.is_file() and events.read_text(encoding="utf-8").count("\n") >= 2):
+                    self.assertLess(time.monotonic(), deadline, "the run never reached its wait")
+                    time.sleep(0.05)
+                [entry] = registry.case_attempts(channel, "lens")
+                self.assertEqual((entry["status"], entry["liveness"]), ("running", "alive"))
+                self.assertIsNotNone(registry.read_beat(channel, "lens", 1))
+            finally:
+                proc.kill()  # the wrapper dies without writing its end
+                proc.wait()
+                doc = registry.read_attempt(channel, "lens", 1)
+                if doc is not None:
+                    try:
+                        os.kill(doc["pid"], signal.SIGKILL)  # its Engine child, in its own session, is not left
+                    except OSError:
+                        pass
             [entry] = registry.case_attempts(channel, "lens")
             self.assertEqual((entry["status"], entry["lost_reason"]), ("lost", "process-gone"))
             self.assertIsNone(registry.read_end(channel, "lens", 1))
