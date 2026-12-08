@@ -47,13 +47,13 @@
       "name": "compare",
       "kind": "tool",
       "description": "Compare saved runs, or the samples of a sweep study, by target and observation-plane ID without rerunning; lists differing inputs, deltas to a reference run and, with a current Project, each run's freshness. Use it to explain what an edit changed.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "command": "os-optics-kit compare",
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/compare.md",
       "pages": [],
-      "tokens": 595,
-      "sha256": "bc7849376ae1870a94213384188cc05fa61ffb1b2d75f86b3808bb6df72dcb1a"
+      "tokens": 676,
+      "sha256": "ca8792786f3b566025f1aadd3e53831bce63b7398b37b33830067fe10282b395"
     },
     {
       "name": "contrib-case",
@@ -97,13 +97,13 @@
       "name": "edit",
       "kind": "tool",
       "description": "List a Project's objects with editable values, units and frames, then apply edit operations by object ID with explicit units, checked by the engine and written atomically to a new file (optionally run). Use it to change a design reproducibly.",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "command": "os-optics-kit edit",
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/edit.md",
       "pages": [],
-      "tokens": 727,
-      "sha256": "288c738203d76831f6f8cca68fc2e6df0afe72624b6f1b0c25a1ab9860d25eac"
+      "tokens": 831,
+      "sha256": "228a080337125b4fd378cb836ddf4b0da2170dd32b62ba10197ab7b40778be76"
     },
     {
       "name": "fans",
@@ -461,8 +461,8 @@
     },
     {
       "path": "tools/compare.md",
-      "sha256": "bc7849376ae1870a94213384188cc05fa61ffb1b2d75f86b3808bb6df72dcb1a",
-      "tokens": 595
+      "sha256": "ca8792786f3b566025f1aadd3e53831bce63b7398b37b33830067fe10282b395",
+      "tokens": 676
     },
     {
       "path": "tools/dfx.md",
@@ -476,8 +476,8 @@
     },
     {
       "path": "tools/edit.md",
-      "sha256": "288c738203d76831f6f8cca68fc2e6df0afe72624b6f1b0c25a1ab9860d25eac",
-      "tokens": 727
+      "sha256": "228a080337125b4fd378cb836ddf4b0da2170dd32b62ba10197ab7b40778be76",
+      "tokens": 831
     },
     {
       "path": "tools/fans.md",

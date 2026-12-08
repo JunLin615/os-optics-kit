@@ -7,6 +7,20 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- `edit` change records and `compare` input differences open lists (#136). One structural diff
+  (`os_optics_kit.project_diff`) serves both: list elements are matched by their `*_id` member when they carry one
+  (`surface_id`, `member_id`, ...) and by index otherwise, so a one-radius edit is one field,
+  `{"path": "model.surfaces[S2].radius_mm", "pointer": "/model/surfaces/1/radius_mm", "before", "after"}`, instead
+  of both whole surface lists, and `compare` lists `model:AS-L1.model.surfaces[S2].radius_mm` with both values
+  instead of a hash of the list. The pointer (RFC 6901, relative to the object) keeps the index, as
+  `set_optical_model_value` takes it. A list element added, removed or reordered is one field with `change`
+  (`added`, `removed`, `moved`); in `compare` an element only some runs have is one input. Only a list of numbers
+  longer than 200 JSON characters (tabulated data) is still compared as a hash. Dict-only paths are unchanged; a
+  path into a list now names the element (`nominal_pose.position_mm[0]` instead of `nominal_pose.position_mm`), and
+  the record states `schema_version` 2. `sensitivity`, `tolerance` and `optimize` read the base value of a
+  `set_optical_model_value` member from this diff instead of a separate lookup; a parameter unit other than the
+  member's unit is now converted exactly instead of through the probe line (31382.5470238 um, not
+  31382.547023799998), and a field whose base value equals a probe value is found as well.
 - `os-optics-kit view PATH --live` broadcasts optical work in progress (#116, first prototype): one featured 3D bench
   with an automatic camera and stream director, schematic light before a run's traced rays exist, data flows during
   the Engine's computation and a reveal of the traced rays, spot and targets when the run lands, and a browser-style
