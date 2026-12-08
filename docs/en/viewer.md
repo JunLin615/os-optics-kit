@@ -118,8 +118,8 @@ tab shows a result only when its run directory holds the run that attempt wrote.
 - **Flows:** each seat's commands shoot to their work, streams of light carry the Engine's progress from a seat to
   every workstream it runs, and a result flies from the bench to the results and back to its seat.
 - **Brand corner:** the upper left shows OS Optics with links to opensci-optics.com and GitHub; they open in a new
-  tab, so the broadcast keeps running. In a close-up it fades to one line, OS Optics · opensci-optics.com (still a
-  link); the wide shot brings back the panel and its GitHub link.
+  tab, so the broadcast keeps running. In a close-up it fades to one line at the left end of the tab row, OS Optics ·
+  opensci-optics.com (still a link); the tabs stay in place. The wide shot brings back the panel and its GitHub link.
 - **Deck:** the recent commands of every seat, an activity lane per seat (Engine progress over the last two minutes,
   with its commands and results marked), the interaction rate in events per second with its last five minutes, and
   the run counts. An event is one interaction seen live: a dispatched run or edit, an Engine progress record, or a

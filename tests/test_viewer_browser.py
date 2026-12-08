@@ -1527,21 +1527,29 @@ def test_live_rate_counts_observed_events_and_keeps_commands_apart(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------------- live brand corner
-# the brand corner, the tabs and the seats: rects, the links' texts/targets, and what sits at each link's centre
+# the brand corner, the tab row and the seats: rects, the line's text boxes and baselines, the links' texts/targets, and
+# what sits at each link's centre. A baseline is where a zero-size inline-block on the element sits
 _LIVE_BRAND_JS = """() => { const r = el => { const b = el.getBoundingClientRect();
     return {left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height}; };
+  const words = el => { const g = document.createRange(); g.selectNodeContents(el); return r(g); };
+  const base = el => { if (!el) return null; const m = document.createElement('span');
+    m.style.cssText = 'display:inline-block;width:0;height:0;padding:0;border:0;vertical-align:baseline';
+    el.appendChild(m); const y = m.getBoundingClientRect().bottom; m.remove(); return y; };
   const brand = document.getElementById('brand'), links = Array.from(brand.querySelectorAll('a'));
   const tab = document.querySelector('#tabs-track .tab'), seat = document.querySelector('#seats .seat');
-  const cs = getComputedStyle(brand), gh = brand.querySelector('.brand-gh'), line = document.createRange();
-  line.selectNodeContents(brand.querySelector('.brand-url'));
+  const top = document.getElementById('top'), name = brand.querySelector('.brand-name'), url = brand.querySelector('.brand-url');
+  const cs = getComputedStyle(brand), gh = brand.querySelector('.brand-gh'), us = getComputedStyle(url);
   return {brand: r(brand), opacity: cs.opacity, visibility: cs.visibility, slim: brand.classList.contains('slim'),
           frame: [cs.borderTopColor, cs.backgroundImage], gh: [getComputedStyle(gh).visibility, gh.inert],
-          name: r(brand.querySelector('.brand-name')), urlText: r(line), topBottom: r(document.getElementById('top')).bottom,
+          name: words(name), dot: words(brand.querySelector('.brand-dot')), urlText: words(url),
+          urlFont: [us.fontSize, us.letterSpacing],
+          base: {name: base(name), url: base(url), label: base(tab && tab.querySelector('.label'))},
           texts: Array.from(brand.querySelectorAll('.brand-name, a')).map(e => e.textContent.trim()),
           brandText: brand.innerText.replace(/\\s+/g, ' ').trim(),
           links: links.map(a => { const b = a.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
             return {cls: a.className, text: a.textContent.trim(), href: a.href, target: a.target, rel: a.rel, rect: r(a),
                     hit: document.elementFromPoint(x, y) === a}; }),
+          top: r(top), padLeft: getComputedStyle(top).paddingLeft,
           tabs: r(document.getElementById('tabs')), tab: tab && r(tab),
           ntabs: document.querySelectorAll('#tabs-track .tab').length,
           seats: r(document.getElementById('seats')), seat: seat && r(seat),
@@ -1551,16 +1559,53 @@ _TWO_FRAMES_JS = "() => new Promise(res => requestAnimationFrame(() => requestAn
 # the director's layout has settled at k (0 HOME, 1 close-up) and the brand's words have stopped gliding
 _LIVE_SETTLED_JS = """(k) => window.__live.show.k === k
   && !document.getAnimations().some(a => a.id === 'brand-glide' && a.playState !== 'finished')"""
+# the viewport is (w, h) and nothing in the brand corner is still moving (glides, fades, transitions)
+_BRAND_STILL_JS = """([w, h]) => window.innerWidth === w && window.innerHeight === h
+  && !document.getElementById('brand').getAnimations({subtree: true}).some(a => a.playState === 'running')"""
+# the close-up's layout and line where no director gets there (a stream with no bench of its own holds show.k at 0):
+# what the page sets past halfway (--k, .slim, an inert GitHub link), without the glide
+_LIVE_CLOSE_UP_JS = """(on) => { document.getElementById('live-app').style.setProperty('--k', on ? '1' : '0');
+  const brand = document.getElementById('brand'); brand.classList.toggle('slim', on);
+  brand.querySelector('.brand-gh').inert = on; }"""
+
+
+def _assert_brand_line(cu: dict, wide: dict, where: str) -> None:
+    """The close-up's one line, against the wide corner at the same viewport."""
+    b, w, top = cu["brand"], wide["brand"], cu["top"]
+    assert cu["slim"] and cu["brandText"] == "OS Optics · opensci-optics.com", (where, cu)
+    alphas = re.findall(r"rgba\([^)]*,\s*([\d.]+)\)", " ".join(cu["frame"]))
+    assert len(alphas) == 3 and all(float(a) == 0 for a in alphas), (where, cu["frame"])
+    # the corner keeps its left, top and width; it ends at the tab row's bottom
+    assert (b["left"], b["top"], b["width"]) == (w["left"], w["top"], w["width"]), (where, b, w)
+    assert abs(b["bottom"] - top["bottom"]) < 0.5, (where, b, top)
+    # the words lie inside it and the top row, in order, with room to spare at the right; the name stays put
+    for part in ("name", "dot", "urlText"):
+        t = cu[part]
+        assert t["width"] > 0 and t["left"] >= b["left"] and t["right"] <= b["right"] - 2, (where, part, t, b)
+        assert t["top"] >= top["top"] and t["bottom"] <= top["bottom"], (where, part, t, top)
+    assert cu["name"]["right"] <= cu["dot"]["left"] and cu["dot"]["right"] <= cu["urlText"]["left"], (where, cu)
+    assert abs(cu["name"]["left"] - wide["name"]["left"]) <= 4, (where, cu["name"], wide["name"])
+    # on the tab labels' baseline, when there are tabs; the address no smaller than in the wide corner
+    if cu["base"]["label"] is not None:
+        for part in ("name", "url"):
+            assert abs(cu["base"][part] - cu["base"]["label"]) <= 1, (where, part, cu["base"])
+    assert cu["urlFont"] == wide["urlFont"], (where, cu["urlFont"], wide["urlFont"])
+    # the tab row does not move
+    assert (cu["padLeft"], cu["tabs"], cu["tab"]) == (wide["padLeft"], wide["tabs"], wide["tab"]), (where, cu, wide)
+    # only the website takes clicks; the GitHub link is hidden and inert
+    gh, url = ({a["cls"]: a for a in cu["links"]}[c] for c in ("brand-gh", "brand-url"))
+    assert cu["gh"] == ["hidden", True] and not gh["hit"] and url["hit"], (where, cu)
 
 
 def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(tmp_path):
-    """Kit #116: the live page's brand corner sits at the upper left, at a wide (1920x1080) and a narrow (900x700)
-    size: the workstream tabs start right of it and the agent seats below it; it reads "OS Optics", "GitHub" and
-    "opensci-optics.com", both links fit inside it and are the element at their own centre. As the director pushes into
-    a close-up, its frame and background fade and it slims to one line under the tabs, "OS Optics · opensci-optics.com":
-    the website is still a link, the GitHub link takes no click and no focus. `D` back to the fixed wide view restores
-    the corner with its GitHub link. Each link opens in a new page (no opener), while the live page keeps its URL and
-    its connection."""
+    """Kit #116: the live page's brand corner sits at the upper left (1920x1080, where it is at least 240 px wide; 1280x720;
+    900x700): the workstream tabs start right of it and the agent seats below it; it reads "OS Optics", "GitHub" and
+    "opensci-optics.com", both links fit inside it and are the element at their own centre. In a close-up its frame and
+    background are gone and it is one line at the left end of the tab row, "OS Optics · opensci-optics.com": the same
+    left and width, its bottom at the tab row's, the words inside it on the tab labels' baseline, the address as large as
+    in the wide corner; the tabs stay where they were. The website is still a link, the GitHub link takes no click and
+    no focus. `D` back to the fixed wide view restores the corner exactly, with its GitHub link. Each link opens in a new
+    page (no opener), while the live page keeps its URL and its connection."""
     if REQUIRE_BROWSER:
         import playwright.sync_api  # noqa: F401
     else:
@@ -1611,30 +1656,29 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
                         popup.close()
                         assert page.evaluate("() => window.__live.live.connected") is True, (where, url)
 
-                    # no stream yet: the director frames the home bench. It pushes into a close-up...
+                    def measure(width, height):
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.evaluate(_TWO_FRAMES_JS)
+                        page.wait_for_function(_BRAND_STILL_JS, arg=[width, height], timeout=10000)
+                        return page.evaluate(_LIVE_BRAND_JS)
+
+                    # no stream yet: the director frames the home bench, the wide corner at both sizes...
                     page.goto(server.url, wait_until="domcontentloaded")
                     page.wait_for_function("() => { const L = window.__live; return !!(L && L.live.connected "
                                            "&& L.director.fitCur && L.camera() === 'directed'); }", timeout=30000)
                     page.wait_for_function(_LIVE_SETTLED_JS, arg=0, timeout=10000)
-                    st = page.evaluate(_LIVE_BRAND_JS)
+                    wide = {(w, h): measure(w, h) for w, h in ((900, 700), (1920, 1080))}
+                    st = wide[(1920, 1080)]
                     assert (st["slim"], st["brandText"], st["gh"]) == (False, "OS Optics GitHub opensci-optics.com",
                                                                        ["visible", False]), st
+                    # ...and pushes into a close-up: the one line in the tab row, the GitHub link hidden and inert
                     page.evaluate("() => { const d = window.__live.director; d.mode = 'compute'; "
                                   "d.play(d.shotFor('glass', {hold: [60, 60]}), 'ease', 0.6); }")
                     page.wait_for_function(_LIVE_SETTLED_JS, arg=1, timeout=15000)
-                    # ...the frame and background are gone; one line under the tabs; the GitHub link is hidden, inert
-                    for width, height in ((900, 700), (1920, 1080)):
-                        page.set_viewport_size({"width": width, "height": height})
-                        page.evaluate(_TWO_FRAMES_JS)
-                        cu = page.evaluate(_LIVE_BRAND_JS)
-                        assert cu["slim"] and cu["brandText"] == "OS Optics · opensci-optics.com", (width, cu)
-                        alphas = re.findall(r"rgba\([^)]*,\s*([\d.]+)\)", " ".join(cu["frame"]))
-                        assert len(alphas) == 3 and all(float(a) == 0 for a in alphas), (width, cu["frame"])
-                        assert cu["urlText"]["top"] >= cu["topBottom"] and cu["name"]["top"] >= cu["topBottom"], (width, cu)
-                        assert abs(cu["name"]["bottom"] - cu["urlText"]["bottom"]) < 4, (width, cu["name"], cu["urlText"])
-                        assert cu["urlText"]["left"] > cu["name"]["right"], (width, cu["name"], cu["urlText"])
-                        gh, url = ({a["cls"]: a for a in cu["links"]}[c] for c in ("brand-gh", "brand-url"))
-                        assert cu["gh"] == ["hidden", True] and not gh["hit"] and url["hit"], (width, cu)
+                    for (width, height), ref in wide.items():
+                        cu = measure(width, height)
+                        _assert_brand_line(cu, ref, f"close-up {width}x{height}")
+                    gh = {a["cls"]: a for a in cu["links"]}["brand-gh"]
                     # keyboard focus passes the GitHub link by; a click where it was opens nothing
                     page.evaluate("() => document.activeElement && document.activeElement.blur()")
                     focused = []
@@ -1650,9 +1694,10 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
                     # D: back to the fixed wide view, the corner whole again with its GitHub link
                     page.keyboard.press("d")
                     page.wait_for_function(_LIVE_SETTLED_JS, arg=0, timeout=15000)
-                    back = page.evaluate(_LIVE_BRAND_JS)
+                    back = measure(1920, 1080)
                     assert (back["slim"], back["brandText"], back["gh"]) == (False, st["brandText"], ["visible", False]), back
-                    assert (back["brand"], back["frame"], back["links"]) == (st["brand"], st["frame"], st["links"]), back
+                    for part in ("brand", "frame", "links", "name", "urlText", "tabs"):
+                        assert back[part] == st[part], (part, back[part], st[part])
                     opens(lambda: page.click("#brand a.brand-gh"), "https://github.com/JunLin615/os-optics", "wide")
 
                     # four running streams on two agents: four tabs, two seats
@@ -1666,13 +1711,9 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
                                            "&& document.querySelectorAll('#seats .seat').length === 2); }",
                                            timeout=30000)
 
-                    for width, height, brand_w in ((1920, 1080, 240), (900, 700, 142)):
+                    for width, height in ((1920, 1080), (1280, 720), (900, 700)):
                         size = f"{width}x{height}"
-                        page.set_viewport_size({"width": width, "height": height})
-                        page.wait_for_function(f"() => Math.abs(document.getElementById('brand')"
-                                               f".getBoundingClientRect().width - {brand_w}) < 0.5", timeout=10000)
-                        page.evaluate(_TWO_FRAMES_JS)
-                        st = page.evaluate(_LIVE_BRAND_JS)
+                        st = measure(width, height)
                         assert (st["ntabs"], st["nseats"], st["opacity"], st["visibility"]) == (4, 2, "1", "visible"), (size, st)
                         assert st["texts"] == ["OS Optics", "GitHub", "opensci-optics.com"], (size, st["texts"])
                         assert st["brandText"] == "OS Optics GitHub opensci-optics.com", (size, st["brandText"])
@@ -1687,18 +1728,30 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
                         # tabs start right of the corner, seats below it
                         assert st["tabs"]["left"] >= b["right"] and st["tab"]["left"] >= b["right"], (size, st)
                         assert st["seats"]["top"] >= b["bottom"] and st["seat"]["top"] >= b["bottom"], (size, st)
-                        # the close-up layout (--k = 1) moves the seats away
-                        page.evaluate("() => document.getElementById('live-app').style.setProperty('--k', '1')")
-                        page.evaluate(_TWO_FRAMES_JS)
-                        assert page.evaluate(_LIVE_BRAND_JS)["seats"]["left"] < st["seats"]["left"] - 20, size
-                        page.evaluate("() => document.getElementById('live-app').style.setProperty('--k', '0')")
-                        page.evaluate(_TWO_FRAMES_JS)
+                        # the close-up: the seats move away, the line sits among the live tabs, the website opens
+                        page.evaluate(_LIVE_CLOSE_UP_JS, True)
+                        cu = measure(width, height)
+                        assert cu["seats"]["left"] < st["seats"]["left"] - 20, (size, cu["seats"], st["seats"])
+                        _assert_brand_line(cu, st, f"close-up {size}")
+                        if width == 1920:  # 240 px, as before, unless these fonts make the line longer: then just enough
+                            slack = cu["brand"]["right"] - cu["urlText"]["right"]
+                            assert abs(b["width"] - 240) < 0.5 or (b["width"] > 240 and slack < 4.5), (size, b, slack)
+                        assert cu["tab"]["left"] >= b["right"], (size, cu["tab"], b)
+                        opens(lambda: page.click("#brand a.brand-url"), "https://opensci-optics.com/", f"close-up {size}")
+                        assert page.url == live_url, (size, page.url)
+                        # back to the wide corner, exactly as it was
+                        page.evaluate(_LIVE_CLOSE_UP_JS, False)
+                        back = measure(width, height)
+                        for part in ("brand", "frame", "gh", "links", "name", "urlText", "tabs", "tab", "seats"):
+                            assert back[part] == st[part], (size, part, back[part], st[part])
 
                         # each link opens a new page; the broadcast stays on its own URL, connected
                         for url, cls in sites.items():
                             opens(lambda: page.click(f"#brand a.{cls}"), url, size)
                             assert page.url == live_url, (size, page.url)
-                    assert sorted(routed) == sorted(list(sites) * 3), routed
+                    # the website: once in the close-up, then per size in the close-up and the wide corner; GitHub: wide
+                    url, gh_url = sites
+                    assert sorted(routed) == sorted([url] * 7 + [gh_url] * 4), routed
                     assert len(context.pages) == 1, [p.url for p in context.pages]
                     assert not errors, errors
                 finally:

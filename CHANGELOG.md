@@ -19,8 +19,9 @@ that are not in a release yet come first, under "Unreleased".
   commands, an activity lane per seat, the interaction rate in events per second: dispatches, Engine progress records
   and run ends, with commands counted apart). Command bolts, progress streams and a result handoff flow
   between them. An upper-left brand corner links to opensci-optics.com and GitHub (in a new tab); in a close-up it fades
-  to one line with the website link. `D` (or DIRECT) switches the camera between directed shots and a fixed wide view
-  (`?camera=wide`); scenes load in a worker and are built in slices, so switching streams does not stall the page.
+  to one line with the website link at the left end of the tab row. `D` (or DIRECT) switches the camera between
+  directed shots and a fixed wide view (`?camera=wide`); scenes load in a worker and are built in slices, so switching
+  streams does not stall the page.
   `os-optics-kit live demo` runs five lens cases of the kit at once by seats A1-A3 (the Sonnar as three wavelength
   lines, the MWIR imager, the aspheric lens, a focus sweep and a zoom series) and opens the broadcast. Without
   `--live` and `live`, nothing runs differently. Guide: `docs/en/viewer.md` ("Live broadcast");
