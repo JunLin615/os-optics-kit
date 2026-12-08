@@ -39,7 +39,7 @@ from os_optics_kit.live.channel import (
     folder_channel,
     valid_stream_id,
 )
-from tests.workflow_fixtures import ROOT, TempDir, invoke, requires_engine
+from tests.workflow_fixtures import ROOT, TempDir, requires_engine
 
 FAKE_ENGINE = textwrap.dedent('''
     import hashlib, json, os, sys, time
@@ -58,6 +58,13 @@ FAKE_ENGINE = textwrap.dedent('''
         raise SystemExit(64)
     rec("phase_started", "lower")
     sys.stderr.write("a plain warning line\\n" + json.dumps({"warning": {"code": "W"}}) + "\\n"); sys.stderr.flush()
+    if mode == "hold":  # waits until the test's release file exists (bounded), then ends as a cancelled run
+        rec("phase_started", "untraced_light")
+        release, give_up = os.environ["FAKE_ENGINE_RELEASE"], time.monotonic() + 120
+        while not os.path.exists(release) and time.monotonic() < give_up:
+            time.sleep(0.05)
+        print(json.dumps({"status": "CANCELLED", "execution": {"outcome": "CANCELLED"}}, indent=1))
+        raise SystemExit(130)
     if mode == "wait":
         try:
             rec("phase_started", "untraced_light")
@@ -99,7 +106,8 @@ def _fake_engine(root: Path) -> Path:
 
 
 def fake_env(tmp: Path, mode: str) -> dict:
-    """The environment of a child that runs the stand-in Engine (``mode``: ok | wait) and this kit's sources."""
+    """The environment of a child that runs the stand-in Engine (``mode``: ok | wait | hold, which also needs
+    ``FAKE_ENGINE_RELEASE``) and this kit's sources."""
     env = dict(os.environ)
     engine = tmp / "fake_engine"
     if not engine.is_dir():
@@ -711,14 +719,21 @@ class PinnedInputTests(unittest.TestCase):
     def test_pattern_files_resolve_beside_the_project(self):
         """A FILE modulator pattern is read from the Project's folder: the private copy sits there, so ``live run``
         runs exactly what ``os-optics project run`` runs."""
-        from os_optics_kit import cli
+        import numpy as np  # an Engine dependency
 
         with TempDir() as tmp:
             folder = tmp / "dmd"
             folder.mkdir()
-            shutil.copy(ROOT / "cases" / "dmd-diffraction-orders" / "project.json", folder / "project.json")
-            code, _out, err = invoke(cli.main, ["cases", "patterns", "dmd-diffraction-orders", "--dest", str(folder)])
-            self.assertEqual(code, 0, err)
+            source = (ROOT / "cases" / "dmd-diffraction-orders" / "project.json").read_text(encoding="utf-8")
+            (pattern,) = [c["modulator_pattern"] for c in json.loads(source)["components"]
+                          if c.get("modulator_pattern")]
+            self.assertEqual((pattern["kind"], pattern["file_name"]), ("FILE", "dmd-stripes.npy"))
+            # The case's pattern written with NumPy alone (no kit pattern code, no Engine helper): 8-mirror stripes
+            # on its 1920 x 1080 mirrors. The Project binds the SHA-256 of the file as written here.
+            stripes = (np.mod(np.arange(1920) / 8, 1.0) < 0.5).astype(np.uint8)
+            np.save(folder / "dmd-stripes.npy", np.broadcast_to(stripes, (1080, 1920)).copy())
+            digest = hashlib.sha256((folder / "dmd-stripes.npy").read_bytes()).hexdigest()
+            (folder / "project.json").write_text(source.replace(pattern["sha256"], digest), encoding="utf-8")
             plain = subprocess.run([sys.executable, "-m", "os_optics", "project", "run", str(folder / "project.json"),
                                     "--out-dir", str(tmp / "plain")], capture_output=True, timeout=300,
                                    env=_engine_env(tmp))
@@ -834,10 +849,13 @@ class RunDirLockTests(unittest.TestCase):
             project, channel, run = _project(tmp), tmp / "channel", tmp / "run"
             other = _project(tmp, "other.json")
             other.write_text(json.dumps({"schema": "opensci.project", "components": []}), encoding="utf-8")
+            # The first run's stand-in Engine holds until the release file exists (no signal, so on Windows too);
+            # it gives up by itself after 120 s should the test never write it.
+            release = tmp / "release-first"
             first = subprocess.Popen(
                 [sys.executable, "-c", RUN_LIVE_TOOL, "run", str(project), "--out-dir", str(run), "--channel",
                  str(channel), "--case", "s"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                env=fake_env(tmp, "wait"))
+                env={**fake_env(tmp, "hold"), "FAKE_ENGINE_RELEASE": str(release)})
             events = channel / "designs" / "s" / "attempts" / "events-1.jsonl"
             try:
                 deadline = time.monotonic() + 30
@@ -858,13 +876,15 @@ class RunDirLockTests(unittest.TestCase):
                 self.assertEqual(sorted(p.relative_to(channel).as_posix() for p in channel.rglob("*")), before)
                 self.assertFalse(run.exists())
             finally:
-                first.send_signal(signal.SIGINT)
+                release.write_text("go", encoding="utf-8")  # first, so the Engine ends even if the wrapper is killed
                 try:
-                    first.communicate(timeout=30)
+                    first.communicate(timeout=60)
                 except subprocess.TimeoutExpired:
                     first.kill()
                     first.communicate()
             self.assertEqual(first.returncode, 130)
+            end = _read(channel / "designs" / "s" / "attempts" / "end-1.json")
+            self.assertEqual((end["exit_code"], end["execution_outcome"], end["run_manifest"]), (130, "CANCELLED", None))
             # free again: one run after another into the same directory; the later result replaces the earlier
             with mock.patch("os_optics_kit.live.capture.require_engine"):
                 for argv in ([str(project), "--case", "s"], [str(other), "--case", "s"]):
