@@ -43,7 +43,9 @@ result = adapter.evaluate({"refocus": 0.3})   # 或 adapter.evaluate([0.3])，�
   处的近轴分析（`os_optics.local.paraxial_analysis`）；`Q` 为 `efl_mm`、`bfl_mm`、`ffd_mm`、
   `front_principal_plane_mm` 或 `rear_principal_plane_mm`（可选的 `axis`（`X` / `Y`）与 `source_id` 含义同该分析）。
   二次曲面系数与多项式项不改变近轴光焦度。分析给出 null 的值（无焦双透镜的 `efl_mm`）为 `NO_VALUE`；分析拒绝时为
-  `ANALYSIS_REFUSED`（stage `paraxial`）。同一候选设计中，同一请求的所有量共用一次分析。
+  `ANALYSIS_REFUSED`（stage `paraxial`）。同一候选设计中，同一请求的所有量共用一次分析。会话具有
+  `paraxial_analysis`（`EvaluationSession.paraxial_analysis`）时，分析经会话对其刚评估的候选设计进行，
+  不再重新编译任何元件；否则经上述函数进行。两者结果相同。
 - `{"solids": {"quantity": Q, "component": ID, "member": ID}}`：光学实体检查（`solid_check`）：所选元件（以及
   COMPOUND 成员；不指定时为全部元件）各玻璃间隙中 `Q`（`min_thickness_mm`、`edge_thickness_mm`、
   `centre_thickness_mm`、`clear_aperture_min_thickness_mm`）的最小值。读数在 `binding` 中给出起决定作用的间隙

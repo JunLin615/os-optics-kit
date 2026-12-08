@@ -35,7 +35,9 @@ the Engine's paraxial analysis (``os_optics.local.paraxial_analysis``) of the ca
 ``system.<Q>`` with ``Q`` in ``PARAXIAL_QUANTITIES`` (``efl_mm``, ``bfl_mm``, ...). Conic and polynomial terms do not
 change paraxial power. A value the analysis states as null (``efl_mm`` of an afocal system) is ``NO_VALUE``; an
 analysis it refuses makes the candidate invalid (``ANALYSIS_REFUSED``, stage ``paraxial``). One analysis serves every
-quantity of one request per candidate.
+quantity of one request per candidate. It runs through the session (``EvaluationSession.paraxial_analysis``, on the
+candidate the session has just evaluated, so its compiled elements are reused) when the Engine has that method, else
+through the function; the reply is the same.
 
 ``{"solids": {"quantity": Q, "component"?: ID, "member"?: ID}}``: the optical-solid check of the candidate
 (``solid_check``, ``Evaluation.optical_solids``): the smallest ``Q`` (``SOLIDS_QUANTITIES``: ``min_thickness_mm``,
@@ -482,8 +484,10 @@ class Adapter:
     ``session``: an ``os_optics.local.EvaluationSession`` (default: a new one). ``edit``: the function applying ops to a
     Project document (default: ``os_optics_kit.edit_project.apply_edits`` without the final check; the Engine
     evaluation checks the edited Project). ``paraxial``: the function ``(project, request) -> reply`` of
-    ``paraxial`` sources (default: ``os_optics.local.paraxial_analysis``). The session runs one evaluation at a time:
-    do not call one Adapter (or adapters sharing a session) from several threads at once."""
+    ``paraxial`` sources (default: the session's ``paraxial_analysis``, which reuses the elements the session compiled
+    for the candidate, or ``os_optics.local.paraxial_analysis`` for a session without that method; both give the
+    same reply). The session runs one evaluation at a time: do not call one Adapter (or adapters sharing a session)
+    from several threads at once."""
 
     def __init__(self, problem: Problem, session: Any = None,
                  edit: Callable[[dict[str, Any], list[dict[str, Any]]], dict[str, Any]] | None = None,
@@ -667,19 +671,29 @@ class Adapter:
                 out[key] = _rays_reading(ev, item.source["rays"]["target"], declared)
         return out
 
+    def _paraxial_analysis(self, document: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+        """The paraxial reply of ``request`` for ``document``, the candidate the session has just evaluated: the
+        ``paraxial`` hook when one was given, else the session's ``paraxial_analysis`` (an Engine session that has the
+        method lowers with its own catalogs and compiled elements, so it compiles none of the candidate's elements
+        again and leaves the Engine's products in place), else ``os_optics.local.paraxial_analysis`` (an Engine
+        without the method). The replies are equal."""
+        if self._paraxial is not None:
+            return self._paraxial(document, request)
+        analyse = getattr(self.session, "paraxial_analysis", None)
+        if callable(analyse):
+            return analyse(document, request)
+        from os_optics.local import paraxial_analysis
+
+        return paraxial_analysis(document, request)
+
     def _paraxial_reading(self, document: dict[str, Any], spec: dict[str, Any],
                           analyses: dict[str, dict[str, Any]]) -> dict[str, Any]:
         """``system.<quantity>`` of the paraxial analysis of ``spec``'s request (one analysis per request)."""
         request: dict[str, Any] = {k: spec[k] for k in ("components", "wavelength_nm", "axis", "source_id") if k in spec}
         cache_key = json.dumps(request, sort_keys=True)
         if cache_key not in analyses:
-            analyse = self._paraxial
-            if analyse is None:
-                from os_optics.local import paraxial_analysis
-
-                analyse = paraxial_analysis
             try:
-                analyses[cache_key] = analyse(document, dict(request))
+                analyses[cache_key] = self._paraxial_analysis(document, dict(request))
             except Exception as exc:  # ParaxialError / LocalRunError: the candidate's components have no analysis
                 raise _Refused("ANALYSIS_REFUSED", "paraxial", str(exc), request=request,
                                error_code=getattr(exc, "code", None) or type(exc).__name__,

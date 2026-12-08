@@ -7,6 +7,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -486,6 +487,68 @@ def test_a_refused_or_afocal_paraxial_analysis_is_a_reason():
     assert afocal.reason["code"] == "QUANTITY_UNAVAILABLE"
 
 
+PARAXIAL_REPLY = {"system": {"efl_mm": 50.1, "bfl_mm": 13.0, "input_plane": "in", "output_plane": "out"}}
+
+
+class ParaxialSession(SourcesSession):
+    """A session with ``paraxial_analysis`` (os-optics#206): records the calls and the order of the session's work."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls, self.evaluated = [], []
+
+    def evaluate(self, document, outputs=(), targets=None):
+        self.calls.append("evaluate")
+        self.evaluated.append(document)
+        return super().evaluate(document, outputs=outputs, targets=targets)
+
+    def paraxial_analysis(self, project, request):
+        self.calls.append(("paraxial", project, copy.deepcopy(request)))
+        return copy.deepcopy(PARAXIAL_REPLY)
+
+
+def _paraxial_problem():
+    spec = {"components": ["AS"], "wavelength_nm": 587.5618}
+    return spec, _sources_problem(ea.Constraint("efl", {"paraxial": {**spec, "quantity": "efl_mm"}},
+                                                minimum=49.75, maximum=50.25, scale=0.25),
+                                  objectives=[ea.Objective("bfl", {"paraxial": {**spec, "quantity": "bfl_mm"}},
+                                                           goal=13.5)])
+
+
+def test_paraxial_source_runs_through_the_session_on_the_candidate_it_evaluated():
+    spec, problem = _paraxial_problem()
+    session = ParaxialSession()
+    r = ea.Adapter(problem, session=session, edit=lambda d, ops: dict(d)).evaluate({})
+    assert r.valid and r.constraints[0]["value"] == 50.1 and r.objectives[0]["scaled_error"] == pytest.approx(-0.5)
+    assert [c if c == "evaluate" else c[0] for c in session.calls] == ["evaluate", "paraxial"]
+    assert session.calls[1][1] is session.evaluated[0] and session.calls[1][2] == spec  # the same candidate object
+    hooked = ParaxialSession()
+    r = ea.Adapter(problem, session=hooked, edit=lambda d, ops: d,
+                   paraxial=lambda d, q: {"system": {"efl_mm": 50.0, "bfl_mm": 13.5}}).evaluate({})
+    assert r.constraints[0]["value"] == 50.0 and hooked.calls == ["evaluate"]  # a given hook comes first
+
+
+def test_paraxial_source_without_the_session_method_uses_the_function(monkeypatch):
+    """An Engine session without ``paraxial_analysis`` (os-optics before #206): ``os_optics.local.paraxial_analysis``
+    reads the candidate, with the same request and the same results as through a session that has the method."""
+    calls = []
+
+    def function(project, request):
+        calls.append((project, copy.deepcopy(request)))
+        return copy.deepcopy(PARAXIAL_REPLY)
+
+    local = type(sys)("os_optics.local")
+    local.paraxial_analysis = function
+    monkeypatch.setitem(sys.modules, "os_optics.local", local)
+    spec, problem = _paraxial_problem()
+    session = SourcesSession()
+    assert not hasattr(session, "paraxial_analysis")
+    plain = ea.Adapter(problem, session=session, edit=lambda d, ops: d).evaluate({})
+    assert plain.valid and len(calls) == 1 and calls[0][1] == spec
+    through = ea.Adapter(problem, session=ParaxialSession(), edit=lambda d, ops: d).evaluate({})
+    assert len(calls) == 1 and through.as_dict() == plain.as_dict()
+
+
 @pytest.mark.parametrize("policy, feasible, infeasible", [("infeasible", False, ["RAYS_LOST"]), ("report", True, [])])
 def test_lost_pupil_rays_follow_the_ray_loss_policy(policy, feasible, infeasible):
     targets = [{"target_id": f"spot_{s}", "metric": "spot_rms_mm", "observation_id": "image", "source_id": s,
@@ -713,6 +776,55 @@ def test_engine_paraxial_and_solids_sources_on_the_aspheric_lens():
     efl, thickness = r.constraints
     assert efl["value"] == pytest.approx(49.996743, abs=1e-5)
     assert thickness["value"] == pytest.approx(3.277361, abs=1e-5) and thickness["binding"]["member_id"] == "L4"
+
+
+@engine
+def test_engine_session_paraxial_reading_equals_the_function_and_compiles_nothing():
+    """os-optics-kit#141 on the aspheric-lens optimize spec: the start and two solver-step probes (a changed radius, a
+    moved image plane) read through ``EvaluationSession.paraxial_analysis`` give the results of the function path
+    (values, margins, residuals, identity), and each paraxial reading compiles no element and leaves the session's
+    Engine products as they were."""
+    from os_optics.local import EvaluationSession
+
+    if not hasattr(EvaluationSession, "paraxial_analysis"):
+        pytest.skip("this Engine's EvaluationSession has no paraxial_analysis (os-optics#206)")
+
+    class Counted(EvaluationSession):
+        def __init__(self):
+            super().__init__()
+            self.kit_paraxial_counts = []
+
+        def paraxial_analysis(self, project, request):
+            before = self.statistics()
+            reply = super().paraxial_analysis(project, request)
+            after = self.statistics()
+            self.kit_paraxial_counts.append({
+                **{k: after[k] - before[k] for k in ("compiled_elements", "reused_elements", "prepared", "evaluations")},
+                "kept": all(after[k] == before[k] for k in ("executions", "invalidations", "retained"))})
+            return reply
+
+    class WithoutMethod:
+        """An Engine session as before os-optics#206: ``evaluate`` only."""
+
+        def __init__(self):
+            self.inner = EvaluationSession()
+
+        def evaluate(self, document, outputs=(), targets=None):
+            return self.inner.evaluate(document, outputs=outputs, targets=targets)
+
+    loaded = optimize.load_spec(ROOT / "cases" / "aspheric-lens" / "studies" / "optimize-aspheric.json")
+    problem, step = loaded["problem"], loaded["spec"]["solver"]["diff_step"]
+    counted = Counted()
+    through, fallback = ea.Adapter(problem, session=counted), ea.Adapter(problem, session=WithoutMethod())
+    scales = dict(zip(through.nominal(), through.scales()))
+    start = through.nominal()
+    candidates = [start, *({**start, name: start[name] + step * scales[name]} for name in ("R1_L1", "image_x"))]
+    for x in candidates:
+        result = through.evaluate(x)
+        assert result.valid and result.as_dict() == fallback.evaluate(x).as_dict()
+        assert result.constraints[0]["name"] == "efl" and result.constraints[0]["value"] == pytest.approx(50.0, abs=0.25)
+    assert counted.kit_paraxial_counts == [{"compiled_elements": 0, "reused_elements": 1, "prepared": 1,
+                                            "evaluations": 0, "kept": True}] * len(candidates)
 
 
 @engine

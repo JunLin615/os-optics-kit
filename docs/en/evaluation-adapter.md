@@ -46,7 +46,9 @@ declaration that breaks these rules raises `ProblemError` when the `Problem` is 
   `front_principal_plane_mm` or `rear_principal_plane_mm` (optional `axis` `X` / `Y` and `source_id` as in the
   analysis). Conic and polynomial terms do not change paraxial power. A value the analysis states as null (the
   `efl_mm` of an afocal pair) is `NO_VALUE`; an analysis it refuses is `ANALYSIS_REFUSED` (stage `paraxial`). One
-  analysis per request serves every quantity of a candidate.
+  analysis per request serves every quantity of a candidate. When the session has `paraxial_analysis`
+  (`EvaluationSession.paraxial_analysis`), the analysis runs through it on the candidate the session has just
+  evaluated and compiles none of its elements again; otherwise it runs through the function. The reply is the same.
 - `{"solids": {"quantity": Q, "component": ID, "member": ID}}`: the optical-solid check (`solid_check`): the smallest
   `Q` (`min_thickness_mm`, `edge_thickness_mm`, `centre_thickness_mm`, `clear_aperture_min_thickness_mm`) over the
   glass gaps of the component (and COMPOUND member; every element when none is named). The reading names the binding
