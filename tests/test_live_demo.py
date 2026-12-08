@@ -174,6 +174,76 @@ class EnsemblePlanTests(unittest.TestCase):
             self.assertIsNone(demo._registered_version(tmp / "no-channel", "zoom", project))
             self.assertIsNone(demo._registered_version(tmp / "no-channel", "zoom", tmp / "missing.json"))
 
+    def test_a_branch_refocus_moves_on_from_its_own_earlier_shift(self):
+        # no wavelength sources: the root ("design") and two focus branches; at rounds=3 an absolute refocus made
+        # focus-2's third file equal to the root line's (one version, PARENT_MISMATCH)
+        document = _document("achromatic-imaging")
+        design = document["observations"][0]["pose"]["position_mm"][0]
+
+        def shifts(variant):
+            return [round(op["position_mm"][0] - design, 6) for ops in variant["rounds"] for op in ops or ()
+                    if op["op"] == "set_observation_pose"]
+
+        plan = {v["id"]: v for v in demo.plan_variants(document, 3, 3)}
+        self.assertEqual(list(plan), ["d-line", "focus-1", "focus-2"])
+        self.assertEqual(shifts(plan["d-line"]), [-0.4])
+        self.assertEqual(shifts(plan["focus-1"]), [-0.15, 0.05])
+        self.assertEqual(shifts(plan["focus-2"]), [-0.3, -0.7])
+
+    def test_the_guard_moves_a_round_that_would_repeat_an_earlier_one(self):
+        # a Project without an image plane to refocus: every focus line would be the root's content again
+        document = _document("achromatic-imaging")
+        document["observations"] = []
+        plan = demo.plan_variants(document, 3, 2)
+        values = [[op["value"] for op in ops or ()] for v in plan for ops in v["rounds"]]
+        self.assertEqual(values[0], [])  # the root is the design as it is
+        self.assertTrue(all(values[1:]))  # every other round changes a radius
+        self.assertEqual(len({tuple(v) for v in values}), len(values))
+
+
+@requires_engine
+class PlannedContentTests(unittest.TestCase):
+    """Every planned version is a Project of its own (``document_sha256``, the content identity ``live run``
+    registers), so each run registers a new version under the parent the plan declares."""
+
+    def _files(self, ws: dict, document: dict) -> list[dict]:
+        from os_optics_kit.edit_project import apply_edits
+
+        files: list[dict] = []
+        for step in ws["attempts"]:
+            base = document if step["base"] < 0 else files[step["base"]]
+            files.append(base if step["retry"] or not step["ops"]
+                         else apply_edits(base, step["ops"], validate=False)["project"])
+        return files
+
+    def _check(self, case, document, streams, rounds):
+        plan = demo.lens_workstreams(case, document, streams, rounds)
+        digests = {ws["id"]: [canonical_digest(f) for f in self._files(ws, document)] for ws in plan}
+        new = [d for ws in plan for d, step in zip(digests[ws["id"]], ws["attempts"]) if not step["retry"]]
+        self.assertEqual(len(new), len(set(new)), (case, streams, rounds))
+        lead = plan[0]["id"]
+        for ws in plan:
+            for index, step in enumerate(ws["attempts"]):
+                mine = digests[ws["id"]][index]
+                if step["retry"]:  # the same file again: another attempt of its base's version
+                    self.assertEqual(mine, digests[ws["id"]][step["base"]])
+                    continue
+                parent = step["parent"]
+                if case is None or case == demo.DEFAULT_CASE:  # branches name their parent
+                    intended = ([ws["id"], index - 1] if index else
+                                "root" if ws["id"] == lead else [lead, 0])
+                    self.assertEqual(parent, intended, (case, ws["id"], index))
+                if isinstance(parent, list):
+                    self.assertNotEqual(mine, digests[parent[0]][parent[1]])  # never a retry of its parent
+
+    def test_every_planned_version_has_its_own_content(self):
+        for case in demo.DEFAULT_CASES:
+            document = _document(case)
+            for rounds in (2, 3, 4):
+                self._check(case, document, 3, rounds)
+                for streams in (1, 2, 3, 4):  # --project with this lens
+                    self._check(None, document, streams, rounds)
+
 
 class ChoiceAndInputTests(unittest.TestCase):
     def test_choose_lenses(self):

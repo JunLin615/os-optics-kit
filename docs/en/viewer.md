@@ -86,7 +86,10 @@ On an idle machine the show takes about 6 minutes; it takes longer on a busy one
 | Choose the lenses | `--case NAME`, repeated |
 | Broadcast variants of your own lens | `--project P.json` |
 
-The page keeps showing the results after the last run until `Ctrl-C`. The same command again starts over.
+`live demo` prints one JSON line when the page is ready (`READY`, with its URL, design cases and seats) and one when
+the runs have ended (`RUNS_ENDED`, the runs of each case with their versions and attempts). The page keeps showing
+the results after the last run until `Ctrl-C` (exit status 130); with `--exit-when-done` the demo stops it once the
+runs have ended (exit status 0). Refused input exits with status 4. The same command again starts over.
 
 ### `live run` and the channel
 
@@ -108,7 +111,8 @@ outside the run directory:
 - **Note:** `--label` is a short note on this run's version, shown in the version history.
 - **Names:** `--agent`, `--case-title` and `--label` take 1 to 48 printable characters; another value is refused.
   Default names are shortened to fit. Case and version ids are 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`,
-  starting with a letter or digit.
+  starting with a letter or digit. A version id may not end in `.project` (the name of a version's Project copy);
+  one that does is refused (`VERSION_ID_INVALID`).
 
 `--stream-id` and `--project-name` of earlier kits still work as `--case` and `--case-title`.
 
@@ -196,7 +200,7 @@ Each prints one JSON document. The channel is `--channel DIR`, else the one `liv
 with `--project P.json`, else `OS_OPTICS_KIT_LIVE_CHANNEL`.
 
 - `list`: every design case of the channel with its title, current version, counts of versions, attempts and running
-  attempts, its agents and its latest attempt.
+  attempts, its agents, its latest attempt and `archived` (true when the case has had no activity for 12 hours).
 - `show CASE`: the case's versions with their parents, children, edit records and attempts, and a `tree` of text
   lines. Each attempt has its status (`running`, `finished`, `failed`, `cancelled` or `lost`), `superseded`, its run
   directory and `result`: `recorded` (the run directory still holds that attempt's run), `replaced` (it now holds
@@ -212,13 +216,17 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   earlier viewer does not show runs of this kit: update the viewer too.
 - A `live run` without `--case` joins the one case whose versions its edit record names. Otherwise its case id is
   derived from the Project's name and path, one tab per Project file as before. Agents should pass `--case`.
+- `?stream=ID` (an audit link of an earlier kit) opens the design case `ID` when there is one, else the earlier
+  kit's stream `~ID`; `?stream=CASE/N` names attempt N.
 
 ### On the page
 
 - **Tabs:** one per design case, in the order the cases first appeared. A tab never moves or disappears while the
   page is open. It shows the case's status, title, the agent of its newest attempt (all agents in its tooltip) and
   what it does now (`v3 · trace 41%`, `2 branches running`) or its latest result (`v3 4/5`, `v3 failed`). Left and
-  Right move between tabs; Enter or Space selects one.
+  Right move between tabs; Enter or Space selects one. A design case with no activity in the 12 hours before the
+  viewer started is archived: it gets no tab until a new attempt starts. `os-optics-kit live case show CASE` still
+  prints its history, and `live case list` shows it with `"archived": true`.
 - **Version history:** the small button after each tab opens the case's version tree: one row per version, children
   under their parents, with badges for the current version, running attempts, what is on air, the latest result,
   the agent and the version's note or edit. Under each version are its attempts (`a1 ✕`, `a2 4/5`, `a3 ⟳`, `lost`,

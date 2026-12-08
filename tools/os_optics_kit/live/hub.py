@@ -41,6 +41,7 @@ from ..viewer.watcher import ViewerSession
 from .channel import file_identity
 from .follow import (CANCELLED_EXIT_CODE, FINISHED_EXIT_CODES, LOST_S, AttemptTail, CaseTail, ChannelFollower,
                      attempt_liveness, end_status, epoch, valid_case_key, valid_id)
+from .registry import RETENTION_S, process_namespace, valid_version_id
 from .results import spot_diagrams, thinned
 
 __all__ = ["CANCELLED_EXIT_CODE", "FINISHED_EXIT_CODES", "LiveHub", "compact_summary", "offer", "owns_run"]
@@ -48,9 +49,8 @@ __all__ = ["CANCELLED_EXIT_CODE", "FINISHED_EXIT_CODES", "LiveHub", "compact_sum
 LIVE_STATE_SCHEMA = "os-optics-kit.live.state"
 LIVE_STATE_SCHEMA_VERSION = 2
 SUBSCRIBER_QUEUE_SIZE = 512
-# A case with no file newer than this before the viewer started is archived: listed in the state, but no tab and no
-# session, until it gets a new attempt.
-RETENTION_S = 12 * 3600
+# RETENTION_S (registry): a case with no file newer than this before the viewer started is archived: listed in the
+# state, but no tab and no session, until it gets a new attempt.
 #: An attempt requested through the attempt routes keeps (or gets) a session for this long after the last request.
 PIN_TTL_S = 120.0
 #: Run sessions of ended, unpinned attempts other than each case's newest result kept open (least recently used
@@ -384,6 +384,7 @@ class LiveHub:
         self.idle_sessions = int(idle_sessions)
         self.pin_ttl_s = float(pin_ttl_s)
         self.host = socket.gethostname()
+        self.namespace = process_namespace()
         self._follower = ChannelFollower(self.channel)
         self._lock = threading.RLock()
         self._cases: dict[str, _Case] = {}
@@ -480,8 +481,9 @@ class LiveHub:
 
     def resolve(self, ref: str) -> tuple[str, int] | None:
         """``(case_key, attempt)`` named by ``ref``: an attempt key ``<case_key>/<n>``, a case key (its display attempt:
-        the newest running, else the newest verified result, else the newest) or an earlier kit's stream id (its
-        ``~<id>`` case when present, else the case with that id). None when it names nothing."""
+        the newest running, else the newest verified result, else the newest) or an earlier kit's stream id (the case
+        with that id when present, else its ``~<id>`` case: after an upgrade both exist, and the case is the one being
+        written). None when it names nothing."""
         if not isinstance(ref, str):
             return None
         with self._lock:
@@ -494,8 +496,8 @@ class LiveHub:
             if not valid_case_key(ref):
                 return None
             case = self._cases.get(ref)
-            if valid_id(ref) and ("~" + ref) in self._cases:
-                case = self._cases["~" + ref]
+            if case is None and valid_id(ref):
+                case = self._cases.get("~" + ref)
             if case is None:
                 return None
             att = self._display_attempt(case)
@@ -533,7 +535,7 @@ class LiveHub:
             case = self._cases.get(case_key)
             if case is None:
                 return "CASE_NOT_FOUND", None
-            path = self._version_copy(case.tail, version_id) if valid_id(version_id) else None
+            path = self._version_copy(case.tail, version_id) if valid_version_id(version_id) else None
             if path is None or version_id not in case.tail.versions:
                 return "VERSION_NOT_FOUND", None
         try:
@@ -668,7 +670,8 @@ class LiveHub:
         if att.end is not None:
             return False
         before = att.flags()
-        found = attempt_liveness(att.doc, None, att.tail.beat, now=now, host=self.host, lost_s=self.lost_s)
+        found = attempt_liveness(att.doc, None, att.tail.beat, now=now, host=self.host, namespace=self.namespace,
+                                 lost_s=self.lost_s)
         if found["status"] == "lost" and self._follower.reread_end(case.key, att.n) is not None:
             return False  # it ended meanwhile: the next poll passes the end on, in order
         att.status, att.liveness, att.lost_reason = found["status"], found["liveness"], found["lost_reason"]
@@ -760,7 +763,7 @@ class LiveHub:
                 self._detach_locked(att)
 
     def _version_copy(self, tail: CaseTail, version_id: str | None) -> Path | None:
-        if tail.legacy or not isinstance(version_id, str) or not valid_id(version_id):
+        if tail.legacy or not isinstance(version_id, str) or not valid_version_id(version_id):
             return None
         copy = (tail.versions.get(version_id) or {}).get("project_copy")
         if isinstance(copy, str) and copy == f"versions/{version_id}.project.json":
@@ -796,23 +799,25 @@ class LiveHub:
 
     @staticmethod
     def _session_spec(inputs: dict[str, Any]) -> TargetSpec | None:
-        """The Project a session shows: the attempt's file while it still holds the attempt's bytes; else, for a run,
-        the Engine's own copy in the run directory; else the channel's copy of the version. A preview never takes the
-        run directory's copy (it may be an earlier run's); a Project named without its digest comes last."""
+        """The Project a session shows. A session follows its files, so it is given one nobody rewrites: for a run
+        the Engine's own copy in the run directory (the run is checked against it), else the channel's copy of the
+        version (written once); for a preview the version's copy (never the run directory's: it may be an earlier
+        run's). The attempt's own Project file, which the agent edits on, comes last (channels without version copies):
+        while it still holds the attempt's bytes, or named without its digest by an earlier kit."""
         run = inputs["kind"] == "run"
         run_dir = Path(inputs["run_dir"]) if run and isinstance(inputs["run_dir"], str) else None
         if run and run_dir is None:
             return None
         candidates: list[Path] = []
+        if run_dir is not None:
+            candidates.append(run_dir / "project.json")
+        if inputs["version_copy"] is not None:
+            candidates.append(inputs["version_copy"])
         project = inputs["project"]
         project = Path(project) if isinstance(project, str) and Path(project).is_absolute() else None
         sha = inputs["project_sha256"]
         if project is not None and isinstance(sha, str) and _sha256_file(project) == sha:
             candidates.append(project)
-        if run_dir is not None:
-            candidates.append(run_dir / "project.json")
-        if inputs["version_copy"] is not None:
-            candidates.append(inputs["version_copy"])
         if project is not None and not isinstance(sha, str):
             candidates.append(project)  # an earlier kit's attempt that names a Project without its digest
         for path in candidates:

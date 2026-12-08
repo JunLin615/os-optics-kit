@@ -149,8 +149,9 @@ def _refocus_op(document: dict[str, Any], shift_mm: float) -> dict[str, Any] | N
     return None
 
 
-def _radius_ops(document: dict[str, Any]) -> list[dict[str, Any]]:
-    """One gentle radius change per lens element of the Project, middle element first."""
+def _radius_sites(document: dict[str, Any]) -> list[tuple[str, int, float]]:
+    """One surface radius per lens element of the Project, ``(model_id, surface index, radius_mm)``, middle element
+    first."""
     found = []
     for model in document.get("optical_models", []):
         surfaces = (model.get("model") or {}).get("surfaces") or []
@@ -163,17 +164,65 @@ def _radius_ops(document: dict[str, Any]) -> list[dict[str, Any]]:
                 found.append((model["model_id"], index, radius))
                 break
     middle_first = sorted(range(len(found)), key=lambda i: abs(i - len(found) // 2))
-    return [{"op": "set_optical_model_value", "model_id": found[i][0], "path": f"/surfaces/{found[i][1]}/radius_mm",
-             "value": round(found[i][2] * 1.03, 6)} for i in middle_first]
+    return [found[i] for i in middle_first]
+
+
+def _radius_op(site: tuple[str, int, float], steps: int) -> dict[str, Any]:
+    """The radius of ``site`` after ``steps`` gentle changes of 3 % each (an absolute value, as ``_refocus_op``)."""
+    model_id, index, radius = site
+    return {"op": "set_optical_model_value", "model_id": model_id, "path": f"/surfaces/{index}/radius_mm",
+            "value": round(radius * 1.03 ** steps, 6)}
+
+
+class _Branch:
+    """What one variant has changed so far, relative to the base document. Every op the demo writes is an absolute
+    setter applied to the branch's previous file, so this state alone decides the edited file's content: two states
+    with the same ``key`` are the same Project (the same ``document_sha256``, the same version)."""
+
+    def __init__(self, document: dict[str, Any], sites: list[tuple[str, int, float]]) -> None:
+        self.document, self.sites = document, sites
+        self.wavelength: float | None = None
+        self.shift = 0.0  # mm along the first observation plane's normal
+        self.steps = [0] * len(sites)  # radius changes per site
+
+    def key(self) -> tuple[Any, ...]:
+        return (self.wavelength, round(self.shift, 6) or 0.0, tuple(self.steps))
+
+    def refocus(self, delta: float) -> list[dict[str, Any]]:
+        op = _refocus_op(self.document, round(self.shift + delta, 6))
+        if op is None:
+            return []
+        self.shift = round(self.shift + delta, 6)
+        return [op]
+
+    def bend(self, site: int) -> list[dict[str, Any]]:
+        if not self.sites:
+            return []
+        site %= len(self.sites)
+        self.steps[site] += 1
+        return [_radius_op(self.sites[site], self.steps[site])]
+
+
+def _merged(ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``ops`` with only the last setter of each target (a nudge replaces the round's own value)."""
+    out: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for op in ops:
+        target = (op["op"], op.get("observation_id"), op.get("model_id"), op.get("path"), op.get("instance_id"))
+        out.pop(target, None)
+        out[target] = op
+    return list(out.values())
 
 
 def plan_variants(document: dict[str, Any], streams: int, rounds: int) -> list[dict[str, Any]]:
     """The variants and their edits per round: ``[{"id", "label", "rounds": [ops or None, ...]}]``.
 
     Round 1 of each variant is a wavelength line of the visible spectrum (or the base design); every later round edits
-    that variant again: a lens radius (the director eases toward that element) or the image plane (a refocus)."""
+    that variant again: a lens radius (the director eases toward that element) or the image plane (a refocus). Each
+    round edits the variant's previous file, so a refocus moves on from the variant's own earlier shift. No two
+    rounds of the plan are the same Project: one that would equal an earlier one (another branch, or this one) is
+    moved further, so every round registers a version of its own with the parent the plan declares."""
     sources = _sources(document)
-    radius = _radius_ops(document)
+    sites = _radius_sites(document)
     variants = []
     lines = list(LINES) if sources else [LINES[0]]
     # the unedited first workstream runs the design's own wavelengths: named for the d line only when that is all it has
@@ -183,22 +232,35 @@ def plan_variants(document: dict[str, Any], streams: int, rounds: int) -> list[d
         lines[0] = (LINES[0][0], "design", None)
     while len(lines) < streams:
         lines.append((f"focus-{len(lines)}", f"focus {len(lines)}", None))
+    seen: set[tuple[Any, ...]] = set()
+
+    def distinct(branch: _Branch, ops: list[dict[str, Any]], at: int) -> list[dict[str, Any]] | None:
+        # a guard, not the plan: the edits above already differ; nudge the image plane (or, without one, a radius)
+        for _ in range(64):
+            if branch.key() not in seen:
+                break
+            ops = ops + (branch.refocus(0.05) or branch.bend(at))
+        seen.add(branch.key())
+        return _merged(ops) or None
+
     for index, (stream_id, label, wavelength) in enumerate(lines[:streams]):
-        first: list[dict[str, Any]] | None = None
+        branch = _Branch(document, sites)
+        first: list[dict[str, Any]] = []
         if wavelength is not None:
             first = [{"op": "set_source_model", "instance_id": s, "changes": {"wavelength_nm": wavelength}}
                      for s in sources]
+            if own != {round(wavelength, 1)}:
+                branch.wavelength = wavelength
         elif stream_id.startswith("focus"):
-            op = _refocus_op(document, -0.15 * index)
-            first = [op] if op else None
-        later: list[list[dict[str, Any]] | None] = []
+            first = branch.refocus(-0.15 * index)
+        rounds_ops = [distinct(branch, first, index)]
         for r in range(1, rounds):
-            if (index + r) % 2 == 1 and radius:
-                later.append([radius[(index + r) % len(radius)]])
+            if (index + r) % 2 == 1 and sites:
+                ops = branch.bend(index + r)
             else:
-                op = _refocus_op(document, (0.2 if index % 2 else -0.2) * r)
-                later.append([op] if op else None)
-        variants.append({"id": stream_id, "label": label, "rounds": [first, *later]})
+                ops = branch.refocus((0.2 if index % 2 else -0.2) * r)
+            rounds_ops.append(distinct(branch, ops, index + r))
+        variants.append({"id": stream_id, "label": label, "rounds": rounds_ops})
     return variants
 
 

@@ -37,7 +37,8 @@ from typing import Any, TypeGuard
 
 from .channel import END_SCHEMA, STREAM_SCHEMA as LEGACY_STREAM_SCHEMA
 from .registry import (ATTEMPT_SCHEMA, CASE_SCHEMA, DESIGNS as DESIGNS_DIR, LATE_S, LEGACY as LEGACY_DIR, LOST_S,
-                       VERSION_SCHEMA, attempt_status, legacy_attempt, valid_id)
+                       VERSION_SCHEMA, attempt_status, case_folders, legacy_attempt, newest_mtime, valid_id,
+                       valid_version_id)
 
 __all__ = ["AttemptTail", "CaseTail", "ChannelFollower", "attempt_liveness", "end_status", "epoch", "valid_case_key",
            "valid_id"]
@@ -174,21 +175,6 @@ def _valid_stream_doc(doc: Any, stream_id: str) -> bool:
             and _is_int(doc.get("attempt")) and doc["attempt"] >= 1)
 
 
-def _newest_mtime(*folders: Path) -> float:
-    latest = 0.0
-    for folder in folders:
-        try:
-            with os.scandir(folder) as entries:
-                for entry in entries:
-                    try:
-                        latest = max(latest, entry.stat().st_mtime)
-                    except OSError:
-                        continue
-        except OSError:
-            continue
-    return latest
-
-
 def _first_t(path: Path) -> float | None:
     """The time of the first record of an events file, or None."""
     try:
@@ -259,7 +245,7 @@ class ChannelFollower:
             return None  # not written yet (or half-written): the next poll looks again
         created = _number(doc.get("created_t")) or epoch(doc.get("created_at")) or 0.0
         tail = CaseTail(case_id, folder, False, doc, created,
-                        latest_mtime=_newest_mtime(folder, folder / "versions", folder / "attempts"))
+                        latest_mtime=newest_mtime(*case_folders(self.channel, case_id)))
         tail.stats["case"] = stat
         return tail
 
@@ -272,7 +258,8 @@ class ChannelFollower:
         first = min(numbers, default=doc["attempt"])
         created = (_first_t(folder / f"events-{first}.jsonl") if first != doc["attempt"] else None)
         created = created or epoch(doc.get("started_at")) or 0.0
-        tail = CaseTail("~" + stream_id, folder, True, doc, created, latest_mtime=_newest_mtime(folder))
+        tail = CaseTail("~" + stream_id, folder, True, doc, created,
+                        latest_mtime=newest_mtime(*case_folders(self.channel, "~" + stream_id)))
         tail.stats["stream"] = stat
         return tail
 
@@ -341,7 +328,8 @@ class ChannelFollower:
         changed = False
         for name in sorted(_listdir(folder)):
             match = _VERSION_NAME.fullmatch(name)
-            if not match or match.group(1) in tail.versions:
+            # <id>.project.json is a Project copy, never a record (registry._version_ids_on_disk lists the same ids)
+            if not match or not valid_version_id(match.group(1)) or match.group(1) in tail.versions:
                 continue
             if name in tail.skipped and tail.skipped[name] == _stat_key(folder / name):
                 continue  # a Project copy (or another file) already found not to be a version record
@@ -479,7 +467,8 @@ def end_status(end: dict[str, Any]) -> str:
 
 
 def attempt_liveness(doc: dict[str, Any], end: dict[str, Any] | None, beat: dict[str, Any] | None, *, now: float,
-                     host: str, lost_s: float = LOST_S) -> dict[str, Any]:
+                     host: str, namespace: str | None = None, lost_s: float = LOST_S) -> dict[str, Any]:
     """``registry.attempt_status`` (the one liveness rule of the CLI and the viewer) with the hub's ``lost_s``: late
     after min(LATE_S, lost_s), lost after lost_s. Callers re-read the end record before publishing "lost"."""
-    return attempt_status(doc, end, beat, now=now, host=host, late_s=min(LATE_S, lost_s), lost_s=lost_s)
+    return attempt_status(doc, end, beat, now=now, host=host, namespace=namespace, late_s=min(LATE_S, lost_s),
+                          lost_s=lost_s)

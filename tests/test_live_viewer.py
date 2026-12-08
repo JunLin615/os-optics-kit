@@ -18,7 +18,9 @@ import sys
 import time
 import unittest
 
+from os_optics_kit.live import registry
 from os_optics_kit.live.channel import ChannelWriter, atomic_write_json, file_identity
+from os_optics_kit.live.hub import LiveHub
 from os_optics_kit.study.store import process_state
 from os_optics_kit.viewer import LocalViewerServer, ViewerSession, resolve_target
 from tests.test_viewer import _http_get_bytes, _http_get_status_json, _SSEClient
@@ -112,7 +114,9 @@ class _Case:
             "version_id": version_id, "set_at": _iso(t), "set_t": t, "by": None, "reason": "run"})
 
     def attempt(self, n: int, version_id: str | None, *, project: Path | None, run_dir: Path, host: str = "elsewhere",
-                wrapper_pid: int | None = None, started_t: float | None = None, agent: str | None = None) -> Path:
+                wrapper_pid: int | None = None, started_t: float | None = None, agent: str | None = None,
+                namespace: str | None = None) -> Path:
+        """``namespace``: the process namespace its wrapper ran in (default: this process's, as ``live run``)."""
         t = time.time() if started_t is None else started_t
         data = project.read_bytes() if project is not None else b""
         events = self.folder / "attempts" / f"events-{n}.jsonl"
@@ -123,6 +127,7 @@ class _Case:
             "project_sha256": hashlib.sha256(data).hexdigest(), "document_sha256": None,
             "run_dir": run_dir.as_posix(), "started_at": _iso(t), "started_t": t, "pid": None,
             "wrapper_pid": wrapper_pid, "host": host,
+            "process_namespace": registry.process_namespace() if namespace is None else namespace,
             "process_started": process_state(wrapper_pid)[1] if wrapper_pid else None, "compute_budget": None,
             "wavelengths_nm": [], "changes": None, "engine_args": []})
         events.touch()
@@ -429,6 +434,11 @@ class LiveViewerTests(unittest.TestCase):
             case.attempt(2, "v3", project=FAST_PROJECT, run_dir=tmp / "r2", host=socket.gethostname(),
                          wrapper_pid=os.getpid())
             case.beat(2)
+            # 6: the same host name in another process namespace (WSL beside Windows, a sandbox): its pid names
+            # nothing here, so it is judged by its heartbeat, which is fresh.
+            case.attempt(6, None, project=FAST_PROJECT, run_dir=tmp / "r6", host=socket.gethostname(),
+                         wrapper_pid=dead.pid, namespace="linux:pid:[1]:another-boot")
+            case.beat(6)
             # 3: a run on another machine that stops beating (with no version: written by a kit that could not
             # register it); 4 and 5: two attempts of v2 there that keep beating (the retry 5 supersedes 4).
             case.attempt(3, None, project=FAST_PROJECT, run_dir=tmp / "r3")
@@ -445,32 +455,32 @@ class LiveViewerTests(unittest.TestCase):
             self.assertEqual((attempts[1]["status"], attempts[1]["lost_reason"]), ("lost", "process-gone"))
             self.assertEqual((attempts[2]["status"], attempts[2]["liveness"]), ("running", "alive"))
             self.assertEqual((attempts[3]["status"], attempts[3]["liveness"]), ("running", "alive"))
+            self.assertEqual((attempts[6]["status"], attempts[6]["liveness"]), ("running", "alive"))
             self.assertEqual([attempts[n]["superseded"] for n in (1, 2, 3, 4, 5)], [False, False, False, True, False])
 
-            # Ten seconds later: 2, 4 and 5 kept beating and stay running however quiet; 3 is lost.
+            # Ten seconds later: 2, 4, 5 and 6 kept beating and stay running however quiet; 3 is lost.
             deadline = time.monotonic() + 10.0
             while time.monotonic() < deadline:
-                for n in (2, 4, 5):
+                for n in (2, 4, 5, 6):
                     case.beat(n)
                 time.sleep(1.0)
             lost = live.until(lambda m: m["kind"] == "attempt" and m["attempt"] == 3 and m["data"]["status"] == "lost")
             self.assertEqual(lost["data"]["lost_reason"], "no-heartbeat")
             attempts = _attempts(self._state(server), "c")
-            self.assertEqual([attempts[n]["status"] for n in (1, 2, 3, 4, 5)],
-                             ["lost", "running", "lost", "running", "running"])
+            self.assertEqual([attempts[n]["status"] for n in (1, 2, 3, 4, 5, 6)],
+                             ["lost", "running", "lost", "running", "running", "running"])
             self.assertEqual(attempts[2]["counters"]["events"], 0)
-            self.assertFalse(any(m["attempt"] in (2, 4, 5) and m["data"]["status"] != "running"
+            self.assertFalse(any(m["attempt"] in (2, 4, 5, 6) and m["data"]["status"] != "running"
                                  for m in live.of("attempt", "c")))
-            # A preview session per running attempt (4 and 5 show their version's copy); none for a lost attempt or
-            # an archived case.
+            # A preview session per running attempt, of its version's copy (2: v3, 4 and 5: v2; 6 has no version,
+            # so its own Project); none for a lost attempt or an archived case.
             hub = server.live_hub
             assert hub is not None
+            expected = ["project.json", "v2.project.json", "v2.project.json", "v3.project.json"]
             deadline = time.monotonic() + 30
-            while (sorted(s.spec.input_path.name for s in hub.sessions())
-                   != ["project.json", "v2.project.json", "v2.project.json"] and time.monotonic() < deadline):
+            while sorted(s.spec.input_path.name for s in hub.sessions()) != expected and time.monotonic() < deadline:
                 time.sleep(0.2)
-            self.assertEqual(sorted(s.spec.input_path.name for s in hub.sessions()),
-                             ["project.json", "v2.project.json", "v2.project.json"])
+            self.assertEqual(sorted(s.spec.input_path.name for s in hub.sessions()), expected)
 
             # The end record wins over a lost verdict; a new attempt brings the archived case back.
             case.end(1, "v1", tmp / "r1", exit_code=130)
@@ -649,14 +659,62 @@ class LiveViewerTests(unittest.TestCase):
                                  (tmp / f"old{n}").resolve())
                 self.assertEqual(self._run_dir_of(server, f"api/snapshot?stream=%7Ezoom/{n}"),
                                  (tmp / f"old{n}").resolve())
-            # An earlier stream id names the earlier kit's stream; an attempt key and the case route this kit's case.
-            self.assertEqual(self._run_dir_of(server, "api/snapshot?stream=zoom"), (tmp / "old2").resolve())
-            self.assertEqual(self._run_dir_of(server, "api/live/streams/zoom/snapshot"), (tmp / "old2").resolve())
+            # A plain id names the case being written (after an upgrade the earlier stream has the same id); the
+            # earlier stream is ~id, or the plain id when no case has it.
+            self.assertEqual(self._run_dir_of(server, "api/snapshot?stream=zoom"), (tmp / "new").resolve())
+            self.assertEqual(self._run_dir_of(server, "api/live/streams/zoom/snapshot"), (tmp / "new").resolve())
             self.assertEqual(self._run_dir_of(server, "api/snapshot?stream=zoom/1"), (tmp / "new").resolve())
+            lone = ChannelWriter(channel, "lone")
+            lone.begin({"label": "lone", "project": FAST_PROJECT.as_posix(), "run_dir": (tmp / "old1").as_posix(),
+                        "started_at": _iso(time.time()), "pid": 1})
+            lone.end(exit_code=0, run_dir=(tmp / "old1").as_posix(), execution_outcome=None,
+                     run_manifest=file_identity(tmp / "old1" / "manifest.json"))
+            self._wait_state(server, lambda s: any(c["case_key"] == "~lone" for c in s["cases"]))
+            for path in ("api/snapshot?stream=lone", "api/live/streams/lone/snapshot"):
+                self.assertEqual(self._run_dir_of(server, path), (tmp / "old1").resolve(), path)
             status, err, _ = _http_get_status_json(f"{server.url}api/live/cases/~zoom/versions/v1/project")
             self.assertEqual((status, err["error"]["code"]), (404, "VERSION_NOT_FOUND"))
             self.assertEqual(sorted(p.name for p in (channel / "streams" / "zoom").iterdir()),
                              ["end-1.json", "end-2.json", "events-1.jsonl", "events-2.jsonl", "stream.json"])
+
+    def test_a_running_preview_shows_its_version_not_later_edits(self):
+        """The agent edits its Project file while its attempt runs: the attempt's preview keeps showing the version
+        the attempt registered (the channel's copy), never the edited file."""
+        with TempDir() as tmp:
+            project = tmp / "p.json"
+            project.write_bytes(FAST_PROJECT.read_bytes())
+            case = _Case(tmp / "channel", "z")
+            case.version("v1", 1, project.read_bytes())
+            case.attempt(1, "v1", project=project, run_dir=tmp / "run")
+            case.beat(1)
+            home = ViewerSession(resolve_target(FAST_PROJECT), poll_interval=0.2)
+            home.load_initial()
+            self.addCleanup(home.close)
+            hub = LiveHub(tmp / "channel", home, stream_poll_interval=0.2)
+            self.addCleanup(hub.close)
+            hub.start()
+            deadline = time.monotonic() + 60
+            while True:
+                session = hub.attempt_session("z", 1, pin=False)[1]
+                envelope = session.state.envelope() if session is not None else {}
+                if envelope.get("status") == "ok" or time.monotonic() > deadline:
+                    break
+                case.beat(1)
+                time.sleep(0.2)
+            assert session is not None
+            self.assertEqual(envelope.get("status"), "ok", envelope)
+            self.assertEqual(session.spec.input_path, case.folder / "versions" / "v1.project.json")
+            before = json.dumps(envelope["snapshot"])
+            edited = _edited(tmp, "p.json", 7.25)  # rewritten in place, as an agent's next edit would
+            marker = json.dumps(json.loads(edited.read_text(encoding="utf-8"))["observations"][0]["pose"])
+            for _ in range(10):  # well past the session's poll interval
+                case.beat(1)
+                time.sleep(0.3)
+            self.assertIs(hub.attempt_session("z", 1, pin=False)[1], session)
+            after = session.state.envelope()
+            self.assertEqual((after.get("status"), after.get("revision")), ("ok", envelope.get("revision")))
+            self.assertEqual(json.dumps(after["snapshot"]), before)
+            self.assertNotIn(marker, json.dumps(after["snapshot"]))
 
     def test_view_live_command(self):
         with TempDir() as tmp:

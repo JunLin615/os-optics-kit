@@ -55,7 +55,9 @@ that are not in a release yet come first, under "Unreleased".
   `live case list|show|current` reads the version trees and sets the current version. Each tab opens a version tree
   (keyboard reachable) for inspecting any version or attempt without changing the current version; parallel branches
   and retries of one case are followed at once, a quiet long run stays running on its heartbeat and a run whose
-  `live run` is gone becomes lost. `OS_OPTICS_KIT_LIVE_CHANNEL` sets the channel of `live run`, `live case` and
+  `live run` is gone becomes lost. A design case with no activity in the 12 hours before the viewer started is
+  archived: no tab until a new attempt starts (`live case list` marks it `archived`, `live case show` keeps its
+  history). `OS_OPTICS_KIT_LIVE_CHANNEL` sets the channel of `live run`, `live case` and
   `view --live`; channels of earlier kits (`streams/`) are shown read-only, and `--stream-id`, `--project-name`
   remain aliases.
   `os-optics-kit live demo` runs five lens cases of the kit at once by seats A1-A3, one design case each (the Sonnar

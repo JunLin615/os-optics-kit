@@ -75,7 +75,7 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 | 选择透镜 | `--case NAME`（可重复） |
 | 演示你自己透镜的变体 | `--project P.json` |
 
-最后一个运行结束后，页面继续展示结果，直到按 `Ctrl-C`；再次执行同一命令即可重新开始。
+`live demo` 在页面就绪时输出一行 JSON（`READY`，含页面 URL、各个设计与席位），在全部运行结束时再输出一行（`RUNS_ENDED`，每个设计的各次运行及其版本与尝试）。最后一个运行结束后，页面继续展示结果，直到按 `Ctrl-C`（退出码 130）；给出 `--exit-when-done` 时，演示在全部运行结束后停止页面（退出码 0）。输入被拒绝时退出码为 4。再次执行同一命令即可重新开始。
 
 ### `live run` 与实况通道
 
@@ -86,7 +86,7 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 - **设计：** `--case ID` 指明这次运行所做的设计：页面上的一个标签页和一个席位。同一设计的每次修订都使用同一个 `--case`，不论 Project 文件叫什么名字。`--case-title` 是它的显示名称（默认在首次运行时取 Project 的名称）。
 - **席位：** `--agent NAME` 指明发起运行的是谁，默认取环境变量 `OS_OPTICS_KIT_LIVE_AGENT`，调度程序可为每个工作进程设置一次。
 - **备注：** `--label` 是对本次运行所属版本的简短备注，显示在版本历史中。
-- **名称：** `--agent`、`--case-title` 与 `--label` 取 1 到 48 个可打印字符，其他值会被拒绝；默认名称会截短以适应长度。设计与版本的 id 为 1 到 64 个由 `a-z`、`0-9`、`.`、`_`、`-` 组成的字符，以字母或数字开头。
+- **名称：** `--agent`、`--case-title` 与 `--label` 取 1 到 48 个可打印字符，其他值会被拒绝；默认名称会截短以适应长度。设计与版本的 id 为 1 到 64 个由 `a-z`、`0-9`、`.`、`_`、`-` 组成的字符，以字母或数字开头。版本 id 不能以 `.project` 结尾（这是版本的 Project 副本所用的文件名），否则会被拒绝（`VERSION_ID_INVALID`）。
 
 早期版本的 `--stream-id` 与 `--project-name` 仍然可用，分别等同于 `--case` 与 `--case-title`。
 
@@ -157,7 +157,7 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 
 每条命令输出一个 JSON 文档。通道依次取 `--channel DIR`、`live run` 为 `--project P.json` 所给 Project 使用的通道、`OS_OPTICS_KIT_LIVE_CHANNEL`。
 
-- `list`：通道中的每个设计，及其标题、当前版本、版本数、尝试数与正在运行的尝试数、参与的 Agent 和最近一次尝试。
+- `list`：通道中的每个设计，及其标题、当前版本、版本数、尝试数与正在运行的尝试数、参与的 Agent、最近一次尝试以及 `archived`（设计已有 12 小时没有任何活动时为 true）。
 - `show CASE`：该设计的各个版本，及其父版本、子版本、编辑记录与尝试，另有一组文本行 `tree`。每次尝试给出状态（`running`、`finished`、`failed`、`cancelled` 或 `lost`）、`superseded`、运行目录与 `result`：`recorded`（运行目录中仍是该次尝试的运行）、`replaced`（现在是另一次运行）或 `none`。
 - `current CASE VERSION`：把该版本设为当前版本，并输出之前的当前版本。
 
@@ -167,10 +167,11 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 
 - 早期版本写出的通道（其中的 `streams/` 文件夹）以只读方式显示：每个旧工作流是一个设计 `~ID`，带有它的尝试，没有版本，其结果仍可校验。现在不再有任何程序写入 `streams/`。早期版本的查看器看不到本版本的运行：请同时更新查看器。
 - 未给出 `--case` 的 `live run` 会加入其编辑记录所指版本所属的那一个设计；否则它的设计 id 由 Project 的名称与路径得出，与以前一样每个 Project 文件一个标签页。Agent 应当给出 `--case`。
+- `?stream=ID`（早期版本的审计链接）在存在设计 `ID` 时打开该设计，否则打开早期版本的工作流 `~ID`；`?stream=CASE/N` 指第 N 次尝试。
 
 ### 页面上
 
-- **标签页：** 每个设计一个，按设计首次出现的顺序排列。页面打开期间，标签页从不移动或消失。它显示设计的状态、标题、最近一次尝试的 Agent（提示框中列出全部 Agent），以及当前在做什么（`v3 · trace 41%`、`2 branches running`）或最近的结果（`v3 4/5`、`v3 failed`）。左右方向键在标签页之间移动，Enter 或空格键选中。
+- **标签页：** 每个设计一个，按设计首次出现的顺序排列。页面打开期间，标签页从不移动或消失。它显示设计的状态、标题、最近一次尝试的 Agent（提示框中列出全部 Agent），以及当前在做什么（`v3 · trace 41%`、`2 branches running`）或最近的结果（`v3 4/5`、`v3 failed`）。左右方向键在标签页之间移动，Enter 或空格键选中。在查看器启动前 12 小时内没有任何活动的设计会被归档：在新的尝试开始之前，它没有标签页。`os-optics-kit live case show CASE` 仍可输出它的历史，`live case list` 中它带有 `"archived": true`。
 - **版本历史：** 每个标签页后的小按钮打开该设计的版本树：每个版本一行，子版本位于父版本之下，并以徽标标出当前版本、正在运行的尝试、正在播出的内容、最近的结果、Agent 以及版本的备注或编辑。每个版本下列出它的尝试（`a1 ✕`、`a2 4/5`、`a3 ⟳`、`lost`、`superseded`），各带一个指向其审计页面的链接。上下方向键在行之间移动，右左方向键展开、收起一行或进入其尝试，Enter 或空格键选中，Esc 关闭。
 - **锁定与历史：** 点击标签页即可锁定该设计（镜头仍在运动）。在版本树中选中一个版本或尝试即可查看它：页面锁定该次尝试，标为 `v2 · a1 · history`，新的活动不会把它移走。点击 **AUTO** 交还导播选择。查看历史从不改变设计的当前版本。拖动可自由观察，停顿片刻后导播继续。
 - **运行中、迟滞或失联：** `live run` 存活期间每 5 秒写一次心跳，因此长时间运行无论引擎多久才报告一次进度，都保持为运行中。心跳超过 20 秒未更新时标为迟滞（仍在运行）。`live run` 进程已不存在，或心跳超过 60 秒未更新的运行为失联（lost），绝不会被播出。
