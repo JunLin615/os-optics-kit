@@ -27,7 +27,9 @@
     if (text !== undefined) n.textContent = text;
     return n;
   }
-  function now() { return performance.now() / 1000; }
+  // the page clock (s); tests move it ahead through window.__live.advance instead of waiting
+  var clockAhead = 0;
+  function now() { return performance.now() / 1000 + clockAhead; }
   function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
   function approach(cur, target, rate, dt) { return cur + (target - cur) * (1 - Math.exp(-rate * dt)); }
   function compact(n) {
@@ -216,8 +218,10 @@
     a.superseded = !!d.superseded;
     if (d.status && !a.end) a.status = String(d.status);
     if (d.phase) a.phase = d.phase;
-    var c = d.counters || {};
-    if (!(num(c.last_seq) !== null && c.last_seq < a.counters.last_seq)) {
+    // a new attempt seen live: every record of it follows as its own message (the hub may read records in the same
+    // poll as the attempt and count them on the attempt message already), so the page counts from nothing
+    var c = created && how === 'live' ? {} : d.counters || {};
+    if (!(created && how === 'live') && !(num(c.last_seq) !== null && c.last_seq < a.counters.last_seq)) {
       a.counters = Object.assign({ events: 0, gaps: 0, malformed: 0, last_seq: 0 }, c);
       if (d.last) a.last = d.last;
     }
@@ -1523,6 +1527,7 @@
     camera: function () { return camDir.directed ? 'directed' : 'wide'; }, setCamera: function (mode) { setDirected(mode !== 'wide'); },
     // for tests and tools: the page and server clocks, the selection, a director tick now
     now: now, serverNow: serverNow, pin: pinAttempt, hold: holdCase, auto: resumeAuto, tick: function () { tick(true); },
+    advance: function (s) { clockAhead += Math.max(0, +s || 0); tick(true); return now(); },
     isRunning: isRunning, isCurrent: isCurrent, cases: selectorCases,
     autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; }
   };
