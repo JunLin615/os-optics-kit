@@ -1,7 +1,7 @@
 ---
 name: edit
 description: List a Project's objects with editable values, units and frames, then apply edit operations by object ID with explicit units, checked by the engine and written atomically to a new file (optionally run). Use it to change a design reproducibly.
-version: 0.3.0
+version: 0.4.0
 command: os-optics-kit edit
 requires: os-optics>=0.15,<0.16
 kind: tool
@@ -34,7 +34,10 @@ kind: tool
 ## Outputs
 
 `NEW.json` (normalized, engine-checked) and `NEW.changes.json` (operations as given and normalized,
-before/after values, base and output hashes). Stdout: one JSON document; status `EDITED`,
+before/after values, base and output hashes). Each changed value is one field, inside lists too:
+`path` `model.surfaces[S2].radius_mm` (list elements by `*_id`, else by index), `pointer`
+`/model/surfaces/1/radius_mm` (the index, as `set_optical_model_value` takes it), `before`, `after`; a
+list element added, removed or moved is one field with `change`. Stdout: one JSON document; status `EDITED`,
 `ALREADY_APPLIED` or `DESCRIBED`, with `--run` the run's outcome.
 Exit 0 edited / described; with `--run` 1 FAIL, 2 UNKNOWN, 3 out of model scope; 4 refused edit or
 invalid input (JSON error on stderr with the operation index and code).
@@ -64,5 +67,6 @@ The moved lens misses the `focus_position` target: status FAIL, exit 1.
 
 ## Version
 
+0.4.0: change-record fields open lists (`pointer`, list segments in `path`, `change`; `schema_version` 2).
 0.3.0 (os-optics-kit 0.6.0): `set_optical_model_value`.
 0.2.0 (os-optics-kit 0.2.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.

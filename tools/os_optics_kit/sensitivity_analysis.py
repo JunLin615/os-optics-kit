@@ -88,7 +88,7 @@ import time
 from . import workflow_common as wc
 from . import sweep_parameters as sweep
 from ._engine import matplotlib_missing_message
-from .edit_project import EditError, apply_edits, model_value, model_value_unit
+from .edit_project import EditError, apply_edits
 from .study import aggregate as agg, execute as ex, options as opts, requests as rq, store
 
 PROG = "os-optics-kit sensitivity"
@@ -179,29 +179,34 @@ _PROBES = (1.0, 2.0)
 
 
 def _written_fields(before, after, document):
-    """``{(kind, id, path, index): (base value, written value, field unit)}`` of the numeric fields that differ."""
-    from .edit_project import TARGET_VALUE_KEYS, _affected
+    """``{(kind, id, path): (base value, written value, field unit)}`` of the numeric fields that differ, list
+    members included (``path``: the change record's label, e.g. ``nominal_pose.position_mm[2]`` or
+    ``model.surfaces[S2].radius_mm``). An optical model's decimal strings are read as numbers."""
+    from .edit_project import TARGET_VALUE_KEYS, _affected, _as_number
+    from .project_diff import pointer_name
 
     targets = {t.get("target_id"): t for t in after.get("targets") or []}
     out = {}
     for entry in _affected(before, after):
         for field in entry["fields"]:
-            key = field["path"].split(".")[-1]
+            if field.get("change"):
+                continue  # a whole list element added, removed or moved: no single number
+            key = pointer_name(field["pointer"])
             unit = (targets.get(entry["id"], {}).get("unit") if entry["kind"] == "target"
                     and key in TARGET_VALUE_KEYS else wc.field_unit(key))
-            old, new = field["before"], field["after"]
-            pairs = (list(enumerate(zip(old, new))) if isinstance(old, list) and isinstance(new, list)
-                     and len(old) == len(new) else [(None, (old, new))])
-            for index, (a, b) in pairs:
-                if a != b and isinstance(b, (int, float)) and not isinstance(b, bool):
-                    out[(entry["kind"], entry["id"], field["path"], index)] = (a, b, unit)
+            a, b = field["before"], field["after"]
+            if entry["kind"] == "optical_model" and isinstance(b, str) and _as_number(b) is not None:
+                a, b = (_as_number(a) if isinstance(a, str) and _as_number(a) is not None else a), _as_number(b)
+            if a != b and isinstance(b, (int, float)) and not isinstance(b, bool):
+                out[(entry["kind"], entry["id"], field["path"])] = (a, b, unit)
     return out
 
 
 def base_nominal(document, parameter):
     """The parameter value that reproduces ``document``: read from the scalar fields its set_* ops write (a
     ``changes`` field of set_source_model / set_observation / set_target, a ``position_mm`` component of
-    set_component_pose / set_observation_pose, a compute_budget field), converted from the field's schema unit (the
+    set_component_pose / set_observation_pose, a compute_budget field, a member of an optical model that
+    set_optical_model_value writes, read from the edit's change record), converted from the field's schema unit (the
     target's unit for target bounds) to the parameter's unit, with a ``{"$value": {scale, offset}}`` rule inverted.
     ``None`` for transform ops (they move by the perturbation) and when no written field has a number in the base.
     Placeholders whose fields give different values refuse the parameter (``NOMINAL_AMBIGUOUS``)."""
@@ -217,24 +222,13 @@ def base_nominal(document, parameter):
             raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: {exc}", parameter=name,
                                    error=exc.as_dict()) from None
     first, second = (_written_fields(document, probe, document) for probe in probes)
-    for op in ops:  # a model member a set_optical_model_value op writes (inside lists, which the diff does not open)
-        if isinstance(op, dict) and op.get("op") == "set_optical_model_value":
-            key = ("optical_model", op.get("model_id"), op.get("path"), None)
-            try:
-                unit = model_value_unit(op.get("path"))
-                values = [model_value(d, op.get("model_id"), op.get("path")) for d in (document, *probes)]
-            except EditError as exc:
-                raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: {exc}", parameter=name,
-                                       error=exc.as_dict()) from None
-            first[key], second[key] = (values[0], values[1], unit), (values[0], values[2], unit)
     candidates = {}
     for key in sorted(set(first) | set(second), key=repr):
         base_value, _, field_unit = (first.get(key) or second[key])
         if isinstance(base_value, bool) or not isinstance(base_value, (int, float)):
             continue
-        if key not in first or key not in second:
-            continue  # a probe value equal to the base value: the field is still found by the other probe
-        written = [first[key][1], second[key][1]]
+        # a field one probe leaves unchanged was written with its base value (both probes write the same fields)
+        written = [first[key][1] if key in first else base_value, second[key][1] if key in second else base_value]
 
         def in_parameter_unit(value, field_unit=field_unit):
             if field_unit is None or unit is None or unit in wc.UNITLESS:

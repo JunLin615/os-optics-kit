@@ -14,12 +14,16 @@ What is compared, by ID:
   --reference) when both have exact applicable values in the same unit (--value-use reported: any finite values;
   values_used counts the kinds per target); a target absent from a run is listed with "missing": true;
 * observation planes: received power (W) and number of arriving beams per run, missing planes listed;
-* inputs: every field of each run's project.json, keyed by object ID (pose:<id>.position_mm, source:<id>.<field>,
+* inputs: every field of each run's project.json, keyed by object ID (pose:<id>.position_mm[0], source:<id>.<field>,
   binding:<id>.optical_sku / .catalog_version / .optical_model_id, component:<id>.<field>,
   observation:<id>.<field>, target:<id>.<field>, model:<id>.<path>, material:<id>.<path>, coating:<id>.<path>,
-  project.<field>), plus each run's catalog release and Engine build. Only inputs that differ are listed, with the
-  unit of the field name. inputs_compared states the result: the number of differing inputs, or that the Projects
-  are identical (equal project hashes), or that the project hashes differ although no field does;
+  project.<field>), plus each run's catalog release and Engine build. Lists are opened: elements by their *_id
+  when they carry one (model:<id>.model.surfaces[S2].radius_mm), else by index; a list of numbers longer than 200
+  JSON characters (tabulated data) is one value (sha256 prefix and length); a list element only some runs have is
+  one input holding the whole element, and a list whose id-matched elements are in another order is one input
+  holding its ids in each run's order. Only inputs that differ are listed, with the unit of the field name.
+  inputs_compared states the result: the number of differing inputs, or that the Projects are identical (equal
+  project hashes), or that the project hashes differ although no field does;
 * outcome class per run (ERROR, FAIL, OUT_OF_MODEL, UNKNOWN, PASS, NOT_APPLICABLE), decided by the study's selected targets for
   study samples and by all targets for run directories (--targets overrides both; an id in no run is refused),
   with model-scope findings, warnings, and target issue codes retained independently; only selected-target
@@ -40,6 +44,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from . import project_diff
 from . import workflow_common as wc
 
 PROG = "os-optics-kit compare"
@@ -117,7 +122,8 @@ COLLECTIONS = (("components", "instance_id", "component"), ("observations", "obs
                ("model_materials", "material_id", "material"), ("model_coatings", "coating_id", "coating"))
 #: Component fields with a short key prefix: nominal pose, source model, catalog product / declared model.
 COMPONENT_PREFIXES = {"nominal_pose": "pose", "source_model": "source", "product": "binding"}
-#: A list value longer than this (JSON characters) is compared and shown as its sha256 prefix and length.
+#: A leaf array (a list holding no object, e.g. tabulated data) longer than this (JSON characters) is compared and
+#: shown whole as its sha256 prefix and length; shorter ones are compared element by element.
 MAX_VALUE_CHARS = 200
 
 
@@ -128,24 +134,31 @@ def _leaf(value):
     return value
 
 
-def _flatten(value, prefix, out):
-    if isinstance(value, dict) and value:
-        for key in sorted(value):
-            _flatten(value[key], f"{prefix}.{key}", out)
-    else:
-        out[prefix] = _leaf(value)
-    return out
+def _flatten_leaf(value):
+    """A leaf value; a long leaf array as its digest, a shorter one returned as is (``project_diff.flatten`` then
+    opens it)."""
+    if isinstance(value, list) and value:
+        reduced = _leaf(value)
+        return reduced if isinstance(reduced, dict) else value
+    return _leaf(value)
 
 
-def project_inputs(project):
+def _flatten(value, prefix, out, elements=None, name=None, orders=None):
+    return project_diff.flatten(value, prefix, out, leaf=_flatten_leaf, elements=elements, name=name, orders=orders)
+
+
+def project_inputs(project, elements=None, orders=None):
     """Flat ``{key: value}`` of the whole Project document (module docstring).
 
-    Objects are keyed by their ID: ``pose:<id>.position_mm``, ``source:<id>.<field>``, ``binding:<id>.optical_sku``
-    / ``.catalog_version`` / ``.optical_model_id``, ``component:<id>.<field>``, ``observation:<id>.<field>`` (pose
-    fields directly, e.g. ``observation:<id>.position_mm``), ``target:<id>.<field>``, ``model:<id>.<path>``,
-    ``material:<id>.<path>``, ``coating:<id>.<path>``; every other top-level field as ``project.<path>``. Nested
-    objects are flattened to their leaves; lists are compared whole (long lists by sha256 prefix and length);
-    integers compare equal to the same float."""
+    Objects are keyed by their ID: ``pose:<id>.position_mm[0]``, ``source:<id>.<field>``,
+    ``binding:<id>.optical_sku`` / ``.catalog_version`` / ``.optical_model_id``, ``component:<id>.<field>``,
+    ``observation:<id>.<field>`` (pose fields directly, e.g. ``observation:<id>.position_mm[0]``),
+    ``target:<id>.<field>``, ``model:<id>.<path>``, ``material:<id>.<path>``, ``coating:<id>.<path>``; every other
+    top-level field as ``project.<path>``. Nested objects and lists are flattened to their leaves with the labels of
+    ``project_diff``: list elements by their ``*_id`` when they carry one (``model:<id>.model.surfaces[S2].radius_mm``),
+    else by index (``[0]``); a leaf array longer than ``MAX_VALUE_CHARS`` is one value (sha256 prefix and length);
+    integers compare equal to the same float. ``elements`` receives ``{key: element}`` of every list element that is
+    an object or a list; ``orders`` ``{key: [id, ...]}`` of every list matched by id (``project_diff.flatten``)."""
     out = {}
     collections = {key for key, _id, _prefix in COLLECTIONS}
     for key, id_field, prefix in COLLECTIONS:
@@ -158,16 +171,16 @@ def project_inputs(project):
                     continue
                 value = item[field]
                 if key == "components" and field in COMPONENT_PREFIXES:
-                    _flatten(value, f"{COMPONENT_PREFIXES[field]}:{ident}", out)
+                    _flatten(value, f"{COMPONENT_PREFIXES[field]}:{ident}", out, elements, orders=orders)
                 elif key == "components" and field == "optical_model_id":
                     out[f"binding:{ident}.optical_model_id"] = value
                 elif key == "observations" and field == "pose":
-                    _flatten(value, f"observation:{ident}", out)
+                    _flatten(value, f"observation:{ident}", out, elements, orders=orders)
                 else:
-                    _flatten(value, f"{prefix}:{ident}.{field}", out)
+                    _flatten(value, f"{prefix}:{ident}.{field}", out, elements, field, orders)
     for field in sorted(project):
         if field not in collections:
-            _flatten(project[field], f"project.{field}", out)
+            _flatten(project[field], f"project.{field}", out, elements, field, orders)
     return out
 
 
@@ -180,7 +193,7 @@ def _key_unit(key, entries=()):
     if head.startswith("target:") and field in TARGET_VALUE_FIELDS:
         units = {e["inputs"].get(f"{head}.unit") for e in entries} - {None}
         return units.pop() if len(units) == 1 else None
-    return wc.field_unit(field)
+    return wc.field_unit(project_diff.field_name(key))
 
 
 def load_entry(label, run_dir, record, selected=None):
@@ -217,10 +230,52 @@ def load_entry(label, run_dir, record, selected=None):
                                                          "power_complete": m["power_complete"],
                                                          "power_upper_bound_W": m.get("power_upper_bound_W")}
                                    for m in results.monitors()},
-                  "inputs": project_inputs(wc.read_json(Path(run_dir) / "project.json"))})
+                  "elements": {}, "orders": {}})
+    entry["inputs"] = project_inputs(wc.read_json(Path(run_dir) / "project.json"), entry["elements"], entry["orders"])
     entry["inputs"]["run.catalog_version"] = entry["identity"].get("catalog_version")
     entry["inputs"]["run.engine_build_id"] = entry["identity"].get("engine_build_id")
     return entry
+
+
+def _within(key, element):
+    return key == element or key.startswith(f"{element}.") or key.startswith(f"{element}[")
+
+
+def input_differences(entries):
+    """``[{"input", "unit", "values"}]`` of the inputs that differ between the entries with a run directory (an
+    entry without one shows None). A list element that only some runs have (an inserted surface) is one difference
+    keyed by the element, with the whole element or ``"<missing>"`` per run, instead of one per member. A list matched
+    by id whose elements every run has in another order (their labels do not change) is one difference keyed by the
+    list, with its ids in each run's order."""
+    compared = [e for e in entries if e["run_dir"] is not None]
+    partial = []
+    for element in _ordered_union([list(e.get("elements") or {}) for e in compared]):
+        have = [element in (e.get("elements") or {}) for e in compared]
+        if any(have) and not all(have) and not any(_within(element, outer) for outer in partial):
+            partial.append(element)
+    differences, shown = [], set()
+    for key in _ordered_union([list(e["inputs"]) for e in compared]):
+        element = next((outer for outer in partial if _within(key, outer)), None)
+        if element is not None:
+            if element not in shown:
+                shown.add(element)
+                differences.append({"input": element, "unit": _key_unit(element, compared), "values": {
+                    e["label"]: wc.canonical_numbers((e.get("elements") or {}).get(element, "<missing>"))
+                    if e["run_dir"] else None for e in entries}})
+            continue
+        values = {e["label"]: e["inputs"].get(key, "<missing>" if e["run_dir"] else None) for e in entries}
+        present = {wc.canonical_json(e["inputs"].get(key, "<missing>")) for e in compared}
+        if len(present) > 1:
+            differences.append({"input": key, "unit": _key_unit(key, compared), "values": values})
+    for key in _ordered_union([list(e.get("orders") or {}) for e in compared]):
+        orders = [(e.get("orders") or {}).get(key) for e in compared]
+        if any(order is None for order in orders):
+            continue  # a list only some runs have, or not matched by id in every run: its members are inputs
+        common = set(orders[0]).intersection(*orders[1:])
+        if len({tuple(ident for ident in order if ident in common) for order in orders}) > 1:
+            differences.append({"input": key, "unit": None, "values": {
+                e["label"]: (e.get("orders") or {}).get(key) if e["run_dir"] else None for e in entries}})
+    return differences
 
 
 def _ordered_union(lists):
@@ -301,13 +356,8 @@ def compare(paths, *, labels=None, reference=None, project=None, targets=None, v
     for obs_id in _ordered_union([list(e["observations"]) for e in entries]):
         observation_rows.append({"id": obs_id, "unit": "W", "runs": {
             e["label"]: e["observations"].get(obs_id) or {"missing": True} for e in entries}})
-    differences = []
     compared = [e for e in entries if e["run_dir"] is not None]
-    for key in _ordered_union([list(e["inputs"]) for e in compared]):
-        values = {e["label"]: e["inputs"].get(key, "<missing>" if e["run_dir"] else None) for e in entries}
-        present = {wc.canonical_json(e["inputs"].get(key, "<missing>")) for e in compared}
-        if len(present) > 1:
-            differences.append({"input": key, "unit": _key_unit(key, compared), "values": values})
+    differences = input_differences(entries)
     hashes = {e["label"]: e["identity"].get("project_hash") for e in compared}
     equal = len(set(hashes.values())) <= 1
     if differences:

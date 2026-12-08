@@ -298,6 +298,11 @@ Result with os-optics 0.15.0 on catalog `2026-10-28.1`: exit 1, `run.outcome` `F
 is `run-edit/project.json` (the Engine-normalized Project),
 `run-edit/project.changes.json` (every op as given and normalized, before/after of each
 affected field, project hashes before and after, output sha256) and the run directory.
+A field is one changed value, inside lists too: moving L2 along X is
+`{"path": "nominal_pose.position_mm[0]", "pointer": "/nominal_pose/position_mm/0", ...}`, and a
+`set_optical_model_value` of `/surfaces/1/radius_mm` is `model.surfaces[S2].radius_mm` with pointer
+`/model/surfaces/1/radius_mm` (list elements are matched by their `*_id` when they carry one, the pointer
+keeps the index). A list element added or removed whole is one field with `change` `added` or `removed`.
 
 Retry and concurrency:
 
@@ -411,7 +416,10 @@ os-optics results freshness RUN_A --project CURRENT.json
 ```
 
 Targets and observation planes align by ID; missing quantities remain explicit.
-Input differences include geometry, sources, targets, budgets and catalog identity.
+Input differences include geometry, sources, targets, budgets and catalog identity, one key
+per changed value with the change record's labels (`pose:L2.position_mm[0]`,
+`model:L1.model.surfaces[S2].radius_mm`); a list element that only some runs have is one key, and only a
+list of numbers longer than 200 JSON characters (tabulated data) is compared as a hash.
 The command uses engine freshness: `CURRENT`, `HISTORICAL` or `UNDETERMINED`, preserving
 reasons such as `PHYSICS_CHANGED`, `TARGETS_CHANGED`, `OTHER_PROJECT_CHANGED`,
 `CATALOG_CHANGED` and `RUN_UNVERIFIED`. A budget change is `PHYSICS_CHANGED`.

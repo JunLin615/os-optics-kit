@@ -45,6 +45,10 @@ with json_api.check_project and written only when the Engine accepts it, as the 
 (NEW.changes.json, or --changes) holds every operation as given and normalized, the sha256 digest of the normalized
 operations (numbers in schema units and compared as floats, so the same edit written in other units has the same
 digest), before/after values of every affected field, the base and output project hashes and the output file sha256.
+A field is one changed value, also inside lists: path "model.surfaces[S2].radius_mm" (list elements by their *_id
+when they carry one, else by index), pointer "/model/surfaces/1/radius_mm" (RFC 6901, relative to the object, with
+the index, as set_optical_model_value takes it); a list element added or removed whole is one field with change
+"added" / "removed" (schema_version 2).
 A repeated command whose existing record has the same base hash and operations digest, and whose output file still
 matches it, reports already_applied: true and writes nothing. Any other existing output is refused unless
 --overwrite. --expect-base-hash H refuses (BASE_CHANGED, with the current hash) when BASE no longer hashes to H.
@@ -67,11 +71,15 @@ import copy
 import math
 from pathlib import Path
 
+from . import project_diff
 from . import workflow_common as wc
 
 PROG = "os-optics-kit edit"
 TARGET_VALUE_KEYS = ("minimum", "maximum", "target_value", "tolerance_abs")
 RECORD_KIND = "opensci-example.project-edit"
+#: 2: ``changes[].affected[].fields[]`` open lists (``path`` with list segments, ``pointer``, ``change``); records
+#: without ``schema_version`` hold a changed list whole under its dict path.
+RECORD_SCHEMA_VERSION = 2
 #: Operations of the kit applied as Engine operations (``engine_op``): their record keeps them as given.
 KIT_OPS = ("set_optical_model_value",)
 
@@ -226,11 +234,6 @@ def model_value(document, model_id, path):
     return number
 
 
-def model_value_unit(path):
-    """Schema unit of the model member a ``set_optical_model_value`` path names (``None``: unitless)."""
-    return _member_unit(_pointer(path, None))
-
-
 def engine_op(op, document, index):
     """The Engine operation of a normalized op on the current ``document``: a ``set_optical_model_value`` becomes
     ``update_optical_model`` with the model's document and that one member replaced; every other op is returned as
@@ -253,30 +256,22 @@ _COLLECTIONS = (("components", "instance_id", "component"), ("observations", "ob
                 ("model_materials", "material_id", "model_material"), ("model_coatings", "coating_id", "model_coating"))
 
 
-def _flatten(value, prefix=""):
-    if isinstance(value, dict):
-        out = {}
-        for key, item in value.items():
-            out.update(_flatten(item, f"{prefix}.{key}" if prefix else key))
-        return out or {prefix: {}}
-    return {prefix: value}
-
-
 def _diff(before, after):
-    a, b = _flatten(before or {}), _flatten(after or {})
-    return [{"path": path, "before": a.get(path), "after": b.get(path)}
-            for path in sorted(set(a) | set(b)) if a.get(path) != b.get(path)]
+    return project_diff.diff(before, after)
 
 
 def _affected(before, after):
-    """Objects whose content differs between two documents, with their changed fields."""
+    """Objects whose content differs between two documents, with their changed fields (``project_diff.diff``:
+    ``path`` label, ``pointer`` relative to the object, ``before`` / ``after`` of each changed leaf or list
+    element)."""
     out = []
     for collection, key, kind in _COLLECTIONS:
         old = {item.get(key): item for item in before.get(collection) or []}
         new = {item.get(key): item for item in after.get(collection) or []}
         for ident in list(old) + [i for i in new if i not in old]:
             if old.get(ident) != new.get(ident):
-                entry = {"kind": kind, "id": ident, "fields": _diff(old.get(ident), new.get(ident))}
+                entry = {"kind": kind, "id": ident,
+                         "fields": _diff(old.get(ident, project_diff.MISSING), new.get(ident, project_diff.MISSING))}
                 if ident not in new:
                     entry["removed"] = True
                 elif ident not in old:
@@ -333,7 +328,7 @@ def apply_edits(document, ops, *, validate=True, expected_project_hash=None):
         if isinstance(exc, ProjectOpError):
             details["op_index"] = index
         raise EditError(code, message, **details) from None
-    record = {"kind": RECORD_KIND, "ops": given, "normalized_ops": normalized,
+    record = {"kind": RECORD_KIND, "schema_version": RECORD_SCHEMA_VERSION, "ops": given, "normalized_ops": normalized,
               "ops_digest": ops_digest(normalized), "changes": changes, "warnings": []}
     if updated is None:
         return {"project": current, "record": record}
