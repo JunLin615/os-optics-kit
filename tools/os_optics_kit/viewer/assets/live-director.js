@@ -4,7 +4,8 @@
    shots, cut on Engine progress beats) and returns: a running stream alternates HOME holds and short close-up
    sequences; an edit gets a brief HOME and an ease onto the changed element; a result is followed to the image plane,
    held, then returned to HOME (onReturnHome: the page flies the result to its panel). A stream switch lands on HOME.
-   Selector: which stream is on air when nobody clicks (results first, starts, rotation; click-to-hold, AUTO).
+   Selector: which design case is on air when nobody clicks (results first, starts, rotation; click-to-hold, AUTO);
+   the page picks the attempt the case shows (its live attempt, else its newest verified result, or a pinned one).
    Direction (setDirected): directed (the above) or fixed wide: the camera stays on the HOME framing without drift; no
    close-up is played, a result's light runs along the bench in place and is handed over when it is done, an edit's
    element glows in place. Only a stream switch, a new bench geometry or a new safe rect / window size reframes it.
@@ -682,23 +683,26 @@
   };
 
   // ------------------------------------------------------------------------------------------------ selector
-  // Which stream is on air. Auto: a fresh result first (from a stream not on air a moment ago, not one the viewer saw
-  // revealed recently), then a stream that just started (edited attempts first), then rotation among running streams
-  // (least recently on air). With many streams no running stream starves: one kept off air too long goes ahead of
-  // results. With nothing running, the newest result. Switches other than results wait for the camera to be HOME
-  // where they can (a switch lands on HOME); nothing cuts a reveal or an edit. A click holds a stream (auto off)
-  // until AUTO is pressed.
+  // Which design case is on air. Candidates are cases (one per tab); the page picks the attempt a case shows. Auto: a
+  // fresh result first (from a case not on air a moment ago, not one the viewer saw revealed recently), then a case
+  // where an attempt just started (edited attempts first), then rotation among running cases (least recently on air).
+  // With many cases no running case starves: one kept off air too long goes ahead of results. With nothing running,
+  // the newest result (by its durable finish time). Switches other than results wait for the camera to be HOME where
+  // they can (a switch lands on HOME); nothing cuts a reveal or an edit. A click holds a case (auto off) until AUTO.
+  // "Running" is the page's verdict: an attempt that runs, is not lost and not superseded; a quiet (late) long run
+  // stays running but is not fresh activity. Lost, superseded, failed and cancelled attempts are never candidates.
+  // Pending events are keyed by attempt: a start on one branch never cancels another branch's pending result.
   var SEL = {
-    resultDwell: 6,        // a result elsewhere: after this long on the current stream
+    resultDwell: 6,        // a result elsewhere: after this long on the current case
     settleStart: 12,       // ... after this long when it came on air for a start
     settleRotate: 22,      // ... after this long when it came on air by rotation
     resultGap: 24,         // between result-driven switches
-    resultStale: 25,       // ... from a stream off air at least this long
-    repeat: 75,            // a stream's result within this long of its last reveal is not urgent
+    resultStale: 25,       // ... from a case off air at least this long
+    repeat: 75,            // a case's result within this long of its last reveal is not urgent
     resultTTL: 40, startTTL: 25, minorTTL: 30,
     startDwell: 14, startDwellMany: 20,
     rotate: 42, rotateMany: 34, rotateFinished: 18,
-    starve: 28,            // a running stream off air longer than starve * streams (>= starveMin) goes first
+    starve: 28,            // a running case off air longer than starve * cases (>= starveMin) goes first
     starveMin: 120,
     homeWait: 22,          // switches (not results) wait for HOME at most this much longer
     idleDwell: 18,
@@ -707,18 +711,21 @@
   function Selector() {
     this.auto = true;
     this.featured = null;
+    this.why = null;         // {kind, attempt}: the pending event that put the featured case on air (null: other)
     this.since = 0;
     this.protectUntil = 0;
     this.pending = [];
-    this.lastOnAir = Object.create(null);     // id -> last time on air (kept current while on air)
+    this.lastOnAir = Object.create(null);     // case key -> last time on air (kept current while on air)
     this.firstSeen = Object.create(null);
     this.lastReveal = Object.create(null);
     this.lastResultSwitch = -1e9;
     this.camera = null;      // optional: the Camera (default: the page's camera)
   }
-  // protectFor: no start/rotation switch for this long; settle: no result switch either (a stream gets a real look)
-  Selector.prototype.feature = function (id, now, protectFor, settle) {
+  // protectFor: no start/rotation switch for this long; settle: no result switch either (a case gets a real look);
+  // why: the pending event behind the switch, if any
+  Selector.prototype.feature = function (id, now, protectFor, settle, why) {
     if (id !== this.featured) { this.featured = id; this.since = now; }
+    this.why = why ? { kind: why.kind, attempt: why.attempt } : null;
     this.settle = settle || SEL.resultDwell;
     this.lastOnAir[id] = now;
     this.protectUntil = now + (protectFor || 0);
@@ -726,67 +733,74 @@
   };
   Selector.prototype.hold = function (id, now) { this.auto = false; this.feature(id, now, 0); };
   Selector.prototype.resume = function () { this.auto = true; };
-  // seconds since a stream was last on air (since it appeared, if never)
+  // seconds since a case was last on air (since it appeared, if never)
   Selector.prototype.offAir = function (id, now) {
     var t = this.lastOnAir[id] !== undefined ? this.lastOnAir[id] : this.firstSeen[id] !== undefined ? this.firstSeen[id] : now;
     return now - t;
   };
-  // kind: 'result' | 'start'; edited (optional): a start with an edit record
+  // kind: 'result' | 'start'; id: the case key; attempt: the attempt key; edited (optional): a start with an edit record.
+  // Only an event of the same attempt replaces a pending one
   Selector.prototype.event = function (kind, id, now, attempt, edited) {
-    // a new attempt supersedes anything still pending for that stream
-    this.pending = this.pending.filter(function (p) { return p.id !== id; });
+    this.pending = this.pending.filter(function (p) { return p.attempt !== attempt; });
     if (kind === 'result') {
       if (id === this.featured) { this.lastReveal[id] = now; return; }   // revealed on air
       var urgent = now - (this.lastReveal[id] === undefined ? -1e9 : this.lastReveal[id]) > SEL.repeat;
       this.pending.push({ id: id, attempt: attempt, kind: kind, at: now, prio: urgent ? 3 : 1, edited: false });
     } else if (kind === 'start') this.pending.push({ id: id, attempt: attempt, kind: kind, at: now, prio: 2, edited: !!edited });
   };
-  // streams: [{id, attempt, running, finished, resultAt?}] (resultAt: when its current result landed, page clock);
-  // busy / editBusy: the page's protection (the camera's own is added). Returns the id to show (or null: home)
-  Selector.prototype.tick = function (now, streams, busy, editBusy) {
+  // cases: [{id, running, fresh, resultAt, atts}] in tab order: running = it has a running attempt, fresh = one of them
+  // is not late, resultAt = its newest verified result's finish time (page clock), atts = attempt key -> 'running' |
+  // 'result' for its eligible attempts (a pending event lives while its attempt is still that). busy / editBusy: the
+  // page's protection (the camera's own is added). Returns the case key to show (or null: home)
+  Selector.prototype.tick = function (now, cases, busy, editBusy) {
     var self = this, cam = this.camera || REG.camera;
     if (cam) { busy = busy || cam.isBusy(now); editBusy = editBusy || cam.editBusy(); }
     var home = !cam || cam.atHome();
-    var ids = streams.map(function (s) { return s.id; });
-    var attempts = Object.create(null);
-    streams.forEach(function (s) {
-      attempts[s.id] = s.attempt;
+    var ids = cases.map(function (s) { return s.id; });
+    var byId = Object.create(null);
+    cases.forEach(function (s) {
+      byId[s.id] = s;
       if (self.firstSeen[s.id] === undefined) self.firstSeen[s.id] = now;
     });
     this.pending = this.pending.filter(function (p) {
       var ttl = p.prio === 3 ? SEL.resultTTL : p.prio === 2 ? SEL.startTTL : SEL.minorTTL;
-      return ids.indexOf(p.id) >= 0 && attempts[p.id] === p.attempt && now - p.at < ttl;
+      var c = byId[p.id], st = c && c.atts ? c.atts[p.attempt] : undefined;
+      return !!c && st === (p.kind === 'result' ? 'result' : 'running') && now - p.at < ttl;
     });
-    if (!streams.length) { this.featured = null; return null; }
-    var running = streams.filter(function (s) { return s.running; });
+    if (!cases.length) { this.featured = null; this.why = null; return null; }
+    var running = cases.filter(function (s) { return s.running; });
     if (this.featured === null || ids.indexOf(this.featured) < 0) {
       var res = this.pending.filter(function (p) { return p.prio === 3; }).sort(function (a, b) { return b.at - a.at; })[0];
-      var newest = streams.filter(function (s) { return s.resultAt; }).sort(function (a, b) { return b.resultAt - a.resultAt; })[0];
-      var first = res ? res.id : running.length ? running[running.length - 1].id : newest ? newest.id : streams[streams.length - 1].id;
-      this.feature(first, now, 6);
+      var newest = cases.filter(function (s) { return s.resultAt !== null && s.resultAt !== undefined; })
+        .sort(function (a, b) { return b.resultAt - a.resultAt; })[0];
+      // a fresh running case before a quiet one; among them the last in tab order
+      var fresh = running.filter(function (s) { return s.fresh !== false; });
+      var live = fresh.length ? fresh : running;
+      var first = res ? res.id : live.length ? live[live.length - 1].id : newest ? newest.id : cases[cases.length - 1].id;
+      this.feature(first, now, 6, 0, res);
       return this.featured;
     }
     this.lastOnAir[this.featured] = now;
-    // what happens to the stream on air is already on air
+    // what happens to the case on air is already on air
     this.pending = this.pending.filter(function (p) { return p.id !== self.featured; });
     if (!this.auto || busy) return this.featured;
     var dwell = now - this.since;
-    var many = streams.length >= SEL.many;
+    var many = cases.length >= SEL.many;
     var calm = !editBusy && now >= this.protectUntil;
     var sd = many ? SEL.startDwellMany : SEL.startDwell;
     var atHome = function (d) { return home || dwell > d + SEL.homeWait; };
-    // a running stream kept off air too long
+    // a running case kept off air too long
     var others = running.filter(function (s) { return s.id !== self.featured; });
     others.sort(function (a, b) { return self.offAir(b.id, now) - self.offAir(a.id, now); });
-    var starveAfter = Math.max(SEL.starveMin, SEL.starve * streams.length);
+    var starveAfter = Math.max(SEL.starveMin, SEL.starve * cases.length);
     var starving = many && others.length && this.offAir(others[0].id, now) > starveAfter ? others[0] : null;
     if (starving && calm && dwell > sd && atHome(sd)) { this.feature(starving.id, now, 8, SEL.settleRotate); return this.featured; }
-    // a fresh result elsewhere (the newest), unless a more neglected stream waits
+    // a fresh result elsewhere (the newest), unless a more neglected case waits
     var result = this.pending.filter(function (p) { return p.prio === 3 && self.offAir(p.id, now) > SEL.resultStale; })
       .sort(function (a, b) { return b.at - a.at; })[0];
     if (result && starving && this.offAir(starving.id, now) > this.offAir(result.id, now)) result = null;
     if (result && dwell > Math.max(SEL.resultDwell, this.settle || 0) && now - this.lastResultSwitch > SEL.resultGap) {
-      this.feature(result.id, now, 16);
+      this.feature(result.id, now, 16, 0, result);
       this.lastReveal[result.id] = now;
       this.lastResultSwitch = now;
       return this.featured;
@@ -797,18 +811,19 @@
       return b.prio - a.prio || (b.edited ? 1 : 0) - (a.edited ? 1 : 0) || a.at - b.at;
     })[0];
     if (start && calm && dwell > sd && atHome(sd)) {
-      this.feature(start.id, now, 10, SEL.settleStart);
+      this.feature(start.id, now, 10, SEL.settleStart, start);
       if (start.prio === 1) this.lastReveal[start.id] = now;
       return this.featured;
     }
-    // rotation among running streams (the least recently on air)
-    var cur = streams.filter(function (s) { return s.id === self.featured; })[0];
+    // rotation among running cases (the least recently on air)
+    var cur = byId[this.featured];
     var limit = cur && cur.running ? (many ? SEL.rotateMany : SEL.rotate) : SEL.rotateFinished;
     if (others.length && calm && dwell > limit && atHome(limit)) { this.feature(others[0].id, now, 8, SEL.settleRotate); return this.featured; }
     // nothing running: the newest result stays on air
     if (!running.length && calm && dwell > SEL.idleDwell && home) {
-      var latest = streams.filter(function (s) { return s.resultAt; }).sort(function (a, b) { return b.resultAt - a.resultAt; })[0];
-      if (latest && latest.id !== this.featured && (!cur || !cur.resultAt || latest.resultAt > cur.resultAt)) this.feature(latest.id, now, 0);
+      var has = function (s) { return s && s.resultAt !== null && s.resultAt !== undefined; };
+      var latest = cases.filter(has).sort(function (a, b) { return b.resultAt - a.resultAt; })[0];
+      if (latest && latest.id !== this.featured && (!has(cur) || latest.resultAt > cur.resultAt)) this.feature(latest.id, now, 0);
     }
     return this.featured;
   };

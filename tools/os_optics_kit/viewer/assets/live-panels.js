@@ -1,9 +1,11 @@
-/* Live broadcast: the operations panels drawn over the 3D stage. Left: the seats (who works), each with its runs and
-   a brief unfurl of every action. Right: results (the featured stream's spot plots large, its earlier attempts as a
-   trail, other streams' latest results compact). Bottom: the instrument deck: recent commands (seat, verb, target),
-   one activity lane per seat (Engine progress records over recent time, with its commands and results marked), the
-   interaction rate with its recent history, and the numbers. Commands (a seat dispatching a run or an edit) are counted
-   apart from Engine progress records. Every item names its own stream and attempt.
+/* Live broadcast: the operations panels drawn over the 3D stage. Left: the seats, one per design case (its title and
+   the agents at work on it), each with its running attempts as rows ("v3 · a2") and a brief unfurl of every action.
+   Right: results (the featured attempt's spot plots large, its parent chain's results as a trail, the other cases'
+   latest results compact). Bottom: the instrument deck: recent commands (case, verb, target), one activity lane per
+   case (Engine progress records over recent time, with its commands and results marked), the interaction rate with
+   its recent history, and the numbers (running attempts, ended attempts, each case's newest verified targets). Top:
+   the version tree of a case (VersionTree, a popover under its tab). Commands (a dispatched run or edit) are counted
+   apart from Engine progress records. Every item names its own case and attempt.
    The rate counts events: every live interaction observed on the channel counts one, by its seat: a dispatch (a run
    or an edit starting), an Engine progress record, and a run's end (a result handed back, a failure or a stop; the
    result's snapshot is that end's payload, not another event). The big number is events per second over the last
@@ -25,8 +27,8 @@
   var TRACE_S = 120;          // the activity lanes' window (s)
   var RATE_BIN = 10, RATE_N = 30; // the rate history: 10 s bins over five minutes
   var EV_WIN = 10;            // the rate now: events per second over the last 10 s
-  var LOG_MAX = 28;           // command rows kept (the deck shows what fits)
-  var RECENT_FINISHED_S = 50; // a finished run stays as a row on its seat this long
+  var LOG_MAX = 40;           // command rows kept (the deck shows what fits)
+  var RECENT_FINISHED_S = 50; // an ended attempt stays as a row on its seat this long
 
   // the met fraction of a result's targets
   function score(targets) {
@@ -116,7 +118,8 @@
 
   // ------------------------------------------------------------------------------------------------ Panels
   function Panels(ctx) {
-    this.ctx = ctx;           // {live, seats(), isCurrent(s), featuredId(), U: helpers}
+    this.ctx = ctx;           // {live, seats(), isCurrent(a), isRunning(a), featuredId(), pinned(), caseOf(a), vtag(a),
+                              //  prior(a), trail(a), newestResult(case), newestAgent(case), U: helpers}
     this.U = ctx.U;
     this.seatsEl = document.getElementById('seats');
     this.resultsEl = document.getElementById('results');
@@ -140,8 +143,8 @@
     this.evTotal = 0;
     this.evShown = 0;         // the rate the number shows (eases toward the measured one)
     this.seatHit = Object.create(null);  // seat key -> time of its latest progress record
-    this.logged = Object.create(null);   // stream id -> the latest attempt whose command is in the list
-    this.seatEls = Object.create(null);        // seat key -> {root, act, runs, rows: {stream id -> row}}
+    this.logged = Object.create(null);   // attempt key -> true: its command is in the list
+    this.seatEls = Object.create(null);        // case key -> {root, act, runs, rows: {attempt key -> row}}
     this.bins = Object.create(null);           // second -> {seat key -> records}
     this.ticks = [];          // {t, seat, kind: 'dispatch'|'result', all}
     this.feat = { key: '', el: null, spots: [], animT0: 0, half: 1 };
@@ -180,6 +183,7 @@
   };
 
   // ---------------------------------------------------------------- seats
+  // a seat per design case: its title and the agent(s) at work on it, its attempts as rows
   Panels.prototype.seatBox = function (seat) {
     var S = this.seatEls[seat.key];
     if (S) return S;
@@ -190,6 +194,8 @@
     var name = el('span', 'seat-name', seat.name);
     name.title = seat.name;
     head.appendChild(name);
+    var who = el('span', 'seat-who');
+    head.appendChild(who);
     // the action unfurls on the seat's own line, right of its name
     var act = el('div', 'seat-act');
     var av = el('span', 'v'), at = el('span', 't');
@@ -203,8 +209,8 @@
     var port = el('i', 'port');
     root.appendChild(port);
     this.seatsEl.appendChild(root);
-    S = this.seatEls[seat.key] = { seat: seat, root: root, head: head, n: n, act: act, av: av, at: at, runs: runs, rows: Object.create(null), port: port,
-      queue: [], showing: null, order: [] };
+    S = this.seatEls[seat.key] = { seat: seat, root: root, head: head, name: name, who: who, n: n, act: act, av: av, at: at,
+      runs: runs, rows: Object.create(null), port: port, queue: [], showing: null, order: [] };
     this.place();
     return S;
   };
@@ -230,6 +236,7 @@
 
   // an action of a seat unfurls briefly: verb + target, a pulse, then it recedes
   Panels.prototype.action = function (s, verb, target, kind) {
+    if (!s || !s.seat) return;
     this.logAction(s, verb, target, kind);
     var S = this.seatBox(s.seat);
     S.queue.push({ verb: verb, target: target, kind: kind || verb, sid: s.id });
@@ -255,62 +262,72 @@
     }
   };
 
-  // the runs a seat shows: running ones, then the ones that finished in the last minute
+  // the rows a seat shows: its case's running attempts, then the ones that ended in the last RECENT_FINISHED_S
   Panels.prototype.seatRuns = function (seat, t) {
-    var live = this.ctx.live;
-    var mine = live.order.map(function (id) { return live.streams[id]; }).filter(function (s) { return s.seat === seat; });
-    var out = mine.filter(function (s) {
-      if (s.status === 'running') return true;
-      return s.endedAt && t - s.endedAt < RECENT_FINISHED_S;
+    var C = this.ctx.live.cases[seat.key];
+    var mine = C ? C.attList : [];
+    var out = mine.filter(function (a) {
+      if (a.status === 'running' && a.liveness !== 'lost') return true;
+      return a.end && a.endedAt !== null && t - a.endedAt < RECENT_FINISHED_S;
     });
-    // an idle seat keeps its latest run (dim)
-    if (!out.length && mine.length) {
-      out = [mine.slice().sort(function (a, b) { return (b.endedAt || 0) - (a.endedAt || 0); })[0]];
-    }
+    // an idle seat keeps its latest attempt (dim)
+    if (!out.length && mine.length) out = [mine[mine.length - 1]];
+    var self = this;
     return out.sort(function (a, b) {
-      var ra = a.status === 'running' ? 0 : 1, rb = b.status === 'running' ? 0 : 1;
-      return ra - rb || (a.attemptSeenAt || 0) - (b.attemptSeenAt || 0);
+      var ra = self.ctx.isRunning(a) ? 0 : 1, rb = self.ctx.isRunning(b) ? 0 : 1;
+      return ra - rb || (a.attemptSeenAt || 0) - (b.attemptSeenAt || 0) || a.n - b.n;
     });
   };
 
   Panels.prototype.renderSeat = function (S, t, featuredId) {
-    var self = this, U = this.U;
+    var self = this;
     var runs = this.seatRuns(S.seat, t);
-    var running = runs.filter(function (s) { return s.status === 'running'; }).length;
+    var running = runs.filter(function (a) { return self.ctx.isRunning(a); }).length;
     var nTxt = running ? String(running) : '';
     if (S.n.textContent !== nTxt) S.n.textContent = nTxt;
     S.root.classList.toggle('busy', running > 0);
+    if (S.name.textContent !== S.seat.name) { S.name.textContent = S.seat.name; S.name.title = S.seat.name; }
+    // the agents at work on the case (else its latest), newest first; all of them in the tooltip
+    var C = this.ctx.live.cases[S.seat.key], agents = [];
+    runs.forEach(function (a) { if (a.agent !== null && self.ctx.isRunning(a) && agents.indexOf(String(a.agent)) < 0) agents.push(String(a.agent)); });
+    if (!agents.length && C) { var ag = this.ctx.newestAgent(C); if (ag) agents.push(ag); }
+    var who = agents.slice(0, 2).join(' · ') + (agents.length > 2 ? ' +' + (agents.length - 2) : '');
+    if (S.who.textContent !== who) { S.who.textContent = who; S.who.title = C && C.agents.length ? C.agents.join(', ') : who; }
     var shown = runs.slice(0, S.maxRows || 3);
-    var ids = shown.map(function (s) { return s.id; });
-    // rows: keyed by stream id; a row belongs to one stream and shows only that stream's attempt
+    var ids = shown.map(function (a) { return a.id; });
+    // rows: keyed by attempt key; a row belongs to one attempt and shows only that attempt
     Object.keys(S.rows).forEach(function (id) {
       if (ids.indexOf(id) < 0) { S.rows[id].root.remove(); delete S.rows[id]; }
     });
-    shown.forEach(function (s, i) {
-      var R = S.rows[s.id];
+    shown.forEach(function (a, i) {
+      var R = S.rows[a.id];
       if (!R) {
-        R = S.rows[s.id] = { root: el('div', 'run'), pip: el('i', 'pip'), p: el('span', 'rp'), l: el('span', 'rl'),
+        R = S.rows[a.id] = { root: el('div', 'run'), pip: el('i', 'pip'), p: el('span', 'rp'), l: el('span', 'rl'),
           a: el('span', 'ra'), st: el('span', 'rs'), key: '' };
         R.root.appendChild(R.pip); R.root.appendChild(R.p); R.root.appendChild(R.l); R.root.appendChild(R.a); R.root.appendChild(R.st);
       }
       if (S.runs.children[i] !== R.root) S.runs.insertBefore(R.root, S.runs.children[i] || null);
       // the score reaches the seat with its result (after it landed in the results column)
-      var cur = self.ctx.isCurrent(s) && s.landed === s.attempt;
-      var sc = cur ? score(s.snapshot.targets) : null;
-      var st = s.status === 'running' ? '' : s.status === 'finished' ? (sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : '') : s.status === 'failed' ? '✕' : '–';
-      var key = shortProject(s.projectName) + '|' + s.label + '|' + s.attempt + '|' + st + '|' + s.status + '|' + (sc && sc.all);
+      var cur = self.ctx.isCurrent(a) && a.landed;
+      var sc = cur ? score(a.snapshot.targets) : null;
+      var stat = a.superseded && a.status === 'running' ? 'superseded' : a.status;
+      var st = stat === 'running' ? '' : stat === 'finished' ? (sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : '') :
+        stat === 'failed' ? '✕' : stat === 'cancelled' ? '–' : stat === 'lost' ? 'lost' : stat === 'superseded' ? 'sup' : '';
+      var key = self.ctx.vtag(a) + '|' + a.label + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness;
       if (key !== R.key) {
         R.key = key;
-        R.p.textContent = shortProject(s.projectName);
-        R.l.textContent = s.label;
-        R.a.textContent = s.attempt > 1 ? '#' + s.attempt : '';
+        R.p.textContent = self.ctx.vtag(a);
+        R.l.textContent = a.label;
+        R.a.textContent = '';
         R.st.textContent = st;
-        R.root.className = 'run ' + s.status + (sc && !sc.all ? ' unmet' : '');
+        R.root.className = 'run ' + stat + (sc && !sc.all ? ' unmet' : '') + (a.liveness === 'late' ? ' late' : '');
+        R.root.title = self.ctx.vtag(a) + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + stat +
+          (a.liveness && stat === 'running' ? ' (' + a.liveness + ')' : '');
       }
-      R.root.classList.toggle('air', s.id === featuredId);
-      // the pip flashes with every record of this run
-      var since = t - (s.hitAt || -9);
-      var glow = s.status === 'running' ? clamp(1 - since / 0.5, 0, 1) : 0;
+      R.root.classList.toggle('air', a.id === featuredId);
+      // the pip flashes with every record of this attempt
+      var since = t - (a.hitAt || -9);
+      var glow = a.status === 'running' ? clamp(1 - since / 0.5, 0, 1) : 0;
       if (Math.abs((R.glow || 0) - glow) > 0.02) {
         R.glow = glow;
         R.pip.style.opacity = (0.45 + 0.55 * glow).toFixed(2);
@@ -328,48 +345,47 @@
   };
 
   // ---------------------------------------------------------------- results
-  // what the featured card shows: this stream's landed current result, else its latest earlier attempt, else waiting
+  // what the featured card shows: this attempt's landed result, else the nearest earlier result (its version's, else
+  // its nearest ancestor's), else waiting
   Panels.prototype.featState = function (s) {
     if (!s) return { mode: 'none' };
-    if (this.ctx.isCurrent(s) && s.landed === s.attempt) {
-      return { mode: 'result', attempt: s.attempt, targets: s.snapshot.targets, spots: s.snapshot.spots || [],
-        sid: s.snapshot.snapshot_id };
+    if (this.ctx.isCurrent(s) && s.landed) {
+      return { mode: 'result', att: s, targets: s.snapshot.targets, spots: s.snapshot.spots || [], sid: s.snapshot.snapshot_id };
     }
-    var h = (s.history || []).filter(function (x) { return x.attempt < s.attempt; });
-    if (h.length) {
-      var last = h[h.length - 1];
-      return { mode: 'prior', attempt: last.attempt, targets: last.targets, spots: last.spots || [], sid: 'h' + last.attempt };
-    }
+    var p = this.ctx.prior(s);
+    if (p) return { mode: 'prior', att: p, targets: p.snapshot.targets, spots: p.snapshot.spots || [], sid: 'p' + p.id };
     return { mode: 'wait' };
   };
 
   Panels.prototype.renderFeat = function (s, t) {
-    var U = this.U, self = this;
+    var U = this.U, self = this, ctx = this.ctx;
     var st = this.featState(s);
-    // the trail: earlier attempts, except the one shown large
-    var hist = s ? (s.history || []).filter(function (x) { return x.attempt < s.attempt && !(st.mode === 'prior' && x.attempt === st.attempt); }) : [];
+    // the trail: the parent chain's verified results (oldest first), except the one shown large
+    var hist = s ? ctx.trail(s).filter(function (x) { return !(st.mode === 'prior' && x === st.att); }) : [];
     var w = Math.round(this.box(this.resultsEl).width);
     var narrow = w < 200;
-    var key = (s ? s.id + '#' + s.attempt + '|' + s.status + '|' + (s.phase || '') : '') + '|' + st.mode + '|' + (st.sid || '') + '|' +
-      (st.spots ? st.spots.length : 0) + '|' + hist.length + '|' + w;
+    var pinned = !!s && ctx.pinned() === s.id;
+    var key = (s ? s.id + '|' + s.status + '|' + (s.phase || '') + '|' + pinned + '|' + (s.seat ? s.seat.name : '') : '') + '|' +
+      st.mode + '|' + (st.sid || '') + '|' + (st.spots ? st.spots.length : 0) + '|' +
+      hist.map(function (x) { return x.id; }).join(',') + '|' + w;
     if (key === this.feat.key) return;
     var wasMode = this.feat.mode, wasSid = this.feat.sid;
     this.feat.key = key; this.feat.mode = st.mode; this.feat.sid = st.sid;
     var f = this.featEl;
     f.innerHTML = '';
-    if (!s) { f.className = 'feat empty'; return; }
-    f.className = 'feat ' + st.mode;
+    if (!s || !s.seat) { f.className = 'feat empty'; return; }
+    f.className = 'feat ' + st.mode + (pinned ? ' hist' : '');
     f.style.setProperty('--seat', s.seat.color);
     var who = el('div', 'f-who');
     who.appendChild(el('i', 'seat-dot'));
-    who.appendChild(el('span', 'f-seat', s.seat.name));
-    who.appendChild(el('span', 'f-proj', s.projectName));
+    who.appendChild(el('span', 'f-seat', s.agent !== null ? String(s.agent) : 'local'));
+    who.appendChild(el('span', 'f-proj', s.seat.name));
     f.appendChild(who);
     var title = el('div', 'f-title');
-    title.appendChild(el('span', 'f-label', s.label));
-    // an earlier attempt's result is titled with its own number (and the one now running)
+    title.appendChild(el('span', 'f-label', (s.versionId || 'a' + s.n) + (s.label ? ' · ' + s.label : '')));
+    // an earlier result is titled with its own version and attempt (and the one now running)
     title.appendChild(el('span', 'f-att', st.mode === 'prior'
-      ? '#' + st.attempt + (s.attempt !== st.attempt && s.status === 'running' ? ' › #' + s.attempt : '') : '#' + s.attempt));
+      ? ctx.vtag(st.att) + (s.status === 'running' ? ' › a' + s.n : '') : 'a' + s.n + (pinned ? ' · history' : '')));
     f.appendChild(title);
     var sc = st.targets ? score(st.targets) : null;
     var row = el('div', 'f-score');
@@ -387,9 +403,9 @@
     if (s.status === 'running' && st.mode !== 'result') {
       var ph = el('span', 'f-phase');
       ph.appendChild(el('i', 'beat'));
-      ph.appendChild(el('span', null, s.phase ? U.words(s.phase) : 'start'));
+      ph.appendChild(el('span', null, s.superseded ? 'superseded' : s.phase ? U.words(s.phase) : 'start'));
       row.appendChild(ph);
-    } else if (s.status === 'failed' || s.status === 'cancelled') {
+    } else if (s.status === 'failed' || s.status === 'cancelled' || s.status === 'lost') {
       row.appendChild(el('span', 'f-phase bad', s.status));
     }
     f.appendChild(row);
@@ -400,7 +416,7 @@
       });
       f.appendChild(ticks);
     }
-    // spot plots: fields side by side, one scale
+    // spot plots: fields side by side
     var fields = (st.spots || []).slice(0, 4);
     this.feat.spots = [];
     if (fields.length) {
@@ -421,8 +437,8 @@
           lab.appendChild(el('span', 'rms', fd.rms_mm < 1e-6 ? '< 0.001 µm' : v.v + ' ' + v.u));
         }
         if (!narrow) {
-          var sc = U.fmtValue(half, 'mm');
-          lab.appendChild(el('span', 'ring', '○ ' + sc.v + ' ' + sc.u));
+          var sc2 = U.fmtValue(half, 'mm');
+          lab.appendChild(el('span', 'ring', '○ ' + sc2.v + ' ' + sc2.u));
         }
         cell.appendChild(lab);
         wrap.appendChild(cell);
@@ -439,17 +455,18 @@
       for (var i = 0; i < 3; i++) ph2.appendChild(el('i', 'ring'));
       f.appendChild(ph2);
     }
-    // earlier attempts of this stream: a trail of small first-field plots, oldest first
+    // the parent chain's results: a trail of small first-field plots, oldest ancestor first
     if (hist.length && !narrow) {
       var trail = el('div', 'f-trail');
       hist.slice(-5).forEach(function (h) {
-        var c = el('div', 'h' + (score(h.targets).all ? '' : ' unmet'));
+        var hsc = score(h.snapshot.targets);
+        var c = el('div', 'h' + (hsc.all ? '' : ' unmet'));
+        c.title = ctx.vtag(h);
         var cv = spotCanvas(30, 'thumb');
-        var hs = (h.spots || []).slice(0, 1);
+        var hs = (h.snapshot.spots || []).slice(0, 1);
         drawSpot(cv, hs[0], scaleOf(hs), U, { tiny: true, dot: 1.4 });
         c.appendChild(cv);
-        var hsc = score(h.targets);
-        c.appendChild(el('span', null, '#' + h.attempt));
+        c.appendChild(el('span', null, h.versionId || 'a' + h.n));
         c.appendChild(el('b', null, hsc.total ? hsc.met + '/' + hsc.total : ''));
         trail.appendChild(c);
       });
@@ -471,28 +488,25 @@
     });
   };
 
-  // other streams' latest results, newest first; each row is its own stream's own attempt
+  // the other cases' latest results, newest first: one row per case, its newest landed verified result
   Panels.prototype.renderRecent = function (featuredId) {
-    var live = this.ctx.live, self = this, U = this.U;
+    var live = this.ctx.live, self = this, U = this.U, ctx = this.ctx;
+    var fa = featuredId ? live.atts[featuredId] : null;
     var items = [];
-    live.order.forEach(function (id) {
-      if (id === featuredId) return;
-      var s = live.streams[id];
-      if (self.ctx.isCurrent(s) && s.landed === s.attempt) {
-        items.push({ s: s, attempt: s.attempt, targets: s.snapshot.targets, spots: s.snapshot.spots || [], at: s.landedAt || 0, cur: true });
-      } else {
-        var h = (s.history || []).filter(function (x) { return x.attempt < s.attempt; });
-        if (h.length) {
-          var last = h[h.length - 1];
-          items.push({ s: s, attempt: last.attempt, targets: last.targets, spots: last.spots || [], at: s.priorAt || 0, cur: false });
-        }
-      }
+    live.caseOrder.forEach(function (ck) {
+      if (fa && fa.caseKey === ck) return;
+      var C = live.cases[ck], best = null;
+      C.attList.forEach(function (a) {
+        if (ctx.isCurrent(a) && a.landed && (!best || (a.finishedT || 0) > (best.finishedT || 0) ||
+            ((a.finishedT || 0) === (best.finishedT || 0) && a.n > best.n))) best = a;
+      });
+      if (best) items.push({ s: best, C: C, targets: best.snapshot.targets, spots: best.snapshot.spots || [], at: best.landedAt || 0 });
     });
     items.sort(function (a, b) { return b.at - a.at; });
     var hAvail = this.resultsEl.clientHeight - this.featEl.offsetHeight - 24;
     var max = Math.max(0, Math.floor(hAvail / 40));
     items = items.slice(0, max);
-    var key = items.map(function (x) { return x.s.id + '#' + x.attempt + (x.cur ? 'c' : 'p') + (x.spots.length) + x.s.seat.color; }).join(',') + '|' + max;
+    var key = items.map(function (x) { return x.s.id + '|' + x.spots.length + x.C.color + x.C.title; }).join(',') + '|' + max;
     if (key === this.recentKey) return;
     this.recentKey = key;
     var r = this.recentEl;
@@ -500,22 +514,21 @@
     this.recentRows = Object.create(null);
     items.forEach(function (x) {
       var sc = score(x.targets);
-      var row = el('div', 'rrow' + (sc.all ? '' : ' unmet') + (x.cur ? '' : ' prior'));
-      row.style.setProperty('--seat', x.s.seat.color);
+      var row = el('div', 'rrow' + (sc.all ? '' : ' unmet'));
+      row.style.setProperty('--seat', x.C.color);
       row.appendChild(el('i', 'seat-dot'));
       var txt = el('div', 'rtxt');
-      txt.appendChild(el('span', 'rp', x.s.projectName));
-      var l2 = el('span', 'rl', x.s.label);
-      txt.appendChild(l2);
+      txt.appendChild(el('span', 'rp', x.C.title));
+      txt.appendChild(el('span', 'rl', (x.s.versionId || '') + (x.s.label ? (x.s.versionId ? ' · ' : '') + x.s.label : '')));
       row.appendChild(txt);
-      row.appendChild(el('span', 'ra', '#' + x.attempt));
+      row.appendChild(el('span', 'ra', 'a' + x.s.n));
       row.appendChild(el('b', null, sc.total ? sc.met + '/' + sc.total : '✓'));
       var cv = spotCanvas(28, 'thumb');
       var hs = x.spots.slice(0, 1);
       drawSpot(cv, hs[0], scaleOf(hs), U, { tiny: true, dot: 1.5 });
       row.appendChild(cv);
       r.appendChild(row);
-      self.recentRows[x.s.id] = row;
+      self.recentRows[x.C.key] = row;
     });
   };
 
@@ -564,13 +577,14 @@
   }
   Panels.prototype.logAction = function (s, verb, target, kind) {
     var cmd = verb === 'run' || verb === 'edit';
-    if (cmd && !(this.logged[s.id] >= s.attempt)) this.logged[s.id] = s.attempt;
+    if (cmd) this.logged[s.id] = true;
+    var vt = s.versionId ? s.versionId + (s.label ? ' ' + s.label : '') : (s.label || 'a' + s.n);
     var row = {
-      seat: s.seat, verb: verb, sid: s.id, attempt: s.attempt,
+      seat: s.seat, verb: verb, sid: s.id, attempt: s.n,
       cls: cmd ? verb : verb === 'result' ? 'result' + (kind === 'unmet' ? ' unmet' : '') : 'bad',
-      // a run names its lens; an edit and a result say what, then whose
-      x: verb === 'run' ? s.label : target,
-      p: shortProject(s.projectName) + (verb === 'run' ? '' : ' ' + s.label),
+      // a run names its version; an edit and a result say what, then whose
+      x: verb === 'run' ? vt : target,
+      p: shortProject(s.seat.name) + (verb === 'run' ? '' : ' ' + (s.versionId || '')),
       ms: Date.now()
     };
     this.logQ.push(row);
@@ -584,7 +598,7 @@
     n.appendChild(el('span', 'lv', r.verb));
     n.appendChild(el('span', 'lx', r.x));
     if (r.p) n.appendChild(el('span', 'lp', r.p));
-    n.appendChild(el('span', 'la', r.attempt > 1 ? '#' + r.attempt : ''));
+    n.appendChild(el('span', 'la', 'a' + r.attempt));
     return n;
   };
   // rows step in one at a time: a burst of commands keeps a beat instead of landing as one block
@@ -612,24 +626,26 @@
     box.className = 'log-in ' + (this.logStep % 2 ? 'stepA' : 'stepB');
     this.logShown = (this.logShown || 0) + 1;
   };
-  // rows for what was dispatched while the page was not connected (first load, or a reconnect): each stream's
-  // current attempt at its start time, once. Every backfilled command counts in the total; the rate bars and lane
-  // ticks only get the ones inside their window
+  // rows for what was dispatched while the page was not connected (first load, or a reconnect): every attempt in the
+  // state at its start time, once (the newest LOG_MAX as rows). Every backfilled command counts in the total; the
+  // rate bars and lane ticks only get the ones inside their window
   Panels.prototype.backfill = function (t) {
     var first = !this.backfilled;
     this.backfilled = true;
     var live = this.ctx.live, self = this, nowMs = Date.now();
     var rows = [];
-    live.order.forEach(function (id) {
-      var s = live.streams[id];
-      if (!s || !s.attempt || !s.seat || self.logged[s.id] >= s.attempt) return;
-      self.logged[s.id] = s.attempt;
+    Object.keys(live.atts).forEach(function (k) {
+      var s = live.atts[k];
+      if (!s.seat || self.logged[s.id]) return;
+      self.logged[s.id] = true;
       var ms = s.startedAt ? Date.parse(s.startedAt) : NaN;
+      if (!isFinite(ms) && typeof s.startedT === 'number') ms = s.startedT * 1000;
       if (!isFinite(ms) || ms > nowMs) ms = nowMs;
       var edit = !!(s.changes && s.changes.ops && s.changes.ops.length);
-      rows.push({ seat: s.seat, verb: edit ? 'edit' : 'run', sid: s.id, attempt: s.attempt, cls: edit ? 'edit' : 'run',
-        x: edit && s.editFor === s.attempt && s.editTxt ? s.editTxt : s.label,
-        p: shortProject(s.projectName) + (edit && s.editFor === s.attempt && s.editTxt ? ' ' + s.label : ''), ms: ms });
+      var vt = s.versionId ? s.versionId + (s.label ? ' ' + s.label : '') : (s.label || 'a' + s.n);
+      rows.push({ seat: s.seat, verb: edit ? 'edit' : 'run', sid: s.id, attempt: s.n, cls: edit ? 'edit' : 'run',
+        x: edit && s.editTxt ? s.editTxt : vt,
+        p: shortProject(s.seat.name) + (edit && s.editTxt ? ' ' + (s.versionId || '') : ''), ms: ms });
       var age = (nowMs - ms) / 1000;
       if (age < RATE_BIN * RATE_N) { self.command(s.seat, t - age, false); self.ticks.push({ t: t - age, seat: s.seat, kind: 'dispatch' }); }
       else self.cmdTotal++;
@@ -859,20 +875,18 @@
     g.textAlign = 'right'; g.textBaseline = 'top';
     g.fillText(evFmt(top), w, base - ph - 4);
   };
+  // running: running attempts; runs done: ended attempts; targets met: each case's newest verified result
   Panels.prototype.renderNums = function () {
-    var live = this.ctx.live, self = this;
+    var live = this.ctx.live, ctx = this.ctx;
     var running = 0, done = 0, met = 0, total = 0;
-    live.order.forEach(function (id) {
-      var s = live.streams[id];
-      if (s.status === 'running') running++;
-      done += s.status === 'running' ? s.attempt - 1 : s.attempt;
-      var tg = null;
-      if (self.ctx.isCurrent(s)) tg = s.snapshot.targets;
-      else {
-        var h = (s.history || []).filter(function (x) { return x.attempt < s.attempt; });
-        if (h.length) tg = h[h.length - 1].targets;
-      }
-      if (tg) { var sc = score(tg); met += sc.met; total += sc.total; }
+    live.caseOrder.forEach(function (ck) {
+      var C = live.cases[ck];
+      C.attList.forEach(function (a) {
+        if (ctx.isRunning(a)) running++;
+        if (a.end) done++;
+      });
+      var r = ctx.newestResult(C);
+      if (r) { var sc = score(r.snapshot.targets); met += sc.met; total += sc.total; }
     });
     var key = running + '|' + done + '|' + met + '/' + total;
     if (key === this.numsKey) return;
@@ -895,7 +909,7 @@
     }
     this.slowFrame = t - this.lastSlow > 0.25;
     seats.forEach(function (seat) { self.renderSeat(self.seatEls[seat.key], t, fid); });
-    var f = fid ? this.ctx.live.streams[fid] : null;
+    var f = fid ? this.ctx.live.atts[fid] || null : null;
     this.renderFeat(f, t);
     if (this.feat.paths && f) {
       var pt = f.paths ? f.paths.toLocaleString('en-US') : '0';
@@ -914,10 +928,10 @@
     if (t - (this.rateAt || 0) > 0.25) { this.rateAt = t; this.drawRate(t); }
   };
 
-  // at once (an event or a switch): the featured card and the recent list follow their streams without waiting a frame
+  // at once (an event or a switch): the featured card and the recent list follow their attempts without waiting a frame
   Panels.prototype.refresh = function (t) {
     var fid = this.ctx.featuredId();
-    this.renderFeat(fid ? this.ctx.live.streams[fid] : null, t);
+    this.renderFeat(fid ? this.ctx.live.atts[fid] || null : null, t);
     this.recentKey = '';
     this.renderRecent(fid);
   };
@@ -947,7 +961,9 @@
     if (this.recentRows) Object.keys(this.recentRows).forEach(function (id) { self.box(self.recentRows[id]); });
     (extra || []).forEach(function (el) { self.box(el); });
   };
+  // where an attempt's strands leave its seat: the port at the right edge of its row (else of the seat's head)
   Panels.prototype.runAnchor = function (s) {
+    if (!s.seat) return null;
     var S = this.seatEls[s.seat.key];
     if (!S) return null;
     var R = S.rows[s.id];
@@ -956,21 +972,29 @@
     if (!box.height) box = this.box(S.head);
     return { x: col.right + 2, y: box.top + box.height / 2 };
   };
+  // an attempt's own row on its seat (null when it has none)
+  Panels.prototype.rowAnchor = function (s) {
+    var S = s.seat ? this.seatEls[s.seat.key] : null, R = S ? S.rows[s.id] : null;
+    if (!R) return null;
+    var col = this.box(this.seatsEl), box = this.box(R.root);
+    return box.height ? { x: col.right + 2, y: box.top + box.height / 2 } : null;
+  };
   Panels.prototype.seatAnchor = function (seat) {
     var S = this.seatEls[seat.key];
     if (!S) return null;
     var col = this.box(this.seatsEl), box = this.box(S.head);
     return { x: col.right + 2, y: box.top + box.height / 2 };
   };
-  // where a stream's result lands: the featured card's plots, else its row in the recent list, else the list's top
+  // where an attempt's result lands: the featured card's plots, else its case's row in the recent list, else the
+  // list's top
   Panels.prototype.resultAnchor = function (s) {
     var col = this.box(this.resultsEl);
     var fid = this.ctx.featuredId();
     var box = null;
     if (s.id === fid) {
       box = this.box(this.featEl.querySelector('.f-spots') || this.featEl);
-    } else if (this.recentRows && this.recentRows[s.id]) {
-      box = this.box(this.recentRows[s.id]);
+    } else if (this.recentRows && this.recentRows[s.caseKey]) {
+      box = this.box(this.recentRows[s.caseKey]);
     } else {
       box = this.box(this.recentEl);
       box = { top: box.top, height: 24 };
@@ -1002,14 +1026,351 @@
     return {
       seats: Object.keys(this.seatEls).map(function (k) {
         var S = self.seatEls[k];
-        return [S.seat.name, Object.keys(S.rows), S.showing ? S.av.textContent + ' ' + S.at.textContent : null];
+        return [S.seat.name, Object.keys(S.rows), S.showing ? S.av.textContent + ' ' + S.at.textContent : null, k];
       }),
-      feat: this.feat.key, recent: this.recentKey,
+      feat: this.feat.key, featMode: this.feat.mode, featSid: this.feat.sid, recent: this.recentKey,
+      recentCases: this.recentRows ? Object.keys(this.recentRows) : [],
+      nums: { running: this.num.run.textContent, done: this.num.done.textContent, met: this.num.met.textContent },
       deck: { commands: this.cmdTotal, rows: this.logIn.children.length, queued: this.logQ.length,
         lastMin: this.cmds.filter(function (c) { return performance.now() / 1000 - c.t < 60; }).length,
         events: this.evTotal, eventsWindow: this.evT.length, rateShown: this.rateB.textContent }
     };
   };
 
-  window.LivePanels = { Panels: Panels, score: score, drawSpot: drawSpot, scaleOf: scaleOf };
+  // ------------------------------------------------------------------------------------------------ version tree
+  // The disclosure of one design case's history: a popover (#vtree, a non-modal dialog) under the case's tab holding a
+  // role=tree, one treeitem per version in parent/child order (roots first, children by number) with branch guides;
+  // badges CURRENT (the case's pointer), RUNNING n, ON AIR (what the stage shows), the version's latest verified score
+  // or its failure, its agent, its label or edit summary. Under each version its attempts as small buttons and an audit
+  // link each. Up/Down move between versions, Right expands or enters the attempts, Left collapses or goes to the
+  // parent (or back from the attempts), Enter/Space select (a version: its newest verified attempt, else its newest
+  // running one, else its newest), Escape closes and returns focus to the toggle; a click outside closes.
+  // ctx: {live, isCurrent(a), isRunning(a), editSummary(changes), onAir() -> attempt key, pinned() -> attempt key,
+  //       anchor(case key) -> tab element, toggle(case key) -> toggle button, pick(attempt key), changed()}
+  function VersionTree(ctx) {
+    var self = this;
+    this.ctx = ctx;
+    this.caseKey = null;
+    this.opened = false;
+    this.collapsed = Object.create(null);   // case key + '\n' + version id -> true
+    this.key = '';
+    this.focusKey = null;
+    var root = document.getElementById('vtree');
+    if (!root) {
+      root = el('div', 'vtree');
+      root.id = 'vtree';
+      (document.getElementById('live-app') || document.body).appendChild(root);
+    }
+    root.setAttribute('role', 'dialog');
+    root.hidden = true;
+    root.innerHTML = '';
+    this.el = root;
+    var head = el('div', 'vt-h');
+    this.titleEl = el('span', 'vt-title');
+    this.metaEl = el('span', 'vt-meta');
+    head.appendChild(this.titleEl);
+    head.appendChild(this.metaEl);
+    this.tree = el('ul', 'vt-tree');
+    this.tree.setAttribute('role', 'tree');
+    root.appendChild(head);
+    root.appendChild(this.tree);
+    root.addEventListener('keydown', function (e) { self.onKey(e); });
+    root.addEventListener('click', function (e) { self.onClick(e); });
+    root.addEventListener('focusin', function (e) {
+      var f = e.target && e.target.getAttribute && e.target.getAttribute('data-f');
+      if (f) self.focusKey = f;
+    });
+    document.addEventListener('pointerdown', function (e) {
+      if (!self.opened || root.contains(e.target)) return;
+      var tg = self.ctx.toggle(self.caseKey);
+      if (tg && tg.contains(e.target)) return;
+      self.close(false);
+    }, true);
+  }
+  VersionTree.prototype.isOpen = function () { return this.opened; };
+  VersionTree.prototype.contains = function (node) { return !!node && this.opened && this.el.contains(node); };
+  VersionTree.prototype.toggle = function (ck) {
+    if (this.opened && this.caseKey === ck) this.close(true);
+    else this.open(ck);
+  };
+  VersionTree.prototype.open = function (ck) {
+    if (!this.ctx.live.cases[ck]) return;
+    this.caseKey = ck;
+    this.opened = true;
+    this.focusKey = null;
+    this.key = '';
+    this.el.hidden = false;
+    this.render();
+    this.place();
+    // focus: what is on air (when it is this case's), else the current version, else the newest
+    var rows = this.items();
+    var air = this.ctx.onAir(), a = air ? this.ctx.live.atts[air] : null;
+    var C = this.ctx.live.cases[ck];
+    var want = a && a.caseKey === ck ? 'v:' + (a.versionId || '') : C.current ? 'v:' + C.current : null;
+    var target = (want && this.tree.querySelector('[data-f="' + cssq(want) + '"]')) || rows[rows.length - 1] || null;
+    if (target) this.focus(target);
+    this.ctx.changed();
+  };
+  VersionTree.prototype.close = function (returnFocus) {
+    if (!this.opened) return;
+    var ck = this.caseKey;
+    this.opened = false;
+    this.el.hidden = true;
+    this.ctx.changed();
+    var tg = this.ctx.toggle(ck);
+    if (returnFocus && tg) tg.focus();
+  };
+  // under its tab, inside the viewport
+  VersionTree.prototype.place = function () {
+    var anchor = this.opened ? this.ctx.anchor(this.caseKey) : null;
+    if (!anchor) return;
+    var r = anchor.getBoundingClientRect(), W = window.innerWidth;
+    var w = this.el.offsetWidth || 360;
+    this.el.style.left = Math.round(clamp(r.left, 8, Math.max(8, W - w - 8))) + 'px';
+    this.el.style.top = Math.round(r.bottom + 6) + 'px';
+  };
+  function cssq(s) { return String(s).replace(/["\\]/g, '\\$&'); }
+  VersionTree.prototype.items = function () {
+    return Array.prototype.slice.call(this.tree.querySelectorAll('[role=treeitem]'));
+  };
+  VersionTree.prototype.focus = function (node) {
+    if (!node) return;
+    this.items().forEach(function (r) { r.tabIndex = -1; });
+    var row = node.closest('[role=treeitem]');
+    if (row) row.tabIndex = 0;
+    node.focus();
+    this.focusKey = node.getAttribute('data-f');
+  };
+  // the versions of a case in tree order: [{id, depth, last, guides}]; versions whose recorded parent is unknown start
+  // trees of their own
+  VersionTree.prototype.order = function (C) {
+    var vs = C.versions, ids = Object.keys(vs);
+    var numOf = function (id) { var n = vs[id].number; return typeof n === 'number' ? n : 1e9; };
+    var byNum = function (a, b) { return numOf(a) - numOf(b) || (a < b ? -1 : a > b ? 1 : 0); };
+    var kids = Object.create(null), roots = [];
+    ids.forEach(function (id) {
+      var p = vs[id].parent;
+      if (typeof p === 'string' && p !== id && vs[p]) (kids[p] || (kids[p] = [])).push(id); else roots.push(id);
+    });
+    roots.sort(byNum);
+    var out = [], seen = Object.create(null);
+    var walk = function (id, depth, last, guides) {
+      if (seen[id]) return;
+      seen[id] = true;
+      out.push({ id: id, depth: depth, last: last, guides: guides });
+      var ch = (kids[id] || []).sort(byNum);
+      var g = depth >= 1 ? guides.concat([!last]) : [];
+      ch.forEach(function (c, i) { walk(c, depth + 1, i === ch.length - 1, g); });
+    };
+    roots.forEach(function (r, i) { walk(r, 0, i === roots.length - 1, []); });
+    ids.filter(function (id) { return !seen[id]; }).sort(byNum).forEach(function (id) { walk(id, 0, true, []); });
+    return out;
+  };
+  // an attempt's chip: "a1 ✕", "a2 4/5", "a3 ⟳", "a4 lost", "a5 superseded"
+  VersionTree.prototype.chip = function (a) {
+    var ctx = this.ctx, mark, cls;
+    if (ctx.isCurrent(a)) {
+      var sc = score(a.snapshot.targets);
+      mark = sc.total ? sc.met + '/' + sc.total : '✓'; cls = sc.all ? 'met' : 'unmet';
+    } else if (a.status === 'running' && a.superseded) { mark = 'superseded'; cls = 'lost'; }
+    else if (a.status === 'running' && a.liveness !== 'lost') { mark = '⟳'; cls = 'running' + (a.liveness === 'late' ? ' late' : ''); }
+    else if (a.status === 'lost' || a.liveness === 'lost') { mark = 'lost'; cls = 'lost'; }
+    else if (a.status === 'failed') { mark = '✕'; cls = 'failed'; }
+    else if (a.status === 'cancelled') { mark = '–'; cls = 'cancelled'; }
+    else { mark = a.resultState === 'pending' ? '…' : '✓'; cls = 'finished pending'; }
+    return { text: 'a' + a.n + ' ' + mark, cls: cls };
+  };
+  // the rows' content, as plain data (the DOM is rebuilt only when it changes)
+  VersionTree.prototype.model = function (C) {
+    var ctx = this.ctx, self = this;
+    var air = ctx.onAir(), pin = ctx.pinned();
+    var byV = Object.create(null), loose = [];
+    C.attList.forEach(function (a) {
+      if (a.versionId && C.versions[a.versionId]) (byV[a.versionId] || (byV[a.versionId] = [])).push(a); else loose.push(a);
+    });
+    var att = function (a) {
+      var c = self.chip(a);
+      return { key: a.id, text: c.text, cls: c.cls, air: a.id === air, pin: a.id === pin,
+        title: 'a' + a.n + ' · ' + (a.superseded && a.status === 'running' ? 'superseded' : a.status) +
+          (a.liveness && a.status === 'running' ? ' (' + a.liveness + ')' : '') + (a.agent !== null ? ' · ' + a.agent : '') +
+          (a.label ? ' · ' + a.label : '') + (a.startedAt ? ' · ' + a.startedAt : '') };
+    };
+    var rows = this.order(C).map(function (o) {
+      var v = C.versions[o.id], list = byV[o.id] || [];
+      var running = list.filter(ctx.isRunning).length;
+      var best = null, failed = false;
+      list.forEach(function (a) { if (ctx.isCurrent(a) && (!best || a.n > best.n)) best = a; });
+      var newest = list[list.length - 1];
+      if (!best && newest && (newest.status === 'failed' || newest.status === 'lost' || newest.liveness === 'lost')) failed = newest.status === 'failed' ? 'failed' : 'lost';
+      var sc = best ? score(best.snapshot.targets) : null;
+      var note = v.label || ctx.editSummary(v.changes) || '';
+      return { id: o.id, depth: o.depth, last: o.last, guides: o.guides, current: C.current === o.id, running: running,
+        air: list.some(function (a) { return a.id === air; }), score: sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : failed || '',
+        scoreCls: sc ? (sc.all ? 'met' : 'unmet') : failed ? 'bad' : '', agent: v.agent || '', note: note,
+        parent: typeof v.parent === 'string' && C.versions[v.parent] ? v.parent : null,
+        open: !self.collapsed[C.key + '\n' + o.id], atts: list.map(att) };
+    });
+    if (loose.length) {
+      rows.push({ id: '', depth: 0, last: true, guides: [], current: false, running: loose.filter(ctx.isRunning).length,
+        air: loose.some(function (a) { return a.id === air; }), score: '', scoreCls: '', agent: '', note: C.legacy ? 'earlier kit: no versions' : '',
+        parent: null, open: !self.collapsed[C.key + '\n'], atts: loose.map(att), loose: true });
+    }
+    return rows;
+  };
+  VersionTree.prototype.render = function () {
+    if (!this.opened) return;
+    var C = this.ctx.live.cases[this.caseKey];
+    if (!C) { this.close(false); return; }
+    var rows = this.model(C);
+    var nv = Object.keys(C.versions).length;
+    var meta = nv + (nv === 1 ? ' version' : ' versions') + (C.current ? ' · current ' + C.current : '');
+    var key = JSON.stringify([C.title, meta, rows]);
+    if (key === this.key) return;
+    this.key = key;
+    var label = 'Version history of ' + C.title;
+    this.el.setAttribute('aria-label', label);
+    this.tree.setAttribute('aria-label', 'Versions of ' + C.title);
+    this.titleEl.textContent = C.title;
+    this.metaEl.textContent = meta;
+    this.el.style.setProperty('--seat', C.color || '#a9c3d6');
+    var had = this.el.contains(document.activeElement) ? this.focusKey : null;
+    var tree = this.tree, self = this;
+    tree.innerHTML = '';
+    rows.forEach(function (r) {
+      var li = el('li', 'vt-row' + (r.current ? ' current' : '') + (r.air ? ' air' : '') + (r.running ? ' running' : ''));
+      li.setAttribute('role', 'treeitem');
+      li.setAttribute('aria-level', String(r.depth + 1));
+      li.setAttribute('aria-selected', r.air ? 'true' : 'false');
+      if (r.atts.length) li.setAttribute('aria-expanded', r.open ? 'true' : 'false');
+      li.setAttribute('data-f', 'v:' + r.id);
+      li.setAttribute('data-v', r.id);
+      if (r.parent) li.setAttribute('data-parent', r.parent);
+      li.tabIndex = -1;
+      li.style.setProperty('--d', String(r.depth));
+      var line = el('div', 'vt-line');
+      var g = '';
+      for (var j = 0; j < r.depth - 1; j++) g += r.guides[j] ? '│ ' : '  ';
+      if (r.depth > 0) g += r.last ? '└─' : '├─';
+      if (g) { var gs = el('span', 'vt-g', g); gs.setAttribute('aria-hidden', 'true'); line.appendChild(gs); }
+      line.appendChild(el('span', 'vt-id', r.loose ? 'unversioned' : r.id));
+      if (r.current) line.appendChild(el('b', 'vt-b cur', 'CURRENT'));
+      if (r.running) line.appendChild(el('b', 'vt-b run', 'RUNNING' + (r.running > 1 ? ' ' + r.running : '')));
+      if (r.air) line.appendChild(el('b', 'vt-b air', 'ON AIR'));
+      if (r.score) line.appendChild(el('span', 'vt-score ' + r.scoreCls, r.score));
+      if (r.agent) line.appendChild(el('span', 'vt-agent', r.agent));
+      if (r.note) { var nt = el('span', 'vt-note', r.note); nt.title = r.note; line.appendChild(nt); }
+      li.appendChild(line);
+      if (r.atts.length) {
+        var grp = el('div', 'vt-atts');
+        grp.setAttribute('role', 'group');
+        grp.hidden = !r.open;
+        r.atts.forEach(function (x) {
+          var b = el('button', 'vt-att ' + x.cls + (x.air ? ' air' : '') + (x.pin ? ' pin' : ''), x.text);
+          b.type = 'button';
+          b.tabIndex = -1;
+          b.title = x.title;
+          b.setAttribute('data-a', x.key);
+          b.setAttribute('data-f', 'a:' + x.key);
+          if (x.air) b.setAttribute('aria-current', 'true');
+          grp.appendChild(b);
+          var u = el('a', 'vt-audit', '↗');
+          u.href = '/audit?stream=' + encodeURIComponent(x.key);
+          u.target = '_blank';
+          u.rel = 'noopener noreferrer';
+          u.tabIndex = -1;
+          u.title = 'Audit ' + x.text.split(' ')[0];
+          u.setAttribute('aria-label', 'Audit ' + (r.loose ? '' : r.id + ' ') + x.text.split(' ')[0]);
+          u.setAttribute('data-f', 'u:' + x.key);
+          grp.appendChild(u);
+        });
+        li.appendChild(grp);
+      }
+      tree.appendChild(li);
+    });
+    // roving focus: the focused (or on-air, current, last) row is the tree's one tab stop
+    var items = this.items();
+    var stop = (this.focusKey && tree.querySelector('[data-f="' + cssq(this.focusKey) + '"]')) ||
+      tree.querySelector('.vt-row.air') || tree.querySelector('.vt-row.current') || items[items.length - 1];
+    if (stop) { var sr = stop.closest('[role=treeitem]'); if (sr) sr.tabIndex = 0; }
+    if (had) {
+      var back = tree.querySelector('[data-f="' + cssq(had) + '"]');
+      if (!back && had.indexOf('v:') !== 0) {
+        var ak = had.slice(2), a = this.ctx.live.atts[ak];
+        back = a ? tree.querySelector('[data-f="' + cssq('v:' + (a.versionId && C.versions[a.versionId] ? a.versionId : '')) + '"]') : null;
+      }
+      this.focus(back || items[0]);
+    }
+    this.place();
+  };
+  // a version's pick: its newest verified attempt, else its newest running one, else its newest
+  VersionTree.prototype.pickVersion = function (vid) {
+    var C = this.ctx.live.cases[this.caseKey], ctx = this.ctx;
+    if (!C) return;
+    var list = C.attList.filter(function (a) { return vid ? a.versionId === vid : !(a.versionId && C.versions[a.versionId]); });
+    var pick = null;
+    list.forEach(function (a) { if (ctx.isCurrent(a)) pick = a; });
+    if (!pick) list.forEach(function (a) { if (ctx.isRunning(a)) pick = a; });
+    if (!pick) pick = list[list.length - 1] || null;
+    if (pick) ctx.pick(pick.id);
+  };
+  VersionTree.prototype.setOpen = function (row, open) {
+    var vid = row.getAttribute('data-v');
+    var k = this.caseKey + '\n' + vid;
+    if (open) delete this.collapsed[k]; else this.collapsed[k] = true;
+    this.focusKey = 'v:' + vid;
+    this.render();
+    this.focus(this.tree.querySelector('[data-f="' + cssq('v:' + vid) + '"]'));
+  };
+  VersionTree.prototype.onClick = function (e) {
+    var t = e.target;
+    var b = t.closest && t.closest('button.vt-att');
+    if (b) { this.focus(b); this.ctx.pick(b.getAttribute('data-a')); return; }
+    if (t.closest && t.closest('a.vt-audit')) return;
+    var row = t.closest && t.closest('[role=treeitem]');
+    if (row) { this.focus(row); this.pickVersion(row.getAttribute('data-v')); }
+  };
+  VersionTree.prototype.onKey = function (e) {
+    var t = e.target, key = e.key;
+    if (key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.close(true); return; }
+    if (!t || !t.closest) return;
+    var row = t.closest('[role=treeitem]');
+    if (!row) return;
+    var rows = this.items(), i = rows.indexOf(row), inRow = t === row;
+    var grp = row.querySelector('.vt-atts');
+    var parts = grp && !grp.hidden ? Array.prototype.slice.call(grp.querySelectorAll('[data-f]')) : [];
+    var handled = true;
+    if (key === 'ArrowDown') this.focus(rows[Math.min(i + 1, rows.length - 1)]);
+    else if (key === 'ArrowUp') this.focus(rows[Math.max(i - 1, 0)]);
+    else if (key === 'Home') this.focus(rows[0]);
+    else if (key === 'End') this.focus(rows[rows.length - 1]);
+    else if (key === 'ArrowRight') {
+      if (inRow) {
+        if (row.getAttribute('aria-expanded') === 'false') this.setOpen(row, true);
+        else if (parts.length) this.focus(parts[0]);
+      } else {
+        var j = parts.indexOf(t);
+        if (j >= 0 && j < parts.length - 1) this.focus(parts[j + 1]);
+      }
+    } else if (key === 'ArrowLeft') {
+      if (inRow) {
+        if (row.getAttribute('aria-expanded') === 'true') this.setOpen(row, false);
+        else {
+          var p = row.getAttribute('data-parent');
+          var pr = p ? this.tree.querySelector('[data-f="' + cssq('v:' + p) + '"]') : null;
+          if (pr) this.focus(pr);
+        }
+      } else {
+        var k = parts.indexOf(t);
+        this.focus(k > 0 ? parts[k - 1] : row);
+      }
+    } else if (key === 'Enter' || key === ' ') {
+      if (inRow) this.pickVersion(row.getAttribute('data-v'));
+      else if (t.tagName === 'BUTTON') this.ctx.pick(t.getAttribute('data-a'));
+      else if (key === ' ') handled = true;
+      else handled = false;   // Enter on an audit link: the browser opens it
+    } else handled = false;
+    if (handled) { e.preventDefault(); e.stopPropagation(); }
+  };
+
+  window.LivePanels = { Panels: Panels, VersionTree: VersionTree, score: score, drawSpot: drawSpot, scaleOf: scaleOf };
 })();
