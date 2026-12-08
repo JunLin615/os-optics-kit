@@ -39,6 +39,15 @@
     });
     return { met: met, total: targets.length, judged: judged, all: targets.length > 0 && met === targets.length };
   }
+  // a finished attempt without a current result, in the hub's words (its result_state): 'pending' while it is still
+  // being verified (or its verdict is on the way), else why there is none: 'replaced' (another run is in its run
+  // directory now), 'not current' (verified and failed integrity or freshness), 'no result' (it recorded none). null
+  // for every other attempt (running, failed, cancelled, lost, or with its result current)
+  function resultWord(a, isCurrent) {
+    if (!a || a.status !== 'finished' || isCurrent(a)) return null;
+    var rs = a.resultState;
+    return rs === 'replaced' ? 'replaced' : rs === 'not-current' ? 'not current' : rs === 'none' ? 'no result' : 'pending';
+  }
   function shortProject(name) {
     name = String(name || '');
     if (name.length <= 12) return name;
@@ -311,18 +320,20 @@
       var cur = self.ctx.isCurrent(a) && a.landed;
       var sc = cur ? score(a.snapshot.targets) : null;
       var stat = a.superseded && a.status === 'running' ? 'superseded' : a.status;
+      var word = resultWord(a, self.ctx.isCurrent), stale = !!word && word !== 'pending';
       var st = stat === 'running' ? '' : stat === 'finished' ? (sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : '') :
         stat === 'failed' ? '✕' : stat === 'cancelled' ? '–' : stat === 'lost' ? 'lost' : stat === 'superseded' ? 'sup' : '';
-      var key = self.ctx.vtag(a) + '|' + a.label + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness;
+      var key = self.ctx.vtag(a) + '|' + a.label + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness + '|' + word;
       if (key !== R.key) {
         R.key = key;
         R.p.textContent = self.ctx.vtag(a);
         R.l.textContent = a.label;
         R.a.textContent = '';
         R.st.textContent = st;
-        R.root.className = 'run ' + stat + (sc && !sc.all ? ' unmet' : '') + (a.liveness === 'late' ? ' late' : '');
+        R.root.className = 'run ' + stat + (sc && !sc.all ? ' unmet' : '') + (a.liveness === 'late' ? ' late' : '') +
+          (stale ? ' stale' : '');
         R.root.title = self.ctx.vtag(a) + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + stat +
-          (a.liveness && stat === 'running' ? ' (' + a.liveness + ')' : '');
+          (a.liveness && stat === 'running' ? ' (' + a.liveness + ')' : '') + (stale ? ' · ' + word : '');
       }
       R.root.classList.toggle('air', a.id === featuredId);
       // the pip flashes with every record of this attempt
@@ -365,7 +376,8 @@
     var w = Math.round(this.box(this.resultsEl).width);
     var narrow = w < 200;
     var pinned = !!s && ctx.pinned() === s.id;
-    var key = (s ? s.id + '|' + s.status + '|' + (s.phase || '') + '|' + pinned + '|' + (s.seat ? s.seat.name : '') : '') + '|' +
+    var word = resultWord(s, ctx.isCurrent);
+    var key = (s ? s.id + '|' + s.status + '|' + word + '|' + (s.phase || '') + '|' + pinned + '|' + (s.seat ? s.seat.name : '') : '') + '|' +
       st.mode + '|' + (st.sid || '') + '|' + (st.spots ? st.spots.length : 0) + '|' +
       hist.map(function (x) { return x.id; }).join(',') + '|' + w;
     if (key === this.feat.key) return;
@@ -407,6 +419,8 @@
       row.appendChild(ph);
     } else if (s.status === 'failed' || s.status === 'cancelled' || s.status === 'lost') {
       row.appendChild(el('span', 'f-phase bad', s.status));
+    } else if (word && word !== 'pending') {
+      row.appendChild(el('span', 'f-phase stale', word));   // why this finished attempt has no result to show
     }
     f.appendChild(row);
     if (sc && sc.total) {
@@ -1062,6 +1076,7 @@
       (document.getElementById('live-app') || document.body).appendChild(root);
     }
     root.setAttribute('role', 'dialog');
+    root.tabIndex = -1;   // focus stays in the dialog (its Escape) when it has no row to focus
     root.hidden = true;
     root.innerHTML = '';
     this.el = root;
@@ -1072,8 +1087,11 @@
     head.appendChild(this.metaEl);
     this.tree = el('ul', 'vt-tree');
     this.tree.setAttribute('role', 'tree');
+    this.emptyEl = el('p', 'vt-empty', 'No versions yet');
+    this.emptyEl.hidden = true;
     root.appendChild(head);
     root.appendChild(this.tree);
+    root.appendChild(this.emptyEl);
     root.addEventListener('keydown', function (e) { self.onKey(e); });
     root.addEventListener('click', function (e) { self.onClick(e); });
     root.addEventListener('focusin', function (e) {
@@ -1108,7 +1126,7 @@
     var C = this.ctx.live.cases[ck];
     var want = a && a.caseKey === ck ? 'v:' + (a.versionId || '') : C.current ? 'v:' + C.current : null;
     var target = (want && this.tree.querySelector('[data-f="' + cssq(want) + '"]')) || rows[rows.length - 1] || null;
-    if (target) this.focus(target);
+    if (target) this.focus(target); else this.el.focus();
     this.ctx.changed();
   };
   VersionTree.prototype.close = function (returnFocus) {
@@ -1177,7 +1195,12 @@
     else if (a.status === 'lost' || a.liveness === 'lost') { mark = 'lost'; cls = 'lost'; }
     else if (a.status === 'failed') { mark = '✕'; cls = 'failed'; }
     else if (a.status === 'cancelled') { mark = '–'; cls = 'cancelled'; }
-    else { mark = a.resultState === 'pending' ? '…' : '✓'; cls = 'finished pending'; }
+    else {
+      // finished without a current result: still being verified, or why it has none (never a verified mark)
+      var word = resultWord(a, ctx.isCurrent);
+      mark = word === 'pending' || !word ? '…' : word;
+      cls = word === 'pending' || !word ? 'finished pending' : 'finished stale';
+    }
     return { text: 'a' + a.n + ' ' + mark, cls: cls };
   };
   // the rows' content, as plain data (the DOM is rebuilt only when it changes)
@@ -1192,6 +1215,7 @@
       var c = self.chip(a);
       return { key: a.id, text: c.text, cls: c.cls, air: a.id === air, pin: a.id === pin,
         title: 'a' + a.n + ' · ' + (a.superseded && a.status === 'running' ? 'superseded' : a.status) +
+          (resultWord(a, ctx.isCurrent) ? ' (result ' + resultWord(a, ctx.isCurrent) + ')' : '') +
           (a.liveness && a.status === 'running' ? ' (' + a.liveness + ')' : '') + (a.agent !== null ? ' · ' + a.agent : '') +
           (a.label ? ' · ' + a.label : '') + (a.startedAt ? ' · ' + a.startedAt : '') };
     };
@@ -1236,6 +1260,7 @@
     var had = this.el.contains(document.activeElement) ? this.focusKey : null;
     var tree = this.tree, self = this;
     tree.innerHTML = '';
+    this.emptyEl.hidden = rows.length > 0;
     rows.forEach(function (r) {
       var li = el('li', 'vt-row' + (r.current ? ' current' : '') + (r.air ? ' air' : '') + (r.running ? ' running' : ''));
       li.setAttribute('role', 'treeitem');
@@ -1372,5 +1397,6 @@
     if (handled) { e.preventDefault(); e.stopPropagation(); }
   };
 
-  window.LivePanels = { Panels: Panels, VersionTree: VersionTree, score: score, drawSpot: drawSpot, scaleOf: scaleOf };
+  window.LivePanels = { Panels: Panels, VersionTree: VersionTree, score: score, resultWord: resultWord, drawSpot: drawSpot,
+    scaleOf: scaleOf };
 })();
