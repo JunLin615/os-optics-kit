@@ -18,7 +18,9 @@ next checkpoint.
 ``run_session`` (``--evaluator session``, opt-in) evaluates the request with the Engine's ``EvaluationSession``: one
 session per process (a worker process keeps its own for its lifetime, so catalogs, compiled elements and the Engine's
 products are reused across samples), asked for ``SESSION_OUTPUTS`` (the requirements of every declared target and the
-optical-solid check; the plan adds the beam trace, the plane readings, the ray paths and the model scope). It writes
+optical-solid check; the plan adds the beam trace, the plane readings, the ray paths and the model scope). A design
+whose lowered Engine request states a power rating (a catalog product's, a declared model's or a ``COMPOUND``
+member's) is extended with ``RATED_OUTPUTS``, so its exposure notices are in the record as in a run. It writes
 ``project.json`` and no run directory. A target the scope cannot decide (``CAPABILITY_NOT_COMPUTED``) escalates the
 evaluation (``plane_bounds``, then ``complete``); invalid optical solids fall back to the default evaluator's refusal
 record; a refusal, a stop or an Engine exception gives the record the default evaluator gives. The record's
@@ -192,11 +194,11 @@ def evaluator_mode(evaluator):
     return MODES.get(evaluator_name(evaluator))
 
 
-def session_outputs(project):
-    """What a session sample of ``project`` (a ``ProjectDocumentV2``) asks the Engine for: ``SESSION_OUTPUTS``, and
-    ``RATED_OUTPUTS`` for a design that states a power rating."""
-    rated = any(getattr(part, "power_ratings", None) for part in project.components)
-    return SESSION_OUTPUTS + (RATED_OUTPUTS if rated else ())
+def states_power_rating(evaluation):
+    """Whether the Engine request of ``evaluation`` (an ``Evaluation``) states a power rating: a component of the
+    lowered request has ``power_ratings`` (a catalog product's, a declared model's or a ``COMPOUND`` member's), read
+    where the Engine reads it (``Evaluation.not_computed``, the evaluation plan)."""
+    return any(part.power_ratings for part in evaluation.request.project.components)
 
 
 def run_session(request, sample_dir, limits=None):
@@ -223,12 +225,17 @@ def run_session(request, sample_dir, limits=None):
                                        selected=selected), monitor, stop)
     record = wc._empty_record(sample_dir, project_file, selected)
     record["identity"]["project_hash"] = project.content_hash()
-    outputs = session_outputs(project)
+    outputs = SESSION_OUTPUTS
     extended = []
     session = worker_session()
     try:
         evaluation = session.evaluate(project, outputs=outputs, monitor=monitor)
         if evaluation.optical_solids is None or evaluation.optical_solids.valid:
+            if states_power_rating(evaluation):
+                # a rated design: its surface exposures (and their notices) are part of the record, as in a run;
+                # the ratings are known once the Project is lowered (equal to a fresh evaluation of this scope)
+                outputs = SESSION_OUTPUTS + RATED_OUTPUTS
+                evaluation = evaluation.extend(RATED_OUTPUTS, monitor=monitor)
             for step in ESCALATION:
                 if not wc.capability_not_computed(evaluation):
                     break

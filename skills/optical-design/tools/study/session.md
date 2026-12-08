@@ -10,7 +10,7 @@ One Engine `EvaluationSession` per worker process evaluates every sample, asking
 reported `CAPABILITY_NOT_COMPUTED` extends that evaluation with `plane_bounds`, then `complete`
 (`evaluation.extended`). No `samples/<id>/run` is written.
 
-- Same outcomes, statuses, target values, assessments, issues and hashes of project, input and Engine
+- Same outcomes, statuses, target values, assessments, warnings and hashes of project, input and Engine
   build as `run_project`; the record's `result_hash` is its own. `evaluation.not_computed` lists what was
   skipped (power ledger, untraced light, plane bounds, run record, view); `summary.json` `evaluation`
   states it. No plane `power_upper_bound_W` where no target needed one.

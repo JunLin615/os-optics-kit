@@ -149,6 +149,23 @@ class SessionRecordTests(unittest.TestCase):
             self.assertEqual(b["identity"]["result_hash"], a["identity"]["result_hash"])  # the complete result
             self.assertEqual(wc.evaluator_differences(a, b), [])
 
+    def test_a_rated_design_computes_its_surface_exposures(self):
+        # L1's declared model rated far below the beam: run_project raises POWER_RATING_EXCEEDED; the session must
+        # read the rating from the lowered request (not from the Project's components) and compute the exposures
+        document = expander()
+        document["optical_models"][0]["power_ratings"] = [
+            {"regime": "CW", "value": "0.0001", "unit": "W/cm2", "wavelength_nm": "780", "status": "SPECIFIED",
+             "beam_diameter_mm": "1", "beam_diameter_definition": "1/E2", "value_definition": "PEAK",
+             "polarization_condition": "linear", "basis": "a test rating below the beam's irradiance"}]
+        with TempDir() as tmp:
+            a, b = self.pair(tmp, document)
+            codes = sorted((i["code"], i["status"]) for i in a["issues"])
+            self.assertIn(("POWER_RATING_EXCEEDED", "NOT_APPLICABLE"), codes)
+            self.assertEqual(sorted((i["code"], i["status"]) for i in b["issues"]), codes)
+            self.assertEqual(b["evaluation"]["outputs"], ["requirements", "solid_check", "surface_exposures"])
+            self.assertNotIn("surface_exposures", b["evaluation"]["not_computed"])
+            self.assertEqual(wc.evaluator_differences(a, b, not_computed=b["evaluation"]["not_computed"]), [])
+
     def test_invalid_solids_give_the_run_project_refusal(self):
         with TempDir() as tmp:
             a, b = self.pair(tmp, overlapping_aspheric())

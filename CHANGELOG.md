@@ -12,7 +12,7 @@ that are not in a release yet come first, under "Unreleased".
   worker process and asks it only for `requirements` and `solid_check` (and `surface_exposures` for a design with a
   power rating); a target reported `CAPABILITY_NOT_COMPUTED` extends the evaluation with `plane_bounds`, then
   `complete`. No run directory is written. The record is built through the same summary as a run's, so outcomes,
-  statuses, target values, assessments, issues and the project, input and Engine-build hashes equal
+  statuses, target values, assessments, warnings and the project, input and Engine-build hashes equal
   `run_project`'s (checked with exact equality for every requirement-based case study spec by
   `scripts/check_session_parity.py`); its `result_hash` is the selective result's, and `evaluation.not_computed`
   lists what was skipped. A design with invalid optical solids gets the `run_project` refusal record. The mode is
