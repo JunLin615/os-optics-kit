@@ -24,13 +24,15 @@ What it provides:
   OUT_OF_MODEL, and exits 3 whatever its class (``requirement_exit_code``), as under the Engine's ``requirements`` exit
   contract;
 * ``freshness`` delegates to the Engine's CURRENT / HISTORICAL / UNDETERMINED decision with its reasons;
-* sha256 / JSON / CSV writers (LF line endings) and bounded-output helpers.
+* sha256 / JSON / CSV writers (LF line endings), the kit's one atomic text writer (``write_text_atomic``) and
+  bounded-output helpers.
 
 The Engine is imported only inside the functions that need it, so ``--help`` of every tool works without it.
 """
 
 from __future__ import annotations
 
+import contextlib
 import csv
 from decimal import Decimal
 import hashlib
@@ -42,6 +44,7 @@ from pathlib import Path
 import platform
 import sys
 import time
+import uuid
 
 from .result_summary import ArgumentParser  # noqa: F401 - the tools' parser (usage errors exit 4)
 from .result_summary import EXIT_CODES, ERROR_EXIT, error_document, exit_status, json_cli_stdout, summarize_results
@@ -232,15 +235,43 @@ def write_json(path, document):
     return path
 
 
+#: Attempts of the final move and the pause between them: on Windows ``os.replace`` fails with PermissionError while
+#: another process (a viewer, a scanner, an editor) holds the target open for a moment.
+REPLACE_ATTEMPTS, REPLACE_PAUSE_S = 20, 0.05
+
+
 def write_text_atomic(path, text):
-    """Write ``text`` (LF) to a temporary file next to ``path`` and move it into place."""
+    """Write ``text`` (UTF-8, LF) to a uniquely named temporary file next to ``path`` and move it into place.
+
+    The temporary name carries the process id and a random part, so concurrent writers (threads or processes) never
+    share one, and a reader sees the old file or the new one, never half a file. A move refused with PermissionError
+    is tried up to ``REPLACE_ATTEMPTS`` times, ``REPLACE_PAUSE_S`` apart (about 1 s in all). Whatever fails (the
+    write, the last move or an interruption), the temporary file is removed and the error is raised. Returns
+    ``path``."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
-    os.replace(tmp, path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        for attempt in range(REPLACE_ATTEMPTS):
+            try:
+                os.replace(tmp, path)
+                return path
+            except PermissionError:
+                if attempt == REPLACE_ATTEMPTS - 1:
+                    raise
+                time.sleep(REPLACE_PAUSE_S)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        raise
     return path
+
+
+def write_json_atomic(path, document):
+    """``write_text_atomic`` of ``json_text(document)``."""
+    return write_text_atomic(path, json_text(document))
 
 
 def read_json(path):
