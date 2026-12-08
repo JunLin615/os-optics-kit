@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -643,6 +644,330 @@ def test_new_sources_are_validated_when_the_problem_is_built():
                          ray_loss="ignore")
 
 
+# --------------------------------------------------------------------------------------------- workers (#131)
+
+def _normalized(out):
+    """history.jsonl and result.json of a run without what depends on the worker count: the seconds of each
+    evaluation, the timing counts and the count keys that describe the workers."""
+    lines = [{k: v for k, v in line.items() if k != "seconds"} for line in _history(out)]
+    result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    for key in ("seconds", "workers", "parallel_seconds", "pool"):
+        result["counts"].pop(key)
+    for part in (result["verification"] or {}).values():
+        if isinstance(part, dict):
+            part.pop("seconds", None)
+    return lines, result
+
+
+@pytest.fixture
+def named(monkeypatch):
+    """``optimize.run`` on fakes worker processes can import by name (``fake`` uses a closure as session factory)."""
+    monkeypatch.setattr(optimize, "_base_identity", lambda document: {"project_hash": "h", "engine_input_hash": "i",
+                                                                      "catalog_version": None})
+
+    def run(spec, out, *, session_factory=QuadraticSession, **kw):
+        return optimize.run(spec, out, session_factory=session_factory, adapter_options={"edit": _set}, **kw)
+
+    return run
+
+
+def _enough_cpus(monkeypatch, workers):
+    """Machines with fewer logical CPUs than ``workers`` refuse them (BUDGET_INVALID); the fakes need no CPU."""
+    from os_optics_kit.study import resources
+
+    real = resources.cpu_count()
+    monkeypatch.setattr(resources, "cpu_count", lambda: max(real, workers))
+
+
+def _pool_processes(monkeypatch):
+    """Keep every ProbePool a run starts, to check its processes afterwards."""
+    from os_optics_kit.study import probe_pool
+
+    pools, start = [], probe_pool.ProbePool.start
+
+    def keep(self):
+        pools.append(self)
+        return start(self)
+
+    monkeypatch.setattr(probe_pool.ProbePool, "start", keep)
+    return pools
+
+
+def _no_process_left(pools):
+    import multiprocessing
+
+    for pool in pools:
+        for worker in [*pool.slots, *pool._pool]:
+            if worker is not None:
+                assert not worker.process.is_alive() and worker.process.exitcode is not None
+    assert multiprocessing.active_children() == []
+
+
+@scipy_needed
+@pytest.mark.parametrize("method, workers, given", [("trf", 4, "argument"), ("slsqp", 3, "spec")])
+def test_workers_do_not_change_history_or_result(named, tmp_path, monkeypatch, method, workers, given):
+    """--workers 1 and N give the same history.jsonl and result.json except seconds and the timing counts; N is how
+    the search ran, so spec.json and ``settings`` do not record it."""
+    _enough_cpus(monkeypatch, workers)
+    pools = _pool_processes(monkeypatch)
+    spec = _spec(constraints=[{"name": "a_floor", "source": {"target": "a"}, "minimum": 1.5}],
+                 verify={"ops": [{"op": "set_x", "name": "b", "value": -2.5}]})
+    spec["variables"][0]["nominal"] = 2.0  # a feasible start: both methods have a best Project
+    serial = named(spec, tmp_path / "serial", method=method)
+    if given == "spec":
+        spec["solver"]["workers"] = workers
+        parallel = named(spec, tmp_path / "parallel", method=method)
+    else:
+        parallel = named(spec, tmp_path / "parallel", method=method, workers=workers)
+    assert _normalized(tmp_path / "serial") == _normalized(tmp_path / "parallel")
+    for name in ("spec.json", "best-project.json"):
+        assert (tmp_path / "serial" / name).read_bytes() == (tmp_path / "parallel" / name).read_bytes()
+    assert "workers" not in parallel["settings"] and "workers" not in json.loads(
+        (tmp_path / "parallel" / "spec.json").read_text(encoding="utf-8"))["solver"]
+    assert serial["counts"]["workers"] == 1 and serial["counts"]["pool"] is None
+    assert serial["counts"]["parallel_seconds"] == 0.0
+    counts = parallel["counts"]
+    assert counts["workers"] == workers and counts["parallel_seconds"] > 0
+    pool = counts["pool"]
+    assert pool["workers"] == min(workers, 4)  # at most one worker per probe of a Jacobian: 2 x 2 variables
+    assert sum(b["probes"] for b in pool["batches"]) == counts["by_role"]["jacobian"]
+    assert pool["fallbacks"] == 0 and pool["respawns"] == 0 and isinstance(pool["start_seconds"], float)
+    assert all(isinstance(d["init_s"], float) and isinstance(d["first_evaluation_s"], float)
+               for d in pool["workers_detail"])
+    assert parallel["verification"]["reproduction"]["status"] == "REPRODUCED"
+    _no_process_left(pools)
+
+
+@scipy_needed
+@pytest.mark.parametrize("budget", [3, 7])
+def test_budget_exhausted_mid_jacobian_stops_at_the_same_index(named, tmp_path, monkeypatch, budget):
+    """2 variables, 4 probes per Jacobian: both budgets end inside a Jacobian, at the same evaluation for every N."""
+    _enough_cpus(monkeypatch, 3)
+    runs = {workers: named(_spec(), tmp_path / f"w{workers}", max_evaluations=budget, workers=workers)
+            for workers in (1, 2, 3)}
+    reference = _normalized(tmp_path / "w1")
+    assert reference[0][-1]["role"] == "jacobian" and runs[1]["counts"]["by_role"]["jacobian"] % 4 != 0
+    for workers, result in runs.items():
+        assert result["termination"]["reason"] == "BUDGET_EXHAUSTED" and result["counts"]["evaluations"] == budget
+        assert [line["index"] for line in _history(tmp_path / f"w{workers}")] == list(range(budget))
+        assert _normalized(tmp_path / f"w{workers}") == reference
+
+
+class _InProcess:
+    """An executor that evaluates here, and logs the positions it was given."""
+
+    def __init__(self, adapter):
+        self.adapter, self.positions = adapter, []
+
+    def map(self, probes):
+        self.positions.append([p for p, _ in probes])
+        return [(self.adapter.evaluate(list(x)), 0.0) for _, x in probes]
+
+
+def test_prefetch_counts_hits_and_stops_at_the_budget_like_serial():
+    problem = optimize.load_spec(_spec(), edit=_set)["problem"]
+    calls = [([0.0, 0.0], "start"), "prefetch", ([0.1, 0.0], "jacobian"), ([0.0, 0.0], "jacobian"),
+             ([0.1, 0.0], "jacobian"), ([0.0, 0.1], "jacobian"), ([0.0, 0.0], "jacobian"), ([0.2, 0.0], "step"),
+             "prefetch", ([0.3, 0.0], "jacobian"), ([0.2, 0.0], "jacobian"), ([0.2, 0.1], "jacobian"),
+             ([0.2, 0.0], "jacobian")]
+    batches = [[c[0] for c in calls[2:7]], [c[0] for c in calls[9:13]]]
+
+    def play(executor_of, budget):
+        session = QuadraticSession()
+        adapter = ea.Adapter(problem, session=session, edit=_set)
+        executor = executor_of(adapter)
+        evaluator = solvers.Evaluator(adapter, budget, executor=executor)
+        batch = iter(batches)
+        stopped = None
+        try:
+            for call in calls:
+                if call == "prefetch":
+                    evaluator.prefetch(next(batch), "jacobian")
+                else:
+                    evaluator(*call)
+        except solvers.BudgetExhausted:
+            stopped = len(evaluator.records)
+        return ([(r.index, r.role, r.x, r.result.as_dict()) for r in evaluator.records], evaluator.cache_hits,
+                stopped, executor)
+
+    for budget in (100, 6, 4, 1):
+        serial = play(lambda adapter: None, budget)
+        parallel = play(_InProcess, budget)
+        assert parallel[:3] == serial[:3]
+    assert play(_InProcess, 100)[3].positions == [[0, 3], [0, 2]]  # cached and repeated probes are not sent
+    assert play(_InProcess, 4)[3].positions == [[0, 3]]  # the second batch does not fit: nothing is sent
+    assert serial[2] == 1  # budget 1: the start, then the first probe stops
+
+
+def test_probe_positions_are_pinned_to_slots():
+    from os_optics_kit.study.probe_pool import slot_queues
+
+    assert slot_queues([0, 1, 2, 3, 4, 5], 4) == [[0, 4], [1, 5], [2], [3]]
+    # positions dropped as cached do not move the others: position p always goes to slot p mod W
+    assert slot_queues([1, 3, 4, 9], 3) == [[1, 3], [0, 2], []]
+
+
+def test_probe_reply_round_trip_is_exact():
+    """A worker returns ``dict(vars(CandidateResult))`` pickled: NaN, infinities, -0.0, tuples and numpy scalars in
+    readings, reasons and members arrive bit for bit, so the history and result are the ones this process writes."""
+    import pickle
+
+    import numpy as np
+
+    nan, inf = float("nan"), float("inf")
+    valid = ea.CandidateResult(
+        x={"a": -0.0, "b": 1e-300}, valid=True, residuals=[0.5, -0.0], residual_names=["objective:o", "constraint:c"],
+        objective=0.25, residual_objective=0.25, dls_compatible=True,
+        objectives=[{"name": "o", "source": {"target": "a"}, "value": np.float64(1.5), "goal": 1.0,
+                     "scaled_error": 0.5, "reading": {"members": [(1, nan), (2, -inf)], "rays": np.int64(7)}}],
+        constraints=[{"name": "c", "source": {"mtf": {"observation": "img"}}, "value": 0.6, "minimum": 0.5,
+                      "maximum": None, "margin": np.float64(0.1), "satisfied": True,
+                      "members": [{"value": inf, "line": ("SRC#0", 587.56)}]}],
+        feasible=True, evaluation={"complete": True}, identity={"result_hash": "r"}, infeasible=[],
+        ray_loss=[{"name": "o", "pupil_rays_lost": 3}])
+    invalid = ea.CandidateResult(
+        x={"a": 1.0, "b": nan}, valid=False, residuals=[1000.0, 1000.0], residual_names=["o", "c"],
+        reason={"code": "RESIDUAL_NOT_FINITE", "not_finite": ["c"], "reading": {"value": nan, "bound": -inf}})
+    for original in (valid, invalid):
+        rebuilt = ea.CandidateResult(**pickle.loads(pickle.dumps(dict(vars(original)))))
+        assert pickle.dumps(rebuilt, protocol=5) == pickle.dumps(original, protocol=5)
+        assert rebuilt.as_dict() == original.as_dict()
+        line = [optimize.history_line(solvers.EvaluationRecord(3, {"a": 1.0}, "jacobian", r, 0.1))
+                for r in (original, rebuilt)]
+        assert json.dumps(wc.json_safe(line[0])) == json.dumps(wc.json_safe(line[1]))
+
+
+class SlowSession(QuadraticSession):
+    """QuadraticSession taking 0.4 s per evaluation (worker processes import it by name)."""
+
+    def evaluate(self, document, outputs=(), targets=None):
+        import time
+
+        time.sleep(0.4)
+        return super().evaluate(document, outputs, targets)
+
+
+@scipy_needed
+def test_ctrl_c_with_workers_is_interrupted_and_leaves_no_process(named, monkeypatch, tmp_path):
+    import _thread
+    import threading
+
+    from os_optics_kit.study import probe_pool
+
+    _enough_cpus(monkeypatch, 2)
+    pools = _pool_processes(monkeypatch)
+    real_map, timers = probe_pool.ProbePool.map, []
+
+    def interrupted_map(self, probes):  # Ctrl-C arrives while the workers evaluate the first Jacobian's probes
+        timers.append(threading.Timer(0.6, _thread.interrupt_main))
+        timers[-1].start()
+        return real_map(self, probes)
+
+    monkeypatch.setattr(probe_pool.ProbePool, "map", interrupted_map)
+    out = tmp_path / "out"
+    result = named(_spec(), out, session_factory=SlowSession, workers=2)
+    for timer in timers:
+        timer.cancel()
+    assert result["status"] == "INTERRUPTED" and result["termination"]["reason"] == "INTERRUPTED"
+    assert optimize.EXIT_CODES[result["status"]] == 130 and result["verification"] is None
+    lines = _history(out)
+    assert [line["index"] for line in lines] == list(range(result["counts"]["evaluations"]))
+    assert lines[0]["role"] == "start" and len(timers) == 1
+    assert json.loads((out / "result.json").read_text(encoding="utf-8"))["status"] == "INTERRUPTED"
+    _no_process_left(pools)
+
+
+class CrashingSession(QuadraticSession):
+    """Ends its worker process abruptly on the first evaluation any worker makes (a marker file says it happened);
+    never in the calling process."""
+
+    def evaluate(self, document, outputs=(), targets=None):
+        import multiprocessing
+        import os
+
+        marker = os.environ.get("OS_OPTICS_KIT_TEST_CRASH_MARKER")
+        if marker and multiprocessing.parent_process() is not None:
+            try:
+                os.close(os.open(marker, os.O_CREAT | os.O_EXCL))
+            except FileExistsError:
+                pass
+            else:
+                os._exit(3)
+        return super().evaluate(document, outputs, targets)
+
+
+@scipy_needed
+def test_a_lost_worker_probe_is_evaluated_here_with_the_same_history(named, monkeypatch, tmp_path):
+    _enough_cpus(monkeypatch, 2)
+    pools = _pool_processes(monkeypatch)
+    monkeypatch.setenv("OS_OPTICS_KIT_TEST_CRASH_MARKER", str(tmp_path / "crashed"))
+    runs = {workers: named(_spec(), tmp_path / f"w{workers}", session_factory=CrashingSession, workers=workers)
+            for workers in (1, 2)}
+    assert (tmp_path / "crashed").exists()
+    assert _normalized(tmp_path / "w1") == _normalized(tmp_path / "w2")
+    pool = runs[2]["counts"]["pool"]
+    assert pool["fallbacks"] >= 1 and pool["respawns"] == 1 and runs[2]["status"] == "CONVERGED"
+    _no_process_left(pools)
+
+
+def test_worker_functions_go_by_name():
+    from os_optics_kit.study import probe_pool
+
+    assert probe_pool.reference(QuadraticSession, "f") == f"{QuadraticSession.__module__}:QuadraticSession"
+    assert probe_pool.reference(_set, "edit") == f"{_set.__module__}:_set" and probe_pool.reference(None, "x") is None
+    with pytest.raises(wc.WorkflowError) as refused:
+        probe_pool.reference(QuadraticSession(), "session_factory")
+    assert refused.value.code == "BAD_ARGUMENT" and refused.value.details["argument"] == "session_factory"
+
+
+@pytest.mark.parametrize("change, code", [
+    ({"workers": 10_000}, "BUDGET_INVALID"),
+    ({"workers": 2, "session_factory": lambda: QuadraticSession()}, "BAD_ARGUMENT"),
+    ({"workers": 2, "adapter_options": {"edit": lambda document, ops: _set(document, ops)}}, "BAD_ARGUMENT"),
+    ({"workers": 0}, "SPEC_INVALID"),
+    ({"workers": True}, "SPEC_INVALID"),
+])
+def test_workers_are_refused_before_anything_is_evaluated_or_written(monkeypatch, tmp_path, change, code):
+    from os_optics_kit.study import probe_pool
+
+    monkeypatch.setattr(optimize, "_base_identity", lambda document: {"project_hash": "h"})
+    monkeypatch.setattr(probe_pool.ProbePool, "start", lambda self: pytest.fail("no pool may start"))
+    session = QuadraticSession()
+    kw = {"session": session, "session_factory": QuadraticSession, "adapter_options": {"edit": _set}, **change}
+    with pytest.raises(wc.WorkflowError) as refused:
+        optimize.run(_spec(), tmp_path / "out", **kw)
+    assert refused.value.code == code
+    assert session.calls == 0 and not (tmp_path / "out").exists()
+
+
+class BrokenSession:
+    """A session that cannot start."""
+
+    def __init__(self):
+        raise RuntimeError("no licence for this session")
+
+
+@pytest.mark.parametrize("case, code", [("digest", "PROBE_POOL_MISMATCH"), ("session", "PROBE_POOL_FAILED")])
+def test_a_worker_that_cannot_build_the_run_stops_it(tmp_path, case, code):
+    """No silent fallback: a worker whose spec.json gives another problem, or whose session cannot start, refuses."""
+    from os_optics_kit.study import probe_pool
+
+    loaded = optimize.load_spec(_spec(), edit=_set)
+    wc.write_json(tmp_path / "spec.json", loaded["spec"])
+    adapter = ea.Adapter(loaded["problem"], session=QuadraticSession(), edit=_set)
+    digest = probe_pool.problem_digest(loaded["problem"])
+    assert probe_pool.problem_digest(optimize.load_spec(tmp_path / "spec.json", edit=_set)["problem"]) == digest
+    refs = {"session_factory": probe_pool.reference(BrokenSession if case == "session" else QuadraticSession, "f"),
+            "edit": probe_pool.reference(_set, "edit")}
+    with probe_pool.ProbePool(1, tmp_path / "spec.json", digest="0" * 64 if case == "digest" else digest, refs=refs,
+                              fallback=adapter.evaluate) as pool:
+        pool.start()
+        with pytest.raises(wc.WorkflowError) as refused:
+            pool.map([(0, [0.5, 0.5])])
+    assert refused.value.code == code and pool.fallbacks == 0
+    _no_process_left([pool])
+
+
 # --------------------------------------------------------------------------------------------- set_optical_model_value
 
 MODELS = {"optical_models": [{"model_id": "L", "model": {"surfaces": [
@@ -863,3 +1188,64 @@ def test_engine_narrowed_mtf_request_gives_the_full_requests_numbers():
     assert imaging_results.curves(small, line_ids=["SRC2_1#0"]) == imaging_results.curves(full, line_ids=["SRC2_1#0"])
     for name in ("geometric_spot_rms_radius", "strehl_ratio"):
         assert imaging_results.scalar(small, "SRC2_1#0", name) == imaging_results.scalar(full, "SRC2_1#0", name)
+
+
+@engine
+@pytest.mark.parametrize("method", ["trf", "slsqp"])
+def test_engine_expander_workers_equal_serial(tmp_path, method):
+    from tests.workflow_fixtures import invoke
+
+    for workers in ("1", "2"):
+        code, stdout, stderr = invoke(optimize.main, [str(EXPANDER / "optimize-expander.json"), "--out",
+                                                      str(tmp_path / workers), "--method", method, "--workers", workers])
+        assert code == 0 and stdout["status"] == "CONVERGED", stderr
+    assert _normalized(tmp_path / "1") == _normalized(tmp_path / "2")
+    assert (tmp_path / "1" / "best-project.json").read_bytes() == (tmp_path / "2" / "best-project.json").read_bytes()
+
+
+@engine
+def test_engine_aspheric_workers_equal_serial_to_a_budget_stop_inside_a_jacobian(tmp_path, monkeypatch):
+    """Five variables: the start and 7 of the first Jacobian's 10 probes, then BUDGET_EXHAUSTED, for 1 and 3 workers;
+    every reading, hash and index the same."""
+    from tests.workflow_fixtures import invoke
+
+    _enough_cpus(monkeypatch, 3)
+    spec = ROOT / "cases" / "aspheric-lens" / "studies" / "optimize-aspheric.json"
+    for workers in ("1", "3"):
+        code, stdout, stderr = invoke(optimize.main, [str(spec), "--out", str(tmp_path / workers),
+                                                      "--max-evaluations", "8", "--workers", workers])
+        assert code == 2 and stdout["termination"] == "BUDGET_EXHAUSTED", stderr
+    lines, result = _normalized(tmp_path / "3")
+    assert (lines, result) == _normalized(tmp_path / "1")
+    assert [line["role"] for line in lines] == ["start", *["jacobian"] * 7]
+    assert result["verification"]["reproduction"]["status"] == "REPRODUCED"
+
+
+@engine
+@pytest.mark.skipif(os.name != "posix" or os.environ.get("OS_OPTICS_KIT_SLOW_TESTS") != "1",
+                    reason="opt-in (OS_OPTICS_KIT_SLOW_TESTS=1), POSIX: a real SIGINT to the command's process group")
+def test_engine_cli_sigint_with_workers_exits_130_and_leaves_no_process(tmp_path):
+    import signal
+    import subprocess
+    import time
+
+    out = tmp_path / "out"
+    command = [sys.executable, "-m", "os_optics_kit", "optimize",
+               str(ROOT / "cases" / "aspheric-lens" / "studies" / "optimize-aspheric.json"), "--out", str(out),
+               "--workers", "2", "--max-evaluations", "40"]
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline and process.poll() is None:  # the start is written: the Jacobian runs next
+        if (out / "history.jsonl").is_file() and (out / "history.jsonl").read_text(encoding="utf-8").strip():
+            break
+        time.sleep(0.1)
+    time.sleep(1.0)
+    os.killpg(process.pid, signal.SIGINT)  # Ctrl-C in a terminal: the whole process group
+    stdout, stderr = process.communicate(timeout=120)
+    assert process.returncode == 130, stderr
+    assert json.loads(stdout)["status"] == "INTERRUPTED"
+    result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    assert result["status"] == "INTERRUPTED" and result["counts"]["evaluations"] == len(_history(out))
+    time.sleep(0.5)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(process.pid, 0)  # no worker of the group is left

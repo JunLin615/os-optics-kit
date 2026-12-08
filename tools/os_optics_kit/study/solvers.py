@@ -12,6 +12,13 @@ variables' bounds and returns every physical evaluation it made with the solver'
   (``cache_hits`` counts the repeats).
 * **Budget.** ``max_evaluations`` caps the physical evaluations (the start included). The evaluation that would exceed
   it is not run: the search stops with ``BUDGET_EXHAUSTED``.
+* **Parallel probes.** With an ``executor`` (``os_optics_kit.study.probe_pool.ProbePool``), the probes of one Jacobian
+  that are not cached are evaluated on worker processes before the Jacobian is formed (``Evaluator.prefetch``): as
+  many as the budget allows, recorded in probe order with the indices a serial run gives them. The Jacobian is then
+  formed by the same serial loop, which finds them cached without counting them as hits and settles repeats, the
+  budget stop and Ctrl-C as without workers. Steps and the start are evaluated in the calling process. The
+  evaluations, their order, the cache hits and the stopping point therefore do not depend on the worker count; only
+  the ``seconds`` of an evaluation do.
 * ``trf``: ``scipy.optimize.least_squares(method="trf")`` on the adapter's residual vector (objective errors, then
   constraint violations as quadratic penalties); only for a problem whose residuals are its objective
   (``aggregation: "sum_squares"``, ``dls_compatible``). An invalid candidate's residuals are the adapter's
@@ -66,11 +73,14 @@ class Settings:
     diff_step: float = 1e-3
     difference: str = "central"
     x_scale: str = "variables"
+    #: Worker processes for the finite-difference probes (1: in the calling process). How a run executes, not what it
+    #: computes: not part of ``as_dict`` (``solve`` uses the ``executor`` it is given; ``optimize.run`` builds it).
+    workers: int = 1
 
     def __post_init__(self) -> None:
         if self.method not in METHODS:
             raise SettingsError(f"method is one of {', '.join(METHODS)}")
-        for name in ("max_evaluations", "max_iterations"):
+        for name in ("max_evaluations", "max_iterations", "workers"):
             value = getattr(self, name)
             if value is None and name == "max_iterations":
                 continue
@@ -111,7 +121,8 @@ class SolveOutcome:
     """What :func:`solve` did: ``reason`` (``TERMINATIONS``), the solver's ``message`` and ``status``, its last point
     (``solver_x``, by name; ``None`` when it stopped before returning one), ``iterations`` (``trf``: Jacobian
     evaluations, one per iteration; ``slsqp``: ``nit``; ``None`` when it stopped before returning), ``solver_calls`` (function calls the solver made, cached
-    ones included), the physical ``evaluations``, ``cache_hits`` and wall ``seconds``."""
+    ones included), the physical ``evaluations``, ``cache_hits``, wall ``seconds`` and ``parallel_seconds`` (the wall
+    time spent on probe batches of the executor; 0 without one)."""
 
     method: str
     reason: str
@@ -124,6 +135,7 @@ class SolveOutcome:
     cache_hits: int = 0
     seconds: float = 0.0
     solver_record: EvaluationRecord | None = None
+    parallel_seconds: float = 0.0
 
     @property
     def converged(self) -> bool:
@@ -134,34 +146,83 @@ Recorder = Callable[[EvaluationRecord], None]
 
 
 class Evaluator:
-    """Adapter evaluations by exact candidate vector: cached, counted, recorded and capped (module docstring)."""
+    """Adapter evaluations by exact candidate vector: cached, counted, recorded and capped (module docstring).
+
+    ``executor``: evaluates candidates elsewhere for :meth:`prefetch`, an object with
+    ``map([(position, x), ...]) -> [(CandidateResult, seconds), ...]`` (replies in the order given; ``position`` is the
+    candidate's place in the prefetched list). A Ctrl-C during ``map`` raises a ``KeyboardInterrupt`` whose ``done``
+    holds the reply of each candidate given, ``None`` where none arrived. ``None``: every evaluation runs here."""
 
     def __init__(self, adapter: Any, max_evaluations: int, recorder: Recorder | None = None,
-                 clock: Callable[[], float] = time.perf_counter) -> None:
+                 clock: Callable[[], float] = time.perf_counter, executor: Any = None) -> None:
         self.adapter = adapter
         self.max_evaluations = max_evaluations
         self.recorder = recorder
         self.clock = clock
+        self.executor = executor
         self.records: list[EvaluationRecord] = []
         self.cache: dict[tuple[float, ...], EvaluationRecord] = {}
         self.cache_hits = 0
+        self.parallel_seconds = 0.0
+        self._fresh: set[tuple[float, ...]] = set()  # prefetched for the calls that follow: their first call is no hit
 
     def __call__(self, x: Sequence[float], role: str) -> Any:
         key = tuple(float(v) for v in x)
         if key in self.cache:
-            self.cache_hits += 1
+            if key in self._fresh:  # prefetched for exactly this call: a serial run evaluates it here, not a repeat
+                self._fresh.discard(key)
+            else:
+                self.cache_hits += 1
             return self.cache[key].result
         if len(self.records) >= self.max_evaluations:
             raise BudgetExhausted(f"max_evaluations {self.max_evaluations} reached")
         started = self.clock()
         result = self.adapter.evaluate(list(key))
+        self._store(key, role, result, self.clock() - started)
+        return result
+
+    def _store(self, key: tuple[float, ...], role: str, result: Any, seconds: float) -> None:
         record = EvaluationRecord(index=len(self.records), x=self.adapter.mapping(key), role=role, result=result,
-                                  seconds=self.clock() - started)
+                                  seconds=seconds)
         self.records.append(record)
         self.cache[key] = record
         if self.recorder is not None:
             self.recorder(record)
-        return result
+
+    def prefetch(self, xs: Sequence[Sequence[float]], role: str) -> None:
+        """Evaluate on the executor the candidates the next calls will ask for, given in that order: those not cached
+        and not repeated, as many as the budget allows (up to the first that does not fit). They are recorded and
+        cached in that order; the calls that follow find each of them once without counting a hit, and settle
+        repeats, the budget stop and the rest exactly as without an executor. Without an executor it does nothing."""
+        if self.executor is None:
+            return
+        self._fresh.clear()
+        todo: list[tuple[int, tuple[float, ...]]] = []
+        pending: set[tuple[float, ...]] = set()
+        for position, x in enumerate(xs):
+            key = tuple(float(v) for v in x)
+            if key in self.cache or key in pending:
+                continue
+            if len(self.records) + len(todo) >= self.max_evaluations:
+                break
+            pending.add(key)
+            todo.append((position, key))
+        if not todo:
+            return
+        started = self.clock()
+        try:
+            replies = self.executor.map([(position, list(key)) for position, key in todo])
+        except KeyboardInterrupt as stop:  # keep the evaluations that finished before the first one that did not
+            for (_, key), reply in zip(todo, getattr(stop, "done", None) or []):
+                if reply is None:
+                    break
+                self._store(key, role, *reply)
+            raise
+        finally:
+            self.parallel_seconds += self.clock() - started
+        for (_, key), (result, seconds) in zip(todo, replies):
+            self._store(key, role, result, seconds)
+            self._fresh.add(key)
 
 
 def objective_value(result: Any) -> float:
@@ -237,19 +298,25 @@ def _probes(z: Sequence[float], space: _Space, step: float, difference: str) -> 
 
 
 def _jacobian(values: Callable[[Sequence[float], str], list[float]], z: Sequence[float], space: _Space,
-              settings: Settings) -> list[list[float]]:
-    """Finite-difference Jacobian ``d values / d z`` (rows: values, columns: variables)."""
+              settings: Settings, prefetch: Callable[[list[list[float]], str], None] | None = None
+              ) -> list[list[float]]:
+    """Finite-difference Jacobian ``d values / d z`` (rows: values, columns: variables). ``prefetch`` first receives
+    the probe candidates in the order the loop asks for them (``up0, down0, up1, down1, ...``)."""
+    probes = _probes(z, space, settings.diff_step, settings.difference)
+    if prefetch is not None:
+        prefetch([space.x(v) for up, down, _ in probes for v in (up, down)], "jacobian")
     columns = []
-    for up, down, h in _probes(z, space, settings.diff_step, settings.difference):
+    for up, down, h in probes:
         plus, minus = values(up, "jacobian"), values(down, "jacobian")
         columns.append([(p - m) / h for p, m in zip(plus, minus)])
     rows = len(columns[0]) if columns else 0
     return [[columns[j][i] for j in range(len(columns))] for i in range(rows)]
 
 
-def solve(adapter: Any, settings: Settings, recorder: Recorder | None = None) -> SolveOutcome:
+def solve(adapter: Any, settings: Settings, recorder: Recorder | None = None, executor: Any = None) -> SolveOutcome:
     """Run ``settings.method`` from the adapter's nominal point (module docstring). Never raises for a candidate; a
-    budget stop, an iteration cap, a solver failure and Ctrl-C are stopping reasons of the outcome."""
+    budget stop, an iteration cap, a solver failure and Ctrl-C are stopping reasons of the outcome. ``executor``:
+    evaluates the probes of each Jacobian elsewhere (:class:`Evaluator`); ``None`` keeps every evaluation here."""
     problem = adapter.problem
     if settings.method == "trf" and problem.aggregation != "sum_squares":
         raise SettingsError("trf solves the residuals' sum of squares: it needs aggregation sum_squares "
@@ -258,7 +325,7 @@ def solve(adapter: Any, settings: Settings, recorder: Recorder | None = None) ->
         raise SettingsError("a search needs at least one variable")
     nominal = adapter.vector(adapter.nominal())
     space = _Space(nominal, adapter.scales(), adapter.bounds())
-    evaluator = Evaluator(adapter, settings.max_evaluations, recorder)
+    evaluator = Evaluator(adapter, settings.max_evaluations, recorder, executor=executor)
     started = time.perf_counter()
     z0 = [0.0] * len(nominal)
     outcome = SolveOutcome(method=settings.method, reason="SOLVER_STOPPED", message="", status=None, solver_x=None,
@@ -275,6 +342,7 @@ def solve(adapter: Any, settings: Settings, recorder: Recorder | None = None) ->
         outcome.reason, outcome.message = "INTERRUPTED", "interrupted (Ctrl-C)"
     outcome.evaluations = evaluator.records
     outcome.cache_hits = evaluator.cache_hits
+    outcome.parallel_seconds = evaluator.parallel_seconds
     outcome.seconds = time.perf_counter() - started
     return outcome
 
@@ -319,7 +387,7 @@ def _trf(evaluator: Evaluator, space: _Space, settings: Settings, outcome: Solve
         return [float(r) for r in evaluator(space.x(z), role).residuals]
 
     def jacobian(z: Sequence[float]) -> Any:
-        return np.asarray(_jacobian(residuals, z, space, settings), dtype=float)
+        return np.asarray(_jacobian(residuals, z, space, settings, evaluator.prefetch), dtype=float)
 
     res = least_squares(lambda z: np.asarray(residuals(z), dtype=float), np.zeros(len(space.start)), jac=jacobian,
                         bounds=(np.asarray(space.low), np.asarray(space.high)), method="trf",
@@ -349,12 +417,14 @@ def _slsqp(evaluator: Evaluator, space: _Space, settings: Settings, outcome: Sol
     constraints = []
     if count:
         constraints.append({"type": "ineq", "fun": lambda z: np.asarray(constraint(z), dtype=float),
-                            "jac": lambda z: np.asarray(_jacobian(constraint, z, space, settings), dtype=float)})
+                            "jac": lambda z: np.asarray(_jacobian(constraint, z, space, settings,
+                                                                  evaluator.prefetch), dtype=float)})
     options: dict[str, Any] = {"ftol": settings.ftol}
     if settings.max_iterations is not None:
         options["maxiter"] = settings.max_iterations
     res = minimize(lambda z: objective(z)[0], np.zeros(len(space.start)), method="SLSQP",
-                   jac=lambda z: np.asarray(_jacobian(objective, z, space, settings)[0], dtype=float),
+                   jac=lambda z: np.asarray(_jacobian(objective, z, space, settings, evaluator.prefetch)[0],
+                                            dtype=float),
                    bounds=Bounds(np.asarray(space.low), np.asarray(space.high)), constraints=constraints,
                    options=options)
     outcome.status, outcome.message = int(res.status), str(res.message)
