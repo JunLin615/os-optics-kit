@@ -130,13 +130,15 @@ def _build(job: dict[str, Any]) -> None:
 
 
 def evaluate_probe(job: dict[str, Any]) -> dict[str, Any]:
-    """Worker: evaluate ``job["x"]`` with the run's Adapter (built on the first probe); the result's fields, the
-    evaluation's seconds and, on the worker's first probe, its build time ``init_s``."""
+    """Worker: evaluate ``job["x"]`` with the run's Adapter (built on the first probe), leaving out the source kinds of
+    ``job["skip"]`` (a lagged probe); the result's fields, the evaluation's seconds and, on the worker's first probe,
+    its build time ``init_s``."""
     first = _STATE.get("key") != (job["spec"], job["digest"])
     if first:
         _build(job)
     started = time.perf_counter()
-    result = _STATE["adapter"].evaluate(list(job["x"]))
+    skip = tuple(job.get("skip") or ())
+    result = _STATE["adapter"].evaluate(list(job["x"]), skip=skip) if skip else _STATE["adapter"].evaluate(list(job["x"]))
     return {"fields": dict(vars(result)), "seconds": time.perf_counter() - started,
             "init_s": _STATE["init_s"] if first else None, "pid": os.getpid()}
 
@@ -146,13 +148,13 @@ class ProbePool(schedulers.ProcessScheduler):
 
     ``spec_path``: the run's ``spec.json``; ``digest``: :func:`problem_digest` of the calling process's problem;
     ``refs``: ``module:name`` (or ``None``) of ``session_factory``, ``edit`` and ``paraxial`` (:func:`reference`);
-    ``fallback``: ``x -> CandidateResult`` in the calling process (its Adapter's ``evaluate``), used for the probes of
-    a lost worker. Uses the private pool methods of ``ProcessScheduler`` (``_spawn``, ``_collect``, ``_retire``)."""
+    ``fallback``: ``(x, *, skip=()) -> CandidateResult`` in the calling process (its Adapter's ``evaluate``), used for
+    the probes of a lost worker. Uses the private pool methods of ``ProcessScheduler`` (``_spawn``, ``_collect``, ``_retire``)."""
 
     name = "probe-pool"
 
     def __init__(self, workers: int, spec_path: str | Path, *, digest: str, refs: dict[str, str | None] | None = None,
-                 fallback: Callable[[list[float]], Any], blas_threads: int = 1) -> None:
+                 fallback: Callable[..., Any], blas_threads: int = 1) -> None:
         super().__init__(workers, blas_threads=blas_threads, warm=WARM_MODULES)
         self.spec_path = str(Path(spec_path).resolve())
         self.digest = digest
@@ -219,9 +221,9 @@ class ProbePool(schedulers.ProcessScheduler):
             self.start_seconds = max(initial)
 
     # ---------------------------------------------------------------------------------------- map
-    def map(self, probes: Sequence[tuple[int, Sequence[float]]]) -> list[tuple[Any, float]]:
+    def map(self, probes: Sequence[tuple[int, Sequence[float]]], skip: Sequence[str] = ()) -> list[tuple[Any, float]]:
         """Evaluate ``[(position, x), ...]``; ``[(CandidateResult, seconds), ...]`` in the order given. The probe at
-        ``position`` runs on slot ``position mod workers``."""
+        ``position`` runs on slot ``position mod workers``. ``skip``: source kinds the probes leave out (lagged rows)."""
         from .evaluation_adapter import CandidateResult
 
         started = time.perf_counter()
@@ -233,7 +235,7 @@ class ProbePool(schedulers.ProcessScheduler):
 
         def job(i: int) -> dict[str, Any]:
             return {"spec": self.spec_path, "digest": self.digest, "refs": self.refs,
-                    "x": [float(v) for v in probes[i][1]]}
+                    "x": [float(v) for v in probes[i][1]], "skip": list(skip)}
 
         def send(slot: int) -> None:
             worker = self.slots[slot]
@@ -287,7 +289,8 @@ class ProbePool(schedulers.ProcessScheduler):
                         queues[slot] = []
             for i in sorted(local):
                 begun = time.perf_counter()
-                result = self.fallback([float(v) for v in probes[i][1]])
+                x = [float(v) for v in probes[i][1]]
+                result = self.fallback(x, skip=tuple(skip)) if skip else self.fallback(x)
                 replies[i] = (result, time.perf_counter() - begun)
                 self.fallbacks += 1
             self._note_ready()

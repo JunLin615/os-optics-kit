@@ -25,7 +25,8 @@ constraint is optional):
   active_margin     a constraint is active when |margin| <= this (default 1e-3, in constraint scales)
   solver            {method: trf | slsqp, max_evaluations (default 200), max_iterations?, tolerances: {ftol, xtol,
                     gtol}, diff_step (default 1e-3 variable scales), difference: central | forward,
-                    x_scale: variables | jac, workers (default 1; --workers overrides it)}
+                    x_scale: variables | jac, workers (default 1; --workers overrides it), lagged?: {sources:
+                    [kind, ...], refresh_every (required, >= 1)}}
   verify            {ops?, imaging?, tolerances?: {relative, absolute}}: re-evaluate the best candidate in a fresh
                     session (reproduction within the tolerances, default 1e-9 relative and 1e-12 absolute), then with
                     ``ops`` (e.g. set_compute_budget with denser pupil sampling) and ``imaging`` overrides applied
@@ -44,6 +45,15 @@ logical CPUs is refused (BUDGET_INVALID). ``workers`` is how the search runs, no
 to spec.json or ``settings``; ``counts`` records ``workers``, ``parallel_seconds`` (wall time of the probe batches) and
 ``pool`` (null with one worker; else its size, start-up, per-worker start-up, build and first-evaluation seconds,
 batches, fallbacks and respawns).
+
+Lagged rows (opt-in, solver.lagged): at a Jacobian, the sources of the listed kinds (target, mtf, paraxial, solids,
+rays) are not computed at the probes; their rows are reused from the last full Jacobian, which is the first one and
+then every refresh_every-th (``os_optics_kit.study.solvers``). The start, the steps and the solver's last point are
+evaluated in full; best, closest, feasible_count and infeasible_reasons come from full evaluations only; a convergence
+on a lagged Jacobian is confirmed on a full one before it is CONVERGED. A lagged history line has ``lagged: [kinds]``
+(its skipped values, margins and residuals null); result.json adds ``counts.lagged`` and
+``termination.last_jacobian_lagged``. Refused (SPEC_INVALID, path solver.lagged...): a kind nothing reads, under slsqp
+a kind an objective reads, under trf every residual row lagged, a missing refresh_every.
 
 DIR (new or empty, else OUTPUT_EXISTS unless --overwrite):
   spec.json          the spec as run: defaults filled in, nominals resolved, the base Project inlined (it runs again
@@ -87,7 +97,8 @@ VARIABLE_KEYS = ("name", "unit", "ops", "bounds", "nominal", "scale")
 OBJECTIVE_KEYS = ("name", "source", "goal", "scale", "weight")
 CONSTRAINT_KEYS = ("name", "source", "minimum", "maximum", "scale")
 SOLVER_KEYS = ("method", "max_evaluations", "max_iterations", "tolerances", "diff_step", "difference", "x_scale",
-               "workers")
+               "workers", "lagged")
+LAGGED_KEYS = ("sources", "refresh_every")
 TOLERANCE_KEYS = ("ftol", "xtol", "gtol")
 VERIFY_KEYS = ("ops", "imaging", "tolerances")
 DEFAULT_ACTIVE_MARGIN = 1e-3
@@ -207,12 +218,37 @@ def _items(spec: dict[str, Any], key: str, keys: tuple[str, ...], numbers: tuple
     return items
 
 
+def _lagged(value: Any) -> solvers.Lagged:
+    """``solver.lagged`` checked: ``sources`` (distinct source kinds) and ``refresh_every`` (required, >= 1)."""
+    from .study.evaluation_adapter import SOURCE_KINDS
+
+    item = _object(value, "solver.lagged", LAGGED_KEYS)
+    sources = item.get("sources")
+    if not isinstance(sources, list) or not sources or not all(isinstance(kind, str) for kind in sources):
+        raise _invalid(f"must be a non-empty list of source kinds ({', '.join(SOURCE_KINDS)})", "solver.lagged.sources")
+    unknown = [kind for kind in sources if kind not in SOURCE_KINDS]
+    if unknown:
+        raise _invalid(f"unknown source kind(s) {', '.join(unknown)}; known: {', '.join(SOURCE_KINDS)}",
+                       "solver.lagged.sources", unknown=unknown)
+    if len(set(sources)) != len(sources):
+        raise _invalid("lists a source kind twice", "solver.lagged.sources")
+    if "refresh_every" not in item:
+        raise _invalid("is required: the number of Jacobians from one full Jacobian to the next (1: every Jacobian "
+                       "full)", "solver.lagged.refresh_every")
+    every = item["refresh_every"]
+    if isinstance(every, bool) or not isinstance(every, int) or every < 1:
+        raise _invalid("must be an integer >= 1", "solver.lagged.refresh_every")
+    return solvers.Lagged(tuple(sources), every)
+
+
 def _settings(spec: dict[str, Any], method: str | None, max_evaluations: int | None,
               workers: int | None = None) -> Settings:
     solver = _object(spec.get("solver") or {}, "solver", SOLVER_KEYS)
     tolerances = _object(solver.get("tolerances") or {}, "solver.tolerances", TOLERANCE_KEYS)
     values = {k: solver[k] for k in ("method", "max_evaluations", "max_iterations", "diff_step", "difference",
                                       "x_scale", "workers") if solver.get(k) is not None}
+    if solver.get("lagged") is not None:
+        values["lagged"] = _lagged(solver["lagged"])
     values.update({k: tolerances[k] for k in TOLERANCE_KEYS if tolerances.get(k) is not None})
     if method is not None:
         values["method"] = method
@@ -304,6 +340,9 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     if settings.method == "trf" and problem.aggregation != "sum_squares":
         raise _invalid("trf solves the residuals' sum of squares (dls_compatible): use aggregation sum_squares, or "
                        "method slsqp", "solver.method", method="trf", aggregation=problem.aggregation)
+    refusal = solvers.lag_refusal(problem, settings)
+    if refusal is not None:
+        raise _invalid(refusal, "solver.lagged.sources", method=settings.method)
     verify = _verify(document, base, edit or _apply_ops)
     run_spec = {"schema": SPEC_SCHEMA, "schema_version": SCHEMA_VERSION, "description": document.get("description", ""),
                 "project": base, "configuration": None,  # the Project inlined is the configured one
@@ -378,7 +417,8 @@ def candidate_summary(record: solvers.EvaluationRecord, problem: Any, active_mar
 
 
 def history_line(record: solvers.EvaluationRecord) -> dict[str, Any]:
-    """One ``history.jsonl`` line: a physical evaluation (cached repeats are not lines)."""
+    """One ``history.jsonl`` line: a physical evaluation (cached repeats are not lines); a lagged probe's line adds
+    ``lagged`` (the source kinds it did not compute; their values, margins and residuals are null)."""
     result = record.result
     reason = result.reason or {}
     return {"index": record.index, "role": record.role, "candidate": record.x, "valid": result.valid,
@@ -393,7 +433,8 @@ def history_line(record: solvers.EvaluationRecord) -> dict[str, Any]:
             "reason": reason.get("code"), "reason_message": reason.get("message"),
             "seconds": round(record.seconds, 6), "cache_hit": False,
             "engine_input_hash": (result.identity or {}).get("engine_input_hash"),
-            "result_hash": (result.identity or {}).get("result_hash")}
+            "result_hash": (result.identity or {}).get("result_hash"),
+            **({"lagged": list(record.lagged)} if record.lagged else {})}
 
 
 def infeasible_reasons(records: list[solvers.EvaluationRecord]) -> dict[str, int]:
@@ -572,6 +613,7 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
             if pool is not None:
                 pool.close()  # before the verification, which runs here as without workers
     records = outcome.evaluations
+    full = [r for r in records if not r.lagged]  # every record without solver.lagged
     chosen = solvers.best(records)
     status = _status(outcome, chosen)
     verification, best = None, None
@@ -591,24 +633,29 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
     roles: dict[str, int] = {}
     for r in records:
         roles[r.role] = roles.get(r.role, 0) + 1
+    termination = {"reason": outcome.reason, "method": outcome.method, "solver_message": outcome.message,
+                   "solver_status": outcome.status, "solver_x": outcome.solver_x,
+                   "solver_index": outcome.solver_record.index if outcome.solver_record is not None else None}
+    if outcome.lag is not None:
+        termination["last_jacobian_lagged"] = outcome.lag["last_jacobian_lagged"]
     result = {
         "schema": RESULT_SCHEMA, "schema_version": SCHEMA_VERSION, "status": status,
         "description": loaded["spec"]["description"],
-        "termination": {"reason": outcome.reason, "method": outcome.method, "solver_message": outcome.message,
-                        "solver_status": outcome.status, "solver_x": outcome.solver_x,
-                        "solver_index": outcome.solver_record.index if outcome.solver_record is not None else None},
+        "termination": termination,
         "counts": {"evaluations": len(records), "by_role": dict(sorted(roles.items())),
                    "cache_hits": outcome.cache_hits, "iterations": outcome.iterations,
                    "solver_calls": outcome.solver_calls, "max_evaluations": settings.max_evaluations,
                    "seconds": round(outcome.seconds, 3),
                    "verification_evaluations": 0 if verification is None else verification["evaluations"],
                    "workers": settings.workers, "parallel_seconds": round(outcome.parallel_seconds, 3),
-                   "pool": None if pool is None else pool.report()},
+                   "pool": None if pool is None else pool.report(),
+                   **({} if outcome.lag is None else {"lagged": {k: v for k, v in outcome.lag.items()
+                                                                 if k not in ("log", "last_jacobian_lagged")}})},
         "variables": loaded["variables"],
         "best": best, "start": start,
         "closest": None if nearest is None else candidate_summary(nearest, problem, loaded["active_margin"]),
-        "feasible_count": sum(1 for r in records if r.result.valid and r.result.feasible is True),
-        "infeasible_reasons": infeasible_reasons(records),
+        "feasible_count": sum(1 for r in full if r.result.valid and r.result.feasible is True),
+        "infeasible_reasons": infeasible_reasons(full),
         "verification": verification,
         "settings": loaded["spec"]["solver"],
         "identity": {"engine_version": first.get("engine_version"), "engine_build_id": first.get("engine_build_id"),
