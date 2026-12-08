@@ -813,7 +813,7 @@ def test_probe_reply_round_trip_is_exact():
     readings, reasons and members arrive bit for bit, so the history and result are the ones this process writes."""
     import pickle
 
-    import numpy as np
+    np = pytest.importorskip("numpy")  # installed with os-optics; the no-engine unit jobs have none
 
     nan, inf = float("nan"), float("inf")
     valid = ea.CandidateResult(
