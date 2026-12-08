@@ -900,6 +900,8 @@ class LiveHub:
                 att.result_state = "not-current"
         if not run and att.summary is not None and att.summary.get("is_current_result"):
             return  # a pinned preview never hides a verified result
+        if summary is None and att.summary is not None:
+            return  # a session still building (a re-pinned run, a new preview) never blanks what is known
         if summary is not None and att.spots is not None and summary.get("is_current_result"):
             summary = {**summary, "spots": att.spots}
         if summary != att.summary:

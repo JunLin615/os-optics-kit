@@ -231,8 +231,9 @@
     if (a.last && /path/.test(a.last.unit || '')) a.paths = Math.max(a.paths, a.last.done || 0);
     if (d.end && !a.end) endAttempt(a, d.end, d.finished_t, d.status, how, out);
     else if (a.end && d.status) a.status = String(d.status);
-    if (d.snapshot) a.snapshot = d.snapshot;
-    else if (d.snapshot === null && a.resultState === 'none') a.snapshot = null;
+    // the server's word on the result, also when it has none (a restarted viewer still verifying, a run directory
+    // rewritten while the page was away): a result shown as current is always one this viewer verified
+    if (d.snapshot !== undefined) a.snapshot = d.snapshot || null;
     if (a.agent !== null && C.agents.indexOf(String(a.agent)) < 0) C.agents.unshift(String(a.agent));
     if (created && a.status === 'running') {
       // a start seen live; on a re-read (a reconnect), one that started within NEW_RESULT_S
@@ -289,7 +290,7 @@
       if (!a.end && m.end) endAttempt(a, m.end, m.end.finished_t, null, 'live', out);
       checkResult(a, 'live', out);
     } else if (m.kind === 'snapshot') {
-      a.snapshot = m.snapshot || a.snapshot;
+      a.snapshot = m.snapshot === undefined ? a.snapshot : m.snapshot || null;
       checkResult(a, 'live', out);
       out.push(['snapshot', a]);
     }

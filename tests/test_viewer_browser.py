@@ -1347,13 +1347,13 @@ def _live_browser_path() -> str:
 
 
 @contextlib.contextmanager
-def _live_server(channel: Path, *, lost_s: float | None = None):
-    """A real ``view --live`` server (the zoom case as its home scene) over ``channel``."""
+def _live_server(channel: Path, *, lost_s: float | None = None, port: int = 0):
+    """A real ``view --live`` server (the zoom case as its home scene) over ``channel`` (``port`` 0: a free one)."""
     project = ROOT / "cases" / "three-group-zoom" / "project.json"
     with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
         session.load_initial()
         session.start()
-        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0, live_channel=channel,
+        with LocalViewerServer(session, host="127.0.0.1", port=port, heartbeat_interval=2.0, live_channel=channel,
                                live_lost_s=lost_s) as server:
             yield server
 
@@ -2153,6 +2153,55 @@ def _age_channel_results(channel: Path, seconds: float) -> None:
         doc["started_t"] -= seconds
         doc["started_at"] = stamp(doc["started_t"])
         doc_path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_live_page_shows_as_current_only_what_the_restarted_viewer_verified(tmp_path):
+    """A page that reconnects to a restarted viewer takes that viewer's word on every result: a run directory another
+    run rewrote while no viewer ran is not current on the page (its earlier verification is not carried over), and an
+    untouched result is current again once the new viewer has verified it, without a new result flight."""
+    browser_path = _live_browser_path()
+    import socket
+
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    one = _live_project(tmp_path / "p" / "one.json", 0.001)
+    two = _live_project(tmp_path / "p" / "two.json", 0.002)
+    _live_run(channel, one, tmp_path / "run-1", case="solo", case_title="Solo")
+    _live_run(channel, two, tmp_path / "run-2", case="solo")
+    _age_channel_results(channel, 300.0)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=browser_path)
+        try:
+            with _live_server(channel, port=port) as server:
+                page, errors = _live_page(browser, server.url, flights=True)
+                _wait_atts(page, "A['solo/1'] && L.isCurrent(A['solo/1']) && A['solo/2'] && L.isCurrent(A['solo/2'])",
+                           90000)
+            page.wait_for_function("() => !window.__live.live.connected", timeout=20000)
+            # no viewer runs: an ordinary run of another Project replaces attempt 1's run directory
+            done = subprocess.run([sys.executable, "-m", "os_optics", "project", "run", str(two), "--out-dir",
+                                   str(tmp_path / "run-1")], capture_output=True, text=True, timeout=300)
+            assert done.returncode in (0, 1, 2, 3), done.stderr[-2000:]
+            with _live_server(channel, port=port) as server:
+                page.wait_for_function("() => window.__live.live.connected && !window.__live.live.resyncing",
+                                       timeout=30000)
+                atts = page.evaluate(_LIVE_ATTS_JS)["atts"]
+                assert atts["solo/1"]["current"] is False, atts
+                atts = _wait_atts(page, "A['solo/2'] && L.isCurrent(A['solo/2'])", 90000)
+                assert atts["solo/1"]["current"] is False, atts
+                import urllib.request
+
+                with urllib.request.urlopen(server.url + "api/live/state", timeout=30) as reply:
+                    state = json.loads(reply.read().decode("utf-8"))
+                kept = {a["attempt_key"]: a["result_state"] for c in state["cases"] for a in c["attempts"]}
+                assert kept == {"solo/1": "replaced", "solo/2": "verified"}, kept
+                assert not [f for f in page.evaluate("() => window.__flights") if f.startswith("R:")]
+                assert errors == [], errors
+        finally:
+            browser.close()
 
 
 def test_live_reload_keeps_tab_order_and_accents_and_does_not_replay_old_results(tmp_path):
