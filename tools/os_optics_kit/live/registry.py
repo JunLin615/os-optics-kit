@@ -11,8 +11,10 @@
     CHANNEL/designs/<case_id>/attempts/end-<n>.json        end record, written once when the attempt ends
 
 A version is one Project content (its ``document_sha256``); its parent is declared (``--parent``, ``--parent-project``,
-``--root``), taken from the ``os-optics-kit edit`` record beside the Project, or the case's current version; ancestry
-is never guessed from names, titles or times. Registration runs under the case's lock (an operating-system lock that
+``--root``), taken from the ``os-optics-kit edit`` record beside the Project (whose base file is registered as a version
+first when the case does not hold its content yet), or, without a record, the case's current version; ancestry is
+never guessed from names, titles or times, and a record whose base is gone refuses (BASE_NOT_REGISTERED) rather than
+fall back on the current version. Registration runs under the case's lock (an operating-system lock that
 ends with its process, so a killed writer never leaves it held). Attempts are claimed without the lock, by a hard
 link of a complete start document (exclusive create where the file system has no hard links).
 
@@ -46,11 +48,11 @@ from .channel import (END_SCHEMA, STREAM_SCHEMA, _read_json_file, file_identity,
 __all__ = [
     "ATTEMPT_SCHEMA", "BEAT_S", "CASE_SCHEMA", "CURRENT_SCHEMA", "LATE_S", "LOST_S", "RETENTION_S", "VERSION_SCHEMA",
     "AttemptWriter", "ChannelUnavailable", "LiveRunError", "Registration", "attempt_numbers", "attempt_status",
-    "case_dir", "case_folders", "case_list", "case_tree", "cases_with_digest", "document_digest", "legacy_attempt",
-    "legacy_attempt_numbers", "legacy_end", "legacy_stream", "legacy_stream_ids", "list_case_ids", "newest_mtime",
-    "process_namespace", "read_attempt", "read_beat", "read_case", "read_current", "read_end", "read_versions",
-    "register", "resolve_version", "result_state", "set_current", "valid_id", "valid_version_id",
-    "version_id_error",
+    "case_dir", "case_folders", "case_list", "case_tree", "cases_with_digest", "document_digest", "edit_record",
+    "legacy_attempt", "legacy_attempt_numbers", "legacy_end", "legacy_stream", "legacy_stream_ids", "list_case_ids",
+    "manifest_project_sha256", "newest_mtime", "process_namespace", "read_attempt", "read_beat", "read_case",
+    "read_current", "read_end", "read_versions", "register", "resolve_version", "result_state", "run_input_sha256",
+    "set_current", "valid_id", "valid_version_id", "version_id_error",
 ]
 
 CASE_SCHEMA = "os-optics-kit.live.case"
@@ -152,6 +154,53 @@ def document_digest(project_bytes: bytes) -> str:
     except (ValueError, TypeError):
         pass
     return hashlib.sha256(project_bytes).hexdigest()
+
+
+_ID_KEYS = ("instance_id", "observation_id", "target_id", "model_id")
+_SELECTOR_KEYS = ("ids", "instances", "groups")
+
+
+def _change_targets(ops: Any) -> list[str]:
+    """The object ids an edit names, in order of first mention: what the broadcast eases toward."""
+    found: list[str] = []
+    for op in ops if isinstance(ops, list) else []:
+        if not isinstance(op, dict):
+            continue
+        values: list[Any] = [op.get(key) for key in _ID_KEYS]
+        selector = op.get("selector")
+        if isinstance(selector, dict):
+            for key in _SELECTOR_KEYS:
+                items = selector.get(key)
+                values += items if isinstance(items, list) else [items]
+        for value in values:
+            if isinstance(value, str) and value and value not in found:
+                found.append(value)
+    return found
+
+
+def edit_record(project: str | Path, project_sha256: str) -> dict[str, Any] | None:
+    """The ``os-optics-kit edit`` record beside the Project (``NAME.changes.json``), only when it describes exactly
+    these Project bytes: ``{"file", "ops", "targets", "base_document_sha256", "base_file"}``. The last two name the
+    content the edit started from and the file it was read from (``base.file`` as the edit was given it), so the
+    registry can link the version to its parent.
+
+    Total: whatever the file holds, the answer is a record or None, never an error that would refuse the run."""
+    project = Path(project)
+    record_path = project.with_name(project.stem + ".changes.json")
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        output = record.get("output") if isinstance(record, dict) else None
+        if not isinstance(output, dict) or output.get("sha256") != project_sha256:
+            return None
+        base = record.get("base")
+        base_digest = base.get("document_sha256") if isinstance(base, dict) else None
+        base_file = base.get("file") if isinstance(base, dict) else None
+        return {"file": record_path.as_posix(), "ops": record.get("ops"),
+                "targets": _change_targets(record.get("ops")),
+                "base_document_sha256": base_digest if isinstance(base_digest, str) else None,
+                "base_file": base_file if isinstance(base_file, str) and base_file else None}
+    except Exception:  # noqa: BLE001 - a sidecar never stops a run
+        return None
 
 
 # ------------------------------------------------------------------------------------------------------- paths
@@ -397,15 +446,58 @@ def attempt_status(doc: dict[str, Any] | None, end: dict[str, Any] | None, beat:
     return {"status": "lost", "liveness": None, "lost_reason": "no-heartbeat"}
 
 
-def result_state(end: dict[str, Any] | None, run_dir: Any) -> str:
-    """"recorded" while the run directory holds the manifest the attempt wrote, "replaced" when it wrote one that
-    is no longer there, "none" when it wrote none."""
+def _sha256_file(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def manifest_project_sha256(manifest_path: Path) -> str | None:
+    """``files[role=project].sha256`` of a run's manifest: the Project the Engine says it ran, or None."""
+    manifest = _read_json_file(manifest_path)
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    for entry in files if isinstance(files, list) else []:
+        if isinstance(entry, dict) and entry.get("role") == "project" and isinstance(entry.get("sha256"), str):
+            return entry["sha256"]
+    return None
+
+
+def run_input_sha256(doc: dict[str, Any] | None, end: dict[str, Any] | None) -> str | None:
+    """The sha256 ``RUN/project.json`` must have for the attempt's result to be of its version's content, or None
+    for an attempt that states none (an earlier kit's). The Engine writes its own canonical form of the Project there
+    (equal to the input bytes only when they already are that form), so the end record's ``run_project_sha256`` is
+    the reference once ``live run`` checked it against the registered bytes (``input_binding`` "exact"); an attempt
+    without one falls back on its raw ``project_sha256``."""
+    run_sha = (end or {}).get("run_project_sha256")
+    if isinstance(run_sha, str) and (end or {}).get("input_binding") == "exact":
+        return run_sha
+    project_sha = (doc or {}).get("project_sha256")
+    return project_sha if isinstance(project_sha, str) else None
+
+
+def result_state(end: dict[str, Any] | None, run_dir: Any, doc: dict[str, Any] | None = None) -> str:
+    """What the run directory holds of the attempt's result: "recorded", "replaced", "other-input" or "none".
+
+    "none": the attempt wrote no manifest. "replaced": the run directory no longer holds the manifest it wrote.
+    "other-input": it does, but that run is not of the version's content: the end record says the Engine ran other
+    bytes (``input_binding`` "changed"), or, for an attempt this kit wrote (``doc``, a start document with
+    ``project_sha256``), ``RUN/project.json`` or the manifest's project entry is not the content ``run_input_sha256``
+    names. A legacy stream's attempt is judged by its manifest alone: its ``project_sha256`` is the raw input, which
+    the Engine's own copy need not equal. Else "recorded"."""
     manifest = (end or {}).get("run_manifest")
     if not isinstance(manifest, dict):
         return "none"
-    if isinstance(run_dir, str) and file_identity(Path(run_dir) / "manifest.json") == manifest:
-        return "recorded"
-    return "replaced"
+    if not isinstance(run_dir, str) or file_identity(Path(run_dir) / "manifest.json") != manifest:
+        return "replaced"
+    if (end or {}).get("input_binding") == "changed":
+        return "other-input"
+    if (doc or {}).get("schema") == ATTEMPT_SCHEMA and isinstance((doc or {}).get("project_sha256"), str):
+        expected = run_input_sha256(doc, end)
+        if (_sha256_file(Path(run_dir) / "project.json") != expected
+                or manifest_project_sha256(Path(run_dir) / "manifest.json") != expected):
+            return "other-input"
+    return "recorded"
 
 
 # ----------------------------------------------------------------------------------------------- writes
@@ -465,7 +557,8 @@ def _case_lock(folder: Path, wait_s: float | None = None) -> Iterator[None]:
 
 @dataclass
 class Registration:
-    """What ``register`` decided: the version this run is an attempt of, and how it got there."""
+    """What ``register`` decided: the version this run is an attempt of, and how it got there. ``registered_bases``:
+    the versions registered for the edit's base files on the way (oldest first; ``register``)."""
 
     case_id: str
     version_id: str
@@ -476,6 +569,25 @@ class Registration:
     current_moved: bool
     document_sha256: str = ""
     warnings: list[dict[str, Any]] = field(default_factory=list)
+    registered_bases: list[str] = field(default_factory=list)
+
+
+#: How many base files ``register`` registers at most for one run, following edit records back.
+BASE_DEPTH = 16
+
+
+@dataclass
+class _Base:
+    """A base file no version of the case holds, registered as a version before the run's own. Its parent: the
+    version registered for the next older base (``links_older``), else ``parent`` (an existing version, or None)."""
+
+    path: Path
+    data: bytes
+    digest: str
+    changes: dict[str, Any] | None
+    parent: str | None = None
+    basis: str = "root"
+    links_older: bool = False
 
 
 def _known(versions: dict[str, dict[str, Any]]) -> list[str]:
@@ -488,6 +600,84 @@ def _lowest_with(versions: dict[str, dict[str, Any]], digest: str | None) -> str
     return next((vid for vid, record in versions.items() if record["document_sha256"] == digest), None)
 
 
+def _verified_base(changes: dict[str, Any], digest: str) -> tuple[Path, bytes] | None:
+    """The base file an edit record names (``base_file``), when it still holds content ``digest``: as given, a
+    relative name against the working folder and then the record's own folder (the digest decides, so trying both is
+    safe). None when no such file holds that content."""
+    name = changes.get("base_file")
+    if not isinstance(name, str) or not name:
+        return None
+    given = Path(name)
+    candidates = [given] if given.is_absolute() else [given, Path(str(changes.get("file") or "")).parent / given]
+    for candidate in candidates:
+        try:
+            data = candidate.read_bytes()
+            if document_digest(data) == digest:
+                return candidate.resolve(), data
+        except (OSError, RuntimeError):
+            continue
+    return None
+
+
+def _base_chain(versions: dict[str, dict[str, Any]], found: tuple[Path, bytes], digest: str,
+                own_digest: str) -> list[_Base]:
+    """The base files to register, oldest first, starting from the verified base ``found`` of content ``digest``.
+    Each base's parent follows its own edit record: a version of the case; else a base file that still holds the
+    content (registered too, at most BASE_DEPTH in all); none ("root") without a record (or a record of a no-op
+    edit); none ("unknown") when its base is neither, or names content already on the chain (a cycle)."""
+    chain: list[_Base] = []  # newest first while it grows
+    seen = {own_digest, digest}
+    path, data = found
+    while True:
+        record = edit_record(path, hashlib.sha256(data).hexdigest())
+        node = _Base(path, data, digest, record)
+        chain.append(node)
+        older = (record or {}).get("base_document_sha256")
+        if not isinstance(older, str) or older == digest:
+            break  # no edit record (or a no-op edit): a root
+        node.parent = _lowest_with(versions, older)
+        if node.parent is not None:
+            node.basis = "edit-record"
+            break
+        nxt = _verified_base(record or {}, older) if older not in seen and len(chain) < BASE_DEPTH else None
+        if nxt is None:
+            node.basis = "unknown"  # derived from content that is not available (or a cycle, or too deep)
+            break
+        node.basis, node.links_older = "edit-record", True
+        seen.add(older)
+        (path, data), digest = nxt, older
+    chain.reverse()
+    return chain
+
+
+def _derived_parent(versions: dict[str, dict[str, Any]], current: dict[str, Any] | None,
+                    changes: dict[str, Any] | None, digest: str, case_id: str,
+                    project_path: str | Path) -> tuple[str | None, str, list[_Base]]:
+    """The parent of a new version that declares none: ``(parent, basis, bases to register first)``.
+
+    The edit record's base content (unless it is this very content: a no-op edit) when the case holds it; else its
+    base file, registered as a version first, when that file still holds the content; else BASE_NOT_REGISTERED
+    (never the current version: that would be a false ancestry). Without an edit record: the current version, else
+    none."""
+    base = (changes or {}).get("base_document_sha256")
+    if isinstance(base, str) and base != digest:
+        found_id = _lowest_with(versions, base)
+        if found_id is not None:
+            return found_id, "edit-record", []
+        verified = _verified_base(changes or {}, base)
+        if verified is None:
+            base_file = (changes or {}).get("base_file")
+            raise LiveRunError(
+                "BASE_NOT_REGISTERED",
+                f"the edit record says {Path(project_path).as_posix()} was edited from content {base} (file "
+                f"{base_file}), which is not a version of case {case_id} and {base_file} no longer holds it; declare "
+                "the parent with --parent VERSION or --parent-project FILE, or start a new root with --root",
+                case_id=case_id, base_document_sha256=base, base_file=base_file, versions=_known(versions))
+        return None, "edit-record", _base_chain(versions, verified, base, digest)
+    current_id = current["version_id"] if current and current["version_id"] in versions else None
+    return current_id, "current" if current_id is not None else "root", []
+
+
 def register(channel: str | Path, case_id: str, project_path: str | Path, project_bytes: bytes, *,
              version: str | None = None, parent: str | None = None, parent_project: str | Path | None = None,
              root: bool = False, keep_current: bool = False, title: str | None = None,
@@ -497,12 +687,14 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
     pointer (unless ``keep_current``). Idempotent: a retry of the same content registers nothing new.
 
     The parent of a new version: ``parent`` (a version id or ``vN``), the lowest-numbered version of
-    ``parent_project``'s content, None with ``root``; else the version the edit record (``changes`` with
-    ``base_document_sha256``) names in this case, else the current version, else none. ``version`` names the version
-    (it must hold this content when it exists). Refusals (``LiveRunError``: CASE_ID_INVALID, VERSION_ID_INVALID,
-    USAGE, PARENT_NOT_FOUND, PARENT_IS_SELF, VERSION_CONFLICT) change nothing; a channel that cannot be written or
-    locked raises ``ChannelUnavailable``. ``title`` replaces the case title when it differs; ``default_title`` names
-    a new case when no title is given."""
+    ``parent_project``'s content, None with ``root``; else, from the edit record (``changes`` with
+    ``base_document_sha256`` and ``base_file``), the version of its base content, or that base file registered as a
+    version first (``registered_as: "base"``, no attempt, current unchanged, its own parent by the same rule from
+    its own edit record: ``_derived_parent``); without an edit record the current version, else none. ``version``
+    names the version (it must hold this content when it exists). Refusals (``LiveRunError``: CASE_ID_INVALID,
+    VERSION_ID_INVALID, USAGE, PARENT_NOT_FOUND, PARENT_IS_SELF, VERSION_CONFLICT, BASE_NOT_REGISTERED) change
+    nothing; a channel that cannot be written or locked raises ``ChannelUnavailable``. ``title`` replaces the case
+    title when it differs; ``default_title`` names a new case when no title is given."""
     if not valid_id(case_id):
         raise LiveRunError("CASE_ID_INVALID", "--case must match [a-z0-9][a-z0-9._-]{0,63}", case_id=case_id)
     for option, value in (("--version", version), ("--parent", parent)):
@@ -511,7 +703,6 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
     if sum((parent is not None, parent_project is not None, bool(root))) > 1:
         raise LiveRunError("USAGE", "give at most one of --parent, --parent-project and --root")
     digest = document_digest(project_bytes)
-    project_sha256 = hashlib.sha256(project_bytes).hexdigest()
     parent_file = parent_digest = None
     if parent_project is not None:
         parent_file = Path(parent_project).resolve().as_posix()
@@ -530,8 +721,11 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
                             f"{parent_file}", case_id=case_id, parent_project=parent_file,
                             document_sha256=parent_digest, versions=_known(versions))
 
-    if declared and not folder.is_dir():
-        raise parent_not_found({})  # refused without creating the case
+    if not folder.is_dir():  # refused without creating the case
+        if declared:
+            raise parent_not_found({})
+        if not root:
+            _derived_parent({}, None, changes, digest, case_id, project_path)  # BASE_NOT_REGISTERED
     try:
         (folder / "versions").mkdir(parents=True, exist_ok=True)
         (folder / "attempts").mkdir(exist_ok=True)
@@ -543,10 +737,12 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
         case_doc = read_case(channel, case_id)
         current = read_current(channel, case_id)
         warnings: list[dict[str, Any]] = []
-        # 1. the declared or derived parent
+        # 1. the declared parent
         if version is not None and parent == version and version not in versions:
             raise LiveRunError("PARENT_IS_SELF", f"version {version!r} cannot be its own parent", case_id=case_id,
                                version=version)
+        parent_id: str | None = None
+        basis = "root"
         if parent is not None:
             parent_id = resolve_version(versions, parent)
             if parent_id is None:
@@ -557,15 +753,6 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
             if parent_id is None:
                 raise parent_not_found(versions)
             basis = "explicit"
-        elif root:
-            parent_id, basis = None, "root"
-        else:
-            base = (changes or {}).get("base_document_sha256")
-            parent_id = _lowest_with(versions, base if isinstance(base, str) else None)
-            basis = "edit-record"
-            if parent_id is None:
-                parent_id = current["version_id"] if current and current["version_id"] in versions else None
-                basis = "current" if parent_id is not None else "root"
         # 2. the version of this content
         existing = None
         version_id: str | None = None
@@ -582,7 +769,38 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
         else:
             version_id = _lowest_with(versions, digest)
             existing = versions.get(version_id) if version_id is not None else None
+        # 3. the derived parent of a new version (a retry of an existing one needs none)
+        bases: list[_Base] = []
+        if existing is None and not declared and not root:
+            parent_id, basis, bases = _derived_parent(versions, current, changes, digest, case_id, project_path)
         stamp_at, stamp_t = _stamp(now)
+        numbers = [record["number"] for record in versions.values()]
+        numbers += [int(m.group(1)) for m in map(_NUMBERED.fullmatch, taken) if m]
+        next_number = max(numbers, default=0) + 1
+
+        def allocate(explicit: str | None = None) -> tuple[str, int]:
+            nonlocal next_number
+            number = next_number
+            if explicit is None:
+                while f"v{number}" in taken or (version is not None and f"v{number}" == version):
+                    number += 1
+            next_number = number + 1
+            allocated = explicit or f"v{number}"
+            taken.add(allocated)
+            return allocated, number
+
+        planned: list[tuple[_Base, str, int, str | None]] = []  # base, its id, number, parent
+        for base in bases:
+            base_id, base_number = allocate()
+            planned.append((base, base_id, base_number,
+                            planned[-1][1] if base.links_older and planned else base.parent))
+        if planned:
+            parent_id = planned[-1][1]
+            warnings.append({"code": "BASE_REGISTERED", "message": (
+                f"the edit's base content was not a version of case {case_id!r}: registered "
+                f"{', '.join(item[1] for item in planned)} from the base file(s) the edit records name"),
+                "case_id": case_id, "registered_bases": [item[1] for item in planned],
+                "base_files": [item[0].path.as_posix() for item in planned]})
         if existing is not None:
             if (declared or root) and existing.get("parent") != parent_id:
                 warnings.append({"code": "PARENT_MISMATCH", "message": (
@@ -593,16 +811,20 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
             registration = Registration(case_id, existing["version_id"], existing["number"], existing.get("parent"),
                                         existing.get("parent_basis") or "root", False, False, digest, warnings)
         else:
-            numbers = [record["number"] for record in versions.values()]
-            numbers += [int(m.group(1)) for m in map(_NUMBERED.fullmatch, taken) if m]
-            number = max(numbers, default=0) + 1
-            if version_id is None:
-                while f"v{number}" in taken:
-                    number += 1
-                version_id = f"v{number}"
-            registration = Registration(case_id, version_id, number, parent_id, basis, True, False, digest, warnings)
+            version_id, number = allocate(version_id)
+            registration = Registration(case_id, version_id, number, parent_id, basis, True, False, digest, warnings,
+                                        [item[1] for item in planned])
+
+        def write_version(vid: str, number: int, data: bytes, record: dict[str, Any]) -> None:
+            copy_name = f"{vid}.project.json"
+            _write_bytes_atomic(folder / "versions" / copy_name, data)
+            wc.write_json_atomic(folder / "versions" / f"{vid}.json", {
+                "schema": VERSION_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": case_id, "version_id": vid,
+                "number": number, **record, "project_sha256": hashlib.sha256(data).hexdigest(),
+                "project_copy": f"versions/{copy_name}", "created_at": stamp_at, "created_t": stamp_t})
+
         try:
-            # 3. the case document: created once; its title replaced only by a run that gives a different one
+            # 4. the case document: created once; its title replaced only by a run that gives a different one
             if case_doc is None:
                 wc.write_json_atomic(folder / "case.json", {
                     "schema": CASE_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": case_id,
@@ -610,18 +832,18 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
                     "created_by": agent})
             elif title is not None and title != case_doc.get("title"):
                 wc.write_json_atomic(folder / "case.json", {**case_doc, "title": title})
-            # 4. a new version: its Project copy first, then the record that makes it exist
+            # 5. new versions, oldest first: each its Project copy first, then the record that makes it exist
+            for base, base_id, base_number, base_parent in planned:
+                write_version(base_id, base_number, base.data, {
+                    "parent": base_parent, "parent_basis": base.basis, "document_sha256": base.digest,
+                    "project": base.path.as_posix(), "label": None, "agent": agent, "changes": base.changes,
+                    "registered_as": "base"})
             if registration.created:
-                copy_name = f"{version_id}.project.json"
-                _write_bytes_atomic(folder / "versions" / copy_name, project_bytes)
-                wc.write_json_atomic(folder / "versions" / f"{version_id}.json", {
-                    "schema": VERSION_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": case_id,
-                    "version_id": version_id, "number": registration.number, "parent": parent_id,
-                    "parent_basis": basis, "document_sha256": digest, "project_sha256": project_sha256,
-                    "project": Path(project_path).resolve().as_posix(), "project_copy": f"versions/{copy_name}",
-                    "label": label, "agent": agent, "created_at": stamp_at, "created_t": stamp_t,
+                write_version(registration.version_id, registration.number, project_bytes, {
+                    "parent": parent_id, "parent_basis": basis, "document_sha256": digest,
+                    "project": Path(project_path).resolve().as_posix(), "label": label, "agent": agent,
                     "changes": changes})
-            # 5. the current pointer follows the run unless asked to stay
+            # 6. the current pointer follows the run unless asked to stay (a base never moves it)
             if not keep_current and (current is None or current.get("version_id") != registration.version_id):
                 _write_current(folder, case_id, registration.version_id, agent, "run", stamp_at, stamp_t)
                 registration.current_moved = True
@@ -762,9 +984,12 @@ class AttemptWriter:
             return False
 
     def end(self, *, exit_code: int, run_dir: str, execution_outcome: str | None,
-            run_manifest: dict[str, Any] | None = None) -> None:
+            run_manifest: dict[str, Any] | None = None, run_project_sha256: str | None = None,
+            input_binding: str | None = None) -> None:
         """Record the attempt's end. ``run_manifest`` is the identity of the run's manifest when this attempt wrote
-        one (None when it left the run directory as it was): only that manifest is this attempt's result."""
+        one (None when it left the run directory as it was): only that manifest is this attempt's result.
+        ``run_project_sha256``: the sha256 of the ``project.json`` that run holds; ``input_binding``: "exact" when it
+        is the Engine's form of the registered bytes, "changed" when not (both None without a new manifest)."""
         if self._handle is not None:
             with contextlib.suppress(OSError):
                 self._handle.close()
@@ -775,7 +1000,8 @@ class AttemptWriter:
         doc = {"schema": END_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": self.case_id,
                "version_id": self.version_id, "attempt": self.attempt, "exit_code": exit_code, "finished_at": at,
                "finished_t": t, "run_dir": run_dir, "execution_outcome": execution_outcome,
-               "run_manifest": run_manifest, "events": self.events}
+               "run_manifest": run_manifest, "run_project_sha256": run_project_sha256,
+               "input_binding": input_binding, "events": self.events}
         try:
             wc.write_json_atomic(self.folder / f"end-{self.attempt}.json", doc)
         except (OSError, ValueError) as exc:
@@ -799,7 +1025,7 @@ def _attempt_entry(case_key: str, n: int, doc: dict[str, Any] | None, end: dict[
             "finished_t": finished_t if finished_t is not None else _iso_t(end_doc.get("finished_at")),
             "beat_t": _number((beat or {}).get("t")), "exit_code": end_doc.get("exit_code"),
             "execution_outcome": end_doc.get("execution_outcome"), "run_dir": run_dir,
-            "run_manifest": end_doc.get("run_manifest"), "result": result_state(end, run_dir)}
+            "run_manifest": end_doc.get("run_manifest"), "result": result_state(end, run_dir, doc)}
 
 
 def _mark_superseded(entries: list[dict[str, Any]]) -> None:
@@ -917,7 +1143,10 @@ def case_tree(channel: str | Path, case_key: str, now: float | None = None) -> d
         version_id, prefix, last, depth = stack.pop()
         row = rows[version_id]
         text = version_id + (f" {row['label']}" if row.get("label") else "")
-        text += " · root" if row.get("parent") is None else f" · {row.get('parent_basis')}"
+        basis = row.get("parent_basis")
+        text += f" · {basis}" if row.get("parent") is not None or basis == "unknown" else " · root"
+        if row.get("registered_as") == "base":
+            text += " · base"
         if row["attempts"]:
             text += " · " + ", ".join(_brief(entry) for entry in row["attempts"])
         if version_id == current_id:
@@ -986,7 +1215,7 @@ def case_list(channel: str | Path, now: float | None = None) -> dict[str, Any]:
                       "running": sum(entry["status"] == "running" for entry in entries), "agents": _agents(entries),
                       "latest": None if latest is None else {
                           key: latest[key] for key in ("attempt", "version_id", "status", "started_at",
-                                                       "finished_at")}})
+                                                       "finished_at", "result")}})
     found.sort(key=lambda item: (item["created_t"] if item["created_t"] is not None else float("inf"),
                                  item["case_key"]))
     return {"channel": Path(channel).as_posix(), "cases": found}
