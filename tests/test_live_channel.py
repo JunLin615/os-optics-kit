@@ -501,12 +501,21 @@ class LiveRunTests(unittest.TestCase):
                  "run", str(project), "--out-dir", str(tmp / "run"), "--channel", str(channel), "--case", "s"],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self._env(tmp, "wait"))
             events = channel / "designs" / "s" / "attempts" / "events-1.jsonl"
-            deadline = time.monotonic() + 30
-            while not (events.is_file() and events.read_text(encoding="utf-8").count("\n") >= 2):
-                self.assertLess(time.monotonic(), deadline, "the run never reached its wait")
-                time.sleep(0.05)
-            proc.send_signal(signum)
-            out, _err = proc.communicate(timeout=30)
+            try:
+                deadline = time.monotonic() + 30
+                while not (events.is_file() and events.read_text(encoding="utf-8").count("\n") >= 2):
+                    self.assertLess(time.monotonic(), deadline, "the run never reached its wait")
+                    time.sleep(0.05)
+                proc.send_signal(signum)
+                out, _err = proc.communicate(timeout=30)
+            finally:
+                if proc.poll() is None:  # a failed wait: stop the run (and its Engine) as Ctrl-C would
+                    proc.send_signal(signal.SIGINT)
+                    try:
+                        proc.communicate(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.communicate()
             end = _read(channel / "designs" / "s" / "attempts" / "end-1.json")
             return proc, out, end
 

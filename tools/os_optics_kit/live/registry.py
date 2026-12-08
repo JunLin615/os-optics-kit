@@ -316,7 +316,8 @@ def legacy_attempt(channel: str | Path, stream_id: str, n: int, stream: dict[str
 # ---------------------------------------------------------------------------------------------- liveness
 
 def attempt_status(doc: dict[str, Any] | None, end: dict[str, Any] | None, beat: dict[str, Any] | None, *,
-                   now: float, host: str | None = None) -> dict[str, Any]:
+                   now: float, host: str | None = None, late_s: float | None = None,
+                   lost_s: float | None = None) -> dict[str, Any]:
     """``{"status", "liveness", "lost_reason"}`` of one attempt.
 
     Ended: exit 130 "cancelled", 0-3 "finished", else "failed". Not ended, written by this kit: "lost"
@@ -324,7 +325,10 @@ def attempt_status(doc: dict[str, Any] | None, end: dict[str, Any] | None, beat:
     start before the first): "running" "alive" ("starting" before any beat) up to LATE_S, "running" "late" up to
     LOST_S, then "lost" ("no-heartbeat"). Not ended, written by an earlier kit (no heartbeat): "running"
     "unverified" while its Engine process lives, else "lost". Callers re-read the end record before they publish
-    "lost": an end written between the two reads wins."""
+    "lost": an end written between the two reads wins. ``late_s``/``lost_s`` replace LATE_S/LOST_S (the viewer's
+    test knob)."""
+    late_s = LATE_S if late_s is None else late_s
+    lost_s = LOST_S if lost_s is None else lost_s
     if isinstance(end, dict):
         code = end.get("exit_code")
         status = ("cancelled" if code == 130 else
@@ -333,8 +337,7 @@ def attempt_status(doc: dict[str, Any] | None, end: dict[str, Any] | None, beat:
         return {"status": status, "liveness": None, "lost_reason": None}
     doc = doc if isinstance(doc, dict) else {}
     host = socket.gethostname() if host is None else host
-    legacy = doc.get("schema") == STREAM_SCHEMA or (doc and "wrapper_pid" not in doc and beat is None)
-    if legacy:
+    if doc and doc.get("schema") != ATTEMPT_SCHEMA and beat is None:  # an earlier kit's attempt
         alive, _token = process_state(doc.get("pid"))
         return ({"status": "running", "liveness": "unverified", "lost_reason": None} if alive
                 else {"status": "lost", "liveness": None, "lost_reason": "process-gone"})
@@ -346,9 +349,9 @@ def attempt_status(doc: dict[str, Any] | None, end: dict[str, Any] | None, beat:
     beat_t = _number((beat or {}).get("t"))
     since = beat_t if beat_t is not None else _number(doc.get("started_t"))
     age = now - since if since is not None else float("inf")
-    if age <= LATE_S:
+    if age <= late_s:
         return {"status": "running", "liveness": "alive" if beat_t is not None else "starting", "lost_reason": None}
-    if age <= LOST_S:
+    if age <= lost_s:
         return {"status": "running", "liveness": "late", "lost_reason": None}
     return {"status": "lost", "liveness": None, "lost_reason": "no-heartbeat"}
 
@@ -525,6 +528,7 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
                 basis = "current" if parent_id is not None else "root"
         # 2. the version of this content
         existing = None
+        version_id: str | None = None
         if version is not None:
             existing = versions.get(version)
             if existing is not None and existing["document_sha256"] != digest:
@@ -738,8 +742,8 @@ class AttemptWriter:
 # --------------------------------------------------------------------------------------- the CLI documents
 
 def _attempt_entry(case_key: str, n: int, doc: dict[str, Any] | None, end: dict[str, Any] | None,
-                   beat: dict[str, Any] | None, *, now: float, host: str) -> dict[str, Any]:
-    status = attempt_status(doc, end, beat, now=now, host=host)
+                   beat: dict[str, Any] | None, *, now: float, host: str, **limits: Any) -> dict[str, Any]:
+    status = attempt_status(doc, end, beat, now=now, host=host, **limits)
     doc, end_doc = doc or {}, end or {}
     run_dir = end_doc.get("run_dir") or doc.get("run_dir")
     finished_t = _number(end_doc.get("finished_t"))
@@ -766,28 +770,32 @@ def _mark_superseded(entries: list[dict[str, Any]]) -> None:
                                and latest[entry["version_id"]] > entry["attempt"])
 
 
-def case_attempts(channel: str | Path, case_key: str, *, now: float | None = None,
-                  host: str | None = None) -> list[dict[str, Any]]:
-    """Every attempt of a case (``case_id``) or legacy stream (``~<id>``) with its status, in attempt order."""
+def case_attempts(channel: str | Path, case_key: str, *, now: float | None = None, host: str | None = None,
+                  late_s: float | None = None, lost_s: float | None = None) -> list[dict[str, Any]]:
+    """Every attempt of a case (``case_id``) or legacy stream (``~<id>``) with its status (``attempt_status``,
+    re-read before "lost") and ``superseded``, in attempt order. Attempts with neither a readable start document
+    nor an end record are not there yet and left out."""
     now = time.time() if now is None else now
     host = socket.gethostname() if host is None else host
+    limits = {"late_s": late_s, "lost_s": lost_s}
     entries = []
     if case_key.startswith("~"):
         stream_id = case_key[1:]
         stream = legacy_stream(channel, stream_id)
         for n in legacy_attempt_numbers(channel, stream_id):
             end = legacy_end(channel, stream_id, n)
-            doc = legacy_attempt(channel, stream_id, n, stream, end)
-            entry = _attempt_entry(case_key, n, doc, end, None, now=now, host=host)
+            legacy_doc = legacy_attempt(channel, stream_id, n, stream, end)
+            entry = _attempt_entry(case_key, n, legacy_doc, end, None, now=now, host=host, **limits)
             if entry["status"] == "lost" and (end := legacy_end(channel, stream_id, n)) is not None:
-                entry = _attempt_entry(case_key, n, doc, end, None, now=now, host=host)
+                entry = _attempt_entry(case_key, n, legacy_doc, end, None, now=now, host=host, **limits)
             entries.append(entry)
         return entries
     for n in attempt_numbers(channel, case_key):
         doc, end = read_attempt(channel, case_key, n), read_end(channel, case_key, n)
         if doc is None and end is None:
             continue  # a claim being written, or files without their start: not there yet
-        entry = _attempt_entry(case_key, n, doc, end, read_beat(channel, case_key, n), now=now, host=host)
+        beat = read_beat(channel, case_key, n)
+        entry = _attempt_entry(case_key, n, doc, end, beat, now=now, host=host, **limits)
         if entry["status"] == "lost" and (end := read_end(channel, case_key, n)) is not None:
             entry = _attempt_entry(case_key, n, doc, end, None, now=now, host=host)  # it ended meanwhile
         entries.append(entry)
@@ -854,7 +862,7 @@ def case_tree(channel: str | Path, case_key: str, now: float | None = None) -> d
     for version_id, record in versions.items():
         if record.get("parent") in rows:
             rows[record["parent"]]["children"].append(version_id)
-    unversioned = []
+    unversioned: list[dict[str, Any]] = []
     for entry in entries:
         (rows[entry["version_id"]]["attempts"] if entry["version_id"] in rows else unversioned).append(entry)
     lines: list[str] = []
@@ -877,7 +885,7 @@ def case_tree(channel: str | Path, case_key: str, now: float | None = None) -> d
             draw(version_id, "", True, 0)
     lines += [_brief(entry) for entry in unversioned]
     current_doc = None
-    if current_id is not None:
+    if current is not None and current_id is not None:
         current_doc = {"version_id": current_id, "number": versions[current_id]["number"],
                        "set_at": current.get("set_at"), "set_t": current.get("set_t"), "by": current.get("by"),
                        "reason": current.get("reason")}
