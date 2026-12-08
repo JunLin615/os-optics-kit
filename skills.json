@@ -196,8 +196,8 @@
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/live.md",
       "pages": [],
-      "tokens": 779,
-      "sha256": "451b471d83ab32bbb8894147bc57e3c3705d8d90b779af64029bc71e5f705006"
+      "tokens": 899,
+      "sha256": "c4898cfd0f782fd3a62490a715c0db6727aa3e49886f868ab4ca31c3e913b149"
     },
     {
       "name": "measurements",
@@ -402,8 +402,8 @@
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/view.md",
       "pages": [],
-      "tokens": 801,
-      "sha256": "862c998a149ebfa8c518194031a4c2aefdb214f1977d2b1ef6617e61b2c6bd0c"
+      "tokens": 841,
+      "sha256": "d3d26a910a6f39d36da05cab0cd0623fe8d05601dd9fca27fd2cc9ed32f7c3f9"
     },
     {
       "name": "zoom",
@@ -521,8 +521,8 @@
     },
     {
       "path": "tools/live.md",
-      "sha256": "451b471d83ab32bbb8894147bc57e3c3705d8d90b779af64029bc71e5f705006",
-      "tokens": 779
+      "sha256": "c4898cfd0f782fd3a62490a715c0db6727aa3e49886f868ab4ca31c3e913b149",
+      "tokens": 899
     },
     {
       "path": "tools/measurements.md",
@@ -641,8 +641,8 @@
     },
     {
       "path": "tools/view.md",
-      "sha256": "862c998a149ebfa8c518194031a4c2aefdb214f1977d2b1ef6617e61b2c6bd0c",
-      "tokens": 801
+      "sha256": "d3d26a910a6f39d36da05cab0cd0623fe8d05601dd9fca27fd2cc9ed32f7c3f9",
+      "tokens": 841
     },
     {
       "path": "tools/zoom.md",
