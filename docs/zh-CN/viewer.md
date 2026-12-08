@@ -155,7 +155,7 @@ os-optics-kit live case show doublet --project doublet-1.json
 os-optics-kit live case current doublet v1 --project doublet-1.json
 ```
 
-每条命令输出一个 JSON 文档。通道依次取 `--channel DIR`、`--project P.json` 所在文件夹的通道、`OS_OPTICS_KIT_LIVE_CHANNEL`。
+每条命令输出一个 JSON 文档。通道依次取 `--channel DIR`、`live run` 为 `--project P.json` 所给 Project 使用的通道、`OS_OPTICS_KIT_LIVE_CHANNEL`。
 
 - `list`：通道中的每个设计，及其标题、当前版本、版本数、尝试数与正在运行的尝试数、参与的 Agent 和最近一次尝试。
 - `show CASE`：该设计的各个版本，及其父版本、子版本、编辑记录与尝试，另有一组文本行 `tree`。每次尝试给出状态（`running`、`finished`、`failed`、`cancelled` 或 `lost`）、`superseded`、运行目录与 `result`：`recorded`（运行目录中仍是该次尝试的运行）、`replaced`（现在是另一次运行）或 `none`。

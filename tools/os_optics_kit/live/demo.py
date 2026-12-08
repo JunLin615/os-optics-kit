@@ -478,19 +478,14 @@ def _identity(log: Path) -> dict[str, Any]:
 
 
 def _document_digest(project: Path) -> str | None:
-    """The content identity a version records (``document_sha256``): the canonical digest of the Project document,
-    as ``edit`` records it; None when the file cannot be read."""
-    from ..workflow_common import canonical_digest, sha256_bytes
+    """The content identity a version records (``document_sha256``, ``registry.document_digest``); None when the
+    file cannot be read."""
+    from .registry import document_digest
 
     try:
-        data = project.read_bytes()
+        return document_digest(project.read_bytes())
     except OSError:
         return None
-    try:
-        document = json.loads(data)
-    except ValueError:
-        document = None
-    return canonical_digest(document) if isinstance(document, dict) else sha256_bytes(data)
 
 
 def _registered_version(channel: Path, case_id: str, project: Path) -> str | None:

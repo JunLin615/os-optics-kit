@@ -192,8 +192,8 @@ os-optics-kit live case show doublet --project doublet-1.json
 os-optics-kit live case current doublet v1 --project doublet-1.json
 ```
 
-Each prints one JSON document. The channel is `--channel DIR`, else that of the folder of `--project P.json`, else
-`OS_OPTICS_KIT_LIVE_CHANNEL`.
+Each prints one JSON document. The channel is `--channel DIR`, else the one `live run` uses for the Project given
+with `--project P.json`, else `OS_OPTICS_KIT_LIVE_CHANNEL`.
 
 - `list`: every design case of the channel with its title, current version, counts of versions, attempts and running
   attempts, its agents and its latest attempt.
