@@ -4,8 +4,9 @@
    latest results compact). Bottom: the instrument deck: recent commands (case, verb, target), one activity lane per
    case (Engine progress records over recent time, with its commands and results marked), the interaction rate with
    its recent history, and the numbers (running attempts, ended attempts, each case's newest verified targets). Top:
-   the version tree of a case (VersionTree, a popover under its tab). Commands (a dispatched run or edit) are counted
-   apart from Engine progress records. Every item names its own case and attempt.
+   the version tree of a case (VersionTree, a popover under its tab) and the Earlier picker of the archived cases
+   (Earlier, at the end of the case strip). Commands (a dispatched run or edit) are counted apart from Engine progress
+   records. Every item names its own case and attempt.
    The rate counts events: every live interaction observed on the channel counts one, by its seat: a dispatch (a run
    or an edit starting), an Engine progress record, and a run's end (a result handed back, a failure or a stop; the
    result's snapshot is that end's payload, not another event). The big number is events per second over the last
@@ -29,6 +30,7 @@
   var EV_WIN = 10;            // the rate now: events per second over the last 10 s
   var LOG_MAX = 40;           // command rows kept (the deck shows what fits)
   var RECENT_FINISHED_S = 50; // an ended attempt stays as a row on its seat this long
+  var NEUTRAL = '#a9c3d6';    // the accent of what has no seat (an archived case's attempt)
 
   // the met fraction of a result's targets
   function score(targets) {
@@ -41,13 +43,23 @@
   }
   // a finished attempt without a current result, in the hub's words (its result_state): 'pending' while it is still
   // being verified (or its verdict is on the way), else why there is none: 'replaced' (another run is in its run
-  // directory now), 'not current' (verified and failed integrity or freshness), 'no result' (it recorded none). null
-  // for every other attempt (running, failed, cancelled, lost, or with its result current)
+  // directory now), 'not current' (verified and failed integrity or freshness), 'other input' (its run directory holds
+  // a run of other Project content than its version's), 'no result' (it recorded none). null for every other attempt
+  // (running, failed, cancelled, lost, or with its result current)
   function resultWord(a, isCurrent) {
     if (!a || a.status !== 'finished' || isCurrent(a)) return null;
     var rs = a.resultState;
-    return rs === 'replaced' ? 'replaced' : rs === 'not-current' ? 'not current' : rs === 'none' ? 'no result' : 'pending';
+    return rs === 'replaced' ? 'replaced' : rs === 'not-current' ? 'not current' : rs === 'other-input' ? 'other input'
+      : rs === 'none' ? 'no result' : 'pending';
   }
+  // what a result word means, for the titles of the dimmed places that show it
+  var RESULT_WHY = {
+    'replaced': 'another run is in its run directory now',
+    'not current': 'its run failed the integrity or freshness check',
+    'other input': 'the run directory holds a run of other Project content',
+    'no result': 'it recorded no result'
+  };
+  function resultWhy(word) { return RESULT_WHY[word] || ''; }
   function shortProject(name) {
     name = String(name || '');
     if (name.length <= 12) return name;
@@ -333,7 +345,7 @@
         R.root.className = 'run ' + stat + (sc && !sc.all ? ' unmet' : '') + (a.liveness === 'late' ? ' late' : '') +
           (stale ? ' stale' : '');
         R.root.title = self.ctx.vtag(a) + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + stat +
-          (a.liveness && stat === 'running' ? ' (' + a.liveness + ')' : '') + (stale ? ' · ' + word : '');
+          (a.liveness && stat === 'running' ? ' (' + a.liveness + ')' : '') + (stale ? ' · ' + word + ': ' + resultWhy(word) : '');
       }
       R.root.classList.toggle('air', a.id === featuredId);
       // the pip flashes with every record of this attempt
@@ -385,13 +397,16 @@
     this.feat.key = key; this.feat.mode = st.mode; this.feat.sid = st.sid;
     var f = this.featEl;
     f.innerHTML = '';
-    if (!s || !s.seat) { f.className = 'feat empty'; return; }
+    // an archived case's attempt (pinned from the Earlier picker) has no seat: its case's title, in the neutral accent
+    var C = s ? ctx.caseOf(s) : null;
+    var seat = s ? s.seat || (pinned && C ? { name: C.title, color: NEUTRAL } : null) : null;
+    if (!seat) { f.className = 'feat empty'; return; }
     f.className = 'feat ' + st.mode + (pinned ? ' hist' : '');
-    f.style.setProperty('--seat', s.seat.color);
+    f.style.setProperty('--seat', seat.color);
     var who = el('div', 'f-who');
     who.appendChild(el('i', 'seat-dot'));
     who.appendChild(el('span', 'f-seat', s.agent !== null ? String(s.agent) : 'local'));
-    who.appendChild(el('span', 'f-proj', s.seat.name));
+    who.appendChild(el('span', 'f-proj', seat.name));
     f.appendChild(who);
     var title = el('div', 'f-title');
     title.appendChild(el('span', 'f-label', (s.versionId || 'a' + s.n) + (s.label ? ' · ' + s.label : '')));
@@ -420,7 +435,9 @@
     } else if (s.status === 'failed' || s.status === 'cancelled' || s.status === 'lost') {
       row.appendChild(el('span', 'f-phase bad', s.status));
     } else if (word && word !== 'pending') {
-      row.appendChild(el('span', 'f-phase stale', word));   // why this finished attempt has no result to show
+      var why = el('span', 'f-phase stale', word);   // why this finished attempt has no result to show
+      why.title = resultWhy(word);
+      row.appendChild(why);
     }
     f.appendChild(row);
     if (sc && sc.total) {
@@ -1215,7 +1232,8 @@
       var c = self.chip(a);
       return { key: a.id, text: c.text, cls: c.cls, air: a.id === air, pin: a.id === pin,
         title: 'a' + a.n + ' · ' + (a.superseded && a.status === 'running' ? 'superseded' : a.status) +
-          (resultWord(a, ctx.isCurrent) ? ' (result ' + resultWord(a, ctx.isCurrent) + ')' : '') +
+          (resultWord(a, ctx.isCurrent) ? ' (result ' + resultWord(a, ctx.isCurrent) +
+            (resultWhy(resultWord(a, ctx.isCurrent)) ? ': ' + resultWhy(resultWord(a, ctx.isCurrent)) : '') + ')' : '') +
           (a.liveness && a.status === 'running' ? ' (' + a.liveness + ')' : '') + (a.agent !== null ? ' · ' + a.agent : '') +
           (a.label ? ' · ' + a.label : '') + (a.startedAt ? ' · ' + a.startedAt : '') };
     };
@@ -1247,7 +1265,8 @@
     if (!C) { this.close(false); return; }
     var rows = this.model(C);
     var nv = Object.keys(C.versions).length;
-    var meta = nv + (nv === 1 ? ' version' : ' versions') + (C.current ? ' · current ' + C.current : '');
+    var meta = nv + (nv === 1 ? ' version' : ' versions') + (C.current ? ' · current ' + C.current : '') +
+      (C.archived && C.order < 0 ? ' · earlier' : '');
     var key = JSON.stringify([C.title, meta, rows]);
     if (key === this.key) return;
     this.key = key;
@@ -1256,7 +1275,7 @@
     this.tree.setAttribute('aria-label', 'Versions of ' + C.title);
     this.titleEl.textContent = C.title;
     this.metaEl.textContent = meta;
-    this.el.style.setProperty('--seat', C.color || '#a9c3d6');
+    this.el.style.setProperty('--seat', C.color || NEUTRAL);
     var had = this.el.contains(document.activeElement) ? this.focusKey : null;
     var tree = this.tree, self = this;
     tree.innerHTML = '';
@@ -1397,6 +1416,166 @@
     if (handled) { e.preventDefault(); e.stopPropagation(); }
   };
 
-  window.LivePanels = { Panels: Panels, VersionTree: VersionTree, score: score, resultWord: resultWord, drawSpot: drawSpot,
-    scaleOf: scaleOf };
+  // ---------------------------------------------------------------- the Earlier picker
+  // The archived design cases (inactive for the retention window before the viewer started: no tab, no seat) behind
+  // one button at the end of the case strip, "Earlier N", shown while there is one. It opens a small dialog holding a
+  // listbox of them, most recently active first (title, agent, last activity, current version): Up/Down/Home/End move,
+  // Enter/Space (or a click) opens that case's version tree, Escape closes and returns focus to the button; a click
+  // outside, or focus leaving it, closes. A case that gets a new attempt leaves it (it gets its tab).
+  // ctx: {cases() -> [{key, title, agent, lastT (server epoch s), current}], open(case key), onOpen()}
+  function Earlier(ctx) {
+    var self = this;
+    this.ctx = ctx;
+    this.opened = false;
+    this.key = '';
+    this.focusKey = null;
+    var btn = document.getElementById('earlier');
+    if (!btn) {
+      btn = el('button', 'earlier');
+      btn.id = 'earlier';
+      var end = document.querySelector('#top .top-end');
+      if (end) end.parentNode.insertBefore(btn, end); else (document.getElementById('top') || document.body).appendChild(btn);
+    }
+    btn.type = 'button';
+    btn.hidden = true;
+    btn.setAttribute('aria-haspopup', 'dialog');
+    btn.setAttribute('aria-controls', 'earlier-list');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.title = 'Earlier design cases: inactive, kept as history';
+    this.button = btn;
+    var root = document.getElementById('earlier-list');
+    if (!root) {
+      root = el('div', 'earlier-list');
+      root.id = 'earlier-list';
+      (document.getElementById('live-app') || document.body).appendChild(root);
+    }
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-label', 'Earlier design cases');
+    root.tabIndex = -1;
+    root.hidden = true;
+    root.innerHTML = '';
+    this.el = root;
+    this.list = el('ul', 'ea-list');
+    this.list.setAttribute('role', 'listbox');
+    this.list.setAttribute('aria-label', 'Earlier design cases');
+    root.appendChild(this.list);
+    btn.addEventListener('click', function () { if (self.opened) self.close(true); else self.open(); });
+    root.addEventListener('keydown', function (e) { self.onKey(e); });
+    root.addEventListener('click', function (e) {
+      var li = e.target.closest && e.target.closest('[role=option]');
+      if (li) self.pick(li.getAttribute('data-k'));
+    });
+    root.addEventListener('focusout', function (e) {
+      var to = e.relatedTarget;
+      if (self.opened && to && !root.contains(to) && to !== btn) self.close(false);
+    });
+    document.addEventListener('pointerdown', function (e) {
+      if (!self.opened || root.contains(e.target) || btn.contains(e.target)) return;
+      self.close(false);
+    }, true);
+  }
+  Earlier.prototype.isOpen = function () { return this.opened; };
+  Earlier.prototype.contains = function (node) { return !!node && this.opened && this.el.contains(node); };
+  function when(t) {
+    if (typeof t !== 'number' || !isFinite(t) || t <= 0) return '';
+    var d = new Date(t * 1000);
+    var p2 = function (v) { return (v < 10 ? '0' : '') + v; };
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+  }
+  Earlier.prototype.items = function () {
+    return Array.prototype.slice.call(this.list.querySelectorAll('[role=option]'));
+  };
+  Earlier.prototype.open = function () {
+    if (!this.ctx.cases().length) return;
+    if (this.ctx.onOpen) this.ctx.onOpen();
+    this.opened = true;
+    this.focusKey = null;
+    this.key = '';
+    this.el.hidden = false;
+    this.render();
+    this.focus(this.items()[0] || null);
+  };
+  Earlier.prototype.close = function (returnFocus) {
+    if (!this.opened) return;
+    this.opened = false;
+    this.el.hidden = true;
+    this.button.setAttribute('aria-expanded', 'false');
+    if (returnFocus && !this.button.hidden) this.button.focus();
+  };
+  Earlier.prototype.focus = function (li) {
+    if (!li) { this.el.focus(); return; }
+    this.items().forEach(function (r) { r.tabIndex = -1; r.setAttribute('aria-selected', 'false'); });
+    li.tabIndex = 0;
+    li.setAttribute('aria-selected', 'true');
+    li.focus();
+    this.focusKey = li.getAttribute('data-k');
+  };
+  // its case's version tree (the picker closes; the tree's Escape returns focus to the button)
+  Earlier.prototype.pick = function (ck) {
+    if (!ck) return;
+    this.close(false);
+    this.ctx.open(ck);
+  };
+  Earlier.prototype.place = function () {
+    var r = this.button.getBoundingClientRect(), W = window.innerWidth;
+    var w = this.el.offsetWidth || 300;
+    this.el.style.left = Math.round(clamp(r.right - w, 8, Math.max(8, W - w - 8))) + 'px';
+    this.el.style.top = Math.round(r.bottom + 6) + 'px';
+  };
+  // the button (its count) and, while open, the list (rebuilt only when it changes; focus stays on its case)
+  Earlier.prototype.render = function () {
+    var cases = this.ctx.cases(), btn = this.button;
+    var txt = 'Earlier ' + cases.length;
+    if (btn.textContent !== txt) btn.textContent = txt;
+    btn.hidden = !cases.length;
+    btn.setAttribute('aria-expanded', this.opened ? 'true' : 'false');
+    if (!cases.length) {
+      this.close(false);
+      if (this.key) { this.key = ''; this.list.innerHTML = ''; }   // the last one left it: nothing to list
+      return;
+    }
+    if (!this.opened) return;
+    var rows = cases.map(function (c) {
+      return { key: c.key, title: c.title, meta: [c.agent || 'local', when(c.lastT), c.current ? 'current ' + c.current : 'no version']
+        .filter(Boolean).join(' · ') };
+    });
+    var key = JSON.stringify(rows);
+    if (key !== this.key) {
+      this.key = key;
+      var had = this.el.contains(document.activeElement) ? this.focusKey : null;
+      var list = this.list;
+      list.innerHTML = '';
+      rows.forEach(function (r) {
+        var li = el('li', 'ea-item');
+        li.setAttribute('role', 'option');
+        li.setAttribute('data-k', r.key);
+        li.setAttribute('aria-selected', 'false');
+        li.setAttribute('aria-label', r.title + ' · ' + r.meta);
+        li.tabIndex = -1;
+        li.appendChild(el('span', 'ea-title', r.title));
+        li.appendChild(el('span', 'ea-meta', r.meta));
+        list.appendChild(li);
+      });
+      var items = this.items();
+      var stop = (this.focusKey && list.querySelector('[data-k="' + cssq(this.focusKey) + '"]')) || items[0];
+      if (stop) stop.tabIndex = 0;
+      if (had) this.focus(stop);
+    }
+    this.place();
+  };
+  Earlier.prototype.onKey = function (e) {
+    var key = e.key;
+    if (key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.close(true); return; }
+    var items = this.items(), i = items.indexOf(document.activeElement), handled = true;
+    if (key === 'ArrowDown') this.focus(items[Math.min(i + 1, items.length - 1)] || items[0]);
+    else if (key === 'ArrowUp') this.focus(items[Math.max(i - 1, 0)] || items[0]);
+    else if (key === 'Home') this.focus(items[0]);
+    else if (key === 'End') this.focus(items[items.length - 1]);
+    else if (key === 'Enter' || key === ' ') { if (i >= 0) this.pick(items[i].getAttribute('data-k')); }
+    else handled = false;
+    if (handled) { e.preventDefault(); e.stopPropagation(); }
+  };
+
+  window.LivePanels = { Panels: Panels, VersionTree: VersionTree, Earlier: Earlier, score: score, resultWord: resultWord,
+    resultWhy: resultWhy, drawSpot: drawSpot, scaleOf: scaleOf };
 })();

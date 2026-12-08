@@ -1389,11 +1389,12 @@ class _LiveAttempt:
     """An attempt written the way ``live run`` writes one (registration, the attempt claim, heartbeats every second
     from a thread, progress records on demand), with no Engine behind it. ``wrapper_pid``: the process it names as its
     wrapper (default this one: alive); ``host``: the machine it names (another one: judged by heartbeats only);
-    ``started_ago``: how long ago it says it started; ``run_dir``: the run directory it names."""
+    ``started_ago``: how long ago it says it started; ``run_dir``: the run directory it names; ``project_sha256``: the
+    registered bytes' digest it names (as this kit's ``live run`` does; default none, as earlier kits wrote)."""
 
     def __init__(self, channel: Path, case: str, project: Path, *, beat: bool = True, wrapper_pid: int | None = None,
                  host: str | None = None, wavelengths: tuple[float, ...] = (550.0,), started_ago: float = 0.0,
-                 run_dir: Path | None = None, **options) -> None:
+                 run_dir: Path | None = None, project_sha256: str | None = None, **options) -> None:
         import socket
         from datetime import datetime, timezone
 
@@ -1411,7 +1412,7 @@ class _LiveAttempt:
             "started_at": datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "started_t": now, "pid": pid, "wrapper_pid": pid, "host": host or socket.gethostname(),
             "process_started": token, "compute_budget": None, "wavelengths_nm": list(wavelengths), "changes": None,
-            "engine_args": []})
+            "engine_args": [], **({"project_sha256": project_sha256} if project_sha256 else {})})
         assert self.n is not None, self.writer.error
         self.key = f"{case}/{self.n}"
         self.version = self.reg.version_id
@@ -2500,7 +2501,7 @@ def test_live_finished_attempts_without_a_result_say_why_and_the_case_strip_is_n
                         assert "idle" in cls and "running" not in cls, (title, tabs[title])
                     # the seat rows of the ended attempts (shown a while after their end) say why too
                     rows = page.evaluate("() => Array.from(document.querySelectorAll('#seats .run.stale')).map(r => r.title)")
-                    assert rows and all(re.search(r" · (no result|replaced|not current)$", r) for r in rows), rows
+                    assert rows and all(re.search(r" · (no result|replaced|not current): \w", r) for r in rows), rows
 
                     # the strip: a labelled group of case buttons, one current (on air), toggles beside them
                     aria = page.evaluate("""() => ({tablists: document.querySelectorAll('[role=tablist], [role=tab]').length,
@@ -2649,3 +2650,251 @@ def test_live_featured_attempt_without_a_view_asks_for_it_and_never_holds_the_st
                     browser.close()
     finally:
         beta.stop()
+
+
+# ------------------------------------------------------------------------------------------- live archived cases (Earlier)
+# the Earlier picker: its button, its list (open, options), where focus is
+_LIVE_EARLIER_JS = """() => { const b = document.getElementById('earlier'), d = document.getElementById('earlier-list'),
+    a = document.activeElement;
+  return {shown: !b.hidden, text: b.textContent, expanded: b.getAttribute('aria-expanded'), on: b.classList.contains('on'),
+          open: !d.hidden, role: d.getAttribute('role'), listbox: !!d.querySelector('[role=listbox]'),
+          options: Array.from(d.querySelectorAll('[role=option]')).map(o => [o.getAttribute('data-k'),
+            o.querySelector('.ea-title').textContent, o.querySelector('.ea-meta').textContent]),
+          focus: a ? (a.id || a.getAttribute('data-k') || a.getAttribute('data-f') || a.className) : null,
+          inPicker: d.contains(a)}; }"""
+
+
+def _archive_case(channel: Path, case: str, seconds: float) -> None:
+    """Back-dates every file of design case ``case`` (and its folders) ``seconds`` into the past: a viewer started now
+    archives it (the retention rule reads file times)."""
+    folder = channel / "designs" / case
+    t = time.time() - seconds
+    for path in sorted([*folder.rglob("*"), folder], key=lambda p: len(p.parts), reverse=True):
+        os.utime(path, (t, t))
+
+
+def test_live_archived_case_is_browsed_from_the_earlier_picker_and_never_aired_by_auto(tmp_path):
+    """A case with no file newer than the retention window before the viewer started is archived: no tab, no seat, not
+    counted by the deck, never featured by AUTO and no result flight. "Earlier 1" at the end of the case strip opens,
+    by keyboard (Enter/Space, Up/Down, Escape back to the button) and by pointer, a list of it; its entry opens its
+    version tree, whose attempt pins it as history (the stage shows it, the caption says so) without moving its current
+    version, until AUTO returns to the live case. A reload lists it again and replays nothing. A new attempt in it
+    un-archives it: it leaves the picker and gets its tab and seat."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.live.registry import RETENTION_S
+
+    channel = tmp_path / "channel"
+    olden_project = _live_project(tmp_path / "o" / "olden.json", 0.001)
+    olden = _live_run(channel, olden_project, tmp_path / "run-o", case="olden", case_title="Olden lens", agent="agent-o")
+    assert (olden["version"], olden["attempt"]) == ("v1", 1), olden
+    # its attempt started and finished, and every file of it was written, more than the window before the viewer
+    _age_channel_results(channel, RETENTION_S + 3600.0)
+    _archive_case(channel, "olden", RETENTION_S + 3600.0)
+    fresh = _LiveAttempt(channel, "fresh", _live_project(tmp_path / "f" / "fresh.json", 0.004), title="Fresh",
+                         agent="agent-f")
+    again = None
+    try:
+        with _live_server(channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page, errors = _live_page(browser, server.url + "?camera=wide", flights=True)
+                    _wait_atts(page, "A['olden/1'] && L.isCurrent(A['olden/1']) && A['fresh/1'] "
+                                     "&& A['fresh/1'].status === 'running' && L.show.caseKey === 'fresh'", 120000)
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    assert page.evaluate("() => window.__live.live.cases['olden'].archived") is True
+                    assert (st["order"], [t["title"] for t in st["tabs"]], st["seats"]) == (
+                        ["fresh"], ["Fresh"], ["Fresh"]), st
+                    assert st["nums"]["done"] == "0", st          # its ended attempt is not counted
+                    deck = page.evaluate("() => window.__live.panels.debug()")
+                    assert deck["deck"]["commands"] == 1 and "olden" not in deck["recentCases"], deck
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["shown"], ea["text"], ea["expanded"], ea["open"], ea["on"]) == (
+                        True, "Earlier 1", "false", False, False), ea
+                    assert [c["id"] for c in page.evaluate("() => window.__live.cases()")] == ["fresh"]
+                    # minutes of page time: AUTO never puts it on air
+                    seen = page.evaluate("""() => { const L = window.__live, out = [];
+                      for (let i = 0; i < 40; i++) { L.advance(5); out.push(L.show.caseKey); } return out; }""")
+                    assert set(seen) == {"fresh"}, seen
+
+                    # the keyboard: Enter opens the list on its one entry; Up/Down stay on it; Escape returns to the
+                    # button; Space opens it again
+                    page.focus("#earlier")
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => !document.getElementById('earlier-list').hidden", timeout=5000)
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["role"], ea["listbox"], ea["expanded"], ea["focus"], ea["inPicker"]) == (
+                        "dialog", True, "true", "olden", True), ea
+                    assert [(k, title) for k, title, _meta in ea["options"]] == [("olden", "Olden lens")], ea
+                    meta = ea["options"][0][2]
+                    assert re.fullmatch(r"agent-o · \d{4}-\d\d-\d\d \d\d:\d\d · current v1", meta), meta
+                    for key in ("ArrowDown", "ArrowUp", "End", "Home"):
+                        page.keyboard.press(key)
+                        assert page.evaluate(_LIVE_EARLIER_JS)["focus"] == "olden", key
+                    page.keyboard.press("d")                     # its keys only: no camera toggle from inside
+                    assert page.evaluate("() => window.__live.camera()") == "wide"
+                    page.keyboard.press("Escape")
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["open"], ea["focus"], ea["expanded"]) == (False, "earlier", "false"), ea
+                    assert page.evaluate(_LIVE_TABS_JS)["show"]["auto"] is True
+                    page.keyboard.press(" ")
+                    page.wait_for_function("() => !document.getElementById('earlier-list').hidden", timeout=5000)
+                    assert page.evaluate(_LIVE_EARLIER_JS)["focus"] == "olden"
+
+                    # Enter on it: its version tree, focus on its current version; Right reaches its attempt, Enter pins
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
+                    tree = page.evaluate(_LIVE_TREE_JS)
+                    assert page.evaluate(_LIVE_EARLIER_JS)["open"] is False
+                    assert (tree["label"], tree["inside"], tree["focus"]) == ("Version history of Olden lens", True,
+                                                                             "v:v1"), tree
+                    assert [(r["v"], r["badges"]) for r in tree["rows"]] == [("v1", ["CURRENT"])], tree
+                    assert [a for a, _text in tree["rows"][0]["atts"]] == ["olden/1"], tree
+                    page.keyboard.press("ArrowRight")
+                    assert page.evaluate(_LIVE_TREE_JS)["focus"] == "a:olden/1"
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => window.__live.show.attemptKey === 'olden/1'", timeout=10000)
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    assert (st["show"]["caseKey"], st["show"]["pinned"], st["show"]["auto"]) == (
+                        "olden", "olden/1", False), st
+                    assert st["order"] == ["fresh"] and "on" not in st["tabs"][0]["cls"].split(), st
+                    assert page.evaluate(_LIVE_EARLIER_JS)["on"] is True
+                    # Escape closes the tree and returns focus to the Earlier button; the pin stays
+                    page.keyboard.press("Escape")
+                    tree = page.evaluate(_LIVE_TREE_JS)
+                    assert tree["open"] is False and page.evaluate(_LIVE_EARLIER_JS)["focus"] == "earlier", tree
+                    # the stage shows it (its own bench and result), captioned as history; the card is its own
+                    page.wait_for_function("""() => { const L = window.__live, m = L.show.model;
+                      return !!(m && m.attemptKey === 'olden/1' && L.show.revealedFor === 'olden/1'
+                                && /Olden lens/.test(document.getElementById('tag-k').textContent)
+                                && /history/.test(document.getElementById('tag-k').textContent)); }""", timeout=60000)
+                    card = page.evaluate("""() => { const f = document.querySelector('#results .feat');
+                      return {cls: f.className, proj: (f.querySelector('.f-proj') || {}).textContent,
+                              att: (f.querySelector('.f-att') || {}).textContent}; }""")
+                    assert "hist" in card["cls"].split() and card["proj"] == "Olden lens", card
+                    assert card["att"] == "a1 · history", card
+                    held = page.evaluate("""() => { const L = window.__live, out = [];
+                      for (let i = 0; i < 20; i++) { L.advance(5); out.push(L.show.attemptKey); } return out; }""")
+                    assert set(held) == {"olden/1"}, held
+                    assert page.evaluate("() => window.__live.live.cases['olden'].current") == "v1"
+                    # AUTO: back to the live case, and never to the archived one
+                    page.click("#auto")
+                    page.wait_for_function("() => window.__live.show.caseKey === 'fresh'", timeout=10000)
+                    seen = page.evaluate("""() => { const L = window.__live, out = [];
+                      for (let i = 0; i < 40; i++) { L.advance(5); out.push(L.show.caseKey); } return out; }""")
+                    assert set(seen) == {"fresh"}, seen
+                    assert page.evaluate(_LIVE_EARLIER_JS)["on"] is False
+                    flights = page.evaluate("() => window.__flights.filter(f => /^[RB]:/.test(f))")
+                    assert flights == [], flights
+                    assert not errors, errors
+
+                    # a reload: listed again, no tab, nothing replayed; the pointer opens it and its tree
+                    page.reload(wait_until="domcontentloaded")
+                    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                    _wait_atts(page, "A['olden/1'] && L.isCurrent(A['olden/1']) && A['fresh/1']")
+                    page.evaluate("() => new Promise(r => setTimeout(r, 2500))")   # flights would start now
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    assert (st["order"], st["seats"]) == (["fresh"], ["Fresh"]), st
+                    page.click("#earlier")
+                    page.wait_for_function("() => !document.getElementById('earlier-list').hidden", timeout=5000)
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["text"], [k for k, _t, _m in ea["options"]]) == ("Earlier 1", ["olden"]), ea
+                    page.click("#earlier-list [role=option][data-k='olden']")
+                    page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
+                    assert page.evaluate(_LIVE_TREE_JS)["label"] == "Version history of Olden lens"
+                    page.mouse.click(700, 500)                     # outside: closes
+                    assert page.evaluate("() => document.getElementById('vtree').hidden") is True
+                    flights = page.evaluate("() => window.__flights.filter(f => /^[RB]:/.test(f))")
+                    assert flights == [] and not page.evaluate("() => window.__live.selector.pending.length"), flights
+
+                    # a new attempt in it: un-archived, it leaves the picker and gets its tab and seat
+                    page.click("#earlier")
+                    page.wait_for_function("() => !document.getElementById('earlier-list').hidden", timeout=5000)
+                    again = _LiveAttempt(channel, "olden", olden_project, agent="agent-o")
+                    assert again.key == "olden/2"
+                    _wait_atts(page, "A['olden/2'] && L.live.caseOrder.indexOf('olden') >= 0 && !L.live.cases['olden'].archived")
+                    st = page.evaluate(_LIVE_TABS_JS)
+                    assert (st["order"], [t["title"] for t in st["tabs"]]) == (["fresh", "olden"], ["Fresh", "Olden lens"]), st
+                    page.wait_for_function("() => document.querySelectorAll('#seats .seat').length === 2", timeout=5000)
+                    assert page.evaluate(_LIVE_TABS_JS)["seats"] == ["Fresh", "Olden lens"]
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["shown"], ea["open"], ea["options"]) == (False, False, []), ea
+                    page.evaluate("() => new Promise(r => setTimeout(r, 1500))")
+                    flights = page.evaluate("() => window.__flights.filter(f => /^[RB]:/.test(f))")
+                    assert flights == [], flights               # its old result stays in place
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        fresh.stop()
+        if again is not None:
+            again.stop()
+
+
+def test_live_attempt_whose_run_holds_other_input_says_so_and_is_never_its_result(tmp_path):
+    """A finished attempt whose run directory holds a run of other Project content than its version's (result_state
+    "other-input") has no result: its tab line, version-tree chip, seat row, featured card and caption say "other
+    input", dimmed, with a title that explains it; never a tick or a score, never current (whatever a snapshot says),
+    never the result the selector or the deck counts."""
+    browser_path = _live_browser_path()
+    import hashlib
+    import inspect
+
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.live import hub
+
+    channel = tmp_path / "channel"
+    registered = _live_project(tmp_path / "p" / "lens.json", 0.001)
+    other = _live_project(tmp_path / "q" / "other.json", 0.002)
+    run = _engine_run(other, tmp_path / "run")
+    # the version is registered with one content; the run directory it names holds the Engine's run of another
+    mixed = _LiveAttempt(channel, "mixed", registered, title="Mixed", agent="agent-m", run_dir=run,
+                         project_sha256=hashlib.sha256(registered.read_bytes()).hexdigest())
+    mixed.end(0, run_dir=run, manifest=True)
+    _age_channel_results(channel, 300.0)
+    # the hub states it once it binds results to their input (SPEC round 2 C); before that the page is given the state
+    by_state = "other-input" in inspect.getsource(hub)
+    why = "the run directory holds a run of other Project content"
+    with _live_server(channel) as server:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                page, errors = _live_page(browser, server.url + "?camera=wide")
+                if by_state:
+                    _wait_atts(page, "A['mixed/1'] && A['mixed/1'].resultState === 'other-input'", 90000)
+                else:
+                    _wait_atts(page, "A['mixed/1'] && A['mixed/1'].end && !['none', 'pending'].includes("
+                                     "A['mixed/1'].resultState)", 90000)
+                    page.evaluate("""() => { const L = window.__live; L.live.atts['mixed/1'].resultState = 'other-input';
+                      L.render(); L.tick(); }""")
+                page.evaluate("() => window.__live.hold('mixed')")
+                got = page.wait_for_function("""() => { const L = window.__live, a = L.live.atts['mixed/1'];
+                  const f = document.querySelector('#results .feat .f-phase.stale'), tag = document.getElementById('tag-v');
+                  if (!f || tag.textContent !== 'other input') return false;
+                  const t = document.querySelector('#tabs-track .tab'), row = document.querySelector('#seats .run');
+                  return {current: L.isCurrent(a), forced: L.isCurrent(Object.assign({}, a,
+                            {snapshot: {is_current_result: true, snapshot_id: 'x', targets: []}})),
+                          tabCls: t.className, act: t.querySelector('.act').textContent, st: t.querySelector('.st').textContent,
+                          tabTitle: t.title, row: [row.className, row.title], card: [f.textContent, f.title],
+                          sel: L.cases()[0], met: L.panels.debug().nums.met}; }""", timeout=20000).json_value()
+                assert (got["current"], got["forced"]) == (False, False), got
+                assert {"finished", "stale"} <= set(got["tabCls"].split()) and "pending" not in got["tabCls"], got
+                assert (got["act"], got["st"]) == ("v1 other input", ""), got
+                assert got["tabTitle"].endswith("v1 other input: " + why), got
+                assert "stale" in got["row"][0].split() and got["row"][1].endswith(" · other input: " + why), got
+                assert got["card"] == ["other input", why], got
+                assert (got["sel"]["id"], got["sel"]["atts"], got["sel"]["resultAt"]) == ("mixed", {}, None), got
+                assert got["met"] == "—", got
+                page.click("#tabs-track .tabw:first-child .vt-toggle")
+                page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
+                chip = page.evaluate("""() => { const b = document.querySelector("#vtree .vt-att[data-a='mixed/1']");
+                  return [b.textContent, b.className, b.title,
+                          document.querySelector("#vtree [data-v='v1'] .vt-score") === null]; }""")
+                assert chip[0] == "a1 other input" and "stale" in chip[1].split(), chip
+                assert "(result other input: " + why + ")" in chip[2] and chip[3] is True, chip
+                assert not errors, errors
+            finally:
+                browser.close()
