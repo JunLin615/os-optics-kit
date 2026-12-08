@@ -478,19 +478,6 @@ def end_status(end: dict[str, Any]) -> str:
 
 def attempt_liveness(doc: dict[str, Any], end: dict[str, Any] | None, beat: dict[str, Any] | None, *, now: float,
                      host: str, lost_s: float = LOST_S) -> dict[str, Any]:
-    """``registry.attempt_status`` with the hub's own ``lost_s`` in place of LOST_S (late after min(LATE_S, lost_s)).
-    Callers re-read the end record before publishing "lost"."""
-    found = attempt_status(doc, end, beat, now=now, host=host)
-    if (end is not None or lost_s == LOST_S or found["liveness"] == "unverified"
-            or found["lost_reason"] == "process-gone"):
-        return found
-    beat_t = _number((beat or {}).get("t"))
-    since = beat_t if beat_t is not None else _number(doc.get("started_t"))
-    if since is None:
-        return found
-    age = now - since
-    if age <= min(LATE_S, lost_s):
-        return {"status": "running", "liveness": "alive" if beat_t is not None else "starting", "lost_reason": None}
-    if age <= lost_s:
-        return {"status": "running", "liveness": "late", "lost_reason": None}
-    return {"status": "lost", "liveness": None, "lost_reason": "no-heartbeat"}
+    """``registry.attempt_status`` (the one liveness rule of the CLI and the viewer) with the hub's ``lost_s``: late
+    after min(LATE_S, lost_s), lost after lost_s. Callers re-read the end record before publishing "lost"."""
+    return attempt_status(doc, end, beat, now=now, host=host, late_s=min(LATE_S, lost_s), lost_s=lost_s)
