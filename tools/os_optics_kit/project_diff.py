@@ -148,15 +148,18 @@ def _list_diff(a, b, path, pointer, name, out):
             _entry(out, f"{path}[{ident}]", f"{pointer}/{index}", a[index], MISSING, "removed")
 
 
-def flatten(value, prefix: str, out: dict, *, leaf=None, elements: dict | None = None, name: str | None = None):
+def flatten(value, prefix: str, out: dict, *, leaf=None, elements: dict | None = None, name: str | None = None,
+            orders: dict | None = None):
     """``out[label] = leaf(value)`` for every leaf of ``value`` under ``prefix``, labelled as ``diff`` labels them.
 
     ``leaf(value)`` may return a replacement for a leaf array (a list holding no object), which is then kept whole
     instead of opened; ``elements`` receives ``{label: element}`` of every list element that is an object or a
-    list, so a reader can report an element present in only some documents as one entry."""
+    list, so a reader can report an element present in only some documents as one entry; ``orders`` receives
+    ``{label: [id, ...]}`` of every list matched by id, its ids in order, so a reader can report a reorder (whose
+    elements' labels are unchanged)."""
     if isinstance(value, dict) and value:
         for key in sorted(value):
-            flatten(value[key], f"{prefix}.{key}", out, leaf=leaf, elements=elements, name=key)
+            flatten(value[key], f"{prefix}.{key}", out, leaf=leaf, elements=elements, name=key, orders=orders)
         return out
     if isinstance(value, list) and value:
         reduced = leaf(value) if leaf is not None and leaf_array(value) else value
@@ -164,11 +167,13 @@ def flatten(value, prefix: str, out: dict, *, leaf=None, elements: dict | None =
             out[prefix] = reduced
             return out
         key = id_key(name, value)
+        if key is not None and orders is not None:
+            orders[prefix] = [item[key] for item in value]
         for index, item in enumerate(value):
             label = f"{prefix}[{item[key] if key else index}]"
             if elements is not None and isinstance(item, (dict, list)):
                 elements[label] = item
-            flatten(item, label, out, leaf=leaf, elements=elements)
+            flatten(item, label, out, leaf=leaf, elements=elements, orders=orders)
         return out
     out[prefix] = leaf(value) if leaf is not None else value
     return out

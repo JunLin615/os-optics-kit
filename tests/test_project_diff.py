@@ -121,9 +121,10 @@ class CompareInputTests(unittest.TestCase):
     def entries(self, *projects):
         out = []
         for index, project in enumerate(projects):
-            elements = {}
+            elements, orders = {}, {}
             out.append({"label": f"r{index}", "run_dir": f"r{index}",
-                        "inputs": cr.project_inputs(project, elements), "elements": elements})
+                        "inputs": cr.project_inputs(project, elements, orders), "elements": elements,
+                        "orders": orders})
         return out
 
     def test_a_surface_change_is_one_scalar_input(self):
@@ -142,6 +143,20 @@ class CompareInputTests(unittest.TestCase):
         self.assertEqual([(d["input"], d["values"]["r0"]) for d in differences],
                          [("model:L.model.surfaces[S1b]", "<missing>")])
         self.assertEqual(differences[0]["values"]["r1"]["radius_mm"], "80")
+
+    def test_reordered_surfaces_are_one_input(self):
+        """A reorder leaves every element's label unchanged: compare names the list, not a corrupted run."""
+        base = project_with(prescription(3))
+        edited = copy.deepcopy(base)
+        surfaces = edited["optical_models"][0]["model"]["surfaces"]
+        surfaces[0], surfaces[1] = surfaces[1], surfaces[0]
+        differences = cr.input_differences(self.entries(base, edited))
+        self.assertEqual(differences, [{"input": "model:L.model.surfaces", "unit": None,
+                                        "values": {"r0": ["S1", "S2", "S3"], "r1": ["S2", "S1", "S3"]}}])
+        edited["optical_models"][0]["model"]["surfaces"].insert(1, surface("S1b", "80", "2"))
+        self.assertEqual([d["input"] for d in cr.input_differences(self.entries(base, edited))],
+                         ["model:L.model.surfaces[S1b]", "model:L.model.surfaces"])
+        self.assertEqual(cr.input_differences(self.entries(base, copy.deepcopy(base))), [])
 
     def test_only_long_leaf_arrays_are_hashed(self):
         table = [[float(i), 1.5 + i * 1e-4] for i in range(40)]  # tabulated data: one hashed value

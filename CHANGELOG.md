@@ -14,8 +14,9 @@ that are not in a release yet come first, under "Unreleased".
   of both whole surface lists, and `compare` lists `model:AS-L1.model.surfaces[S2].radius_mm` with both values
   instead of a hash of the list. The pointer (RFC 6901, relative to the object) keeps the index, as
   `set_optical_model_value` takes it. A list element added, removed or reordered is one field with `change`
-  (`added`, `removed`, `moved`); in `compare` an element only some runs have is one input. Only a list of numbers
-  longer than 200 JSON characters (tabulated data) is still compared as a hash. Dict-only paths are unchanged; a
+  (`added`, `removed`, `moved`); in `compare` an element only some runs have is one input, and a reorder of
+  elements matched by id is one input keyed by the list (`model:AS.model.members`) with its ids in each run's
+  order. Only a list of numbers longer than 200 JSON characters (tabulated data) is still compared as a hash. Dict-only paths are unchanged; a
   path into a list now names the element (`nominal_pose.position_mm[0]` instead of `nominal_pose.position_mm`), and
   the record states `schema_version` 2. `sensitivity`, `tolerance` and `optimize` read the base value of a
   `set_optical_model_value` member from this diff instead of a separate lookup; a parameter unit other than the

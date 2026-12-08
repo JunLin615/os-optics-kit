@@ -52,8 +52,8 @@
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/compare.md",
       "pages": [],
-      "tokens": 676,
-      "sha256": "ca8792786f3b566025f1aadd3e53831bce63b7398b37b33830067fe10282b395"
+      "tokens": 700,
+      "sha256": "be7e46b39e4edbec5ea7452e05a8d965ed956844515c0e345dd178e7462263fe"
     },
     {
       "name": "contrib-case",
@@ -461,8 +461,8 @@
     },
     {
       "path": "tools/compare.md",
-      "sha256": "ca8792786f3b566025f1aadd3e53831bce63b7398b37b33830067fe10282b395",
-      "tokens": 676
+      "sha256": "be7e46b39e4edbec5ea7452e05a8d965ed956844515c0e345dd178e7462263fe",
+      "tokens": 700
     },
     {
       "path": "tools/dfx.md",

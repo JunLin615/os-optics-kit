@@ -34,7 +34,8 @@ a run directory the Engine cannot read is an `ERROR` entry (`RUN_NOT_READABLE`);
 and deltas to the reference; observation planes (power, arriving beams); input differences keyed by
 object ID and the changed value, inside lists too (`model:L1.model.surfaces[S2].radius_mm`,
 `pose:L2.position_mm[0]`; elements by `*_id`, else by index); a list element only some runs have is
-one input; only number lists over 200 characters are a hash (at most 8 runs and 10 differences
+one input, as is a reorder of `*_id` elements (`model:L1.model.surfaces`, its ids in each run's order); only
+number lists over 200 characters are a hash (at most 8 runs and 10 differences
 shown; the files hold everything).
 Exit 0 compared, 4 invalid input.
 

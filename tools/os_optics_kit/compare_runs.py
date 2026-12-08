@@ -20,7 +20,8 @@ What is compared, by ID:
   project.<field>), plus each run's catalog release and Engine build. Lists are opened: elements by their *_id
   when they carry one (model:<id>.model.surfaces[S2].radius_mm), else by index; a list of numbers longer than 200
   JSON characters (tabulated data) is one value (sha256 prefix and length); a list element only some runs have is
-  one input holding the whole element. Only inputs that differ are listed, with the unit of the field name.
+  one input holding the whole element, and a list whose id-matched elements are in another order is one input
+  holding its ids in each run's order. Only inputs that differ are listed, with the unit of the field name.
   inputs_compared states the result: the number of differing inputs, or that the Projects are identical (equal
   project hashes), or that the project hashes differ although no field does;
 * outcome class per run (ERROR, FAIL, OUT_OF_MODEL, UNKNOWN, PASS, NOT_APPLICABLE), decided by the study's selected targets for
@@ -142,11 +143,11 @@ def _flatten_leaf(value):
     return _leaf(value)
 
 
-def _flatten(value, prefix, out, elements=None, name=None):
-    return project_diff.flatten(value, prefix, out, leaf=_flatten_leaf, elements=elements, name=name)
+def _flatten(value, prefix, out, elements=None, name=None, orders=None):
+    return project_diff.flatten(value, prefix, out, leaf=_flatten_leaf, elements=elements, name=name, orders=orders)
 
 
-def project_inputs(project, elements=None):
+def project_inputs(project, elements=None, orders=None):
     """Flat ``{key: value}`` of the whole Project document (module docstring).
 
     Objects are keyed by their ID: ``pose:<id>.position_mm[0]``, ``source:<id>.<field>``,
@@ -157,7 +158,7 @@ def project_inputs(project, elements=None):
     ``project_diff``: list elements by their ``*_id`` when they carry one (``model:<id>.model.surfaces[S2].radius_mm``),
     else by index (``[0]``); a leaf array longer than ``MAX_VALUE_CHARS`` is one value (sha256 prefix and length);
     integers compare equal to the same float. ``elements`` receives ``{key: element}`` of every list element that is
-    an object or a list."""
+    an object or a list; ``orders`` ``{key: [id, ...]}`` of every list matched by id (``project_diff.flatten``)."""
     out = {}
     collections = {key for key, _id, _prefix in COLLECTIONS}
     for key, id_field, prefix in COLLECTIONS:
@@ -170,16 +171,16 @@ def project_inputs(project, elements=None):
                     continue
                 value = item[field]
                 if key == "components" and field in COMPONENT_PREFIXES:
-                    _flatten(value, f"{COMPONENT_PREFIXES[field]}:{ident}", out, elements)
+                    _flatten(value, f"{COMPONENT_PREFIXES[field]}:{ident}", out, elements, orders=orders)
                 elif key == "components" and field == "optical_model_id":
                     out[f"binding:{ident}.optical_model_id"] = value
                 elif key == "observations" and field == "pose":
-                    _flatten(value, f"observation:{ident}", out, elements)
+                    _flatten(value, f"observation:{ident}", out, elements, orders=orders)
                 else:
-                    _flatten(value, f"{prefix}:{ident}.{field}", out, elements, field)
+                    _flatten(value, f"{prefix}:{ident}.{field}", out, elements, field, orders)
     for field in sorted(project):
         if field not in collections:
-            _flatten(project[field], f"project.{field}", out, elements, field)
+            _flatten(project[field], f"project.{field}", out, elements, field, orders)
     return out
 
 
@@ -229,8 +230,8 @@ def load_entry(label, run_dir, record, selected=None):
                                                          "power_complete": m["power_complete"],
                                                          "power_upper_bound_W": m.get("power_upper_bound_W")}
                                    for m in results.monitors()},
-                  "elements": {}})
-    entry["inputs"] = project_inputs(wc.read_json(Path(run_dir) / "project.json"), entry["elements"])
+                  "elements": {}, "orders": {}})
+    entry["inputs"] = project_inputs(wc.read_json(Path(run_dir) / "project.json"), entry["elements"], entry["orders"])
     entry["inputs"]["run.catalog_version"] = entry["identity"].get("catalog_version")
     entry["inputs"]["run.engine_build_id"] = entry["identity"].get("engine_build_id")
     return entry
@@ -243,7 +244,9 @@ def _within(key, element):
 def input_differences(entries):
     """``[{"input", "unit", "values"}]`` of the inputs that differ between the entries with a run directory (an
     entry without one shows None). A list element that only some runs have (an inserted surface) is one difference
-    keyed by the element, with the whole element or ``"<missing>"`` per run, instead of one per member."""
+    keyed by the element, with the whole element or ``"<missing>"`` per run, instead of one per member. A list matched
+    by id whose elements every run has in another order (their labels do not change) is one difference keyed by the
+    list, with its ids in each run's order."""
     compared = [e for e in entries if e["run_dir"] is not None]
     partial = []
     for element in _ordered_union([list(e.get("elements") or {}) for e in compared]):
@@ -264,6 +267,14 @@ def input_differences(entries):
         present = {wc.canonical_json(e["inputs"].get(key, "<missing>")) for e in compared}
         if len(present) > 1:
             differences.append({"input": key, "unit": _key_unit(key, compared), "values": values})
+    for key in _ordered_union([list(e.get("orders") or {}) for e in compared]):
+        orders = [(e.get("orders") or {}).get(key) for e in compared]
+        if any(order is None for order in orders):
+            continue  # a list only some runs have, or not matched by id in every run: its members are inputs
+        common = set(orders[0]).intersection(*orders[1:])
+        if len({tuple(ident for ident in order if ident in common) for order in orders}) > 1:
+            differences.append({"input": key, "unit": None, "values": {
+                e["label"]: (e.get("orders") or {}).get(key) if e["run_dir"] else None for e in entries}})
     return differences
 
 
