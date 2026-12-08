@@ -83,16 +83,18 @@ def _register(channel: Path, path: Path, case_id: str = "lens", **kwargs) -> reg
 
 
 def _edit(base: Path, name: str, document: dict, *, base_file: str | None = None,
-          base_digest: str | None = None) -> Path:
+          base_digest: str | None = None, folder: Path | None = None, output_file: str | None = None) -> Path:
     """An edited Project with the parts of the record ``os-optics-kit edit`` writes beside it that the registry reads
     (``base.document_sha256``, ``base.file``, ``output.sha256``)."""
-    out = _write(base.parent, name, document)
+    folder = base.parent if folder is None else folder
+    out = _write(folder, name, document)
     digest = base_digest if base_digest is not None else registry.document_digest(base.read_bytes())
     record = {"kind": "os-optics-kit.edit", "ops": [{"op": "set_optical_model_value", "model_id": "L1",
                                                     "path": "/radius", "value": 0}],
               "base": {"document_sha256": digest, "file": base_file if base_file is not None else base.as_posix()},
-              "output": {"sha256": hashlib.sha256(out.read_bytes()).hexdigest()}}
-    _write(base.parent, f"{Path(name).stem}.changes.json", record)
+              "output": {"sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+                         **({"file": output_file} if output_file is not None else {})}}
+    _write(folder, f"{Path(name).stem}.changes.json", record)
     return out
 
 
@@ -1049,6 +1051,25 @@ class BaseRegistrationTests(unittest.TestCase):
             self.assertEqual(registry.read_versions(channel, "lens")["v2"]["project"], base.resolve().as_posix())
 
 
+    def test_a_relative_base_file_resolves_against_the_folder_the_edit_ran_in(self):
+        """`edit bases/b.json --out projects/sub/c.json` run in the parent folder, then `live run c.json` run in
+        projects/sub: base.file is relative to where the edit ran, which its relative output name tells."""
+        with TempDir() as tmp:
+            channel = tmp / "channel"
+            _register(channel, _write(tmp / "projects" / "sub", "a.json", _lens(1)))
+            base = _write(tmp / "bases", "b.json", _lens(2))
+            edited = _edit(base, "c.json", _lens(3), base_file="bases/b.json", folder=tmp / "projects" / "sub",
+                           output_file="projects/sub/c.json")
+            cwd = os.getcwd()
+            os.chdir(tmp / "projects" / "sub")
+            try:
+                reg = _register_edit(channel, edited)
+            finally:
+                os.chdir(cwd)
+            self.assertEqual((reg.parent, reg.parent_basis, reg.registered_bases), ("v2", "edit-record", ["v2"]))
+            self.assertEqual(registry.read_versions(channel, "lens")["v2"]["project"], base.resolve().as_posix())
+
+
 class ResultStateTests(unittest.TestCase):
     """An attempt's result is its version's only while the run directory holds the manifest it wrote, of the bytes
     it registered: "recorded", else "replaced", "other-input" or "none" (``registry.result_state``)."""
@@ -1116,6 +1137,8 @@ class ResultStateTests(unittest.TestCase):
             attempts = registry.case_tree(channel, "lens")["case"]["versions"][0]["attempts"]
             self.assertEqual([a["result"] for a in attempts], ["recorded", "other-input"])
             self.assertEqual(registry.case_list(channel)["cases"][0]["latest"]["result"], "other-input")
+            self.assertEqual(registry.case_tree(channel, "lens")["tree"],
+                             ["v1 · root · a1 finished 0, a2 finished 0 other-input · CURRENT"])
             code, shown, _err = _cli(["case", "show", "lens", "--channel", str(channel)])
             self.assertEqual((code, [a["result"] for a in shown["case"]["versions"][0]["attempts"]]),
                              (0, ["recorded", "other-input"]))

@@ -104,8 +104,8 @@ outside the run directory:
   as it stops that command. A channel that cannot be written never fails the run: a warning goes to stderr and the
   run continues without a broadcast.
 - **Input:** `live run` reads the Project once and registers those bytes as the version. The Engine gets a private
-  copy of the same bytes in the Project's own folder (`.NAME.live-HEX.json` for `NAME.json`, `HEX` 12 hex digits),
-  removed when the run ends. So the run computes exactly the registered version, even when the file is edited
+  copy of the same bytes in the Project's own folder (`.NAME.live-*.json` for `NAME.json`),
+  removed when the run ends (a copy left by a killed `live run` is removed by a later run beside it). So the run computes exactly the registered version, even when the file is edited
   meanwhile, and pattern files still resolve from the Project's folder. Where the Engine's output names the copy,
   `live run` prints the path you gave instead. When the copy cannot be written (a read-only folder, for example),
   the Engine reads the file itself and a `LIVE_INPUT_UNPINNED` warning goes to stderr: an edit before the Engine

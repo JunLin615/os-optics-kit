@@ -50,9 +50,9 @@ __all__ = [
     "AttemptWriter", "ChannelUnavailable", "LiveRunError", "Registration", "attempt_numbers", "attempt_status",
     "case_dir", "case_folders", "case_list", "case_tree", "cases_with_digest", "document_digest", "edit_record",
     "legacy_attempt", "legacy_attempt_numbers", "legacy_end", "legacy_stream", "legacy_stream_ids", "list_case_ids",
-    "manifest_project_sha256", "newest_mtime", "process_namespace", "read_attempt", "read_beat", "read_case",
-    "read_current", "read_end", "read_versions", "register", "resolve_version", "result_state", "run_input_sha256",
-    "set_current", "valid_id", "valid_version_id", "version_id_error",
+    "bound_digests", "manifest_project_sha256", "newest_mtime", "process_namespace", "read_attempt", "read_beat",
+    "read_case", "read_current", "read_end", "read_versions", "register", "resolve_version", "result_state",
+    "run_binding", "same_input", "set_current", "valid_id", "valid_version_id", "version_id_error",
 ]
 
 CASE_SCHEMA = "os-optics-kit.live.case"
@@ -180,9 +180,10 @@ def _change_targets(ops: Any) -> list[str]:
 
 def edit_record(project: str | Path, project_sha256: str) -> dict[str, Any] | None:
     """The ``os-optics-kit edit`` record beside the Project (``NAME.changes.json``), only when it describes exactly
-    these Project bytes: ``{"file", "ops", "targets", "base_document_sha256", "base_file"}``. The last two name the
-    content the edit started from and the file it was read from (``base.file`` as the edit was given it), so the
-    registry can link the version to its parent.
+    these Project bytes: ``{"file", "ops", "targets", "base_document_sha256", "base_file", "output_file"}``.
+    ``base_document_sha256`` and ``base_file`` name the content the edit started from and the file it was read from
+    (``base.file`` as the edit was given it), so the registry can link the version to its parent; ``output_file`` is
+    the edited file as the edit was given it (with a relative ``base_file``, it tells the folder the edit ran in).
 
     Total: whatever the file holds, the answer is a record or None, never an error that would refuse the run."""
     project = Path(project)
@@ -198,7 +199,8 @@ def edit_record(project: str | Path, project_sha256: str) -> dict[str, Any] | No
         return {"file": record_path.as_posix(), "ops": record.get("ops"),
                 "targets": _change_targets(record.get("ops")),
                 "base_document_sha256": base_digest if isinstance(base_digest, str) else None,
-                "base_file": base_file if isinstance(base_file, str) and base_file else None}
+                "base_file": base_file if isinstance(base_file, str) and base_file else None,
+                "output_file": output.get("file") if isinstance(output.get("file"), str) else None}
     except Exception:  # noqa: BLE001 - a sidecar never stops a run
         return None
 
@@ -453,51 +455,112 @@ def _sha256_file(path: Path) -> str | None:
         return None
 
 
+def _read_identified(path: Path) -> tuple[dict[str, Any] | None, bytes | None]:
+    """``channel.file_identity`` of a file and the bytes it was computed from (one read); (None, None) when it cannot
+    be read or was replaced while being read."""
+    try:
+        before = path.stat()
+        data = path.read_bytes()
+        after = path.stat()
+    except OSError:
+        return None, None
+    if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+        return None, None
+    return {"sha256": hashlib.sha256(data).hexdigest(), "size": after.st_size, "mtime_ns": after.st_mtime_ns}, data
+
+
+def _listed_project_sha256(manifest: bytes | None) -> str | None:
+    """``files[role=project].sha256`` of a run manifest's bytes: the Project the Engine says it ran, or None (also
+    when it lists none or several)."""
+    try:
+        doc = json.loads((manifest or b"").decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    files = doc.get("files") if isinstance(doc, dict) else None
+    listed = [f.get("sha256") for f in files if isinstance(f, dict) and f.get("role") == "project"] \
+        if isinstance(files, list) else []
+    return listed[0] if len(listed) == 1 and isinstance(listed[0], str) else None
+
+
 def manifest_project_sha256(manifest_path: Path) -> str | None:
     """``files[role=project].sha256`` of a run's manifest: the Project the Engine says it ran, or None."""
-    manifest = _read_json_file(manifest_path)
-    files = manifest.get("files") if isinstance(manifest, dict) else None
-    for entry in files if isinstance(files, list) else []:
-        if isinstance(entry, dict) and entry.get("role") == "project" and isinstance(entry.get("sha256"), str):
-            return entry["sha256"]
-    return None
+    try:
+        return _listed_project_sha256(manifest_path.read_bytes())
+    except OSError:
+        return None
 
 
-def run_input_sha256(doc: dict[str, Any] | None, end: dict[str, Any] | None) -> str | None:
-    """The sha256 ``RUN/project.json`` must have for the attempt's result to be of its version's content, or None
-    for an attempt that states none (an earlier kit's). The Engine writes its own canonical form of the Project there
-    (equal to the input bytes only when they already are that form), so the end record's ``run_project_sha256`` is
-    the reference once ``live run`` checked it against the registered bytes (``input_binding`` "exact"); an attempt
-    without one falls back on its raw ``project_sha256``."""
-    run_sha = (end or {}).get("run_project_sha256")
-    if isinstance(run_sha, str) and (end or {}).get("input_binding") == "exact":
-        return run_sha
-    project_sha = (doc or {}).get("project_sha256")
-    return project_sha if isinstance(project_sha, str) else None
+def same_input(data: bytes | None, project_sha256: Any, document_sha256: Any,
+               end: dict[str, Any] | None = None) -> bool:
+    """Whether ``data`` (a run's ``project.json``) is the Engine's copy of the Project an attempt registered. The
+    Engine writes the Project it ran in its own canonical form, so the bytes equal the registered ones only when
+    those already had that form: also the same document (``document_sha256``), or the very bytes ``live run``
+    compared with the registered ones right after its Engine exited (the end record's ``run_project_sha256`` with
+    ``input_binding`` "exact": the Engine's form fills in defaults, which no digest of the input sees)."""
+    if data is None:
+        return False
+    ran = hashlib.sha256(data).hexdigest()
+    if isinstance(project_sha256, str) and ran == project_sha256:
+        return True
+    if isinstance(document_sha256, str) and document_digest(data) == document_sha256:
+        return True
+    end = end or {}
+    return end.get("input_binding") == "exact" and end.get("run_project_sha256") == ran
+
+
+def run_binding(end: dict[str, Any] | None, run_dir: Any, project_sha256: Any = None,
+                document_sha256: Any = None) -> str:
+    """Whether the run directory holds the attempt's result for its own version: the one rule of ``live case`` and
+    the viewer.
+
+    "none": the attempt recorded no run. "replaced": (i) the directory no longer holds the manifest its end record
+    names. "other-input": it does, but (ii) the end record says the Engine read other content (``input_binding``
+    "changed"), or (iii) the run's ``project.json`` is not the Engine's copy of the Project the attempt registered
+    (``same_input``: ``project_sha256`` its bytes, ``document_sha256`` its document) or not the one the manifest
+    lists. "own" otherwise. (iii) holds without the end record's word, so an end that names a manifest another run
+    wrote (two runs sharing an out-dir) cannot bind it unless that run is of the same content; (ii) is never set
+    aside, since ``live run`` judged it on the Engine's reading of both. ``project_sha256`` None (an earlier kit's attempt): (iii) does not apply."""
+    end = end or {}
+    manifest = end.get("run_manifest")
+    if not isinstance(manifest, dict):
+        return "none"
+    if not isinstance(run_dir, str):
+        return "replaced"
+    root = Path(run_dir)
+    identity, listing = _read_identified(root / "manifest.json")
+    if identity is None or identity != manifest:
+        return "replaced"
+    try:
+        data: bytes | None = (root / "project.json").read_bytes()
+    except OSError:
+        data = None
+    ran = hashlib.sha256(data).hexdigest() if data is not None else None
+    found = "own"
+    if end.get("input_binding") == "changed":
+        found = "other-input"  # live run compared the run with the registered bytes as the Engine reads them
+    elif isinstance(project_sha256, str) and not (same_input(data, project_sha256, document_sha256, end)
+                                                  and _listed_project_sha256(listing) == ran):
+        found = "other-input"
+    if found == "other-input" and file_identity(root / "manifest.json") != manifest:
+        return "replaced"  # read after the manifest: a run moved in meanwhile is reported as what it is
+    return found
+
+
+def bound_digests(doc: dict[str, Any] | None) -> tuple[str | None, str | None]:
+    """``(project_sha256, document_sha256)`` an attempt binds its result to: those of a start document this kit wrote;
+    (None, None) for an earlier kit's attempt, judged by its manifest alone."""
+    doc = doc or {}
+    if doc.get("schema") != ATTEMPT_SCHEMA or not isinstance(doc.get("project_sha256"), str):
+        return None, None
+    document = doc.get("document_sha256")
+    return doc["project_sha256"], document if isinstance(document, str) else None
 
 
 def result_state(end: dict[str, Any] | None, run_dir: Any, doc: dict[str, Any] | None = None) -> str:
-    """What the run directory holds of the attempt's result: "recorded", "replaced", "other-input" or "none".
-
-    "none": the attempt wrote no manifest. "replaced": the run directory no longer holds the manifest it wrote.
-    "other-input": it does, but that run is not of the version's content: the end record says the Engine ran other
-    bytes (``input_binding`` "changed"), or, for an attempt this kit wrote (``doc``, a start document with
-    ``project_sha256``), ``RUN/project.json`` or the manifest's project entry is not the content ``run_input_sha256``
-    names. A legacy stream's attempt is judged by its manifest alone: its ``project_sha256`` is the raw input, which
-    the Engine's own copy need not equal. Else "recorded"."""
-    manifest = (end or {}).get("run_manifest")
-    if not isinstance(manifest, dict):
-        return "none"
-    if not isinstance(run_dir, str) or file_identity(Path(run_dir) / "manifest.json") != manifest:
-        return "replaced"
-    if (end or {}).get("input_binding") == "changed":
-        return "other-input"
-    if (doc or {}).get("schema") == ATTEMPT_SCHEMA and isinstance((doc or {}).get("project_sha256"), str):
-        expected = run_input_sha256(doc, end)
-        if (_sha256_file(Path(run_dir) / "project.json") != expected
-                or manifest_project_sha256(Path(run_dir) / "manifest.json") != expected):
-            return "other-input"
-    return "recorded"
+    """What the run directory holds of the attempt's result (``run_binding``, ``doc`` its start document):
+    "recorded", "replaced", "other-input" or "none"."""
+    binding = run_binding(end, run_dir, *bound_digests(doc))
+    return "recorded" if binding == "own" else binding
 
 
 # ----------------------------------------------------------------------------------------------- writes
@@ -601,14 +664,25 @@ def _lowest_with(versions: dict[str, dict[str, Any]], digest: str | None) -> str
 
 
 def _verified_base(changes: dict[str, Any], digest: str) -> tuple[Path, bytes] | None:
-    """The base file an edit record names (``base_file``), when it still holds content ``digest``: as given, a
-    relative name against the working folder and then the record's own folder (the digest decides, so trying both is
-    safe). None when no such file holds that content."""
+    """The base file an edit record names (``base_file``), when it still holds content ``digest``: as given; a
+    relative name against the working folder, the record's own folder, the folder the edit ran in (inferred from its
+    relative output name) and, by its name alone, beside the Project. The digest decides, so trying them all is safe.
+    None when no such file holds that content."""
     name = changes.get("base_file")
     if not isinstance(name, str) or not name:
         return None
     given = Path(name)
-    candidates = [given] if given.is_absolute() else [given, Path(str(changes.get("file") or "")).parent / given]
+    candidates = [given]
+    if not given.is_absolute():
+        record_dir = Path(str(changes.get("file") or "")).parent
+        candidates.append(record_dir / given)
+        # the folder `edit` ran in: the Project's folder less the folders its relative output name went through
+        output = changes.get("output_file")
+        out_parts = Path(output).parent.parts if isinstance(output, str) and not Path(output).is_absolute() else ()
+        here = record_dir.resolve().parts if record_dir.parts else ()
+        if out_parts and ".." not in out_parts and len(here) > len(out_parts) and here[-len(out_parts):] == out_parts:
+            candidates.append(Path(*here[:-len(out_parts)]) / given)
+        candidates.append(record_dir / given.name)  # moved along with the Project
     for candidate in candidates:
         try:
             data = candidate.read_bytes()
@@ -1112,6 +1186,8 @@ def _brief(entry: dict[str, Any]) -> str:
         text += " late"
     if entry["superseded"]:
         text += " superseded"
+    if entry.get("result") in ("replaced", "other-input"):
+        text += f" {entry['result']}"  # its run directory holds no result of this version
     return text
 
 

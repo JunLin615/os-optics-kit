@@ -83,7 +83,7 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 
 - **通道位置：** 默认按 Project 所在文件夹，在你自己的缓存目录下各建一个：Windows 为 `%LOCALAPPDATA%\os-optics-kit\live`，其他系统为 `~/.cache/os-optics-kit/live`。环境变量 `OS_OPTICS_KIT_LIVE_CHANNEL` 为 `live run`、`live case` 与 `view --live` 替换这一默认位置；`--channel DIR` 优先于二者。
 - **行为：** 它的输出、运行目录与退出码与 `os-optics project run` 完全相同，收到信号时也与该命令一样停止。通道无法写入时绝不会让运行失败：stderr 上给出一条警告，运行照常继续，只是不再直播。
-- **输入：** `live run` 只读取一次 Project，并把这些字节登记为版本。引擎得到的是同一字节在 Project 所在文件夹中的一份私有副本（对 `NAME.json` 为 `.NAME.live-HEX.json`，`HEX` 为 12 位十六进制数），运行结束时删除。因此即使文件在此期间被编辑，运行计算的也正是所登记的版本，图案文件也仍从 Project 所在文件夹解析。引擎输出中出现该副本路径的地方，`live run` 改为输出你给出的路径。副本无法写出时（例如文件夹只读），引擎直接读取原文件，stderr 上给出 `LIVE_INPUT_UNPINNED` 警告：此时引擎启动前的编辑要到运行之后才能发现。引擎所计算的 Project（`RUN/project.json`）不是所登记的版本时，`live run` 给出 `LIVE_INPUT_CHANGED` 警告（注明版本与两个摘要），退出码仍是引擎的，该次尝试对其版本没有结果（`other-input`）。
+- **输入：** `live run` 只读取一次 Project，并把这些字节登记为版本。引擎得到的是同一字节在 Project 所在文件夹中的一份私有副本（对 `NAME.json` 为 `.NAME.live-*.json`），运行结束时删除（被强行终止的 `live run` 留下的副本，由之后在同一文件夹运行的 `live run` 删除）。因此即使文件在此期间被编辑，运行计算的也正是所登记的版本，图案文件也仍从 Project 所在文件夹解析。引擎输出中出现该副本路径的地方，`live run` 改为输出你给出的路径。副本无法写出时（例如文件夹只读），引擎直接读取原文件，stderr 上给出 `LIVE_INPUT_UNPINNED` 警告：此时引擎启动前的编辑要到运行之后才能发现。引擎所计算的 Project（`RUN/project.json`）不是所登记的版本时，`live run` 给出 `LIVE_INPUT_CHANGED` 警告（注明版本与两个摘要），退出码仍是引擎的，该次尝试对其版本没有结果（`other-input`）。
 - **运行目录：** 每个运行目录同一时间只有一个实况运行。若另一个实况运行仍在写某个运行目录，向它发起的 `live run` 会在写出任何内容之前以退出码 4 拒绝（`RUN_DIR_BUSY`）；请另给一个 `--out-dir`。之后再向同一目录运行没有问题：较晚的运行取代较早的运行，后者的结果变为 `replaced`。
 - **设计：** `--case ID` 指明这次运行所做的设计：页面上的一个标签页和一个席位。同一设计的每次修订都使用同一个 `--case`，不论 Project 文件叫什么名字。`--case-title` 是它的显示名称（默认在首次运行时取 Project 的名称）。
 - **席位：** `--agent NAME` 指明发起运行的是谁，默认取环境变量 `OS_OPTICS_KIT_LIVE_AGENT`，调度程序可为每个工作进程设置一次。

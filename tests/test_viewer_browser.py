@@ -2739,6 +2739,13 @@ def test_live_archived_case_is_browsed_from_the_earlier_picker_and_never_aired_b
                     ea = page.evaluate(_LIVE_EARLIER_JS)
                     assert (ea["open"], ea["focus"], ea["expanded"]) == (False, "earlier", "false"), ea
                     assert page.evaluate(_LIVE_TABS_JS)["show"]["auto"] is True
+                    # Tab out of the open list closes it (the next press of the button opens it again)
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => !document.getElementById('earlier-list').hidden", timeout=5000)
+                    page.keyboard.press("Tab")
+                    ea = page.evaluate(_LIVE_EARLIER_JS)
+                    assert (ea["open"], ea["expanded"]) == (False, "false"), ea
+                    page.focus("#earlier")
                     page.keyboard.press(" ")
                     page.wait_for_function("() => !document.getElementById('earlier-list').hidden", timeout=5000)
                     assert page.evaluate(_LIVE_EARLIER_JS)["focus"] == "olden"
@@ -2817,6 +2824,10 @@ def test_live_archived_case_is_browsed_from_the_earlier_picker_and_never_aired_b
                     _wait_atts(page, "A['olden/2'] && L.live.caseOrder.indexOf('olden') >= 0 && !L.live.cases['olden'].archived")
                     st = page.evaluate(_LIVE_TABS_JS)
                     assert (st["order"], [t["title"] for t in st["tabs"]]) == (["fresh", "olden"], ["Fresh", "Olden lens"]), st
+                    # focus that was in the list moves to the case's new tab, not to nothing
+                    held = page.evaluate("() => { const a = document.activeElement, w = a && a.closest('.tabw');"
+                                         " return w ? w.querySelector('.label').textContent : (a ? a.tagName : null); }")
+                    assert held == "Olden lens", held
                     page.wait_for_function("() => document.querySelectorAll('#seats .seat').length === 2", timeout=5000)
                     assert page.evaluate(_LIVE_TABS_JS)["seats"] == ["Fresh", "Olden lens"]
                     ea = page.evaluate(_LIVE_EARLIER_JS)
@@ -2840,11 +2851,8 @@ def test_live_attempt_whose_run_holds_other_input_says_so_and_is_never_its_resul
     never the result the selector or the deck counts."""
     browser_path = _live_browser_path()
     import hashlib
-    import inspect
 
     from playwright.sync_api import sync_playwright
-
-    from os_optics_kit.live import hub
 
     channel = tmp_path / "channel"
     registered = _live_project(tmp_path / "p" / "lens.json", 0.001)
@@ -2855,21 +2863,14 @@ def test_live_attempt_whose_run_holds_other_input_says_so_and_is_never_its_resul
                          project_sha256=hashlib.sha256(registered.read_bytes()).hexdigest())
     mixed.end(0, run_dir=run, manifest=True)
     _age_channel_results(channel, 300.0)
-    # the hub states it once it binds results to their input (SPEC round 2 C); before that the page is given the state
-    by_state = "other-input" in inspect.getsource(hub)
     why = "the run directory holds a run of other Project content"
     with _live_server(channel) as server:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
             try:
                 page, errors = _live_page(browser, server.url + "?camera=wide")
-                if by_state:
-                    _wait_atts(page, "A['mixed/1'] && A['mixed/1'].resultState === 'other-input'", 90000)
-                else:
-                    _wait_atts(page, "A['mixed/1'] && A['mixed/1'].end && !['none', 'pending'].includes("
-                                     "A['mixed/1'].resultState)", 90000)
-                    page.evaluate("""() => { const L = window.__live; L.live.atts['mixed/1'].resultState = 'other-input';
-                      L.render(); L.tick(); }""")
+                # the hub's own verdict (the run is bound to the Project the attempt registered), never injected
+                _wait_atts(page, "A['mixed/1'] && A['mixed/1'].resultState === 'other-input'", 90000)
                 page.evaluate("() => window.__live.hold('mixed')")
                 got = page.wait_for_function("""() => { const L = window.__live, a = L.live.atts['mixed/1'];
                   const f = document.querySelector('#results .feat .f-phase.stale'), tag = document.getElementById('tag-v');

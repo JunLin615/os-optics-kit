@@ -1466,8 +1466,9 @@
       if (li) self.pick(li.getAttribute('data-k'));
     });
     root.addEventListener('focusout', function (e) {
+      // focus left the list (Tab out, or to nothing): close it, so the next press of the button opens it again
       var to = e.relatedTarget;
-      if (self.opened && to && !root.contains(to) && to !== btn) self.close(false);
+      if (self.opened && (!to || (!root.contains(to) && to !== btn))) self.close(false);
     });
     document.addEventListener('pointerdown', function (e) {
       if (!self.opened || root.contains(e.target) || btn.contains(e.target)) return;
@@ -1530,7 +1531,10 @@
     btn.hidden = !cases.length;
     btn.setAttribute('aria-expanded', this.opened ? 'true' : 'false');
     if (!cases.length) {
+      // the last one left (a new attempt brought it back): focus held in the list goes to the strip, not to nothing
+      var held = this.opened && this.el.contains(document.activeElement);
       this.close(false);
+      if (held && this.ctx.refocus) this.ctx.refocus(this.focusKey);
       if (this.key) { this.key = ''; this.list.innerHTML = ''; }   // the last one left it: nothing to list
       return;
     }

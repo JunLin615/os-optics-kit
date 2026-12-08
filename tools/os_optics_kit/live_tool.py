@@ -16,7 +16,7 @@ reads. Its stdout is the run's own summary JSON, its exit code the run's exit co
 "channel"}} names what the run was recorded as. Ctrl-C (or SIGTERM) stops the run as it stops ``os-optics project
 run`` (exit 130). A run never waits on a viewer, and continues when the channel cannot be written.
 
-The Engine runs the bytes the version records: a private copy of them (.NAME.live-<hex>.json beside the Project,
+The Engine runs the bytes the version records: a private copy of them (.NAME.live-*.json beside the Project,
 removed when the Engine exits, its name shown as the Project's in what the Engine prints), so an edit of the file
 during the run never reaches it. A folder that takes no new file runs the file itself, with a LIVE_INPUT_UNPINNED
 warning; a run of other content is then told by a LIVE_INPUT_CHANGED warning, and ``live case show`` gives that

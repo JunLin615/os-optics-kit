@@ -27,7 +27,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
-import json
 import math
 import os
 from pathlib import Path
@@ -44,7 +43,7 @@ from ..viewer.watcher import ViewerSession
 from .channel import file_identity
 from .follow import (CANCELLED_EXIT_CODE, FINISHED_EXIT_CODES, LOST_S, AttemptTail, CaseTail, ChannelFollower,
                      attempt_liveness, end_status, epoch, valid_case_key, valid_id)
-from .registry import RETENTION_S, document_digest, process_namespace, valid_version_id
+from .registry import RETENTION_S, process_namespace, run_binding, same_input, valid_version_id
 from .results import spot_diagrams, thinned
 
 __all__ = ["CANCELLED_EXIT_CODE", "FINISHED_EXIT_CODES", "LiveHub", "compact_summary", "offer", "owns_run",
@@ -108,80 +107,6 @@ def owns_run(end: dict[str, Any] | None, run_dir: Any) -> bool:
     if not isinstance(manifest, dict) or not isinstance(run_dir, str):
         return False
     return file_identity(Path(run_dir) / "manifest.json") == manifest
-
-
-def _read_identified(path: Path) -> tuple[dict[str, Any] | None, bytes | None]:
-    """``channel.file_identity`` of a file and the bytes it was computed from (one read)."""
-    try:
-        before = path.stat()
-        data = path.read_bytes()
-        after = path.stat()
-    except OSError:
-        return None, None
-    if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
-        return None, None  # replaced while being read
-    return {"sha256": hashlib.sha256(data).hexdigest(), "size": after.st_size, "mtime_ns": after.st_mtime_ns}, data
-
-
-def _listed_project_sha256(manifest: bytes) -> str | None:
-    """``files[role=project].sha256`` of a run manifest, or None."""
-    try:
-        doc = json.loads(manifest.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return None
-    files = doc.get("files") if isinstance(doc, dict) else None
-    listed = [f.get("sha256") for f in files or [] if isinstance(f, dict) and f.get("role") == "project"]
-    return listed[0] if len(listed) == 1 and isinstance(listed[0], str) else None
-
-
-def _same_input(data: bytes | None, project_sha256: Any, document_sha256: Any) -> bool:
-    """``data`` (a run's ``project.json``) is the Project the attempt registered: its exact bytes, or the same
-    document (the Engine writes the Project it ran in its canonical form, so a file formatted otherwise is not
-    copied byte for byte)."""
-    if data is None:
-        return False
-    if isinstance(project_sha256, str) and hashlib.sha256(data).hexdigest() == project_sha256:
-        return True
-    return isinstance(document_sha256, str) and document_digest(data) == document_sha256
-
-
-def run_binding(end: dict[str, Any] | None, run_dir: Any, project_sha256: Any = None,
-                document_sha256: Any = None) -> str:
-    """Whether the run directory holds the attempt's result for its own version.
-
-    "none": the attempt recorded no run; "replaced": (i) the directory no longer holds the manifest the attempt's end
-    record names; "other-input": it does, but (ii) the end record says the run read other content
-    (``input_binding`` "changed"), or (iii) the run's ``project.json`` is not the Project the attempt registered
-    (``project_sha256``: its bytes, ``document_sha256``: its document) or not the one the manifest lists; "own"
-    otherwise. (iii) needs no end-record field, so an earlier wrapper's end, or one that claims "exact" wrongly,
-    cannot bind a run of another revision (two runs sharing an out-dir). A "changed" verdict made on the very bytes
-    the directory still holds, which (iii) finds to be the registered document (the Engine's canonical copy of it),
-    is a formatting difference, not other content. ``project_sha256`` None (an earlier kit's attempt): (iii) does
-    not apply."""
-    end = end or {}
-    manifest = end.get("run_manifest")
-    if not isinstance(manifest, dict):
-        return "none"
-    if not isinstance(run_dir, str):
-        return "replaced"
-    root = Path(run_dir)
-    identity, listing = _read_identified(root / "manifest.json")
-    if identity is None or identity != manifest or listing is None:
-        return "replaced"
-    try:
-        data: bytes | None = (root / "project.json").read_bytes()
-    except OSError:
-        data = None
-    ran = hashlib.sha256(data).hexdigest() if data is not None else None
-    same = _same_input(data, project_sha256, document_sha256)
-    found = "own"
-    if end.get("input_binding") == "changed" and not (same and end.get("run_project_sha256") == ran):
-        found = "other-input"
-    elif isinstance(project_sha256, str) and not (same and _listed_project_sha256(listing) == ran):
-        found = "other-input"
-    if found == "other-input" and file_identity(root / "manifest.json") != manifest:
-        return "replaced"  # read after the manifest: a run moved in meanwhile is reported as what it is
-    return found
 
 
 def _project_stat(run_dir: Any) -> tuple[int, int] | None:
@@ -970,7 +895,7 @@ class LiveHub:
                 data: bytes | None = copy.read_bytes()
             except OSError:
                 data = None
-            if not _same_input(data, bound, inputs.get("bound_document")):
+            if not same_input(data, bound, inputs.get("bound_document"), inputs.get("end")):
                 return None
             return TargetSpec(kind="project", input_path=copy, project_path=copy, run_dir=run_dir)
         candidates: list[Path] = []

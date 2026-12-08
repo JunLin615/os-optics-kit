@@ -780,6 +780,36 @@ class LiveViewerTests(unittest.TestCase):
             self._preview_of(again, "api/live/cases/r/attempts/6/snapshot", copy)
             self.assertEqual(again.live_hub.resolve("r") if again.live_hub else None, ("r", 1))
 
+    def test_a_project_the_engine_rewrites_is_still_its_versions_result(self):
+        """The Engine writes the Project it ran in its own form (defaults, numbers as it holds them), which neither the
+        input's bytes nor its document digest match for a hand-written file. ``live run`` binds the run to the
+        registered bytes by the Engine's reading of them; the viewer and ``live case`` accept that one verdict alike:
+        the result is verified and recorded, never other-input."""
+        with TempDir() as tmp:
+            doc = json.loads(LASER_PROJECT.read_text(encoding="utf-8"))
+            doc["environment"]["temperature_c"] = "20.0"  # the Engine writes "20"
+            project = tmp / "hand.json"
+            project.write_text(json.dumps(doc, indent=3), encoding="utf-8")
+            channel = tmp / "channel"
+            server = self._server(channel)
+            proc = _live_run(project, tmp / "run", channel, "hand")
+            _out, err = proc.communicate(timeout=300)
+            self.assertEqual(proc.returncode, 0, err)
+            self.assertNotIn("LIVE_INPUT_CHANGED", err)
+            ran = (tmp / "run" / "project.json").read_bytes()
+            self.assertNotEqual(registry.document_digest(ran), registry.document_digest(project.read_bytes()))
+            end = registry.read_end(channel, "hand", 1)
+            self.assertEqual((end["input_binding"], end["run_project_sha256"]),
+                             ("exact", hashlib.sha256(ran).hexdigest()))
+            state = self._wait_state(server, lambda s: _attempts(s, "hand").get(1, {}).get("result_state")
+                                     not in (None, "pending"))
+            self.assertEqual(_attempts(state, "hand")[1]["result_state"], "verified")
+            self.assertEqual(registry.result_state(end, (tmp / "run").as_posix(),
+                                                   registry.read_attempt(channel, "hand", 1)), "recorded")
+            [entry] = registry.case_attempts(channel, "hand")
+            self.assertEqual(registry.case_tree(channel, "hand")["case"]["versions"][0]["attempts"][0]["result"],
+                             "recorded", entry)
+
     def test_two_attempts_sharing_a_run_directory(self):
         """Sequential reuse of one out-dir: the earlier result is replaced, the later verified. Two revisions racing
         on one out-dir, the earlier's end naming the later's manifest: the earlier is other-input, not verified."""
@@ -867,17 +897,19 @@ class LiveViewerTests(unittest.TestCase):
             # The manifest must list exactly the project.json the directory holds.
             for listed in (hashlib.sha256(other).hexdigest(), None):
                 self.assertEqual(binding({"run_manifest": write(canonical, listed)}, *ours), "other-input", listed)
-            # (ii): "changed" makes it other-input, unless the very bytes it judged are there and hold the
-            # registered document (a formatting difference only); with no registered digest it always does.
+            # (ii): "changed" (live run's own comparison, made as the Engine reads both) always makes it other-input.
             end = {"run_manifest": write(canonical), "input_binding": "changed"}
-            for ran, registered, expected in ((hashlib.sha256(canonical).hexdigest(), ours, "own"),
-                                              (hashlib.sha256(other).hexdigest(), ours, "other-input"),
-                                              (None, ours, "other-input"),
-                                              (hashlib.sha256(canonical).hexdigest(), (), "other-input")):
-                self.assertEqual(binding({**end, "run_project_sha256": ran}, *registered), expected, (ran, registered))
-            end = {"run_manifest": write(other), "input_binding": "changed",
-                   "run_project_sha256": hashlib.sha256(other).hexdigest()}
+            for ran in (hashlib.sha256(canonical).hexdigest(), hashlib.sha256(other).hexdigest(), None):
+                for registered in (ours, ()):
+                    self.assertEqual(binding({**end, "run_project_sha256": ran}, *registered), "other-input", ran)
+            # (iii) by live run's "exact" verdict: the Engine's form of the Project (defaults filled in) matches
+            # neither the registered bytes nor their document digest; it binds only the very bytes it judged.
+            filled = b'{"p": 1, "q": [1.5], "r": "default"}'
+            end = {"run_manifest": write(filled), "input_binding": "exact"}
             self.assertEqual(binding(end, *ours), "other-input")
+            self.assertEqual(binding({**end, "run_project_sha256": hashlib.sha256(filled).hexdigest()}, *ours), "own")
+            self.assertEqual(binding({**end, "run_project_sha256": hashlib.sha256(other).hexdigest()}, *ours),
+                             "other-input")
             # (i): another manifest, none, or no run directory named.
             manifest = write(data)
             self.assertEqual(binding({"run_manifest": {**manifest, "mtime_ns": 1}}, *ours), "replaced")

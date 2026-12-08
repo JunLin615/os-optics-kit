@@ -196,8 +196,8 @@
       "requires": "os-optics>=0.15,<0.16",
       "path": "tools/live.md",
       "pages": [],
-      "tokens": 898,
-      "sha256": "78b780262c083c879bbe871448419e982a808ca011639d29fc9dc0a376d691f6"
+      "tokens": 900,
+      "sha256": "6f249d5cba3657ec19e70ba2e210df4d81efe4d9b07738f89b7d33457787b0b8"
     },
     {
       "name": "measurements",
@@ -521,8 +521,8 @@
     },
     {
       "path": "tools/live.md",
-      "sha256": "78b780262c083c879bbe871448419e982a808ca011639d29fc9dc0a376d691f6",
-      "tokens": 898
+      "sha256": "6f249d5cba3657ec19e70ba2e210df4d81efe4d9b07738f89b7d33457787b0b8",
+      "tokens": 900
     },
     {
       "path": "tools/measurements.md",

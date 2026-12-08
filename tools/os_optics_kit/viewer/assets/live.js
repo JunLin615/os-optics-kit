@@ -984,7 +984,8 @@
   }
   var earlier = new LP.Earlier({
     cases: earlierCases, open: function (ck) { vtree.open(ck); },
-    onOpen: function () { if (vtree.isOpen()) vtree.close(false); }
+    onOpen: function () { if (vtree.isOpen()) vtree.close(false); },
+    refocus: function (ck) { var t = ck && tabEls[ck] ? tabEls[ck].tab : $('auto'); if (t) t.focus(); }
   });
 
   // camera direction: directed (the director's shots) or fixed wide (HOME, still); independent of AUTO / pinned.

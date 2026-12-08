@@ -55,7 +55,7 @@ that are not in a release yet come first, under "Unreleased".
   Before the run, `live run` refuses an unknown parent, a conflicting `--version`, an edit base it cannot verify and
   a run directory another live run is writing (`PARENT_NOT_FOUND`, `VERSION_CONFLICT`, `BASE_NOT_REGISTERED`,
   `RUN_DIR_BUSY`, exit 4) and writes its case, version and attempt on stderr (`{"live": ...}`). It gives the Engine
-  a private copy of the registered bytes in the Project's folder (`.NAME.live-HEX.json`, removed after the run), and
+  a private copy of the registered bytes in the Project's folder (`.NAME.live-*.json`, removed after the run), and
   a result is shown only for the version whose content it computed: without the copy `live run` warns
   `LIVE_INPUT_UNPINNED`, and a run of other content warns `LIVE_INPUT_CHANGED` and has no result (`other-input`,
   "other input" on the page).

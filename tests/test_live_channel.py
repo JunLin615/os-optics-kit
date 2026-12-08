@@ -425,7 +425,7 @@ class LiveRunTests(unittest.TestCase):
             # directory holds a run of exactly those bytes.
             engine_project = Path(attempt["engine_project"])
             self.assertEqual(engine_project.parent, project.resolve().parent)
-            self.assertRegex(engine_project.name, r"^\.project\.live-[0-9a-f]{12}\.json$")
+            self.assertRegex(engine_project.name, r"^\.project\.live-[0-9a-f]{6}-\d+-[0-9a-f]{8}\.json$")
             self.assertEqual(sorted(p.name for p in project.parent.iterdir()), ["project.json"])
             sha = capture.hashlib.sha256(project.read_bytes()).hexdigest()
             self.assertEqual((end["run_project_sha256"], end["input_binding"]), (sha, "exact"))
@@ -762,6 +762,35 @@ class PinnedInputTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in project.parent.iterdir()), ["project.json"])
 
 
+class PrivateCopySweepTests(unittest.TestCase):
+    def test_a_copy_a_killed_run_left_is_removed_by_the_next_run_beside_it(self):
+        """Only this host's copies of a process that is gone, older than STALE_COPY_S: a running run's copy, a fresh
+        one, another host's or another Project's stay."""
+        with TempDir() as tmp:
+            gone = subprocess.Popen([sys.executable, "-c", "pass"])
+            gone.wait()
+            tag = capture._host_tag()
+            old = time.time() - capture.STALE_COPY_S - 60
+            files = {
+                "stale": f".p.live-{tag}-{gone.pid}-00000000.json",
+                "running": f".p.live-{tag}-{os.getpid()}-00000001.json",
+                "fresh": f".p.live-{tag}-{gone.pid}-00000002.json",
+                "other-host": f".p.live-{'0' * 6 if tag != '0' * 6 else '1' * 6}-{gone.pid}-00000003.json",
+                "other-project": f".q.live-{tag}-{gone.pid}-00000004.json",
+            }
+            for key, name in files.items():
+                (tmp / name).write_text("{}", encoding="utf-8")
+                if key != "fresh":
+                    os.utime(tmp / name, (old, old))
+            copy = capture._private_copy(str(tmp / "p.json"), b"{}")
+            try:
+                left = {key for key, name in files.items() if (tmp / name).exists()}
+                self.assertEqual(left, {"running", "fresh", "other-host", "other-project"})
+                self.assertRegex(Path(copy).name, rf"^\.p\.live-{tag}-{os.getpid()}-[0-9a-f]{{8}}\.json$")
+            finally:
+                os.remove(copy)
+
+
 class PathMapTests(unittest.TestCase):
     def test_the_engines_output_names_the_project_as_given(self):
         """Every form of the private copy's path the Engine prints (as given, absolute, JSON-escaped, raw) reads as
@@ -785,7 +814,7 @@ class PathMapTests(unittest.TestCase):
             self.assertEqual(second["raw"], str(tmp / given))
             self.assertIn(f"error: cannot read the project: {given!r}", stderr)
             attempt = _read(tmp / "channel" / "designs" / "c" / "attempts" / "1.json")
-            self.assertRegex(Path(attempt["engine_project"]).name, r"^\.lentille-é\.live-[0-9a-f]{12}\.json$")
+            self.assertRegex(Path(attempt["engine_project"]).name, r"^\.lentille-é\.live-[0-9a-f]{6}-\d+-[0-9a-f]{8}\.json$")
             self.assertEqual(sorted(p.name for p in folder.iterdir()), [project.name])
 
     def test_mapping_pairs(self):

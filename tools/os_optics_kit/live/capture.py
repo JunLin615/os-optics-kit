@@ -26,6 +26,7 @@ import subprocess
 import sys
 import socket
 import threading
+import time
 from typing import IO, Any, Sequence
 
 from .._engine import require_engine
@@ -45,14 +46,48 @@ NAME_MAX = 48
 _changes = registry.edit_record
 
 
+#: Seconds after which a private copy whose ``live run`` is gone is surely no longer read (the Engine reads its
+#: Project once, at its start), so the next run beside it removes it.
+STALE_COPY_S = 300.0
+
+
+def _host_tag() -> str:
+    return hashlib.sha256(socket.gethostname().encode("utf-8")).hexdigest()[:6]
+
+
+def _sweep_copies(folder: str, stem: str, now: float | None = None) -> None:
+    """Remove private copies a ``live run`` killed outright (SIGKILL, power loss) left beside the Project: written on
+    this host, by a process that no longer lives, more than STALE_COPY_S ago. Another host's copies, or a running
+    run's, are never touched. Total."""
+    now = time.time() if now is None else now
+    prefix = f".{stem}.live-{_host_tag()}-"
+    try:
+        names = [n for n in os.listdir(folder or ".") if n.startswith(prefix) and n.endswith(".json")]
+    except OSError:
+        return
+    for name in names:
+        pid_text = name[len(prefix):].split("-", 1)[0]
+        path = os.path.join(folder, name)
+        try:
+            if not pid_text.isdigit() or now - os.stat(path).st_mtime < STALE_COPY_S:
+                continue
+            alive, _token = process_state(int(pid_text))
+            if not alive:
+                os.remove(path)
+        except (OSError, ValueError):
+            continue
+
+
 def _private_copy(project: str, data: bytes) -> str:
-    """Write ``data`` to a new file ``.<stem>.live-<12 hex>.json`` beside the Project (created exclusively) and return
-    its path in the form the Project was given, for the Engine to run: the Engine reads the registered bytes, and the
-    Project's pattern files resolve from the same folder. Raises OSError when the folder takes no new file."""
+    """Write ``data`` to a new file ``.<stem>.live-<host>-<pid>-<hex>.json`` beside the Project (created exclusively)
+    and return its path in the form the Project was given, for the Engine to run: the Engine reads the registered
+    bytes, and the Project's pattern files resolve from the same folder. The host and process in the name let a later
+    run remove a copy a killed run left (``_sweep_copies``). Raises OSError when the folder takes no new file."""
     folder, name = os.path.split(project)
     stem = Path(name).stem
+    _sweep_copies(folder, stem)
     for _ in range(3):
-        copy = os.path.join(folder, f".{stem}.live-{secrets.token_hex(6)}.json")
+        copy = os.path.join(folder, f".{stem}.live-{_host_tag()}-{os.getpid()}-{secrets.token_hex(4)}.json")
         try:
             handle = open(copy, "xb")  # noqa: SIM115 - removed below when the write fails
         except FileExistsError:
