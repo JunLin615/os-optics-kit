@@ -8,15 +8,16 @@ Parity (default): every requirement-based study spec in cases/ (CASE_SPECS; the 
 the reason) runs once with ``--evaluator run_project`` and once with ``--evaluator session``, plots and report off
 (``--samples N`` caps a tolerance study's samples; the first N draws are the same). For each spec it reports the
 ``table.csv`` columns that differ outside the evaluator-dependent ones (``EVALUATOR_COLUMNS``), every sample record
-pair that ``workflow_common.evaluator_differences`` does not find equal (and, for a compensated sample, its solve),
+pair that ``workflow_common.evaluator_differences`` does not find equal (and, for a compensated sample, its solve;
+the exhausted budgets are compared here, without those only a capability the session did not compute exhausted),
 and the ``summary.json`` paths that differ outside the evaluator-dependent ones (``summary_differences``). Values are
 compared with ``==``: no tolerance. ``DIR/parity.json`` holds the report; exit 0 when every spec agrees, 1 otherwise.
 The catalog-pinned beam-expander sweep is skipped (and reported) when no catalog release is installed.
 
 ``--aspheric-tolerance`` runs tests/data/tolerance_aspheric_64.json on cases/aspheric-lens/project.json with
-``--evaluator session`` only (a run_project sample of this lens is a complete run of about six minutes) and reports
-the execution seconds, the median per-sample run time, the load average and whether every sample record has the nine
-spot targets with EXACT values. ``DIR/aspheric.json`` holds the report.
+``--evaluator session`` only (on os-optics 0.15.0 a run_project sample of this lens is a complete run of about six
+minutes) and reports the execution seconds, the median per-sample run time, the load average and whether every
+sample record has the nine spot targets with EXACT values. ``DIR/aspheric.json`` holds the report.
 """
 
 from __future__ import annotations
@@ -74,9 +75,15 @@ EXCLUDED = {
     "expansion-focus/studies/compute_budget_default.json": "edit ops (compute budget)",
     "expansion-focus/studies/compute_budget_limited.json": "edit ops (compute budget)",
 }
-#: table.csv columns that depend on the evaluator (docs/en/studies.md, "Session evaluator").
-EVALUATOR_COLUMNS = frozenset({"result_hash", "run_dir", "seconds", "execution", "compensated:result_hash",
-                               "compensated:run_dir"})
+#: table.csv columns that depend on the evaluator (docs/en/studies.md, "Session evaluator"). ``budgets_exhausted``
+#: does: a session record lists only the budgets of the parts it computed, so a budget that only a capability in its
+#: ``evaluation.not_computed`` exhausted under run_project (the untraced-light probes, say) is not in its cell. The
+#: table has no phases to tell those apart, so the column is compared on the records instead: ``record_differences``
+#: (``workflow_common.evaluator_differences``) compares the exhausted budgets without those only a not-computed
+#: capability exhausted. ``execution_outcome`` is not listed: PARTIAL means the primary trace, which every evaluator
+#: computes, exhausted a budget.
+EVALUATOR_COLUMNS = frozenset({"result_hash", "run_dir", "seconds", "execution", "budgets_exhausted",
+                               "compensated:result_hash", "compensated:run_dir"})
 #: summary.json keys (at any depth) that depend on the evaluator or on the run, not on the result.
 EVALUATOR_SUMMARY_KEYS = frozenset({"run_dir", "seconds", "power_upper_bound_W", "evaluation", "rows", "paths",
                                     "plots", "report"})

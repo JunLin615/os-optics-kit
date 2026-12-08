@@ -204,11 +204,17 @@ os-optics project verify study/samples/s0002/run      # the kept run of the best
 - **The same record.** A record is built through the same summary as a run's (`summarize_results`, then
   `sample_from_summary`), and its project, input and Engine-build hashes come from the evaluation's identity, so
   they equal the run's. Its `result_hash` is the hash of the selective result, not of a complete run. The table
-  columns `result_hash`, `run_dir`, `seconds` and `execution` (and their `compensated:*` forms) depend on the
-  evaluator; every other column, the outcome counts and the analysis are equal. A target's plane power bound
-  `power_upper_bound_W` (in the records and `summary.json`) is null under `session` unless `plane_bounds` was
-  computed. `python scripts/check_session_parity.py --out DIR` checks this for every requirement-based study spec
-  of the case library, with exact equality, and `--aspheric-tolerance` runs `tests/data/tolerance_aspheric_64.json`.
+  columns `result_hash`, `run_dir`, `seconds` and `execution` (and their `compensated:*` forms) and
+  `budgets_exhausted` depend on the evaluator; every other column, the outcome counts and the analysis are equal.
+  `budgets_exhausted` lists only budgets that a computed part exhausted: when only a capability in
+  `evaluation.not_computed` exhausted one under `run_project` (untraced-light probes that stop at
+  `max_trace_steps`, say), the session cell is empty, and that says nothing about the budget. `execution_outcome`
+  is equal, because an execution is `PARTIAL` only when the primary trace, which both evaluators compute, exhausted
+  a budget. A target's plane power bound `power_upper_bound_W` (in the records and `summary.json`) is null under
+  `session` unless `plane_bounds` was computed. `python scripts/check_session_parity.py --out DIR` checks this for
+  every requirement-based study spec of the case library, with exact equality (the exhausted budgets on the
+  records, without those only a not-computed capability exhausted), and `--aspheric-tolerance` runs
+  `tests/data/tolerance_aspheric_64.json`.
 - **Safe fallbacks.** A design whose optical solids are invalid (overlapping lenses, say) is evaluated as
   `run_project` would, without writing a run: the record is the same `RUN_REFUSED` refusal and its
   `evaluation.fallback` names `run_optical_project`. A refused Project, a stop at a time or memory limit and

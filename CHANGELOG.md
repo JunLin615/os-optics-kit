@@ -22,7 +22,9 @@ that are not in a release yet come first, under "Unreleased".
   (`kept_run`); a resume checks them again. Compensated tolerance studies run their solves with the session too
   (`study.compensation:run_compensated_session`). On the 12-sample beam-expander sweep (`--workers 1`, a shared
   16-CPU Linux server) the median sample took 0.108 s instead of 0.255 s and the execution 1.42 s instead of 3.14 s.
-  The default evaluator is unchanged.
+  `budgets_exhausted` depends on the evaluator: a session record omits a budget that only a capability in
+  `evaluation.not_computed` exhausted (the untraced-light probes, say); the parity script compares exhausted budgets
+  on the records without those. The default evaluator is unchanged.
 - `optimize` spec `solver.lagged: {"sources": [kinds], "refresh_every": N}` (opt-in) lags the Jacobian rows of
   costly sources (#132). At a lagged Jacobian the probes leave out the listed source kinds
   (`Adapter.evaluate(x, skip=...)`, which states what it did not compute) and those rows are copied from the last

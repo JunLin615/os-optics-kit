@@ -183,10 +183,15 @@ os-optics project verify study/samples/s0002/run      # 最佳样本保留的运
   目录、光线数据、单次运行的图，也不能 `project verify`。
 - **同样的记录。** 记录与运行的记录经由同一摘要构建（`summarize_results`，再 `sample_from_summary`），其 Project、
   输入和引擎构建哈希取自评估的标识，因此与运行的相同。它的 `result_hash` 是选择性结果的哈希，而不是完整运行的
-  哈希。表格列 `result_hash`、`run_dir`、`seconds` 和 `execution`（及其 `compensated:*` 形式）取决于评估器；
-  其他各列、结果计数和分析都相同。目标的平面功率上界 `power_upper_bound_W`（在记录和 `summary.json` 中）在
-  `session` 下为 null，除非计算了 `plane_bounds`。`python scripts/check_session_parity.py --out DIR` 对案例库中
-  每个基于需求的研究规格按精确相等检查这一点，`--aspheric-tolerance` 运行 `tests/data/tolerance_aspheric_64.json`。
+  哈希。表格列 `result_hash`、`run_dir`、`seconds` 和 `execution`（及其 `compensated:*` 形式）以及
+  `budgets_exhausted` 取决于评估器；其他各列、结果计数和分析都相同。`budgets_exhausted` 只列出已计算部分耗尽的
+  预算：在 `run_project` 下只有 `evaluation.not_computed` 中的某项能力耗尽了某个预算时（例如未追迹光的探测停在
+  `max_trace_steps`），会话的单元格为空，这并不说明该预算的情况。`execution_outcome` 相同，因为只有在两种评估器
+  都计算的主追迹耗尽预算时，执行才是 `PARTIAL`。目标的平面功率上界 `power_upper_bound_W`（在记录和
+  `summary.json` 中）在 `session` 下为 null，除非计算了 `plane_bounds`。
+  `python scripts/check_session_parity.py --out DIR` 对案例库中每个基于需求的研究规格按精确相等检查这一点（耗尽的
+  预算在记录上比较，不含只由未计算能力耗尽的预算），`--aspheric-tolerance` 运行
+  `tests/data/tolerance_aspheric_64.json`。
 - **安全回退。** 光学实体无效的设计（例如透镜重叠）按 `run_project` 的方式评估，但不写出运行：记录是同样的
   `RUN_REFUSED` 拒绝，其 `evaluation.fallback` 为 `run_optical_project`。被拒绝的 Project、因时间或内存限制而
   停止以及 Ctrl-C，得到与 `run_project` 相同的形式（`PROJECT_REFUSED`、`RUN_STOPPED`、退出码 130）。意外的

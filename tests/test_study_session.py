@@ -87,6 +87,77 @@ def overlapping_aspheric():
                                    "path": "/surfaces/1/radius_mm", "value": 15.0}], validate=False)["project"]
 
 
+def budgeted_evaluator(request, sample_dir, limits=None):
+    """A run_project stand-in (no Engine): the fake record, with ``max_trace_steps`` exhausted by the phase named in
+    the label ``fake.phase`` (default ``untraced_light``: the probes of the untraced-light analysis stopped at their
+    budget, as on the aspheric lens; the execution stays COMPLETED)."""
+    from tests.test_study import fake_evaluator
+
+    record = fake_evaluator(request, sample_dir, limits)
+    phase = (request["labels"].get("fake") or {}).get("phase", "untraced_light")
+    record["execution"] = {"outcome": "COMPLETED", "budgets": {"exhausted": ["max_trace_steps"],
+                                                               "exhausted_by_phase": {phase: ["max_trace_steps"]}}}
+    return record
+
+
+def skipping_evaluator(request, sample_dir, limits=None):
+    """A session stand-in: the fake record, no budget exhausted, and ``evaluation.not_computed`` with
+    ``untraced_light`` unless the label ``fake.computed`` says the session computed it."""
+    from tests.test_study import fake_evaluator
+
+    record = fake_evaluator(request, sample_dir, limits)
+    computed = (request["labels"].get("fake") or {}).get("computed")
+    record["execution"] = {"outcome": "COMPLETED", "budgets": {"exhausted": [], "exhausted_by_phase": {}}}
+    record["evaluation"] = {"evaluator": "session", "outputs": ["requirements", "solid_check"], "extended": [],
+                            "complete": bool(computed),
+                            "not_computed": [] if computed else ["power_ledger", "untraced_light", "record", "view"]}
+    return record
+
+
+class ParityBudgetTests(unittest.TestCase):
+    """The parity comparison (scripts/check_session_parity.py) of a budget only a capability the session did not
+    compute exhausted under run_project: the table cell differs, but the column is evaluator-dependent and the
+    records agree; the same budget in a part the session computed is a difference. No Engine needed."""
+
+    def study(self, folder, evaluator, extra=None):
+        from tests.test_study import fake_requests, header
+
+        store.plan_study(folder, header(parameters=[{"name": "x", "unit": "mm"}]),
+                         fake_requests([1.0, 2.0], extra=extra))
+        execute.execute_study(folder, evaluator=evaluator)
+        aggregate.aggregate_generic(folder)
+
+    def differences(self, a, b):
+        return parity.table_differences(a, b), parity.record_differences(a, b), parity.summary_differences(a, b)
+
+    def test_a_budget_only_a_not_computed_capability_exhausted_is_not_a_difference(self):
+        self.assertIn("budgets_exhausted", parity.EVALUATOR_COLUMNS)
+        self.assertNotIn("execution_outcome", parity.EVALUATOR_COLUMNS)
+        with TempDir() as tmp:
+            self.study(tmp / "rp", "tests.test_study_session:budgeted_evaluator")
+            self.study(tmp / "se", "tests.test_study_session:skipping_evaluator")
+            rows_a, rows_b = table(tmp / "rp"), table(tmp / "se")
+            self.assertEqual([(r["budgets_exhausted"], r["execution_outcome"]) for r in rows_a],
+                             [("max_trace_steps", "COMPLETED")] * 2)
+            self.assertEqual([(r["budgets_exhausted"], r["execution_outcome"]) for r in rows_b],
+                             [("", "COMPLETED")] * 2)
+            self.assertEqual(self.differences(tmp / "rp", tmp / "se"), ({}, {}, []))
+            self.assertEqual(self.differences(tmp / "se", tmp / "rp"), ({}, {}, []))
+
+    def test_a_budget_in_a_computed_part_is_a_difference(self):
+        computed = {"s0001": {"computed": True}, "s0002": {"computed": True}}
+        primary = {"s0001": {"phase": "primary"}}
+        with TempDir() as tmp:
+            self.study(tmp / "rp", "tests.test_study_session:budgeted_evaluator")
+            self.study(tmp / "se", "tests.test_study_session:skipping_evaluator", extra=computed)
+            self.assertEqual(parity.record_differences(tmp / "rp", tmp / "se"),
+                             {"s0001": ["execution.budgets.exhausted"], "s0002": ["execution.budgets.exhausted"]})
+            self.study(tmp / "rp2", "tests.test_study_session:budgeted_evaluator", extra=primary)
+            self.study(tmp / "se2", "tests.test_study_session:skipping_evaluator")
+            self.assertEqual(parity.record_differences(tmp / "rp2", tmp / "se2"),
+                             {"s0001": ["execution.budgets.exhausted"]})
+
+
 @requires_engine
 class SessionRecordTests(unittest.TestCase):
     """One sample: the session record equals the run_project record on every compared field."""
