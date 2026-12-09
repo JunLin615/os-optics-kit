@@ -44,6 +44,7 @@ GO
 """
 PROJECT = {"schema": "opensci.project", "project_schema_version": "2.0", "components": []}
 ENTRY = {"code": "MODEL_GLASS", "status": "DEGRADED", "where": "DEMO", "field": "dispersion", "detail": "a model glass"}
+ACTIVE = {"available": True, "catalog_version": "2026-12-03.1", "sha256": "ab" * 32, "source": "release"}
 REFUSAL = {"code": "NON_COAXIAL_POSE", "status": "REFUSED", "where": "L1", "field": "nominal_pose", "detail": "decentred"}
 
 
@@ -70,9 +71,9 @@ class ExportCommandTests(unittest.TestCase):
             calls.append((document, options))
             return result
 
-        with patch.object(tool, "_writer", return_value=writer), patch.object(tool.wc, "engine_identity",
-                                                                              return_value={"engine_version": "test",
-                                                                                            "engine_build_id": "b"}):
+        with patch.object(tool, "_writer", return_value=writer), \
+                patch.object(tool.wc, "engine_identity", return_value={"engine_version": "test", "engine_build_id": "b"}), \
+                patch.object(tool.wc, "catalog_identity", return_value=ACTIVE):
             code, reply, err = invoke(cli.main, ["export", "zmx", str(self.project), "--out", str(self.out), *map(str, args)])
         return code, reply, err, calls
 
@@ -105,6 +106,21 @@ class ExportCommandTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.out.iterdir()], ["loss-log.json"])
         log = json.loads((self.out / "loss-log.json").read_text(encoding="utf-8"))
         self.assertEqual((log["written"], log["refused"], log["files"]), (False, ["NON_COAXIAL_POSE"], {}))
+
+    @requires_engine
+    def test_the_loss_log_identifies_the_catalog_that_named_the_glasses(self):
+        code, *_ = self.run_with(_result([ENTRY], "MODE SEQ\r\n"))
+        log = json.loads((self.out / "loss-log.json").read_text(encoding="utf-8"))
+        self.assertEqual((code, log["inputs"]["catalog"]), (0, {"path": None, "active": ACTIVE}))
+
+        catalog = self.temp / "glasses.json"
+        catalog.write_bytes(b'{"catalog": "stand-in"}')
+        with patch("os_optics.local.load_public_catalog", return_value="loaded") as load:
+            code, _, _, calls = self.run_with(_result([ENTRY], "MODE SEQ\r\n"), "--catalog", catalog, "--overwrite")
+        log = json.loads((self.out / "loss-log.json").read_text(encoding="utf-8"))
+        self.assertEqual((code, calls[0][1]["catalog"], load.call_count), (0, "loaded", 1))
+        self.assertEqual(log["inputs"]["catalog"], {"path": catalog.absolute().as_posix(), "bytes": 23,
+                                                    "sha256": tool.wc.sha256_bytes(b'{"catalog": "stand-in"}')})
 
     def test_outputs_are_protected(self):
         self.out.mkdir()

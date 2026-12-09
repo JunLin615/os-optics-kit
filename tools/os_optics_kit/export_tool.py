@@ -38,18 +38,21 @@ def _writer():
     return writer
 
 
-def _catalog(path: Path | None):
+def _catalog(path: Path | None) -> tuple[object | None, dict | None]:
+    """The ``--catalog`` file loaded, with its identity (path, SHA-256, bytes); ``(None, None)`` when none is given."""
     if path is None:
-        return None
+        return None, None
     if not path.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"Catalog does not exist or is not a file: {path}")
     from os_optics.local import LocalRunError, load_public_catalog
 
+    data = path.read_bytes()
     try:
-        return load_public_catalog(path)
+        catalog = load_public_catalog(path)
     except LocalRunError as exc:
         raise wc.WorkflowError("CATALOG_INVALID", str(exc), catalog=str(path),
                                problems=[p.as_dict() for p in exc.problems]) from exc
+    return catalog, {"path": path.absolute().as_posix(), "sha256": wc.sha256_bytes(data), "bytes": len(data)}
 
 
 def _project(path: Path) -> tuple[dict, bytes]:
@@ -88,8 +91,10 @@ def export_zmx(args) -> dict:
     keep = (project_path, args.catalog)
     wc.check_output(out_dir, args.overwrite, PRODUCED, keep=keep)
     writer = _writer()
-    catalog = _catalog(args.catalog)
+    catalog, catalog_input = _catalog(args.catalog)
     result = writer(document, format="zmx", configuration_id=args.configuration, glass=args.glass, catalog=catalog)
+    if catalog_input is None:  # the Engine used its active catalog, which it may have installed during the export
+        catalog_input = {"path": None, "active": wc.catalog_identity()}
     report = result.report
     entries = _entries(report)
     written = result.text is not None
@@ -108,7 +113,7 @@ def export_zmx(args) -> dict:
         "export": "zmx", "status": report["status"], "written": written,
         "inputs": {"project": {"path": project_path.as_posix(), "sha256": wc.sha256_bytes(data)},
                    "configuration": args.configuration, "glass": args.glass,
-                   "catalog": None if args.catalog is None else Path(args.catalog).absolute().as_posix()},
+                   "catalog": catalog_input},
         "producer": {"kit_version": _version.__version__, **wc.engine_identity(), "writer": report["format"]},
         "files": files,
         "counts": _counts(entries),

@@ -31,8 +31,9 @@ optical catalog for glass names and the read-back (default: the active catalog).
 ## Outputs
 
 `DIR/system.zmx`: the writer's text byte for byte (CRLF). `DIR/surface-table.json`: the surface table it was
-written from. `DIR/loss-log.json`: the inputs and their SHA-256, the producer (kit, Engine version and build), each
-file's SHA-256, and every entry `{source, code, status, where, field, detail}`. `status` is `EXACT`, `DEGRADED`
+written from. `DIR/loss-log.json`: the inputs and their SHA-256 (without `--catalog`, the active catalog's version
+and SHA-256), the producer (kit, Engine version and build), each file's SHA-256, and every entry
+`{source, code, status, where, field, detail}`. `status` is `EXACT`, `DEGRADED`
 (written as a valid approximation; `detail` says what changes) or `REFUSED`. `read_back` reports the Engine's own
 reader reopening the file. That reader is not independent.
 
