@@ -3,7 +3,7 @@ name: live
 description: Run a Project as a version of a design case with a live feed for a person watching `view --live`, or start a demo broadcast of real lens runs.
 version: 0.3.0
 command: os-optics-kit live
-requires: os-optics>=0.15,<0.16
+requires: os-optics>=0.16,<0.17
 kind: tool
 ---
 

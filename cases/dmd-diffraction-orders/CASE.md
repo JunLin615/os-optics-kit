@@ -6,7 +6,7 @@ class: free-space
 domain: diffraction, beam-steering
 provenance: self-built
 publication: own-work
-engine: 0.15.0
+engine: 0.16.0
 catalog: none
 project: project.json
 tools: modulator
@@ -48,7 +48,7 @@ stays INDETERMINATE; `modulator analyze --collection` gives far-field power.
 
 ## Baseline
 
-os-optics 0.15.0, no catalog, vacuum: execution COMPLETED (`expected.json`). `cases verify` regenerates the
+os-optics 0.16.0, no catalog, vacuum: execution COMPLETED (`expected.json`). `cases verify` regenerates the
 pattern (integers: a platform-independent SHA-256), checks it against `project.json`, then runs.
 
 ## Files

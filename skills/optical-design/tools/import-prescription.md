@@ -3,7 +3,7 @@ name: import-prescription
 description: Convert sequential .zmx, .seq or .len prescriptions (one file, or a directory of them) to native Projects, with an index table and a per-source report, and inspect or trace them with OS Optics.
 version: 0.2.0
 command: os-optics-kit import-prescription
-requires: os-optics>=0.15,<0.16
+requires: os-optics>=0.16,<0.17
 kind: tool
 ---
 

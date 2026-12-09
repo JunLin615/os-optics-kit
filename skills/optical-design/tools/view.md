@@ -3,7 +3,7 @@ name: view
 description: Open a read-only local browser viewer for a native Project JSON or saved run directory and follow live updates.
 version: 0.3.0
 command: os-optics-kit view
-requires: os-optics>=0.15,<0.16
+requires: os-optics>=0.16,<0.17
 kind: tool
 ---
 

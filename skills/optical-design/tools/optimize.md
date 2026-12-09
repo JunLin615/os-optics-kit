@@ -3,7 +3,7 @@ name: optimize
 description: Bounded local optimization of a Project from a JSON spec (trf least squares or SLSQP): named variables, objectives and constraints with margins, a hard evaluation budget, a full history and the best feasible Project, re-checked in a fresh session. Use it to refine a fixed layout.
 version: 0.2.0
 command: os-optics-kit optimize
-requires: os-optics>=0.15,<0.16
+requires: os-optics>=0.16,<0.17
 kind: tool
 ---
 

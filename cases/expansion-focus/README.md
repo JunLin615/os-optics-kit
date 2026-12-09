@@ -43,7 +43,7 @@ The default workflow runs 22 designs. Every engine value agrees with an independ
 | `waist_radius_mm` | 0.25 … 4 | 3 | 1 | 1 (severe truncation) |
 
 `studies/` adds a sensitivity study, a band-edge sensitivity study, a seeded tolerance study (92 of 100 samples
-pass) and two compute-budget edits. Verified with os-optics 0.15.0; run status PASS.
+pass) and two compute-budget edits. Verified with os-optics 0.16.0; run status PASS.
 
 `adapter_example.py` evaluates the same design as a function of the refocus offset through the
 [evaluation adapter](../../docs/en/evaluation-adapter.md): the spot radius as an objective, the waist location as a

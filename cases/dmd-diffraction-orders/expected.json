@@ -1,6 +1,6 @@
 {
   "catalog": null,
-  "engine": "0.15.0",
+  "engine": "0.16.0",
   "execution": "COMPLETED",
   "schema": "os-optics-kit.case-expected",
   "schema_version": 2,

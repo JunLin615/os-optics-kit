@@ -59,15 +59,15 @@ class VersionGuardTests(unittest.TestCase):
         self.assertNotIn("AttributeError", err)
         error = json.loads(err)["error"]
         self.assertEqual(error["code"], "ENGINE_UNSUPPORTED")
-        self.assertEqual(error["requirement"], "os-optics>=0.15,<0.16")
+        self.assertEqual(error["requirement"], "os-optics>=0.16,<0.17")
         self.assertEqual(error["installed"], "0.13.0")
-        self.assertEqual(error["upgrade"], 'python -m pip install --upgrade "os-optics>=0.15,<0.16"')
-        for part in ("os-optics>=0.15,<0.16", "0.13.0", "pip install --upgrade"):
+        self.assertEqual(error["upgrade"], 'python -m pip install --upgrade "os-optics>=0.16,<0.17"')
+        for part in ("os-optics>=0.16,<0.17", "0.13.0", "pip install --upgrade"):
             self.assertIn(part, error["message"])
 
     def test_supported_engine_errors_are_not_masked(self):
         with self.assertRaises(AttributeError):
-            self.run_cli("0.15.0")
+            self.run_cli("0.16.0")
 
 
 if __name__ == "__main__":

@@ -61,7 +61,7 @@ directions the trace does not follow. And the device states no reflectance, so t
 delivered power as a proven interval (0 to 0.9555 mW, reason `REFLECTANCE_NOT_STATED`) rather than inventing a
 value. Relative powers (the 0.9555 delivered fraction, the focal map) are known.
 
-Verified with os-optics 0.15.0 (no catalog); execution COMPLETED. The model is scalar Fraunhofer diffraction from a
+Verified with os-optics 0.16.0 (no catalog); execution COMPLETED. The model is scalar Fraunhofer diffraction from a
 pixelated device: no pixel crosstalk (fringing field) and no polarization dependence. The pattern holds integer drive
 levels, so its SHA-256 is the same on every platform unless a pixel's `atan2` phase lands within one ulp of a level
 boundary.

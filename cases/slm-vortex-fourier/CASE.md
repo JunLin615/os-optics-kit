@@ -6,7 +6,7 @@ class: free-space
 domain: diffraction, beam-shaping
 provenance: self-built
 publication: own-work
-engine: 0.15.0
+engine: 0.16.0
 catalog: none
 project: project.json
 tools: modulator
@@ -48,7 +48,7 @@ power stays bounded instead of invented.
 
 ## Baseline
 
-os-optics 0.15.0, no catalog, vacuum: execution COMPLETED (`expected.json`). `cases verify` regenerates the
+os-optics 0.16.0, no catalog, vacuum: execution COMPLETED (`expected.json`). `cases verify` regenerates the
 pattern, compares its SHA-256 with `project.json`, then runs. Scalar Fraunhofer model; integer levels keep the
 digest platform-independent except a phase within one ulp of a level boundary.
 

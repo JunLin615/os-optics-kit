@@ -34,7 +34,7 @@ name: {name}
 description: Does one thing; use it when that thing is needed.
 version: 0.1.0
 command: {command}
-requires: os-optics>=0.15,<0.16
+requires: os-optics>=0.16,<0.17
 kind: {kind}
 ---
 
@@ -252,7 +252,7 @@ class ValidatorTests(unittest.TestCase):
     def test_valid_kit(self):
         self.assertEqual(self.problems(), [])
         workflow = reference("lens-start", "none", "workflow").replace(
-            "requires: os-optics>=0.15,<0.16", "requires: os-optics-lens; os-optics>=0.15,<0.16")
+            "requires: os-optics>=0.16,<0.17", "requires: os-optics-lens; os-optics>=0.16,<0.17")
         commands = default_pages()["commands.md"] + "- `workflows/lens-start.md`\n- `guides/infrared.md`\n"
         guide = reference("infrared", "none", "guide").replace("kind: guide\n", "")  # inferred from command none
         self.assertEqual(self.problems(workflows__lens_start_md=workflow, guides__infrared_md=guide,
@@ -262,7 +262,7 @@ class ValidatorTests(unittest.TestCase):
         good = reference("sweep", extra="\n- the grid: `tools/sweep/recipe.md`")
         cases = {
             "tools/sweep.md: name 'Sweep' differs": good.replace("name: sweep", "name: Sweep"),
-            "missing key 'requires'": good.replace("requires: os-optics>=0.15,<0.16\n", ""),
+            "missing key 'requires'": good.replace("requires: os-optics>=0.16,<0.17\n", ""),
             "unknown key 'author'": good.replace("kind: tool\n", "kind: tool\nauthor: x\n"),
             "version '1.0' is not": good.replace("version: 0.1.0", "version: 1.0"),
             "kind 'helper' must be": good.replace("kind: tool", "kind: helper"),
@@ -270,7 +270,7 @@ class ValidatorTests(unittest.TestCase):
                 "description: Does one thing; use it when that thing is needed.", "description: " + "x" * 301),
             "command 'os-optics-kit sweeps' must be": good.replace("command: os-optics-kit sweep",
                                                                   "command: os-optics-kit sweeps"),
-            "the engine requirement of this kit": good.replace("os-optics>=0.15,<0.16", "os-optics>=0.12"),
+            "the engine requirement of this kit": good.replace("os-optics>=0.16,<0.17", "os-optics>=0.12"),
             "front matter: line 1": good[4:],
             "front matter: line 8: duplicate key": good.replace("kind: tool", "kind: tool\nname: sweep"),
             "kind 'workflow' (stated or inferred from its command) must be 'tool'": good.replace("kind: tool",

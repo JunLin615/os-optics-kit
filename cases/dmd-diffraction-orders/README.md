@@ -92,7 +92,7 @@ The targets are directions only. A power target on a plane cannot be decided: th
 from above and leaves the light it does not deliver without a stated fate, so even a maximum stays INDETERMINATE.
 The diffraction analysis gives the powers (above). With the reflectance removed the direction targets stay MET.
 
-Verified with os-optics 0.15.0 (no catalog); execution COMPLETED. The model is scalar Fraunhofer diffraction from a
+Verified with os-optics 0.16.0 (no catalog); execution COMPLETED. The model is scalar Fraunhofer diffraction from a
 pixelated device with each mirror a flat tilted facet: no mirror edge diffraction beyond the facet aperture and no
 polarization dependence. The pattern holds integers, so its SHA-256 is the same on every platform. The plane poses
 come from `math.sin` / `math.cos` and are rounded (positions to 1e-9 mm, quaternions to 12 decimals); the rebuild

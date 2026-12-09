@@ -104,7 +104,7 @@ class LensWorkflowPages(unittest.TestCase):
         self.assertEqual(reference["name"], "lens-starting-point")
         self.assertEqual(reference["kind"], "workflow")
         self.assertEqual(reference["command"], "none")
-        self.assertEqual(reference["requires"], "os-optics-lens; os-optics>=0.15,<0.16")
+        self.assertEqual(reference["requires"], "os-optics-lens; os-optics>=0.16,<0.17")
         self.assertEqual(reference["version"], "0.1.0")
         self.assertEqual(reference["pages"], [f"workflows/lens-starting-point/{name}" for name in SUBPAGES])
 
