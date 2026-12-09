@@ -45,7 +45,7 @@ os-optics-kit optimize studies/optimize-expander-infeasible.json --out kit-stric
 `evaluations.jsonl` keeps every evaluation with its inputs, status and run identity. A requirement no design can
 meet (`--max-divergence-rad 1e-9`) ends with NO_FEASIBLE_RESULT, exit code 2. The optimization ran with
 os-optics 0.13.0 on Python 3.14.7 (SciPy 1.18.1, Optuna 5.0.0, SALib 1.6.0). The engine run is verified with
-os-optics 0.15.0, in vacuum (`environment.pressure_pa` 0), and gives the same values.
+os-optics 0.16.0, in vacuum (`environment.pressure_pa` 0), and gives the same values.
 
 ## With the kit's optimizer
 

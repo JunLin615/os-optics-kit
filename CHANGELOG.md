@@ -5,7 +5,12 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
-## Unreleased
+## 0.7.0
+
+Kit requires `os-optics>=0.16,<0.17`, verified with os-optics 0.16.0 and catalog release 2026-10-28.1. A Kit release
+supports one Engine minor: use os-optics-kit 0.6.0 with os-optics 0.15. os-optics 0.16.0 leaves every Engine input
+hash unchanged; its untraced-light probes stop at the default budget unless a power requirement reads them, so a
+target that only a raised `compute_budget` decided may now read `UNKNOWN` (`MAX_PATHS`).
 
 - `sweep`, `sensitivity`, `tolerance`, `study candidates` and `study run` take `--evaluator run_project|session` and
   `--keep-runs none|failed|best|all` (#133). `session` evaluates every sample with one Engine `EvaluationSession` per

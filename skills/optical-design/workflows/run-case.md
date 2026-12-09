@@ -3,7 +3,7 @@ name: run-case
 description: Find an engine-reproducible OS Optics case, copy it, run it, check it against its recorded outcome and adapt it. Use when a worked design close to the user's question exists or a known-good starting Project is needed.
 version: 0.5.0
 command: os-optics-kit cases
-requires: os-optics>=0.15,<0.16
+requires: os-optics>=0.16,<0.17
 kind: workflow
 ---
 

@@ -6,7 +6,7 @@ class: lens
 domain: imaging, diffraction
 provenance: self-built
 publication: own-work
-engine: 0.15.0
+engine: 0.16.0
 catalog: none
 project: project.json
 tools: none
@@ -53,8 +53,8 @@ Both bound the arriving beam's ray-footprint RMS.
 
 ## Baseline
 
-os-optics 0.15.0, vacuum, lossless glass: status `WARNING`, outcome `COMPLETED` (0.13.0: `PARTIAL`). The
-untraced-light probe stops on its path budget, separate from the imaging quantities (all KNOWN);
+os-optics 0.16.0, vacuum, lossless glass: status `WARNING`, outcome `COMPLETED` (0.13.0: `PARTIAL`). The
+untraced-light probe stops on its trace-step budget, separate from the imaging quantities (all KNOWN);
 the power ledger balances (`conserved true`, residual 2.1e-16 W). `cases verify` repeats the run.
 
 ## Files

@@ -86,7 +86,7 @@ python check_orders.py check --out checks
 目标只有方向。平面上的功率目标无法判定：光线追迹只从上方给出每束光的功率界，并让未送出的光没有声明去向，
 因此即使只设上限也会保持 INDETERMINATE。功率由衍射分析给出（见上文）。去掉反射率后，方向目标仍为 MET。
 
-用 os-optics 0.15.0 验证（无 catalog）；执行状态 COMPLETED。模型是像素化器件的标量 Fraunhofer 衍射，
+用 os-optics 0.16.0 验证（无 catalog）；执行状态 COMPLETED。模型是像素化器件的标量 Fraunhofer 衍射，
 每个微镜是一个平的倾斜小面：不含小面孔径以外的镜缘衍射，不含偏振依赖。图案保存整数，因此其 SHA-256
 在各平台上相同。平面位姿由 `math.sin` / `math.cos` 算出并取整（位置取到 1e-9 mm，四元数取 12 位小数）；
 由于这些函数的末位可能因平台而异，重建检查按 1e-9 以内比较数值。

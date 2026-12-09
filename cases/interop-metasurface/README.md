@@ -45,4 +45,4 @@ python step1_unit_cells.py --out ms
 | 450 nm, 5°, 8°, 20°, an unvalidated metric | OUT_OF_MODEL_SCOPE, target INDETERMINATE |
 
 Steps 1–4 ran with os-optics 0.13.0 on Python 3.14.7 (grcwa 0.1.2, numpy 2.5.4, scipy 1.18.1). The engine run is
-verified with os-optics 0.15.0, in vacuum (`environment.pressure_pa` 0), and gives the same values.
+verified with os-optics 0.16.0, in vacuum (`environment.pressure_pa` 0), and gives the same values.

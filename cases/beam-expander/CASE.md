@@ -6,7 +6,7 @@ class: free-space
 domain: gaussian-beam
 provenance: self-built
 publication: own-work
-engine: 0.15.0
+engine: 0.16.0
 catalog: 2026-10-28.1
 project: project.json
 tools: candidates, edit, sweep, compare, plot, report
@@ -45,7 +45,7 @@ os-optics-kit report l2-sweep --project final.json --plots l2-sweep/plots --chan
 
 ## Baseline
 
-os-optics 0.15.0, catalog 2026-10-28.1: MET (`expected.json`); run status UNKNOWN: no N-BK7 bulk loss in the
+os-optics 0.16.0, catalog 2026-10-28.1: MET (`expected.json`); run status UNKNOWN: no N-BK7 bulk loss in the
 catalog (0.13.0: PASS). `os-optics-kit cases verify beam-expander` repeats the run.
 
 ## Files

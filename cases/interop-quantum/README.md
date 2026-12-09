@@ -47,4 +47,4 @@ metadata), piquasso Apache-2.0.
 
 The export's per-path group delay makes the window's 0.163 ps group-delay mismatch visible. The quantum side
 ran with os-optics 0.13.0 on Python 3.14.7 (perceval-quandela 1.3.1, piquasso 8.0.1). The engine run is verified
-with os-optics 0.15.0, in vacuum (`environment.pressure_pa` 0), and gives the same values.
+with os-optics 0.16.0, in vacuum (`environment.pressure_pa` 0), and gives the same values.

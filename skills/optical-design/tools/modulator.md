@@ -3,7 +3,7 @@ name: modulator
 description: Generic LCOS phase and DMD profiles as os-optics ModulatorModelV1 JSON, generated drive patterns (blaze, gratings, vortex, lens, checkerboard) quantized to levels as .npy with SHA-256, placing a device into a Project with its pattern bound, and a summary of the engine's modulator field analysis.
 version: 0.2.0
 command: os-optics-kit modulator
-requires: os-optics>=0.15,<0.16
+requires: os-optics>=0.16,<0.17
 kind: tool
 ---
 

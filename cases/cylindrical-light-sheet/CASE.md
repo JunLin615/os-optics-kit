@@ -6,7 +6,7 @@ class: lens
 domain: gaussian-beam, beam-shaping
 provenance: self-built
 publication: own-work
-engine: 0.15.0
+engine: 0.16.0
 catalog: none
 project: project.json
 tools: summary, present

@@ -171,8 +171,8 @@ class EngineRequirementTests(unittest.TestCase):
         self.assertIn(f'"{_engine.ENGINE_DISTRIBUTION}{_engine.ENGINE_REQUIREMENT}"', dependencies)
 
     def test_satisfies(self):
-        for version, expected in (("0.15.0", True), ("0.15.3", True), ("0.15.0rc1", True), ("0.15.0+abc", True),
-                                  ("0.14.9", False), ("0.16.0", False), ("1.0", False), (None, False)):
+        for version, expected in (("0.16.0", True), ("0.16.3", True), ("0.16.0rc1", True), ("0.16.0+abc", True),
+                                  ("0.15.9", False), ("0.17.0", False), ("1.0", False), (None, False)):
             self.assertEqual(_engine.satisfies(version), expected, version)
         self.assertTrue(_engine.satisfies("2.1", ">=2,!=2.0"))
         self.assertFalse(_engine.satisfies("2.0.0", ">=2,!=2.0"))
@@ -181,9 +181,9 @@ class EngineRequirementTests(unittest.TestCase):
 
     def test_interop_minimum_is_derived_from_the_requirement(self):
         self.assertEqual(interop.MINIMUM_ENGINE, _engine.minimum_version())
-        self.assertEqual(interop.MINIMUM_ENGINE, (0, 15))
+        self.assertEqual(interop.MINIMUM_ENGINE, (0, 16))
         self.assertEqual(interop.version_tuple("0.10.2+abc"), (0, 10, 2))
-        self.assertTrue(interop.engine_supported("0.15.0"))
+        self.assertTrue(interop.engine_supported("0.16.0"))
         self.assertFalse(interop.engine_supported("0.10.0"))
 
     def test_require_engine_refusals(self):
@@ -197,8 +197,8 @@ class EngineRequirementTests(unittest.TestCase):
                 interop.require_engine()
         self.assertEqual((caught.exception.code, caught.exception.details["installed"]),
                          ("ENGINE_UNSUPPORTED", "0.14.0"))
-        with patch.object(_engine, "engine_version", return_value="0.15.1"):
-            self.assertEqual(interop.require_engine(), "0.15.1")
+        with patch.object(_engine, "engine_version", return_value="0.16.1"):
+            self.assertEqual(interop.require_engine(), "0.16.1")
 
     def test_dependency_errors(self):
         with patch.object(_engine, "engine_version", return_value=None):

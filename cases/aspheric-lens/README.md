@@ -57,11 +57,11 @@ S10 to R = −794 mm. The aspheric version keeps every radius between −96 mm a
 
 ## Reading the engine's verdict
 
-Verified with os-optics 0.15.0: every target and imaging quantity equals its os-optics 0.13.0 value. The Project
+Verified with os-optics 0.16.0: every target and imaging quantity equals its os-optics 0.13.0 value. The Project
 states vacuum (`environment.pressure_pa` 0) and lossless glass (`absorption_coefficient_per_mm` 0), the medium and
 glass of that first record; os-optics 0.14 would otherwise use standard air and leave the power through the glass
 unknown. The execution is COMPLETED: os-optics 0.14 no longer lets the untraced-light probe, which still runs out
-of its path budget (`max_paths`), make the run PARTIAL.
+of its budget (`max_trace_steps` from os-optics 0.16, `max_paths` before), make the run PARTIAL.
 
 The run status is **FAIL** and `in_model_scope` is **false**, and neither is a statement about the
 optics. The engine files two findings:
