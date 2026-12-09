@@ -63,7 +63,7 @@ agent, are in [Contributing with an agent](docs/contributing-with-an-agent.md).
 
    Add the published engine when a check you select runs it ([Choose the checks](#choose-the-checks)): `cases images`,
    `cases verify`, an engine example or the tests that skip without it.
-   `python -m pip install "os-optics[protected]>=0.15,<0.16" matplotlib` installs it.
+   `python -m pip install "os-optics[protected]>=0.16,<0.17" matplotlib` installs it.
 
 3. Make the change. For a case, render and record its images with the engine (no browser needed):
    `os-optics-kit cases images my-case` writes the system views and `images.json` (a new case gets `iso`, plus
