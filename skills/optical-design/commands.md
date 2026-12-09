@@ -9,9 +9,10 @@ options. Read the page before its command.
 - `workflows/lens-starting-point.md` — `os-optics-lens search|inspect|project` — a published lens as a starting
   point or reference layout.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to native Projects.
+- `tools/export.md` — `export zmx P.json --out DIR` — .zmx + loss log.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts: exact optics, opaque mounts.
 - `tools/cad/export.md` — `cad export P.json --lens ID --out DIR` — lens STEP solids and ISO 10110 drawings
-  (PDF, DXF) for quotation and production.
+  (PDF, DXF).
 - `tools/dfx.md` — `dfx check P.json --family dfm,dfa,dft` — opt-in manufacture, assembly and test screening
   against a capability profile; editing limits: `tools/dfx/profile.md`.
 - `tools/candidates.md` — `candidates --category ...` — catalog parts that pass filters.

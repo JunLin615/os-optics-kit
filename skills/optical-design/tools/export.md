@@ -1,0 +1,59 @@
+---
+name: export
+description: Export a coaxial Project's whole optical system as a sequential .zmx subset, with the surface table it was written from and a loss log of what the file states exactly, approximately or not at all.
+version: 0.1.0
+command: os-optics-kit export
+requires: os-optics>=0.16,<0.17
+kind: tool
+---
+
+# export
+
+## When to use
+
+Hand a finished coaxial design to someone who works in a sequential lens program, or keep a text record of its
+surfaces in sequence: radii, conics, even aspheres, spacings, glasses, the stop, the system aperture, fields and
+wavelengths.
+
+## When not to use
+
+Lens solids and ISO 10110 drawings for a supplier are `cad export` (`tools/cad/export.md`). A folded, decentred or tilted
+system, a mirror, a freeform surface, a gradient index or a multi-configuration file is not written: the command
+refuses it and the loss log says why.
+
+## Inputs
+
+Give the Project and `--out DIR` (new or empty, or `--overwrite` to replace this command's own files). A Project
+with configurations needs `--configuration ID`. `--glass name` (default) writes a public catalog glass by its
+designation; `--glass model` writes every glass as a model glass (n_d, V_d). `--catalog FILE` names the public
+optical catalog for glass names and the read-back (default: the active catalog).
+
+## Outputs
+
+`DIR/system.zmx`: the writer's text byte for byte (CRLF). `DIR/surface-table.json`: the surface table it was
+written from. `DIR/loss-log.json`: the inputs and their SHA-256, the producer (kit, Engine version and build), each
+file's SHA-256, and every entry `{source, code, status, where, field, detail}`. `status` is `EXACT`, `DEGRADED`
+(written as a valid approximation; `detail` says what changes) or `REFUSED`. `read_back` reports the Engine's own
+reader reopening the file. That reader is not independent.
+
+Exit 0 is `EXPORTED`; `export_status` is the worst entry (`EXACT` or `DEGRADED`) and `degraded` lists the codes.
+Exit 1 is `REFUSED`: no `.zmx` or surface table is written, only the loss log, and `refused` names each code with its
+component, surface or field (for example `NON_COAXIAL_POSE` at `M1`). Exit 4 is an input error on stderr. The Engine
+needs `os_optics.prescription.export_prescription`; without it the error is `ENGINE_FEATURE_UNAVAILABLE`.
+
+## Minimal example
+
+```sh
+os-optics-kit import-prescription objective.zmx --out objective.json
+os-optics-kit export zmx objective.json --out objective-zmx
+```
+
+## Limits
+
+The file is a subset of the format, written for the engine's own reader; no lens program is installed or claimed to
+open it. Field weights are not stored in a Project, so the file leaves them to the target's default
+(`FIELD_WEIGHTS_UNKNOWN`). The manufacturing table and the tolerance report are not written yet.
+
+## Version
+
+0.1.0 adds `export zmx`.
