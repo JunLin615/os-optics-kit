@@ -5,6 +5,15 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
+## Unreleased
+
+### Fixed
+
+- The interop cases' requirement files (`interop-diffraction`, `interop-metasurface`, `interop-optimization`,
+  `interop-quantum`) asked for `os-optics>=0.16,<0.17` together with `os-optics-kit>=0.6,<0.7`, which no install
+  satisfies (Kit 0.6 requires os-optics 0.15); they now ask for `os-optics-kit>=0.7,<0.8`. The guides name the
+  0.7.0 ranges (`os-optics>=0.16,<0.17`); the quoted results keep the os-optics version they were computed with.
+
 ## 0.7.0
 
 Kit requires `os-optics>=0.16,<0.17`, verified with os-optics 0.16.0 and catalog release 2026-10-28.1. A Kit release
