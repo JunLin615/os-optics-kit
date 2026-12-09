@@ -114,8 +114,8 @@
       "requires": "os-optics>=0.16,<0.17",
       "path": "tools/export.md",
       "pages": [],
-      "tokens": 718,
-      "sha256": "27db62c7d2182c58e5323efd1080a367870250860ddd1fe512a6f7cb262c69a2"
+      "tokens": 759,
+      "sha256": "af67756c105eb553164ba6e65e0f74d7647f3d9a0a98bab3db7426ace62193ff"
     },
     {
       "name": "fans",
@@ -494,8 +494,8 @@
     },
     {
       "path": "tools/export.md",
-      "sha256": "27db62c7d2182c58e5323efd1080a367870250860ddd1fe512a6f7cb262c69a2",
-      "tokens": 718
+      "sha256": "af67756c105eb553164ba6e65e0f74d7647f3d9a0a98bab3db7426ace62193ff",
+      "tokens": 759
     },
     {
       "path": "tools/fans.md",

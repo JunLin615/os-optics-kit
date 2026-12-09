@@ -23,6 +23,9 @@ PRODUCED = (ZMX_NAME, TABLE_NAME, LOSS_LOG_NAME)
 #: Entry statuses, best first (the Engine's vocabulary).
 STATUSES = ("EXACT", "DEGRADED", "REFUSED")
 EXIT_CODES = {"EXPORTED": 0, "REFUSED": 1}
+#: Engine refusals that are input errors, not a system the file cannot state: an invalid Project, an unknown
+#: --configuration, or none for a Project that has configurations. They exit 4 with the loss log kept as the diagnosis.
+INPUT_ERRORS = ("PROJECT_INVALID", "CONFIGURATION_UNKNOWN", "CONFIGURATION_REQUIRED")
 
 
 def _writer():
@@ -38,17 +41,29 @@ def _writer():
     return writer
 
 
-def _catalog(path: Path | None) -> tuple[object | None, dict | None]:
-    """The ``--catalog`` file loaded, with its identity (path, SHA-256, bytes); ``(None, None)`` when none is given."""
+def _catalog(path: Path | None) -> tuple[object, dict]:
+    """The catalog the writer uses and its identity. ``--catalog``: the file's bytes, loaded from the bytes that are
+    hashed (path, SHA-256, size). Otherwise the active catalog, loaded only if the writer needs it: the identity then
+    records the release actually used (``used``) beside the store's active release (``active``), filled in after the
+    writer runs."""
     if path is None:
-        return None, None
+        identity: dict = {"path": None, "used": None}
+
+        def active():
+            from os_optics.local import load_public_catalog
+
+            catalog = load_public_catalog()
+            identity["used"] = {"catalog_version": catalog.catalog_version}
+            return catalog
+
+        return active, identity
     if not path.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"Catalog does not exist or is not a file: {path}")
     from os_optics.local import LocalRunError, load_public_catalog
 
     data = path.read_bytes()
     try:
-        catalog = load_public_catalog(path)
+        catalog = load_public_catalog(data)
     except LocalRunError as exc:
         raise wc.WorkflowError("CATALOG_INVALID", str(exc), catalog=str(path),
                                problems=[p.as_dict() for p in exc.problems]) from exc
@@ -93,8 +108,8 @@ def export_zmx(args) -> dict:
     writer = _writer()
     catalog, catalog_input = _catalog(args.catalog)
     result = writer(document, format="zmx", configuration_id=args.configuration, glass=args.glass, catalog=catalog)
-    if catalog_input is None:  # the Engine used its active catalog, which it may have installed during the export
-        catalog_input = {"path": None, "active": wc.catalog_identity()}
+    if catalog_input["path"] is None:  # read after the writer, which may have installed the active catalog
+        catalog_input["active"] = wc.catalog_identity()
     report = result.report
     entries = _entries(report)
     written = result.text is not None
@@ -122,6 +137,10 @@ def export_zmx(args) -> dict:
         "read_back": report.get("read_back"),
     }
     wc.write_json_atomic(out_dir / LOSS_LOG_NAME, loss_log)
+    invalid = next((e for e in entries if e["status"] == "REFUSED" and e["code"] in INPUT_ERRORS), None)
+    if invalid is not None:
+        raise wc.WorkflowError(invalid["code"], invalid["detail"], where=invalid.get("where"), field=invalid.get("field"),
+                               loss_log=(out_dir / LOSS_LOG_NAME).as_posix())
     summary = {
         "status": "EXPORTED" if written else "REFUSED",
         "export_status": report["status"],
@@ -141,7 +160,8 @@ def build_parser() -> wc.ArgumentParser:
     zmx = commands.add_parser("zmx", help="the whole coaxial system as a sequential .zmx subset, with its loss log",
                               description="Write PROJECT's optics as OUT/system.zmx (a sequential subset), the surface "
                               "table it was written from as OUT/surface-table.json, and every conversion entry as "
-                              "OUT/loss-log.json. A refused system writes only the loss log and exits 1.")
+                              "OUT/loss-log.json. A refused system writes only the loss log and exits 1; an invalid Project or "
+                              "configuration writes only the loss log and exits 4.")
     zmx.add_argument("project", type=Path, help="the native Project JSON")
     zmx.add_argument("--out", type=Path, required=True, help="the output directory (new or empty, or --overwrite)")
     zmx.add_argument("--configuration", metavar="ID", help="the configuration of a Project that has several")

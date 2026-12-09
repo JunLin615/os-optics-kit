@@ -87,7 +87,9 @@ class ExportCommandTests(unittest.TestCase):
         text = "MODE SEQ\r\nNAME x\r\n"
         code, reply, err, calls = self.run_with(_result([ENTRY], text), "--configuration", "wide", "--glass", "model")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(calls, [(PROJECT, {"format": "zmx", "configuration_id": "wide", "glass": "model", "catalog": None})])
+        catalog = calls[0][1].pop("catalog")  # the active catalog, loaded only if the writer asks for it
+        self.assertEqual(calls, [(PROJECT, {"format": "zmx", "configuration_id": "wide", "glass": "model"})])
+        self.assertTrue(callable(catalog))
         self.assertEqual((reply["status"], reply["export_status"], reply["degraded"]), ("EXPORTED", "DEGRADED", ["MODEL_GLASS"]))
         self.assertEqual((self.out / "system.zmx").read_bytes(), text.encode("ascii"))  # CRLF kept byte for byte
         log = json.loads((self.out / "loss-log.json").read_text(encoding="utf-8"))
@@ -109,18 +111,43 @@ class ExportCommandTests(unittest.TestCase):
 
     @requires_engine
     def test_the_loss_log_identifies_the_catalog_that_named_the_glasses(self):
-        code, *_ = self.run_with(_result([ENTRY], "MODE SEQ\r\n"))
+        code, *_ = self.run_with(_result([ENTRY], "MODE SEQ\r\n"))  # the writer needed no glass name: nothing loaded
         log = json.loads((self.out / "loss-log.json").read_text(encoding="utf-8"))
-        self.assertEqual((code, log["inputs"]["catalog"]), (0, {"path": None, "active": ACTIVE}))
+        self.assertEqual((code, log["inputs"]["catalog"]), (0, {"path": None, "used": None, "active": ACTIVE}))
+
+        result = _result([ENTRY], "MODE SEQ\r\n")
+
+        def naming(document, **options):  # a writer that names glasses loads the active catalog through the kit
+            options["catalog"]()
+            return result
+
+        release = SimpleNamespace(catalog_version="2026-12-03.1")
+        with patch("os_optics.local.load_public_catalog", return_value=release), \
+                patch.object(tool, "_writer", return_value=naming), \
+                patch.object(tool.wc, "engine_identity", return_value={"engine_version": "test", "engine_build_id": "b"}), \
+                patch.object(tool.wc, "catalog_identity", return_value=ACTIVE):
+            code, _, _ = invoke(cli.main, ["export", "zmx", str(self.project), "--out", str(self.out), "--overwrite"])
+        log = json.loads((self.out / "loss-log.json").read_text(encoding="utf-8"))
+        self.assertEqual((code, log["inputs"]["catalog"]["used"]), (0, {"catalog_version": "2026-12-03.1"}))
 
         catalog = self.temp / "glasses.json"
         catalog.write_bytes(b'{"catalog": "stand-in"}')
         with patch("os_optics.local.load_public_catalog", return_value="loaded") as load:
             code, _, _, calls = self.run_with(_result([ENTRY], "MODE SEQ\r\n"), "--catalog", catalog, "--overwrite")
         log = json.loads((self.out / "loss-log.json").read_text(encoding="utf-8"))
-        self.assertEqual((code, calls[0][1]["catalog"], load.call_count), (0, "loaded", 1))
+        self.assertEqual((code, calls[0][1]["catalog"]), (0, "loaded"))
+        load.assert_called_once_with(b'{"catalog": "stand-in"}')  # the hashed bytes are the bytes loaded
         self.assertEqual(log["inputs"]["catalog"], {"path": catalog.absolute().as_posix(), "bytes": 23,
                                                     "sha256": tool.wc.sha256_bytes(b'{"catalog": "stand-in"}')})
+
+    def test_an_invalid_project_or_configuration_is_an_input_error(self):
+        for code_name in ("PROJECT_INVALID", "CONFIGURATION_UNKNOWN", "CONFIGURATION_REQUIRED"):
+            invalid = {"code": code_name, "status": "REFUSED", "where": None, "field": None, "detail": "not valid"}
+            code, reply, err, _ = self.run_with(_result([invalid], None), "--overwrite")
+            self.assertEqual((code, reply, json.loads(err)["error"]["code"]), (4, None, code_name))
+            self.assertEqual([p.name for p in self.out.iterdir()], ["loss-log.json"])  # kept as the diagnosis
+        code, reply, err, _ = self.run_with(_result([REFUSAL], None), "--overwrite")  # a valid, unrepresentable system
+        self.assertEqual((code, err, reply["status"]), (1, "", "REFUSED"))
 
     def test_outputs_are_protected(self):
         self.out.mkdir()
@@ -170,6 +197,17 @@ class EngineWriterTests(unittest.TestCase):
         self.assertEqual(log["status"], expected.report["status"])
         table = json.loads((out / "surface-table.json").read_text(encoding="utf-8"))
         self.assertEqual(table, expected.report["surface_table"])
+
+    def test_an_invalid_project_exits_4_with_its_loss_log(self):
+        invalid = self.temp / "invalid.json"
+        invalid.write_text(json.dumps({"schema": "opensci.project"}), encoding="utf-8")
+        out = self.temp / "invalid-out"
+        code, reply, err = invoke(cli.main, ["export", "zmx", str(invalid), "--out", str(out)])
+        self.assertEqual((code, reply, json.loads(err)["error"]["code"]), (4, None, "PROJECT_INVALID"))
+        self.assertEqual([p.name for p in out.iterdir()], ["loss-log.json"])
+        code, reply, err = invoke(cli.main, ["export", "zmx", str(self.project), "--out", str(self.temp / "c"),
+                                             "--configuration", "nope"])
+        self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "CONFIGURATION_UNKNOWN"))
 
     def test_a_decentred_lens_is_refused_by_name_and_no_zmx_is_written(self):
         document = json.loads(self.project.read_text(encoding="utf-8"))
