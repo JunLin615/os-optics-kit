@@ -38,6 +38,7 @@ walkthrough: [English](en/workflows.md) · [简体中文](zh-CN/workflows.md).
 | --- | --- | --- | --- | --- | --- |
 | `summary` | `PASS`, `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL`; a `PARTIAL` run | error, including a `FAILED` or `CANCELLED` run |
 | `import-prescription` | `IMPORTED` | | `INCOMPLETE` (a directory: some sources refused) | | refused file, material or output |
+| `export zmx` | `EXPORTED` (`export_status` `EXACT` or `DEGRADED`) | `REFUSED` (no `.zmx` written; the loss log names each code) | | | refused input or output, an invalid Project or configuration (loss log kept), `ENGINE_FEATURE_UNAVAILABLE` |
 | `cad inspect`, `cad import` | `INSPECTED`, `IMPORTED` | | `INCOMPLETE` (a body not imported, listed in `not_imported`) | | refused file, role, material or output (`NOTHING_IMPORTED`, `MATERIAL_REQUIRED`, `ROLE_REQUIRED`, `STL_ACCURACY_REQUIRED`, `PROJECT_REJECTED`, ...) |
 | `view` | `READY` (clean stop) or `--once` snapshot | | | | refused input, non-loopback host (`HOST_NOT_LOOPBACK`), missing engine |
 | `edit` | `EDITED`, `ALREADY_APPLIED`, `DESCRIBED`; with `--run` outcome `PASS` or `NOT_APPLICABLE` | outcome `FAIL` | outcome `UNKNOWN` | outcome `OUT_OF_MODEL`; a `PARTIAL` run | refused, `RUN_REFUSED` |

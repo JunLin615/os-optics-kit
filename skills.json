@@ -106,6 +106,18 @@
       "sha256": "0037a7c20cd2142ccebae55427c386ba2413f322dbff7fde689def17b60b07f5"
     },
     {
+      "name": "export",
+      "kind": "tool",
+      "description": "Export a coaxial Project's whole optical system as a sequential .zmx subset, with the surface table it was written from and a loss log of what the file states exactly, approximately or not at all.",
+      "version": "0.1.0",
+      "command": "os-optics-kit export",
+      "requires": "os-optics>=0.16,<0.17",
+      "path": "tools/export.md",
+      "pages": [],
+      "tokens": 759,
+      "sha256": "af67756c105eb553164ba6e65e0f74d7647f3d9a0a98bab3db7426ace62193ff"
+    },
+    {
       "name": "fans",
       "kind": "tool",
       "description": "Ray fans of a saved os-optics run: transverse and longitudinal aberration and per-ray OPD across the pupil, per field point and wavelength, from the engine's published ray data, with the engine's spot and OPD numbers beside them.",
@@ -427,8 +439,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "5080e658be702c2572f245040bf7456042bc2b5c8e6d66323f045cf1e81418f4",
-      "tokens": 889
+      "sha256": "e236efcff4b9106d2dcdf967d4200de7117500f6e4c2c35538dde080694a8f92",
+      "tokens": 900
     },
     {
       "path": "contrib/contrib-case.md",
@@ -479,6 +491,11 @@
       "path": "tools/edit.md",
       "sha256": "0037a7c20cd2142ccebae55427c386ba2413f322dbff7fde689def17b60b07f5",
       "tokens": 852
+    },
+    {
+      "path": "tools/export.md",
+      "sha256": "af67756c105eb553164ba6e65e0f74d7647f3d9a0a98bab3db7426ace62193ff",
+      "tokens": 759
     },
     {
       "path": "tools/fans.md",
