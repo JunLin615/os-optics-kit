@@ -19,7 +19,9 @@ SPEC.json (keys; quantities are a bare number in the stated unit or {"value": x,
                                                  # field the set_* ops write, 0 for transform ops
        "steps": [0.01, 0.1],                     # >= 1 distinct step sizes h (or {"relative": r}: r * |nominal|);
                                                  # the step-consistency check needs two (default: two steps)
-       "scale": {"value": 50, "unit": "um"}}     # optional normalization scale, e.g. the parameter's tolerance
+       "scale": {"value": 50, "unit": "um"},     # optional normalization scale, e.g. the parameter's tolerance
+       "binds": {"element": "L2", "surface": null, "field": "axial"}}   # optional: what it perturbs (read by
+                                                 # export tolerance-report, which infers it from the ops when omitted)
     ],
     "consistency_threshold": 0.01,               # relative difference of the two step estimates that is flagged
     "resolution": {"spot_radius": {"value": 1e-9, "unit": "mm"}},   # optional: target change treated as none
@@ -87,6 +89,7 @@ import time
 
 from . import workflow_common as wc
 from . import sweep_parameters as sweep
+from . import tolerance_binds
 from ._engine import matplotlib_missing_message
 from .edit_project import EditError, apply_edits
 from .study import aggregate as agg, execute as ex, keep, options as opts, requests as rq, store
@@ -173,7 +176,10 @@ def common_parameter(parameter, index, *, build=None, base=None):
         found = None if build is not None or base is None else base_nominal(base, {"name": name, "unit": unit,
                                                                                     "ops": ops})
         nominal, source = (0.0, "default") if found is None else (found, "base")
-    return {"name": name, "unit": unit, "nominal": nominal, "nominal_source": source, "ops": ops or []}
+    out = {"name": name, "unit": unit, "nominal": nominal, "nominal_source": source, "ops": ops or []}
+    if parameter.get("binds") is not None:  # carried only when stated: a spec without it is unchanged
+        out["binds"] = tolerance_binds.validate(parameter["binds"], name)
+    return out
 
 
 #: placeholder values of the two probe edits ``base_nominal`` applies to find the fields a parameter's ops write
@@ -831,7 +837,8 @@ def aggregate_sensitivity(study_dir, *, plots=None, report=None):
                     "run_dir": rows[0]["run_dir"]},
         "parameters": [{"name": p["name"], "unit": p["unit"], "nominal": p["nominal"],
                         "nominal_source": p.get("nominal_source"), "steps": p["steps"],
-                        "steps_source": p["steps_source"], "scale": p["scale"]} for p in parameters],
+                        "steps_source": p["steps_source"], "scale": p["scale"],
+                        **({"binds": p["binds"]} if p.get("binds") else {})} for p in parameters],
         "consistency_threshold": normalized["consistency_threshold"],
         **({"value_use": value_use} if value_use != "exact" else {}),
         "selected_targets": targets, "sensitivities": pairs, "ranking": ranking, "unavailable": unavailable,

@@ -79,7 +79,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "opt-in live telemetry: run a Project with a progress feed for 'view --live'; a demo broadcast",
     ),
     "import-prescription": ("import_prescription", "convert a .zmx, .seq or .len prescription to a native Project"),
-    "export": ("export_tool", "the whole coaxial system as a sequential .zmx subset, with a loss log"),
+    "export": ("export_tool", "a sequential .zmx subset of the system, or a tolerance report, with a loss log"),
     "modulator": ("modulator", "generic SLM/DMD profiles and drive patterns (.npy + SHA-256) for MODULATOR devices"),
     "cad": ("cad_tool", "import STEP, IGES or STL parts: optics as exact surfaces, mechanics as opaque facets"),
     "dfx": ("dfx_tool", "opt-in DFM/DFA/DFT screening of a Project against a capability profile; read-only"),

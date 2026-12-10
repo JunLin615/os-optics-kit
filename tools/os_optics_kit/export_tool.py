@@ -4,6 +4,9 @@ The file, the surface table it was written from and every entry of the conversio
 writer (``os_optics.prescription.export_prescription``); this command chooses the output names, records the inputs and
 the producer, and turns the Engine's report into a loss log. A refused system writes no ``.zmx`` file at all: the loss
 log names each component, surface or field the file could not state, and the command exits 1.
+
+``export tolerance-report`` (``export_tolerance``) writes a tolerance budget, the Monte Carlo yield and the
+compensators of saved tolerance and sensitivity studies, with the same loss log; it needs no Engine.
 """
 
 from __future__ import annotations
@@ -156,7 +159,7 @@ def export_zmx(args) -> dict:
 
 def build_parser() -> wc.ArgumentParser:
     parser = wc.ArgumentParser(prog="os-optics-kit export", description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{zmx}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{zmx,tolerance-report}")
     zmx = commands.add_parser("zmx", help="the whole coaxial system as a sequential .zmx subset, with its loss log",
                               description="Write PROJECT's optics as OUT/system.zmx (a sequential subset), the surface "
                               "table it was written from as OUT/surface-table.json, and every conversion entry as "
@@ -170,12 +173,19 @@ def build_parser() -> wc.ArgumentParser:
                           "as a model glass (n_d, V_d)")
     zmx.add_argument("--catalog", type=Path, help="public optical catalog JSON (default: the active catalog)")
     zmx.add_argument("--overwrite", action="store_true", help="replace this command's outputs in --out")
+    from . import export_tolerance  # imported here: it reads this module's loss-log constants
+
+    export_tolerance.add_parser(commands)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     def workflow() -> dict:
         args = build_parser().parse_args(argv)
+        if args.command == "tolerance-report":
+            from . import export_tolerance
+
+            return export_tolerance.export_tolerance_report(args)
         return export_zmx(args)
 
     return wc.emit(workflow, EXIT_CODES)

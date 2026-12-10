@@ -118,6 +118,45 @@ os-optics-kit study run refocus-plan --evaluator os_optics_kit.study.compensatio
 `NOT_EVALUATED`（`COMPENSATION_NOT_RUN`）。规格的键、求解器、检查和运行次数见
 `os-optics-kit skills show tolerance compensation.md`。
 
+## 公差报告
+
+`os-optics-kit export tolerance-report` 读取一个已完成的公差研究，并可选地读取同一基准 Project 的灵敏度研究。它据此
+写出公差预算、蒙特卡洛良率和补偿器。它只读取研究文件，不需要引擎。接着上面的例子：
+
+```bash
+os-optics-kit sensitivity studies/sensitivity_expander.json --out sens
+os-optics-kit export tolerance-report --tolerance refocus --sensitivity sens --out refocus-report
+```
+
+`refocus-report/` 中有 `tolerance-report.json`、`tolerance-report.md` 和 `loss-log.json`。损失日志的格式与
+`export zmx` 相同。对公差研究的每个目标，报告给出：
+
+- **公差** `T`：参数分布允许的最大偏移量，即其边界的 max(|low|, |high|)。uniform(-a, a) 为 `a`，截断于 ±k sigma 的
+  正态分布为 `k` sigma。
+- **灵敏度** `S`：灵敏度研究在标称值处给出的目标导数，按参数名匹配。报告从不估算导数：灵敏度研究中没有的参数，其贡献为
+  null 并附原因。
+- **贡献** `|S × T|`，公差先换算为灵敏度参数的单位。
+- **RSS 总量** `sqrt(Σ 贡献²)`，以及每个参数的 **RSS 占比** `贡献² / Σ 贡献²`。
+- **余量** `B`：目标标称值到最近边界的距离。
+- **反向公差** `sqrt(share) × B / |S|`：该参数单独占用 `B²` 的这一份额时的公差。份额默认为 1/N（N 为有贡献的参数
+  个数），可用 `--share` 指定。
+
+良率为 PASS 样本数 / 样本数，给出装配后的良率，带补偿时还给出补偿后的良率。每个良率附 Wilson 95 % 得分区间
+`(p + z²/2n ± z sqrt(p(1 − p)/n + z²/4n²)) / (1 + z²/n)`，z = 1.959963984540054。
+
+每个参数要么绑定到一个元件、一个面和一个制造字段，要么列为 `PARAM_UNBOUND`。规格可以为参数或补偿器声明
+`"binds": {"element": "L2", "surface": null, "field": "axial"}`。否则从无歧义的编辑操作推断绑定：
+`set_optical_model_value` 的路径（例如 `/surfaces/1/radius_mm`）给出第二个面的字段 `R`；对单个元件沿或绕其自身
+某一轴的 `transform` 给出 `axial`、`decentre_x`、`decentre_y`、`tilt_x`、`tilt_y` 或 `roll`。
+`TOLERANCE_NOT_SIMULATED` 列出两类效应：
+
+- 引擎无法模拟的效应：面形误差和玻璃均匀性；
+- Project 元件中没有任何参数扰动的字段：半径、顶点位置、偏心、倾斜、轴向位置，以及折射率和阿贝数等级。
+
+灵敏度研究属于另一个基准 Project、同名参数扰动的是别的量、单位不兼容，或研究以 `--zero-tolerance` 运行，都会产生
+`REFUSED` 条目并以 1 退出。三个文件仍会写出，被拒绝的量为 null。无效输入以 4 退出，不写任何文件。详见
+`os-optics-kit skills show export tolerance-report.md`。
+
 ## 候选设计与外部搜索代码
 
 ```bash

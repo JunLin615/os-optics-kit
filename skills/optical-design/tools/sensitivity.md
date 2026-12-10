@@ -1,7 +1,7 @@
 ---
 name: sensitivity
 description: Finite-difference sensitivity of selected targets to explicit design parameters, with two step sizes checked against each other and every sample saved; ranks parameters per target. Use it to find which positions, angles or values a target depends on most.
-version: 0.3.0
+version: 0.4.0
 command: os-optics-kit sensitivity
 requires: os-optics>=0.16,<0.17
 kind: tool
@@ -29,6 +29,7 @@ kind: tool
   vocabulary with `"$value"` = nominal + perturbation. An omitted nominal is the base value of the
   field a `set_*` op writes (0 for `transform`); a stated one must reproduce the base (`NOMINAL_MISMATCH`).
 - Optional `consistency_threshold`, `resolution` per target, `value_use` (`exact` default, or `reported`).
+- Optional per parameter `binds` `{element, surface, field}`: `tools/export/tolerance-report.md`.
 
 Options: `--out STUDY_DIR`, `--overwrite`, `--no-plots`, `--no-report`.
 Execution (`tools/study.md`): `--workers N|auto` (worker processes, same results as one), `--resume`
@@ -67,4 +68,5 @@ os-optics-kit sensitivity sensitivity.json --out sens
 
 ## Version
 
+0.4.0: optional `binds`.
 0.3.0 (os-optics-kit 0.4.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.

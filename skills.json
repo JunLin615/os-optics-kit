@@ -108,14 +108,16 @@
     {
       "name": "export",
       "kind": "tool",
-      "description": "Export a coaxial Project's whole optical system as a sequential .zmx subset, with the surface table it was written from and a loss log of what the file states exactly, approximately or not at all.",
-      "version": "0.1.0",
+      "description": "Export a coaxial Project's whole optical system as a sequential .zmx subset, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log of what it states exactly, approximately or not at all.",
+      "version": "0.2.0",
       "command": "os-optics-kit export",
       "requires": "os-optics>=0.16,<0.17",
       "path": "tools/export.md",
-      "pages": [],
-      "tokens": 759,
-      "sha256": "af67756c105eb553164ba6e65e0f74d7647f3d9a0a98bab3db7426ace62193ff"
+      "pages": [
+        "tools/export/tolerance-report.md"
+      ],
+      "tokens": 839,
+      "sha256": "1e699b77e1071a9c0de960d78aaeb3522431dfd86b6b4eb4d243a8e8bbe18797"
     },
     {
       "name": "fans",
@@ -333,13 +335,13 @@
       "name": "sensitivity",
       "kind": "tool",
       "description": "Finite-difference sensitivity of selected targets to explicit design parameters, with two step sizes checked against each other and every sample saved; ranks parameters per target. Use it to find which positions, angles or values a target depends on most.",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "command": "os-optics-kit sensitivity",
       "requires": "os-optics>=0.16,<0.17",
       "path": "tools/sensitivity.md",
       "pages": [],
-      "tokens": 801,
-      "sha256": "a45d14a9833ada292ab87f39bd7da29f6071bebd6f6bdcfa82eceaa4841cdb81"
+      "tokens": 831,
+      "sha256": "66fe0db1e719dc8655f979c656873da845dcbcd406e3d73ab7f890b8d9fa9dfc"
     },
     {
       "name": "sfr",
@@ -396,15 +398,15 @@
       "name": "tolerance",
       "kind": "tool",
       "description": "Seeded tolerance study - draw independent offsets from declared uniform or truncated-normal distributions, save the sample set before any run, run and count every sample, and report target distributions, optionally after solving compensators. Use it to estimate how often a design meets its targets.",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "command": "os-optics-kit tolerance",
       "requires": "os-optics>=0.16,<0.17",
       "path": "tools/tolerance.md",
       "pages": [
         "tools/tolerance/compensation.md"
       ],
-      "tokens": 896,
-      "sha256": "3d9df89e15c155159fa5495cb264880ac41dca5ebae0af2681366cc140f44419"
+      "tokens": 899,
+      "sha256": "f5b27060f880d847dc5d824f62176d1065c48e4b5b5be1e0be44847234941dd2"
     },
     {
       "name": "view",
@@ -439,8 +441,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "e236efcff4b9106d2dcdf967d4200de7117500f6e4c2c35538dde080694a8f92",
-      "tokens": 900
+      "sha256": "2ea7ba1bd93b7af83485ff6a043bcfbdaa37132edbebb06b7c17b1d9c11158ab",
+      "tokens": 899
     },
     {
       "path": "contrib/contrib-case.md",
@@ -494,8 +496,13 @@
     },
     {
       "path": "tools/export.md",
-      "sha256": "af67756c105eb553164ba6e65e0f74d7647f3d9a0a98bab3db7426ace62193ff",
-      "tokens": 759
+      "sha256": "1e699b77e1071a9c0de960d78aaeb3522431dfd86b6b4eb4d243a8e8bbe18797",
+      "tokens": 839
+    },
+    {
+      "path": "tools/export/tolerance-report.md",
+      "sha256": "d431c7c3e1e8e6c7e88431896f74883a1f1633f68cf6585fbe7fd269f5a248ef",
+      "tokens": 671
     },
     {
       "path": "tools/fans.md",
@@ -619,8 +626,8 @@
     },
     {
       "path": "tools/sensitivity.md",
-      "sha256": "a45d14a9833ada292ab87f39bd7da29f6071bebd6f6bdcfa82eceaa4841cdb81",
-      "tokens": 801
+      "sha256": "66fe0db1e719dc8655f979c656873da845dcbcd406e3d73ab7f890b8d9fa9dfc",
+      "tokens": 831
     },
     {
       "path": "tools/sfr.md",
@@ -654,8 +661,8 @@
     },
     {
       "path": "tools/tolerance.md",
-      "sha256": "3d9df89e15c155159fa5495cb264880ac41dca5ebae0af2681366cc140f44419",
-      "tokens": 896
+      "sha256": "f5b27060f880d847dc5d824f62176d1065c48e4b5b5be1e0be44847234941dd2",
+      "tokens": 899
     },
     {
       "path": "tools/tolerance/compensation.md",
