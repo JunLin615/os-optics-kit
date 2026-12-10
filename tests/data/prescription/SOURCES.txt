@@ -1,0 +1,18 @@
+Prescription fixtures of the manufacturing export tests (tests/test_export_manufacturing.py).
+
+Copied unchanged from the os-optics repository, tests/fixtures/zmx (commit 588e31a), which uses them for the
+round trips of its prescription export (JunLin615/os-optics#204):
+
+  5000548a.zmx, US04384765-1.zmx, Keck_f13.zmx, microscope-glasses.json
+      LensLibrary collection, MIT licence: LensLibrary-LICENSE.txt
+  zoom/US20130335830_Example01P.zmx, zoom/catalog.json
+      lens-designs.com collection, MIT licence: zoom/LensDesigns-MIT.txt
+
+The .zmx files keep their original UTF-16 encoding and CRLF line ends (git treats UTF-16 text as binary, so
+"text=auto" never converts them).
+microscope-glasses.json and zoom/catalog.json are small public-catalog documents holding only the glasses these
+prescriptions name.
+
+tests/data/manufacturing/5000548a.json is this 5000548a.zmx opened with
+`os-optics-kit import-prescription 5000548a.zmx --catalog microscope-glasses.json`, stored so that the golden files
+of tests/data/manufacturing/golden do not depend on the importer.
