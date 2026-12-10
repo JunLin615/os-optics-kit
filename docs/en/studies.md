@@ -135,6 +135,50 @@ either is reported `NOT_EVALUATED`
 (`COMPENSATION_NOT_RUN`). The spec keys, the solver, the checks and the number of runs:
 `os-optics-kit skills show tolerance compensation.md`.
 
+## Tolerance report
+
+`os-optics-kit export tolerance-report` reads a finished tolerance study, and optionally a sensitivity study of the
+same base Project. From them it writes a tolerance budget, the Monte Carlo yield and the compensators. It reads only
+study files and needs no Engine. Continuing the example above:
+
+```bash
+os-optics-kit sensitivity studies/sensitivity_expander.json --out sens
+os-optics-kit export tolerance-report --tolerance refocus --sensitivity sens --out refocus-report
+```
+
+`refocus-report/` holds `tolerance-report.json`, `tolerance-report.md` and `loss-log.json`. The loss log has the same
+schema as `export zmx`. For each target of the tolerance study the report gives:
+
+- **Tolerance** `T`: the largest offset the parameter's distribution allows, max(|low|, |high|) of its bounds. That is
+  `a` for uniform(-a, a) and `k` sigma for a normal truncated at ±k sigma.
+- **Sensitivity** `S`: the sensitivity study's derivative of the target at nominal. Parameters are matched by name.
+  The report never estimates a derivative: a parameter missing from the sensitivity study has a null contribution,
+  with the reason.
+- **Contribution** `|S × T|`, with the tolerance converted to the sensitivity parameter's unit.
+- **RSS total** `sqrt(Σ contribution²)`, and each parameter's **RSS share** `contribution² / Σ contribution²`.
+- **Margin** `B`: the distance from the target's nominal value to its nearest bound.
+- **Inverse tolerance** `sqrt(share) × B / |S|`: the tolerance at which the parameter alone uses that share of
+  `B²`. The share defaults to 1/N for the N parameters that have a contribution; `--share` sets it.
+
+The yield is PASS samples / samples, as built and, with compensation, compensated. Each yield has a Wilson 95 %
+score interval, `(p + z²/2n ± z sqrt(p(1 − p)/n + z²/4n²)) / (1 + z²/n)` with z = 1.959963984540054.
+
+Every parameter is either bound to an element, a surface and a manufacturing field, or listed `PARAM_UNBOUND`. A
+spec can state `"binds": {"element": "L2", "surface": null, "field": "axial"}` for a parameter or a compensator.
+Otherwise the binding is inferred from unambiguous ops: a `set_optical_model_value` path such as
+`/surfaces/1/radius_mm` gives field `R` of the second surface, and a `transform` of one element along or about one of
+its own axes gives `axial`, `decentre_x`, `decentre_y`, `tilt_x`, `tilt_y` or `roll`. `TOLERANCE_NOT_SIMULATED` lists
+two kinds of effect:
+
+- effects the Engine cannot simulate: surface form error and glass homogeneity;
+- fields of the Project's elements that no parameter perturbed: radii, vertex positions, decentres, tilts, axial
+  positions, and index and Abbe grades.
+
+A sensitivity study of another base Project, a parameter that perturbs something else under the same name, an
+incompatible unit, or a `--zero-tolerance` study gives a `REFUSED` entry and exit 1. The three files are still
+written, with the refused quantities null. Invalid input exits 4 and writes nothing. Details:
+`os-optics-kit skills show export tolerance-report.md`.
+
 ## Candidate designs and external search code
 
 ```bash

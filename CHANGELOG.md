@@ -17,6 +17,17 @@ that are not in a release yet come first, under "Unreleased".
   requirements. Each field is `{value, unit, iso10110, source}`; a field no input states is null and a
   `SPEC_FIELD_MISSING` loss-log entry. A system the surface table refuses, or a lens the kit cannot build, writes
   only the loss log and exits 1. It needs an Engine with `os_optics.prescription.extract_surface_table`.
+- `os-optics-kit export tolerance-report` (#134) writes a tolerance budget from saved studies, with the `export zmx`
+  loss log. It reads a tolerance study and, optionally, a sensitivity study of the same base Project, and needs no
+  Engine. Per target it gives the tolerance, sensitivity, contribution `|S x T|`, RSS total and shares, margin and
+  inverse tolerance. It also gives the Monte Carlo yield with a Wilson 95 % interval, as built and compensated, and
+  the compensators. Every parameter is bound to an element, surface and field, or listed `PARAM_UNBOUND`. What the
+  study did not simulate is listed as `TOLERANCE_NOT_SIMULATED`: surface form, homogeneity, index and Abbe grades,
+  and unperturbed element fields. Exit 1 when an entry is `REFUSED` (the files are still written), 4 for invalid
+  input.
+- `tolerance` and `sensitivity` parameters (and compensators) take an optional
+  `"binds": {"element", "surface", "field"}`. It is validated (`SPEC_INVALID`) and carried into `study.json` and the
+  parameters of `summary.json`; a spec without it writes the same outputs as before.
 
 ### Fixed
 

@@ -1,0 +1,758 @@
+"""``export tolerance-report``: a tolerance budget, the Monte Carlo yield and the compensators of a saved study.
+
+Reads saved study outputs only; the Engine is never imported:
+
+* ``--tolerance DIR``: an aggregated ``os-optics-kit tolerance`` study (``study.json``, ``summary.json``; the nominal
+  sample ``samples/s0000/sample.json`` gives the targets' bounds, ``samples/s0000/project.json`` the default Project);
+* ``--sensitivity DIR`` (optional): an aggregated ``os-optics-kit sensitivity`` study of the same base Project;
+* ``PROJECT`` (optional): the study's base Project (its canonical digest must equal the one ``study.json`` records),
+  read for the parameters' bindings and the list of what the study did not perturb.
+
+Writes ``OUT/tolerance-report.json``, ``OUT/tolerance-report.md`` and ``OUT/loss-log.json`` (the loss log of
+``export zmx``, ``export: "tolerance-report"``). ``DEFINITIONS`` states every quantity; a quantity that cannot be
+stated is null with its reason, and the loss log names it. Exit 0 ``EXPORTED`` (no REFUSED entry), 1 ``REFUSED`` (a
+REFUSED entry: the three files are still written, with the refused quantities null), 4 invalid input (nothing
+written).
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+from . import _version, tolerance_binds as tb, workflow_common as wc
+
+TOLERANCE_KIND = "opensci-example.tolerance-study-summary"
+SENSITIVITY_KIND = "opensci-example.sensitivity-summary"
+REPORT_SCHEMA = "os-optics-kit.tolerance-report"
+REPORT_VERSION = 1
+REPORT_JSON = "tolerance-report.json"
+REPORT_MD = "tolerance-report.md"
+LOSS_LOG_NAME = "loss-log.json"
+PRODUCED = (REPORT_JSON, REPORT_MD, LOSS_LOG_NAME)
+EXIT_CODES = {"EXPORTED": 0, "REFUSED": 1}
+STATUSES = ("EXACT", "DEGRADED", "REFUSED")
+#: z of the two-sided 95 % normal quantile (Phi^-1(0.975)), used by the Wilson score interval.
+Z95 = 1.959963984540054
+NOMINAL_SAMPLE = "s0000"
+#: Sensitivity flags that make a first-order contribution approximate (sensitivity_analysis).
+FLAGGED = ("NEAR_EXTREMUM", "STEP_DEPENDENT", "ONE_SIDED")
+#: Element fields listed as not simulated when no parameter perturbs them.
+ELEMENT_FIELDS = ("decentre_x", "decentre_y", "tilt_x", "tilt_y", "axial")
+NOT_IN_STUDY, ENGINE_CANNOT_SIMULATE = "NOT_IN_STUDY", "ENGINE_CANNOT_SIMULATE"
+
+DEFINITIONS = {
+    "tolerance": "max(|low|, |high|) of the offset bounds of the parameter's distribution, in its unit: the largest "
+                 "offset from nominal a sample can take (a for uniform(-a, a), k sigma for a normal truncated at "
+                 "+-k sigma)",
+    "sensitivity": "the sensitivity study's primary derivative of the target with respect to the parameter at "
+                   "nominal, in the target unit per the sensitivity parameter's unit; never estimated here",
+    "contribution": "|sensitivity x tolerance| (tolerance converted to the sensitivity parameter's unit): the "
+                    "first-order change of the target with the parameter at its tolerance, in the target unit",
+    "rss_total": "sqrt(sum of contribution^2) over the parameters that have a contribution",
+    "rss_share": "contribution^2 / sum of contribution^2: the parameter's fraction of the squared RSS total",
+    "margin": "the distance from the target's nominal value to its nearest bound (bounds of the nominal sample), "
+              "in the target unit",
+    "margin_used": "rss_total / margin",
+    "inverse_tolerance": "sqrt(share) x margin / |sensitivity|, in the parameter's unit: the tolerance at which the "
+                         "parameter alone uses the fraction share of the squared margin; share is 1/N for the N "
+                         "parameters with a contribution, or --share",
+    "yield": "PASS samples / samples, from the tolerance study's counts (a sample passes when every selected target "
+             "passes); compensated: the compensated outcome of a solved sample, the as-built outcome of any other",
+    "wilson_95": "Wilson score interval of passes/n: (p + z^2/(2n) +- z sqrt(p(1 - p)/n + z^2/(4n^2))) / "
+                 "(1 + z^2/n), p = passes/n, z = 1.959963984540054, clipped to [0, 1]",
+}
+
+
+# --------------------------------------------------------------------------------------------- numbers
+
+def wilson(passes, n, z=Z95):
+    """``{"low", "high"}`` of the Wilson score interval (``DEFINITIONS``), or None for n = 0."""
+    if not n:
+        return None
+    p = passes / n
+    z2 = z * z
+    denominator = 1.0 + z2 / n
+    centre = (p + z2 / (2.0 * n)) / denominator
+    half = z * math.sqrt(p * (1.0 - p) / n + z2 / (4.0 * n * n)) / denominator
+    return {"low": max(0.0, centre - half), "high": min(1.0, centre + half)}
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _unitless(unit):
+    return unit is None or unit in wc.UNITLESS
+
+
+def _factor(from_unit, to_unit):
+    """The factor that converts a value in ``from_unit`` to ``to_unit``, or None when they are incompatible."""
+    if from_unit == to_unit or (_unitless(from_unit) and _unitless(to_unit)):
+        return 1.0
+    if _unitless(from_unit) or _unitless(to_unit):
+        return None
+    try:
+        return float(wc.convert(1.0, from_unit, to_unit, path="unit"))
+    except wc.WorkflowError:
+        return None
+
+
+# --------------------------------------------------------------------------------------------- inputs
+
+def _read_json(path, code, what):
+    import json
+
+    path = Path(path)
+    if not path.is_file():
+        raise wc.WorkflowError(code, f"{what}: {path.as_posix()} does not exist", path=path.as_posix())
+    data = path.read_bytes()
+    try:
+        return json.loads(data.decode("utf-8-sig")), data
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise wc.WorkflowError(code, f"{what}: {path.as_posix()} is not a JSON document: {exc}",
+                               path=path.as_posix()) from exc
+
+
+def _require(condition, message, path):
+    if not condition:
+        raise wc.WorkflowError("STUDY_INVALID", f"{Path(path).as_posix()}: {message}", study_dir=Path(path).as_posix())
+
+
+def _study(path, kind, option):
+    """The study at ``path``: ``{dir, study, summary, summary_sha256}``; refused unless aggregated and of ``kind``."""
+    from .study import progress
+
+    path = Path(path)
+    if not path.is_dir():
+        raise wc.WorkflowError("INPUT_NOT_FOUND", f"{option}: {path.as_posix()} is not a directory",
+                               path=path.as_posix())
+    progress.require_results(path)
+    study, _ = _read_json(path / "study.json", "STUDY_INVALID", f"{option} study record")
+    summary, data = _read_json(path / "summary.json", "STUDY_INVALID", f"{option} summary")
+    _require(isinstance(study, dict) and isinstance(summary, dict), "study.json and summary.json must be objects",
+             path)
+    _require(summary.get("kind") == kind, f"summary.json is {summary.get('kind')!r}, not {kind!r} ({option} takes an "
+             f"os-optics-kit {'tolerance' if kind == TOLERANCE_KIND else 'sensitivity'} study)", path)
+    parameters = summary.get("parameters")
+    _require(isinstance(parameters, list) and parameters and all(
+        isinstance(p, dict) and isinstance(p.get("name"), str) for p in parameters), "summary.json has no parameters",
+        path)
+    targets = summary.get("selected_targets")
+    _require(isinstance(targets, list) and all(isinstance(t, str) for t in targets),
+             "summary.json has no selected_targets list", path)
+    normalized = (study.get("normalized") or {}) if isinstance(study.get("normalized"), dict) else {}
+    ops = {p.get("name"): p for p in normalized.get("parameters") or [] if isinstance(p, dict)}
+    spec = {p.get("name"): p for p in (study.get("spec") or {}).get("parameters") or [] if isinstance(p, dict)}
+    templates = {name: {**spec.get(name, {}), **ops.get(name, {})} for name in [*spec, *ops]}
+    return {"dir": path, "study": study, "summary": summary, "summary_sha256": wc.sha256_bytes(data),
+            "templates": templates}
+
+
+def _tolerance_parameters(tolerance):
+    out = []
+    for p in tolerance["summary"]["parameters"]:
+        bounds = (p.get("distribution") or {}).get("bounds") if isinstance(p.get("distribution"), dict) else None
+        _require(isinstance(bounds, list) and len(bounds) == 2 and all(_number(b) for b in bounds)
+                 and bounds[0] <= bounds[1], f"parameter {p['name']!r} has no distribution bounds [low, high]",
+                 tolerance["dir"])
+        _require(_number(p.get("nominal")), f"parameter {p['name']!r} has no nominal", tolerance["dir"])
+        _require(p.get("unit") is None or isinstance(p.get("unit"), str), f"parameter {p['name']!r}: unit",
+                 tolerance["dir"])
+        out.append(p)
+    return out
+
+
+def _counts(tolerance):
+    counts = tolerance["summary"].get("counts")
+    ok = isinstance(counts, dict) and all(
+        isinstance(counts.get(key), dict) and isinstance(counts[key].get("numerator"), int)
+        and isinstance(counts[key].get("denominator"), int) for key in ("pass_fraction", "pass_fraction_among_evaluable"))
+    _require(ok and isinstance(counts.get("by_outcome"), dict), "summary.json counts are malformed", tolerance["dir"])
+    return counts
+
+
+def _project(argument, tolerance):
+    """``(document, input record)``: PROJECT, else the study's nominal sample Project, else ``(None, None)``."""
+    from . import export_tool
+
+    if argument is not None:
+        path, source = Path(argument).absolute(), "argument"
+    else:
+        path, source = tolerance["dir"].absolute() / "samples" / NOMINAL_SAMPLE / "project.json", "study nominal sample"
+        if not path.is_file():
+            return None, None
+    document, data = export_tool._project(path)
+    expected = (tolerance["study"].get("base_project") or {}).get("document_sha256")
+    digest = wc.canonical_digest(document)
+    if expected is not None and digest != expected:
+        raise wc.WorkflowError("PROJECT_MISMATCH", f"{path.as_posix()} is not the tolerance study's base Project "
+                               "(its canonical digest differs from base_project.document_sha256 in study.json)",
+                               project=path.as_posix(), digest=digest, expected=expected)
+    return document, {"path": path.as_posix(), "source": source, "sha256": wc.sha256_bytes(data),
+                      "document_sha256": digest, "checked_against_study": expected is not None}
+
+
+def _nominal_bounds(tolerance):
+    """``{target id: {minimum, maximum}}`` of the nominal sample record, or None when it is missing."""
+    path = tolerance["dir"] / "samples" / NOMINAL_SAMPLE / "sample.json"
+    if not path.is_file():
+        return None
+    record, _ = _read_json(path, "STUDY_INVALID", "nominal sample record")
+    return {t["id"]: wc.target_bounds(t) for t in (record or {}).get("targets") or []
+            if isinstance(t, dict) and isinstance(t.get("id"), str)}
+
+
+# --------------------------------------------------------------------------------------------- report parts
+
+class _Log:
+    """The kit's loss-log entries, in the order they are found."""
+
+    def __init__(self):
+        self.entries = []
+
+    def add(self, code, status, where, field, detail):
+        self.entries.append({"source": "kit", "code": code, "status": status, "where": where, "field": field,
+                             "detail": detail})
+
+
+def _bind(parameter, stated_from, project, log, role):
+    """The binding row of a parameter or compensator, with its PARAM_BOUND / PARAM_UNBOUND entry."""
+    name = parameter["name"]
+    template = dict(stated_from.get(name) or {})
+    template.setdefault("name", name)
+    if "binds" not in template and parameter.get("binds") is not None:
+        template["binds"] = parameter["binds"]
+    result = tb.binding(template, project)
+    where = f"{role}:{name}"
+    if result["binds"] is None:
+        log.add("PARAM_UNBOUND", "DEGRADED", where, "binds", f"{role} {name!r} is bound to no element, surface and "
+                f"field: {result['reason']}")
+    else:
+        b = result["binds"]
+        how = "stated in the spec" if result["source"] == "spec" else f"inferred from {result['rule']}"
+        log.add("PARAM_BOUND", "EXACT", where, "binds", f"{role} {name!r} perturbs {b['element']} "
+                f"{b['surface'] or '(element)'} {b['field']} ({how})")
+    return result
+
+
+def _sensitivity_parameter(name, tolerance_row, sensitivity, project, log):
+    """``(factor, refused reason)`` of one tolerance parameter against the sensitivity study's parameter of the same
+    name; factor converts the tolerance unit to the sensitivity parameter's unit."""
+    where = f"parameter:{name}"
+    sens = next((p for p in sensitivity["summary"]["parameters"] if p["name"] == name), None)
+    if sens is None:
+        reason = "the sensitivity study has no parameter of this name"
+        log.add("SENSITIVITY_UNAVAILABLE", "DEGRADED", where, "sensitivity", f"{reason}: no contribution")
+        return None, reason
+    template = dict(sensitivity["templates"].get(name) or {}, name=name)
+    if "binds" not in template and sens.get("binds") is not None:
+        template["binds"] = sens["binds"]
+    other = tb.binding(template, project)
+    same_ops = wc.canonical_json(template.get("ops")) == wc.canonical_json(
+        tolerance_row["ops"]) and template.get("ops") is not None
+    same_binding = other["binds"] is not None and other["binds"] == tolerance_row["binds"]
+    if not (same_ops or same_binding):
+        reason = "the sensitivity study's parameter of this name perturbs something else (other ops and binding)"
+        log.add("SENSITIVITY_PARAMETER_DIFFERS", "REFUSED", where, "sensitivity", f"{reason}: no contribution")
+        return None, reason
+    factor = _factor(tolerance_row["unit"], sens.get("unit"))
+    if factor is None:
+        reason = (f"the tolerance unit {tolerance_row['unit']!r} does not convert to the sensitivity parameter's unit "
+                  f"{sens.get('unit')!r}")
+        log.add("SENSITIVITY_UNIT_MISMATCH", "REFUSED", where, "sensitivity", f"{reason}: no contribution")
+        return None, reason
+    nominal = sens.get("nominal")
+    if _number(nominal) and not math.isclose(tolerance_row["nominal"] * factor, nominal, rel_tol=1e-9, abs_tol=1e-12):
+        log.add("SENSITIVITY_NOMINAL_DIFFERS", "DEGRADED", where, "nominal",
+                f"the sensitivity study differentiates at nominal {nominal!r} {sens.get('unit') or ''}, the tolerance "
+                f"study samples about {tolerance_row['nominal']!r} {tolerance_row['unit'] or ''}: the derivative is "
+                "taken elsewhere")
+    return factor, None
+
+
+def _budgets(parameters, tolerance, sensitivity, project, share, log):
+    """One budget per selected target of the tolerance study (``DEFINITIONS``)."""
+    summary = tolerance["summary"]
+    nominal_values = {t.get("id"): t.get("value") for t in (summary.get("nominal") or {}).get("targets") or []
+                      if isinstance(t, dict)}
+    nominal_units = {t.get("id"): t.get("unit") for t in (summary.get("nominal") or {}).get("targets") or []
+                     if isinstance(t, dict)}
+    units = {t: ((summary.get("target_distributions") or {}).get(t) or {}).get("unit", nominal_units.get(t))
+             for t in summary["selected_targets"]}
+    bounds = _nominal_bounds(tolerance)
+    study_reason = None
+    if sensitivity is None:
+        study_reason = "no sensitivity study was given (--sensitivity): sensitivities are not estimated here"
+        log.add("SENSITIVITY_UNAVAILABLE", "DEGRADED", "sensitivity", None, study_reason)
+    else:
+        ours = (tolerance["study"].get("base_project") or {}).get("project_hash")
+        theirs = (sensitivity["study"].get("base_project") or {}).get("project_hash")
+        if ours is None or theirs is None or ours != theirs:
+            study_reason = (f"the sensitivity study's base Project (hash {theirs}) is not the tolerance study's "
+                            f"(hash {ours})")
+            log.add("SENSITIVITY_STUDY_MISMATCH", "REFUSED", "sensitivity", "base_project", study_reason)
+    factors, refusals = {}, {}
+    if study_reason is None:
+        for row in parameters:
+            factors[row["name"]], refusals[row["name"]] = _sensitivity_parameter(row["name"], row, sensitivity, project,
+                                                                                 log)
+    pairs = {} if sensitivity is None else {
+        (p.get("parameter"), p.get("target")): p for p in sensitivity["summary"].get("sensitivities") or []
+        if isinstance(p, dict)}
+    budgets = []
+    for target in summary["selected_targets"]:
+        target_reason = study_reason
+        if target_reason is None and target not in sensitivity["summary"]["selected_targets"]:
+            target_reason = "the sensitivity study does not differentiate this target"
+            log.add("SENSITIVITY_UNAVAILABLE", "DEGRADED", f"target:{target}", "sensitivity", target_reason)
+        rows = []
+        for row in parameters:
+            name = row["name"]
+            entry = {"parameter": name, "tolerance": row["tolerance"], "tolerance_unit": row["unit"],
+                     "sensitivity": None, "sensitivity_unit": None, "flags": [], "contribution": None,
+                     "rss_share": None, "inverse_tolerance": None, "inverse_tolerance_reason": None,
+                     "reason": target_reason or refusals.get(name)}
+            pair = pairs.get((name, target)) if entry["reason"] is None else None
+            if entry["reason"] is None and (pair is None or not _number(pair.get("derivative"))):
+                flags = ", ".join((pair or {}).get("flags") or []) or "no estimate"
+                entry["reason"] = f"the sensitivity study has no derivative for this pair ({flags})"
+                log.add("SENSITIVITY_UNAVAILABLE", "DEGRADED", f"parameter:{name}", f"target:{target}",
+                        entry["reason"])
+            if entry["reason"] is None:
+                factor = factors[name]
+                entry.update(sensitivity=float(pair["derivative"]), sensitivity_unit=pair.get("derivative_unit"),
+                             flags=list(pair.get("flags") or []),
+                             contribution=abs(pair["derivative"] * row["tolerance"] * factor))
+                entry["_factor"] = factor
+                flagged = [f for f in entry["flags"] if f in FLAGGED]
+                if flagged:
+                    log.add("SENSITIVITY_FLAGGED", "DEGRADED", f"parameter:{name}", f"target:{target}",
+                            f"the derivative is flagged {', '.join(flagged)}: its first-order contribution is "
+                            "approximate")
+            rows.append(entry)
+        budgets.append(_finish_budget(target, units.get(target), rows, target_reason, nominal_values.get(target),
+                                      None if bounds is None else bounds.get(target, {}), bounds is None, share, log))
+    return budgets
+
+
+def _margin(nominal, bounds, record_missing):
+    """``(margin, nominal, bounds, reason)`` of a target (``DEFINITIONS``)."""
+    if record_missing:
+        return None, nominal, None, "the study's nominal sample record (samples/s0000/sample.json) is missing"
+    limits = {k: bounds.get(k) for k in ("minimum", "maximum")} if bounds else {"minimum": None, "maximum": None}
+    if not _number(nominal):
+        return None, None, limits, "the nominal value of the target is not an exact number"
+    gaps = []
+    if _number(limits["minimum"]):
+        gaps.append(nominal - limits["minimum"])
+    if _number(limits["maximum"]):
+        gaps.append(limits["maximum"] - nominal)
+    if not gaps:
+        return None, nominal, limits, "the target has no bounds"
+    margin = min(gaps)
+    if not margin > 0:
+        return None, nominal, limits, "the nominal value is not inside the target's bounds"
+    return margin, nominal, limits, None
+
+
+def _finish_budget(target, unit, rows, reason, nominal, bounds, record_missing, share, log):
+    with_contribution = [r for r in rows if r["contribution"] is not None]
+    squares = [r["contribution"] * r["contribution"] for r in with_contribution]
+    total_squares = math.fsum(squares)
+    rss = math.sqrt(total_squares) if with_contribution else None
+    shares_reason = None
+    if with_contribution and total_squares > 0:
+        for r, square in zip(with_contribution, squares):
+            r["rss_share"] = square / total_squares
+    elif with_contribution:
+        shares_reason = "every contribution is zero"
+    margin, nominal, limits, margin_reason = _margin(nominal, bounds, record_missing)
+    used_share = share if share is not None else (1.0 / len(with_contribution) if with_contribution else None)
+    if margin is None and with_contribution:
+        log.add("MARGIN_UNAVAILABLE", "DEGRADED", f"target:{target}", "margin",
+                f"no inverse tolerance or margin use: {margin_reason}")
+    for r in rows:
+        factor = r.pop("_factor", None)
+        if r["contribution"] is None:
+            continue
+        if margin is None:
+            r["inverse_tolerance_reason"] = margin_reason
+        elif r["sensitivity"] == 0 or "NO_CHANGE" in r["flags"]:
+            r["inverse_tolerance_reason"] = ("zero sensitivity" if r["sensitivity"] == 0 else "NO_CHANGE: the "
+                                             "target change is within round-off") + \
+                ": no tolerance uses the margin to first order"
+        else:
+            r["inverse_tolerance"] = math.sqrt(used_share) * margin / (abs(r["sensitivity"]) * factor)
+    return {"target": target, "unit": unit, "available": bool(with_contribution),
+            "reason": reason if reason is not None else (None if with_contribution else
+                                                         "no parameter has a contribution"),
+            "complete": bool(rows) and len(with_contribution) == len(rows), "rss_total": rss,
+            "rss_share_reason": shares_reason,
+            "margin": {"value": margin, "nominal": nominal, "bounds": limits, "reason": margin_reason},
+            "margin_used": None if margin is None or rss is None else rss / margin,
+            "inverse_share": used_share if with_contribution else None,
+            "inverse_share_source": None if not with_contribution else ("--share" if share is not None
+                                                                         else "equal split 1/N"),
+            "rows": rows}
+
+
+def _yields(tolerance, log):
+    summary = tolerance["summary"]
+    counts = _counts(tolerance)
+    compensation = summary.get("compensation") if isinstance(summary.get("compensation"), dict) else None
+    sampling = summary.get("sampling") or {}
+    if sampling.get("zero_tolerance"):
+        reason = "the study ran with --zero-tolerance: every sample is the nominal design, not a tolerance yield"
+        log.add("ZERO_TOLERANCE_STUDY", "REFUSED", "yield", None, reason)
+        return {"as_built": None, "as_built_among_evaluable": None, "compensated": None, "compensated_reason": reason,
+                "reason": reason}
+
+    def block(passes, n, definition):
+        return {"passes": passes, "samples": n, "fraction": passes / n if n else None,
+                "wilson_95": wilson(passes, n), "definition": definition}
+
+    by = counts["by_outcome"]
+    other = {k: v for k, v in by.items() if k not in ("PASS", "FAIL") and v}
+    if other:
+        log.add("YIELD_SAMPLES_NOT_EVALUABLE", "DEGRADED", "yield", None,
+                "samples counted as not PASS without a PASS/FAIL assessment: "
+                + ", ".join(f"{k} {v}" for k, v in sorted(other.items())))
+    pf, pe = counts["pass_fraction"], counts["pass_fraction_among_evaluable"]
+    out = {"as_built": block(pf["numerator"], pf["denominator"], "PASS / all requested samples"),
+           "as_built_among_evaluable": block(pe["numerator"], pe["denominator"], "PASS / (PASS + FAIL)"),
+           "compensated": None, "compensated_reason": None, "reason": None}
+    if compensation is None:
+        out["compensated_reason"] = "the study declared no compensation (or ran with --no-compensation)"
+    else:
+        fallback = (compensation.get("compensated_or_as_built") or {}).get("by_outcome") or {}
+        requested = compensation.get("requested")
+        if isinstance(fallback.get("PASS"), int) and isinstance(requested, int):
+            out["compensated"] = block(fallback["PASS"], requested, "compensated outcome of a solved sample, as-built "
+                                       "outcome of any other; PASS / all requested samples")
+        not_evaluated = (compensation.get("states") or {}).get("NOT_EVALUATED") or 0
+        failed = (compensation.get("states") or {}).get("FAILED") or 0
+        if not_evaluated or failed:
+            log.add("COMPENSATION_INCOMPLETE", "DEGRADED", "yield", "compensated",
+                    f"{failed} samples FAILED and {not_evaluated} NOT_EVALUATED compensation: they count with their "
+                    "as-built outcome")
+    return out
+
+
+def _compensators(tolerance, project, log):
+    summary = tolerance["summary"]
+    block = summary.get("compensation") if isinstance(summary.get("compensation"), dict) else None
+    if block is None:
+        return None
+    plan = ((tolerance["study"].get("normalized") or {}).get("compensation") or {}).get("compensators") or []
+    plan = {c.get("name"): c for c in plan if isinstance(c, dict)}
+    solved = [r for r in summary.get("rows") or [] if isinstance(r, dict) and r.get("compensation:state") == "SOLVED"]
+    out = []
+    for comp in block.get("compensators") or []:
+        name = comp.get("name")
+        bound = _bind({"name": name}, plan, project, log, "compensator")
+        values = [r.get(f"compensator:{name}") for r in solved]
+        values = [float(v) for v in values if _number(v)]
+        out.append({"name": name, "unit": comp.get("unit"), "nominal": comp.get("nominal"),
+                    "bounds": comp.get("bounds"), "solver_tolerance": comp.get("tolerance"),
+                    "binds": bound["binds"], "binds_source": bound["source"], "unbound_reason": bound["reason"],
+                    "offsets_solved": {"count": len(values), "min": min(values) if values else None,
+                                       "max": max(values) if values else None,
+                                       "max_abs": max(abs(v) for v in values) if values else None}})
+    return {"objective": block.get("objective"), "objective_definition": block.get("objective_definition"),
+            "requested": block.get("requested"), "states": block.get("states"),
+            "failure_reasons": block.get("failure_reasons"), "compensators": out}
+
+
+def _not_simulated(parameters, sensitivity, project, log):
+    perturbed = {(r["binds"]["element"], r["binds"]["surface"], r["binds"]["field"]) for r in parameters
+                 if r["binds"] is not None}
+    rows = []
+
+    def add(element, surface, field, reason, detail):
+        if reason == NOT_IN_STUDY and (element, surface, field) in perturbed:
+            return
+        rows.append({"element": element, "surface": surface, "field": field, "reason": reason, "detail": detail})
+        log.add("TOLERANCE_NOT_SIMULATED", "DEGRADED", element if surface is None else f"{element}/{surface}", field,
+                f"{reason}: {detail}")
+
+    names = {r["name"] for r in parameters}
+    for p in (sensitivity or {}).get("summary", {}).get("parameters") or []:
+        if p["name"] not in names:
+            add(f"parameter:{p['name']}", None, None, NOT_IN_STUDY,
+                "the sensitivity study perturbs this parameter; the tolerance study does not sample it")
+    if project is None:
+        add("project", None, None, NOT_IN_STUDY, "no Project (none given and the study has no nominal sample "
+            "Project): the elements and fields the study did not perturb cannot be listed")
+        return rows
+    for component in project.get("components") or []:
+        if not isinstance(component, dict) or component.get("optical_role") == "source":
+            continue
+        element = component.get("instance_id")
+        model = tb.model_of(project, component) or {}
+        surfaces = model.get("surfaces") if isinstance(model.get("surfaces"), list) else None
+        ideal = "IDEAL_SURFACE_FIGURE" in (model.get("approximations") or [])
+        figure = ("the model is IDEAL_SURFACE_FIGURE: form error and irregularity are not modelled" if ideal else
+                  "the Engine traces the nominal surface: form error and irregularity are not modelled")
+        if surfaces:
+            for index in range(len(surfaces)):
+                label = tb.surface_label(surfaces, index)
+                add(element, label, "R", NOT_IN_STUDY, "no parameter perturbs this radius")
+                if index > 0:
+                    add(element, label, "vertex_z", NOT_IN_STUDY,
+                        "no parameter perturbs this vertex position (the thickness or gap before it)")
+                add(element, label, "form", ENGINE_CANNOT_SIMULATE, figure)
+        for field in ELEMENT_FIELDS:
+            add(element, None, field, NOT_IN_STUDY, f"no parameter perturbs the element's {field}")
+        media = [m for m in (model.get("media") or []) if isinstance(m, str)]
+        if surfaces and media:
+            glasses = ", ".join(dict.fromkeys(media))
+            add(element, None, "index_grade", NOT_IN_STUDY, f"no parameter perturbs the refractive index of {glasses}")
+            add(element, None, "abbe_grade", NOT_IN_STUDY, f"no parameter perturbs the Abbe number of {glasses}")
+            add(element, None, "homogeneity", ENGINE_CANNOT_SIMULATE,
+                f"the Engine models {glasses} as homogeneous: index inhomogeneity is not modelled")
+        elif not surfaces:
+            add(element, None, "surface_figure", ENGINE_CANNOT_SIMULATE, figure)
+    return rows
+
+
+# --------------------------------------------------------------------------------------------- markdown
+
+def _fmt(value, digits=6):
+    if value is None:
+        return "n/a"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, float):
+        return f"{0.0 if value == 0 else value:.{digits}g}"
+    return str(value)
+
+
+def _cell(value):
+    return _fmt(value).replace("|", "/").replace("\n", " ")
+
+
+def _table(header, rows):
+    lines = ["| " + " | ".join(header) + " |", "|" + "|".join(" --- " for _ in header) + "|"]
+    lines += ["| " + " | ".join(_cell(v) for v in row) + " |" for row in rows]
+    return lines
+
+
+def _binds_cells(binds):
+    return ["-", "-", "-"] if binds is None else [binds["element"], binds["surface"] or "-", binds["field"]]
+
+
+def markdown(report):
+    inputs = report["inputs"]
+    tol = inputs["tolerance"]
+    lines = ["# Tolerance report", "",
+             f"Tolerance study: {tol['samples']} samples, seed {tol['seed']}, base Project hash "
+             f"`{(tol['base_project_hash'] or 'n/a')[:16]}`, summary SHA-256 `{tol['summary_sha256'][:16]}`."]
+    sens = inputs["sensitivity"]
+    lines.append("Sensitivity study: " + ("none given; sensitivities, contributions, shares and inverse tolerances "
+                                          "are not available." if sens is None else
+                                          f"base Project hash `{(sens['base_project_hash'] or 'n/a')[:16]}`, summary "
+                                          f"SHA-256 `{sens['summary_sha256'][:16]}`."))
+    project = inputs["project"]
+    lines.append("Project: " + ("none." if project is None else
+                                f"{project['source']}, SHA-256 `{project['sha256'][:16]}`."))
+    lines += [f"Status: {report['status']} ({', '.join(f'{k} {v}' for k, v in report['counts'].items())}); every "
+              "entry is in loss-log.json.", "", "## Parameters", ""]
+    lines += _table(["parameter", "unit", "nominal", "distribution", "tolerance", "element", "surface", "field",
+                     "binding"],
+                    [[p["name"], p["unit"] or "-", p["nominal"], p["distribution"], p["tolerance"],
+                      *_binds_cells(p["binds"]),
+                      p["binds_source"] or f"PARAM_UNBOUND: {p['unbound_reason']}"] for p in report["parameters"]])
+    for budget in report["budgets"]:
+        unit = budget["unit"] or "1"
+        suffix = "" if unit == "1" else f" {unit}"
+        margin = budget["margin"]
+        lines += ["", f"## Budget: {budget['target']} [{unit}]", ""]
+        if not budget["available"]:
+            lines.append(f"Not available: {budget['reason']}.")
+        else:
+            lines.append(f"RSS total: {_fmt(budget['rss_total'])}{suffix}"
+                         + ("" if budget["complete"] else " (not every parameter has a contribution)")
+                         + f". Margin: {_fmt(margin['value'])}{suffix}"
+                         + (f" ({margin['reason']})" if margin["reason"] else
+                            f" (nominal {_fmt(margin['nominal'])}, bounds {_fmt(margin['bounds']['minimum'])} to "
+                            f"{_fmt(margin['bounds']['maximum'])})")
+                         + f"; RSS / margin: {_fmt(budget['margin_used'])}. Inverse tolerances use share "
+                         f"{_fmt(budget['inverse_share'])} ({budget['inverse_share_source']}).")
+        lines.append("")
+        lines += _table(["parameter", "tolerance", "sensitivity", "sensitivity unit", "contribution", "RSS share",
+                         "inverse tolerance", "flags", "note"],
+                        [[r["parameter"], f"{_fmt(r['tolerance'])} {r['tolerance_unit'] or ''}".strip(),
+                          r["sensitivity"], r["sensitivity_unit"] or "-", r["contribution"], r["rss_share"],
+                          r["inverse_tolerance"], ", ".join(r["flags"]) or "-",
+                          r["reason"] or r.get("inverse_tolerance_reason") or "-"] for r in budget["rows"]])
+    lines += ["", "## Monte Carlo yield", ""]
+    yields = report["yield"]
+    if yields["reason"]:
+        lines.append(f"Refused: {yields['reason']}.")
+    else:
+        rows = []
+        for key, label in (("as_built", "as built"), ("as_built_among_evaluable", "as built, PASS + FAIL only"),
+                           ("compensated", "compensated")):
+            block = yields[key]
+            if block is None:
+                rows.append([label, "n/a", "n/a", "n/a", "n/a", "n/a"])
+                continue
+            interval = block["wilson_95"] or {"low": None, "high": None}
+            rows.append([label, block["passes"], block["samples"], block["fraction"], interval["low"],
+                         interval["high"]])
+        lines += _table(["yield", "PASS", "samples", "fraction", "Wilson 95 % low", "Wilson 95 % high"], rows)
+        if yields.get("compensated_reason"):
+            lines += ["", f"Compensated yield: n/a ({yields['compensated_reason']})."]
+    lines += ["", "## Compensators", ""]
+    comp = report["compensators"]
+    if comp is None:
+        lines.append(f"None: {report['compensators_reason']}.")
+    else:
+        states = comp["states"] or {}
+        lines.append("Solve states: " + ", ".join(f"{k} {v}" for k, v in states.items()) + f" of {comp['requested']}"
+                     + ("; failures: " + ", ".join(f"{k} {v}" for k, v in comp["failure_reasons"].items())
+                        if comp["failure_reasons"] else "") + ".")
+        lines.append("")
+        lines += _table(["compensator", "unit", "bounds", "solver tolerance", "element", "surface", "field",
+                         "solved", "offset min", "offset max", "max abs"],
+                        [[c["name"], c["unit"] or "-", " to ".join(_fmt(b) for b in c["bounds"] or []),
+                          c["solver_tolerance"], *_binds_cells(c["binds"]), c["offsets_solved"]["count"],
+                          c["offsets_solved"]["min"], c["offsets_solved"]["max"], c["offsets_solved"]["max_abs"]]
+                         for c in comp["compensators"]])
+    lines += ["", "## Not simulated", ""]
+    lines += _table(["element", "surface", "field", "reason", "detail"],
+                    [[r["element"], r["surface"] or "-", r["field"] or "-", r["reason"], r["detail"]]
+                     for r in report["not_simulated"]])
+    lines += ["", "## Definitions", ""]
+    lines += [f"- {key}: {text}." for key, text in report["definitions"].items()]
+    return "\n".join(lines) + "\n"
+
+
+# --------------------------------------------------------------------------------------------- command
+
+def build_report(tolerance, sensitivity, project, project_input, share):
+    """``(report, entries)`` from the loaded studies (no file written)."""
+    log = _Log()
+    summary = tolerance["summary"]
+    parameters = []
+    for p in _tolerance_parameters(tolerance):
+        bound = _bind(p, tolerance["templates"], project, log, "parameter")
+        low, high = p["distribution"]["bounds"]
+        template = tolerance["templates"].get(p["name"]) or {}
+        parameters.append({"name": p["name"], "unit": p.get("unit"), "nominal": float(p["nominal"]),
+                           "distribution": p.get("description") or p["distribution"].get("kind"),
+                           "low": float(low), "high": float(high), "tolerance": max(abs(low), abs(high)),
+                           "binds": bound["binds"], "binds_source": bound["source"], "binds_rule": bound["rule"],
+                           "unbound_reason": bound["reason"], "ops": template.get("ops")})
+    compensators = _compensators(tolerance, project, log)
+    budgets = _budgets(parameters, tolerance, sensitivity, project, share, log)
+    yields = _yields(tolerance, log)
+    not_simulated = _not_simulated(parameters, sensitivity, project, log)
+    entries = log.entries
+    counts = {status: sum(1 for e in entries if e["status"] == status) for status in STATUSES}
+    status = next((s for s in reversed(STATUSES) if counts[s]), "EXACT")
+    sampling = summary.get("sampling") or {}
+
+    def study_input(study):
+        if study is None:
+            return None
+        base = study["study"].get("base_project") or {}
+        return {"kind": study["summary"]["kind"], "summary_sha256": study["summary_sha256"],
+                "base_project_hash": base.get("project_hash"),
+                "engine": ((study["summary"].get("identity") or {}).get("engine") or {}).get("engine_version")}
+
+    report = {
+        "schema": REPORT_SCHEMA, "schema_version": REPORT_VERSION, "status": status, "counts": counts,
+        "inputs": {"tolerance": {**study_input(tolerance), "samples": sampling.get("samples"),
+                                 "seed": sampling.get("seed"), "zero_tolerance": bool(sampling.get("zero_tolerance")),
+                                 "selected_targets": summary["selected_targets"]},
+                   "sensitivity": study_input(sensitivity),
+                   "project": None if project_input is None else {k: project_input[k] for k in (
+                       "source", "sha256", "document_sha256", "checked_against_study")},
+                   "share": share},
+        "parameters": [{k: v for k, v in p.items() if k != "ops"} for p in parameters],
+        "budgets": budgets, "yield": yields, "compensators": compensators,
+        "compensators_reason": None if compensators is not None else
+        "the study declared no compensation (or ran with --no-compensation)",
+        "not_simulated": not_simulated, "definitions": dict(DEFINITIONS),
+    }
+    return report, entries
+
+
+def export_tolerance_report(args):
+    from . import export_tool
+
+    out_dir = Path(args.out).absolute()
+    tolerance_dir = Path(args.tolerance).absolute()
+    sensitivity_dir = None if args.sensitivity is None else Path(args.sensitivity).absolute()
+    if args.share is not None and not (math.isfinite(args.share) and 0.0 < args.share <= 1.0):
+        raise wc.WorkflowError("BAD_ARGUMENT", f"--share must lie in (0, 1], got {args.share}")
+    keep = tuple(p for p in (args.project, tolerance_dir, sensitivity_dir) if p is not None)
+    wc.check_output(out_dir, args.overwrite, PRODUCED, keep=keep)
+    tolerance = _study(tolerance_dir, TOLERANCE_KIND, "--tolerance")
+    sensitivity = None if sensitivity_dir is None else _study(sensitivity_dir, SENSITIVITY_KIND, "--sensitivity")
+    project, project_input = _project(args.project, tolerance)
+    report, entries = build_report(tolerance, sensitivity, project, project_input, args.share)
+    json_text = wc.json_text(report)
+    md_text = markdown(report)
+    out_dir = wc.prepare_output(out_dir, args.overwrite, PRODUCED, keep=keep)
+    wc.write_text_atomic(out_dir / REPORT_JSON, json_text)
+    wc.write_text_atomic(out_dir / REPORT_MD, md_text)
+    files = {"report_json": {"name": REPORT_JSON, "sha256": wc.sha256_bytes(json_text.encode("utf-8")),
+                             "bytes": len(json_text.encode("utf-8"))},
+             "report_md": {"name": REPORT_MD, "sha256": wc.sha256_bytes(md_text.encode("utf-8")),
+                           "bytes": len(md_text.encode("utf-8"))}}
+
+    def study_path(study):
+        return None if study is None else {"path": study["dir"].as_posix(), "summary_sha256": study["summary_sha256"]}
+
+    loss_log = {
+        "schema": export_tool.LOSS_LOG_SCHEMA, "schema_version": export_tool.LOSS_LOG_VERSION,
+        "export": "tolerance-report", "status": report["status"], "written": True,
+        "inputs": {"tolerance": study_path(tolerance), "sensitivity": study_path(sensitivity),
+                   "project": project_input, "share": args.share},
+        "producer": {"kit_version": _version.__version__, "writer": f"{REPORT_SCHEMA}/{REPORT_VERSION}"},
+        "files": files, "counts": report["counts"],
+        "refused": sorted({e["code"] for e in entries if e["status"] == "REFUSED"}),
+        "entries": entries, "read_back": None,
+    }
+    wc.write_json_atomic(out_dir / LOSS_LOG_NAME, loss_log)
+    refused = [e for e in entries if e["status"] == "REFUSED"]
+    as_built = report["yield"]["as_built"]
+    return {
+        "status": "REFUSED" if refused else "EXPORTED", "export_status": report["status"],
+        "out": out_dir.as_posix(), "files": {"report_json": REPORT_JSON, "report_md": REPORT_MD,
+                                             "loss_log": LOSS_LOG_NAME},
+        "counts": report["counts"],
+        "refused": wc.bounded([{"code": e["code"], "where": e["where"], "field": e["field"]} for e in refused], 10),
+        "degraded": sorted({e["code"] for e in entries if e["status"] == "DEGRADED"}),
+        "unbound": [p["name"] for p in report["parameters"] if p["binds"] is None],
+        "yield": None if as_built is None else {"fraction": as_built["fraction"], "wilson_95": as_built["wilson_95"]},
+        "rss_total": {b["target"]: b["rss_total"] for b in report["budgets"]},
+    }
+
+
+def add_parser(commands):
+    """Register ``tolerance-report`` on the ``export`` subcommands."""
+    parser = commands.add_parser(
+        "tolerance-report", help="a tolerance budget, Monte Carlo yield and compensators from saved studies",
+        description="Write OUT/tolerance-report.json, OUT/tolerance-report.md and OUT/loss-log.json from an aggregated "
+        "tolerance study (and optionally a sensitivity study of the same base Project): per target the budget "
+        "(tolerance, sensitivity, contribution |sensitivity x tolerance|, RSS total and shares, inverse tolerance), the "
+        "yield with its Wilson 95 % interval, the compensators, and every parameter's binding (PARAM_UNBOUND) and "
+        "what the study did not simulate (TOLERANCE_NOT_SIMULATED). No Engine is needed. Exit 0 EXPORTED, 1 REFUSED "
+        "(a REFUSED entry; the files are still written, the refused quantities null), 4 invalid input (nothing "
+        "written).")
+    parser.add_argument("project", type=Path, nargs="?",
+                        help="the study's base Project JSON (default: the study's samples/s0000/project.json)")
+    parser.add_argument("--tolerance", type=Path, required=True, metavar="STUDY_DIR",
+                        help="an aggregated os-optics-kit tolerance study")
+    parser.add_argument("--sensitivity", type=Path, metavar="STUDY_DIR",
+                        help="an aggregated os-optics-kit sensitivity study of the same base Project")
+    parser.add_argument("--share", type=float, metavar="S",
+                        help="the share of the squared margin an inverse tolerance uses, 0 < S <= 1 (default: 1/N "
+                             "for the N parameters with a contribution)")
+    parser.add_argument("--out", type=Path, required=True, help="the output directory (new or empty, or --overwrite)")
+    parser.add_argument("--overwrite", action="store_true", help="replace this command's outputs in --out")
+    return parser

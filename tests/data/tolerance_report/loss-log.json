@@ -1,0 +1,258 @@
+{
+ "schema": "os-optics-kit.loss-log",
+ "schema_version": 1,
+ "export": "tolerance-report",
+ "status": "DEGRADED",
+ "written": true,
+ "inputs": {
+  "tolerance": {
+   "path": "<TMP>/tol",
+   "summary_sha256": "3a3eedcebc2f7f9c77a552c9034229bc63cb4a385916789f4e5b56cb7b1d1508"
+  },
+  "sensitivity": {
+   "path": "<TMP>/sens",
+   "summary_sha256": "4a39ac31ff5816c0bfcec9680e097aff90ceac95b0d2ee2c783d2386199e8d16"
+  },
+  "project": {
+   "path": "<TMP>/tol/samples/s0000/project.json",
+   "source": "study nominal sample",
+   "sha256": "a2f1710b629c62a9e85ebe4e8f8cd532ccf6c45016c8f58b3c332d9d6a68e5ca",
+   "document_sha256": "3fc96adf7a8d1d109677ab7344445271923939a341fb556c1603e2cb6df317fd",
+   "checked_against_study": true
+  },
+  "share": null
+ },
+ "producer": {
+  "kit_version": "<KIT_VERSION>",
+  "writer": "os-optics-kit.tolerance-report/1"
+ },
+ "files": {
+  "report_json": {
+   "name": "tolerance-report.json",
+   "sha256": "6245f151eea57fe5b142efc8629b449e4dfff9dca9c5cc3d1c1f791e049b808c",
+   "bytes": 10145
+  },
+  "report_md": {
+   "name": "tolerance-report.md",
+   "sha256": "0982aaee911ade2caffaf12f6435c138bb03f9614b186b41cf19771431518c63",
+   "bytes": 5652
+  }
+ },
+ "counts": {
+  "EXACT": 3,
+  "DEGRADED": 23,
+  "REFUSED": 0
+ },
+ "refused": [],
+ "entries": [
+  {
+   "source": "kit",
+   "code": "PARAM_BOUND",
+   "status": "EXACT",
+   "where": "parameter:R2",
+   "field": "binds",
+   "detail": "parameter 'R2' perturbs L1 S2 R (inferred from set_optical_model_value /surfaces/1/radius_mm)"
+  },
+  {
+   "source": "kit",
+   "code": "PARAM_BOUND",
+   "status": "EXACT",
+   "where": "parameter:L1_decentre_x",
+   "field": "binds",
+   "detail": "parameter 'L1_decentre_x' perturbs L1 (element) decentre_x (inferred from transform translation (mapped axes))"
+  },
+  {
+   "source": "kit",
+   "code": "PARAM_UNBOUND",
+   "status": "DEGRADED",
+   "where": "parameter:pair_shift",
+   "field": "binds",
+   "detail": "parameter 'pair_shift' is bound to no element, surface and field: the transform does not select one element by id"
+  },
+  {
+   "source": "kit",
+   "code": "PARAM_BOUND",
+   "status": "EXACT",
+   "where": "compensator:refocus",
+   "field": "binds",
+   "detail": "compensator 'refocus' perturbs image (element) axial (inferred from transform translation (mapped axes))"
+  },
+  {
+   "source": "kit",
+   "code": "SENSITIVITY_UNAVAILABLE",
+   "status": "DEGRADED",
+   "where": "parameter:pair_shift",
+   "field": "sensitivity",
+   "detail": "the sensitivity study has no parameter of this name: no contribution"
+  },
+  {
+   "source": "kit",
+   "code": "SENSITIVITY_FLAGGED",
+   "status": "DEGRADED",
+   "where": "parameter:R2",
+   "field": "target:spot",
+   "detail": "the derivative is flagged ONE_SIDED: its first-order contribution is approximate"
+  },
+  {
+   "source": "kit",
+   "code": "YIELD_SAMPLES_NOT_EVALUABLE",
+   "status": "DEGRADED",
+   "where": "yield",
+   "field": null,
+   "detail": "samples counted as not PASS without a PASS/FAIL assessment: ERROR 1"
+  },
+  {
+   "source": "kit",
+   "code": "COMPENSATION_INCOMPLETE",
+   "status": "DEGRADED",
+   "where": "yield",
+   "field": "compensated",
+   "detail": "1 samples FAILED and 0 NOT_EVALUATED compensation: they count with their as-built outcome"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "parameter:L2_tilt",
+   "field": null,
+   "detail": "NOT_IN_STUDY: the sensitivity study perturbs this parameter; the tolerance study does not sample it"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L1/S1",
+   "field": "R",
+   "detail": "NOT_IN_STUDY: no parameter perturbs this radius"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L1/S1",
+   "field": "form",
+   "detail": "ENGINE_CANNOT_SIMULATE: the model is IDEAL_SURFACE_FIGURE: form error and irregularity are not modelled"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L1/S2",
+   "field": "vertex_z",
+   "detail": "NOT_IN_STUDY: no parameter perturbs this vertex position (the thickness or gap before it)"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L1/S2",
+   "field": "form",
+   "detail": "ENGINE_CANNOT_SIMULATE: the model is IDEAL_SURFACE_FIGURE: form error and irregularity are not modelled"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L1",
+   "field": "decentre_y",
+   "detail": "NOT_IN_STUDY: no parameter perturbs the element's decentre_y"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L1",
+   "field": "tilt_x",
+   "detail": "NOT_IN_STUDY: no parameter perturbs the element's tilt_x"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L1",
+   "field": "tilt_y",
+   "detail": "NOT_IN_STUDY: no parameter perturbs the element's tilt_y"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L1",
+   "field": "axial",
+   "detail": "NOT_IN_STUDY: no parameter perturbs the element's axial"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L1",
+   "field": "index_grade",
+   "detail": "NOT_IN_STUDY: no parameter perturbs the refractive index of N-BK7"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L1",
+   "field": "abbe_grade",
+   "detail": "NOT_IN_STUDY: no parameter perturbs the Abbe number of N-BK7"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L1",
+   "field": "homogeneity",
+   "detail": "ENGINE_CANNOT_SIMULATE: the Engine models N-BK7 as homogeneous: index inhomogeneity is not modelled"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L2",
+   "field": "decentre_x",
+   "detail": "NOT_IN_STUDY: no parameter perturbs the element's decentre_x"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L2",
+   "field": "decentre_y",
+   "detail": "NOT_IN_STUDY: no parameter perturbs the element's decentre_y"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L2",
+   "field": "tilt_x",
+   "detail": "NOT_IN_STUDY: no parameter perturbs the element's tilt_x"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L2",
+   "field": "tilt_y",
+   "detail": "NOT_IN_STUDY: no parameter perturbs the element's tilt_y"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L2",
+   "field": "axial",
+   "detail": "NOT_IN_STUDY: no parameter perturbs the element's axial"
+  },
+  {
+   "source": "kit",
+   "code": "TOLERANCE_NOT_SIMULATED",
+   "status": "DEGRADED",
+   "where": "L2",
+   "field": "surface_figure",
+   "detail": "ENGINE_CANNOT_SIMULATE: the Engine traces the nominal surface: form error and irregularity are not modelled"
+  }
+ ],
+ "read_back": null
+}
