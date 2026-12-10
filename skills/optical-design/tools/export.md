@@ -55,7 +55,8 @@ os-optics-kit export zmx objective.json --out objective-zmx
 
 The file is a subset of the format, written for the engine's own reader; no lens program is installed or claimed to
 open it. Field weights are not stored in a Project, so the file leaves them to the target's default
-(`FIELD_WEIGHTS_UNKNOWN`). The manufacturing table and the tolerance report are not written yet.
+(`FIELD_WEIGHTS_UNKNOWN`). The lens manufacturing table is `export manufacturing`
+(`tools/export/manufacturing.md`); the tolerance report is not written yet.
 
 ## Version
 

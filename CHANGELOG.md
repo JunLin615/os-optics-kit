@@ -7,6 +7,17 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+### Added
+
+- `export manufacturing P.json --out DIR [--configuration ID] [--spec SPEC.json] [--requirements REQ.json]` (#134)
+  writes the lens manufacturing table of a coaxial Project as `manufacturing.json`, `.csv` and `.md`, with
+  `loss-log.json`. One row per glass element joins the Engine's surface table (radii, conics, aspheres, centre
+  thickness, clear and mechanical diameters, glass with catalog provenance, n_d and V_d, as its exact decimal texts)
+  with the kit's lens part (edge thickness, sags) and the values of the `cad export` spec and the `dfx check`
+  requirements. Each field is `{value, unit, iso10110, source}`; a field no input states is null and a
+  `SPEC_FIELD_MISSING` loss-log entry. A system the surface table refuses, or a lens the kit cannot build, writes
+  only the loss log and exits 1. It needs an Engine with `os_optics.prescription.extract_surface_table`.
+
 ### Fixed
 
 - The interop cases' requirement files (`interop-diffraction`, `interop-metasurface`, `interop-optimization`,

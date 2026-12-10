@@ -2,7 +2,7 @@
 Project (``os-optics-kit dfx``).
 
 Read-only and never part of ``project run``/``check``, ``cases verify``, studies or ``present``: nothing outside this
-package imports it. Modules:
+package imports it, except ``export manufacturing``, which reads a requirements file with ``requirements``. Modules:
 
 * ``model``: subjects, metric definitions, measurements, units and outcomes (the shared records);
 * ``metrics``: the catalog of every metric (the union of the family modules' ``METRICS``);

@@ -1,0 +1,1366 @@
+{
+ "schema": "os-optics-kit.manufacturing",
+ "schema_version": 1,
+ "project": {
+  "name": "5000548a.json",
+  "sha256": "81094ef6ff8319ad0d6743b59fd3cfe780e87b2bdfbee97cf76805d5fae30843",
+  "configuration": null
+ },
+ "surface_table": {
+  "schema": "opensci.surface_table",
+  "version": 1,
+  "sha256": "5ee2f3dc6bd369043735b2840ad467c6fbb0263bff42a9cb19aa7e07820d0283",
+  "surfaces": 8
+ },
+ "inputs": {
+  "spec": {
+   "name": "spec.json",
+   "sha256": "e17210f2f623d35d90bcd9def0ea2f47cb6a6a6f3a0a0f6faa68340fd8572da9"
+  },
+  "requirements": {
+   "name": "requirements.json",
+   "sha256": "74625e5b78b36d7e181fb2586da6c505743dfcfc7708ddc6d996ee54181bc272"
+  }
+ },
+ "producer": {
+  "kit_version": "test",
+  "engine_version": "test",
+  "engine_build_id": "test",
+  "writer": "os-optics-kit.manufacturing/1"
+ },
+ "units": "mm",
+ "elements": [
+  {
+   "element_id": "L1",
+   "component": "L1",
+   "glass_index": null,
+   "cemented_to": [],
+   "table_surfaces": [
+    0,
+    1
+   ],
+   "part_number": {
+    "value": "MS-1001",
+    "unit": null,
+    "iso10110": null,
+    "source": "spec:parts.L1.part_number"
+   },
+   "revision": {
+    "value": "A",
+    "unit": null,
+    "iso10110": null,
+    "source": "spec:defaults.revision"
+   },
+   "title": {
+    "value": "Front meniscus",
+    "unit": null,
+    "iso10110": null,
+    "source": "spec:parts.L1.title"
+   },
+   "material": {
+    "material_id": "HOYA_LAC7",
+    "name": "LAC7",
+    "catalog": {
+     "material_id": "HOYA_LAC7",
+     "catalog_version": "2026-01-01.2",
+     "source_edition": "2017-04-01"
+    },
+    "nd": {
+     "value": "1.6515987832",
+     "unit": null,
+     "iso10110": null,
+     "source": "surface_table:materials[0].nd"
+    },
+    "vd": {
+     "value": "58.40390691",
+     "unit": null,
+     "iso10110": null,
+     "source": "surface_table:materials[0].vd"
+    },
+    "designation": {
+     "value": "LAC7 (HOYA)",
+     "unit": null,
+     "iso10110": null,
+     "source": "spec:parts.L1.material.designation"
+    },
+    "stress_birefringence": {
+     "value": "0/ 10",
+     "unit": null,
+     "iso10110": "0/ 10",
+     "source": "spec:defaults.material.stress_birefringence"
+    },
+    "bubbles": {
+     "value": "1/ 2\u00d70.1",
+     "unit": null,
+     "iso10110": "1/ 2\u00d70.1",
+     "source": "spec:defaults.material.bubbles"
+    },
+    "inhomogeneity": {
+     "value": "2/ 1;1",
+     "unit": null,
+     "iso10110": "2/ 1;1",
+     "source": "spec:parts.L1.material.inhomogeneity"
+    }
+   },
+   "centre_thickness": {
+    "value": "1.106",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "surface_table:surfaces[0].thickness_mm"
+   },
+   "centre_thickness_tolerance": {
+    "value": {
+     "plus": "0.05",
+     "minus": "0.05"
+    },
+    "unit": "mm",
+    "iso10110": "\u00b10.05",
+    "source": "spec:defaults.centre_thickness_tolerance"
+   },
+   "edge_thickness": {
+    "value": "1.699703",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "lens_part:edge_thickness"
+   },
+   "outline_diameter": {
+    "value": "7.597245371742",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "surface_table:surfaces[0].mechanical_semi_diameter_mm"
+   },
+   "outline_tolerance": {
+    "value": {
+     "plus": "0",
+     "minus": "0.02"
+    },
+    "unit": "mm",
+    "iso10110": "+0/-0.02",
+    "source": "spec:defaults.outline_tolerance"
+   },
+   "centering": {
+    "value": "4/ 2'",
+    "unit": null,
+    "iso10110": "4/ 2'",
+    "source": "spec:defaults.centering"
+   },
+   "surfaces": [
+    {
+     "surface_id": "S1",
+     "role": "FRONT",
+     "table_index": 0,
+     "radius": {
+      "value": "15.387000000000000150869535",
+      "unit": "mm",
+      "iso10110": "15.387000000000000150869535 CX",
+      "source": "surface_table:surfaces[0].radius_mm"
+     },
+     "conic": {
+      "value": "0",
+      "unit": null,
+      "iso10110": null,
+      "source": "surface_table:surfaces[0].conic"
+     },
+     "radius_tolerance": {
+      "value": {
+       "plus": "0.1",
+       "minus": "0.1"
+      },
+      "unit": "%",
+      "iso10110": "\u00b10.1%",
+      "source": "spec:parts.L1.surfaces.S1.radius_tolerance"
+     },
+     "clear_aperture_diameter": {
+      "value": "7.45859287301",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[0].clear_semi_diameter_mm"
+     },
+     "mechanical_diameter": {
+      "value": "7.597245371742",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[0].mechanical_semi_diameter_mm"
+     },
+     "sag_at_clear_aperture": {
+      "value": "0.458768",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S1.sag_at_clear_aperture"
+     },
+     "sag_at_outline": {
+      "value": "0.476258",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S1.sag_at_outline"
+     },
+     "form": {
+      "value": null,
+      "unit": null,
+      "iso10110": "3/ 2(0.5)",
+      "source": "spec:defaults.surfaces.*.form"
+     },
+     "slope_error": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "imperfections": {
+      "value": "5/ 2\u00d70.1",
+      "unit": null,
+      "iso10110": "5/ 2\u00d70.1",
+      "source": "spec:defaults.surfaces.*.imperfections"
+     },
+     "laser_damage": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "roughness": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "coating": {
+      "value": "AR 450-650 nm, Ravg < 0.5%",
+      "unit": null,
+      "iso10110": null,
+      "source": "spec:parts.L1.surfaces.S1.coating"
+     },
+     "chamfer": {
+      "value": {
+       "width": "0.2",
+       "angle_deg": "45",
+       "width_tolerance": {
+        "plus": "0.1",
+        "minus": "0.1"
+       }
+      },
+      "unit": "mm",
+      "iso10110": "0.2 \u00b10.1 \u00d7 45\u00b0",
+      "source": "spec:defaults.surfaces.*.chamfer"
+     }
+    },
+    {
+     "surface_id": "S2",
+     "role": "BACK",
+     "table_index": 1,
+     "radius": {
+      "value": "7.27799999999999888850384",
+      "unit": "mm",
+      "iso10110": "7.27799999999999888850384 CC",
+      "source": "surface_table:surfaces[1].radius_mm"
+     },
+     "conic": {
+      "value": "0",
+      "unit": null,
+      "iso10110": null,
+      "source": "surface_table:surfaces[1].conic"
+     },
+     "radius_tolerance": {
+      "value": {
+       "plus": "0.01",
+       "minus": "0.01"
+      },
+      "unit": "mm",
+      "iso10110": "\u00b10.01",
+      "source": "spec:parts.L1.surfaces.S2.radius_tolerance"
+     },
+     "clear_aperture_diameter": {
+      "value": "7.597245371742",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[1].clear_semi_diameter_mm"
+     },
+     "mechanical_diameter": {
+      "value": "7.597245371742",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[1].mechanical_semi_diameter_mm"
+     },
+     "sag_at_clear_aperture": {
+      "value": "1.069961",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S2.sag_at_clear_aperture"
+     },
+     "sag_at_outline": {
+      "value": "1.069961",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S2.sag_at_outline"
+     },
+     "form": {
+      "value": null,
+      "unit": null,
+      "iso10110": "3/ 2(0.5)",
+      "source": "spec:defaults.surfaces.*.form"
+     },
+     "slope_error": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "imperfections": {
+      "value": "5/ 2\u00d70.1",
+      "unit": null,
+      "iso10110": "5/ 2\u00d70.1",
+      "source": "spec:defaults.surfaces.*.imperfections"
+     },
+     "laser_damage": {
+      "value": "6/ 5 J/cm\u00b2; 532 nm; 10 ns",
+      "unit": null,
+      "iso10110": "6/ 5 J/cm\u00b2; 532 nm; 10 ns",
+      "source": "spec:parts.L1.surfaces.S2.laser_damage"
+     },
+     "roughness": {
+      "value": "P3",
+      "unit": null,
+      "iso10110": null,
+      "source": "spec:parts.L1.surfaces.S2.roughness"
+     },
+     "coating": {
+      "value": "AR 450-650 nm, Ravg < 0.5%",
+      "unit": null,
+      "iso10110": null,
+      "source": "spec:parts.L1.surfaces.S2.coating"
+     },
+     "chamfer": {
+      "value": {
+       "width": "0.2",
+       "angle_deg": "45",
+       "width_tolerance": {
+        "plus": "0.1",
+        "minus": "0.1"
+       }
+      },
+      "unit": "mm",
+      "iso10110": "0.2 \u00b10.1 \u00d7 45\u00b0",
+      "source": "spec:defaults.surfaces.*.chamfer"
+     }
+    }
+   ],
+   "missing": [
+    "surfaces.S1.slope_error",
+    "surfaces.S1.laser_damage",
+    "surfaces.S1.roughness",
+    "surfaces.S2.slope_error"
+   ],
+   "missing_required": [],
+   "notes": []
+  },
+  {
+   "element_id": "L2",
+   "component": "L2",
+   "glass_index": null,
+   "cemented_to": [],
+   "table_surfaces": [
+    2,
+    3
+   ],
+   "part_number": {
+    "value": "L2",
+    "unit": null,
+    "iso10110": null,
+    "source": "element_id"
+   },
+   "revision": {
+    "value": "A",
+    "unit": null,
+    "iso10110": null,
+    "source": "spec:defaults.revision"
+   },
+   "title": {
+    "value": null,
+    "unit": null,
+    "iso10110": null,
+    "source": null
+   },
+   "material": {
+    "material_id": "INFRARED_CAF2",
+    "name": "CAF2",
+    "catalog": {
+     "material_id": "INFRARED_CAF2",
+     "catalog_version": "2026-01-01.2",
+     "source_edition": "2019-01-23"
+    },
+    "nd": {
+     "value": "1.4338492788",
+     "unit": null,
+     "iso10110": null,
+     "source": "surface_table:materials[1].nd"
+    },
+    "vd": {
+     "value": "94.99585441",
+     "unit": null,
+     "iso10110": null,
+     "source": "surface_table:materials[1].vd"
+    },
+    "designation": {
+     "value": null,
+     "unit": null,
+     "iso10110": null,
+     "source": null
+    },
+    "stress_birefringence": {
+     "value": "0/ 10",
+     "unit": null,
+     "iso10110": "0/ 10",
+     "source": "spec:defaults.material.stress_birefringence"
+    },
+    "bubbles": {
+     "value": "1/ 2\u00d70.1",
+     "unit": null,
+     "iso10110": "1/ 2\u00d70.1",
+     "source": "spec:defaults.material.bubbles"
+    },
+    "inhomogeneity": {
+     "value": null,
+     "unit": null,
+     "iso10110": null,
+     "source": null
+    }
+   },
+   "centre_thickness": {
+    "value": "2.902",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "surface_table:surfaces[2].thickness_mm"
+   },
+   "centre_thickness_tolerance": {
+    "value": {
+     "plus": "0.02",
+     "minus": "0.02"
+    },
+    "unit": "mm",
+    "iso10110": "\u00b10.02",
+    "source": "requirements:parts.L2.centre_thickness_tolerance_mm"
+   },
+   "edge_thickness": {
+    "value": "0.767335",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "lens_part:edge_thickness"
+   },
+   "outline_diameter": {
+    "value": "8.043617104422",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "surface_table:surfaces[2].mechanical_semi_diameter_mm"
+   },
+   "outline_tolerance": {
+    "value": {
+     "plus": "0",
+     "minus": "0.02"
+    },
+    "unit": "mm",
+    "iso10110": "+0/-0.02",
+    "source": "spec:defaults.outline_tolerance"
+   },
+   "centering": {
+    "value": "4/ 2'",
+    "unit": null,
+    "iso10110": "4/ 2'",
+    "source": "spec:defaults.centering"
+   },
+   "surfaces": [
+    {
+     "surface_id": "S1",
+     "role": "FRONT",
+     "table_index": 2,
+     "radius": {
+      "value": "7.59600000000000041778",
+      "unit": "mm",
+      "iso10110": "7.59600000000000041778 CX",
+      "source": "surface_table:surfaces[2].radius_mm"
+     },
+     "conic": {
+      "value": "0",
+      "unit": null,
+      "iso10110": null,
+      "source": "surface_table:surfaces[2].conic"
+     },
+     "radius_tolerance": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "clear_aperture_diameter": {
+      "value": "7.78435929411",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[2].clear_semi_diameter_mm"
+     },
+     "mechanical_diameter": {
+      "value": "8.043617104422",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[2].mechanical_semi_diameter_mm"
+     },
+     "sag_at_clear_aperture": {
+      "value": "1.072952",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S1.sag_at_clear_aperture"
+     },
+     "sag_at_outline": {
+      "value": "1.152067",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S1.sag_at_outline"
+     },
+     "form": {
+      "value": {
+       "pv": {
+        "value": "100",
+        "unit": "nm"
+       },
+       "rms": {
+        "value": "20",
+        "unit": "nm"
+       },
+       "definition": "IRREGULARITY",
+       "test_domain": {
+        "kind": "CLEAR_APERTURE"
+       }
+      },
+      "unit": null,
+      "iso10110": null,
+      "source": "requirements:parts.L2.surfaces.S1.form"
+     },
+     "slope_error": {
+      "value": {
+       "slope": {
+        "value": "1",
+        "unit": "um/mm"
+       },
+       "window_mm": "1"
+      },
+      "unit": null,
+      "iso10110": null,
+      "source": "requirements:parts.L2.surfaces.S1.slope_error"
+     },
+     "imperfections": {
+      "value": "5/ 2\u00d70.1",
+      "unit": null,
+      "iso10110": "5/ 2\u00d70.1",
+      "source": "spec:defaults.surfaces.*.imperfections"
+     },
+     "laser_damage": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "roughness": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "coating": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "chamfer": {
+      "value": {
+       "width": "0.2",
+       "angle_deg": "45",
+       "width_tolerance": {
+        "plus": "0.1",
+        "minus": "0.1"
+       }
+      },
+      "unit": "mm",
+      "iso10110": "0.2 \u00b10.1 \u00d7 45\u00b0",
+      "source": "spec:defaults.surfaces.*.chamfer"
+     }
+    },
+    {
+     "surface_id": "S2",
+     "role": "BACK",
+     "table_index": 3,
+     "radius": {
+      "value": "-8.7219999999999992089146",
+      "unit": "mm",
+      "iso10110": "8.7219999999999992089146 CX",
+      "source": "surface_table:surfaces[3].radius_mm"
+     },
+     "conic": {
+      "value": "0",
+      "unit": null,
+      "iso10110": null,
+      "source": "surface_table:surfaces[3].conic"
+     },
+     "radius_tolerance": {
+      "value": {
+       "plus": "0.2",
+       "minus": "0.2"
+      },
+      "unit": "%",
+      "iso10110": "\u00b10.2%",
+      "source": "requirements:parts.L2.surfaces.S2.radius_tolerance"
+     },
+     "clear_aperture_diameter": {
+      "value": "8.043617104422",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[3].clear_semi_diameter_mm"
+     },
+     "mechanical_diameter": {
+      "value": "8.043617104422",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[3].mechanical_semi_diameter_mm"
+     },
+     "sag_at_clear_aperture": {
+      "value": "-0.982598",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S2.sag_at_clear_aperture"
+     },
+     "sag_at_outline": {
+      "value": "-0.982598",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S2.sag_at_outline"
+     },
+     "form": {
+      "value": null,
+      "unit": null,
+      "iso10110": "3/ 2(0.5)",
+      "source": "spec:defaults.surfaces.*.form"
+     },
+     "slope_error": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "imperfections": {
+      "value": "5/ 2\u00d70.1",
+      "unit": null,
+      "iso10110": "5/ 2\u00d70.1",
+      "source": "spec:defaults.surfaces.*.imperfections"
+     },
+     "laser_damage": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "roughness": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "coating": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "chamfer": {
+      "value": {
+       "width": "0.2",
+       "angle_deg": "45",
+       "width_tolerance": {
+        "plus": "0.1",
+        "minus": "0.1"
+       }
+      },
+      "unit": "mm",
+      "iso10110": "0.2 \u00b10.1 \u00d7 45\u00b0",
+      "source": "spec:defaults.surfaces.*.chamfer"
+     }
+    }
+   ],
+   "missing": [
+    "title",
+    "material.designation",
+    "material.inhomogeneity",
+    "surfaces.S1.radius_tolerance",
+    "surfaces.S1.laser_damage",
+    "surfaces.S1.roughness",
+    "surfaces.S1.coating",
+    "surfaces.S2.slope_error",
+    "surfaces.S2.laser_damage",
+    "surfaces.S2.roughness",
+    "surfaces.S2.coating"
+   ],
+   "missing_required": [
+    "surfaces.S1.radius_tolerance"
+   ],
+   "notes": []
+  },
+  {
+   "element_id": "L3",
+   "component": "L3",
+   "glass_index": null,
+   "cemented_to": [],
+   "table_surfaces": [
+    4,
+    5
+   ],
+   "part_number": {
+    "value": "MS-1003",
+    "unit": null,
+    "iso10110": null,
+    "source": "spec:parts.L3.part_number"
+   },
+   "revision": {
+    "value": "A",
+    "unit": null,
+    "iso10110": null,
+    "source": "spec:defaults.revision"
+   },
+   "title": {
+    "value": null,
+    "unit": null,
+    "iso10110": null,
+    "source": null
+   },
+   "material": {
+    "material_id": "HOYA_LAC7",
+    "name": "LAC7",
+    "catalog": {
+     "material_id": "HOYA_LAC7",
+     "catalog_version": "2026-01-01.2",
+     "source_edition": "2017-04-01"
+    },
+    "nd": {
+     "value": "1.6515987832",
+     "unit": null,
+     "iso10110": null,
+     "source": "surface_table:materials[0].nd"
+    },
+    "vd": {
+     "value": "58.40390691",
+     "unit": null,
+     "iso10110": null,
+     "source": "surface_table:materials[0].vd"
+    },
+    "designation": {
+     "value": null,
+     "unit": null,
+     "iso10110": null,
+     "source": null
+    },
+    "stress_birefringence": {
+     "value": "0/ 10",
+     "unit": null,
+     "iso10110": "0/ 10",
+     "source": "spec:defaults.material.stress_birefringence"
+    },
+    "bubbles": {
+     "value": "1/ 2\u00d70.1",
+     "unit": null,
+     "iso10110": "1/ 2\u00d70.1",
+     "source": "spec:defaults.material.bubbles"
+    },
+    "inhomogeneity": {
+     "value": null,
+     "unit": null,
+     "iso10110": null,
+     "source": null
+    }
+   },
+   "centre_thickness": {
+    "value": "1.091",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "surface_table:surfaces[4].thickness_mm"
+   },
+   "centre_thickness_tolerance": {
+    "value": {
+     "plus": "0.05",
+     "minus": "0.05"
+    },
+    "unit": "mm",
+    "iso10110": "\u00b10.05",
+    "source": "spec:defaults.centre_thickness_tolerance"
+   },
+   "edge_thickness": {
+    "value": "2.011069",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "lens_part:edge_thickness"
+   },
+   "outline_diameter": {
+    "value": "8.168534358102",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "surface_table:surfaces[4].mechanical_semi_diameter_mm"
+   },
+   "outline_tolerance": {
+    "value": {
+     "plus": "0",
+     "minus": "0.02"
+    },
+    "unit": "mm",
+    "iso10110": "+0/-0.02",
+    "source": "spec:defaults.outline_tolerance"
+   },
+   "centering": {
+    "value": "4/ 2'",
+    "unit": null,
+    "iso10110": "4/ 2'",
+    "source": "spec:defaults.centering"
+   },
+   "surfaces": [
+    {
+     "surface_id": "S1",
+     "role": "FRONT",
+     "table_index": 4,
+     "radius": {
+      "value": "407.06000000000000418539092",
+      "unit": "mm",
+      "iso10110": "407.06000000000000418539092 CX",
+      "source": "surface_table:surfaces[4].radius_mm"
+     },
+     "conic": {
+      "value": "0",
+      "unit": null,
+      "iso10110": null,
+      "source": "surface_table:surfaces[4].conic"
+     },
+     "radius_tolerance": {
+      "value": {
+       "plus": "0.5",
+       "minus": "0.5"
+      },
+      "unit": "mm",
+      "iso10110": "\u00b10.5",
+      "source": "spec:parts.L3.surfaces.S1.radius_tolerance"
+     },
+     "clear_aperture_diameter": {
+      "value": "8.055301879316",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[4].clear_semi_diameter_mm"
+     },
+     "mechanical_diameter": {
+      "value": "8.168534358102",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[4].mechanical_semi_diameter_mm"
+     },
+     "sag_at_clear_aperture": {
+      "value": "0.019926",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S1.sag_at_clear_aperture"
+     },
+     "sag_at_outline": {
+      "value": "0.020490",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S1.sag_at_outline"
+     },
+     "form": {
+      "value": null,
+      "unit": null,
+      "iso10110": "3/ 2(0.5)",
+      "source": "spec:defaults.surfaces.*.form"
+     },
+     "slope_error": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "imperfections": {
+      "value": "5/ 2\u00d70.1",
+      "unit": null,
+      "iso10110": "5/ 2\u00d70.1",
+      "source": "spec:defaults.surfaces.*.imperfections"
+     },
+     "laser_damage": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "roughness": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "coating": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "chamfer": {
+      "value": {
+       "width": "0.2",
+       "angle_deg": "45",
+       "width_tolerance": {
+        "plus": "0.1",
+        "minus": "0.1"
+       }
+      },
+      "unit": "mm",
+      "iso10110": "0.2 \u00b10.1 \u00d7 45\u00b0",
+      "source": "spec:defaults.surfaces.*.chamfer"
+     }
+    },
+    {
+     "surface_id": "S2",
+     "role": "BACK",
+     "table_index": 5,
+     "radius": {
+      "value": "9.33799999999999964590304",
+      "unit": "mm",
+      "iso10110": "9.33799999999999964590304 CC",
+      "source": "surface_table:surfaces[5].radius_mm"
+     },
+     "conic": {
+      "value": "0",
+      "unit": null,
+      "iso10110": null,
+      "source": "surface_table:surfaces[5].conic"
+     },
+     "radius_tolerance": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "clear_aperture_diameter": {
+      "value": "8.168534358102",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[5].clear_semi_diameter_mm"
+     },
+     "mechanical_diameter": {
+      "value": "8.168534358102",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[5].mechanical_semi_diameter_mm"
+     },
+     "sag_at_clear_aperture": {
+      "value": "0.940560",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S2.sag_at_clear_aperture"
+     },
+     "sag_at_outline": {
+      "value": "0.940560",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S2.sag_at_outline"
+     },
+     "form": {
+      "value": null,
+      "unit": null,
+      "iso10110": "3/ 2(0.5)",
+      "source": "spec:defaults.surfaces.*.form"
+     },
+     "slope_error": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "imperfections": {
+      "value": "5/ 2\u00d70.1",
+      "unit": null,
+      "iso10110": "5/ 2\u00d70.1",
+      "source": "spec:defaults.surfaces.*.imperfections"
+     },
+     "laser_damage": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "roughness": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "coating": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "chamfer": {
+      "value": "none",
+      "unit": "mm",
+      "iso10110": "none",
+      "source": "spec:parts.L3.surfaces.S2.chamfer"
+     }
+    }
+   ],
+   "missing": [
+    "title",
+    "material.designation",
+    "material.inhomogeneity",
+    "surfaces.S1.slope_error",
+    "surfaces.S1.laser_damage",
+    "surfaces.S1.roughness",
+    "surfaces.S1.coating",
+    "surfaces.S2.radius_tolerance",
+    "surfaces.S2.slope_error",
+    "surfaces.S2.laser_damage",
+    "surfaces.S2.roughness",
+    "surfaces.S2.coating"
+   ],
+   "missing_required": [
+    "surfaces.S2.radius_tolerance"
+   ],
+   "notes": []
+  },
+  {
+   "element_id": "L4",
+   "component": "L4",
+   "glass_index": null,
+   "cemented_to": [],
+   "table_surfaces": [
+    6,
+    7
+   ],
+   "part_number": {
+    "value": "L4",
+    "unit": null,
+    "iso10110": null,
+    "source": "element_id"
+   },
+   "revision": {
+    "value": "A",
+    "unit": null,
+    "iso10110": null,
+    "source": "spec:defaults.revision"
+   },
+   "title": {
+    "value": null,
+    "unit": null,
+    "iso10110": null,
+    "source": null
+   },
+   "material": {
+    "material_id": "INFRARED_CAF2",
+    "name": "CAF2",
+    "catalog": {
+     "material_id": "INFRARED_CAF2",
+     "catalog_version": "2026-01-01.2",
+     "source_edition": "2019-01-23"
+    },
+    "nd": {
+     "value": "1.4338492788",
+     "unit": null,
+     "iso10110": null,
+     "source": "surface_table:materials[1].nd"
+    },
+    "vd": {
+     "value": "94.99585441",
+     "unit": null,
+     "iso10110": null,
+     "source": "surface_table:materials[1].vd"
+    },
+    "designation": {
+     "value": null,
+     "unit": null,
+     "iso10110": null,
+     "source": null
+    },
+    "stress_birefringence": {
+     "value": "0/ 10",
+     "unit": null,
+     "iso10110": "0/ 10",
+     "source": "spec:defaults.material.stress_birefringence"
+    },
+    "bubbles": {
+     "value": "1/ 2\u00d70.1",
+     "unit": null,
+     "iso10110": "1/ 2\u00d70.1",
+     "source": "spec:defaults.material.bubbles"
+    },
+    "inhomogeneity": {
+     "value": null,
+     "unit": null,
+     "iso10110": null,
+     "source": null
+    }
+   },
+   "centre_thickness": {
+    "value": "3.025",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "surface_table:surfaces[6].thickness_mm"
+   },
+   "centre_thickness_tolerance": {
+    "value": {
+     "plus": "0.05",
+     "minus": "0.05"
+    },
+    "unit": "mm",
+    "iso10110": "\u00b10.05",
+    "source": "spec:defaults.centre_thickness_tolerance"
+   },
+   "edge_thickness": {
+    "value": "1.246565",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "lens_part:edge_thickness"
+   },
+   "outline_diameter": {
+    "value": "8.606920255594",
+    "unit": "mm",
+    "iso10110": null,
+    "source": "surface_table:surfaces[6].mechanical_semi_diameter_mm"
+   },
+   "outline_tolerance": {
+    "value": {
+     "plus": "0",
+     "minus": "0.02"
+    },
+    "unit": "mm",
+    "iso10110": "+0/-0.02",
+    "source": "spec:defaults.outline_tolerance"
+   },
+   "centering": {
+    "value": "4/ 2'",
+    "unit": null,
+    "iso10110": "4/ 2'",
+    "source": "spec:defaults.centering"
+   },
+   "surfaces": [
+    {
+     "surface_id": "S1",
+     "role": "FRONT",
+     "table_index": 6,
+     "radius": {
+      "value": "8.87600000000000012568416",
+      "unit": "mm",
+      "iso10110": "8.87600000000000012568416 CX",
+      "source": "surface_table:surfaces[6].radius_mm"
+     },
+     "conic": {
+      "value": "0",
+      "unit": null,
+      "iso10110": null,
+      "source": "surface_table:surfaces[6].conic"
+     },
+     "radius_tolerance": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "clear_aperture_diameter": {
+      "value": "8.352568850944",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[6].clear_semi_diameter_mm"
+     },
+     "mechanical_diameter": {
+      "value": "8.606920255594",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[6].mechanical_semi_diameter_mm"
+     },
+     "sag_at_clear_aperture": {
+      "value": "1.043885",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S1.sag_at_clear_aperture"
+     },
+     "sag_at_outline": {
+      "value": "1.113036",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S1.sag_at_outline"
+     },
+     "form": {
+      "value": null,
+      "unit": null,
+      "iso10110": "3/ 2(0.5)",
+      "source": "spec:defaults.surfaces.*.form"
+     },
+     "slope_error": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "imperfections": {
+      "value": "5/ 2\u00d70.1",
+      "unit": null,
+      "iso10110": "5/ 2\u00d70.1",
+      "source": "spec:defaults.surfaces.*.imperfections"
+     },
+     "laser_damage": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "roughness": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "coating": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "chamfer": {
+      "value": {
+       "width": "0.2",
+       "angle_deg": "45",
+       "width_tolerance": {
+        "plus": "0.1",
+        "minus": "0.1"
+       }
+      },
+      "unit": "mm",
+      "iso10110": "0.2 \u00b10.1 \u00d7 45\u00b0",
+      "source": "spec:defaults.surfaces.*.chamfer"
+     }
+    },
+    {
+     "surface_id": "S2",
+     "role": "BACK",
+     "table_index": 7,
+     "radius": {
+      "value": "-14.249000000000001743350901",
+      "unit": "mm",
+      "iso10110": "14.249000000000001743350901 CX",
+      "source": "surface_table:surfaces[7].radius_mm"
+     },
+     "conic": {
+      "value": "0",
+      "unit": null,
+      "iso10110": null,
+      "source": "surface_table:surfaces[7].conic"
+     },
+     "radius_tolerance": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "clear_aperture_diameter": {
+      "value": "8.606920255594",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[7].clear_semi_diameter_mm"
+     },
+     "mechanical_diameter": {
+      "value": "8.606920255594",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "surface_table:surfaces[7].mechanical_semi_diameter_mm"
+     },
+     "sag_at_clear_aperture": {
+      "value": "-0.665398",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S2.sag_at_clear_aperture"
+     },
+     "sag_at_outline": {
+      "value": "-0.665398",
+      "unit": "mm",
+      "iso10110": null,
+      "source": "lens_part:surfaces.S2.sag_at_outline"
+     },
+     "form": {
+      "value": null,
+      "unit": null,
+      "iso10110": "3/ 2(0.5)",
+      "source": "spec:defaults.surfaces.*.form"
+     },
+     "slope_error": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "imperfections": {
+      "value": "5/ 2\u00d70.1",
+      "unit": null,
+      "iso10110": "5/ 2\u00d70.1",
+      "source": "spec:defaults.surfaces.*.imperfections"
+     },
+     "laser_damage": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "roughness": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "coating": {
+      "value": null,
+      "unit": null,
+      "iso10110": null,
+      "source": null
+     },
+     "chamfer": {
+      "value": {
+       "width": "0.2",
+       "angle_deg": "45",
+       "width_tolerance": {
+        "plus": "0.1",
+        "minus": "0.1"
+       }
+      },
+      "unit": "mm",
+      "iso10110": "0.2 \u00b10.1 \u00d7 45\u00b0",
+      "source": "spec:defaults.surfaces.*.chamfer"
+     }
+    }
+   ],
+   "missing": [
+    "title",
+    "material.designation",
+    "material.inhomogeneity",
+    "surfaces.S1.radius_tolerance",
+    "surfaces.S1.slope_error",
+    "surfaces.S1.laser_damage",
+    "surfaces.S1.roughness",
+    "surfaces.S1.coating",
+    "surfaces.S2.radius_tolerance",
+    "surfaces.S2.slope_error",
+    "surfaces.S2.laser_damage",
+    "surfaces.S2.roughness",
+    "surfaces.S2.coating"
+   ],
+   "missing_required": [
+    "surfaces.S1.radius_tolerance",
+    "surfaces.S2.radius_tolerance"
+   ],
+   "notes": []
+  }
+ ],
+ "apertures": [],
+ "other_elements": [],
+ "limitations": [
+  "Elements are keyed by the Project's component instance id (L2:G1 for a glass gap of a cemented component). The Engine has no stable element uid yet: an edit that renumbers the components renames the rows.",
+  "Edge thickness and sags are computed by the kit from the nominal model and written to 1e-6 mm; every other number is the surface table's or an input file's exact decimal text.",
+  "Sags are measured from the surface vertex along +Z (the direction light travels); a surface whose mechanical edge lies inside the part outline is held flat beyond it.",
+  "Tolerance and sensitivity study results are not joined to the fields in this version.",
+  "XLSX and PDF are not written in this version: manufacturing.csv opens in a spreadsheet program."
+ ]
+}

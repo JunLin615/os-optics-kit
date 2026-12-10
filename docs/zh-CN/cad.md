@@ -259,6 +259,20 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
 相同的 Project 和规格得到逐字节相同的文件。`--overwrite` 替换 `--out` 中先前导出的 `.step`、`.pdf`、`.dxf` 和
 `export.json`，从不替换输入。
 
+### 整个系统的一张表
+
+`cad export` 一次画一个零件。要得到同轴系统中所有透镜的参数表，使用同一份规格文件（以及 `dfx check` 的要求文件）：
+
+```bash
+os-optics-kit export manufacturing design.json --out table --spec spec.json --requirements requirements.json
+```
+
+它写出 `manufacturing.json`、`manufacturing.csv` 和 `manufacturing.md`：每个玻璃元件一行，包含 Engine 面表的数值
+（半径、中心厚度、通光与机械直径、玻璃、n_d、V_d）、零件的边缘厚度和矢高，以及规格文件中的公差和 ISO 10110 代码。
+每个字段都注明来源；没有任何输入给出的字段在 `loss-log.json` 中记为 `SPEC_FIELD_MISSING`。折返或偏心的系统只写出
+损失日志并以退出码 1 结束。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它。不写出 XLSX 和 PDF；
+CSV 可以用电子表格程序打开。
+
 ## 与光学处方核对
 
 厂商的 CAD 模型和光学处方是两份独立的文件，可能互相矛盾。在做设计决定之前，把两者都导入并比较：

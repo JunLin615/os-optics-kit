@@ -113,9 +113,11 @@
       "command": "os-optics-kit export",
       "requires": "os-optics>=0.16,<0.17",
       "path": "tools/export.md",
-      "pages": [],
-      "tokens": 759,
-      "sha256": "af67756c105eb553164ba6e65e0f74d7647f3d9a0a98bab3db7426ace62193ff"
+      "pages": [
+        "tools/export/manufacturing.md"
+      ],
+      "tokens": 774,
+      "sha256": "9d492291f6f51ebb93deaf55d5e88a76c88f885b331a8998dbee435bcd291b7b"
     },
     {
       "name": "fans",
@@ -494,8 +496,13 @@
     },
     {
       "path": "tools/export.md",
-      "sha256": "af67756c105eb553164ba6e65e0f74d7647f3d9a0a98bab3db7426ace62193ff",
-      "tokens": 759
+      "sha256": "9d492291f6f51ebb93deaf55d5e88a76c88f885b331a8998dbee435bcd291b7b",
+      "tokens": 774
+    },
+    {
+      "path": "tools/export/manufacturing.md",
+      "sha256": "90e558a8cace69099c87c9a0e70d39495f7d87dd723c674a84a101b1fc31e330",
+      "tokens": 765
     },
     {
       "path": "tools/fans.md",
