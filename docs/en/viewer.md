@@ -303,6 +303,77 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
 `OS_OPTICS_KIT_LIVE_LOST_S` (seconds, at least 5) shortens the time after which `view --live` calls a silent run
 lost; it exists for tests.
 
+## The design tree (`--tree`)
+
+`os-optics-kit view ... --tree [DIR]` (with or without `--live`) adds the [design tree](design-tree.md) of the
+workspace `DIR` to both pages; without `DIR`, the nearest `.os-optics/` from the viewed file's folder upward, else
+the nearest from the current directory upward, else the current directory itself. A folder with no tree is refused
+(`TREE_NOT_FOUND`, exit 4), and `--tree` does not combine with `--once`. The ready record names the workspace and its
+`tree_seq`. A viewer started without `--tree` answers `/audit?node=…` and `/api/tree/…` with `404`
+(`TREE_NOT_ENABLED`) and draws no ◆ node links.
+
+```bash
+os-optics-kit view designs/lens.json --live --tree          # the command center with its design tree
+```
+
+- **In the command center** the TREE button opens the tree: every node reachable from a branch, children under their
+  parents, with branch and HEAD badges, the score and the commit message. Clicking a node (or Enter) selects it; the
+  selection is kept for the tab. The panel under the tree says how the node would be shown and links the linked live
+  attempts; **Inspect ↗** (and the ↗ of every row, and the ◆ beside an attempt that names a node in the version tree)
+  opens `/audit?node=<id>`. The command center's 3D stage does not yet draw the selected tree node; **Inspect ↗**
+  opens the node itself in `/audit?node=<id>`.
+- **`/audit?node=<id>`** is the classic page for that node: its scene, rays, ledger and targets, pinned to the node.
+- **Read only.** Selecting a node, old or new, never writes the store and never moves a branch or `HEAD`; a preview
+  is built in a private temporary folder. Every endpoint is GET/HEAD only.
+
+A node is shown from the first of three sources that holds, and the envelope says which (`tree.render.source`, with
+the sources tried and why they did not hold in `tree.render.tried`):
+
+1. **`run`** — the run of a live attempt linked to the node (its attempt or end record names `node_id`), when the
+   attempt has ended, the viewer binds the run to it (`run_binding` own), the run's manifest is the one the node
+   archived (`run.manifest`, when it did), and the run's Project is the node's (Engine hash and file digest). The
+   result is a computed run that is current. Refusals: `NO_LINKED_RUN`, `RUN_MISSING`, `RUN_UNREADABLE`,
+   `RUN_REPLACED`, `RUN_PROJECT_MISMATCH`, `RUN_NOT_BOUND`, `RUN_NOT_CURRENT`. A run directory that changes later is
+   noticed within a second and the node is resolved again.
+2. **`archived`** — the node's archived viewer evidence: artifacts with the roles `viewer_scene_json` (the scene
+   document) and `viewer_snapshot_json` (a snapshot or a `/api/snapshot` envelope); either may be gzip-compressed
+   (a `.gz` file). Each is read up to 64 MiB, its size and SHA-256 checked against the node, decompressed up to
+   128 MiB, and used only if the snapshot states the node's Project hash and the scene's content hash. Its snapshot id
+   is `tree-<node16>-<sha12>`. Refusals: `NO_ARCHIVED_VIEW`, `ARTIFACT_MISSING`, `ARTIFACT_TOO_LARGE`,
+   `ARTIFACT_CORRUPT`, `ARCHIVE_INVALID`, `ARCHIVE_PROJECT_MISMATCH`, `ARCHIVE_SCENE_MISMATCH`.
+3. **`preview`** — the node's Project (object verified by its hash, relative resources beside it), as a geometry
+   preview, labelled `TREE_GEOMETRY_PREVIEW` and never a computed result.
+
+| Endpoint | |
+|---|---|
+| `GET /api/tree/state` | `tree_seq`, `head`, `refs`, branches with their node counts, `node_count`, `rotated_segments`, `problems` |
+| `GET /api/tree/refs` | `refs` and `head` |
+| `GET /api/tree/nodes?after_seq=N&branch=B&limit=L&offset=O` | reachable nodes (of `B`) committed after seq `N`, oldest first, at most `L` (default 200, at most 1000); with `N` 0, nodes no commit event names (a ref moved to them) come first, parents first, from the `O`-th on; `more`, `next_after_seq`, `next_offset` continue the pages |
+| `GET /api/tree/node/<id>` | the node, its summary, `render`, `run_status` (linked attempts) and links |
+| `GET /api/tree/node/<id>/snapshot` | the node's envelope (also `/api/snapshot?node=<id>`) |
+| `GET /api/tree/node/<id>/scene?snapshot_id=S` | the pinned scene document (`409` once superseded) |
+| `GET /api/tree/node/<id>/events` | the node's event stream (also `/api/events?node=<id>`) |
+| `GET /api/tree/artifact/<sha256>` | an artifact (or resource) a stored node names, size- and hash-checked |
+
+Unknown nodes and branches are `404` (`NODE_NOT_FOUND`, `BRANCH_NOT_FOUND`), a bad query `400`. A stored node
+whose fields cannot be used as the design-tree contract states them (a hash that is not 64 hex digits, an artifact
+extension outside `[a-z0-9]{1,16}`, an artifact role outside the store's rule `[a-z][a-z0-9_.-]{0,63}`, a field of
+the wrong type) is `422` (`TREE_OBJECT_CORRUPT`) and left out of
+`nodes`; no path is ever built from such a value. Store files that are not regular files are never read
+(`ARTIFACT_UNREADABLE`).
+
+**Live updates.** The page's own stream (`/api/events`) carries `tree` events next to `state` and `live`. The first
+is `{"kind": "hello", "tree_seq"}`. Each new stretch of the journal is `{"kind": "events", "from_seq", "tree_seq",
+"events", "refs", "head"}`: a client that holds `from_seq` applies it and reads the new nodes with
+`/api/tree/nodes?after_seq=from_seq`. `{"kind": "resync", "reason", "tree_seq"}` and any `from_seq` other than the
+one it holds tell the client to read `/api/tree/state` and every page of the nodes again; so does every reconnect.
+The reasons: `rotation` (the journal rotated a segment), `gap` (the seqs read are not exactly `from_seq + 1` to
+`tree_seq`; events of types this viewer does not know still count), `refs` (a ref or `HEAD` move made nodes
+reachable again that no commit in the stretch added, which `after_seq` paging would miss), each sent right after
+that stretch's `events`; and, alone, `reset` (the journal went back, as when a workspace is restored) and
+`unreadable` (the journal could not be read). `/api/live/state` holds the tree's state under `tree`, and an attempt there names its
+node (`node_id`) when its records do.
+
 ## What the page shows
 
 - **Interactive 3D optical path & traced rays** — reuses the engine's local 3D viewer directly (offline, zero CDN), distinguishes traced branches, drawable rays and recorded plane-crossing rows (working cleanly on `--ray-data summary` runs and runs without observation planes), and pairs the view with branch color chips showing power and termination.

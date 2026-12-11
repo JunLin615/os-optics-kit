@@ -26,10 +26,16 @@
   var snapshotFailures = 0;
   var snapshotRetryTimer = null;
   var eventsOpen = false;
-  // The audit page of one live stream (/audit?stream=ID) reads that stream's session from the same endpoints.
+  // The audit page of one live stream (/audit?stream=ID) reads that stream's session from the same endpoints; that of
+  // one design-tree node (/audit?node=ID, view --tree) reads the node's pinned view (run, archived evidence or preview).
   var streamQuery = (function () {
     try {
-      var id = new URLSearchParams(window.location.search).get("stream");
+      var params = new URLSearchParams(window.location.search);
+      var node = params.get("node");
+      if (node) {
+        return "?node=" + encodeURIComponent(node);
+      }
+      var id = params.get("stream");
       return id ? "?stream=" + encodeURIComponent(id) : "";
     } catch (_e) {
       return "";

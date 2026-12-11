@@ -197,6 +197,39 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 
 `OS_OPTICS_KIT_LIVE_LOST_S`（秒，至少 5）缩短 `view --live` 判定无声运行失联的时间；它仅供测试使用。
 
+## 设计树（`--tree`）
+
+`os-optics-kit view ... --tree [DIR]`（可与 `--live` 同用，也可单独使用）会把工作区 `DIR` 的[设计树](design-tree.md)加入两个页面；省略 `DIR` 时，从所查看文件所在的文件夹向上寻找最近的 `.os-optics/`；找不到时再从当前目录向上寻找，仍找不到则使用当前目录本身。没有设计树的文件夹会被拒绝（`TREE_NOT_FOUND`，退出码 4），`--tree` 也不能与 `--once` 同用。就绪记录会写明工作区及其 `tree_seq`。未使用 `--tree` 启动的查看器对 `/audit?node=…` 与 `/api/tree/…` 返回 `404`（`TREE_NOT_ENABLED`），也不会绘制 ◆ 节点链接。
+
+```bash
+os-optics-kit view designs/lens.json --live --tree          # 带设计树的指挥中心
+```
+
+- **在指挥中心里**，TREE 按钮打开设计树：从任一分支可达的全部节点，子节点排在父节点之下，带分支与 HEAD 标记、评分和提交说明。点击节点（或按 Enter）即选中它；选中状态在该标签页内保留。树下方的面板说明该节点将如何展示，并链接到与之关联的实况尝试；**Inspect ↗**（以及每一行的 ↗，和版本树中指向节点的尝试旁的 ◆）会打开 `/audit?node=<id>`。指挥中心的 3D 舞台目前还不会绘制选中的设计树节点；**Inspect ↗** 会在 `/audit?node=<id>` 中打开该节点本身。
+- **`/audit?node=<id>`** 是该节点的经典页面：场景、光线、功率账本与指标评估，均固定在该节点上。
+- **只读。** 选择任何节点（无论新旧）都不会写入存储，也不会移动任何分支或 `HEAD`；预览在私有临时文件夹中构建。所有端点只接受 GET/HEAD。
+
+节点按以下三种来源中第一个成立的来源展示，信封会写明所用来源（`tree.render.source`），并在 `tree.render.tried` 中列出尝试过但未成立的来源及原因：
+
+1. **`run`**：与该节点关联的实况尝试（其尝试记录或结束记录写明 `node_id`）的运行。要求该尝试已经结束，查看器将运行绑定到该尝试（`run_binding` 为 own），运行的清单就是节点归档的清单（节点归档了 `run.manifest` 时），且运行的 Project 就是节点的 Project（Engine 哈希与文件摘要一致）。结果是当前的计算运行。拒绝代码：`NO_LINKED_RUN`、`RUN_MISSING`、`RUN_UNREADABLE`、`RUN_REPLACED`、`RUN_PROJECT_MISMATCH`、`RUN_NOT_BOUND`、`RUN_NOT_CURRENT`。运行目录之后若有变化，会在一秒内被发现，节点随之重新解析。
+2. **`archived`**：节点归档的查看器证据，即角色为 `viewer_scene_json`（场景文档）与 `viewer_snapshot_json`（快照或 `/api/snapshot` 信封）的附件；两者均可为 gzip 压缩（`.gz` 文件）。每个附件最多读取 64 MiB，大小与 SHA-256 须与节点所记一致，解压后最多 128 MiB，且只有当快照写明节点的 Project 哈希与场景内容哈希时才会使用。其快照 ID 为 `tree-<node16>-<sha12>`。拒绝代码：`NO_ARCHIVED_VIEW`、`ARTIFACT_MISSING`、`ARTIFACT_TOO_LARGE`、`ARTIFACT_CORRUPT`、`ARCHIVE_INVALID`、`ARCHIVE_PROJECT_MISMATCH`、`ARCHIVE_SCENE_MISMATCH`。
+3. **`preview`**：节点的 Project（对象按哈希校验，相对资源文件放在其旁）作为几何预览展示，标记为 `TREE_GEOMETRY_PREVIEW`，绝不是计算结果。
+
+| 端点 | |
+|---|---|
+| `GET /api/tree/state` | `tree_seq`、`head`、`refs`、各分支及其节点数、`node_count`、`rotated_segments`、`problems` |
+| `GET /api/tree/refs` | `refs` 与 `head` |
+| `GET /api/tree/nodes?after_seq=N&branch=B&limit=L&offset=O` | 在序号 `N` 之后提交的（`B` 分支上）可达节点，按时间先后排列，最多 `L` 个（默认 200，上限 1000）；`N` 为 0 时，没有提交事件记录的节点（引用被移到它们上面）排在最前，父节点在先，从第 `O` 个起；用 `more`、`next_after_seq`、`next_offset` 继续翻页 |
+| `GET /api/tree/node/<id>` | 节点、摘要、`render`、`run_status`（关联的尝试）与链接 |
+| `GET /api/tree/node/<id>/snapshot` | 节点的信封（也可用 `/api/snapshot?node=<id>`） |
+| `GET /api/tree/node/<id>/scene?snapshot_id=S` | 固定的场景文档（被取代后返回 `409`） |
+| `GET /api/tree/node/<id>/events` | 节点的事件流（也可用 `/api/events?node=<id>`） |
+| `GET /api/tree/artifact/<sha256>` | 已存节点所记的附件（或资源文件），经大小与哈希校验 |
+
+未知节点与分支返回 `404`（`NODE_NOT_FOUND`、`BRANCH_NOT_FOUND`），错误的查询参数返回 `400`。已存节点中若有字段不符合设计树契约（哈希不是 64 位十六进制、附件扩展名不符合 `[a-z0-9]{1,16}`、附件角色不符合存储的规则 `[a-z][a-z0-9_.-]{0,63}`、字段类型错误），返回 `422`（`TREE_OBJECT_CORRUPT`），并从 `nodes` 中略去；查看器绝不会用这样的值拼接路径。不是普通文件的存储文件一律不读取（`ARTIFACT_UNREADABLE`）。
+
+**实时更新。** 页面自身的事件流（`/api/events`）在 `state` 与 `live` 之外还携带 `tree` 事件。第一个是 `{"kind": "hello", "tree_seq"}`。日志每新增一段，就发送 `{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}`：持有 `from_seq` 的客户端应用它，并用 `/api/tree/nodes?after_seq=from_seq` 读取新节点。`{"kind": "resync", "reason", "tree_seq"}`，以及与客户端所持序号不同的任何 `from_seq`，都表示客户端应重新读取 `/api/tree/state` 与全部节点分页；每次重新连接时也一样。原因包括：`rotation`（日志轮转了一个分段）、`gap`（读到的序号不恰好是 `from_seq + 1` 到 `tree_seq`；查看器不认识的事件类型也计入）、`refs`（引用或 `HEAD` 的移动使本段中没有任何提交新增的节点重新可达，按 `after_seq` 翻页会漏掉它们），这三种紧跟在该段的 `events` 之后发送；以及单独发送的 `reset`（日志回退，例如工作区被恢复）和 `unreadable`（日志无法读取）。`/api/live/state` 在 `tree` 下给出设计树的状态，若尝试的记录写明了节点，其中的尝试也会给出 `node_id`。
+
 ## 页面展示内容
 
 - **交互式 3D 光路与追迹光线** — 直接复用引擎自带的离线 3D 场景视图（零外部 CDN），明确区分光线分支数、可绘制光线数与观测面交叉记录数（完整兼容 `--ray-data summary` 与无观测面运行），底部附光线分支色标、功率与终止状态。

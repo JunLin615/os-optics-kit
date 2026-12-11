@@ -236,6 +236,8 @@
     if (num(d.last_t) !== null && a.activeAt === null) a.activeAt = pageTime(d.last_t, null);
     a.beatT = num(d.beat_t);
     a.resultState = d.result_state || a.resultState || 'none';
+    // the design-tree node the attempt links, when its start or end record names one
+    a.nodeId = typeof d.node_id === 'string' && /^[0-9a-f]{64}$/.test(d.node_id) ? d.node_id : null;
     if (a.last && /path/.test(a.last.unit || '')) a.paths = Math.max(a.paths, a.last.done || 0);
     if (d.end && !a.end) endAttempt(a, d.end, d.finished_t, d.status, how, out);
     else if (a.end && d.status) a.status = String(d.status);
@@ -350,7 +352,16 @@
     if (live.es) live.es.close();
     var es = new EventSource('/api/events');
     live.es = es;
-    es.addEventListener('open', function () { live.connected = true; emit('conn'); resync(); });
+    es.addEventListener('open', function () {
+      live.connected = true; emit('conn'); resync();
+      if (window.OSOpticsTree) window.OSOpticsTree.connected();   // the design tree re-reads its state too
+    });
+    // design-tree changes (view --tree): tree_seq-numbered, passed to the tree browser (live-tree.js)
+    es.addEventListener('tree', function (ev) {
+      var m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (window.OSOpticsTree) window.OSOpticsTree.message(m);
+    });
     es.addEventListener('live', function (ev) {
       var m;
       try { m = JSON.parse(ev.data); } catch (e) { return; }
@@ -963,8 +974,11 @@
     // an archived case has no tab: its tree hangs under the Earlier button, which takes focus back
     anchor: function (ck) { return tabEls[ck] ? tabEls[ck].tab : earlier.button; },
     toggle: function (ck) { return tabEls[ck] ? tabEls[ck].toggle : earlier.button; },
-    pick: pinAttempt, changed: function () { renderTabs(); }
+    pick: pinAttempt, changed: function () { renderTabs(); },
+    treeOn: function () { return !!(window.OSOpticsTree && window.OSOpticsTree.enabled()); }
   });
+  // the version tree's node links (◆) follow the design tree's availability
+  if (window.OSOpticsTree) window.OSOpticsTree.onEnabled = function () { vtree.key = ''; vtree.render(); };
 
   // the archived cases (no tab, no seat, never featured by AUTO, no flights, not in the rates), browsable from the
   // Earlier picker at the end of the case strip: a pick opens the case's version tree, whose picks pin like any other
@@ -1659,7 +1673,7 @@
     camera: function () { return camDir.directed ? 'directed' : 'wide'; }, setCamera: function (mode) { setDirected(mode !== 'wide'); },
     // for tests and tools: the page and server clocks, the selection, a director tick now
     now: now, serverNow: serverNow, pin: pinAttempt, hold: holdCase, auto: resumeAuto, tick: function () { tick(true); },
-    resync: resync, render: function () { renderTabs(); panels.refresh(now()); },
+    resync: resync, connect: connect, render: function () { renderTabs(); panels.refresh(now()); },
     advance: function (s) { clockAhead += Math.max(0, +s || 0); tick(true); return now(); },
     isRunning: isRunning, isCurrent: isCurrent, cases: selectorCases,
     autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; }

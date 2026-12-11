@@ -210,6 +210,11 @@ class ViewerState:
         with self._lock:
             self._subscribers.discard(sub)
 
+    def subscriber_count(self) -> int:
+        """How many SSE streams follow this state now."""
+        with self._lock:
+            return len(self._subscribers)
+
     def close(self) -> None:
         with self._lock:
             if self._closed:

@@ -1230,7 +1230,9 @@
     });
     var att = function (a) {
       var c = self.chip(a);
-      return { key: a.id, text: c.text, cls: c.cls, air: a.id === air, pin: a.id === pin,
+      // the attempt's design-tree node: linked only when the viewer serves the tree (view --tree)
+      var node = a.nodeId && ctx.treeOn && ctx.treeOn() ? a.nodeId : null;
+      return { key: a.id, text: c.text, cls: c.cls, air: a.id === air, pin: a.id === pin, node: node,
         title: 'a' + a.n + ' · ' + (a.superseded && a.status === 'running' ? 'superseded' : a.status) +
           (resultWord(a, ctx.isCurrent) ? ' (result ' + resultWord(a, ctx.isCurrent) +
             (resultWhy(resultWord(a, ctx.isCurrent)) ? ': ' + resultWhy(resultWord(a, ctx.isCurrent)) : '') + ')' : '') +
@@ -1326,6 +1328,20 @@
           u.setAttribute('aria-label', 'Audit ' + (r.loose ? '' : r.id + ' ') + x.text.split(' ')[0]);
           u.setAttribute('data-f', 'u:' + x.key);
           grp.appendChild(u);
+          if (x.node) {
+            // the design-tree node this attempt is for: opened in the inspection page (and selected in the tree)
+            var nl = el('a', 'vt-audit vt-node', '◆');
+            nl.href = '/audit?node=' + encodeURIComponent(x.node);
+            nl.target = '_blank';
+            nl.rel = 'noopener noreferrer';
+            nl.tabIndex = -1;
+            nl.title = 'Design-tree node ' + x.node.slice(0, 12);
+            nl.setAttribute('aria-label', 'Design-tree node ' + x.node.slice(0, 12) + ' of ' + x.text.split(' ')[0]);
+            nl.setAttribute('data-f', 'n:' + x.key);
+            nl.setAttribute('data-node', x.node);
+            nl.addEventListener('click', function () { if (window.OSOpticsTree) window.OSOpticsTree.select(x.node); });
+            grp.appendChild(nl);
+          }
         });
         li.appendChild(grp);
       }
@@ -1369,7 +1385,7 @@
     var t = e.target;
     var b = t.closest && t.closest('button.vt-att');
     if (b) { this.focus(b); this.ctx.pick(b.getAttribute('data-a')); return; }
-    if (t.closest && t.closest('a.vt-audit')) return;
+    if (t.closest && t.closest('a.vt-audit')) return;   // an audit or node link: the browser opens it
     var row = t.closest && t.closest('[role=treeitem]');
     if (row) { this.focus(row); this.pickVersion(row.getAttribute('data-v')); }
   };

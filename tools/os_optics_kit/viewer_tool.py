@@ -5,7 +5,7 @@ Usage:
                           [--project PROJECT.json] [--run RUN_DIR]
                           [--configuration ID] [--poll-interval 0.4]
                           [--no-open] [--evaluate] [--once]
-                          [--live [--channel DIR]]
+                          [--live [--channel DIR]] [--tree [DIR]]
 
 PATH is a native Project JSON file or a saved run directory written by ``os-optics project run``.
 The viewer is strictly read-only: it binds loopback only, serves GET/HEAD only, and never modifies
@@ -26,6 +26,13 @@ of a design case, ``?stream=CASE`` for the attempt the case shows; an id that na
 the environment variable OS_OPTICS_KIT_LIVE_CHANNEL, else the channel of PATH's folder (the Project's folder; for a run
 directory, that of --project, else the run directory's parent). PATH is the home scene shown before any attempt
 starts. The startup record then holds "live": {"channel", "url"}.
+
+``--tree [DIR]`` adds the read-only design tree (``os-optics-kit node``) of the workspace DIR (default: the nearest
+folder holding ``.os-optics/VERSION`` from PATH's folder, else from the current directory): ``/api/tree/state``,
+``/refs``, ``/nodes?after_seq=&branch=&limit=``, ``/node/<id>`` (its render source and run status),
+``/node/<id>/scene|snapshot`` and ``/artifact/<sha256>``; tree changes on ``/api/events`` (``tree`` events with
+``tree_seq``) and in ``/api/live/state``; ``/audit?node=<id>`` opens a node in the classic page. Selecting a node never
+moves a ref or HEAD. Write ``--tree`` after PATH (or ``--tree=DIR``). The startup record then holds "tree".
 
 Exit codes: 0 clean stop or snapshot printed, 4 invalid input, refused host, or missing engine.
 """
@@ -74,6 +81,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--channel", type=Path, default=None,
                         help="live channel folder (with --live; default: $OS_OPTICS_KIT_LIVE_CHANNEL, else the "
                              "channel of PATH's folder)")
+    parser.add_argument("--tree", nargs="?", const="", default=None, metavar="DIR",
+                        help="read-only design tree of workspace DIR (default: the nearest .os-optics/ from PATH's "
+                             "folder, else from the current directory); /audit?node=<id> opens a node")
     parser.add_argument(
         "--once",
         action="store_true",
@@ -118,6 +128,23 @@ def _wait_until_stopped(stop_event: threading.Event) -> None:
                 signal.signal(signal.SIGTERM, previous_sigterm)
 
 
+def _tree_workspace(value: str, spec: Any) -> Path:
+    """The workspace of ``--tree``: DIR, else the nearest folder holding ``.os-optics/VERSION`` from PATH's folder,
+    else from the current directory (validated now: ``TREE_NOT_FOUND``, ``TREE_VERSION_UNSUPPORTED``)."""
+    from .tree import store as tree_store
+
+    if value:
+        workspace = Path(value).resolve()
+    else:
+        start = Path(spec.project_path or spec.input_path).resolve()
+        start = start if start.is_dir() else start.parent
+        workspace = next((folder for folder in (start, *start.parents)
+                          if (folder / tree_store.STORE_DIR / "VERSION").is_file()), None) or \
+            tree_store.find_workspace(None).resolve()
+    tree_store.open_store(workspace)  # refuses a folder without a readable v1 store; creates nothing
+    return workspace
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         with json_cli_stdout():
@@ -152,6 +179,11 @@ def main(argv: list[str] | None = None) -> int:
                     # $OS_OPTICS_KIT_LIVE_CHANNEL when set; else a run directory stands where its Project would: its
                     # parent folder names the channel.
                     live_channel = default_channel(spec.project_path or spec.input_path)
+            tree_workspace = None
+            if args.tree is not None:
+                if args.once:
+                    raise SnapshotError("USAGE", "--tree serves the design tree and cannot be combined with --once")
+                tree_workspace = _tree_workspace(args.tree, spec)
             if args.evaluate:
                 if spec.kind != "project":
                     raise SnapshotError("USAGE", "--evaluate can only be used with a Project JSON file (not a run directory)")
@@ -178,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
 
                         live_options["live_lost_s"] = lost_s_from_env()
                     server = LocalViewerServer(session, host=host, port=args.port, live_channel=live_channel,
-                                               **live_options)
+                                               tree=tree_workspace, **live_options)
                     payload = server.startup_info()
             except Exception:
                 session.close()

@@ -29,11 +29,13 @@
     <button id="earlier" class="earlier" type="button" aria-haspopup="dialog" aria-controls="earlier-list" aria-expanded="false" hidden></button>
     <div class="top-end">
       <button id="camdir" class="camdir" type="button"></button>
+      <button id="treebtn" class="auto treebtn" type="button" aria-haspopup="dialog" aria-controls="dtree" aria-expanded="false" title="Design tree" hidden>TREE</button>
       <button id="auto" class="auto on" type="button" title="Automatic selection (Escape)">AUTO</button>
       <span class="onair" id="onair"><i></i>LIVE</span>
     </div>
   </header>
   <div id="vtree" class="vtree" role="dialog" hidden></div>
+  <div id="dtree" class="vtree dtree" role="dialog" aria-label="Design tree" hidden></div>
   <div id="earlier-list" class="earlier-list" role="dialog" aria-label="Earlier design cases" hidden></div>
   <div id="note" class="stage-note" role="status"></div>
   <div id="tag" class="tag">
@@ -46,6 +48,7 @@
 <script src="/assets/live-director.js"></script>
 <script src="/assets/live-panels.js"></script>
 <script src="/assets/live-flows.js"></script>
+<script src="/assets/live-tree.js"></script>
 <script src="/assets/live.js"></script>
 </body>
 </html>
