@@ -210,7 +210,7 @@ def run_files(run_dir: Path) -> dict[str, bytes]:
     names = [entry.get("name") for entry in listed if isinstance(entry, dict)] if isinstance(listed, list) else []
     files = {"manifest.json": manifest}
     for name in (*names, *(name for _role, name in RUN_EVIDENCE), RUN_STOPPED_FILE):
-        if not plain_name(name) or name in files:
+        if not isinstance(name, str) or not plain_name(name) or name in files:
             continue
         try:
             files[name] = (run_dir / name).read_bytes()

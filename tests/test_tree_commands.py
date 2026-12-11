@@ -1175,3 +1175,85 @@ class RunBindingTests(TreeCase):
         reply = json_api.run_project(str(project), output_dir=str(self.tmp / "run-c"))
         self.assertTrue(reply.get("ok"), reply)
         self.refuse("RUN_NOT_READABLE", tree.commit, str(project), run=str(self.tmp / "run-c"))
+
+    def forge(self, good, change) -> str:
+        """Publish a copy of node ``good`` with ``change(identity, publish)`` applied (a new node id) and return it;
+        ``publish(role, name, data)`` archives bytes and returns their artifact reference."""
+        from os_optics_kit.tree import nodes, store as st
+
+        tree_store = st.open_store(self.ws)
+
+        def publish(role, name, data):
+            blob = nodes.Blob(role, name, data)
+            tree_store.publish(tree_store.artifact_path(blob.sha256, blob.ext), blob.data, lambda _data: True)
+            return blob.ref()
+
+        identity = json.loads(json.dumps(self.node(good)["identity"]))
+        change(identity, publish)
+        document = nodes.node_document(identity)
+        tree_store.publish(tree_store.node_path(document["node_id"]), nodes.node_bytes(document), lambda _data: True)
+        return document["node_id"]
+
+    @staticmethod
+    def replace_evidence(role, data):
+        """A change that swaps the evidence of ``role`` for ``data`` (artifact and provenance)."""
+        def change(identity, publish):
+            old = next(a for a in identity["artifacts"] if a["role"] == role)
+            new = publish(role, old["name"], data)
+            identity["artifacts"] = [a for a in identity["artifacts"] if a is not old] + [new]
+            provenance = identity["metrics"]["provenance"]
+            provenance["evidence"] = [new["sha256"] if d == old["sha256"] else d for d in provenance["evidence"]]
+        return change
+
+    def test_verification_never_raises_on_evidence_of_another_shape(self):
+        run = tf.run_project(self.a, self.tmp / "run-a")
+        good = self.commit(self.a, run=str(run))["node_id"]
+        forged = [self.forge(good, self.replace_evidence(role, data)) for role, data in (
+            ("run.manifest", b'{"files": 5}'), ("run.manifest", b'{"files": [{"name": []}]}'),
+            ("run.manifest", b"[1, 2]"), ("run.record", b'{"project": [1]}'), ("run.record", b'"text"'),
+            ("run.record", b"not json"))]
+        for node_id in forged:
+            shown = tree.show(node_id, workspace=self.ws)["verification"]
+            self.assertIs(shown["ok"], False, shown)
+            self.assertTrue(shown["metrics"]["problems"], shown)
+            code, out, err = tf.run_node("show", node_id, workspace=self.ws)
+            self.assertEqual((code, out["verification"]["ok"]), (0, False), err)
+        everything = tree.verify(workspace=self.ws)
+        by_id = {item["node_id"]: item["ok"] for item in everything["nodes"]}
+        self.assertEqual(by_id, {good: True, **dict.fromkeys(forged, False)}, everything)
+
+    def test_verification_requires_the_run_evidence_a_commit_archives(self):
+        run = tf.run_project(self.a, self.tmp / "run-a")
+        good = self.commit(self.a, run=str(run))["node_id"]
+        manifest_b = (tf.run_project(self.b, self.tmp / "run-b") / "manifest.json").read_bytes()
+
+        def drop(*roles):
+            def change(identity, _publish):
+                gone = {a["sha256"] for a in identity["artifacts"] if a["role"] in roles}
+                identity["artifacts"] = [a for a in identity["artifacts"] if a["role"] not in roles]
+                provenance = identity["metrics"]["provenance"]
+                provenance["evidence"] = [d for d in provenance["evidence"] if d not in gone]
+            return change
+
+        for change, expected in ((drop("run.record"), "lack their archived local_validation.json"),
+                                 (drop(*RUN_ROLES), "lack their archived manifest.json"),
+                                 (self.replace_evidence("run.manifest", manifest_b), "manifest.json states project_hash")):
+            shown = tree.show(self.forge(good, change), workspace=self.ws)["verification"]
+            self.assertIs(shown["metrics"]["ok"], False, shown)
+            self.assertTrue(any(expected in p for p in shown["metrics"]["problems"]), shown["metrics"])
+
+    def test_caller_artifact_reusing_an_evidence_role_verifies(self):
+        """A caller's --artifact with an evidence role (here the run's own files under the wrong role) is kept as
+        given; the node commit wrote still verifies."""
+        run = tf.run_project(self.a, self.tmp / "run-a")
+        files = self.files_of(run)
+        for index, artifact in enumerate((f"run.manifest={run / 'local_validation.json'}",
+                                          f"run.manifest={run / 'simulation_result.json'}",
+                                          f"run.record={run / 'manifest.json'}")):
+            result = self.commit(self.a, run=str(run), artifacts=[artifact], branch=f"b{index}", parents=[])
+            identity = self.node(result["node_id"])["identity"]
+            self.assertEqual(len(identity["artifacts"]), 4, identity["artifacts"])
+            shown = tree.show(result["node_id"], workspace=self.ws)["verification"]
+            self.assertEqual(shown["metrics"], {"ok": True, "problems": []}, shown)
+            self.assertIs(tree.verify(result["node_id"], workspace=self.ws)["ok"], True)
+        self.assertTrue(files)

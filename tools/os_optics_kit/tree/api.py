@@ -351,64 +351,105 @@ def _verification(store: st.TreeStore, node: dict, *, engine: bool = True) -> di
     return {"ok": ok, "object": state, "artifacts": artifacts, "resources": resources, "metrics": metrics}
 
 
+def _member(document: Any, *keys: str) -> Any:
+    """``document[k1][k2]...`` when every level is an object, else None (archived JSON of any shape)."""
+    for key in keys:
+        if not isinstance(document, dict):
+            return None
+        document = document.get(key)
+    return document
+
+
 def _digest(value: Any) -> Any:
     """The digest of an Engine hash record (``{"digest": ...}``) or the value itself."""
     return value.get("digest") if isinstance(value, dict) else value
 
 
+#: Evidence a commit always archives, by provenance source: (role, file name; None: any name).
+_REQUIRED_EVIDENCE = {"run": (("run.manifest", "manifest.json"), ("run.record", "local_validation.json")),
+                      "file": (("metrics", None),)}
+
+
 def _metrics_binding(store: st.TreeStore, identity: dict) -> dict:
-    """Whether the node's metrics belong to its Project and to its archived evidence (engine-free; a missing or
-    corrupt evidence blob is reported by the artifact checks, not here). The provenance must name the node's Project;
-    for a run, the archived record must state that Project and the provenance's Engine input and result hashes, and
-    the archived manifest must list the archived record and result by their SHA-256 (one generation of one run); for
-    a metrics file, the archived file must state the node's Project."""
+    """Whether the node's metrics belong to its Project and to its archived evidence (engine-free; never raises; a
+    missing or corrupt evidence blob is reported by the artifact checks, not here). The provenance must name the
+    node's Project and list evidence the node archives; for a run, the archived manifest and record must both be
+    there and state that Project, the record the provenance's Engine input and result hashes, and the manifest must
+    list the archived record and result by their SHA-256 (one generation of one run); for a metrics file, the
+    archived file must state the node's Project."""
     metrics = identity.get("metrics")
     if not metrics:
         return {"ok": True, "problems": []}
-    provenance = metrics.get("provenance") or {}
+    provenance = metrics.get("provenance") if isinstance(metrics, dict) else None
+    provenance = provenance if isinstance(provenance, dict) else {}
     project_hash = identity["project"]["hash"]
-    problems = []
+    source = provenance.get("source")
+    problems: list[str] = []
     if provenance.get("project_hash") != project_hash:
         problems.append(f"the metrics were computed for Project {provenance.get('project_hash')}, not for the "
                         f"node's Project {project_hash}")
-    evidence = set(provenance.get("evidence") or ())
-    refs = {ref["role"]: ref for ref in identity.get("artifacts") or () if ref["sha256"] in evidence}
-    missing = evidence - {ref["sha256"] for ref in refs.values()}
+    evidence = provenance.get("evidence")
+    evidence = {d for d in evidence if isinstance(d, str)} if isinstance(evidence, list) else set()
+    artifacts = [ref for ref in identity.get("artifacts") or () if isinstance(ref, dict)]
+    missing = evidence - {ref.get("sha256") for ref in artifacts}
     if missing:
         problems.append(f"evidence {', '.join(sorted(missing))} is not an artifact of the node")
+    # an evidence artifact is the one with its role, its run file name and a digest the provenance lists (a caller's
+    # --artifact may reuse a role)
+    names: dict[str, str | None] = dict(nd.RUN_EVIDENCE) if source == "run" else {"metrics": None}
+    refs: dict[str, dict] = {}
+    for ref in artifacts:
+        role = ref.get("role")
+        if (isinstance(role, str) and role in names and ref.get("sha256") in evidence and role not in refs
+                and (names[role] is None or ref.get("name") == names[role])):
+            refs[role] = ref
+    for role, name in _REQUIRED_EVIDENCE.get(source if isinstance(source, str) else "", ()):
+        if role not in refs:
+            problems.append(f"the {source} metrics lack their archived {name or 'metrics file'} (role {role})")
 
     def document(role: str) -> Any:
         ref = refs.get(role)
         if ref is None:
             return None
         try:
-            return json.loads(store.read_artifact(ref))
+            parsed = json.loads(store.read_artifact(ref))
         except wc.WorkflowError:
             return None  # reported by the artifact checks
         except (UnicodeDecodeError, ValueError, RecursionError):
-            problems.append(f"the archived {role} is not JSON")
+            parsed = None
+        if not isinstance(parsed, dict):
+            problems.append(f"the archived {role} is not a JSON object")
             return None
+        return parsed
 
-    if provenance.get("source") == "run":
+    if source == "run":
         manifest, record = document("run.manifest"), document("run.record")
-        if isinstance(manifest, dict):
-            listed = {entry.get("name"): entry.get("sha256") for entry in manifest.get("files") or ()
-                      if isinstance(entry, dict)}
+        if manifest is not None:
+            listed_files = manifest.get("files")
+            listed = {entry.get("name"): entry.get("sha256") for entry in listed_files
+                      if isinstance(entry, dict) and isinstance(entry.get("name"), str)} \
+                if isinstance(listed_files, list) else {}
             for role, name in nd.RUN_EVIDENCE:
                 if role in refs and role != "run.manifest" and listed.get(name) != refs[role]["sha256"]:
                     problems.append(f"the archived {name} is not the one the archived manifest.json lists")
-        if isinstance(record, dict):
-            stated = {"project_hash": (_digest((record.get("project") or {}).get("project_hash")), project_hash),
-                      "engine_input_hash": (_digest(record.get("input_hash")), provenance.get("engine_input_hash")),
-                      "result_hash": (_digest(record.get("result_hash")), provenance.get("result_hash"))}
-            for key, (archived, recorded) in stated.items():
+            stated = _digest(_member(manifest, "project", "project_hash"))
+            if stated != project_hash:
+                problems.append(f"the archived manifest.json states project_hash {stated}, not {project_hash}")
+        if record is not None:
+            stated_hashes = {
+                "project_hash": (_digest(_member(record, "project", "project_hash")), project_hash),
+                "engine_input_hash": (_digest(record.get("input_hash")), provenance.get("engine_input_hash")),
+                "result_hash": (_digest(record.get("result_hash")), provenance.get("result_hash"))}
+            for key, (archived, recorded) in stated_hashes.items():
                 if recorded is not None and archived != recorded:
                     problems.append(f"the archived local_validation.json states {key} {archived}, not {recorded}")
-    elif provenance.get("source") == "file":
-        stated = document("metrics")
-        if isinstance(stated, dict) and stated.get("project_hash") != project_hash:
-            problems.append(f"the archived metrics file states Project {stated.get('project_hash')}, not the "
+    elif source == "file":
+        stated_file = document("metrics")
+        if stated_file is not None and stated_file.get("project_hash") != project_hash:
+            problems.append(f"the archived metrics file states Project {stated_file.get('project_hash')}, not the "
                             f"node's Project {project_hash}")
+    else:
+        problems.append(f"unknown metrics source {source!r}")
     return {"ok": not problems, "problems": problems}
 
 
