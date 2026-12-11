@@ -502,7 +502,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
 
         tree = self.server.tree_source
         assert tree is not None
-        params = parse_qs(query)
+        params = parse_qs(query, keep_blank_values=True)
         node_param = params.get("node", [None])[0]
         if path == "/audit" and self.server.live_hub is None:
             self._send_bytes(HTTPStatus.OK, _kit_asset_bytes("index.html"), "text/html; charset=utf-8", head=head)
@@ -522,7 +522,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, tree.refs(), head=head)
             elif parts == ["nodes"]:
                 numbers = {}
-                for name in ("after_seq", "limit"):
+                for name in ("after_seq", "limit", "offset"):
                     raw = params.get(name, [None])[0]
                     if raw is not None and not (raw.isascii() and raw.isdigit() and len(raw) <= 12):
                         self._send_json(HTTPStatus.BAD_REQUEST, {"error": {
@@ -531,7 +531,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                     numbers[name] = int(raw) if raw is not None else None
                 branch = params.get("branch", [None])[0]
                 self._send_json(HTTPStatus.OK, tree.nodes(after_seq=numbers["after_seq"] or 0, branch=branch or None,
-                                                          limit=numbers["limit"]), head=head)
+                                                          limit=numbers["limit"], offset=numbers["offset"] or 0),
+                                head=head)
             elif len(parts) == 2 and parts[0] == "node":
                 self._send_json(HTTPStatus.OK, tree.node(parts[1]), head=head)
             elif len(parts) == 3 and parts[0] == "node" and parts[2] in ("scene", "snapshot", "events"):
@@ -597,7 +598,15 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         path = parsed.path
 
-        if self.server.tree_source is not None and self._handle_tree(path, parsed.query, head=head):
+        if self.server.tree_source is not None:
+            if self._handle_tree(path, parsed.query, head=head):
+                return
+        elif path == TREE_ROUTE or path.startswith(TREE_ROUTE + "/") or (
+                path in ("/audit", "/api/snapshot", "/api/events")
+                and "node" in parse_qs(parsed.query, keep_blank_values=True)):
+            # a design-tree link (/audit?node=, the ◆ of an attempt) in a viewer started without --tree: refused, never
+            # answered with the home session
+            self._send_not_found("TREE_NOT_ENABLED", "this viewer has no design tree (start it with --tree)", head=head)
             return
         if self.server.live_hub is not None and self._handle_live(path, parsed.query, head=head):
             return

@@ -19,11 +19,19 @@ Render sources of a node, in this order (the first that holds wins; each refusal
    as the labeled Project geometry preview.
 
 Every view is pinned to one snapshot identity (its scene and evidence are served by ``snapshot_id``); a run view is
-checked again (cheap stats) and replaced when its directory changes or the node's linked attempts change.
+checked again (cheap stats): the poller drops a view whose run directory or linked attempts changed (it builds
+nothing), and the next request resolves the node again, a preview or archived view becoming the run once a linked
+attempt ends.
 
 Changes: a poller reads the journal (``events.jsonl`` and rotated segments) and offers ``("tree", payload)`` to the
-SSE subscribers: ``{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}``, or ``{"kind": "resync",
-"reason": "reset" | "rotation" | "unreadable", "tree_seq"}`` when a client must re-read ``state``/``nodes``.
+SSE subscribers: ``{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}``, then ``{"kind": "resync",
+"reason", "tree_seq"}`` when a client must re-read ``state``/``nodes``: ``rotation`` (a segment rotated), ``gap`` (the
+seqs read are not ``from_seq + 1 .. tree_seq``), ``refs`` (a ref or HEAD move made nodes reachable that no commit in
+the stretch added, so ``nodes?after_seq=`` would miss them); alone, ``reset`` (the journal went back) and
+``unreadable``.
+
+Node documents are checked for the fields used here (hashes, extensions, types) before any path is built from them; a
+node that breaks them is ``TREE_OBJECT_CORRUPT`` (422) and left out of ``nodes``.
 """
 
 from __future__ import annotations
@@ -34,7 +42,9 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
+import stat
 import tempfile
 import threading
 import time
@@ -67,6 +77,10 @@ POLL_S = 0.2
 #: Run views are checked against their directory at most this often by the poller.
 CHECK_S = 1.0
 _CHUNK = 1024 * 1024
+#: An artifact's stored extension (the #137 store's rule).
+_EXT = re.compile(r"[a-z0-9]{1,16}")
+#: One archived decode at a time (each may hold up to MAX_DECODED_BYTES).
+_DECODE_LOCK = threading.Lock()
 
 
 class TreeSourceError(Exception):
@@ -86,6 +100,54 @@ def valid_node_id(value: Any) -> bool:
     return isinstance(value, str) and bool(st.HEX64.fullmatch(value))
 
 
+def _size_ok(value: Any) -> bool:
+    return value is None or (isinstance(value, int) and not isinstance(value, bool) and value >= 0)
+
+
+def _optional(value: Any, kind: type | tuple[type, ...]) -> bool:
+    return value is None or isinstance(value, kind)
+
+
+def node_shape_problem(node: Any) -> str | None:
+    """The first field of a node document that this source cannot use as the #137 contract states it (None when
+    every field read here holds): hex hashes before any path is built from them, artifact extensions, list and object
+    types. Extra fields are allowed."""
+    identity = node.get("identity") if isinstance(node, dict) else None
+    if not isinstance(identity, dict):
+        return "identity"
+    if not _optional(node.get("recorded"), dict):
+        return "recorded"
+    project = identity.get("project")
+    if not (isinstance(project, dict) and valid_node_id(project.get("hash")) and valid_node_id(project.get("sha256"))
+            and _size_ok(project.get("size"))):
+        return "identity.project"
+    parents = identity.get("parents")
+    if not (_optional(parents, list) and all(valid_node_id(p) for p in parents or ())):
+        return "identity.parents"
+    edit = identity.get("edit")
+    if not (_optional(edit, dict) and _optional((edit or {}).get("message"), str)
+            and _optional((edit or {}).get("changes"), list)):
+        return "identity.edit"
+    if not _optional(identity.get("metrics"), dict):
+        return "identity.metrics"
+    artifacts = identity.get("artifacts")
+    if not _optional(artifacts, list):
+        return "identity.artifacts"
+    for ref in artifacts or ():
+        if not (isinstance(ref, dict) and valid_node_id(ref.get("sha256")) and isinstance(ref.get("ext"), str)
+                and _EXT.fullmatch(ref["ext"]) and _optional(ref.get("role"), str) and _optional(ref.get("name"), str)
+                and _size_ok(ref.get("size"))):
+            return "identity.artifacts"
+    resources = identity.get("resources")
+    if not _optional(resources, list):
+        return "identity.resources"
+    for ref in resources or ():
+        if not (isinstance(ref, dict) and valid_node_id(ref.get("sha256")) and isinstance(ref.get("path"), str)
+                and _size_ok(ref.get("size"))):
+            return "identity.resources"
+    return None
+
+
 def _offer(sub: queue.Queue[Any], item: Any) -> None:
     """Put without waiting; a full queue drops its oldest item first (the client sees the seq jump and resyncs)."""
     while True:
@@ -101,13 +163,24 @@ def _offer(sub: queue.Queue[Any], item: Any) -> None:
 
 def bounded_read(path: Path, *, limit: int, sha256: str | None = None, size: int | None = None) -> bytes:
     """The bytes of ``path``, refused past ``limit`` (``ARTIFACT_TOO_LARGE``, 413) and checked against ``size`` and
-    ``sha256`` when given (``ARTIFACT_CORRUPT``, 422); ``ARTIFACT_MISSING`` (404) when absent."""
+    ``sha256`` when given (``ARTIFACT_CORRUPT``, 422); ``ARTIFACT_MISSING`` (404) when absent, ``ARTIFACT_UNREADABLE``
+    (422) when it is not a regular file."""
+    # opened without blocking (a FIFO in the store must not hang a reader that holds the build lock) and read only when
+    # it is a regular file
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        handle = open(path, "rb")
-    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        fd = os.open(path, flags)
+    except (FileNotFoundError, NotADirectoryError):
         raise TreeSourceError("ARTIFACT_MISSING", f"{path.name} is missing", 404) from None
     except OSError as exc:
         raise TreeSourceError("ARTIFACT_UNREADABLE", f"{path.name} cannot be read: {exc}", 422) from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise TreeSourceError("ARTIFACT_UNREADABLE", f"{path.name} is not a regular file", 422)
+        handle = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
     with handle:
         length = os.fstat(handle.fileno()).st_size
         if length > limit or (size is not None and size > limit):
@@ -151,16 +224,18 @@ def decode(data: bytes, *, gzip: bool, limit: int = MAX_DECODED_BYTES) -> bytes:
     total = 0
     pending = data
     try:
-        while pending:
+        # until the stream ends: output may still be pending after every input byte was consumed, so a call without
+        # input that yields nothing (no progress) is what marks a truncated stream
+        while not inflater.eof:
             chunk = inflater.decompress(pending, _CHUNK)
             total += len(chunk)
             if total > limit:
                 raise TreeSourceError("ARTIFACT_TOO_LARGE", f"the decompressed artifact exceeds {limit} bytes", 413,
                                       limit=limit)
             out.append(chunk)
-            pending = inflater.unconsumed_tail
-            if inflater.eof:
+            if not chunk and not pending:
                 break
+            pending = inflater.unconsumed_tail
         if not inflater.eof:
             raise TreeSourceError("ARTIFACT_CORRUPT", "the gzip stream is truncated", 422)
         if inflater.unused_data:
@@ -208,7 +283,8 @@ def metrics_summary(identity: dict) -> dict | None:
     metrics = identity.get("metrics")
     if not isinstance(metrics, dict):
         return None
-    items = [item for item in metrics.get("items") or () if isinstance(item, dict)]
+    items = metrics.get("items")
+    items = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
     assessments = [item.get("assessment") for item in items]
     provenance = metrics.get("provenance")
     provenance = provenance if isinstance(provenance, dict) else {}
@@ -369,6 +445,29 @@ class TreeSource:
         except OSError:
             return 0
 
+    def _node(self, node_id: str) -> dict:
+        """The stored node (the #137 reader's checks), with the fields read here checked too (``node_shape_problem``):
+        ``TREE_OBJECT_MISSING`` / ``TREE_OBJECT_CORRUPT`` (``WorkflowError``)."""
+        if not valid_node_id(node_id):
+            raise wc.WorkflowError("TREE_OBJECT_CORRUPT", f"not a node id: {str(node_id)[:80]!r}")
+        node = self.store.read_node(node_id)
+        problem = node_shape_problem(node)
+        if problem is not None:
+            raise wc.WorkflowError("TREE_OBJECT_CORRUPT", f"node {node_id} has an invalid {problem}", kind="node",
+                                   node_id=node_id, field=problem)
+        return node
+
+    def _artifact_file(self, sha256: Any, ext: Any) -> Path:
+        """The store path of an artifact, built only from a 64-hex sha256 and a valid extension."""
+        if not valid_node_id(sha256) or not isinstance(ext, str) or not _EXT.fullmatch(ext):
+            raise TreeSourceError("TREE_OBJECT_CORRUPT", "an artifact reference with an invalid sha256 or ext", 422)
+        return self.store.artifact_path(sha256, ext)
+
+    def _object_file(self, project_hash: Any) -> Path:
+        if not valid_node_id(project_hash):
+            raise TreeSourceError("TREE_OBJECT_CORRUPT", "a Project reference with an invalid hash", 422)
+        return self.store.object_path(project_hash)
+
     def _walk(self, starts: list[str]) -> tuple[list[str], list[str]]:
         """Nodes reachable from ``starts`` (tolerant: a missing or corrupt node is reported, not raised)."""
         seen: dict[str, None] = {}
@@ -379,7 +478,7 @@ class TreeSource:
             if node_id in seen:
                 continue
             try:
-                node = self.store.read_node(node_id)
+                node = self._node(node_id)
             except wc.WorkflowError as exc:
                 problems.append(f"{exc.code}: {node_id}")
                 continue
@@ -436,8 +535,27 @@ class TreeSource:
         if event.get("type") == "commit" and valid_node_id(event.get("node_id")):
             first.setdefault(event["node_id"], (int(event["seq"]), event.get("branch")))
 
+    def read_journal(self, after_seq: int) -> tuple[list[dict], list[int]]:
+        """``(events, seqs)`` after ``after_seq``: the events of the known types, as ``TreeStore.read_events`` gives
+        them, and the seq of every complete event read, unknown types included (so that a skipped type is no gap)."""
+        events: dict[int, dict] = {}
+        for _attempt in range(5):  # a rotation during the read is retried, as the store's reader does
+            events = {}
+            segments = self.store._segment_files()
+            files = [path for index, (_first, path) in enumerate(segments)
+                     if index + 1 >= len(segments) or segments[index + 1][0] - 1 > after_seq]
+            for path in [*files, self.store.events_path]:
+                for event in self.store._read_lines(path):
+                    events[event["seq"]] = event
+            seqs = sorted(events)
+            if not seqs or seqs == list(range(seqs[0], seqs[0] + len(seqs))):
+                break
+        seqs = [seq for seq in sorted(events) if seq > after_seq]
+        return [events[seq] for seq in seqs if events[seq].get("type") in st.EVENT_TYPES], seqs
+
     def poll_once(self) -> None:
-        """Read new journal events and offer them to the subscribers (or a resync); check run views."""
+        """Read new journal events and offer them to the subscribers (and a resync when a client must re-read the
+        state); drop run views that no longer hold."""
         try:
             last = self.store.last_seq()
         except wc.WorkflowError:
@@ -445,29 +563,33 @@ class TreeSource:
         segments = self._segment_count()
         with self._lock:
             known, known_segments = self._seq, self._segments
+            reachable_before = set(self._reachable)
         if last < known:
             self._reload()
             with self._lock:
                 self._emit_locked({"kind": "resync", "reason": "reset", "tree_seq": self._seq})
         elif last > known:
             try:
-                events = self.store.read_events(known)
+                events, seqs = self.read_journal(known)
             except wc.WorkflowError:
                 self._reload()
                 with self._lock:
                     self._emit_locked({"kind": "resync", "reason": "unreadable", "tree_seq": self._seq})
                 return
-            last = max([last, *(int(e["seq"]) for e in events)])
+            last = max([last, *seqs])
             self._reload(events, last)
+            committed = {e.get("node_id") for e in events if e.get("type") == "commit"}
             with self._lock:
-                # a rotation or a journal the reader could not follow contiguously: the client re-reads the state
-                contiguous = all(int(e["seq"]) > known for e in events) and self._seq == last
                 self._emit_locked({"kind": "events", "from_seq": known, "tree_seq": self._seq,
                                    "events": [self._event_doc(e) for e in events], "refs": dict(self._refs),
                                    "head": dict(self._head)})
-                if segments != known_segments or not contiguous:
-                    self._emit_locked({"kind": "resync", "reason": "rotation" if segments != known_segments
-                                       else "gap", "tree_seq": self._seq})
+                # what the client cannot follow from this stretch alone: a rotation, seqs that are not exactly
+                # known+1 .. last, or nodes reachable again (a ref or HEAD moved back to them) that no commit here added
+                reason = ("rotation" if segments != known_segments else
+                          "gap" if seqs != list(range(known + 1, last + 1)) else
+                          "refs" if set(self._reachable) - reachable_before - committed else None)
+                if reason is not None:
+                    self._emit_locked({"kind": "resync", "reason": reason, "tree_seq": self._seq})
         elif segments != known_segments:
             with self._lock:
                 self._segments = segments
@@ -523,7 +645,7 @@ class TreeSource:
             return json_safe({"tree_seq": self._seq, "head": dict(self._head), "refs": dict(self._refs)})
 
     def summary(self, node_id: str, node: dict | None = None) -> dict:
-        node = node or self.store.read_node(node_id)
+        node = node or self._node(node_id)
         identity = node["identity"]
         with self._lock:
             seq, branch = self._first.get(node_id, (None, None))
@@ -539,10 +661,12 @@ class TreeSource:
             "archived_view": SCENE_ROLE in roles and SNAPSHOT_ROLE in roles,
             "links": {"audit": f"/audit?node={node_id}", "node": f"/api/tree/node/{node_id}"}})
 
-    def nodes(self, *, after_seq: int = 0, branch: str | None = None, limit: int | None = None) -> dict:
+    def nodes(self, *, after_seq: int = 0, branch: str | None = None, limit: int | None = None,
+              offset: int = 0) -> dict:
         """Reachable nodes (of ``branch`` when given) added by a commit after ``after_seq``, oldest first; nodes no
-        commit event names (none in a v1 store) come first when ``after_seq`` is 0. ``limit`` caps the page:
-        ``more`` and ``next_after_seq`` continue it."""
+        commit event names (a ref moved to a node written without one) come first, parents first, when ``after_seq``
+        is 0, from the ``offset``-th on. ``limit`` caps the page, unsequenced nodes included: ``more``,
+        ``next_after_seq`` and ``next_offset`` continue it."""
         if branch is not None and st.branch_problem(branch) is not None:
             raise TreeSourceError("BRANCH_NOT_FOUND", f"no branch {branch[:80]!r}", 404, branch=branch[:80])
         limit = DEFAULT_LIMIT if limit is None else max(1, min(int(limit), MAX_LIMIT))
@@ -559,20 +683,27 @@ class TreeSource:
             if seq > after_seq or (seq == 0 and after_seq <= 0):
                 order.append((seq, node_id))
         order.sort()
+        offset = max(0, int(offset))
         unsequenced = [(0, node_id) for node_id in self._parents_first([n for seq, n in order if seq == 0])]
         sequenced = [item for item in order if item[0] > 0]
-        page = unsequenced + sequenced[:limit]
-        more = len(sequenced) > limit
+        first_part = unsequenced[offset:offset + limit]
+        second_part = sequenced[:limit - len(first_part)]
+        page = first_part + second_part
+        more = offset + len(first_part) < len(unsequenced) or len(sequenced) > len(second_part)
         entries = []
         for _seq, node_id in page:
             try:
                 entries.append(self.summary(node_id))
             except wc.WorkflowError:
-                continue
-        next_after = page[-1][0] if page and page[-1][0] > 0 else max(after_seq, 0)
+                continue  # a node that cannot be read (TREE_OBJECT_CORRUPT): left out, its seq still passed
+        if second_part:
+            next_after, next_offset = second_part[-1][0], 0
+        else:  # still among the unsequenced nodes (after_seq 0): the next page starts after them
+            next_after, next_offset = max(after_seq, 0), offset + len(first_part)
         return json_safe({"schema": TREE_NODES_SCHEMA, "schema_version": TREE_SCHEMA_VERSION, "tree_seq": tree_seq,
-                          "branch": branch, "after_seq": after_seq, "limit": limit, "nodes": entries,
-                          "more": more, "next_after_seq": next_after, "head": head, "refs": refs})
+                          "branch": branch, "after_seq": after_seq, "offset": offset, "limit": limit,
+                          "nodes": entries, "more": more, "next_after_seq": next_after, "next_offset": next_offset,
+                          "head": head, "refs": refs})
 
     def _parents_first(self, ids: list[str]) -> list[str]:
         """``ids`` ordered so that a node's parents among them come before it (ties by node id)."""
@@ -589,7 +720,7 @@ class TreeSource:
                     continue
                 stack.append((node_id, True))
                 try:
-                    parents = self.store.read_node(node_id)["identity"].get("parents") or []
+                    parents = self._node(node_id)["identity"].get("parents") or []
                 except wc.WorkflowError:
                     parents = []
                 stack.extend((p, False) for p in sorted(parents, reverse=True) if p in wanted and p not in done)
@@ -599,7 +730,7 @@ class TreeSource:
         if not valid_node_id(node_id):
             raise TreeSourceError("NODE_NOT_FOUND", f"not a node id: {str(node_id)[:80]!r}", 404)
         try:
-            return self.store.read_node(node_id)
+            return self._node(node_id)
         except wc.WorkflowError as exc:
             if exc.code == "TREE_OBJECT_MISSING":
                 raise TreeSourceError("NODE_NOT_FOUND", f"no node {node_id} in the design tree", 404,
@@ -648,10 +779,7 @@ class TreeSource:
     def view(self, node_id: str) -> NodeView:
         """The node's view: the open one while it still holds, else resolved now (run, archived, preview)."""
         node = self.read_node(node_id)
-        # a linked attempt's run, end and binding: a change (a new attempt, an end, a rebind) resolves again
-        candidates = tuple(json.dumps(json_safe([a.get("attempt_key"), a.get("run_dir"), a.get("end"),
-                                                 a.get("bound_sha256")]), sort_keys=True)
-                           for a in self._run_candidates(node_id))
+        candidates = self._candidates(node_id)
         with self._lock:
             if self._closed:
                 raise TreeSourceError("VIEWER_CLOSING", "the viewer is stopping", 503)
@@ -686,6 +814,13 @@ class TreeSource:
                 raise TreeSourceError("VIEWER_CLOSING", "the viewer is stopping", 503)
             return built
 
+    def _candidates(self, node_id: str) -> tuple[str, ...]:
+        """The linked ended attempts' runs, ends and bindings: a change (a new attempt, an end, a rebind) resolves the
+        node again (so a preview or archived view becomes the run once a linked attempt ends)."""
+        return tuple(json.dumps(json_safe([a.get("attempt_key"), a.get("run_dir"), a.get("end"),
+                                           a.get("bound_sha256")]), sort_keys=True)
+                     for a in self._run_candidates(node_id))
+
     def find_view(self, node_id: str) -> NodeView | None:
         with self._lock:
             return self._views.get(node_id)
@@ -700,14 +835,21 @@ class TreeSource:
         return None
 
     def _check_views(self) -> None:
-        """Replace run views whose directory changed (their old state closes, so an open audit page reconnects)."""
+        """Drop the views that no longer hold: a run view whose directory changed, any view whose linked attempts
+        changed. Their state closes (an open audit page reconnects) and the next request resolves the node again;
+        nothing is built here, so the poller never waits on the build lock and tree events are never delayed."""
         with self._lock:
-            stale = [node_id for node_id, view in self._views.items() if view.stale()]
-        for node_id in stale:
-            try:
-                self.view(node_id)
-            except (TreeSourceError, wc.WorkflowError, SnapshotError):
-                continue
+            views = list(self._views.items())
+        dropped = []
+        for node_id, view in views:
+            if view.stale() or view.candidates != self._candidates(node_id):
+                dropped.append((node_id, view))
+        with self._lock:
+            dropped = [(node_id, view) for node_id, view in dropped if self._views.get(node_id) is view]
+            for node_id, _view in dropped:
+                del self._views[node_id]
+        for _node_id, view in dropped:
+            view.close()
 
     def _resolve(self, node_id: str, node: dict, key: int, candidates: tuple[str, ...]) -> NodeView:
         tried: list[dict] = []
@@ -800,15 +942,16 @@ class TreeSource:
         if set(refs) != {SCENE_ROLE, SNAPSHOT_ROLE}:
             return "NO_ARCHIVED_VIEW"
         documents = {}
-        for role, ref in refs.items():
-            try:
-                data = bounded_read(self.store.artifact_path(ref["sha256"], ref["ext"]), limit=MAX_ARTIFACT_BYTES,
-                                    sha256=ref["sha256"], size=ref.get("size"))
-                documents[role] = json.loads(decode(data, gzip=gzip_encoded(ref)))
-            except TreeSourceError as exc:
-                return exc.code
-            except (UnicodeDecodeError, ValueError, RecursionError):
-                return "ARTIFACT_CORRUPT"
+        with _DECODE_LOCK:  # one archive decoded at a time: each read and decode is bounded, not their sum
+            for role, ref in refs.items():
+                try:
+                    data = bounded_read(self._artifact_file(ref.get("sha256"), ref.get("ext")),
+                                        limit=MAX_ARTIFACT_BYTES, sha256=ref["sha256"], size=ref.get("size"))
+                    documents[role] = json.loads(decode(data, gzip=gzip_encoded(ref)))
+                except TreeSourceError as exc:
+                    return exc.code
+                except (UnicodeDecodeError, ValueError, RecursionError):
+                    return "ARTIFACT_CORRUPT"
         scene = documents[SCENE_ROLE]
         snapshot = snapshot_of(documents[SNAPSHOT_ROLE])
         if not isinstance(scene, dict) or snapshot is None:
@@ -857,13 +1000,13 @@ class TreeSource:
         session = None
         try:
             project = identity["project"]
-            data = bounded_read(self.store.object_path(project["hash"]), limit=MAX_ARTIFACT_BYTES,
+            data = bounded_read(self._object_file(project.get("hash")), limit=MAX_ARTIFACT_BYTES,
                                 sha256=project["sha256"], size=project.get("size"))
             for resource in identity.get("resources") or ():
                 name = resource.get("path") if isinstance(resource, dict) else None
                 if not isinstance(name, str) or Path(name).name != name or name in ("", ".", "..", "project.json"):
                     raise TreeSourceError("TREE_OBJECT_CORRUPT", f"resource path {str(name)[:80]!r}", 422)
-                blob = bounded_read(self.store.artifact_path(resource["sha256"], st.artifact_ext(name)),
+                blob = bounded_read(self._artifact_file(resource.get("sha256"), st.artifact_ext(name)),
                                     limit=MAX_ARTIFACT_BYTES, sha256=resource["sha256"], size=resource.get("size"))
                 (folder / name).write_bytes(blob)
             path = folder / "project.json"
@@ -911,7 +1054,7 @@ class TreeSource:
         index: dict[str, dict] = {}
         for node_id in ids:
             try:
-                identity = self.store.read_node(node_id)["identity"]
+                identity = self._node(node_id)["identity"]
             except wc.WorkflowError:
                 continue
             for ref in identity.get("artifacts") or ():
@@ -934,7 +1077,7 @@ class TreeSource:
         if ref is None:
             raise TreeSourceError("ARTIFACT_NOT_FOUND", f"no node references artifact {sha256}", 404, sha256=sha256)
         try:
-            data = bounded_read(self.store.artifact_path(sha256, ref["ext"]), limit=MAX_ARTIFACT_BYTES,
+            data = bounded_read(self._artifact_file(sha256, ref.get("ext")), limit=MAX_ARTIFACT_BYTES,
                                 sha256=sha256, size=ref.get("size"))
         except TreeSourceError as exc:
             if exc.code == "ARTIFACT_MISSING":

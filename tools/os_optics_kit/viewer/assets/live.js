@@ -974,8 +974,11 @@
     // an archived case has no tab: its tree hangs under the Earlier button, which takes focus back
     anchor: function (ck) { return tabEls[ck] ? tabEls[ck].tab : earlier.button; },
     toggle: function (ck) { return tabEls[ck] ? tabEls[ck].toggle : earlier.button; },
-    pick: pinAttempt, changed: function () { renderTabs(); }
+    pick: pinAttempt, changed: function () { renderTabs(); },
+    treeOn: function () { return !!(window.OSOpticsTree && window.OSOpticsTree.enabled()); }
   });
+  // the version tree's node links (◆) follow the design tree's availability
+  if (window.OSOpticsTree) window.OSOpticsTree.onEnabled = function () { vtree.key = ''; vtree.render(); };
 
   // the archived cases (no tab, no seat, never featured by AUTO, no flights, not in the rates), browsable from the
   // Earlier picker at the end of the case strip: a pick opens the case's version tree, whose picks pin like any other
@@ -1670,7 +1673,7 @@
     camera: function () { return camDir.directed ? 'directed' : 'wide'; }, setCamera: function (mode) { setDirected(mode !== 'wide'); },
     // for tests and tools: the page and server clocks, the selection, a director tick now
     now: now, serverNow: serverNow, pin: pinAttempt, hold: holdCase, auto: resumeAuto, tick: function () { tick(true); },
-    resync: resync, render: function () { renderTabs(); panels.refresh(now()); },
+    resync: resync, connect: connect, render: function () { renderTabs(); panels.refresh(now()); },
     advance: function (s) { clockAhead += Math.max(0, +s || 0); tick(true); return now(); },
     isRunning: isRunning, isCurrent: isCurrent, cases: selectorCases,
     autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; }

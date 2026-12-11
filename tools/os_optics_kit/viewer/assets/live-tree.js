@@ -9,10 +9,10 @@
 
    Updates come on the page's one SSE stream (/api/events, event "tree", passed in by live.js through
    window.OSOpticsTree.message): {kind: "events", from_seq, tree_seq} adds the new nodes (fetched after from_seq);
-   a from_seq other than the page's tree_seq (dropped messages), {kind: "resync"} (a journal rotation, reset or
-   unreadable read), a hello naming another tree_seq, or a reconnect (window.OSOpticsTree.connected) re-reads the
-   authoritative state (/api/tree/state and every page of /api/tree/nodes): nodes are kept by node id, so a re-read
-   never duplicates an entry. */
+   a from_seq other than the page's tree_seq (dropped messages), {kind: "resync"} (a journal rotation, a seq gap, a
+   ref or HEAD move that made earlier nodes reachable again, a reset or an unreadable read), a hello naming another
+   tree_seq, or a reconnect (window.OSOpticsTree.connected) re-reads the authoritative state (/api/tree/state and every
+   page of /api/tree/nodes): nodes are kept by node id, so a re-read never duplicates an entry. */
 (function () {
   'use strict';
 
@@ -40,10 +40,15 @@
   function cssq(s) { return String(s).replace(/["\\]/g, '\\$&'); }
 
   // ------------------------------------------------------------------------------------------------ data
-  function loadNodes(after, acc) {
-    return fetchJSON('/api/tree/nodes?limit=1000&after_seq=' + after).then(function (page) {
+  // every page: by commit seq, and by offset among the nodes no commit added (listed first)
+  function loadNodes(after, acc, offset) {
+    offset = offset || 0;
+    return fetchJSON('/api/tree/nodes?limit=1000&after_seq=' + after + '&offset=' + offset).then(function (page) {
       var all = acc.concat(page.nodes || []);
-      if (page.more && page.next_after_seq > after) return loadNodes(page.next_after_seq, all);
+      var nextAfter = page.next_after_seq, nextOffset = page.next_offset || 0;
+      if (page.more && (nextAfter > after || (nextAfter === after && nextOffset > offset))) {
+        return loadNodes(nextAfter, all, nextAfter === after ? nextOffset : 0);
+      }
       return { page: page, nodes: all };
     });
   }
@@ -170,7 +175,13 @@
     if (!m.items) return { text: '✓', cls: 'met' };
     return { text: m.met + '/' + m.items, cls: m.met === m.items ? 'met' : 'unmet' };
   }
+  var wasEnabled = null;
   function changed() {
+    if (T.enabled !== wasEnabled) {
+      wasEnabled = T.enabled;
+      // the command center draws an attempt's node link (◆) only while the tree is enabled
+      if (api.onEnabled) { try { api.onEnabled(T.enabled === true); } catch (e) { /* the page goes on */ } }
+    }
     if (btn) {
       btn.hidden = T.enabled !== true;
       btn.setAttribute('aria-expanded', T.opened ? 'true' : 'false');
@@ -335,7 +346,9 @@
     }, true);
   }
 
-  window.OSOpticsTree = {
+  var api = window.OSOpticsTree = {
+    onEnabled: null,
+    enabled: function () { return T.enabled === true; },
     message: message,
     connected: function () { resync(); },
     select: function (id) { if (!T.opened) open(); select(id); },

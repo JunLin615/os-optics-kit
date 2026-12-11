@@ -27,10 +27,15 @@ that are not in a release yet come first, under "Unreleased".
   `viewer_scene_json` / `viewer_snapshot_json` artifacts (size-, hash- and Project-checked, gzip allowed, reads and
   decompression bounded), then a labelled geometry preview (`TREE_GEOMETRY_PREVIEW`); `tree.render.tried` says why
   the earlier sources did not hold. Read-only GET/HEAD endpoints under `/api/tree/` (`state`, `refs`, paged `nodes`,
-  `node/<id>` with its `snapshot`, `scene`, `events`, and `artifact/<sha256>`); selecting history never writes the
-  store or moves a ref. New journal events reach the page as `tree` events on `/api/events` within the poll interval,
-  chained by `from_seq` / `tree_seq`, with a `resync` on rotation, gap or reset; `/api/live/state` carries the tree
-  state, and a live attempt names its `node_id` when its records do. Guide: `docs/en/viewer.md`.
+  `node/<id>` with its `snapshot`, `scene`, `events`, and `artifact/<sha256>`; `nodes` pages by `after_seq`, and by
+  `offset` among nodes no commit added); selecting history never writes the store or moves a ref. New journal events
+  reach the page as `tree` events on `/api/events` within the poll interval, chained by `from_seq` / `tree_seq`, with
+  a `resync` on rotation, a seq gap, a ref or HEAD move that makes earlier nodes reachable again (`refs`), or reset;
+  `/api/live/state` carries the tree state, and a live attempt names its `node_id` when its records do (its ◆ link is
+  drawn only with `--tree`; without it `/audit?node=` and `/api/tree/` are `404 TREE_NOT_ENABLED`). Node fields are
+  checked before any store path is built from them (`TREE_OBJECT_CORRUPT`, 422), only regular files are read, and the
+  poller only drops views that no longer hold (a preview or archive becomes the run once a linked attempt ends).
+  Guide: `docs/en/viewer.md`.
 - `os-optics-kit node` and the Python API `os_optics_kit.tree` (#137): a design tree in the workspace, under
   `.os-optics/`. `node commit P.json --branch B [--run RUN | --metrics M.json] [--artifact ROLE=FILE]` records a
   node: the Project (stored by its Engine hash), its parents, the RFC 6901 pointers of what changed, the metrics of a

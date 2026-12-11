@@ -1230,7 +1230,9 @@
     });
     var att = function (a) {
       var c = self.chip(a);
-      return { key: a.id, text: c.text, cls: c.cls, air: a.id === air, pin: a.id === pin, node: a.nodeId || null,
+      // the attempt's design-tree node: linked only when the viewer serves the tree (view --tree)
+      var node = a.nodeId && ctx.treeOn && ctx.treeOn() ? a.nodeId : null;
+      return { key: a.id, text: c.text, cls: c.cls, air: a.id === air, pin: a.id === pin, node: node,
         title: 'a' + a.n + ' · ' + (a.superseded && a.status === 'running' ? 'superseded' : a.status) +
           (resultWord(a, ctx.isCurrent) ? ' (result ' + resultWord(a, ctx.isCurrent) +
             (resultWhy(resultWord(a, ctx.isCurrent)) ? ': ' + resultWhy(resultWord(a, ctx.isCurrent)) : '') + ')' : '') +

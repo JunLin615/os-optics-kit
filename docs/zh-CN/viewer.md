@@ -199,7 +199,7 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 
 ## 设计树（`--tree`）
 
-`os-optics-kit view ... --tree [DIR]`（可与 `--live` 同用，也可单独使用）会把工作区 `DIR` 的[设计树](design-tree.md)加入两个页面；省略 `DIR` 时，从所查看文件所在的文件夹向上寻找最近的 `.os-optics/`。没有设计树的文件夹会被拒绝（`TREE_NOT_FOUND`，退出码 4），`--tree` 也不能与 `--once` 同用。就绪记录会写明工作区及其 `tree_seq`。
+`os-optics-kit view ... --tree [DIR]`（可与 `--live` 同用，也可单独使用）会把工作区 `DIR` 的[设计树](design-tree.md)加入两个页面；省略 `DIR` 时，从所查看文件所在的文件夹向上寻找最近的 `.os-optics/`；找不到时再从当前目录向上寻找，仍找不到则使用当前目录本身。没有设计树的文件夹会被拒绝（`TREE_NOT_FOUND`，退出码 4），`--tree` 也不能与 `--once` 同用。就绪记录会写明工作区及其 `tree_seq`。未使用 `--tree` 启动的查看器对 `/audit?node=…` 与 `/api/tree/…` 返回 `404`（`TREE_NOT_ENABLED`），也不会绘制 ◆ 节点链接。
 
 ```bash
 os-optics-kit view designs/lens.json --live --tree          # 带设计树的指挥中心
@@ -219,16 +219,16 @@ os-optics-kit view designs/lens.json --live --tree          # 带设计树的指
 |---|---|
 | `GET /api/tree/state` | `tree_seq`、`head`、`refs`、各分支及其节点数、`node_count`、`rotated_segments`、`problems` |
 | `GET /api/tree/refs` | `refs` 与 `head` |
-| `GET /api/tree/nodes?after_seq=N&branch=B&limit=L` | 在序号 `N` 之后提交的（`B` 分支上）可达节点，按时间先后排列，最多 `L` 个（默认 200，上限 1000）；`more`、`next_after_seq` |
+| `GET /api/tree/nodes?after_seq=N&branch=B&limit=L&offset=O` | 在序号 `N` 之后提交的（`B` 分支上）可达节点，按时间先后排列，最多 `L` 个（默认 200，上限 1000）；`N` 为 0 时，没有提交事件记录的节点（引用被移到它们上面）排在最前，父节点在先，从第 `O` 个起；用 `more`、`next_after_seq`、`next_offset` 继续翻页 |
 | `GET /api/tree/node/<id>` | 节点、摘要、`render`、`run_status`（关联的尝试）与链接 |
 | `GET /api/tree/node/<id>/snapshot` | 节点的信封（也可用 `/api/snapshot?node=<id>`） |
 | `GET /api/tree/node/<id>/scene?snapshot_id=S` | 固定的场景文档（被取代后返回 `409`） |
 | `GET /api/tree/node/<id>/events` | 节点的事件流（也可用 `/api/events?node=<id>`） |
 | `GET /api/tree/artifact/<sha256>` | 已存节点所记的附件（或资源文件），经大小与哈希校验 |
 
-未知节点与分支返回 `404`（`NODE_NOT_FOUND`、`BRANCH_NOT_FOUND`），错误的查询参数返回 `400`。
+未知节点与分支返回 `404`（`NODE_NOT_FOUND`、`BRANCH_NOT_FOUND`），错误的查询参数返回 `400`。已存节点中若有字段不符合设计树契约（哈希不是 64 位十六进制、附件扩展名不符合 `[a-z0-9]{1,16}`、字段类型错误），返回 `422`（`TREE_OBJECT_CORRUPT`），并从 `nodes` 中略去；查看器绝不会用这样的值拼接路径。不是普通文件的存储文件一律不读取（`ARTIFACT_UNREADABLE`）。
 
-**实时更新。** 页面自身的事件流（`/api/events`）在 `state` 与 `live` 之外还携带 `tree` 事件。第一个是 `{"kind": "hello", "tree_seq"}`。日志每新增一段，就发送 `{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}`：持有 `from_seq` 的客户端应用它，并用 `/api/tree/nodes?after_seq=from_seq` 读取新节点。`{"kind": "resync", "reason", "tree_seq"}`（`rotation`、`gap`、`reset`、`unreadable`），以及与客户端所持序号不同的任何 `from_seq`，都表示客户端应重新读取 `/api/tree/state` 与节点；每次重新连接时也一样。`/api/live/state` 在 `tree` 下给出设计树的状态，若尝试的记录写明了节点，其中的尝试也会给出 `node_id`。
+**实时更新。** 页面自身的事件流（`/api/events`）在 `state` 与 `live` 之外还携带 `tree` 事件。第一个是 `{"kind": "hello", "tree_seq"}`。日志每新增一段，就发送 `{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}`：持有 `from_seq` 的客户端应用它，并用 `/api/tree/nodes?after_seq=from_seq` 读取新节点。`{"kind": "resync", "reason", "tree_seq"}`，以及与客户端所持序号不同的任何 `from_seq`，都表示客户端应重新读取 `/api/tree/state` 与全部节点分页；每次重新连接时也一样。原因包括：`rotation`（日志轮转了一个分段）、`gap`（读到的序号不恰好是 `from_seq + 1` 到 `tree_seq`；查看器不认识的事件类型也计入）、`refs`（引用或 `HEAD` 的移动使本段中没有任何提交新增的节点重新可达，按 `after_seq` 翻页会漏掉它们），这三种紧跟在该段的 `events` 之后发送；以及单独发送的 `reset`（日志回退，例如工作区被恢复）和 `unreadable`（日志无法读取）。`/api/live/state` 在 `tree` 下给出设计树的状态，若尝试的记录写明了节点，其中的尝试也会给出 `node_id`。
 
 ## 页面展示内容
 

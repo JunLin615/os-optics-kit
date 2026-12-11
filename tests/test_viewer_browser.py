@@ -2947,9 +2947,10 @@ def test_live_design_tree_browses_selects_follows_commits_and_opens_audit(tmp_pa
                 doc["observations"][0]["pose"]["position_mm"][0] += 1.0
                 project.write_text(json.dumps(doc, indent=1), encoding="utf-8")
                 done = design_tree.commit(project, workspace=workspace, branch="side", message="from m02")
+                # visible within about one second of the commit (the tree poll, the SSE event and one nodes read)
                 page.wait_for_function(f"() => {{ const t = window.OSOpticsTree.state(); return t.nodes === 21 "
                                        f"&& t.seq === {done['seq']} && !!document.querySelector(\"#dtree "
-                                       f"[data-node='{done['node_id']}']\"); }}", timeout=10000)
+                                       f"[data-node='{done['node_id']}']\"); }}", timeout=1500)
                 assert page.evaluate("() => window.OSOpticsTree.state().selected") == m02
 
                 audit = browser.new_page(viewport={"width": 1280, "height": 800})
@@ -2964,3 +2965,176 @@ def test_live_design_tree_browses_selects_follows_commits_and_opens_audit(tmp_pa
                 browser.close()
     refs_after = {p.name: p.read_text(encoding="utf-8") for p in (workspace / ".os-optics" / "refs" / "heads").iterdir()}
     assert refs_after == {**refs_before, "side": refs_after["side"]}
+
+
+def _tree_rows(page) -> list[str]:
+    """The node ids of the design-tree rows the command center draws, in order."""
+    return page.evaluate("() => Array.from(document.querySelectorAll('#dtree [role=treeitem]'))"
+                         ".map(r => r.getAttribute('data-node'))")
+
+
+def _audit_node(browser, url: str, node_id: str, *, page=None):
+    """``/audit?node=<id>`` opened (or reloaded in ``page``); returns the page, its errors and the envelope it read."""
+    errors: list[str] = []
+    if page is None:
+        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        page.on("pageerror", lambda e: errors.append(str(e)))
+    with page.expect_response(lambda r: f"/api/snapshot?node={node_id}" in r.url, timeout=30000) as got:
+        if page.url.startswith(url + "audit"):
+            page.reload(wait_until="domcontentloaded")
+        else:
+            page.goto(f"{url}audit?node={node_id}", wait_until="domcontentloaded")
+    response = got.value
+    assert response.status == 200, response.status
+    return page, errors, response.json()
+
+
+def test_live_design_tree_run_and_archived_sources_in_both_pages(tmp_path):
+    """A node linked by an ended live attempt whose run still matches shows as the computed run in the command
+    center's tree and in ``/audit?node=<id>`` (the page's state attributes are the node envelope's); once the run
+    directory is removed, both show the node's hash-verified archived evidence: the same Project and scene under the
+    archive's pinned snapshot id. (The preview source is exercised by the browse test above.)"""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import expect, sync_playwright
+
+    from tests.test_live_viewer import _Case
+    from tests.test_viewer import _http_get_status_json
+    from tests.test_viewer_tree import build_viewer_workspace
+
+    built = build_viewer_workspace(tmp_path / "tree")
+    node = built["node"]
+    linked_run = tmp_path / "run-linked"
+    shutil.copytree(built["run_dir"], linked_run)
+    channel = tmp_path / "channel"
+    case = _Case(channel, "alpha", title="Alpha")
+    project = linked_run / "project.json"
+    case.version("v1", 1, project.read_bytes())
+    case.attempt(1, "v1", project=project, run_dir=linked_run, node_id=node)
+    case.end(1, "v1", linked_run, recorded=True)
+    source_js = ("() => { const i = document.querySelector('#dtree .dt-d-info'); "
+                 "return i ? i.getAttribute('data-source') : null; }")
+    with _live_server(channel, tree=built["ws"]) as server:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                page, errors = _live_page(browser, server.url)
+                _wait_atts(page, f"A['alpha/1'] && A['alpha/1'].end && A['alpha/1'].nodeId === '{node}'")
+                page.wait_for_function("() => { const t = window.OSOpticsTree && window.OSOpticsTree.state(); "
+                                       "return t && t.enabled && t.nodes === 22; }", timeout=20000)
+                page.evaluate(f"() => window.OSOpticsTree.select('{node}')")
+                page.wait_for_function(f"() => ({source_js})() === 'run'", timeout=30000)
+
+                audit, audit_errors, envelope = _audit_node(browser, server.url, node)
+                run_snap = envelope["snapshot"]
+                assert envelope["tree"]["node_id"] == node, envelope["tree"]
+                assert envelope["tree"]["render"]["source"] == "run", envelope["tree"]["render"]
+                assert run_snap["result_mode"] == "computed_run", run_snap["result_mode"]
+                app = audit.locator("#app")
+                expect(app).to_have_attribute("data-snapshot-id", run_snap["snapshot_id"], timeout=30000)
+                expect(app).to_have_attribute("data-result-mode", "computed_run", timeout=10000)
+                expect(app).to_have_attribute("data-project-hash", run_snap["identity"]["project_hash"],
+                                              timeout=10000)
+
+                # the run directory removed: the poller drops the run view, the next read falls back to the archive
+                shutil.rmtree(linked_run)
+                deadline = time.time() + 20
+                while True:
+                    status, doc, _ = _http_get_status_json(f"{server.url}api/tree/node/{node}")
+                    if status == 200 and doc["render"]["source"] == "archived":
+                        break
+                    assert time.time() < deadline, (status, doc)
+                    time.sleep(0.2)
+                assert [t["source"] for t in doc["render"]["tried"]] == ["run"], doc["render"]["tried"]
+                audit, _more, envelope = _audit_node(browser, server.url, node, page=audit)
+                archived_snap = envelope["snapshot"]
+                assert envelope["tree"]["render"]["source"] == "archived", envelope["tree"]["render"]
+                assert archived_snap["snapshot_id"].startswith(f"tree-{node[:16]}-"), archived_snap["snapshot_id"]
+                assert archived_snap["identity"]["project_hash"] == run_snap["identity"]["project_hash"]
+                assert archived_snap["scene"]["scene_content_hash"] == built["scene_hash"]
+                expect(app).to_have_attribute("data-snapshot-id", archived_snap["snapshot_id"], timeout=30000)
+                expect(app).to_have_attribute("data-project-hash", run_snap["identity"]["project_hash"],
+                                              timeout=10000)
+                page.evaluate(f"() => window.OSOpticsTree.select('{node}')")  # the panel resolves the node again
+                page.wait_for_function(f"() => ({source_js})() === 'archived'", timeout=30000)
+                assert not errors, errors
+                assert not audit_errors, audit_errors
+            finally:
+                browser.close()
+
+
+def test_live_design_tree_resyncs_after_a_dropped_stream_rotation_and_lost_messages(tmp_path):
+    """Commits made while the page's stream is down arrive on reconnect; a journal rotation (with a branch moved back
+    and forward again) and a message chain the page does not hold make it re-read the tree; every node is drawn once
+    and the selected node stays selected."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit import tree as design_tree
+    from os_optics_kit.tree import store as tree_store
+    from tests.tree_fixtures import ROTATE_ENV
+
+    index = json.loads((ROOT / "docs" / "design-tree" / "fixture-index.json").read_text(encoding="utf-8"))
+    m02 = index["nodes"]["m02"]["node_id"]
+    workspace = tmp_path / "ws"
+    shutil.copytree(ROOT / "docs" / "design-tree" / "fixture", workspace)
+
+    def commit(n: int) -> dict:
+        project = tmp_path / f"edit-{n}" / "project.json"
+        design_tree.checkout(m02 if n == 1 else "side", project, move_head=False, workspace=workspace)
+        doc = json.loads(project.read_text(encoding="utf-8"))
+        doc["observations"][0]["pose"]["position_mm"][0] += 1.0
+        project.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+        return design_tree.commit(project, workspace=workspace, branch="side", message=f"edit {n}")
+
+    def settled(nodes: int) -> str:
+        seq = tree_store.open_store(workspace).last_seq()
+        return (f"() => {{ const t = window.OSOpticsTree.state(); return t.nodes === {nodes} && t.seq === {seq} "
+                f"&& document.querySelectorAll('#dtree [role=treeitem]').length === {nodes}; }}")
+
+    with _live_server(tmp_path / "channel", tree=workspace) as server:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                page, errors = _live_page(browser, server.url)
+                page.wait_for_function("() => { const t = window.OSOpticsTree && window.OSOpticsTree.state(); "
+                                       "return t && t.enabled && t.nodes === 20 && t.seq === 23; }", timeout=20000)
+                page.click("#treebtn")
+                page.wait_for_function("() => !document.getElementById('dtree').hidden", timeout=5000)
+                page.click(f"#dtree [data-node='{m02}'] .vt-line")
+                page.wait_for_function("() => window.OSOpticsTree.state().selected === '" + m02 + "'", timeout=5000)
+
+                # the stream drops; two commits land meanwhile; the reconnect re-reads the tree
+                page.evaluate("() => window.__live.live.es.close()")
+                first, second = commit(1), commit(2)
+                time.sleep(0.6)  # past a tree poll: the events went to a stream nobody reads
+                assert page.evaluate("() => window.OSOpticsTree.state().nodes") == 20
+                page.evaluate("() => window.__live.connect()")
+                page.wait_for_function(settled(22), timeout=10000)
+                rows = _tree_rows(page)
+                assert len(rows) == len(set(rows)) == 22, rows
+                assert {first["node_id"], second["node_id"]} <= set(rows)
+
+                # a rotation, with the branch moved back and then forward to its old tip
+                os.environ[ROTATE_ENV] = "64"
+                try:
+                    design_tree.set_ref("side", first["node_id"], workspace=workspace)
+                    design_tree.set_ref("side", second["node_id"], workspace=workspace)
+                finally:
+                    os.environ.pop(ROTATE_ENV, None)
+                assert tree_store.open_store(workspace)._segment_files(), "the journal did not rotate"
+                page.wait_for_function(settled(22), timeout=10000)
+                rows = _tree_rows(page)
+                assert len(rows) == len(set(rows)) == 22, rows
+
+                # a chain the page does not hold (dropped messages): it re-reads rather than guess
+                page.evaluate("() => window.OSOpticsTree.message({kind: 'events', from_seq: 1, tree_seq: 99999, "
+                              "events: [], refs: {}, head: null})")
+                page.wait_for_function(settled(22), timeout=10000)
+                rows = _tree_rows(page)
+                assert len(rows) == len(set(rows)) == 22, rows
+                assert page.evaluate("() => window.OSOpticsTree.state().selected") == m02
+                assert page.evaluate(f"() => document.querySelector(\"#dtree [data-node='{m02}']\")"
+                                     ".getAttribute('aria-selected')") == "true"
+                assert not errors, errors
+            finally:
+                browser.close()

@@ -15,20 +15,24 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import stat
 import subprocess
 import sys
+import threading
 import time
 import unittest
+from unittest import mock
 
 from os_optics_kit import tree
 from os_optics_kit.live import registry
+from os_optics_kit.tree import store as st
 from os_optics_kit.live.channel import file_identity
 from os_optics_kit.viewer import LocalViewerServer, ViewerSession, resolve_target
 from os_optics_kit.viewer import tree_source as ts
 from os_optics_kit.viewer.snapshot import TargetSpec
 from tests.test_live_viewer import _Case
 from tests.test_viewer import _http_get_bytes, _http_get_status_json, _SSEClient
-from tests.tree_fixtures import ROTATE_ENV, Synthetic
+from tests.tree_fixtures import ROTATE_ENV, Synthetic, canonical_digest
 from tests.workflow_fixtures import KIT, ROOT, TempDir, quiet_environment, requires_engine
 
 FIXTURE = ROOT / "docs" / "design-tree" / "fixture"
@@ -53,6 +57,45 @@ def _store_digest(workspace: Path) -> dict[str, str]:
     root = Path(workspace) / ".os-optics"
     return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def _commit_event(store: st.TreeStore, node_id: str, old: str | None, branch: str = "main") -> int:
+    """A commit journaled as ``node commit`` journals one (engine-free: the node is already stored)."""
+    with store.locked():
+        return store.transaction(f"refs/heads/{branch}", old, node_id, {
+            "type": "commit", "branch": branch, "old": old, "new": node_id, "node_id": node_id,
+            "parents": [old] if old else [], "summary": None, "changes": 0})
+
+
+def _raw_node(workspace: Path, identity: dict) -> str:
+    """A node file written by hand (its id the identity's digest, as the store requires), whatever the identity holds."""
+    node_id = canonical_digest(identity)
+    path = Path(workspace) / ".os-optics" / "nodes" / f"{node_id}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema": "os-optics-kit.tree.node", "schema_version": 1, "node_id": node_id,
+                                "identity": identity, "recorded": {"t": "2026-12-11T00:00:00Z"}}), encoding="utf-8")
+    return node_id
+
+
+def _set_raw_ref(workspace: Path, branch: str, node_id: str) -> None:
+    (Path(workspace) / ".os-optics" / "refs" / "heads" / branch).write_text(node_id + "\n", encoding="ascii")
+
+
+def _malformed_identities(good: str) -> dict[str, dict]:
+    """Node identities that pass the store's digest check but break the fields the viewer reads: a path-escaping
+    artifact sha256, an artifact ext outside the store's rule, a Project without its sha256, fields of the wrong type."""
+    project = {"hash": "b" * 64, "sha256": "c" * 64, "size": 10}
+    base = {"parents": [good], "project": project, "edit": {"message": "bad", "changes": []}, "metrics": None,
+            "artifacts": [], "resources": []}
+    art = {"role": "viewer_scene_json", "sha256": "d" * 64, "size": 2, "ext": "json", "name": "scene.json"}
+    return {
+        "escaping-sha": {**base, "artifacts": [{**art, "sha256": "../../../../" + "d" * 52}]},
+        "escaping-ext": {**base, "artifacts": [{**art, "ext": "json/../../../x"}]},
+        "no-project-sha": {**base, "project": {"hash": "b" * 64}},
+        "project-list": {**base, "project": ["b" * 64]},
+        "message-number": {**base, "edit": {"message": 5, "changes": []}},
+        "parents-string": {**base, "parents": good},
+    }
 
 
 def _drain(sub: queue.Queue) -> list[dict]:
@@ -84,6 +127,27 @@ class TreeReadTests(unittest.TestCase):
             with self.assertRaises(ts.TreeSourceError) as caught:
                 ts.bounded_read(tmp / "missing.json", limit=100)
             self.assertEqual(caught.exception.code, "ARTIFACT_MISSING")
+            # only regular files are read: a folder, and a FIFO (which must never block the reader)
+            (tmp / "folder.json").mkdir()
+            specials = [tmp / "folder.json"]
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(tmp / "fifo.json")
+                self.assertTrue(stat.S_ISFIFO(os.stat(tmp / "fifo.json").st_mode))
+                specials.append(tmp / "fifo.json")
+            for special in specials:
+                outcome: list = []
+
+                def read(target=special) -> None:
+                    try:
+                        ts.bounded_read(target, limit=100)
+                    except ts.TreeSourceError as exc:
+                        outcome.append((exc.code, exc.status))
+
+                reader = threading.Thread(target=read, daemon=True)
+                reader.start()
+                reader.join(5)
+                self.assertFalse(reader.is_alive(), f"{special.name}: the read blocked")
+                self.assertEqual(outcome, [("ARTIFACT_UNREADABLE", 422)], special.name)
 
     def test_gzip_decoding_is_bounded_and_checked(self):
         body = json.dumps({"x": list(range(1000))}).encode()
@@ -99,6 +163,32 @@ class TreeReadTests(unittest.TestCase):
             with self.assertRaises(ts.TreeSourceError) as caught:
                 ts.decode(data, gzip=True, limit=limit)
             self.assertEqual(caught.exception.code, code)
+        # small output chunks: every byte comes out, whatever the chunk boundaries
+        with mock.patch.object(ts, "_CHUNK", 7):
+            self.assertEqual(ts.decode(packed, gzip=True), body)
+            self.assertEqual(ts.decode(bomb, gzip=True, limit=8 * 1024 * 1024), b"\0" * (4 * 1024 * 1024))
+
+        class Inflater:
+            """Every input byte consumed by the first call while output is still pending: not a truncated stream."""
+
+            def __init__(self, tail: bytes) -> None:
+                self.calls, self.eof, self.unconsumed_tail, self.unused_data, self.tail = 0, False, b"", b"", tail
+
+            def decompress(self, data: bytes, max_length: int) -> bytes:
+                self.calls += 1
+                if self.calls == 1:
+                    return b"ab"
+                if self.calls == 2:
+                    self.eof = bool(self.tail)
+                    return self.tail
+                raise AssertionError("called after the end")
+
+        with mock.patch.object(ts.zlib, "decompressobj", lambda **_kw: Inflater(b"cd")):
+            self.assertEqual(ts.decode(b"x", gzip=True), b"abcd")
+        with mock.patch.object(ts.zlib, "decompressobj", lambda **_kw: Inflater(b"")):
+            with self.assertRaises(ts.TreeSourceError) as caught:
+                ts.decode(b"x", gzip=True)
+            self.assertEqual(caught.exception.code, "ARTIFACT_CORRUPT")
 
     def test_archived_snapshot_shapes(self):
         snap = {"snapshot_id": "rev-1-x", "scene": {}}
@@ -179,7 +269,10 @@ class TreeReadTests(unittest.TestCase):
                 tree.set_ref("main", ids[1], workspace=tmp)
                 tree.set_ref("main", ids[2], workspace=tmp)
                 source.poll_once()
-                (message,) = _drain(sub)
+                message, refs_resync = _drain(sub)
+                # the nodes the ref moved to were added by no commit: nodes?after_seq= would miss them -> resync
+                self.assertEqual((refs_resync["kind"], refs_resync["reason"], refs_resync["tree_seq"]),
+                                 ("resync", "refs", 3))
                 self.assertEqual((message["kind"], message["from_seq"], message["tree_seq"]), ("events", 1, 3))
                 self.assertEqual([e["seq"] for e in message["events"]], [2, 3])
                 self.assertEqual(message["refs"], {"main": ids[2]})
@@ -215,6 +308,128 @@ class TreeReadTests(unittest.TestCase):
                 source.close()
             self.assertIsNone(sub.get_nowait())  # closing ends the subscribers' streams
 
+    def test_nodes_reachable_again_seq_gaps_and_unknown_types(self):
+        """A branch moved back and then forward to its old tip: the nodes reachable again reach the client (a
+        ``refs`` resync, then the full re-read lists each once); a commit alone needs none; an event type this viewer
+        does not know is no gap; a seq gap is a ``gap`` resync."""
+        with TempDir() as tmp:
+            syn = Synthetic(tmp)
+            ids = syn.chain(4)
+            store = st.open_store(tmp)
+            for index in range(3):
+                _commit_event(store, ids[index], ids[index - 1] if index else None)
+            source = ts.TreeSource(tmp, poll_interval=60)
+            self.addCleanup(source.close)
+            sub: queue.Queue = queue.Queue()
+            source.subscribe(sub)
+            self.assertEqual((source.tree_seq, source.state()["node_count"]), (3, 3))
+
+            tree.set_ref("main", ids[0], workspace=tmp)  # back: fewer nodes reachable, the events say enough
+            source.poll_once()
+            (back,) = _drain(sub)
+            self.assertEqual((back["kind"], back["from_seq"], back["tree_seq"], back["refs"]),
+                             ("events", 3, 4, {"main": ids[0]}))
+            self.assertEqual(source.state()["node_count"], 1)
+
+            tree.set_ref("main", ids[2], workspace=tmp)  # forward to the old tip: ids[1] and ids[2] are back
+            source.poll_once()
+            forward, resync = _drain(sub)
+            self.assertEqual((forward["kind"], forward["from_seq"], forward["tree_seq"]), ("events", 4, 5))
+            self.assertEqual((resync["kind"], resync["reason"], resync["tree_seq"]), ("resync", "refs", 5))
+            self.assertEqual(source.nodes(after_seq=4)["nodes"], [])  # what an incremental read would have seen
+            full = [(n["node_id"], n["seq"]) for n in source.nodes()["nodes"]]
+            self.assertEqual(full, [(ids[0], 1), (ids[1], 2), (ids[2], 3)])
+
+            _commit_event(store, ids[3], ids[2])  # a commit adds its own node: no resync
+            source.poll_once()
+            (commit,) = _drain(sub)
+            self.assertEqual((commit["kind"], commit["from_seq"], commit["tree_seq"]), ("events", 5, 6))
+            self.assertEqual([n["node_id"] for n in source.nodes(after_seq=5)["nodes"]], [ids[3]])
+
+            with store.locked():
+                store.append_event({"type": "future.kind"})  # skipped by the reader: still contiguous
+            source.poll_once()
+            (unknown,) = _drain(sub)
+            self.assertEqual((unknown["kind"], unknown["from_seq"], unknown["tree_seq"], unknown["events"]),
+                             ("events", 6, 7, []))
+
+            with store.locked():  # seq 8 never written: a gap the client cannot follow
+                store._append(store.event(store.last_seq() + 2, {"type": "ui.layout"}))
+            source.poll_once()
+            gapped, gap = _drain(sub)
+            self.assertEqual((gapped["kind"], gapped["from_seq"], gapped["tree_seq"]), ("events", 7, 9))
+            self.assertEqual((gap["kind"], gap["reason"], gap["tree_seq"]), ("resync", "gap", 9))
+            source.poll_once()
+            self.assertEqual(_drain(sub), [])
+
+    def test_unsequenced_nodes_are_paged(self):
+        """``limit`` holds for nodes no commit added too: ``next_offset`` pages them, then ``next_after_seq``."""
+        with TempDir() as tmp:
+            syn = Synthetic(tmp)
+            ids = syn.chain(5)
+            tree.set_ref("main", ids[2], workspace=tmp)  # seq 1: ids[0..2] reachable, no commit names them
+            store = st.open_store(tmp)
+            _commit_event(store, ids[3], ids[2])  # seq 2
+            _commit_event(store, ids[4], ids[3])  # seq 3
+            source = ts.TreeSource(tmp, poll_interval=60)
+            self.addCleanup(source.close)
+            pages, after, offset = [], 0, 0
+            while True:
+                page = source.nodes(after_seq=after, offset=offset, limit=2)
+                pages.append(([n["node_id"] for n in page["nodes"]], page["more"], page["next_after_seq"],
+                              page["next_offset"]))
+                if not page["more"]:
+                    break
+                after, offset = page["next_after_seq"], page["next_offset"]
+            self.assertEqual(pages, [([ids[0], ids[1]], True, 0, 2), ([ids[2], ids[3]], True, 2, 0),
+                                     ([ids[4]], False, 3, 0)])
+            self.assertEqual(len(source.nodes(limit=1)["nodes"]), 1)
+
+    def test_malformed_nodes_are_refused_before_any_path_is_built(self):
+        """Nodes whose identity passes the digest check but breaks the fields read here: TREE_OBJECT_CORRUPT (422),
+        left out of ``nodes``, never a path outside the store; archived decodes run one at a time."""
+        with TempDir() as tmp:
+            syn = Synthetic(tmp)
+            (good,) = syn.chain(1)
+            tree.set_ref("main", good, workspace=tmp)
+            bad = {label: _raw_node(tmp, identity) for label, identity in _malformed_identities(good).items()}
+            for label, node_id in bad.items():
+                _set_raw_ref(tmp, label, node_id)
+            source = ts.TreeSource(tmp, poll_interval=60)
+            self.addCleanup(source.close)
+            self.assertEqual([n["node_id"] for n in source.nodes()["nodes"]], [good])
+            problems = source.state()["problems"]
+            for label, node_id in bad.items():
+                self.assertIn(f"TREE_OBJECT_CORRUPT: {node_id}", problems, label)
+                with self.assertRaises(ts.TreeSourceError) as caught:
+                    source.read_node(node_id)
+                self.assertEqual((caught.exception.code, caught.exception.status), ("TREE_OBJECT_CORRUPT", 422),
+                                 label)
+                with self.assertRaises(ts.TreeSourceError):
+                    source.view(node_id)
+            # the archived reader on such a document as given (not through read_node): no path is built from it
+            escaping = _malformed_identities(good)
+            for label in ("escaping-sha", "escaping-ext"):
+                doc = {"identity": {**escaping[label], "artifacts": [
+                    {**escaping[label]["artifacts"][0], "role": role} for role in ("viewer_scene_json",
+                                                                                   "viewer_snapshot_json")]}}
+                self.assertEqual(source.archived_documents(doc), "TREE_OBJECT_CORRUPT", label)
+            with self.assertRaises(ts.TreeSourceError):
+                source.artifact("d" * 64)  # only a corrupt node names it: not served
+            # one archived decode at a time
+            scene = syn.artifact(b'{"identity": {}}', role="viewer_scene_json", ext="json", name="scene.json")
+            snap = syn.artifact(b"{}", role="viewer_snapshot_json", ext="json", name="snapshot.json")
+            archived = syn.node("archived", [good], artifacts=[scene, snap])
+            node = source.read_node(archived)
+            done: list = []
+            with ts._DECODE_LOCK:
+                worker = threading.Thread(target=lambda: done.append(source.archived_documents(node)), daemon=True)
+                worker.start()
+                worker.join(0.5)
+                self.assertTrue(worker.is_alive())  # waits for the decode in progress
+            worker.join(10)
+            self.assertEqual(done, ["ARCHIVE_INVALID"])
+
 
 def _run_engine(project: Path, run_dir: Path) -> Path:
     from os_optics.local import json_api
@@ -233,41 +448,50 @@ def _attempt(run_dir: Path, key: str = "case/1", finished_t: float | None = None
             "bound_sha256": hashlib.sha256(data).hexdigest(), "bound_document": registry.document_digest(data)}
 
 
+def build_viewer_workspace(tmp: Path) -> dict:
+    """A copy of the shared fixture in ``tmp / "ws"`` with one more branch, ``viewer``: the main head's Project
+    committed with its run (``run_dir``) and the run's archived viewer artifacts (scene plain, snapshot
+    gzip-compressed); and ``bad-archive``: m01's Project with those same artifacts (they state another Project).
+    Returns ``ws``, ``node``, ``bad``, ``run_dir``, ``other_run`` (a run of m01) and ``scene_hash``. Needs the Engine."""
+    tmp = Path(tmp)
+    ws = tmp / "ws"
+    shutil.copytree(FIXTURE, ws)
+    project = tmp / "m08" / "project.json"
+    tree.checkout("main", project, move_head=False, workspace=ws)
+    run_dir = _run_engine(project, tmp / "run")
+    session = ViewerSession(TargetSpec(kind="project", input_path=run_dir / "project.json",
+                                       project_path=run_dir / "project.json", run_dir=run_dir))
+    try:
+        built = session.load_initial()
+        envelope = session.state.envelope({})
+    finally:
+        session.close()
+    assert built.snapshot["result_mode"] == "computed_run", built.snapshot["result_mode"]
+    (tmp / "scene.json").write_text(json.dumps(built.scene_document), encoding="utf-8")
+    (tmp / "snapshot.json.gz").write_bytes(gzip.compress(json.dumps(envelope).encode("utf-8")))
+    artifacts = [("viewer_scene_json", tmp / "scene.json"), ("viewer_snapshot_json", tmp / "snapshot.json.gz")]
+    node = tree.commit(project, workspace=ws, branch="viewer", parents=["main"], run=run_dir,
+                       message="main head with archived viewer evidence", artifacts=artifacts)["node_id"]
+    m01 = tmp / "m01" / "project.json"
+    tree.checkout(_id("m01"), m01, move_head=False, workspace=ws)
+    bad = tree.commit(m01, workspace=ws, branch="bad-archive", parents=[_id("m01")],
+                      message="m01 with another Project's viewer evidence", artifacts=artifacts)["node_id"]
+    return {"ws": ws, "node": node, "bad": bad, "run_dir": run_dir, "other_run": _run_engine(m01, tmp / "run-m01"),
+            "scene_hash": built.scene_document["identity"]["scene_content_hash"]}
+
+
 @requires_engine
 class TreeViewerTests(unittest.TestCase):
-    """A copy of the fixture with one more branch, ``viewer``: the main head's Project committed with its run and the
-    run's archived viewer artifacts (scene plain, snapshot gzip-compressed); and ``bad-archive``: m01's Project with
-    those same artifacts (they state another Project)."""
+    """The workspace of ``build_viewer_workspace``."""
 
     @classmethod
     def setUpClass(cls):
         quiet_environment()
         cls._tmp = TempDir()
         cls.tmp = cls._tmp.__enter__()
-        cls.ws = cls.tmp / "ws"
-        shutil.copytree(FIXTURE, cls.ws)
-        project = cls.tmp / "m08" / "project.json"
-        tree.checkout("main", project, move_head=False, workspace=cls.ws)
-        cls.run_dir = _run_engine(project, cls.tmp / "run")
-        session = ViewerSession(TargetSpec(kind="project", input_path=cls.run_dir / "project.json",
-                                           project_path=cls.run_dir / "project.json", run_dir=cls.run_dir))
-        try:
-            built = session.load_initial()
-            envelope = session.state.envelope({})
-        finally:
-            session.close()
-        assert built.snapshot["result_mode"] == "computed_run", built.snapshot["result_mode"]
-        cls.scene_hash = built.scene_document["identity"]["scene_content_hash"]
-        (cls.tmp / "scene.json").write_text(json.dumps(built.scene_document), encoding="utf-8")
-        (cls.tmp / "snapshot.json.gz").write_bytes(gzip.compress(json.dumps(envelope).encode("utf-8")))
-        artifacts = [("viewer_scene_json", cls.tmp / "scene.json"), ("viewer_snapshot_json", cls.tmp / "snapshot.json.gz")]
-        cls.node = tree.commit(project, workspace=cls.ws, branch="viewer", parents=["main"], run=cls.run_dir,
-                               message="main head with archived viewer evidence", artifacts=artifacts)["node_id"]
-        m01 = cls.tmp / "m01" / "project.json"
-        tree.checkout(_id("m01"), m01, move_head=False, workspace=cls.ws)
-        cls.bad = tree.commit(m01, workspace=cls.ws, branch="bad-archive", parents=[_id("m01")],
-                              message="m01 with another Project's viewer evidence", artifacts=artifacts)["node_id"]
-        cls.other_run = _run_engine(m01, cls.tmp / "run-m01")
+        built = build_viewer_workspace(cls.tmp)
+        cls.ws, cls.node, cls.bad = built["ws"], built["node"], built["bad"]
+        cls.run_dir, cls.other_run, cls.scene_hash = built["run_dir"], built["other_run"], built["scene_hash"]
 
     @classmethod
     def tearDownClass(cls):
@@ -351,6 +575,73 @@ class TreeViewerTests(unittest.TestCase):
         render = self._source(ws).view(self.node).render()
         self.assertEqual((render["source"], [t["code"] for t in render["tried"]]),
                          ("preview", ["NO_LINKED_RUN", "ARTIFACT_CORRUPT"]))
+
+    def test_poller_drops_views_and_a_linked_end_upgrades_to_the_run(self):
+        """The poller only drops views that no longer hold (it never builds one, nor waits on the build lock); an
+        archived view becomes the run once a linked attempt ends, and a replaced run falls back again."""
+        run_copy = Path(self.tmp) / f"run-upgrade-{time.monotonic_ns()}"
+        shutil.copytree(self.run_dir, run_copy)
+        links: dict[str, list[dict]] = {}
+        source = self._source(self.ws, links)
+        archived = source.view(self.node)
+        self.assertEqual(archived.render()["source"], "archived")
+        source._check_views()
+        self.assertIs(source.find_view(self.node), archived)  # nothing changed: kept
+
+        links[self.node] = [_attempt(run_copy)]  # a linked attempt ended
+        checker = threading.Thread(target=source._check_views, daemon=True)
+        with source._build_lock:  # a long build elsewhere does not hold the poller back
+            checker.start()
+            checker.join(5)
+            self.assertFalse(checker.is_alive())
+        self.assertTrue(archived.closed)
+        self.assertIsNone(source.find_view(self.node))  # dropped, not rebuilt
+        upgraded = source.view(self.node)
+        self.assertEqual(upgraded.render()["source"], "run")
+
+        shutil.rmtree(run_copy)
+        shutil.copytree(self.other_run, run_copy)
+        source._check_views()
+        self.assertTrue(upgraded.closed)
+        self.assertIsNone(source.find_view(self.node))
+        self.assertEqual(source.view(self.node).render()["source"], "archived")
+
+    def test_without_tree_node_links_are_refused(self):
+        """A viewer started without ``--tree``: ``/audit?node=``, ``?node=`` on the classic page's reads and
+        ``/api/tree/*`` are 404 TREE_NOT_ENABLED, never the home session; the ordinary routes are unchanged."""
+        channel = Path(self.tmp) / f"channel-plain-{time.monotonic_ns()}"
+        with ViewerSession(resolve_target(HOME_PROJECT), poll_interval=0.2) as session:
+            session.load_initial()
+            for live in (None, channel):
+                with LocalViewerServer(session, port=0, live_channel=live) as server:
+                    for path in (f"audit?node={self.node}", f"api/snapshot?node={self.node}", "api/snapshot?node=",
+                                 f"api/events?node={self.node}", "api/tree/state", f"api/tree/node/{self.node}"):
+                        status, body, _ = _http_get_status_json(server.url + path)
+                        self.assertEqual((status, body["error"]["code"]), (404, "TREE_NOT_ENABLED"), (live, path))
+                    status, envelope, _ = _http_get_status_json(server.url + "api/snapshot")
+                    self.assertEqual(status, 200)
+                    self.assertNotIn("tree", envelope)
+
+    def test_malformed_node_over_http(self):
+        """A node that breaks the fields the viewer reads is 422 TREE_OBJECT_CORRUPT on every route that names it;
+        the connection stays answered and the other nodes are listed."""
+        ws = self._copy()
+        bad = {label: _raw_node(ws, identity) for label, identity in _malformed_identities(_id("m01")).items()}
+        for label, node_id in bad.items():
+            _set_raw_ref(ws, label, node_id)
+        with ViewerSession(resolve_target(HOME_PROJECT), poll_interval=0.2) as session:
+            session.load_initial()
+            with LocalViewerServer(session, port=0, tree=ws) as server:
+                for label, node_id in bad.items():
+                    for path in (f"api/tree/node/{node_id}", f"api/tree/node/{node_id}/snapshot",
+                                 f"api/snapshot?node={node_id}"):
+                        status, body, _ = _http_get_status_json(server.url + path)
+                        self.assertEqual((status, body["error"]["code"]), (422, "TREE_OBJECT_CORRUPT"),
+                                         (label, path))
+                status, page, _ = _http_get_status_json(f"{server.url}api/tree/nodes")
+                self.assertEqual(status, 200)
+                self.assertEqual(len(page["nodes"]), 22)
+                self.assertFalse(set(bad.values()) & {n["node_id"] for n in page["nodes"]})
 
     def test_http_routes_audit_link_and_read_only(self):
         """``/api/tree/*``, the node's pinned scene and envelope, ``/audit?node=``; GET/HEAD only; the store, its
