@@ -179,19 +179,71 @@ def _finite(value: Any) -> Any:
     return value if not isinstance(value, float) or math.isfinite(value) else None
 
 
+#: The Engine's record of a run that stopped before it completed (read with the run, as the Engine reads it).
+RUN_STOPPED_FILE = "run_stopped.json"
+
+
+def run_files(run_dir: Path) -> dict[str, bytes]:
+    """The saved run's files, read once: ``manifest.json``, then the files it lists, the evidence files and
+    ``run_stopped.json`` (the names the Engine's run-directory reader reads). Freshness, the summary, the metrics and
+    the archived evidence are all taken from these bytes, so they are one generation of the run: a run replaced while
+    it is read gives files that do not verify against the manifest read here, and is refused."""
+    def unreadable(message: str) -> wc.WorkflowError:
+        return wc.WorkflowError("RUN_NOT_READABLE", message, run_dir=run_dir.as_posix())
+
+    try:
+        manifest = (run_dir / "manifest.json").read_bytes()
+    except FileNotFoundError:
+        raise unreadable(f"{run_dir.as_posix()} is not a saved run directory (no manifest.json)") from None
+    except OSError as exc:
+        raise unreadable(f"cannot read {run_dir.as_posix()}/manifest.json: {exc}") from None
+    try:
+        document = json.loads(manifest)
+    except (ValueError, RecursionError):
+        raise unreadable(f"{run_dir.as_posix()}/manifest.json is not JSON") from None
+    from os_optics.local.configurations import is_configurations_manifest
+
+    if is_configurations_manifest(document):
+        raise unreadable(f"{run_dir.as_posix()} is a run of a Project with configurations (one run directory per "
+                         "configuration); the design tree takes the metrics of an ordinary run, or a metrics file")
+    listed = document.get("files") if isinstance(document, dict) else None
+    names = [entry.get("name") for entry in listed if isinstance(entry, dict)] if isinstance(listed, list) else []
+    files = {"manifest.json": manifest}
+    for name in (*names, *(name for _role, name in RUN_EVIDENCE), RUN_STOPPED_FILE):
+        if not plain_name(name) or name in files:
+            continue
+        try:
+            files[name] = (run_dir / name).read_bytes()
+        except FileNotFoundError:
+            continue  # a listed file that is missing is the integrity check's to report
+        except OSError as exc:
+            raise unreadable(f"cannot read {run_dir.as_posix()}/{name}: {exc}") from None
+    return files
+
+
 def run_metrics(project: LoadedProject, run_dir: str | os.PathLike) -> tuple[dict, list[Blob]]:
-    """Metrics and evidence of a saved run that is CURRENT for the Project (``METRICS_STALE`` otherwise)."""
+    """Metrics and evidence of a saved run that is CURRENT for the Project (``METRICS_STALE`` otherwise).
+
+    The Project is the one ``commit`` loaded (its canonical payload, never its file again), and the run is one read
+    of its files (``run_files``): the freshness answer, the metric values, the provenance and the archived evidence
+    bytes all describe that Project and that generation of the run. The run's identity is then checked once more
+    from the summary of the same bytes; a disagreement refuses the run (``METRICS_STALE``) rather than mixing them."""
     run_dir = Path(run_dir)
-    if not (run_dir / "manifest.json").is_file():
+    if not run_dir.is_dir():
         raise wc.WorkflowError("RUN_NOT_READABLE", f"{run_dir.as_posix()} is not a saved run directory (no "
                                "manifest.json)", run_dir=run_dir.as_posix())
+    files = run_files(run_dir)
+
+    def unreadable(exc: Exception) -> wc.WorkflowError:
+        return wc.WorkflowError("RUN_NOT_READABLE", f"cannot read the run {run_dir.as_posix()}: {exc}",
+                                run_dir=run_dir.as_posix())
+
     try:
-        fresh = wc.freshness(project.path, run_dir)
+        fresh = wc.freshness(project.payload, files)
     except wc.WorkflowError:
         raise
     except Exception as exc:  # noqa: BLE001 - whatever the Engine cannot read
-        raise wc.WorkflowError("RUN_NOT_READABLE", f"cannot read the run {run_dir.as_posix()}: {exc}",
-                               run_dir=run_dir.as_posix()) from None
+        raise unreadable(exc) from None
     run_block = fresh.get("run") or {}
     if fresh.get("freshness") != "CURRENT":
         raise wc.WorkflowError(
@@ -200,23 +252,33 @@ def run_metrics(project: LoadedProject, run_dir: str | os.PathLike) -> tuple[dic
             freshness=fresh.get("freshness"), reasons=fresh.get("reasons") or [],
             run_project_hash=run_block.get("project_hash"), project_hash=project.project_hash)
     try:
-        _summary, fields = wc.read_saved_run(run_dir, require_integrity=True)
+        _summary, fields = wc.read_saved_run(run_dir, require_integrity=True, files=files)
     except wc.WorkflowError:
         raise
     except Exception as exc:  # noqa: BLE001
-        raise wc.WorkflowError("RUN_NOT_READABLE", f"cannot read the run {run_dir.as_posix()}: {exc}",
-                               run_dir=run_dir.as_posix()) from None
+        raise unreadable(exc) from None
+    identity = fields.get("identity") or {}
+    current = fresh.get("current") or {}
+    stated = {"project_hash": (project.project_hash, current.get("project_hash"), run_block.get("project_hash"),
+                               identity.get("project_hash")),
+              "engine_input_hash": (current.get("engine_input_hash"), run_block.get("engine_input_hash"),
+                                    identity.get("input_hash"))}
+    differing = [key for key, values in stated.items() if len(set(values)) != 1 or values[0] is None]
+    if differing:
+        raise wc.WorkflowError(
+            "METRICS_STALE", f"the run {run_dir.as_posix()} does not state one identity for the committed Project "
+            f"({', '.join(differing)} differ); run the Project again", freshness="HISTORICAL",
+            reasons=["RUN_IDENTITY_MISMATCH"], run_project_hash=identity.get("project_hash"),
+            project_hash=project.project_hash)
     items = []
     for target in fields.get("targets") or ():
         items.append({"id": target.get("id"), "metric": target.get("metric"), "value": _finite(target.get("value")),
                       "unit": target.get("unit"), "bounds": target.get("bounds"),
                       "value_kind": wc.target_value_use(target)["kind"], "value_basis": target.get("value_basis"),
                       "status": target.get("status"), "assessment": target.get("assessment")})
-    evidence = [Blob(role, name, (run_dir / name).read_bytes()) for role, name in RUN_EVIDENCE
-                if (run_dir / name).is_file()]
-    identity = fields.get("identity") or {}
-    provenance = {"source": "run", "project_hash": identity.get("project_hash") or run_block.get("project_hash"),
-                  "engine_input_hash": identity.get("input_hash") or run_block.get("engine_input_hash"),
+    evidence = [Blob(role, name, files[name]) for role, name in RUN_EVIDENCE if name in files]
+    provenance = {"source": "run", "project_hash": project.project_hash,
+                  "engine_input_hash": identity.get("input_hash"),
                   "engine_build_id": identity.get("engine_build_id") or run_block.get("engine_build_id"),
                   "engine_version": identity.get("engine_version"),
                   "catalog_version": identity.get("catalog_version"), "result_hash": identity.get("result_hash"),

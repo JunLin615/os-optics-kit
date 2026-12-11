@@ -204,11 +204,19 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
                     store.publish(path, blob.data, artifact_ok(blob))
             if not store.object_path(loaded.project_hash).is_file() and same["project"] == identity["project"]:
                 store.publish(store.object_path(loaded.project_hash), loaded.data, object_ok)
-            return {"status": "COMPLETED", "node_id": observed, "created": False, "ref_updated": False,
-                    "old": observed, "parents": same["parents"], "changes": len(same["edit"]["changes"]),
-                    "metrics": len(same["metrics"]["items"]) if same.get("metrics") else None,
-                    "artifacts": len(same["artifacts"]), "resources": len(same["resources"]), "seq": None,
-                    **summary_of}
+            # The branch already names this node, but the commit that moved it may have stopped after its ref write
+            # (no event yet): the lock's recovery completes that transaction before this repeat reports success, and
+            # the branch is read again under the lock (a writer may have moved it since it was read above).
+            with store.locked(lock_wait_s) as recovered:
+                current = store.read_ref(target)
+            if current != observed:
+                raise _changed(target, observed, current)
+            return _with_recovered({
+                "status": "COMPLETED", "node_id": observed, "created": False, "ref_updated": False, "old": observed,
+                "parents": same["parents"], "changes": len(same["edit"]["changes"]),
+                "metrics": len(same["metrics"]["items"]) if same.get("metrics") else None,
+                "artifacts": len(same["artifacts"]), "resources": len(same["resources"]), "seq": None,
+                **summary_of}, recovered)
 
     def publish_artifacts() -> None:
         for blob in blobs:
@@ -338,8 +346,70 @@ def _verification(store: st.TreeStore, node: dict, *, engine: bool = True) -> di
     resources = [{"path": ref["path"], "sha256": ref["sha256"],
                   **check("artifact", _resource_path(store, ref), ref["sha256"], ref.get("size"))}
                  for ref in identity.get("resources") or ()]
-    ok = state == "ok" and all(item["ok"] for item in (*artifacts, *resources))
-    return {"ok": ok, "object": state, "artifacts": artifacts, "resources": resources}
+    metrics = _metrics_binding(store, identity)
+    ok = state == "ok" and all(item["ok"] for item in (*artifacts, *resources)) and metrics["ok"]
+    return {"ok": ok, "object": state, "artifacts": artifacts, "resources": resources, "metrics": metrics}
+
+
+def _digest(value: Any) -> Any:
+    """The digest of an Engine hash record (``{"digest": ...}``) or the value itself."""
+    return value.get("digest") if isinstance(value, dict) else value
+
+
+def _metrics_binding(store: st.TreeStore, identity: dict) -> dict:
+    """Whether the node's metrics belong to its Project and to its archived evidence (engine-free; a missing or
+    corrupt evidence blob is reported by the artifact checks, not here). The provenance must name the node's Project;
+    for a run, the archived record must state that Project and the provenance's Engine input and result hashes, and
+    the archived manifest must list the archived record and result by their SHA-256 (one generation of one run); for
+    a metrics file, the archived file must state the node's Project."""
+    metrics = identity.get("metrics")
+    if not metrics:
+        return {"ok": True, "problems": []}
+    provenance = metrics.get("provenance") or {}
+    project_hash = identity["project"]["hash"]
+    problems = []
+    if provenance.get("project_hash") != project_hash:
+        problems.append(f"the metrics were computed for Project {provenance.get('project_hash')}, not for the "
+                        f"node's Project {project_hash}")
+    evidence = set(provenance.get("evidence") or ())
+    refs = {ref["role"]: ref for ref in identity.get("artifacts") or () if ref["sha256"] in evidence}
+    missing = evidence - {ref["sha256"] for ref in refs.values()}
+    if missing:
+        problems.append(f"evidence {', '.join(sorted(missing))} is not an artifact of the node")
+
+    def document(role: str) -> Any:
+        ref = refs.get(role)
+        if ref is None:
+            return None
+        try:
+            return json.loads(store.read_artifact(ref))
+        except wc.WorkflowError:
+            return None  # reported by the artifact checks
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            problems.append(f"the archived {role} is not JSON")
+            return None
+
+    if provenance.get("source") == "run":
+        manifest, record = document("run.manifest"), document("run.record")
+        if isinstance(manifest, dict):
+            listed = {entry.get("name"): entry.get("sha256") for entry in manifest.get("files") or ()
+                      if isinstance(entry, dict)}
+            for role, name in nd.RUN_EVIDENCE:
+                if role in refs and role != "run.manifest" and listed.get(name) != refs[role]["sha256"]:
+                    problems.append(f"the archived {name} is not the one the archived manifest.json lists")
+        if isinstance(record, dict):
+            stated = {"project_hash": (_digest((record.get("project") or {}).get("project_hash")), project_hash),
+                      "engine_input_hash": (_digest(record.get("input_hash")), provenance.get("engine_input_hash")),
+                      "result_hash": (_digest(record.get("result_hash")), provenance.get("result_hash"))}
+            for key, (archived, recorded) in stated.items():
+                if recorded is not None and archived != recorded:
+                    problems.append(f"the archived local_validation.json states {key} {archived}, not {recorded}")
+    elif provenance.get("source") == "file":
+        stated = document("metrics")
+        if isinstance(stated, dict) and stated.get("project_hash") != project_hash:
+            problems.append(f"the archived metrics file states Project {stated.get('project_hash')}, not the "
+                            f"node's Project {project_hash}")
+    return {"ok": not problems, "problems": problems}
 
 
 def _verified_object(store: st.TreeStore, node: dict) -> bytes:

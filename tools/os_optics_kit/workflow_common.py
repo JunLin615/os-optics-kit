@@ -749,14 +749,22 @@ def sample_from_summary(summary, selected=None):
     }
 
 
-def read_saved_run(run_dir, selected=None, *, require_integrity=False):
+def read_saved_run(run_dir, selected=None, *, require_integrity=False, files=None):
     """Summary + sample fields of a saved run directory (never reruns). The summary's ``integrity`` states whether
     the run's files verify; with ``require_integrity`` a run that does not verify is refused
     (``RUN_INTEGRITY_FAILED``), for a reader that would adopt the run as a result. A run whose integrity was not
-    checked is refused too (``RUN_INTEGRITY_NOT_CHECKED``): adoption needs a positive verification."""
-    from .result_summary import summarize_run
+    checked is refused too (``RUN_INTEGRITY_NOT_CHECKED``): adoption needs a positive verification.
 
-    summary = summarize_run(run_dir, verify=True)
+    ``files``: the run's files already read (``{file name: bytes}``, as ``os_optics.results.load_run`` takes them);
+    the summary is then made of exactly these bytes and ``run_dir`` is not read again (it only names the run)."""
+    from .result_summary import summarize_results, summarize_run
+
+    if files is None:
+        summary = summarize_run(run_dir, verify=True)
+    else:
+        from os_optics.results import load_run
+
+        summary = summarize_results(load_run(files, verify=True))
     integrity = summary.get("integrity") or {}
     if require_integrity and not integrity.get("checked"):
         raise WorkflowError("RUN_INTEGRITY_NOT_CHECKED", "the Engine did not check the run's files against their "
@@ -874,11 +882,15 @@ def freshness(project, run_dir, *, verify=True):
     With ``verify`` (the default) the Engine also checks the run's files against their recorded hashes
     (``integrity``). A run whose files do not verify is ``HISTORICAL`` with the reason ``RUN_UNVERIFIED`` and its
     ``problems``, whatever its hashes say: its stored outcome is not the one the run wrote, so no reader may take
-    it as the current result of ``project``."""
+    it as the current result of ``project``.
+
+    ``run_dir`` may also be the run's files already read (``{file name: bytes}``; ``run_dir`` is then null in the
+    result): the answer is about exactly those bytes."""
     from os_optics.local.freshness import run_freshness
 
     document = read_json(project) if isinstance(project, (str, Path)) else project
-    result = {"run_dir": Path(run_dir).as_posix(), **run_freshness(document, run_dir, verify=bool(verify))}
+    where = Path(run_dir).as_posix() if isinstance(run_dir, (str, os.PathLike)) else None
+    result = {"run_dir": where, **run_freshness(document, run_dir, verify=bool(verify))}
     integrity = result.get("integrity") or {}
     if integrity.get("checked") and not integrity.get("consistent"):
         result["freshness"] = "HISTORICAL"

@@ -94,7 +94,8 @@ os-optics-kit node commit cand-b.json --branch cand-b --parent main -m "LCOS bla
 
 改一个半径就是改一个字段：第二个节点的 `changes` 恰好只有一个指针，例如
 `/optical_models/0/model/surfaces/0/radius_mm`。用相同的 Project、指标、附件和说明重复一次提交，会返回同一个
-`node_id`，并带 `"created": false`，不写入任何内容。
+`node_id`，并带 `"created": false`，不写入任何内容。它仍会获取一次工作区锁，因此若该节点的提交在写入引用之后被中断，
+会先补完该事务（补写其事件，在 `recovered` 中报告），重复提交才报告成功。
 
 查看和比较：
 
@@ -108,7 +109,9 @@ os-optics-kit node diff main cand-a --metrics-only
 `log` 列出从 `REF`（默认 `HEAD`；`--all` 时从每个分支）可达的节点，子节点在父节点之前，每个节点给出 `node_id`、
 `parents`、`project_hash`、`message`、`t`、`refs` 及其指标数量；`--graph` 另给出 `edges`（`[child, parent]`）、
 各分支头和 `HEAD`。`show` 打印节点、指向它的引用和一个 `verification` 块：它重新计算对象、每个附件和每个资源文件
-的哈希并逐项报告，因此损坏的数据块不会导致失败，而是直接可见。`diff A B` 给出 Project 的改动及其取值
+的哈希并逐项报告，因此损坏的数据块不会导致失败，而是直接可见；其中 `metrics` 项（`ok`、`problems`）不借助引擎检查
+指标确属该节点：来源块指向节点的 Project，归档的运行记录写明该 Project 以及来源块中的引擎输入和结果哈希，归档的
+清单按 SHA-256 列出归档的记录和结果（指标文件则须写明节点的 Project）。`diff A B` 给出 Project 的改动及其取值
 （`project.changes`：`pointer`、`path`、`before`、`after`）、并排的指标，以及增加和移除的附件。
 
 引用（`REF`、`A`、`B`、`NODE`）可以是 `HEAD`、分支名、节点 ID，或至少 6 位十六进制数字的唯一前缀
@@ -134,14 +137,18 @@ os-optics project run picked/project.json --out-dir run-picked
 
 ## 指标与来源
 
-`--run RUN_DIR` 从同一 Project 的已保存运行中取指标。套件先请引擎判断该运行对此 Project 是否仍是当前的
-（`os-optics results freshness`，并校验运行文件的哈希）；其他 Project 的运行，或文件已改动的运行，以
-`METRICS_STALE` 拒绝（详情 `freshness`、`reasons`、运行的和 Project 的哈希）。运行中的每个目标成为一个指标项：
+`--run RUN_DIR` 从同一 Project 的已保存运行中取指标。套件只读取一次运行文件（`manifest.json`、其中列出的文件和
+`run_stopped.json`），再请引擎判断这些字节对本次提交载入的 Project 是否仍是当前的（`os-optics results
+freshness`，并按清单校验文件）；指标、来源块和归档证据都取自同一批字节。其他 Project 的运行、文件已改动的运行，
+或读取期间被替换的运行（文件与已读的清单不符），以 `METRICS_STALE` 拒绝（详情 `freshness`、`reasons`、运行的和
+Project 的哈希）；提交不会再次读取 Project 文件，因此提交期间替换该文件也无法挂上另一个设计的运行。带配置的
+Project 的运行以 `RUN_NOT_READABLE` 拒绝。运行中的每个目标成为一个指标项：
 `id`、`metric`、`value`、`unit`、`bounds`、`value_kind`（`EXACT`、`BOUNDED` ……）、`value_basis`、`status` 和
 `assessment`（`MET`、`UNMET`、`INDETERMINATE`、`NOT_APPLICABLE`），与运行所述一致。运行的 `manifest.json`、
 `local_validation.json` 和 `simulation_result.json` 作为附件归档（角色 `run.manifest`、`run.record`、
-`run.result`）；它们的 SHA-256 摘要就是来源块中的 `evidence`，同在来源块中的还有 `source: "run"`、Project 哈希、
-引擎输入和结果哈希、引擎构建和版本、目录版本以及 `freshness: "CURRENT"`。
+`run.result`）；它们的 SHA-256 摘要就是来源块中的 `evidence`：归档字节的哈希，`verify` 会重新计算。来源块还写明
+运行的身份：`source: "run"`、Project 哈希（osc1）、引擎输入和结果哈希、引擎构建和版本、目录版本以及
+`freshness: "CURRENT"`；`verify` 用归档的记录核对这些值。
 
 `--metrics M.json` 从你写的文件中取指标，用于其他评估器或测量得到的值：
 

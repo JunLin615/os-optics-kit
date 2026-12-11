@@ -98,7 +98,9 @@ os-optics-kit node commit cand-b.json --branch cand-b --parent main -m "LCOS bla
 
 A radius edit is one field: `changes` of the second node holds exactly one pointer, such as
 `/optical_models/0/model/surfaces/0/radius_mm`. Repeating a commit with the same Project, metrics, artifacts and
-message returns the same `node_id` with `"created": false` and writes nothing.
+message returns the same `node_id` with `"created": false` and writes nothing. It still takes the workspace lock
+once, so a commit of that node that was interrupted after its ref write is completed (its event appended, reported
+in `recovered`) before the repeat reports success.
 
 Inspect and compare:
 
@@ -113,7 +115,10 @@ os-optics-kit node diff main cand-a --metrics-only
 each with `node_id`, `parents`, `project_hash`, `message`, `t`, `refs` and its number of metrics; `--graph` adds
 `edges` (`[child, parent]`), the branch heads and `HEAD`. `show` prints the node, the refs that point at it and a
 `verification` block: it re-hashes the object, every artifact and every resource and reports each, so a damaged
-blob is visible without a failure. `diff A B` gives the Project changes with their values (`project.changes`:
+blob is visible without a failure; its `metrics` entry (`ok`, `problems`) checks, without the Engine, that the
+metrics belong to the node: the provenance names the node's Project, the archived run record states that Project
+and the provenance's Engine input and result hashes, and the archived manifest lists the archived record and result
+by their SHA-256 (for a metrics file: the archived file states the node's Project). `diff A B` gives the Project changes with their values (`project.changes`:
 `pointer`, `path`, `before`, `after`), the metrics side by side and the artifacts added and removed.
 
 A reference (`REF`, `A`, `B`, `NODE`) is `HEAD`, a branch name, a node ID, or a unique prefix of at least 6 hex
@@ -142,15 +147,21 @@ other: one of them gets `REF_CHANGED`.
 
 ## Metrics and provenance
 
-`--run RUN_DIR` takes the metrics from a saved run of the same Project. The kit first asks the Engine whether the
-run is current for the Project (`os-optics results freshness`, with the run's file hashes verified); a run of
-another Project, or one whose files changed, is refused with `METRICS_STALE` (details `freshness`, `reasons`, the
-run's and the Project's hash). Each target of the run becomes one metric item: `id`, `metric`, `value`, `unit`,
+`--run RUN_DIR` takes the metrics from a saved run of the same Project. The kit reads the run's files once
+(`manifest.json`, the files it lists and `run_stopped.json`) and asks the Engine whether those bytes are current for
+the Project the commit loaded (`os-optics results freshness`, with the files verified against the manifest); the
+metrics, the provenance and the archived evidence come from the same bytes. A run of another Project, one whose files
+changed, or one replaced while it was read (its files no longer match the manifest read) is refused with
+`METRICS_STALE` (details `freshness`, `reasons`, the run's and the Project's hash); the Project file is not read
+again, so replacing it during the commit cannot attach another design's run. A run of a Project with configurations
+is refused with `RUN_NOT_READABLE`. Each target of the run becomes one metric item: `id`, `metric`, `value`, `unit`,
 `bounds`, `value_kind` (`EXACT`, `BOUNDED`, ...), `value_basis`, `status` and `assessment` (`MET`, `UNMET`,
 `INDETERMINATE`, `NOT_APPLICABLE`), as the run states them. The run's `manifest.json`, `local_validation.json` and
 `simulation_result.json` are archived as artifacts (roles `run.manifest`, `run.record`, `run.result`); their
-SHA-256 digests are the `evidence` of the provenance block, together with `source: "run"`, the Project hash, the
-Engine input and result hashes, the Engine build and version, the catalog version and `freshness: "CURRENT"`.
+SHA-256 digests are the `evidence` of the provenance block: the hashes of archived bytes, which `verify` re-hashes.
+Beside them the block states the run's identity: `source: "run"`, the Project hash (osc1), the Engine input and
+result hashes, the Engine build and version, the catalog version and `freshness: "CURRENT"`; `verify` checks those
+against the archived record.
 
 `--metrics M.json` takes them from a file you write, for values from another evaluator or a measurement:
 

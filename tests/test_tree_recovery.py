@@ -8,7 +8,9 @@ last line, ``tmp/intent.json`` was consumed, and the interrupted change is eithe
 event or absent.
 
 Engine-free cases drive ``set_ref`` and ``gc`` on synthetic nodes (ref transaction and gc points); Engine cases drive
-``node commit`` (every publication point and the ref transaction points, rotation included).
+``node commit`` (every publication point and the ref transaction points, rotation included). The direct-retry cases
+repeat the crashed commit at once, with no reader or gc in between: the retry itself must recover the pending
+transaction (one event, no intent left).
 """
 
 from __future__ import annotations
@@ -267,6 +269,64 @@ class CommitCrashTests(CrashCase):
 
     def test_after_rotate(self):
         self.check_point("after-rotate")
+
+    def check_direct_retry(self, point, *parent_args):
+        """Crash a commit at ``point``, then retry the identical commit at once (no reader, no gc, no other write in
+        between): the retry itself recovers the pending transaction, so the commit ends visible with exactly one
+        event, no intent left and gap-free seqs."""
+        events_before = tf.check_consistent(self.ws)
+        nodes_before = {p.stem for p in (tf.store_dir(self.ws) / "nodes").glob("*.json")}
+        args = ("commit", self.edited, "-m", "edited", "--artifact", f"notes={self.notes}", *parent_args)
+        env = {tf.CRASH_ENV: point}
+        if point == "after-rotate":
+            env[tf.ROTATE_ENV] = "1"
+        self.crashed(tf.run_node_raw(*args, workspace=self.ws, env=env), point)
+        intent = tf.store_dir(self.ws) / "tmp" / "intent.json"
+        self.assertTrue(intent.is_file(), f"{point}: the crash left the intent")
+        (new,) = {p.stem for p in (tf.store_dir(self.ws) / "nodes").glob("*.json")} - nodes_before
+        code, out, err = tf.run_node(*args, workspace=self.ws)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out["node_id"], new, "the retry is the crashed commit's node")
+        self.assertFalse(intent.exists(), f"{point}: the retry consumed the intent")
+        seq = len(events_before) + 1
+        if point in ROLLED_FORWARD:
+            self.assertEqual(out.get("recovered"), {"rolled_forward": seq}, out)
+            self.assertEqual((out["ref_updated"], out["seq"]), (False, None), out)
+        elif point == "after-intent":  # rolled back, then this retry moves the branch with the freed seq
+            self.assertEqual(out.get("recovered"), {"rolled_back": seq}, out)
+            self.assertEqual((out["ref_updated"], out["seq"]), (True, seq), out)
+        else:  # after-event: complete but for the intent, which is dropped
+            self.assertNotIn("rolled_forward", out.get("recovered") or {}, out)
+        events = tf.check_consistent(self.ws)
+        self.assertEqual(events[: len(events_before)], events_before)
+        self.assertEqual(len(events), len(events_before) + 1, events)
+        commits = [e for e in events if e["type"] == "commit" and e["node_id"] == new]
+        self.assertEqual(len(commits), 1, commits)
+        self.assertEqual((commits[0]["seq"], commits[0]["old"], commits[0]["new"]), (seq, self.root, new))
+        self.assertEqual(tf.read_ref(self.ws, "main"), new)
+        self.assertIs(tree.show("main", workspace=self.ws)["verification"]["ok"], True)
+        code, again, err = tf.run_node(*args, workspace=self.ws)  # a further repeat changes nothing
+        self.assertEqual((code, again["node_id"], again["seq"], again.get("recovered")), (0, new, None, None), err)
+        self.assertEqual(tf.check_consistent(self.ws), events)
+
+    def test_direct_retry_after_ref(self):
+        """Reviewed head: the retry returned COMPLETED with seq null, the intent stayed and the event was missing."""
+        self.check_direct_retry("after-ref")
+
+    def test_direct_retry_after_ref_explicit_parent(self):
+        self.check_direct_retry("after-ref", "--parent", self.root)
+
+    def test_direct_retry_mid_event(self):
+        self.check_direct_retry("mid-event")
+
+    def test_direct_retry_after_rotate(self):
+        self.check_direct_retry("after-rotate")
+
+    def test_direct_retry_after_intent(self):
+        self.check_direct_retry("after-intent")
+
+    def test_direct_retry_after_event(self):
+        self.check_direct_retry("after-event")
 
     def test_checkout_head_crash_between_ref_and_event(self):
         events_before = tf.check_consistent(self.ws)

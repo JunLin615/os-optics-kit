@@ -116,7 +116,8 @@ _NODE = {
                                 "engine_version": _STRING_OR_NULL, "catalog_version": _STRING_OR_NULL,
                                 "result_hash": _STRING_OR_NULL, "freshness": {"const": "CURRENT"},
                                 "evidence": {"type": "array", "items": _HEX64,
-                                             "description": "sha256 of the archived evidence artifacts."}},
+                                             "description": "sha256 of the archived evidence artifacts (archived bytes; "
+                                                            "the other hashes are the run's identity)."}},
                             "additionalProperties": False}},
                     "additionalProperties": False}]},
                 "engine": {"type": "object", "required": ["version", "build_id"],

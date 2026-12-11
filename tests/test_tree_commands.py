@@ -987,3 +987,191 @@ class ReviewRegressionTests(TreeCase):
                 ids.append(self.commit(project, run=str(run), branch=name, parents=[])["node_id"])
         metrics = tree.diff(*ids, metrics_only=True, workspace=self.ws)["metrics"]
         self.assertIs(metrics["comparable"], True, metrics)
+
+
+# --------------------------------------------------------------------------------------------- run binding (#157 review)
+
+def _swap_run(source: Path, target: Path):
+    """Replace every file of the run ``target`` with the file of the same name of the run ``source`` (atomically
+    per file), as another run written over it would."""
+    for path in sorted(source.iterdir()):
+        if path.is_file():
+            staged = target / f".{path.name}.swap"
+            shutil.copyfile(path, staged)
+            os.replace(staged, target / path.name)
+
+
+@requires_engine
+class RunBindingTests(TreeCase):
+    """The node's Project, the freshness answer, the metrics and the archived evidence are one Project and one
+    generation of one run, whatever happens to the Project file and the run directory while ``commit`` reads them."""
+
+    def setUp(self):
+        super().setUp()
+        self.a = self.project("a", 12.5)
+        self.b_document = tf.radius_project(9.5)
+        self.b = tf.write_json(self.tmp / "in" / "b.json", self.b_document)
+        self.facts_a, self.facts_b = tf.project_facts(self.a), tf.project_facts(self.b)
+        self.assertNotEqual(self.facts_a["hash"], self.facts_b["hash"])
+
+    def replaced_after_load(self):
+        """Patch: the Project file is replaced by Project B right after ``commit`` loaded it."""
+        from unittest import mock
+
+        from os_optics_kit.tree import nodes
+
+        real = nodes.load_project_file
+
+        def load_then_replace(path):
+            loaded = real(path)
+            staged = tf.write_json(Path(path).with_name("staged.json"), self.b_document)
+            os.replace(staged, path)
+            return loaded
+
+        return mock.patch.object(nodes, "load_project_file", load_then_replace)
+
+    def binding(self, node_id, run_files):
+        """Assert the node's metrics, provenance and evidence are the run whose files are ``run_files``."""
+        identity = self.node(node_id)["identity"]
+        provenance = identity["metrics"]["provenance"]
+        record = json.loads(run_files["local_validation.json"])
+        self.assertEqual(provenance["project_hash"], identity["project"]["hash"])
+        self.assertEqual(record["project"]["project_hash"]["digest"], identity["project"]["hash"])
+        self.assertEqual(provenance["engine_input_hash"], record["input_hash"]["digest"])
+        self.assertEqual(provenance["result_hash"], record["result_hash"]["digest"])
+        by_role = {a["role"]: a for a in identity["artifacts"]}
+        for role, name in (("run.manifest", "manifest.json"), ("run.record", "local_validation.json"),
+                           ("run.result", "simulation_result.json")):
+            self.assertEqual(by_role[role]["sha256"], tf.sha256(run_files[name]), role)
+        shown = tree.show(node_id, workspace=self.ws)["verification"]
+        self.assertEqual(shown["metrics"], {"ok": True, "problems": []}, shown)
+        self.assertIs(shown["ok"], True, shown)
+        return identity
+
+    @staticmethod
+    def files_of(run: Path) -> dict:
+        return {p.name: p.read_bytes() for p in run.iterdir() if p.is_file()}
+
+    def test_matching_run_binds_project_run_and_evidence(self):
+        run = tf.run_project(self.a, self.tmp / "run-a")
+        files = self.files_of(run)
+        result = self.commit(self.a, run=str(run))
+        self.assertEqual(result["project_hash"], self.facts_a["hash"])
+        self.binding(result["node_id"], files)
+
+    def test_project_replaced_after_load_refuses_the_other_designs_run(self):
+        """Reviewed head: the run of B was CURRENT for A's node (freshness re-read the replaced file)."""
+        run_b = tf.run_project(self.b, self.tmp / "run-b")
+        with self.replaced_after_load():
+            error = self.refuse("METRICS_STALE", tree.commit, str(self.a), run=str(run_b))
+        self.assertEqual(error["project_hash"], self.facts_a["hash"], error)
+        self.assertEqual(error["run_project_hash"], self.facts_b["hash"], error)
+        self.assertIsNone(tf.read_ref(self.ws, "main"))
+
+    def test_project_replaced_after_load_keeps_the_loaded_projects_run(self):
+        run_a = tf.run_project(self.a, self.tmp / "run-a")
+        files = self.files_of(run_a)
+        with self.replaced_after_load():
+            result = self.commit(self.a, run=str(run_a))
+        self.assertEqual(result["project_hash"], self.facts_a["hash"])
+        self.assertEqual(json.loads(self.a.read_text(encoding="utf-8")), self.b_document)  # the file was replaced; the node is the Project commit loaded
+        self.binding(result["node_id"], files)
+
+    def test_run_replaced_after_it_was_read_is_not_mixed_in(self):
+        """Reviewed head: freshness read run A, the summary and the evidence read the run of B written over it."""
+        from unittest import mock
+
+        from os_optics_kit.tree import nodes
+
+        run_a = tf.run_project(self.a, self.tmp / "run-a")
+        run_b = tf.run_project(self.b, self.tmp / "run-b")
+        files = self.files_of(run_a)
+        real = nodes.run_files
+
+        def read_then_replace(run_dir):
+            read = real(run_dir)
+            _swap_run(run_b, Path(run_dir))
+            return read
+
+        with mock.patch.object(nodes, "run_files", read_then_replace):
+            result = self.commit(self.a, run=str(run_a))
+        replaced = (run_b / "local_validation.json").read_bytes()
+        self.assertEqual(self.files_of(run_a)["local_validation.json"], replaced, "the run directory was replaced")
+        self.assertNotEqual(files["local_validation.json"], replaced)
+        self.binding(result["node_id"], files)
+
+    def test_run_replaced_while_it_is_read_is_refused(self):
+        """The run is replaced right after its manifest was read: the files read next are another generation, which
+        does not verify against that manifest, so the run is refused and nothing is committed."""
+        from unittest import mock
+
+        run_a = tf.run_project(self.a, self.tmp / "run-a")
+        run_b = tf.run_project(tf.write_json(self.tmp / "in" / "a2.json", tf.radius_project(12.5, focus_max_mm=0.5)),
+                               self.tmp / "run-a2")
+        real = Path.read_bytes
+        swapped = []
+
+        def read_bytes(path):
+            data = real(path)
+            if path == run_a / "manifest.json" and not swapped:
+                swapped.append(path)
+                _swap_run(run_b, run_a)
+            return data
+
+        with mock.patch.object(Path, "read_bytes", read_bytes):
+            error = self.refuse("METRICS_STALE", tree.commit, str(self.a), run=str(run_a))
+        self.assertEqual(swapped, [run_a / "manifest.json"])
+        self.assertIn("RUN_UNVERIFIED", error["reasons"], error)
+        self.assertIsNone(tf.read_ref(self.ws, "main"))
+
+    def test_verification_reports_metrics_of_another_project_or_run(self):
+        """A node whose metrics name another Project, or whose archived record is another run's, fails ``show`` and
+        ``verify`` (engine-free binding check), with the run directories gone."""
+        from os_optics_kit.tree import nodes, store as st
+
+        run_a = tf.run_project(self.a, self.tmp / "run-a")
+        run_b = tf.run_project(self.b, self.tmp / "run-b")
+        good = self.commit(self.a, run=str(run_a))["node_id"]
+        record_b = (run_b / "local_validation.json").read_bytes()
+        shutil.rmtree(run_a)
+        shutil.rmtree(run_b)
+        tree_store = st.open_store(self.ws)
+
+        def forged(change) -> str:
+            identity = json.loads(json.dumps(self.node(good)["identity"]))
+            change(identity)
+            document = nodes.node_document(identity)
+            tree_store.publish(tree_store.node_path(document["node_id"]), nodes.node_bytes(document),
+                               lambda data: True)
+            return document["node_id"]
+
+        def other_project(identity):
+            identity["metrics"]["provenance"]["project_hash"] = self.facts_b["hash"]
+
+        def other_record(identity):
+            blob = nodes.Blob("run.record", "local_validation.json", record_b)
+            tree_store.publish(tree_store.artifact_path(blob.sha256, blob.ext), blob.data, lambda data: True)
+            old = next(a for a in identity["artifacts"] if a["role"] == "run.record")
+            identity["artifacts"] = [a for a in identity["artifacts"] if a is not old] + [blob.ref()]
+            identity["metrics"]["provenance"]["evidence"] = [
+                blob.sha256 if d == old["sha256"] else d for d in identity["metrics"]["provenance"]["evidence"]]
+
+        for change, expected in ((other_project, "computed for Project"),
+                                 (other_record, "not the one the archived manifest.json lists")):
+            node_id = forged(change)
+            shown = tree.show(node_id, workspace=self.ws)["verification"]
+            self.assertIs(shown["ok"], False, shown)
+            self.assertIs(shown["metrics"]["ok"], False, shown)
+            self.assertTrue(any(expected in p for p in shown["metrics"]["problems"]), shown["metrics"])
+            self.assertTrue(all(a["ok"] for a in shown["artifacts"]), "every blob itself verifies")
+            self.assertIs(tree.verify(node_id, workspace=self.ws)["ok"], False)
+        self.assertIs(tree.show(good, workspace=self.ws)["verification"]["ok"], True)
+
+    def test_run_of_configurations_is_not_readable(self):
+        from tests import lens_export_fixtures as lf
+        from os_optics.local import json_api
+
+        project = tf.write_json(self.tmp / "in" / "configured.json", lf.configured_project())
+        reply = json_api.run_project(str(project), output_dir=str(self.tmp / "run-c"))
+        self.assertTrue(reply.get("ok"), reply)
+        self.refuse("RUN_NOT_READABLE", tree.commit, str(project), run=str(self.tmp / "run-c"))
