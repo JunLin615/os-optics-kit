@@ -70,8 +70,9 @@ DIR (new or empty, else OUTPUT_EXISTS unless --overwrite):
 --commit-best records best-project.json in the workspace design tree (``os-optics-kit node commit``) on BRANCH (default
 the branch HEAD names) with the metrics of best-run/ and result.json archived as the ``optimize-result`` artifact.
 stdout then carries ``commit``: the commit's node_id, branch, created and seq, or ``{"error": {code, message}}`` when
-the run or the commit is refused (the optimization's own status and exit are unchanged); with no feasible best,
-``{"skipped": "NO_FEASIBLE"}``.
+the run or the commit is refused (the optimization's own status and exit are unchanged; a COMMIT_BEST_FAILED warning
+line goes to stderr); with no feasible best, ``{"skipped": "NO_FEASIBLE"}``. An invalid --branch is refused before
+the search.
 
 Status / exit: CONVERGED 0 (the solver converged; best feasible Project written), NO_FEASIBLE 1 (no feasible
 candidate; no best-project.json, every candidate's margins in history.jsonl), STOPPED 2 (budget, iteration cap or a
@@ -88,6 +89,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import sys
 import time
 from typing import Any, Callable
 
@@ -112,7 +114,7 @@ TOLERANCE_KEYS = ("ftol", "xtol", "gtol")
 VERIFY_KEYS = ("ops", "imaging", "tolerances")
 DEFAULT_ACTIVE_MARGIN = 1e-3
 DEFAULT_REPRODUCTION = {"relative": 1e-9, "absolute": 1e-12}
-FILES = ("spec.json", "history.jsonl", "result.json", "best-project.json")
+FILES = ("spec.json", "history.jsonl", "result.json", "best-project.json", "best-run")
 STATUSES = ("CONVERGED", "STOPPED", "NO_FEASIBLE", "INTERRUPTED")
 EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "CONVERGED": 0, "STOPPED": 2, "NO_FEASIBLE": 1,
               "INTERRUPTED": wc.INTERRUPTED_EXIT}
@@ -735,6 +737,8 @@ def commit_best(result: dict[str, Any], out_dir: str | Path, *, branch: str | No
     except (wc.WorkflowError, cases.CaseError) as exc:
         details = exc.as_dict() if isinstance(exc, wc.WorkflowError) else {"code": exc.code, "message": str(exc)}
         return {"error": details}
+    except OSError as exc:
+        return {"error": {"code": "COMMIT_IO_ERROR", "message": str(exc)}}
     return {key: done.get(key) for key in ("node_id", "branch", "created", "ref_updated", "seq", "workspace")}
 
 
@@ -762,12 +766,21 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
         if not args.commit_best and (args.branch or args.message or args.workspace):
             raise wc.WorkflowError("ARGUMENTS_INVALID", "--branch, --message and --workspace need --commit-best")
+        if args.branch is not None:  # refused before the search, not after it
+            from .tree import store as tree_store
+
+            tree_store.check_branch(args.branch)
+        if args.workspace is not None and not args.workspace.is_dir():
+            raise wc.WorkflowError("ARGUMENTS_INVALID", f"--workspace {args.workspace} is not a directory")
         result = run(args.spec, args.out, method=args.method, max_evaluations=args.max_evaluations,
                      overwrite=args.overwrite, workers=args.workers)
         document = summary(result, args.out)
         if args.commit_best:
             document["commit"] = commit_best(result, args.out, branch=args.branch, message=args.message,
                                              workspace=args.workspace)
+            if "error" in document["commit"]:  # the optimization's exit stands; say on stderr that no node was made
+                print(json.dumps({"warning": {"code": "COMMIT_BEST_FAILED", **document["commit"]["error"]}},
+                                 separators=(",", ":"), default=str), file=sys.stderr)
         return document
 
     return wc.emit(workflow, EXIT_CODES)

@@ -47,7 +47,7 @@ design data and may be ignored.
 ## Minimal example
 
 ```sh
-os-optics project run P.json --out-dir run
+os-optics project run P.json --out-dir run > run.json
 os-optics-kit node commit P.json --branch main -m "baseline" --run run
 os-optics-kit node layout floating --reason "optimizing L2 spacing"
 os-optics-kit optimize studies/opt.json --out opt --commit-best --branch opt -m "L2 spacing"

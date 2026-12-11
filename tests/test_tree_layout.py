@@ -12,6 +12,8 @@ import unittest
 
 from tests import tree_fixtures as tf
 
+from tests.workflow_fixtures import requires_engine
+
 from os_optics_kit import tree
 from os_optics_kit import workflow_common as wc
 
@@ -66,3 +68,17 @@ class LayoutTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@requires_engine
+class LayoutWithCommitsTests(LayoutTests):
+    def test_layout_events_interleave_with_commits_gap_free(self):
+        project = tf.write_json(self.tmp / "in" / "p.json", tf.radius_project(12.5))
+        tree.commit(str(project), workspace=self.ws, branch="main", message="baseline")
+        tree.layout("floating", reason="study", workspace=self.ws)
+        other = tf.write_json(self.tmp / "in" / "q.json", tf.radius_project(13.0))
+        tree.commit(str(other), workspace=self.ws, branch="main", message="radius")
+        tree.layout("docked", workspace=self.ws)
+        events = tf.check_consistent(self.ws)
+        self.assertEqual([(e["seq"], e["type"]) for e in events],
+                         [(1, "commit"), (2, "ui.layout"), (3, "commit"), (4, "ui.layout")])

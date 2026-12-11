@@ -64,8 +64,8 @@
       "requires": "none",
       "path": "guides/context-budget.md",
       "pages": [],
-      "tokens": 638,
-      "sha256": "12439323ba46c824ddbe36d41d36f7fa794d0629070d24d3961c736904323c05"
+      "tokens": 641,
+      "sha256": "223e881f72894c616ecd8e6c9b52d1d54c40ae17708761141c86c1e0ec953391"
     },
     {
       "name": "contrib-case",
@@ -100,8 +100,8 @@
       "requires": "os-optics>=0.16,<0.17",
       "path": "workflows/design-tree.md",
       "pages": [],
-      "tokens": 676,
-      "sha256": "27d40f829988c50b95d6220ecd0a51f64d23fb2ba92179c7db494a5fc4787265"
+      "tokens": 678,
+      "sha256": "4ed3b0c748000121f65111051b3e8d6abc12925caca2b964323bbad09b0eabd9"
     },
     {
       "name": "dfx",
@@ -478,8 +478,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "08f7ee3b76764e7d4cf1b8355beac9057d974fe392236db251ba9e8d90ee163f",
-      "tokens": 900
+      "sha256": "d29bd4f933d34ad4f26574ea45f7141c7b1c073b5320b413d28d17a253651c92",
+      "tokens": 899
     },
     {
       "path": "contrib/contrib-case.md",
@@ -498,8 +498,8 @@
     },
     {
       "path": "guides/context-budget.md",
-      "sha256": "12439323ba46c824ddbe36d41d36f7fa794d0629070d24d3961c736904323c05",
-      "tokens": 638
+      "sha256": "223e881f72894c616ecd8e6c9b52d1d54c40ae17708761141c86c1e0ec953391",
+      "tokens": 641
     },
     {
       "path": "tools/cad.md",
@@ -733,8 +733,8 @@
     },
     {
       "path": "workflows/design-tree.md",
-      "sha256": "27d40f829988c50b95d6220ecd0a51f64d23fb2ba92179c7db494a5fc4787265",
-      "tokens": 676
+      "sha256": "4ed3b0c748000121f65111051b3e8d6abc12925caca2b964323bbad09b0eabd9",
+      "tokens": 678
     },
     {
       "path": "workflows/lens-starting-point.md",

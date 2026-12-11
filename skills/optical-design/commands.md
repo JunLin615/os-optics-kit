@@ -19,8 +19,8 @@ options. Read the page before its command.
 
 - `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — IDs, units, edits by ID.
 - `tools/summary.md` — `summary RUN` — execution, targets, power budget, integrity.
-- `tools/compare.md` — `compare RUN_A RUN_B` — what an edit changed; freshness.
-- `tools/node.md` — `node commit|diff|layout` — milestones with metrics, evidence.
+- `tools/compare.md` — `compare RUN_A RUN_B` — what an edit changed.
+- `tools/node.md` — `node commit|diff|checkout|layout` — milestones with metrics, evidence.
 - `workflows/design-tree.md` — `node`, `optimize --commit-best` — record a session.
 - `guides/context-budget.md` — none — keep output small.
 - `tools/view.md` — `view P.json|RUN` — live read-only 3D viewer; `--live` broadcast.

@@ -1725,3 +1725,19 @@ def test_commit_best_runs_then_commits_and_never_raises(monkeypatch, tmp_path):
 def test_commit_options_need_commit_best(tmp_path, capsys):
     assert optimize.main([str(tmp_path / "spec.json"), "--out", str(tmp_path / "o"), "--branch", "x"]) == 4
     assert "ARGUMENTS_INVALID" in capsys.readouterr().err
+
+
+def test_commit_best_refuses_a_bad_branch_before_the_search(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(optimize, "run", lambda *a, **k: pytest.fail("the search ran"))
+    assert optimize.main([str(tmp_path / "spec.json"), "--out", str(tmp_path / "o"), "--commit-best",
+                          "--branch", "Bad..Name"]) == 4
+    assert "BRANCH" in capsys.readouterr().err
+
+
+@scipy_needed
+def test_overwrite_removes_a_stale_best_run(fake, tmp_path):
+    out = tmp_path / "opt"
+    (out / "best-run").mkdir(parents=True)
+    (out / "best-run" / "manifest.json").write_text("{}", encoding="utf-8")
+    fake(_spec(), out, overwrite=True)
+    assert not (out / "best-run").exists()

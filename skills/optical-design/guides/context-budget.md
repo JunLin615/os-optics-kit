@@ -17,7 +17,7 @@ kind: guide
 ## When not to use
 
 - The user asks for a raw file itself: write it to the workspace and give its path instead of printing it.
-- Reading one quantity: `tools/summary.md` and `os-optics results readings RUN` answer directly.
+- Reading one target: `tools/summary.md` and `os-optics results targets RUN` answer directly.
 
 ## Inputs
 
@@ -25,7 +25,7 @@ Rules, not a command:
 
 1. **Never print** `ray_data.json`, `simulation_result.json`, `optical_scene.*`, `.glb`, exported files, CSVs,
    `summary --details` ledgers or base64. Read them through `os-optics-kit summary RUN`,
-   `os-optics results describe RUN`, `os-optics results readings RUN` or a JSON pointer into the file.
+   `os-optics results describe RUN`, `os-optics results targets RUN` or a JSON pointer into the file.
 2. **A few kB per command.** Bulk data goes to `results/` or the study folder; a script lives in `scripts/` and
    prints one compact JSON line (status, key numbers, paths). Use `head`-style limits when listing.
 3. **Studies, not loops.** Run grids and searches with `sweep`, `study`, `sensitivity`, `tolerance` or `optimize`
@@ -43,6 +43,7 @@ Short command output, files on disk, and results quoted with their run or node i
 ## Minimal example
 
 ```sh
+mkdir -p results
 os-optics project run P.json --out-dir run > results/run.json
 os-optics-kit summary run
 os-optics-kit edit P.json --describe --ids L1
