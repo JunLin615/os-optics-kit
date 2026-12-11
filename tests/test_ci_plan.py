@@ -188,7 +188,7 @@ class PlanTests(unittest.TestCase):
             other: "def test_z():\n    pass\n"})
         for path in (f"{DOC_DATA}schemas/node.schema.json", f"{DOC_DATA}fixture/.os-optics/VERSION",
                      f"{DOC_DATA}fixture/.os-optics/refs/heads/main", f"{DOC_DATA}fixture/.os-optics/events/000001.jsonl",
-                     f"{DOC_DATA}fixture-index.json"):
+                     f"{DOC_DATA}fixture-index.json", f"{DOC_DATA}fixture/.os-optics/artifacts/ab/{'a' * 64}.md"):
             with self.subTest(path=path):
                 result = ci_plan.outputs(ci_plan.plan_paths([path], repo), repo, event="pull_request", paths=[path])
                 self.assertTrue(result["run"]["repository"] and result["run"]["unit"] and result["run"]["windows"])

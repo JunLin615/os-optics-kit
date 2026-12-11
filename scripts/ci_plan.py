@@ -152,6 +152,7 @@ PROSE_DIRS = ("docs/", ".github/ISSUE_TEMPLATE/")
 # Data under docs/ that tests read (published schemas and a fixture workspace, any extension or none): its Markdown is
 # prose; every other file selects the tests that name the directory (directly or through a helper they import).
 DOC_DATA = {"docs/design-tree/": "design-tree"}
+DOC_DATA_FIXTURES = ("docs/design-tree/fixture/",)
 # Documents with a runnable example, and the test that runs it.
 DOC_EXAMPLES = {
     "docs/en/studies.md": "tests/test_docs_examples.py",
@@ -601,7 +602,9 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
         if markdown:
             _examples(plan, path, changed_code(repo.text(path), base_texts.get(path)), why)
         data = next((token for prefix, token in DOC_DATA.items() if path.startswith(prefix)), None)
-        if data is not None and not markdown:  # read by tests and by the repository checks (paths, JSON)
+        # read by tests and by the repository checks (paths, JSON); Markdown is prose there except inside a stored
+        # fixture (byte-addressed artifacts that happen to be .md)
+        if data is not None and (not markdown or path.startswith(DOC_DATA_FIXTURES)):
             plan.add("repository", why)
             plan.add("unit", why)
             readers = repo.readers([data])

@@ -47,6 +47,7 @@ kind: tool
 ```sh
 os-optics project run P.json --out-dir run
 os-optics-kit node commit P.json --branch main -m "baseline" --run run
+os-optics project run Q.json --out-dir run-q
 os-optics-kit node commit Q.json --branch cand-a --parent main -m "radius" --run run-q
 os-optics-kit node diff main cand-a --metrics-only
 os-optics-kit node checkout cand-a --out picked/project.json
@@ -54,7 +55,7 @@ os-optics-kit node checkout cand-a --out picked/project.json
 
 ## Limits
 
-- One workspace per local disk; network shares without byte locks are refused.
+- Keep the workspace on a local disk: a share without byte locks is refused (`TREE_LOCK_UNAVAILABLE`).
 - Metrics come from a run or a file; a node is not re-evaluated. Node IDs pin the Engine build and catalog.
 - Guide: `docs/en/design-tree.md`; schemas and fixture: `docs/design-tree/` in the kit repository.
 

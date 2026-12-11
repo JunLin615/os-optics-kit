@@ -25,8 +25,8 @@ os-optics-kit node schema tree|node|event|artifact [--workspace DIR]
 ```
 
 工作区是包含 `.os-optics/` 的目录。`--workspace DIR` 指定它；不指定时，取当前目录及其各级父目录中最近的一个含有
-`.os-optics/VERSION` 的目录，都没有则取当前目录。只有 `commit` 会创建缺失的树；其他命令都以 `TREE_NOT_FOUND`
-拒绝。
+`.os-optics/VERSION` 的目录，都没有则取当前目录。只有 `commit` 会创建缺失的树；除 `schema` 外，其他命令都以
+`TREE_NOT_FOUND` 拒绝。
 
 每条命令在 stdout 打印一个紧凑 JSON 文档（`"status": "COMPLETED"`）并以 0 退出；拒绝时在 stderr 打印
 `{"error": {"code", "message", ...}}` 并以 4 退出。`node show --project` 打印 Project 本身，`node schema X` 打印
@@ -57,7 +57,7 @@ JSON Schema。
 `recorded`。`identity` 包含 `parents`、`project`（`hash`、`sha256`、`size`）、`edit`（`message`、`base`，以及
 `changes`：每个改动字段一个 RFC 6901 `pointer` 和可读的 `path`）、`metrics`、`engine`（`version`、`build_id`）、
 `catalog`（`pinned_version`、`active_version`、`active_sha256`）、`artifacts` 和 `resources`。`recorded`（时间、
-主机、进程、套件版本）不在参与哈希的 identity 中，因此同一次提交做两次，无论在哪台机器上，得到的 `node_id` 都相同。
+主机、进程、套件版本）不在参与哈希的 identity 中，因此同一次提交做两次，只要引擎构建和目录相同，无论在哪台机器上，得到的 `node_id` 都相同。
 
 分支名只用小写字母，这样两个名字在不区分大小写的磁盘上也不会冲突：`[a-z0-9][a-z0-9._-]*`，最多 63 个字符，不含
 `..`，不以 `.`、`.lock` 或 `.tmp` 结尾，不是 Windows 设备名（`con`、`nul`、`com1` ……），不是 `head`，也不是 64 位
@@ -128,7 +128,9 @@ os-optics project run picked/project.json --out-dir run-picked
 
 `node ref BRANCH NODE` 创建或移动一个分支；`--expect OLD` 使其成为比较并交换（`--expect none`：该分支必须尚不
 存在）。`commit --expect-head ID` 对提交所移动的分支做同样的检查。如果其间有另一个进程移动了该分支，命令以
-`REF_CHANGED`（`expected`、`actual`）拒绝，且不写入任何内容；读取新的头节点后再做决定。
+`REF_CHANGED`（`expected`、`actual`）拒绝，且不写入任何内容；读取新的头节点后再做决定。不带 `--parent` 的提交
+期望分支仍在它读取时的位置（包括尚不存在），因此两个进程向同一分支提交、或创建同一个新分支时不会相互覆盖：
+其中一个得到 `REF_CHANGED`。
 
 ## 指标与来源
 
@@ -151,10 +153,12 @@ os-optics project run picked/project.json --out-dir run-picked
 ```
 
 `metrics` 是指标项列表，或以 `id` 为键的对象。缺少 `project_hash` 的文件被拒绝（`METRICS_INVALID`）；给出另一个
-Project 的哈希时为 `METRICS_STALE`（原因 `PROJECT_CHANGED`）。单位、边界、`value_kind` 和 `value_basis` 原样保留；
+Project 的哈希时为 `METRICS_STALE`（原因 `PROJECT_CHANGED`）。单位、边界、`value_kind` 和 `value_basis` 原样保留（`bounds` 是对象或 null）；
 该文件以角色 `metrics` 归档。`--run` 与 `--metrics` 互斥；两者都不给的提交记录 `metrics: null`。
 
-只有当两个节点用同一个引擎构建、同一个目录评估时，`diff` 才把指标标为 `comparable`；否则 `reasons` 列出
+只有当两个节点用同一个引擎构建、同一个目录评估时，`diff` 才把指标标为 `comparable`（运行取其自身的
+`catalog_version`，无目录的运行为 null；不含 `engine_build_id` 或 `catalog_version` 的指标文件视为用提交节点的
+引擎和目录计算）；否则 `reasons` 列出
 `ENGINE_BUILD_DIFFERS`、`CATALOG_DIFFERS` 或 `NO_METRICS`。对每一项，只有在指标可比较、两个值都是 `EXACT` 且单位
 相同时才给出 `delta`（`b - a`）。
 
@@ -230,14 +234,14 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 | `TREE_LOCK_UNAVAILABLE` | 文件系统不提供字节锁 |
 | `REF_CHANGED` | 比较并交换发现了另一个头节点（`branch`、`expected`、`actual`） |
 | `REF_NOT_FOUND`、`REF_AMBIGUOUS` | 引用不指向任何节点，或指向多个节点（`candidates`） |
-| `NODE_NOT_FOUND` | 父节点不在树中 |
+| `NODE_NOT_FOUND` | 某个节点 ID（引用或父节点）不在树中，例如其间已被 `gc` 删除 |
 | `HEAD_DETACHED` | `HEAD` 是节点 ID 时执行不带 `--branch` 的 `commit` |
 | `BRANCH_NAME_INVALID` | 分支名违反上述规则 |
 | `METRICS_STALE` | 运行或指标文件不属于所提交的 Project |
 | `METRICS_INVALID`、`RUN_NOT_READABLE` | 指标文件或运行目录无法读取 |
 | `RESOURCE_MISSING`、`RESOURCE_HASH_MISMATCH`、`RESOURCE_UNSUPPORTED` | 见“相对资源文件” |
 | `ARTIFACT_ROLE_INVALID`、`INPUT_NOT_FOUND` | 角色无效，文件不存在 |
-| `ARGUMENTS_INVALID` | `--run` 与 `--metrics` 同时给出，或其他无效组合 |
+| `ARGUMENTS_INVALID` | `--run` 与 `--metrics` 同时给出、`checkout --out` 与资源文件同名，或其他无效组合 |
 | `OUTPUT_EXISTS` | `checkout --out`（或其旁边的资源文件）已存在且字节不同 |
 
 无效的 Project 以引擎自己的代码拒绝（`PROJECT_INVALID` ……）。

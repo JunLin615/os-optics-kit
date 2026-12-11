@@ -259,7 +259,7 @@ def open_store(workspace: str | os.PathLike | None = None, *, create: bool = Fal
     else:
         store.check_version()
         if create:
-            store.make_dirs()
+            store.init()  # idempotent: also restores a refs/HEAD an interrupted first init did not write
     return store
 
 
@@ -726,18 +726,17 @@ class TreeStore:
             valid = isinstance(seq, int) and isinstance(event, dict) and event.get("seq") == seq
         except (UnicodeDecodeError, ValueError, TypeError, KeyError):
             valid = False
-        if valid:
-            last = self.last_seq()
-            if last != seq:
-                current = self.raw_ref(ref)
-                if current == intent.get("new"):
-                    if seq != last + 1:  # the journal moved on from outside: keep it gap-free
-                        event = {**event, "seq": last + 1}
-                    self._append(event)
-                    done = {"rolled_forward": event["seq"]}
-                elif current == intent.get("old"):
-                    done = {"rolled_back": seq}
+        # every append happens under the lock after recovery, so a journal at or past the intent's seq already
+        # holds its event; only a journal exactly one short of it can lack it
+        if valid and self.last_seq() == seq - 1:
+            current = self.raw_ref(ref)
+            if current == intent.get("new"):
+                self._append(event)
+                done = {"rolled_forward": seq}
+            elif current == intent.get("old"):
+                done = {"rolled_back": seq}
         sharing_retry(lambda: self.intent_path.unlink(missing_ok=True))
+        wc.sync_directory(self.tmp)
         return done
 
     def read_events(self, after_seq: int = 0) -> list[dict]:
@@ -808,6 +807,23 @@ class TreeStore:
             seen[node_id] = None
             stack.extend(reversed([p for p in node["identity"].get("parents") or () if p not in seen]))
         return list(seen)
+
+    def require_closure(self, node_id: str, *, ancestors: bool = True) -> None:
+        """Under the lock, before a ref or HEAD is pointed at ``node_id``: the node, every ancestor (``ancestors``)
+        and their objects, and the node's artifacts are present. ``NODE_NOT_FOUND`` for a node a concurrent gc
+        removed after it was resolved; ``TREE_OBJECT_MISSING`` for a missing ancestor or blob (an interrupted gc of
+        unreachable data)."""
+        if not self.has_node(node_id):
+            raise wc.WorkflowError("NODE_NOT_FOUND", f"node {node_id} is no longer in the design tree (removed by a "
+                                   "gc after it was resolved)", node_id=node_id)
+        for ancestor in self.ancestry([node_id]) if ancestors else [node_id]:
+            path = self.object_path(self.read_node(ancestor)["identity"]["project"]["hash"])
+            if not path.is_file():
+                raise missing("object", self.rel(path))
+        for ref in self.read_node(node_id)["identity"].get("artifacts") or ():
+            path = self.artifact_path(ref["sha256"], ref["ext"])
+            if not path.is_file():
+                raise missing("artifact", self.rel(path))
 
     def _tolerant_ancestry(self, starts: list[str]) -> set[str]:
         """``ancestry`` that skips a missing or corrupt node instead of refusing (gc's protection of recent nodes)."""

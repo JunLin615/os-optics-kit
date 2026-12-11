@@ -262,8 +262,8 @@
       "requires": "os-optics>=0.16,<0.17",
       "path": "tools/node.md",
       "pages": [],
-      "tokens": 797,
-      "sha256": "e15d63e7336bad33e85eaafb48fec30844575807a6692a239ab6bd37fb888a62"
+      "tokens": 814,
+      "sha256": "f7b9a3b3f4cb838124d9c8fe8e9b676830339dce33f76b80effaf9913e5befc8"
     },
     {
       "name": "optimize",
@@ -454,8 +454,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "2ea7ba1bd93b7af83485ff6a043bcfbdaa37132edbebb06b7c17b1d9c11158ab",
-      "tokens": 899
+      "sha256": "e5401348c5e696ca8975f686867fe04174cbd046ac49f6de9cf5e68c66801860",
+      "tokens": 900
     },
     {
       "path": "contrib/contrib-case.md",
@@ -469,8 +469,8 @@
     },
     {
       "path": "contributed.md",
-      "sha256": "2ad921b677306ffcc56de7296dbb15cdceb571c597178d11960826e07480c6e8",
-      "tokens": 76
+      "sha256": "c52fa6abc41a66fc92ea809dfede3d9f496d9e623a33fcbf48ac866bfb24e5bf",
+      "tokens": 45
     },
     {
       "path": "tools/cad.md",
@@ -594,8 +594,8 @@
     },
     {
       "path": "tools/node.md",
-      "sha256": "e15d63e7336bad33e85eaafb48fec30844575807a6692a239ab6bd37fb888a62",
-      "tokens": 797
+      "sha256": "f7b9a3b3f4cb838124d9c8fe8e9b676830339dce33f76b80effaf9913e5befc8",
+      "tokens": 814
     },
     {
       "path": "tools/optimize.md",

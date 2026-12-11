@@ -20,16 +20,10 @@ import unittest
 from tests import tree_fixtures as tf
 from tests.workflow_fixtures import requires_engine
 
-try:
-    from os_optics_kit import tree
-    IMPORT_ERROR = None
-except ImportError as exc:  # the implementation lane has not landed yet
-    tree = None
-    IMPORT_ERROR = f"os_optics_kit.tree is not importable: {exc}"
+from os_optics_kit import tree
 
 from os_optics_kit import workflow_common as wc
 
-requires_tree = unittest.skipIf(IMPORT_ERROR is not None, IMPORT_ERROR or "")
 RUN_ROLES = ("run.manifest", "run.record", "run.result")
 
 
@@ -71,7 +65,6 @@ class TreeCase(unittest.TestCase):
 # --------------------------------------------------------------------------------------------- headless journey
 
 @requires_engine
-@requires_tree
 class HeadlessJourneyTests(TreeCase):
     def test_baseline_two_candidates_inspect_compare_checkout(self):
         base, cand_a, cand_b = self.project("base"), self.project("a", 10.0), self.project("b", 8.0)
@@ -213,7 +206,6 @@ class HeadlessJourneyTests(TreeCase):
 # --------------------------------------------------------------------------------------------- commit semantics
 
 @requires_engine
-@requires_tree
 class CommitTests(TreeCase):
     def test_one_radius_edit_is_one_pointer(self):
         root = self.commit(self.project("base"))["node_id"]
@@ -315,7 +307,6 @@ class CommitTests(TreeCase):
 # --------------------------------------------------------------------------------------------- metrics
 
 @requires_engine
-@requires_tree
 class MetricsTests(TreeCase):
     def test_run_metrics_and_evidence_survive_the_run_directory(self):
         base = self.project("base")
@@ -471,7 +462,6 @@ class MetricsTests(TreeCase):
 # --------------------------------------------------------------------------------------------- resources
 
 @requires_engine
-@requires_tree
 class ResourceTests(TreeCase):
     def test_file_pattern_is_archived_and_restored_beside_the_checkout(self):
         project, facts = tf.dmd_project(self.tmp / "src")
@@ -499,6 +489,23 @@ class ResourceTests(TreeCase):
         self.assertEqual(code, 0, err)
         self.assertEqual((self.tmp / "cli" / tf.PATTERN_NAME).read_bytes(), facts["pattern"])
 
+    def test_checkout_refuses_a_resource_path_outside_the_output_folder(self):
+        """A node (self-consistent digest, e.g. from a copied store) naming a resource outside the output folder is
+        refused before anything is written."""
+        project, _facts = tf.dmd_project(self.tmp / "src")
+        node_id = self.commit(project)["node_id"]
+        document = self.node(node_id)
+        identity = tf.deepcopy(document["identity"])
+        identity["resources"][0]["path"] = "../escaped.npy"
+        forged = tf.canonical_digest(identity)
+        tf.node_path(self.ws, forged).write_bytes((json.dumps(
+            {**document, "node_id": forged, "identity": identity}, sort_keys=True, indent=1) + "\n").encode("ascii"))
+        out = self.tmp / "out" / "p.json"
+        error = self.refuse("TREE_OBJECT_CORRUPT", tree.checkout, forged, out)
+        self.assertEqual(error.get("kind"), "node", error)
+        self.assertFalse(out.exists())
+        self.assertFalse((self.tmp / "escaped.npy").exists())
+
     def test_missing_pattern_at_commit(self):
         project, facts = tf.dmd_project(self.tmp / "src", write_pattern=False)
         error = self.refuse("RESOURCE_MISSING", tree.commit, str(project))
@@ -513,22 +520,32 @@ class ResourceTests(TreeCase):
         self.refuse("RESOURCE_HASH_MISMATCH", tree.commit, str(project))
 
     def test_unsupported_file_names(self):
-        from os_optics.local import load_project
+        """The tree's own checks, called directly (the Engine already refuses these names in a Project): a FILE pattern
+        name that is not a plain file name, and any other string member named like a file reference."""
+        from os_optics_kit.tree import nodes
 
-        project, facts = tf.dmd_project(self.tmp / "src")
-        document = facts["document"]
-        for name in ("sub/stripes.npy", "../stripes.npy", "/abs/stripes.npy", "sub\\stripes.npy"):
+        def refused(call, *args):
+            with self.assertRaises(wc.WorkflowError) as caught:
+                call(*args)
+            self.assertEqual(caught.exception.code, "RESOURCE_UNSUPPORTED", caught.exception.as_dict())
+
+        for name in ("sub/stripes.npy", "../stripes.npy", "/abs/stripes.npy", "sub\\stripes.npy", "C:x.npy", ".."):
             with self.subTest(name):
-                changed = tf.deepcopy(document)
-                for component in changed["components"]:
-                    if component.get("modulator_pattern"):
-                        component["modulator_pattern"]["file_name"] = name
-                path = tf.write_json(self.tmp / "src" / "odd.json", changed)
-                try:
-                    load_project(str(path))
-                except Exception:  # noqa: BLE001 - the Engine refuses it itself: nothing for the tree to check
-                    continue
-                self.refuse("RESOURCE_UNSUPPORTED", tree.commit, str(path))
+                payload = {"components": [{"modulator_pattern": {"kind": "FILE", "file_name": name, "sha256": "0"}}]}
+                refused(nodes.resources, payload, self.tmp)
+        for payload in ({"components": [{"mesh_file": "part.stl"}]}, {"x": {"path": "a/b.npy"}}):
+            with self.subTest(payload=payload):
+                refused(nodes.refuse_other_references, payload, set())
+        nodes.refuse_other_references({"x": {"url": "https://example.org/a.npy"}, "max_interactions_per_path": 3},
+                                       set())
+
+    def test_checkout_out_named_like_a_resource(self):
+        project, _facts = tf.dmd_project(self.tmp / "src")
+        node_id = self.commit(project)["node_id"]
+        out = self.tmp / "co" / tf.PATTERN_NAME
+        error = self.refuse("ARGUMENTS_INVALID", tree.checkout, node_id, out)
+        self.assertEqual(error.get("resource"), tf.PATTERN_NAME, error)
+        self.assertFalse(out.parent.exists())
 
     def test_missing_stored_pattern_at_checkout(self):
         project, facts = tf.dmd_project(self.tmp / "src")
@@ -548,7 +565,6 @@ class ResourceTests(TreeCase):
 # --------------------------------------------------------------------------------------------- integrity
 
 @requires_engine
-@requires_tree
 class IntegrityTests(TreeCase):
     def setUp(self):
         super().setUp()
@@ -642,7 +658,6 @@ class IntegrityTests(TreeCase):
 # --------------------------------------------------------------------------------------------- CAS
 
 @requires_engine
-@requires_tree
 class CompareAndSwapTests(TreeCase):
     def test_commit_expect_head(self):
         root = self.commit(self.project("base"))["node_id"]
@@ -674,9 +689,7 @@ class CompareAndSwapTests(TreeCase):
         from unittest import mock
 
         from os_optics_kit.tree import api, store
-        hook = next((n for n in ("_crash_point", "crash_point") if hasattr(store, n)), None)
-        if hook is None:
-            self.skipTest("spec section 5: no store crash-point helper to interleave a concurrent ref move")
+        hook = "crash_point"
         real = getattr(store, hook)
         moved = []
 
@@ -694,6 +707,28 @@ class CompareAndSwapTests(TreeCase):
         self.assertEqual(len(moved), 1, "the after-publish-node crash point was not reached")
         self.assertEqual((error.get("expected"), error.get("actual")), (root, other), error)
         self.assertEqual(tf.read_ref(self.ws, "main"), other)
+
+    def test_defaulted_parent_on_a_new_branch_expects_it_absent(self):
+        """Two first commits of one new branch: the one that loses the race is REF_CHANGED (expected absent), not a
+        silent overwrite of the other's head."""
+        base = self.commit(self.project("base"))["node_id"]
+        from unittest import mock
+
+        from os_optics_kit.tree import store
+        real = store.crash_point
+        created = []
+
+        def interleave(name):
+            if name == "after-publish-node" and not created:
+                created.append(tree.set_ref("new", base, workspace=self.ws))
+            return real(name)
+
+        patch = mock.patch.object(store, "crash_point", interleave)
+        patch.start()
+        self.addCleanup(patch.stop)
+        error = self.refuse("REF_CHANGED", tree.commit, str(self.project("a", 10.0)), branch="new")
+        self.assertEqual((error.get("expected"), error.get("actual")), (None, base), error)
+        self.assertEqual(tf.read_ref(self.ws, "new"), base)
 
     def test_node_ref_expect(self):
         root = self.commit(self.project("base"))["node_id"]
@@ -715,7 +750,6 @@ class CompareAndSwapTests(TreeCase):
 # --------------------------------------------------------------------------------------------- log, show, gc
 
 @requires_engine
-@requires_tree
 class ReadSideTests(TreeCase):
     def test_log_orders_children_before_parents(self):
         root = self.commit(self.project("base"))["node_id"]
@@ -776,7 +810,6 @@ class ReadSideTests(TreeCase):
 
 # --------------------------------------------------------------------------------------------- schemas and CLI
 
-@requires_tree
 class SchemaTests(unittest.TestCase):
     def test_schema_api(self):
         for name in tf.SCHEMA_NAMES:
@@ -814,9 +847,7 @@ class SchemaTests(unittest.TestCase):
 
     def test_published_snapshots(self):
         missing = [n for n in tf.SCHEMA_NAMES if not (tf.SCHEMA_SNAPSHOTS / f"{n}.schema.json").is_file()]
-        if missing:
-            self.skipTest(f"docs/design-tree/schemas/{{{','.join(missing)}}}.schema.json not written yet (the lead "
-                          "commits the snapshots)")
+        self.assertEqual(missing, [], "the published schema snapshots are committed (scripts/design_tree_fixture.py)")
         for name in tf.SCHEMA_NAMES:
             with self.subTest(name):
                 done = subprocess.run([sys.executable, *tf.KIT, "node", "schema", name], capture_output=True,
@@ -841,7 +872,6 @@ class SchemaTests(unittest.TestCase):
 
 
 @requires_engine
-@requires_tree
 class ConformanceTests(TreeCase):
     def test_written_documents_conform_to_the_schemas(self):
         project, _facts = tf.dmd_project(self.tmp / "src")
@@ -874,3 +904,86 @@ class ConformanceTests(TreeCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --------------------------------------------------------------------------------------------- review regressions
+
+@requires_engine
+class ReviewRegressionTests(TreeCase):
+    def _unreachable(self, name, radius):
+        """A node committed on a side branch that then moves away (unreachable), its files aged past the grace."""
+        base = self.commit(self.project("base"))["node_id"]
+        node = self.commit(self.project(name, radius), branch="side", parents=[base])["node_id"]
+        tree.set_ref("side", base, workspace=self.ws)
+        tf.age_store(self.ws)
+        return base, node
+
+    def test_checkout_refuses_a_node_gc_removed_before_head_moved(self):
+        from unittest import mock
+
+        from os_optics_kit.tree import api
+
+        _base, gone = self._unreachable("gone", 9.0)
+        head = tf.read_head(self.ws)
+        real = api._move_head
+
+        def gc_then_move(*args, **kwargs):
+            tree.gc(grace_s=0, workspace=self.ws)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(api, "_move_head", gc_then_move):
+            self.refuse("NODE_NOT_FOUND", tree.checkout, gone, self.tmp / "co" / "p.json")
+        self.assertEqual(tf.read_head(self.ws), head)
+        tf.check_consistent(self.ws)
+
+    def test_explicit_parent_collected_while_committing(self):
+        """An old unreachable explicit parent: a gc with the default grace keeps it (the new node is recent and names
+        it); a gc with grace 0 removes it, and the commit is refused instead of pointing a ref at a lost parent."""
+        from unittest import mock
+
+        from os_optics_kit.tree import store
+
+        _base, parent = self._unreachable("parent", 9.0)
+        real = store.crash_point
+
+        def collect(grace_s):
+            def hook(name):
+                if name == "after-publish-node":
+                    tree.gc(grace_s=grace_s, workspace=self.ws)
+                return real(name)
+            return hook
+
+        with mock.patch.object(store, "crash_point", collect(3600.0)):
+            kept = self.commit(self.project("child", 8.0), branch="kept", parents=[parent])
+        self.assertTrue(tf.node_path(self.ws, parent).is_file())
+        tf.check_node_blobs(self.ws, kept["node_id"])
+        tree.set_ref("kept", _base, workspace=self.ws)  # parent and child unreachable again
+        tf.age_store(self.ws)
+        with mock.patch.object(store, "crash_point", collect(0.0)):
+            self.refuse("NODE_NOT_FOUND", tree.commit, str(self.project("child2", 7.0)), branch="lost",
+                        parents=[parent])
+        self.assertIsNone(tf.read_ref(self.ws, "lost"))
+        tf.check_consistent(self.ws)
+
+    def test_metrics_file_bounds_is_an_object(self):
+        project = self.project("b", 10.0)
+        path = tf.metrics_file(self.tmp / "m.json", tf.project_facts(project)["hash"],
+                               [{"id": "spot", "value": 1.0, "unit": "mm", "bounds": [0, 0.03]}])
+        self.refuse("METRICS_INVALID", tree.commit, str(project), metrics=str(path))
+
+    def test_catalog_free_runs_compare_across_active_catalogs(self):
+        """Two catalog-free runs (catalog_version null) stay comparable when the active catalog release differs
+        between their commits: the run's own catalog identity counts."""
+        from unittest import mock
+
+        from os_optics_kit.tree import nodes
+
+        ids = []
+        for name, radius, active in (("a", 12.5, "2026-01-01.1"), ("b", 10.0, "2026-02-01.1")):
+            project = self.project(name, radius)
+            run = tf.run_project(project, self.tmp / f"run-{name}")
+            block = {"pinned_version": None, "active_version": active, "active_sha256": "0" * 64}
+            with mock.patch.object(nodes, "catalog_block", lambda _pinned, block=block: dict(block)):
+                ids.append(self.commit(project, run=str(run), branch=name, parents=[])["node_id"])
+        metrics = tree.diff(*ids, metrics_only=True, workspace=self.ws)["metrics"]
+        self.assertIs(metrics["comparable"], True, metrics)

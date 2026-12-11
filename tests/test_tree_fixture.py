@@ -20,20 +20,10 @@ import unittest
 from tests import tree_fixtures as tf
 from tests.workflow_fixtures import requires_engine
 
-try:
-    from os_optics_kit import tree
-    IMPORT_ERROR = None
-except ImportError as exc:  # the implementation lane has not landed yet
-    tree = None
-    IMPORT_ERROR = f"os_optics_kit.tree is not importable: {exc}"
+from os_optics_kit import tree
 
 FIXTURE = tf.ROOT / "docs" / "design-tree" / "fixture"
 INDEX = tf.ROOT / "docs" / "design-tree" / "fixture-index.json"
-MISSING = None if (FIXTURE / tf.STORE / "VERSION").is_file() and INDEX.is_file() else (
-    "the shared fixture docs/design-tree/fixture/.os-optics and docs/design-tree/fixture-index.json are not "
-    "generated yet (python scripts/design_tree_fixture.py --write)")
-requires_fixture = unittest.skipIf(MISSING is not None, MISSING or "")
-requires_tree = unittest.skipIf(IMPORT_ERROR is not None, IMPORT_ERROR or "")
 
 
 def schemas() -> dict:
@@ -56,7 +46,6 @@ def hex_strings(value):
             yield from hex_strings(item)
 
 
-@requires_fixture
 class FixtureFilesTests(unittest.TestCase):
     """Engine-free: what a consumer reads with nothing but a JSON parser."""
 
@@ -111,8 +100,7 @@ class FixtureFilesTests(unittest.TestCase):
 
     def test_documents_conform_to_the_published_schemas(self):
         found = schemas()
-        if any(v is None for v in found.values()):
-            self.skipTest("no schema snapshots and os_optics_kit.tree is not importable")
+        self.assertTrue(all(v is not None for v in found.values()), "the published schemas are committed")
         tf.assert_conforms(self, json.loads((FIXTURE / tf.STORE / "VERSION").read_bytes()), found["tree"], "VERSION")
         for node_id, document in self.nodes.items():
             tf.assert_conforms(self, document, found["node"], node_id)
@@ -180,9 +168,7 @@ class FixtureFilesTests(unittest.TestCase):
         self.assertFalse((FIXTURE / tf.STORE / "tmp" / "intent.json").exists())
 
 
-@requires_fixture
 @requires_engine
-@requires_tree
 class FixtureEngineTests(unittest.TestCase):
     def setUp(self):
         self._scratch = tf.Scratch()

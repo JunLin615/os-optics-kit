@@ -250,9 +250,7 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
             if not store.node_path(node_id).is_file():
                 store.publish(store.node_path(node_id), node_data, node_ok)
             for parent in parent_ids:
-                if not store.has_node(parent):
-                    raise wc.WorkflowError("NODE_NOT_FOUND", f"parent node {parent} is no longer in the design "
-                                           "tree", node_id=parent)
+                store.require_closure(parent, ancestors=False)  # NODE_NOT_FOUND when a concurrent gc removed it
             text = (message or "").strip().splitlines()
             seq = store.transaction(f"refs/heads/{target}", old, node_id, {
                 "type": "commit", "branch": target, "old": old, "new": node_id, "node_id": node_id,
@@ -281,6 +279,7 @@ def set_ref(branch: str, node: str, *, expect: str | None = None, workspace: Pat
             raise _changed(branch, expected, old)
         seq = None
         if old != node_id:
+            store.require_closure(node_id)  # a concurrent gc may have removed it since it was resolved
             seq = store.transaction(f"refs/heads/{branch}", old, node_id, {
                 "type": "ref", "branch": branch, "old": old, "new": node_id, "node_id": node_id})
     return _with_recovered({"status": "COMPLETED", "branch": branch, "old": old, "new": node_id, "node_id": node_id,
@@ -293,6 +292,7 @@ def _move_head(store: st.TreeStore, value: str, node_id: str, lock_wait_s: float
         old = store.read_head()
         if old == value:
             return None, recovered
+        store.require_closure(node_id)  # a concurrent gc may have removed it since it was resolved
         return store.transaction(st.HEAD_REF, old, value, {"type": "head", "old": old, "new": value,
                                                            "node_id": node_id}), recovered
 
@@ -417,8 +417,12 @@ def _metric_build(node: dict) -> Any:
 
 
 def _metric_catalog(node: dict) -> Any:
+    """The catalog release the metrics were computed with: a run's own ``catalog_version`` (null: no catalog), else
+    the metrics file's, else the node's pinned or active release."""
     identity = node["identity"]
     provenance = (identity.get("metrics") or {}).get("provenance") or {}
+    if provenance.get("source") == "run":
+        return provenance.get("catalog_version")
     catalog = identity.get("catalog") or {}
     return provenance.get("catalog_version") or catalog.get("pinned_version") or catalog.get("active_version")
 
@@ -505,6 +509,11 @@ def checkout(ref: str, out: PathLike, *, overwrite: bool = False, move_head: boo
         store.read_artifact(artifact)
         verified += artifact["sha256"] in evidence
     out = Path(out)
+    for path in written:
+        if path == out or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(out)):
+            raise wc.WorkflowError("ARGUMENTS_INVALID", f"--out {out.as_posix()} is the file name of the node's "
+                                   f"resource {path.name}, written beside the Project: choose another name",
+                                   out=out.as_posix(), resource=path.name)
     targets = {out: data, **written}
     for path, content in targets.items():
         if path.exists() and not overwrite:

@@ -26,14 +26,8 @@ import unittest
 from tests import tree_fixtures as tf
 from tests.workflow_fixtures import requires_engine
 
-try:
-    from os_optics_kit import tree
-    IMPORT_ERROR = None
-except ImportError as exc:  # the implementation lane has not landed yet
-    tree = None
-    IMPORT_ERROR = f"os_optics_kit.tree is not importable: {exc}"
+from os_optics_kit import tree
 
-requires_tree = unittest.skipIf(IMPORT_ERROR is not None, IMPORT_ERROR or "")
 
 WORKERS = 8
 COMMITS = int(os.environ.get("OS_OPTICS_KIT_TREE_STRESS_COMMITS", "300"))
@@ -126,7 +120,6 @@ def _script(directory: Path, name: str, text: str) -> Path:
 
 
 @requires_engine
-@requires_tree
 class StressTests(unittest.TestCase):
     def test_mixed_commits_and_ref_updates_with_concurrent_gc(self):
         started = time.monotonic()

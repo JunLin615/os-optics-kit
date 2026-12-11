@@ -20,17 +20,10 @@ from unittest import mock
 
 from tests import tree_fixtures as tf
 
-try:
-    from os_optics_kit import tree
-    from os_optics_kit.tree import store as tree_store
-    IMPORT_ERROR = None
-except ImportError as exc:  # the implementation lane has not landed yet
-    tree = tree_store = None
-    IMPORT_ERROR = f"os_optics_kit.tree is not importable: {exc}"
+from os_optics_kit import tree
+from os_optics_kit.tree import store as tree_store
 
 from os_optics_kit import workflow_common as wc
-
-requires_tree = unittest.skipIf(IMPORT_ERROR is not None, IMPORT_ERROR or "")
 
 
 def code_of(caught) -> str:
@@ -69,7 +62,6 @@ class StoreCase(unittest.TestCase):
 
 # --------------------------------------------------------------------------------------------- open / version
 
-@requires_tree
 class OpenTests(StoreCase):
     def test_public_surface(self):
         for name in ("commit", "checkout", "diff", "log", "show", "resolve", "set_ref", "gc", "verify", "read_events",
@@ -135,7 +127,6 @@ sys.stdin.readline()
 """
 
 
-@requires_tree
 class LockTests(StoreCase):
     def test_lock_unavailable(self):
         """A file system that cannot lock (ENOLCK) is refused at once with the stable code."""
@@ -200,7 +191,6 @@ def _publisher(workspace):
                             "store function")
 
 
-@requires_tree
 class PublishTests(StoreCase):
     def setUp(self):
         super().setUp()
@@ -265,7 +255,6 @@ class PublishTests(StoreCase):
 
 # --------------------------------------------------------------------------------------------- refs, HEAD, resolution
 
-@requires_tree
 class ResolveTests(StoreCase):
     def setUp(self):
         super().setUp()
@@ -378,7 +367,6 @@ class ResolveTests(StoreCase):
         self.assertIn(code_of(caught), {"REF_NOT_FOUND", "TREE_OBJECT_MISSING", "NODE_NOT_FOUND"})
 
 
-@requires_tree
 class BranchNameTests(StoreCase):
     INVALID = ["Main", "MAIN", "", "-x", ".x", "_x", "a/b", "a\\b", "a b", "a..b", "x.", "x.lock", "x.tmp", "head",
                "HEAD", "Head", "con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9", "con.txt", "nul.x.y",
@@ -403,7 +391,6 @@ class BranchNameTests(StoreCase):
 
 # --------------------------------------------------------------------------------------------- set_ref
 
-@requires_tree
 class SetRefTests(StoreCase):
     def setUp(self):
         super().setUp()
@@ -469,7 +456,6 @@ class SetRefTests(StoreCase):
 
 # --------------------------------------------------------------------------------------------- events
 
-@requires_tree
 class EventTests(StoreCase):
     def setUp(self):
         super().setUp()
@@ -549,7 +535,6 @@ class EventTests(StoreCase):
 
 # --------------------------------------------------------------------------------------------- recovery
 
-@requires_tree
 class RecoveryTests(StoreCase):
     """``tmp/intent.json`` left by an interrupted ref transaction, resolved by the next lock acquisition."""
 
@@ -631,7 +616,6 @@ class RecoveryTests(StoreCase):
 
 # --------------------------------------------------------------------------------------------- gc
 
-@requires_tree
 class GcTests(StoreCase):
     def setUp(self):
         super().setUp()
@@ -695,6 +679,20 @@ class GcTests(StoreCase):
         self.assertFalse(tf.node_path(self.ws, self.recent).exists())
         tf.check_consistent(self.ws)
 
+    def test_recent_unreachable_node_keeps_its_ancestors(self):
+        """A recent node nothing references yet (a commit about to set its ref) keeps its old unreachable parent and
+        the parent's data: gc must not leave it pointing at a removed parent."""
+        old_obj = self.syn.object("old-parent")
+        old_parent = self.syn.node("old-parent", project=old_obj)
+        tf.age(tf.node_path(self.ws, old_parent), 7200)
+        tf.age(tf.object_path(self.ws, old_obj["hash"]), 7200)
+        child = self.syn.node("new-child", [old_parent])
+        result = tree.gc(workspace=self.ws)
+        self.assertNotIn(old_parent, result["eligible"]["nodes"])
+        self.assertNotIn(old_obj["hash"], result["eligible"]["objects"])
+        for node in (old_parent, child):
+            tf.check_node_blobs(self.ws, node)
+
     def test_cli_grace_units(self):
         for text, seconds in (("90s", 90.0), ("30m", 1800.0), ("1h", 3600.0), ("2d", 172800.0), ("45", 45.0)):
             with self.subTest(text):
@@ -708,3 +706,48 @@ class GcTests(StoreCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --------------------------------------------------------------------------------------------- review regressions
+
+class ReviewRegressionTests(StoreCase):
+    def test_set_ref_refuses_a_node_gc_removed_after_it_was_resolved(self):
+        """``node ref`` resolves outside the lock; a gc that removes the node before the lock is taken must not leave
+        a ref to a missing node (NODE_NOT_FOUND, the ref unchanged)."""
+        from os_optics_kit.tree import api
+
+        tip = self.syn.node("tip")
+        tf.write_ref(self.ws, "main", tip)
+        stale = self.syn.node("stale")  # unreachable
+        tf.age_store(self.ws)
+        real = api._resolve
+
+        def resolve_then_gc(store, ref):
+            node_id = real(store, ref)
+            tree.gc(grace_s=0, workspace=self.ws)
+            return node_id
+
+        with mock.patch.object(api, "_resolve", resolve_then_gc):
+            self.refuse("NODE_NOT_FOUND", tree.set_ref, "side", stale, workspace=self.ws)
+        self.assertIsNone(tf.read_ref(self.ws, "side"))
+        tf.check_consistent(self.ws)
+
+    def test_an_intent_already_journaled_is_not_journaled_again(self):
+        a = self.syn.node("a")
+        b = self.syn.node("b")
+        tree.set_ref("main", a, workspace=self.ws)
+        tree.set_ref("main", b, workspace=self.ws)
+        first = self.events()[0]
+        # an intent left behind after its event was journaled, with later events after it
+        (self.syn.root / "tmp" / "intent.json").write_text(json.dumps(
+            {"seq": first["seq"], "ref": "refs/heads/side", "old": None, "new": a, "event": first}), encoding="utf-8")
+        tf.write_ref(self.ws, "side", a)
+        result = tree.set_ref("other", a, workspace=self.ws)
+        self.assertNotIn("recovered", result)
+        self.assertEqual([e["seq"] for e in self.events()], [1, 2, 3])
+        self.assertFalse((self.syn.root / "tmp" / "intent.json").exists())
+
+    def test_a_missing_head_is_restored_when_the_store_is_opened_for_writing(self):
+        (self.syn.root / "refs" / "HEAD").unlink()
+        tree_store.open_store(self.ws, create=True)
+        self.assertEqual(tf.read_head(self.ws), "ref: refs/heads/main\n")

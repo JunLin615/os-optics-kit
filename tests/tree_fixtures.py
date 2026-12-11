@@ -460,8 +460,9 @@ def metrics_file(path, project_hash, items, **extra) -> Path:
 
 # --------------------------------------------------------------------------------------------- engine blocking
 
-#: Runs ``os_optics_kit.cli.main(argv)`` in a child in which the named top-level packages cannot be imported (as in
-#: tests/test_cli.py): any attempt raises ModuleNotFoundError; importing one anyway fails the child.
+#: Runs ``os-optics-kit node ARGS`` (the ``node`` command's ``main``) in a child in which the named top-level packages
+#: cannot be imported (as tests/test_cli.py does for every command): any attempt raises ModuleNotFoundError; importing
+#: one anyway fails the child.
 BLOCKED_RUN = """import sys
 blocked = sys.argv[1].split(",")
 class Block:
@@ -469,7 +470,7 @@ class Block:
         if any(fullname == name or fullname.startswith(name + ".") for name in blocked):
             raise ModuleNotFoundError(f"No module named {fullname!r}", name=fullname)
 sys.meta_path.insert(0, Block())
-from os_optics_kit.cli import main
+from os_optics_kit.node_tool import main
 code = main(sys.argv[2:])
 leaked = [name for name in sys.modules if name.split(".")[0] in blocked]
 if leaked:
@@ -479,6 +480,8 @@ raise SystemExit(code)
 
 
 def run_blocked(blocked, *args, cwd=None):
+    """``BLOCKED_RUN`` of ``node ARGS`` (a leading ``"node"`` in ``args`` is the command name)."""
+    args = args[1:] if args and args[0] == "node" else args
     return subprocess.run([sys.executable, "-c", BLOCKED_RUN, ",".join(blocked), *[str(a) for a in args]],
                           capture_output=True, text=True, timeout=120, cwd=str(cwd or ROOT), env=child_env(),
                           stdin=subprocess.DEVNULL)

@@ -28,7 +28,7 @@ os-optics-kit node schema tree|node|event|artifact [--workspace DIR]
 
 The workspace is the directory that holds `.os-optics/`. `--workspace DIR` names it; without it, the nearest of the
 current directory and its parents that holds `.os-optics/VERSION` is used, else the current directory. Only
-`commit` creates a missing tree; every other command refuses with `TREE_NOT_FOUND`.
+`commit` creates a missing tree; every other command except `schema` refuses with `TREE_NOT_FOUND`.
 
 Every command prints one compact JSON document on stdout (`"status": "COMPLETED"`) and exits 0; a refusal prints
 `{"error": {"code", "message", ...}}` on stderr and exits 4. `node show --project` prints the Project itself and
@@ -61,7 +61,7 @@ A node (`os-optics-kit.tree.node`, version 1) has the members `schema`, `schema_
 `changes`: one RFC 6901 `pointer` and readable `path` per changed field), `metrics`, `engine` (`version`,
 `build_id`), `catalog` (`pinned_version`, `active_version`, `active_sha256`), `artifacts` and `resources`.
 `recorded` (time, host, process, kit version) is outside the hashed identity, so the same commit made twice, on
-any machine, gives the same `node_id`.
+any machine with the same Engine build and catalog, gives the same `node_id`.
 
 Branch names are lowercase so that two names never collide on a case-insensitive disk: `[a-z0-9][a-z0-9._-]*`, at
 most 63 characters, no `..`, not ending in `.`, `.lock` or `.tmp`, not a Windows device name (`con`, `nul`, `com1`,
@@ -136,7 +136,9 @@ tree. Its output names `node_id`, `project_hash`, `out`, `resources` and how man
 `node ref BRANCH NODE` creates or moves a branch; `--expect OLD` makes it a compare-and-swap (`--expect none`: the
 branch must not exist yet). `commit --expect-head ID` does the same for the branch a commit moves. When another
 process moved the branch in between, the command refuses with `REF_CHANGED` (`expected`, `actual`) and writes
-nothing; read the new head and decide again.
+nothing; read the new head and decide again. A commit without `--parent` expects the branch where it read it
+(absent included), so two processes that commit to one branch, or create the same new branch, never overwrite each
+other: one of them gets `REF_CHANGED`.
 
 ## Metrics and provenance
 
@@ -161,11 +163,13 @@ Engine input and result hashes, the Engine build and version, the catalog versio
 
 `metrics` is a list of items or an object keyed by `id`. Without `project_hash` the file is refused
 (`METRICS_INVALID`); with another Project's hash, `METRICS_STALE` (reason `PROJECT_CHANGED`). Units, bounds,
-`value_kind` and `value_basis` are kept as given; the file is archived with role `metrics`. `--run` and
+`value_kind` and `value_basis` are kept as given (`bounds` is an object or null); the file is archived with role `metrics`. `--run` and
 `--metrics` exclude each other; a commit with neither records `metrics: null`.
 
 `diff` marks the metrics `comparable` only when both nodes were evaluated with the same Engine build and the same
-catalog; otherwise `reasons` lists `ENGINE_BUILD_DIFFERS`, `CATALOG_DIFFERS` or `NO_METRICS`. Per item, `delta`
+catalog (a run's own `catalog_version`, null for a catalog-free run; a metrics file without `engine_build_id` or
+`catalog_version` counts as computed with the committing node's Engine and catalog); otherwise `reasons` lists
+`ENGINE_BUILD_DIFFERS`, `CATALOG_DIFFERS` or `NO_METRICS`. Per item, `delta`
 (`b - a`) is given only when the metrics are comparable, both values are `EXACT` and the units are equal.
 
 ## Artifacts
@@ -247,14 +251,14 @@ collection removed. Even `--grace 0` never leaves a ref to a missing file.
 | `TREE_LOCK_UNAVAILABLE` | the file system offers no byte locks |
 | `REF_CHANGED` | a compare-and-swap found another head (`branch`, `expected`, `actual`) |
 | `REF_NOT_FOUND`, `REF_AMBIGUOUS` | a reference names nothing, or several nodes (`candidates`) |
-| `NODE_NOT_FOUND` | a parent node is not in the tree |
+| `NODE_NOT_FOUND` | a node ID (a reference or a parent) is not in the tree, e.g. removed by `gc` meanwhile |
 | `HEAD_DETACHED` | `commit` without `--branch` while `HEAD` is a node ID |
 | `BRANCH_NAME_INVALID` | the branch name breaks the rule above |
 | `METRICS_STALE` | the run or metrics file is not of the committed Project |
 | `METRICS_INVALID`, `RUN_NOT_READABLE` | the metrics file or the run directory cannot be read |
 | `RESOURCE_MISSING`, `RESOURCE_HASH_MISMATCH`, `RESOURCE_UNSUPPORTED` | see Relative resources |
 | `ARTIFACT_ROLE_INVALID`, `INPUT_NOT_FOUND` | a bad role, a missing file |
-| `ARGUMENTS_INVALID` | `--run` with `--metrics`, or another invalid combination |
+| `ARGUMENTS_INVALID` | `--run` with `--metrics`, `checkout --out` named like a resource, or another invalid combination |
 | `OUTPUT_EXISTS` | `checkout --out` (or a resource beside it) exists with other bytes |
 
 An invalid Project is refused with the Engine's own code (`PROJECT_INVALID`, ...).

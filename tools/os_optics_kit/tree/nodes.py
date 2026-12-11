@@ -265,6 +265,8 @@ def file_metrics(project: LoadedProject, path: str | os.PathLike) -> tuple[dict,
         for key in ("metric", "unit", "value_kind", "status", "assessment"):
             if entry.get(key) is not None and not isinstance(entry[key], str):
                 raise invalid(f"metric {entry['id']!r}: {key} is a string or null")
+        if entry.get("bounds") is not None and not isinstance(entry["bounds"], dict):
+            raise invalid(f"metric {entry['id']!r}: bounds is an object (e.g. {{\"max\": 0.03}}) or null")
         if entry["id"] in seen:
             raise invalid(f"metric {entry['id']!r} is listed twice")
         seen.add(entry["id"])
