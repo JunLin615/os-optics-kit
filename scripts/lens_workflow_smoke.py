@@ -8,8 +8,9 @@ inspection of the chosen record (configurations, prescription, evidence, provena
 with its SHA-256, the engine baseline (project check, paraxial, evaluate), the field-points refusal, an editable
 working copy with its source record, `os-optics-kit edit --describe`, one brief target added and assessed by a run,
 and the reference-layout record with its facts. Uses the os-optics-lens, os-optics and os-optics-kit executables next
-to this Python, else on PATH; standard library only. Every command's output is kept in OUT_DIR/steps/ and listed in
-OUT_DIR/transcript.jsonl.
+to this Python, else on PATH, and the license metadata of the os-optics-lens distribution installed with this Python
+(its `License-Expression` and the PEP 639 license file `licenses/attributions.json`); standard library only.
+Every command's output is kept in OUT_DIR/steps/ and listed in OUT_DIR/transcript.jsonl.
 
 Two kinds of quoted facts:
 
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -35,12 +37,14 @@ import subprocess
 import sys
 import time
 
-CHOSEN = "retrofocus-35-f1"
+#: neutral record ids of os-optics-lens main (its records carry no source-encoded ids or aliases)
+CHOSEN = "lens-42d6d39d6c43"  # 35 mm f/1 full-frame retrofocus lens
 CHOSEN_SHA256 = "f8aac8295255fba6a150247ef5260e8b8372631fda1c5cb3c9fbc77efda4150c"
-REFERENCE = "patent-us20250258361a1-ex03"
-REFERENCE_SHA256 = "27b4733d42f8fbaf51b0bcaa0f5949ce4bca35f17e07f96d9a2cc57121609cc6"
-COMPARED = (CHOSEN, "zoom-28-70-f2-af-at-35", "nikon-fx-ai-nikkor-35mm-f1p4s",
-            "nikon-fx-nikon-35mm-f1p85-if-nikkor-z-35mm-f1p8-s")
+REFERENCE = "lens-713cf6863c44"  # 35.06 mm f/1.24 full-frame wide angle (US20250258361A1, Numerical Example 3)
+REFERENCE_SHA256 = "9aaa4eec99cd194c9bda06613274777e527ae1581a5dbec47f4bb743bb5e9c2e"
+COMPARED = (CHOSEN, "lens-a121a83626ae", "lens-6748f12b47ea", "lens-fe4a8c8dea8c")
+#: the PEP 639 license file of the os-optics-lens distribution that names each record's attribution and notices
+ATTRIBUTIONS = "licenses/attributions.json"
 #: the brief: a full-frame mirrorless 35 mm f/2 prime for the visible band
 BRIEF = {
     "title": "35 mm f/2 full-frame mirrorless prime, visible",
@@ -111,7 +115,10 @@ STABLE = {
     "chosen.written_sha256": CHOSEN_SHA256,
     "chosen.file_sha256": CHOSEN_SHA256,
     "chosen.configurations": [None],
-    "chosen.provenance_license": "MIT",
+    "chosen.provenance_type": "self_built",
+    "chosen.provenance_reference": "OpenSci",
+    "chosen.license_notices": ["LICENSE"],
+    "lens.license_expression": "MIT",
     "baseline.project_check": "ACCEPTED",
     "baseline.paraxial_efl_mm": Near(35.0027, 1e-3),
     "baseline.evaluate_execution": "COMPLETED",
@@ -122,6 +129,8 @@ STABLE = {
     "targets.focus_d_value_mm": AtMost(0.05),
     "reference.revision": 2,
     "reference.publication": "US20250258361A1",
+    "reference.original_reference": {"type": "patent", "reference": "US20250258361A1",
+                                     "locator": "Numerical Example 3"},
     "reference.native_project_sha256": REFERENCE_SHA256,
     "reference.members": ["L1", "L2", "L3", "L4", "L5", "STOP", "L6", "L7", "L8", "L9", "L10", "L11", "L12"],
     "reference.effective_focal_length_mm": Near(35.0635, 1e-3),
@@ -131,23 +140,22 @@ STABLE = {
     "reference.total_track_mm": Near(125.7864, 1e-3),
     "reference.sampling_wavelengths_nm": [587.72],
 }
-#: facts that depend on the whole collection (snapshot d641fe50020a2391): a change is reported as drift only
+#: facts that depend on the whole collection (snapshot 5bbbd918fdb9d13b): a change is reported as drift only
 VOLATILE = {
-    "lens_snapshot.id": "d641fe50020a2391",
-    "lens_snapshot.records": 2804,
+    "lens_snapshot.id": "5bbbd918fdb9d13b",
+    "lens_snapshot.records": 2803,
     "image_circle_records": 2,
-    "specification.total": {"evaluated": 944, "MATCH": 0, "UNCONFIRMED": 33, "DOES_NOT_MATCH": 911},
-    "starting_point.total": {"evaluated": 944, "MATCH": 1, "UNCONFIRMED": 11, "DOES_NOT_MATCH": 0,
-                             "hard_shortfall": 932},
-    "starting_point.listed": [CHOSEN, "zoom-28-70-f2-af-at-35", "nikon-fx-ai-nikkor-35mm-f1p4s",
-                              "nikon-fx-w-nikkor-3p5cm-f1p8", "nikon-fx-nikon-35mm-f1p85-if-nikkor-z-35mm-f1p8-s",
-                              "nikon-fx-nikon-36mm-f1p86"],
+    "specification.total": {"evaluated": 944, "MATCH": 0, "UNCONFIRMED": 29, "DOES_NOT_MATCH": 915},
+    "starting_point.total": {"evaluated": 944, "MATCH": 5, "UNCONFIRMED": 3, "DOES_NOT_MATCH": 0,
+                             "hard_shortfall": 936},
+    "starting_point.listed": [CHOSEN, "lens-6748f12b47ea", "lens-0b7386b81511", "lens-fe4a8c8dea8c",
+                              "lens-2e4e1d1cfd18", "lens-a121a83626ae"],
     "starting_point.chosen_position": 1,
     "starting_point.chosen_outcome": "MATCH",
     "compare.first_order.effective_focal_length_mm": {
         "comparable": False, "missing": [], "values": [35.0, 35.0, 35.0, 35.41]},
     "compare.aperture.entrance_pupil_f_number": {
-        "comparable": True, "missing": [2, 3], "values": [0.96, 1.95, None, None]},
+        "comparable": False, "missing": [], "values": [0.96, 1.95, 1.4, 1.85]},
     "compare.first_order.final_powered_vertex_to_sensor_mm": {
         "comparable": False, "missing": [1], "values": [18.77, None, 37.27, 19.57]},
     "compare.first_order.total_track_mm": {
@@ -254,6 +262,25 @@ def _candidate_ids(document: dict) -> list[str]:
     return [c.get("record_id") for c in document.get("result", {}).get("candidates", [])]
 
 
+def lens_license(record_id: str) -> dict:
+    """The os-optics-lens distribution's license metadata for ``record_id``: ``{expression, notices, attribution,
+    redistribution}`` (``None`` for what the installed distribution does not state)."""
+    try:
+        distribution = importlib.metadata.distribution("os-optics-lens")
+    except importlib.metadata.PackageNotFoundError:
+        return {"expression": None, "notices": None, "attribution": None, "redistribution": None}
+    entry = {}
+    if ATTRIBUTIONS in (distribution.metadata.get_all("License-File") or []):
+        try:
+            attributions = json.loads(distribution.read_text(f"licenses/{ATTRIBUTIONS}") or "{}")
+        except ValueError:
+            attributions = {}
+        found = attributions.get(record_id) if isinstance(attributions, dict) else None
+        entry = found if isinstance(found, dict) else {}
+    return {"expression": distribution.metadata.get("License-Expression"), "notices": entry.get("notice_paths"),
+            "attribution": entry.get("attribution"), "redistribution": entry.get("redistribution")}
+
+
 def _field_value(document: dict, fact: str):
     """``(value, conditions)`` of one fact of ``inspect --fields``; ``(None, {})`` when the record lacks it."""
     field = document.get("result", {}).get("fields", {}).get(fact) or {}
@@ -335,16 +362,19 @@ def run_example(out: Path, executables: dict[str, str]) -> tuple[dict, list[dict
     evidence = r.run("inspect-evidence", ["os-optics-lens", "inspect", CHOSEN, "--evidence", "all"])
     provenance = r.run("inspect-provenance", ["os-optics-lens", "inspect", CHOSEN, "--provenance"])
     source = provenance.get("result", {}).get("provenance", {})
-    r.check(source.get("source") and source.get("license"), "provenance: source and license")
-    license_ = source.get("license")
+    r.check(source.get("type") and source.get("reference"), "provenance: type and reference")
+    license_ = lens_license(CHOSEN)
+    r.check(license_["notices"], "license: the record's notices in the os-optics-lens distribution")
     summary["chosen"] = {"revision": record.get("result", {}).get("revision"), "configurations": len(configurations),
                          "optical_models": len(models),
                          "evidence_refs": len(evidence.get("result", {}).get("evidence", {}).get("refs", [])),
-                         "provenance_source": source.get("source")}
+                         "provenance": {key: source.get(key) for key in ("type", "reference", "locator")},
+                         "license": license_}
     observed.update({
         "chosen.revision": summary["chosen"]["revision"], "chosen.native_project_sha256": native.get("sha256"),
         "chosen.configurations": [c.get("configuration_id") if isinstance(c, dict) else c for c in configurations],
-        "chosen.provenance_license": license_.get("spdx") if isinstance(license_, dict) else license_})
+        "chosen.provenance_type": source.get("type"), "chosen.provenance_reference": source.get("reference"),
+        "chosen.license_notices": license_["notices"], "lens.license_expression": license_["expression"]})
 
     # 4. native Project hand-off and its SHA-256
     project_file = f"{CHOSEN}.project.json"
@@ -381,12 +411,14 @@ def run_example(out: Path, executables: dict[str, str]) -> tuple[dict, list[dict
                      "baseline.targets_declared": requirements.get("declared"),
                      "baseline.field_points_error": summary["baseline"]["field_points_error"]})
 
-    # 6. editable working copy with its source record
-    shutil.copyfile(out / project_file, out / "work.json")
+    # 6. editable working copy with its source record (without the hand-off file the edit steps fail by name)
+    if r.check(on_disk, "project: the hand-off file exists", path=project_file):
+        shutil.copyfile(out / project_file, out / "work.json")
     _write_json(out / "work.source.json", {
         "record_id": CHOSEN, "revision": record.get("result", {}).get("revision"),
         "native_project_sha256": native.get("sha256"), "lens_snapshot": snapshot.get("id"),
-        "lens_version": versions["os-optics-lens"], "provenance": source, "brief": "brief.json"})
+        "lens_version": versions["os-optics-lens"], "provenance": source, "license": license_,
+        "brief": "brief.json"})
     describe = r.run("edit-describe", ["os-optics-kit", "edit", "work.json", "--describe"])
     ids = [o.get("id") for o in describe.get("objects", [])]
     r.check(describe.get("status") == "DESCRIBED", "edit --describe DESCRIBED", status=describe.get("status"))
@@ -410,7 +442,7 @@ def run_example(out: Path, executables: dict[str, str]) -> tuple[dict, list[dict
     members = [m for m in reference.get("result", {}).get("prescription", {}).get("optical_models", [])
                if m.get("kind") == "COMPOUND"]
     ref_source = r.run("reference-provenance", ["os-optics-lens", "inspect", REFERENCE, "--provenance"])
-    publication = ref_source.get("result", {}).get("provenance", {}).get("original_publication", {})
+    publication = ref_source.get("result", {}).get("provenance", {})
     ref_facts = r.run("reference-fields", ["os-optics-lens", "inspect", REFERENCE, "--fields",
                                            ",".join(REFERENCE_FIELDS)])
     facts = {fact: _field_value(ref_facts, fact) for fact in REFERENCE_FIELDS}
@@ -418,10 +450,11 @@ def run_example(out: Path, executables: dict[str, str]) -> tuple[dict, list[dict
                             "native_project_sha256": ref_facts.get("result", {}).get("native_project", {}).get(
                                 "sha256"),
                             "members": [m.get("member_id") for m in members[0].get("members", [])] if members else [],
-                            "publication": publication.get("id"),
+                            "publication": publication.get("reference"),
+                            "original_reference": reference.get("result", {}).get("original_reference"),
                             "facts": {fact: value for fact, (value, _) in facts.items()}}
     observed.update({f"reference.{key}": summary["reference"][key]
-                     for key in ("revision", "native_project_sha256", "members", "publication")})
+                     for key in ("revision", "native_project_sha256", "members", "publication", "original_reference")})
     observed.update({f"reference.{fact.split('.', 1)[1]}": value for fact, (value, _) in facts.items()})
     observed["reference.sampling_wavelengths_nm"] = rounded(observed["reference.sampling_wavelengths_nm"])
     observed["reference.vertex_to_sensor_includes_cover_glass"] = \

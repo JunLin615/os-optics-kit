@@ -1,7 +1,7 @@
 ---
 name: lens-starting-point
 description: Turn a lens brief into an os-optics-lens query with units, hard constraints, targets and preferences; compare and inspect candidates; retrieve a native Project, check it with os-optics and hand an editable copy with its source record to the kit; or study a reference layout.
-version: 0.1.0
+version: 0.1.1
 command: none
 requires: os-optics-lens; os-optics>=0.16,<0.17
 kind: workflow
@@ -45,7 +45,7 @@ kind: workflow
 os-optics-lens fields --filter design_type=camera_lens --fact image_format.image_circle_diameter_mm
 os-optics-lens search --request brief-start.json
 os-optics-lens compare A B C --fields first_order.effective_focal_length_mm,aperture.entrance_pupil_f_number
-os-optics-lens inspect ID --provenance
+os-optics-lens inspect ID
 os-optics-lens project ID --out P.json
 os-optics project check P.json
 os-optics-kit edit WORK.json --describe
@@ -61,9 +61,9 @@ The same steps on the real collection, with ids and outputs: `workflows/lens-sta
   conditions (wavelength, cover glass, convention): compare only `comparable: true` rows.
 - Engine targets read beams at planes. Focal length, f-number, image circle and back focus are not target metrics:
   take them from `os-optics project paraxial`, the record's facts or `tools/field-points.md`, and say which.
-- Keep each record's attribution and license (`inspect ID --provenance`) with anything derived from it.
+- Keep each record's citation and license notices with anything derived from it.
 
 ## Version
 
-0.1.0 (os-optics-kit 0.6.0): first version, verified with os-optics 0.15.0 and the source of
-os-optics-lens 0.2.0.
+0.1.1: os-optics-lens `main` neutral record ids, citations and license files.
+0.1.0 (os-optics-kit 0.6.0): first version.
