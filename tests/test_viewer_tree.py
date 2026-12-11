@@ -30,6 +30,7 @@ from os_optics_kit.live.channel import file_identity
 from os_optics_kit.viewer import LocalViewerServer, ViewerSession, resolve_target
 from os_optics_kit.viewer import tree_source as ts
 from os_optics_kit.viewer.snapshot import TargetSpec
+from os_optics_kit.viewer.watcher import ViewerState
 from tests.test_live_viewer import _Case
 from tests.test_viewer import _http_get_bytes, _http_get_status_json, _SSEClient
 from tests.tree_fixtures import ROTATE_ENV, Synthetic, canonical_digest
@@ -95,7 +96,22 @@ def _malformed_identities(good: str) -> dict[str, dict]:
         "project-list": {**base, "project": ["b" * 64]},
         "message-number": {**base, "edit": {"message": 5, "changes": []}},
         "parents-string": {**base, "parents": good},
+        # roles reach a response header: CR/LF, non-ASCII or none at all is refused like any other broken field
+        "role-crlf": {**base, "artifacts": [{**art, "role": "viewer_scene_json\r\nSet-Cookie: x=1"}]},
+        "role-non-ascii": {**base, "artifacts": [{**art, "role": "sc\u00e8ne"}]},
+        "role-missing": {**base, "artifacts": [{k: v for k, v in art.items() if k != "role"}]},
     }
+
+
+def _closed(sub: queue.Queue) -> bool | None:
+    """True when the stream got its end (``None``), else None (nothing or only state events)."""
+    while True:
+        try:
+            item = sub.get_nowait()
+        except queue.Empty:
+            return None
+        if item is None:
+            return True
 
 
 def _drain(sub: queue.Queue) -> list[dict]:
@@ -156,6 +172,19 @@ class TreeReadTests(unittest.TestCase):
         self.assertEqual(ts.decode(body, gzip=False), body)
         self.assertTrue(ts.gzip_encoded({"ext": "gz", "name": "scene.json.gz"}))
         self.assertFalse(ts.gzip_encoded({"ext": "json", "name": "scene.json"}))
+        # a multi-member file (members concatenated) decodes to its members in order, as gzip.decompress does,
+        # within the same limit for all members together; a truncated second member is corrupt
+        tail = gzip.compress(b"tail")
+        self.assertEqual(ts.decode(packed + tail, gzip=True), gzip.decompress(packed + tail))
+        self.assertEqual(ts.decode(packed + tail + packed, gzip=True), body + b"tail" + body)
+        with mock.patch.object(ts, "_CHUNK", 7):
+            self.assertEqual(ts.decode(tail + packed, gzip=True), b"tail" + body)
+        for data, limit, code in ((packed + packed, len(body) + 10, "ARTIFACT_TOO_LARGE"),
+                                  (packed + tail[:-3], 10 ** 6, "ARTIFACT_CORRUPT"),
+                                  (packed + tail + b"\x1f", 10 ** 6, "ARTIFACT_CORRUPT")):
+            with self.assertRaises(ts.TreeSourceError) as caught:
+                ts.decode(data, gzip=True, limit=limit)
+            self.assertEqual(caught.exception.code, code)
         bomb = gzip.compress(b"\0" * (4 * 1024 * 1024))  # a few KB that inflate to 4 MiB
         for data, limit, code in ((bomb, 1024 * 1024, "ARTIFACT_TOO_LARGE"), (packed[:-12], 10 ** 6, "ARTIFACT_CORRUPT"),
                                   (packed + b"junk", 10 ** 6, "ARTIFACT_CORRUPT"), (b"not gzip", 10 ** 6,
@@ -384,6 +413,96 @@ class TreeReadTests(unittest.TestCase):
             self.assertEqual(pages, [([ids[0], ids[1]], True, 0, 2), ([ids[2], ids[3]], True, 2, 0),
                                      ([ids[4]], False, 3, 0)])
             self.assertEqual(len(source.nodes(limit=1)["nodes"]), 1)
+
+    def test_a_commit_during_the_full_reload_is_sequenced(self):
+        """A commit that lands while the source reads the store from scratch: the seq is the last event read, so the
+        next poll reads that commit and the node gets its seq (never past it, leaving the node unsequenced)."""
+        with TempDir() as tmp:
+            syn = Synthetic(tmp)
+            ids = syn.chain(3)
+            store = st.open_store(tmp)
+            _commit_event(store, ids[0], None)
+            source = ts.TreeSource(tmp, poll_interval=60)
+            self.addCleanup(source.close)
+            sub: queue.Queue = queue.Queue()
+            source.subscribe(sub)
+            real_read = source.read_journal
+            landed: list[str] = []
+
+            def read_then_commit(after_seq: int):
+                found = real_read(after_seq)
+                if after_seq == 0 and not landed:  # the full reload's read: a commit lands right after it
+                    landed.append(ids[1])
+                    _commit_event(store, ids[1], ids[0])
+                return found
+
+            with mock.patch.object(source, "read_journal", read_then_commit), \
+                    mock.patch.object(source.store, "last_seq", side_effect=AssertionError("seq from the events read")):
+                source._reload()
+            self.assertEqual(landed, [ids[1]])
+            self.assertEqual(source.tree_seq, 1)  # not 2: that event was not read
+            source.poll_once()
+            (event,) = _drain(sub)
+            self.assertEqual((event["kind"], event["from_seq"], event["tree_seq"]), ("events", 1, 2))
+            listed = {n["node_id"]: n["seq"] for n in source.nodes()["nodes"]}
+            self.assertEqual(listed, {ids[0]: 1, ids[1]: 2})
+            self.assertEqual([n["node_id"] for n in source.nodes(after_seq=1)["nodes"]], [ids[1]])
+
+    def test_views_an_open_page_follows_are_never_evicted(self):
+        """``node_views`` is a soft limit: only views no SSE stream follows are evicted (least recently used first),
+        so more open ``/audit?node=`` pages than the limit keep their streams and a detail fetch evicts none of
+        them; once a page closes, its view may go."""
+        with TempDir() as tmp:
+            syn = Synthetic(tmp)
+            ids = syn.chain(5)
+            tree.set_ref("main", ids[-1], workspace=tmp)
+            source = ts.TreeSource(tmp, poll_interval=60, node_views=2)
+            self.addCleanup(source.close)
+
+            def resolve(node_id, node, key, candidates):
+                return ts.NodeView(node_id, "preview", ViewerState(), key=key, label="test", candidates=candidates)
+
+            with mock.patch.object(source, "_resolve", resolve):
+                views, subs = [], []
+                for node_id in ids[:3]:  # three pages open, one after another, limit two
+                    views.append(source.view(node_id))
+                    subs.append(views[-1].state.subscribe())
+                for _round in range(3):  # detail fetches of every node: no view a page follows is ever closed
+                    for node_id in ids:
+                        source.view(node_id)
+                self.assertFalse(any(view.closed for view in views))
+                self.assertTrue(all(_closed(sub) is None for sub in subs))
+                self.assertTrue(all(source.find_view(node_id) is view for node_id, view in zip(ids, views)))
+                self.assertEqual(len(source._views), 4)  # the three followed and the one fetched last
+                self.assertIsNone(source.find_view(ids[3]))  # an unfollowed view still goes
+                for view, sub in zip(views, subs):
+                    view.state.unsubscribe(sub)
+                source.view(ids[3])  # nobody follows them now: back to the limit, least recently used first
+                self.assertEqual(set(source._views), {ids[3], ids[4]})
+                self.assertTrue(all(view.closed for view in views))
+
+    def test_artifact_index_follows_the_node_ids(self):
+        """The artifact index is rebuilt when the set of nodes changes, even at the same node count."""
+        with TempDir() as tmp:
+            syn = Synthetic(tmp)
+            (root,) = syn.chain(1)
+            first = syn.artifact(b"first", name="first.txt")
+            second = syn.artifact(b"second", name="second.txt")
+            one = syn.node("one", [root], artifacts=[first])
+            tree.set_ref("main", one, workspace=tmp)
+            source = ts.TreeSource(tmp, poll_interval=60)
+            self.addCleanup(source.close)
+            self.assertEqual(source.artifact(first["sha256"])[0], b"first")
+            with self.assertRaises(ts.TreeSourceError):
+                source.artifact(second["sha256"])
+            # the same count of nodes, another set: node one replaced by node two
+            (Path(tmp) / ".os-optics" / "nodes" / f"{one}.json").unlink()
+            two = syn.node("two", [root], artifacts=[second])
+            self.assertEqual(len(st.open_store(tmp).node_ids()), 2)
+            self.assertEqual(source.artifact(second["sha256"])[0], b"second")
+            with self.assertRaises(ts.TreeSourceError):
+                source.artifact(first["sha256"])
+            self.assertNotEqual(one, two)
 
     def test_malformed_nodes_are_refused_before_any_path_is_built(self):
         """Nodes whose identity passes the digest check but breaks the fields read here: TREE_OBJECT_CORRUPT (422),
@@ -711,6 +830,18 @@ class TreeViewerTests(unittest.TestCase):
                 self.assertEqual((status, headers["content-type"], headers["x-tree-artifact-role"]),
                                  (200, "application/gzip", "viewer_snapshot_json"))
                 self.assertEqual(hashlib.sha256(raw).hexdigest(), ref["sha256"])
+                # a role outside the store's rule (should one ever get past the node checks) is never a header
+                real_artifact = server.tree_source.artifact
+                for role in ("x\r\nSet-Cookie: injected=1", "sc\u00e8ne", None):
+                    def crafted(sha256, role=role):
+                        data, found = real_artifact(sha256)
+                        return data, {**found, "role": role}
+                    with mock.patch.object(server.tree_source, "artifact", crafted):
+                        status, raw, headers = _http_get_bytes(f"{url}api/tree/artifact/{ref['sha256']}")
+                    self.assertEqual(status, 200, repr(role))
+                    self.assertNotIn("x-tree-artifact-role", headers, repr(role))
+                    self.assertNotIn("set-cookie", headers, repr(role))
+                    self.assertEqual(hashlib.sha256(raw).hexdigest(), ref["sha256"])
                 # GET/HEAD only
                 for method in ("POST", "PUT", "DELETE", "PATCH"):
                     conn = http.client.HTTPConnection(server.host, server.port, timeout=10)

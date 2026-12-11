@@ -320,7 +320,8 @@ os-optics-kit view designs/lens.json --live --tree          # the command center
   parents, with branch and HEAD badges, the score and the commit message. Clicking a node (or Enter) selects it; the
   selection is kept for the tab. The panel under the tree says how the node would be shown and links the linked live
   attempts; **Inspect ↗** (and the ↗ of every row, and the ◆ beside an attempt that names a node in the version tree)
-  opens `/audit?node=<id>`.
+  opens `/audit?node=<id>`. The command center's 3D stage does not yet draw the selected tree node; **Inspect ↗**
+  opens the node itself in `/audit?node=<id>`.
 - **`/audit?node=<id>`** is the classic page for that node: its scene, rays, ledger and targets, pinned to the node.
 - **Read only.** Selecting a node, old or new, never writes the store and never moves a branch or `HEAD`; a preview
   is built in a private temporary folder. Every endpoint is GET/HEAD only.
@@ -356,7 +357,8 @@ the sources tried and why they did not hold in `tree.render.tried`):
 
 Unknown nodes and branches are `404` (`NODE_NOT_FOUND`, `BRANCH_NOT_FOUND`), a bad query `400`. A stored node
 whose fields cannot be used as the design-tree contract states them (a hash that is not 64 hex digits, an artifact
-extension outside `[a-z0-9]{1,16}`, a field of the wrong type) is `422` (`TREE_OBJECT_CORRUPT`) and left out of
+extension outside `[a-z0-9]{1,16}`, an artifact role outside the store's rule `[a-z][a-z0-9_.-]{0,63}`, a field of
+the wrong type) is `422` (`TREE_OBJECT_CORRUPT`) and left out of
 `nodes`; no path is ever built from such a value. Store files that are not regular files are never read
 (`ARTIFACT_UNREADABLE`).
 

@@ -69,7 +69,7 @@ MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
 MAX_DECODED_BYTES = 128 * 1024 * 1024
 #: Largest run-directory file hashed to match a run (manifest.json, project.json).
 MAX_RUN_FILE_BYTES = 32 * 1024 * 1024
-#: Node views kept open (least recently used closed first).
+#: Node views kept open: a soft limit (least recently used closed first, never one an open page follows).
 NODE_VIEWS = 4
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 1000
@@ -111,7 +111,7 @@ def _optional(value: Any, kind: type | tuple[type, ...]) -> bool:
 def node_shape_problem(node: Any) -> str | None:
     """The first field of a node document that this source cannot use as the #137 contract states it (None when
     every field read here holds): hex hashes before any path is built from them, artifact extensions, list and object
-    types. Extra fields are allowed."""
+    types, artifact roles (the store's role rule: they reach a response header). Extra fields are allowed."""
     identity = node.get("identity") if isinstance(node, dict) else None
     if not isinstance(identity, dict):
         return "identity"
@@ -135,7 +135,7 @@ def node_shape_problem(node: Any) -> str | None:
         return "identity.artifacts"
     for ref in artifacts or ():
         if not (isinstance(ref, dict) and valid_node_id(ref.get("sha256")) and isinstance(ref.get("ext"), str)
-                and _EXT.fullmatch(ref["ext"]) and _optional(ref.get("role"), str) and _optional(ref.get("name"), str)
+                and _EXT.fullmatch(ref["ext"]) and st.role_valid(ref.get("role")) and _optional(ref.get("name"), str)
                 and _size_ok(ref.get("size"))):
             return "identity.artifacts"
     resources = identity.get("resources")
@@ -215,31 +215,36 @@ def gzip_encoded(ref: dict) -> bool:
 
 
 def decode(data: bytes, *, gzip: bool, limit: int = MAX_DECODED_BYTES) -> bytes:
-    """``data`` itself, or gunzipped with at most ``limit`` output bytes (``ARTIFACT_TOO_LARGE``) and checked
-    (``ARTIFACT_CORRUPT`` for a truncated or invalid stream)."""
+    """``data`` itself, or gunzipped with at most ``limit`` output bytes in all (``ARTIFACT_TOO_LARGE``) and checked
+    (``ARTIFACT_CORRUPT`` for a truncated or invalid stream). A multi-member gzip file (members concatenated, as
+    ``gzip`` and ``cat`` make them) decodes to its members' bytes in order, as ``gzip.decompress`` does."""
     if not gzip:
         return data
-    inflater = zlib.decompressobj(wbits=31)
     out = []
     total = 0
     pending = data
     try:
-        # until the stream ends: output may still be pending after every input byte was consumed, so a call without
-        # input that yields nothing (no progress) is what marks a truncated stream
-        while not inflater.eof:
-            chunk = inflater.decompress(pending, _CHUNK)
-            total += len(chunk)
-            if total > limit:
-                raise TreeSourceError("ARTIFACT_TOO_LARGE", f"the decompressed artifact exceeds {limit} bytes", 413,
-                                      limit=limit)
-            out.append(chunk)
-            if not chunk and not pending:
+        while True:  # one member per pass; what follows a member's end is the next member
+            inflater = zlib.decompressobj(wbits=31)
+            # until the member ends: output may still be pending after every input byte was consumed, so a call
+            # without input that yields nothing (no progress) is what marks a truncated stream
+            while not inflater.eof:
+                chunk = inflater.decompress(pending, _CHUNK)
+                total += len(chunk)
+                if total > limit:
+                    raise TreeSourceError("ARTIFACT_TOO_LARGE", f"the decompressed artifact exceeds {limit} bytes",
+                                          413, limit=limit)
+                out.append(chunk)
+                if not chunk and not pending:
+                    break
+                pending = inflater.unconsumed_tail
+            if not inflater.eof:
+                raise TreeSourceError("ARTIFACT_CORRUPT", "the gzip stream is truncated", 422)
+            pending = inflater.unused_data
+            if not pending:
                 break
-            pending = inflater.unconsumed_tail
-        if not inflater.eof:
-            raise TreeSourceError("ARTIFACT_CORRUPT", "the gzip stream is truncated", 422)
-        if inflater.unused_data:
-            raise TreeSourceError("ARTIFACT_CORRUPT", "the gzip stream has trailing data", 422)
+            if not pending.startswith(b"\x1f\x8b"):
+                raise TreeSourceError("ARTIFACT_CORRUPT", "the gzip stream has trailing data", 422)
     except zlib.error as exc:
         raise TreeSourceError("ARTIFACT_CORRUPT", f"not a valid gzip stream: {exc}", 422) from None
     return b"".join(out)
@@ -330,6 +335,10 @@ class NodeView:
                           "run_dir": self.run_dir.as_posix() if self.run_dir is not None else None,
                           "tried": self.tried})
 
+    def in_use(self) -> bool:
+        """Whether an open page (an ``/audit?node=`` SSE stream) follows this view: never evicted while it does."""
+        return not self.closed and self.state.subscriber_count() > 0
+
     def stale(self) -> bool:
         """A run view whose run directory changed since it was matched."""
         if self.source != "run" or self.run_dir is None:
@@ -381,7 +390,7 @@ class TreeSource:
         self._reachable: dict[str, list[str]] = {}  # node_id -> branches whose history holds it (HEAD as "HEAD")
         self._problems: list[str] = []
         self._artifacts: dict[str, dict] = {}
-        self._artifact_nodes = -1
+        self._artifact_nodes: frozenset[str] | None = None  # the node ids the artifact index was built from
         self._temp_root = Path(tempfile.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -487,9 +496,27 @@ class TreeSource:
         return list(seen), problems
 
     def _reload(self, events: list[dict] | None = None, last: int | None = None) -> None:
-        """Read refs, HEAD and reachability; the journal's first-commit seqs from scratch, or (``events`` read
-        after the known seq, ``last`` the journal's last seq) updated with those events."""
+        """The journal's first-commit seqs from scratch, or (``events`` read after the known seq, ``last`` the journal's
+        last seq) updated with those events; then refs, HEAD and reachability.
+
+        The events are read first and the seq is the highest one actually read, so a commit that lands during the
+        reload is either in both (events and refs) or only in the refs, never counted in the seq without its event:
+        the next poll then reads that event and records the node's seq."""
         problems: list[str] = []
+        if events is not None and last is not None:
+            with self._lock:
+                first = dict(self._first)
+            seq = last
+        else:
+            first = {}
+            try:
+                events, seqs = self.read_journal(0)
+                seq = seqs[-1] if seqs else 0
+            except wc.WorkflowError as exc:
+                events, seq = [], 0
+                problems.append(f"{exc.code}: events")
+        for event in events:
+            self._note_event(first, event)
         try:
             refs = self.store.branches()
         except wc.WorkflowError as exc:
@@ -506,20 +533,6 @@ class TreeSource:
             problems += found
             for member in members:
                 reachable.setdefault(member, []).append(name)
-        if events is not None and last is not None:
-            with self._lock:
-                first = dict(self._first)
-            seq = last
-        else:
-            first = {}
-            try:
-                events = self.store.read_events(0)
-                seq = self.store.last_seq()
-            except wc.WorkflowError as exc:
-                events, seq = [], 0
-                problems.append(f"{exc.code}: events")
-        for event in events:
-            self._note_event(first, event)
         with self._lock:
             self._refs = refs
             self._head = {"branch": branch, "node_id": head_node,
@@ -805,8 +818,14 @@ class TreeSource:
                     if old is not None:
                         evicted.append(old)
                     self._views[node_id] = built
+                    # a soft limit: only views no open page follows are evicted (least recently used first), never the
+                    # one just built; evicting a followed view would close its stream, whose reconnect would rebuild
+                    # it and evict another, a loop with more pages open than the limit
                     while len(self._views) > self.node_views:
-                        lru = min(self._views, key=lambda k: self._views[k].used)
+                        idle = [k for k, v in self._views.items() if k != node_id and not v.in_use()]
+                        if not idle:
+                            break
+                        lru = min(idle, key=lambda k: self._views[k].used)
                         evicted.append(self._views.pop(lru))
             for item in evicted:
                 item.close()
@@ -1047,12 +1066,12 @@ class TreeSource:
         return json_safe(envelope)
 
     def _artifact_index(self) -> dict[str, dict]:
-        ids = self.store.node_ids()
+        ids = frozenset(self.store.node_ids())  # node files are content-addressed: the same ids, the same index
         with self._lock:
-            if len(ids) == self._artifact_nodes:
+            if ids == self._artifact_nodes:
                 return self._artifacts
         index: dict[str, dict] = {}
-        for node_id in ids:
+        for node_id in sorted(ids):
             try:
                 identity = self._node(node_id)["identity"]
             except wc.WorkflowError:
@@ -1066,7 +1085,7 @@ class TreeSource:
                                                      "size": ref.get("size"), "ext": st.artifact_ext(ref["path"]),
                                                      "name": ref["path"]})
         with self._lock:
-            self._artifacts, self._artifact_nodes = index, len(ids)
+            self._artifacts, self._artifact_nodes = index, ids
         return index
 
     def artifact(self, sha256: str) -> tuple[bytes, dict]:

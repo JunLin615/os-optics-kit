@@ -205,7 +205,7 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 os-optics-kit view designs/lens.json --live --tree          # 带设计树的指挥中心
 ```
 
-- **在指挥中心里**，TREE 按钮打开设计树：从任一分支可达的全部节点，子节点排在父节点之下，带分支与 HEAD 标记、评分和提交说明。点击节点（或按 Enter）即选中它；选中状态在该标签页内保留。树下方的面板说明该节点将如何展示，并链接到与之关联的实况尝试；**Inspect ↗**（以及每一行的 ↗，和版本树中指向节点的尝试旁的 ◆）会打开 `/audit?node=<id>`。
+- **在指挥中心里**，TREE 按钮打开设计树：从任一分支可达的全部节点，子节点排在父节点之下，带分支与 HEAD 标记、评分和提交说明。点击节点（或按 Enter）即选中它；选中状态在该标签页内保留。树下方的面板说明该节点将如何展示，并链接到与之关联的实况尝试；**Inspect ↗**（以及每一行的 ↗，和版本树中指向节点的尝试旁的 ◆）会打开 `/audit?node=<id>`。指挥中心的 3D 舞台目前还不会绘制选中的设计树节点；**Inspect ↗** 会在 `/audit?node=<id>` 中打开该节点本身。
 - **`/audit?node=<id>`** 是该节点的经典页面：场景、光线、功率账本与指标评估，均固定在该节点上。
 - **只读。** 选择任何节点（无论新旧）都不会写入存储，也不会移动任何分支或 `HEAD`；预览在私有临时文件夹中构建。所有端点只接受 GET/HEAD。
 
@@ -226,7 +226,7 @@ os-optics-kit view designs/lens.json --live --tree          # 带设计树的指
 | `GET /api/tree/node/<id>/events` | 节点的事件流（也可用 `/api/events?node=<id>`） |
 | `GET /api/tree/artifact/<sha256>` | 已存节点所记的附件（或资源文件），经大小与哈希校验 |
 
-未知节点与分支返回 `404`（`NODE_NOT_FOUND`、`BRANCH_NOT_FOUND`），错误的查询参数返回 `400`。已存节点中若有字段不符合设计树契约（哈希不是 64 位十六进制、附件扩展名不符合 `[a-z0-9]{1,16}`、字段类型错误），返回 `422`（`TREE_OBJECT_CORRUPT`），并从 `nodes` 中略去；查看器绝不会用这样的值拼接路径。不是普通文件的存储文件一律不读取（`ARTIFACT_UNREADABLE`）。
+未知节点与分支返回 `404`（`NODE_NOT_FOUND`、`BRANCH_NOT_FOUND`），错误的查询参数返回 `400`。已存节点中若有字段不符合设计树契约（哈希不是 64 位十六进制、附件扩展名不符合 `[a-z0-9]{1,16}`、附件角色不符合存储的规则 `[a-z][a-z0-9_.-]{0,63}`、字段类型错误），返回 `422`（`TREE_OBJECT_CORRUPT`），并从 `nodes` 中略去；查看器绝不会用这样的值拼接路径。不是普通文件的存储文件一律不读取（`ARTIFACT_UNREADABLE`）。
 
 **实时更新。** 页面自身的事件流（`/api/events`）在 `state` 与 `live` 之外还携带 `tree` 事件。第一个是 `{"kind": "hello", "tree_seq"}`。日志每新增一段，就发送 `{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}`：持有 `from_seq` 的客户端应用它，并用 `/api/tree/nodes?after_seq=from_seq` 读取新节点。`{"kind": "resync", "reason", "tree_seq"}`，以及与客户端所持序号不同的任何 `from_seq`，都表示客户端应重新读取 `/api/tree/state` 与全部节点分页；每次重新连接时也一样。原因包括：`rotation`（日志轮转了一个分段）、`gap`（读到的序号不恰好是 `from_seq + 1` 到 `tree_seq`；查看器不认识的事件类型也计入）、`refs`（引用或 `HEAD` 的移动使本段中没有任何提交新增的节点重新可达，按 `after_seq` 翻页会漏掉它们），这三种紧跟在该段的 `events` 之后发送；以及单独发送的 `reset`（日志回退，例如工作区被恢复）和 `unreadable`（日志无法读取）。`/api/live/state` 在 `tree` 下给出设计树的状态，若尝试的记录写明了节点，其中的尝试也会给出 `node_id`。
 

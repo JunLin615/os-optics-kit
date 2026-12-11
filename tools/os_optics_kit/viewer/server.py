@@ -498,6 +498,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
     def _handle_tree(self, path: str, query: str, *, head: bool) -> bool:
         """Design-tree routes (``--tree``); False leaves the request to the live and classic routes. Read-only:
         nothing here writes the store or moves a ref."""
+        from ..tree.store import role_valid
         from .tree_source import TreeSourceError
 
         tree = self.server.tree_source
@@ -543,9 +544,12 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 media = ("application/json; charset=utf-8" if ext == "json" else "application/gzip" if ext == "gz"
                          else "text/plain; charset=utf-8" if ext in ("txt", "md") else "application/octet-stream")
                 disposition = "inline" if ext == "json" else "attachment"
-                self._send_bytes(HTTPStatus.OK, data, media, head=head, extra_headers=(
-                    ("Content-Disposition", disposition), ("X-Tree-Artifact-Sha256", parts[1]),
-                    ("X-Tree-Artifact-Role", str(ref.get("role")))))
+                headers = [("Content-Disposition", disposition), ("X-Tree-Artifact-Sha256", parts[1])]
+                role = ref.get("role")
+                # the store's role rule (every node read checks it too): never CR/LF or non-ASCII in a header
+                if isinstance(role, str) and role_valid(role):
+                    headers.append(("X-Tree-Artifact-Role", role))
+                self._send_bytes(HTTPStatus.OK, data, media, head=head, extra_headers=tuple(headers))
             else:
                 self._send_not_found("NOT_FOUND", f"not found: {path[:200]}", head=head)
         except TreeSourceError as exc:
