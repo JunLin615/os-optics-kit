@@ -10,11 +10,11 @@ os-optics-lens inspect ID                              # configurations, fact_ke
 os-optics-lens inspect ID --prescription summary       # members in order, positions, surfaces per member, materials
 os-optics-lens inspect ID --prescription full --max-output-bytes 262144   # radii, aspheric coefficients, media
 os-optics-lens inspect ID --fields first_order.effective_focal_length_mm,first_order.total_track_mm
-os-optics-lens inspect ID --provenance                 # source, publication, attribution, license
+os-optics-lens inspect ID --provenance                 # deliberate citation lookup: type, reference, locator
 ```
 
 A member with three surfaces is a cemented doublet; a surface with `aspheric_coefficients` is aspheric; an
-`APERTURE_STOP` member marks a stop. A record may have two (`retrofocus-35-f1`: `STOP`, `MOUNT`): name the system
+`APERTURE_STOP` member marks a stop. A record may have two (`lens-42d6d39d6c43`: `STOP`, `MOUNT`): name the system
 stop by member id; members before it are the front group, after it the rear group. Facts the record does not state
 stay unknown; the Project's own planes are not record facts.
 
@@ -24,8 +24,8 @@ Fill one per reference and keep it with the work (Markdown or JSON with the same
 
 | Row | Value |
 |---|---|
-| Record | id, revision, title, collection, lens snapshot id |
-| Source | `provenance.source`, publication id and example, attribution, license |
+| Record | id, revision, title, lens snapshot id |
+| Source | `original_reference` (publication, locator); attribution, notices (os-optics-lens license files) |
 | Native Project | `native_project.sha256`, engine version it was made with |
 | Configurations | ids used (`null`: the Project as written) |
 | Structure | front group, stop, rear group; cemented and aspheric members; materials |
@@ -38,9 +38,9 @@ Fill one per reference and keep it with the work (Markdown or JSON with the same
 Filled for the worked example (`workflows/lens-starting-point/example.md`):
 
 ```json
-{"record": "patent-us20250258361a1-ex03", "revision": 2, "collection": "sigma-ff", "snapshot": "d641fe50020a2391",
- "source": "Sigma US20250258361A1, Numerical Example 3; native Project and record MIT",
- "native_project_sha256": "27b4733d42f8fbaf51b0bcaa0f5949ce4bca35f17e07f96d9a2cc57121609cc6",
+{"record": "lens-713cf6863c44", "revision": 2, "snapshot": "5bbbd918fdb9d13b",
+ "source": "Sigma US20250258361A1, Numerical Example 3; native Project and record metadata MIT",
+ "native_project_sha256": "9aaa4eec99cd194c9bda06613274777e527ae1581a5dbec47f4bb743bb5e9c2e",
  "configurations": [null],
  "structure": "L1-L5, STOP, L6-L12; cemented L5, L7, L11; aspheric L3, L6, L9, L12",
  "facts": [["first_order.effective_focal_length_mm", 35.0635, "mm", "ENGINE_COMPUTED", "587.72 nm, infinite object"],

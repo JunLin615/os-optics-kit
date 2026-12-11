@@ -188,7 +188,7 @@
       "name": "lens-starting-point",
       "kind": "workflow",
       "description": "Turn a lens brief into an os-optics-lens query with units, hard constraints, targets and preferences; compare and inspect candidates; retrieve a native Project, check it with os-optics and hand an editable copy with its source record to the kit; or study a reference layout.",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "command": "none",
       "requires": "os-optics-lens; os-optics>=0.16,<0.17",
       "path": "workflows/lens-starting-point.md",
@@ -198,8 +198,8 @@
         "workflows/lens-starting-point/reference-layout.md",
         "workflows/lens-starting-point/start-design.md"
       ],
-      "tokens": 893,
-      "sha256": "0a2f9b5765480f1204cfcdda46e014e736192e941a341e997c250e2bb162ccfb"
+      "tokens": 885,
+      "sha256": "68524372a4c062b3b4483121ff90d948b5a84ea841209b43de0274915d6b3fce"
     },
     {
       "name": "live",
@@ -681,8 +681,8 @@
     },
     {
       "path": "workflows/lens-starting-point.md",
-      "sha256": "0a2f9b5765480f1204cfcdda46e014e736192e941a341e997c250e2bb162ccfb",
-      "tokens": 893
+      "sha256": "68524372a4c062b3b4483121ff90d948b5a84ea841209b43de0274915d6b3fce",
+      "tokens": 885
     },
     {
       "path": "workflows/lens-starting-point/brief.md",
@@ -691,18 +691,18 @@
     },
     {
       "path": "workflows/lens-starting-point/example.md",
-      "sha256": "0dba68e924d31035f7910658f8e9ccc8d4866be034db406a5be7e262ecf09742",
-      "tokens": 899
+      "sha256": "4a862cdc23a69c783b0da6a530e79b34af55f855a19fb08acd3a2868cb159f40",
+      "tokens": 897
     },
     {
       "path": "workflows/lens-starting-point/reference-layout.md",
-      "sha256": "a4e140eba07e76428a15079c12745c008013ee0ad9b761a6d1b1509eeec466ac",
+      "sha256": "7498247b39ec7f1b9ce0788ea2b6dbad6aab0d59a2aedd914e06490a11a4ea5d",
       "tokens": 899
     },
     {
       "path": "workflows/lens-starting-point/start-design.md",
-      "sha256": "3269e27f7e0f95d7ec95307383bcf8775c0687c98096d7880a39ca7d8155c6f2",
-      "tokens": 730
+      "sha256": "398cacea84f061be98935831423e706f69920a198eceee116d5cf62d8aea4c92",
+      "tokens": 810
     },
     {
       "path": "workflows/run-case.md",

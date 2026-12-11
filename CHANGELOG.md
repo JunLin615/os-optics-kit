@@ -24,6 +24,10 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- The lens-starting-point worked example and its smoke (`scripts/lens_workflow_smoke.py`, the Development mains
+  job) named os-optics-lens records by source-encoded ids such as `retrofocus-35-f1`, which os-optics-lens `main`
+  retired without aliases; they now use its neutral ids (the same designs, e.g. `lens-42d6d39d6c43`), its
+  `--provenance` fields and the per-record notices in its `licenses/attributions.json` license file (skill 0.1.1).
 - The interop cases' requirement files (`interop-diffraction`, `interop-metasurface`, `interop-optimization`,
   `interop-quantum`) asked for `os-optics>=0.16,<0.17` together with `os-optics-kit>=0.6,<0.7`, which no install
   satisfies (Kit 0.6 requires os-optics 0.15); they now ask for `os-optics-kit>=0.7,<0.8`. The guides name the

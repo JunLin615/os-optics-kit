@@ -478,6 +478,7 @@
     ],
     "workflows/lens-starting-point.md": [
       "0a2f9b5765480f1204cfcdda46e014e736192e941a341e997c250e2bb162ccfb",
+      "68524372a4c062b3b4483121ff90d948b5a84ea841209b43de0274915d6b3fce",
       "75162f782fa4d14de83664cacbb36cb3d796e0830ab1bbc28d9d67cb1c13422f",
       "8c4674cbc2c4fb84f9225eaa4798dcf20d35bd54b7807964802648094fb6bde9"
     ],
@@ -485,13 +486,18 @@
       "65121b0c768c3c359e93c0bf818d9b6329d454bae954d0e0cf387ffd73f73e60"
     ],
     "workflows/lens-starting-point/example.md": [
-      "0dba68e924d31035f7910658f8e9ccc8d4866be034db406a5be7e262ecf09742"
+      "0dba68e924d31035f7910658f8e9ccc8d4866be034db406a5be7e262ecf09742",
+      "4a862cdc23a69c783b0da6a530e79b34af55f855a19fb08acd3a2868cb159f40",
+      "919ec6684a2ed8168d2b2bba8b488cf979c0f066aaffd62396ce1d1254e723e0"
     ],
     "workflows/lens-starting-point/reference-layout.md": [
-      "a4e140eba07e76428a15079c12745c008013ee0ad9b761a6d1b1509eeec466ac"
+      "7498247b39ec7f1b9ce0788ea2b6dbad6aab0d59a2aedd914e06490a11a4ea5d",
+      "a4e140eba07e76428a15079c12745c008013ee0ad9b761a6d1b1509eeec466ac",
+      "ba4ab38e7c1e1beab70453bf15f6073a87dc83d20434cdb2f55061fb8bedcbfb"
     ],
     "workflows/lens-starting-point/start-design.md": [
-      "3269e27f7e0f95d7ec95307383bcf8775c0687c98096d7880a39ca7d8155c6f2"
+      "3269e27f7e0f95d7ec95307383bcf8775c0687c98096d7880a39ca7d8155c6f2",
+      "398cacea84f061be98935831423e706f69920a198eceee116d5cf62d8aea4c92"
     ],
     "workflows/run-case.md": [
       "67b0ec3d1da5bf30f58a2738e001aa1a5fd14364e60cdb419e9442b91d5122ba",
