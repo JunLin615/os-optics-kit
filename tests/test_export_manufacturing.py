@@ -433,10 +433,12 @@ class ManufacturingTableTests(unittest.TestCase):
         self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "SPEC_PART_UNKNOWN"))
         self.assertFalse(out.exists())
 
-    def check_glass_withheld(self, document: dict, name: str, withheld: dict[str, list[str]]) -> None:
+    def check_glass_withheld(self, document: dict, name: str, withheld: dict[str, list[str]],
+                             constant: bool = False) -> None:
         """Export ``document`` with the CLI: the glass numbers of ``withheld`` (element -> ``nd``/``vd``) are null and
-        missing in the JSON, empty in the CSV, missing in the Markdown and explained in the loss log by the glass's band
-        and the lines outside it; every other glass number is the in-band golden table's."""
+        missing in the JSON, empty in the CSV, missing in the Markdown and explained in the loss log, by the glass's
+        band and the lines outside it or (``constant``) by its constant index; every other glass number is the surface
+        table's, and the golden table's for a glass of the in-band microscope objective."""
         from os_optics.prescription import extract_surface_table
 
         project = self.temp / f"{name}.json"
@@ -447,6 +449,7 @@ class ManufacturingTableTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in out.iterdir()), OUTPUTS)
         model, log, rows = _read(out)
         markdown = (out / "manufacturing.md").read_text(encoding="utf-8")
+        sections = {block.split("\n", 1)[0]: block for block in markdown.split("\n## ")[1:]}
         golden = {e["element_id"]: e["material"] for e in
                   json.loads((GOLDEN / "manufacturing.json").read_text(encoding="utf-8"))["elements"]}
         table, _ = extract_surface_table(document)
@@ -456,6 +459,7 @@ class ManufacturingTableTests(unittest.TestCase):
         for element, row in zip(model["elements"], rows):
             eid, material = element["element_id"], element["material"]
             record = materials[material["material_id"]]
+            position = list(materials).index(material["material_id"])
             band = record["definition"]["valid_band_nm"]
             for symbol in ("nd", "vd"):
                 with self.subTest(element=eid, field=symbol):
@@ -465,20 +469,30 @@ class ManufacturingTableTests(unittest.TestCase):
                                          {"value": None, "unit": None, "iso10110": None, "source": None})
                         self.assertIn(path, element["missing"])
                         self.assertEqual(row[symbol], "")
-                        self.assertIn(f"| {path} | missing |  |  |  |", markdown)
+                        self.assertIn(f"| {path} | missing |  |  |  |", sections[eid])
                         detail = details[(eid, path)]
-                        self.assertIn(f"{band['min_nm']}-{band['max_nm']} nm (vacuum)", detail)
-                        needed = ("d",) if symbol == "nd" else ("d", "F", "C")
-                        low, high = Decimal(band["min_nm"]), Decimal(band["max_nm"])
-                        for line in needed:  # the lines outside the band are named with their vacuum wavelength
-                            named = f"{line} ({lines[line].quantize(Decimal('0.0001'))} nm in vacuum"
-                            self.assertEqual(named in detail, not low <= lines[line] <= high, (line, detail))
-                        if record[symbol] is not None:  # the table extrapolated a value: withheld, and said so
+                        if constant:
+                            self.assertEqual(record["dispersion_kind"], "CONSTANT_INDEX")
+                            self.assertIn("has a constant index (CONSTANT_INDEX), with no dispersion of its own",
+                                          detail)
+                        else:
+                            self.assertIn(f"{band['min_nm']}-{band['max_nm']} nm (vacuum)", detail)
+                            needed = ("d",) if symbol == "nd" else ("d", "F", "C")
+                            low, high = Decimal(band["min_nm"]), Decimal(band["max_nm"])
+                            for line in needed:  # the lines outside the band are named with their vacuum wavelength
+                                named = f"{line} ({lines[line].quantize(Decimal('0.0001'))} nm in vacuum"
+                                self.assertEqual(named in detail, not low <= lines[line] <= high, (line, detail))
+                        if record[symbol] is not None:  # the table states a value: withheld, and said so
                             self.assertIn("is not written", detail)
                     else:
-                        self.assertEqual(material[symbol], golden[eid][symbol])
+                        self.assertEqual(material[symbol], {"value": record[symbol], "unit": None, "iso10110": None,
+                                                            "source": f"surface_table:materials[{position}].{symbol}"})
+                        self.assertIsNotNone(record[symbol])
+                        if golden[eid]["material_id"] == material["material_id"]:
+                            self.assertEqual(material[symbol], golden[eid][symbol])
                         self.assertNotIn(path, element["missing"])
-                        self.assertEqual(row[symbol], golden[eid][symbol]["value"])
+                        self.assertNotIn(f"| {path} | missing |", sections[eid])
+                        self.assertEqual(row[symbol], record[symbol])
                         self.assertNotIn((eid, path), details)
             self.assertEqual(row["missing_fields"], str(len(element["missing"])))
             summary = next(line for line in markdown.splitlines() if line.startswith(f"| {eid} |"))
@@ -507,6 +521,20 @@ class ManufacturingTableTests(unittest.TestCase):
         document["system_aperture"] = {"kind": "FLOAT_BY_STOP", "stop_surface_id": "L3/S2",
                                        "object_conjugate": "FINITE", "primary_wavelength_nm": 546.07}
         self.check_glass_withheld(document, "band-560", {"L1": ["nd", "vd"], "L3": ["nd", "vd"]})
+
+    def test_a_constant_index_glass_has_no_v_d(self):
+        """A .zmx whose glass names no catalog holds is imported with constant indices (the file's n_d): such a glass
+        has no dispersion of its own, so its V_d is not written (the table's value, relative to air, differs between the
+        F and C lines only by the air's dispersion); its n_d is the table's."""
+        text = (PRESCRIPTIONS / "5000548a.zmx").read_bytes().decode("utf-16")
+        renamed = text.replace("GLAS LAC7 ", "GLAS NOCAT7 ").replace("GLAS CAF2 ", "GLAS NOCAF2 ")
+        self.assertEqual(renamed.count("GLAS NOCAT7 ") + renamed.count("GLAS NOCAF2 "), 4)
+        source = self.temp / "constant.zmx"
+        source.write_bytes(renamed.encode("utf-16"))
+        document = json.loads(_import(source, PRESCRIPTIONS / "microscope-glasses.json",
+                                      self.temp / "constant-import.json").read_text(encoding="utf-8"))
+        self.assertEqual({m["dispersion"]["kind"] for m in document["model_materials"]}, {"CONSTANT_INDEX"})
+        self.check_glass_withheld(document, "constant", {e: ["vd"] for e in FIXTURES["5000548a"][3]}, constant=True)
 
     def test_golden_files(self):
         """The bytes of manufacturing.json, .csv and .md: deterministic, LF line ends, the same on every platform."""
@@ -565,7 +593,7 @@ class GlassLineTests(unittest.TestCase):
     def test_the_detail_names_only_what_the_table_shows(self):
         held = em._glass_detail("L1", "vd", self.record(vd=None))
         self.assertEqual(held, "the surface table states no V_d for the glass GLASS of L1; its declared band "
-                         "450-700 nm (vacuum) holds the d, F, C lines")
+                         "450-700 nm (vacuum) holds the d, F and C lines")
         unstated = em._glass_detail("L1", "vd", self.record("450", "620", vd=None))
         self.assertIn("does not hold the C (656.4507 nm in vacuum, 656.2725 nm in standard air) line", unstated)
         self.assertIn("the surface table states no value", unstated)
@@ -575,6 +603,31 @@ class GlassLineTests(unittest.TestCase):
                       withheld)
         self.assertIn("is not written", withheld)
         self.assertIn("declares no validity band", em._glass_detail("L1", "nd", self.record(None)))
+        for value in ("NaN", "Infinity"):  # not a band: nothing to check against
+            self.assertIsNone(em._glass_number(self.record(value, "700"), "nd"))
+        # a line printed inside the band beside it would contradict the detail: more decimals, never a contradiction
+        low = _vacuum_lines()["F"].quantize(Decimal("0.00001")) + Decimal("0.00001")  # just above F: F is outside
+        edge = em._glass_detail("L1", "vd", self.record(str(low), "700"))
+        printed = Decimal(edge.split("the F (", 1)[1].split(" nm in vacuum", 1)[0])
+        self.assertLess(printed, low, edge)
+
+    def test_a_constant_index_has_no_v_d(self):
+        record = {**self.record(), "dispersion_kind": "CONSTANT_INDEX", "vd": "-129186.31479374"}
+        self.assertEqual((em._glass_number(record, "nd"), em._glass_number(record, "vd")), ("1.5", None))
+        self.assertEqual(em._glass_detail("L1", "vd", record), "the glass GLASS of L1 has a constant index "
+                         "(CONSTANT_INDEX), with no dispersion of its own: V_d is not defined; the surface table's "
+                         "value is not written")
+
+    def test_an_engine_without_the_standard_lines_says_so(self):
+        from os_optics.prescription import surface_table
+
+        em.standard_lines.cache_clear()
+        self.addCleanup(em.standard_lines.cache_clear)
+        with patch.object(surface_table, "C_LINE_AIR_NM", None):
+            delattr(surface_table, "C_LINE_AIR_NM")
+            with self.assertRaises(em.wc.WorkflowError) as raised:
+                em.standard_lines()
+        self.assertEqual(raised.exception.code, "ENGINE_FEATURE_UNAVAILABLE")
 
 
 if __name__ == "__main__":

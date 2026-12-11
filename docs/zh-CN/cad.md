@@ -267,13 +267,12 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
 os-optics-kit export manufacturing design.json --out table --spec spec.json --requirements requirements.json
 ```
 
-它写出 `manufacturing.json`、`manufacturing.csv` 和 `manufacturing.md`：每个玻璃元件一行，包含 Engine 面表的数值
-（半径、中心厚度、通光与机械直径、玻璃、n_d、V_d）、零件的边缘厚度和矢高，以及规格文件中的公差和 ISO 10110 代码。
-每个字段都注明来源；没有任何输入给出的字段在 `loss-log.json` 中记为 `SPEC_FIELD_MISSING`。只有当玻璃声明的有效波段
-（真空波长）包含 d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波段外推得到的数值不写出，其损失日志条目
-写明该波段和不在其中的谱线。折返或偏心的系统只写出
-损失日志并以退出码 1 结束。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它。不写出 XLSX 和 PDF；
-CSV 可以用电子表格程序打开。
+它写出 `manufacturing.json`、`manufacturing.csv` 和 `manufacturing.md`：每个玻璃元件一行，包含 Engine 面表的数值（半径、
+中心厚度、通光与机械直径、玻璃、n_d、V_d）、零件的边缘厚度和矢高，以及规格文件中的公差和 ISO 10110 代码。每个字段都注
+明来源；没有任何输入给出的字段在 `loss-log.json` 中记为 `SPEC_FIELD_MISSING`。只有当玻璃声明的有效波段（真空波长）包含
+d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波段外推得到的数值不写出，其损失日志条目写明该波段和不在其中的
+谱线。常数折射率玻璃（没有任何目录给出名称的导入玻璃）没有 V_d。折返或偏心的系统只写出损失日志并以退出码 1 结束。各行
+以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它。不写出 XLSX 和 PDF；CSV 可以用电子表格程序打开。
 
 ## 与光学处方核对
 

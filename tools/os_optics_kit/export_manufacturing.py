@@ -12,7 +12,8 @@ n_d and V_d are written only where the glass's declared validity band (``valid_b
 the lines they are defined on: the d line for n_d; the d, F and C lines for V_d. The lines are the surface table's own
 standard air lines in vacuum, by the Engine's air model. A value the table states for a glass whose band does not hold
 them is an extrapolation of its index law: it is not written, and the field is missing with the band and the lines
-outside it in the loss log.
+outside it in the loss log. A glass with a constant index (``CONSTANT_INDEX``) has no dispersion of its own, so no V_d:
+the table's value, relative to air, differs between the F and C lines only by the air's dispersion and is not written.
 
 Elements are the glass elements of the table, in sequence: a component's instance id (``L1``), or ``L2:G1``, ``L2:G2``
 for the glass gaps of a cemented component. The Engine has no stable element uid yet, so an edit that renumbers the
@@ -58,7 +59,8 @@ LIMITATIONS = (
     "Sags are measured from the surface vertex along +Z (the direction light travels); a surface whose mechanical "
     "edge lies inside the part outline is held flat beyond it.",
     "n_d is written only where the glass's declared validity band (vacuum wavelengths) holds the d line, and V_d only "
-    "where it holds the d, F and C lines; a value the surface table extrapolates beyond the band is not written.",
+    "where it holds the d, F and C lines; a value the surface table extrapolates beyond the band is not written. A "
+    "constant-index glass has no V_d.",
     "Tolerance and sensitivity study results are not joined to the fields in this version.",
     "XLSX and PDF are not written in this version: manufacturing.csv opens in a spreadsheet program.",
 )
@@ -82,6 +84,9 @@ def _extractor():
 #: The standard lines each glass number is defined on (the surface table's names): n_d the d line, V_d the d, F and C.
 LINES_NEEDED = {"nd": ("d",), "vd": ("d", "F", "C")}
 SYMBOLS = {"nd": "n_d", "vd": "V_d"}
+#: The dispersion kind of a constant index: no dispersion of its own, so no V_d (the Engine's .zmx writer refuses it
+#: too).
+CONSTANT_INDEX = "CONSTANT_INDEX"
 
 
 @functools.lru_cache(maxsize=1)
@@ -110,10 +115,10 @@ def _band(record: dict) -> tuple[str, str] | None:
     band: Any = (record.get("definition") or {}).get("valid_band_nm")
     try:
         low, high = str(band["min_nm"]), str(band["max_nm"])
-        Decimal(low), Decimal(high)
+        finite = Decimal(low).is_finite() and Decimal(high).is_finite()
     except (TypeError, KeyError, ArithmeticError):
         return None
-    return low, high
+    return (low, high) if finite else None
 
 
 def lines_outside(record: dict, symbol: str) -> list[tuple[str, Decimal, Decimal]] | None:
@@ -130,13 +135,23 @@ def _glass_number(record: dict, symbol: str) -> str | None:
     """The table's n_d or V_d of the glass when its declared band holds every line the number is defined on, else
     ``None`` (an extrapolation of the index law is no catalogue number)."""
     value = record[symbol]
-    if value is None:
+    if value is None or (symbol == "vd" and record.get("dispersion_kind") == CONSTANT_INDEX):
         return None
     return value if lines_outside(record, symbol) == [] else None
 
 
-def _nm(value: Decimal) -> str:
-    return format(value.quantize(Decimal("0.0001")), "f")
+def _nm(value: Decimal, band: tuple[str, str]) -> str:
+    """A line's vacuum wavelength to 4 decimals, or to as many more as keep it outside ``band`` as printed."""
+    low, high = Decimal(band[0]), Decimal(band[1])
+    for places in (4, 6, 9, 12, 20, 34):
+        text = format(value.quantize(Decimal(1).scaleb(-places)), "f")
+        if not low <= Decimal(text) <= high:
+            return text
+    return format(value, "f")
+
+
+def _and(names: tuple[str, ...] | list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _glass_detail(element_id: str, symbol: str, record: dict) -> str:
@@ -144,7 +159,10 @@ def _glass_detail(element_id: str, symbol: str, record: dict) -> str:
     and whether the table's value was withheld. No cause the table does not show is named."""
     name = SYMBOLS[symbol]
     glass = f"the glass {record['material_id']} of {element_id}"
-    needed = ", ".join(LINES_NEEDED[symbol])
+    needed = _and(LINES_NEEDED[symbol])
+    if symbol == "vd" and record.get("dispersion_kind") == CONSTANT_INDEX:
+        return (f"{glass} has a constant index ({CONSTANT_INDEX}), with no dispersion of its own: V_d is not defined"
+                + ("; the surface table's value is not written" if record[symbol] is not None else ""))
     band = _band(record)
     outside = lines_outside(record, symbol)
     if band is None or outside is None:
@@ -154,7 +172,8 @@ def _glass_detail(element_id: str, symbol: str, record: dict) -> str:
     if not outside:
         return f"the surface table states no {name} for {glass}; its declared band {span} holds the {needed} line" + (
             "s" if len(LINES_NEEDED[symbol]) > 1 else "")
-    lines = ", ".join(f"{line} ({_nm(vacuum)} nm in vacuum, {air} nm in standard air)" for line, air, vacuum in outside)
+    lines = _and([f"{line} ({_nm(vacuum, band)} nm in vacuum, {air} nm in standard air)"
+                  for line, air, vacuum in outside])
     withheld = record[symbol] is not None
     return (f"{glass} declares the validity band {span}, which does not hold the {lines} line"
             f"{'s' if len(outside) > 1 else ''} that {name} is defined on"
@@ -752,8 +771,9 @@ def add_parser(commands: Any) -> None:
         description="Write one row per glass element of PROJECT's coaxial optics: the Engine's surface table (radii, "
         "thicknesses, diameters, glass, n_d, V_d) joined with the kit's part facts (edge thickness, sags) and the "
         "manufacturing values of --spec and --requirements, as OUT/manufacturing.json, OUT/manufacturing.csv and "
-        "OUT/manufacturing.md. OUT/loss-log.json lists every field no input states (SPEC_FIELD_MISSING). A refused "
-        "system writes only the loss log and exits 1; an invalid input exits 4.")
+        "OUT/manufacturing.md. OUT/loss-log.json lists every missing field (SPEC_FIELD_MISSING), an n_d or V_d that "
+        "the glass's band or index law does not support included. A refused system writes only the loss log and exits "
+        "1; an invalid input exits 4.")
     parser.add_argument("project", type=Path, help="the native Project JSON")
     parser.add_argument("--out", type=Path, required=True, help="the output directory (new or empty, or --overwrite)")
     parser.add_argument("--configuration", metavar="ID", help="the configuration of a Project that has several")

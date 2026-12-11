@@ -305,9 +305,10 @@ surface table values (radii, centre thickness, clear and mechanical diameters, g
 sags of the part, and the spec's tolerances and ISO 10110 codes. Each field states its source; a field no input states
 is listed in `loss-log.json` as `SPEC_FIELD_MISSING`. n_d is written only when the glass's declared validity band holds
 the d line, and V_d only when it holds the d, F and C lines (vacuum wavelengths): a value extrapolated beyond the band
-is left out, and its loss-log entry names the band and the missing lines. A folded or decentred system writes only the
-loss log and exits 1. The rows are keyed by component instance id (`L1`, `L2:G1`), which an edit that renumbers the
-components changes. XLSX and PDF are not written; the CSV opens in a spreadsheet program.
+is left out, and its loss-log entry names the band and the missing lines. A constant-index glass (an imported glass that
+no catalog names) has no V_d. A folded or decentred system writes only the loss log and exits 1. The rows are keyed by
+component instance id (`L1`, `L2:G1`), which an edit that renumbers the components changes. XLSX and PDF are not
+written; the CSV opens in a spreadsheet program.
 
 ## Check against the prescription
 
