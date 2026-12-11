@@ -191,6 +191,10 @@ under `artifacts/<first two hex>/<sha256>.<ext>` (`ext` from the file suffix, el
 `{role, sha256, size, ext, name}`. Roles are open metadata: readers keep roles they do not know. The kit itself
 uses `run.manifest`, `run.record`, `run.result`, `metrics` and `resource`.
 
+The viewer reads two more roles, `viewer_scene_json` and `viewer_snapshot_json` (either may be a `.gz` file), as a
+node's archived viewer evidence: `os-optics-kit view --tree` shows the tree in both pages, and a node at
+`/audit?node=<id>` (see [the viewer guide](viewer.md#the-design-tree---tree)).
+
 ## Relative resources
 
 A Project can name a file beside it: an LCOS or DMD pattern `{"kind": "FILE", "file_name": "slm.npy", "sha256":

@@ -1347,14 +1347,15 @@ def _live_browser_path() -> str:
 
 
 @contextlib.contextmanager
-def _live_server(channel: Path, *, lost_s: float | None = None, port: int = 0):
-    """A real ``view --live`` server (the zoom case as its home scene) over ``channel`` (``port`` 0: a free one)."""
+def _live_server(channel: Path, *, lost_s: float | None = None, port: int = 0, tree: Path | None = None):
+    """A real ``view --live`` server (the zoom case as its home scene) over ``channel`` (``port`` 0: a free one;
+    ``tree``: a design-tree workspace, as ``--tree DIR``)."""
     project = ROOT / "cases" / "three-group-zoom" / "project.json"
     with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
         session.load_initial()
         session.start()
         with LocalViewerServer(session, host="127.0.0.1", port=port, heartbeat_interval=2.0, live_channel=channel,
-                               live_lost_s=lost_s) as server:
+                               live_lost_s=lost_s, tree=tree) as server:
             yield server
 
 
@@ -2899,3 +2900,67 @@ def test_live_attempt_whose_run_holds_other_input_says_so_and_is_never_its_resul
                 assert not errors, errors
             finally:
                 browser.close()
+
+
+def test_live_design_tree_browses_selects_follows_commits_and_opens_audit(tmp_path):
+    """``view --live --tree``: the TREE button opens the design tree (the shared fixture: 20 nodes on three branches,
+    branch and HEAD badges); clicking a node selects it (aria-selected) and shows its render source with an Inspect
+    link to ``/audit?node=<id>``; a commit made while the page is open appears without a reload; the audit page of a
+    node loads that node's envelope; nothing the page does writes the store."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit import tree as design_tree
+
+    index = json.loads((ROOT / "docs" / "design-tree" / "fixture-index.json").read_text(encoding="utf-8"))
+    m02 = index["nodes"]["m02"]["node_id"]
+    workspace = tmp_path / "ws"
+    shutil.copytree(ROOT / "docs" / "design-tree" / "fixture", workspace)
+    refs_before = {p.name: p.read_text(encoding="utf-8") for p in (workspace / ".os-optics" / "refs" / "heads").iterdir()}
+    with _live_server(tmp_path / "channel", tree=workspace) as server:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                page, errors = _live_page(browser, server.url)
+                page.wait_for_function("() => { const t = window.OSOpticsTree && window.OSOpticsTree.state(); "
+                                       "return t && t.enabled && t.nodes === 20 && t.seq === 23; }", timeout=20000)
+                assert page.is_visible("#treebtn")
+                page.click("#treebtn")
+                page.wait_for_function("() => !document.getElementById('dtree').hidden", timeout=5000)
+                rows = page.evaluate("""() => Array.from(document.querySelectorAll('#dtree [role=treeitem]')).map(r =>
+                  ({id: r.getAttribute('data-node'), badges: Array.from(r.querySelectorAll('.vt-b')).map(b => b.textContent),
+                    link: r.querySelector('.vt-audit').getAttribute('href')}))""")
+                assert len(rows) == 20, rows
+                badges = {b for r in rows for b in r["badges"]}
+                assert {"main", "cand-a", "cand-b", "HEAD"} <= badges, badges
+                assert all(r["link"] == f"/audit?node={r['id']}" for r in rows), rows
+                page.click(f"#dtree [data-node='{m02}'] .vt-line")
+                page.wait_for_function(f"() => document.querySelector(\"#dtree [data-node='{m02}']\")"
+                                       ".getAttribute('aria-selected') === 'true'", timeout=5000)
+                page.wait_for_function("() => { const a = document.querySelector('#dtree .dt-open'); "
+                                       f"return a && a.getAttribute('href') === '/audit?node={m02}'; }}", timeout=20000)
+                assert page.evaluate("() => window.OSOpticsTree.state().selected") == m02
+
+                project = tmp_path / "edit" / "project.json"
+                design_tree.checkout(m02, project, move_head=False, workspace=workspace)
+                doc = json.loads(project.read_text(encoding="utf-8"))
+                doc["observations"][0]["pose"]["position_mm"][0] += 1.0
+                project.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+                done = design_tree.commit(project, workspace=workspace, branch="side", message="from m02")
+                page.wait_for_function(f"() => {{ const t = window.OSOpticsTree.state(); return t.nodes === 21 "
+                                       f"&& t.seq === {done['seq']} && !!document.querySelector(\"#dtree "
+                                       f"[data-node='{done['node_id']}']\"); }}", timeout=10000)
+                assert page.evaluate("() => window.OSOpticsTree.state().selected") == m02
+
+                audit = browser.new_page(viewport={"width": 1280, "height": 800})
+                with audit.expect_response(lambda r: f"/api/snapshot?node={m02}" in r.url, timeout=30000) as got:
+                    audit.goto(f"{server.url}audit?node={m02}", wait_until="domcontentloaded")
+                response = got.value
+                assert response.status == 200
+                envelope = response.json()
+                assert envelope["tree"]["node_id"] == m02 and envelope["tree"]["render"]["source"] == "preview"
+                assert not errors, errors
+            finally:
+                browser.close()
+    refs_after = {p.name: p.read_text(encoding="utf-8") for p in (workspace / ".os-optics" / "refs" / "heads").iterdir()}
+    assert refs_after == {**refs_before, "side": refs_after["side"]}

@@ -194,6 +194,18 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   scrollbar-width: thin; scrollbar-color: rgba(150, 200, 235, 0.25) transparent;
 }
 .vtree[hidden] { display: none; }
+/* the design tree (view --tree): a popover under the TREE button */
+.dtree { left: auto; right: 12px; top: 52px; min-width: 360px; }
+.dt-row.sel > .vt-line .vt-id { color: var(--seat); text-shadow: 0 0 10px var(--seat); }
+.dt-row.sel { background: rgba(95, 212, 255, 0.08); }
+.dt-detail { margin-top: 8px; padding: 7px 4px 2px; border-top: 1px solid var(--line); display: grid; gap: 5px; }
+.dt-detail[hidden] { display: none; }
+.dt-d-h { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.dt-d-info { color: var(--dim); font-size: 11px; }
+.dt-d-acts { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.dt-open { font: 600 10px/1 var(--mono); letter-spacing: 0.1em; color: #0b1118; background: #9fdcff; text-decoration: none; padding: 4px 7px; border-radius: 3px; }
+.dt-open:focus-visible { outline: 1px solid #9fdcff; outline-offset: 2px; }
+.treebtn[hidden] { display: none; }
 .vtree::before { content: ""; position: absolute; left: 8px; right: 8px; top: -1px; height: 2px; border-radius: 2px; background: var(--seat); box-shadow: 0 0 10px var(--seat); }
 .vt-h { display: flex; align-items: baseline; gap: 12px; padding: 2px 4px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .vt-title { font-weight: 600; color: #eef6fc; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

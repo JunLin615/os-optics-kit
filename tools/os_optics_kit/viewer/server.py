@@ -23,11 +23,13 @@ import webbrowser
 
 from .._engine import engine_version
 from .._version import __version__ as KIT_VERSION
+from ..workflow_common import WorkflowError
 from .snapshot import SnapshotError
 from .watcher import ViewerSession
 
 if TYPE_CHECKING:
     from ..live.hub import LiveHub
+    from .tree_source import NodeView, TreeSource
 
 ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 ASSET_MEDIA_TYPES = {
@@ -41,7 +43,7 @@ ASSET_MEDIA_TYPES = {
 KIT_ASSETS = (
     "index.html", "viewer.css", "viewer.js", "engine-boot.js",
     "live.html", "live.css", "live.js", "live-scene.js", "live-director.js", "live-panels.js", "live-flows.js",
-    "live-scene-worker.js",
+    "live-scene-worker.js", "live-tree.js",
 )
 #: SSE queue of a live-mode connection: state events and live messages share it, the oldest dropped when full.
 LIVE_SSE_QUEUE_SIZE = 512
@@ -49,6 +51,9 @@ LIVE_SSE_QUEUE_SIZE = 512
 SSE_KEEPALIVE_S = 10.0
 #: The live design cases: ``<route>/<case_key>``, ``.../attempts/<n>/scene|snapshot``, ``.../versions/<id>/project``.
 LIVE_CASES_ROUTE = "/api/live/cases"
+#: The design tree's read-only routes (``--tree``): ``state``, ``refs``, ``nodes``, ``node/<id>[/scene|snapshot|events]``,
+#: ``artifact/<sha256>``.
+TREE_ROUTE = "/api/tree"
 # The engine's viewer code is the same for every snapshot, so it is served from /engine-assets/ independently of the
 # bounded snapshot cache: evicting a run must never stop an engine-view page that is still starting from running.
 # Only the page under /engine-view/<snapshot_id>/ and its view.json are bound to a snapshot.
@@ -141,6 +146,7 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
     ) -> None:
         self.viewer_session = session
         self.live_hub: LiveHub | None = None
+        self.tree_source: TreeSource | None = None
         self.host_label = host_label
         self.heartbeat_interval = heartbeat_interval
         self.engine_version_str = engine_version()
@@ -180,6 +186,8 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
                 built, _cur_id, _cur_rev = session.state.get_cached_snapshot(snapshot_id=snapshot_id)
                 if built is not None:
                     break
+        if built is None and self.tree_source is not None:
+            built = self.tree_source.find_cached(snapshot_id)
         return built
 
 
@@ -286,7 +294,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 return req_snap_id, None, False
         return req_snap_id, req_rev, True
 
-    def _serve_sse(self, session: ViewerSession | None = None, keepalive: Callable[[], Any] | None = None) -> None:
+    def _serve_sse(self, session: ViewerSession | NodeView | None = None,
+                   keepalive: Callable[[], Any] | None = None) -> None:
         """The state events of ``session`` (default: the main session; in live mode with the hub's ``live`` messages).
         ``keepalive`` is called about every 10 s while the connection lasts (a live attempt's pin)."""
         self.send_response(HTTPStatus.OK)
@@ -303,14 +312,20 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         self.close_connection = True
 
         hub = self.server.live_hub if session is None else None
+        tree = self.server.tree_source if session is None else None
         state = (session or self.server.viewer_session).state
-        sub = state.subscribe(queue.Queue(maxsize=LIVE_SSE_QUEUE_SIZE) if hub is not None else None)
+        sub = state.subscribe(queue.Queue(maxsize=LIVE_SSE_QUEUE_SIZE)
+                              if hub is not None or tree is not None else None)
         if hub is not None:
             hub.subscribe(sub)
+        if tree is not None:
+            tree.subscribe(sub)
         kept = time.monotonic()
         try:
             initial = state.event_payload()
             self._write_sse_event("state", initial)
+            if tree is not None:
+                self._write_sse_event("tree", tree.hello())
             while True:
                 if keepalive is not None and time.monotonic() - kept >= SSE_KEEPALIVE_S:
                     kept = time.monotonic()
@@ -331,19 +346,22 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             state.unsubscribe(sub)
             if hub is not None:
                 hub.unsubscribe(sub)
+            if tree is not None:
+                tree.unsubscribe(sub)
 
     def _cached(self, snapshot_id: str | None, revision: int | None = None) -> tuple[Any, str | None, int]:
         """``get_cached_snapshot`` of the main session; in live mode an id it lacks is looked up in the attempts."""
         built, cur_id, cur_rev = self.server.viewer_session.state.get_cached_snapshot(
             snapshot_id=snapshot_id, revision=revision)
-        if built is None and snapshot_id is not None and revision is None and self.server.live_hub is not None:
+        if built is None and snapshot_id is not None and revision is None and (
+                self.server.live_hub is not None or self.server.tree_source is not None):
             built = self.server.find_cached(snapshot_id)
         return built, cur_id, cur_rev
 
     def _send_not_found(self, code: str, message: str, *, head: bool) -> None:
         self._send_json(HTTPStatus.NOT_FOUND, {"error": {"code": code, "message": message}}, head=head)
 
-    def _send_scene(self, session: ViewerSession, query: str, *, head: bool) -> None:
+    def _send_scene(self, session: ViewerSession | NodeView, query: str, *, head: bool) -> None:
         """The scene document of exactly ``?snapshot_id=`` (409 once evicted), else of the session's latest."""
         req_snap_id, req_rev, query_ok = self._parse_snapshot_query(query)
         if not query_ok:
@@ -382,7 +400,10 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             self._send_bytes(HTTPStatus.OK, _kit_asset_bytes("index.html"), "text/html; charset=utf-8", head=head)
             return True
         if path == "/api/live/state":
-            self._send_json(HTTPStatus.OK, hub.state(), head=head)
+            state = hub.state()
+            if self.server.tree_source is not None:
+                state["tree"] = self.server.tree_source.state()
+            self._send_json(HTTPStatus.OK, state, head=head)
             return True
         if path == "/api/live/home/scene":
             self._send_scene(self.server.viewer_session, query, head=head)
@@ -474,6 +495,88 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         else:
             self._send_envelope(session, session_key, head=head)
 
+    def _handle_tree(self, path: str, query: str, *, head: bool) -> bool:
+        """Design-tree routes (``--tree``); False leaves the request to the live and classic routes. Read-only:
+        nothing here writes the store or moves a ref."""
+        from .tree_source import TreeSourceError
+
+        tree = self.server.tree_source
+        assert tree is not None
+        params = parse_qs(query)
+        node_param = params.get("node", [None])[0]
+        if path == "/audit" and self.server.live_hub is None:
+            self._send_bytes(HTTPStatus.OK, _kit_asset_bytes("index.html"), "text/html; charset=utf-8", head=head)
+            return True
+        if not (path.startswith(TREE_ROUTE + "/") or (
+                node_param is not None and path in ("/api/snapshot", "/api/events"))):
+            return False
+        try:
+            if path == "/api/snapshot" or path == "/api/events":
+                self._serve_node(tree.view(str(node_param)), "snapshot" if path == "/api/snapshot" else "events",
+                                 query, head=head)
+                return True
+            parts = [unquote(part) for part in path[len(TREE_ROUTE) + 1:].split("/")]
+            if parts == ["state"]:
+                self._send_json(HTTPStatus.OK, tree.state(), head=head)
+            elif parts == ["refs"]:
+                self._send_json(HTTPStatus.OK, tree.refs(), head=head)
+            elif parts == ["nodes"]:
+                numbers = {}
+                for name in ("after_seq", "limit"):
+                    raw = params.get(name, [None])[0]
+                    if raw is not None and not (raw.isascii() and raw.isdigit() and len(raw) <= 12):
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": {
+                            "code": "INVALID_QUERY", "message": f"{name} must be a non-negative integer"}}, head=head)
+                        return True
+                    numbers[name] = int(raw) if raw is not None else None
+                branch = params.get("branch", [None])[0]
+                self._send_json(HTTPStatus.OK, tree.nodes(after_seq=numbers["after_seq"] or 0, branch=branch or None,
+                                                          limit=numbers["limit"]), head=head)
+            elif len(parts) == 2 and parts[0] == "node":
+                self._send_json(HTTPStatus.OK, tree.node(parts[1]), head=head)
+            elif len(parts) == 3 and parts[0] == "node" and parts[2] in ("scene", "snapshot", "events"):
+                self._serve_node(tree.view(parts[1]), parts[2], query, head=head)
+            elif len(parts) == 2 and parts[0] == "artifact":
+                data, ref = tree.artifact(parts[1])
+                ext = ref.get("ext")
+                media = ("application/json; charset=utf-8" if ext == "json" else "application/gzip" if ext == "gz"
+                         else "text/plain; charset=utf-8" if ext in ("txt", "md") else "application/octet-stream")
+                disposition = "inline" if ext == "json" else "attachment"
+                self._send_bytes(HTTPStatus.OK, data, media, head=head, extra_headers=(
+                    ("Content-Disposition", disposition), ("X-Tree-Artifact-Sha256", parts[1]),
+                    ("X-Tree-Artifact-Role", str(ref.get("role")))))
+            else:
+                self._send_not_found("NOT_FOUND", f"not found: {path[:200]}", head=head)
+        except TreeSourceError as exc:
+            self._send_json(HTTPStatus(exc.status), {"error": exc.as_dict()}, head=head)
+        except (SnapshotError, WorkflowError) as exc:
+            self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": {
+                "code": exc.code, "message": str(exc), **getattr(exc, "details", {})}}, head=head)
+        return True
+
+    def _serve_node(self, view: NodeView, leaf: str, query: str, *, head: bool) -> None:
+        """``scene``, ``snapshot`` (the Kit envelope with its ``tree`` block) or ``events`` of one node's view."""
+        tree = self.server.tree_source
+        assert tree is not None
+        if leaf == "scene":
+            self._send_scene(view, query, head=head)
+        elif leaf == "snapshot":
+            envelope = tree.envelope(view, self.server.server_metadata(None, view.session_key))
+            active = envelope.get("snapshot") or envelope.get("last_valid_snapshot")
+            headers: list[tuple[str, str]] = [("X-Viewer-Revision", str(envelope["revision"])),
+                                              ("X-Tree-Render-Source", view.source)]
+            if isinstance(active, dict) and active.get("snapshot_id"):
+                headers.append(("X-Viewer-Snapshot-Id", str(active["snapshot_id"])))
+            self._send_json(HTTPStatus.OK, envelope, head=head, extra_headers=tuple(headers))
+        elif head:
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+        else:
+            self._serve_sse(view)
+
     def _write_sse_event(self, event_name: str, payload: dict[str, Any]) -> None:
         seq = payload.get("state_seq")
         data = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -494,6 +597,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         path = parsed.path
 
+        if self.server.tree_source is not None and self._handle_tree(path, parsed.query, head=head):
+            return
         if self.server.live_hub is not None and self._handle_live(path, parsed.query, head=head):
             return
 
@@ -758,6 +863,8 @@ class LocalViewerServer:
         live_poll_interval: float = 0.1,
         stream_poll_interval: float = 0.4,
         live_lost_s: float | None = None,
+        tree: str | Path | None = None,
+        tree_poll_interval: float = 0.2,
     ) -> None:
         host_ok = validate_loopback_host(host)
         if not isinstance(port, int) or not (0 <= port <= 65535):
@@ -772,6 +879,16 @@ class LocalViewerServer:
             heartbeat_interval=heartbeat_interval,
         )
         self.live_hub: LiveHub | None = None
+        self.tree_source: TreeSource | None = None
+        if tree is not None:
+            from .tree_source import TreeSource
+
+            try:
+                self.tree_source = TreeSource(tree, poll_interval=tree_poll_interval)
+            except Exception:
+                self._httpd.server_close()
+                raise
+            self._httpd.tree_source = self.tree_source
         if live_channel is not None:
             from ..live.hub import LiveHub
 
@@ -779,7 +896,11 @@ class LocalViewerServer:
             self.live_hub = LiveHub(live_channel, session, poll_interval=live_poll_interval,
                                     stream_poll_interval=stream_poll_interval, **options)
             self._httpd.live_hub = self.live_hub
+            if self.tree_source is not None:
+                self.tree_source.attempts = self.live_hub.node_attempts
             self.live_hub.start()
+        if self.tree_source is not None:
+            self.tree_source.start()
         self._thread = threading.Thread(target=self._httpd.serve_forever, name="os-optics-kit-viewer-http", daemon=True)
         self._thread.start()
         self._closed = False
@@ -823,6 +944,11 @@ class LocalViewerServer:
         if self.live_hub is not None:
             info["live"] = {"channel": self.live_hub.channel.as_posix(), "url": self.url}
             info["endpoints"].update({"audit": f"{self.url}audit", "live_state": f"{self.url}api/live/state"})
+        if self.tree_source is not None:
+            info["tree"] = {"workspace": self.tree_source.workspace.as_posix(),
+                            "tree_seq": self.tree_source.tree_seq}
+            info["endpoints"].update({"audit": f"{self.url}audit", "tree_state": f"{self.url}api/tree/state",
+                                      "tree_nodes": f"{self.url}api/tree/nodes"})
         return info
 
     def open_browser(self) -> bool:
@@ -835,6 +961,8 @@ class LocalViewerServer:
         if self._closed:
             return
         self._closed = True
+        if self.tree_source is not None:
+            self.tree_source.close()
         if self.live_hub is not None:
             self.live_hub.close()
         self.session.close()

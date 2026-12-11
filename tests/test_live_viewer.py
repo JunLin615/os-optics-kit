@@ -35,7 +35,7 @@ CASE_KEYS = {"case_key", "case_id", "legacy", "archived", "title", "created_at",
 ATTEMPT_KEYS = {"attempt_key", "attempt", "version_id", "label", "agent", "project", "run_dir", "started_at",
                 "started_t", "compute_budget", "wavelengths_nm", "changes", "engine_args", "status", "liveness",
                 "lost_reason", "superseded", "phase", "completed_phases", "last", "counters", "first_t", "last_t",
-                "beat_t", "end", "finished_t", "snapshot", "result_state"}
+                "beat_t", "end", "finished_t", "snapshot", "result_state", "node_id"}
 
 
 def _request(url_host: str, port: int, method: str, path: str) -> tuple[int, dict]:
@@ -116,9 +116,10 @@ class _Case:
 
     def attempt(self, n: int, version_id: str | None, *, project: Path | None, run_dir: Path, host: str = "elsewhere",
                 wrapper_pid: int | None = None, started_t: float | None = None, agent: str | None = None,
-                namespace: str | None = None, project_bytes: bytes | None = None) -> Path:
+                namespace: str | None = None, project_bytes: bytes | None = None, node_id: str | None = None) -> Path:
         """``namespace``: the process namespace its wrapper ran in (default: this process's, as ``live run``);
-        ``project_bytes``: the bytes it registered (default: the Project file's)."""
+        ``project_bytes``: the bytes it registered (default: the Project file's); ``node_id``: the design-tree node it
+        links (``view --tree``)."""
         t = time.time() if started_t is None else started_t
         data = project_bytes if project_bytes is not None else project.read_bytes() if project is not None else b""
         events = self.folder / "attempts" / f"events-{n}.jsonl"
@@ -132,7 +133,7 @@ class _Case:
             "wrapper_pid": wrapper_pid, "host": host,
             "process_namespace": registry.process_namespace() if namespace is None else namespace,
             "process_started": process_state(wrapper_pid)[1] if wrapper_pid else None, "compute_budget": None,
-            "wavelengths_nm": [], "changes": None, "engine_args": []})
+            "wavelengths_nm": [], "changes": None, "engine_args": [], **({"node_id": node_id} if node_id else {})})
         events.touch()
         return events
 

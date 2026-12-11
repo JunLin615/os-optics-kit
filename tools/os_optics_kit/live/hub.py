@@ -68,6 +68,7 @@ VERIFY_TRIES = 3
 #: Environment variable of ``view --live``: the hub's ``lost_s`` (seconds, at least 5). A test knob.
 LOST_S_ENV = "OS_OPTICS_KIT_LIVE_LOST_S"
 _ATTEMPT_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
+_NODE_ID = re.compile(r"[0-9a-f]{64}")
 
 
 def offer(sub: queue.Queue[Any], item: Any) -> None:
@@ -279,6 +280,14 @@ class _Attempt:
         return value if isinstance(value, str) else None
 
     @property
+    def node_id(self) -> str | None:
+        """The design-tree node the attempt links (``node_id`` of its start record, else of its end record)."""
+        for value in (self.doc.get("node_id"), (self.end or {}).get("node_id")):
+            if isinstance(value, str) and _NODE_ID.fullmatch(value):
+                return value
+        return None
+
+    @property
     def running(self) -> bool:
         return self.end is None and self.status == "running"
 
@@ -320,6 +329,7 @@ class _Attempt:
             "finished_t": self.finished_t,
             "snapshot": self.summary,
             "result_state": self.result_state,
+            "node_id": self.node_id,
         }
 
     def flags(self) -> tuple[Any, ...]:
@@ -573,6 +583,16 @@ class LiveHub:
             return "ok", path.read_bytes()
         except OSError:
             return "PROJECT_UNAVAILABLE", None
+
+    def node_attempts(self, node_id: str) -> list[dict[str, Any]]:
+        """The attempts that link design-tree node ``node_id`` (the viewer's tree source: run status and run
+        directories to match), with what ``run_binding`` needs."""
+        with self._lock:
+            return [{"attempt_key": att.key, "case_key": att.case_key, "attempt": att.n, "status": att.status,
+                     "result_state": att.result_state, "run_dir": att.run_dir, "end": att.end,
+                     "finished_t": att.finished_t, "bound_sha256": att.bound_sha256,
+                     "bound_document": att.bound_document}
+                    for case in self._cases.values() for att in case.attempts.values() if att.node_id == node_id]
 
     def sessions(self) -> list[ViewerSession]:
         with self._lock:

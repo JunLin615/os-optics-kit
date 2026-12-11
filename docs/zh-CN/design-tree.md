@@ -177,6 +177,9 @@ Project 的哈希时为 `METRICS_STALE`（原因 `PROJECT_CHANGED`）。单位�
 `{role, sha256, size, ext, name}`。角色是开放的元数据：读取方保留它不认识的角色。套件自己使用 `run.manifest`、
 `run.record`、`run.result`、`metrics` 和 `resource`。
 
+查看器还读取另外两个角色 `viewer_scene_json` 与 `viewer_snapshot_json`（均可为 `.gz` 文件），作为节点归档的查看器证据：
+`os-optics-kit view --tree` 在两个页面中展示设计树，并在 `/audit?node=<id>` 展示单个节点（见[查看器指南](viewer.md#设计树--tree)）。
+
 ## 相对资源文件
 
 Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "file_name": "slm.npy", "sha256": ...}`

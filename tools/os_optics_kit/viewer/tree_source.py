@@ -1,0 +1,944 @@
+"""The viewer's read-only design-tree source (``view --tree [DIR]``, #143): the #137 store of a workspace, browsed by
+the command center and opened node by node in the classic inspection page (``/audit?node=<id>``).
+
+Read-only: the store is opened without creating anything, read with the #137 reader (``tree.store``) and never
+locked or written (no recovery, no ``tmp/``); selecting a node changes only what a page shows, never a ref or HEAD.
+
+Render sources of a node, in this order (the first that holds wins; each refusal is reported in ``render.tried``):
+
+1. ``run``: the run directory of a live attempt that links the node (``node_id`` in its start or end record), once
+   that attempt ended, while the directory holds the attempt's own run (``registry.run_binding``) and the run is the
+   node's: its ``manifest.json`` is the archived ``run.manifest`` (when the node archives one) and states the node's
+   Project, and its ``project.json`` is the node's object (sha256). The view is the run's computed snapshot (the
+   existing ``ViewerSession`` checks: files verify, CURRENT for the node's Project); anything else falls through.
+2. ``archived``: the node's hash-verified viewer artifacts, roles ``viewer_scene_json`` (the engine's scene document)
+   and ``viewer_snapshot_json`` (the Kit snapshot envelope of ``/api/snapshot``, or its ``snapshot``), each stored
+   plain (``.json``) or gzip-compressed (``.gz``: the artifact's ``ext``/``name`` carries the encoding); both must
+   state the node's Project and one scene (``scene_content_hash``). Reads and decompression are bounded.
+3. ``preview``: the node's Project (verified object and resources) written to a private temporary folder and shown
+   as the labeled Project geometry preview.
+
+Every view is pinned to one snapshot identity (its scene and evidence are served by ``snapshot_id``); a run view is
+checked again (cheap stats) and replaced when its directory changes or the node's linked attempts change.
+
+Changes: a poller reads the journal (``events.jsonl`` and rotated segments) and offers ``("tree", payload)`` to the
+SSE subscribers: ``{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}``, or ``{"kind": "resync",
+"reason": "reset" | "rotation" | "unreadable", "tree_seq"}`` when a client must re-read ``state``/``nodes``.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import queue
+import shutil
+import tempfile
+import threading
+import time
+from typing import Any, Callable
+import zlib
+
+from .. import workflow_common as wc
+from ..interop import json_safe
+from ..tree import store as st
+from .snapshot import BuiltSnapshot, SnapshotError, TargetSpec
+from .watcher import ViewerSession, ViewerState
+
+TREE_STATE_SCHEMA = "os-optics-kit.viewer.tree.state"
+TREE_NODE_SCHEMA = "os-optics-kit.viewer.tree.node"
+TREE_NODES_SCHEMA = "os-optics-kit.viewer.tree.nodes"
+TREE_SCHEMA_VERSION = 1
+SCENE_ROLE = "viewer_scene_json"
+SNAPSHOT_ROLE = "viewer_snapshot_json"
+RUN_MANIFEST_ROLE = "run.manifest"
+#: Largest stored artifact read (served or decoded), and largest decoded (gunzipped) viewer document.
+MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
+MAX_DECODED_BYTES = 128 * 1024 * 1024
+#: Largest run-directory file hashed to match a run (manifest.json, project.json).
+MAX_RUN_FILE_BYTES = 32 * 1024 * 1024
+#: Node views kept open (least recently used closed first).
+NODE_VIEWS = 4
+DEFAULT_LIMIT = 200
+MAX_LIMIT = 1000
+POLL_S = 0.2
+#: Run views are checked against their directory at most this often by the poller.
+CHECK_S = 1.0
+_CHUNK = 1024 * 1024
+
+
+class TreeSourceError(Exception):
+    """A refused tree request: ``code``, an HTTP ``status`` and JSON-safe details."""
+
+    def __init__(self, code: str, message: str, status: int = 404, **details: Any) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.details = details
+
+    def as_dict(self) -> dict[str, Any]:
+        return json_safe({"code": self.code, "message": str(self), **self.details})
+
+
+def valid_node_id(value: Any) -> bool:
+    return isinstance(value, str) and bool(st.HEX64.fullmatch(value))
+
+
+def _offer(sub: queue.Queue[Any], item: Any) -> None:
+    """Put without waiting; a full queue drops its oldest item first (the client sees the seq jump and resyncs)."""
+    while True:
+        try:
+            sub.put_nowait(item)
+            return
+        except queue.Full:
+            try:
+                sub.get_nowait()
+            except queue.Empty:
+                pass
+
+
+def bounded_read(path: Path, *, limit: int, sha256: str | None = None, size: int | None = None) -> bytes:
+    """The bytes of ``path``, refused past ``limit`` (``ARTIFACT_TOO_LARGE``, 413) and checked against ``size`` and
+    ``sha256`` when given (``ARTIFACT_CORRUPT``, 422); ``ARTIFACT_MISSING`` (404) when absent."""
+    try:
+        handle = open(path, "rb")
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        raise TreeSourceError("ARTIFACT_MISSING", f"{path.name} is missing", 404) from None
+    except OSError as exc:
+        raise TreeSourceError("ARTIFACT_UNREADABLE", f"{path.name} cannot be read: {exc}", 422) from None
+    with handle:
+        length = os.fstat(handle.fileno()).st_size
+        if length > limit or (size is not None and size > limit):
+            raise TreeSourceError("ARTIFACT_TOO_LARGE", f"{path.name} holds {max(length, size or 0)} bytes, more than "
+                                  f"the viewer reads ({limit})", 413, size=max(length, size or 0), limit=limit)
+        digest = hashlib.sha256()
+        parts = []
+        total = 0
+        while True:
+            chunk = handle.read(_CHUNK)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise TreeSourceError("ARTIFACT_TOO_LARGE", f"{path.name} grew past {limit} bytes while read", 413,
+                                      limit=limit)
+            digest.update(chunk)
+            parts.append(chunk)
+    data = b"".join(parts)
+    if size is not None and len(data) != size:
+        raise TreeSourceError("ARTIFACT_CORRUPT", f"{path.name} holds {len(data)} bytes, not {size}", 422,
+                              expected_size=size, size=len(data))
+    if sha256 is not None and digest.hexdigest() != sha256:
+        raise TreeSourceError("ARTIFACT_CORRUPT", f"{path.name} does not hash to {sha256}", 422, expected=sha256,
+                              actual=digest.hexdigest())
+    return data
+
+
+def gzip_encoded(ref: dict) -> bool:
+    """Whether an artifact stores gzip-compressed bytes: its ``ext`` (or the name's suffix) is ``gz``."""
+    return ref.get("ext") == "gz" or str(ref.get("name") or "").lower().endswith(".gz")
+
+
+def decode(data: bytes, *, gzip: bool, limit: int = MAX_DECODED_BYTES) -> bytes:
+    """``data`` itself, or gunzipped with at most ``limit`` output bytes (``ARTIFACT_TOO_LARGE``) and checked
+    (``ARTIFACT_CORRUPT`` for a truncated or invalid stream)."""
+    if not gzip:
+        return data
+    inflater = zlib.decompressobj(wbits=31)
+    out = []
+    total = 0
+    pending = data
+    try:
+        while pending:
+            chunk = inflater.decompress(pending, _CHUNK)
+            total += len(chunk)
+            if total > limit:
+                raise TreeSourceError("ARTIFACT_TOO_LARGE", f"the decompressed artifact exceeds {limit} bytes", 413,
+                                      limit=limit)
+            out.append(chunk)
+            pending = inflater.unconsumed_tail
+            if inflater.eof:
+                break
+        if not inflater.eof:
+            raise TreeSourceError("ARTIFACT_CORRUPT", "the gzip stream is truncated", 422)
+        if inflater.unused_data:
+            raise TreeSourceError("ARTIFACT_CORRUPT", "the gzip stream has trailing data", 422)
+    except zlib.error as exc:
+        raise TreeSourceError("ARTIFACT_CORRUPT", f"not a valid gzip stream: {exc}", 422) from None
+    return b"".join(out)
+
+
+def snapshot_of(document: Any) -> dict | None:
+    """The Kit snapshot inside an archived ``viewer_snapshot_json``: the envelope's ``snapshot`` (else its
+    ``last_valid_snapshot``), or the document itself when it is a snapshot."""
+    if not isinstance(document, dict):
+        return None
+    if isinstance(document.get("snapshot_id"), str) and isinstance(document.get("scene"), dict):
+        return document
+    for key in ("snapshot", "last_valid_snapshot"):
+        inner = document.get(key)
+        if isinstance(inner, dict) and isinstance(inner.get("snapshot_id"), str) and isinstance(inner.get("scene"), dict):
+            return inner
+    return None
+
+
+def _member(document: Any, *keys: str) -> Any:
+    for key in keys:
+        if not isinstance(document, dict):
+            return None
+        document = document.get(key)
+    return document
+
+
+def _digest(value: Any) -> Any:
+    return value.get("digest") if isinstance(value, dict) else value
+
+
+def _stat(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size
+
+
+def metrics_summary(identity: dict) -> dict | None:
+    metrics = identity.get("metrics")
+    if not isinstance(metrics, dict):
+        return None
+    items = [item for item in metrics.get("items") or () if isinstance(item, dict)]
+    assessments = [item.get("assessment") for item in items]
+    provenance = metrics.get("provenance")
+    provenance = provenance if isinstance(provenance, dict) else {}
+    return {"items": len(items), "met": assessments.count("MET"), "unmet": assessments.count("UNMET"),
+            "indeterminate": assessments.count("INDETERMINATE"), "source": provenance.get("source")}
+
+
+class NodeView:
+    """What one node shows: a pinned snapshot state (``state``) from one render source."""
+
+    def __init__(self, node_id: str, source: str, state: ViewerState, *, key: int, label: str,
+                 session: ViewerSession | None = None, temp_dir: Path | None = None, run_dir: Path | None = None,
+                 run_stats: tuple[Any, ...] | None = None, candidates: tuple[str, ...] = (),
+                 tried: list[dict] | None = None, poll_interval: float = 0.4) -> None:
+        self.node_id = node_id
+        self.source = source
+        self.state = state
+        self.key = key
+        self.label = label
+        self.session = session
+        self.temp_dir = temp_dir
+        self.run_dir = run_dir
+        self.run_stats = run_stats
+        self.candidates = candidates
+        self.tried = tried or []
+        self.poll_interval = poll_interval
+        self.used = time.monotonic()
+        self.closed = False
+
+    @property
+    def session_key(self) -> str:
+        return f"tree.{self.node_id[:16]}.{self.key}"
+
+    def snapshot(self) -> dict | None:
+        envelope = self.state.envelope()
+        snap = envelope.get("snapshot") or envelope.get("last_valid_snapshot")
+        return snap if isinstance(snap, dict) else None
+
+    def render(self) -> dict:
+        snap = self.snapshot() or {}
+        return json_safe({"source": self.source, "label": self.label, "snapshot_id": snap.get("snapshot_id"),
+                          "result_mode": snap.get("result_mode"), "status": self.state.event_payload()["status"],
+                          "run_dir": self.run_dir.as_posix() if self.run_dir is not None else None,
+                          "tried": self.tried})
+
+    def stale(self) -> bool:
+        """A run view whose run directory changed since it was matched."""
+        if self.source != "run" or self.run_dir is None:
+            return False
+        return run_stats(self.run_dir) != self.run_stats
+
+    def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        if self.session is not None:
+            self.session.close()
+        self.state.close()
+        if self.temp_dir is not None:
+            shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+
+def run_stats(run_dir: Path) -> tuple[Any, ...]:
+    return _stat(run_dir / "manifest.json"), _stat(run_dir / "project.json")
+
+
+def _project_label(source: str) -> str:
+    return {"run": "computed run", "archived": "archived evidence",
+            "preview": "Project geometry preview (not a computed result)"}[source]
+
+
+class TreeSource:
+    """One workspace's design tree, read-only, for the viewer's ``/api/tree/*`` routes and SSE stream.
+
+    ``attempts``: a callable giving the live attempts that link a node (``LiveHub.node_attempts``), or None."""
+
+    def __init__(self, workspace: str | os.PathLike, *, poll_interval: float = POLL_S,
+                 attempts: Callable[[str], list[dict]] | None = None, node_views: int = NODE_VIEWS) -> None:
+        self.store = st.open_store(workspace)  # TREE_NOT_FOUND / TREE_VERSION_UNSUPPORTED; never creates a store
+        self.workspace = self.store.workspace.resolve()
+        self.poll_interval = float(poll_interval)
+        self.attempts = attempts
+        self.node_views = max(1, int(node_views))
+        self._lock = threading.RLock()
+        self._build_lock = threading.Lock()
+        self._subscribers: set[queue.Queue[Any]] = set()
+        self._views: dict[str, NodeView] = {}
+        self._view_key = 0
+        self._seq = 0
+        self._segments = 0
+        self._first: dict[str, tuple[int, str | None]] = {}  # node_id -> (seq, branch) of the commit that added it
+        self._refs: dict[str, str] = {}
+        self._head: dict[str, Any] = {"branch": None, "node_id": None, "detached": False}
+        self._reachable: dict[str, list[str]] = {}  # node_id -> branches whose history holds it (HEAD as "HEAD")
+        self._problems: list[str] = []
+        self._artifacts: dict[str, dict] = {}
+        self._artifact_nodes = -1
+        self._temp_root = Path(tempfile.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._checked = 0.0
+        self._closed = False
+        self._reload()
+
+    # -- lifecycle ------------------------------------------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, name="os-optics-kit-view-tree", daemon=True)
+            self._thread.start()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.poll_interval):
+            try:
+                self.poll_once()
+            except Exception:  # noqa: BLE001 - a bad read must not end the stream; the next poll retries
+                continue
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            views = list(self._views.values())
+            self._views.clear()
+            subscribers = list(self._subscribers)
+            self._subscribers.clear()
+        self._stop.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+        for view in views:
+            view.close()
+        for sub in subscribers:
+            _offer(sub, None)
+        shutil.rmtree(self._temp_root, ignore_errors=True)
+
+    def subscribe(self, sub: queue.Queue[Any]) -> None:
+        with self._lock:
+            if self._closed:
+                _offer(sub, None)
+            else:
+                self._subscribers.add(sub)
+
+    def unsubscribe(self, sub: queue.Queue[Any]) -> None:
+        with self._lock:
+            self._subscribers.discard(sub)
+
+    def _emit_locked(self, payload: dict) -> None:
+        payload = json_safe({"server_time": time.time(), **payload})
+        for sub in list(self._subscribers):
+            _offer(sub, ("tree", payload))
+
+    # -- reading the store ----------------------------------------------------------------------------------------
+
+    def _segment_count(self) -> int:
+        try:
+            return sum(1 for name in os.listdir(self.store.segments) if name.endswith(".jsonl"))
+        except OSError:
+            return 0
+
+    def _walk(self, starts: list[str]) -> tuple[list[str], list[str]]:
+        """Nodes reachable from ``starts`` (tolerant: a missing or corrupt node is reported, not raised)."""
+        seen: dict[str, None] = {}
+        problems = []
+        stack = list(reversed(starts))
+        while stack:
+            node_id = stack.pop()
+            if node_id in seen:
+                continue
+            try:
+                node = self.store.read_node(node_id)
+            except wc.WorkflowError as exc:
+                problems.append(f"{exc.code}: {node_id}")
+                continue
+            seen[node_id] = None
+            stack.extend(reversed([p for p in node["identity"].get("parents") or () if p not in seen]))
+        return list(seen), problems
+
+    def _reload(self, events: list[dict] | None = None, last: int | None = None) -> None:
+        """Read refs, HEAD and reachability; the journal's first-commit seqs from scratch, or (``events`` read
+        after the known seq, ``last`` the journal's last seq) updated with those events."""
+        problems: list[str] = []
+        try:
+            refs = self.store.branches()
+        except wc.WorkflowError as exc:
+            refs, problems = {}, [f"{exc.code}: refs"]
+        try:
+            branch, head_node = self.store.head()
+            raw_head = self.store.read_head()
+        except wc.WorkflowError as exc:
+            branch, head_node, raw_head = None, None, None
+            problems.append(f"{exc.code}: HEAD")
+        reachable: dict[str, list[str]] = {}
+        for name, tip in [*sorted(refs.items()), *([("HEAD", head_node)] if head_node else [])]:
+            members, found = self._walk([tip])
+            problems += found
+            for member in members:
+                reachable.setdefault(member, []).append(name)
+        if events is not None and last is not None:
+            with self._lock:
+                first = dict(self._first)
+            seq = last
+        else:
+            first = {}
+            try:
+                events = self.store.read_events(0)
+                seq = self.store.last_seq()
+            except wc.WorkflowError as exc:
+                events, seq = [], 0
+                problems.append(f"{exc.code}: events")
+        for event in events:
+            self._note_event(first, event)
+        with self._lock:
+            self._refs = refs
+            self._head = {"branch": branch, "node_id": head_node,
+                          "detached": raw_head is not None and not raw_head.startswith("ref: ")}
+            self._reachable = reachable
+            self._first = first
+            self._seq = seq
+            self._segments = self._segment_count()
+            self._problems = sorted(set(problems))
+
+    @staticmethod
+    def _note_event(first: dict[str, tuple[int, str | None]], event: dict) -> None:
+        if event.get("type") == "commit" and valid_node_id(event.get("node_id")):
+            first.setdefault(event["node_id"], (int(event["seq"]), event.get("branch")))
+
+    def poll_once(self) -> None:
+        """Read new journal events and offer them to the subscribers (or a resync); check run views."""
+        try:
+            last = self.store.last_seq()
+        except wc.WorkflowError:
+            return
+        segments = self._segment_count()
+        with self._lock:
+            known, known_segments = self._seq, self._segments
+        if last < known:
+            self._reload()
+            with self._lock:
+                self._emit_locked({"kind": "resync", "reason": "reset", "tree_seq": self._seq})
+        elif last > known:
+            try:
+                events = self.store.read_events(known)
+            except wc.WorkflowError:
+                self._reload()
+                with self._lock:
+                    self._emit_locked({"kind": "resync", "reason": "unreadable", "tree_seq": self._seq})
+                return
+            last = max([last, *(int(e["seq"]) for e in events)])
+            self._reload(events, last)
+            with self._lock:
+                # a rotation or a journal the reader could not follow contiguously: the client re-reads the state
+                contiguous = all(int(e["seq"]) > known for e in events) and self._seq == last
+                self._emit_locked({"kind": "events", "from_seq": known, "tree_seq": self._seq,
+                                   "events": [self._event_doc(e) for e in events], "refs": dict(self._refs),
+                                   "head": dict(self._head)})
+                if segments != known_segments or not contiguous:
+                    self._emit_locked({"kind": "resync", "reason": "rotation" if segments != known_segments
+                                       else "gap", "tree_seq": self._seq})
+        elif segments != known_segments:
+            with self._lock:
+                self._segments = segments
+                self._emit_locked({"kind": "resync", "reason": "rotation", "tree_seq": self._seq})
+        now = time.monotonic()
+        if now - self._checked >= CHECK_S:
+            self._checked = now
+            self._check_views()
+
+    @staticmethod
+    def _event_doc(event: dict) -> dict:
+        keys = ("seq", "t", "type", "branch", "node_id", "old", "new", "parents", "summary", "changes")
+        return {key: event.get(key) for key in keys if key in event}
+
+    # -- documents ------------------------------------------------------------------------------------------------
+
+    @property
+    def tree_seq(self) -> int:
+        with self._lock:
+            return self._seq
+
+    def hello(self) -> dict:
+        """The first ``tree`` message of an SSE connection: where the stream starts."""
+        with self._lock:
+            return json_safe({"kind": "hello", "tree_seq": self._seq, "server_time": time.time()})
+
+    def _refs_locked(self) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for name, node_id in self._refs.items():
+            out.setdefault(node_id, []).append(name)
+        if self._head.get("node_id"):
+            out.setdefault(self._head["node_id"], []).append("HEAD")
+        return out
+
+    def state(self) -> dict:
+        with self._lock:
+            counts = {name: 0 for name in self._refs}
+            for branches in self._reachable.values():
+                for name in branches:
+                    if name in counts:
+                        counts[name] += 1
+            return json_safe({
+                "schema": TREE_STATE_SCHEMA, "schema_version": TREE_SCHEMA_VERSION, "read_only": True,
+                "workspace": self.workspace.as_posix(), "tree_seq": self._seq, "head": dict(self._head),
+                "refs": dict(self._refs),
+                "branches": [{"name": name, "node_id": node_id, "nodes": counts[name]}
+                             for name, node_id in sorted(self._refs.items())],
+                "node_count": len(self._reachable), "rotated_segments": self._segments,
+                "problems": list(self._problems)})
+
+    def refs(self) -> dict:
+        with self._lock:
+            return json_safe({"tree_seq": self._seq, "head": dict(self._head), "refs": dict(self._refs)})
+
+    def summary(self, node_id: str, node: dict | None = None) -> dict:
+        node = node or self.store.read_node(node_id)
+        identity = node["identity"]
+        with self._lock:
+            seq, branch = self._first.get(node_id, (None, None))
+            refs = self._refs_locked().get(node_id, [])
+            on = list(self._reachable.get(node_id, []))
+        roles = [ref.get("role") for ref in identity.get("artifacts") or () if isinstance(ref, dict)]
+        return json_safe({
+            "node_id": node_id, "parents": list(identity.get("parents") or []),
+            "message": (identity.get("edit") or {}).get("message"), "t": (node.get("recorded") or {}).get("t"),
+            "project_hash": identity["project"]["hash"], "refs": refs, "branches": on, "seq": seq,
+            "commit_branch": branch, "changes": len((identity.get("edit") or {}).get("changes") or []),
+            "metrics": metrics_summary(identity), "artifact_roles": sorted(set(r for r in roles if r)),
+            "archived_view": SCENE_ROLE in roles and SNAPSHOT_ROLE in roles,
+            "links": {"audit": f"/audit?node={node_id}", "node": f"/api/tree/node/{node_id}"}})
+
+    def nodes(self, *, after_seq: int = 0, branch: str | None = None, limit: int | None = None) -> dict:
+        """Reachable nodes (of ``branch`` when given) added by a commit after ``after_seq``, oldest first; nodes no
+        commit event names (none in a v1 store) come first when ``after_seq`` is 0. ``limit`` caps the page:
+        ``more`` and ``next_after_seq`` continue it."""
+        if branch is not None and st.branch_problem(branch) is not None:
+            raise TreeSourceError("BRANCH_NOT_FOUND", f"no branch {branch[:80]!r}", 404, branch=branch[:80])
+        limit = DEFAULT_LIMIT if limit is None else max(1, min(int(limit), MAX_LIMIT))
+        with self._lock:
+            if branch is not None and branch not in self._refs:
+                raise TreeSourceError("BRANCH_NOT_FOUND", f"no branch {branch!r}", 404, branch=branch)
+            members = [node_id for node_id, names in self._reachable.items() if branch is None or branch in names]
+            first = dict(self._first)
+            tree_seq = self._seq
+            head, refs = dict(self._head), dict(self._refs)
+        order = []
+        for node_id in members:
+            seq = first.get(node_id, (0, None))[0]
+            if seq > after_seq or (seq == 0 and after_seq <= 0):
+                order.append((seq, node_id))
+        order.sort()
+        unsequenced = [(0, node_id) for node_id in self._parents_first([n for seq, n in order if seq == 0])]
+        sequenced = [item for item in order if item[0] > 0]
+        page = unsequenced + sequenced[:limit]
+        more = len(sequenced) > limit
+        entries = []
+        for _seq, node_id in page:
+            try:
+                entries.append(self.summary(node_id))
+            except wc.WorkflowError:
+                continue
+        next_after = page[-1][0] if page and page[-1][0] > 0 else max(after_seq, 0)
+        return json_safe({"schema": TREE_NODES_SCHEMA, "schema_version": TREE_SCHEMA_VERSION, "tree_seq": tree_seq,
+                          "branch": branch, "after_seq": after_seq, "limit": limit, "nodes": entries,
+                          "more": more, "next_after_seq": next_after, "head": head, "refs": refs})
+
+    def _parents_first(self, ids: list[str]) -> list[str]:
+        """``ids`` ordered so that a node's parents among them come before it (ties by node id)."""
+        wanted, done, out = set(ids), set(), []
+        for start in sorted(ids):
+            stack = [(start, False)]
+            while stack:
+                node_id, expanded = stack.pop()
+                if node_id in done:
+                    continue
+                if expanded:
+                    done.add(node_id)
+                    out.append(node_id)
+                    continue
+                stack.append((node_id, True))
+                try:
+                    parents = self.store.read_node(node_id)["identity"].get("parents") or []
+                except wc.WorkflowError:
+                    parents = []
+                stack.extend((p, False) for p in sorted(parents, reverse=True) if p in wanted and p not in done)
+        return out
+
+    def read_node(self, node_id: str) -> dict:
+        if not valid_node_id(node_id):
+            raise TreeSourceError("NODE_NOT_FOUND", f"not a node id: {str(node_id)[:80]!r}", 404)
+        try:
+            return self.store.read_node(node_id)
+        except wc.WorkflowError as exc:
+            if exc.code == "TREE_OBJECT_MISSING":
+                raise TreeSourceError("NODE_NOT_FOUND", f"no node {node_id} in the design tree", 404,
+                                      node_id=node_id) from None
+            raise TreeSourceError(exc.code, str(exc), 422, node_id=node_id) from None
+
+    def node(self, node_id: str) -> dict:
+        """The node document with its summary, render source (resolved now) and run status."""
+        node = self.read_node(node_id)
+        view = self.view(node_id)
+        return json_safe({"schema": TREE_NODE_SCHEMA, "schema_version": TREE_SCHEMA_VERSION, "node_id": node_id,
+                          "tree_seq": self.tree_seq, "node": node, "summary": self.summary(node_id, node),
+                          "render": view.render(), "run_status": self.run_status(node_id),
+                          "links": {"audit": f"/audit?node={node_id}",
+                                    "scene": f"/api/tree/node/{node_id}/scene",
+                                    "snapshot": f"/api/tree/node/{node_id}/snapshot"}})
+
+    # -- live attempts --------------------------------------------------------------------------------------------
+
+    def linked_attempts(self, node_id: str) -> list[dict]:
+        if self.attempts is None:
+            return []
+        try:
+            found = self.attempts(node_id)
+        except Exception:  # noqa: BLE001 - the hub is closing
+            return []
+        return [a for a in found if isinstance(a, dict)]
+
+    def run_status(self, node_id: str) -> dict:
+        attempts = self.linked_attempts(node_id)
+        running = [a for a in attempts if a.get("end") is None and a.get("status") == "running"]
+        state = "running" if running else "finished" if any(a.get("end") is not None for a in attempts) else "none"
+        return json_safe({"state": state, "attempts": [
+            {"attempt_key": a.get("attempt_key"), "status": a.get("status"), "result_state": a.get("result_state"),
+             "run_dir": a.get("run_dir"), "finished_t": a.get("finished_t"),
+             "audit": f"/audit?stream={a.get('attempt_key')}"} for a in attempts]})
+
+    def _run_candidates(self, node_id: str) -> list[dict]:
+        """Ended linked attempts with a run directory, newest end first."""
+        ended = [a for a in self.linked_attempts(node_id) if a.get("end") is not None and isinstance(a.get("run_dir"),
+                                                                                                    str)]
+        return sorted(ended, key=lambda a: (a.get("finished_t") or 0.0, a.get("attempt_key") or ""), reverse=True)
+
+    # -- render sources -------------------------------------------------------------------------------------------
+
+    def view(self, node_id: str) -> NodeView:
+        """The node's view: the open one while it still holds, else resolved now (run, archived, preview)."""
+        node = self.read_node(node_id)
+        # a linked attempt's run, end and binding: a change (a new attempt, an end, a rebind) resolves again
+        candidates = tuple(json.dumps(json_safe([a.get("attempt_key"), a.get("run_dir"), a.get("end"),
+                                                 a.get("bound_sha256")]), sort_keys=True)
+                           for a in self._run_candidates(node_id))
+        with self._lock:
+            if self._closed:
+                raise TreeSourceError("VIEWER_CLOSING", "the viewer is stopping", 503)
+            view = self._views.get(node_id)
+            if view is not None and not view.stale() and view.candidates == candidates:
+                view.used = time.monotonic()
+                return view
+        with self._build_lock:
+            with self._lock:
+                view = self._views.get(node_id)
+                if view is not None and not view.stale() and view.candidates == candidates:
+                    view.used = time.monotonic()
+                    return view
+                self._view_key += 1
+                key = self._view_key
+            built = self._resolve(node_id, node, key, candidates)
+            evicted: list[NodeView] = []
+            with self._lock:
+                if self._closed:
+                    evicted.append(built)
+                else:
+                    old = self._views.pop(node_id, None)
+                    if old is not None:
+                        evicted.append(old)
+                    self._views[node_id] = built
+                    while len(self._views) > self.node_views:
+                        lru = min(self._views, key=lambda k: self._views[k].used)
+                        evicted.append(self._views.pop(lru))
+            for item in evicted:
+                item.close()
+            if built.closed:
+                raise TreeSourceError("VIEWER_CLOSING", "the viewer is stopping", 503)
+            return built
+
+    def find_view(self, node_id: str) -> NodeView | None:
+        with self._lock:
+            return self._views.get(node_id)
+
+    def find_cached(self, snapshot_id: str) -> BuiltSnapshot | None:
+        with self._lock:
+            views = list(self._views.values())
+        for view in views:
+            built, _cur, _rev = view.state.get_cached_snapshot(snapshot_id=snapshot_id)
+            if built is not None:
+                return built
+        return None
+
+    def _check_views(self) -> None:
+        """Replace run views whose directory changed (their old state closes, so an open audit page reconnects)."""
+        with self._lock:
+            stale = [node_id for node_id, view in self._views.items() if view.stale()]
+        for node_id in stale:
+            try:
+                self.view(node_id)
+            except (TreeSourceError, wc.WorkflowError, SnapshotError):
+                continue
+
+    def _resolve(self, node_id: str, node: dict, key: int, candidates: tuple[str, ...]) -> NodeView:
+        tried: list[dict] = []
+        view = self._run_view(node_id, node, key, tried)
+        if view is None:
+            view = self._archived_view(node_id, node, key, tried)
+        if view is None:
+            view = self._preview_view(node_id, node, key, tried)
+        view.candidates = candidates
+        return view
+
+    def run_problem(self, node: dict, run_dir: Path) -> str | None:
+        """Why ``run_dir`` does not hold the node's run (None when it does): its manifest is the archived
+        ``run.manifest`` (when archived) and states the node's Project, and its ``project.json`` is the node's
+        object, as the manifest lists it."""
+        identity = node["identity"]
+        project = identity["project"]
+        try:
+            manifest_bytes = bounded_read(run_dir / "manifest.json", limit=MAX_RUN_FILE_BYTES)
+            project_bytes = bounded_read(run_dir / "project.json", limit=MAX_RUN_FILE_BYTES)
+        except TreeSourceError as exc:
+            return "RUN_MISSING" if exc.code == "ARTIFACT_MISSING" else "RUN_UNREADABLE"
+        archived = [ref for ref in identity.get("artifacts") or () if isinstance(ref, dict)
+                    and ref.get("role") == RUN_MANIFEST_ROLE]
+        if archived and hashlib.sha256(manifest_bytes).hexdigest() not in {ref.get("sha256") for ref in archived}:
+            return "RUN_REPLACED"
+        try:
+            manifest = json.loads(manifest_bytes)
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            return "RUN_UNREADABLE"
+        if _digest(_member(manifest, "project", "project_hash")) != project["hash"]:
+            return "RUN_PROJECT_MISMATCH"
+        ran = hashlib.sha256(project_bytes).hexdigest()
+        files = manifest.get("files") if isinstance(manifest, dict) else None
+        listed = next((entry.get("sha256") for entry in files or () if isinstance(entry, dict)
+                       and entry.get("name") == "project.json"), None) if isinstance(files, list) else None
+        if ran != project["sha256"] or listed != ran:
+            return "RUN_PROJECT_MISMATCH"
+        return None
+
+    def _run_view(self, node_id: str, node: dict, key: int, tried: list[dict]) -> NodeView | None:
+        from ..live.registry import run_binding
+
+        for attempt in self._run_candidates(node_id):
+            run_dir = Path(attempt["run_dir"])
+            entry: dict[str, Any] = {"source": "run", "run_dir": run_dir.as_posix(),
+                                     "attempt_key": attempt.get("attempt_key")}
+            binding = run_binding(attempt.get("end"), attempt["run_dir"], attempt.get("bound_sha256"),
+                                  attempt.get("bound_document"))
+            if binding != "own":
+                tried.append({**entry, "code": "RUN_NOT_BOUND", "binding": binding})
+                continue
+            stats = run_stats(run_dir)
+            problem = self.run_problem(node, run_dir)
+            if problem is not None:
+                tried.append({**entry, "code": problem})
+                continue
+            copy_path = run_dir / "project.json"
+            spec = TargetSpec(kind="project", input_path=copy_path, project_path=copy_path, run_dir=run_dir)
+            session = ViewerSession(spec, max_cached_snapshots=2)
+            try:
+                session.load_initial()
+            except Exception as exc:  # noqa: BLE001 - a run that does not build falls through to the next source
+                session.close()
+                tried.append({**entry, "code": getattr(exc, "code", "RUN_UNREADABLE")})
+                continue
+            snap = (session.state.envelope().get("snapshot") or {})
+            freshness = (snap.get("freshness") or {}).get("state")
+            integrity = snap.get("integrity") or {}
+            current = (snap.get("result_mode") == "computed_run" and freshness == "CURRENT"
+                       and integrity.get("consistent") is True
+                       and (snap.get("identity") or {}).get("project_hash") == node["identity"]["project"]["hash"])
+            if not current or run_stats(run_dir) != stats:
+                session.close()
+                tried.append({**entry, "code": "RUN_NOT_CURRENT", "freshness": freshness})
+                continue
+            return NodeView(node_id, "run", session.state, key=key, label=_project_label("run"), session=session,
+                            run_dir=run_dir, run_stats=stats, tried=tried)
+        if not tried:
+            tried.append({"source": "run", "code": "NO_LINKED_RUN"})
+        return None
+
+    def archived_documents(self, node: dict) -> tuple[dict, dict, dict] | str:
+        """``(snapshot, scene document, {role: ref})`` of the node's verified viewer artifacts, else a refusal
+        code."""
+        refs: dict[str, dict] = {}
+        for ref in node["identity"].get("artifacts") or ():
+            if isinstance(ref, dict) and ref.get("role") in (SCENE_ROLE, SNAPSHOT_ROLE):
+                refs.setdefault(ref["role"], ref)
+        if set(refs) != {SCENE_ROLE, SNAPSHOT_ROLE}:
+            return "NO_ARCHIVED_VIEW"
+        documents = {}
+        for role, ref in refs.items():
+            try:
+                data = bounded_read(self.store.artifact_path(ref["sha256"], ref["ext"]), limit=MAX_ARTIFACT_BYTES,
+                                    sha256=ref["sha256"], size=ref.get("size"))
+                documents[role] = json.loads(decode(data, gzip=gzip_encoded(ref)))
+            except TreeSourceError as exc:
+                return exc.code
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                return "ARTIFACT_CORRUPT"
+        scene = documents[SCENE_ROLE]
+        snapshot = snapshot_of(documents[SNAPSHOT_ROLE])
+        if not isinstance(scene, dict) or snapshot is None:
+            return "ARCHIVE_INVALID"
+        if _member(snapshot, "identity", "project_hash") != node["identity"]["project"]["hash"]:
+            return "ARCHIVE_PROJECT_MISMATCH"
+        scene_hash = _member(scene, "identity", "scene_content_hash")
+        if not isinstance(scene_hash, str) or _member(snapshot, "scene", "scene_content_hash") != scene_hash:
+            return "ARCHIVE_SCENE_MISMATCH"
+        return snapshot, scene, refs
+
+    def _archived_view(self, node_id: str, node: dict, key: int, tried: list[dict]) -> NodeView | None:
+        found = self.archived_documents(node)
+        if isinstance(found, str):
+            tried.append({"source": "archived", "code": found})
+            return None
+        snapshot, scene, refs = found
+        snapshot = copy.deepcopy(snapshot)
+        snap_sha = refs[SNAPSHOT_ROLE]["sha256"]
+        snapshot_id = f"tree-{node_id[:16]}-{snap_sha[:12]}"
+        snapshot["snapshot_id"] = snapshot_id
+        snapshot["revision"] = 1
+        scene_block = dict(snapshot["scene"])
+        scene_block["document_url"] = f"/api/scene-document?snapshot_id={snapshot_id}"
+        scene_block["engine_view_url"] = f"/engine-view/{snapshot_id}/"
+        snapshot["scene"] = scene_block
+        source = snapshot.get("source")
+        source = source if isinstance(source, dict) else {}
+        snapshot["source"] = {**source, "kind": "tree_archive", "read_only": True,
+                              "tree_node": {"node_id": node_id, "scene_sha256": refs[SCENE_ROLE]["sha256"],
+                                            "snapshot_sha256": snap_sha}}
+        notices = [n for n in snapshot.get("notices") or () if isinstance(n, dict)]
+        notices.append({"level": "info", "code": "TREE_ARCHIVED_EVIDENCE",
+                        "message": f"Archived viewer evidence of design-tree node {node_id[:12]} (hash-verified); "
+                                   "its run directory is not available."})
+        snapshot["notices"] = notices
+        state = ViewerState(max_cached_snapshots=1)
+        state.publish_snapshot(BuiltSnapshot(snapshot=json_safe(snapshot), scene_document=json_safe(scene),
+                                             fingerprint=f"tree-archive:{snap_sha}"))
+        return NodeView(node_id, "archived", state, key=key, label=_project_label("archived"), tried=tried)
+
+    def _preview_view(self, node_id: str, node: dict, key: int, tried: list[dict]) -> NodeView:
+        identity = node["identity"]
+        folder = Path(tempfile.mkdtemp(prefix=f"{node_id[:12]}-", dir=self._temp_root))
+        state: ViewerState
+        session = None
+        try:
+            project = identity["project"]
+            data = bounded_read(self.store.object_path(project["hash"]), limit=MAX_ARTIFACT_BYTES,
+                                sha256=project["sha256"], size=project.get("size"))
+            for resource in identity.get("resources") or ():
+                name = resource.get("path") if isinstance(resource, dict) else None
+                if not isinstance(name, str) or Path(name).name != name or name in ("", ".", "..", "project.json"):
+                    raise TreeSourceError("TREE_OBJECT_CORRUPT", f"resource path {str(name)[:80]!r}", 422)
+                blob = bounded_read(self.store.artifact_path(resource["sha256"], st.artifact_ext(name)),
+                                    limit=MAX_ARTIFACT_BYTES, sha256=resource["sha256"], size=resource.get("size"))
+                (folder / name).write_bytes(blob)
+            path = folder / "project.json"
+            path.write_bytes(data)
+            session = ViewerSession(TargetSpec(kind="project", input_path=path, project_path=path),
+                                    max_cached_snapshots=2)
+            state = session.state
+            try:
+                session.load_initial()
+            except SnapshotError as exc:
+                state.publish_problem(status="error", code=exc.code, message=str(exc), details=exc.details)
+            except Exception as exc:  # noqa: BLE001 - reported on the page, like the main session's watcher does
+                state.publish_problem(status="error", code="PREVIEW_FAILED", message=str(exc))
+        except TreeSourceError as exc:
+            state = ViewerState(max_cached_snapshots=1)
+            state.publish_problem(status="error", code=exc.code, message=str(exc), details=exc.details)
+        return NodeView(node_id, "preview", state, key=key, label=_project_label("preview"), session=session,
+                        temp_dir=folder, tried=tried)
+
+    # -- envelopes and artifacts ----------------------------------------------------------------------------------
+
+    def envelope(self, view: NodeView, server_meta: dict) -> dict:
+        """The Kit snapshot envelope of a node view, with ``tree`` (node, render source) and, for a preview, a
+        labeling notice on its snapshots."""
+        envelope = view.state.envelope(server_meta)
+        if view.source == "preview":
+            for key in ("snapshot", "last_valid_snapshot"):
+                snap = envelope.get(key)
+                if isinstance(snap, dict):
+                    snap = dict(snap)
+                    snap["notices"] = [*(snap.get("notices") or []), {
+                        "level": "warning", "code": "TREE_GEOMETRY_PREVIEW",
+                        "message": f"Project geometry preview of design-tree node {view.node_id[:12]}: no matching "
+                                   "run or archived evidence; not a computed result."}]
+                    envelope[key] = snap
+        envelope["tree"] = {"node_id": view.node_id, "workspace": self.workspace.as_posix(),
+                            "tree_seq": self.tree_seq, "render": view.render()}
+        return json_safe(envelope)
+
+    def _artifact_index(self) -> dict[str, dict]:
+        ids = self.store.node_ids()
+        with self._lock:
+            if len(ids) == self._artifact_nodes:
+                return self._artifacts
+        index: dict[str, dict] = {}
+        for node_id in ids:
+            try:
+                identity = self.store.read_node(node_id)["identity"]
+            except wc.WorkflowError:
+                continue
+            for ref in identity.get("artifacts") or ():
+                if isinstance(ref, dict) and valid_node_id(ref.get("sha256")):
+                    index.setdefault(ref["sha256"], ref)
+            for ref in identity.get("resources") or ():
+                if isinstance(ref, dict) and valid_node_id(ref.get("sha256")) and isinstance(ref.get("path"), str):
+                    index.setdefault(ref["sha256"], {"role": "resource", "sha256": ref["sha256"],
+                                                     "size": ref.get("size"), "ext": st.artifact_ext(ref["path"]),
+                                                     "name": ref["path"]})
+        with self._lock:
+            self._artifacts, self._artifact_nodes = index, len(ids)
+        return index
+
+    def artifact(self, sha256: str) -> tuple[bytes, dict]:
+        """The stored bytes of an artifact a node references (hash-verified, bounded) and its reference."""
+        if not valid_node_id(sha256):
+            raise TreeSourceError("ARTIFACT_NOT_FOUND", "not an artifact sha256", 404)
+        ref = self._artifact_index().get(sha256)
+        if ref is None:
+            raise TreeSourceError("ARTIFACT_NOT_FOUND", f"no node references artifact {sha256}", 404, sha256=sha256)
+        try:
+            data = bounded_read(self.store.artifact_path(sha256, ref["ext"]), limit=MAX_ARTIFACT_BYTES,
+                                sha256=sha256, size=ref.get("size"))
+        except TreeSourceError as exc:
+            if exc.code == "ARTIFACT_MISSING":
+                raise TreeSourceError("ARTIFACT_NOT_FOUND", f"artifact {sha256} is missing from the store", 404,
+                                      sha256=sha256) from None
+            raise
+        return data, ref

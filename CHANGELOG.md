@@ -19,6 +19,18 @@ that are not in a release yet come first, under "Unreleased".
   loops, edit by ID, rerun before quoting) and `workflows/design-tree.md` (when to commit, artifacts before the
   commit, citing node ids, branches, rollback, `--commit-best`, layout hints); `tools/optimize.md` 0.3.0,
   `tools/node.md` 0.2.0 and the SKILL.md routing table.
+- `os-optics-kit view --tree [DIR]` (#143, design-tree source): the #137 design tree of a workspace in both viewer
+  pages. In the `--live` command center a TREE button opens every node reachable from a branch, with branch and HEAD
+  badges, scores and messages; selecting a node shows how it renders and links `/audit?node=<id>`, the classic page
+  pinned to that node. A node renders from the first source that holds: the run of an ended live attempt linked to
+  it (bound to it, its manifest the archived one, its Project the node's), then the node's archived
+  `viewer_scene_json` / `viewer_snapshot_json` artifacts (size-, hash- and Project-checked, gzip allowed, reads and
+  decompression bounded), then a labelled geometry preview (`TREE_GEOMETRY_PREVIEW`); `tree.render.tried` says why
+  the earlier sources did not hold. Read-only GET/HEAD endpoints under `/api/tree/` (`state`, `refs`, paged `nodes`,
+  `node/<id>` with its `snapshot`, `scene`, `events`, and `artifact/<sha256>`); selecting history never writes the
+  store or moves a ref. New journal events reach the page as `tree` events on `/api/events` within the poll interval,
+  chained by `from_seq` / `tree_seq`, with a `resync` on rotation, gap or reset; `/api/live/state` carries the tree
+  state, and a live attempt names its `node_id` when its records do. Guide: `docs/en/viewer.md`.
 - `os-optics-kit node` and the Python API `os_optics_kit.tree` (#137): a design tree in the workspace, under
   `.os-optics/`. `node commit P.json --branch B [--run RUN | --metrics M.json] [--artifact ROLE=FILE]` records a
   node: the Project (stored by its Engine hash), its parents, the RFC 6901 pointers of what changed, the metrics of a
