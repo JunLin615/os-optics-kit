@@ -701,6 +701,23 @@ def gc(*, dry_run: bool = False, grace_s: float = 3600.0, workspace: PathLike | 
     return st.open_store(workspace).gc(dry_run=dry_run, grace_s=grace_s, lock_wait_s=lock_wait_s)
 
 
+def layout(chat_mode: str, *, reason: str | None = None, workspace: PathLike | None = None,
+           lock_wait_s: float | None = None) -> dict:
+    """Journal a ``ui.layout`` event: a hint that a workbench showing this workspace's conversation should switch to
+    ``chat_mode`` (``docked``, ``floating`` or ``minimized``), e.g. ``floating`` before a long study and ``docked``
+    after it. It changes no ref; a workbench may ignore it and the user's own choice wins. Creates the store."""
+    if chat_mode not in st.CHAT_MODES:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"chat mode {chat_mode!r}: one of {', '.join(st.CHAT_MODES)}",
+                               chat_mode=chat_mode, chat_modes=list(st.CHAT_MODES))
+    if reason is not None and (not isinstance(reason, str) or len(reason) > 200 or "\n" in reason):
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "the reason is one line of at most 200 characters")
+    store = st.open_store(workspace, create=True)
+    with store.locked(lock_wait_s) as recovered:
+        seq = store.append_event({"type": "ui.layout", "chat_mode": chat_mode, "reason": reason})
+    return _with_recovered({"status": "COMPLETED", "chat_mode": chat_mode, "seq": seq,
+                            "workspace": store.workspace.as_posix()}, recovered)
+
+
 def read_events(workspace: PathLike | None = None, after_seq: int = 0) -> list[dict]:
     """Every complete journal event with ``seq > after_seq``, in seq order (unknown types skipped)."""
     return st.open_store(workspace).read_events(after_seq)

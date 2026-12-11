@@ -8,6 +8,7 @@
   os-optics-kit node checkout REF --out P.json [--overwrite]
   os-optics-kit node ref BRANCH NODE [--expect OLD]
   os-optics-kit node gc [--dry-run] [--grace 1h]
+  os-optics-kit node layout docked|floating|minimized [--reason TEXT]
   os-optics-kit node schema node|event|artifact|tree
 
 The store is .os-optics/ in the workspace: --workspace DIR, else the nearest of the current directory and its
@@ -54,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = wc.ArgumentParser(prog="os-optics-kit node", description=__doc__,
                                formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True,
-                                     metavar="{commit,log,show,diff,checkout,ref,gc,schema}")
+                                     metavar="{commit,log,show,diff,checkout,ref,gc,layout,schema}")
 
     def sub(name: str, help_text: str) -> argparse.ArgumentParser:
         command = commands.add_parser(name, help=help_text, description=help_text)
@@ -108,6 +109,10 @@ def build_parser() -> argparse.ArgumentParser:
     gc.add_argument("--grace", type=grace_seconds, default=3600.0, metavar="DURATION",
                     help="keep anything newer than this (90s, 30m, 1h, 2d or seconds; default 1h)")
 
+    layout = sub("layout", "journal a ui.layout hint for a workbench showing the conversation (changes no ref)")
+    layout.add_argument("chat_mode", choices=("docked", "floating", "minimized"), metavar="docked|floating|minimized")
+    layout.add_argument("--reason", metavar="TEXT", help="why, one line of at most 200 characters")
+
     schema = sub("schema", "print a JSON Schema of the store")
     schema.add_argument("name", choices=("node", "event", "artifact", "tree"))
     return parser
@@ -133,6 +138,8 @@ def _dispatch(args: argparse.Namespace) -> Any:
         return tree.set_ref(args.branch, args.node, expect=args.expect, workspace=workspace)
     if args.command == "gc":
         return tree.gc(dry_run=args.dry_run, grace_s=args.grace, workspace=workspace)
+    if args.command == "layout":
+        return tree.layout(args.chat_mode, reason=args.reason, workspace=workspace)
     return tree.schema(args.name)
 
 

@@ -36,6 +36,7 @@ ROW_KEYWORDS = {
     "tools/summary.md": ("trac", "spot", "光路仿真", "光线追迹", "光斑"),
     "tools/sweep.md": ("sweep", "tolerance", "sensitivity", "扫描", "公差"),
     "tools/optimize.md": ("optimiz", "zoom", "优化", "变焦"),
+    "workflows/design-tree.md": ("history", "branch", "roll", "设计树"),
     "tools/mtf.md": ("mtf", "distortion", "sfr", "像质", "畸变"),
     "tools/candidates.md": ("catalog", "选型", "目录"),
     "tools/plot.md": ("plot", "report", "slides", "作图", "报告", "演示"),
@@ -58,6 +59,7 @@ REQUESTS = (
     ("pick catalog parts for a 780 nm focusing lens", "tools/candidates.md"),
     ("make slides and a report of the sweep", "tools/present.md"),
     ("simulate a DMD pattern", "tools/modulator.md"),
+    ("roll back to the design before the last change", "workflows/design-tree.md"),
     ("vortex phase on an LCOS SLM", "tools/modulator.md"),
     ("帮我做镜头设计", "workflows/lens-starting-point.md"),
     ("做一个光学设计", "workflows/run-case.md"),
@@ -71,6 +73,7 @@ REQUESTS = (
     ("分析探测器的测量数据", "tools/measurements.md"),
     ("把我的设计贡献成一个案例", "contrib/contrib-case.md"),
     ("在空间光调制器上生成涡旋相位", "tools/modulator.md"),
+    ("查看设计树里的分支", "workflows/design-tree.md"),
     ("把这个镜架的 CAD 模型放进光路", "tools/cad.md"),
 )
 

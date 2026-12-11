@@ -71,7 +71,9 @@ NODE_SCHEMA = "os-optics-kit.tree.node"
 EVENT_SCHEMA = "os-optics-kit.tree.event"
 EVENT_VERSION = 1
 #: Event types readers return (others are skipped: a newer writer's types).
-EVENT_TYPES = ("commit", "ref", "head", "gc")
+EVENT_TYPES = ("commit", "ref", "head", "gc", "ui.layout")
+#: ``chat_mode`` values of a ``ui.layout`` event (a hint to a workbench; it changes no ref).
+CHAT_MODES = ("docked", "floating", "minimized")
 #: Size past which ``events.jsonl`` is rotated (module docstring).
 ROTATE_BYTES = 8 * 1024 * 1024
 ROTATE_ENV = "OS_OPTICS_KIT_TREE_ROTATE_BYTES"
@@ -673,7 +675,7 @@ class TreeStore:
         return {"schema": EVENT_SCHEMA, "v": EVENT_VERSION, "seq": seq, "t": timestamp(), **body}
 
     def append_event(self, body: dict) -> int:
-        """Journal an event that changes no ref (gc); under the lock. Returns its seq."""
+        """Journal an event that changes no ref (gc, ui.layout); under the lock. Returns its seq."""
         seq = self.last_seq() + 1
         self._append(self.event(seq, body))
         return seq

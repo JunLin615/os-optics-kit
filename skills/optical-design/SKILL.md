@@ -8,17 +8,17 @@ compatibility: Python 3.11+; os-optics>=0.16,<0.17 with os-optics-kit; os-optics
 # optical-design
 
 The `os-optics` engine computes; `os-optics-kit` edits, studies, analyses and presents. Never write an ad-hoc ray
-tracer. Not for non-optical work (electronics, purchasing) or a formula with no design to run.
+tracer. Not for non-optical work or a formula with no design to run.
 
 ## Start here
 
 1. Check the install: `os-optics doctor`, `os-optics capabilities`, `os-optics-kit --help`.
-2. Fix units (wavelength nm, power W, lengths mm), object IDs and the user's target bounds; record every
-   assumption.
-3. Start from a worked kit case, an os-optics-lens starting point, an imported prescription or
+2. Fix units (nm, W, mm), object IDs and the user's target bounds; record every assumption.
+3. Start from a kit case, an os-optics-lens starting point, an imported prescription or
    `os-optics project example`.
 4. Loop: `os-optics project check P.json`, `project run P.json --out-dir RUN`, `os-optics-kit summary RUN`,
-   edit by ID, rerun or study.
+   edit by ID, rerun or study; commit milestones (`workflows/design-tree.md`).
+5. Keep output small: `guides/context-budget.md`.
 
 ## Route by task
 
@@ -29,24 +29,25 @@ tracer. Not for non-optical work (electronics, purchasing) or a formula with no 
 | Import .zmx, .seq, .len (导入) | `tools/import-prescription.md` |
 | CAD parts: STEP, STL, mounts (镜架) | `tools/cad.md` |
 | IDs and units, edit by ID (修改) | `tools/edit.md` |
-| Run, ray tracing, spot, outcome, compare, 3D view (光路仿真、光线追迹、光斑) | `tools/summary.md`, `tools/compare.md`, `tools/view.md` |
+| Run, ray tracing, spot, compare, 3D view (光路仿真、光线追迹、光斑) | `tools/summary.md`, `tools/compare.md`, `tools/view.md` |
 | Sweep, sensitivity, tolerance (扫描、灵敏度、公差) | `tools/sweep.md`, `tools/sensitivity.md`, `tools/tolerance.md` |
 | Optimize, zoom, batch studies (优化、变焦) | `tools/optimize.md`, `tools/zoom.md`, `tools/study.md` |
-| MTF, field, distortion, field points, fans, image, SFR (像质、畸变) | `tools/mtf.md`, `tools/field.md`, `tools/field-points.md`, `tools/fans.md`, `tools/image.md`, `tools/sfr.md` |
+| Design history, branches, roll back (设计树) | `workflows/design-tree.md`, `tools/node.md` |
+| MTF, field, distortion, fans, image, SFR (像质、畸变) | `tools/mtf.md`, `tools/field.md`, `tools/field-points.md`, `tools/fans.md`, `tools/image.md`, `tools/sfr.md` |
 | Catalog parts (选型、目录) | `tools/candidates.md` |
-| Plots, report, figures, slides (作图、报告、演示) | `tools/plot.md`, `tools/report.md`, `tools/render.md`, `tools/present.md` |
+| Plots, report, slides (作图、报告、演示) | `tools/plot.md`, `tools/report.md`, `tools/render.md`, `tools/present.md` |
 | Detector measurements (测量数据) | `tools/measurements.md` |
-| SLM, LCOS, DMD: patterns, placement, orders (空间光调制器、调制器) | `tools/modulator.md`; which package, optional liquid-crystal cell physics: `tools/modulator/lcos-dmd.md` |
+| SLM, LCOS, DMD (空间光调制器) | `tools/modulator.md`; LC cell physics: `tools/modulator/lcos-dmd.md` |
 | Contribute a case or tool (贡献) | `contrib/contrib-case.md`, `contrib/contrib-tool.md` |
 
 All commands: `commands.md`. Read a page before its command. Paths are relative to this folder, else
-`os-optics-kit skills show NAME [PAGE]` (NAME: file stem) or `skills show commands.md`.
+`os-optics-kit skills show NAME [PAGE]` or `skills show commands.md`.
 
 ## Report honestly
 
 - A target is met only when a run assessed it `MET` (`os-optics results targets RUN`, `summary RUN`); a Project
   without targets assesses none.
 - Quote values with `value_basis` and model-scope issues. `INDETERMINATE`, `UNKNOWN`, `OUT_OF_MODEL` and
-  `PARTIAL` (incomplete) are not passes.
+  `PARTIAL` are not passes.
 - After an edit, earlier runs are `HISTORICAL` (`compare ... --project P.json`): rerun before citing.
 - Name the engine version, catalog release and starting-point record behind a result.

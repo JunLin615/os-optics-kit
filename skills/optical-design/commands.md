@@ -10,20 +10,21 @@ options. Read the page before its command.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to native Projects.
 - `tools/export.md` — `export zmx|tolerance-report` — .zmx; tolerance budget.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts: exact optics, opaque mounts.
-- `tools/cad/export.md` — `cad export P.json --lens ID --out DIR` — lens STEP solids and ISO 10110 drawings
-  (PDF, DXF).
-- `tools/dfx.md` — `dfx check P.json --family dfm,dfa,dft` — opt-in manufacture, assembly and test screening
-  against a capability profile; editing limits: `tools/dfx/profile.md`.
+- `tools/cad/export.md` — `cad export P.json --lens ID --out DIR` — lens STEP solids, ISO 10110 drawings.
+- `tools/dfx.md` — `dfx check P.json --family dfm,dfa,dft` — manufacture, assembly, test screening;
+  limits: `tools/dfx/profile.md`.
 - `tools/candidates.md` — `candidates --category ...` — catalog parts that pass filters.
 
 ## Edit and run
 
 - `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — IDs, units, edits by ID.
-- `tools/summary.md` — `summary RUN` — execution, target assessments, power budget, integrity.
-- `tools/compare.md` — `compare RUN_A RUN_B` — what an edit changed; freshness.
-- `tools/node.md` — `node commit|diff|checkout` — milestones with metrics, evidence.
+- `tools/summary.md` — `summary RUN` — execution, targets, power budget, integrity.
+- `tools/compare.md` — `compare RUN_A RUN_B` — what an edit changed.
+- `tools/node.md` — `node commit|diff|checkout|layout` — milestones with metrics, evidence.
+- `workflows/design-tree.md` — `node`, `optimize --commit-best` — record a session.
+- `guides/context-budget.md` — none — keep output small.
 - `tools/view.md` — `view P.json|RUN` — live read-only 3D viewer; `--live` broadcast.
-- `tools/live.md` — `live run P.json --out-dir RUN`, `live demo` — a run with a live feed; a demo broadcast.
+- `tools/live.md` — `live run P.json --out-dir RUN`, `live demo` — a run with a live feed.
 
 ## Studies
 
@@ -38,10 +39,10 @@ options. Read the page before its command.
 
 - `tools/mtf.md` — `mtf RUN --monitor PLANE` — optical MTF per spectral line.
 - `tools/field.md` — `field RUN --monitor PLANE` — field curvature and distortion.
-- `tools/field-points.md` — `field-points P.json --plane ID` — stop-aimed field points, chief rays, MTF.
+- `tools/field-points.md` — `field-points P.json --plane ID` — stop-aimed field points, MTF.
 - `tools/fans.md` — `fans RUN --monitor PLANE` — ray fans and OPD.
 - `tools/image.md` — `image simulate RUN IMG` — an image through field-dependent PSFs.
-- `tools/sfr.md` — `sfr IMG --roi X,Y,W,H` — slanted-edge SFR against design MTF.
+- `tools/sfr.md` — `sfr IMG --roi X,Y,W,H` — slanted-edge SFR vs design MTF.
 
 ## Results and presentation
 
@@ -52,8 +53,8 @@ options. Read the page before its command.
 
 ## Measurements and devices
 
-- `tools/measurements.md` — `measurements DATA.csv` — background, fit, residuals of detector data.
-- `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — SLM: LCOS and DMD models and patterns;
+- `tools/measurements.md` — `measurements DATA.csv` — fit and residuals of detector data.
+- `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — SLM: LCOS, DMD;
   which package: `tools/modulator/lcos-dmd.md`.
 
 ## Contribute

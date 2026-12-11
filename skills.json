@@ -13,8 +13,8 @@
     "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 900,
-    "sha256": "25e01c58a15f5c3a97068b950a7a2002de3562e3aef4164da2f702902a36e1ac"
+    "tokens": 899,
+    "sha256": "c66e4c08396a098bb57e4e45eb31f532b46caebbe5426f9367738de4bf4b87e9"
   },
   "references": [
     {
@@ -56,6 +56,18 @@
       "sha256": "f3126004219a78a31b60df6d3a47526566f72763db1970b5bd86e7daa94da4a6"
     },
     {
+      "name": "context-budget",
+      "kind": "guide",
+      "description": "Keep a design session's context small on any host: which files never to print, how to read results compactly, scripts that print one JSON line, studies with summary ray data, and rerunning before quoting a number.",
+      "version": "0.1.0",
+      "command": "none",
+      "requires": "none",
+      "path": "guides/context-budget.md",
+      "pages": [],
+      "tokens": 641,
+      "sha256": "223e881f72894c616ecd8e6c9b52d1d54c40ae17708761141c86c1e0ec953391"
+    },
+    {
       "name": "contrib-case",
       "kind": "contribution",
       "description": "Turn a finished os-optics design into a PR-ready kit case: verified project.json, classified CASE.md, English and Chinese READMEs with engine system views, expected outcome and a git patch. Use to share a design as a case.",
@@ -78,6 +90,18 @@
       "pages": [],
       "tokens": 871,
       "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb"
+    },
+    {
+      "name": "design-tree",
+      "kind": "workflow",
+      "description": "Record a design session in the workspace design tree: when to commit a node, artifacts before the commit, citing node ids, branching candidates, rollback with checkout, optimize --commit-best, and layout hints during long studies.",
+      "version": "0.1.0",
+      "command": "os-optics-kit node",
+      "requires": "os-optics>=0.16,<0.17",
+      "path": "workflows/design-tree.md",
+      "pages": [],
+      "tokens": 678,
+      "sha256": "4ed3b0c748000121f65111051b3e8d6abc12925caca2b964323bbad09b0eabd9"
     },
     {
       "name": "dfx",
@@ -257,19 +281,19 @@
       "name": "node",
       "kind": "tool",
       "description": "Record design milestones in the workspace design tree (.os-optics/): commit a Project with run metrics and evidence on a branch, list, show, diff and check out nodes from any process; compare-and-swap refs, gc, JSON Schemas.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "command": "os-optics-kit node",
       "requires": "os-optics>=0.16,<0.17",
       "path": "tools/node.md",
       "pages": [],
-      "tokens": 814,
-      "sha256": "f7b9a3b3f4cb838124d9c8fe8e9b676830339dce33f76b80effaf9913e5befc8"
+      "tokens": 874,
+      "sha256": "ea1fe9bb2a9d2af162fa5dd76c1203aa4b70b314eed5df3a21cfd8162fbf55e6"
     },
     {
       "name": "optimize",
       "kind": "tool",
       "description": "Bounded local optimization of a Project from a JSON spec (trf least squares or SLSQP): named variables, objectives and constraints with margins, a hard evaluation budget, a full history and the best feasible Project, re-checked in a fresh session. Use it to refine a fixed layout.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "command": "os-optics-kit optimize",
       "requires": "os-optics>=0.16,<0.17",
       "path": "tools/optimize.md",
@@ -277,8 +301,8 @@
         "tools/optimize/interpret.md",
         "tools/optimize/spec.md"
       ],
-      "tokens": 891,
-      "sha256": "594bddb7d84a3e6168ad3f2355cdea059fae5def1343ecb04803a01482f63a5f"
+      "tokens": 900,
+      "sha256": "a3d4e38ec35db0a4c030892792df2809d22fe17740aad16a8e1ed4b931001900"
     },
     {
       "name": "plot",
@@ -449,13 +473,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "25e01c58a15f5c3a97068b950a7a2002de3562e3aef4164da2f702902a36e1ac",
-      "tokens": 900
+      "sha256": "c66e4c08396a098bb57e4e45eb31f532b46caebbe5426f9367738de4bf4b87e9",
+      "tokens": 899
     },
     {
       "path": "commands.md",
-      "sha256": "e5401348c5e696ca8975f686867fe04174cbd046ac49f6de9cf5e68c66801860",
-      "tokens": 900
+      "sha256": "d29bd4f933d34ad4f26574ea45f7141c7b1c073b5320b413d28d17a253651c92",
+      "tokens": 899
     },
     {
       "path": "contrib/contrib-case.md",
@@ -471,6 +495,11 @@
       "path": "contributed.md",
       "sha256": "c52fa6abc41a66fc92ea809dfede3d9f496d9e623a33fcbf48ac866bfb24e5bf",
       "tokens": 45
+    },
+    {
+      "path": "guides/context-budget.md",
+      "sha256": "223e881f72894c616ecd8e6c9b52d1d54c40ae17708761141c86c1e0ec953391",
+      "tokens": 641
     },
     {
       "path": "tools/cad.md",
@@ -594,13 +623,13 @@
     },
     {
       "path": "tools/node.md",
-      "sha256": "f7b9a3b3f4cb838124d9c8fe8e9b676830339dce33f76b80effaf9913e5befc8",
-      "tokens": 814
+      "sha256": "ea1fe9bb2a9d2af162fa5dd76c1203aa4b70b314eed5df3a21cfd8162fbf55e6",
+      "tokens": 874
     },
     {
       "path": "tools/optimize.md",
-      "sha256": "594bddb7d84a3e6168ad3f2355cdea059fae5def1343ecb04803a01482f63a5f",
-      "tokens": 891
+      "sha256": "a3d4e38ec35db0a4c030892792df2809d22fe17740aad16a8e1ed4b931001900",
+      "tokens": 900
     },
     {
       "path": "tools/optimize/interpret.md",
@@ -701,6 +730,11 @@
       "path": "tools/zoom.md",
       "sha256": "7604c7e4d2aac80a5d5d97016b91a3dcc227e84763a2f73182af7d27c62b8647",
       "tokens": 898
+    },
+    {
+      "path": "workflows/design-tree.md",
+      "sha256": "4ed3b0c748000121f65111051b3e8d6abc12925caca2b964323bbad09b0eabd9",
+      "tokens": 678
     },
     {
       "path": "workflows/lens-starting-point.md",

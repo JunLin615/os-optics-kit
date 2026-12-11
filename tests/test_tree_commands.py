@@ -860,7 +860,7 @@ class SchemaTests(unittest.TestCase):
 
     def test_help_needs_no_engine(self):
         for args in (["node", "--help"], *(["node", sub, "--help"] for sub in
-                                           ("commit", "log", "show", "diff", "checkout", "ref", "gc", "schema"))):
+                                           ("commit", "log", "show", "diff", "checkout", "ref", "gc", "layout", "schema"))):
             with self.subTest(args):
                 done = tf.run_blocked(["os_optics"], *args)
                 self.assertEqual(done.returncode, 0, done.stderr)

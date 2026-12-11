@@ -1,7 +1,7 @@
 ---
 name: node
 description: Record design milestones in the workspace design tree (.os-optics/): commit a Project with run metrics and evidence on a branch, list, show, diff and check out nodes from any process; compare-and-swap refs, gc, JSON Schemas.
-version: 0.1.0
+version: 0.2.0
 command: os-optics-kit node
 requires: os-optics>=0.16,<0.17
 kind: tool
@@ -28,12 +28,14 @@ kind: tool
 - REF: `HEAD`, branch, node ID or 6+ hex prefix, `~N` (first parents). Branches: lowercase `[a-z0-9._-]`.
 - `log [REF] [--all] [--graph]`, `show REF [--project]`, `diff A B [--metrics-only]`,
   `checkout REF --out P.json [--overwrite]`, `ref BRANCH NODE [--expect OLD|none]`, `gc [--dry-run] [--grace 1h]`,
+  `layout docked|floating|minimized [--reason TEXT]` (a `ui.layout` hint for a workbench; no ref changes),
   `schema tree|node|event|artifact`; all take `--workspace DIR` (default: nearest `.os-optics/` upward).
 
 ## Outputs
 
 - `.os-optics/`: immutable `objects/`, `nodes/`, `artifacts/`; `refs/heads/B`, `refs/HEAD`; `events.jsonl`
-  (`seq` gap-free; rotated at 8 MiB). The ref write makes a commit visible.
+  (`seq` gap-free; rotated at 8 MiB; types `commit`, `ref`, `head`,
+  `gc`, `ui.layout`). The ref write makes a commit visible.
 - commit: `node_id`, `created`, `ref_updated`, `old`, `parents`, `changes`, `metrics`, `seq`; the same commit again
   returns the same `node_id`. Node: parents, Project hash, `edit.changes` (RFC 6901 pointers), metrics with
   provenance (evidence: archived run files), Engine and catalog pins, artifacts, resources.
@@ -61,4 +63,5 @@ os-optics-kit node checkout cand-a --out picked/project.json
 
 ## Version
 
+0.2.0: `layout` journals `ui.layout` hints. Workflow: `workflows/design-tree.md`.
 0.1.0: first version.
