@@ -502,8 +502,8 @@
     },
     {
       "path": "tools/export/manufacturing.md",
-      "sha256": "b83332feccd3af6261a21800fbb036c6654f23a937991f85ac255eed889bb088",
-      "tokens": 867
+      "sha256": "7b98ac39ed634e315f0c76e8177d9e0612f82ae247c46059fa91ac3c1cc0c908",
+      "tokens": 872
     },
     {
       "path": "tools/export/tolerance-report.md",

@@ -523,7 +523,7 @@ class ManufacturingTableTests(unittest.TestCase):
         self.check_glass_withheld(document, "band-560", {"L1": ["nd", "vd"], "L3": ["nd", "vd"]})
 
     def test_a_constant_index_glass_has_no_v_d(self):
-        """A .zmx whose glass names no catalog holds is imported with constant indices (the file's n_d): such a glass
+        """A .zmx whose glass names no catalog holds is imported with constant indices (CONSTANT_INDEX): such a glass
         has no dispersion of its own, so its V_d is not written (the table's value, relative to air, differs between the
         F and C lines only by the air's dispersion); its n_d is the table's."""
         text = (PRESCRIPTIONS / "5000548a.zmx").read_bytes().decode("utf-16")

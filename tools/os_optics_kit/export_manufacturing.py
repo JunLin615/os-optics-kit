@@ -143,10 +143,12 @@ def _glass_number(record: dict, symbol: str) -> str | None:
 def _nm(value: Decimal, band: tuple[str, str]) -> str:
     """A line's vacuum wavelength to 4 decimals, or to as many more as keep it outside ``band`` as printed."""
     low, high = Decimal(band[0]), Decimal(band[1])
-    for places in (4, 6, 9, 12, 20, 34):
-        text = format(value.quantize(Decimal(1).scaleb(-places)), "f")
-        if not low <= Decimal(text) <= high:
-            return text
+    with localcontext() as context:
+        context.prec = 60
+        for places in (4, 6, 9, 12, 20):
+            text = format(value.quantize(Decimal(1).scaleb(-places)), "f")
+            if not low <= Decimal(text) <= high:
+                return text
     return format(value, "f")
 
 
