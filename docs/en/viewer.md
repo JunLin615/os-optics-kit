@@ -411,5 +411,7 @@ The script never removes or overwrites anything it did not write. `OUT_DIR` and 
 ## Relation to other commands
 
 - Use `os-optics-kit view` for **live local inspection** in your ordinary browser.
+- Use `os-optics-kit view --embed` to show the viewer inside an OS Optics workbench iframe: see
+  [Embedding the viewer in a workbench](viewer-embedding.md).
 - Use `os-optics view RUN --no-browser --snapshot DIR --views iso` for browser-free static system views.
 - Use `os-optics-kit render` or `os-optics-kit present` for presentation-grade figures, galleries and slide bundles.

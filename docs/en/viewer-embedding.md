@@ -1,0 +1,200 @@
+# Embedding the viewer in a workbench
+
+[os-optics-kit](../../README.md) · English · [简体中文](../zh-CN/viewer-embedding.md)
+
+`os-optics-kit view --embed` serves the [local viewer](viewer.md) for an OS Optics workbench (Web or Desktop) that
+shows it in an iframe. This page is the contract between the Kit and the workbench: how the viewer binds and is
+found, which pages may frame it, and how the workbench verifies that the framed viewer is the instance it expects
+before it reveals the frame or sends it workspace data.
+
+```bash
+# as the launcher runs it: the Desktop workbench (dsh-app:, the default parent origin)
+os-optics-kit view project.json --live --embed --ensure
+# a Web workbench names its exact origin
+os-optics-kit view project.json --live --embed --ensure --parent-origin http://127.0.0.1:5173
+```
+
+`--embed` never opens a browser (it implies `--no-open`): the workbench frames the viewer.
+
+## Prerequisite: IPv4 loopback
+
+The v1 workbench needs IPv4 loopback (`127.0.0.1`) on Windows, Linux x86_64 and macOS. An embedded viewer binds an
+explicit IPv4 socket at `127.0.0.1`, port 0 unless `--port` is given, keeps it open and publishes the port the
+operating system assigned as the canonical URL `http://127.0.0.1:<port>/`. It never binds or retries with a host name,
+a wildcard address or IPv6. These exit with status 4 and a JSON error on stderr before any descriptor is published:
+
+| Code | Cause |
+| --- | --- |
+| `EMBED_HOST_INCOMPATIBLE` | `--host` other than `127.0.0.1` (for example `localhost`, `::1`, `0.0.0.0`) |
+| `EMBED_BIND_FAILED` | the IPv4 loopback socket cannot be bound (no IPv4 loopback, port taken) |
+| `EMBED_ORIGIN_INVALID` | a `--parent-origin` that is not an approved form (below) |
+| `EMBED_ENDPOINT_UNPROTECTED` | the descriptor cannot be kept private (below) |
+| `EMBED_ENDPOINT_BUSY` | another start holds the descriptor's lock for more than 120 s |
+
+`--parent-origin`, `--endpoint-file` and `--ensure` need `--embed`; `--embed` cannot be combined with `--once`.
+Ordinary `view` (without `--embed`) is unchanged: it publishes nothing and keeps its own host and frame rules.
+
+An embedded viewer answers only requests whose `Host` header is its canonical `127.0.0.1:<port>`; any other host
+name, including `localhost`, gets `403 FORBIDDEN_HOST`.
+
+## Frame policy
+
+Every response of an embedded viewer omits `X-Frame-Options` and sends
+`Content-Security-Policy: ... frame-ancestors 'self' <parent origins>`. The parent origins belong to this viewer
+instance and are configured independently of its listener address, with `--parent-origin ORIGIN` (repeatable; it
+replaces the default). The default is only `dsh-app:`, the Desktop workbench's scheme. No `http(s)` parent is ever
+implied: a Web workbench passes its own origin explicitly, normally the exact `http://127.0.0.1:<port>` or
+`http://localhost:<port>` it is served from, since every page on an approved origin can frame the viewer and, once it
+has proved itself, receive its selection messages. Ports are compared in canonical decimal, as a browser serializes
+an origin: `http://127.0.0.1:05173` is stored as `http://127.0.0.1:5173`, and a scheme's default port is dropped.
+
+An origin is `http://HOST[:PORT|:*]` or `https://...` with a DNS name or an IPv4 literal, or the scheme `dsh-app:`
+(the only scheme-only source accepted; `chrome-extension:`, `moz-extension:`, `ws:`, `file:` and every other scheme
+are refused, since a scheme source admits every page of that scheme). A `:*` port (for example
+`http://127.0.0.1:*`) is accepted when given explicitly but is much broader: it admits **any page served on that
+loopback host at any port, including a server run by another operating-system user on the same machine**, which can
+then frame the viewer and receive its selection messages once it has proved itself. Prefer the exact port; when a
+`:*` origin is used, `view` prints one JSON line `{"warning": {"code": "EMBED_PARENT_ORIGIN_WILDCARD", ...}}` on
+stderr. Chromium rejects the source expression `http://[::1]:*` in
+`frame-ancestors`, so IPv6-literal parents are refused: **a workbench served from `[::1]` is unsupported in v1**;
+serve it from `127.0.0.1` or `localhost`.
+
+**DSH Desktop requirement.** Chromium and Electron serialize the origin of a page on an unregistered custom scheme
+as the opaque `"null"`, which the viewer treats as unauthenticated and `frame-ancestors dsh-app:` does not match.
+DSH Desktop must register `dsh-app` as a standard, secure scheme (in Electron,
+`protocol.registerSchemesAsPrivileged([{scheme: "dsh-app", privileges: {standard: true, secure: true}}])`), so its
+pages have the origin `dsh-app://<host>`. The automated browser tests cover `http` parents and the refusal of an
+opaque parent; the `dsh-app:` origin itself must be checked in the Desktop runtime.
+
+An ordinary viewer keeps `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'`.
+
+## Endpoint descriptor
+
+Once the listener is bound and the proof routes answer, the viewer publishes its descriptor, by default
+`.os-optics/run/viewer.json` in the workspace (`--endpoint-file FILE` names another). With `--tree`, the workspace is
+the design-tree workspace the viewer serves (`--tree DIR`, or the one a bare `--tree` finds), so the descriptor always
+sits in the tree it names. Without `--tree` it follows `PATH`, not the current directory: the nearest of `PATH`'s
+folder (a run directory itself) and its parents that holds `.os-optics/VERSION`, else the folder holding the Project
+file or the run directory. The file is compact ASCII JSON
+(a path that is not valid UTF-8 is escaped, so it reads back exactly):
+
+| Member | Value |
+| --- | --- |
+| `schema`, `schema_version` | `"os-optics-kit.viewer-endpoint"`, `1` |
+| `url`, `origin`, `host`, `port` | `http://127.0.0.1:<port>/`, `http://127.0.0.1:<port>`, `"127.0.0.1"`, the port |
+| `pid` | the viewer process |
+| `instance_id` | public random identifier of this start (32 hexadecimal digits), for correlation and cache invalidation |
+| `kit_version` | the Kit version |
+| `workspace`, `tree_root` | the workspace's absolute path; the design-tree workspace the viewer serves (`--tree`), else `null` |
+| `channel` | the live channel (`--live`), else `null` |
+| `input` | the resolved input (not secret): `kind` (`project` or `run`), `path`, `project`, `run`, `configuration`, `live`, `evaluate` |
+| `embed` | `{"enabled": true, "parent_origins": [...]}` |
+| `started_at` | UTC start time, `YYYY-MM-DDTHH:MM:SSZ` |
+| `secret` | separate per-instance secret: 32 cryptographically random bytes, unpadded base64url |
+
+Every start draws a new `instance_id` and `secret` together. Publication is atomic (a temporary file in the same
+directory, flushed, then renamed over the old one). A clean stop (Ctrl-C, SIGTERM) removes the descriptor if it still
+names its own instance; a descriptor left by a crash is detected by the health check below. A start that fails after
+it has taken the lock (no IPv4 loopback, the input cannot be loaded) removes, still under the lock, a descriptor whose
+viewer fails its health check, so a failed start never leaves a stale descriptor behind.
+
+**Protection.** These permissions isolate operating-system users; a process with the same file privileges as the
+viewer is inside that boundary.
+
+- POSIX: the descriptor's directory is owned by the user, not a symbolic link and mode `0700`; the default
+  `.os-optics/run` is created or tightened so, and any other directory must already be private. Every ancestor up to
+  the file-system root, both as written and as resolved through symbolic links, must be owned by the user or root and
+  not writable by others unless it is sticky like `/tmp` (as ssh's `StrictModes`), so nothing on the way can be
+  replaced. A group-writable ancestor is accepted only when it is sticky or, as in Debian's OpenSSH, its group is its
+  owner's private group: the owner's primary group, named after the owner, with no member but the owner and no other
+  user's primary group. So
+  folders made under the default `umask 002` with user private groups (Debian, Ubuntu) work, while a directory
+  writable by a group shared with other users, or by everyone without the sticky bit, is refused; the descriptor's
+  own directory must still be `0700`. With directory services that do not enumerate users and group members (SSSD
+  or LDAP with enumeration off), the Kit cannot see other users who share the owner's primary group, so a shared
+  primary group cannot be detected: on such systems keep the workspace and its ancestors not group-writable
+  (`chmod g-w`, or `umask 022`). The descriptor, its temporary file and the lock are then
+  created, renamed and removed relative to an open handle of the checked directory, never through a path that could
+  be swapped meanwhile; the descriptor and its temporary file are created `0600` and exclusively, whatever the umask.
+- Windows: the default directory gets a protected ACL with `icacls`, run by its full path in the Windows system
+  directory (never searched for in the current directory or on `PATH`): inherited entries removed, full control for
+  the user's SID (read from the process token), inherited by the files created in it. Every descriptor directory,
+  default or given with `--endpoint-file`, is then read back and must be owned by the user (or SYSTEM or
+  Administrators) with a protected DACL that grants access to no one else (SYSTEM and Administrators, which can read
+  any file anyway, aside); a directory that is not is refused, never changed. Every file written or read is checked
+  the same way through its handle.
+- When protection cannot be established the viewer exits with `EMBED_ENDPOINT_UNPROTECTED` and publishes nothing.
+
+The run directory holds a `.gitignore` of `*`, so the descriptor and its lock are never committed; case listings and
+bundles skip `.os-optics/run/`, and the secret never appears in the startup record, a response, a URL or a log.
+
+## `--ensure`
+
+`--ensure` takes the descriptor's lock, then reuses the viewer the descriptor names only when it is the same
+workspace, Kit version, parent origins, live channel, design tree (`tree_root`: a `--tree` start never reuses a
+viewer without the tree, nor the reverse) and input (`PATH`, `--project`, `--run`, `--configuration`, `--live`,
+`--evaluate`, as resolved) and its authenticated health check passes: the CLI sends a fresh nonce to
+`http://127.0.0.1:<port>/api/embed/health` (the literal published address; a redirect is a failed check and is never
+followed) and verifies the answer's HMAC with the descriptor's secret, which never leaves the CLI. The health answer
+is `{v, nonce, instance_id, proof}`: the MAC covers the viewer's origin, its workspace (as the SHA-256 of the path's
+file-system bytes) and its process id, which the CLI takes from the descriptor, so the workspace path and pid are
+never sent in a response. It then prints the
+running viewer's record with `"reused": true` and exits 0. Otherwise it starts a viewer with a new identity, replaces
+the descriptor and serves in the foreground (run it detached from a launcher). The startup record's `embed` then holds
+`"reused": false` and `"replaced"`: `{"pid", "instance_id"}` of a still-running viewer whose descriptor this start
+replaced (it keeps serving, unpublished, until stopped), else `null`. The same holds for a start without `--ensure`. Two `--ensure` starts for one workspace
+serialize on the lock, so they share one viewer.
+
+## Identity bridge
+
+The viewer's own pages (`/`, `/audit`) carry `/assets/embed-bridge.js` in embedded mode. It talks to the parent
+window with `postMessage`; every message has `type` and `v: 1`.
+
+| Direction | `type` | Members |
+| --- | --- | --- |
+| workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id` |
+| viewer to workbench | `os-optics.auth.proof` | `nonce`, `instance_id`, `proof` |
+| viewer to workbench | `os-optics.ready` | `instance_id`, `page` (after the proof) |
+| workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context` |
+| workbench to viewer | `os-optics.insets` | `top`, `right`, `bottom`, `left` in CSS pixels |
+| workbench to viewer | `os-optics.theme` | `theme`: `"light"` or `"dark"` |
+| viewer to workbench | `os-optics.selection` | `instance_id`, `page` and the current selection |
+
+`proof` is the HMAC-SHA-256, keyed with the decoded secret, of the UTF-8 bytes of the compact JSON array
+`["os-optics.viewer-auth.v1", nonce, instance_id, viewer_origin]` (`viewer_origin` is the descriptor's `origin`),
+unpadded base64url. The workbench verifies it in constant time, accepts it once, for the nonce it just sent and
+before its timeout, and only then reveals the frame and sends workspace context. The Kit's reference verifier is
+`os_optics_kit.viewer.embed_auth.verify_descriptor_proof(descriptor, nonce, origin, proof)`.
+
+The viewer page never holds the secret: when its parent sends a challenge, the page asks its own server for the proof
+(`/api/embed/proof?nonce=&instance_id=`, only for this instance) and posts it to the parent's exact origin. Injecting
+the secret into the page instead would expose it to any local process that can read the page over loopback.
+
+The proof routes refuse a browser request whose `Sec-Fetch-Site` names another site or origin, so another web page
+cannot use them. A request without that header (a local process, a non-browser client) is answered, so a local
+process can ask the live viewer to sign a nonce of its choosing. That is acceptable under the v1 threat model: the MAC
+binds the viewer's own origin and instance id, so what such a process obtains only states that the holder of this
+instance's secret serves `http://127.0.0.1:<port>`, which is true and is exactly what a workbench checks; and a
+process that later takes over a stale descriptor's port cannot reach the dead instance's secret, so it cannot produce
+a proof for the stale descriptor. A process with the user's file privileges can read the descriptor anyway and is
+outside the v1 boundary.
+
+The bridge accepts a message only when `event.source` is `window.parent` and `event.origin` matches an approved parent
+origin, equals the frame's actual ancestor origin where the browser reports it, and is neither `"null"` (opaque,
+unauthenticated in v1) nor the viewer's own origin. Application messages are accepted, and `ready` and `selection`
+sent, only after a challenge has been answered, and only with the origin that sent it. A new valid challenge withdraws
+the authentication until it is answered; a challenge for another `instance_id` gets no proof, and a viewer restarted
+behind an open page drops the authentication: every message the page sends after the proof first re-reads
+`/api/embed/config` and goes out only while it still names the authenticated instance, and the page polls it every
+second, so an open page never speaks for a new instance on the same port. `select` holds or pins a live case or attempt on the broadcast page and
+is passed to the page as the DOM event `os-optics:select`; `insets` set the CSS variables `--os-optics-inset-*`;
+`theme` sets `data-os-optics-theme` on the root element. A page part reports its selection with the DOM event
+`os-optics:selection-changed`.
+
+In Desktop, keep the viewer on an origin distinct from the workbench and let the iframe keep its actual origin (for
+example `sandbox="allow-scripts allow-same-origin"`), since a sandbox without `allow-same-origin` gives it the opaque
+origin. A workbench document that is itself sandboxed (an opaque `"null"` origin) is refused: no proof is ever sent to it. The workbench enforces the published destination through redirects for both its liveness probe and the iframe
+navigation.
+
+The v1 proof protects a workbench against a stale descriptor whose port another process (without the secret) now
+holds. Hostile code with the same file privileges and general relay resistance are outside the v1 threat model.

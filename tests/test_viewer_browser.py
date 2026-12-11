@@ -3138,3 +3138,342 @@ def test_live_design_tree_resyncs_after_a_dropped_stream_rotation_and_lost_messa
                 assert not errors, errors
             finally:
                 browser.close()
+# ------------------------------------------------------------------------------------------------ embedded viewer (#143)
+_EMBED_PARENT_HTML = """<!doctype html><html><head><meta charset="utf-8"><title>workbench</title></head><body>
+<iframe id="viewer" src="{viewer_url}" style="width:900px;height:600px"></iframe>
+<iframe id="sibling" src="{sibling_url}" style="width:10px;height:10px"></iframe>
+<script>
+window.__msgs = []; window.__viewerLoaded = false;
+const viewer = document.getElementById('viewer');
+viewer.addEventListener('load', () => {{ window.__viewerLoaded = true; }});
+window.addEventListener('message', e => {{
+  window.__msgs.push({{data: e.data, origin: e.origin, fromViewer: e.source === viewer.contentWindow}});
+}});
+window.toViewer = msg => viewer.contentWindow.postMessage(msg, {viewer_origin!r});
+</script></body></html>"""
+_EMBED_SIBLING_HTML = "<!doctype html><html><head><title>sibling</title></head><body>sibling</body></html>"
+#: Approved parent origins of a test workbench on loopback, given explicitly: the default admits only dsh-app:.
+_LOOPBACK_PARENTS = ("http://127.0.0.1:*", "http://localhost:*", "dsh-app:")
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@contextlib.contextmanager
+def _workbench_pages(viewer_url: str, sibling_url_of, *, port: int = 0):
+    """A stand-in workbench on its own loopback port: /parent.html frames the Viewer and a cross-origin sibling;
+    /sandboxed.html is the same page served as a sandboxed document (an opaque "null" origin)."""
+    pages: dict[str, bytes] = {}
+    sandboxed = {"/sandboxed.html"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:  # noqa: A002
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            body = pages.get(self.path.split("?")[0])
+            if body is None:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            if self.path.split("?")[0] in sandboxed:
+                self.send_header("Content-Security-Policy", "sandbox allow-scripts")
+            self.end_headers()
+            self.wfile.write(body)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    httpd.daemon_threads = True
+    port = httpd.server_address[1]
+    origin = viewer_url.rstrip("/")
+    pages["/parent.html"] = _EMBED_PARENT_HTML.format(viewer_url=viewer_url, sibling_url=sibling_url_of(port),
+                                                      viewer_origin=origin).encode()
+    pages["/sandboxed.html"] = pages["/parent.html"]
+    pages["/sibling.html"] = _EMBED_SIBLING_HTML.encode()
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield port
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+@contextlib.contextmanager
+def _embedded_viewer(origins=None, *, embedded: bool = True, port: int = 0):
+    from os_optics_kit.viewer import embed, endpoint
+
+    with ViewerSession(resolve_target(DETECTOR_CASE_PROJECT), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        config = None
+        if embedded:
+            instance_id, secret = endpoint.new_identity()
+            config = embed.EmbedConfig(instance_id=instance_id, workspace="/ws", secret=secret,
+                                       parent_origins=tuple(origins or embed.DEFAULT_PARENT_ORIGINS))
+        with LocalViewerServer(session, host="127.0.0.1", port=port, heartbeat_interval=2.0, embed=config) as server:
+            descriptor = None
+            if config is not None:
+                descriptor = endpoint.build_descriptor(port=server.port, config=config, tree_root=None, channel=None,
+                                                       started_at=endpoint.utc_now())
+            yield server, descriptor
+
+
+def _viewer_frame(page, origin: str):
+    """The frame showing the Viewer at ``origin``, or None when the browser refused to frame it."""
+    for frame in page.main_frame.child_frames:  # the workbench's own iframes, not the Viewer's engine frames
+        try:
+            if frame.evaluate("() => location.origin") == origin:
+                return frame
+        except Exception:  # noqa: BLE001 - an error page in place of a refused frame
+            continue
+    return None
+
+
+def _open_workbench(browser, workbench_origin: str, port: int, page_name: str = "parent.html"):
+    page = browser.new_page(viewport={"width": 1200, "height": 800})
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(f"{workbench_origin}:{port}/{page_name}", wait_until="load")
+    page.wait_for_function("() => window.__viewerLoaded", timeout=30000)
+    page.wait_for_timeout(500)
+    return page, errors
+
+
+def test_embedded_viewer_is_framed_only_by_approved_parents():
+    """#143: --embed admits only the approved workbench origins through frame-ancestors: by default only dsh-app:
+    (no loopback page is implied), an exact http://127.0.0.1:<port> or an explicit :* port when given; a parent outside
+    the list, and every parent of an ordinary viewer, is refused."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    workbench_port = _free_port()
+    exact = (f"http://127.0.0.1:{workbench_port}",)
+    cases = [  # (viewer embedded?, approved origins, workbench origin, framed?)
+        (True, None, "http://127.0.0.1", False),  # the default: dsh-app: only
+        (True, None, "http://localhost", False),
+        (True, exact, "http://127.0.0.1", True),
+        (True, exact, "http://localhost", False),
+        (True, _LOOPBACK_PARENTS, "http://127.0.0.1", True),
+        (True, _LOOPBACK_PARENTS, "http://localhost", True),
+        (True, ("http://localhost:*",), "http://127.0.0.1", False),
+        (False, None, "http://127.0.0.1", False),
+    ]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for embedded, origins, workbench, framed in cases:
+                with _embedded_viewer(origins, embedded=embedded) as (server, _descriptor), \
+                        _workbench_pages(server.url, lambda port: f"http://127.0.0.1:{port}/sibling.html",
+                                         port=workbench_port) as port:
+                    page, errors = _open_workbench(browser, workbench, port)
+                    frame = _viewer_frame(page, server.url.rstrip("/"))
+                    assert (frame is not None) == framed, (embedded, origins, workbench)
+                    if frame is not None:
+                        assert frame.evaluate("() => !!window.__osOpticsEmbed"), "the bridge is on the embedded page"
+                    assert not errors, errors
+                    page.close()
+        finally:
+            browser.close()
+
+
+def test_embedded_viewer_answers_only_its_parent_and_only_after_the_proof():
+    """#143: the Viewer answers os-optics.auth.challenge from its parent window with a proof the reference verifier
+    accepts, sent to the parent's exact origin; it ignores challenges from another window or for another instance,
+    application messages before the proof and from any other window, and never sends the secret."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.viewer import embed_auth
+
+    with _embedded_viewer(_LOOPBACK_PARENTS) as (server, descriptor), \
+            _workbench_pages(server.url, lambda port: f"http://localhost:{port}/sibling.html") as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            page, errors = _open_workbench(browser, "http://127.0.0.1", port)
+            viewer_origin = server.url.rstrip("/")
+            workbench_origin = f"http://127.0.0.1:{port}"
+            frame = _viewer_frame(page, viewer_origin)
+            assert frame is not None
+            sibling = next(f for f in page.frames if f.url.endswith("/sibling.html"))
+            frame.wait_for_function("() => window.__osOpticsEmbed && window.__osOpticsEmbed.instanceId()", timeout=10000)
+            theme_js = "() => document.documentElement.getAttribute('data-os-optics-theme')"
+
+            def nonce() -> str:
+                return embed_auth.b64u_encode(os.urandom(32))
+
+            def challenge(n: str, instance_id: str | None = None) -> dict:
+                return {"type": "os-optics.auth.challenge", "v": 1, "nonce": n,
+                        "instance_id": instance_id or descriptor["instance_id"]}
+
+            # before any proof: application messages from the parent are ignored, nothing is sent
+            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "dark"})
+            # a challenge from another window (a cross-origin sibling on an approved origin pattern), and one for
+            # another instance, get no proof
+            sibling.evaluate("m => parent.frames[0].postMessage(m, '*')", challenge(nonce()))
+            page.evaluate("m => window.toViewer(m)", challenge(nonce(), "0" * 32))
+            page.wait_for_timeout(1500)
+            assert page.evaluate("() => window.__msgs.filter(m => m.fromViewer).length") == 0
+            assert frame.evaluate(theme_js) is None
+            assert frame.evaluate("() => window.__osOpticsEmbed.authenticated()") is False
+
+            # the parent's challenge: a proof to the parent's exact origin, then ready and the selection
+            n = nonce()
+            page.evaluate("m => window.toViewer(m)", challenge(n))
+            page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
+                                   timeout=10000)
+            msgs = page.evaluate("() => window.__msgs.filter(m => m.fromViewer)")
+            proof = next(m for m in msgs if m["data"]["type"] == "os-optics.auth.proof")
+            assert proof["origin"] == viewer_origin
+            assert (proof["data"]["v"], proof["data"]["nonce"], proof["data"]["instance_id"]) == (
+                1, n, descriptor["instance_id"])
+            assert embed_auth.verify_descriptor_proof(descriptor, n, viewer_origin, proof["data"]["proof"])
+            assert not embed_auth.verify_descriptor_proof(descriptor, nonce(), viewer_origin, proof["data"]["proof"])
+            types = [m["data"]["type"] for m in msgs]
+            assert types[0] == "os-optics.auth.proof" and "os-optics.ready" in types, types
+            assert frame.evaluate("() => window.__osOpticsEmbed.parentOrigin()") == workbench_origin
+
+            # after the proof: the sibling still cannot drive the Viewer; the parent can
+            sibling.evaluate("m => parent.frames[0].postMessage(m, '*')",
+                             {"type": "os-optics.theme", "v": 1, "theme": "light"})
+            page.wait_for_timeout(500)
+            assert frame.evaluate(theme_js) is None
+            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "dark"})
+            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.insets", "v": 1, "top": 12, "left": 300})
+            frame.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-theme') === 'dark'",
+                                    timeout=5000)
+            assert frame.evaluate("() => document.documentElement.style.getPropertyValue('--os-optics-inset-left')") \
+                == "300px"
+            frame.evaluate("() => window.addEventListener('os-optics:select', e => { window.__selected = e.detail; })")
+            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.select", "v": 1, "node_id": "a" * 64})
+            frame.wait_for_function("() => window.__selected && window.__selected.node_id", timeout=5000)
+            frame.evaluate("() => window.dispatchEvent(new CustomEvent('os-optics:selection-changed', "
+                           "{detail: {node_id: 'b'.repeat(64)}}))")
+            page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.selection' "
+                                   "&& m.data.node_id === 'b'.repeat(64))", timeout=5000)
+            every = page.evaluate("() => JSON.stringify(window.__msgs)")
+            assert descriptor["secret"] not in every
+            assert all(m["origin"] == viewer_origin for m in page.evaluate("() => window.__msgs.filter(m => m.fromViewer)"))
+
+            # a challenge for another instance is not answered and leaves the authentication as it was
+            page.evaluate("m => window.toViewer(m)", challenge(nonce(), "1" * 32))
+            page.wait_for_timeout(300)
+            assert frame.evaluate("() => window.__osOpticsEmbed.authenticated()") is True
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+def _nonce() -> str:
+    from os_optics_kit.viewer import embed_auth
+
+    return embed_auth.b64u_encode(os.urandom(32))
+
+
+def _challenge(nonce: str, instance_id: str) -> dict:
+    return {"type": "os-optics.auth.challenge", "v": 1, "nonce": nonce, "instance_id": instance_id}
+
+
+def test_embedded_viewer_refuses_an_opaque_null_parent():
+    """#143: a sandboxed workbench document (an opaque "null" origin) is unauthenticated in v1: the viewer is either
+    not framed at all (frame-ancestors matches no opaque origin) or never answers its challenge. Desktop must keep the
+    workbench, and the viewer iframe, on real origins (dsh-app registered as a standard, secure scheme; the iframe
+    sandbox with allow-same-origin)."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    with _embedded_viewer(_LOOPBACK_PARENTS) as (server, descriptor), \
+            _workbench_pages(server.url, lambda port: f"http://127.0.0.1:{port}/sibling.html") as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            page, _errors = _open_workbench(browser, "http://127.0.0.1", port, "sandboxed.html")
+            assert page.evaluate("() => self.origin") == "null"
+            frame = _viewer_frame(page, server.url.rstrip("/"))
+            for _ in range(2):
+                page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), descriptor["instance_id"]))
+            page.wait_for_timeout(2000)
+            assert page.evaluate("() => window.__msgs.filter(m => m.fromViewer).length") == 0
+            if frame is not None:
+                assert frame.evaluate("() => !!window.__osOpticsEmbed && window.__osOpticsEmbed.authenticated()") \
+                    is False
+        finally:
+            browser.close()
+
+
+def test_embedded_viewer_drops_its_authentication_when_restarted_on_the_same_port():
+    """#143: a viewer restarted on the same port is a new instance: the open page stops speaking for the old one at
+    once (every message to the parent re-checks the instance first), answers no challenge for the old instance, and
+    a reloaded frame authenticates as the new one."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.viewer import embed_auth
+
+    viewer_port = _free_port()
+    viewer_origin = f"http://127.0.0.1:{viewer_port}"
+    with _workbench_pages(viewer_origin + "/", lambda port: f"http://127.0.0.1:{port}/sibling.html") as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            with _embedded_viewer(_LOOPBACK_PARENTS, port=viewer_port) as (_server, old):
+                page, errors = _open_workbench(browser, "http://127.0.0.1", port)
+                frame = _viewer_frame(page, viewer_origin)
+                assert frame is not None
+                frame.wait_for_function("() => window.__osOpticsEmbed && window.__osOpticsEmbed.instanceId()",
+                                        timeout=10000)
+                page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), old["instance_id"]))
+                page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && "
+                                       "m.data.type === 'os-optics.ready')", timeout=10000)
+                assert frame.evaluate("() => window.__osOpticsEmbed.authenticated()") is True
+
+            for _ in range(50):  # the same port, a new instance (id and secret)
+                try:
+                    restarted = _embedded_viewer(_LOOPBACK_PARENTS, port=viewer_port)
+                    server, new = restarted.__enter__()
+                    break
+                except Exception:  # noqa: BLE001 - the port is not free yet
+                    time.sleep(0.1)
+            else:
+                pytest.skip("the viewer port was not free again")
+            try:
+                assert new["instance_id"] != old["instance_id"]
+                before = page.evaluate("() => window.__msgs.filter(m => m.fromViewer).length")
+                # at once after the restart: the old page must not send a selection for the old instance
+                frame.evaluate("() => window.dispatchEvent(new CustomEvent('os-optics:selection-changed', "
+                               "{detail: {node_id: 'c'.repeat(64)}}))")
+                frame.wait_for_function("() => !window.__osOpticsEmbed.authenticated()", timeout=5000)
+                page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), old["instance_id"]))
+                page.wait_for_timeout(1500)
+                assert page.evaluate("() => window.__msgs.filter(m => m.fromViewer).length") == before
+                assert frame.evaluate("() => window.__osOpticsEmbed.authenticated()") is False
+
+                # the workbench reloads the frame: it now proves the new instance, which the old secret cannot verify
+                page.evaluate("() => { window.__viewerLoaded = false; const f = document.getElementById('viewer'); "
+                              "f.src = f.src; }")
+                page.wait_for_function("() => window.__viewerLoaded", timeout=30000)
+                frame = _viewer_frame(page, viewer_origin)
+                assert frame is not None
+                frame.wait_for_function(f"() => window.__osOpticsEmbed && "
+                                        f"window.__osOpticsEmbed.instanceId() === {new['instance_id']!r}",
+                                        timeout=10000)
+                n = _nonce()
+                page.evaluate("m => window.toViewer(m)", _challenge(n, new["instance_id"]))
+                page.wait_for_function("() => window.__msgs.filter(m => m.fromViewer && "
+                                       "m.data.type === 'os-optics.auth.proof').length === 2", timeout=10000)
+                proof = page.evaluate("() => window.__msgs.filter(m => m.fromViewer && "
+                                      "m.data.type === 'os-optics.auth.proof')[1].data")
+                assert embed_auth.verify_descriptor_proof(new, n, viewer_origin, proof["proof"])
+                assert not embed_auth.verify_descriptor_proof(old, n, viewer_origin, proof["proof"])
+                assert not errors, errors
+            finally:
+                restarted.__exit__(None, None, None)
+        finally:
+            browser.close()
