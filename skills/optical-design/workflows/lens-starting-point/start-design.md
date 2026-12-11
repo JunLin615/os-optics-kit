@@ -6,7 +6,9 @@
   `facets`, `fact_keys`, evidence section names and `next` (the follow-up commands).
 - `--fields K1,K2`: values with unit, basis and conditions. `--prescription summary`: members and positions,
   surfaces per member, materials, observation planes (`full`: radii, aspheres; raise `--max-output-bytes`).
-- `--evidence all`: supporting analyses (none on the example's records). `--provenance`: source, attribution, license.
+- `--evidence all`: supporting analyses (none on the example's records). `original_reference`: a patent, paper or
+  textbook citation (none on a self-built design); `--provenance` is the deliberate citation lookup. Each
+  record's attribution and notices: the os-optics-lens distribution's license file `licenses/attributions.json`.
 - A record with configurations (zoom, focus): `inspect ID --configuration CONF`, `compare ID@CONF1 ID@CONF2`.
 
 ## Retrieve and check
@@ -38,7 +40,8 @@ stop; a Project with two, such as a stop and a mount, is refused `STOP_AMBIGUOUS
 
    ```json
    {"record_id": "ID", "revision": 1, "native_project_sha256": "...", "lens_snapshot": "...",
-    "lens_version": "...", "provenance": {"source": "...", "attribution": "...", "license": {}},
+    "lens_version": "...", "provenance": {"type": "...", "reference": "...", "locator": "..."},
+    "license": {"expression": "MIT", "notices": ["LICENSE"], "attribution": "...", "redistribution": "..."},
     "brief": "brief.json"}
    ```
 
