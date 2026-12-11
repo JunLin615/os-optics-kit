@@ -22,7 +22,8 @@ SPEC.json (keys; quantities are a bare number in the parameter's unit or {"value
                 "translation_mm": [0, 0, "$value"]}],
        "nominal": 0,                             # as in os-optics-kit sensitivity ("$value" = nominal + offset;
                                                  # omitted: the base value of the field set_* ops write)
-       "distribution": {"kind": "uniform", "low": -0.5, "high": 0.5}},
+       "distribution": {"kind": "uniform", "low": -0.5, "high": 0.5},
+       "binds": {"element": "L2", "surface": null, "field": "axial"}},   # optional, as in os-optics-kit sensitivity
       {"name": "hwp_angle", "unit": "deg", "ops": [...],
        "distribution": {"kind": "normal", "sigma": 2, "mean_offset": 0,
                         "truncate_sigma": 3}}    # or "bounds": [low, high] (offsets, parameter unit)
@@ -580,7 +581,8 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
         "parameters": [{"name": p["name"], "unit": p["unit"], "nominal": p["nominal"],
                         "nominal_source": p.get("nominal_source"),
                         "distribution": p["distribution"], "description": p["description"],
-                        "sampled": _sampled_range([o[p["name"]] for o in offsets_by_sample])} for p in parameters],
+                        "sampled": _sampled_range([o[p["name"]] for o in offsets_by_sample]),
+                        **({"binds": p["binds"]} if p.get("binds") else {})} for p in parameters],
         "selected_targets": targets,
         "nominal": {"sample_id": "s0000", "outcome": nominal["outcome"], "status": nominal["status"],
                     "model_scope_issues": nominal["model_scope_issues"],

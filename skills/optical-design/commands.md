@@ -9,7 +9,7 @@ options. Read the page before its command.
 - `workflows/lens-starting-point.md` — `os-optics-lens search|inspect|project` — a published lens as a starting
   point or reference layout.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to native Projects.
-- `tools/export.md` — `export zmx P.json --out DIR` — .zmx + loss log.
+- `tools/export.md` — `export zmx|tolerance-report` — .zmx; tolerance budget.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts: exact optics, opaque mounts.
 - `tools/cad/export.md` — `cad export P.json --lens ID --out DIR` — lens STEP solids and ISO 10110 drawings
   (PDF, DXF).
@@ -29,7 +29,7 @@ options. Read the page before its command.
 
 - `tools/sweep.md` — `sweep SPEC.json` — one- or two-parameter grid.
 - `tools/sensitivity.md` — `sensitivity SPEC.json` — which parameters a target depends on.
-- `tools/tolerance.md` — `tolerance SPEC.json` — seeded tolerance samples, optional compensation.
+- `tools/tolerance.md` — `tolerance SPEC.json` — seeded samples, optional compensation.
 - `tools/optimize.md` — `optimize SPEC.json` — bounded local optimization.
 - `tools/zoom.md` — `zoom SPEC.json` — moving-group positions per focal length.
 - `tools/study.md` — `study run|status|aggregate|candidates` — parallel, resumable evaluations.

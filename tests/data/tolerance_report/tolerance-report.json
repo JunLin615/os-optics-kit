@@ -1,0 +1,374 @@
+{
+ "schema": "os-optics-kit.tolerance-report",
+ "schema_version": 1,
+ "status": "DEGRADED",
+ "counts": {
+  "EXACT": 3,
+  "DEGRADED": 23,
+  "REFUSED": 0
+ },
+ "inputs": {
+  "tolerance": {
+   "kind": "opensci-example.tolerance-study-summary",
+   "summary_sha256": "3a3eedcebc2f7f9c77a552c9034229bc63cb4a385916789f4e5b56cb7b1d1508",
+   "base_project_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "engine": "0.16.0",
+   "samples": 10,
+   "seed": 7,
+   "zero_tolerance": false,
+   "selected_targets": [
+    "spot"
+   ]
+  },
+  "sensitivity": {
+   "kind": "opensci-example.sensitivity-summary",
+   "summary_sha256": "4a39ac31ff5816c0bfcec9680e097aff90ceac95b0d2ee2c783d2386199e8d16",
+   "base_project_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "engine": null
+  },
+  "project": {
+   "source": "study nominal sample",
+   "sha256": "a2f1710b629c62a9e85ebe4e8f8cd532ccf6c45016c8f58b3c332d9d6a68e5ca",
+   "document_sha256": "3fc96adf7a8d1d109677ab7344445271923939a341fb556c1603e2cb6df317fd",
+   "checked_against_study": true
+  },
+  "share": null
+ },
+ "parameters": [
+  {
+   "name": "R2",
+   "unit": "mm",
+   "nominal": -50.0,
+   "distribution": "uniform(-0.1, 0.1) mm",
+   "low": -0.1,
+   "high": 0.1,
+   "tolerance": 0.1,
+   "binds": {
+    "element": "L1",
+    "surface": "S2",
+    "field": "R"
+   },
+   "binds_source": "inferred",
+   "binds_rule": "set_optical_model_value /surfaces/1/radius_mm",
+   "unbound_reason": null
+  },
+  {
+   "name": "L1_decentre_x",
+   "unit": "um",
+   "nominal": 0.0,
+   "distribution": "uniform(-40, 40) um",
+   "low": -40.0,
+   "high": 40.0,
+   "tolerance": 40.0,
+   "binds": {
+    "element": "L1",
+    "surface": null,
+    "field": "decentre_x"
+   },
+   "binds_source": "inferred",
+   "binds_rule": "transform translation (mapped axes)",
+   "unbound_reason": null
+  },
+  {
+   "name": "pair_shift",
+   "unit": "mm",
+   "nominal": 0.0,
+   "distribution": "normal(mean_offset 0, sigma 0.01) mm, bounds [-0.03, 0.03] (+-3 sigma)",
+   "low": -0.03,
+   "high": 0.03,
+   "tolerance": 0.03,
+   "binds": null,
+   "binds_source": null,
+   "binds_rule": null,
+   "unbound_reason": "the transform does not select one element by id"
+  }
+ ],
+ "budgets": [
+  {
+   "target": "spot",
+   "unit": "mm",
+   "available": true,
+   "reason": null,
+   "complete": false,
+   "rss_total": 0.05,
+   "rss_share_reason": null,
+   "margin": {
+    "value": 0.030000000000000002,
+    "nominal": 0.02,
+    "nominal_value_kind": "EXACT",
+    "nominal_source": "nominal sample record",
+    "bounds": {
+     "minimum": null,
+     "maximum": 0.05
+    },
+    "reason": null
+   },
+   "margin_used": 1.6666666666666665,
+   "inverse_share": 0.5,
+   "inverse_share_source": "equal split 1/N",
+   "rows": [
+    {
+     "parameter": "R2",
+     "tolerance": 0.1,
+     "tolerance_unit": "mm",
+     "sensitivity": 0.3,
+     "sensitivity_unit": "mm/mm",
+     "flags": [
+      "ONE_SIDED"
+     ],
+     "contribution": 0.03,
+     "rss_share": 0.36,
+     "inverse_tolerance": 0.07071067811865477,
+     "inverse_tolerance_reason": null,
+     "reason": null
+    },
+    {
+     "parameter": "L1_decentre_x",
+     "tolerance": 40.0,
+     "tolerance_unit": "um",
+     "sensitivity": -1.0,
+     "sensitivity_unit": "mm/mm",
+     "flags": [],
+     "contribution": 0.04,
+     "rss_share": 0.64,
+     "inverse_tolerance": 21.21320343559643,
+     "inverse_tolerance_reason": null,
+     "reason": null
+    },
+    {
+     "parameter": "pair_shift",
+     "tolerance": 0.03,
+     "tolerance_unit": "mm",
+     "sensitivity": null,
+     "sensitivity_unit": null,
+     "flags": [],
+     "contribution": null,
+     "rss_share": null,
+     "inverse_tolerance": null,
+     "inverse_tolerance_reason": null,
+     "reason": "the sensitivity study has no parameter of this name"
+    }
+   ]
+  }
+ ],
+ "yield": {
+  "as_built": {
+   "passes": 8,
+   "samples": 10,
+   "fraction": 0.8,
+   "wilson_95": {
+    "low": 0.49016247153664183,
+    "high": 0.9433178485456247
+   },
+   "definition": "PASS / all requested samples"
+  },
+  "as_built_among_evaluable": {
+   "passes": 8,
+   "samples": 9,
+   "fraction": 0.8888888888888888,
+   "wilson_95": {
+    "low": 0.5650002944233439,
+    "high": 0.9801091123614551
+   },
+   "definition": "PASS / (PASS + FAIL)"
+  },
+  "compensated": {
+   "passes": 9,
+   "samples": 10,
+   "fraction": 0.9,
+   "wilson_95": {
+    "low": 0.5958499732047615,
+    "high": 0.9821237869049271
+   },
+   "definition": "compensated outcome of a solved sample, as-built outcome of any other; PASS / all requested samples"
+  },
+  "compensated_reason": null,
+  "reason": null
+ },
+ "compensators": {
+  "objective": [
+   {
+    "target": "spot",
+    "unit": "mm",
+    "goal": 0.0,
+    "scale": 0.01
+   }
+  ],
+  "objective_definition": "sum over objective targets of ((value - goal) / scale)^2",
+  "requested": 10,
+  "states": {
+   "SOLVED": 9,
+   "FAILED": 1,
+   "NOT_EVALUATED": 0
+  },
+  "failure_reasons": {
+   "BOUNDS_HIT": 1
+  },
+  "compensators": [
+   {
+    "name": "refocus",
+    "unit": "mm",
+    "nominal": 0.0,
+    "bounds": [
+     -1.0,
+     1.0
+    ],
+    "solver_tolerance": 0.001,
+    "binds": {
+     "element": "image",
+     "surface": null,
+     "field": "axial"
+    },
+    "binds_source": "inferred",
+    "unbound_reason": null,
+    "offsets_solved": {
+     "count": 9,
+     "min": -0.2,
+     "max": 0.3,
+     "max_abs": 0.3
+    }
+   }
+  ]
+ },
+ "compensators_reason": null,
+ "not_simulated": [
+  {
+   "element": "parameter:L2_tilt",
+   "surface": null,
+   "field": null,
+   "reason": "NOT_IN_STUDY",
+   "detail": "the sensitivity study perturbs this parameter; the tolerance study does not sample it"
+  },
+  {
+   "element": "L1",
+   "surface": "S1",
+   "field": "R",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs this radius"
+  },
+  {
+   "element": "L1",
+   "surface": "S1",
+   "field": "form",
+   "reason": "ENGINE_CANNOT_SIMULATE",
+   "detail": "the model is IDEAL_SURFACE_FIGURE: form error and irregularity are not modelled"
+  },
+  {
+   "element": "L1",
+   "surface": "S2",
+   "field": "vertex_z",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs this vertex position (the thickness or gap before it)"
+  },
+  {
+   "element": "L1",
+   "surface": "S2",
+   "field": "form",
+   "reason": "ENGINE_CANNOT_SIMULATE",
+   "detail": "the model is IDEAL_SURFACE_FIGURE: form error and irregularity are not modelled"
+  },
+  {
+   "element": "L1",
+   "surface": null,
+   "field": "decentre_y",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs the element's decentre_y"
+  },
+  {
+   "element": "L1",
+   "surface": null,
+   "field": "tilt_x",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs the element's tilt_x"
+  },
+  {
+   "element": "L1",
+   "surface": null,
+   "field": "tilt_y",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs the element's tilt_y"
+  },
+  {
+   "element": "L1",
+   "surface": null,
+   "field": "axial",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs the element's axial"
+  },
+  {
+   "element": "L1",
+   "surface": null,
+   "field": "index_grade",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs the refractive index of N-BK7"
+  },
+  {
+   "element": "L1",
+   "surface": null,
+   "field": "abbe_grade",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs the Abbe number of N-BK7"
+  },
+  {
+   "element": "L1",
+   "surface": null,
+   "field": "homogeneity",
+   "reason": "ENGINE_CANNOT_SIMULATE",
+   "detail": "the Engine models N-BK7 as homogeneous: index inhomogeneity is not modelled"
+  },
+  {
+   "element": "L2",
+   "surface": null,
+   "field": "decentre_x",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs the element's decentre_x"
+  },
+  {
+   "element": "L2",
+   "surface": null,
+   "field": "decentre_y",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs the element's decentre_y"
+  },
+  {
+   "element": "L2",
+   "surface": null,
+   "field": "tilt_x",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs the element's tilt_x"
+  },
+  {
+   "element": "L2",
+   "surface": null,
+   "field": "tilt_y",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs the element's tilt_y"
+  },
+  {
+   "element": "L2",
+   "surface": null,
+   "field": "axial",
+   "reason": "NOT_IN_STUDY",
+   "detail": "no parameter perturbs the element's axial"
+  },
+  {
+   "element": "L2",
+   "surface": null,
+   "field": "surface_figure",
+   "reason": "ENGINE_CANNOT_SIMULATE",
+   "detail": "the Engine traces the nominal surface: form error and irregularity are not modelled"
+  }
+ ],
+ "definitions": {
+  "tolerance": "max(|low|, |high|) of the offset bounds of the parameter's distribution, in its unit: the largest offset from nominal a sample can take (a for uniform(-a, a), k sigma for a normal truncated at +-k sigma)",
+  "sensitivity": "the sensitivity study's primary derivative of the target with respect to the parameter at nominal, in the target unit per the sensitivity parameter's unit; never estimated here, and not used when it differences non-exact target values (a study run with value_use reported)",
+  "contribution": "|sensitivity x tolerance| (tolerance converted to the sensitivity parameter's unit): the first-order change of the target with the parameter at its tolerance, in the target unit",
+  "rss_total": "sqrt(sum of contribution^2) over the parameters that have a contribution",
+  "rss_share": "contribution^2 / sum of contribution^2: the parameter's fraction of the squared RSS total",
+  "margin": "the distance from the target's nominal value to its nearest bound (bounds of the nominal sample), in the target unit; only an EXACT nominal value (the kit's exact value contract on the nominal sample record) gives a margin: a BOUNDED, QUANTITY_UNKNOWN, OUTSIDE_MODEL, UNDECIDED or NO_VALUE one gives none, and nominal_value_kind says which (UNVERIFIED: the record is missing and summary.json's copy, which lacks the applicability codes, cannot show the value is exact)",
+  "margin_used": "rss_total / margin; null without a margin",
+  "inverse_tolerance": "sqrt(share) x margin / |sensitivity|, in the parameter's unit: the tolerance at which the parameter alone uses the fraction share of the squared margin; share is 1/N for the N parameters with a contribution, or --share; null without a margin",
+  "yield": "PASS samples / samples, from the tolerance study's counts (a sample passes when every selected target passes); compensated: the compensated outcome of a solved sample, the as-built outcome of any other",
+  "wilson_95": "Wilson score interval of passes/n: (p + z^2/(2n) +- z sqrt(p(1 - p)/n + z^2/(4n^2))) / (1 + z^2/n), p = passes/n, z = 1.959963984540054, clipped to [0, 1]"
+ }
+}

@@ -1,7 +1,7 @@
 ---
 name: tolerance
 description: Seeded tolerance study - draw independent offsets from declared uniform or truncated-normal distributions, save the sample set before any run, run and count every sample, and report target distributions, optionally after solving compensators. Use it to estimate how often a design meets its targets.
-version: 0.5.0
+version: 0.6.0
 command: os-optics-kit tolerance
 requires: os-optics>=0.16,<0.17
 kind: tool
@@ -25,14 +25,15 @@ kind: tool
 - `base_project` or `design` (as in `sensitivity`); `--base` overrides.
 - `targets` (all must PASS for a sample to PASS), `samples`, `seed` (integer >= 0),
   `max_evaluations` (optional cap; the study needs samples + 1).
-- `parameters`: `{name, unit, ops, nominal? (omitted: the base value, as in sensitivity), distribution}` with distribution
+- `parameters`: `{name, unit, ops, nominal? (as in sensitivity), distribution, binds?}` with distribution
   `{"kind": "uniform", "low", "high"}` or `{"kind": "normal", "sigma", "mean_offset"?, "truncate_sigma" | "bounds"}`
-  (offsets from nominal, parameter unit). Optional `value_use` (`exact` default, or `reported`).
+  (offsets from nominal, parameter unit). Optional `value_use` (`exact` default, or `reported`). `binds`:
+  `tools/export/tolerance-report.md`.
 - Optional `compensation`: compensators solved for every sample, with as-built and compensated results
   (spec, checks, states, runs): `tools/tolerance/compensation.md`.
 
 Options: `--out STUDY_DIR`, `--seed N`, `--samples N`, `--zero-tolerance` (all offsets 0),
-`--draw-only` (write the sample set, stop; not with `--plan-only`), `--verify-seed STUDY_DIR`,
+`--draw-only` (sample set only; not with `--plan-only`), `--verify-seed STUDY_DIR`,
 `--overwrite`, `--no-plots`, `--no-report`, `--no-compensation` (same samples, as-built only).
 Execution (`tools/study.md`): `--workers N|auto` (same results as one), `--resume`
 (continue a planned or stopped study), `--plan-only` (then run the printed `next`),
@@ -42,8 +43,8 @@ the samples run. `--evaluator session`: `tools/study/session.md`.
 ## Outputs
 
 `sampling.json` and `samples.csv` (written before any run), `samples/`, `table.csv`, `summary.json`,
-`plots/`, `report/`. Stdout: counts per outcome with denominators, PASS fraction, per-target percentiles,
-unsuccessful samples, the `compensation` block when declared. Exit 0 at least one PASS sample (or drawn,
+`plots/`, `report/`. Stdout: counts per outcome, PASS fraction, per-target percentiles,
+unsuccessful samples, the `compensation` block. Exit 0 at least one PASS sample (or drawn,
 planned), 1 no PASS sample or a `--verify-seed` mismatch, 4 refused spec or invalid input, 130 cancelled
 (resumable).
 
@@ -72,6 +73,7 @@ os-optics-kit tolerance --verify-seed tol
 
 ## Version
 
+0.6.0: optional `binds`.
 0.5.0: `--evaluator session`, `--keep-runs`.
 0.4.0 (os-optics-kit 0.5.0): caller-declared compensation, for os-optics 0.14.
 0.3.0 (os-optics-kit 0.4.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.
