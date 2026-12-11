@@ -65,12 +65,12 @@ Solve states: SOLVED 9, FAILED 1, NOT_EVALUATED 0 of 10; failures: BOUNDS_HIT 1.
 ## Definitions
 
 - tolerance: max(|low|, |high|) of the offset bounds of the parameter's distribution, in its unit: the largest offset from nominal a sample can take (a for uniform(-a, a), k sigma for a normal truncated at +-k sigma).
-- sensitivity: the sensitivity study's primary derivative of the target with respect to the parameter at nominal, in the target unit per the sensitivity parameter's unit; never estimated here.
+- sensitivity: the sensitivity study's primary derivative of the target with respect to the parameter at nominal, in the target unit per the sensitivity parameter's unit; never estimated here, and not used when it differences non-exact target values (a study run with value_use reported).
 - contribution: |sensitivity x tolerance| (tolerance converted to the sensitivity parameter's unit): the first-order change of the target with the parameter at its tolerance, in the target unit.
 - rss_total: sqrt(sum of contribution^2) over the parameters that have a contribution.
 - rss_share: contribution^2 / sum of contribution^2: the parameter's fraction of the squared RSS total.
-- margin: the distance from the target's nominal value to its nearest bound (bounds of the nominal sample), in the target unit.
-- margin_used: rss_total / margin.
-- inverse_tolerance: sqrt(share) x margin / |sensitivity|, in the parameter's unit: the tolerance at which the parameter alone uses the fraction share of the squared margin; share is 1/N for the N parameters with a contribution, or --share.
+- margin: the distance from the target's nominal value to its nearest bound (bounds of the nominal sample), in the target unit; only an EXACT nominal value (the kit's exact value contract on the nominal sample record) gives a margin: a BOUNDED, QUANTITY_UNKNOWN, OUTSIDE_MODEL, UNDECIDED or NO_VALUE one gives none, and nominal_value_kind says which (UNVERIFIED: the record is missing and summary.json's copy, which lacks the applicability codes, cannot show the value is exact).
+- margin_used: rss_total / margin; null without a margin.
+- inverse_tolerance: sqrt(share) x margin / |sensitivity|, in the parameter's unit: the tolerance at which the parameter alone uses the fraction share of the squared margin; share is 1/N for the N parameters with a contribution, or --share; null without a margin.
 - yield: PASS samples / samples, from the tolerance study's counts (a sample passes when every selected target passes); compensated: the compensated outcome of a solved sample, the as-built outcome of any other.
 - wilson_95: Wilson score interval of passes/n: (p + z^2/(2n) +- z sqrt(p(1 - p)/n + z^2/(4n^2))) / (1 + z^2/n), p = passes/n, z = 1.959963984540054, clipped to [0, 1].

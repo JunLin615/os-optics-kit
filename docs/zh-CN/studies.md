@@ -137,9 +137,14 @@ os-optics-kit export tolerance-report --tolerance refocus --sensitivity sens --o
   null 并附原因。
 - **贡献** `|S × T|`，公差先换算为灵敏度参数的单位。
 - **RSS 总量** `sqrt(Σ 贡献²)`，以及每个参数的 **RSS 占比** `贡献² / Σ 贡献²`。
-- **余量** `B`：目标标称值到最近边界的距离。
+- **余量** `B`：目标标称值到最近边界的距离。只有精确的标称值才给出余量，判定规则是 kit 的精确值规则，作用于标称样本
+  记录。`BOUNDED`、`QUANTITY_UNKNOWN`、`OUTSIDE_MODEL`、`UNDECIDED` 或 `NO_VALUE` 的值不给出余量、RSS / 余量和反向
+  公差；`nominal_value_kind` 给出值的类别，`NOMINAL_NOT_EXACT` 记入损失日志。缺少该记录时，类别取自 `summary.json`
+  中的副本，它无法证明值是精确的：类别为 `UNVERIFIED`，不给出余量。
 - **反向公差** `sqrt(share) × B / |S|`：该参数单独占用 `B²` 的这一份额时的公差。份额默认为 1/N（N 为有贡献的参数
   个数），可用 `--share` 指定。
+
+以 `"value_use": "reported"` 运行的灵敏度研究可能对非精确值做差分。这样的导数不给出贡献（`SENSITIVITY_NOT_EXACT`）。
 
 良率为 PASS 样本数 / 样本数，给出装配后的良率，带补偿时还给出补偿后的良率。每个良率附 Wilson 95 % 得分区间
 `(p + z²/2n ± z sqrt(p(1 − p)/n + z²/4n²)) / (1 + z²/n)`，z = 1.959963984540054。
@@ -154,7 +159,8 @@ os-optics-kit export tolerance-report --tolerance refocus --sensitivity sens --o
 - Project 元件中没有任何参数扰动的字段：半径、顶点位置、偏心、倾斜、轴向位置，以及折射率和阿贝数等级。
 
 灵敏度研究属于另一个基准 Project、同名参数扰动的是别的量、单位不兼容，或研究以 `--zero-tolerance` 运行，都会产生
-`REFUSED` 条目并以 1 退出。三个文件仍会写出，被拒绝的量为 null。无效输入以 4 退出，不写任何文件。详见
+`REFUSED` 条目并以 1 退出。三个文件仍会写出，被拒绝的量为 null。无效输入以 4 退出，不写任何文件；良率计数不是满足
+0 ≤ 分子 ≤ 分母的整数也属于无效输入（`STUDY_INVALID`）。详见
 `os-optics-kit skills show export tolerance-report.md`。
 
 ## 候选设计与外部搜索代码
