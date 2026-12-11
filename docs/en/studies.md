@@ -159,7 +159,8 @@ schema as `export zmx`. For each target of the tolerance study the report gives:
 - **Margin** `B`: the distance from the target's nominal value to its nearest bound. Only an exact nominal value
   gives a margin. The kit's exact-value rule is applied to the nominal sample record. A `BOUNDED`,
   `QUANTITY_UNKNOWN`, `OUTSIDE_MODEL`, `UNDECIDED` or `NO_VALUE` value gives no margin, RSS / margin or inverse
-  tolerance. `nominal_value_kind` names the kind and `NOMINAL_NOT_EXACT` logs it.
+  tolerance. `nominal_value_kind` names the kind and `NOMINAL_NOT_EXACT` logs it. Without the record the kind is
+  read from the `summary.json` copy, which cannot show a value is exact: `UNVERIFIED`, and no margin.
 - **Inverse tolerance** `sqrt(share) × B / |S|`: the tolerance at which the parameter alone uses that share of
   `B²`. The share defaults to 1/N for the N parameters that have a contribution; `--share` sets it.
 

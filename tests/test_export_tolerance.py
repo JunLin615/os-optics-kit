@@ -289,9 +289,22 @@ class SmallStudyTests(unittest.TestCase):
         budget = report(self.out)["budgets"][0]
         self.assertEqual(code, 0)
         self.assertEqual((budget["margin"]["value"], budget["margin_used"], budget["margin"]["nominal_value_kind"],
-                          budget["margin"]["nominal_source"]), (None, None, "EXACT", "summary.json nominal row"))
+                          budget["margin"]["nominal_source"]), (None, None, "UNVERIFIED", "summary.json nominal row"))
         self.assertIn("sample.json) is missing", budget["margin"]["reason"])
         self.assertIn("MARGIN_UNAVAILABLE", {e["code"] for e in entries(self.out)})
+        # the withheld margin is logged without a sensitivity study too, as is a disagreement of the two copies
+        for name, damage in (("nosens", lambda tol: (tol / "samples" / "s0000" / "sample.json").unlink()),
+                             ("differ-nosens", lambda tol: edit_json(
+                                 tol / "summary.json", lambda s: s["nominal"]["targets"][0].update(value=0.025)))):
+            with self.subTest(case=name):
+                self.tol, self.sens = write_study(self.temp / name)
+                self.out = self.temp / name / "out"
+                damage(self.tol)
+                code, *_ = self.export(sensitivity=False)
+                self.assertEqual(code, 0)
+                self.assertIsNone(report(self.out)["budgets"][0]["margin"]["value"])
+                self.assertIn(("MARGIN_UNAVAILABLE", "target:spot"),
+                              {(e["code"], e["where"]) for e in entries(self.out)})
 
     def test_a_derivative_of_non_exact_values_has_no_contribution(self):
         def reported(summary):
@@ -470,6 +483,17 @@ class SmallStudyTests(unittest.TestCase):
                                                     lambda s: s["counts"]["by_outcome"].update(FAIL=-1))),
             ("STUDY_INVALID", lambda tol: edit_json(tol / "samples" / "s0000" / "sample.json",
                                                     lambda r: r.update(targets={"spot": 0.02}))),
+            # a malformed compensation block is an input error too, not a crash
+            ("STUDY_INVALID", lambda tol: edit_json(tol / "summary.json",
+                                                    lambda s: s.update(compensation=[]))),
+            ("STUDY_INVALID", lambda tol: edit_json(tol / "summary.json",
+                                                    lambda s: s["compensation"].update(compensated_or_as_built=[]))),
+            ("STUDY_INVALID", lambda tol: edit_json(tol / "summary.json", lambda s: s["compensation"][
+                "compensated_or_as_built"].update(by_outcome=[]))),
+            ("STUDY_INVALID", lambda tol: edit_json(tol / "summary.json",
+                                                    lambda s: s["compensation"].update(states={"FAILED": -1}))),
+            ("STUDY_INVALID", lambda tol: edit_json(tol / "summary.json",
+                                                    lambda s: s["compensation"].update(compensators={}))),
         ]
         for index, (expected, damage) in enumerate(cases):
             with self.subTest(case=index, code=expected):

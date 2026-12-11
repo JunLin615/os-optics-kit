@@ -55,7 +55,8 @@ DEFINITIONS = {
     "margin": "the distance from the target's nominal value to its nearest bound (bounds of the nominal sample), "
               "in the target unit; only an EXACT nominal value (the kit's exact value contract on the nominal sample "
               "record) gives a margin: a BOUNDED, QUANTITY_UNKNOWN, OUTSIDE_MODEL, UNDECIDED or NO_VALUE one gives "
-              "none, and nominal_value_kind says which",
+              "none, and nominal_value_kind says which (UNVERIFIED: the record is missing and summary.json's copy, which "
+              "lacks the applicability codes, cannot show the value is exact)",
     "margin_used": "rss_total / margin; null without a margin",
     "inverse_tolerance": "sqrt(share) x margin / |sensitivity|, in the parameter's unit: the tolerance at which the "
                          "parameter alone uses the fraction share of the squared margin; share is 1/N for the N "
@@ -196,7 +197,18 @@ def _counts(tolerance):
     _require(all(_count(v) for v in counts["by_outcome"].values()),
              "summary.json counts.by_outcome must map outcomes to integer counts >= 0", path)
     compensation = summary.get("compensation")
+    _require(compensation is None or isinstance(compensation, dict), "summary.json compensation must be an object",
+             path)
     if isinstance(compensation, dict):
+        block = compensation.get("compensated_or_as_built")
+        _require(block is None or isinstance(block, dict) and (block.get("by_outcome") is None
+                                                              or isinstance(block.get("by_outcome"), dict)),
+                 "summary.json compensation.compensated_or_as_built must be an object with a by_outcome object", path)
+        states = compensation.get("states")
+        _require(states is None or isinstance(states, dict) and all(_count(v) for v in states.values()),
+                 "summary.json compensation.states must map states to integer counts >= 0", path)
+        _require(compensation.get("compensators") is None or isinstance(compensation.get("compensators"), list),
+                 "summary.json compensation.compensators must be a list", path)
         passes = ((compensation.get("compensated_or_as_built") or {}).get("by_outcome") or {}).get("PASS")
         requested = compensation.get("requested")
         if passes is not None or requested is not None:
@@ -249,8 +261,11 @@ def _nominal_value(sample_row, summary_row, record_missing):
         use = wc.target_value_use(summary_row) if summary_row is not None else None
         reason = ("the study's nominal sample record (samples/s0000/sample.json) is missing" if record_missing else
                   "the nominal sample record has no row for this target")
+        # The summary row is a copy without the applicability codes: it can show a value is not exact, never that
+        # it is exact, so an EXACT reading of it is reported as unverified.
+        kind = use["kind"] if use else "NO_VALUE"
         return {"value": summary_row.get("value") if summary_row is not None else None,
-                "kind": use["kind"] if use else "NO_VALUE", "codes": use["codes"] if use else [],
+                "kind": "UNVERIFIED" if kind == "EXACT" else kind, "codes": use["codes"] if use else [],
                 "source": "summary.json nominal row" if summary_row is not None else None, "reason": reason}
     use = wc.target_value_use(sample_row)
     out = {"value": sample_row.get("value"), "kind": use["kind"], "codes": use["codes"],
@@ -467,7 +482,7 @@ def _finish_budget(target, unit, rows, reason, nominal, bounds, share, log):
     margin, limits, margin_reason = _margin(nominal, bounds)
     used_share = share if share is not None else (1.0 / len(with_contribution) if with_contribution else None)
     not_exact = nominal["reason"] is None and nominal["kind"] != "EXACT"
-    if margin is None and (with_contribution or not_exact):
+    if margin is None and (with_contribution or not_exact or nominal["reason"] is not None):
         log.add("NOMINAL_NOT_EXACT" if not_exact else "MARGIN_UNAVAILABLE", "DEGRADED", f"target:{target}", "margin",
                 f"no margin, margin use or inverse tolerance: {margin_reason}")
     for r in rows:
