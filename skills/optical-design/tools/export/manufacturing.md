@@ -24,6 +24,9 @@ REQ.json] [--overwrite]` writes one row per glass element of a coaxial Project, 
   edge thickness and sags are computed to 1e-6 mm.
 - A field no input states is `null` and is listed in `missing`; `missing_required` holds those a production drawing
   needs.
+- n_d needs the d line and V_d the d, F and C lines inside the glass's declared `valid_band_nm` (vacuum nm; the lines
+  are the table's air lines in vacuum). Otherwise the field is `null`: a table value beyond the band is an
+  extrapolation and is not written. Its `SPEC_FIELD_MISSING` entry names the band and the lines outside it.
 - `DIR/manufacturing.csv` (one row per element, `front_*`/`back_*` columns) and `DIR/manufacturing.md` (summary,
   one table per element with sources, missing fields): UTF-8, LF, the same bytes on every platform.
 - `DIR/loss-log.json`: the `export zmx` loss log shape with `export: "manufacturing"`. It holds the Engine's table

@@ -15,8 +15,10 @@ that are not in a release yet come first, under "Unreleased".
   thickness, clear and mechanical diameters, glass with catalog provenance, n_d and V_d, as its exact decimal texts)
   with the kit's lens part (edge thickness, sags) and the values of the `cad export` spec and the `dfx check`
   requirements. Each field is `{value, unit, iso10110, source}`; a field no input states is null and a
-  `SPEC_FIELD_MISSING` loss-log entry. A system the surface table refuses, or a lens the kit cannot build, writes
-  only the loss log and exits 1. It needs an Engine with `os_optics.prescription.extract_surface_table`.
+  `SPEC_FIELD_MISSING` loss-log entry. n_d and V_d are written only when the glass's declared validity band (vacuum
+  wavelengths) holds the d line, or the d, F and C lines; a value extrapolated beyond the band is left out. A system the
+  surface table refuses, or a lens the kit cannot build, writes only the loss log and exits 1. It needs an Engine with
+  `os_optics.prescription.extract_surface_table`.
 - `os-optics-kit export tolerance-report` (#134) writes a tolerance budget from saved studies, with the `export zmx`
   loss log. It reads a tolerance study and, optionally, a sensitivity study of the same base Project, and needs no
   Engine. Per target it gives the tolerance, sensitivity, contribution `|S x T|`, RSS total and shares, margin and

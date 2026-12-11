@@ -8,6 +8,12 @@ user states (``--spec``, read by ``cad.lens_spec``; ``--requirements``, read by 
 field is ``{value, unit, iso10110, source}``; a field no input states is ``null`` and is listed in the loss log as
 ``SPEC_FIELD_MISSING`` (one entry per element and field, in table order).
 
+n_d and V_d are written only where the glass's declared validity band (``valid_band_nm``, vacuum wavelengths) holds
+the lines they are defined on: the d line for n_d; the d, F and C lines for V_d. The lines are the surface table's own
+standard air lines in vacuum, by the Engine's air model. A value the table states for a glass whose band does not hold
+them is an extrapolation of its index law: it is not written, and the field is missing with the band and the lines
+outside it in the loss log.
+
 Elements are the glass elements of the table, in sequence: a component's instance id (``L1``), or ``L2:G1``, ``L2:G2``
 for the glass gaps of a cemented component. The Engine has no stable element uid yet, so an edit that renumbers the
 components renames the rows.
@@ -21,6 +27,7 @@ Engine without ``extract_surface_table`` exit 4 with the error on stderr.
 from __future__ import annotations
 
 import csv
+import functools
 import io
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -50,6 +57,8 @@ LIMITATIONS = (
     "number is the surface table's or an input file's exact decimal text.",
     "Sags are measured from the surface vertex along +Z (the direction light travels); a surface whose mechanical "
     "edge lies inside the part outline is held flat beyond it.",
+    "n_d is written only where the glass's declared validity band (vacuum wavelengths) holds the d line, and V_d only "
+    "where it holds the d, F and C lines; a value the surface table extrapolates beyond the band is not written.",
     "Tolerance and sensitivity study results are not joined to the fields in this version.",
     "XLSX and PDF are not written in this version: manufacturing.csv opens in a spreadsheet program.",
 )
@@ -66,6 +75,91 @@ def _extractor():
             "(os_optics.prescription.extract_surface_table); install an os-optics build that provides it to export a "
             "manufacturing table.", installed=_engine.engine_version())
     return extract
+
+
+# --------------------------------------------------------------------------------------------- glass lines
+
+#: The standard lines each glass number is defined on (the surface table's names): n_d the d line, V_d the d, F and C.
+LINES_NEEDED = {"nd": ("d",), "vd": ("d", "F", "C")}
+SYMBOLS = {"nd": "n_d", "vd": "V_d"}
+
+
+@functools.lru_cache(maxsize=1)
+def standard_lines() -> tuple[tuple[str, Decimal, Decimal], ...]:
+    """``(name, air_nm, vacuum_nm)`` of the d, F and C lines at which the Engine's surface table evaluates n_d and V_d:
+    its standard air lines (20 C, 101325 Pa) converted to vacuum by its own air model, the convention of a material's
+    ``valid_band_nm``."""
+    from os_optics.prescription import surface_table
+
+    try:
+        lines = (("d", surface_table.D_LINE_AIR_NM), ("F", surface_table.F_LINE_AIR_NM),
+                 ("C", surface_table.C_LINE_AIR_NM))
+        to_vacuum = surface_table.air_to_vacuum_nm
+        temperature, pressure = surface_table.STANDARD_TEMPERATURE_C, surface_table.STANDARD_PRESSURE_PA
+    except AttributeError as exc:
+        raise wc.WorkflowError(
+            "ENGINE_FEATURE_UNAVAILABLE", "The installed os-optics states no standard d, F and C lines of its surface "
+            "table (os_optics.prescription.surface_table): n_d and V_d cannot be checked against a glass's validity "
+            "band.", installed=_engine.engine_version()) from exc
+    return tuple((name, Decimal(air), to_vacuum(Decimal(air), temperature, pressure)) for name, air in lines)
+
+
+def _band(record: dict) -> tuple[str, str] | None:
+    """The glass's declared validity band ``(min_nm, max_nm)`` as its texts, or ``None`` when the table states none
+    that reads as two numbers."""
+    band: Any = (record.get("definition") or {}).get("valid_band_nm")
+    try:
+        low, high = str(band["min_nm"]), str(band["max_nm"])
+        Decimal(low), Decimal(high)
+    except (TypeError, KeyError, ArithmeticError):
+        return None
+    return low, high
+
+
+def lines_outside(record: dict, symbol: str) -> list[tuple[str, Decimal, Decimal]] | None:
+    """The lines of ``symbol`` (``nd``, ``vd``) that the glass's declared band does not hold, a closed interval of
+    vacuum wavelengths; ``None`` when it declares no band."""
+    band = _band(record)
+    if band is None:
+        return None
+    low, high = Decimal(band[0]), Decimal(band[1])
+    return [line for line in standard_lines() if line[0] in LINES_NEEDED[symbol] and not low <= line[2] <= high]
+
+
+def _glass_number(record: dict, symbol: str) -> str | None:
+    """The table's n_d or V_d of the glass when its declared band holds every line the number is defined on, else
+    ``None`` (an extrapolation of the index law is no catalogue number)."""
+    value = record[symbol]
+    if value is None:
+        return None
+    return value if lines_outside(record, symbol) == [] else None
+
+
+def _nm(value: Decimal) -> str:
+    return format(value.quantize(Decimal("0.0001")), "f")
+
+
+def _glass_detail(element_id: str, symbol: str, record: dict) -> str:
+    """Why the element states no n_d or V_d, from what the table shows: the glass's band and the lines it leaves out,
+    and whether the table's value was withheld. No cause the table does not show is named."""
+    name = SYMBOLS[symbol]
+    glass = f"the glass {record['material_id']} of {element_id}"
+    needed = ", ".join(LINES_NEEDED[symbol])
+    band = _band(record)
+    outside = lines_outside(record, symbol)
+    if band is None or outside is None:
+        return (f"{glass} declares no validity band, so its {name} cannot be checked against the {needed} "
+                f"line{'s' if len(LINES_NEEDED[symbol]) > 1 else ''}: {name} is not written")
+    span = f"{band[0]}-{band[1]} nm (vacuum)"
+    if not outside:
+        return f"the surface table states no {name} for {glass}; its declared band {span} holds the {needed} line" + (
+            "s" if len(LINES_NEEDED[symbol]) > 1 else "")
+    lines = ", ".join(f"{line} ({_nm(vacuum)} nm in vacuum, {air} nm in standard air)" for line, air, vacuum in outside)
+    withheld = record[symbol] is not None
+    return (f"{glass} declares the validity band {span}, which does not hold the {lines} line"
+            f"{'s' if len(outside) > 1 else ''} that {name} is defined on"
+            + ("; the surface table's value extrapolates the index law beyond the band and is not written" if withheld
+               else "; the surface table states no value"))
 
 
 # --------------------------------------------------------------------------------------------- fields
@@ -253,8 +347,8 @@ def _material(part: Any, rows: list[dict], indices: tuple[int, int], table: dict
     at = f"{SURFACE_TABLE}:materials[{position}]"
     return {
         "material_id": record["material_id"], "name": record["display_name"], "catalog": record["catalog"],
-        "nd": _field(record["nd"], None, None, f"{at}.nd"),
-        "vd": _field(record["vd"], None, None, f"{at}.vd"),
+        "nd": _field(_glass_number(record, "nd"), None, None, f"{at}.nd"),
+        "vd": _field(_glass_number(record, "vd"), None, None, f"{at}.vd"),
         "designation": _text_field(spec, "material.designation", spec.material_designation, iso=False),
         "stress_birefringence": _text_field(spec, "material.stress_birefringence", spec.stress_birefringence, iso=True),
         "bubbles": _text_field(spec, "material.bubbles", spec.bubbles, iso=True),
@@ -306,11 +400,10 @@ def _kit_entry(code: str, status: str, where: str | None, field: str | None, det
     return {"source": "kit", "code": code, "status": status, "where": where, "field": field, "detail": detail}
 
 
-def _missing_detail(element_id: str, path: str, required: bool) -> str:
+def _missing_detail(element_id: str, path: str, required: bool, glass: dict) -> str:
     leaf = path.rsplit(".", 1)[-1]
     if path in ("material.nd", "material.vd"):
-        return (f"the surface table states no {leaf} for the glass of {element_id} (its band does not hold the d, F and "
-                "C lines, or its index does not vary between them)")
+        return _glass_detail(element_id, leaf, glass)
     if leaf in REQUIREMENTS_ONLY:
         where = "--requirements"
     elif leaf in REQUIREMENT_FIELDS:
@@ -385,12 +478,13 @@ def build_model(table: Any, parts: list, problems: list, lens_ids: frozenset, sp
             except _Mismatch as exc:
                 entries.append(_kit_entry("TABLE_PART_MISMATCH", "REFUSED", part.element_id, exc.field, str(exc)))
                 continue
+            glass = next(m for m in data["materials"] if m["material_id"] == element["material"]["material_id"])
             required = set(lens_spec.required_fields(part))
             element["missing_required"] = [path for path in element["missing"] if path in required]
             elements.append(element)
             for path in element["missing"]:
                 entries.append(_kit_entry("SPEC_FIELD_MISSING", "DEGRADED", part.element_id, path,
-                                          _missing_detail(part.element_id, path, path in required)))
+                                          _missing_detail(part.element_id, path, path in required, glass)))
             for surface in element["surfaces"]:
                 if "model_coating" in surface:
                     sid = surface["surface_id"]

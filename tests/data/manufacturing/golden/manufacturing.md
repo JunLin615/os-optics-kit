@@ -221,5 +221,6 @@ Component `L4`, table surfaces 6, 7. Glass `INFRARED_CAF2` (CAF2; catalog INFRAR
 - Elements are keyed by the Project's component instance id (L2:G1 for a glass gap of a cemented component). The Engine has no stable element uid yet: an edit that renumbers the components renames the rows.
 - Edge thickness and sags are computed by the kit from the nominal model and written to 1e-6 mm; every other number is the surface table's or an input file's exact decimal text.
 - Sags are measured from the surface vertex along +Z (the direction light travels); a surface whose mechanical edge lies inside the part outline is held flat beyond it.
+- n_d is written only where the glass's declared validity band (vacuum wavelengths) holds the d line, and V_d only where it holds the d, F and C lines; a value the surface table extrapolates beyond the band is not written.
 - Tolerance and sensitivity study results are not joined to the fields in this version.
 - XLSX and PDF are not written in this version: manufacturing.csv opens in a spreadsheet program.
