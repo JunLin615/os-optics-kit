@@ -20,6 +20,9 @@ PROSE_PATHS = ("README.md", "CONTRIBUTING.md", "CHANGELOG.md", "docs/engine-alig
                ".github/pull_request_template.md", ".github/ISSUE_TEMPLATE/x.yml")
 UNKNOWN_PATHS = ("new-top-level.toml", "conftest.py", "cases/README.md", ".github/actions/setup/action.yml",
                  "scripts/run.sh")
+# Spelled apart so that this file itself neither needs the Engine nor names the data directory for the planner.
+ENGINE_MARKER = "requires_" "engine"
+DOC_DATA, DOC_DATA_NAME = next(iter(ci_plan.DOC_DATA.items()))
 
 
 def _selected(result) -> set:
@@ -28,6 +31,18 @@ def _selected(result) -> set:
 
 def _git_available() -> bool:
     return shutil.which("git") is not None
+
+
+def _repository_with(files: dict) -> "ci_plan.Repository":
+    """This checkout plus the given files (path -> text): test files, helpers and scripts the planner then sees."""
+    repo = ci_plan.Repository(ROOT)
+    tests = ci_plan.Repository.test_files(repo)
+    python = ci_plan.Repository.python_files(repo)
+    added = [rel for rel in files if rel.startswith("tests/") and Path(rel).name.startswith("test_")]
+    repo.test_files = lambda: sorted(set(tests) | set(added))
+    repo.python_files = lambda: sorted(set(python) | {rel for rel in files if rel.endswith(".py")})
+    repo._texts.update(files)
+    return repo
 
 
 class PlanTests(unittest.TestCase):
@@ -46,8 +61,12 @@ class PlanTests(unittest.TestCase):
     def files_of(self, result):
         return set(result["test_files"].split())
 
-    def assert_everything(self, result):
-        self.assertTrue(all(result["run"].values()), result["run"])
+    def assert_everything(self, result, repo=None):
+        """Every job, every Engine test and every case; the Windows job whenever there is a Windows test file."""
+        windows = (repo or self.repo).windows_tests()
+        self.assertTrue(all(runs for key, runs in result["run"].items() if key != "windows"), result["run"])
+        self.assertEqual(result["run"]["windows"], bool(windows))
+        self.assertEqual(result["windows_files"].split(), windows)
         self.assertEqual(result["test_files"], "all")
         self.assertTrue(result["cases_all"])
 
@@ -123,6 +142,73 @@ class PlanTests(unittest.TestCase):
         with patch.object(self.repo, "text", lambda rel: prose if rel == page else ci_plan.Repository.text(self.repo, rel)):
             self.assertEqual(_selected(self.plan(page, base_texts={page: text})), set())
 
+    def test_a_windows_test_file_runs_on_windows_also_without_the_engine(self):
+        """A selected Windows test file runs in the Windows job (with the Engine job it needs) whether or not it has a
+        test that needs the Engine; on Linux an Engine-free file runs only in the unit job."""
+        free, engine = "tests/test_tree_zz_store_probe.py", "tests/test_tree_zz_commands_probe.py"
+        repo = _repository_with({free: "def test_lock():\n    pass\n",
+                                 engine: f"from workflow_fixtures import {ENGINE_MARKER}\n\n\n"
+                                         f"@{ENGINE_MARKER}\ndef test_commit():\n    pass\n"})
+        for path, linux in ((free, False), (engine, True)):
+            with self.subTest(path=path):
+                result = ci_plan.outputs(ci_plan.plan_paths([path], repo), repo, event="pull_request", paths=[path])
+                self.assertTrue(result["run"]["windows"] and result["run"]["engine"] and result["run"]["unit"])
+                self.assertEqual(result["windows_files"], path)
+                self.assertEqual(result["run"]["tests"], linux)
+                self.assertEqual(path in result["test_files"].split(), linux)
+        self.assertIn(free, [entry for group in ci_plan.groups(repo) for entry in group])
+        everything = ci_plan.outputs(ci_plan.plan_paths(["pyproject.toml"], repo), repo, event="push",
+                                     paths=["pyproject.toml"])
+        self.assert_everything(everything, repo)
+        self.assertEqual(everything["windows_files"].split(), sorted(repo.windows_tests()))
+        self.assertIn(free, everything["windows_files"].split())
+
+    def test_a_kit_module_selects_the_windows_tests_that_reach_it(self):
+        probe = "tests/test_tree_zz_probe.py"
+        repo = _repository_with({probe: "from os_optics_kit import workflow_common\n\n\ndef test_x():\n    pass\n"})
+        reached = ci_plan.outputs(ci_plan.plan_paths([f"{ci_plan.PACKAGE}workflow_common.py"], repo), repo,
+                                  event="pull_request", paths=[f"{ci_plan.PACKAGE}workflow_common.py"])
+        self.assertTrue(reached["run"]["windows"])
+        self.assertIn(probe, reached["windows_files"].split())
+        for path in ("tools/os_optics_kit/sfr.py", "tests/test_sfr.py", "README.md"):
+            with self.subTest(path=path):
+                result = ci_plan.outputs(ci_plan.plan_paths([path], repo), repo, event="pull_request", paths=[path])
+                self.assertFalse(result["run"]["windows"])
+                self.assertEqual(result["windows_files"], "")
+
+    def test_design_tree_data_under_docs_selects_the_tests_that_read_it(self):
+        """A fixture or schema file under the design tree's data directory in docs/ (any extension or none) selects
+        the tests that name the directory, also through a helper they import; its Markdown stays prose."""
+        direct, through, other = ("tests/test_tree_zz_fixture_probe.py", "tests/test_tree_zz_schema_probe.py",
+                                  "tests/test_zz_unrelated_probe.py")
+        repo = _repository_with({
+            direct: f"FIXTURE = '{DOC_DATA}fixture'\n\n\ndef test_x():\n    pass\n",
+            "tests/zz_tree_helper_probe.py": f"from pathlib import Path\nSCHEMAS = Path('docs') / '{DOC_DATA_NAME}'\n",
+            through: "from zz_tree_helper_probe import SCHEMAS\n\n\ndef test_y():\n    pass\n",
+            other: "def test_z():\n    pass\n"})
+        for path in (f"{DOC_DATA}schemas/node.schema.json", f"{DOC_DATA}fixture/.os-optics/VERSION",
+                     f"{DOC_DATA}fixture/.os-optics/refs/heads/main", f"{DOC_DATA}fixture/.os-optics/events/000001.jsonl",
+                     f"{DOC_DATA}fixture-index.json", f"{DOC_DATA}fixture/.os-optics/artifacts/ab/{'a' * 64}.md"):
+            with self.subTest(path=path):
+                result = ci_plan.outputs(ci_plan.plan_paths([path], repo), repo, event="pull_request", paths=[path])
+                self.assertTrue(result["run"]["repository"] and result["run"]["unit"] and result["run"]["windows"])
+                self.assertTrue({direct, through} <= set(result["windows_files"].split()))
+                self.assertNotIn(other, result["windows_files"].split())
+        readme = f"{DOC_DATA}README.md"
+        prose = ci_plan.outputs(ci_plan.plan_paths([readme], repo, base_texts={readme: ""}), repo,
+                                event="pull_request", paths=[readme])
+        self.assertFalse(prose["run"]["windows"] or prose["run"]["tests"] or prose["run"]["repository"])
+
+    def test_a_script_selects_the_tests_that_load_it_through_a_helper(self):
+        script, probe = "scripts/zz_fixture_probe.py", "tests/test_tree_zz_script_probe.py"
+        repo = _repository_with({
+            script: "print('fixture')\n",
+            "tests/zz_script_helper_probe.py": "GENERATOR = 'scripts/zz_fixture_probe.py'\n",
+            probe: "import zz_script_helper_probe\n\n\ndef test_x():\n    pass\n"})
+        result = ci_plan.outputs(ci_plan.plan_paths([script], repo), repo, event="pull_request", paths=[script])
+        self.assertTrue(result["run"]["windows"])
+        self.assertEqual(result["windows_files"], probe)
+
     def test_the_baseline_selects_by_the_fields_that_changed(self):
         base = json.loads(self.repo.text("baseline.json"))
 
@@ -187,6 +273,17 @@ class GroupTests(unittest.TestCase):
         for group in (0, len(self.groups) + 1, -1):
             with self.subTest(group=group), self.assertRaises(ValueError):
                 ci_plan.pytest_args(group, "all", self.repo)
+
+    def test_pytest_args_without_a_group_keeps_exactly_the_listed_files(self):
+        chosen = sorted(self.repo.test_files())[:2]
+        args = ci_plan.pytest_args(None, " ".join(chosen + ["tests/test_no_such_file.py"]), self.repo)
+        self.assertTrue(all(arg.startswith("--ignore=") for arg in args))
+        self.assertEqual(set(self.repo.test_files()) - {arg.removeprefix("--ignore=") for arg in args}, set(chosen))
+        for files in ("all", "", "tests/test_no_such_file.py"):
+            with self.subTest(files=files), self.assertRaises(ValueError):
+                ci_plan.pytest_args(None, files, self.repo)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(ci_plan.main(["pytest-args"]), 1)
 
     def test_the_pytest_args_command_fails_for_a_missing_group(self):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -312,6 +409,15 @@ class ProblemsTests(unittest.TestCase):
         needs["extra-job"] = {"result": "skipped"}
         self.assertEqual(ci_plan.problems(needs, self.selection), [])
 
+    def test_the_windows_job_is_required_when_selected(self):
+        run = dict(self.selection, windows=True)
+        self.assertEqual(ci_plan.problems(_needs(run), run), [])
+        for result in ("skipped", "cancelled", "failure", None):
+            with self.subTest(result=result):
+                self.assert_names(ci_plan.problems(_needs(run, engine_windows=result), run), "engine-windows")
+        self.assert_names(ci_plan.problems(_needs(self.selection, engine_windows="failure"), self.selection),
+                          "engine-windows")
+
     def test_the_combined_result_of_a_matrix_job(self):
         # GitHub reports one result for a matrix job: failure when any of its runs failed.
         run = dict(self.selection)
@@ -433,7 +539,10 @@ class PlanCommandTests(unittest.TestCase):
             with self.subTest(base=base):
                 values, document = self.plan("--event", "push", *base)
                 self.assertIsNone(document["paths"])
-                self.assertTrue(all(json.loads(values["run"]).values()))
+                run = json.loads(values["run"])
+                self.assertTrue(all(runs for key, runs in run.items() if key != "windows"))
+                self.assertEqual(run["windows"], bool(values["windows_files"]))
+                self.assertEqual(values["windows_files"].split(), ci_plan.Repository(ROOT).windows_tests())
                 self.assertEqual(values["test_files"], "all")
                 self.assertEqual(values["cases_all"], "true")
                 self.assertEqual(values["cases"].split(), sorted(changed_cases.existing_cases(ROOT)))
@@ -448,6 +557,7 @@ class PlanCommandTests(unittest.TestCase):
         self.assertFalse(any(json.loads(values["run"]).values()))
         self.assertEqual(json.loads(values["test_groups"]), [])
         self.assertEqual(values["test_files"], "")
+        self.assertEqual(values["windows_files"], "")
         self.assertEqual(values["cases_all"], "false")
         self.assertEqual(values["cases"], "")
 

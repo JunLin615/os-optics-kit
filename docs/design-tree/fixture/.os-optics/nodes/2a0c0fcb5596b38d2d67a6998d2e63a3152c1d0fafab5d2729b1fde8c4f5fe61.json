@@ -1,0 +1,44 @@
+{
+ "identity": {
+  "artifacts": [],
+  "catalog": {
+   "active_sha256": null,
+   "active_version": null,
+   "pinned_version": null
+  },
+  "edit": {
+   "base": "699c090a3873de4fffe5dcdb59b11ffbc1df6c53ecd96322eb72ffabefb017bd",
+   "changes": [
+    {
+     "change": null,
+     "path": "targets[spot_radius].maximum",
+     "pointer": "/targets/0/maximum"
+    }
+   ],
+   "message": "tighten spot_radius to 20 um (not run yet)"
+  },
+  "engine": {
+   "build_id": "0.16.0+6a7d90fcdfdd24a0",
+   "version": "0.16.0"
+  },
+  "metrics": null,
+  "parents": [
+   "699c090a3873de4fffe5dcdb59b11ffbc1df6c53ecd96322eb72ffabefb017bd"
+  ],
+  "project": {
+   "hash": "f3ee2a59fbfda90e854c329e234d365c746290050dfb2f2e0263a353d9acb469",
+   "sha256": "65aa75496da4e642aadac7cff110bbcd15dea465ff281110cb43952388fbbff4",
+   "size": 7290
+  },
+  "resources": []
+ },
+ "node_id": "2a0c0fcb5596b38d2d67a6998d2e63a3152c1d0fafab5d2729b1fde8c4f5fe61",
+ "recorded": {
+  "host": null,
+  "kit_version": "0.7.0",
+  "pid": null,
+  "t": "2026-01-01T00:31:00Z"
+ },
+ "schema": "os-optics-kit.tree.node",
+ "schema_version": 1
+}

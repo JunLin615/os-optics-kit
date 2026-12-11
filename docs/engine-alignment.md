@@ -215,6 +215,10 @@ queue.
     needs no entry. A change runs the groups holding the test files it reaches (for a Kit module: the files that
     import it, run a command that imports it or load a script that does), with only those files, and only files
     with tests that need the Engine (the others pass completely in the unit job).
+  - "Engine tests on Windows (design tree)": the same runner check `offline-tests` on `windows-latest` with the
+    selected Engine, for the selected `tests/test_tree_*.py` files (the design-tree store, its crash recovery and the
+    8-process x 300-commit stress), so the store's locking, no-clobber publication and atomic replacement are tested
+    on Windows as well as in the Linux groups.
   - "Engine tools and pinned catalog": every other default check of the runner with the pinned catalog
     (`--skip offline-tests,cases-verify`), such as the catalog-dependent tests, the tool workflows and the installed
     command, with the report in the artifact `engine-checks`.

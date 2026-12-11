@@ -6,8 +6,7 @@ options. Read the page before its command.
 ## Start a design
 
 - `workflows/run-case.md` — `cases list|show|copy|verify` — copy, run and check a worked case.
-- `workflows/lens-starting-point.md` — `os-optics-lens search|inspect|project` — a published lens as a starting
-  point or reference layout.
+- `workflows/lens-starting-point.md` — `os-optics-lens search|inspect|project` — a published lens as a starting point.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to native Projects.
 - `tools/export.md` — `export zmx|tolerance-report` — .zmx; tolerance budget.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts: exact optics, opaque mounts.
@@ -22,6 +21,7 @@ options. Read the page before its command.
 - `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — IDs, units, edits by ID.
 - `tools/summary.md` — `summary RUN` — execution, target assessments, power budget, integrity.
 - `tools/compare.md` — `compare RUN_A RUN_B` — what an edit changed; freshness.
+- `tools/node.md` — `node commit|diff|checkout` — milestones with metrics, evidence.
 - `tools/view.md` — `view P.json|RUN` — live read-only 3D viewer; `--live` broadcast.
 - `tools/live.md` — `live run P.json --out-dir RUN`, `live demo` — a run with a live feed; a demo broadcast.
 
@@ -48,13 +48,13 @@ options. Read the page before its command.
 - `tools/plot.md` — `plot sweep|power|bars|histogram PATH` — plots of saved results.
 - `tools/report.md` — `report RUN|STUDY` — Markdown and JSON report.
 - `tools/render.md` — `render RUN` — presentation-grade 3D figures (Chrome).
-- `tools/present.md` — `present init|build|list|bundle` — slide material, gallery, bundle.
+- `tools/present.md` — `present init|build|list|bundle` — slides, gallery, bundle.
 
 ## Measurements and devices
 
 - `tools/measurements.md` — `measurements DATA.csv` — background, fit, residuals of detector data.
 - `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — SLM: LCOS and DMD models and patterns;
-  which package (DMD, LCOS, optional liquid-crystal cell physics): `tools/modulator/lcos-dmd.md`.
+  which package: `tools/modulator/lcos-dmd.md`.
 
 ## Contribute
 

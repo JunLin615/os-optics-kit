@@ -240,23 +240,31 @@ def write_json(path, document):
 REPLACE_ATTEMPTS, REPLACE_PAUSE_S = 20, 0.05
 
 
-def write_text_atomic(path, text):
+def write_text_atomic(path, text, *, durable=False):
     """Write ``text`` (UTF-8, LF) to a uniquely named temporary file next to ``path`` and move it into place.
 
     The temporary name carries the process id and a random part, so concurrent writers (threads or processes) never
     share one, and a reader sees the old file or the new one, never half a file. A move refused with PermissionError
     is tried up to ``REPLACE_ATTEMPTS`` times, ``REPLACE_PAUSE_S`` apart (about 1 s in all). Whatever fails (the
     write, the last move or an interruption), the temporary file is removed and the error is raised. Returns
-    ``path``."""
+    ``path``.
+
+    ``durable``: also survive a power loss: the temporary file is flushed to disk (``os.fsync``) before the move, and
+    on POSIX the parent directory is synced after it (best effort; Windows has no directory sync)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp")
     try:
         with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
+            if durable:
+                handle.flush()
+                os.fsync(handle.fileno())
         for attempt in range(REPLACE_ATTEMPTS):
             try:
                 os.replace(tmp, path)
+                if durable:
+                    sync_directory(path.parent)
                 return path
             except PermissionError:
                 if attempt == REPLACE_ATTEMPTS - 1:
@@ -269,9 +277,26 @@ def write_text_atomic(path, text):
     return path
 
 
-def write_json_atomic(path, document):
+def write_json_atomic(path, document, *, durable=False):
     """``write_text_atomic`` of ``json_text(document)``."""
-    return write_text_atomic(path, json_text(document))
+    return write_text_atomic(path, json_text(document), durable=durable)
+
+
+def sync_directory(directory):
+    """Flush a directory's entries to disk after a file was created, renamed or removed in it (POSIX; best effort:
+    a file system that cannot sync a directory is ignored; Windows has no directory sync)."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def read_json(path):
@@ -724,14 +749,22 @@ def sample_from_summary(summary, selected=None):
     }
 
 
-def read_saved_run(run_dir, selected=None, *, require_integrity=False):
+def read_saved_run(run_dir, selected=None, *, require_integrity=False, files=None):
     """Summary + sample fields of a saved run directory (never reruns). The summary's ``integrity`` states whether
     the run's files verify; with ``require_integrity`` a run that does not verify is refused
     (``RUN_INTEGRITY_FAILED``), for a reader that would adopt the run as a result. A run whose integrity was not
-    checked is refused too (``RUN_INTEGRITY_NOT_CHECKED``): adoption needs a positive verification."""
-    from .result_summary import summarize_run
+    checked is refused too (``RUN_INTEGRITY_NOT_CHECKED``): adoption needs a positive verification.
 
-    summary = summarize_run(run_dir, verify=True)
+    ``files``: the run's files already read (``{file name: bytes}``, as ``os_optics.results.load_run`` takes them);
+    the summary is then made of exactly these bytes and ``run_dir`` is not read again (it only names the run)."""
+    from .result_summary import summarize_results, summarize_run
+
+    if files is None:
+        summary = summarize_run(run_dir, verify=True)
+    else:
+        from os_optics.results import load_run
+
+        summary = summarize_results(load_run(files, verify=True))
     integrity = summary.get("integrity") or {}
     if require_integrity and not integrity.get("checked"):
         raise WorkflowError("RUN_INTEGRITY_NOT_CHECKED", "the Engine did not check the run's files against their "
@@ -849,11 +882,15 @@ def freshness(project, run_dir, *, verify=True):
     With ``verify`` (the default) the Engine also checks the run's files against their recorded hashes
     (``integrity``). A run whose files do not verify is ``HISTORICAL`` with the reason ``RUN_UNVERIFIED`` and its
     ``problems``, whatever its hashes say: its stored outcome is not the one the run wrote, so no reader may take
-    it as the current result of ``project``."""
+    it as the current result of ``project``.
+
+    ``run_dir`` may also be the run's files already read (``{file name: bytes}``; ``run_dir`` is then null in the
+    result): the answer is about exactly those bytes."""
     from os_optics.local.freshness import run_freshness
 
     document = read_json(project) if isinstance(project, (str, Path)) else project
-    result = {"run_dir": Path(run_dir).as_posix(), **run_freshness(document, run_dir, verify=bool(verify))}
+    where = Path(run_dir).as_posix() if isinstance(run_dir, (str, os.PathLike)) else None
+    result = {"run_dir": where, **run_freshness(document, run_dir, verify=bool(verify))}
     integrity = result.get("integrity") or {}
     if integrity.get("checked") and not integrity.get("consistent"):
         result["freshness"] = "HISTORICAL"

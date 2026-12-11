@@ -86,6 +86,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "modulator": ("modulator", "generic SLM/DMD profiles and drive patterns (.npy + SHA-256) for MODULATOR devices"),
     "cad": ("cad_tool", "import STEP, IGES or STL parts: optics as exact surfaces, mechanics as opaque facets"),
     "dfx": ("dfx_tool", "opt-in DFM/DFA/DFT screening of a Project against a capability profile; read-only"),
+    "node": ("node_tool", "design tree: commit Projects with metrics and evidence, branch, log, diff and check out"),
     "cases": ("cases", "list, show, copy and verify the engine-reproducible cases"),
     "skills": ("skills", "show and install the vendor-neutral optical-design agent skill and its references"),
     "contrib": ("contrib", "prepare a case or tool contribution as a PR-ready patch or bundle"),

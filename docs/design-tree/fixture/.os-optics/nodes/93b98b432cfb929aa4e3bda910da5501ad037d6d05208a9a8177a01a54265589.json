@@ -1,0 +1,125 @@
+{
+ "identity": {
+  "artifacts": [
+   {
+    "ext": "json",
+    "name": "manifest.json",
+    "role": "run.manifest",
+    "sha256": "af716d1ccbc6a53bcaf0f579d854be90a0f29f70083e6cf496255b5b57bdb4c1",
+    "size": 5025
+   },
+   {
+    "ext": "json",
+    "name": "local_validation.json",
+    "role": "run.record",
+    "sha256": "c70faed0b6648d8642843c4f635bb5ec69bcbee3d0574347f180eb4cb2d3a687",
+    "size": 5436
+   },
+   {
+    "ext": "json",
+    "name": "simulation_result.json",
+    "role": "run.result",
+    "sha256": "4e47f71ab1af6836ada307679a423fc653809ccec1b5723f2f5ba679068066c1",
+    "size": 42065
+   }
+  ],
+  "catalog": {
+   "active_sha256": null,
+   "active_version": null,
+   "pinned_version": null
+  },
+  "edit": {
+   "base": "871964d193e4fdd168f99cbac7801ef6e79b971823b11391a6bf91f9c50202f8",
+   "changes": [
+    {
+     "change": null,
+     "path": "observations[focus].pose.position_mm[2]",
+     "pointer": "/observations/1/pose/position_mm/2"
+    }
+   ],
+   "message": "focus plane to z=254 mm"
+  },
+  "engine": {
+   "build_id": "0.16.0+6a7d90fcdfdd24a0",
+   "version": "0.16.0"
+  },
+  "metrics": {
+   "items": [
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.3,
+      "minimum": 0.9
+     },
+     "id": "pupil_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 1.000825086351158,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 0.03
+     },
+     "id": "spot_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 0.017461594959335542,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.0,
+      "minimum": -1.0
+     },
+     "id": "waist_offset",
+     "metric": "waist_distance_x_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": -0.07540552343974127,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    }
+   ],
+   "provenance": {
+    "catalog_version": null,
+    "engine_build_id": "0.16.0+6a7d90fcdfdd24a0",
+    "engine_input_hash": "799a734e14d28a9e766889f183fd909c1399abe2ae0de792afaeba40e8aa2b00",
+    "engine_version": "0.16.0",
+    "evidence": [
+     "af716d1ccbc6a53bcaf0f579d854be90a0f29f70083e6cf496255b5b57bdb4c1",
+     "c70faed0b6648d8642843c4f635bb5ec69bcbee3d0574347f180eb4cb2d3a687",
+     "4e47f71ab1af6836ada307679a423fc653809ccec1b5723f2f5ba679068066c1"
+    ],
+    "freshness": "CURRENT",
+    "project_hash": "ccbb6c443a9ac7feecef319953caf815c59192853b65cb0c437432c40fb539a0",
+    "result_hash": "79b2697cebe2fc733adc7e5ba72656b57cb5c626f102c0702002a68c8c74f288",
+    "source": "run"
+   }
+  },
+  "parents": [
+   "871964d193e4fdd168f99cbac7801ef6e79b971823b11391a6bf91f9c50202f8"
+  ],
+  "project": {
+   "hash": "ccbb6c443a9ac7feecef319953caf815c59192853b65cb0c437432c40fb539a0",
+   "sha256": "7bf773b2ce15278a09e475a93b90066a68983249ff9bb368730a341a7041974b",
+   "size": 7290
+  },
+  "resources": []
+ },
+ "node_id": "93b98b432cfb929aa4e3bda910da5501ad037d6d05208a9a8177a01a54265589",
+ "recorded": {
+  "host": null,
+  "kit_version": "0.7.0",
+  "pid": null,
+  "t": "2026-01-01T00:27:00Z"
+ },
+ "schema": "os-optics-kit.tree.node",
+ "schema_version": 1
+}

@@ -1,0 +1,125 @@
+{
+ "identity": {
+  "artifacts": [
+   {
+    "ext": "json",
+    "name": "manifest.json",
+    "role": "run.manifest",
+    "sha256": "14ab4dff77764137c0c56ee4cb6d7e6268a23727d3d146eb80fe4e77db3d5d76",
+    "size": 4997
+   },
+   {
+    "ext": "json",
+    "name": "local_validation.json",
+    "role": "run.record",
+    "sha256": "3fdd7d0c9dfef773cc18a7ce39a86124c10c689b3abb6a85c6f166436b64048e",
+    "size": 4672
+   },
+   {
+    "ext": "json",
+    "name": "simulation_result.json",
+    "role": "run.result",
+    "sha256": "3ab604b6f9e295fd8b0c649ecef98b0b80879a297300cf7bcdbd9db47610c44d",
+    "size": 39043
+   }
+  ],
+  "catalog": {
+   "active_sha256": null,
+   "active_version": null,
+   "pinned_version": null
+  },
+  "edit": {
+   "base": "501c6c1298f5e56a71a328ce609b3697643a4c3abfa2d83c1090d73ca29b35bc",
+   "changes": [
+    {
+     "change": null,
+     "path": "components[L1].nominal_pose.position_mm[2]",
+     "pointer": "/components/1/nominal_pose/position_mm/2"
+    }
+   ],
+   "message": "L1 to z=155 mm"
+  },
+  "engine": {
+   "build_id": "0.16.0+6a7d90fcdfdd24a0",
+   "version": "0.16.0"
+  },
+  "metrics": {
+   "items": [
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.3,
+      "minimum": 0.9
+     },
+     "id": "pupil_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 1.200477582473199,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "UNMET",
+     "bounds": {
+      "maximum": 0.03
+     },
+     "id": "spot_radius",
+     "metric": "beam_radius_mm",
+     "status": "FAIL",
+     "unit": "mm",
+     "value": 0.060601251127999335,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "UNMET",
+     "bounds": {
+      "maximum": 1.0,
+      "minimum": -1.0
+     },
+     "id": "waist_offset",
+     "metric": "waist_distance_x_mm",
+     "status": "FAIL",
+     "unit": "mm",
+     "value": -5.052994068676682,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    }
+   ],
+   "provenance": {
+    "catalog_version": null,
+    "engine_build_id": "0.16.0+6a7d90fcdfdd24a0",
+    "engine_input_hash": "1eba3e6ba25f2015eb51b5a44d6f874aadacbc4055121db16157bbb43cccae4f",
+    "engine_version": "0.16.0",
+    "evidence": [
+     "14ab4dff77764137c0c56ee4cb6d7e6268a23727d3d146eb80fe4e77db3d5d76",
+     "3fdd7d0c9dfef773cc18a7ce39a86124c10c689b3abb6a85c6f166436b64048e",
+     "3ab604b6f9e295fd8b0c649ecef98b0b80879a297300cf7bcdbd9db47610c44d"
+    ],
+    "freshness": "CURRENT",
+    "project_hash": "8844a8b9c1f3d1e2b539911cda0e3432a74d6cfac7d9b569d2c01c01beb62433",
+    "result_hash": "d5eded1552c0c3e14ea3e12041bf09c9fbba022636d6437bb0add6e0c8a5f711",
+    "source": "run"
+   }
+  },
+  "parents": [
+   "501c6c1298f5e56a71a328ce609b3697643a4c3abfa2d83c1090d73ca29b35bc"
+  ],
+  "project": {
+   "hash": "8844a8b9c1f3d1e2b539911cda0e3432a74d6cfac7d9b569d2c01c01beb62433",
+   "sha256": "5e01d26f80e4a94bb5fcdf37b2223be8c1688b0d23111d1de55ffe0f395fc0ec",
+   "size": 7290
+  },
+  "resources": []
+ },
+ "node_id": "b302a623f77044d60c87debc8642f4831d6555152a95b940cb8743ae7bb3c027",
+ "recorded": {
+  "host": null,
+  "kit_version": "0.7.0",
+  "pid": null,
+  "t": "2026-01-01T00:29:00Z"
+ },
+ "schema": "os-optics-kit.tree.node",
+ "schema_version": 1
+}

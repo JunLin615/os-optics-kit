@@ -1,0 +1,957 @@
+"""The design-tree store: a workspace-local ``.os-optics/`` directory of content-addressed Projects, immutable nodes,
+branch refs and an append-only event journal. Engine-free: nothing here imports the Engine.
+
+Layout (``STORE_DIR`` in the workspace)::
+
+    VERSION                         {"schema":"os-optics-kit.tree","schema_version":1}
+    lock                            byte-lock file (never removed)
+    objects/ab/<project_hash>.json  canonical Project bytes
+    nodes/<node_id>.json            immutable node documents
+    refs/heads/<branch>             "<node_id>\\n";  refs/HEAD: "ref: refs/heads/<branch>\\n" or "<node_id>\\n"
+    artifacts/cd/<sha256>.<ext>     caller-supplied bytes (run evidence, metrics files, resources, ...)
+    events.jsonl                    current event segment;  events/<first_seq:020d>.jsonl: rotated segments
+    tmp/                            staging; tmp/intent.json: the pending ref transaction
+
+Writers and readers:
+
+* Immutable files (objects, artifacts, nodes) are published without the lock (``publish``): a temporary file in
+  ``tmp/`` (flushed to disk), then a no-clobber move (POSIX hard link, Windows rename). A file that is already there
+  is validated: valid -> reused and its mtime freshened (so gc's grace period counts from its last use); invalid ->
+  replaced (content-addressed: ours is right) and reported as repaired. A reader never sees half a file.
+* Mutable state (refs, HEAD, the journal) changes only under the workspace lock (``locked``), an operating-system
+  byte lock on ``lock`` that ends with its process. A file system that cannot lock refuses with
+  ``TREE_LOCK_UNAVAILABLE``; a lock held past the wait budget refuses with ``TREE_LOCK_BUSY``.
+
+Recovery model. A ref change is one transaction under the lock: (1) ``seq`` = last journaled seq + 1; (2) the intent
+record ``tmp/intent.json`` ``{seq, ref, old, new, event}`` is written durably; (3) the ref file is replaced durably
+-- **this write makes the change visible**; (4) the event line is appended (one write, flushed and synced); (5) the
+intent is removed. Every lock acquisition first runs ``recover``: an ``events.jsonl`` not ending in a newline (an
+append cut short) is truncated to its last newline, so readers never see a partial line (readers skip an unfinished
+last line themselves until then); a remaining intent is then finished: its event already journaled -> nothing to
+do; the ref holds ``new`` -> the event is appended (rolled forward); the ref holds ``old`` -> rolled back (no event,
+the seq stays free); anything else (changed from outside) -> dropped. So the journal is gap-free and holds exactly
+the visible ref changes.
+
+Rotation: before an append that would grow a non-empty ``events.jsonl`` past ``ROTATE_BYTES`` (the environment
+variable ``OS_OPTICS_KIT_TREE_ROTATE_BYTES``, read at each append, overrides it: a testing aid), the file is renamed
+to ``events/<its first seq:020d>.jsonl`` and the event starts a new ``events.jsonl``. The successor sequence
+continues: the next seq is the rotated segment's last seq + 1, because ``last_seq`` reads the newest segment when
+``events.jsonl`` is absent or empty (a crash right after the rename leaves exactly that).
+
+GC safety: ``gc`` runs under the lock and removes only unreachable files older than the grace period (re-checking
+each file's mtime right before removing it). Writers publish before they take the lock (recent, so kept), a reused
+file is freshened, and a commit re-checks its whole closure under the lock and republishes what is missing, so even
+a zero grace period never leaves a ref to a missing node, object or artifact.
+
+Testing aid: ``OS_OPTICS_KIT_TREE_CRASH_AT=<name>`` (``CRASH_POINTS``) ends the process with exit code 86 at that
+point, to test recovery.
+"""
+
+from __future__ import annotations
+
+import calendar
+import contextlib
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import time
+from typing import Any, Callable, Iterator
+import uuid
+
+from .. import workflow_common as wc
+from .._filelock import sharing_retry, try_lock, unlock
+from .._version import __version__
+
+STORE_DIR = ".os-optics"
+SCHEMA_VERSION = 1
+TREE_SCHEMA = "os-optics-kit.tree"
+NODE_SCHEMA = "os-optics-kit.tree.node"
+EVENT_SCHEMA = "os-optics-kit.tree.event"
+EVENT_VERSION = 1
+#: Event types readers return (others are skipped: a newer writer's types).
+EVENT_TYPES = ("commit", "ref", "head", "gc")
+#: Size past which ``events.jsonl`` is rotated (module docstring).
+ROTATE_BYTES = 8 * 1024 * 1024
+ROTATE_ENV = "OS_OPTICS_KIT_TREE_ROTATE_BYTES"
+CRASH_ENV = "OS_OPTICS_KIT_TREE_CRASH_AT"
+CRASH_POINTS = ("after-publish-object", "after-publish-artifacts", "after-publish-node", "after-intent", "after-ref",
+                "mid-event", "after-event", "after-rotate", "gc-after-nodes")
+CRASH_EXIT = 86
+#: Times ``publish`` stages a file again when a concurrent gc removed its staging file.
+PUBLISH_ATTEMPTS = 8
+#: Seconds a writer waits for the workspace lock before ``TREE_LOCK_BUSY``.
+TREE_LOCK_WAIT_S = 30.0
+DEFAULT_BRANCH = "main"
+HEAD_REF = "refs/HEAD"
+INTENT_FILE = "intent.json"
+EVENTS_FILE = "events.jsonl"
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+HEX64 = re.compile(r"[0-9a-f]{64}")
+_BRANCH = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
+_ROLE = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
+_EXT = re.compile(r"[a-z0-9]{1,16}")
+_SEGMENT = re.compile(r"([0-9]{20})\.jsonl")
+_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+_READ_CHUNK = 8192
+
+
+# --------------------------------------------------------------------------------------------- names and time
+
+def branch_problem(name: Any) -> str | None:
+    """Why ``name`` cannot name a branch, or None (portable on case-sensitive and case-insensitive disks)."""
+    if not isinstance(name, str) or not _BRANCH.fullmatch(name):
+        return ("use 1-63 characters a-z, 0-9, '.', '_' or '-', starting with a letter or digit (lowercase only, so "
+                "two branch names never collide on a case-insensitive disk)")
+    if ".." in name or name.endswith((".", ".lock", ".tmp")):
+        return "a branch name has no '..' and does not end in '.', '.lock' or '.tmp'"
+    if name.split(".", 1)[0] in _DEVICES:
+        return "a branch name's stem cannot be a Windows device name (con, prn, aux, nul, com1-9, lpt1-9)"
+    if name == "head":
+        return "'head' would clash with HEAD on a case-insensitive disk"
+    if HEX64.fullmatch(name):
+        return "64 hex characters would read as a node id"
+    return None
+
+
+def check_branch(name: Any) -> str:
+    """``name`` if it is a valid branch name, else ``BRANCH_NAME_INVALID``."""
+    problem = branch_problem(name)
+    if problem is not None:
+        raise wc.WorkflowError("BRANCH_NAME_INVALID", f"invalid branch name {name!r}: {problem}", branch=name)
+    return name
+
+
+def role_valid(role: Any) -> bool:
+    return isinstance(role, str) and bool(_ROLE.fullmatch(role))
+
+
+def artifact_ext(name: str) -> str:
+    """The stored extension of an artifact named ``name``: its lowercase suffix if ``[a-z0-9]{1,16}``, else bin."""
+    suffix = Path(name).suffix[1:].lower()
+    return suffix if _EXT.fullmatch(suffix) else "bin"
+
+
+def epoch_override() -> int | None:
+    """``SOURCE_DATE_EPOCH`` as an integer, or None when unset."""
+    value = os.environ.get("SOURCE_DATE_EPOCH")
+    if value is None or not value.strip():
+        return None
+    try:
+        return int(value.strip())
+    except ValueError:
+        raise wc.WorkflowError("SOURCE_DATE_EPOCH_INVALID", f"SOURCE_DATE_EPOCH must be an integer, not {value!r}",
+                               value=value) from None
+
+
+def timestamp() -> str:
+    """UTC time of a record: ``SOURCE_DATE_EPOCH`` when set (reproducible output), else now."""
+    epoch = epoch_override()
+    return time.strftime(TIME_FORMAT, time.gmtime(time.time() if epoch is None else epoch))
+
+
+def parse_timestamp(text: Any) -> float:
+    """Seconds since the epoch of a ``timestamp`` text (0 for anything else)."""
+    try:
+        return float(calendar.timegm(time.strptime(text, TIME_FORMAT)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def recorded_block() -> dict:
+    """A node's ``recorded`` member (outside its identity): time, host, process and kit version."""
+    if epoch_override() is not None:
+        return {"t": timestamp(), "host": None, "pid": None, "kit_version": __version__}
+    return {"t": timestamp(), "host": socket.gethostname(), "pid": os.getpid(), "kit_version": __version__}
+
+
+def crash_point(name: str) -> None:
+    """Testing aid: end the process at once (exit ``CRASH_EXIT``) when ``OS_OPTICS_KIT_TREE_CRASH_AT`` names this
+    point."""
+    if os.environ.get(CRASH_ENV) == name:
+        os._exit(CRASH_EXIT)
+
+
+def rotate_limit() -> int:
+    """``ROTATE_BYTES``, or the positive integer in ``OS_OPTICS_KIT_TREE_ROTATE_BYTES`` (read at each call)."""
+    value = os.environ.get(ROTATE_ENV)
+    if value:
+        try:
+            limit = int(value)
+        except ValueError:
+            limit = 0
+        if limit > 0:
+            return limit
+    return ROTATE_BYTES
+
+
+# --------------------------------------------------------------------------------------------- validation
+
+def corrupt(kind: str, path: str, expected: Any, actual: Any, message: str | None = None) -> wc.WorkflowError:
+    return wc.WorkflowError("TREE_OBJECT_CORRUPT", message or f"{path} is corrupt: expected {expected}, found {actual}",
+                            kind=kind, path=path, expected=expected, actual=actual)
+
+
+def missing(kind: str, path: str) -> wc.WorkflowError:
+    return wc.WorkflowError("TREE_OBJECT_MISSING", f"{path} is missing from the design tree", kind=kind, path=path)
+
+
+def node_problem(data: bytes, node_id: str) -> tuple[str, str] | None:
+    """``(expected, actual)`` of the first rule the node file bytes break, or None for a valid node ``node_id``."""
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return "a JSON node document", "unparseable bytes"
+    if not isinstance(doc, dict):
+        return "a JSON object", type(doc).__name__
+    if doc.get("schema") != NODE_SCHEMA or doc.get("schema_version") != 1:
+        return f"schema {NODE_SCHEMA} v1", f"{doc.get('schema')} v{doc.get('schema_version')}"
+    if doc.get("node_id") != node_id:
+        return f"node_id {node_id}", f"node_id {doc.get('node_id')}"
+    identity = doc.get("identity")
+    if not isinstance(identity, dict):
+        return "an identity object", type(identity).__name__
+    try:
+        digest = wc.canonical_digest(identity)
+    except (TypeError, ValueError):
+        return f"identity digest {node_id}", "an identity that cannot be hashed"
+    if digest != node_id:
+        return f"identity digest {node_id}", f"identity digest {digest}"
+    return None
+
+
+def ref_value_problem(text: str, head: bool) -> bool:
+    """Whether a ref file's text (with its newline) is invalid."""
+    if not text.endswith("\n"):
+        return True
+    value = text[:-1]
+    if HEX64.fullmatch(value):
+        return False
+    if head and value.startswith("ref: refs/heads/"):
+        return branch_problem(value[len("ref: refs/heads/"):]) is not None
+    return True
+
+
+def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
+    """``workspace`` as given, else the nearest of the current directory and its ancestors holding
+    ``.os-optics/VERSION``, else the current directory."""
+    if workspace is not None:
+        return Path(workspace)
+    here = Path.cwd()
+    for folder in (here, *here.parents):
+        if (folder / STORE_DIR / "VERSION").is_file():
+            return folder
+    return here
+
+
+def open_store(workspace: str | os.PathLike | None = None, *, create: bool = False) -> "TreeStore":
+    """The store of a workspace (``find_workspace``). A missing store is created only with ``create`` (commit),
+    else refused with ``TREE_NOT_FOUND``; its VERSION is validated."""
+    store = TreeStore(find_workspace(workspace))
+    if not store.version_path.is_file():
+        if not create:
+            raise wc.WorkflowError("TREE_NOT_FOUND", f"no design tree in {store.workspace.as_posix()} (no "
+                                   f"{STORE_DIR}/VERSION); 'os-optics-kit node commit' creates one, or pass "
+                                   "--workspace DIR", workspace=store.workspace.as_posix())
+        store.init()
+    else:
+        store.check_version()
+        if create:
+            store.init()  # idempotent: also restores a refs/HEAD an interrupted first init did not write
+    return store
+
+
+# --------------------------------------------------------------------------------------------- store
+
+class TreeStore:
+    """One workspace's ``.os-optics`` store (module docstring). Methods that change refs or the journal must be
+    called inside ``locked()``."""
+
+    def __init__(self, workspace: str | os.PathLike):
+        self.workspace = Path(workspace)
+        self.root = self.workspace / STORE_DIR
+        self.version_path = self.root / "VERSION"
+        self.lock_path = self.root / "lock"
+        self.objects = self.root / "objects"
+        self.nodes = self.root / "nodes"
+        self.refs = self.root / "refs"
+        self.heads = self.refs / "heads"
+        self.head_path = self.refs / "HEAD"
+        self.artifacts = self.root / "artifacts"
+        self.events_path = self.root / EVENTS_FILE
+        self.segments = self.root / "events"
+        self.tmp = self.root / "tmp"
+        self.intent_path = self.tmp / INTENT_FILE
+        self._node_cache: dict[str, dict] = {}
+
+    # ----------------------------------------------------------------------------------------- paths
+
+    def rel(self, path: Path) -> str:
+        """``path`` relative to the workspace, POSIX (for error details)."""
+        try:
+            return Path(path).relative_to(self.workspace).as_posix()
+        except ValueError:
+            return Path(path).as_posix()
+
+    def object_path(self, project_hash: str) -> Path:
+        return self.objects / project_hash[:2] / f"{project_hash}.json"
+
+    def node_path(self, node_id: str) -> Path:
+        return self.nodes / f"{node_id}.json"
+
+    def artifact_path(self, sha256: str, ext: str) -> Path:
+        return self.artifacts / sha256[:2] / f"{sha256}.{ext}"
+
+    def ref_path(self, ref: str) -> Path:
+        """The file of ``refs/HEAD`` or ``refs/heads/<branch>`` (checked)."""
+        if ref == HEAD_REF:
+            return self.head_path
+        if ref.startswith("refs/heads/") and branch_problem(ref[len("refs/heads/"):]) is None:
+            return self.heads / ref[len("refs/heads/"):]
+        raise ValueError(f"not a ref name: {ref!r}")
+
+    # ----------------------------------------------------------------------------------------- init / version
+
+    def make_dirs(self) -> None:
+        for folder in (self.root, self.objects, self.nodes, self.heads, self.artifacts, self.segments, self.tmp):
+            folder.mkdir(parents=True, exist_ok=True)
+
+    def init(self) -> None:
+        """Create the layout, VERSION and ``refs/HEAD`` (idempotent; safe under concurrent inits: both files are
+        published no-clobber, an existing VERSION is validated, an existing HEAD is kept)."""
+        self.make_dirs()
+        version = (wc.canonical_json({"schema": TREE_SCHEMA, "schema_version": SCHEMA_VERSION}) + "\n").encode()
+        if not self.version_path.is_file():
+            self.publish(self.version_path, version, lambda data: True)
+        self.check_version()
+        if not self.head_path.exists():
+            self.publish(self.head_path, f"ref: refs/heads/{DEFAULT_BRANCH}\n".encode(), lambda data: True)
+
+    def check_version(self) -> None:
+        path = self.rel(self.version_path)
+        try:
+            doc = json.loads(self._read(self.version_path) or b"")
+        except (UnicodeDecodeError, ValueError):
+            raise corrupt("version", path, f"{{schema: {TREE_SCHEMA}, schema_version: {SCHEMA_VERSION}}}",
+                          "unparseable bytes") from None
+        if not isinstance(doc, dict) or doc.get("schema") != TREE_SCHEMA:
+            raise corrupt("version", path, f"schema {TREE_SCHEMA}",
+                          doc.get("schema") if isinstance(doc, dict) else type(doc).__name__)
+        if doc.get("schema_version") != SCHEMA_VERSION:
+            raise wc.WorkflowError(
+                "TREE_VERSION_UNSUPPORTED", f"{path} declares schema_version {doc.get('schema_version')!r}; this kit "
+                f"reads schema_version {SCHEMA_VERSION}", found=doc.get("schema_version"), supported=[SCHEMA_VERSION])
+
+    # ----------------------------------------------------------------------------------------- files
+
+    @staticmethod
+    def _read(path: Path) -> bytes | None:
+        """The bytes of ``path`` or None when it does not exist (retried while Windows holds it for a moment)."""
+        try:
+            return sharing_retry(Path(path).read_bytes)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+
+    def publish(self, final: Path, data: bytes, validate: Callable[[bytes], bool]) -> dict:
+        """Publish immutable ``data`` at ``final`` without clobbering (module docstring). Returns ``{"created",
+        "repaired", "data"}``: ``data`` is the bytes now stored (an existing valid file is kept as it is). A staging
+        file or an existing file removed meanwhile (a concurrent gc with zero grace) is staged again."""
+        final = Path(final)
+        final.parent.mkdir(parents=True, exist_ok=True)
+        self.tmp.mkdir(parents=True, exist_ok=True)
+        for _attempt in range(PUBLISH_ATTEMPTS):
+            tmp = self.tmp / f"{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp"
+            try:
+                with open(tmp, "wb") as handle:
+                    handle.write(data)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                if self._place(tmp, final, validate):
+                    wc.sync_directory(final.parent)
+                    return {"created": True, "repaired": False, "data": data}
+                existing = self._read(final)
+                if existing is None:
+                    continue  # removed since the move was refused: publish again
+                if validate(existing):
+                    with contextlib.suppress(OSError):
+                        os.utime(final)  # freshen: gc's grace counts from the last use
+                    return {"created": False, "repaired": False, "data": existing}
+                sharing_retry(lambda: os.replace(tmp, final))  # the stored file is corrupt: ours is right
+                wc.sync_directory(final.parent)
+                return {"created": False, "repaired": True, "data": data}
+            except FileNotFoundError:
+                if tmp.exists() or not final.parent.is_dir():
+                    raise
+                # the staging file was removed by a concurrent gc: stage it again
+            finally:
+                with contextlib.suppress(OSError):
+                    tmp.unlink(missing_ok=True)
+        raise wc.WorkflowError("TREE_PUBLISH_FAILED", f"{self.rel(final)} could not be published: its staging file "
+                               f"was removed {PUBLISH_ATTEMPTS} times (a gc with --grace 0 running in a loop?)",
+                               path=self.rel(final))
+
+    def _place(self, tmp: Path, final: Path, validate: Callable[[bytes], bool]) -> bool:
+        """Move ``tmp`` to ``final`` unless ``final`` exists: True when ``tmp`` was placed."""
+        if os.name == "nt":
+            try:
+                sharing_retry(lambda: os.rename(tmp, final))  # no-clobber on Windows
+                return True
+            except FileExistsError:
+                return False
+        try:
+            os.link(tmp, final)
+            return True
+        except FileExistsError:
+            return False
+        except FileNotFoundError:  # the staging file is gone (publish stages it again)
+            raise
+        except OSError:  # a file system without hard links: accept a valid file, else replace atomically
+            existing = self._read(final)
+            if existing is not None and validate(existing):
+                return False
+            sharing_retry(lambda: os.replace(tmp, final))
+            return True
+
+    def write_bytes(self, path: Path, data: bytes) -> None:
+        """Replace ``path`` with ``data`` atomically (a temporary file beside it, then ``os.replace``)."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp")
+        try:
+            with open(tmp, "wb") as handle:
+                handle.write(data)
+            sharing_retry(lambda: os.replace(tmp, path))
+        finally:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+
+    # ----------------------------------------------------------------------------------------- nodes / blobs
+
+    def has_node(self, node_id: str) -> bool:
+        return bool(HEX64.fullmatch(node_id)) and self.node_path(node_id).is_file()
+
+    def read_node(self, node_id: str) -> dict:
+        """The validated node document (``TREE_OBJECT_MISSING`` / ``TREE_OBJECT_CORRUPT``); cached per store."""
+        cached = self._node_cache.get(node_id)
+        if cached is not None:
+            return cached
+        path = self.node_path(node_id)
+        data = self._read(path)
+        if data is None:
+            raise missing("node", self.rel(path))
+        problem = node_problem(data, node_id)
+        if problem is not None:
+            raise corrupt("node", self.rel(path), *problem)
+        doc = json.loads(data.decode("utf-8"))
+        self._node_cache[node_id] = doc
+        return doc
+
+    def node_ids(self) -> list[str]:
+        """Every stored node id (sorted)."""
+        try:
+            names = os.listdir(self.nodes)
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        return sorted(name[:-5] for name in names if name.endswith(".json") and HEX64.fullmatch(name[:-5]))
+
+    def read_blob(self, kind: str, path: Path, sha256: str, size: int | None) -> bytes:
+        """Bytes of an object or artifact file, checked against its sha256 and size (engine-free)."""
+        data = self._read(path)
+        if data is None:
+            raise missing(kind, self.rel(path))
+        actual = wc.sha256_bytes(data)
+        if actual != sha256:
+            raise corrupt(kind, self.rel(path), f"sha256 {sha256}", f"sha256 {actual}")
+        if size is not None and len(data) != size:
+            raise corrupt(kind, self.rel(path), f"{size} bytes", f"{len(data)} bytes")
+        return data
+
+    def read_object(self, project: dict) -> bytes:
+        """The object bytes of a node's ``identity.project`` (sha256 and size checked, engine-free)."""
+        return self.read_blob("object", self.object_path(project["hash"]), project["sha256"], project.get("size"))
+
+    def read_artifact(self, ref: dict) -> bytes:
+        return self.read_blob("artifact", self.artifact_path(ref["sha256"], ref["ext"]), ref["sha256"], ref.get("size"))
+
+    # ----------------------------------------------------------------------------------------- refs
+
+    def _read_ref_text(self, path: Path) -> str | None:
+        data = self._read(path)
+        return None if data is None else data.decode("ascii", errors="replace")
+
+    def read_ref(self, branch: str) -> str | None:
+        """The node id a branch points to, or None when the branch does not exist."""
+        path = self.heads / check_branch(branch)
+        text = self._read_ref_text(path)
+        if text is None:
+            return None
+        if ref_value_problem(text, head=False):
+            raise corrupt("ref", self.rel(path), "64 lowercase hex characters and LF", text[:80])
+        return text[:-1]
+
+    def read_head(self) -> str | None:
+        """Raw HEAD value without its newline (``ref: refs/heads/<branch>`` or a node id), None when absent."""
+        text = self._read_ref_text(self.head_path)
+        if text is None:
+            return None
+        if ref_value_problem(text, head=True):
+            raise corrupt("ref", self.rel(self.head_path), "'ref: refs/heads/<branch>' or a node id, and LF", text[:80])
+        return text[:-1]
+
+    def head(self) -> tuple[str | None, str | None]:
+        """``(branch, node_id)`` of HEAD: symbolic -> (branch, its head or None when unborn); detached -> (None,
+        id); absent -> (None, None)."""
+        value = self.read_head()
+        if value is None:
+            return None, None
+        if value.startswith("ref: refs/heads/"):
+            branch = value[len("ref: refs/heads/"):]
+            return branch, self.read_ref(branch)
+        return None, value
+
+    def branches(self) -> dict[str, str]:
+        """``{branch: node_id}`` of every branch (sorted)."""
+        try:
+            names = os.listdir(self.heads)
+        except (FileNotFoundError, NotADirectoryError):
+            return {}
+        out = {}
+        for name in sorted(names):
+            if branch_problem(name) is None:
+                node_id = self.read_ref(name)
+                if node_id is not None:
+                    out[name] = node_id
+        return out
+
+    def raw_ref(self, ref: str) -> str | None:
+        """The value of a ref file without its newline, unvalidated (recovery compares it with an intent)."""
+        text = self._read_ref_text(self.ref_path(ref))
+        return None if text is None else text.rstrip("\n")
+
+    def _write_ref(self, ref: str, value: str | None) -> None:
+        path = self.ref_path(ref)
+        if value is None:
+            sharing_retry(lambda: path.unlink(missing_ok=True))
+            wc.sync_directory(path.parent)
+            return
+        wc.write_text_atomic(path, f"{value}\n", durable=True)
+
+    # ----------------------------------------------------------------------------------------- lock
+
+    @contextlib.contextmanager
+    def locked(self, wait_s: float | None = None) -> Iterator[dict]:
+        """Hold the workspace lock; runs ``recover`` first and yields what it did (``{}`` when nothing)."""
+        lock_file = self.rel(self.lock_path)
+
+        def unavailable(exc: OSError) -> wc.WorkflowError:
+            return wc.WorkflowError(
+                "TREE_LOCK_UNAVAILABLE", f"{lock_file} cannot be locked ({exc.strerror or exc}): the file system of "
+                "the workspace does not support file locks; use a workspace on a local disk",
+                workspace=self.workspace.as_posix(), path=lock_file)
+
+        try:
+            fd = sharing_retry(lambda: os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o644))
+        except OSError as exc:
+            raise unavailable(exc) from None
+        try:
+            budget = TREE_LOCK_WAIT_S if wait_s is None else float(wait_s)
+            deadline = time.monotonic() + budget
+            while True:
+                try:
+                    try_lock(fd)
+                    break
+                except (BlockingIOError, PermissionError):  # held (flock: EWOULDBLOCK; msvcrt: EACCES)
+                    if time.monotonic() >= deadline:
+                        raise wc.WorkflowError(
+                            "TREE_LOCK_BUSY", f"another process held {lock_file} for more than {budget:g} s; try "
+                            "again", workspace=self.workspace.as_posix(), wait_s=budget) from None
+                    time.sleep(0.01)
+                except OSError as exc:  # ENOLCK, ENOSYS, ENOTSUP, ...: the file system cannot lock
+                    raise unavailable(exc) from None
+            try:
+                yield self.recover()
+            finally:
+                with contextlib.suppress(OSError):
+                    unlock(fd)
+        finally:
+            os.close(fd)
+
+    # ----------------------------------------------------------------------------------------- journal
+
+    def _tail(self, path: Path) -> tuple[bytes, int] | None:
+        """``(last complete line without its newline, offset just past it)`` of a journal file, None when it holds
+        no complete line (or does not exist). An unfinished last line is ignored."""
+        try:
+            handle = sharing_retry(lambda: open(path, "rb"))
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        with handle:
+            end = handle.seek(0, os.SEEK_END)
+            pos, buf = end, b""
+            while pos > 0:
+                step = min(_READ_CHUNK, pos)
+                pos -= step
+                handle.seek(pos)
+                buf = handle.read(step) + buf
+                cut = buf.rfind(b"\n")
+                if cut >= 0 and (buf.rfind(b"\n", 0, cut) >= 0 or pos == 0):
+                    break
+            cut = buf.rfind(b"\n")
+            if cut < 0:
+                return None
+            start = buf.rfind(b"\n", 0, cut) + 1
+            return buf[start:cut], pos + cut + 1
+
+    def _segment_files(self) -> list[tuple[int, Path]]:
+        """``[(first seq, path)]`` of the rotated segments, in seq order."""
+        try:
+            names = os.listdir(self.segments)
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        found = [(int(m.group(1)), self.segments / name) for name in names if (m := _SEGMENT.fullmatch(name))]
+        return sorted(found)
+
+    def _seq_of(self, line: bytes, path: Path) -> int:
+        try:
+            event = json.loads(line.decode("utf-8"))
+            seq = event["seq"]
+        except (UnicodeDecodeError, ValueError, TypeError, KeyError):
+            raise corrupt("event", self.rel(path), "a JSON event with an integer seq", line[:80].decode(
+                "utf-8", errors="replace")) from None
+        if isinstance(seq, bool) or not isinstance(seq, int):
+            raise corrupt("event", self.rel(path), "an integer seq", repr(seq))
+        return seq
+
+    def last_seq(self) -> int:
+        """Seq of the last complete event (``events.jsonl``, else the newest segment), 0 when there is none."""
+        tail = self._tail(self.events_path)
+        if tail is not None:
+            return self._seq_of(tail[0], self.events_path)
+        segments = self._segment_files()
+        if segments:
+            tail = self._tail(segments[-1][1])
+            if tail is not None:
+                return self._seq_of(tail[0], segments[-1][1])
+        return 0
+
+    def _rotate(self, extra: int) -> None:
+        try:
+            size = self.events_path.stat().st_size
+        except FileNotFoundError:
+            return
+        if size == 0 or size + extra <= rotate_limit():
+            return
+        with sharing_retry(lambda: open(self.events_path, "rb")) as handle:
+            first_line = handle.readline()
+        first = self._seq_of(first_line.rstrip(b"\n"), self.events_path)
+        self.segments.mkdir(parents=True, exist_ok=True)
+        target = self.segments / f"{first:020d}.jsonl"
+        sharing_retry(lambda: os.replace(self.events_path, target))
+        wc.sync_directory(self.segments)
+        wc.sync_directory(self.root)
+        crash_point("after-rotate")
+
+    def _append(self, event: dict) -> None:
+        line = (wc.canonical_json(event) + "\n").encode("utf-8")
+        self._rotate(len(line))
+        created = not self.events_path.exists()
+        with sharing_retry(lambda: open(self.events_path, "ab")) as handle:
+            if os.environ.get(CRASH_ENV) == "mid-event":
+                handle.write(line[: len(line) // 2])
+                handle.flush()
+                os._exit(CRASH_EXIT)
+            handle.write(line)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if created:
+            wc.sync_directory(self.root)
+
+    def event(self, seq: int, body: dict) -> dict:
+        """The full event document of ``body`` (``type`` and its members) at ``seq``."""
+        return {"schema": EVENT_SCHEMA, "v": EVENT_VERSION, "seq": seq, "t": timestamp(), **body}
+
+    def append_event(self, body: dict) -> int:
+        """Journal an event that changes no ref (gc); under the lock. Returns its seq."""
+        seq = self.last_seq() + 1
+        self._append(self.event(seq, body))
+        return seq
+
+    def transaction(self, ref: str, old: str | None, new: str | None, body: dict) -> int:
+        """Change ``ref`` (``refs/HEAD`` or ``refs/heads/<branch>``) from ``old`` to ``new`` and journal ``body``;
+        under the lock (module docstring). Returns the event's seq."""
+        self.ref_path(ref)  # checked before anything is written
+        seq = self.last_seq() + 1
+        event = self.event(seq, body)
+        self.tmp.mkdir(parents=True, exist_ok=True)
+        wc.write_text_atomic(self.intent_path, wc.canonical_json(
+            {"seq": seq, "ref": ref, "old": old, "new": new, "event": event}) + "\n", durable=True)
+        crash_point("after-intent")
+        self._write_ref(ref, new)
+        crash_point("after-ref")
+        self._append(event)
+        crash_point("after-event")
+        sharing_retry(lambda: self.intent_path.unlink(missing_ok=True))
+        return seq
+
+    def _truncate_partial(self) -> None:
+        try:
+            size = self.events_path.stat().st_size
+        except FileNotFoundError:
+            return
+        if size == 0:
+            return
+        with sharing_retry(lambda: open(self.events_path, "r+b")) as handle:
+            handle.seek(size - 1)
+            if handle.read(1) == b"\n":
+                return
+            tail = self._tail(self.events_path)
+            handle.truncate(0 if tail is None else tail[1])
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def recover(self) -> dict:
+        """Finish what a stopped writer left (module docstring); under the lock. Returns ``{"rolled_forward":
+        seq}``, ``{"rolled_back": seq}`` or ``{}``."""
+        self._truncate_partial()
+        data = self._read(self.intent_path)
+        if data is None:
+            return {}
+        done: dict = {}
+        try:
+            intent = json.loads(data.decode("utf-8"))
+            seq, ref, event = intent["seq"], intent["ref"], intent["event"]
+            self.ref_path(ref)
+            valid = isinstance(seq, int) and isinstance(event, dict) and event.get("seq") == seq
+        except (UnicodeDecodeError, ValueError, TypeError, KeyError):
+            valid = False
+        # every append happens under the lock after recovery, so a journal at or past the intent's seq already
+        # holds its event; only a journal exactly one short of it can lack it
+        if valid and self.last_seq() == seq - 1:
+            current = self.raw_ref(ref)
+            if current == intent.get("new"):
+                self._append(event)
+                done = {"rolled_forward": seq}
+            elif current == intent.get("old"):
+                done = {"rolled_back": seq}
+        sharing_retry(lambda: self.intent_path.unlink(missing_ok=True))
+        wc.sync_directory(self.tmp)
+        return done
+
+    def read_events(self, after_seq: int = 0) -> list[dict]:
+        """Every complete event with ``seq > after_seq``, in seq order; unknown types are skipped; a malformed
+        complete line is ``TREE_OBJECT_CORRUPT`` kind ``event``. A rotation during the read is retried."""
+        for _attempt in range(5):
+            events: dict[int, dict] = {}
+            segments = self._segment_files()
+            files = [path for index, (first, path) in enumerate(segments)
+                     if index + 1 >= len(segments) or segments[index + 1][0] - 1 > after_seq]
+            for path in [*files, self.events_path]:
+                for event in self._read_lines(path):
+                    events[event["seq"]] = event
+            seqs = sorted(events)
+            if not seqs or seqs == list(range(seqs[0], seqs[0] + len(seqs))):
+                break
+        return [events[s] for s in seqs if s > after_seq and events[s].get("type") in EVENT_TYPES]
+
+    def _read_lines(self, path: Path) -> list[dict]:
+        data = self._read(path)
+        if not data:
+            return []
+        out = []
+        lines = data.split(b"\n")
+        for line in lines[:-1]:  # the last piece is "" or an unfinished line
+            if not line:
+                continue
+            try:
+                event = json.loads(line.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                event = None
+            if not isinstance(event, dict) or isinstance(event.get("seq"), bool) or not isinstance(event.get("seq"),
+                                                                                                    int):
+                raise corrupt("event", self.rel(path), "one JSON event per line with an integer seq",
+                              line[:80].decode("utf-8", errors="replace"))
+            out.append(event)
+        return out
+
+    # ----------------------------------------------------------------------------------------- reachability / gc
+
+    def closure(self, node: dict) -> tuple[str, set[str]]:
+        """``(project hash, artifact sha256s)`` a node references (artifacts, resources and evidence)."""
+        identity = node["identity"]
+        shas = {ref["sha256"] for ref in identity.get("artifacts") or ()}
+        shas |= {ref["sha256"] for ref in identity.get("resources") or ()}
+        provenance = (identity.get("metrics") or {}).get("provenance") or {}
+        shas |= set(provenance.get("evidence") or ())
+        return identity["project"]["hash"], shas
+
+    def tips(self) -> list[str]:
+        """Node ids of every branch head and of HEAD (deduplicated, in that order)."""
+        tips = list(self.branches().values())
+        _branch, node_id = self.head()
+        if node_id is not None:
+            tips.append(node_id)
+        return list(dict.fromkeys(tips))
+
+    def ancestry(self, starts: list[str]) -> list[str]:
+        """Every node reachable from ``starts`` over all parents (validated; a missing one is
+        ``TREE_OBJECT_MISSING``), in visit order."""
+        seen: dict[str, None] = {}
+        stack = list(reversed(starts))
+        while stack:
+            node_id = stack.pop()
+            if node_id in seen:
+                continue
+            node = self.read_node(node_id)
+            seen[node_id] = None
+            stack.extend(reversed([p for p in node["identity"].get("parents") or () if p not in seen]))
+        return list(seen)
+
+    def require_closure(self, node_id: str, *, ancestors: bool = True) -> None:
+        """Under the lock, before a ref or HEAD is pointed at ``node_id``: the node, every ancestor (``ancestors``)
+        and their objects, and the node's artifacts are present. ``NODE_NOT_FOUND`` for a node a concurrent gc
+        removed after it was resolved; ``TREE_OBJECT_MISSING`` for a missing ancestor or blob (an interrupted gc of
+        unreachable data)."""
+        if not self.has_node(node_id):
+            raise wc.WorkflowError("NODE_NOT_FOUND", f"node {node_id} is no longer in the design tree (removed by a "
+                                   "gc after it was resolved)", node_id=node_id)
+        for ancestor in self.ancestry([node_id]) if ancestors else [node_id]:
+            path = self.object_path(self.read_node(ancestor)["identity"]["project"]["hash"])
+            if not path.is_file():
+                raise missing("object", self.rel(path))
+        for ref in self.read_node(node_id)["identity"].get("artifacts") or ():
+            path = self.artifact_path(ref["sha256"], ref["ext"])
+            if not path.is_file():
+                raise missing("artifact", self.rel(path))
+
+    def _tolerant_ancestry(self, starts: list[str]) -> set[str]:
+        """``ancestry`` that skips a missing or corrupt node instead of refusing (gc's protection of recent nodes)."""
+        seen: set[str] = set()
+        stack = list(starts)
+        while stack:
+            node_id = stack.pop()
+            if node_id in seen:
+                continue
+            seen.add(node_id)
+            try:
+                parents = self.read_node(node_id)["identity"].get("parents") or ()
+            except (wc.WorkflowError, KeyError, TypeError, AttributeError):
+                continue
+            stack.extend(p for p in parents if isinstance(p, str) and p not in seen)
+        return seen
+
+    def _files(self, folder: Path, pattern: re.Pattern) -> list[tuple[str, Path]]:
+        """``[(key, path)]`` of the files under the two-character fan-out folders of ``folder`` whose name matches
+        ``pattern`` (group 1 is the key)."""
+        out: list[tuple[str, Path]] = []
+        try:
+            fans = sorted(os.listdir(folder))
+        except (FileNotFoundError, NotADirectoryError):
+            return out
+        for fan in fans:
+            try:
+                names = sorted(os.listdir(folder / fan))
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            out += [(m.group(1), folder / fan / name) for name in names if (m := pattern.fullmatch(name))]
+        return out
+
+    def _stray(self) -> list[Path]:
+        """Staging leftovers: ``tmp/`` entries (not the intent) and ``.*.tmp`` files under ``refs/``."""
+        out = []
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+            out += [self.tmp / name for name in sorted(os.listdir(self.tmp)) if name != INTENT_FILE]
+        for folder in (self.refs, self.heads):
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                out += [folder / n for n in sorted(os.listdir(folder)) if n.startswith(".") and n.endswith(".tmp")]
+        return [path for path in out if path.is_file()]
+
+    def gc(self, *, dry_run: bool = False, grace_s: float = 3600.0, lock_wait_s: float | None = None) -> dict:
+        """Remove unreachable nodes, objects and artifacts and staging leftovers older than ``grace_s`` seconds
+        (module docstring); ``dry_run`` only reports."""
+        grace_s = float(grace_s)
+        with self.locked(lock_wait_s) as recovered:
+            reachable = self.ancestry(self.tips())
+            objects, shas = set(), set()
+            for node_id in reachable:
+                project_hash, used = self.closure(self.read_node(node_id))
+                objects.add(project_hash)
+                shas |= used
+            reachable_set, reachable_counts = set(reachable), {"objects": len(objects), "artifacts": len(shas)}
+            cutoff = time.time() - grace_s
+
+            def recent(path: Path) -> bool | None:
+                try:
+                    return path.stat().st_mtime > cutoff
+                except FileNotFoundError:
+                    return None
+
+            eligible: dict[str, list] = {"nodes": [], "objects": [], "artifacts": [], "tmp": []}
+            kept = {"nodes": 0, "objects": 0, "artifacts": 0, "tmp": 0}
+            unreachable = [node_id for node_id in self.node_ids() if node_id not in reachable_set]
+            states = {node_id: recent(self.node_path(node_id)) for node_id in unreachable}
+            # a recent unreachable node (a commit not yet referenced, or kept by grace) keeps its ancestors and
+            # everything they reference: a ref may still be set to it
+            protected = self._tolerant_ancestry([node_id for node_id, state in states.items() if state])
+            node_paths = {}
+            for node_id in unreachable:
+                state = states[node_id]
+                if state or node_id in protected:
+                    kept["nodes"] += 1
+                    with contextlib.suppress(wc.WorkflowError, KeyError, TypeError):
+                        project_hash, used = self.closure(self.read_node(node_id))
+                        objects.add(project_hash)
+                        shas |= used
+                elif state is not None:
+                    eligible["nodes"].append(node_id)
+                    node_paths[node_id] = self.node_path(node_id)
+            blob_paths: dict[str, dict[str, Path]] = {"objects": {}, "artifacts": {}}
+            for kind, folder, pattern, keep in (
+                    ("objects", self.objects, re.compile(r"([0-9a-f]{64})\.json"), objects),
+                    ("artifacts", self.artifacts, re.compile(r"([0-9a-f]{64})\.[a-z0-9]{1,16}"), shas)):
+                for key, path in self._files(folder, pattern):
+                    if key in keep:
+                        continue
+                    state = recent(path)
+                    if state:
+                        kept[kind] += 1
+                    elif state is not None:
+                        eligible[kind].append(key)
+                        blob_paths[kind][path.name] = path
+            for path in self._stray():
+                state = recent(path)
+                if state:
+                    kept["tmp"] += 1
+                elif state is not None:
+                    eligible["tmp"].append(path)
+            removed = {"nodes": 0, "objects": 0, "artifacts": 0, "tmp": 0}
+            seq = None
+            if not dry_run:
+                def remove(kind: str, paths: list[Path]) -> None:
+                    for path in paths:
+                        if recent(path) is not False:  # became recent (reused) or already gone
+                            continue
+                        try:
+                            sharing_retry(path.unlink)
+                        except FileNotFoundError:
+                            continue
+                        removed[kind] += 1
+
+                remove("nodes", list(node_paths.values()))
+                for node_id in node_paths:
+                    self._node_cache.pop(node_id, None)
+                crash_point("gc-after-nodes")
+                remove("objects", list(blob_paths["objects"].values()))
+                remove("artifacts", list(blob_paths["artifacts"].values()))
+                remove("tmp", eligible["tmp"])
+                if any(removed.values()):
+                    seq = self.append_event({"type": "gc", "removed": dict(removed), "grace_s": grace_s})
+        report = {"status": "COMPLETED", "dry_run": bool(dry_run), "grace_s": grace_s,
+                  "reachable": {"nodes": len(reachable), **reachable_counts},
+                  "eligible": {"nodes": eligible["nodes"], "objects": eligible["objects"],
+                               "artifacts": eligible["artifacts"], "tmp": len(eligible["tmp"])},
+                  "kept_recent": kept, "removed": removed, "seq": seq, "workspace": self.workspace.as_posix()}
+        if recovered:
+            report["recovered"] = recovered
+        return report

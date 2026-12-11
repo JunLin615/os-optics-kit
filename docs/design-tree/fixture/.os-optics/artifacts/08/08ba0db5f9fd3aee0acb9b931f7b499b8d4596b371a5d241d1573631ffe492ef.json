@@ -1,0 +1,153 @@
+{
+  "binding": {
+    "cross_artifact_problems": [],
+    "one_engine_execution": true,
+    "record_binding_problems": []
+  },
+  "catalog_version": null,
+  "element_models": [
+    {
+      "approximations": [
+        "EDGE_AS_OPAQUE_RIM",
+        "GHOST_REFLECTIONS_NOT_TRACED",
+        "IDEAL_SURFACE_FIGURE",
+        "NOMINAL_PRESCRIPTION"
+      ],
+      "fidelity": "SURFACE_PRESCRIPTION",
+      "instance_id": "L1",
+      "model_kind": "SURFACE_SEQUENCE",
+      "optical_model_id": "singlet-L1"
+    },
+    {
+      "instance_id": "SLM",
+      "model_kind": "MODULATOR",
+      "optical_model_id": "lcos"
+    }
+  ],
+  "engine_run": {
+    "engine_build_id": "0.16.0+6a7d90fcdfdd24a0",
+    "engine_package": "os-optics",
+    "engine_version": "0.16.0",
+    "input_hash": {
+      "digest": "1930d84c033f4b770b6c1c7595a14865491732deab0b0bce7f83128fb368a400",
+      "profile": "eng-exact-py1",
+      "subject": "engine_input"
+    },
+    "ray_paths_version": "2.0",
+    "result_hash": {
+      "digest": "d5cee8e12ebcf6ed69f2da5d8f0c26c4c64bfc09948c451e9336a8f66c023aed",
+      "params": {
+        "abs_floor": "0.000000000001",
+        "sig_digits": "9"
+      },
+      "profile": "eng-quant-py1",
+      "subject": "engine_result"
+    },
+    "trace_hash": "303359902184b01ee0409c48717d991ca9411124b5ecc55bdea451e170087ae6"
+  },
+  "files": [
+    {
+      "bytes": 7295,
+      "description": "the Project that was run",
+      "media_type": "application/json",
+      "name": "project.json",
+      "role": "project",
+      "sha256": "5454fa6911d33f86f776912d0d94fbd11d834f18ba98d4bdb4815266cbe4e44e"
+    },
+    {
+      "bytes": 13449,
+      "description": "the simulation input built from the Project ('os-optics validate' runs it again)",
+      "media_type": "application/json",
+      "name": "engine_request.json",
+      "role": "engine_request",
+      "sha256": "56d50eee8af23b2206886b6b5dd4b3934f34e9af8e134ae90e73636b77b70a13"
+    },
+    {
+      "bytes": 42029,
+      "description": "the simulation result: targets, beams at every observation plane, paths, power budget, issues",
+      "media_type": "application/json",
+      "name": "simulation_result.json",
+      "role": "simulation_result",
+      "sha256": "133b566879643ab40f223700d57dff9f61b0904bf8d07dd13e654b64aa858ad3"
+    },
+    {
+      "bytes": 245513,
+      "description": "every chief and pupil ray of the run (points, directions, optical path lengths per surface reached)",
+      "media_type": "application/json",
+      "name": "ray_data.json",
+      "role": "ray_data",
+      "sha256": "8fc24518a65d9c41682d9c175bd8dc06ba4cdeb9714a826d8e65cfc209046463"
+    },
+    {
+      "bytes": 5433,
+      "description": "the Local Validation record of the run",
+      "media_type": "application/json",
+      "name": "local_validation.json",
+      "role": "local_validation",
+      "sha256": "dca3ac1681a9b8d404bb33d221567d234296caeb023167fe9f288f8bef27200c"
+    },
+    {
+      "bytes": 18498,
+      "description": "the Optical Simulation View of the run (renderer-independent)",
+      "media_type": "application/json",
+      "name": "optical_scene.json",
+      "role": "optical_scene",
+      "sha256": "76aba09f741e70f3a36c5d9bad267fa568e3b47b34e1aaf905bc4c816c12161f"
+    },
+    {
+      "bytes": 237564,
+      "description": "glTF 2.0 binary rendering of the optical scene",
+      "media_type": "model/gltf-binary",
+      "name": "optical_scene.glb",
+      "role": "optical_scene_glb",
+      "sha256": "b44d119cb5906968171482a1f332f8cbf1ba5fa3eb5db6156b06e6ea24a82683"
+    }
+  ],
+  "notice": "Local pure-optical run: every file below comes from one os-optics execution on this device. The 3D file is the Optical Simulation View of the design (optical elements, Engine-traced beams, observation planes).",
+  "optical_view": {
+    "scene_content_hash_osc1": "176af92d0afe3cd6bff56b6f1fac9a025ecfc05e935f370eafd5de8dcbf53847",
+    "view_kind": "OPTICAL_SIMULATION_VIEW"
+  },
+  "project": {
+    "project_hash": {
+      "digest": "a9b4b53337a73fd9d6e54da9f597a21bc509352c52e2bee85f89e480f3c2a486",
+      "profile": "osc1",
+      "subject": "project_document"
+    },
+    "project_schema": "opensci.project",
+    "project_schema_version": "2.0"
+  },
+  "ray_data": {
+    "path_count": 1,
+    "schema": "opensci.ray_data",
+    "schema_version": "2.0",
+    "status": "TRACED",
+    "trace_hash": "303359902184b01ee0409c48717d991ca9411124b5ecc55bdea451e170087ae6"
+  },
+  "retained_dofs": [],
+  "schema": "opensci.local_run",
+  "schema_version": "1.2",
+  "simulated_parts": [],
+  "status": {
+    "model_scope_issues": [],
+    "simulation_status": "OUT_OF_MODEL_SCOPE",
+    "targets": [
+      {
+        "metric": "beam_radius_mm",
+        "status": "PASS",
+        "target_id": "pupil_radius"
+      },
+      {
+        "metric": "beam_radius_mm",
+        "status": "PASS",
+        "target_id": "spot_radius"
+      },
+      {
+        "metric": "waist_distance_x_mm",
+        "status": "PASS",
+        "target_id": "waist_offset"
+      }
+    ],
+    "validation_status": "OUT_OF_MODEL_SCOPE"
+  }
+}

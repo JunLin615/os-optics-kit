@@ -1,0 +1,308 @@
+{
+  "components": [
+    {
+      "custom_part": {
+        "custom_part_key": "laser-532",
+        "description": "532 nm TEM00 laser"
+      },
+      "instance_id": "LASER",
+      "nominal_pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          100.0
+        ],
+        "quaternion_wxyz": [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "optical_role": "source",
+      "retained_dofs": [],
+      "selected_parameters": [],
+      "source_model": {
+        "m2": 1.0,
+        "model_kind": "GAUSSIAN_BEAM",
+        "polarization": {
+          "angle_deg": 0.0,
+          "kind": "LINEAR"
+        },
+        "power_w": 0.001,
+        "waist_position_mm": 0.0,
+        "waist_radius_mm": 1.2,
+        "wavelength_nm": 532.0
+      }
+    },
+    {
+      "custom_part": {
+        "custom_part_key": "singlet-L1",
+        "description": "Singlet INDEX-1.5 f = 100 mm (native component lens.singlet)"
+      },
+      "instance_id": "L1",
+      "nominal_pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          155.0
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "optical_model_id": "singlet-L1",
+      "optical_role": "lens",
+      "retained_dofs": [],
+      "selected_parameters": []
+    },
+    {
+      "custom_part": {
+        "custom_part_key": "lcos",
+        "description": "lcos"
+      },
+      "instance_id": "SLM",
+      "modulator_pattern": {
+        "content": "PHASE_RAD",
+        "kind": "UNIFORM",
+        "value": "0"
+      },
+      "nominal_pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "optical_model_id": "lcos",
+      "optical_role": "other_optical",
+      "retained_dofs": [],
+      "selected_parameters": []
+    }
+  ],
+  "materials": [],
+  "model_materials": [
+    {
+      "basis": "Declared constant refractive index",
+      "dispersion": {
+        "kind": "CONSTANT_INDEX",
+        "refractive_index": "1.5"
+      },
+      "display_name": "Constant index 1.5",
+      "material_id": "INDEX-1.5",
+      "valid_band_nm": {
+        "max_nm": "800",
+        "min_nm": "400",
+        "status": "DESIGN_BASIS"
+      }
+    }
+  ],
+  "observations": [
+    {
+      "absorbing": false,
+      "aperture": {
+        "center_offset_mm": [
+          0.0,
+          0.0
+        ],
+        "obstruction_radius_mm": 0.0,
+        "radius_mm": 12.5,
+        "shape": "circle"
+      },
+      "medium": "air",
+      "observation_id": "pupil",
+      "pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          140.0
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "absorbing": false,
+      "aperture": {
+        "center_offset_mm": [
+          0.0,
+          0.0
+        ],
+        "obstruction_radius_mm": 0.0,
+        "radius_mm": 12.5,
+        "shape": "circle"
+      },
+      "medium": "air",
+      "observation_id": "focus",
+      "pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          259.0
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  ],
+  "optical_models": [
+    {
+      "design_geometry": {
+        "diameter_mm": "25",
+        "kind": "CYLINDER",
+        "status": "NOMINAL",
+        "z_max_mm": "2.84",
+        "z_min_mm": "0"
+      },
+      "display_name": "Singlet INDEX-1.5 f = 100 mm",
+      "frame": {
+        "nominal_propagation": "+Z",
+        "optical_axis": "+Z",
+        "origin": "FIRST_SURFACE_VERTEX",
+        "symmetry": "ROTATIONAL_ABOUT_LOCAL_Z"
+      },
+      "model": {
+        "approximations": [
+          "EDGE_AS_OPAQUE_RIM",
+          "GHOST_REFLECTIONS_NOT_TRACED",
+          "IDEAL_SURFACE_FIGURE",
+          "NOMINAL_PRESCRIPTION"
+        ],
+        "edge_radius_mm": "12.5",
+        "fidelity": "SURFACE_PRESCRIPTION",
+        "media": [
+          "INDEX-1.5"
+        ],
+        "model_kind": "SURFACE_SEQUENCE",
+        "model_version": "2",
+        "paraxial": {
+          "axis": "ROTATIONAL",
+          "back_focal_length_mm": "98.106149",
+          "effective_focal_length_mm": "100",
+          "front_focal_length_mm": "100",
+          "front_principal_plane_z_mm": "0",
+          "rear_principal_plane_z_mm": "0.946149",
+          "status": "DERIVED",
+          "wavelength_nm": "532"
+        },
+        "status": "DERIVED",
+        "surfaces": [
+          {
+            "clear_radius_mm": "11.25",
+            "radius_mm": "51.5",
+            "status": "DERIVED",
+            "surface_id": "S1",
+            "traced": "TRANSMITTED",
+            "vertex_z_mm": "0"
+          },
+          {
+            "clear_radius_mm": "11.25",
+            "status": "DERIVED",
+            "surface_id": "S2",
+            "traced": "TRANSMITTED",
+            "vertex_z_mm": "2.84"
+          }
+        ],
+        "valid_band_nm": {
+          "max_nm": "800",
+          "min_nm": "400",
+          "status": "DERIVED"
+        }
+      },
+      "model_id": "singlet-L1"
+    },
+    {
+      "model": {
+        "fill_factor": "0.9555",
+        "mechanism": "LCOS_PHASE",
+        "model_kind": "MODULATOR",
+        "model_version": "1",
+        "modulated_polarization_angle_deg": "0",
+        "phase_responses": [
+          {
+            "data_kind": "ASSUMED",
+            "kind": "LINEAR",
+            "levels": 256,
+            "source": "os-optics-kit generic template: a 2 pi calibration over 256 levels assumed, not measured",
+            "stroke_rad": "6.283185307179586",
+            "wavelength_nm": "450"
+          },
+          {
+            "data_kind": "ASSUMED",
+            "kind": "LINEAR",
+            "levels": 256,
+            "source": "os-optics-kit generic template: a 2 pi calibration over 256 levels assumed, not measured",
+            "stroke_rad": "6.283185307179586",
+            "wavelength_nm": "532"
+          },
+          {
+            "data_kind": "ASSUMED",
+            "kind": "LINEAR",
+            "levels": 256,
+            "source": "os-optics-kit generic template: a 2 pi calibration over 256 levels assumed, not measured",
+            "stroke_rad": "6.283185307179586",
+            "wavelength_nm": "808"
+          }
+        ],
+        "pitch_mm": [
+          "0.1",
+          "0.1"
+        ],
+        "pixel_count": [
+          64,
+          64
+        ],
+        "plane_z_mm": "0",
+        "status": "DECLARED"
+      },
+      "model_id": "lcos"
+    }
+  ],
+  "project_schema_version": "2.0",
+  "schema": "opensci.project",
+  "targets": [
+    {
+      "maximum": 0.03,
+      "metric": "beam_radius_mm",
+      "observation_id": "focus",
+      "parameters": [],
+      "target_id": "spot_radius",
+      "unit": "mm"
+    },
+    {
+      "maximum": 1.3,
+      "metric": "beam_radius_mm",
+      "minimum": 0.9,
+      "observation_id": "pupil",
+      "parameters": [],
+      "target_id": "pupil_radius",
+      "unit": "mm"
+    },
+    {
+      "maximum": 1.0,
+      "metric": "waist_distance_x_mm",
+      "minimum": -1.0,
+      "observation_id": "focus",
+      "parameters": [],
+      "target_id": "waist_offset",
+      "unit": "mm"
+    }
+  ]
+}

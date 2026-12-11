@@ -43,6 +43,8 @@ import time
 import uuid
 
 from .. import workflow_common as wc
+# the shared byte lock (_filelock); kept under these module names, which live/ imports and tests patch
+from .._filelock import sharing_retry as _sharing_retry, try_lock as _try_lock, unlock as _unlock
 from .._version import __version__
 from .evaluators import DEFAULT_EVALUATOR
 from .requests import valid_sample_id, validate_request
@@ -638,42 +640,6 @@ def require_not_running(study_dir):
 
 #: Seconds a caller waits for ``owner.lock`` (held only while another caller takes ownership).
 TAKEOVER_WAIT_S = 10.0
-
-
-def _sharing_retry(action, budget_s=5.0):
-    """``action()``, retried for up to ``budget_s`` seconds while Windows refuses it because another process has
-    the file open for a moment (a reader of ``owner.json``, or a removal not finished yet)."""
-    deadline = time.monotonic() + budget_s
-    while True:
-        try:
-            return action()
-        except PermissionError:
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(0.05)
-
-
-def _try_lock(fd):
-    if sys.platform == "win32":
-        import msvcrt
-
-        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-
-def _unlock(fd):
-    if sys.platform == "win32":
-        import msvcrt
-
-        os.lseek(fd, 0, os.SEEK_SET)
-        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 @contextlib.contextmanager

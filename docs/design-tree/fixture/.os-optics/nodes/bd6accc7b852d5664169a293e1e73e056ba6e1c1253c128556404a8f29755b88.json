@@ -1,0 +1,124 @@
+{
+ "identity": {
+  "artifacts": [
+   {
+    "ext": "md",
+    "name": "baseline-notes.md",
+    "role": "note",
+    "sha256": "eafabe9056ceb5cbedd39dc5f87bd50e3e2f0bfd5ef64c09dbba6bc4d9e0b00a",
+    "size": 126
+   },
+   {
+    "ext": "json",
+    "name": "manifest.json",
+    "role": "run.manifest",
+    "sha256": "08ba0db5f9fd3aee0acb9b931f7b499b8d4596b371a5d241d1573631ffe492ef",
+    "size": 5025
+   },
+   {
+    "ext": "json",
+    "name": "local_validation.json",
+    "role": "run.record",
+    "sha256": "dca3ac1681a9b8d404bb33d221567d234296caeb023167fe9f288f8bef27200c",
+    "size": 5433
+   },
+   {
+    "ext": "json",
+    "name": "simulation_result.json",
+    "role": "run.result",
+    "sha256": "133b566879643ab40f223700d57dff9f61b0904bf8d07dd13e654b64aa858ad3",
+    "size": 42029
+   }
+  ],
+  "catalog": {
+   "active_sha256": null,
+   "active_version": null,
+   "pinned_version": null
+  },
+  "edit": {
+   "base": null,
+   "changes": [],
+   "message": "baseline: singlet f=100 mm, LCOS showing a uniform phase"
+  },
+  "engine": {
+   "build_id": "0.16.0+6a7d90fcdfdd24a0",
+   "version": "0.16.0"
+  },
+  "metrics": {
+   "items": [
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.3,
+      "minimum": 0.9
+     },
+     "id": "pupil_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 1.000825086351158,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 0.03
+     },
+     "id": "spot_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 0.0169243512111975,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.0,
+      "minimum": -1.0
+     },
+     "id": "waist_offset",
+     "metric": "waist_distance_x_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 0.01088777327754542,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    }
+   ],
+   "provenance": {
+    "catalog_version": null,
+    "engine_build_id": "0.16.0+6a7d90fcdfdd24a0",
+    "engine_input_hash": "1930d84c033f4b770b6c1c7595a14865491732deab0b0bce7f83128fb368a400",
+    "engine_version": "0.16.0",
+    "evidence": [
+     "08ba0db5f9fd3aee0acb9b931f7b499b8d4596b371a5d241d1573631ffe492ef",
+     "dca3ac1681a9b8d404bb33d221567d234296caeb023167fe9f288f8bef27200c",
+     "133b566879643ab40f223700d57dff9f61b0904bf8d07dd13e654b64aa858ad3"
+    ],
+    "freshness": "CURRENT",
+    "project_hash": "a9b4b53337a73fd9d6e54da9f597a21bc509352c52e2bee85f89e480f3c2a486",
+    "result_hash": "d5cee8e12ebcf6ed69f2da5d8f0c26c4c64bfc09948c451e9336a8f66c023aed",
+    "source": "run"
+   }
+  },
+  "parents": [],
+  "project": {
+   "hash": "a9b4b53337a73fd9d6e54da9f597a21bc509352c52e2bee85f89e480f3c2a486",
+   "sha256": "5454fa6911d33f86f776912d0d94fbd11d834f18ba98d4bdb4815266cbe4e44e",
+   "size": 7295
+  },
+  "resources": []
+ },
+ "node_id": "bd6accc7b852d5664169a293e1e73e056ba6e1c1253c128556404a8f29755b88",
+ "recorded": {
+  "host": null,
+  "kit_version": "0.7.0",
+  "pid": null,
+  "t": "2026-01-01T00:25:00Z"
+ },
+ "schema": "os-optics-kit.tree.node",
+ "schema_version": 1
+}

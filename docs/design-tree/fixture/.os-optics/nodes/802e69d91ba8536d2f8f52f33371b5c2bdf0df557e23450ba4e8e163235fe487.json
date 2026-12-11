@@ -1,0 +1,186 @@
+{
+ "identity": {
+  "artifacts": [
+   {
+    "ext": "md",
+    "name": "steering-plan.md",
+    "role": "report",
+    "sha256": "3bfd689c13c813df8925d20066ecc3560a178de0d89cf736a8822f9236e74da1",
+    "size": 140
+   },
+   {
+    "ext": "npy",
+    "name": "slm.npy",
+    "role": "resource",
+    "sha256": "b2c1d852aa1f901da3cb57cd6297f75968ca43ef1cb2cbfa9ef7aa34afb216f5",
+    "size": 4224
+   },
+   {
+    "ext": "json",
+    "name": "manifest.json",
+    "role": "run.manifest",
+    "sha256": "4cd66da25a1a8ff7645ab17f0a90734c0c10ddc2a8d8eb50ce3b8430479c141f",
+    "size": 5462
+   },
+   {
+    "ext": "json",
+    "name": "local_validation.json",
+    "role": "run.record",
+    "sha256": "ff83b2cfa5d879e016d0f3654e8a784dfcf3763a53cc26dfb11294ee396d7a8b",
+    "size": 5654
+   },
+   {
+    "ext": "json",
+    "name": "simulation_result.json",
+    "role": "run.result",
+    "sha256": "4906f1de8ff99a6c7eba14eaef610fc23083d9327cd1cb3434a91f5279e7d467",
+    "size": 43470
+   }
+  ],
+  "catalog": {
+   "active_sha256": null,
+   "active_version": null,
+   "pinned_version": null
+  },
+  "edit": {
+   "base": "93b98b432cfb929aa4e3bda910da5501ad037d6d05208a9a8177a01a54265589",
+   "changes": [
+    {
+     "change": null,
+     "path": "components[SLM].modulator_pattern.content",
+     "pointer": "/components/2/modulator_pattern/content"
+    },
+    {
+     "change": null,
+     "path": "components[SLM].modulator_pattern.file_name",
+     "pointer": "/components/2/modulator_pattern/file_name"
+    },
+    {
+     "change": null,
+     "path": "components[SLM].modulator_pattern.kind",
+     "pointer": "/components/2/modulator_pattern/kind"
+    },
+    {
+     "change": null,
+     "path": "components[SLM].modulator_pattern.sha256",
+     "pointer": "/components/2/modulator_pattern/sha256"
+    },
+    {
+     "change": null,
+     "path": "components[SLM].modulator_pattern.value",
+     "pointer": "/components/2/modulator_pattern/value"
+    },
+    {
+     "change": "added",
+     "path": "targets[spot_u]",
+     "pointer": "/targets/3"
+    }
+   ],
+   "message": "LCOS blaze, period 8 px; steering target"
+  },
+  "engine": {
+   "build_id": "0.16.0+6a7d90fcdfdd24a0",
+   "version": "0.16.0"
+  },
+  "metrics": {
+   "items": [
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.3,
+      "minimum": 0.9
+     },
+     "id": "pupil_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 1.0008249761894359,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 0.03
+     },
+     "id": "spot_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 0.017461380721308904,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 0.08,
+      "minimum": 0.05
+     },
+     "id": "spot_u",
+     "metric": "position_u_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 0.06854155785933527,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.0,
+      "minimum": -1.0
+     },
+     "id": "waist_offset",
+     "metric": "waist_distance_x_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": -0.07491708000064534,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    }
+   ],
+   "provenance": {
+    "catalog_version": null,
+    "engine_build_id": "0.16.0+6a7d90fcdfdd24a0",
+    "engine_input_hash": "bd32af3383c95dee39bcb4a797d9d8025b7190c73b7623f4a3e22db79183bd85",
+    "engine_version": "0.16.0",
+    "evidence": [
+     "4cd66da25a1a8ff7645ab17f0a90734c0c10ddc2a8d8eb50ce3b8430479c141f",
+     "ff83b2cfa5d879e016d0f3654e8a784dfcf3763a53cc26dfb11294ee396d7a8b",
+     "4906f1de8ff99a6c7eba14eaef610fc23083d9327cd1cb3434a91f5279e7d467"
+    ],
+    "freshness": "CURRENT",
+    "project_hash": "61bf3567dc2cb359b43307a4be36c598518591521357a9169705458d85065a9d",
+    "result_hash": "fb50ad30e229fb8676dbc88d0a7c2518bd8fe17e323e1fe9865a958e40e52b6f",
+    "source": "run"
+   }
+  },
+  "parents": [
+   "93b98b432cfb929aa4e3bda910da5501ad037d6d05208a9a8177a01a54265589"
+  ],
+  "project": {
+   "hash": "61bf3567dc2cb359b43307a4be36c598518591521357a9169705458d85065a9d",
+   "sha256": "bbb9f8de441f0fc486438fad41dc41acb269db4fec1ecac5b341913b5ff88745",
+   "size": 7577
+  },
+  "resources": [
+   {
+    "kind": "modulator_pattern",
+    "path": "slm.npy",
+    "pointer": "/components/2/modulator_pattern",
+    "sha256": "b2c1d852aa1f901da3cb57cd6297f75968ca43ef1cb2cbfa9ef7aa34afb216f5",
+    "size": 4224
+   }
+  ]
+ },
+ "node_id": "802e69d91ba8536d2f8f52f33371b5c2bdf0df557e23450ba4e8e163235fe487",
+ "recorded": {
+  "host": null,
+  "kit_version": "0.7.0",
+  "pid": null,
+  "t": "2026-01-01T00:40:00Z"
+ },
+ "schema": "os-optics-kit.tree.node",
+ "schema_version": 1
+}

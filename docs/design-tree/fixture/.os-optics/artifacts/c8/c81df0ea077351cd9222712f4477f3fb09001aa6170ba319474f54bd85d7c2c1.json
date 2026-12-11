@@ -1,0 +1,223 @@
+{
+  "input_hash": {
+    "digest": "6e1b73fcf589e4db4515fcdb2b78e7eee74bca694f4ce5398f8b2773e6b4ba16",
+    "profile": "eng-exact-py1",
+    "subject": "engine_input"
+  },
+  "project": {
+    "project_hash": {
+      "digest": "d0ffb6fde0997f6f1da2633f0e06f7664ee75ab9f364dbd574ff98e96ce544fb",
+      "profile": "osc1",
+      "subject": "project_document"
+    },
+    "project_schema": "opensci.project",
+    "project_schema_version": "2.0"
+  },
+  "reproducibility": {
+    "deterministic": true,
+    "model_versions": [
+      {
+        "key": "birefringence_uniaxial",
+        "version": "1.0"
+      },
+      {
+        "key": "bulk_scatter",
+        "version": "1.0"
+      },
+      {
+        "key": "complex_transmission",
+        "version": "1.0"
+      },
+      {
+        "key": "continuous_spectrum",
+        "version": "1.0"
+      },
+      {
+        "key": "control_lm",
+        "version": "1.0"
+      },
+      {
+        "key": "first_order_transfer",
+        "version": "1.0"
+      },
+      {
+        "key": "fresnel",
+        "version": "1.0"
+      },
+      {
+        "key": "gaussian_q",
+        "version": "1.1"
+      },
+      {
+        "key": "interference_two_beam",
+        "version": "1.0"
+      },
+      {
+        "key": "layout_2p5d",
+        "version": "1.0"
+      },
+      {
+        "key": "materials",
+        "version": "1.1"
+      },
+      {
+        "key": "polarization_jones",
+        "version": "1.2"
+      },
+      {
+        "key": "power_ledger",
+        "version": "1.2"
+      },
+      {
+        "key": "ray_geometry",
+        "version": "1.2"
+      },
+      {
+        "key": "surface_scatter",
+        "version": "1.0"
+      }
+    ]
+  },
+  "result_hash": {
+    "digest": "aa72a5f91df9e1062a99c9f7299bd801dbbcbfd8bf7c0a959051d6c558e0eddb",
+    "params": {
+      "abs_floor": "0.000000000001",
+      "sig_digits": "9"
+    },
+    "profile": "eng-quant-py1",
+    "subject": "engine_result"
+  },
+  "retained_dofs": [],
+  "runtime": {
+    "engine_build_id": "0.16.0+6a7d90fcdfdd24a0",
+    "engine_package": "os-optics",
+    "engine_schema_version": "1.13.0",
+    "engine_version": "0.16.0",
+    "numerical_config_version": "1.7.0",
+    "runtime_kind": "PYTHON_LOCAL"
+  },
+  "schema": "opensci.local_validation",
+  "schema_version": "1.0",
+  "simulated_parts": [],
+  "simulation": {
+    "issue_counts": [
+      {
+        "code": "BULK_LOSS_NOT_ESTABLISHED",
+        "count": 1
+      },
+      {
+        "code": "EXPOSURE_BOUND_WITHHELD",
+        "count": 2
+      },
+      {
+        "code": "OUT_OF_MODEL_SCOPE",
+        "count": 1
+      }
+    ],
+    "model_scope_issues": [],
+    "observation_count": 2,
+    "observation_quantities": [
+      {
+        "issue_codes": [
+          "EXPOSURE_BOUND_WITHHELD"
+        ],
+        "observation_id": "pupil",
+        "power_complete": false,
+        "power_upper_bound_W": null,
+        "quantity_state": "UNKNOWN",
+        "untraced_power_W": 0.0009999999999673618
+      },
+      {
+        "issue_codes": [
+          "EXPOSURE_BOUND_WITHHELD"
+        ],
+        "observation_id": "focus",
+        "power_complete": false,
+        "power_upper_bound_W": null,
+        "quantity_state": "UNKNOWN",
+        "untraced_power_W": 0.0009999999999673618
+      }
+    ],
+    "outcome": {
+      "execution": {
+        "budgets": {
+          "affected_observation_ids": [],
+          "affected_path_ids": [],
+          "affected_source_ids": [],
+          "exhausted": [],
+          "exhausted_by_phase": {},
+          "limits": {
+            "max_interactions_per_path": 64,
+            "max_interference_pairs": 256,
+            "max_paths": 512,
+            "max_return_analysis_work": 4000000,
+            "max_trace_steps": 2048
+          },
+          "return_analysis": [
+            {
+              "closed_return_kinds": [],
+              "closed_return_screen": "COMPLETED_NO_RETURN",
+              "closed_return_surfaces": [],
+              "ended_in": "closed_returns",
+              "frames_limit": 0,
+              "frames_peak": 0,
+              "search_depth": 0,
+              "solid_fold_work": 0,
+              "termination": "COMPLETED",
+              "wavelength_nm": 532.0,
+              "work_before": 0,
+              "work_done": 3000,
+              "work_limit": 4000000
+            }
+          ]
+        },
+        "complete": true,
+        "outcome": "COMPLETED",
+        "reason": "",
+        "termination": "COMPLETED"
+      },
+      "requirements": {
+        "declared": true,
+        "indeterminate": [],
+        "met": [
+          "pupil_radius"
+        ],
+        "not_applicable": [],
+        "unmet": [
+          "spot_radius",
+          "waist_offset"
+        ]
+      }
+    },
+    "path_count": 1,
+    "status": "FAIL",
+    "target_outcomes": [
+      {
+        "assessment": "MET",
+        "metric": "beam_radius_mm",
+        "status": "PASS",
+        "target_id": "pupil_radius",
+        "unit": "mm",
+        "value": 0.950962249787318
+      },
+      {
+        "assessment": "UNMET",
+        "metric": "beam_radius_mm",
+        "status": "FAIL",
+        "target_id": "spot_radius",
+        "unit": "mm",
+        "value": 0.0399802003105639
+      },
+      {
+        "assessment": "UNMET",
+        "metric": "waist_distance_x_mm",
+        "status": "FAIL",
+        "target_id": "waist_offset",
+        "unit": "mm",
+        "value": -3.894562193158862
+      }
+    ]
+  },
+  "trust_basis": "LOCAL_RUNTIME",
+  "validation_status": "FAIL"
+}

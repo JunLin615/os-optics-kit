@@ -6,7 +6,7 @@ See the [os-optics AGENT_GUIDE](https://github.com/JunLin615/os-optics/blob/main
 ## Load the skill
 
 `os-optics-kit skills install --dest SKILLS_DIR [--only a,b] [--dry-run]` installs one skill,
-`SKILLS_DIR/optical-design/`: `SKILL.md` routes to references (`tools/NAME.md`, `workflows/`, `contrib/`);
+`SKILLS_DIR/optical-design/`: `SKILL.md` routes to references (`tools/NAME.md`, ...);
 read one before its command. `skills show [NAME [PAGE]]` prints the entry, a reference or a subpage;
 `skills list` the index.
 
@@ -16,7 +16,7 @@ read one before its command. `skills show [NAME [PAGE]]` prints the entry, a ref
 | --- | --- |
 | Start from a worked design | `run-case`: `cases list --class lens`, `cases copy NAME --dest .`, `cases verify NAME` |
 | Case images / system view (no browser) | `os-optics view RUN --no-browser --snapshot DIR --views iso`; lens section `--section ALL`; kit checkout: `cases images NAME` |
-| Lens starting point | `workflows/lens-starting-point.md`: `os-optics-lens search`, `compare`/`inspect`, `project ID --out P.json`; `os-optics project check P.json` |
+| Lens starting point | `workflows/lens-starting-point.md`: `os-optics-lens search`, `compare`/`inspect`, `project ID --out P.json` |
 | Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]` (FILE or a directory: `import-index.csv`, report) |
 | CAD: STEP, IGES, STL; lens parts | `cad import FILE`; `cad export P.json --lens ID --out D` |
 | DFM, DFA, DFT | `dfx check P.json` |
@@ -25,6 +25,7 @@ read one before its command. `skills show [NAME [PAGE]]` prints the entry, a ref
 | Discover IDs, units, axes; edit by ID | `edit P.json --describe --ids ID`; `edit P.json --edits OPS.json --out NEW.json --run RUN` |
 | Explore a parameter grid | `sweep SPEC.json --base P.json --out STUDY` |
 | What an edit changed | `compare RUN_A RUN_B --project P.json --out CMP` |
+| Design tree | `node commit P.json --run RUN`; `node diff` |
 | Plots and a report | `plot sweep STUDY --y target:ID`; `report STUDY --project CURRENT.json` |
 | Presentation-grade 3D figures (Chrome) | `render RUN --out FIGURES --camera 55,22 --background transparent` |
 | Presentation material | `present init RUN STUDY --out DIR` (`RUN_A RUN_B --labels A,B`, `--animate`); `present build DIR/presentation.json [--set theme.language=zh-CN]`; `present list`/`bundle`/`settings` |
@@ -81,5 +82,5 @@ runs; Project budget caps each run. Size `--workers N` from a pilot (`skills sho
 --dry-run` runs the engine, renders the views browser-free, writes the case, `cases.json` and README tables.
 By hand: `cases images NAME` records the views both READMEs show; `cases index --write`,
 `python scripts/case_tables.py --write`, `cases index --check`. Values: `cases vocabulary`.
-`--open-pr` opens the PR from the user's GitHub account; else a bundle holds the patch.
+`--open-pr` opens the PR from the user's account, else a bundle holds the patch.
 A helper script: `contrib-tool`. See [contributing with an agent](docs/contributing-with-an-agent.md).
