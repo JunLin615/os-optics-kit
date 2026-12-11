@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import queue
 import socket
+import sys
 import threading
 import time
 from typing import TYPE_CHECKING, Any, Callable
@@ -24,6 +25,7 @@ import webbrowser
 from .._engine import engine_version
 from .._version import __version__ as KIT_VERSION
 from ..workflow_common import WorkflowError
+from . import embed as embedding
 from .snapshot import SnapshotError
 from .watcher import ViewerSession
 
@@ -43,7 +45,7 @@ ASSET_MEDIA_TYPES = {
 KIT_ASSETS = (
     "index.html", "viewer.css", "viewer.js", "engine-boot.js",
     "live.html", "live.css", "live.js", "live-scene.js", "live-director.js", "live-panels.js", "live-flows.js",
-    "live-scene-worker.js", "live-tree.js",
+    "live-scene-worker.js", "live-tree.js", embedding.BRIDGE_ASSET,
 )
 #: SSE queue of a live-mode connection: state events and live messages share it, the oldest dropped when full.
 LIVE_SSE_QUEUE_SIZE = 512
@@ -143,8 +145,17 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
         session: ViewerSession,
         host_label: str,
         heartbeat_interval: float = 10.0,
+        exclusive: bool = False,
     ) -> None:
         self.viewer_session = session
+        # embedded mode (embed.py): the instance's frame policy and bridge routes; None in ordinary mode
+        self.embed: embedding.EmbedConfig | None = None
+        self.security_headers = embedding.security_headers(COMMON_SECURITY_HEADERS, APP_CSP, None)
+        if exclusive:
+            # the embedded listener on Windows: no SO_REUSEADDR (which there lets another socket take the port) but
+            # an exclusive bind; POSIX keeps SO_REUSEADDR, which only lets a restart rebind a port in TIME_WAIT
+            self.exclusive_bind = sys.platform == "win32"
+            self.allow_reuse_address = not self.exclusive_bind
         self.live_hub: LiveHub | None = None
         self.tree_source: TreeSource | None = None
         self.host_label = host_label
@@ -156,6 +167,11 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
         if ":" in server_address[0]:
             self.address_family = socket.AF_INET6
         super().__init__(server_address, handler_cls)
+
+    def server_bind(self) -> None:
+        if getattr(self, "exclusive_bind", False):
+            self.socket.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE"), 1)
+        super().server_bind()
 
     def server_metadata(self, session: ViewerSession | None = None, session_key: str | None = None) -> dict[str, Any]:
         port = self.server_address[1]
@@ -200,11 +216,18 @@ class _ViewerHandler(BaseHTTPRequestHandler):
 
     def _host_ok(self) -> bool:
         host = (self.headers.get("Host") or "").strip().lower()
+        port = self.server.server_address[1]
+        if self.server.embed is not None:
+            # an embedded viewer is addressed only by its published canonical origin http://127.0.0.1:<port>
+            return host == f"127.0.0.1:{port}"
         if not host:
             return True
-        port = self.server.server_address[1]
         allowed = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}", "127.0.0.1", "localhost", "[::1]"}
         return host in allowed
+
+    def _page(self, name: str) -> bytes:
+        """A Kit page; in embedded mode with the parent-window bridge (embed.py)."""
+        return embedding.page_bytes(_kit_asset_bytes(name), self.server.embed)
 
     def _send_bytes(
         self,
@@ -219,9 +242,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
-        for name, value in COMMON_SECURITY_HEADERS:
+        for name, value in self.server.security_headers:
             self.send_header(name, value)
-        self.send_header("Content-Security-Policy", APP_CSP)
         for name, value in extra_headers:
             self.send_header(name, value)
         self.end_headers()
@@ -249,9 +271,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         self.send_header("Location", location)
         self.send_header("Content-Length", "0")
         self.send_header("Connection", "close")
-        for name, value in COMMON_SECURITY_HEADERS:
+        for name, value in self.server.security_headers:
             self.send_header(name, value)
-        self.send_header("Content-Security-Policy", APP_CSP)
         for name, value in extra_headers:
             self.send_header(name, value)
         self.end_headers()
@@ -394,10 +415,10 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         hub = self.server.live_hub
         assert hub is not None
         if path == "/":
-            self._send_bytes(HTTPStatus.OK, _kit_asset_bytes("live.html"), "text/html; charset=utf-8", head=head)
+            self._send_bytes(HTTPStatus.OK, self._page("live.html"), "text/html; charset=utf-8", head=head)
             return True
         if path == "/audit":
-            self._send_bytes(HTTPStatus.OK, _kit_asset_bytes("index.html"), "text/html; charset=utf-8", head=head)
+            self._send_bytes(HTTPStatus.OK, self._page("index.html"), "text/html; charset=utf-8", head=head)
             return True
         if path == "/api/live/state":
             state = hub.state()
@@ -612,11 +633,15 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             # answered with the home session
             self._send_not_found("TREE_NOT_ENABLED", "this viewer has no design tree (start it with --tree)", head=head)
             return
+        if self.server.embed is not None and path.startswith("/api/embed/"):
+            embedding.handle_request(self, path, parsed.query, head=head)
+            return
+
         if self.server.live_hub is not None and self._handle_live(path, parsed.query, head=head):
             return
 
         if path in ("/", "/index.html"):
-            self._send_bytes(HTTPStatus.OK, _kit_asset_bytes("index.html"), "text/html; charset=utf-8", head=head)
+            self._send_bytes(HTTPStatus.OK, self._page("index.html"), "text/html; charset=utf-8", head=head)
             return
 
         if path.startswith("/assets/"):
@@ -878,19 +903,41 @@ class LocalViewerServer:
         live_lost_s: float | None = None,
         tree: str | Path | None = None,
         tree_poll_interval: float = 0.2,
+        embed: embedding.EmbedConfig | None = None,
     ) -> None:
+        if embed is not None and host != embedding.EMBED_HOST:
+            raise SnapshotError("EMBED_HOST_INCOMPATIBLE", f"an embedded viewer binds only {embedding.EMBED_HOST}, "
+                                f"refused host {host!r}", host=host)
         host_ok = validate_loopback_host(host)
         if not isinstance(port, int) or not (0 <= port <= 65535):
             raise SnapshotError("USAGE", f"--port must be an integer between 0 and 65535, got {port!r}")
         bind_host = "127.0.0.1" if host_ok == "localhost" else host_ok
         self.session = session
-        self._httpd = _ViewerHTTPServer(
-            (bind_host, port),
-            _ViewerHandler,
-            session=session,
-            host_label=host_ok,
-            heartbeat_interval=heartbeat_interval,
-        )
+        try:
+            self._httpd = _ViewerHTTPServer(
+                (bind_host, port),
+                _ViewerHandler,
+                session=session,
+                host_label=host_ok,
+                heartbeat_interval=heartbeat_interval,
+                exclusive=embed is not None,
+            )
+        except OSError as exc:
+            if embed is None:
+                raise
+            # never retried with a hostname, a wildcard or IPv6: the embedded contract is IPv4 loopback
+            raise SnapshotError("EMBED_BIND_FAILED", f"cannot bind the embedded viewer to {embedding.EMBED_HOST} "
+                                f"port {port}: {exc.strerror or exc}; IPv4 loopback is required", host=bind_host,
+                                port=port, errno=exc.errno) from None
+        if embed is not None:
+            bound = self._httpd.socket.getsockname()[:2]
+            if bound[0] != embedding.EMBED_HOST:
+                self._httpd.server_close()
+                raise SnapshotError("EMBED_BIND_FAILED", f"the embedded viewer bound {bound[0]!r}, not "
+                                    f"{embedding.EMBED_HOST}", host=bound[0])
+            self._httpd.embed = embed
+            self._httpd.instance_id = embed.instance_id
+            self._httpd.security_headers = embedding.security_headers(COMMON_SECURITY_HEADERS, APP_CSP, embed)
         self.live_hub: LiveHub | None = None
         self.tree_source: TreeSource | None = None
         if tree is not None:
@@ -954,6 +1001,9 @@ class LocalViewerServer:
                 "health": f"{self.url}api/health",
             },
         }
+        if self._httpd.embed is not None:
+            info["embed"] = {"instance_id": self._httpd.embed.instance_id,
+                             "parent_origins": list(self._httpd.embed.parent_origins)}
         if self.live_hub is not None:
             info["live"] = {"channel": self.live_hub.channel.as_posix(), "url": self.url}
             info["endpoints"].update({"audit": f"{self.url}audit", "live_state": f"{self.url}api/live/state"})

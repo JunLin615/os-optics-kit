@@ -6,6 +6,7 @@ Usage:
                           [--configuration ID] [--poll-interval 0.4]
                           [--no-open] [--evaluate] [--once]
                           [--live [--channel DIR]] [--tree [DIR]]
+                          [--embed [--parent-origin ORIGIN ...] [--endpoint-file FILE] [--ensure]]
 
 PATH is a native Project JSON file or a saved run directory written by ``os-optics project run``.
 The viewer is strictly read-only: it binds loopback only, serves GET/HEAD only, and never modifies
@@ -33,6 +34,16 @@ folder holding ``.os-optics/VERSION`` from PATH's folder, else from the current 
 ``/node/<id>/scene|snapshot`` and ``/artifact/<sha256>``; tree changes on ``/api/events`` (``tree`` events with
 ``tree_seq``) and in ``/api/live/state``; ``/audit?node=<id>`` opens a node in the classic page. Selecting a node never
 moves a ref or HEAD. Write ``--tree`` after PATH (or ``--tree=DIR``). The startup record then holds "tree".
+``--embed`` serves the Viewer for an OS Optics workbench iframe (docs/en/viewer-embedding.md): it binds an explicit
+IPv4 socket at 127.0.0.1 (port 0 unless --port), sends ``frame-ancestors`` for the approved parent origins
+(``--parent-origin``, repeatable; default only dsh-app:, so a Web workbench passes its exact origin such as
+http://127.0.0.1:5173) instead of X-Frame-Options, answers the parent's postMessage identity challenge, and publishes
+an owner-only endpoint descriptor (``--endpoint-file``, default .os-optics/run/viewer.json in the workspace of PATH)
+with a per-instance secret once it is ready. It never opens a browser (--embed implies --no-open). Any --host but
+127.0.0.1, a failed IPv4 loopback bind or a descriptor that cannot be kept private exits 4 before a descriptor is
+published; a failed start removes a descriptor whose viewer is dead. ``--ensure`` first reuses a running Viewer of the
+same workspace and input (PATH, --project, --run, --configuration, --live, --evaluate) when its authenticated health
+check passes (prints its record with "reused": true and exits 0), else starts one with a new identity.
 
 Exit codes: 0 clean stop or snapshot printed, 4 invalid input, refused host, or missing engine.
 """
@@ -40,6 +51,7 @@ Exit codes: 0 clean stop or snapshot printed, 4 invalid input, refused host, or 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 from pathlib import Path
@@ -63,7 +75,8 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=__doc__,
     )
     parser.add_argument("path", type=Path, help="Native Project JSON file or saved local run directory")
-    parser.add_argument("--host", default="127.0.0.1", help="Loopback bind host (127.0.0.1, localhost, ::1; default 127.0.0.1)")
+    parser.add_argument("--host", default=None, help="Loopback bind host (127.0.0.1, localhost, ::1; default 127.0.0.1; "
+                        "--embed accepts only 127.0.0.1)")
     parser.add_argument("--port", type=int, default=0, help="Loopback TCP port (default: 0 for an ephemeral free port)")
     parser.add_argument("--project", type=Path, default=None, help="Optional Project JSON file for freshness tracking when PATH is a run directory")
     parser.add_argument("--run", type=Path, default=None, help="Optional saved run directory when PATH is a Project JSON file")
@@ -84,6 +97,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tree", nargs="?", const="", default=None, metavar="DIR",
                         help="read-only design tree of workspace DIR (default: the nearest .os-optics/ from PATH's "
                              "folder, else from the current directory); /audit?node=<id> opens a node")
+    parser.add_argument("--embed", action="store_true",
+                        help="serve for an OS Optics workbench iframe: IPv4 127.0.0.1 only, frame-ancestors for the "
+                             "approved parent origins, postMessage identity bridge and an endpoint descriptor")
+    parser.add_argument("--parent-origin", action="append", default=None, metavar="ORIGIN",
+                        help="with --embed: an approved parent origin, the exact http://127.0.0.1:PORT or "
+                             "http://localhost:PORT of a Web workbench (a :* port admits every port of that host), "
+                             "another http(s)://HOST[:PORT], or dsh-app: (repeatable; replaces the default dsh-app:)")
+    parser.add_argument("--endpoint-file", type=Path, default=None, metavar="FILE",
+                        help="with --embed: the endpoint descriptor (default: .os-optics/run/viewer.json in the "
+                             "workspace of PATH)")
+    parser.add_argument("--ensure", action="store_true",
+                        help="with --embed: reuse a healthy, authenticated viewer of the same workspace and input, "
+                             "else start one")
     parser.add_argument(
         "--once",
         action="store_true",
@@ -146,15 +172,20 @@ def _tree_workspace(value: str, spec: Any) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    stdout = sys.stdout
+    launch = None
     try:
-        with json_cli_stdout():
+        with json_cli_stdout(), contextlib.ExitStack() as stack:
             args = build_parser().parse_args(argv)
             from .viewer.server import LocalViewerServer, validate_loopback_host
             from .viewer.snapshot import SnapshotError, resolve_target
             from .viewer.watcher import ViewerSession
 
             # Validate engine-independent CLI arguments and input paths BEFORE requiring os-optics.
-            host = validate_loopback_host(args.host)
+            from .viewer.endpoint import EmbeddedLaunch
+
+            launch = EmbeddedLaunch.from_args(args)  # None without --embed; refuses --embed options alone
+            host = launch.host if launch is not None else validate_loopback_host(args.host or "127.0.0.1")
             if not (0 <= args.port <= 65535):
                 raise SnapshotError("USAGE", f"--port must be an integer between 0 and 65535, got {args.port!r}")
             if not math.isfinite(args.poll_interval) or args.poll_interval <= 0:
@@ -191,6 +222,19 @@ def main(argv: list[str] | None = None) -> int:
                     raise SnapshotError("USAGE", "--evaluate cannot be combined with --run")
 
             require_engine()
+            if launch is not None:
+                from .viewer.endpoint import input_record
+
+                # held until the descriptor is published: a second --ensure start waits, then reuses this one; a
+                # failed start retracts a dead descriptor under it
+                stack.enter_context(launch.locked(channel=live_channel,
+                                                  input_spec=input_record(spec, live=args.live,
+                                                                          evaluate=args.evaluate)))
+                reused = launch.reusable_record() if args.ensure else None
+                if reused is not None:
+                    print(json.dumps(json_safe(reused), ensure_ascii=True, separators=(",", ":")), file=stdout,
+                          flush=True)
+                    return 0
             session = ViewerSession(
                 spec,
                 poll_interval=args.poll_interval,
@@ -209,9 +253,13 @@ def main(argv: list[str] | None = None) -> int:
                         from .live.hub import lost_s_from_env
 
                         live_options["live_lost_s"] = lost_s_from_env()
+                    if launch is not None:
+                        live_options["embed"] = launch.config
                     server = LocalViewerServer(session, host=host, port=args.port, live_channel=live_channel,
                                                tree=tree_workspace, **live_options)
                     payload = server.startup_info()
+                    if launch is not None:
+                        payload = launch.publish(server, payload)  # closes the server if it cannot publish
             except Exception:
                 session.close()
                 raise
@@ -227,10 +275,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         _print_json_stdout(payload)
-        if not args.no_open:
+        if not args.no_open and launch is None:  # --embed implies --no-open: the workbench frames the viewer
             server.open_browser()
         _wait_until_stopped(threading.Event())
     finally:
+        if launch is not None:
+            launch.retract()
         server.close()
     return 0
 

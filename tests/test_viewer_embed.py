@@ -1,0 +1,1094 @@
+"""``os-optics-kit view --embed`` (#143 B1): frame policy, IPv4 loopback bind, endpoint descriptor, identity proof and
+``--ensure``. The page bridge's message handling runs in a real browser in ``tests/test_viewer_browser.py``."""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import errno
+import hashlib
+import hmac
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from os_optics_kit.viewer import LocalViewerServer, SnapshotError, embed, embed_auth, endpoint
+from os_optics_kit.viewer import server as server_module
+from tests.workflow_fixtures import ROOT, TempDir, requires_engine
+
+PROJECT = ROOT / "cases" / "detector-measurements" / "project.json"
+POSIX = sys.platform != "win32"
+requires_posix = unittest.skipUnless(POSIX, "POSIX permissions")
+ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "tools"), str(ROOT),
+                                                     os.environ.get("PYTHONPATH", "")])}
+
+
+def _nonce() -> str:
+    return embed_auth.b64u_encode(secrets.token_bytes(32))
+
+
+#: Parent origins a test workbench on loopback uses (given explicitly: the default admits only dsh-app:).
+LOOPBACK_PARENTS = ("http://127.0.0.1:*", "http://localhost:*", "dsh-app:")
+
+
+def _config(workspace: str = "/ws", origins: tuple[str, ...] = embed.DEFAULT_PARENT_ORIGINS) -> embed.EmbedConfig:
+    instance_id, secret = endpoint.new_identity()
+    return embed.EmbedConfig(instance_id=instance_id, workspace=workspace, parent_origins=origins, secret=secret)
+
+
+def _independent_proof(secret: bytes, nonce: str, instance_id: str, origin: str) -> str:
+    """The proof as the issue states it, computed without the module under test."""
+    message = json.dumps(["os-optics.viewer-auth.v1", nonce, instance_id, origin], separators=(",", ":"))
+    mac = hmac.new(secret, message.encode("utf-8"), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(mac).decode("ascii").rstrip("=")
+
+
+def _get(port: int, path: str, headers: dict | None = None, host: str = "127.0.0.1") -> tuple[int, dict, bytes]:
+    conn = http.client.HTTPConnection(host, port, timeout=10)
+    try:
+        conn.request("GET", path, headers=headers or {})
+        resp = conn.getresponse()
+        return resp.status, {k.lower(): v for k, v in resp.getheaders()}, resp.read()
+    finally:
+        conn.close()
+
+
+class _FakeSession:
+    """Enough of a ViewerSession for the routes that never read a snapshot (assets, /api/embed/*)."""
+
+    poll_interval = 0.4
+
+    def close(self) -> None:
+        pass
+
+
+# --------------------------------------------------------------------------------------------- proof
+
+class ProofTests(unittest.TestCase):
+    def setUp(self):
+        self.instance_id, self.secret = endpoint.new_identity()
+        self.origin = "http://127.0.0.1:43210"
+        self.descriptor = {"instance_id": self.instance_id, "origin": self.origin,
+                           "secret": embed_auth.b64u_encode(self.secret)}
+
+    def test_identity_is_random_hex_and_32_secret_bytes(self):
+        ids = {endpoint.new_identity()[0] for _ in range(20)}
+        self.assertEqual(len(ids), 20)
+        self.assertTrue(all(len(i) == 32 and int(i, 16) >= 0 for i in ids))
+        self.assertEqual(len(self.secret), 32)
+        self.assertNotIn("=", self.descriptor["secret"])
+        self.assertEqual(embed_auth.b64u_decode(self.descriptor["secret"]), self.secret)
+
+    def test_proof_matches_the_stated_construction_and_the_reference_verifier(self):
+        nonce = _nonce()
+        proof = embed_auth.compute_proof(self.secret, nonce, self.instance_id, self.origin)
+        self.assertEqual(proof, _independent_proof(self.secret, nonce, self.instance_id, self.origin))
+        self.assertNotIn("=", proof)
+        self.assertTrue(embed_auth.verify_descriptor_proof(self.descriptor, nonce, self.origin, proof))
+
+    def test_wrong_secret_instance_origin_nonce_or_replay_fail(self):
+        nonce = _nonce()
+        proof = embed_auth.compute_proof(self.secret, nonce, self.instance_id, self.origin)
+        stale = dict(self.descriptor, secret=embed_auth.b64u_encode(secrets.token_bytes(32)))
+        other_instance = dict(self.descriptor, instance_id=endpoint.new_identity()[0])
+        cases = {
+            "stale or wrong secret": (stale, nonce, self.origin, proof),
+            "other instance": (other_instance, nonce, self.origin, proof),
+            "other origin": (self.descriptor, nonce, "http://127.0.0.1:43211", proof),
+            "replayed for a fresh nonce": (self.descriptor, _nonce(), self.origin, proof),
+            "short nonce": (self.descriptor, embed_auth.b64u_encode(b"x" * 16), self.origin,
+                            embed_auth.compute_proof(self.secret, embed_auth.b64u_encode(b"x" * 16),
+                                                     self.instance_id, self.origin)),
+            "padded nonce": (self.descriptor, nonce + "=", self.origin, proof),
+            "not a string": (self.descriptor, nonce, self.origin, None),
+            "truncated proof": (self.descriptor, nonce, self.origin, proof[:-1]),
+            "short secret": (dict(self.descriptor, secret=embed_auth.b64u_encode(b"k" * 16)), nonce, self.origin,
+                             proof),
+            "no secret": ({k: v for k, v in self.descriptor.items() if k != "secret"}, nonce, self.origin, proof),
+        }
+        for name, args in cases.items():
+            with self.subTest(name):
+                self.assertFalse(embed_auth.verify_descriptor_proof(*args))
+
+    def test_health_and_auth_domains_do_not_verify_each_other(self):
+        nonce = _nonce()
+        health = embed_auth.compute_health_proof(self.secret, nonce, self.instance_id, self.origin, "/ws", 7)
+        self.assertFalse(embed_auth.verify_descriptor_proof(self.descriptor, nonce, self.origin, health))
+        answer = {"instance_id": self.instance_id, "origin": self.origin, "workspace": "/ws", "pid": 7,
+                  "nonce": nonce, "proof": embed_auth.compute_proof(self.secret, nonce, self.instance_id, self.origin)}
+        full = dict(self.descriptor, workspace="/ws", pid=7)
+        self.assertFalse(embed_auth.verify_health(full, nonce, answer))
+        self.assertTrue(embed_auth.verify_health(full, nonce, dict(answer, proof=health)))
+        self.assertFalse(embed_auth.verify_health(dict(full, workspace="/other"), nonce, dict(answer, proof=health)))
+
+    def test_base64url_is_strict(self):
+        for bad in ("", "a", "ab=", "a+b/", "ab cd", "AB", 7):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                embed_auth.b64u_decode(bad)  # type: ignore[arg-type]
+        self.assertEqual(embed_auth.b64u_decode("AA"), b"\x00")
+
+
+# --------------------------------------------------------------------------------------------- frame policy
+
+class FramePolicyTests(unittest.TestCase):
+    def test_parent_origins_are_validated_and_ipv6_literals_refused(self):
+        ok = {"http://127.0.0.1:*": "http://127.0.0.1:*", "http://LOCALHOST:5173": "http://localhost:5173",
+              "dsh-app:": "dsh-app:", "https://workbench.example:443": "https://workbench.example",
+              "http://127.0.0.1:80": "http://127.0.0.1"}
+        for given, canonical in ok.items():
+            with self.subTest(given=given):
+                self.assertEqual(embed.validate_parent_origin(given), canonical)
+        for bad in ("http://[::1]:*", "http://[::1]:8080", "*", "'self'", "null", "http:", "https:", "data:",
+                    "http://*.example", "http://host/path", "http://user@host", "http://host:0", "http://host:99999",
+                    "ftp://host", "", "chrome-extension:", "moz-extension:", "ws:", "wss:", "file:",
+                    "vscode-webview:", "app:", "dsh-app-evil:"):
+            with self.subTest(bad=bad), self.assertRaises(SnapshotError) as caught:
+                embed.validate_parent_origin(bad)
+            self.assertEqual(caught.exception.code, "EMBED_ORIGIN_INVALID")
+        self.assertEqual(embed.parent_origins(None), embed.DEFAULT_PARENT_ORIGINS)
+        self.assertEqual(embed.DEFAULT_PARENT_ORIGINS, ("dsh-app:",))  # no http(s) parent is ever implied
+        self.assertEqual(embed.parent_origins(["dsh-app:", "DSH-APP:"]), ("dsh-app:",))
+        self.assertEqual(embed.parent_origins(["http://127.0.0.1:5173", "dsh-app:"]),
+                         ("http://127.0.0.1:5173", "dsh-app:"))
+        self.assertNotIn("[::1]", " ".join(embed.DEFAULT_PARENT_ORIGINS))
+
+    def test_the_default_admits_only_the_desktop_scheme(self):
+        for origin in ("dsh-app://main", "dsh-app://workbench"):
+            with self.subTest(origin=origin):
+                self.assertTrue(embed.origin_allowed(origin, embed.DEFAULT_PARENT_ORIGINS))
+        # any local page (another port, another loopback name) and an opaque origin: refused by default
+        for origin in ("http://127.0.0.1:5173", "http://localhost:3000", "https://127.0.0.1", "null", "",
+                       "chrome-extension://abcdef", "dsh-app:"):
+            with self.subTest(origin=origin):
+                self.assertFalse(embed.origin_allowed(origin, embed.DEFAULT_PARENT_ORIGINS))
+
+    def test_origin_matching(self):
+        patterns = LOOPBACK_PARENTS  # an explicit :* port admits every port of that host
+        for origin in ("http://127.0.0.1:5173", "http://127.0.0.1", "http://localhost:9", "dsh-app://main"):
+            with self.subTest(origin=origin):
+                self.assertTrue(embed.origin_allowed(origin, patterns))
+        for origin in ("null", "", "http://[::1]:5173", "https://127.0.0.1:5173", "http://127.0.0.2:5173",
+                       "http://evil.localhost:1", "dsh-app:", "dsh-app://main/path", "http://localhost.evil:1"):
+            with self.subTest(origin=origin):
+                self.assertFalse(embed.origin_allowed(origin, patterns))
+        self.assertTrue(embed.origin_allowed("http://localhost:5173", ("http://localhost:5173",)))
+        self.assertFalse(embed.origin_allowed("http://localhost:5174", ("http://localhost:5173",)))
+
+    def test_ordinary_headers_are_unchanged_and_embedded_ones_name_the_parents(self):
+        ordinary = dict(embed.security_headers(server_module.COMMON_SECURITY_HEADERS, server_module.APP_CSP, None))
+        self.assertEqual(ordinary["X-Frame-Options"], "SAMEORIGIN")
+        self.assertEqual(ordinary["Content-Security-Policy"], server_module.APP_CSP)
+        self.assertTrue(server_module.APP_CSP.endswith("frame-ancestors 'self'"))
+        config = _config(origins=("http://localhost:*", "dsh-app:"))
+        embedded = dict(embed.security_headers(server_module.COMMON_SECURITY_HEADERS, server_module.APP_CSP, config))
+        self.assertNotIn("X-Frame-Options", embedded)
+        csp = embedded["Content-Security-Policy"]
+        self.assertTrue(csp.endswith("frame-ancestors 'self' http://localhost:* dsh-app:"), csp)
+        self.assertEqual(csp.count("frame-ancestors"), 1)
+        self.assertIn("script-src 'self'", csp)
+        self.assertEqual(embedded["Cache-Control"], "no-store")
+
+    def test_the_config_hides_its_secret(self):
+        config = _config()
+        self.assertNotIn(config.secret.hex(), repr(config))
+        self.assertNotIn(embed_auth.b64u_encode(config.secret), repr(config))
+        with self.assertRaises(ValueError):
+            embed.EmbedConfig(instance_id="x", workspace="/ws", secret=b"short")
+
+
+# --------------------------------------------------------------------------------------------- descriptor files
+
+@contextlib.contextmanager
+def _group_lookup(folder: Path, *, members: tuple[str, ...] = ("owner",), name: str = "owner",
+                  other_primary: bool = False, owner_primary: bool = True, unknown: bool = False):
+    """Answer the user and group database lookups for ``folder``'s owner and group as if its owner were ``owner`` and
+    its group ``name`` with the supplementary ``members`` (``other_primary``: another user's primary group too)."""
+    st = os.stat(folder)
+    owner_entry = SimpleNamespace(pw_name="owner", pw_uid=st.st_uid, pw_gid=st.st_gid if owner_primary else -1)
+    other_entry = SimpleNamespace(pw_name="someone-else", pw_uid=st.st_uid + 4242,
+                                  pw_gid=st.st_gid if other_primary else -1)
+    group_entry = SimpleNamespace(gr_name=name, gr_gid=st.st_gid, gr_mem=list(members))
+    real_getpwuid, real_getgrgid = endpoint.pwd.getpwuid, endpoint.grp.getgrgid
+
+    def getpwuid(uid):
+        if uid != st.st_uid:
+            return real_getpwuid(uid)
+        if unknown:
+            raise KeyError(uid)
+        return owner_entry
+
+    def getgrgid(gid):
+        return group_entry if gid == st.st_gid else real_getgrgid(gid)
+
+    with mock.patch.object(endpoint.pwd, "getpwuid", getpwuid), \
+            mock.patch.object(endpoint.grp, "getgrgid", getgrgid), \
+            mock.patch.object(endpoint.pwd, "getpwall", lambda: [owner_entry, other_entry]):
+        yield
+
+
+
+class EndpointFileTests(unittest.TestCase):
+    def test_default_run_dir_is_private_and_ignored_by_git(self):
+        with TempDir() as tmp:
+            folder = endpoint.default_endpoint_file(tmp).parent
+            endpoint.protect_dir(folder, managed=True)
+            self.assertEqual((folder / ".gitignore").read_text(encoding="utf-8").splitlines()[-1], "*")
+            if POSIX:
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
+            path = folder / "viewer.json"
+            endpoint.publish(path, {"schema": endpoint.DESCRIPTOR_SCHEMA, "schema_version": 1, "secret": "s"})
+            if shutil.which("git"):
+                subprocess.run(["git", "init", "-q", str(tmp)], check=True, capture_output=True)
+                ignored = subprocess.run(["git", "-C", str(tmp), "check-ignore", "-q",
+                                          ".os-optics/run/viewer.json"], capture_output=True)
+                self.assertEqual(ignored.returncode, 0)
+                status = subprocess.run(["git", "-C", str(tmp), "status", "--porcelain", "--untracked-files=all"],
+                                        capture_output=True, text=True, check=True).stdout
+                self.assertNotIn("run/", status)
+
+    @requires_posix
+    def test_loose_default_dir_is_tightened_and_other_dirs_must_already_be_private(self):
+        with TempDir() as tmp:
+            folder = tmp / ".os-optics" / "run"
+            folder.mkdir(parents=True)
+            os.chmod(folder, 0o755)
+            endpoint.protect_dir(folder, managed=True)
+            self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
+            custom = tmp / "custom"
+            custom.mkdir()
+            os.chmod(custom, 0o755)
+            with self.assertRaises(SnapshotError) as caught:
+                endpoint.protect_dir(custom, managed=False)
+            self.assertEqual(caught.exception.code, "EMBED_ENDPOINT_UNPROTECTED")
+            self.assertFalse((custom / ".gitignore").exists())
+            fresh = tmp / "fresh" / "dir"
+            endpoint.protect_dir(fresh, managed=False)  # created here, so ours to protect
+            self.assertEqual(stat.S_IMODE(os.stat(fresh).st_mode), 0o700)
+
+    @requires_posix
+    def test_symlinked_or_replaceable_dirs_fail_closed(self):
+        with TempDir() as tmp:
+            real = tmp / "real"
+            real.mkdir(mode=0o700)
+            link = tmp / "link"
+            link.symlink_to(real, target_is_directory=True)
+            with self.assertRaises(SnapshotError) as caught:
+                endpoint.protect_dir(link, managed=True)
+            self.assertEqual(caught.exception.code, "EMBED_ENDPOINT_UNPROTECTED")
+            shared = tmp / "shared"
+            shared.mkdir()
+            os.chmod(shared, 0o777)  # writable by everyone, not sticky: run/ could be replaced
+            with self.assertRaises(SnapshotError):
+                endpoint.protect_dir(shared / "run", managed=True)
+            os.chmod(shared, 0o1777)  # sticky (like /tmp): another user cannot rename our directory
+            endpoint.protect_dir(shared / "run2", managed=True)
+
+    @requires_posix
+    def test_every_ancestor_up_to_the_root_must_not_be_replaceable(self):
+        with TempDir() as tmp:
+            open_dir = tmp / "open"
+            open_dir.mkdir()
+            os.chmod(open_dir, 0o777)  # writable by everyone, not sticky, two levels up
+            deep = open_dir / "deep"
+            deep.mkdir(mode=0o755)
+            os.chmod(deep, 0o755)
+            with self.assertRaises(SnapshotError) as caught:
+                endpoint.protect_dir(deep / ".os-optics" / "run", managed=True)
+            self.assertEqual(caught.exception.code, "EMBED_ENDPOINT_UNPROTECTED")
+            self.assertIn(open_dir.as_posix(), str(caught.exception))
+            os.chmod(open_dir, 0o775)  # writable by a group shared with another user: also refused
+            with _group_lookup(open_dir, members=("someone-else",)), self.assertRaises(SnapshotError) as caught:
+                endpoint.protect_dir(deep / ".os-optics" / "run", managed=True)
+            self.assertIn("private group", str(caught.exception))
+            os.chmod(open_dir, 0o1777)  # sticky, like /tmp: accepted
+            endpoint.protect_dir(deep / ".os-optics" / "run", managed=True)
+            # an ancestor reached through a symbolic link is checked where it resolves to as well
+            os.chmod(open_dir, 0o777)
+            safe = tmp / "safe"
+            safe.mkdir(mode=0o755)
+            os.chmod(safe, 0o755)
+            (safe / "via").symlink_to(deep, target_is_directory=True)
+            with self.assertRaises(SnapshotError):
+                endpoint.protect_dir(safe / "via" / "run3", managed=True)
+
+    @requires_posix
+    def test_a_group_writable_ancestor_is_accepted_only_for_its_owners_private_group(self):
+        """Debian/Ubuntu's default ``umask 002`` with user private groups makes ordinary folders group-writable;
+        like Debian's ssh StrictModes, that is accepted when no one but the owner is in the group."""
+        with TempDir() as tmp:
+            workspace = tmp / "ws"
+            workspace.mkdir()
+            os.chmod(workspace, 0o775)
+            run = workspace / ".os-optics" / "run"
+            with _group_lookup(workspace):  # the owner's private group
+                endpoint.protect_dir(run, managed=True)
+            self.assertEqual(stat.S_IMODE(os.stat(run).st_mode), 0o700)  # the run directory itself stays 0700
+            endpoint.publish(run / "viewer.json", {"schema": endpoint.DESCRIPTOR_SCHEMA, "secret": "s"})
+            self.assertEqual(stat.S_IMODE(os.stat(run / "viewer.json").st_mode), 0o600)
+            for refused in ({"members": ("someone-else",)},  # a supplementary member besides the owner
+                            {"members": ("owner", "someone-else")},
+                            {"other_primary": True},  # another user's primary group
+                            {"name": "staff"},  # a group named for no one
+                            {"members": (), "owner_primary": False},  # no member at all
+                            {"unknown": True}):  # an owner or group the system cannot name
+                with self.subTest(**refused), _group_lookup(workspace, **refused):
+                    with self.assertRaises(SnapshotError) as caught:
+                        endpoint.protect_dir(run, managed=True)
+                    self.assertEqual(caught.exception.code, "EMBED_ENDPOINT_UNPROTECTED")
+            os.chmod(workspace, 0o777)  # writable by everyone, not sticky: refused even with a private group
+            with _group_lookup(workspace), self.assertRaises(SnapshotError) as caught:
+                endpoint.protect_dir(run, managed=True)
+            self.assertIn("writable by other users", str(caught.exception))
+            os.chmod(workspace, 0o1777)  # sticky: accepted whatever the group
+            with _group_lookup(workspace, members=("someone-else",)):
+                endpoint.protect_dir(run, managed=True)
+
+    @requires_posix
+    def test_a_real_user_private_group_is_recognized(self):
+        """Without mocks: this user's own private group (``ubuntu:ubuntu``, ``root:root``) is private when the system
+        has one, so a workspace made under ``umask 002`` works."""
+        import grp
+        import pwd
+        with TempDir() as tmp:
+            workspace = tmp / "ws"
+            workspace.mkdir()
+            os.chmod(workspace, 0o775)
+            st = os.stat(workspace)
+            owner = pwd.getpwuid(st.st_uid).pw_name
+            group = grp.getgrgid(st.st_gid)
+            private = group.gr_name == owner and set(group.gr_mem) <= {owner} and all(
+                entry.pw_uid == st.st_uid for entry in pwd.getpwall() if entry.pw_gid == st.st_gid)
+            if not private:
+                self.skipTest(f"{owner}'s group {group.gr_name} is not a user private group here")
+            self.assertTrue(endpoint._is_private_group(st))
+            endpoint.protect_dir(workspace / ".os-optics" / "run", managed=True)
+
+    @requires_posix
+    def test_files_are_written_read_and_locked_only_in_a_still_private_directory(self):
+        with TempDir() as tmp:
+            folder = tmp / ".os-optics" / "run"
+            endpoint.protect_dir(folder, managed=True)
+            path = folder / "viewer.json"
+            endpoint.publish(path, {"schema": endpoint.DESCRIPTOR_SCHEMA, "schema_version": 1})
+            os.chmod(folder, 0o755)  # loosened after the check
+            with self.assertRaises(SnapshotError) as caught:
+                endpoint.publish(path, {"schema": endpoint.DESCRIPTOR_SCHEMA, "schema_version": 1})
+            self.assertEqual(caught.exception.code, "EMBED_ENDPOINT_UNPROTECTED")
+            self.assertIsNone(endpoint.read_descriptor(path))
+            with self.assertRaises(SnapshotError), endpoint.locked(path, wait_s=0.1):
+                pass
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), [".gitignore", "viewer.json"])
+
+    def test_a_workspace_path_that_is_not_utf8_still_round_trips_and_proves(self):
+        workspace = "/ws/caf\udce9"  # a Linux path byte 0xe9 as Python sees it (surrogate escape)
+        config = _config(workspace=workspace)
+        nonce = _nonce()
+        proof = embed_auth.compute_health_proof(config.secret, nonce, config.instance_id, "http://127.0.0.1:9",
+                                                workspace, 42)
+        expected = hashlib.sha256(os.fsencode(workspace)).hexdigest()
+        self.assertEqual(embed_auth.workspace_digest(workspace), expected)
+        with TempDir() as tmp:
+            folder = tmp / ".os-optics" / "run"
+            endpoint.protect_dir(folder, managed=True)
+            descriptor = endpoint.build_descriptor(port=9, config=config, tree_root=workspace, channel=None,
+                                                   started_at=endpoint.utc_now())
+            endpoint.publish(folder / "viewer.json", descriptor)
+            self.assertTrue((folder / "viewer.json").read_bytes().isascii())
+            back = endpoint.read_descriptor(folder / "viewer.json")
+        self.assertEqual(back["workspace"], workspace)
+        answer = {"v": 1, "nonce": nonce, "instance_id": config.instance_id, "proof": proof}
+        self.assertTrue(embed_auth.verify_health(dict(back, pid=42), nonce, answer))
+
+    def test_publish_is_atomic_owner_only_and_leaves_no_temporary_file(self):
+        with TempDir() as tmp:
+            folder = tmp / ".os-optics" / "run"
+            endpoint.protect_dir(folder, managed=True)
+            path = folder / "viewer.json"
+            first = {"schema": endpoint.DESCRIPTOR_SCHEMA, "schema_version": 1, "instance_id": "a", "secret": "x"}
+            endpoint.publish(path, first)
+            first_bytes = path.read_bytes()
+            # POSIX: keep the first file open, so its inode stays allocated and its number cannot be handed to a later
+            # file (ext4 reuses a freed inode number at once: comparing bare st_ino numbers was flaky)
+            original = os.open(path, os.O_RDONLY) if POSIX else None
+            if original is not None:
+                self.addCleanup(os.close, original)
+            second = dict(first, instance_id="b")
+            stop = threading.Event()
+            seen: list[str | None] = []
+
+            def reader():
+                while not stop.is_set():
+                    doc = endpoint.read_descriptor(path)
+                    seen.append(doc and doc["instance_id"])
+
+            thread = threading.Thread(target=reader)
+            thread.start()
+            for i in range(50):
+                endpoint.publish(path, second if i % 2 else first)
+            endpoint.publish(path, second)
+            stop.set()
+            thread.join()
+            self.assertEqual(endpoint.read_descriptor(path)["instance_id"], "b")
+            self.assertTrue(seen and set(seen) <= {"a", "b"}, set(seen))  # never a partial or missing file
+            if original is not None:
+                # replaced, never rewritten in place: the first file is unlinked and still holds its own bytes
+                self.assertNotEqual(os.stat(path).st_ino, os.fstat(original).st_ino)
+                self.assertEqual(os.fstat(original).st_nlink, 0)
+                self.assertEqual(os.pread(original, 65536, 0), first_bytes)
+                self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), [".gitignore", "viewer.json"])
+
+    @requires_posix
+    def test_publish_is_owner_only_under_a_permissive_umask(self):
+        with TempDir() as tmp:
+            old = os.umask(0)
+            try:
+                folder = tmp / ".os-optics" / "run"
+                endpoint.protect_dir(folder, managed=True)
+                endpoint.publish(folder / "viewer.json", {"schema": endpoint.DESCRIPTOR_SCHEMA})
+            finally:
+                os.umask(old)
+            self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(os.stat(folder / "viewer.json").st_mode), 0o600)
+
+    @requires_posix
+    def test_readers_refuse_shared_or_linked_descriptors(self):
+        with TempDir() as tmp:
+            folder = tmp / ".os-optics" / "run"
+            endpoint.protect_dir(folder, managed=True)
+            path = folder / "viewer.json"
+            endpoint.publish(path, {"schema": endpoint.DESCRIPTOR_SCHEMA, "schema_version": 1})
+            self.assertIsNotNone(endpoint.read_descriptor(path))
+            os.chmod(path, 0o644)
+            self.assertIsNone(endpoint.read_descriptor(path))
+            os.chmod(path, 0o600)
+            link = folder / "link.json"
+            link.symlink_to(path)
+            self.assertIsNone(endpoint.read_descriptor(link))
+            path.write_text("{not json", encoding="utf-8")
+            self.assertIsNone(endpoint.read_descriptor(path))
+
+    def test_the_start_lock_serializes_and_retract_keeps_a_later_instance(self):
+        with TempDir() as tmp:
+            folder = tmp / ".os-optics" / "run"
+            endpoint.protect_dir(folder, managed=True)
+            path = folder / "viewer.json"
+            code = ("import sys, time; sys.path[:0] = sys.argv[2:4]\n"
+                    "from os_optics_kit.viewer import endpoint\n"
+                    "with endpoint.locked(__import__('pathlib').Path(sys.argv[1])):\n"
+                    "    print('locked', flush=True); time.sleep(30)\n")
+            holder = subprocess.Popen([sys.executable, "-c", code, str(path), str(ROOT / "tools"), str(ROOT)],
+                                      stdout=subprocess.PIPE, text=True)
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "locked")
+                with self.assertRaises(SnapshotError) as caught, endpoint.locked(path, wait_s=0.3):
+                    pass
+                self.assertEqual(caught.exception.code, "EMBED_ENDPOINT_BUSY")
+                endpoint.publish(path, {"schema": endpoint.DESCRIPTOR_SCHEMA, "schema_version": 1,
+                                        "instance_id": "mine"})
+                self.assertFalse(endpoint.retract(path, "mine", wait_s=0.3))  # lock busy: left alone
+            finally:
+                holder.kill()
+                holder.wait()
+                holder.stdout.close()
+            self.assertFalse(endpoint.retract(path, "someone-else"))
+            self.assertTrue(path.exists())
+            self.assertTrue(endpoint.retract(path, "mine"))
+            self.assertFalse(path.exists())
+
+
+# --------------------------------------------------------------------------------------------- server (no engine)
+
+class EmbeddedServerTests(unittest.TestCase):
+    def _server(self, config: embed.EmbedConfig | None, **options) -> LocalViewerServer:
+        server = LocalViewerServer(_FakeSession(), host="127.0.0.1", port=0, embed=config, **options)  # type: ignore[arg-type]
+        self.addCleanup(server.close)
+        return server
+
+    def test_embedded_listener_is_ipv4_loopback_and_frames_for_the_parents_only(self):
+        config = _config()
+        server = self._server(config)
+        self.assertEqual(server._httpd.socket.family, socket.AF_INET)
+        self.assertEqual(config.parent_origins, ("dsh-app:",))
+        self.assertEqual(server._httpd.socket.getsockname()[:2], ("127.0.0.1", server.port))
+        self.assertEqual(server.url, f"http://127.0.0.1:{server.port}/")
+        self.assertEqual(server._httpd.instance_id, config.instance_id)
+        status, headers, _ = _get(server.port, "/assets/live.css")
+        self.assertEqual(status, 200)
+        self.assertNotIn("x-frame-options", headers)
+        self.assertTrue(headers["content-security-policy"].endswith("frame-ancestors 'self' dsh-app:"),
+                        headers["content-security-policy"])
+        self.assertNotIn("[::1]", headers["content-security-policy"])
+        status, headers, body = _get(server.port, "/assets/embed-bridge.js")
+        self.assertEqual((status, headers["content-type"]), (200, "text/javascript; charset=utf-8"))
+        self.assertIn(b"os-optics.auth.proof", body)
+        status, headers, _ = _get(server.port, "/api/embed/nope")
+        self.assertEqual(status, 404)
+        self.assertNotIn("x-frame-options", headers)
+
+    def test_ordinary_mode_keeps_its_frame_policy_and_has_no_embed_routes(self):
+        server = self._server(None)
+        status, headers, _ = _get(server.port, "/assets/live.css")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["x-frame-options"], "SAMEORIGIN")
+        self.assertEqual(headers["content-security-policy"], server_module.APP_CSP)
+        self.assertEqual(_get(server.port, "/api/embed/config")[0], 404)
+        self.assertEqual(_get(server.port, f"/api/embed/proof?nonce={_nonce()}&instance_id=x")[0], 404)
+        self.assertNotIn(b"embed-bridge", embed.page_bytes(server_module._kit_asset_bytes("index.html"), None))
+
+    def test_pages_carry_the_bridge_first_only_in_embedded_mode(self):
+        for name in ("index.html", "live.html"):
+            html = embed.page_bytes(server_module._kit_asset_bytes(name), _config())
+            with self.subTest(name=name):
+                head = html[:html.index(b"</head>")]
+                self.assertIn(b'<script src="/assets/embed-bridge.js"></script>', head)
+                self.assertLess(html.index(b"embed-bridge.js"), html.index(b"<body"))
+
+    def test_proof_route_matches_the_reference_verifier_and_refuses_misuse(self):
+        config = _config()
+        server = self._server(config)
+        origin = f"http://127.0.0.1:{server.port}"
+        descriptor = endpoint.build_descriptor(port=server.port, config=config, tree_root=None, channel=None,
+                                               started_at=endpoint.utc_now())
+        nonce = _nonce()
+        status, _, body = _get(server.port, f"/api/embed/proof?nonce={nonce}&instance_id={config.instance_id}",
+                               {"Sec-Fetch-Site": "same-origin"})
+        self.assertEqual(status, 200)
+        answer = json.loads(body)
+        self.assertEqual((answer["v"], answer["nonce"], answer["instance_id"]), (1, nonce, config.instance_id))
+        self.assertTrue(embed_auth.verify_descriptor_proof(descriptor, nonce, origin, answer["proof"]))
+        self.assertFalse(embed_auth.verify_descriptor_proof(descriptor, _nonce(), origin, answer["proof"]))
+        stale = dict(descriptor, secret=embed_auth.b64u_encode(secrets.token_bytes(32)))
+        self.assertFalse(embed_auth.verify_descriptor_proof(stale, nonce, origin, answer["proof"]))
+        refusals = {
+            f"/api/embed/proof?nonce={nonce}&instance_id={'0' * 32}": (409, "EMBED_INSTANCE_MISMATCH", {}),
+            f"/api/embed/proof?nonce=short&instance_id={config.instance_id}": (400, "EMBED_NONCE_INVALID", {}),
+            f"/api/embed/proof?instance_id={config.instance_id}": (400, "EMBED_NONCE_INVALID", {}),
+            f"/api/embed/proof?nonce={nonce}&instance_id={config.instance_id}": (
+                403, "EMBED_FORBIDDEN", {"Sec-Fetch-Site": "cross-site"}),
+            f"/api/embed/health?nonce={nonce}": (403, "EMBED_FORBIDDEN", {"Sec-Fetch-Site": "same-site"}),
+        }
+        for path, (code, error, headers) in refusals.items():
+            with self.subTest(path=path, headers=headers):
+                status, _, body = _get(server.port, path, headers)
+                self.assertEqual((status, json.loads(body)["error"]["code"]), (code, error))
+        status, _, body = _get(server.port, f"/api/embed/health?nonce={nonce}")
+        health = json.loads(body)
+        # the public health answer holds the MAC and what the caller supplied or knows, never the workspace or pid
+        self.assertEqual(sorted(health), ["instance_id", "nonce", "proof", "v"])
+        self.assertTrue(embed_auth.verify_health(dict(descriptor, workspace="/ws"), nonce, health))
+        for wrong in (dict(descriptor, workspace="/other"), dict(descriptor, pid=os.getpid() + 1),
+                      dict(descriptor, origin=f"http://127.0.0.1:{server.port + 1}")):
+            self.assertFalse(embed_auth.verify_health(wrong, nonce, health))
+        conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+        conn.request("POST", f"/api/embed/proof?nonce={nonce}&instance_id={config.instance_id}", body=b"")
+        self.assertEqual(conn.getresponse().status, 405)
+        conn.close()
+
+    def test_no_public_response_holds_the_secret(self):
+        config = _config()
+        server = self._server(config)
+        secret_texts = (embed_auth.b64u_encode(config.secret).encode(), config.secret.hex().encode(), config.secret)
+        nonce = _nonce()
+        for path in ("/api/embed/config", f"/api/embed/proof?nonce={nonce}&instance_id={config.instance_id}",
+                     f"/api/embed/health?nonce={nonce}", "/assets/embed-bridge.js", "/api/embed/proof",
+                     "/does-not-exist"):
+            status, headers, body = _get(server.port, path)
+            blob = body + json.dumps(headers).encode()
+            with self.subTest(path=path):
+                for text in secret_texts:
+                    self.assertNotIn(text, blob)
+
+    def test_an_embedded_viewer_answers_only_its_canonical_host(self):
+        server = self._server(_config())
+        port = server.port
+        self.assertEqual(_get(port, "/api/embed/config", {"Host": f"127.0.0.1:{port}"})[0], 200)
+        for host in (f"localhost:{port}", f"[::1]:{port}", "127.0.0.1", "localhost", f"127.0.0.1:{port + 1}",
+                     f"evil.example:{port}"):
+            with self.subTest(host=host):
+                status, _, body = _get(port, "/api/embed/config", {"Host": host})
+                self.assertEqual((status, json.loads(body)["error"]["code"]), (403, "FORBIDDEN_HOST"))
+        ordinary = self._server(None)
+        self.assertEqual(_get(ordinary.port, "/assets/live.css", {"Host": f"localhost:{ordinary.port}"})[0], 200)
+
+    def test_a_restart_on_the_same_port_answers_only_for_the_new_instance(self):
+        old_config = _config()
+        old = LocalViewerServer(_FakeSession(), host="127.0.0.1", port=0, embed=old_config)  # type: ignore[arg-type]
+        port = old.port
+        old_descriptor = endpoint.build_descriptor(port=port, config=old_config, tree_root=None, channel=None,
+                                                   started_at=endpoint.utc_now())
+        self.assertTrue(endpoint.probe(old_descriptor))
+        old.close()
+        self.assertFalse(endpoint.probe(old_descriptor))  # nobody listens
+        new_config = _config()
+        new = self._server_on(port, new_config)
+        new_descriptor = endpoint.build_descriptor(port=new.port, config=new_config, tree_root=None, channel=None,
+                                                   started_at=endpoint.utc_now())
+        self.assertFalse(endpoint.probe(old_descriptor))  # the port is reused, the old secret proves nothing
+        self.assertTrue(endpoint.probe(new_descriptor))
+        nonce = _nonce()
+        self.assertEqual(_get(port, f"/api/embed/proof?nonce={nonce}&instance_id={old_config.instance_id}")[0], 409)
+        _, _, body = _get(port, f"/api/embed/proof?nonce={nonce}&instance_id={new_config.instance_id}")
+        proof = json.loads(body)["proof"]
+        self.assertFalse(embed_auth.verify_descriptor_proof(old_descriptor, nonce, old_descriptor["origin"], proof))
+        self.assertTrue(embed_auth.verify_descriptor_proof(new_descriptor, nonce, new_descriptor["origin"], proof))
+
+    def _server_on(self, port: int, config: embed.EmbedConfig) -> LocalViewerServer:
+        for _ in range(50):  # the closed listener's port may take a moment to be free again
+            try:
+                server = LocalViewerServer(_FakeSession(), host="127.0.0.1", port=port, embed=config)  # type: ignore[arg-type]
+            except SnapshotError:
+                threading.Event().wait(0.1)
+                continue
+            self.addCleanup(server.close)
+            return server
+        self.skipTest(f"port {port} was not free again")
+
+    def test_probe_never_follows_a_redirect(self):
+        """probe() reads the literal published address only: a 3xx is a failed probe even when its target would
+        answer with a valid health proof."""
+        config = _config()
+        answers: dict[str, int] = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                return
+
+            def do_GET(self) -> None:  # noqa: N802
+                path, _, query = self.path.partition("?")
+                nonce = query.partition("nonce=")[2]
+                port = self.server.server_address[1]
+                if path == "/api/embed/health" and mode["status"] != 200:
+                    answers["redirected"] = answers.get("redirected", 0) + 1
+                    self.send_response(mode["status"])
+                    self.send_header("Location", f"/good?nonce={nonce}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                answers[path] = answers.get(path, 0) + 1
+                proof = embed_auth.compute_health_proof(config.secret, nonce, config.instance_id,
+                                                        f"http://127.0.0.1:{port}", config.workspace, os.getpid())
+                body = json.dumps({"v": 1, "nonce": nonce, "instance_id": config.instance_id,
+                                   "proof": proof}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        mode = {"status": 200}
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        descriptor = endpoint.build_descriptor(port=httpd.server_address[1], config=config, tree_root=None,
+                                               channel=None, started_at=endpoint.utc_now())
+        self.assertTrue(endpoint.probe(descriptor))  # the control: a direct valid answer
+        for status in (301, 302, 303, 307, 308):
+            mode["status"] = status
+            with self.subTest(status=status):
+                self.assertFalse(endpoint.probe(descriptor))
+        self.assertEqual(answers.get("/good", 0), 0)  # the redirect target was never asked
+        self.assertEqual(answers["redirected"], 5)
+
+    def test_incompatible_hosts_and_a_failed_ipv4_bind_are_refused(self):
+        for host in ("localhost", "::1", "0.0.0.0"):
+            with self.subTest(host=host), self.assertRaises(SnapshotError) as caught:
+                LocalViewerServer(_FakeSession(), host=host, port=0, embed=_config())  # type: ignore[arg-type]
+            self.assertEqual(caught.exception.code, "EMBED_HOST_INCOMPATIBLE")
+        unavailable = OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address")
+        with mock.patch.object(server_module._ViewerHTTPServer, "server_bind", side_effect=unavailable) as bind, \
+                self.assertRaises(SnapshotError) as caught:
+            LocalViewerServer(_FakeSession(), host="127.0.0.1", port=0, embed=_config())  # type: ignore[arg-type]
+        self.assertEqual(caught.exception.code, "EMBED_BIND_FAILED")
+        self.assertEqual(bind.call_count, 1)  # never retried with another address
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen(1)
+            with self.assertRaises(SnapshotError) as caught:
+                LocalViewerServer(_FakeSession(), host="127.0.0.1", port=taken.getsockname()[1],  # type: ignore[arg-type]
+                                  embed=_config())
+            self.assertEqual(caught.exception.code, "EMBED_BIND_FAILED")
+
+
+# --------------------------------------------------------------------------------------------- reuse (no engine)
+
+class ReuseTests(unittest.TestCase):
+    INPUT = {"kind": "project", "path": "/ws/p.json", "project": "/ws/p.json", "run": None, "configuration": None,
+             "live": False, "evaluate": False}
+
+    def _descriptor(self, **changes) -> dict:
+        config = _config()
+        doc = endpoint.build_descriptor(port=9, config=config, tree_root=None, channel=None,
+                                        started_at=endpoint.utc_now(), input_spec=dict(self.INPUT))
+        return {**doc, **changes}
+
+    def test_reuse_needs_the_same_resolved_input(self):
+        doc = self._descriptor()
+        args = {"workspace": "/ws", "parent_origins": embed.DEFAULT_PARENT_ORIGINS, "channel": None}
+        with mock.patch.object(endpoint, "probe", return_value=True) as probe:
+            self.assertTrue(endpoint.reusable(doc, input_spec=dict(self.INPUT), **args))
+            self.assertEqual(probe.call_count, 1)
+            for key, value in (("path", "/ws/q.json"), ("project", "/ws/other.json"), ("run", "/ws/runs/r"),
+                               ("configuration", "cfg-2"), ("live", True), ("evaluate", True), ("kind", "run")):
+                with self.subTest(key=key):
+                    self.assertFalse(endpoint.reusable(doc, input_spec={**self.INPUT, key: value}, **args))
+            self.assertFalse(endpoint.reusable(doc, input_spec=None, **args))
+            self.assertFalse(endpoint.reusable(self._descriptor(input=None), input_spec=dict(self.INPUT), **args))
+            self.assertEqual(probe.call_count, 1)  # a different input is never probed
+
+    def test_input_record_holds_the_resolved_spec(self):
+        from os_optics_kit.viewer.snapshot import TargetSpec
+
+        spec = TargetSpec(kind="run", input_path=Path("/ws/runs/r"), project_path=Path("/ws/p.json"),
+                          run_dir=Path("/ws/runs/r"), configuration_id="cfg")
+        self.assertEqual(endpoint.input_record(spec, live=True), {
+            "kind": "run", "path": os.fspath(Path("/ws/runs/r")), "project": os.fspath(Path("/ws/p.json")),
+            "run": os.fspath(Path("/ws/runs/r")), "configuration": "cfg", "live": True, "evaluate": False})
+
+    def test_the_workspace_follows_path_not_the_current_directory(self):
+        with TempDir() as tmp:
+            ws = tmp / "ws"
+            (ws / ".os-optics").mkdir(parents=True)
+            (ws / ".os-optics" / "VERSION").write_text("1\n", encoding="utf-8")
+            (ws / "sub").mkdir()
+            (ws / "sub" / "p.json").write_text("{}", encoding="utf-8")
+            (ws / "runs" / "r").mkdir(parents=True)
+            plain = tmp / "plain"
+            (plain / "runs" / "r").mkdir(parents=True)
+            (plain / "p.json").write_text("{}", encoding="utf-8")
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                self.assertEqual(endpoint.workspace_of(ws / "sub" / "p.json"), ws)
+                self.assertEqual(endpoint.workspace_of(ws / "runs" / "r"), ws)
+                self.assertEqual(endpoint.workspace_of(plain / "p.json"), plain)
+                self.assertEqual(endpoint.workspace_of(plain / "runs" / "r"), plain / "runs")
+                self.assertEqual(endpoint.workspace_of(Path("plain") / "p.json"), plain)
+            finally:
+                os.chdir(cwd)
+
+    def test_a_dead_descriptor_is_retracted_and_a_live_one_kept(self):
+        with TempDir() as tmp:
+            folder = tmp / ".os-optics" / "run"
+            endpoint.protect_dir(folder, managed=True)
+            path = folder / "viewer.json"
+            endpoint.publish(path, self._descriptor())
+            with mock.patch.object(endpoint, "probe", return_value=True):
+                self.assertFalse(endpoint.retract_dead(path))
+            self.assertTrue(path.exists())
+            with mock.patch.object(endpoint, "probe", return_value=False):
+                self.assertTrue(endpoint.retract_dead(path))
+            self.assertFalse(path.exists())
+            self.assertFalse(endpoint.retract_dead(path))  # nothing there
+
+
+# --------------------------------------------------------------------------------------------- CLI
+
+def _view(cwd: Path, *args: str, timeout: float = 60) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-m", "os_optics_kit", "view", *args], cwd=cwd, env=ENV,
+                          capture_output=True, text=True, timeout=timeout)
+
+
+class EmbedCLIRefusalTests(unittest.TestCase):
+    """Refused before the Engine is needed, and before anything is written."""
+
+    def test_incompatible_options_exit_4_with_no_descriptor(self):
+        with TempDir() as tmp:
+            project = tmp / "p.json"
+            shutil.copyfile(PROJECT, project)
+            cases = {
+                ("--embed", "--host", "localhost"): "EMBED_HOST_INCOMPATIBLE",
+                ("--embed", "--host", "::1"): "EMBED_HOST_INCOMPATIBLE",
+                ("--embed", "--host", "0.0.0.0"): "EMBED_HOST_INCOMPATIBLE",
+                ("--embed", "--parent-origin", "http://[::1]:*"): "EMBED_ORIGIN_INVALID",
+                ("--embed", "--once"): "USAGE",
+                ("--ensure",): "USAGE",
+                ("--endpoint-file", "x.json"): "USAGE",
+                ("--parent-origin", "dsh-app:"): "USAGE",
+            }
+            for args, code in cases.items():
+                with self.subTest(args=args):
+                    done = _view(tmp, str(project), "--no-open", *args)
+                    self.assertEqual(done.returncode, 4, done.stderr)
+                    self.assertEqual(done.stdout, "")
+                    error = json.loads(done.stderr)["error"]
+                    self.assertEqual(error["code"], code)
+                    if code == "EMBED_HOST_INCOMPATIBLE":
+                        self.assertIn("127.0.0.1", error["message"])
+                    self.assertFalse((tmp / ".os-optics").exists())
+
+    @requires_posix
+    def test_an_endpoint_that_cannot_be_kept_private_fails_closed(self):
+        with TempDir() as tmp:
+            project = tmp / "p.json"
+            shutil.copyfile(PROJECT, project)
+            shared = tmp / "shared"
+            shared.mkdir()
+            os.chmod(shared, 0o755)
+            done = _view(tmp, str(project), "--no-open", "--embed", "--endpoint-file", str(shared / "viewer.json"))
+            self.assertEqual(done.returncode, 4, done.stderr)
+            self.assertIn(json.loads(done.stderr)["error"]["code"], ("EMBED_ENDPOINT_UNPROTECTED",
+                                                                     "ENGINE_NOT_INSTALLED"))
+            self.assertEqual(sorted(p.name for p in shared.iterdir()), [])
+
+
+class _Viewer:
+    """A ``view --embed`` process in ``cwd`` and its startup record."""
+
+    def __init__(self, cwd: Path, *args: str, path: Path | None = None) -> None:
+        self.proc = subprocess.Popen([sys.executable, "-m", "os_optics_kit", "view", str(path or cwd / "p.json"),
+                                      "--no-open", "--embed", *args], cwd=cwd, env=ENV, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True)
+        self.record: dict = {}
+        self.output: str | None = None
+
+    def ready(self, timeout: float = 90.0) -> dict:
+        line: list[str] = []
+        reader = threading.Thread(target=lambda: line.append(self.proc.stdout.readline()))
+        reader.start()
+        reader.join(timeout)
+        if not line or not line[0]:
+            raise AssertionError(f"viewer did not start: {self.stop()}")
+        self.record = json.loads(line[0])
+        return self.record
+
+    def stop(self) -> str:
+        if self.output is not None:
+            return self.output
+        if self.proc.poll() is None:
+            self.proc.terminate()  # SIGTERM: the viewer's clean stop
+            try:
+                self.proc.wait(20)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        out = (self.proc.stdout.read() if self.proc.stdout else "") + (self.proc.stderr.read() if self.proc.stderr else "")
+        for stream in (self.proc.stdout, self.proc.stderr):
+            if stream:
+                stream.close()
+        self.output = out
+        return out
+
+
+@requires_engine
+class EmbedCLITests(unittest.TestCase):
+    def setUp(self):
+        tmp = TempDir()
+        self.ws = tmp.__enter__()
+        self.addCleanup(tmp.__exit__, None, None, None)
+        shutil.copyfile(PROJECT, self.ws / "p.json")
+        self.descriptor_path = self.ws / ".os-optics" / "run" / "viewer.json"
+        self.viewers: list[_Viewer] = []
+        self.logs: list[str] = []
+        self.addCleanup(self._stop_all)
+
+    def _stop_all(self):
+        for viewer in self.viewers:
+            viewer.stop()
+
+    def _start(self, *args: str, cwd: Path | None = None, path: Path | None = None) -> tuple[_Viewer, dict]:
+        viewer = _Viewer(cwd or self.ws, *args, path=path)
+        self.viewers.append(viewer)
+        return viewer, viewer.ready()
+
+    def _descriptor(self) -> dict:
+        doc = endpoint.read_descriptor(self.descriptor_path)
+        self.assertIsNotNone(doc)
+        return doc
+
+    def _proof(self, port: int, instance_id: str) -> tuple[str, str]:
+        nonce = _nonce()
+        status, _, body = _get(port, f"/api/embed/proof?nonce={nonce}&instance_id={instance_id}")
+        self.assertEqual(status, 200, body)
+        return nonce, json.loads(body)["proof"]
+
+    def test_descriptor_bind_address_and_secret_hygiene(self):
+        viewer, record = self._start()
+        doc = self._descriptor()
+        port = doc["port"]
+        self.assertEqual(record["url"], f"http://127.0.0.1:{port}/")
+        self.assertEqual({k: doc[k] for k in ("url", "origin", "host", "pid", "instance_id")},
+                         {"url": record["url"], "origin": f"http://127.0.0.1:{port}", "host": "127.0.0.1",
+                          "pid": viewer.proc.pid, "instance_id": record["embed"]["instance_id"]})
+        self.assertEqual(doc["workspace"], str(self.ws))
+        self.assertEqual(doc["embed"], {"enabled": True, "parent_origins": list(embed.DEFAULT_PARENT_ORIGINS)})
+        self.assertIsNone(doc["channel"])
+        self.assertEqual(doc["input"], {"kind": "project", "path": str(self.ws / "p.json"),
+                                        "project": str(self.ws / "p.json"), "run": None, "configuration": None,
+                                        "live": False, "evaluate": False})
+        self.assertEqual(len(embed_auth.b64u_decode(doc["secret"])), 32)
+        self.assertNotEqual(doc["secret"], doc["instance_id"])
+        self.assertRegex(doc["started_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        if POSIX:
+            self.assertEqual(stat.S_IMODE(os.stat(self.descriptor_path).st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(os.stat(self.descriptor_path.parent).st_mode), 0o700)
+        # the listener is the published IPv4 loopback address and nothing else
+        with socket.create_connection(("127.0.0.1", port), timeout=5):
+            pass
+        with contextlib.suppress(OSError), socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as six:
+            six.settimeout(2)
+            self.assertNotEqual(six.connect_ex(("::1", port)), 0)  # no IPv6 listener (where IPv6 exists)
+        nonce, proof = self._proof(port, doc["instance_id"])
+        self.assertTrue(embed_auth.verify_descriptor_proof(doc, nonce, doc["origin"], proof))
+        # the secret is in no URL, public response or log
+        secret = doc["secret"].encode()
+        for path in ("/", "/api/health", "/api/snapshot", "/api/embed/config", f"/api/embed/health?nonce={nonce}",
+                     "/assets/embed-bridge.js", "/engine-view/"):
+            status, headers, body = _get(port, path)
+            self.assertNotIn(secret, body + json.dumps(headers).encode(), path)
+        self.assertNotIn(doc["secret"], json.dumps(record))
+        logs = viewer.stop()
+        self.assertNotIn(doc["secret"], logs)
+        self.assertFalse(self.descriptor_path.exists())  # a clean stop removes its descriptor
+        self.assertTrue((self.descriptor_path.parent / ".gitignore").is_file())
+
+    def test_ensure_reuses_one_process_and_a_restart_rotates_the_identity(self):
+        first, record = self._start("--ensure")
+        self.assertFalse(record["embed"]["reused"])
+        old = self._descriptor()
+        for _ in range(2):
+            done = _view(self.ws, str(self.ws / "p.json"), "--no-open", "--embed", "--ensure")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            again = json.loads(done.stdout)
+            self.assertTrue(again["reused"])
+            self.assertEqual((again["instance_id"], again["pid"], again["url"]),
+                             (old["instance_id"], first.proc.pid, old["url"]))
+            self.assertNotIn(old["secret"], done.stdout + done.stderr)
+        self.assertEqual(self._descriptor(), old)
+        nonce, old_proof = self._proof(old["port"], old["instance_id"])
+        self.assertTrue(embed_auth.verify_descriptor_proof(old, nonce, old["origin"], old_proof))
+        first.stop()
+        self.assertFalse(self.descriptor_path.exists())
+
+        # a restart on the same port: new instance id and secret, published together; the old proof is refused
+        second, record = self._start("--ensure", "--port", str(old["port"]))
+        new = self._descriptor()
+        self.assertEqual(new["port"], old["port"])
+        self.assertFalse(record["embed"]["reused"])
+        self.assertNotEqual(new["instance_id"], old["instance_id"])
+        self.assertNotEqual(new["secret"], old["secret"])
+        self.assertFalse(embed_auth.verify_descriptor_proof(new, nonce, new["origin"], old_proof))
+        status, _, _ = _get(new["port"], f"/api/embed/proof?nonce={nonce}&instance_id={old['instance_id']}")
+        self.assertEqual(status, 409)  # a challenge for the old instance gets no proof
+        nonce2, proof2 = self._proof(new["port"], new["instance_id"])
+        self.assertFalse(embed_auth.verify_descriptor_proof(old, nonce2, old["origin"], proof2))  # stale descriptor
+        self.assertTrue(embed_auth.verify_descriptor_proof(new, nonce2, new["origin"], proof2))
+
+    def test_concurrent_ensure_starts_share_one_viewer(self):
+        a, b = _Viewer(self.ws, "--ensure"), _Viewer(self.ws, "--ensure")
+        self.viewers += [a, b]
+        records = [a.ready(), b.ready()]
+        self.assertEqual(sorted(bool(r.get("reused")) for r in records), [False, True])
+        self.assertEqual(len({r["embed"]["instance_id"] for r in records}), 1)
+        self.assertEqual(self._descriptor()["instance_id"], records[0]["embed"]["instance_id"])
+
+    def test_ensure_replaces_a_stale_or_foreign_descriptor(self):
+        # a descriptor whose port is now held by a process without the secret
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as squatter:
+            squatter.bind(("127.0.0.1", 0))
+            squatter.listen(8)
+            port = squatter.getsockname()[1]
+            endpoint.protect_dir(self.descriptor_path.parent, managed=True)
+            instance_id, secret = endpoint.new_identity()
+            stale = endpoint.build_descriptor(
+                port=port, config=embed.EmbedConfig(instance_id=instance_id, workspace=str(self.ws), secret=secret),
+                tree_root=None, channel=None, started_at=endpoint.utc_now())
+            endpoint.publish(self.descriptor_path, stale)
+            viewer, record = self._start("--ensure")
+            self.assertFalse(record["embed"]["reused"])
+        doc = self._descriptor()
+        self.assertNotEqual(doc["instance_id"], instance_id)
+        self.assertNotEqual(doc["port"], port)
+        self.assertEqual(doc["pid"], viewer.proc.pid)
+
+    def test_ensure_compares_the_input_and_finds_the_workspace_from_path(self):
+        first, record = self._start("--ensure")
+        old = self._descriptor()
+        # the same input from another current directory: the workspace follows PATH, so the viewer is reused
+        elsewhere = self.ws / "elsewhere"
+        elsewhere.mkdir()
+        done = _view(elsewhere, str(self.ws / "p.json"), "--no-open", "--embed", "--ensure")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(json.loads(done.stdout)["reused"])
+        self.assertFalse((elsewhere / ".os-optics").exists())
+        # another PATH in the same workspace: not reused, a new instance replaces the descriptor
+        shutil.copyfile(PROJECT, self.ws / "q.json")
+        second, record = self._start("--ensure", path=self.ws / "q.json")
+        self.assertFalse(record["embed"]["reused"])
+        new = self._descriptor()
+        self.assertNotEqual(new["instance_id"], old["instance_id"])
+        self.assertEqual(new["input"]["path"], str(self.ws / "q.json"))
+        self.assertEqual(new["workspace"], old["workspace"])
+        first.stop()
+        self.assertEqual(self._descriptor()["instance_id"], new["instance_id"])  # the later descriptor is kept
+
+    def test_embed_never_opens_a_browser(self):
+        from os_optics_kit import viewer_tool
+        from tests.workflow_fixtures import invoke
+
+        with mock.patch.object(LocalViewerServer, "open_browser") as opened, \
+                mock.patch.object(viewer_tool, "_wait_until_stopped"):
+            code, out, err = invoke(viewer_tool.main, [str(self.ws / "p.json"), "--embed"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(opened.call_count, 0)
+        self.assertFalse(out["embed"]["reused"])
+        self.assertFalse(self.descriptor_path.exists())  # retracted on the clean stop
+
+    def test_a_failed_ipv4_bind_exits_nonzero_before_any_descriptor(self):
+        from os_optics_kit import viewer_tool
+        from tests.workflow_fixtures import invoke
+
+        # a descriptor left behind by a crashed viewer: the failed start retracts it under the lock
+        endpoint.protect_dir(self.descriptor_path.parent, managed=True)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as gone:
+            gone.bind(("127.0.0.1", 0))
+            dead_port = gone.getsockname()[1]
+        instance_id, secret = endpoint.new_identity()
+        endpoint.publish(self.descriptor_path, endpoint.build_descriptor(
+            port=dead_port, config=embed.EmbedConfig(instance_id=instance_id, workspace=str(self.ws), secret=secret),
+            tree_root=None, channel=None, started_at=endpoint.utc_now()))
+        unavailable = OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address")
+        cwd = os.getcwd()
+        os.chdir(self.ws)
+        try:
+            with mock.patch.object(server_module._ViewerHTTPServer, "server_bind", side_effect=unavailable):
+                code, out, err = invoke(viewer_tool.main, ["p.json", "--embed", "--no-open"])
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(code, 4)
+        self.assertIsNone(out)
+        self.assertEqual(json.loads(err)["error"]["code"], "EMBED_BIND_FAILED")
+        self.assertIn("IPv4 loopback", json.loads(err)["error"]["message"])
+        self.assertFalse(self.descriptor_path.exists())
+
+    def test_plain_view_publishes_nothing(self):
+        proc = subprocess.Popen([sys.executable, "-m", "os_optics_kit", "view", "p.json", "--no-open"], cwd=self.ws,
+                                env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            record = json.loads(proc.stdout.readline())
+            self.assertNotIn("embed", record)
+            status, headers, _ = _get(record["port"], "/")
+            self.assertEqual(headers["x-frame-options"], "SAMEORIGIN")
+            self.assertEqual(_get(record["port"], "/api/embed/config")[0], 404)
+            self.assertFalse((self.ws / ".os-optics").exists())
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=20)
+
+
+if __name__ == "__main__":
+    unittest.main()

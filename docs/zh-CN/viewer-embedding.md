@@ -1,0 +1,78 @@
+# 在工作台中嵌入查看器
+
+[os-optics-kit](../../README.zh-CN.md) · [English](../en/viewer-embedding.md) · 简体中文
+
+`os-optics-kit view --embed` 为 OS Optics 工作台（Web 或 Desktop）提供可放入 iframe 的[本地查看器](viewer.md)。本页是 Kit 与工作台之间的约定：查看器如何绑定和被找到、哪些页面可以嵌入它，以及工作台在显示 iframe、发送工作区数据之前如何确认嵌入的是它期望的那个查看器实例。
+
+```bash
+# 按启动器的方式运行：Desktop 工作台（dsh-app:，默认父页面来源）
+os-optics-kit view project.json --live --embed --ensure
+# Web 工作台须显式给出其确切来源
+os-optics-kit view project.json --live --embed --ensure --parent-origin http://127.0.0.1:5173
+```
+
+`--embed` 从不打开浏览器（隐含 `--no-open`）：由工作台嵌入查看器。
+
+## 前提：IPv4 回环
+
+v1 工作台在 Windows、Linux x86_64 和 macOS 上都需要 IPv4 回环地址（`127.0.0.1`）。嵌入模式的查看器显式绑定 `127.0.0.1` 上的 IPv4 套接字（除非给出 `--port`，否则端口为 0），保持其打开，并把操作系统分配的端口发布为规范 URL `http://127.0.0.1:<port>/`。它从不使用主机名、通配地址或 IPv6 绑定或重试。以下情况在发布任何描述文件之前以退出码 4 结束，并在 stderr 输出 JSON 错误：
+
+| 错误码 | 原因 |
+| --- | --- |
+| `EMBED_HOST_INCOMPATIBLE` | `--host` 不是 `127.0.0.1`（例如 `localhost`、`::1`、`0.0.0.0`） |
+| `EMBED_BIND_FAILED` | 无法绑定 IPv4 回环套接字（没有 IPv4 回环，或端口已被占用） |
+| `EMBED_ORIGIN_INVALID` | `--parent-origin` 不是下文允许的形式 |
+| `EMBED_ENDPOINT_UNPROTECTED` | 无法保证描述文件私有（见下文） |
+| `EMBED_ENDPOINT_BUSY` | 另一个启动进程持有描述文件锁超过 120 秒 |
+
+`--parent-origin`、`--endpoint-file` 和 `--ensure` 需要配合 `--embed`；`--embed` 不能与 `--once` 同用。普通 `view`（不带 `--embed`）行为不变：不发布任何文件，沿用原有的主机与嵌入规则。
+
+嵌入模式的查看器只应答 `Host` 头为其规范地址 `127.0.0.1:<port>` 的请求；其他主机名（包括 `localhost`）得到 `403 FORBIDDEN_HOST`。
+
+## 嵌入策略
+
+嵌入模式下的每个响应都不带 `X-Frame-Options`，并发送 `Content-Security-Policy: ... frame-ancestors 'self' <父页面来源>`。父页面来源属于该查看器实例，与其监听地址分开配置，用 `--parent-origin ORIGIN` 指定（可重复，指定后替换默认值）。默认值只有 Desktop 工作台的协议 `dsh-app:`。任何 `http(s)` 父页面来源都不会被默认允许：Web 工作台须显式给出自己的来源，通常是提供它的确切 `http://127.0.0.1:<port>` 或 `http://localhost:<port>`，因为允许来源上的任何页面都能嵌入查看器，并在通过校验后接收其选择消息。
+
+来源可以是 `http://HOST[:PORT|:*]` 或 `https://...`（DNS 名称或 IPv4 字面量），或协议 `dsh-app:`（唯一接受的仅协议来源；`chrome-extension:`、`moz-extension:`、`ws:`、`file:` 等其他协议都会被拒绝，因为仅协议来源会允许该协议下的所有页面）。显式给出的 `:*` 端口（如 `http://127.0.0.1:*`）可以接受，但范围更宽：它允许该主机上任意端口提供的本地页面，因此应优先使用确切端口。Chromium 在 `frame-ancestors` 中拒绝 `http://[::1]:*`，因此 IPv6 字面量来源会被拒绝：**v1 不支持从 `[::1]` 提供的工作台**，请从 `127.0.0.1` 或 `localhost` 提供。
+
+**DSH Desktop 的要求。** Chromium 和 Electron 会把未注册自定义协议页面的来源序列化为不透明的 `"null"`，查看器将其视为未认证，`frame-ancestors dsh-app:` 也不匹配。DSH Desktop 必须把 `dsh-app` 注册为标准、安全协议（Electron 中为 `protocol.registerSchemesAsPrivileged([{scheme: "dsh-app", privileges: {standard: true, secure: true}}])`），使其页面来源为 `dsh-app://<host>`。自动化浏览器测试覆盖 `http` 父页面和对不透明父页面的拒绝；`dsh-app:` 来源本身须在 Desktop 运行环境中验证。
+
+普通查看器保持 `X-Frame-Options: SAMEORIGIN` 和 `frame-ancestors 'self'`。
+
+## 端点描述文件
+
+监听器绑定完成、校验路由可以应答之后，查看器发布描述文件，默认为工作区中的 `.os-optics/run/viewer.json`（`--endpoint-file FILE` 可指定其他位置）。工作区由 `PATH` 而非当前目录决定：`PATH` 所在目录（运行目录则为其自身）及其上级中最近的含 `.os-optics/VERSION` 的目录，否则为 Project 文件或运行目录所在的目录。文件为紧凑的 ASCII JSON（非 UTF-8 路径会被转义，读回时完全一致），成员包括：`schema`（`"os-optics-kit.viewer-endpoint"`）、`schema_version`（1）、`url`、`origin`、`host`、`port`、`pid`、公开随机标识 `instance_id`、`kit_version`、`workspace`、`tree_root`、`channel`、`input`（解析后的输入，非机密：`kind`、`path`、`project`、`run`、`configuration`、`live`、`evaluate`）、`embed`（`{"enabled": true, "parent_origins": [...]}`）、`started_at`（UTC），以及单独的每实例密钥 `secret`（32 字节密码学随机数，无填充 base64url）。
+
+每次启动都会一起生成新的 `instance_id` 和 `secret`。发布是原子的（同目录临时文件，刷盘后改名覆盖）。正常停止（Ctrl-C、SIGTERM）时，若描述文件仍指向本实例则将其删除；崩溃遗留的描述文件会被下文的健康检查识别。取得锁之后启动失败（没有 IPv4 回环、输入无法加载）时，会在仍持有锁的情况下删除其查看器未通过健康检查的描述文件，因此失败的启动不会留下过期描述文件。
+
+**保护。** 这些权限用于隔离操作系统用户；与查看器拥有相同文件权限的进程在此边界之内。
+
+- POSIX：描述文件所在目录须属于当前用户、不是符号链接、权限为 `0700`；默认的 `.os-optics/run` 会被创建或收紧为此权限，其他目录必须已是私有。直到文件系统根目录的每一级上级目录（按写出的路径和解析符号链接后的路径各检查一遍）都须属于当前用户或 root，且不能被其他用户写入（像 `/tmp` 这样的粘滞目录除外，与 ssh 的 `StrictModes` 相同），以免路径上的任何目录被替换。组可写的上级目录只有在是粘滞目录，或（与 Debian 的 OpenSSH 相同）其所属组是所有者的私有组时才被接受：组名与所有者用户名相同、除所有者外没有成员，且不是其他用户的主组。因此在用户私有组下以默认 `umask 002` 创建的目录（Debian、Ubuntu）可以使用；可被与其他用户共享的组写入的目录，或无粘滞位而人人可写的目录，仍会被拒绝；描述文件所在目录本身仍须为 `0700`。之后描述文件、其临时文件和锁都相对于已检查目录的打开句柄创建、改名和删除，而不经过可能被中途替换的路径；描述文件及其临时文件以 `0600` 独占创建，不受 umask 影响。
+- Windows：默认目录用 `icacls` 设置受保护的 ACL，`icacls` 以 Windows 系统目录中的完整路径运行（从不在当前目录或 `PATH` 中查找）：移除继承项，仅当前用户 SID（从进程令牌读取）拥有完全控制，并由目录中新建的文件继承。之后每个描述文件目录（默认目录或 `--endpoint-file` 指定的目录）都会被读回检查：须属于当前用户（或 SYSTEM、Administrators），且受保护的 DACL 不授予其他任何人访问权限（本就能读取任何文件的 SYSTEM 和 Administrators 除外）；不满足的目录会被拒绝，而不是被修改。写入或读取的每个文件都通过其句柄以同样方式检查。
+- 无法建立保护时，查看器以 `EMBED_ENDPOINT_UNPROTECTED` 退出，不发布任何内容。
+
+运行目录中有内容为 `*` 的 `.gitignore`，描述文件及其锁不会被提交；案例清单与打包会跳过 `.os-optics/run/`；密钥不会出现在启动记录、响应、URL 或日志中。
+
+## `--ensure`
+
+`--ensure` 先获取描述文件锁；只有当描述文件所指查看器属于同一工作区、Kit 版本、父页面来源、直播通道和输入（解析后的 `PATH`、`--project`、`--run`、`--configuration`、`--live`、`--evaluate`），且通过带认证的健康检查时才复用它：CLI 向 `http://127.0.0.1:<port>/api/embed/health`（发布的字面地址；重定向视为检查失败，从不跟随）发送新的随机数，并用描述文件中的密钥校验应答中的 HMAC，密钥不离开 CLI 进程。健康应答为 `{v, nonce, instance_id, proof}`：MAC 覆盖查看器的来源、工作区（路径文件系统字节的 SHA-256）和进程号，CLI 从描述文件中取得这些值，因此工作区路径和进程号从不出现在响应中。复用时打印该查看器的记录（`"reused": true`）并以 0 退出；否则以新身份启动查看器，替换描述文件并在前台提供服务（由启动器以后台方式运行）。同一工作区的两个 `--ensure` 会在锁上排队，因此共享同一个查看器。
+
+## 身份桥接
+
+嵌入模式下，查看器自身的页面（`/`、`/audit`）载入 `/assets/embed-bridge.js`，通过 `postMessage` 与父窗口通信；每条消息都含 `type` 和 `v: 1`：
+
+- 工作台 → 查看器 `os-optics.auth.challenge`：`nonce`（至少 32 字节随机数，无填充 base64url）、`instance_id`；
+- 查看器 → 工作台 `os-optics.auth.proof`：`nonce`、`instance_id`、`proof`；随后发送 `os-optics.ready`；
+- 工作台 → 查看器 `os-optics.select`、`os-optics.insets`、`os-optics.theme`；查看器 → 工作台 `os-optics.selection`。
+
+`proof` 是以解码后的密钥为键、对紧凑 JSON 数组 `["os-optics.viewer-auth.v1", nonce, instance_id, viewer_origin]` 的 UTF-8 字节计算的 HMAC-SHA-256（`viewer_origin` 即描述文件中的 `origin`），以无填充 base64url 表示。工作台以常量时间比较校验，只接受一次、只针对刚发送的 nonce 且在超时之前，校验通过后才显示 iframe 并发送工作区上下文。Kit 的参考校验函数是 `os_optics_kit.viewer.embed_auth.verify_descriptor_proof(descriptor, nonce, origin, proof)`。
+
+查看器页面从不持有密钥：收到父窗口的挑战后，页面向自身服务器请求证明（`/api/embed/proof?nonce=&instance_id=`，只针对本实例），再发送到父窗口的确切来源。若把密钥注入页面，任何能经回环读取页面的本地进程都能拿到它。
+
+校验路由拒绝 `Sec-Fetch-Site` 表明来自其他站点或来源的浏览器请求，因此其他网页无法使用它们。没有该请求头的请求（本地进程、非浏览器客户端）会得到应答，因此本地进程可以让存活的查看器对其选择的 nonce 签名。这在 v1 威胁模型下可以接受：MAC 绑定了查看器自身的来源和实例标识，此类进程得到的只是"持有本实例密钥者在 `http://127.0.0.1:<port>` 提供服务"这一事实，这正是工作台要校验的内容；而事后占用过期描述文件端口的进程无法取得已结束实例的密钥，因而无法为过期描述文件伪造证明。拥有当前用户文件权限的进程本就能读取描述文件，不在 v1 边界之内。
+
+桥接只接受 `event.source` 为 `window.parent`、`event.origin` 与某个允许的父页面来源匹配、与浏览器报告的实际祖先来源一致、且既不是 `"null"`（不透明来源，v1 视为未认证）也不是查看器自身来源的消息。只有在回答挑战之后，才接受应用消息、发送 `ready` 和 `selection`，且只针对发出该挑战的来源。新的有效挑战会撤销已有认证直到再次应答；针对其他 `instance_id` 的挑战得不到证明；页面背后的查看器重启后认证失效：通过校验后页面发出的每条消息都会先重新读取 `/api/embed/config`，只有其仍指向已认证实例时才发送，页面也每秒检查一次，因此已打开的页面绝不会替同一端口上的新实例发言。
+
+在 Desktop 中，请让查看器位于与工作台不同的来源，并让 iframe 保留其实际来源（例如 `sandbox="allow-scripts allow-same-origin"`）。本身处于沙箱中的工作台文档（不透明的 `"null"` 来源）会被拒绝：查看器从不向它发送证明。工作台需在存活探测和 iframe 导航中都确保经重定向后仍停留在发布的目标地址。
+
+v1 证明用于防止工作台读取到过期描述文件、而该端口已被另一个（没有密钥的）进程占用的情况。具有相同文件权限的恶意代码和通用的中继攻击不在 v1 威胁模型之内。

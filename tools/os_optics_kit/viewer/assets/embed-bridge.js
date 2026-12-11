@@ -1,0 +1,180 @@
+/* OS Optics Viewer: the parent-window bridge of an embedded Viewer (`view --embed`, protocol v1).
+ *
+ * Served only in embedded mode, first in the head of the Viewer's own pages, and inert when the page is not framed.
+ * Every message is accepted only from window.parent, from an origin that matches an approved parent origin of
+ * /api/embed/config (and, where the browser reports it, the frame's actual ancestor origin); an opaque "null"
+ * origin and the Viewer's own origin never are.
+ *
+ *   parent -> viewer  os-optics.auth.challenge {v: 1, nonce, instance_id}
+ *   viewer -> parent  os-optics.auth.proof     {v: 1, nonce, instance_id, proof}   to that exact origin
+ *   viewer -> parent  os-optics.ready          {v: 1, instance_id, page}           after the proof
+ *   parent -> viewer  os-optics.select | os-optics.insets | os-optics.theme        only once authenticated
+ *   viewer -> parent  os-optics.selection      {v: 1, instance_id, page, ...}      only once authenticated
+ *
+ * The proof is computed by the Viewer server (/api/embed/proof, same-origin only): the per-instance secret never
+ * reaches this page, a URL or a message. A new challenge withdraws the earlier authentication until it is answered;
+ * a Viewer instance change (the server restarted behind the page) ends it. Every message to the parent after the
+ * proof first re-reads /api/embed/config and is sent only while it still names the authenticated instance, so a
+ * restart on the same port never lets this page speak for the new instance; a poll also drops the authentication
+ * within CONFIG_POLL_MS when nothing is being sent.
+ */
+(function () {
+  'use strict';
+  if (window.parent === window || window.__osOpticsEmbed) return;
+  var V = 1, NONCE = /^[A-Za-z0-9_-]{43,342}$/, MAX_QUEUE = 16, SELECTION_POLL_MS = 400, CONFIG_POLL_MS = 1000;
+  var cfg = null, queue = [], parentOrigin = null, authed = false, challengeSeq = 0, lastSelection = '';
+  var outbox = Promise.resolve();
+  function pageKind() { return window.__live ? 'live' : (location.pathname === '/audit' ? 'audit' : 'classic'); }
+
+  function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function matches(origin, pattern) {
+    if (/^[a-z][a-z0-9+.-]*:$/.test(pattern)) return new RegExp('^' + escapeRe(pattern) + '//[^/?#\\s]+$').test(origin);
+    if (/:\*$/.test(pattern)) return new RegExp('^' + escapeRe(pattern.slice(0, -2)) + '(:[0-9]{1,5})?$').test(origin);
+    return origin === pattern;
+  }
+  function approved(origin) {
+    if (!cfg || typeof origin !== 'string' || !origin || origin === 'null' || origin === location.origin) return false;
+    var ancestors = location.ancestorOrigins;
+    if (ancestors && ancestors.length && ancestors[0] !== origin) return false;
+    for (var i = 0; i < cfg.parent_origins.length; i++) if (matches(origin, cfg.parent_origins[i])) return true;
+    return false;
+  }
+  function deauth() { authed = false; parentOrigin = null; challengeSeq++; lastSelection = ''; }
+  // the authentication of this page holds only while its server is still the instance that proved itself
+  function stillSameInstance() {
+    return loadConfig().then(function (c) {
+      if (!c || c.instance_id !== cfg.instance_id) { deauth(); return false; }
+      return true;
+    }, function () { deauth(); return false; });
+  }
+  function post(type, body) {
+    if (!authed || !parentOrigin) return;
+    var seq = challengeSeq, origin = parentOrigin;
+    var msg = {type: type, v: V, instance_id: cfg.instance_id};
+    for (var k in body) if (Object.prototype.hasOwnProperty.call(body, k)) msg[k] = body[k];
+    // in order, and each only after the instance is re-checked (and only for the authentication it was meant for)
+    outbox = outbox.then(stillSameInstance).then(function (same) {
+      if (same && authed && seq === challengeSeq && parentOrigin === origin) window.parent.postMessage(msg, origin);
+    }).catch(function () { /* a closed page */ });
+  }
+  function emit(name, detail) {
+    try { window.dispatchEvent(new CustomEvent(name, {detail: detail})); } catch (e) { /* a listener's error */ }
+  }
+  function str(x) { return typeof x === 'string' && x.length > 0 && x.length <= 300 ? x : null; }
+
+  // ------------------------------------------------------------------------------------------- authentication
+  function onChallenge(e, d) {
+    if (d.v !== V || typeof d.nonce !== 'string' || !NONCE.test(d.nonce) || d.instance_id !== cfg.instance_id) return;
+    authed = false; parentOrigin = null;
+    var seq = ++challengeSeq, origin = e.origin, nonce = d.nonce;
+    fetch('/api/embed/proof?nonce=' + encodeURIComponent(nonce) + '&instance_id=' + encodeURIComponent(cfg.instance_id),
+          {credentials: 'same-origin', cache: 'no-store', redirect: 'error'})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (p) {
+        if (!p || seq !== challengeSeq || p.nonce !== nonce || p.instance_id !== cfg.instance_id) return;
+        window.parent.postMessage({type: 'os-optics.auth.proof', v: V, nonce: nonce, instance_id: p.instance_id,
+                                   proof: p.proof}, origin);
+        parentOrigin = origin; authed = true; lastSelection = '';  // after the proof: this seq's authentication
+        post('os-optics.ready', {page: pageKind()});
+        emit('os-optics:authenticated', {origin: origin});
+        pollSelection();
+      })
+      .catch(function () { /* no proof: the parent's challenge times out */ });
+  }
+
+  // ------------------------------------------------------------------------------------------- application messages
+  function onSelect(d) {
+    var detail = {node_id: str(d.node_id), branch: str(d.branch), case: str(d['case']), attempt: str(d.attempt),
+                  auto: d.auto === true, context: str(d.context)};
+    var L = window.__live;
+    if (L) {
+      if (detail.auto && L.auto) L.auto();
+      else if (detail.attempt && L.pin) L.pin(detail.attempt);
+      else if (detail['case'] && L.hold) L.hold(detail['case']);
+    }
+    emit('os-optics:select', detail);
+  }
+  function onInsets(d) {
+    var root = document.documentElement, out = {};
+    var sides = ['top', 'right', 'bottom', 'left'];
+    for (var i = 0; i < sides.length; i++) {
+      var v = d[sides[i]];
+      if (v === undefined) v = 0;
+      if (typeof v !== 'number' || !isFinite(v) || v < 0 || v > 10000) return;
+      out[sides[i]] = v;
+    }
+    for (var j = 0; j < sides.length; j++) root.style.setProperty('--os-optics-inset-' + sides[j], out[sides[j]] + 'px');
+    emit('os-optics:insets', out);
+  }
+  function onTheme(d) {
+    if (d.theme !== 'light' && d.theme !== 'dark') return;
+    document.documentElement.setAttribute('data-os-optics-theme', d.theme);
+    document.documentElement.style.colorScheme = d.theme;
+    emit('os-optics:theme', {theme: d.theme});
+  }
+
+  // ------------------------------------------------------------------------------------------- selection out
+  function currentSelection() {
+    var L = window.__live;
+    if (L && L.selector && L.show) {
+      return {page: 'live', auto: !!L.selector.auto, case: L.selector.featured || null,
+              attempt: L.show.attemptKey || null};
+    }
+    var m = /[?&]stream=([^&]*)/.exec(location.search), n = /[?&]node=([^&]*)/.exec(location.search);
+    return {page: pageKind(), stream: m ? decodeURIComponent(m[1]) : null, node_id: n ? decodeURIComponent(n[1]) : null};
+  }
+  function sendSelection(sel) {
+    var key = JSON.stringify(sel);
+    if (key === lastSelection) return;
+    lastSelection = key;
+    post('os-optics.selection', sel);
+  }
+  function pollSelection() { if (authed) { try { sendSelection(currentSelection()); } catch (e) { /* page starting */ } } }
+  // a page part (the design tree) reports its own selection with this event
+  window.addEventListener('os-optics:selection-changed', function (e) {
+    if (authed && e.detail && typeof e.detail === 'object') {
+      var sel = {page: pageKind()};
+      for (var k in e.detail) if (Object.prototype.hasOwnProperty.call(e.detail, k) && k !== 'type' && k !== 'v') sel[k] = e.detail[k];
+      sendSelection(sel);
+    }
+  });
+
+  // ------------------------------------------------------------------------------------------- dispatch
+  function handle(e) {
+    if (e.source !== window.parent || !approved(e.origin)) return;
+    var d = e.data;
+    if (!d || typeof d !== 'object' || typeof d.type !== 'string') return;
+    if (d.type === 'os-optics.auth.challenge') { onChallenge(e, d); return; }
+    if (!authed || e.origin !== parentOrigin || d.v !== V) return;
+    if (d.type === 'os-optics.select') onSelect(d);
+    else if (d.type === 'os-optics.insets') onInsets(d);
+    else if (d.type === 'os-optics.theme') onTheme(d);
+  }
+  window.addEventListener('message', function (e) {
+    if (cfg) handle(e);
+    else if (queue.length < MAX_QUEUE) queue.push(e);
+  });
+
+  function loadConfig() {
+    return fetch('/api/embed/config', {credentials: 'same-origin', cache: 'no-store', redirect: 'error'})
+      .then(function (r) { return r.ok ? r.json() : null; });
+  }
+  (function start(tries) {
+    loadConfig().then(function (c) {
+      if (!c || c.v !== V || typeof c.instance_id !== 'string' || !Array.isArray(c.parent_origins)) throw new Error();
+      cfg = c;
+      var pending = queue; queue = [];
+      pending.forEach(handle);
+    }).catch(function () { if (tries < 8) setTimeout(function () { start(tries + 1); }, 250 * (tries + 1)); });
+  })(0);
+
+  setInterval(pollSelection, SELECTION_POLL_MS);
+  // the server behind this page restarted (a new instance): the authentication belonged to the old one
+  setInterval(function () { if (authed) stillSameInstance(); }, CONFIG_POLL_MS);
+
+  window.__osOpticsEmbed = {
+    authenticated: function () { return authed; },
+    parentOrigin: function () { return parentOrigin; },
+    instanceId: function () { return cfg ? cfg.instance_id : null; }
+  };
+})();

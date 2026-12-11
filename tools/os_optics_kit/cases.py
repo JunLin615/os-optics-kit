@@ -296,7 +296,10 @@ def case_dir(name, root=None):
 
 
 def _skipped(relative):
-    return any(part in SKIPPED_NAMES for part in relative.parts) or relative.suffix in SKIPPED_SUFFIXES
+    parts = relative.parts
+    # .os-optics/run holds a running viewer's private endpoint descriptor: never part of a case or its bundle
+    runtime = any(parts[i:i + 2] == (".os-optics", "run") for i in range(len(parts) - 1))
+    return runtime or any(part in SKIPPED_NAMES for part in parts) or relative.suffix in SKIPPED_SUFFIXES
 
 
 def case_files(path):

@@ -267,5 +267,6 @@ os-optics-kit view designs/lens.json --live --tree          # 带设计树的指
 ## 与其他命令的分工
 
 - `os-optics-kit view`：面向日常设计迭代的**本地实时交互查看**（普通浏览器直开，零额外依赖）。
+- `os-optics-kit view --embed`：在 OS Optics 工作台的 iframe 中显示查看器，参见[在工作台中嵌入查看器](viewer-embedding.md)。
 - `os-optics view RUN --no-browser --snapshot DIR --views iso`：无需浏览器的静态系统视图导出。
 - `os-optics-kit render` / `os-optics-kit present`：演示级高清出图、图库和幻灯片材料包。
