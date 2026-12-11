@@ -46,17 +46,20 @@ DEFINITIONS = {
                  "offset from nominal a sample can take (a for uniform(-a, a), k sigma for a normal truncated at "
                  "+-k sigma)",
     "sensitivity": "the sensitivity study's primary derivative of the target with respect to the parameter at "
-                   "nominal, in the target unit per the sensitivity parameter's unit; never estimated here",
+                   "nominal, in the target unit per the sensitivity parameter's unit; never estimated here, and not "
+                   "used when it differences non-exact target values (a study run with value_use reported)",
     "contribution": "|sensitivity x tolerance| (tolerance converted to the sensitivity parameter's unit): the "
                     "first-order change of the target with the parameter at its tolerance, in the target unit",
     "rss_total": "sqrt(sum of contribution^2) over the parameters that have a contribution",
     "rss_share": "contribution^2 / sum of contribution^2: the parameter's fraction of the squared RSS total",
     "margin": "the distance from the target's nominal value to its nearest bound (bounds of the nominal sample), "
-              "in the target unit",
-    "margin_used": "rss_total / margin",
+              "in the target unit; only an EXACT nominal value (the kit's exact value contract on the nominal sample "
+              "record) gives a margin: a BOUNDED, QUANTITY_UNKNOWN, OUTSIDE_MODEL, UNDECIDED or NO_VALUE one gives "
+              "none, and nominal_value_kind says which",
+    "margin_used": "rss_total / margin; null without a margin",
     "inverse_tolerance": "sqrt(share) x margin / |sensitivity|, in the parameter's unit: the tolerance at which the "
                          "parameter alone uses the fraction share of the squared margin; share is 1/N for the N "
-                         "parameters with a contribution, or --share",
+                         "parameters with a contribution, or --share; null without a margin",
     "yield": "PASS samples / samples, from the tolerance study's counts (a sample passes when every selected target "
              "passes); compensated: the compensated outcome of a solved sample, the as-built outcome of any other",
     "wilson_95": "Wilson score interval of passes/n: (p + z^2/(2n) +- z sqrt(p(1 - p)/n + z^2/(4n^2))) / "
@@ -67,7 +70,11 @@ DEFINITIONS = {
 # --------------------------------------------------------------------------------------------- numbers
 
 def wilson(passes, n, z=Z95):
-    """``{"low", "high"}`` of the Wilson score interval (``DEFINITIONS``), or None for n = 0."""
+    """``{"low", "high"}`` of the Wilson score interval (``DEFINITIONS``), or None for n = 0; ``passes`` and ``n``
+    must be counts with ``0 <= passes <= n`` (ValueError otherwise)."""
+    if not (_count(passes) and _count(n) and passes <= n):
+        raise ValueError(f"wilson: passes and n must be integer counts with 0 <= passes <= n, got passes={passes!r}, "
+                         f"n={n!r}")
     if not n:
         return None
     p = passes / n
@@ -80,6 +87,11 @@ def wilson(passes, n, z=Z95):
 
 def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _count(value):
+    """Whether ``value`` is a sample count: a non-negative int, not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _unitless(unit):
@@ -163,12 +175,33 @@ def _tolerance_parameters(tolerance):
     return out
 
 
+def _fraction(block, where, path):
+    """Validate a ``{numerator, denominator}`` pair the yield reads: counts with numerator <= denominator."""
+    _require(isinstance(block, dict), f"summary.json {where} is not an object", path)
+    numerator, denominator = block.get("numerator"), block.get("denominator")
+    _require(_count(numerator) and _count(denominator) and numerator <= denominator,
+             f"summary.json {where} must have integer counts 0 <= numerator <= denominator, got numerator "
+             f"{numerator!r}, denominator {denominator!r}", path)
+
+
 def _counts(tolerance):
-    counts = tolerance["summary"].get("counts")
-    ok = isinstance(counts, dict) and all(
-        isinstance(counts.get(key), dict) and isinstance(counts[key].get("numerator"), int)
-        and isinstance(counts[key].get("denominator"), int) for key in ("pass_fraction", "pass_fraction_among_evaluable"))
-    _require(ok and isinstance(counts.get("by_outcome"), dict), "summary.json counts are malformed", tolerance["dir"])
+    """The tolerance study's ``counts``, validated: every count the yield and its Wilson interval read is a
+    non-negative int (not a bool), and every numerator lies in [0, denominator]; STUDY_INVALID otherwise."""
+    summary, path = tolerance["summary"], tolerance["dir"]
+    counts = summary.get("counts")
+    _require(isinstance(counts, dict) and isinstance(counts.get("by_outcome"), dict),
+             "summary.json counts are malformed", path)
+    for key in ("pass_fraction", "pass_fraction_among_evaluable"):
+        _fraction(counts.get(key), f"counts.{key}", path)
+    _require(all(_count(v) for v in counts["by_outcome"].values()),
+             "summary.json counts.by_outcome must map outcomes to integer counts >= 0", path)
+    compensation = summary.get("compensation")
+    if isinstance(compensation, dict):
+        passes = ((compensation.get("compensated_or_as_built") or {}).get("by_outcome") or {}).get("PASS")
+        requested = compensation.get("requested")
+        if passes is not None or requested is not None:
+            _fraction({"numerator": passes, "denominator": requested},
+                      "compensation (compensated_or_as_built.by_outcome.PASS of requested)", path)
     return counts
 
 
@@ -193,14 +226,45 @@ def _project(argument, tolerance):
                       "document_sha256": digest, "checked_against_study": expected is not None}
 
 
-def _nominal_bounds(tolerance):
-    """``{target id: {minimum, maximum}}`` of the nominal sample record, or None when it is missing."""
+def _nominal_rows(tolerance):
+    """``{target id: target row}`` of the nominal sample record (the original record of the nominal run), or None
+    when it is missing."""
     path = tolerance["dir"] / "samples" / NOMINAL_SAMPLE / "sample.json"
     if not path.is_file():
         return None
     record, _ = _read_json(path, "STUDY_INVALID", "nominal sample record")
-    return {t["id"]: wc.target_bounds(t) for t in (record or {}).get("targets") or []
-            if isinstance(t, dict) and isinstance(t.get("id"), str)}
+    _require(isinstance(record, dict) and isinstance(record.get("targets") or [], list),
+             f"samples/{NOMINAL_SAMPLE}/sample.json is not a sample record with a targets list", tolerance["dir"])
+    return {t["id"]: t for t in record.get("targets") or [] if isinstance(t, dict) and isinstance(t.get("id"), str)}
+
+
+def _nominal_value(sample_row, summary_row, record_missing):
+    """``{value, kind, codes, source, reason}``: the target's nominal value and its kind under the kit's ``exact``
+    value contract (``workflow_common.target_value_use``).
+
+    The nominal sample record is the original; summary.json's nominal row is a copy without the applicability codes,
+    read only when the record is missing (and then no margin is stated: the bounds are in the record). When both
+    exist, a non-EXACT kind in either wins, and EXACT values that differ give no margin."""
+    if record_missing or sample_row is None:
+        use = wc.target_value_use(summary_row) if summary_row is not None else None
+        reason = ("the study's nominal sample record (samples/s0000/sample.json) is missing" if record_missing else
+                  "the nominal sample record has no row for this target")
+        return {"value": summary_row.get("value") if summary_row is not None else None,
+                "kind": use["kind"] if use else "NO_VALUE", "codes": use["codes"] if use else [],
+                "source": "summary.json nominal row" if summary_row is not None else None, "reason": reason}
+    use = wc.target_value_use(sample_row)
+    out = {"value": sample_row.get("value"), "kind": use["kind"], "codes": use["codes"],
+           "source": "nominal sample record", "reason": None}
+    if summary_row is None:
+        return out
+    other = wc.target_value_use(summary_row)
+    if out["kind"] == "EXACT" and other["kind"] != "EXACT":
+        out.update(kind=other["kind"], codes=sorted({*out["codes"], *other["codes"]}),
+                   source="summary.json nominal row (the nominal sample record gives EXACT)")
+    elif out["kind"] == "EXACT" and summary_row.get("value") != sample_row.get("value"):
+        out["reason"] = (f"the nominal sample record (value {sample_row.get('value')!r}) and summary.json (value "
+                         f"{summary_row.get('value')!r}) disagree on the nominal value")
+    return out
 
 
 # --------------------------------------------------------------------------------------------- report parts
@@ -271,16 +335,38 @@ def _sensitivity_parameter(name, tolerance_row, sensitivity, project, log):
     return factor, None
 
 
+#: The target values a finite-difference method reads (sensitivity_analysis.finite_difference).
+METHOD_SIDES = {"central": ("nominal", "minus", "plus"), "forward": ("nominal", "plus"),
+                "backward": ("nominal", "minus")}
+
+
+def _derivative_not_exact(pair, value_use):
+    """None when the pair's primary derivative reads EXACT target values only, else the reason: a sensitivity study
+    under ``value_use: reported`` may difference BOUNDED or other non-exact values (its estimates' ``value_kinds``)."""
+    if value_use == "exact":
+        return None
+    primary = next((e for e in pair.get("estimates") or [] if isinstance(e, dict)
+                    and e.get("step") == pair.get("primary_step") and e.get("method") == pair.get("method")), None)
+    kinds = (primary or {}).get("value_kinds")
+    sides = METHOD_SIDES.get(pair.get("method"))
+    if not isinstance(kinds, dict) or sides is None:
+        return (f"the sensitivity study used value_use {value_use!r} and does not record the value kinds of this "
+                "derivative: it is not known to read exact values only")
+    other = [f"{side} {kinds.get(side)}" for side in sides if kinds.get(side) != "EXACT"]
+    if not other:
+        return None
+    return (f"the sensitivity study used value_use {value_use!r} and this derivative reads non-exact target values "
+            f"({', '.join(other)})")
+
+
 def _budgets(parameters, tolerance, sensitivity, project, share, log):
     """One budget per selected target of the tolerance study (``DEFINITIONS``)."""
     summary = tolerance["summary"]
-    nominal_values = {t.get("id"): t.get("value") for t in (summary.get("nominal") or {}).get("targets") or []
-                      if isinstance(t, dict)}
-    nominal_units = {t.get("id"): t.get("unit") for t in (summary.get("nominal") or {}).get("targets") or []
-                     if isinstance(t, dict)}
-    units = {t: ((summary.get("target_distributions") or {}).get(t) or {}).get("unit", nominal_units.get(t))
+    summary_rows = {t.get("id"): t for t in (summary.get("nominal") or {}).get("targets") or [] if isinstance(t, dict)}
+    units = {t: ((summary.get("target_distributions") or {}).get(t) or {}).get("unit", (summary_rows.get(t) or {})
+                                                                                .get("unit"))
              for t in summary["selected_targets"]}
-    bounds = _nominal_bounds(tolerance)
+    sample_rows = _nominal_rows(tolerance)
     study_reason = None
     if sensitivity is None:
         study_reason = "no sensitivity study was given (--sensitivity): sensitivities are not estimated here"
@@ -300,6 +386,7 @@ def _budgets(parameters, tolerance, sensitivity, project, share, log):
     pairs = {} if sensitivity is None else {
         (p.get("parameter"), p.get("target")): p for p in sensitivity["summary"].get("sensitivities") or []
         if isinstance(p, dict)}
+    value_use = None if sensitivity is None else sensitivity["summary"].get("value_use", "exact")
     budgets = []
     for target in summary["selected_targets"]:
         target_reason = study_reason
@@ -320,6 +407,11 @@ def _budgets(parameters, tolerance, sensitivity, project, share, log):
                 log.add("SENSITIVITY_UNAVAILABLE", "DEGRADED", f"parameter:{name}", f"target:{target}",
                         entry["reason"])
             if entry["reason"] is None:
+                entry["reason"] = _derivative_not_exact(pair, value_use)
+                if entry["reason"] is not None:
+                    log.add("SENSITIVITY_NOT_EXACT", "DEGRADED", f"parameter:{name}", f"target:{target}",
+                            f"{entry['reason']}: no contribution")
+            if entry["reason"] is None:
                 factor = factors[name]
                 entry.update(sensitivity=float(pair["derivative"]), sensitivity_unit=pair.get("derivative_unit"),
                              flags=list(pair.get("flags") or []),
@@ -331,32 +423,37 @@ def _budgets(parameters, tolerance, sensitivity, project, share, log):
                             f"the derivative is flagged {', '.join(flagged)}: its first-order contribution is "
                             "approximate")
             rows.append(entry)
-        budgets.append(_finish_budget(target, units.get(target), rows, target_reason, nominal_values.get(target),
-                                      None if bounds is None else bounds.get(target, {}), bounds is None, share, log))
+        sample_row = None if sample_rows is None else sample_rows.get(target)
+        nominal = _nominal_value(sample_row, summary_rows.get(target), sample_rows is None)
+        budgets.append(_finish_budget(target, units.get(target), rows, target_reason, nominal,
+                                      None if sample_row is None else wc.target_bounds(sample_row), share, log))
     return budgets
 
 
-def _margin(nominal, bounds, record_missing):
-    """``(margin, nominal, bounds, reason)`` of a target (``DEFINITIONS``)."""
-    if record_missing:
-        return None, nominal, None, "the study's nominal sample record (samples/s0000/sample.json) is missing"
-    limits = {k: bounds.get(k) for k in ("minimum", "maximum")} if bounds else {"minimum": None, "maximum": None}
-    if not _number(nominal):
-        return None, None, limits, "the nominal value of the target is not an exact number"
+def _margin(nominal, bounds):
+    """``(margin, bounds, reason)`` of a target (``DEFINITIONS``): only an EXACT nominal value has a margin."""
+    limits = None if bounds is None else {k: bounds.get(k) for k in ("minimum", "maximum")}
+    if nominal["reason"] is not None:
+        return None, limits, nominal["reason"]
+    if nominal["kind"] != "EXACT":
+        codes = f" ({', '.join(nominal['codes'])})" if nominal["codes"] else ""
+        return None, limits, (f"the target's nominal value is {nominal['kind']}{codes}, not EXACT: only an exact "
+                              "nominal value gives a margin")
+    nominal = nominal["value"]
     gaps = []
     if _number(limits["minimum"]):
         gaps.append(nominal - limits["minimum"])
     if _number(limits["maximum"]):
         gaps.append(limits["maximum"] - nominal)
     if not gaps:
-        return None, nominal, limits, "the target has no bounds"
+        return None, limits, "the target has no bounds"
     margin = min(gaps)
     if not margin > 0:
-        return None, nominal, limits, "the nominal value is not inside the target's bounds"
-    return margin, nominal, limits, None
+        return None, limits, "the nominal value is not inside the target's bounds"
+    return margin, limits, None
 
 
-def _finish_budget(target, unit, rows, reason, nominal, bounds, record_missing, share, log):
+def _finish_budget(target, unit, rows, reason, nominal, bounds, share, log):
     with_contribution = [r for r in rows if r["contribution"] is not None]
     squares = [r["contribution"] * r["contribution"] for r in with_contribution]
     total_squares = math.fsum(squares)
@@ -367,11 +464,12 @@ def _finish_budget(target, unit, rows, reason, nominal, bounds, record_missing, 
             r["rss_share"] = square / total_squares
     elif with_contribution:
         shares_reason = "every contribution is zero"
-    margin, nominal, limits, margin_reason = _margin(nominal, bounds, record_missing)
+    margin, limits, margin_reason = _margin(nominal, bounds)
     used_share = share if share is not None else (1.0 / len(with_contribution) if with_contribution else None)
-    if margin is None and with_contribution:
-        log.add("MARGIN_UNAVAILABLE", "DEGRADED", f"target:{target}", "margin",
-                f"no inverse tolerance or margin use: {margin_reason}")
+    not_exact = nominal["reason"] is None and nominal["kind"] != "EXACT"
+    if margin is None and (with_contribution or not_exact):
+        log.add("NOMINAL_NOT_EXACT" if not_exact else "MARGIN_UNAVAILABLE", "DEGRADED", f"target:{target}", "margin",
+                f"no margin, margin use or inverse tolerance: {margin_reason}")
     for r in rows:
         factor = r.pop("_factor", None)
         if r["contribution"] is None:
@@ -389,7 +487,9 @@ def _finish_budget(target, unit, rows, reason, nominal, bounds, record_missing, 
                                                          "no parameter has a contribution"),
             "complete": bool(rows) and len(with_contribution) == len(rows), "rss_total": rss,
             "rss_share_reason": shares_reason,
-            "margin": {"value": margin, "nominal": nominal, "bounds": limits, "reason": margin_reason},
+            "margin": {"value": margin, "nominal": nominal["value"] if _number(nominal["value"]) else None,
+                       "nominal_value_kind": nominal["kind"], "nominal_source": nominal["source"], "bounds": limits,
+                       "reason": margin_reason},
             "margin_used": None if margin is None or rss is None else rss / margin,
             "inverse_share": used_share if with_contribution else None,
             "inverse_share_source": None if not with_contribution else ("--share" if share is not None
@@ -427,9 +527,11 @@ def _yields(tolerance, log):
     else:
         fallback = (compensation.get("compensated_or_as_built") or {}).get("by_outcome") or {}
         requested = compensation.get("requested")
-        if isinstance(fallback.get("PASS"), int) and isinstance(requested, int):
+        if _count(fallback.get("PASS")) and _count(requested):  # validated by _counts when present
             out["compensated"] = block(fallback["PASS"], requested, "compensated outcome of a solved sample, as-built "
                                        "outcome of any other; PASS / all requested samples")
+        else:
+            out["compensated_reason"] = "the study's compensation block has no compensated PASS count of requested"
         not_evaluated = (compensation.get("states") or {}).get("NOT_EVALUATED") or 0
         failed = (compensation.get("states") or {}).get("FAILED") or 0
         if not_evaluated or failed:
@@ -573,7 +675,7 @@ def markdown(report):
         else:
             lines.append(f"RSS total: {_fmt(budget['rss_total'])}{suffix}"
                          + ("" if budget["complete"] else " (not every parameter has a contribution)")
-                         + f". Margin: {_fmt(margin['value'])}{suffix}"
+                         + f". Margin: {_fmt(margin['value'])}{'' if margin['value'] is None else suffix}"
                          + (f" ({margin['reason']})" if margin["reason"] else
                             f" (nominal {_fmt(margin['nominal'])}, bounds {_fmt(margin['bounds']['minimum'])} to "
                             f"{_fmt(margin['bounds']['maximum'])})")
@@ -691,6 +793,7 @@ def export_tolerance_report(args):
     keep = tuple(p for p in (args.project, tolerance_dir, sensitivity_dir) if p is not None)
     wc.check_output(out_dir, args.overwrite, PRODUCED, keep=keep)
     tolerance = _study(tolerance_dir, TOLERANCE_KIND, "--tolerance")
+    _counts(tolerance)  # the yield's counts are input: invalid ones exit 4 before anything is written
     sensitivity = None if sensitivity_dir is None else _study(sensitivity_dir, SENSITIVITY_KIND, "--sensitivity")
     project, project_input = _project(args.project, tolerance)
     report, entries = build_report(tolerance, sensitivity, project, project_input, args.share)

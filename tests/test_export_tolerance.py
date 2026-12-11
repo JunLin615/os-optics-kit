@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import unittest
 
-from os_optics_kit import _version, cli, workflow_common as wc
+from os_optics_kit import _version, cli, export_tolerance, workflow_common as wc
 from tests.test_cli import run_blocked
 from tests.workflow_fixtures import TempDir, invoke, requires_engine
 
@@ -80,7 +80,8 @@ def write_study(root, *, project=PROJECT):
     nominal.mkdir(parents=True)
     sens.mkdir(parents=True)
     wc.write_json(nominal / "project.json", project)
-    wc.write_json(nominal / "sample.json", {"targets": [{"id": "spot", "value": 0.02, "unit": "mm",
+    wc.write_json(nominal / "sample.json", {"targets": [{"id": "spot", "value": 0.02, "unit": "mm", "status": "PASS",
+                                                         "assessment": "MET", "quantity_state": "EXACT",
                                                          "bounds": {"maximum": 0.05}}]})
     spec = [{"name": "R2", "unit": "mm", "nominal": -50, "ops": R2_OPS},
             {"name": "L1_decentre_x", "unit": "um", "nominal": 0, "ops": DECENTRE_OPS},
@@ -197,6 +198,121 @@ class SmallStudyTests(unittest.TestCase):
         # share 0.36 of the margin 0.03 at |S| = 0.3: 0.6 * 0.03 / 0.3 = 0.06 mm
         self.assertEqual(code, 0)
         self.assertAlmostEqual(rows["R2"]["inverse_tolerance"], 0.06, places=12)
+
+    def nominal_target(self, change, *, summary=None):
+        """Edit the nominal ``spot`` row of samples/s0000/sample.json (and of summary.json with ``summary``)."""
+        edit_json(self.tol / "samples" / "s0000" / "sample.json", lambda r: change(r["targets"][0]))
+        if summary is not None:
+            edit_json(self.tol / "summary.json", lambda s: summary(s["nominal"]["targets"][0]))
+
+    def check_no_margin(self, kind, *, sensitivity=True):
+        """The budget states no margin, margin use or inverse tolerance and names ``kind``; contributions stay."""
+        code, reply, err = self.export(sensitivity=sensitivity)
+        self.assertEqual((code, err, reply["status"], reply["export_status"]), (0, "", "EXPORTED", "DEGRADED"))
+        budget = report(self.out)["budgets"][0]
+        margin = budget["margin"]
+        self.assertEqual((margin["value"], margin["nominal_value_kind"], budget["margin_used"]), (None, kind, None))
+        self.assertIn(f"nominal value is {kind}", margin["reason"])
+        self.assertEqual(margin["bounds"], {"minimum": None, "maximum": 0.05})
+        for row in budget["rows"]:
+            self.assertIsNone(row["inverse_tolerance"], row["parameter"])
+            if row["contribution"] is not None:
+                self.assertEqual(row["inverse_tolerance_reason"], margin["reason"])
+        logged = [(e["code"], e["status"], e["where"], e["field"]) for e in entries(self.out)
+                  if e["code"] in ("NOMINAL_NOT_EXACT", "MARGIN_UNAVAILABLE")]
+        self.assertEqual(logged, [("NOMINAL_NOT_EXACT", "DEGRADED", "target:spot", "margin")])
+        if sensitivity:
+            self.assertIn(f"Margin: n/a (the target's nominal value is {kind}",
+                          (self.out / "tolerance-report.md").read_text(encoding="utf-8"))
+        return budget
+
+    def test_a_bounded_nominal_value_gives_no_margin_or_inverse_tolerance(self):
+        def bounded(row):
+            row.update(quantity_state="BOUNDED", status="PASS", assessment="MET")
+
+        self.nominal_target(bounded, summary=bounded)  # the reproduction of the review: value 0.02, maximum 0.05
+        budget = self.check_no_margin("BOUNDED")
+        self.assertEqual(budget["margin"]["nominal_source"], "nominal sample record")
+        # the contributions do not read the nominal value: |0.3 x 0.1| and |-1 x 40 um x 1e-3 mm/um|
+        rows = {r["parameter"]: r for r in budget["rows"]}
+        self.assertAlmostEqual(rows["R2"]["contribution"], 0.03, places=15)
+        self.assertAlmostEqual(rows["L1_decentre_x"]["contribution"], 0.04, places=15)
+        self.assertAlmostEqual(budget["rss_total"], 0.05, places=15)
+
+    def test_every_non_exact_nominal_kind_gives_no_margin(self):
+        cases = {
+            "QUANTITY_UNKNOWN": lambda row: row.update(quantity_state="UNKNOWN"),
+            "OUTSIDE_MODEL": lambda row: row.update(applicability_issue_codes=["GAUSSIAN_PARAXIAL_LIMIT"]),
+            "UNDECIDED": lambda row: row.update(status="NOT_EVALUATED", assessment="INDETERMINATE"),
+            "NO_VALUE": lambda row: row.update(value=None),
+        }
+        for index, (kind, change) in enumerate(cases.items()):
+            with self.subTest(kind=kind):
+                self.tol, self.sens = write_study(self.temp / f"kind{index}")
+                self.out = self.temp / f"kind{index}" / "out"
+                self.nominal_target(change)
+                budget = self.check_no_margin(kind)
+                if kind == "OUTSIDE_MODEL":
+                    self.assertIn("GAUSSIAN_PARAXIAL_LIMIT", budget["margin"]["reason"])
+                if kind == "NO_VALUE":
+                    self.assertIsNone(budget["margin"]["nominal"])
+
+    def test_a_non_exact_nominal_is_logged_without_a_sensitivity_study(self):
+        self.nominal_target(lambda row: row.update(quantity_state="BOUNDED"))
+        budget = self.check_no_margin("BOUNDED", sensitivity=False)
+        self.assertFalse(budget["available"])
+
+    def test_the_summary_row_cannot_make_a_non_exact_record_exact_nor_the_reverse(self):
+        # summary.json BOUNDED, record EXACT: the conservative kind wins and its source is named
+        edit_json(self.tol / "summary.json",
+                  lambda s: s["nominal"]["targets"][0].update(quantity_state="BOUNDED"))
+        budget = self.check_no_margin("BOUNDED")
+        self.assertIn("summary.json", budget["margin"]["nominal_source"])
+        # record BOUNDED, summary.json EXACT
+        self.tol, self.sens = write_study(self.temp / "reverse")
+        self.out = self.temp / "reverse" / "out"
+        self.nominal_target(lambda row: row.update(quantity_state="BOUNDED"))
+        self.assertEqual(self.check_no_margin("BOUNDED")["margin"]["nominal_source"], "nominal sample record")
+        # both EXACT but different numbers: no margin, and the disagreement is the reason
+        self.tol, self.sens = write_study(self.temp / "differ")
+        self.out = self.temp / "differ" / "out"
+        edit_json(self.tol / "summary.json", lambda s: s["nominal"]["targets"][0].update(value=0.025))
+        code, *_ = self.export()
+        budget = report(self.out)["budgets"][0]
+        self.assertEqual((code, budget["margin"]["value"], budget["margin_used"]), (0, None, None))
+        self.assertIn("disagree on the nominal value", budget["margin"]["reason"])
+        self.assertIn("MARGIN_UNAVAILABLE", {e["code"] for e in entries(self.out)})
+
+    def test_without_the_nominal_record_no_margin_is_stated(self):
+        (self.tol / "samples" / "s0000" / "sample.json").unlink()
+        code, *_ = self.export()
+        budget = report(self.out)["budgets"][0]
+        self.assertEqual(code, 0)
+        self.assertEqual((budget["margin"]["value"], budget["margin_used"], budget["margin"]["nominal_value_kind"],
+                          budget["margin"]["nominal_source"]), (None, None, "EXACT", "summary.json nominal row"))
+        self.assertIn("sample.json) is missing", budget["margin"]["reason"])
+        self.assertIn("MARGIN_UNAVAILABLE", {e["code"] for e in entries(self.out)})
+
+    def test_a_derivative_of_non_exact_values_has_no_contribution(self):
+        def reported(summary):
+            summary["value_use"] = "reported"
+            for pair in summary["sensitivities"]:
+                kinds = {"nominal": "EXACT", "minus": "EXACT", "plus": "EXACT"}
+                if pair["parameter"] == "R2":
+                    kinds["minus"] = "BOUNDED"
+                pair.update(primary_step=0.01, method="central",
+                            estimates=[{"step": 0.01, "method": "central", "value_kinds": kinds}])
+
+        edit_json(self.sens / "summary.json", reported)
+        code, reply, _ = self.export()
+        self.assertEqual((code, reply["export_status"]), (0, "DEGRADED"))
+        budget = report(self.out)["budgets"][0]
+        rows = {r["parameter"]: r for r in budget["rows"]}
+        self.assertIsNone(rows["R2"]["contribution"])
+        self.assertIn("minus BOUNDED", rows["R2"]["reason"])
+        self.assertAlmostEqual(rows["L1_decentre_x"]["contribution"], 0.04, places=15)
+        self.assertAlmostEqual(budget["rss_total"], 0.04, places=15)
+        self.assertIn(("SENSITIVITY_NOT_EXACT", "parameter:R2"), {(e["code"], e["where"]) for e in entries(self.out)})
 
     def test_the_yield_and_its_wilson_interval_match_the_closed_form(self):
         self.export()
@@ -323,6 +439,10 @@ class SmallStudyTests(unittest.TestCase):
         self.assertEqual((code, reply["refused"]["shown"][0]["code"], reply["yield"]), (1, "ZERO_TOLERANCE_STUDY", None))
 
     def test_invalid_input_exits_4_and_writes_nothing(self):
+        def counts(key, numerator, denominator):
+            return lambda tol: edit_json(tol / "summary.json", lambda s: s["counts"][key].update(
+                numerator=numerator, denominator=denominator))
+
         def spec_binds(index, binds):
             return lambda tol: edit_json(tol / "study.json",
                                          lambda s: s["spec"]["parameters"][index].update(binds=binds))
@@ -337,6 +457,19 @@ class SmallStudyTests(unittest.TestCase):
             ("BINDS_INVALID", spec_binds(2, {"element": "L9", "field": "axial"})),
             ("PROJECT_MISMATCH", lambda tol: edit_json(tol / "samples" / "s0000" / "project.json",
                                                        lambda p: p["components"].pop())),
+            ("STUDY_INVALID", counts("pass_fraction", 12, 10)),  # numerator > denominator
+            ("STUDY_INVALID", counts("pass_fraction", True, 10)),  # a bool is not a count
+            ("STUDY_INVALID", counts("pass_fraction", 8, False)),
+            ("STUDY_INVALID", counts("pass_fraction", -1, 10)),  # negative counts
+            ("STUDY_INVALID", counts("pass_fraction", -3, -1)),
+            ("STUDY_INVALID", counts("pass_fraction", 8.0, 10)),
+            ("STUDY_INVALID", counts("pass_fraction_among_evaluable", 10, 9)),
+            ("STUDY_INVALID", lambda tol: edit_json(tol / "summary.json",
+                                                    lambda s: s["compensation"].update(requested=8))),
+            ("STUDY_INVALID", lambda tol: edit_json(tol / "summary.json",
+                                                    lambda s: s["counts"]["by_outcome"].update(FAIL=-1))),
+            ("STUDY_INVALID", lambda tol: edit_json(tol / "samples" / "s0000" / "sample.json",
+                                                    lambda r: r.update(targets={"spot": 0.02}))),
         ]
         for index, (expected, damage) in enumerate(cases):
             with self.subTest(case=index, code=expected):
@@ -350,6 +483,12 @@ class SmallStudyTests(unittest.TestCase):
                 self.assertEqual((code, reply), (4, None))
                 self.assertEqual(json.loads(err)["error"]["code"], expected)
                 self.assertFalse(self.out.exists())
+
+    def test_wilson_refuses_what_is_not_a_count(self):
+        self.assertIsNone(export_tolerance.wilson(0, 0))
+        for passes, n in ((12, 10), (True, 10), (1, True), (-1, 3), (1, -3), (0.5, 2)):
+            with self.subTest(passes=passes, n=n), self.assertRaisesRegex(ValueError, "0 <= passes <= n"):
+                export_tolerance.wilson(passes, n)
 
     def test_the_sensitivity_dir_must_be_a_sensitivity_study(self):
         code, _, err = invoke(cli.main, ["export", "tolerance-report", "--tolerance", str(self.tol), "--sensitivity",
@@ -402,6 +541,17 @@ class SmallStudyTests(unittest.TestCase):
                            str(self.sens), "--out", str(self.out))
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout)["status"], "EXPORTED")
+        self.nominal_target(lambda row: row.update(quantity_state="BOUNDED"))
+        done = run_blocked(["os_optics"], "export", "tolerance-report", "--tolerance", str(self.tol), "--sensitivity",
+                           str(self.sens), "--out", str(self.out), "--overwrite")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("NOMINAL_NOT_EXACT", json.loads(done.stdout)["degraded"])
+        self.assertIsNone(report(self.out)["budgets"][0]["margin_used"])
+        edit_json(self.tol / "summary.json", lambda s: s["counts"]["pass_fraction"].update(numerator=12))
+        out = self.temp / "blocked-invalid"
+        done = run_blocked(["os_optics"], "export", "tolerance-report", "--tolerance", str(self.tol), "--out", str(out))
+        self.assertEqual((done.returncode, json.loads(done.stderr)["error"]["code"]), (4, "STUDY_INVALID"))
+        self.assertFalse(out.exists())
 
 
 # --------------------------------------------------------------------------------------------- Engine fixtures
@@ -432,6 +582,8 @@ class EngineFixtureTests(unittest.TestCase):
 
     def check_budgets(self, tol, sens, document):
         for budget in document["budgets"]:
+            if budget["margin"]["value"] is not None:  # only an exact nominal value gives a margin
+                self.assertEqual(budget["margin"]["nominal_value_kind"], "EXACT", budget["target"])
             if not budget["available"]:
                 continue
             expected = _expected_budget(tol, sens, budget["target"])

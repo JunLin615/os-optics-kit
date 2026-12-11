@@ -15,8 +15,9 @@ that are not in a release yet come first, under "Unreleased".
   inverse tolerance. It also gives the Monte Carlo yield with a Wilson 95 % interval, as built and compensated, and
   the compensators. Every parameter is bound to an element, surface and field, or listed `PARAM_UNBOUND`. What the
   study did not simulate is listed as `TOLERANCE_NOT_SIMULATED`: surface form, homogeneity, index and Abbe grades,
-  and unperturbed element fields. Exit 1 when an entry is `REFUSED` (the files are still written), 4 for invalid
-  input.
+  and unperturbed element fields. Only an exact nominal target value gives a margin and inverse tolerance; another
+  kind is named (`nominal_value_kind`, `NOMINAL_NOT_EXACT`). Exit 1 when an entry is `REFUSED` (the files are still
+  written), 4 for invalid input, including yield counts outside 0 <= numerator <= denominator.
 - `tolerance` and `sensitivity` parameters (and compensators) take an optional
   `"binds": {"element", "surface", "field"}`. It is validated (`SPEC_INVALID`) and carried into `study.json` and the
   parameters of `summary.json`; a spec without it writes the same outputs as before.

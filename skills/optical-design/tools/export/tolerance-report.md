@@ -29,8 +29,12 @@ Anything else is `PARAM_UNBOUND`, with the reason.
 - tolerance `T` = max(|low|, |high|) of the distribution's offset bounds;
 - sensitivity `S`: the sensitivity study's derivative, never estimated;
 - contribution `|S x T|`, RSS total, and share contribution² / sum of contribution²;
-- margin `B`: the distance from nominal to the nearest target bound;
+- margin `B`: the distance from nominal to the nearest target bound. Only an EXACT nominal value (the exact value
+  rule on `samples/s0000/sample.json`) has one; `nominal_value_kind` names any other kind;
 - inverse tolerance `sqrt(share) x B / |S|`, the tolerance that uses `share` of `B²` (default 1/N).
+
+Without a margin, RSS / margin and the inverse tolerances are null. A derivative of non-exact values (sensitivity
+`value_use: reported`) gives no contribution.
 
 Monte Carlo yield is PASS/n, as built and compensated, with a Wilson 95 % interval (z = 1.959963984540054). The
 compensators section gives each compensator's bounds and the offsets it took. A missing quantity is null, with its
@@ -43,8 +47,8 @@ reason.
 - `PARAM_BOUND` (EXACT);
 - `PARAM_UNBOUND`, `TOLERANCE_NOT_SIMULATED` (DEGRADED). The second covers surface form, homogeneity, and index or
   Abbe grade, plus every radius, vertex, decentre, tilt and axial position the study did not perturb;
-- `SENSITIVITY_UNAVAILABLE`, `SENSITIVITY_FLAGGED`, `SENSITIVITY_NOMINAL_DIFFERS`, `MARGIN_UNAVAILABLE`,
-  `YIELD_SAMPLES_NOT_EVALUABLE`, `COMPENSATION_INCOMPLETE` (DEGRADED);
+- `SENSITIVITY_UNAVAILABLE`, `SENSITIVITY_NOT_EXACT`, `SENSITIVITY_FLAGGED`, `SENSITIVITY_NOMINAL_DIFFERS`,
+  `NOMINAL_NOT_EXACT`, `MARGIN_UNAVAILABLE`, `YIELD_SAMPLES_NOT_EVALUABLE`, `COMPENSATION_INCOMPLETE` (DEGRADED);
 - `SENSITIVITY_STUDY_MISMATCH`, `SENSITIVITY_PARAMETER_DIFFERS`, `SENSITIVITY_UNIT_MISMATCH`,
   `ZERO_TOLERANCE_STUDY` (REFUSED).
 
@@ -52,5 +56,6 @@ reason.
 
 - 0 `EXPORTED`.
 - 1 `REFUSED`: the three files are still written, and the refused quantities are null.
-- 4: invalid input, and nothing is written. The codes are `STUDY_INVALID`, `BINDS_INVALID`, `PROJECT_MISMATCH` and
-  `OUTPUT_EXISTS`; an unaggregated study gives `STUDY_NOT_AGGREGATED`.
+- 4: invalid input, and nothing is written. The codes are `STUDY_INVALID` (also yield counts that are not integers
+  with 0 <= numerator <= denominator), `BINDS_INVALID`, `PROJECT_MISMATCH` and `OUTPUT_EXISTS`; an unaggregated
+  study gives `STUDY_NOT_AGGREGATED`.

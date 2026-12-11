@@ -156,9 +156,15 @@ schema as `export zmx`. For each target of the tolerance study the report gives:
   with the reason.
 - **Contribution** `|S × T|`, with the tolerance converted to the sensitivity parameter's unit.
 - **RSS total** `sqrt(Σ contribution²)`, and each parameter's **RSS share** `contribution² / Σ contribution²`.
-- **Margin** `B`: the distance from the target's nominal value to its nearest bound.
+- **Margin** `B`: the distance from the target's nominal value to its nearest bound. Only an exact nominal value
+  gives a margin. The kit's exact-value rule is applied to the nominal sample record. A `BOUNDED`,
+  `QUANTITY_UNKNOWN`, `OUTSIDE_MODEL`, `UNDECIDED` or `NO_VALUE` value gives no margin, RSS / margin or inverse
+  tolerance. `nominal_value_kind` names the kind and `NOMINAL_NOT_EXACT` logs it.
 - **Inverse tolerance** `sqrt(share) × B / |S|`: the tolerance at which the parameter alone uses that share of
   `B²`. The share defaults to 1/N for the N parameters that have a contribution; `--share` sets it.
+
+A sensitivity study run with `"value_use": "reported"` may difference non-exact values. Such a derivative gives no
+contribution (`SENSITIVITY_NOT_EXACT`).
 
 The yield is PASS samples / samples, as built and, with compensation, compensated. Each yield has a Wilson 95 %
 score interval, `(p + z²/2n ± z sqrt(p(1 − p)/n + z²/4n²)) / (1 + z²/n)` with z = 1.959963984540054.
@@ -176,7 +182,8 @@ two kinds of effect:
 
 A sensitivity study of another base Project, a parameter that perturbs something else under the same name, an
 incompatible unit, or a `--zero-tolerance` study gives a `REFUSED` entry and exit 1. The three files are still
-written, with the refused quantities null. Invalid input exits 4 and writes nothing. Details:
+written, with the refused quantities null. Invalid input exits 4 and writes nothing; that includes yield counts
+that are not integers with 0 ≤ numerator ≤ denominator (`STUDY_INVALID`). Details:
 `os-optics-kit skills show export tolerance-report.md`.
 
 ## Candidate designs and external search code
