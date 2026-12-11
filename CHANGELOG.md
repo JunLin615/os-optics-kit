@@ -42,15 +42,18 @@ that are not in a release yet come first, under "Unreleased".
   (`EMBED_HOST_INCOMPATIBLE`, `EMBED_BIND_FAILED`, `EMBED_ENDPOINT_UNPROTECTED`) before anything is published, and a
   failed start removes a descriptor whose viewer is dead. Responses send `frame-ancestors 'self'` plus the instance's
   approved parent origins and no `X-Frame-Options`: the default is only `dsh-app:`, a Web workbench passes its exact
-  origin with `--parent-origin` (`http://127.0.0.1:<port>`; an explicit `:*` port is accepted and broader), no other
+  origin with `--parent-origin` (`http://127.0.0.1:<port>`, ports in canonical decimal; an explicit `:*` port is
+  accepted but admits every loopback page of that host, another OS user's server included, and prints a JSON warning
+  on stderr), no other
   scheme source is accepted and IPv6-literal parents are refused, since Chromium rejects them; ordinary `view` keeps
   its frame policy. Once ready it atomically publishes an owner-only endpoint descriptor (`--endpoint-file`, default
-  `.os-optics/run/viewer.json` in the workspace of PATH, Git-ignored) with the URL, PID, public `instance_id`, Kit
-  version, workspace, tree root, channel, resolved input, embed state, start time and a separate 32-byte per-instance
+  `.os-optics/run/viewer.json` in the workspace of `--tree` when given, else of PATH, Git-ignored) with the URL, PID, public `instance_id`, Kit
+  version, workspace, served design tree (`tree_root`, null without `--tree`), channel, resolved input, embed state, start time and a separate 32-byte per-instance
   secret, and removes it on a clean stop. POSIX checks every ancestor directory and writes relative to the checked
-  directory; Windows reads the DACL back and refuses one that is not private to the user. `--ensure` reuses a running
-  viewer of the same workspace and input after an HMAC health check (redirects are never followed; the answer holds no
-  workspace path or pid), else starts one with a new identity. The page bridge (`embed-bridge.js`) answers
+  directory; Windows reads the DACL back and refuses one that is not private to the user. A group-writable ancestor is accepted only for its owner's
+  private, primary group. `--ensure` reuses a running viewer of the same workspace, design tree and input after an HMAC health check (redirects are never followed; the answer holds no
+  workspace path or pid), else starts one with a new identity; a start that replaces a live instance's descriptor names
+  it in the startup record's `embed.replaced` (`{pid, instance_id}`). The page bridge (`embed-bridge.js`) answers
   `os-optics.auth.challenge` from its parent window with an HMAC-SHA-256 proof computed by the server, so the secret
   never reaches the page, and accepts `os-optics.select`, `insets` and `theme` (and sends `ready` and `selection`,
   each after re-checking that the server is still the authenticated instance) only after that, to and from the

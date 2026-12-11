@@ -1,6 +1,7 @@
 """The endpoint descriptor of an embedded Viewer (``view --embed``): publish, read, verify, reuse and retract.
 
-The descriptor (default ``.os-optics/run/viewer.json`` in the workspace of PATH) is compact ASCII JSON::
+The descriptor (default ``.os-optics/run/viewer.json`` in the workspace: that of ``--tree`` when given, else that of
+PATH) is compact ASCII JSON::
 
     {"schema": "os-optics-kit.viewer-endpoint", "schema_version": 1,
      "url": "http://127.0.0.1:<port>/", "origin": "http://127.0.0.1:<port>", "host": "127.0.0.1", "port": <port>,
@@ -11,13 +12,14 @@ The descriptor (default ``.os-optics/run/viewer.json`` in the workspace of PATH)
      "secret": "<unpadded base64url of 32 random bytes>"}
 
 ``instance_id`` is public (correlation, cache invalidation); ``secret`` is the separate per-instance HMAC key of
-``embed_auth``. Every start draws both anew. ``input`` is the resolved, non-secret input spec ``--ensure`` compares.
+``embed_auth``. Every start draws both anew. ``input`` is the resolved, non-secret input spec ``--ensure`` compares;
+``tree_root`` is the design-tree workspace the Viewer serves (``--tree``), else null, and is compared too.
 
 Protection (fail closed, ``EMBED_ENDPOINT_UNPROTECTED``). POSIX: the descriptor's directory is owned by this user, not
 a symbolic link and mode 0700 (the default ``.os-optics/run`` is created or tightened so; another existing directory
 must already be private); every ancestor up to the file-system root is owned by this user or root and not writable by
 other users unless sticky (like ssh's StrictModes; as in Debian's, a group-writable ancestor is accepted when its group
-is its owner's private group), so nothing on the way can be replaced; the files are then created, renamed, locked and
+is its owner's private group, which must also be the owner's primary group), so nothing on the way can be replaced; the files are then created, renamed, locked and
 removed relative to an open descriptor of the checked directory (``dir_fd``), the descriptor and its temporary file
 0600 with ``O_EXCL`` and ``O_NOFOLLOW``. Windows: the default directory gets a protected ACL
 (``icacls`` from the system directory, by full path: inheritance removed, full control for this user's SID, read from
@@ -255,23 +257,22 @@ if sys.platform == "win32":
 
 def _is_private_group(st: os.stat_result) -> bool:
     """Whether the group of ``st`` is the private group of its owner (Debian's user private groups, the rule of its
-    OpenSSH StrictModes): the group bears the owner's name, names no supplementary member but the owner, is no other
-    user's primary group, and has the owner as a member (a group with no member at all is not taken as private).
-    Unknown owners or groups are not private."""
+    OpenSSH StrictModes): the group is the owner's primary group, bears the owner's name, names no supplementary
+    member but the owner, and is no other user's primary group. Unknown owners or groups are not private.
+
+    The primary-group test matters with directory services (SSSD, LDAP) that do not enumerate: ``getpwall`` and
+    ``gr_mem`` may then miss other users of the group, so a group that is not even the owner's primary group is never
+    taken as private on their word. A shared group that is also the owner's primary group cannot be detected there."""
     try:
         owner = pwd.getpwuid(st.st_uid)
         group = grp.getgrgid(st.st_gid)
     except KeyError:
         return False
+    if owner.pw_gid != st.st_gid or group.gr_gid != st.st_gid:
+        return False
     if group.gr_name != owner.pw_name or any(name != owner.pw_name for name in group.gr_mem):
         return False
-    members = bool(group.gr_mem)
-    for entry in pwd.getpwall():
-        if entry.pw_gid == group.gr_gid:
-            if entry.pw_uid != owner.pw_uid:
-                return False
-            members = True
-    return members
+    return all(entry.pw_uid == owner.pw_uid for entry in pwd.getpwall() if entry.pw_gid == group.gr_gid)
 
 
 def _check_ancestors(folder: Path) -> None:
@@ -584,15 +585,16 @@ def input_record(spec: Any, *, live: bool, evaluate: bool = False) -> dict:
 
 
 def reusable(descriptor: dict | None, *, workspace: str, parent_origins: tuple[str, ...],
-             channel: str | None, input_spec: dict | None = None) -> bool:
-    """May ``--ensure`` reuse the Viewer of ``descriptor``? The same workspace, Kit version, parent origins, channel
-    and input (PATH, ``--project``, ``--run``, ``--configuration``, ``--live``, ``--evaluate``), and a verified health
-    proof."""
+             channel: str | None, input_spec: dict | None = None, tree_root: str | None = None) -> bool:
+    """May ``--ensure`` reuse the Viewer of ``descriptor``? The same workspace, Kit version, parent origins, channel,
+    design tree (``tree_root``: a ``--tree`` start never reuses a tree-less Viewer, nor the reverse) and input (PATH,
+    ``--project``, ``--run``, ``--configuration``, ``--live``, ``--evaluate``), and a verified health proof."""
     if descriptor is None:
         return False
     embed = descriptor.get("embed")
     if descriptor.get("workspace") != workspace or descriptor.get("kit_version") != KIT_VERSION or \
-            descriptor.get("channel") != channel or not isinstance(embed, dict) or \
+            descriptor.get("channel") != channel or descriptor.get("tree_root") != tree_root or \
+            not isinstance(embed, dict) or \
             embed.get("parent_origins") != list(parent_origins) or descriptor.get("input") != input_spec:
         return False
     return probe(descriptor)
@@ -647,26 +649,30 @@ def workspace_of(path: Path) -> Path:
 # --------------------------------------------------------------------------------------------- the CLI launch
 
 class EmbeddedLaunch:
-    """``view --embed``: the options, the lock, the ``--ensure`` reuse check, the publication and the retraction."""
+    """``view --embed``: the options, the lock, the ``--ensure`` reuse check, the publication and the retraction.
+
+    Two steps: ``from_args`` checks the options before the input is resolved; ``resolve`` then fixes the workspace,
+    and so the default descriptor location, from the resolved design-tree workspace (``--tree``) when there is one,
+    else from PATH, so the descriptor always sits in, and names, the tree the Viewer serves."""
 
     host = EMBED_HOST
 
-    def __init__(self, *, workspace: Path, endpoint_file: Path, managed: bool, parent_origins: tuple[str, ...],
-                 tree_root: Path | None) -> None:
-        self.workspace = workspace
-        self.endpoint_file = endpoint_file
-        self.managed = managed
+    def __init__(self, *, endpoint_file: Path | None, parent_origins: tuple[str, ...]) -> None:
         self.parent_origins = parent_origins
-        self.tree_root = tree_root
+        self._endpoint_arg = endpoint_file  # --endpoint-file, absolute (not resolved), else None
+        self.workspace: Path | None = None
+        self.endpoint_file: Path | None = None
+        self.managed = False
+        self.tree_root: Path | None = None
         self.channel: str | None = None
         self.input_spec: dict | None = None
         self.config: EmbedConfig | None = None
         self.published = False
+        self.replaced: dict | None = None
 
     @classmethod
     def from_args(cls, args: Any) -> "EmbeddedLaunch | None":
         """The launch of parsed ``view`` arguments; None without ``--embed``. Engine-free checks only."""
-        from ..tree.store import STORE_DIR
         from .embed import parent_origins
 
         if not args.embed:
@@ -682,21 +688,40 @@ class EmbeddedLaunch:
         if args.once:
             raise SnapshotError("USAGE", "--embed serves a viewer and cannot be combined with --once")
         origins = parent_origins(args.parent_origin)
-        tree = getattr(args, "tree", None)  # the design-tree source's --tree DIR, when this kit has it
-        # the workspace follows PATH (or the design-tree source's --tree DIR), never the current directory
-        # a bare --tree ("") means the default workspace, the one PATH lives in
-        workspace = (Path(tree) if isinstance(tree, (str, os.PathLike)) and str(tree) else workspace_of(args.path)).resolve()
-        default = default_endpoint_file(workspace)
         # absolute, not resolved: a symbolic link on the way is checked, never followed silently
-        endpoint = Path(os.path.abspath(args.endpoint_file)) if args.endpoint_file is not None else default
-        tree_root = workspace if (workspace / STORE_DIR / "VERSION").is_file() else None
-        return cls(workspace=workspace, endpoint_file=endpoint, managed=endpoint == default, parent_origins=origins,
-                   tree_root=tree_root)
+        endpoint = Path(os.path.abspath(args.endpoint_file)) if args.endpoint_file is not None else None
+        return cls(endpoint_file=endpoint, parent_origins=origins)
+
+    def resolve(self, path: Path, tree_workspace: Path | None) -> None:
+        """Fix the workspace: the resolved design-tree workspace of ``--tree`` (``tree_workspace``, recorded as
+        ``tree_root``) when given, else the workspace of PATH (``workspace_of``; ``tree_root`` null). The default
+        descriptor is ``.os-optics/run/viewer.json`` in it."""
+        if tree_workspace is not None:
+            self.workspace = Path(tree_workspace).resolve()
+            self.tree_root = self.workspace
+        else:
+            self.workspace = workspace_of(path).resolve()
+            self.tree_root = None
+        default = default_endpoint_file(self.workspace)
+        self.endpoint_file = self._endpoint_arg if self._endpoint_arg is not None else default
+        self.managed = self.endpoint_file == default
+
+    def wildcard_warning(self) -> dict | None:
+        """The warning a ``:*`` parent origin deserves (it admits every local page on that host, whatever its port,
+        including another OS user's server), else None."""
+        wild = [origin for origin in self.parent_origins if origin.endswith(":*")]
+        if not wild:
+            return None
+        return {"code": "EMBED_PARENT_ORIGIN_WILDCARD", "parent_origins": wild,
+                "message": f"--parent-origin {', '.join(wild)} admits every page served on that host at any port, "
+                           "including another OS user's local server; prefer the workbench's exact origin"}
 
     @contextlib.contextmanager
     def locked(self, *, channel: Path | None, input_spec: dict | None = None) -> Iterator[None]:
         """Protect the descriptor's directory (fail closed), draw this start's identity and hold the start lock. A
         start that fails before it publishes retracts, still under the lock, a descriptor whose Viewer is dead."""
+        if self.workspace is None or self.endpoint_file is None:
+            raise RuntimeError("EmbeddedLaunch.resolve() must run before locked()")
         self.channel = str(Path(channel).resolve()) if channel is not None else None
         self.input_spec = input_spec
         protect_dir(self.endpoint_file.parent, managed=self.managed)
@@ -713,9 +738,11 @@ class EmbeddedLaunch:
 
     def reusable_record(self) -> dict | None:
         """The record of a running Viewer ``--ensure`` may reuse (``endpoint.reusable``), else None."""
+        assert self.endpoint_file is not None
         current = read_descriptor(self.endpoint_file)
         if current is None or not reusable(current, workspace=str(self.workspace), parent_origins=self.parent_origins,
-                                           channel=self.channel, input_spec=self.input_spec):
+                                           channel=self.channel, input_spec=self.input_spec,
+                                           tree_root=str(self.tree_root) if self.tree_root else None):
             return None
         record = {key: current[key] for key in ("url", "host", "port", "pid", "instance_id", "kit_version",
                                                 "started_at") if key in current}
@@ -724,8 +751,11 @@ class EmbeddedLaunch:
                           "endpoint_file": self.endpoint_file.as_posix(), "reused": True}}
 
     def publish(self, server: Any, payload: dict) -> dict:
-        """Publish the descriptor of the ready ``server`` (closed if that fails); ``payload`` with its embed record."""
-        assert self.config is not None
+        """Publish the descriptor of the ready ``server`` (closed if that fails); ``payload`` with its embed record.
+        A live instance whose descriptor this start replaces (it was not reused: another input, tree, channel or
+        parent origins, or no ``--ensure``) is named in ``embed.replaced`` as ``{pid, instance_id}``, else null; that
+        instance keeps serving but is no longer published."""
+        assert self.config is not None and self.endpoint_file is not None
         try:
             bound = server._httpd.socket.getsockname()[:2]
             if bound != (EMBED_HOST, server.port) or server.url != viewer_origin(server.port) + "/":
@@ -734,6 +764,9 @@ class EmbeddedLaunch:
             descriptor = build_descriptor(port=server.port, config=self.config,
                                           tree_root=str(self.tree_root) if self.tree_root else None,
                                           channel=self.channel, started_at=utc_now(), input_spec=self.input_spec)
+            previous = read_descriptor(self.endpoint_file)
+            if previous is not None and previous.get("instance_id") != self.config.instance_id and probe(previous):
+                self.replaced = {"pid": previous.get("pid"), "instance_id": previous.get("instance_id")}
             publish(self.endpoint_file, descriptor)
             self.published = True
         except BaseException:
@@ -741,11 +774,11 @@ class EmbeddedLaunch:
             raise
         record = dict(payload)
         record["embed"] = {**dict(payload.get("embed") or {}), "endpoint_file": self.endpoint_file.as_posix(),
-                           "reused": False}
+                           "reused": False, "replaced": self.replaced}
         record["pid"] = descriptor["pid"]
         return record
 
     def retract(self) -> None:
-        if self.published and self.config is not None:
+        if self.published and self.config is not None and self.endpoint_file is not None:
             retract(self.endpoint_file, self.config.instance_id)
             self.published = False

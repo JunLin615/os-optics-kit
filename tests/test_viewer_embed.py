@@ -146,7 +146,10 @@ class FramePolicyTests(unittest.TestCase):
     def test_parent_origins_are_validated_and_ipv6_literals_refused(self):
         ok = {"http://127.0.0.1:*": "http://127.0.0.1:*", "http://LOCALHOST:5173": "http://localhost:5173",
               "dsh-app:": "dsh-app:", "https://workbench.example:443": "https://workbench.example",
-              "http://127.0.0.1:80": "http://127.0.0.1"}
+              "http://127.0.0.1:80": "http://127.0.0.1",
+              # canonical decimal ports, as a browser serializes event.origin
+              "http://127.0.0.1:05173": "http://127.0.0.1:5173", "http://localhost:00080": "http://localhost",
+              "https://workbench.example:0443": "https://workbench.example"}
         for given, canonical in ok.items():
             with self.subTest(given=given):
                 self.assertEqual(embed.validate_parent_origin(given), canonical)
@@ -163,6 +166,10 @@ class FramePolicyTests(unittest.TestCase):
         self.assertEqual(embed.parent_origins(["http://127.0.0.1:5173", "dsh-app:"]),
                          ("http://127.0.0.1:5173", "dsh-app:"))
         self.assertNotIn("[::1]", " ".join(embed.DEFAULT_PARENT_ORIGINS))
+        # a zero-padded port matches the origin the browser reports
+        self.assertTrue(embed.origin_allowed("http://127.0.0.1:5173", embed.parent_origins(["http://127.0.0.1:05173"])))
+        with self.assertRaises(SnapshotError):
+            embed.validate_parent_origin("http://host:00000")
 
     def test_the_default_admits_only_the_desktop_scheme(self):
         for origin in ("dsh-app://main", "dsh-app://workbench"):
@@ -342,6 +349,9 @@ class EndpointFileTests(unittest.TestCase):
                             {"other_primary": True},  # another user's primary group
                             {"name": "staff"},  # a group named for no one
                             {"members": (), "owner_primary": False},  # no member at all
+                            # named for the owner and listing only the owner, but not the owner's primary group: with
+                            # SSSD/LDAP that do not enumerate, other users of it may be invisible
+                            {"owner_primary": False},
                             {"unknown": True}):  # an owner or group the system cannot name
                 with self.subTest(**refused), _group_lookup(workspace, **refused):
                     with self.assertRaises(SnapshotError) as caught:
@@ -368,7 +378,8 @@ class EndpointFileTests(unittest.TestCase):
             st = os.stat(workspace)
             owner = pwd.getpwuid(st.st_uid).pw_name
             group = grp.getgrgid(st.st_gid)
-            private = group.gr_name == owner and set(group.gr_mem) <= {owner} and all(
+            private = group.gr_name == owner and set(group.gr_mem) <= {owner} and \
+                pwd.getpwuid(st.st_uid).pw_gid == st.st_gid and all(
                 entry.pw_uid == st.st_uid for entry in pwd.getpwall() if entry.pw_gid == st.st_gid)
             if not private:
                 self.skipTest(f"{owner}'s group {group.gr_name} is not a user private group here")
@@ -750,6 +761,60 @@ class ReuseTests(unittest.TestCase):
             self.assertFalse(endpoint.reusable(self._descriptor(input=None), input_spec=dict(self.INPUT), **args))
             self.assertEqual(probe.call_count, 1)  # a different input is never probed
 
+    def test_reuse_needs_the_same_design_tree(self):
+        """A --tree start never reuses a tree-less Viewer, nor the reverse, nor one serving another tree."""
+        args = {"workspace": "/ws", "parent_origins": embed.DEFAULT_PARENT_ORIGINS, "channel": None,
+                "input_spec": dict(self.INPUT)}
+        plain, treed = self._descriptor(), self._descriptor(tree_root="/ws")
+        with mock.patch.object(endpoint, "probe", return_value=True):
+            self.assertTrue(endpoint.reusable(plain, **args))
+            self.assertTrue(endpoint.reusable(plain, tree_root=None, **args))
+            self.assertFalse(endpoint.reusable(plain, tree_root="/ws", **args))
+            self.assertTrue(endpoint.reusable(treed, tree_root="/ws", **args))
+            self.assertFalse(endpoint.reusable(treed, tree_root=None, **args))
+            self.assertFalse(endpoint.reusable(treed, tree_root="/other", **args))
+
+    def test_the_launch_workspace_is_the_tree_workspace_when_given(self):
+        """--tree: the workspace, the default descriptor and tree_root are the resolved tree workspace; without it the
+        workspace follows PATH and tree_root is null; an explicit --endpoint-file is kept either way."""
+        with TempDir() as tmp:
+            tree_ws = tmp / "tree-ws"
+            (tree_ws / ".os-optics").mkdir(parents=True)
+            (tree_ws / ".os-optics" / "VERSION").write_text("1\n", encoding="utf-8")
+            plain = tmp / "plain"
+            plain.mkdir()
+            (plain / "p.json").write_text("{}", encoding="utf-8")
+
+            def launch(**changes):
+                fields = {"embed": True, "parent_origin": None, "endpoint_file": None, "ensure": True, "host": None,
+                          "once": False, "path": plain / "p.json"}
+                args = SimpleNamespace(**{**fields, **changes})
+                return endpoint.EmbeddedLaunch.from_args(args)
+
+            bare = launch()
+            bare.resolve(plain / "p.json", None)
+            self.assertEqual((bare.workspace, bare.tree_root), (plain.resolve(), None))
+            self.assertEqual(bare.endpoint_file, plain.resolve() / ".os-optics" / "run" / "viewer.json")
+            self.assertTrue(bare.managed)
+            treed = launch()
+            treed.resolve(plain / "p.json", tree_ws)
+            self.assertEqual((treed.workspace, treed.tree_root), (tree_ws.resolve(), tree_ws.resolve()))
+            self.assertEqual(treed.endpoint_file, tree_ws.resolve() / ".os-optics" / "run" / "viewer.json")
+            self.assertTrue(treed.managed)
+            explicit = launch(endpoint_file=tmp / "elsewhere" / "v.json")
+            explicit.resolve(plain / "p.json", tree_ws)
+            self.assertEqual(explicit.endpoint_file, Path(os.path.abspath(tmp / "elsewhere" / "v.json")))
+            self.assertFalse(explicit.managed)
+            self.assertEqual(explicit.tree_root, tree_ws.resolve())
+            with self.assertRaises(RuntimeError):  # locked() needs a resolved workspace
+                with launch().locked(channel=None):
+                    pass
+            self.assertIsNone(bare.wildcard_warning())
+            wild = launch(parent_origin=["http://127.0.0.1:*", "http://localhost:5173"]).wildcard_warning()
+            self.assertEqual((wild["code"], wild["parent_origins"]), ("EMBED_PARENT_ORIGIN_WILDCARD",
+                                                                      ["http://127.0.0.1:*"]))
+            self.assertIn("another OS user", wild["message"])
+
     def test_input_record_holds_the_resolved_spec(self):
         from os_optics_kit.viewer.snapshot import TargetSpec
 
@@ -1010,6 +1075,7 @@ class EmbedCLITests(unittest.TestCase):
             endpoint.publish(self.descriptor_path, stale)
             viewer, record = self._start("--ensure")
             self.assertFalse(record["embed"]["reused"])
+            self.assertIsNone(record["embed"]["replaced"])  # a dead or foreign instance is not "replaced"
         doc = self._descriptor()
         self.assertNotEqual(doc["instance_id"], instance_id)
         self.assertNotEqual(doc["port"], port)
@@ -1017,6 +1083,7 @@ class EmbedCLITests(unittest.TestCase):
 
     def test_ensure_compares_the_input_and_finds_the_workspace_from_path(self):
         first, record = self._start("--ensure")
+        self.assertIsNone(record["embed"]["replaced"])
         old = self._descriptor()
         # the same input from another current directory: the workspace follows PATH, so the viewer is reused
         elsewhere = self.ws / "elsewhere"
@@ -1033,8 +1100,19 @@ class EmbedCLITests(unittest.TestCase):
         self.assertNotEqual(new["instance_id"], old["instance_id"])
         self.assertEqual(new["input"]["path"], str(self.ws / "q.json"))
         self.assertEqual(new["workspace"], old["workspace"])
+        # the live instance whose descriptor this start replaced is named in its startup record
+        self.assertEqual(record["embed"]["replaced"], {"pid": first.proc.pid, "instance_id": old["instance_id"]})
         first.stop()
         self.assertEqual(self._descriptor()["instance_id"], new["instance_id"])  # the later descriptor is kept
+
+    def test_a_wildcard_parent_origin_warns_on_stderr(self):
+        viewer, record = self._start("--parent-origin", "http://127.0.0.1:*")
+        logs = viewer.stop()
+        warnings = [json.loads(line)["warning"] for line in logs.splitlines() if line.startswith('{"warning"')]
+        self.assertEqual([w["code"] for w in warnings], ["EMBED_PARENT_ORIGIN_WILDCARD"])
+        self.assertEqual(warnings[0]["parent_origins"], ["http://127.0.0.1:*"])
+        quiet, _ = self._start("--parent-origin", "http://127.0.0.1:5173")
+        self.assertNotIn("EMBED_PARENT_ORIGIN_WILDCARD", quiet.stop())
 
     def test_embed_never_opens_a_browser(self):
         from os_optics_kit import viewer_tool
@@ -1088,6 +1166,89 @@ class EmbedCLITests(unittest.TestCase):
         finally:
             proc.terminate()
             proc.communicate(timeout=20)
+
+
+TREE_FIXTURE = ROOT / "docs" / "design-tree" / "fixture"
+
+
+@requires_engine
+class EmbedTreeCLITests(unittest.TestCase):
+    """``view --embed --tree``: the descriptor sits in, and names, the design tree the viewer serves; ``--ensure``
+    compares the tree."""
+
+    def setUp(self):
+        tmp = TempDir()
+        self.tmp = tmp.__enter__()
+        self.addCleanup(tmp.__exit__, None, None, None)
+        self.tree_ws = (self.tmp / "tree-ws").resolve()
+        shutil.copytree(TREE_FIXTURE, self.tree_ws)
+        shutil.copyfile(PROJECT, self.tree_ws / "p.json")
+        self.plain = (self.tmp / "plain").resolve()
+        self.plain.mkdir()
+        shutil.copyfile(PROJECT, self.plain / "p.json")
+        self.viewers: list[_Viewer] = []
+        self.addCleanup(lambda: [viewer.stop() for viewer in self.viewers])
+
+    def _start(self, cwd: Path, path: Path, *args: str) -> tuple[_Viewer, dict]:
+        viewer = _Viewer(cwd, *args, path=path)
+        self.viewers.append(viewer)
+        return viewer, viewer.ready()
+
+    @staticmethod
+    def _descriptor_at(workspace: Path) -> dict | None:
+        return endpoint.read_descriptor(workspace / ".os-optics" / "run" / "viewer.json")
+
+    def test_a_bare_tree_found_from_the_current_directory_holds_the_descriptor(self):
+        """PATH outside any tree, the current directory inside one: a bare --tree serves the current directory's
+        tree, so the descriptor is published there (not beside PATH) and names it as tree_root."""
+        viewer, record = self._start(self.tree_ws, self.plain / "p.json", "--tree")
+        self.assertEqual(record["tree"]["workspace"], self.tree_ws.as_posix())
+        self.assertEqual(record["embed"]["endpoint_file"],
+                         (self.tree_ws / ".os-optics" / "run" / "viewer.json").as_posix())
+        doc = self._descriptor_at(self.tree_ws)
+        self.assertIsNotNone(doc)
+        self.assertEqual((doc["workspace"], doc["tree_root"]), (str(self.tree_ws), str(self.tree_ws)))
+        self.assertEqual(doc["input"]["path"], str(self.plain / "p.json"))
+        self.assertFalse((self.plain / ".os-optics").exists())
+        viewer.stop()
+        self.assertIsNone(self._descriptor_at(self.tree_ws))
+
+    def test_an_explicit_tree_dir_holds_the_descriptor(self):
+        viewer, record = self._start(self.plain, self.plain / "p.json", f"--tree={self.tree_ws}")
+        doc = self._descriptor_at(self.tree_ws)
+        self.assertIsNotNone(doc)
+        self.assertEqual((doc["workspace"], doc["tree_root"], doc["pid"]),
+                         (str(self.tree_ws), str(self.tree_ws), viewer.proc.pid))
+        self.assertFalse((self.plain / ".os-optics").exists())
+
+    def test_without_tree_the_descriptor_has_no_tree_root(self):
+        viewer, record = self._start(self.tmp, self.tree_ws / "p.json")
+        doc = self._descriptor_at(self.tree_ws)  # PATH's workspace, which holds a tree that is not served
+        self.assertEqual((doc["workspace"], doc["tree_root"]), (str(self.tree_ws), None))
+        self.assertNotIn("tree", record)
+
+    def test_ensure_never_crosses_tree_and_tree_less_instances(self):
+        path = self.tree_ws / "p.json"
+        plain, record = self._start(self.tmp, path, "--ensure")
+        plain_doc = self._descriptor_at(self.tree_ws)
+        self.assertIsNone(plain_doc["tree_root"])
+        # a --tree request: the tree-less instance is not reused; the new one replaces its descriptor
+        treed, record = self._start(self.tmp, path, "--ensure", "--tree")
+        self.assertFalse(record["embed"]["reused"])
+        self.assertEqual(record["embed"]["replaced"], {"pid": plain.proc.pid, "instance_id": plain_doc["instance_id"]})
+        tree_doc = self._descriptor_at(self.tree_ws)
+        self.assertEqual(tree_doc["tree_root"], str(self.tree_ws))
+        # the same --tree request again: reused
+        done = _view(self.tmp, str(path), "--no-open", "--embed", "--ensure", "--tree")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        again = json.loads(done.stdout)
+        self.assertTrue(again["reused"])
+        self.assertEqual((again["instance_id"], again["pid"]), (tree_doc["instance_id"], treed.proc.pid))
+        # a tree-less request: the tree instance is not reused
+        third, record = self._start(self.tmp, path, "--ensure")
+        self.assertFalse(record["embed"]["reused"])
+        self.assertEqual(record["embed"]["replaced"], {"pid": treed.proc.pid, "instance_id": tree_doc["instance_id"]})
+        self.assertIsNone(self._descriptor_at(self.tree_ws)["tree_root"])
 
 
 if __name__ == "__main__":

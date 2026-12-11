@@ -31,9 +31,9 @@ v1 工作台在 Windows、Linux x86_64 和 macOS 上都需要 IPv4 回环地址�
 
 ## 嵌入策略
 
-嵌入模式下的每个响应都不带 `X-Frame-Options`，并发送 `Content-Security-Policy: ... frame-ancestors 'self' <父页面来源>`。父页面来源属于该查看器实例，与其监听地址分开配置，用 `--parent-origin ORIGIN` 指定（可重复，指定后替换默认值）。默认值只有 Desktop 工作台的协议 `dsh-app:`。任何 `http(s)` 父页面来源都不会被默认允许：Web 工作台须显式给出自己的来源，通常是提供它的确切 `http://127.0.0.1:<port>` 或 `http://localhost:<port>`，因为允许来源上的任何页面都能嵌入查看器，并在通过校验后接收其选择消息。
+嵌入模式下的每个响应都不带 `X-Frame-Options`，并发送 `Content-Security-Policy: ... frame-ancestors 'self' <父页面来源>`。父页面来源属于该查看器实例，与其监听地址分开配置，用 `--parent-origin ORIGIN` 指定（可重复，指定后替换默认值）。默认值只有 Desktop 工作台的协议 `dsh-app:`。任何 `http(s)` 父页面来源都不会被默认允许：Web 工作台须显式给出自己的来源，通常是提供它的确切 `http://127.0.0.1:<port>` 或 `http://localhost:<port>`，因为允许来源上的任何页面都能嵌入查看器，并在通过校验后接收其选择消息。端口按浏览器序列化来源的方式以规范十进制比较：`http://127.0.0.1:05173` 记为 `http://127.0.0.1:5173`，协议的默认端口会被省略。
 
-来源可以是 `http://HOST[:PORT|:*]` 或 `https://...`（DNS 名称或 IPv4 字面量），或协议 `dsh-app:`（唯一接受的仅协议来源；`chrome-extension:`、`moz-extension:`、`ws:`、`file:` 等其他协议都会被拒绝，因为仅协议来源会允许该协议下的所有页面）。显式给出的 `:*` 端口（如 `http://127.0.0.1:*`）可以接受，但范围更宽：它允许该主机上任意端口提供的本地页面，因此应优先使用确切端口。Chromium 在 `frame-ancestors` 中拒绝 `http://[::1]:*`，因此 IPv6 字面量来源会被拒绝：**v1 不支持从 `[::1]` 提供的工作台**，请从 `127.0.0.1` 或 `localhost` 提供。
+来源可以是 `http://HOST[:PORT|:*]` 或 `https://...`（DNS 名称或 IPv4 字面量），或协议 `dsh-app:`（唯一接受的仅协议来源；`chrome-extension:`、`moz-extension:`、`ws:`、`file:` 等其他协议都会被拒绝，因为仅协议来源会允许该协议下的所有页面）。显式给出的 `:*` 端口（如 `http://127.0.0.1:*`）可以接受，但范围宽得多：它允许**该回环主机上任意端口提供的任何页面，包括同一台机器上其他操作系统用户运行的服务器**，这些页面可以嵌入查看器并在通过校验后接收其选择消息。应优先使用确切端口；使用 `:*` 来源时，`view` 会在 stderr 输出一行 JSON `{"warning": {"code": "EMBED_PARENT_ORIGIN_WILDCARD", ...}}`。Chromium 在 `frame-ancestors` 中拒绝 `http://[::1]:*`，因此 IPv6 字面量来源会被拒绝：**v1 不支持从 `[::1]` 提供的工作台**，请从 `127.0.0.1` 或 `localhost` 提供。
 
 **DSH Desktop 的要求。** Chromium 和 Electron 会把未注册自定义协议页面的来源序列化为不透明的 `"null"`，查看器将其视为未认证，`frame-ancestors dsh-app:` 也不匹配。DSH Desktop 必须把 `dsh-app` 注册为标准、安全协议（Electron 中为 `protocol.registerSchemesAsPrivileged([{scheme: "dsh-app", privileges: {standard: true, secure: true}}])`），使其页面来源为 `dsh-app://<host>`。自动化浏览器测试覆盖 `http` 父页面和对不透明父页面的拒绝；`dsh-app:` 来源本身须在 Desktop 运行环境中验证。
 
@@ -41,13 +41,13 @@ v1 工作台在 Windows、Linux x86_64 和 macOS 上都需要 IPv4 回环地址�
 
 ## 端点描述文件
 
-监听器绑定完成、校验路由可以应答之后，查看器发布描述文件，默认为工作区中的 `.os-optics/run/viewer.json`（`--endpoint-file FILE` 可指定其他位置）。工作区由 `PATH` 而非当前目录决定：`PATH` 所在目录（运行目录则为其自身）及其上级中最近的含 `.os-optics/VERSION` 的目录，否则为 Project 文件或运行目录所在的目录。文件为紧凑的 ASCII JSON（非 UTF-8 路径会被转义，读回时完全一致），成员包括：`schema`（`"os-optics-kit.viewer-endpoint"`）、`schema_version`（1）、`url`、`origin`、`host`、`port`、`pid`、公开随机标识 `instance_id`、`kit_version`、`workspace`、`tree_root`、`channel`、`input`（解析后的输入，非机密：`kind`、`path`、`project`、`run`、`configuration`、`live`、`evaluate`）、`embed`（`{"enabled": true, "parent_origins": [...]}`）、`started_at`（UTC），以及单独的每实例密钥 `secret`（32 字节密码学随机数，无填充 base64url）。
+监听器绑定完成、校验路由可以应答之后，查看器发布描述文件，默认为工作区中的 `.os-optics/run/viewer.json`（`--endpoint-file FILE` 可指定其他位置）。给出 `--tree` 时，工作区就是查看器提供的设计树工作区（`--tree DIR`，或不带参数的 `--tree` 找到的工作区），因此描述文件总位于其所指的设计树中。未给出 `--tree` 时，工作区由 `PATH` 而非当前目录决定：`PATH` 所在目录（运行目录则为其自身）及其上级中最近的含 `.os-optics/VERSION` 的目录，否则为 Project 文件或运行目录所在的目录。文件为紧凑的 ASCII JSON（非 UTF-8 路径会被转义，读回时完全一致），成员包括：`schema`（`"os-optics-kit.viewer-endpoint"`）、`schema_version`（1）、`url`、`origin`、`host`、`port`、`pid`、公开随机标识 `instance_id`、`kit_version`、`workspace`、`tree_root`（查看器提供的设计树工作区（`--tree`），否则为 `null`）、`channel`、`input`（解析后的输入，非机密：`kind`、`path`、`project`、`run`、`configuration`、`live`、`evaluate`）、`embed`（`{"enabled": true, "parent_origins": [...]}`）、`started_at`（UTC），以及单独的每实例密钥 `secret`（32 字节密码学随机数，无填充 base64url）。
 
 每次启动都会一起生成新的 `instance_id` 和 `secret`。发布是原子的（同目录临时文件，刷盘后改名覆盖）。正常停止（Ctrl-C、SIGTERM）时，若描述文件仍指向本实例则将其删除；崩溃遗留的描述文件会被下文的健康检查识别。取得锁之后启动失败（没有 IPv4 回环、输入无法加载）时，会在仍持有锁的情况下删除其查看器未通过健康检查的描述文件，因此失败的启动不会留下过期描述文件。
 
 **保护。** 这些权限用于隔离操作系统用户；与查看器拥有相同文件权限的进程在此边界之内。
 
-- POSIX：描述文件所在目录须属于当前用户、不是符号链接、权限为 `0700`；默认的 `.os-optics/run` 会被创建或收紧为此权限，其他目录必须已是私有。直到文件系统根目录的每一级上级目录（按写出的路径和解析符号链接后的路径各检查一遍）都须属于当前用户或 root，且不能被其他用户写入（像 `/tmp` 这样的粘滞目录除外，与 ssh 的 `StrictModes` 相同），以免路径上的任何目录被替换。组可写的上级目录只有在是粘滞目录，或（与 Debian 的 OpenSSH 相同）其所属组是所有者的私有组时才被接受：组名与所有者用户名相同、除所有者外没有成员，且不是其他用户的主组。因此在用户私有组下以默认 `umask 002` 创建的目录（Debian、Ubuntu）可以使用；可被与其他用户共享的组写入的目录，或无粘滞位而人人可写的目录，仍会被拒绝；描述文件所在目录本身仍须为 `0700`。之后描述文件、其临时文件和锁都相对于已检查目录的打开句柄创建、改名和删除，而不经过可能被中途替换的路径；描述文件及其临时文件以 `0600` 独占创建，不受 umask 影响。
+- POSIX：描述文件所在目录须属于当前用户、不是符号链接、权限为 `0700`；默认的 `.os-optics/run` 会被创建或收紧为此权限，其他目录必须已是私有。直到文件系统根目录的每一级上级目录（按写出的路径和解析符号链接后的路径各检查一遍）都须属于当前用户或 root，且不能被其他用户写入（像 `/tmp` 这样的粘滞目录除外，与 ssh 的 `StrictModes` 相同），以免路径上的任何目录被替换。组可写的上级目录只有在是粘滞目录，或（与 Debian 的 OpenSSH 相同）其所属组是所有者的私有组时才被接受：是所有者的主组、组名与所有者用户名相同、除所有者外没有成员，且不是其他用户的主组。因此在用户私有组下以默认 `umask 002` 创建的目录（Debian、Ubuntu）可以使用；可被与其他用户共享的组写入的目录，或无粘滞位而人人可写的目录，仍会被拒绝；描述文件所在目录本身仍须为 `0700`。在不枚举用户和组成员的目录服务（关闭枚举的 SSSD 或 LDAP）下，Kit 看不到与所有者共用主组的其他用户，因而无法检测共享的主组：在这类系统上，请让工作区及其上级目录不可被组写入（`chmod g-w` 或 `umask 022`）。之后描述文件、其临时文件和锁都相对于已检查目录的打开句柄创建、改名和删除，而不经过可能被中途替换的路径；描述文件及其临时文件以 `0600` 独占创建，不受 umask 影响。
 - Windows：默认目录用 `icacls` 设置受保护的 ACL，`icacls` 以 Windows 系统目录中的完整路径运行（从不在当前目录或 `PATH` 中查找）：移除继承项，仅当前用户 SID（从进程令牌读取）拥有完全控制，并由目录中新建的文件继承。之后每个描述文件目录（默认目录或 `--endpoint-file` 指定的目录）都会被读回检查：须属于当前用户（或 SYSTEM、Administrators），且受保护的 DACL 不授予其他任何人访问权限（本就能读取任何文件的 SYSTEM 和 Administrators 除外）；不满足的目录会被拒绝，而不是被修改。写入或读取的每个文件都通过其句柄以同样方式检查。
 - 无法建立保护时，查看器以 `EMBED_ENDPOINT_UNPROTECTED` 退出，不发布任何内容。
 
@@ -55,7 +55,7 @@ v1 工作台在 Windows、Linux x86_64 和 macOS 上都需要 IPv4 回环地址�
 
 ## `--ensure`
 
-`--ensure` 先获取描述文件锁；只有当描述文件所指查看器属于同一工作区、Kit 版本、父页面来源、直播通道和输入（解析后的 `PATH`、`--project`、`--run`、`--configuration`、`--live`、`--evaluate`），且通过带认证的健康检查时才复用它：CLI 向 `http://127.0.0.1:<port>/api/embed/health`（发布的字面地址；重定向视为检查失败，从不跟随）发送新的随机数，并用描述文件中的密钥校验应答中的 HMAC，密钥不离开 CLI 进程。健康应答为 `{v, nonce, instance_id, proof}`：MAC 覆盖查看器的来源、工作区（路径文件系统字节的 SHA-256）和进程号，CLI 从描述文件中取得这些值，因此工作区路径和进程号从不出现在响应中。复用时打印该查看器的记录（`"reused": true`）并以 0 退出；否则以新身份启动查看器，替换描述文件并在前台提供服务（由启动器以后台方式运行）。同一工作区的两个 `--ensure` 会在锁上排队，因此共享同一个查看器。
+`--ensure` 先获取描述文件锁；只有当描述文件所指查看器属于同一工作区、Kit 版本、父页面来源、直播通道、设计树（`tree_root`：带 `--tree` 的启动不会复用没有设计树的查看器，反之亦然）和输入（解析后的 `PATH`、`--project`、`--run`、`--configuration`、`--live`、`--evaluate`），且通过带认证的健康检查时才复用它：CLI 向 `http://127.0.0.1:<port>/api/embed/health`（发布的字面地址；重定向视为检查失败，从不跟随）发送新的随机数，并用描述文件中的密钥校验应答中的 HMAC，密钥不离开 CLI 进程。健康应答为 `{v, nonce, instance_id, proof}`：MAC 覆盖查看器的来源、工作区（路径文件系统字节的 SHA-256）和进程号，CLI 从描述文件中取得这些值，因此工作区路径和进程号从不出现在响应中。复用时打印该查看器的记录（`"reused": true`）并以 0 退出；否则以新身份启动查看器，替换描述文件并在前台提供服务（由启动器以后台方式运行）。此时启动记录的 `embed` 含 `"reused": false` 和 `"replaced"`：若本次启动替换了仍在运行的查看器的描述文件，则为该查看器的 `{"pid", "instance_id"}`（它继续运行但不再被发布，直到被停止），否则为 `null`。不带 `--ensure` 的启动同样如此。同一工作区的两个 `--ensure` 会在锁上排队，因此共享同一个查看器。
 
 ## 身份桥接
 

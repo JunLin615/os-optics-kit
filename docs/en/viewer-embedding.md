@@ -45,13 +45,17 @@ instance and are configured independently of its listener address, with `--paren
 replaces the default). The default is only `dsh-app:`, the Desktop workbench's scheme. No `http(s)` parent is ever
 implied: a Web workbench passes its own origin explicitly, normally the exact `http://127.0.0.1:<port>` or
 `http://localhost:<port>` it is served from, since every page on an approved origin can frame the viewer and, once it
-has proved itself, receive its selection messages.
+has proved itself, receive its selection messages. Ports are compared in canonical decimal, as a browser serializes
+an origin: `http://127.0.0.1:05173` is stored as `http://127.0.0.1:5173`, and a scheme's default port is dropped.
 
 An origin is `http://HOST[:PORT|:*]` or `https://...` with a DNS name or an IPv4 literal, or the scheme `dsh-app:`
 (the only scheme-only source accepted; `chrome-extension:`, `moz-extension:`, `ws:`, `file:` and every other scheme
 are refused, since a scheme source admits every page of that scheme). A `:*` port (for example
-`http://127.0.0.1:*`) is accepted when given explicitly but is broader: it admits every local page on that host,
-whatever port serves it, so prefer the exact port. Chromium rejects the source expression `http://[::1]:*` in
+`http://127.0.0.1:*`) is accepted when given explicitly but is much broader: it admits **any page served on that
+loopback host at any port, including a server run by another operating-system user on the same machine**, which can
+then frame the viewer and receive its selection messages once it has proved itself. Prefer the exact port; when a
+`:*` origin is used, `view` prints one JSON line `{"warning": {"code": "EMBED_PARENT_ORIGIN_WILDCARD", ...}}` on
+stderr. Chromium rejects the source expression `http://[::1]:*` in
 `frame-ancestors`, so IPv6-literal parents are refused: **a workbench served from `[::1]` is unsupported in v1**;
 serve it from `127.0.0.1` or `localhost`.
 
@@ -67,9 +71,11 @@ An ordinary viewer keeps `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'sel
 ## Endpoint descriptor
 
 Once the listener is bound and the proof routes answer, the viewer publishes its descriptor, by default
-`.os-optics/run/viewer.json` in the workspace (`--endpoint-file FILE` names another). The workspace follows `PATH`, not
-the current directory: the nearest of `PATH`'s folder (a run directory itself) and its parents that holds
-`.os-optics/VERSION`, else the folder holding the Project file or the run directory. The file is compact ASCII JSON
+`.os-optics/run/viewer.json` in the workspace (`--endpoint-file FILE` names another). With `--tree`, the workspace is
+the design-tree workspace the viewer serves (`--tree DIR`, or the one a bare `--tree` finds), so the descriptor always
+sits in the tree it names. Without `--tree` it follows `PATH`, not the current directory: the nearest of `PATH`'s
+folder (a run directory itself) and its parents that holds `.os-optics/VERSION`, else the folder holding the Project
+file or the run directory. The file is compact ASCII JSON
 (a path that is not valid UTF-8 is escaped, so it reads back exactly):
 
 | Member | Value |
@@ -79,7 +85,7 @@ the current directory: the nearest of `PATH`'s folder (a run directory itself) a
 | `pid` | the viewer process |
 | `instance_id` | public random identifier of this start (32 hexadecimal digits), for correlation and cache invalidation |
 | `kit_version` | the Kit version |
-| `workspace`, `tree_root` | the workspace's absolute path; the same when it holds a design tree, else `null` |
+| `workspace`, `tree_root` | the workspace's absolute path; the design-tree workspace the viewer serves (`--tree`), else `null` |
 | `channel` | the live channel (`--live`), else `null` |
 | `input` | the resolved input (not secret): `kind` (`project` or `run`), `path`, `project`, `run`, `configuration`, `live`, `evaluate` |
 | `embed` | `{"enabled": true, "parent_origins": [...]}` |
@@ -100,10 +106,14 @@ viewer is inside that boundary.
   the file-system root, both as written and as resolved through symbolic links, must be owned by the user or root and
   not writable by others unless it is sticky like `/tmp` (as ssh's `StrictModes`), so nothing on the way can be
   replaced. A group-writable ancestor is accepted only when it is sticky or, as in Debian's OpenSSH, its group is its
-  owner's private group: named after the owner, with no member but the owner and no other user's primary group. So
+  owner's private group: the owner's primary group, named after the owner, with no member but the owner and no other
+  user's primary group. So
   folders made under the default `umask 002` with user private groups (Debian, Ubuntu) work, while a directory
   writable by a group shared with other users, or by everyone without the sticky bit, is refused; the descriptor's
-  own directory must still be `0700`. The descriptor, its temporary file and the lock are then
+  own directory must still be `0700`. With directory services that do not enumerate users and group members (SSSD
+  or LDAP with enumeration off), the Kit cannot see other users who share the owner's primary group, so a shared
+  primary group cannot be detected: on such systems keep the workspace and its ancestors not group-writable
+  (`chmod g-w`, or `umask 022`). The descriptor, its temporary file and the lock are then
   created, renamed and removed relative to an open handle of the checked directory, never through a path that could
   be swapped meanwhile; the descriptor and its temporary file are created `0600` and exclusively, whatever the umask.
 - Windows: the default directory gets a protected ACL with `icacls`, run by its full path in the Windows system
@@ -121,15 +131,18 @@ bundles skip `.os-optics/run/`, and the secret never appears in the startup reco
 ## `--ensure`
 
 `--ensure` takes the descriptor's lock, then reuses the viewer the descriptor names only when it is the same
-workspace, Kit version, parent origins, live channel and input (`PATH`, `--project`, `--run`, `--configuration`,
-`--live`, `--evaluate`, as resolved) and its authenticated health check passes: the CLI sends a fresh nonce to
+workspace, Kit version, parent origins, live channel, design tree (`tree_root`: a `--tree` start never reuses a
+viewer without the tree, nor the reverse) and input (`PATH`, `--project`, `--run`, `--configuration`, `--live`,
+`--evaluate`, as resolved) and its authenticated health check passes: the CLI sends a fresh nonce to
 `http://127.0.0.1:<port>/api/embed/health` (the literal published address; a redirect is a failed check and is never
 followed) and verifies the answer's HMAC with the descriptor's secret, which never leaves the CLI. The health answer
 is `{v, nonce, instance_id, proof}`: the MAC covers the viewer's origin, its workspace (as the SHA-256 of the path's
 file-system bytes) and its process id, which the CLI takes from the descriptor, so the workspace path and pid are
 never sent in a response. It then prints the
 running viewer's record with `"reused": true` and exits 0. Otherwise it starts a viewer with a new identity, replaces
-the descriptor and serves in the foreground (run it detached from a launcher). Two `--ensure` starts for one workspace
+the descriptor and serves in the foreground (run it detached from a launcher). The startup record's `embed` then holds
+`"reused": false` and `"replaced"`: `{"pid", "instance_id"}` of a still-running viewer whose descriptor this start
+replaced (it keeps serving, unpublished, until stopped), else `null`. The same holds for a start without `--ensure`. Two `--ensure` starts for one workspace
 serialize on the lock, so they share one viewer.
 
 ## Identity bridge

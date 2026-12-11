@@ -6,7 +6,9 @@ origins>``, where the parent origins are configured per instance, independently 
 (``--parent-origin``; default ``DEFAULT_PARENT_ORIGINS``: only the ``dsh-app:`` Desktop scheme). A Web workbench's
 origin is never implied: it is given explicitly, as the exact ``http://127.0.0.1:<port>`` or
 ``http://localhost:<port>`` it is served from (a ``:*`` port is accepted when given explicitly, and admits every page
-on that host, whatever its port). ``'self'`` stays because the Viewer frames its own engine pages. Chromium refuses
+on that host, whatever its port: on loopback that includes another OS user's local server, so ``view`` warns on
+stderr). Ports are canonical decimal (``:05173`` is ``:5173``, the default port is dropped), as browsers serialize
+origins. ``'self'`` stays because the Viewer frames its own engine pages. Chromium refuses
 the source expression ``http://[::1]:*`` in ``frame-ancestors``, so an IPv6-literal parent is refused here: a
 workbench served from ``[::1]`` is unsupported in v1. The only scheme-only source accepted is ``CUSTOM_SCHEMES``.
 
@@ -77,8 +79,10 @@ def validate_parent_origin(value: str) -> str:
         scheme, host, port = match.groups()
         if ".." in host:
             raise refuse("not a host name")
-        if port not in (None, "*") and not 1 <= int(port) <= 65535:
-            raise refuse("port out of range")
+        if port not in (None, "*"):
+            port = str(int(port))  # canonical decimal, as a browser serializes the origin (:05173 is :5173)
+            if not 1 <= int(port) <= 65535:
+                raise refuse("port out of range")
         if port is not None and port != "*" and int(port) == (80 if scheme == "http" else 443):
             port = None  # the default port: one spelling
         return f"{scheme}://{host}" + (f":{port}" if port else "")

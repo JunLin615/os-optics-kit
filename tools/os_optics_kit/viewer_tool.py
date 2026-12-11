@@ -38,12 +38,13 @@ moves a ref or HEAD. Write ``--tree`` after PATH (or ``--tree=DIR``). The startu
 IPv4 socket at 127.0.0.1 (port 0 unless --port), sends ``frame-ancestors`` for the approved parent origins
 (``--parent-origin``, repeatable; default only dsh-app:, so a Web workbench passes its exact origin such as
 http://127.0.0.1:5173) instead of X-Frame-Options, answers the parent's postMessage identity challenge, and publishes
-an owner-only endpoint descriptor (``--endpoint-file``, default .os-optics/run/viewer.json in the workspace of PATH)
-with a per-instance secret once it is ready. It never opens a browser (--embed implies --no-open). Any --host but
+an owner-only endpoint descriptor (``--endpoint-file``, default .os-optics/run/viewer.json in the workspace: that of
+--tree when given, else that of PATH) with a per-instance secret once it is ready; a ``:*`` parent origin prints a
+JSON warning line on stderr. It never opens a browser (--embed implies --no-open). Any --host but
 127.0.0.1, a failed IPv4 loopback bind or a descriptor that cannot be kept private exits 4 before a descriptor is
 published; a failed start removes a descriptor whose viewer is dead. ``--ensure`` first reuses a running Viewer of the
-same workspace and input (PATH, --project, --run, --configuration, --live, --evaluate) when its authenticated health
-check passes (prints its record with "reused": true and exits 0), else starts one with a new identity.
+same workspace, design tree (--tree) and input (PATH, --project, --run, --configuration, --live, --evaluate) when
+its authenticated health check passes (prints its record with "reused": true and exits 0), else starts one with a new identity.
 
 Exit codes: 0 clean stop or snapshot printed, 4 invalid input, refused host, or missing engine.
 """
@@ -106,10 +107,10 @@ def build_parser() -> argparse.ArgumentParser:
                              "another http(s)://HOST[:PORT], or dsh-app: (repeatable; replaces the default dsh-app:)")
     parser.add_argument("--endpoint-file", type=Path, default=None, metavar="FILE",
                         help="with --embed: the endpoint descriptor (default: .os-optics/run/viewer.json in the "
-                             "workspace of PATH)")
+                             "workspace of --tree, else of PATH)")
     parser.add_argument("--ensure", action="store_true",
-                        help="with --embed: reuse a healthy, authenticated viewer of the same workspace and input, "
-                             "else start one")
+                        help="with --embed: reuse a healthy, authenticated viewer of the same workspace, design "
+                             "tree and input, else start one")
     parser.add_argument(
         "--once",
         action="store_true",
@@ -125,6 +126,13 @@ def _print_json_stdout(payload: Any) -> None:
 def _print_json_error(exc: Exception) -> None:
     error = exc.as_dict() if hasattr(exc, "as_dict") and callable(exc.as_dict) else error_document(exc)
     print(json.dumps({"error": json_safe(error)}, ensure_ascii=True, separators=(",", ":")), file=sys.stderr, flush=True)
+
+
+def _warn_wildcard_parents(launch: Any) -> None:
+    """One JSON warning line on stderr when a ``:*`` parent origin admits every loopback page of a host."""
+    warning = launch.wildcard_warning()
+    if warning is not None:
+        print(json.dumps({"warning": warning}, ensure_ascii=True, separators=(",", ":")), file=sys.stderr, flush=True)
 
 
 def _wait_until_stopped(stop_event: threading.Event) -> None:
@@ -215,6 +223,9 @@ def main(argv: list[str] | None = None) -> int:
                 if args.once:
                     raise SnapshotError("USAGE", "--tree serves the design tree and cannot be combined with --once")
                 tree_workspace = _tree_workspace(args.tree, spec)
+            if launch is not None:
+                # the workspace (and so the default descriptor) is the tree's when --tree is given, else PATH's
+                launch.resolve(args.path, tree_workspace)
             if args.evaluate:
                 if spec.kind != "project":
                     raise SnapshotError("USAGE", "--evaluate can only be used with a Project JSON file (not a run directory)")
@@ -232,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
                                                                           evaluate=args.evaluate)))
                 reused = launch.reusable_record() if args.ensure else None
                 if reused is not None:
+                    _warn_wildcard_parents(launch)
                     print(json.dumps(json_safe(reused), ensure_ascii=True, separators=(",", ":")), file=stdout,
                           flush=True)
                     return 0
@@ -274,6 +286,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
+        if launch is not None:
+            _warn_wildcard_parents(launch)
         _print_json_stdout(payload)
         if not args.no_open and launch is None:  # --embed implies --no-open: the workbench frames the viewer
             server.open_browser()
