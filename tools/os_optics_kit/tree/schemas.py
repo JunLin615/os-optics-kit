@@ -163,7 +163,9 @@ _EVENT = {
     "description": "One line of .os-optics/events.jsonl or a rotated segment events/<first seq:020d>.jsonl "
                    "(compact JSON, sorted keys, LF). seq is gap-free from 1 across segments in name order. A reader "
                    "skips types it does not know and an unfinished last line. commit: a branch moved to a new "
-                   "commit; ref: a branch set to a node; head: HEAD moved; gc: unreachable data removed.",
+                   "commit; ref: a branch set to a node; head: HEAD moved; gc: unreachable data removed; ui.layout: a "
+                   "presentation hint for a workbench that shows the conversation (docked, floating or minimized); it "
+                   "changes no ref and a reader may ignore it.",
     "type": "object", "required": ["schema", "v", "seq", "t", "type"],
     "properties": {"schema": {"const": "os-optics-kit.tree.event"}, "v": {"const": 1},
                    "seq": {"type": "integer", "minimum": 1}, "t": _TIME, "type": {"type": "string"}},
@@ -183,6 +185,9 @@ _EVENT = {
                            "properties": {key: {"type": "integer", "minimum": 0}
                                           for key in ("nodes", "objects", "artifacts", "tmp")}},
                "grace_s": {"type": "number", "minimum": 0}}),
+        _when("ui.layout", ["chat_mode"],
+              {"chat_mode": {"enum": ["docked", "floating", "minimized"]},
+               "reason": {**_STRING_OR_NULL, "description": "Why the layout changes, at most 200 characters."}}),
     ],
     "additionalProperties": True,
 }

@@ -15,8 +15,8 @@ engine-free; ``nodes`` and the operations that load or verify a Project import t
 
 from __future__ import annotations
 
-from .api import checkout, commit, diff, gc, log, read_events, resolve, schema, set_ref, show, verify
+from .api import checkout, commit, diff, gc, layout, log, read_events, resolve, schema, set_ref, show, verify
 from .store import ROTATE_BYTES, SCHEMA_VERSION, STORE_DIR, TreeStore, open_store
 
-__all__ = ["commit", "checkout", "diff", "log", "show", "resolve", "set_ref", "gc", "verify", "read_events",
+__all__ = ["commit", "checkout", "diff", "log", "show", "resolve", "set_ref", "gc", "layout", "verify", "read_events",
            "schema", "open_store", "TreeStore", "STORE_DIR", "SCHEMA_VERSION", "ROTATE_BYTES"]

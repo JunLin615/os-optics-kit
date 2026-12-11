@@ -217,6 +217,11 @@ Types: `commit` (`branch`, `old`, `new`, `node_id`, `parents`, `project_hash`, `
 gap-free across the workspace. Readers order by `seq`, skip types they do not know, and hold an unfinished last line
 (no newline yet) until it is complete or recovered.
 
+`node layout docked|floating|minimized [--reason TEXT]` journals a `ui.layout` event (`chat_mode`, `reason`) that
+changes no ref. It is a presentation hint for a workbench that shows the agent's conversation next to the Viewer: an
+agent emits `floating` or `minimized` before a long study or optimization and `docked` when it is done. A workbench
+may follow it, the user's own choice wins, and it never changes design data (`tree.layout(chat_mode, reason=None)`).
+
 A commit publishes first, without the lock: resources, evidence and artifacts, the object, then the node, each
 written to `tmp/`, flushed and moved into place without overwriting (an existing valid file is reused). Then, under
 a short workspace lock, it runs a ref transaction:
@@ -290,7 +295,8 @@ for event in tree.read_events(workspace=".", after_seq=0):
     print(event["seq"], event["type"])
 ```
 
-`tree` exports `commit`, `checkout`, `diff`, `log`, `show`, `resolve`, `set_ref`, `gc`, `verify`, `read_events`,
+`tree` exports `commit`, `checkout`, `diff`, `log`, `show`, `resolve`, `set_ref`, `gc`, `layout`, `verify`,
+`read_events`,
 `schema`, `open_store` and `TreeStore`, and the constants `STORE_DIR` (`.os-optics`), `SCHEMA_VERSION` and
 `ROTATE_BYTES`. They raise `os_optics_kit.workflow_common.WorkflowError` with the codes above (`.code`,
 `.details`).

@@ -1677,3 +1677,51 @@ def test_engine_achromatic_mtf_rows_lag_between_full_jacobians(tmp_path):
     assert all(line["constraints"]["mtf20_d"]["value"] is not None for line in lines if line["role"] != "jacobian")
     assert result["best"] is not None and "lagged" not in lines[result["best"]["index"]]
     assert result["verification"]["reproduction"]["status"] == "REPRODUCED"
+
+
+def test_commit_best_runs_then_commits_and_never_raises(monkeypatch, tmp_path):
+    from os_optics_kit import cases, tree
+
+    out = tmp_path / "opt"
+    out.mkdir()
+    (out / "best-project.json").write_text("{}", encoding="utf-8")
+    (out / "result.json").write_text("{}", encoding="utf-8")
+    assert optimize.commit_best({"best": None}, out) == {"skipped": "NO_FEASIBLE"}
+    calls = []
+
+    def fake_run(project, run_dir, env):
+        calls.append(("run", Path(project).name, Path(run_dir).name))
+        Path(run_dir).mkdir()
+        return 0, {"status": "COMPLETED"}, ""
+
+    def fake_commit(project, **kwargs):
+        calls.append(("commit", Path(project).name, kwargs["branch"], kwargs["message"],
+                      Path(kwargs["run"]).name, [(r, Path(f).name) for r, f in kwargs["artifacts"]]))
+        return {"status": "COMPLETED", "node_id": "ab" * 32, "branch": kwargs["branch"], "created": True,
+                "ref_updated": True, "seq": 3, "workspace": "ws"}
+
+    monkeypatch.setattr(cases, "run_project", fake_run)
+    monkeypatch.setattr(tree, "commit", fake_commit)
+    done = optimize.commit_best({"best": {}, "status": "CONVERGED"}, out, branch="opt")
+    assert done == {"node_id": "ab" * 32, "branch": "opt", "created": True, "ref_updated": True, "seq": 3,
+                    "workspace": "ws"}
+    assert calls == [("run", "best-project.json", "best-run"),
+                     ("commit", "best-project.json", "opt", "optimize: best candidate (CONVERGED)", "best-run",
+                      [("optimize-result", "result.json")])]
+    # a stale best-run/ is replaced, a refused run or commit is reported, not raised
+    monkeypatch.setattr(cases, "run_project", lambda project, run_dir, env: (65, {"problems": ["bad"]}, "x"))
+    refused = optimize.commit_best({"best": {}}, out)
+    assert refused["error"]["code"] == "ENGINE_RUN_FAILED" and refused["error"]["problems"] == ["bad"]
+    assert not (out / "best-run").exists()
+
+    def refuse_commit(project, **kwargs):
+        raise optimize.wc.WorkflowError("REF_CHANGED", "moved")
+
+    monkeypatch.setattr(cases, "run_project", fake_run)
+    monkeypatch.setattr(tree, "commit", refuse_commit)
+    assert optimize.commit_best({"best": {}}, out)["error"]["code"] == "REF_CHANGED"
+
+
+def test_commit_options_need_commit_best(tmp_path, capsys):
+    assert optimize.main([str(tmp_path / "spec.json"), "--out", str(tmp_path / "o"), "--branch", "x"]) == 4
+    assert "ARGUMENTS_INVALID" in capsys.readouterr().err

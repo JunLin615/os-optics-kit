@@ -9,6 +9,16 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- `os-optics-kit node layout docked|floating|minimized [--reason TEXT]` and `tree.layout` (#138): a `ui.layout`
+  event in the design-tree journal, a presentation hint for a workbench showing the conversation (no ref changes;
+  readers may ignore it). The published event schema documents it.
+- `optimize ... --commit-best [--branch B] [-m MSG] [--workspace DIR]` (#138): reruns `best-project.json` into
+  `DIR/best-run/` and commits it to the design tree with `result.json` archived as `optimize-result`; stdout adds
+  `commit` (node id, branch, seq, or the refusal) without changing the optimization's status or exit.
+- Skill pages (#138): `guides/context-budget.md` (never print bulk files, one-line script output, studies instead of
+  loops, edit by ID, rerun before quoting) and `workflows/design-tree.md` (when to commit, artifacts before the
+  commit, citing node ids, branches, rollback, `--commit-best`, layout hints); `tools/optimize.md` 0.3.0,
+  `tools/node.md` 0.2.0 and the SKILL.md routing table.
 - `os-optics-kit node` and the Python API `os_optics_kit.tree` (#137): a design tree in the workspace, under
   `.os-optics/`. `node commit P.json --branch B [--run RUN | --metrics M.json] [--artifact ROLE=FILE]` records a
   node: the Project (stored by its Engine hash), its parents, the RFC 6901 pointers of what changed, the metrics of a
