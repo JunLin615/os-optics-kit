@@ -1,0 +1,501 @@
+{
+ "system_aperture": {
+  "kind": "OBJECT_NA",
+  "value": 0.25,
+  "object_conjugate": "FINITE",
+  "entrance_pupil_z_mm": 17.71414914468095,
+  "primary_wavelength_nm": 587.721865
+ },
+ "schema": "opensci.project",
+ "project_schema_version": "2.0",
+ "components": [
+  {
+   "instance_id": "SRC1",
+   "optical_role": "source",
+   "custom_part": {
+    "custom_part_key": "field-probe",
+    "description": "Gaussian alignment probe for field 1. Base object height (0, 0) mm. Field merit weight 1. Finite object at z=-12.893 mm. Primary wavelength 587.721865 nm in vacuum. Primary-wavelength paraxial aim at stop 6, on axis. The prescription specifies object-space NA 0.25. Narrow Gaussian sampling with 1 mW per field and local-X linear polarization."
+   },
+   "nominal_pose": {
+    "position_mm": [
+     0.0,
+     0.0,
+     -12.893
+    ],
+    "quaternion_wxyz": [
+     1.0,
+     -0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "selected_parameters": [],
+   "retained_dofs": [],
+   "source_model": {
+    "model_kind": "GAUSSIAN_BEAM",
+    "spectral_lines": [
+     {
+      "wavelength_nm": 486.266176,
+      "power_w": 0.0003333333333333333
+     },
+     {
+      "wavelength_nm": 587.721865,
+      "power_w": 0.0003333333333333333
+     },
+     {
+      "wavelength_nm": 656.450687,
+      "power_w": 0.0003333333333333333
+     }
+    ],
+    "waist_radius_mm": 0.04911204055698662,
+    "waist_position_mm": 0.0,
+    "m2": 1.0,
+    "polarization": {
+     "kind": "LINEAR",
+     "angle_deg": 0.0
+    }
+   }
+  },
+  {
+   "instance_id": "SRC2",
+   "optical_role": "source",
+   "custom_part": {
+    "custom_part_key": "field-probe",
+    "description": "Gaussian alignment probe for field 2. Base object height (0, 0.50) mm. Field merit weight 1. Finite object at z=-12.893 mm. Primary wavelength 587.721865 nm in vacuum. Primary-wavelength paraxial aim at stop 6, on axis. The prescription specifies object-space NA 0.25. Narrow Gaussian sampling with 1 mW per field and local-X linear polarization."
+   },
+   "nominal_pose": {
+    "position_mm": [
+     0.0,
+     0.5,
+     -12.893
+    ],
+    "quaternion_wxyz": [
+     0.9999666477919615,
+     0.008167209052506976,
+     0.0,
+     0.0
+    ]
+   },
+   "selected_parameters": [],
+   "retained_dofs": [],
+   "source_model": {
+    "model_kind": "GAUSSIAN_BEAM",
+    "spectral_lines": [
+     {
+      "wavelength_nm": 486.266176,
+      "power_w": 0.0003333333333333333
+     },
+     {
+      "wavelength_nm": 587.721865,
+      "power_w": 0.0003333333333333333
+     },
+     {
+      "wavelength_nm": 656.450687,
+      "power_w": 0.0003333333333333333
+     }
+    ],
+    "waist_radius_mm": 0.04911204055698662,
+    "waist_position_mm": 0.0,
+    "m2": 1.0,
+    "polarization": {
+     "kind": "LINEAR",
+     "angle_deg": 0.0
+    }
+   }
+  },
+  {
+   "instance_id": "L1",
+   "optical_role": "lens",
+   "custom_part": {
+    "custom_part_key": "prescription-L1",
+    "description": ".zmx surfaces 1, 2."
+   },
+   "nominal_pose": {
+    "position_mm": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "quaternion_wxyz": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "selected_parameters": [],
+   "retained_dofs": [],
+   "optical_model_id": "prescription-L1"
+  },
+  {
+   "instance_id": "L2",
+   "optical_role": "lens",
+   "custom_part": {
+    "custom_part_key": "prescription-L2",
+    "description": ".zmx surfaces 3, 4."
+   },
+   "nominal_pose": {
+    "position_mm": [
+     0.0,
+     0.0,
+     1.237
+    ],
+    "quaternion_wxyz": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "selected_parameters": [],
+   "retained_dofs": [],
+   "optical_model_id": "prescription-L2"
+  },
+  {
+   "instance_id": "L3",
+   "optical_role": "lens",
+   "custom_part": {
+    "custom_part_key": "prescription-L3",
+    "description": ".zmx surfaces 5, 6. Aperture stop at surface 6."
+   },
+   "nominal_pose": {
+    "position_mm": [
+     0.0,
+     0.0,
+     10.832
+    ],
+    "quaternion_wxyz": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "selected_parameters": [],
+   "retained_dofs": [],
+   "optical_model_id": "prescription-L3"
+  },
+  {
+   "instance_id": "L4",
+   "optical_role": "lens",
+   "custom_part": {
+    "custom_part_key": "prescription-L4",
+    "description": ".zmx surfaces 7, 8."
+   },
+   "nominal_pose": {
+    "position_mm": [
+     0.0,
+     0.0,
+     12.023
+    ],
+    "quaternion_wxyz": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "selected_parameters": [],
+   "retained_dofs": [],
+   "optical_model_id": "prescription-L4"
+  }
+ ],
+ "observations": [
+  {
+   "observation_id": "image",
+   "pose": {
+    "position_mm": [
+     0.0,
+     0.0,
+     185.048
+    ],
+    "quaternion_wxyz": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "absorbing": false,
+   "medium": "air"
+  }
+ ],
+ "targets": [],
+ "materials": [],
+ "design_intent": "OPTICAL_SYSTEM",
+ "optical_models": [
+  {
+   "model_id": "prescription-L1",
+   "display_name": "Imported prescription: element L1, surfaces 1-2 (rows 65-75, .zmx)",
+   "model": {
+    "model_kind": "SURFACE_SEQUENCE",
+    "model_version": "2",
+    "fidelity": "SURFACE_PRESCRIPTION",
+    "surfaces": [
+     {
+      "surface_id": "S1",
+      "vertex_z_mm": "0",
+      "radius_mm": "15.387000000000000150869535",
+      "clear_radius_mm": "3.729296436505",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     },
+     {
+      "surface_id": "S2",
+      "vertex_z_mm": "1.106",
+      "radius_mm": "7.27799999999999888850384",
+      "clear_radius_mm": "3.798622685871",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     }
+    ],
+    "media": [
+     "HOYA_LAC7"
+    ],
+    "edge_radius_mm": "3.798622685871",
+    "valid_band_nm": {
+     "min_nm": "486.266176",
+     "max_nm": "656.450687",
+     "status": "SPECIFIED"
+    },
+    "approximations": [
+     "CATALOG_MATERIAL_DISPERSION",
+     "EDGE_AS_OPAQUE_RIM",
+     "GHOST_REFLECTIONS_NOT_TRACED",
+     "IDEAL_SURFACE_FIGURE",
+     "NOMINAL_PRESCRIPTION"
+    ],
+    "status": "SPECIFIED"
+   }
+  },
+  {
+   "model_id": "prescription-L2",
+   "display_name": "Imported prescription: element L2, surfaces 3-4 (rows 85-96, .zmx)",
+   "model": {
+    "model_kind": "SURFACE_SEQUENCE",
+    "model_version": "2",
+    "fidelity": "SURFACE_PRESCRIPTION",
+    "surfaces": [
+     {
+      "surface_id": "S1",
+      "vertex_z_mm": "0",
+      "radius_mm": "7.59600000000000041778",
+      "clear_radius_mm": "3.892179647055",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     },
+     {
+      "surface_id": "S2",
+      "vertex_z_mm": "2.902",
+      "radius_mm": "-8.7219999999999992089146",
+      "clear_radius_mm": "4.021808552211",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     }
+    ],
+    "media": [
+     "INFRARED_CAF2"
+    ],
+    "edge_radius_mm": "4.021808552211",
+    "valid_band_nm": {
+     "min_nm": "486.266176",
+     "max_nm": "656.450687",
+     "status": "SPECIFIED"
+    },
+    "approximations": [
+     "CATALOG_MATERIAL_DISPERSION",
+     "EDGE_AS_OPAQUE_RIM",
+     "GHOST_REFLECTIONS_NOT_TRACED",
+     "IDEAL_SURFACE_FIGURE",
+     "NOMINAL_PRESCRIPTION"
+    ],
+    "status": "SPECIFIED"
+   }
+  },
+  {
+   "model_id": "prescription-L3",
+   "display_name": "Imported prescription: element L3, surfaces 5-6 (rows 106-117, .zmx)",
+   "model": {
+    "model_kind": "SURFACE_SEQUENCE",
+    "model_version": "2",
+    "fidelity": "SURFACE_PRESCRIPTION",
+    "surfaces": [
+     {
+      "surface_id": "S1",
+      "vertex_z_mm": "0",
+      "radius_mm": "407.06000000000000418539092",
+      "clear_radius_mm": "4.027650939658",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     },
+     {
+      "surface_id": "S2",
+      "vertex_z_mm": "1.091",
+      "radius_mm": "9.33799999999999964590304",
+      "clear_radius_mm": "4.084267179051",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     }
+    ],
+    "media": [
+     "HOYA_LAC7"
+    ],
+    "edge_radius_mm": "4.084267179051",
+    "valid_band_nm": {
+     "min_nm": "486.266176",
+     "max_nm": "656.450687",
+     "status": "SPECIFIED"
+    },
+    "approximations": [
+     "CATALOG_MATERIAL_DISPERSION",
+     "EDGE_AS_OPAQUE_RIM",
+     "GHOST_REFLECTIONS_NOT_TRACED",
+     "IDEAL_SURFACE_FIGURE",
+     "NOMINAL_PRESCRIPTION"
+    ],
+    "status": "SPECIFIED"
+   }
+  },
+  {
+   "model_id": "prescription-L4",
+   "display_name": "Imported prescription: element L4, surfaces 7-8 (rows 128-139, .zmx)",
+   "model": {
+    "model_kind": "SURFACE_SEQUENCE",
+    "model_version": "2",
+    "fidelity": "SURFACE_PRESCRIPTION",
+    "surfaces": [
+     {
+      "surface_id": "S1",
+      "vertex_z_mm": "0",
+      "radius_mm": "8.87600000000000012568416",
+      "clear_radius_mm": "4.176284425472",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     },
+     {
+      "surface_id": "S2",
+      "vertex_z_mm": "3.025",
+      "radius_mm": "-14.249000000000001743350901",
+      "clear_radius_mm": "4.303460127797",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     }
+    ],
+    "media": [
+     "INFRARED_CAF2"
+    ],
+    "edge_radius_mm": "4.303460127797",
+    "valid_band_nm": {
+     "min_nm": "486.266176",
+     "max_nm": "656.450687",
+     "status": "SPECIFIED"
+    },
+    "approximations": [
+     "CATALOG_MATERIAL_DISPERSION",
+     "EDGE_AS_OPAQUE_RIM",
+     "GHOST_REFLECTIONS_NOT_TRACED",
+     "IDEAL_SURFACE_FIGURE",
+     "NOMINAL_PRESCRIPTION"
+    ],
+    "status": "SPECIFIED"
+   }
+  }
+ ],
+ "model_materials": [
+  {
+   "material_id": "HOYA_LAC7",
+   "display_name": "LAC7",
+   "dispersion": {
+    "kind": "POWER_SERIES",
+    "coefficients": [
+     "2.6876223",
+     "-0.014375187",
+     "0.012545954",
+     "0.0014642295",
+     "-0.00016982461",
+     "0.0000088048639"
+    ],
+    "exponents": [
+     0,
+     2,
+     -2,
+     -4,
+     -6,
+     -8
+    ]
+   },
+   "valid_band_nm": {
+    "min_nm": "450.125",
+    "max_nm": "700.189",
+    "status": "SPECIFIED"
+   },
+   "basis": "Source dispersion restricted to the visible test interval; copied from public optical catalog 2026-01-01.2",
+   "index_reference": {
+    "wavelength": "AIR",
+    "index": "RELATIVE_TO_AIR",
+    "reference_air": {
+     "model": "EDLEN_1953_OPTICSTUDIO",
+     "temperature_c": "20",
+     "pressure_pa": "101325"
+    },
+    "source_band_nm": [
+     "450",
+     "700"
+    ],
+    "stated_by": "CATALOGUE_FORMAT"
+   },
+   "copied_from": {
+    "catalog_version": "2026-01-01.2",
+    "material_id": "HOYA_LAC7",
+    "source_edition": "2017-04-01"
+   }
+  },
+  {
+   "material_id": "INFRARED_CAF2",
+   "display_name": "CAF2",
+   "dispersion": {
+    "kind": "SELLMEIER",
+    "b": [
+     "0.5675888",
+     "0.4710914",
+     "3.8484723"
+    ],
+    "c_um2": [
+     "0.00252643",
+     "0.010078333",
+     "1200.556"
+    ]
+   },
+   "valid_band_nm": {
+    "min_nm": "450.125",
+    "max_nm": "700.189",
+    "status": "SPECIFIED"
+   },
+   "basis": "Handbook of Optics Vol. II. Source dispersion restricted to the visible test interval; copied from public optical catalog 2026-01-01.2",
+   "index_reference": {
+    "wavelength": "AIR",
+    "index": "RELATIVE_TO_AIR",
+    "reference_air": {
+     "model": "EDLEN_1953_OPTICSTUDIO",
+     "temperature_c": "20",
+     "pressure_pa": "101325"
+    },
+    "source_band_nm": [
+     "450",
+     "700"
+    ],
+    "stated_by": "CATALOGUE_FORMAT"
+   },
+   "copied_from": {
+    "catalog_version": "2026-01-01.2",
+    "material_id": "INFRARED_CAF2",
+    "source_edition": "2019-01-23"
+   }
+  }
+ ],
+ "environment": {
+  "temperature_c": "20",
+  "pressure_pa": "101325",
+  "air_model": "EDLEN_1953_OPTICSTUDIO"
+ }
+}

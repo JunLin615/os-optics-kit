@@ -1,0 +1,23 @@
+{
+  "schema": "os-optics-kit.lens-spec",
+  "schema_version": 1,
+  "description": "Manufacturing values of the 5000548a microscope objective (test fixture).",
+  "defaults": {
+    "revision": "A",
+    "centre_thickness_tolerance": 0.05,
+    "outline_tolerance": {"plus": 0, "minus": 0.02},
+    "centering": "4/ 2'",
+    "material": {"stress_birefringence": "0/ 10", "bubbles": "1/ 2×0.1"},
+    "surfaces": {"*": {"form": "3/ 2(0.5)", "imperfections": "5/ 2×0.1",
+                       "chamfer": {"width_mm": 0.2, "angle_deg": 45, "width_tolerance_mm": 0.1}}}
+  },
+  "parts": {
+    "L1": {"part_number": "MS-1001", "title": "Front meniscus",
+           "material": {"designation": "LAC7 (HOYA)", "inhomogeneity": "2/ 1;1"},
+           "surfaces": {"S1": {"radius_tolerance": {"percent": 0.1}, "coating": "AR 450-650 nm, Ravg < 0.5%"},
+                        "S2": {"radius_tolerance": {"mm": 0.01}, "coating": "AR 450-650 nm, Ravg < 0.5%",
+                               "laser_damage": "6/ 5 J/cm²; 532 nm; 10 ns", "roughness": "P3"}}},
+    "L3": {"part_number": "MS-1003", "surfaces": {"S1": {"radius_tolerance": {"plus": 0.5, "minus": 0.5}},
+                                                  "S2": {"chamfer": "none"}}}
+  }
+}

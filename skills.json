@@ -108,16 +108,17 @@
     {
       "name": "export",
       "kind": "tool",
-      "description": "Export a coaxial Project's whole optical system as a sequential .zmx subset, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log of what it states exactly, approximately or not at all.",
-      "version": "0.2.0",
+      "description": "Export a coaxial Project's whole optical system as a sequential .zmx subset or a lens manufacturing table, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log of what it states exactly, approximately or not at all.",
+      "version": "0.3.0",
       "command": "os-optics-kit export",
       "requires": "os-optics>=0.16,<0.17",
       "path": "tools/export.md",
       "pages": [
+        "tools/export/manufacturing.md",
         "tools/export/tolerance-report.md"
       ],
-      "tokens": 839,
-      "sha256": "1e699b77e1071a9c0de960d78aaeb3522431dfd86b6b4eb4d243a8e8bbe18797"
+      "tokens": 877,
+      "sha256": "b9ea64d10827d3a11e2a18ee5afc4506be8bb57d91606463a7d45e9279ce8415"
     },
     {
       "name": "fans",
@@ -496,8 +497,13 @@
     },
     {
       "path": "tools/export.md",
-      "sha256": "1e699b77e1071a9c0de960d78aaeb3522431dfd86b6b4eb4d243a8e8bbe18797",
-      "tokens": 839
+      "sha256": "b9ea64d10827d3a11e2a18ee5afc4506be8bb57d91606463a7d45e9279ce8415",
+      "tokens": 877
+    },
+    {
+      "path": "tools/export/manufacturing.md",
+      "sha256": "7b98ac39ed634e315f0c76e8177d9e0612f82ae247c46059fa91ac3c1cc0c908",
+      "tokens": 872
     },
     {
       "path": "tools/export/tolerance-report.md",

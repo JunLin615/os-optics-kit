@@ -159,7 +159,7 @@ def export_zmx(args) -> dict:
 
 def build_parser() -> wc.ArgumentParser:
     parser = wc.ArgumentParser(prog="os-optics-kit export", description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{zmx,tolerance-report}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{zmx,manufacturing,tolerance-report}")
     zmx = commands.add_parser("zmx", help="the whole coaxial system as a sequential .zmx subset, with its loss log",
                               description="Write PROJECT's optics as OUT/system.zmx (a sequential subset), the surface "
                               "table it was written from as OUT/surface-table.json, and every conversion entry as "
@@ -173,6 +173,9 @@ def build_parser() -> wc.ArgumentParser:
                           "as a model glass (n_d, V_d)")
     zmx.add_argument("--catalog", type=Path, help="public optical catalog JSON (default: the active catalog)")
     zmx.add_argument("--overwrite", action="store_true", help="replace this command's outputs in --out")
+    from . import export_manufacturing
+
+    export_manufacturing.add_parser(commands)
     from . import export_tolerance  # imported here: it reads this module's loss-log constants
 
     export_tolerance.add_parser(commands)
@@ -182,6 +185,10 @@ def build_parser() -> wc.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     def workflow() -> dict:
         args = build_parser().parse_args(argv)
+        if args.command == "manufacturing":
+            from . import export_manufacturing
+
+            return export_manufacturing.export_manufacturing(args)
         if args.command == "tolerance-report":
             from . import export_tolerance
 

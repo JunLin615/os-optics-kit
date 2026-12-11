@@ -141,6 +141,9 @@ class WorkflowIntegrity(unittest.TestCase):
                 continue
             if hits := self.checker_imports(path):
                 offenders[path.relative_to(ROOT).as_posix()] = hits
+        # 'export manufacturing' reads the requirements file with the requirements reader, and nothing else of dfx
+        self.assertEqual(sorted(set(offenders.pop("tools/os_optics_kit/export_manufacturing.py", []))),
+                         ["os_optics_kit.dfx", "os_optics_kit.dfx.requirements"])
         self.assertEqual(offenders, {})
         self.assertTrue(self.checker_imports(PACKAGE / "dfx_tool.py"))  # the scan sees the command's own imports
 

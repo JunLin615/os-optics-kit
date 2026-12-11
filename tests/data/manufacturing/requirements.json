@@ -1,0 +1,12 @@
+{
+  "schema": "os-optics-kit.dfx-requirements",
+  "schema_version": 1,
+  "description": "Form and slope requirements of the 5000548a microscope objective (test fixture).",
+  "parts": {
+    "L2": {"centre_thickness_tolerance_mm": "0.02",
+           "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "rms": {"value": "20", "unit": "nm"},
+                                        "definition": "IRREGULARITY"},
+                               "slope_error": {"value": "1", "unit": "um/mm", "window_mm": "1"}},
+                        "S2": {"radius_tolerance": {"percent": "0.2"}}}}
+  }
+}

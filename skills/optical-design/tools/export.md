@@ -1,7 +1,7 @@
 ---
 name: export
-description: Export a coaxial Project's whole optical system as a sequential .zmx subset, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log of what it states exactly, approximately or not at all.
-version: 0.2.0
+description: Export a coaxial Project's whole optical system as a sequential .zmx subset or a lens manufacturing table, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log of what it states exactly, approximately or not at all.
+version: 0.3.0
 command: os-optics-kit export
 requires: os-optics>=0.16,<0.17
 kind: tool
@@ -14,7 +14,8 @@ kind: tool
 Hand a finished coaxial design to someone who works in a sequential lens program, or keep a text record of its
 surfaces in sequence: radii, conics, even aspheres, spacings, glasses, the stop, the system aperture, fields and
 wavelengths. `export tolerance-report` turns a `tolerance` study, and optionally a `sensitivity` study, into a
-budget per target, a yield and the compensators: `tools/export/tolerance-report.md`.
+budget per target, a yield and the compensators: `tools/export/tolerance-report.md`. Lens
+manufacturing table: `tools/export/manufacturing.md`.
 
 ## When not to use
 
@@ -50,6 +51,7 @@ without it the error is `ENGINE_FEATURE_UNAVAILABLE`.
 ```sh
 os-optics-kit import-prescription objective.zmx --out objective.json
 os-optics-kit export zmx objective.json --out objective-zmx
+os-optics-kit export manufacturing objective.json --out objective-mfg
 os-optics-kit export tolerance-report --tolerance tol --sensitivity sens --out tol-report
 ```
 
@@ -57,9 +59,10 @@ os-optics-kit export tolerance-report --tolerance tol --sensitivity sens --out t
 
 The file is a subset of the format, written for the engine's own reader; no lens program is installed or claimed to
 open it. Field weights are not stored in a Project, so the file leaves them to the target's default
-(`FIELD_WEIGHTS_UNKNOWN`). The manufacturing table is not written yet.
+(`FIELD_WEIGHTS_UNKNOWN`).
 
 ## Version
 
+0.3.0 adds `export manufacturing`.
 0.2.0 adds `export tolerance-report`.
 0.1.0 adds `export zmx`.
