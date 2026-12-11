@@ -3,6 +3,7 @@
 python scripts/ci_plan.py plan --event pull_request BASE HEAD    # the "Plan checks" job (also push)
 python scripts/ci_plan.py paths [--base REV] PATH [PATH ...]      # the plan for changed paths (vs HEAD), as JSON
 python scripts/ci_plan.py pytest-args --group N [--files all|"tests/test_a.py tests/test_b.py"]
+python scripts/ci_plan.py pytest-args --files "tests/test_a.py tests/test_b.py"   # exactly these files (Windows job)
 python scripts/ci_plan.py codeql --language python|actions --event EVENT BASE HEAD
 python scripts/ci_plan.py result                                  # the "CI result" job: NEEDS and RUN from the env
 
@@ -12,7 +13,8 @@ consumers are the tests, alignment checks and jobs that name it, the commands th
 the cases `cases verify` checks. Ordinary prose selects no job. A file no rule knows, a shared input (the Engine
 baseline, pyproject.toml, the CI definition) and a change that cannot be listed (no base, an unknown base commit)
 select every job and every case. Writes ``python``, ``newest``, ``run`` (job key -> true/false, JSON), ``test_groups``,
-``test_files``, ``cases_all``, ``cases`` and ``tree`` to $GITHUB_OUTPUT and the reasons to $GITHUB_STEP_SUMMARY.
+``test_files``, ``windows_files``, ``cases_all``, ``cases`` and ``tree`` to $GITHUB_OUTPUT and the reasons to
+$GITHUB_STEP_SUMMARY.
 
 ``result`` accepts the run only when "Plan checks" succeeded and every job the plan selected succeeded: a selected job
 that is missing, skipped, cancelled or failed fails it, and so does any job that failed. Standard library only: the
@@ -49,25 +51,28 @@ JOBS = {
     "package": ("package",),
     "engine": ("engine-gate", "engine"),
     "tests": ("engine-tests",),
+    "windows": ("engine-windows",),
     "tools": ("engine-tools",),
     "cases": ("engine-cases",),
     "browser": ("engine-browser",),
     "dist": ("engine-dist",),
     "mains": ("development-mains",),
 }
-ENGINE_JOBS = frozenset({"tests", "tools", "cases", "browser", "dist"})
+ENGINE_JOBS = frozenset({"tests", "windows", "tools", "cases", "browser", "dist"})
 
 # The installed-Engine test suite runs in len(TEST_GROUPS) + 1 jobs: one per tuple and a last group with every other
 # test file, so each test runs in exactly one group; a new test file joins the last group. An entry FILE::CLASS runs
 # that class there and the rest of the file in the group that lists the file (else the last group). Assigned from the
 # hosted durations of run 47382214806 (Engine 0.15): RayFansOfARealLensTurnedAboutItsAxis is 117 s of the 604 s of
-# test_ray_fans_engine.py, which a whole-file split could not shorten; about 486 s, 440 s and 506 s.
+# test_ray_fans_engine.py, which a whole-file split could not shorten; about 486 s, 440 s and 506 s. The design-tree
+# stress (8 processes x 300 commits, an estimated 1-3 min, not yet measured on a hosted runner) joins the shortest.
 TEST_GROUPS: tuple[tuple[str, ...], ...] = (
     ("tests/test_ray_fans_engine.py",),
     (
         "tests/test_field_aberrations_refractive_engine.py",
         "tests/test_field_aberrations_known_mapping_engine.py",
         "tests/test_ray_fans_engine.py::RayFansOfARealLensTurnedAboutItsAxis",
+        "tests/test_tree_stress.py",
     ),
 )
 # The browser job runs these with Chrome, the MP4 encoder and the CJK font required; no test group runs them.
@@ -79,6 +84,10 @@ BROWSER_TESTS = frozenset({
     "tests/test_present_compose.py",
     "tests/test_present_animate.py",
 })
+# The Windows job runs these (pytest file patterns) with the selected Engine whenever the plan selects one of them,
+# with or without a test that needs the Engine: the design tree's file locks, atomic replaces, crash recovery and
+# multi-process stress behave differently on Windows. Linux runs them in the unit job and the Engine test groups.
+WINDOWS_TESTS = ("tests/test_tree_*.py",)
 # Other inputs of the browser job: the presentation demo copies this case and runs these commands.
 BROWSER_INPUTS = ("cases/beam-expander/",)
 BROWSER_COMMANDS = ("edit", "sweep", "present", "view")
@@ -140,6 +149,9 @@ PROSE = frozenset({
     ".github/pull_request_template.md", ".github/CODEOWNERS", ".github/dependabot.yml",
 })
 PROSE_DIRS = ("docs/", ".github/ISSUE_TEMPLATE/")
+# Data under docs/ that tests read (published schemas and a fixture workspace, any extension or none): its Markdown is
+# prose; every other file selects the tests that name the directory (directly or through a helper they import).
+DOC_DATA = {"docs/design-tree/": "design-tree"}
 # Documents with a runnable example, and the test that runs it.
 DOC_EXAMPLES = {
     "docs/en/studies.md": "tests/test_docs_examples.py",
@@ -227,6 +239,24 @@ class Repository:
         return {rel for rel in self.test_files()
                 if any(token in self.text(rel) for token in tokens)
                 or any(pattern.search(self.text(rel)) for pattern in patterns)}
+
+    def readers(self, tokens, patterns=()) -> set[str]:
+        """Test files that name any of the tokens or patterns, directly or through a helper module under tests/
+        (not a test file, not conftest.py) that names them and that they import or name."""
+        found = self.mentions(tokens, patterns)
+        tests = set(self.test_files())
+        tokens = [token for token in tokens if token]
+        for helper in self.python_files():
+            if not helper.startswith("tests/") or helper in tests or PurePosixPath(helper).name == "conftest.py":
+                continue
+            text = self.text(helper)
+            if any(token in text for token in tokens) or any(pattern.search(text) for pattern in patterns):
+                found |= self.mentions(*_names(helper))
+        return found
+
+    def windows_tests(self) -> list[str]:
+        """The test files the Windows job runs (WINDOWS_TESTS)."""
+        return [rel for rel in self.test_files() if any(PurePosixPath(rel).match(pattern) for pattern in WINDOWS_TESTS)]
 
     def default_check_argv(self) -> str:
         try:
@@ -570,6 +600,15 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
         markdown = pure.suffix == ".md"
         if markdown:
             _examples(plan, path, changed_code(repo.text(path), base_texts.get(path)), why)
+        data = next((token for prefix, token in DOC_DATA.items() if path.startswith(prefix)), None)
+        if data is not None and not markdown:  # read by tests and by the repository checks (paths, JSON)
+            plan.add("repository", why)
+            plan.add("unit", why)
+            readers = repo.readers([data])
+            plan.add_tests(readers - BROWSER_TESTS, why)
+            if readers & BROWSER_TESTS:
+                plan.add("browser", why)
+            continue
         if path in PROSE or path.startswith(PROSE_DIRS):
             continue
         if path == "AGENT_GUIDE.md":  # its token budget and anchors are tested
@@ -726,7 +765,7 @@ def _test_file(plan: Plan, repo: Repository, path: str, why: str) -> None:
 def _by_mention(plan: Plan, repo: Repository, path: str, why: str) -> None:
     """A helper, fixture or script: the tests that name it, and the jobs whose checks name it."""
     pure = PurePosixPath(path)
-    readers = repo.mentions(*_names(path))
+    readers = repo.readers(*_names(path))
     plan.add_tests(readers - BROWSER_TESTS, why)
     if readers & BROWSER_TESTS:
         plan.add("browser", why)
@@ -763,6 +802,13 @@ def _top_level_nodes(repo: Repository, rel: str) -> list[str]:
 
 def outputs(plan: Plan, repo: Repository, *, event: str, paths) -> dict:
     jobs = dict(plan.jobs)
+    # The Windows job runs every selected Windows test file, also one that passes without the Engine (no unit job
+    # runs on Windows).
+    windows = [rel for rel in repo.windows_tests() if plan.tests is None or rel in plan.tests]
+    if windows and "tests" in jobs:
+        jobs.setdefault("windows", jobs["tests"])
+    else:
+        jobs.pop("windows", None)
     if jobs.keys() & ENGINE_JOBS:
         jobs.setdefault("engine", next(jobs[key] for key in JOBS if key in jobs and key in ENGINE_JOBS))
     if "dist" in jobs:
@@ -800,6 +846,7 @@ def outputs(plan: Plan, repo: Repository, *, event: str, paths) -> dict:
         "reasons": {key: jobs[key] for key in JOBS if key in jobs},
         "test_groups": selected_groups,
         "test_files": test_files,
+        "windows_files": " ".join(windows),
         "cases_all": cases["all"],
         "cases": cases["cases"],
     }
@@ -854,6 +901,8 @@ def summary_table(result: dict, paths) -> str:
         detail = result["reasons"].get(key, "")
         if key == "tests" and runs:
             detail += f" (groups {', '.join(map(str, result['test_groups']))}; files: {result['test_files'] or '-'})"
+        if key == "windows" and runs:
+            detail += f" (files: {result['windows_files']})"
         if key == "cases" and runs:
             detail += " (all)" if result["cases_all"] else f" ({' '.join(result['cases'])})"
         lines.append(f"| {', '.join(jobs)} | {'yes' if runs else 'no'} | {detail.replace('|', '/')} |")
@@ -874,6 +923,7 @@ def command_plan(args) -> int:
                              f"run={json.dumps(result['run'], separators=(',', ':'))}\n"
                              f"test_groups={json.dumps(result['test_groups'])}\n"
                              f"test_files={result['test_files']}\n"
+                             f"windows_files={result['windows_files']}\n"
                              f"cases_all={'true' if result['cases_all'] else 'false'}\n"
                              f"cases={' '.join(result['cases'])}\ntree={tree}\n")
     _append("GITHUB_STEP_SUMMARY", summary_table(result, paths))
@@ -890,9 +940,15 @@ def command_paths(args) -> int:
     return 0
 
 
-def pytest_args(group: int, files: str, repo: Repository | None = None) -> list[str]:
-    """--ignore and --deselect options that leave exactly the selected tests of one group for ``pytest tests``."""
+def pytest_args(group: int | None, files: str, repo: Repository | None = None) -> list[str]:
+    """--ignore and --deselect options that leave exactly the selected tests of one group for ``pytest tests``; with
+    no group, --ignore options that leave exactly the listed test files (the Windows job)."""
     repo = repo or Repository()
+    if group is None:
+        keep = set(files.split()) & set(repo.test_files())
+        if files.strip() == "all" or not keep:
+            raise ValueError("without --group, --files must name existing test files")
+        return [f"--ignore={rel}" for rel in repo.test_files() if rel not in keep]
     entries = group_entries(repo)
     if not 1 <= group <= len(entries):
         raise ValueError(f"group {group} does not exist; there are {len(entries)}")
@@ -998,8 +1054,9 @@ def main(argv: list[str] | None = None) -> int:
     paths.add_argument("--base", default="HEAD", help="the revision the working tree's Markdown and baseline.json "
                                                      "are compared with ('' for none: all their code counts)")
     paths.add_argument("paths", nargs="*")
-    pytest = sub.add_parser("pytest-args", help="--ignore options for one installed-Engine test group")
-    pytest.add_argument("--group", type=int, required=True)
+    pytest = sub.add_parser("pytest-args", help="--ignore options for one installed-Engine test group, or for "
+                                                "exactly the listed test files (no --group)")
+    pytest.add_argument("--group", type=int)
     pytest.add_argument("--files", default="all", help="'all' or the selected test files, space-separated")
     codeql = sub.add_parser("codeql", help="does this pull request or push need this CodeQL language analysed?")
     codeql.add_argument("--language", choices=("python", "actions"), required=True)

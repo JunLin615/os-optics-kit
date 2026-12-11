@@ -9,6 +9,19 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- `os-optics-kit node` and the Python API `os_optics_kit.tree` (#137): a design tree in the workspace, under
+  `.os-optics/`. `node commit P.json --branch B [--run RUN | --metrics M.json] [--artifact ROLE=FILE]` records a
+  node: the Project (stored by its Engine hash), its parents, the RFC 6901 pointers of what changed, the metrics of a
+  current run with their provenance and archived evidence (a stale run is refused, `METRICS_STALE`), the Engine and
+  catalog pins and caller-supplied artifacts; the node ID is the hash of that identity, so repeating a commit returns
+  the same node. A FILE modulator pattern beside the Project is archived and restored beside the checked-out Project
+  (`RESOURCE_MISSING`, `RESOURCE_UNSUPPORTED`). `node log`, `show`, `diff` (metrics comparable only for the same
+  Engine build and catalog), `checkout` (verifies the object and evidence; no run directory needed), `ref` (with a
+  compare-and-swap, `REF_CHANGED`), `gc` (with a grace period) and `schema`. Objects, nodes and artifacts are
+  published without overwriting; refs change under a short workspace lock with an intent record, and a numbered event
+  journal (`events.jsonl`, rotated at 8 MiB) is recovered after an interruption. The JSON Schemas and a CLI-generated
+  fixture (three branches, 20 nodes) are published in `docs/design-tree/`
+  (`python scripts/design_tree_fixture.py --write|--check`); guide `docs/en/design-tree.md`.
 - `export manufacturing P.json --out DIR [--configuration ID] [--spec SPEC.json] [--requirements REQ.json]` (#134)
   writes the lens manufacturing table of a coaxial Project as `manufacturing.json`, `.csv` and `.md`, with
   `loss-log.json`. One row per glass element joins the Engine's surface table (radii, conics, aspheres, centre

@@ -1,0 +1,154 @@
+{
+ "identity": {
+  "artifacts": [
+   {
+    "ext": "npy",
+    "name": "slm.npy",
+    "role": "resource",
+    "sha256": "c12da19d3363e2b17d1204f8405f92052995f13bbbc98f21b7b91316e166eb06",
+    "size": 4224
+   },
+   {
+    "ext": "json",
+    "name": "manifest.json",
+    "role": "run.manifest",
+    "sha256": "0ccd6cd341e29b14a849654ea0aaa3ff099913a944729d94f09b0d6ebdbbcd5f",
+    "size": 5434
+   },
+   {
+    "ext": "json",
+    "name": "local_validation.json",
+    "role": "run.record",
+    "sha256": "7d8342d8dc91a9d79c87a2e8f04e36704ef8126de8517e6737e0a4afe1e4aae3",
+    "size": 5635
+   },
+   {
+    "ext": "json",
+    "name": "simulation_result.json",
+    "role": "run.result",
+    "sha256": "8eb4a7eab39376dea1a8f51ca1658a9114b543edfde4086d06fb996884db8d03",
+    "size": 43569
+   }
+  ],
+  "catalog": {
+   "active_sha256": null,
+   "active_version": null,
+   "pinned_version": null
+  },
+  "edit": {
+   "base": "dde55a27df59acfbc3d997bc9d9781f8a7d3aca12e331b1105c10dcef833e6aa",
+   "changes": [
+    {
+     "change": null,
+     "path": "components[SLM].modulator_pattern.sha256",
+     "pointer": "/components/2/modulator_pattern/sha256"
+    }
+   ],
+   "message": "blaze period 4 px"
+  },
+  "engine": {
+   "build_id": "0.16.0+6a7d90fcdfdd24a0",
+   "version": "0.16.0"
+  },
+  "metrics": {
+   "items": [
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.3,
+      "minimum": 0.9
+     },
+     "id": "pupil_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 1.0008246457040526,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 0.03
+     },
+     "id": "spot_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 0.01746074231291535,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "UNMET",
+     "bounds": {
+      "maximum": 0.08,
+      "minimum": 0.05
+     },
+     "id": "spot_u",
+     "metric": "position_u_mm",
+     "status": "FAIL",
+     "unit": "mm",
+     "value": 0.13708187481204984,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.0,
+      "minimum": -1.0
+     },
+     "id": "waist_offset",
+     "metric": "waist_distance_x_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": -0.07345175439317586,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    }
+   ],
+   "provenance": {
+    "catalog_version": null,
+    "engine_build_id": "0.16.0+6a7d90fcdfdd24a0",
+    "engine_input_hash": "1ba870d2b5ccf0920f3282338d20d1977014c07dc7b455f2e29f0fb2ff0f2c26",
+    "engine_version": "0.16.0",
+    "evidence": [
+     "0ccd6cd341e29b14a849654ea0aaa3ff099913a944729d94f09b0d6ebdbbcd5f",
+     "7d8342d8dc91a9d79c87a2e8f04e36704ef8126de8517e6737e0a4afe1e4aae3",
+     "8eb4a7eab39376dea1a8f51ca1658a9114b543edfde4086d06fb996884db8d03"
+    ],
+    "freshness": "CURRENT",
+    "project_hash": "b037e684090631ba779e6eaee1414ae5cac3a08b87af6c62d649bb0ae4bb332e",
+    "result_hash": "f4a6c3849991376c601978d55c1776cfcd0cb2c7612dbbd0ad25c4afdb93f650",
+    "source": "run"
+   }
+  },
+  "parents": [
+   "dde55a27df59acfbc3d997bc9d9781f8a7d3aca12e331b1105c10dcef833e6aa"
+  ],
+  "project": {
+   "hash": "b037e684090631ba779e6eaee1414ae5cac3a08b87af6c62d649bb0ae4bb332e",
+   "sha256": "b2b13ebaf7a77d2aa19bf20fe379d607136d2b4071ea86470710580418206461",
+   "size": 7577
+  },
+  "resources": [
+   {
+    "kind": "modulator_pattern",
+    "path": "slm.npy",
+    "pointer": "/components/2/modulator_pattern",
+    "sha256": "c12da19d3363e2b17d1204f8405f92052995f13bbbc98f21b7b91316e166eb06",
+    "size": 4224
+   }
+  ]
+ },
+ "node_id": "26bc41341534f9a20af47a022f364a61b2e571e507e4fc12c35f73654a393ff6",
+ "recorded": {
+  "host": null,
+  "kit_version": "0.7.0",
+  "pid": null,
+  "t": "2026-01-01T00:42:00Z"
+ },
+ "schema": "os-optics-kit.tree.node",
+ "schema_version": 1
+}

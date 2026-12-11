@@ -1,0 +1,154 @@
+{
+ "identity": {
+  "artifacts": [
+   {
+    "ext": "npy",
+    "name": "slm.npy",
+    "role": "resource",
+    "sha256": "86b28ddd24ac87a700fb9d05673b5f384ae81039d7a48303f5d9f4acda027e17",
+    "size": 4224
+   },
+   {
+    "ext": "json",
+    "name": "manifest.json",
+    "role": "run.manifest",
+    "sha256": "68fb3a2b85e69d5ba94ff4e292426268a6ae63c37eff3c43fdfb1ce089ddba88",
+    "size": 5434
+   },
+   {
+    "ext": "json",
+    "name": "local_validation.json",
+    "role": "run.record",
+    "sha256": "ab30d211b3f471c1c1e557973ad663f133df2742aeb5d5e832108006da27b643",
+    "size": 5637
+   },
+   {
+    "ext": "json",
+    "name": "simulation_result.json",
+    "role": "run.result",
+    "sha256": "0498a12263fbc4dc03a88de09f74d963a84643d16fea2aa2054f563b19099dc0",
+    "size": 43567
+   }
+  ],
+  "catalog": {
+   "active_sha256": null,
+   "active_version": null,
+   "pinned_version": null
+  },
+  "edit": {
+   "base": "802e69d91ba8536d2f8f52f33371b5c2bdf0df557e23450ba4e8e163235fe487",
+   "changes": [
+    {
+     "change": null,
+     "path": "components[SLM].modulator_pattern.sha256",
+     "pointer": "/components/2/modulator_pattern/sha256"
+    }
+   ],
+   "message": "blaze period 16 px"
+  },
+  "engine": {
+   "build_id": "0.16.0+6a7d90fcdfdd24a0",
+   "version": "0.16.0"
+  },
+  "metrics": {
+   "items": [
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.3,
+      "minimum": 0.9
+     },
+     "id": "pupil_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 1.0008250588107312,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 0.03
+     },
+     "id": "spot_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 0.017461541332560893,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "UNMET",
+     "bounds": {
+      "maximum": 0.08,
+      "minimum": 0.05
+     },
+     "id": "spot_u",
+     "metric": "position_u_mm",
+     "status": "FAIL",
+     "unit": "mm",
+     "value": 0.034270856485215634,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.0,
+      "minimum": -1.0
+     },
+     "id": "waist_offset",
+     "metric": "waist_distance_x_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": -0.07528341250626625,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    }
+   ],
+   "provenance": {
+    "catalog_version": null,
+    "engine_build_id": "0.16.0+6a7d90fcdfdd24a0",
+    "engine_input_hash": "11288cf684f068606b47577ef7ef8b44abf093ec61e0097b1eefad10cc8cea57",
+    "engine_version": "0.16.0",
+    "evidence": [
+     "68fb3a2b85e69d5ba94ff4e292426268a6ae63c37eff3c43fdfb1ce089ddba88",
+     "ab30d211b3f471c1c1e557973ad663f133df2742aeb5d5e832108006da27b643",
+     "0498a12263fbc4dc03a88de09f74d963a84643d16fea2aa2054f563b19099dc0"
+    ],
+    "freshness": "CURRENT",
+    "project_hash": "43d46ec8ce3b13ff86f3a3821230bb847c9ff2deb11fdb9c7edb69467759dc7c",
+    "result_hash": "9477944e1355d1c1ebd8c49f4e6616a327abcc544eb2c3ec2200533b8e0d76d1",
+    "source": "run"
+   }
+  },
+  "parents": [
+   "802e69d91ba8536d2f8f52f33371b5c2bdf0df557e23450ba4e8e163235fe487"
+  ],
+  "project": {
+   "hash": "43d46ec8ce3b13ff86f3a3821230bb847c9ff2deb11fdb9c7edb69467759dc7c",
+   "sha256": "9d0963f794baa5e9c4004ee7d8db11af0c9d069fb207214fa5a02667b1420cb5",
+   "size": 7577
+  },
+  "resources": [
+   {
+    "kind": "modulator_pattern",
+    "path": "slm.npy",
+    "pointer": "/components/2/modulator_pattern",
+    "sha256": "86b28ddd24ac87a700fb9d05673b5f384ae81039d7a48303f5d9f4acda027e17",
+    "size": 4224
+   }
+  ]
+ },
+ "node_id": "dde55a27df59acfbc3d997bc9d9781f8a7d3aca12e331b1105c10dcef833e6aa",
+ "recorded": {
+  "host": null,
+  "kit_version": "0.7.0",
+  "pid": null,
+  "t": "2026-01-01T00:41:00Z"
+ },
+ "schema": "os-optics-kit.tree.node",
+ "schema_version": 1
+}

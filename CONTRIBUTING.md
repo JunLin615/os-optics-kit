@@ -145,6 +145,10 @@ name (`--base REV`, default `HEAD`, for the Markdown and `baseline.json` compari
 - A Kit module selects the test files that reach it (imports, the commands they run, the scripts they load), the
   jobs whose commands or checks import it and, for a module `cases verify` uses, every case. A test file that passes
   completely without the Engine runs only in the unit job.
+- A helper or script selects the test files that name it, directly or through a helper under `tests/` they import.
+  A schema or fixture file under `docs/design-tree/` (any extension or none) selects the test files that name that
+  directory in the same way; its Markdown is prose.
+- A selected design-tree test file (`tests/test_tree_*.py`) also runs on Windows, whether or not it needs the Engine.
 - `baseline.json` selects by field: `engine.verified_version` the published Engine for every Engine job, every test
   and every case; `catalog` the published Engine with the tools, case and browser jobs and every case; the other
   known fields the unit, repository and package jobs. A new field or a new newest Python selects every job.
@@ -165,7 +169,8 @@ that selects them ([In CI](docs/engine-alignment.md#in-ci)).
 | "Repository, skills and cases": `scripts/check_repo.py` (Markdown links resolve, no file over 1 MiB and no image over 400 KiB, no run outputs, no machine-specific paths or secrets, JSON parses, `baseline.json` agrees with the package, English and Simplified Chinese pages come in pairs), `skills.json` and `cases.json` match the skill and the cases (`skills index --check` also validates every page, its links and its budget), and the README case tables match `cases.json` | every file except ordinary prose; also a document whose install line changed |
 | "Build and install the package": wheel and source build, `twine check`, contents check, clean `--no-deps` install and command smoke test | the Kit package, cases, skills, templates and packaging files |
 | "Engine candidate gate" and "Engine under test": select Engine `main` (built once into one wheel shared by every Engine job) or, for a change to the Engine baseline, the published release | any Engine job below |
-| "Engine tests (group N)": the test suite with the Engine installed, in groups of similar measured duration; a change that reaches only some test files runs those | a Kit module (the test files that reach it), a test file, or the files that mention a changed case, template or script; only files with tests that need the Engine |
+| "Engine tests (group N)": the test suite with the Engine installed, in groups of similar measured duration; a change that reaches only some test files runs those | a Kit module (the test files that reach it), a test file, or the files that mention a changed case, template, script or design-tree data file; only files with tests that need the Engine |
+| "Engine tests on Windows (design tree)": the selected `tests/test_tree_*.py` files, including the 8-process x 300-commit stress, with the selected Engine installed by the same runner on `windows-latest` | the same rules as the Engine tests, for the design-tree test files, with or without tests that need the Engine |
 | "Engine tools and pinned catalog": the tool workflows and catalog-dependent checks of the alignment runner | the Kit package, the runner, a case the runner reads |
 | "Verify cases": `cases verify` of the changed cases, or of every case after a change they all depend on | a case, or a file `cases verify` depends on |
 | "Browser, viewer and presentation": render, viewer and presentation tests with Chrome, the MP4 encoder and the CJK font, and the presentation demo | the Kit modules the `edit`, `sweep`, `present` and `view` commands import, the browser tests, the `beam-expander` case |
@@ -173,9 +178,10 @@ that selects them ([In CI](docs/engine-alignment.md#in-ci)).
 | "Development mains": the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment run the complete lens starting-point example and its tests with no catalog service | the lens starting-point workflow, its smoke script and tests, and the Kit modules its commands import |
 | CodeQL "Analyze (python)" and "Analyze (actions)" | on a pull request or push to `main` the analysis of a language runs when a file of that language (Python; workflows and actions) or `codeql.yml` changed, and otherwise reports success without analyzing |
 
-Other operating systems, a newer os-optics release as a candidate, the optional checks and the released viewer are
-checked locally when a change needs them: `python scripts/check_alignment.py` (`--engine VERSION|latest`,
-`--optional NAME|all`) and `python scripts/released_viewer_check.py`.
+Other operating systems (CI runs only the design-tree tests on Windows), a newer os-optics release as a candidate,
+the optional checks and the released viewer are checked locally when a change needs them:
+`python scripts/check_alignment.py` (`--engine VERSION|latest`, `--optional NAME|all`) and
+`python scripts/released_viewer_check.py`.
 
 Every Engine job installs the Engine the gate and "Engine under test" selected and checks its version and SHA-256
 before running anything. See [Engine alignment](docs/engine-alignment.md#in-ci) for each job.

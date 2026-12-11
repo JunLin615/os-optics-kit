@@ -1,0 +1,154 @@
+{
+ "identity": {
+  "artifacts": [
+   {
+    "ext": "npy",
+    "name": "slm.npy",
+    "role": "resource",
+    "sha256": "541cdae8b638fc029a606ba88e61dc4f759819a2a1c2722717a4c745bcbb2372",
+    "size": 4224
+   },
+   {
+    "ext": "json",
+    "name": "manifest.json",
+    "role": "run.manifest",
+    "sha256": "f63ec2af93c45d0f8592d6d1edd572b6d6c7d41796ca183211bee669263c6197",
+    "size": 5462
+   },
+   {
+    "ext": "json",
+    "name": "local_validation.json",
+    "role": "run.record",
+    "sha256": "561686cc78aa4e1653938b1127f42bb4cc3667dbf1b32d10691cd78d76c51e3c",
+    "size": 5652
+   },
+   {
+    "ext": "json",
+    "name": "simulation_result.json",
+    "role": "run.result",
+    "sha256": "48c1a0549eb670c8b463ded328c3111295b38a859fc58a8c630da35944e02c0f",
+    "size": 43483
+   }
+  ],
+  "catalog": {
+   "active_sha256": null,
+   "active_version": null,
+   "pinned_version": null
+  },
+  "edit": {
+   "base": "b2641b47a676673fc4a084295f9c479f1686f56619a063a2341d230d347452cc",
+   "changes": [
+    {
+     "change": null,
+     "path": "observations[focus].pose.position_mm[2]",
+     "pointer": "/observations/1/pose/position_mm/2"
+    }
+   ],
+   "message": "focus plane to z=255 mm"
+  },
+  "engine": {
+   "build_id": "0.16.0+6a7d90fcdfdd24a0",
+   "version": "0.16.0"
+  },
+  "metrics": {
+   "items": [
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.3,
+      "minimum": 0.9
+     },
+     "id": "pupil_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 1.0008249424665001,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 0.03
+     },
+     "id": "spot_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 0.019619945199113198,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 0.08,
+      "minimum": 0.05
+     },
+     "id": "spot_u",
+     "metric": "position_u_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 0.07798732537612975,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.0,
+      "minimum": -1.0
+     },
+     "id": "waist_offset",
+     "metric": "waist_distance_x_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 0.9252325029224409,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    }
+   ],
+   "provenance": {
+    "catalog_version": null,
+    "engine_build_id": "0.16.0+6a7d90fcdfdd24a0",
+    "engine_input_hash": "4dd7cc79aa5767e44023aed36ca42ac3b093ed1c851fe4c310ce8e4cce37041a",
+    "engine_version": "0.16.0",
+    "evidence": [
+     "f63ec2af93c45d0f8592d6d1edd572b6d6c7d41796ca183211bee669263c6197",
+     "561686cc78aa4e1653938b1127f42bb4cc3667dbf1b32d10691cd78d76c51e3c",
+     "48c1a0549eb670c8b463ded328c3111295b38a859fc58a8c630da35944e02c0f"
+    ],
+    "freshness": "CURRENT",
+    "project_hash": "98004d28c37fe13a0aeb526abd90e95ca50d70d88f0f9973c6f6429ae1f0f878",
+    "result_hash": "0f0eb190ae2bf0ee18909e87165aa2de9be9313486c21a28baf5c5a93e32ab3b",
+    "source": "run"
+   }
+  },
+  "parents": [
+   "b2641b47a676673fc4a084295f9c479f1686f56619a063a2341d230d347452cc"
+  ],
+  "project": {
+   "hash": "98004d28c37fe13a0aeb526abd90e95ca50d70d88f0f9973c6f6429ae1f0f878",
+   "sha256": "90a0ad2adae7cf7b298c7b75ffa1715eab721eb0061bd172323f9bf0f87da232",
+   "size": 7577
+  },
+  "resources": [
+   {
+    "kind": "modulator_pattern",
+    "path": "slm.npy",
+    "pointer": "/components/2/modulator_pattern",
+    "sha256": "541cdae8b638fc029a606ba88e61dc4f759819a2a1c2722717a4c745bcbb2372",
+    "size": 4224
+   }
+  ]
+ },
+ "node_id": "8e29a32e3f208a4cc93012aadb567cc9d5c0fe20088f3ad31d3e61fd10d9e959",
+ "recorded": {
+  "host": null,
+  "kit_version": "0.7.0",
+  "pid": null,
+  "t": "2026-01-01T00:45:00Z"
+ },
+ "schema": "os-optics-kit.tree.node",
+ "schema_version": 1
+}

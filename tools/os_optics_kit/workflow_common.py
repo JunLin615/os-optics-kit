@@ -240,23 +240,31 @@ def write_json(path, document):
 REPLACE_ATTEMPTS, REPLACE_PAUSE_S = 20, 0.05
 
 
-def write_text_atomic(path, text):
+def write_text_atomic(path, text, *, durable=False):
     """Write ``text`` (UTF-8, LF) to a uniquely named temporary file next to ``path`` and move it into place.
 
     The temporary name carries the process id and a random part, so concurrent writers (threads or processes) never
     share one, and a reader sees the old file or the new one, never half a file. A move refused with PermissionError
     is tried up to ``REPLACE_ATTEMPTS`` times, ``REPLACE_PAUSE_S`` apart (about 1 s in all). Whatever fails (the
     write, the last move or an interruption), the temporary file is removed and the error is raised. Returns
-    ``path``."""
+    ``path``.
+
+    ``durable``: also survive a power loss: the temporary file is flushed to disk (``os.fsync``) before the move, and
+    on POSIX the parent directory is synced after it (best effort; Windows has no directory sync)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp")
     try:
         with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
+            if durable:
+                handle.flush()
+                os.fsync(handle.fileno())
         for attempt in range(REPLACE_ATTEMPTS):
             try:
                 os.replace(tmp, path)
+                if durable:
+                    sync_directory(path.parent)
                 return path
             except PermissionError:
                 if attempt == REPLACE_ATTEMPTS - 1:
@@ -269,9 +277,26 @@ def write_text_atomic(path, text):
     return path
 
 
-def write_json_atomic(path, document):
+def write_json_atomic(path, document, *, durable=False):
     """``write_text_atomic`` of ``json_text(document)``."""
-    return write_text_atomic(path, json_text(document))
+    return write_text_atomic(path, json_text(document), durable=durable)
+
+
+def sync_directory(directory):
+    """Flush a directory's entries to disk after a file was created, renamed or removed in it (POSIX; best effort:
+    a file system that cannot sync a directory is ignored; Windows has no directory sync)."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def read_json(path):

@@ -1,0 +1,52 @@
+{
+  "catalog_version": null,
+  "engine_build_id": "0.16.0+6a7d90fcdfdd24a0",
+  "engine_input_hash": "2250d4cfc83aa04427bd03e1f36362249d8899228bfbe6d59db2a09b6aeb5d01",
+  "metrics": [
+    {
+      "assessment": "MET",
+      "bounds": {
+        "maximum": 0.03
+      },
+      "id": "spot_radius",
+      "metric": "beam_radius_mm",
+      "unit": "mm",
+      "value": 0.019729523592995415,
+      "value_basis": {
+        "source": "metrics file written from an Engine run"
+      },
+      "value_kind": "EXACT"
+    },
+    {
+      "assessment": "MET",
+      "bounds": {
+        "maximum": 1.3,
+        "minimum": 0.9
+      },
+      "id": "pupil_radius",
+      "metric": "beam_radius_mm",
+      "unit": "mm",
+      "value": 0.950962249787318,
+      "value_basis": {
+        "source": "metrics file written from an Engine run"
+      },
+      "value_kind": "EXACT"
+    },
+    {
+      "assessment": "MET",
+      "bounds": {
+        "maximum": 1.0,
+        "minimum": -1.0
+      },
+      "id": "waist_offset",
+      "metric": "waist_distance_x_mm",
+      "unit": "mm",
+      "value": -0.8395988249268953,
+      "value_basis": {
+        "source": "metrics file written from an Engine run"
+      },
+      "value_kind": "EXACT"
+    }
+  ],
+  "project_hash": "9df21c6d6f6667bebbbe0f6e42f5a8a9e2851d4b415cfa8a313848b164398c63"
+}

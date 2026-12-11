@@ -30,6 +30,7 @@ jobs:
       run: ${{ steps.plan.outputs.run }}
       test_groups: ${{ steps.plan.outputs.test_groups }}
       test_files: ${{ steps.plan.outputs.test_files }}
+      windows_files: ${{ steps.plan.outputs.windows_files }}
       cases_all: ${{ steps.plan.outputs.cases_all }}
       cases: ${{ steps.plan.outputs.cases }}
       tree: ${{ steps.plan.outputs.tree }}
@@ -364,6 +365,69 @@ jobs:
             run-tests/
             !run-tests/.venv*/**
             !run-tests/.catalog/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  engine-windows:
+    # The design-tree tests (scripts/ci_plan.py, WINDOWS_TESTS: file locks, atomic replaces, crash recovery and the
+    # 8-process x 300-commit stress) on Windows, with the Engine "Engine under test" selected, installed and checked by
+    # the same alignment runner as "Engine tests" and an empty catalog store. Selected whenever the plan selects one of
+    # those test files; Linux runs them in "Unit tests" and "Engine tests".
+    name: Engine tests on Windows (design tree)
+    needs: [plan, engine]
+    if: ${{ fromJSON(needs.plan.outputs.run).windows }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ needs.plan.outputs.newest }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ needs.engine.outputs.wheel != '' }}
+        with:
+          name: engine-wheel
+          path: ${{ runner.temp }}/engine-wheel
+      - name: Design-tree tests against the selected Engine
+        env:
+          ENGINE: ${{ needs.engine.outputs.version }}
+          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+          WHEEL: ${{ needs.engine.outputs.wheel }}
+          WINDOWS_FILES: ${{ needs.plan.outputs.windows_files }}
+        # OS_OPTICS_KIT_TREE_STRESS_COMMITS stays unset: the stress runs its full 300 commits per process.
+        run: |
+          options=()
+          if [[ -n "$WHEEL" ]]; then
+            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
+          fi
+          # PYTEST_ADDOPTS reaches the runner's offline-tests check: --ignore every test file but the selected ones.
+          # Paths stay relative to the checkout (the runner's working directory), never Git Bash /d/... paths; the
+          # carriage return of Windows console output is dropped.
+          PYTEST_ADDOPTS="$(python scripts/ci_plan.py pytest-args --files "$WINDOWS_FILES" | tr -d '\r')"
+          export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --junitxml=run-windows/tests.xml"
+          python scripts/check_alignment.py --engine "$ENGINE" --out run-windows --only offline-tests "${options[@]}"
+      - name: Installed engine (version and wheel SHA-256)
+        if: ${{ !cancelled() }}
+        env:
+          ENGINE: ${{ needs.engine.outputs.version }}
+          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+        run: |
+          python scripts/engine_gate.py installed run-windows/report.json --expect "$ENGINE" \
+            --expect-sha256 "$ENGINE_SHA256"
+      - name: Preserve the report, logs and test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-windows
+          path: |
+            run-windows/
+            !run-windows/.venv*/**
+            !run-windows/.catalog/**
           if-no-files-found: warn
           retention-days: 14
 
@@ -846,8 +910,8 @@ jobs:
     # run, still reaches this job and fails it instead of skipping it.
     name: CI result
     if: ${{ always() }}
-    needs: [plan, engine-gate, ruff, mypy, tests, repository, package, engine, engine-tests, engine-tools, engine-cases,
-            engine-browser, engine-dist, development-mains]
+    needs: [plan, engine-gate, ruff, mypy, tests, repository, package, engine, engine-tests, engine-windows, engine-tools,
+            engine-cases, engine-browser, engine-dist, development-mains]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

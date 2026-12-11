@@ -1,0 +1,125 @@
+{
+ "identity": {
+  "artifacts": [
+   {
+    "ext": "json",
+    "name": "manifest.json",
+    "role": "run.manifest",
+    "sha256": "6f35b639f900c4d2da03c74884acdc0c19e0cd224a84ec6f9f4571b0953193e4",
+    "size": 4997
+   },
+   {
+    "ext": "json",
+    "name": "local_validation.json",
+    "role": "run.record",
+    "sha256": "0b2d164912fe29ec4b99907f40810ce54440e15fec3b84a18383cdea70189090",
+    "size": 5418
+   },
+   {
+    "ext": "json",
+    "name": "simulation_result.json",
+    "role": "run.result",
+    "sha256": "8601f41fdaac18cd31224a74a148640a5ff72fd6f60f0647a5ba585dbcafa85d",
+    "size": 42188
+   }
+  ],
+  "catalog": {
+   "active_sha256": null,
+   "active_version": null,
+   "pinned_version": null
+  },
+  "edit": {
+   "base": "bd6accc7b852d5664169a293e1e73e056ba6e1c1253c128556404a8f29755b88",
+   "changes": [
+    {
+     "change": null,
+     "path": "optical_models[singlet-L1].model.surfaces[S1].radius_mm",
+     "pointer": "/optical_models/0/model/surfaces/0/radius_mm"
+    }
+   ],
+   "message": "L1 S1 radius 49.958995 -> 51.5 mm"
+  },
+  "engine": {
+   "build_id": "0.16.0+6a7d90fcdfdd24a0",
+   "version": "0.16.0"
+  },
+  "metrics": {
+   "items": [
+    {
+     "assessment": "MET",
+     "bounds": {
+      "maximum": 1.3,
+      "minimum": 0.9
+     },
+     "id": "pupil_radius",
+     "metric": "beam_radius_mm",
+     "status": "PASS",
+     "unit": "mm",
+     "value": 1.000825086351158,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "UNMET",
+     "bounds": {
+      "maximum": 0.03
+     },
+     "id": "spot_radius",
+     "metric": "beam_radius_mm",
+     "status": "FAIL",
+     "unit": "mm",
+     "value": 0.03456847207200671,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    },
+    {
+     "assessment": "UNMET",
+     "bounds": {
+      "maximum": 1.0,
+      "minimum": -1.0
+     },
+     "id": "waist_offset",
+     "metric": "waist_distance_x_mm",
+     "status": "FAIL",
+     "unit": "mm",
+     "value": -3.0754055234397413,
+     "value_basis": null,
+     "value_kind": "EXACT"
+    }
+   ],
+   "provenance": {
+    "catalog_version": null,
+    "engine_build_id": "0.16.0+6a7d90fcdfdd24a0",
+    "engine_input_hash": "7d8a532f220e8f78c46e19dd9baebf1a0cc07198c322fe0228d0eaf08c34aa15",
+    "engine_version": "0.16.0",
+    "evidence": [
+     "6f35b639f900c4d2da03c74884acdc0c19e0cd224a84ec6f9f4571b0953193e4",
+     "0b2d164912fe29ec4b99907f40810ce54440e15fec3b84a18383cdea70189090",
+     "8601f41fdaac18cd31224a74a148640a5ff72fd6f60f0647a5ba585dbcafa85d"
+    ],
+    "freshness": "CURRENT",
+    "project_hash": "ba90d9ca382553733e0f0fef5c0d561efeeb2cb45ab1f798f16b10587a181a8a",
+    "result_hash": "5259d74b5034f114a4c360d4c0542fda6da4821371e74cf2b002c7e8d6c49a43",
+    "source": "run"
+   }
+  },
+  "parents": [
+   "bd6accc7b852d5664169a293e1e73e056ba6e1c1253c128556404a8f29755b88"
+  ],
+  "project": {
+   "hash": "ba90d9ca382553733e0f0fef5c0d561efeeb2cb45ab1f798f16b10587a181a8a",
+   "sha256": "aaf129b0d8a5cb031d69efa818d03f768948fa168e2525896683868b96bf7537",
+   "size": 7290
+  },
+  "resources": []
+ },
+ "node_id": "871964d193e4fdd168f99cbac7801ef6e79b971823b11391a6bf91f9c50202f8",
+ "recorded": {
+  "host": null,
+  "kit_version": "0.7.0",
+  "pid": null,
+  "t": "2026-01-01T00:26:00Z"
+ },
+ "schema": "os-optics-kit.tree.node",
+ "schema_version": 1
+}

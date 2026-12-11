@@ -282,6 +282,7 @@
       "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb"
     ],
     "contributed.md": [
+      "2ad921b677306ffcc56de7296dbb15cdceb571c597178d11960826e07480c6e8",
       "c52fa6abc41a66fc92ea809dfede3d9f496d9e623a33fcbf48ac866bfb24e5bf"
     ],
     "tools/cad.md": [
@@ -391,6 +392,9 @@
       "b547ef97cd35ef22eeb202b3a6487e545d63ebc758c324a7c795de04688c5155",
       "d24a8d254ba53515e910bb57c4c728ed20e63268d2f730c03f5cafd7813b2f13",
       "df57a775773f6d715d8f0f7eeeb70c33951825b79101b2b24bd2e3e8b709a69f"
+    ],
+    "tools/node.md": [
+      "e15d63e7336bad33e85eaafb48fec30844575807a6692a239ab6bd37fb888a62"
     ],
     "tools/optimize.md": [
       "4b6db714fb97039390671809ae14e1bcac7a3d40d2f792e0508433235ab9ba69",

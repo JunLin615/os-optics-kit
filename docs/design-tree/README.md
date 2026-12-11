@@ -1,0 +1,116 @@
+# Design tree: schemas and shared fixture
+
+The published contract of the workspace design tree that `os-optics-kit node` writes under `.os-optics/`, for
+programs that read a tree without importing the kit (viewers, chat front ends, other languages). The user guide is
+[docs/en/design-tree.md](../en/design-tree.md) ([简体中文](../zh-CN/design-tree.md)).
+
+| Path | Content |
+| --- | --- |
+| `schemas/tree.schema.json` | `VERSION` (`os-optics-kit.tree`, version 1) |
+| `schemas/node.schema.json` | a node document (`os-optics-kit.tree.node`, version 1) |
+| `schemas/event.schema.json` | one line of `events.jsonl` (`os-optics-kit.tree.event`, version 1) |
+| `schemas/artifact.schema.json` | one artifact reference of a node, and where its bytes are stored |
+| `fixture/.os-optics/` | a tree generated with the kit CLI: three branches, 20 nodes |
+| `fixture-index.json` | the fixture's node labels, node IDs, branches, counts and the Engine and catalog it used |
+
+The schema files are exactly what `os-optics-kit node schema tree|node|event|artifact` prints (JSON Schema draft
+2020-12), with a final newline; the kit's tests compare them both ways.
+
+## Read a tree without the kit
+
+Everything a reader needs is in files; open them read-only and never write into a tree (writers take the workspace
+lock through the kit's CLI or Python API).
+
+1. `VERSION`: JSON with `schema == "os-optics-kit.tree"` and `schema_version == 1`. Stop on anything else.
+2. `refs/heads/<branch>`: a node ID (64 lowercase hex digits) and a newline. `refs/HEAD`: `ref: refs/heads/<branch>`
+   and a newline (symbolic; the branch may not exist yet), or a node ID and a newline (detached).
+3. `nodes/<node_id>.json`: the node (`schema`, `schema_version`, `node_id`, `identity`, `recorded`). `node_id` equals
+   the file stem; it is the SHA-256 of `identity` as Python's `json.dumps(identity, sort_keys=True,
+   separators=(",", ":"), ensure_ascii=True)` writes it. A reader whose JSON writer formats numbers differently
+   compares the stem and does not recompute it. `identity.parents` links the graph (first parent first; `[]` for a
+   root).
+4. `objects/<hash[:2]>/<hash>.json`, with `hash = identity.project.hash` (the Engine's `osc1` Project hash): the
+   Project. Its SHA-256 and size equal `identity.project.sha256` and `size`.
+5. `artifacts/<sha256[:2]>/<sha256>.<ext>` for each `identity.artifacts[]` entry (`role`, `sha256`, `size`, `ext`,
+   `name`): the archived bytes; check SHA-256 and size. Roles are open: keep the ones you do not know. The kit
+   writes `run.manifest`, `run.record`, `run.result` (run evidence; their digests are
+   `identity.metrics.provenance.evidence`), `metrics` (a metrics file) and `resource` (a file the Project names,
+   listed in `identity.resources` with its relative `path`).
+6. Events: read the rotated segments `events/*.jsonl` in name order, then `events.jsonl`. Each complete line (ending
+   in a newline) is one event; hold an unfinished last line (no newline yet) until it is complete; order by `seq`
+   (gap-free from 1); skip a `type` you do not know. Known types: `commit`, `ref`, `head`, `gc`.
+7. Ignore `lock` and `tmp/`.
+
+A minimal reader with the standard library:
+
+```python
+import json
+from pathlib import Path
+
+store = Path("docs/design-tree/fixture/.os-optics")
+version = json.loads((store / "VERSION").read_text(encoding="utf-8"))
+assert (version["schema"], version["schema_version"]) == ("os-optics-kit.tree", 1)
+heads = {ref.name: ref.read_text(encoding="utf-8").strip() for ref in (store / "refs" / "heads").iterdir()}
+nodes = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in (store / "nodes").glob("*.json")}
+segments = sorted((store / "events").glob("*.jsonl")) if (store / "events").is_dir() else []
+events = []
+for segment in [*segments, store / "events.jsonl"]:
+    if segment.is_file():
+        complete = segment.read_bytes().decode("utf-8").split("\n")[:-1]  # drop an unfinished last line
+        events += [json.loads(line) for line in complete if line]
+events = sorted((e for e in events if e["type"] in {"commit", "ref", "head", "gc"}), key=lambda e: e["seq"])
+for branch, node_id in sorted(heads.items()):
+    print(branch, node_id[:12], nodes[node_id]["identity"]["edit"]["message"])
+```
+
+## The fixture
+
+The fixture is a small optical design family, catalog-free so that it regenerates anywhere: a 532 nm Gaussian
+beam reflects off a 64 x 64 pixel LCOS phase modulator and is focused by a singlet lens (constant index 1.5) onto
+the plane `focus`. Targets: `spot_radius` and `waist_offset` on `focus`, `pupil_radius` before the lens, and on
+`cand-b` also `spot_u` (where the steered spot lands). `fixture-index.json` maps the labels below to node IDs.
+
+| Branch | Nodes | What they show |
+| --- | --- | --- |
+| `main` | `m01` ... `m08` | `m01` the root baseline (with a `note` artifact); `m02` one radius edit (exactly one pointer); plane, waist and lens moves; `m07` a Project change with no metrics; `m08` the same Project as `m07`, with metrics |
+| `cand-a` | `a01` ... `a06` | forks from `m03` (a sibling of `b01`); lens changes; `a01` adds a surface radius (a `note` artifact); `a05` takes its metrics from a metrics file (`provenance.source: "file"`) |
+| `cand-b` | `b01` ... `b06` | created with `node ref cand-b <m03> --expect none`; FILE phase patterns on the LCOS (the relative resource `slm.npy`); `b01` adds the `spot_u` target and a `report` artifact; `b04` (a vortex) has `INDETERMINATE` metrics with null values |
+
+Every node except `m07` has metrics: from an Engine run, with the run's evidence archived, and for `a05` from a
+metrics file (archived as its evidence). All nodes share one Engine build and one catalog identity, so every pair of
+nodes with metrics compares (`node diff A B --metrics-only` gives deltas). The events are `commit` events, one `ref` event (the creation of `cand-b`) and two `head` events
+(`node checkout cand-b`, then `node checkout main`; `HEAD` ends on `main`). Timestamps are synthetic: one minute
+apart from 2026-01-01T00:00:00Z; `recorded.host` and `pid` are null.
+
+To run kit commands on the fixture, copy it first: commands that write (`checkout` moves `HEAD`, `commit`, `ref`,
+`gc`) change the tree. Git keeps no empty directory, so a fresh copy has no `tmp/`; the kit creates it when needed.
+
+```bash
+cp -r docs/design-tree/fixture fixture-copy
+os-optics-kit node log --all --graph --workspace fixture-copy
+os-optics-kit node diff cand-a cand-b --metrics-only --workspace fixture-copy
+```
+
+## Regenerate
+
+```bash
+python scripts/design_tree_fixture.py --write
+python scripts/design_tree_fixture.py --check
+```
+
+`--write` replaces `fixture/`, `schemas/` and `fixture-index.json`; `--check` generates them in a temporary
+directory and compares the bytes with the committed files (exit 1, listing every difference; exit 0 when
+identical); `--out DIR` writes them elsewhere. The script builds the source Projects and their runs in a temporary
+directory, writes the tree only through `os-optics-kit node commit`, `node ref` and `node checkout` in child
+processes, and deletes the inputs and runs before it verifies every node with `node show`. It sets
+`SOURCE_DATE_EPOCH` for each child, an empty catalog store and an unreachable catalog URL (no network).
+
+The bytes are deterministic for a given Engine build, catalog identity and kit version:
+
+- Node IDs pin the Engine (`identity.engine.build_id`) and the catalog identity (`identity.catalog`, here an empty
+  store: `null`), and the metrics values the Engine computed; another Engine build gives other node IDs and other
+  object, evidence and event bytes. `fixture-index.json` records the Engine and catalog the fixture was made with.
+- `recorded.kit_version` is part of each node file, so a new kit version changes the node files (not the IDs);
+  regenerate the fixture with the version change.
+
+The files are byte-exact: a checkout that converts line endings breaks their hashes.
