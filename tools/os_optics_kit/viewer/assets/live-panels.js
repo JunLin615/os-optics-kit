@@ -466,6 +466,7 @@
     // spot plots: fields side by side
     var fields = (st.spots || []).slice(0, 4);
     this.feat.spots = [];
+    this.feat.drawnU = null;   // new canvases: drawn below whatever the same key drew before (a language switch rebuilds)
     if (fields.length) {
       // each field on its own nice scale (a common one would shrink the sharp fields to a dot); the ring is labelled
       var gap = 6, inner = w - 28;

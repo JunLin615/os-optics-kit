@@ -3643,8 +3643,9 @@ _LIVE_THEME_JS = """() => {
 }"""
 
 #: the Live page settled with a result on air: the tab, a seat and the featured result shown, the spot plots drawn
-#: whole in the theme now applied, and no finite animation or transition still running on the tab bar, the seats or
-#: the results (the endless ones, a breathing beat or a blinking mark, never end and are not waited for)
+#: whole (none left blank) in the theme now applied, and no finite animation or transition still running on the tab
+#: bar, the seats or the results (the endless ones, a breathing beat or a blinking mark, never end and are not waited
+#: for)
 _LIVE_ON_AIR_SETTLED_JS = """() => {
   const q = s => document.querySelector(s), L = window.__live, root = document.documentElement;
   if (!L || !q('.tab.on') || !q('#seats .seat-name') || !q('#results .f-label') || !q('#results .f-spots canvas')) {
@@ -3652,6 +3653,12 @@ _LIVE_ON_AIR_SETTLED_JS = """() => {
   }
   if (!window.LiveTheme || window.LiveTheme.get().name !== root.getAttribute('data-os-optics-theme')) return false;
   if (L.panels.feat.drawnU !== 1) return false;
+  // every spot plot holds a drawing (not a canvas left blank)
+  for (const c of document.querySelectorAll('#results .f-spots canvas')) {
+    const blank = document.createElement('canvas');
+    blank.width = c.width; blank.height = c.height;
+    if (c.toDataURL() === blank.toDataURL()) return false;
+  }
   return !document.getAnimations().some(a => {
     const t = a.effect && a.effect.target;
     return a.playState === 'running' && t && t.closest && t.closest('#top, #seats, #results')
@@ -3795,7 +3802,7 @@ def test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the
                     page.screenshot(path=str(shots / "live-standalone-en-dark.png"))
                     page.click("#langbtn")
                     page.wait_for_function("() => document.documentElement.lang === 'zh-CN'", timeout=5000)
-                    page.wait_for_timeout(1500)
+                    page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
                     page.screenshot(path=str(shots / "live-standalone-zh-dark.png"))
 
                     # the system turns light: so does the page, in place, and its canvases are drawn again in the
@@ -3816,7 +3823,7 @@ def test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the
                     page.screenshot(path=str(shots / "live-standalone-zh-light.png"))
                     page.click("#langbtn")
                     page.wait_for_function("() => document.documentElement.lang === 'en'", timeout=5000)
-                    page.wait_for_timeout(1500)
+                    page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
                     page.screenshot(path=str(shots / "live-standalone-en-light.png"))
 
                     # a picked Dark wins over the light system and is kept across a reload
@@ -3917,7 +3924,8 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
                 standalone.wait_for_function(_LIVE_READY_JS, timeout=30000)
                 standalone.select_option("#themesel", "light")
                 standalone.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-theme') "
-                                             "=== 'light' && localStorage.getItem('os-optics.viewer.theme') === 'light'",
+                                             "=== 'light' "
+                                             "&& localStorage.getItem('os-optics.viewer.theme') === 'light'",
                                              timeout=5000)
                 standalone.close()
                 page = ctx.new_page()
