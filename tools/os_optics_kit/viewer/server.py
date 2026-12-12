@@ -151,6 +151,7 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
         # embedded mode (embed.py): the instance's frame policy and bridge routes; None in ordinary mode
         self.embed: embedding.EmbedConfig | None = None
         self.security_headers = embedding.security_headers(COMMON_SECURITY_HEADERS, APP_CSP, None)
+        self.page_headers = self.security_headers
         if exclusive:
             # the embedded listener on Windows: no SO_REUSEADDR (which there lets another socket take the port) but
             # an exclusive bind; POSIX keeps SO_REUSEADDR, which only lets a restart rebind a port in TIME_WAIT
@@ -242,7 +243,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
-        for name, value in self.server.security_headers:
+        page = content_type.startswith("text/html")
+        for name, value in (self.server.page_headers if page else self.server.security_headers):
             self.send_header(name, value)
         for name, value in extra_headers:
             self.send_header(name, value)
@@ -271,7 +273,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         self.send_header("Location", location)
         self.send_header("Content-Length", "0")
         self.send_header("Connection", "close")
-        for name, value in self.server.security_headers:
+        for name, value in self.server.page_headers:
             self.send_header(name, value)
         for name, value in extra_headers:
             self.send_header(name, value)
@@ -938,6 +940,7 @@ class LocalViewerServer:
             self._httpd.embed = embed
             self._httpd.instance_id = embed.instance_id
             self._httpd.security_headers = embedding.security_headers(COMMON_SECURITY_HEADERS, APP_CSP, embed)
+            self._httpd.page_headers = embedding.page_headers(self._httpd.security_headers, embed)
         self.live_hub: LiveHub | None = None
         self.tree_source: TreeSource | None = None
         if tree is not None:

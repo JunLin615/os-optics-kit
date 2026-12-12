@@ -211,5 +211,9 @@ example `sandbox="allow-scripts allow-same-origin"`), since a sandbox without `a
 origin. A workbench document that is itself sandboxed (an opaque `"null"` origin) is refused: no proof is ever sent to it. The workbench enforces the published destination through redirects for both its liveness probe and the iframe
 navigation.
 
+In embedded mode the Viewer's pages and redirects carry `Cross-Origin-Resource-Policy: cross-origin`, so the
+workbench's credential-less `no-cors` liveness probe of the published URL is not refused by the browser; JSON
+routes and assets keep `same-origin`, and `frame-ancestors` still decides who may frame the page.
+
 The v1 proof protects a workbench against a stale descriptor whose port another process (without the secret) now
 holds. Hostile code with the same file privileges and general relay resistance are outside the v1 threat model.

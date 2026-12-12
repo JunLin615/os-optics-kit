@@ -155,6 +155,19 @@ def security_headers(common: Iterable[tuple[str, str]], csp: str,
     return (*kept, ("Content-Security-Policy", "; ".join(directives)))
 
 
+def page_headers(headers: Iterable[tuple[str, str]], embed: EmbedConfig | None) -> tuple[tuple[str, str], ...]:
+    """The headers of a page or redirect response. In ordinary mode, ``headers`` as given. In embedded mode the page's
+    ``Cross-Origin-Resource-Policy`` is ``cross-origin``: the workbench checks that the Viewer is alive with a
+    credential-less ``no-cors`` fetch of the page URL from its own origin, which ``same-origin`` makes the browser
+    refuse (``ERR_BLOCKED_BY_RESPONSE.NotSameOrigin``), so the Viewer looked dead and was never shown. Who may frame
+    the page is still decided by ``frame-ancestors``; JSON routes and assets keep ``same-origin``."""
+    headers = tuple(headers)
+    if embed is None:
+        return headers
+    return tuple((name, "cross-origin" if name.lower() == "cross-origin-resource-policy" else value)
+                 for name, value in headers)
+
+
 def page_bytes(html: bytes, embed: EmbedConfig | None) -> bytes:
     """A Viewer page as served: in embedded mode with the bridge script at the end of its head (after prefs.js,
     whose host overrides the bridge sets)."""
