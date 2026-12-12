@@ -3643,9 +3643,9 @@ _LIVE_THEME_JS = """() => {
 }"""
 
 #: the Live page settled with a result on air: the tab, a seat and the featured result shown, the spot plots drawn
-#: whole (none left blank) in the theme now applied, and no finite animation or transition still running on the tab
-#: bar, the seats or the results (the endless ones, a breathing beat or a blinking mark, never end and are not waited
-#: for)
+#: whole (none left blank) in the theme now applied, the stage's curtain up on the case's own bench, and no finite
+#: animation or transition still running on the tab bar, the seats, the results or the curtain (the endless ones, a
+#: breathing beat or a blinking mark, never end and are not waited for)
 _LIVE_ON_AIR_SETTLED_JS = """() => {
   const q = s => document.querySelector(s), L = window.__live, root = document.documentElement;
   if (!L || !q('.tab.on') || !q('#seats .seat-name') || !q('#results .f-label') || !q('#results .f-spots canvas')) {
@@ -3653,6 +3653,9 @@ _LIVE_ON_AIR_SETTLED_JS = """() => {
   }
   if (!window.LiveTheme || window.LiveTheme.get().name !== root.getAttribute('data-os-optics-theme')) return false;
   if (L.panels.feat.drawnU !== 1) return false;
+  // the stage shows the case's own bench (its curtain is up)
+  const curtain = q('#curtain');
+  if (curtain && (curtain.classList.contains('down') || curtain.classList.contains('hold'))) return false;
   // every spot plot holds a drawing (not a canvas left blank)
   for (const c of document.querySelectorAll('#results .f-spots canvas')) {
     const blank = document.createElement('canvas');
@@ -3661,7 +3664,7 @@ _LIVE_ON_AIR_SETTLED_JS = """() => {
   }
   return !document.getAnimations().some(a => {
     const t = a.effect && a.effect.target;
-    return a.playState === 'running' && t && t.closest && t.closest('#top, #seats, #results')
+    return a.playState === 'running' && t && t.closest && t.closest('#top, #seats, #results, #curtain')
       && isFinite(a.effect.getComputedTiming().endTime);
   });
 }"""
