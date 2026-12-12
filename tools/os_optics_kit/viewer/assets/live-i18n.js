@@ -59,6 +59,7 @@
     // command verbs and short marks
     'run': '运行', 'edit': '编辑', 'result': '结果', 'fail': '失败', 'stop': '停止', 'sup': '取代', 'late': '延迟',
     'Switch to Chinese': '切换到中文', 'Switch to English': '切换到英文',
+    'Appearance': '外观', 'System': '跟随系统', 'Light': '浅色', 'Dark': '深色',
     // engine phases and execution outcomes (single words from the run)
     'lower': '编译', 'trace': '光线追迹', 'evaluate': '评估', 'load': '加载', 'write': '写入', 'save': '保存',
     'optimize': '优化', 'analyze': '分析', 'completed': '已完成', 'complete': '完成', 'succeeded': '成功',

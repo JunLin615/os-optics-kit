@@ -16,6 +16,14 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- Live page themes (#145): the Live console has System, Light and Dark appearances like the classic page. Standalone,
+  a compact control beside the language button sets the same stored choice as the classic page's Appearance control
+  (`os-optics.viewer.theme`), so it holds after a reload and on the linked audit page; embedded, the workbench's
+  `os-optics.theme` decides and is never stored. Light keeps the 3D stage dark (its light is drawn additively) and
+  turns the tab bar, seats, results, deck, design and version trees, popovers, controls and the activity, rate and
+  spot canvases light, with readable text; dark is unchanged. The colours are CSS custom properties, which the
+  canvases read through the new `/assets/live-theme.js`; `data-theme-fixed` is retired. Optical results are unchanged.
+
 - Viewer appearance and language (v1.0 UX): the classic page gains a Dark theme and an Appearance control (System,
   Light, Dark), kept in `localStorage` and applied before first paint by the new `/assets/prefs.js` (no flash of the
   wrong theme). The Live page speaks Simplified Chinese as well as English (`/assets/live-i18n.js`: the deck, seats,
