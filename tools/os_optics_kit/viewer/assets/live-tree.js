@@ -23,6 +23,11 @@
   };
   try { T.selected = window.sessionStorage.getItem(STORE_KEY) || null; } catch (e) { T.selected = null; }
 
+  // the Live page's strings (live-i18n.js); English when it is absent
+  var LT = window.LT || (function () {
+    var f = function (t, v) { return String(t).replace(/\{(\w+)\}/g, function (m, k) { return v && k in v ? v[k] : m; }); };
+    f.word = function (w) { return w; }; f.lang = function () { return 'en'; }; f.onChange = function () {}; return f;
+  })();
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -149,16 +154,16 @@
     root.innerHTML = '';
     root.tabIndex = -1;
     root.setAttribute('role', 'dialog');
-    root.setAttribute('aria-label', 'Design tree');
+    root.setAttribute('aria-label', LT('Design tree'));
     head = el('div', 'vt-h');
-    titleEl = el('span', 'vt-title', 'Design tree');
+    titleEl = el('span', 'vt-title', LT('Design tree'));
     metaEl = el('span', 'vt-meta');
     head.appendChild(titleEl);
     head.appendChild(metaEl);
     list = el('ul', 'vt-tree dt-tree');
     list.setAttribute('role', 'tree');
-    list.setAttribute('aria-label', 'Design-tree nodes');
-    emptyEl = el('p', 'vt-empty', 'No nodes yet');
+    list.setAttribute('aria-label', LT('Design-tree nodes'));
+    emptyEl = el('p', 'vt-empty', LT('No nodes yet'));
     emptyEl.hidden = true;
     detailEl = el('div', 'dt-detail');
     detailEl.setAttribute('role', 'status');
@@ -200,8 +205,8 @@
     if (!root || !T.opened) return;
     var vis = visible(), rows = order(vis.on);
     var branches = Object.keys(T.refs).length;
-    var meta = branches + (branches === 1 ? ' branch · ' : ' branches · ') + rows.length +
-      (rows.length === 1 ? ' node' : ' nodes') + ' · seq ' + (T.seq === null ? '–' : T.seq);
+    var meta = LT(branches === 1 ? '{n} branch' : '{n} branches', { n: branches }) + ' · ' +
+      LT(rows.length === 1 ? '{n} node' : '{n} nodes', { n: rows.length }) + ' · seq ' + (T.seq === null ? '–' : T.seq);
     var key = JSON.stringify([meta, T.selected, rows.map(function (r) {
       return [r.id, r.depth, r.last, r.guides, vis.labels[r.id] || []];
     })]);
@@ -237,8 +242,8 @@
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
         a.tabIndex = -1;
-        a.title = 'Inspect node ' + short(r.id);
-        a.setAttribute('aria-label', 'Inspect node ' + short(r.id));
+        a.title = LT('Inspect node {id}', { id: short(r.id) });
+        a.setAttribute('aria-label', LT('Inspect node {id}', { id: short(r.id) }));
         line.appendChild(a);
         li.appendChild(line);
         list.appendChild(li);
@@ -268,18 +273,18 @@
     top.appendChild(el('span', 'vt-note', n.message || ''));
     detailEl.appendChild(top);
     var d = T.detail, info = el('div', 'dt-d-info');
-    if (!d) info.textContent = 'Resolving render source…';
-    else if (d.error) info.textContent = 'This node cannot be read now.';
+    if (!d) info.textContent = LT('Resolving render source…');
+    else if (d.error) info.textContent = LT('This node cannot be read now.');
     else {
       var render = d.render || {}, run = d.run_status || {};
-      info.textContent = 'Shown as ' + (render.label || render.source || '?') +
-        (run.state && run.state !== 'none' ? ' · run ' + run.state : '') +
-        ((run.attempts || []).length ? ' · ' + run.attempts.length + ' linked attempt' + (run.attempts.length > 1 ? 's' : '') : '');
+      info.textContent = LT('Shown as {what}', { what: render.label || render.source || '?' }) +
+        (run.state && run.state !== 'none' ? ' · ' + LT('run {state}', { state: LT.word(run.state) }) : '') +
+        ((run.attempts || []).length ? ' · ' + LT(run.attempts.length > 1 ? '{n} linked attempts' : '{n} linked attempt', { n: run.attempts.length }) : '');
       info.setAttribute('data-source', render.source || '');
     }
     detailEl.appendChild(info);
     var acts = el('div', 'dt-d-acts');
-    var a = el('a', 'dt-open', 'Inspect ↗');
+    var a = el('a', 'dt-open', LT('Inspect') + ' ↗');
     a.href = '/audit?node=' + encodeURIComponent(id);
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
@@ -290,7 +295,7 @@
       l.href = '/audit?stream=' + encodeURIComponent(x.attempt_key);
       l.target = '_blank';
       l.rel = 'noopener noreferrer';
-      l.title = 'Audit attempt ' + x.attempt_key + ' (' + (x.status || '') + ')';
+      l.title = LT('Audit attempt {key} ({status})', { key: x.attempt_key, status: LT.word(x.status || '') });
       acts.appendChild(l);
     });
     detailEl.appendChild(acts);
@@ -346,6 +351,17 @@
     }, true);
   }
 
+  // a language switch: the fixed labels, then the open view drawn again
+  LT.onChange(function () {
+    if (!root) return;
+    root.setAttribute('aria-label', LT('Design tree'));
+    titleEl.textContent = LT('Design tree');
+    list.setAttribute('aria-label', LT('Design-tree nodes'));
+    emptyEl.textContent = LT('No nodes yet');
+    T.key = '';
+    render();
+    renderDetail();
+  });
   var api = window.OSOpticsTree = {
     onEnabled: null,
     enabled: function () { return T.enabled === true; },

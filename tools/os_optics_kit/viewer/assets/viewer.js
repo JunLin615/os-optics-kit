@@ -59,6 +59,11 @@
   var STRINGS = {
     en: {
       appTitle: "OS Optics Local Viewer",
+      themeLabel: "Appearance",
+      themeSystem: "System",
+      themeLight: "Light",
+      themeDark: "Dark",
+      langLabel: "Language",
       readOnly: "Read-only",
       liveConnected: "Live",
       liveConnecting: "Connecting",
@@ -229,6 +234,11 @@
     },
     zh: {
       appTitle: "OS Optics 本地查看器",
+      themeLabel: "外观",
+      themeSystem: "跟随系统",
+      themeLight: "浅色",
+      themeDark: "深色",
+      langLabel: "语言",
       readOnly: "只读",
       liveConnected: "实时跟随",
       liveConnecting: "连接中",
@@ -399,19 +409,12 @@
     }
   };
 
+  // The language: prefs.js decides it (?lang=, then the host workbench when embedded, then the user's stored choice,
+  // then the system language) and tells this page when it changes.
   function detectLang() {
-    try {
-      var params = new URLSearchParams(window.location.search);
-      var q = params.get("lang");
-      if (q === "zh" || q === "en") {
-        return q;
-      }
-      var saved = window.sessionStorage.getItem("os_optics_viewer_lang");
-      if (saved === "zh" || saved === "en") {
-        return saved;
-      }
-    } catch (_e) {
-      // ignore storage errors
+    var P = window.OSOPrefs;
+    if (P) {
+      return P.locale.resolved() === "zh-CN" ? "zh" : "en";
     }
     var nav = (navigator.language || "en").toLowerCase();
     return nav.indexOf("zh") === 0 ? "zh" : "en";
@@ -610,10 +613,13 @@
 
   function syncIframeLang(frame, clickButton) {
     var targetLang = lang === "zh" ? "zh-CN" : "en";
-    try {
-      window.localStorage.setItem("opensci-viewer-lang", targetLang);
-    } catch (_e) {
-      // ignore storage restrictions
+    // embedded, the workbench's language is never stored (the engine viewer on this origin keeps its own)
+    if (!(window.OSOPrefs && window.OSOPrefs.embedded())) {
+      try {
+        window.localStorage.setItem("opensci-viewer-lang", targetLang);
+      } catch (_e) {
+        // ignore storage restrictions
+      }
     }
     if (!clickButton || !frame) {
       return;
@@ -683,6 +689,23 @@
   function applyStaticLabels() {
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
     el("app-title").textContent = t("appTitle");
+    document.title = t("appTitle");
+    var themeSel = document.getElementById("theme-select");
+    if (themeSel) {
+      themeSel.setAttribute("aria-label", t("themeLabel"));
+      themeSel.title = t("themeLabel");
+      for (var oi = 0; oi < themeSel.options.length; oi++) {
+        var ov = themeSel.options[oi].value;
+        themeSel.options[oi].textContent = t(ov === "light" ? "themeLight" : ov === "dark" ? "themeDark" : "themeSystem");
+      }
+      if (window.OSOPrefs) {
+        themeSel.value = window.OSOPrefs.theme.pref();
+      }
+    }
+    var langGroup = document.querySelector(".lang-switch");
+    if (langGroup) {
+      langGroup.setAttribute("aria-label", t("langLabel"));
+    }
     el("badge-readonly").textContent = t("readOnly");
     el("lbl-scene-title").textContent = t("sceneTitle");
     // The geometry-only / schematic badges and the syncing overlay are labelled where they are shown
@@ -695,6 +718,8 @@
     el("lbl-details-title").textContent = t("detailsTitle");
     el("btn-lang-en").classList.toggle("active", lang === "en");
     el("btn-lang-zh").classList.toggle("active", lang === "zh");
+    el("btn-lang-en").setAttribute("aria-pressed", lang === "en" ? "true" : "false");
+    el("btn-lang-zh").setAttribute("aria-pressed", lang === "zh" ? "true" : "false");
     renderLiveBadge();
   }
 
@@ -1895,12 +1920,18 @@
     if (next !== "en" && next !== "zh") {
       return;
     }
-    lang = next;
-    try {
-      window.sessionStorage.setItem("os_optics_viewer_lang", next);
-    } catch (_e) {
-      // ignore storage errors
+    if (window.OSOPrefs) {
+      // stored for the next start (standalone only; a host workbench's language is never stored)
+      window.OSOPrefs.locale.set(next === "zh" ? "zh-CN" : "en");
     }
+    relabel(next);
+  }
+
+  function relabel(next) {
+    if (next === lang) {
+      return;
+    }
+    lang = next;
     applyStaticLabels();
     syncIframeLang(getActiveFrame(), true);
     if (displayedSnapshot) {
@@ -1912,6 +1943,20 @@
 
   el("btn-lang-en").addEventListener("click", function () { setLang("en"); });
   el("btn-lang-zh").addEventListener("click", function () { setLang("zh"); });
+  var themeSelect = document.getElementById("theme-select");
+  if (themeSelect && window.OSOPrefs) {
+    themeSelect.addEventListener("change", function () { window.OSOPrefs.theme.set(themeSelect.value); });
+  }
+  // the system language, another tab, or the host workbench changed the language: follow it in place
+  if (window.OSOPrefs) {
+    window.OSOPrefs.onChange(function (kind) {
+      if (kind === "locale") {
+        relabel(detectLang());
+      } else if (kind === "theme" && themeSelect) {
+        themeSelect.value = window.OSOPrefs.theme.pref();
+      }
+    });
+  }
 
   // The audit page of a live broadcast: Esc goes back to the broadcast (outside full screen, where Esc leaves it).
   if (window.location.pathname === "/audit") {

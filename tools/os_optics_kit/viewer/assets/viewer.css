@@ -25,10 +25,64 @@
   --info-border: #b8d6f9;
 
   --neutral-bg: #eef2f7;
+  --warn-text: #6b3d00;
+  --err-text: #84181e;
+  --info-text: #124380;
+  --brand-ink: #132338;
+  --pane-bg: #eaeff5;
+  --viewport-bg: #edf1f7;
+  --overlay-bg: rgba(19, 28, 40, 0.84);
+  --overlay-text: #ffffff;
+  --code-bg: rgba(0, 0, 0, 0.07);
+  --swatch-border: rgba(15, 23, 42, 0.16);
+  --focus-ring: #2563eb;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
   --radius: 10px;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Noto Sans Mono CJK SC", monospace;
+}
+
+/* Dark appearance: chosen in the standalone Viewer, or sent by the host workbench (prefs.js sets the attribute
+   before the first paint). The 3D scene keeps the engine's own background in both. */
+:root[data-os-optics-theme="dark"] {
+  --bg: #0f141b;
+  --surface: #161d27;
+  --surface-alt: #1b2330;
+  --border: #2a3545;
+  --border-subtle: #212b39;
+  --text: #e6edf6;
+  --text-secondary: #b4c0d0;
+  --muted: #8e9db1;
+
+  --ok: #4ade9b;
+  --ok-bg: #0f2a1f;
+  --ok-border: #1f5a40;
+
+  --warn: #f5b84a;
+  --warn-bg: #2d220d;
+  --warn-border: #6b4f16;
+
+  --err: #ff7b81;
+  --err-bg: #331417;
+  --err-border: #73292e;
+
+  --info: #7cb6ff;
+  --info-bg: #10223a;
+  --info-border: #24456f;
+
+  --neutral-bg: #1e2733;
+  --warn-text: #f8cf86;
+  --err-text: #ffb1b5;
+  --info-text: #a9cfff;
+  --brand-ink: #0b1622;
+  --pane-bg: #121922;
+  --viewport-bg: #0b1017;
+  --overlay-bg: rgba(230, 237, 246, 0.9);
+  --overlay-text: #0f141b;
+  --code-bg: rgba(255, 255, 255, 0.08);
+  --swatch-border: rgba(230, 237, 246, 0.25);
+  --focus-ring: #7cb6ff;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 * {
@@ -80,7 +134,7 @@ html, body {
 .brand-mark {
   display: inline-flex;
   align-items: center;
-  color: #132338;
+  color: var(--brand-ink);
   flex-shrink: 0;
 }
 
@@ -276,7 +330,7 @@ html, body {
   letter-spacing: 0.04em;
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(0, 0, 0, 0.07);
+  background: var(--code-bg);
   flex-shrink: 0;
 }
 
@@ -288,19 +342,19 @@ html, body {
 
 .banner-warning {
   background: var(--warn-bg);
-  color: #6b3d00;
+  color: var(--warn-text);
   border-bottom-color: var(--warn-border);
 }
 
 .banner-error {
   background: var(--err-bg);
-  color: #84181e;
+  color: var(--err-text);
   border-bottom-color: var(--err-border);
 }
 
 .banner-info {
   background: var(--info-bg);
-  color: #124380;
+  color: var(--info-text);
   border-bottom-color: var(--info-border);
 }
 
@@ -320,7 +374,7 @@ html, body {
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--border);
-  background: #eaeff5;
+  background: var(--pane-bg);
 }
 
 .pane-header {
@@ -357,7 +411,7 @@ html, body {
   position: relative;
   flex: 1;
   min-height: 0;
-  background: #edf1f7;
+  background: var(--viewport-bg);
   overflow: hidden;
 }
 
@@ -389,8 +443,8 @@ html, body {
   z-index: 5;
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(19, 28, 40, 0.84);
-  color: #ffffff;
+  background: var(--overlay-bg);
+  color: var(--overlay-text);
   font-size: 11.5px;
   font-weight: 500;
   pointer-events: none;
@@ -441,7 +495,7 @@ html, body {
   border-radius: 3px;
   display: inline-block;
   flex-shrink: 0;
-  border: 1px solid rgba(15, 23, 42, 0.16);
+  border: 1px solid var(--swatch-border);
 }
 
 .binding-stamp {
@@ -567,13 +621,13 @@ html, body {
   border-radius: 7px;
   font-size: 12px;
   background: var(--warn-bg);
-  color: #6b3d00;
+  color: var(--warn-text);
   border: 1px solid var(--warn-border);
 }
 
 .inline-alert.err {
   background: var(--err-bg);
-  color: #84181e;
+  color: var(--err-text);
   border-color: var(--err-border);
 }
 
@@ -652,7 +706,7 @@ html, body {
 .empty-state.warn {
   background: var(--warn-bg);
   border-color: var(--warn-border);
-  color: #6b3d00;
+  color: var(--warn-text);
 }
 
 .empty-cmd {
@@ -811,7 +865,7 @@ th {
   border-radius: 8px;
   background: var(--warn-bg);
   border: 1px solid var(--warn-border);
-  color: #6b3d00;
+  color: var(--warn-text);
   font-size: 12px;
 }
 
@@ -851,5 +905,42 @@ th {
 @media (max-width: 540px) {
   .kpi-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Keyboard focus: visible on every control, in both appearances. */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* The standalone appearance choice (hidden while a host workbench decides). */
+.prefs-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.theme-select {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 3px 6px;
+}
+:root[data-host-prefs="1"] .prefs-switch,
+:root[data-host-prefs="1"] .lang-switch {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

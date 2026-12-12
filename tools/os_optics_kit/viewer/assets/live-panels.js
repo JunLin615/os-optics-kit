@@ -15,6 +15,11 @@
 (function () {
   'use strict';
 
+  // the Live page's strings (live-i18n.js); English when it is absent
+  var LT = window.LT || (function () {
+    var f = function (t, v) { return String(t).replace(/\{(\w+)\}/g, function (m, k) { return v && k in v ? v[k] : m; }); };
+    f.word = function (w) { return w; }; f.lang = function () { return 'en'; }; f.onChange = function () {}; return f;
+  })();
   function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -193,11 +198,15 @@
     n.innerHTML = '';
     var self = this;
     this.num = {};
+    this.numLabel = {};
     [['run', 'running'], ['done', 'runs done'], ['met', 'targets met']].forEach(function (d) {
       var b = el('div', 'num n-' + d[0]);
       var v = el('b', null, '0');
       b.appendChild(v);
-      b.appendChild(el('span', null, d[1]));
+      var lab = el('span', null, LT(d[1]));
+      lab.setAttribute('data-en', d[1]);
+      self.numLabel[d[0]] = lab;
+      b.appendChild(lab);
       n.appendChild(b);
       self.num[d[0]] = v;
     });
@@ -273,7 +282,7 @@
     if (!S.showing && S.queue.length && t >= (S.gapUntil || 0)) {
       var a = S.queue.shift();
       S.showing = { t0: t, dur: S.queue.length ? 2.2 : 3.4 };
-      S.av.textContent = a.verb;
+      S.av.textContent = LT.word(a.verb);
       S.at.textContent = a.target;
       S.act.className = 'seat-act ' + a.kind;
       void S.act.offsetWidth;
@@ -334,7 +343,7 @@
       var stat = a.superseded && a.status === 'running' ? 'superseded' : a.status;
       var word = resultWord(a, self.ctx.isCurrent), stale = !!word && word !== 'pending';
       var st = stat === 'running' ? '' : stat === 'finished' ? (sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : '') :
-        stat === 'failed' ? '✕' : stat === 'cancelled' ? '–' : stat === 'lost' ? 'lost' : stat === 'superseded' ? 'sup' : '';
+        stat === 'failed' ? '✕' : stat === 'cancelled' ? '–' : stat === 'lost' ? LT.word('lost') : stat === 'superseded' ? LT.word('sup') : '';
       var key = self.ctx.vtag(a) + '|' + a.label + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness + '|' + word;
       if (key !== R.key) {
         R.key = key;
@@ -344,8 +353,8 @@
         R.st.textContent = st;
         R.root.className = 'run ' + stat + (sc && !sc.all ? ' unmet' : '') + (a.liveness === 'late' ? ' late' : '') +
           (stale ? ' stale' : '');
-        R.root.title = self.ctx.vtag(a) + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + stat +
-          (a.liveness && stat === 'running' ? ' (' + a.liveness + ')' : '') + (stale ? ' · ' + word + ': ' + resultWhy(word) : '');
+        R.root.title = self.ctx.vtag(a) + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + LT.word(stat) +
+          (a.liveness && stat === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (stale ? ' · ' + LT.word(word) + ': ' + LT(resultWhy(word)) : '');
       }
       R.root.classList.toggle('air', a.id === featuredId);
       // the pip flashes with every record of this attempt
@@ -405,38 +414,38 @@
     f.style.setProperty('--seat', seat.color);
     var who = el('div', 'f-who');
     who.appendChild(el('i', 'seat-dot'));
-    who.appendChild(el('span', 'f-seat', s.agent !== null ? String(s.agent) : 'local'));
+    who.appendChild(el('span', 'f-seat', s.agent !== null ? String(s.agent) : LT('local')));
     who.appendChild(el('span', 'f-proj', seat.name));
     f.appendChild(who);
     var title = el('div', 'f-title');
     title.appendChild(el('span', 'f-label', (s.versionId || 'a' + s.n) + (s.label ? ' · ' + s.label : '')));
     // an earlier result is titled with its own version and attempt (and the one now running)
     title.appendChild(el('span', 'f-att', st.mode === 'prior'
-      ? ctx.vtag(st.att) + (s.status === 'running' ? ' › a' + s.n : '') : 'a' + s.n + (pinned ? ' · history' : '')));
+      ? ctx.vtag(st.att) + (s.status === 'running' ? ' › a' + s.n : '') : 'a' + s.n + (pinned ? ' · ' + LT('history') : '')));
     f.appendChild(title);
     var sc = st.targets ? score(st.targets) : null;
     var row = el('div', 'f-score');
     if (st.mode === 'result' || st.mode === 'prior') {
       var big = el('b', sc.all ? 'met' : 'unmet', sc.total ? sc.met + '/' + sc.total : '✓');
       row.appendChild(big);
-      row.appendChild(el('span', 'f-unit', 'met'));
+      row.appendChild(el('span', 'f-unit', LT('met')));
     }
     if (s.status === 'running' && st.mode === 'wait') {
       // no result yet: the light paths this attempt has traced so far
       this.feat.paths = el('b', 'paths', s.paths ? s.paths.toLocaleString('en-US') : '0');
       row.appendChild(this.feat.paths);
-      row.appendChild(el('span', 'f-unit', 'paths'));
+      row.appendChild(el('span', 'f-unit', LT('paths')));
     } else this.feat.paths = null;
     if (s.status === 'running' && st.mode !== 'result') {
       var ph = el('span', 'f-phase');
       ph.appendChild(el('i', 'beat'));
-      ph.appendChild(el('span', null, s.superseded ? 'superseded' : s.phase ? U.words(s.phase) : 'start'));
+      ph.appendChild(el('span', null, s.superseded ? LT.word('superseded') : s.phase ? LT.word(U.words(s.phase)) : LT.word('start')));
       row.appendChild(ph);
     } else if (s.status === 'failed' || s.status === 'cancelled' || s.status === 'lost') {
-      row.appendChild(el('span', 'f-phase bad', s.status));
+      row.appendChild(el('span', 'f-phase bad', LT.word(s.status)));
     } else if (word && word !== 'pending') {
-      var why = el('span', 'f-phase stale', word);   // why this finished attempt has no result to show
-      why.title = resultWhy(word);
+      var why = el('span', 'f-phase stale', LT.word(word));   // why this finished attempt has no result to show
+      why.title = LT(resultWhy(word));
       row.appendChild(why);
     }
     f.appendChild(row);
@@ -626,7 +635,9 @@
     n.style.setProperty('--seat', r.seat.color);
     n.appendChild(el('span', 'lt', clock(r.ms)));
     n.appendChild(el('span', 'ls', r.seat.name));
-    n.appendChild(el('span', 'lv', r.verb));
+    var lv = el('span', 'lv', LT.word(r.verb));
+    lv.setAttribute('data-verb', r.verb);
+    n.appendChild(lv);
     n.appendChild(el('span', 'lx', r.x));
     if (r.p) n.appendChild(el('span', 'lp', r.p));
     n.appendChild(el('span', 'la', 'a' + r.attempt));
@@ -1104,7 +1115,7 @@
     head.appendChild(this.metaEl);
     this.tree = el('ul', 'vt-tree');
     this.tree.setAttribute('role', 'tree');
-    this.emptyEl = el('p', 'vt-empty', 'No versions yet');
+    this.emptyEl = el('p', 'vt-empty', LT('No versions yet'));
     this.emptyEl.hidden = true;
     root.appendChild(head);
     root.appendChild(this.tree);
@@ -1207,15 +1218,15 @@
     if (ctx.isCurrent(a)) {
       var sc = score(a.snapshot.targets);
       mark = sc.total ? sc.met + '/' + sc.total : '✓'; cls = sc.all ? 'met' : 'unmet';
-    } else if (a.status === 'running' && a.superseded) { mark = 'superseded'; cls = 'lost'; }
+    } else if (a.status === 'running' && a.superseded) { mark = LT.word('superseded'); cls = 'lost'; }
     else if (a.status === 'running' && a.liveness !== 'lost') { mark = '⟳'; cls = 'running' + (a.liveness === 'late' ? ' late' : ''); }
-    else if (a.status === 'lost' || a.liveness === 'lost') { mark = 'lost'; cls = 'lost'; }
+    else if (a.status === 'lost' || a.liveness === 'lost') { mark = LT.word('lost'); cls = 'lost'; }
     else if (a.status === 'failed') { mark = '✕'; cls = 'failed'; }
     else if (a.status === 'cancelled') { mark = '–'; cls = 'cancelled'; }
     else {
       // finished without a current result: still being verified, or why it has none (never a verified mark)
       var word = resultWord(a, ctx.isCurrent);
-      mark = word === 'pending' || !word ? '…' : word;
+      mark = word === 'pending' || !word ? '…' : LT.word(word);
       cls = word === 'pending' || !word ? 'finished pending' : 'finished stale';
     }
     return { text: 'a' + a.n + ' ' + mark, cls: cls };
@@ -1233,10 +1244,10 @@
       // the attempt's design-tree node: linked only when the viewer serves the tree (view --tree)
       var node = a.nodeId && ctx.treeOn && ctx.treeOn() ? a.nodeId : null;
       return { key: a.id, text: c.text, cls: c.cls, air: a.id === air, pin: a.id === pin, node: node,
-        title: 'a' + a.n + ' · ' + (a.superseded && a.status === 'running' ? 'superseded' : a.status) +
-          (resultWord(a, ctx.isCurrent) ? ' (result ' + resultWord(a, ctx.isCurrent) +
-            (resultWhy(resultWord(a, ctx.isCurrent)) ? ': ' + resultWhy(resultWord(a, ctx.isCurrent)) : '') + ')' : '') +
-          (a.liveness && a.status === 'running' ? ' (' + a.liveness + ')' : '') + (a.agent !== null ? ' · ' + a.agent : '') +
+        title: 'a' + a.n + ' · ' + LT.word(a.superseded && a.status === 'running' ? 'superseded' : a.status) +
+          (resultWord(a, ctx.isCurrent) ? ' (' + LT('result') + ' ' + LT.word(resultWord(a, ctx.isCurrent)) +
+            (resultWhy(resultWord(a, ctx.isCurrent)) ? ': ' + LT(resultWhy(resultWord(a, ctx.isCurrent))) : '') + ')' : '') +
+          (a.liveness && a.status === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (a.agent !== null ? ' · ' + a.agent : '') +
           (a.label ? ' · ' + a.label : '') + (a.startedAt ? ' · ' + a.startedAt : '') };
     };
     var rows = this.order(C).map(function (o) {
@@ -1249,14 +1260,14 @@
       var sc = best ? score(best.snapshot.targets) : null;
       var note = v.label || ctx.editSummary(v.changes) || '';
       return { id: o.id, depth: o.depth, last: o.last, guides: o.guides, current: C.current === o.id, running: running,
-        air: list.some(function (a) { return a.id === air; }), score: sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : failed || '',
+        air: list.some(function (a) { return a.id === air; }), score: sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : (failed ? LT.word(failed) : ''),
         scoreCls: sc ? (sc.all ? 'met' : 'unmet') : failed ? 'bad' : '', agent: v.agent || '', note: note,
         parent: typeof v.parent === 'string' && C.versions[v.parent] ? v.parent : null,
         open: !self.collapsed[C.key + '\n' + o.id], atts: list.map(att) };
     });
     if (loose.length) {
       rows.push({ id: '', depth: 0, last: true, guides: [], current: false, running: loose.filter(ctx.isRunning).length,
-        air: loose.some(function (a) { return a.id === air; }), score: '', scoreCls: '', agent: '', note: C.legacy ? 'earlier kit: no versions' : '',
+        air: loose.some(function (a) { return a.id === air; }), score: '', scoreCls: '', agent: '', note: C.legacy ? LT('earlier kit: no versions') : '',
         parent: null, open: !self.collapsed[C.key + '\n'], atts: loose.map(att), loose: true });
     }
     return rows;
@@ -1267,14 +1278,14 @@
     if (!C) { this.close(false); return; }
     var rows = this.model(C);
     var nv = Object.keys(C.versions).length;
-    var meta = nv + (nv === 1 ? ' version' : ' versions') + (C.current ? ' · current ' + C.current : '') +
-      (C.archived && C.order < 0 ? ' · earlier' : '');
+    var meta = LT(nv === 1 ? '{n} version' : '{n} versions', { n: nv }) + (C.current ? ' · ' + LT('current {v}', { v: C.current }) : '') +
+      (C.archived && C.order < 0 ? ' · ' + LT('earlier') : '');
     var key = JSON.stringify([C.title, meta, rows]);
     if (key === this.key) return;
     this.key = key;
-    var label = 'Version history of ' + C.title;
+    var label = LT('Version history of {title}', { title: C.title });
     this.el.setAttribute('aria-label', label);
-    this.tree.setAttribute('aria-label', 'Versions of ' + C.title);
+    this.tree.setAttribute('aria-label', LT('Versions of {title}', { title: C.title }));
     this.titleEl.textContent = C.title;
     this.metaEl.textContent = meta;
     this.el.style.setProperty('--seat', C.color || NEUTRAL);
@@ -1298,10 +1309,10 @@
       for (var j = 0; j < r.depth - 1; j++) g += r.guides[j] ? '│ ' : '  ';
       if (r.depth > 0) g += r.last ? '└─' : '├─';
       if (g) { var gs = el('span', 'vt-g', g); gs.setAttribute('aria-hidden', 'true'); line.appendChild(gs); }
-      line.appendChild(el('span', 'vt-id', r.loose ? 'unversioned' : r.id));
-      if (r.current) line.appendChild(el('b', 'vt-b cur', 'CURRENT'));
-      if (r.running) line.appendChild(el('b', 'vt-b run', 'RUNNING' + (r.running > 1 ? ' ' + r.running : '')));
-      if (r.air) line.appendChild(el('b', 'vt-b air', 'ON AIR'));
+      line.appendChild(el('span', 'vt-id', r.loose ? LT('unversioned') : r.id));
+      if (r.current) line.appendChild(el('b', 'vt-b cur', LT('CURRENT')));
+      if (r.running) line.appendChild(el('b', 'vt-b run', LT('RUNNING') + (r.running > 1 ? ' ' + r.running : '')));
+      if (r.air) line.appendChild(el('b', 'vt-b air', LT('ON AIR')));
       if (r.score) line.appendChild(el('span', 'vt-score ' + r.scoreCls, r.score));
       if (r.agent) line.appendChild(el('span', 'vt-agent', r.agent));
       if (r.note) { var nt = el('span', 'vt-note', r.note); nt.title = r.note; line.appendChild(nt); }
@@ -1324,8 +1335,8 @@
           u.target = '_blank';
           u.rel = 'noopener noreferrer';
           u.tabIndex = -1;
-          u.title = 'Audit ' + x.text.split(' ')[0];
-          u.setAttribute('aria-label', 'Audit ' + (r.loose ? '' : r.id + ' ') + x.text.split(' ')[0]);
+          u.title = LT('Audit {what}', { what: x.text.split(' ')[0] });
+          u.setAttribute('aria-label', LT('Audit {what}', { what: (r.loose ? '' : r.id + ' ') + x.text.split(' ')[0] }));
           u.setAttribute('data-f', 'u:' + x.key);
           grp.appendChild(u);
           if (x.node) {
@@ -1335,8 +1346,8 @@
             nl.target = '_blank';
             nl.rel = 'noopener noreferrer';
             nl.tabIndex = -1;
-            nl.title = 'Design-tree node ' + x.node.slice(0, 12);
-            nl.setAttribute('aria-label', 'Design-tree node ' + x.node.slice(0, 12) + ' of ' + x.text.split(' ')[0]);
+            nl.title = LT('Design-tree node {id}', { id: x.node.slice(0, 12) });
+            nl.setAttribute('aria-label', LT('Design-tree node {id} of {what}', { id: x.node.slice(0, 12), what: x.text.split(' ')[0] }));
             nl.setAttribute('data-f', 'n:' + x.key);
             nl.setAttribute('data-node', x.node);
             nl.addEventListener('click', function () { if (window.OSOpticsTree) window.OSOpticsTree.select(x.node); });
@@ -1457,7 +1468,7 @@
     btn.setAttribute('aria-haspopup', 'dialog');
     btn.setAttribute('aria-controls', 'earlier-list');
     btn.setAttribute('aria-expanded', 'false');
-    btn.title = 'Earlier design cases: inactive, kept as history';
+    btn.title = LT('Earlier design cases: inactive, kept as history');
     this.button = btn;
     var root = document.getElementById('earlier-list');
     if (!root) {
@@ -1466,14 +1477,14 @@
       (document.getElementById('live-app') || document.body).appendChild(root);
     }
     root.setAttribute('role', 'dialog');
-    root.setAttribute('aria-label', 'Earlier design cases');
+    root.setAttribute('aria-label', LT('Earlier design cases'));
     root.tabIndex = -1;
     root.hidden = true;
     root.innerHTML = '';
     this.el = root;
     this.list = el('ul', 'ea-list');
     this.list.setAttribute('role', 'listbox');
-    this.list.setAttribute('aria-label', 'Earlier design cases');
+    this.list.setAttribute('aria-label', LT('Earlier design cases'));
     root.appendChild(this.list);
     btn.addEventListener('click', function () { if (self.opened) self.close(true); else self.open(); });
     root.addEventListener('keydown', function (e) { self.onKey(e); });
@@ -1542,7 +1553,7 @@
   // the button (its count) and, while open, the list (rebuilt only when it changes; focus stays on its case)
   Earlier.prototype.render = function () {
     var cases = this.ctx.cases(), btn = this.button;
-    var txt = 'Earlier ' + cases.length;
+    var txt = LT('Earlier {n}', { n: cases.length });
     if (btn.textContent !== txt) btn.textContent = txt;
     btn.hidden = !cases.length;
     btn.setAttribute('aria-expanded', this.opened ? 'true' : 'false');
@@ -1556,7 +1567,7 @@
     }
     if (!this.opened) return;
     var rows = cases.map(function (c) {
-      return { key: c.key, title: c.title, meta: [c.agent || 'local', when(c.lastT), c.current ? 'current ' + c.current : 'no version']
+      return { key: c.key, title: c.title, meta: [c.agent || LT('local'), when(c.lastT), c.current ? LT('current {v}', { v: c.current }) : LT('no version')]
         .filter(Boolean).join(' · ') };
     });
     var key = JSON.stringify(rows);
@@ -1596,6 +1607,35 @@
     if (handled) { e.preventDefault(); e.stopPropagation(); }
   };
 
+  // a language switch: the labels built once are relabelled, the cached renders are drawn again on the next frame
+  Panels.prototype.relabel = function () {
+    var self = this;
+    Object.keys(this.numLabel || {}).forEach(function (k) {
+      var lab = self.numLabel[k];
+      lab.textContent = LT(lab.getAttribute('data-en'));
+    });
+    Array.prototype.forEach.call(this.logEl.querySelectorAll('[data-verb]'), function (n) {
+      n.textContent = LT.word(n.getAttribute('data-verb'));
+    });
+    Object.keys(this.seatEls).forEach(function (k) {
+      var S = self.seatEls[k], rows = S && S.rows ? S.rows : {};
+      Object.keys(rows).forEach(function (r) { rows[r].key = ''; });
+    });
+    this.feat.key = '';
+    this.recentKey = '';
+  };
+  VersionTree.prototype.relabel = function () {
+    this.emptyEl.textContent = LT('No versions yet');
+    this.key = '';
+    this.render();
+  };
+  Earlier.prototype.relabel = function () {
+    this.button.title = LT('Earlier design cases: inactive, kept as history');
+    this.el.setAttribute('aria-label', LT('Earlier design cases'));
+    this.list.setAttribute('aria-label', LT('Earlier design cases'));
+    this.key = '';
+    this.render();
+  };
   window.LivePanels = { Panels: Panels, VersionTree: VersionTree, Earlier: Earlier, score: score, resultWord: resultWord,
     resultWhy: resultWhy, drawSpot: drawSpot, scaleOf: scaleOf };
 })();

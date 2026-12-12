@@ -8,6 +8,13 @@
   'use strict';
   var T = window.OPENSCI_THREE;
   var LS = window.LiveScene, LD = window.LiveDirector, LP = window.LivePanels;
+  // the page's words (live-i18n.js): LT(english, vars), LT.word(a status or phase word)
+  var LT = window.LT || (function () {
+    var f = function (s, v) { return v ? s.replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }) : s; };
+    f.word = function (w) { return String(w === undefined || w === null ? '' : w); };
+    f.lang = function () { return 'en'; }; f.onChange = function () {};
+    return f;
+  })();
   var NEUTRAL_ACCENT = '#a9c3d6';
   var MODEL_CACHE = 5;   // attempt benches kept built (a five-design show switches among ready benches)
   var STATE_SCHEMA_VERSION = 2;
@@ -677,9 +684,10 @@
     if (own !== show.ownBench) { show.ownBench = own; $('curtain').classList.toggle('hold', !own); }
     var note = '';
     if (miss && m && m.attemptKey !== a.id) {
-      note = titleOf(a) + ' · ' + vtag(a) + ': ' + (miss === 'gone' ? 'no longer in the channel' : miss === 'error'
+      note = titleOf(a) + ' · ' + vtag(a) + ': ' + LT(miss === 'gone' ? 'no longer in the channel' : miss === 'error'
         ? 'its Project cannot be shown' : 'no view yet') + ' · ' + (m.owner === a.caseKey
-        ? 'showing ' + (m.versionId ? m.versionId + "'s" : 'its case\'s') + ' bench' : 'showing the home bench');
+        ? (m.versionId ? LT("showing {v}'s bench", { v: m.versionId }) : LT("showing its case's bench"))
+        : LT('showing the home bench'));
     }
     if (noteEl && noteEl.textContent !== note) noteEl.textContent = note;
   }
@@ -857,14 +865,14 @@
   function phaseText(a) {
     var r = a.last, pct = '';
     if (r && num(r.total) && r.total > 0 && num(r.done) !== null) pct = ' ' + Math.round(clamp(r.done / r.total, 0, 1) * 100) + '%';
-    if (a.liveness === 'late' && !pct) return 'quiet';
-    return (a.phase ? words(a.phase) : 'starting') + pct;
+    if (a.liveness === 'late' && !pct) return LT('quiet');
+    return (a.phase ? LT.word(words(a.phase)) : LT('starting')) + pct;
   }
   // a case's line: what runs ("v3 · trace 41%", "2 branches running"), else its latest attempt's outcome ("v3 4/5",
   // "v3 failed", "v3 replaced"); idle before its first attempt
   function caseLine(C) {
     var run = C.attList.filter(isRunning);
-    if (run.length > 1) return { status: 'running', txt: run.length + ' branches running', st: '' };
+    if (run.length > 1) return { status: 'running', txt: LT('{n} branches running', { n: run.length }), st: '' };
     if (run.length === 1) {
       var r = run[0];
       return { status: 'running', txt: (r.versionId || 'a' + r.n) + ' · ' + phaseText(r), st: r.paths > 0 ? compact(r.paths) : '' };
@@ -878,11 +886,11 @@
     }
     var word = LP.resultWord(a, isCurrent);
     if (word === 'pending') return { status: 'finished', txt: v, st: '', pending: true };
-    if (word) return { status: 'finished', txt: v + ' ' + word, st: '', stale: true, why: LP.resultWhy(word) };
-    if (a.status === 'failed') return { status: 'failed', txt: v + ' failed', st: '✕' };
-    if (a.status === 'cancelled') return { status: 'cancelled', txt: v + ' stopped', st: '–' };
-    if (a.status === 'lost' || a.liveness === 'lost') return { status: 'lost', txt: v + ' lost', st: '' };
-    if (a.superseded) return { status: 'lost', txt: v + ' superseded', st: '' };
+    if (word) return { status: 'finished', txt: v + ' ' + LT(word), st: '', stale: true, why: LT(LP.resultWhy(word)) };
+    if (a.status === 'failed') return { status: 'failed', txt: v + ' ' + LT('failed'), st: '✕' };
+    if (a.status === 'cancelled') return { status: 'cancelled', txt: v + ' ' + LT('stopped'), st: '–' };
+    if (a.status === 'lost' || a.liveness === 'lost') return { status: 'lost', txt: v + ' ' + LT('lost'), st: '' };
+    if (a.superseded) return { status: 'lost', txt: v + ' ' + LT('superseded'), st: '' };
     return { status: 'running', txt: v, st: '' };
   }
   function newestAgent(C) {
@@ -943,8 +951,8 @@
       if (E.tab.className !== cls) E.tab.className = cls;
       if (on) E.tab.setAttribute('aria-current', 'true'); else E.tab.removeAttribute('aria-current');
       var agent = newestAgent(C);
-      var agents = C.agents.length ? C.agents.join(', ') : (agent || 'local');
-      var title = C.title + ' · ' + (C.agents.length > 1 ? 'agents: ' : 'agent: ') + agents +
+      var agents = C.agents.length ? C.agents.join(', ') : (agent || LT('local'));
+      var title = C.title + ' · ' + LT(C.agents.length > 1 ? 'agents: {who}' : 'agent: {who}', { who: agents }) +
         (line.why ? ' · ' + line.txt + ': ' + line.why : '');
       if (E.tab.title !== title) E.tab.title = title;
       if (E.label.textContent !== C.title) E.label.textContent = C.title;
@@ -952,7 +960,7 @@
       if (E.who.textContent !== who) { E.who.textContent = who; E.who.title = agents; }
       if (E.act.textContent !== line.txt) E.act.textContent = line.txt;
       if (E.st.textContent !== line.st) E.st.textContent = line.st;
-      var lab = 'Version history of ' + C.title;
+      var lab = LT('Version history of {title}', { title: C.title });
       if (E.toggle.getAttribute('aria-label') !== lab) E.toggle.setAttribute('aria-label', lab);
       var open = vtree.caseKey === ck && vtree.isOpen();
       E.toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -1011,8 +1019,11 @@
     camdirEl.id = 'camdir';
     autoEl.parentNode.insertBefore(camdirEl, autoEl);
   }
-  camdirEl.textContent = 'DIRECT';
-  camdirEl.title = 'Camera direction (D)';
+  function labelCamdir() {
+    camdirEl.textContent = LT('DIRECT');
+    camdirEl.title = LT('Camera direction (D)');
+  }
+  labelCamdir();
   function renderCamdir() {
     camdirEl.classList.toggle('on', camDir.directed);
     camdirEl.setAttribute('aria-pressed', camDir.directed ? 'true' : 'false');
@@ -1027,7 +1038,10 @@
   camdirEl.addEventListener('click', function () { setDirected(!camDir.directed); });
   var camQ = /[?&]camera=(wide|directed)(&|$)/.exec(location.search), camS = null;
   try { camS = sessionStorage.getItem(CAM_KEY); } catch (e) { camS = null; }
-  if ((camQ ? camQ[1] : camS) === 'wide') camDir.setDirected(false);
+  // reduced motion (the system setting): the camera holds still unless the viewer chose the directed camera
+  var reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var camChoice = camQ ? camQ[1] : camS;
+  if (camChoice === 'wide' || (!camChoice && reducedMotion)) camDir.setDirected(false);
   renderCamdir();
   // overflow: the featured tab stays in view; a wheel scrolls the row; the edges fade where tabs continue
   tabsNav.addEventListener('wheel', function (e) {
@@ -1208,7 +1222,7 @@
           var ax = before.frame.axis;
           var d = (op.position_mm[0] - old[0]) * ax.x + (op.position_mm[1] - old[1]) * ax.y + (op.position_mm[2] - old[2]) * ax.z;
           txt = id + ' ' + signed(d, Math.abs(d) < 1 ? 2 : 1) + ' mm';
-        } else txt = id + ' moved';
+        } else txt = id + ' ' + LT('moved');
       } else if (op.op === 'set_optical_model_value' && typeof op.value === 'number') {
         var m = /^\/surfaces\/(\d+)\/(\w+)/.exec(op.path || '');
         var info = m && before ? before.describe(op.model_id, parseInt(m[1], 10)) : null;
@@ -1216,9 +1230,9 @@
         var name = info ? info.surface : op.model_id;
         if (info && field === 'radius' && typeof info.radius_mm === 'number' && info.radius_mm) {
           txt = name + ' R ' + signed((op.value / info.radius_mm - 1) * 100, 1) + ' %';
-        } else txt = name + ' ' + words(field) + ' → ' + op.value;
+        } else txt = name + ' ' + LT.word(words(field)) + ' → ' + op.value;
       } else if (op.op === 'transform') {
-        txt = (op.selector && op.selector.ids ? op.selector.ids.join(', ') : 'selection') + ' moved';
+        txt = (op.selector && op.selector.ids ? op.selector.ids.join(', ') : LT('selection')) + ' ' + LT('moved');
       } else if (op.op) {
         txt = words(String(op.op).replace(/^set_/, '')) + (op.instance_id || op.target_id || op.model_id ? ' ' + (op.instance_id || op.target_id || op.model_id) : '');
       }
@@ -1259,8 +1273,8 @@
     // an archived case's attempt has no seat; it is on air only as a pin from the Earlier picker
     if (!a || (!a.seat && show.pinned !== a.id)) { tagEl.classList.remove('show'); return; }
     tagEl.style.setProperty('--accent', a.accent);
-    var who = a.agent !== null ? String(a.agent) : 'local';
-    var k = who + '  ·  ' + titleOf(a) + '  ·  ' + vtag(a) + (show.pinned === a.id ? '  ·  history' : '');
+    var who = a.agent !== null ? String(a.agent) : LT('local');
+    var k = who + '  ·  ' + titleOf(a) + '  ·  ' + vtag(a) + (show.pinned === a.id ? '  ·  ' + LT('history') : '');
     var v = '', n = '', edit = false;
     if (a.changes && (camDir.mode === 'edit' || (a.status === 'running' && t - (a.attemptSeenAt || 0) < 14))) {
       // measured once, when the attempt started (against its parent version's bench)
@@ -1268,16 +1282,17 @@
       edit = !!v;
     }
     if (!v) {
-      if (isRunning(a)) v = a.phase ? words(a.phase) : 'starting';
+      if (isRunning(a)) v = a.phase ? LT.word(words(a.phase)) : LT('starting');
       else if (a.status === 'finished') {
         var rw = LP.resultWord(a, isCurrent);
-        v = !rw ? (a.snapshot.execution_outcome ? words(a.snapshot.execution_outcome).toLowerCase() : 'done')
-          : rw === 'pending' ? 'finishing' : rw === 'no result' || rw === 'other input' ? rw : 'result ' + rw;
+        v = !rw ? (a.snapshot.execution_outcome ? LT.word(words(a.snapshot.execution_outcome).toLowerCase()) : LT('done'))
+          : rw === 'pending' ? LT('finishing') : rw === 'no result' || rw === 'other input' ? LT(rw)
+          : LT('result {w}', { w: LT(rw) });
       }
-      else if (a.superseded) v = 'superseded';
-      else v = a.status;
+      else if (a.superseded) v = LT('superseded');
+      else v = LT.word(a.status);
     }
-    if (a.paths > 0) n = a.paths.toLocaleString('en-US') + ' paths';
+    if (a.paths > 0) n = LT('{n} paths', { n: a.paths.toLocaleString('en-US') });
     var key = k + '|' + v + '|' + n + '|' + edit;
     if (key !== show.lastTag) {
       show.lastTag = key;
@@ -1301,7 +1316,7 @@
   live.listeners.push(function (kind, data) {
     var t = now();
     if (kind === 'tabs') { renderTabs(); return; }
-    if (kind === 'conn') { $('onair').classList.toggle('lost', !live.connected); return; }
+    if (kind === 'conn') { labelOnair(); return; }
     if (kind === 'start') {
       var a0 = data;
       if (!a0.seat) return;
@@ -1678,6 +1693,53 @@
     isRunning: isRunning, isCurrent: isCurrent, cases: selectorCases,
     autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; }
   };
+  // the on-air mark: LIVE, or (the channel down) the reconnecting note as its title
+  function labelOnair() {
+    var oa = $('onair');
+    oa.classList.toggle('lost', !live.connected);
+    var t = live.connected ? '' : LT('Connection to the Viewer lost. Reconnecting…');
+    if (t) { oa.title = t; oa.setAttribute('aria-label', t); } else { oa.removeAttribute('title'); oa.removeAttribute('aria-label'); }
+  }
+  // no WebGL: the page still runs (results, deck, tree); the stage says why it is empty
+  function labelGl() {
+    var g = $('gl-note');
+    if (!g) return;
+    g.hidden = !stage.noGL;
+    if (stage.noGL) g.textContent = LT('The 3D view needs WebGL, which this browser or graphics driver does not provide. Results and the design tree still update; turn on hardware acceleration or update the graphics driver to see the optical system.');
+  }
+  // standalone only: a one-press switch between English and Chinese (embedded, the workbench sets the language)
+  var langBtn = $('langbtn');
+  function labelLang() {
+    if (!langBtn) return;
+    var zh = LT.lang() === 'zh-CN';
+    langBtn.textContent = zh ? 'EN' : '中文';
+    langBtn.title = LT(zh ? 'Switch to English' : 'Switch to Chinese');
+    langBtn.setAttribute('aria-label', langBtn.title);
+    langBtn.setAttribute('lang', zh ? 'en' : 'zh-CN');
+  }
+  if (langBtn && window.OSOPrefs && !window.OSOPrefs.embedded()) {
+    langBtn.hidden = false;
+    langBtn.addEventListener('click', function () {
+      window.OSOPrefs.locale.set(LT.lang() === 'zh-CN' ? 'en' : 'zh-CN');
+    });
+  }
+  // a language switch, in place: the camera, the case on air and every open panel stay as they are
+  LT.onChange(function () {
+    labelCamdir(); labelOnair(); labelGl(); labelLang();
+    // an edit's text is measured against its parent bench: recomputed only while that bench is still at hand
+    Object.keys(live.atts).forEach(function (k) {
+      var a = live.atts[k];
+      if (a && a.editTxt !== undefined && beforeModel(a)) delete a.editTxt;
+    });
+    show.lastTag = '';
+    panels.relabel();
+    vtree.relabel();
+    earlier.relabel();
+    renderTabs();
+    holdStage();
+    panels.refresh(now());
+  });
+  labelOnair(); labelGl(); labelLang();
   pushSafeRect(true);
   connect();
   raf = requestAnimationFrame(frame);

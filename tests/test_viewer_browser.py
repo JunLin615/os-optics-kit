@@ -353,7 +353,7 @@ def test_delayed_valid_scene_preserves_newer_waiting_warning_and_recovers(browse
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
                     try:
-                        page = browser.new_page(viewport={"width": 1280, "height": 840})
+                        page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
                         console_errors: list[str] = []
                         page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
@@ -430,7 +430,7 @@ def test_slow_valid_scene_does_not_restart_and_completes(browser_env, tmp_path):
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
                     try:
-                        page = browser.new_page(viewport={"width": 1280, "height": 840})
+                        page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
                         console_errors: list[str] = []
                         page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
@@ -469,7 +469,7 @@ def test_continuous_burst_shows_first_frame_during_burst_and_converges(browser_e
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
                     try:
-                        page = browser.new_page(viewport={"width": 1280, "height": 840})
+                        page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
                         console_errors: list[str] = []
                         page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
@@ -544,7 +544,7 @@ def test_canonical_engine_view_redirect_renders_exact_requested_revision(browser
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
                 try:
-                    page = browser.new_page(viewport={"width": 960, "height": 640})
+                    page = browser.new_page(viewport={"width": 960, "height": 640}, locale="en-US")
                     page.goto(f"{server.url}engine-view/?rev=1", wait_until="domcontentloaded")
                     assert page.url.endswith(f"/engine-view/{snap_a_id}/"), f"expected canonical redirect, got {page.url}"
                     expect(page.locator("#footer")).to_contain_text(hash_a[:12], timeout=15000)
@@ -613,7 +613,7 @@ def test_bootstrap_script_delayed_past_cache_eviction_still_reaches_latest(brows
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
                     try:
-                        page = browser.new_page(viewport={"width": 1280, "height": 840})
+                        page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
                         console_errors: list[str] = []
                         page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
                         page.goto(f"{proxy.url}?lang=en", wait_until="domcontentloaded")
@@ -714,7 +714,7 @@ def test_failed_engine_bootstrap_is_abandoned_and_retried(browser_env, tmp_path,
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
                     try:
-                        page = browser.new_page(viewport={"width": 1280, "height": 840})
+                        page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
                         page.goto(f"{proxy.url}?lang=en", wait_until="domcontentloaded")
                         expect(page.locator("#app")).to_have_attribute("data-revision", "1", timeout=20000)
 
@@ -751,7 +751,7 @@ def test_viewer_restarted_on_same_port_is_followed_without_refresh(browser_env, 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
         try:
-            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
             with ViewerSession(resolve_target(watched), poll_interval=0.05) as session:
                 session.load_initial()
                 session.start()
@@ -814,7 +814,7 @@ def test_snapshot_api_failure_is_retried_until_it_recovers(browser_env, tmp_path
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
                     try:
-                        page = browser.new_page(viewport={"width": 1280, "height": 840})
+                        page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
                         page.goto(f"{proxy.url}?lang=en", wait_until="domcontentloaded")
                         expect(page.locator("#app")).to_have_attribute("data-revision", "1", timeout=20000)
 
@@ -1022,7 +1022,7 @@ def test_stale_project_hides_badges_without_text_and_states_agree(stale_env, tmp
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
                 try:
-                    page = browser.new_page(viewport={"width": 1280, "height": 840})
+                    page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
                     console_errors: list[str] = []
                     page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
                     page.goto(f"{server.url}?lang={lang}", wait_until="domcontentloaded")
@@ -1162,7 +1162,7 @@ def test_camera_pose_survives_rays_to_geometry_only_and_back(stale_env, tmp_path
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
                 try:
-                    page = browser.new_page(viewport={"width": 1280, "height": 840})
+                    page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
                     console_errors: list[str] = []
                     page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
                     page.goto(f"{server.url}?lang=en", wait_until="domcontentloaded")
@@ -1225,7 +1225,7 @@ def test_camera_pose_survives_rays_to_geometry_only_and_back(stale_env, tmp_path
                         # the traced view's direction, as it is framed like the historical run's view.
                         _write_json_from_subprocess(project, _fixture_a_power(0.002))
                         expect(page.locator("#app")).to_have_attribute("data-revision", "4", timeout=20000)
-                        fresh = browser.new_page(viewport={"width": 1280, "height": 840})
+                        fresh = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
                         fresh.goto(f"{server.url}?lang=en", wait_until="domcontentloaded")
                         expect(fresh.locator("#app")).to_have_attribute("data-result-mode", "stale_run", timeout=20000)
                         expect(fresh.locator("#app")).to_have_attribute("data-status", "ok", timeout=10000)
@@ -1516,7 +1516,7 @@ def test_live_camera_direction_toggles_between_directed_and_fixed_wide(tmp_path)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
             try:
-                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                page = browser.new_page(viewport={"width": 1280, "height": 800}, locale="en-US")
                 errors: list[str] = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(server.url, wait_until="domcontentloaded")
@@ -1580,7 +1580,7 @@ def test_live_camera_direction_toggles_between_directed_and_fixed_wide(tmp_path)
                 assert page.evaluate(_LIVE_CAM_JS)["cam"] == "wide"
 
                 # ?camera=wide starts fixed wide
-                page2 = browser.new_page(viewport={"width": 1024, "height": 768})
+                page2 = browser.new_page(viewport={"width": 1024, "height": 768}, locale="en-US")
                 page2.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
                 page2.wait_for_function("() => { const L = window.__live; return !!(L && L.director.model && L.director.fitCur); }",
                                         timeout=30000)
@@ -1616,7 +1616,7 @@ def test_live_rate_counts_observed_events_and_keeps_commands_apart(tmp_path):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
             try:
-                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                page = browser.new_page(viewport={"width": 1280, "height": 800}, locale="en-US")
                 errors: list[str] = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(server.url, wait_until="domcontentloaded")
@@ -1751,7 +1751,7 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
             try:
-                context = browser.new_context(viewport={"width": 1920, "height": 1080})
+                context = browser.new_context(viewport={"width": 1920, "height": 1080}, locale="en-US")
                 # the two sites never leave this machine: each answers with a tiny local page
                 routed: list[str] = []
 
@@ -1896,7 +1896,7 @@ _LIVE_FLIGHT_LOG_JS = """(() => { window.__flights = []; let v;
 
 def _live_page(browser, url: str, *, width: int = 1440, height: int = 900, flights: bool = False):
     """A live page at ``url`` with its errors collected (``flights``: every flight recorded in ``window.__flights``)."""
-    page = browser.new_page(viewport={"width": width, "height": height})
+    page = browser.new_page(viewport={"width": width, "height": height}, locale="en-US")
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     if flights:
@@ -2953,7 +2953,7 @@ def test_live_design_tree_browses_selects_follows_commits_and_opens_audit(tmp_pa
                                        f"[data-node='{done['node_id']}']\"); }}", timeout=1500)
                 assert page.evaluate("() => window.OSOpticsTree.state().selected") == m02
 
-                audit = browser.new_page(viewport={"width": 1280, "height": 800})
+                audit = browser.new_page(viewport={"width": 1280, "height": 800}, locale="en-US")
                 with audit.expect_response(lambda r: f"/api/snapshot?node={m02}" in r.url, timeout=30000) as got:
                     audit.goto(f"{server.url}audit?node={m02}", wait_until="domcontentloaded")
                 response = got.value
@@ -2977,7 +2977,7 @@ def _audit_node(browser, url: str, node_id: str, *, page=None):
     """``/audit?node=<id>`` opened (or reloaded in ``page``); returns the page, its errors and the envelope it read."""
     errors: list[str] = []
     if page is None:
-        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        page = browser.new_page(viewport={"width": 1280, "height": 800}, locale="en-US")
         page.on("pageerror", lambda e: errors.append(str(e)))
     with page.expect_response(lambda r: f"/api/snapshot?node={node_id}" in r.url, timeout=30000) as got:
         if page.url.startswith(url + "audit"):
@@ -3237,7 +3237,7 @@ def _viewer_frame(page, origin: str):
 
 
 def _open_workbench(browser, workbench_origin: str, port: int, page_name: str = "parent.html"):
-    page = browser.new_page(viewport={"width": 1200, "height": 800})
+    page = browser.new_page(viewport={"width": 1200, "height": 800}, locale="en-US")
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(f"{workbench_origin}:{port}/{page_name}", wait_until="load")
@@ -3304,7 +3304,13 @@ def test_embedded_viewer_answers_only_its_parent_and_only_after_the_proof():
             assert frame is not None
             sibling = next(f for f in page.frames if f.url.endswith("/sibling.html"))
             frame.wait_for_function("() => window.__osOpticsEmbed && window.__osOpticsEmbed.instanceId()", timeout=10000)
-            theme_js = "() => document.documentElement.getAttribute('data-os-optics-theme')"
+            # what the host decided (prefs.js): nothing until an authenticated parent sends it
+            theme_js = "() => window.OSOPrefs.theme.hostValue()"
+            locale_js = "() => window.OSOPrefs.locale.hostValue()"
+            hp_js = "() => document.documentElement.getAttribute('data-host-prefs')"
+            assert frame.evaluate(hp_js) is None   # its own controls stay until the host speaks
+            assert frame.evaluate("() => document.documentElement.getAttribute('data-os-optics-theme')") in (
+                "light", "dark")  # the system's, before the host speaks: never a missing theme
 
             def nonce() -> str:
                 return embed_auth.b64u_encode(os.urandom(32))
@@ -3315,6 +3321,7 @@ def test_embedded_viewer_answers_only_its_parent_and_only_after_the_proof():
 
             # before any proof: application messages from the parent are ignored, nothing is sent
             page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "dark"})
+            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "zh-CN"})
             # a challenge from another window (a cross-origin sibling on an approved origin pattern), and one for
             # another instance, get no proof
             sibling.evaluate("m => parent.frames[0].postMessage(m, '*')", challenge(nonce()))
@@ -3322,6 +3329,7 @@ def test_embedded_viewer_answers_only_its_parent_and_only_after_the_proof():
             page.wait_for_timeout(1500)
             assert page.evaluate("() => window.__msgs.filter(m => m.fromViewer).length") == 0
             assert frame.evaluate(theme_js) is None
+            assert frame.evaluate(locale_js) is None
             assert frame.evaluate("() => window.__osOpticsEmbed.authenticated()") is False
 
             # the parent's challenge: a proof to the parent's exact origin, then ready and the selection
@@ -3345,10 +3353,26 @@ def test_embedded_viewer_answers_only_its_parent_and_only_after_the_proof():
                              {"type": "os-optics.theme", "v": 1, "theme": "light"})
             page.wait_for_timeout(500)
             assert frame.evaluate(theme_js) is None
+            sibling.evaluate("m => parent.frames[0].postMessage(m, '*')",
+                             {"type": "os-optics.locale", "v": 1, "locale": "zh-CN"})
+            page.wait_for_timeout(500)
+            assert frame.evaluate(locale_js) is None
             page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "dark"})
             page.evaluate("m => window.toViewer(m)", {"type": "os-optics.insets", "v": 1, "top": 12, "left": 300})
             frame.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-theme') === 'dark'",
                                     timeout=5000)
+            assert frame.evaluate(theme_js) == "dark"
+            assert frame.evaluate(hp_js) == "1"   # the host decides now: the page's own controls step aside
+            # the host's language: applied in place, never stored, and an unknown locale is ignored
+            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "fr"})
+            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "zh-CN"})
+            frame.wait_for_function("() => document.documentElement.lang === 'zh-CN'", timeout=5000)
+            assert frame.evaluate(locale_js) == "zh-CN"
+            frame.wait_for_function("() => document.getElementById('app-title').textContent === 'OS Optics 本地查看器'",
+                                    timeout=5000)
+            assert frame.evaluate("() => localStorage.getItem('os-optics.viewer.locale')") is None
+            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "en"})
+            frame.wait_for_function("() => document.documentElement.lang === 'en'", timeout=5000)
             assert frame.evaluate("() => document.documentElement.style.getPropertyValue('--os-optics-inset-left')") \
                 == "300px"
             frame.evaluate("() => window.addEventListener('os-optics:select', e => { window.__selected = e.detail; })")
@@ -3475,5 +3499,111 @@ def test_embedded_viewer_drops_its_authentication_when_restarted_on_the_same_por
                 assert not errors, errors
             finally:
                 restarted.__exit__(None, None, None)
+        finally:
+            browser.close()
+
+
+_LIVE_LANG_JS = """() => ({
+  lang: document.documentElement.lang, title: document.title,
+  commands: document.querySelector('[data-i18n="commands"]').textContent,
+  run: document.querySelector('#nums .n-run span').textContent,
+  btn: document.getElementById('langbtn').textContent, btnHidden: document.getElementById('langbtn').hidden,
+  hostPrefs: document.documentElement.getAttribute('data-host-prefs'),
+  theme: document.documentElement.getAttribute('data-os-optics-theme'),
+  stored: localStorage.getItem('os-optics.viewer.locale'),
+  caseKey: window.__live.show.caseKey, cam: window.__live.camera(),
+})"""
+
+
+def test_live_page_switches_language_in_place_and_honours_reduced_motion(tmp_path):
+    """v1.0 UX: the Live page speaks English or Simplified Chinese. Standalone, its language button switches in place
+    (no reload: the case on air and the camera mode stay) and the choice is stored; ?lang=zh starts in Chinese. With
+    the system's reduced motion set and no ?camera=, the camera starts fixed wide. Its stage keeps its dark theme."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    blank = tmp_path / "blank.json"
+    blank.write_text('{"note": "not a Project"}', encoding="utf-8")
+    _LiveAttempt(tmp_path / "channel", "s1", blank, label="S")
+    ready = ("() => { const L = window.__live; return !!(L && L.live.connected && L.show.caseKey === 's1' "
+             "&& document.querySelector('#nums .n-run span')); }")
+    with _live_server(tmp_path / "channel") as server:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 800}, locale="en-US")
+                errors: list[str] = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(server.url, wait_until="domcontentloaded")
+                page.wait_for_function(ready, timeout=30000)
+                st = page.evaluate(_LIVE_LANG_JS)
+                assert (st["lang"], st["title"], st["commands"], st["run"], st["btn"], st["btnHidden"]) == (
+                    "en", "OS Optics Live", "commands", "running", "中文", False), st
+                assert st["hostPrefs"] is None and st["theme"] in ("light", "dark"), st
+                cam = st["cam"]
+                page.evaluate("() => { window.__marker = 1; }")
+                page.click("#langbtn")
+                page.wait_for_function("() => document.documentElement.lang === 'zh-CN'", timeout=5000)
+                st = page.evaluate(_LIVE_LANG_JS)
+                assert (st["title"], st["commands"], st["run"], st["btn"], st["stored"]) == (
+                    "OS Optics 实时", "命令", "运行中", "EN", "zh-CN"), st
+                assert st["caseKey"] == "s1" and st["cam"] == cam, st
+                assert page.evaluate("() => window.__marker") == 1   # switched in place, not reloaded
+                page.click("#langbtn")
+                page.wait_for_function("() => document.documentElement.lang === 'en'", timeout=5000)
+                assert page.evaluate(_LIVE_LANG_JS)["commands"] == "commands"
+                page.close()
+
+                # ?lang=zh starts in Chinese (a fresh context: nothing stored)
+                ctx = browser.new_context(viewport={"width": 1280, "height": 800}, locale="en-US", reduced_motion="reduce")
+                page = ctx.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(server.url + "?lang=zh", wait_until="domcontentloaded")
+                page.wait_for_function(ready, timeout=30000)
+                st = page.evaluate(_LIVE_LANG_JS)
+                assert (st["lang"], st["commands"], st["run"]) == ("zh-CN", "命令", "运行中"), st
+                assert st["cam"] == "wide", st   # reduced motion: the camera starts fixed wide
+                ctx.close()
+                assert not errors, errors
+            finally:
+                browser.close()
+
+
+def test_classic_viewer_theme_follows_system_persists_a_choice_and_relabels_in_chinese(browser_env, tmp_path):
+    """v1.0 UX: the classic Viewer follows the system theme by default, keeps a chosen Light or Dark theme across a
+    reload (localStorage, applied before first paint by prefs.js), and its appearance control is labelled in Chinese."""
+    from playwright.sync_api import expect, sync_playwright
+
+    browser_path, run_a, _run_b, _hash_a, _hash_b = browser_env
+    watched = tmp_path / "watched_theme"
+    shutil.copytree(run_a, watched)
+    theme = "() => document.documentElement.getAttribute('data-os-optics-theme')"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            ctx = browser.new_context(viewport={"width": 1280, "height": 840}, locale="en-US", color_scheme="dark")
+            page = ctx.new_page()
+            errors: list[str] = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            with ViewerSession(resolve_target(watched), poll_interval=0.05) as session:
+                session.load_initial()
+                session.start()
+                with LocalViewerServer(session, host="127.0.0.1", port=0) as server:
+                    page.goto(server.url, wait_until="domcontentloaded")
+                    expect(page.locator("#app")).to_have_attribute("data-revision", "1", timeout=20000)
+                    assert page.evaluate(theme) == "dark"           # follows the system
+                    assert page.input_value("#theme-select") == "system"
+                    bg = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
+                    page.select_option("#theme-select", "light")
+                    assert page.evaluate(theme) == "light"
+                    assert page.evaluate("() => getComputedStyle(document.body).backgroundColor") != bg
+                    page.reload(wait_until="domcontentloaded")
+                    assert page.evaluate(theme) == "light"          # kept across a reload
+                    assert page.input_value("#theme-select") == "light"
+                    page.goto(f"{server.url}?lang=zh", wait_until="domcontentloaded")
+                    expect(page.locator("#theme-select option[value=system]")).to_have_text("跟随系统", timeout=10000)
+                    assert page.evaluate("() => document.documentElement.lang") == "zh-CN"
+            ctx.close()
+            assert not errors, errors
         finally:
             browser.close()

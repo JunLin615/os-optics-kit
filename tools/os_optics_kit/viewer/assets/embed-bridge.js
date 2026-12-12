@@ -1,6 +1,7 @@
 /* OS Optics Viewer: the parent-window bridge of an embedded Viewer (`view --embed`, protocol v1).
  *
- * Served only in embedded mode, first in the head of the Viewer's own pages, and inert when the page is not framed.
+ * Served only in embedded mode, at the end of the head of the Viewer's own pages (after prefs.js), and inert when the
+ * page is not framed.
  * Every message is accepted only from window.parent, from an origin that matches an approved parent origin of
  * /api/embed/config (and, where the browser reports it, the frame's actual ancestor origin); an opaque "null"
  * origin and the Viewer's own origin never are.
@@ -9,6 +10,7 @@
  *   viewer -> parent  os-optics.auth.proof     {v: 1, nonce, instance_id, proof}   to that exact origin
  *   viewer -> parent  os-optics.ready          {v: 1, instance_id, page}           after the proof
  *   parent -> viewer  os-optics.select | os-optics.insets | os-optics.theme        only once authenticated
+ *   parent -> viewer  os-optics.locale         {v: 1, instance_id, locale}         only once authenticated
  *   viewer -> parent  os-optics.selection      {v: 1, instance_id, page, ...}      only once authenticated
  *
  * The proof is computed by the Viewer server (/api/embed/proof, same-origin only): the per-instance secret never
@@ -106,11 +108,21 @@
     for (var j = 0; j < sides.length; j++) root.style.setProperty('--os-optics-inset-' + sides[j], out[sides[j]] + 'px');
     emit('os-optics:insets', out);
   }
+  // the host is the authority for appearance and language while it embeds the page (prefs.js; never stored)
   function onTheme(d) {
     if (d.theme !== 'light' && d.theme !== 'dark') return;
-    document.documentElement.setAttribute('data-os-optics-theme', d.theme);
-    document.documentElement.style.colorScheme = d.theme;
+    if (window.OSOPrefs) window.OSOPrefs.theme.host(d.theme);
+    else {
+      document.documentElement.setAttribute('data-os-optics-theme', d.theme);
+      document.documentElement.style.colorScheme = document.documentElement.getAttribute('data-theme-fixed') || d.theme;
+    }
     emit('os-optics:theme', {theme: d.theme});
+  }
+  function onLocale(d) {
+    if (d.locale !== 'en' && d.locale !== 'zh-CN') return;
+    if (window.OSOPrefs) window.OSOPrefs.locale.host(d.locale);
+    else document.documentElement.setAttribute('lang', d.locale);
+    emit('os-optics:locale', {locale: d.locale});
   }
 
   // ------------------------------------------------------------------------------------------- selection out
@@ -149,6 +161,7 @@
     if (d.type === 'os-optics.select') onSelect(d);
     else if (d.type === 'os-optics.insets') onInsets(d);
     else if (d.type === 'os-optics.theme') onTheme(d);
+    else if (d.type === 'os-optics.locale') onLocale(d);
   }
   window.addEventListener('message', function (e) {
     if (cfg) handle(e);

@@ -156,7 +156,8 @@ def security_headers(common: Iterable[tuple[str, str]], csp: str,
 
 
 def page_bytes(html: bytes, embed: EmbedConfig | None) -> bytes:
-    """A Viewer page as served: in embedded mode with the bridge script first in its head."""
+    """A Viewer page as served: in embedded mode with the bridge script at the end of its head (after prefs.js,
+    whose host overrides the bridge sets)."""
     if embed is None:
         return html
     head = html.find(b"</head>")
