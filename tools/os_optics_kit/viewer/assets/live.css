@@ -32,8 +32,8 @@
   --on-acc: #0b1118;
   --acc-line: rgba(159, 220, 255, 0.5);
   --acc-glow: rgba(120, 200, 255, 0.35);
-  --hit: #fff;
-  --hit-glow: 0 0 22px rgba(190, 235, 255, 0.9);
+  --rate-hit: #fff;
+  --rate-hit-glow: 0 0 22px rgba(190, 235, 255, 0.9);
   /* lines and washes (triplets) */
   --hl: 150, 200, 235;
   --lit: 160, 215, 245;
@@ -123,8 +123,8 @@
   --on-acc: #ffffff;
   --acc-line: rgba(15, 111, 168, 0.5);
   --acc-glow: rgba(15, 111, 168, 0.22);
-  --hit: #0f6fa8;
-  --hit-glow: none;
+  --rate-hit: #0f6fa8;
+  --rate-hit-glow: none;
   --hl: 30, 60, 90;
   --lit: 15, 111, 168;
   --mark: 15, 111, 168;
@@ -703,8 +703,8 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .rate-v span { font: 500 10px/1 var(--mono); color: var(--dim); letter-spacing: 0.06em; }
 .rate-v.hitA span { animation: ratehitA 0.9s ease-out; }
 .rate-v.hitB span { animation: ratehitB 0.9s ease-out; }
-@keyframes ratehitA { 0% { color: var(--hit); text-shadow: var(--hit-glow); } }
-@keyframes ratehitB { 0% { color: var(--hit); text-shadow: var(--hit-glow); } }
+@keyframes ratehitA { 0% { color: var(--rate-hit); text-shadow: var(--rate-hit-glow); } }
+@keyframes ratehitB { 0% { color: var(--rate-hit); text-shadow: var(--rate-hit-glow); } }
 .rate { flex: 1 1 auto; min-height: 0; width: 100%; display: block; margin-top: 6px; }
 
 /* the numbers */
@@ -843,10 +843,12 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 :root[data-os-optics-theme="light"] :is(.f-score b, .num.n-met b, .rate-v b, .brand-name, .vt-row.air > .vt-line .vt-id,
   .dt-row.sel > .vt-line .vt-id) { text-shadow: none; }
 :root[data-os-optics-theme="light"] .tab.on::before { box-shadow: none; }
-/* a seat's colour is a light's colour: as text on a light panel it is deepened, so it reads */
+/* a seat's colour is a light's colour: as text on a light panel it is deepened, so it reads (every seat colour at
+   4.5:1 or more on the panels and the tab strip), and drawn whole, not faded */
 :root[data-os-optics-theme="light"] :is(.seat-who, .seat-n, .seat-act .v, .f-seat, .lr .ls, .vt-row.air > .vt-line .vt-id,
-  .dt-row.sel > .vt-line .vt-id) { color: color-mix(in srgb, var(--seat) 45%, #0a1622); }
-:root[data-os-optics-theme="light"] .tab .who { color: color-mix(in srgb, var(--accent) 45%, #0a1622); }
+  .dt-row.sel > .vt-line .vt-id) { color: color-mix(in srgb, var(--seat) 40%, #0a1622); }
+:root[data-os-optics-theme="light"] .seat-who { opacity: 1; }
+:root[data-os-optics-theme="light"] .tab .who { color: color-mix(in srgb, var(--accent) 40%, #0a1622); }
 
 /* ---------------------------------------------------------------- language, appearance, WebGL and motion */
 /* the standalone page's language button and appearance control (hidden while a host workbench decides them) */

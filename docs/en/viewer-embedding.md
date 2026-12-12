@@ -202,10 +202,11 @@ until the first message arrives. Standalone, the viewer keeps its own choices in
 (`os-optics.viewer.theme`: `system`, `light` or `dark`; `os-optics.viewer.locale`: `system`, `en` or `zh-CN`),
 applied before first paint by `/assets/prefs.js`; a `?lang=en|zh` query wins over the stored language until the
 user picks one on the page. Both pages have System, Light and Dark appearances: standalone, the classic page's
-Appearance control and the Live page's compact control beside its language button (hidden below 900 px wide) set
-the same stored choice, so it holds after a reload and from one page to the other. The Live page keeps its 3D stage
-dark in both themes (its light is drawn additively) and turns its tab bar, seats, results, deck, popovers and
-controls light; it switches language and theme in place (the camera, the case on air and open panels stay). Both honour
+Appearance control and the Live page's compact control beside its language button set the same stored choice, so
+it holds after a reload and from one page to the other. In a window 900 px wide or less the Live page hides both its
+theme control and its language button, so there it has no theme control of its own (the stored choice still
+applies). The Live page keeps its 3D stage dark in both themes (its light is drawn additively) and turns its tab
+bar, seats, results, deck, popovers and controls light; it switches language and theme in place (the camera, the case on air and open panels stay). Both honour
 `prefers-reduced-motion` (the Live camera then starts fixed wide unless `?camera=` says otherwise). The DOM events
 `os-optics:theme` and `os-optics:locale` report each applied host value to page parts.
 
