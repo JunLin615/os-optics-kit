@@ -29,6 +29,12 @@
   }
   function rgbOf(hex) { var n = parseInt(String(hex).slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
   function rgba(rgb, a) { return 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + clamp(a, 0, 1).toFixed(3) + ')'; }
+  // the canvases' colours come from the theme (live-theme.js reads them from live.css); without it, the dark ones
+  var DARK = { blend: 'lighter', grid: [150, 190, 220], ink: [230, 240, 248], hot: [255, 255, 255], slot: [150, 200, 235],
+    scale: [170, 205, 230], spotBlend: 'screen', spotRing: [150, 200, 235], spotRms: [220, 235, 250], spotLift: true };
+  function theme() { return window.LiveTheme ? window.LiveTheme.get() : DARK; }
+  function seatRGB(rgb) { return window.LiveTheme ? window.LiveTheme.seat(rgb) : rgb; }
+  function seatTextRGB(rgb) { return window.LiveTheme ? window.LiveTheme.seatText(rgb) : rgb; }
   var NICE = [0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
   var TRACE_S = 120;          // the activity lanes' window (s)
   var RATE_BIN = 10, RATE_N = 30; // the rate history: 10 s bins over five minutes
@@ -86,9 +92,9 @@
     var k = (px * 0.40) / half;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, px, px);
-    var s = px / 64;
+    var s = px / 64, th = theme();
     g.globalCompositeOperation = 'source-over';
-    g.strokeStyle = 'rgba(150, 200, 235, ' + (opt.dim ? 0.08 : 0.13) + ')';
+    g.strokeStyle = rgba(th.spotRing, opt.dim ? 0.08 : 0.13);
     g.lineWidth = Math.max(1, s * 0.75);
     g.beginPath(); g.arc(c, c, half * k, 0, Math.PI * 2); g.stroke();
     g.beginPath();
@@ -98,17 +104,18 @@
     if (!field) return;
     if (typeof field.rms_mm === 'number' && field.rms_mm > 0 && !opt.tiny) {
       g.setLineDash([s * 1.5, s * 2.5]);
-      g.strokeStyle = 'rgba(220, 235, 250, ' + (opt.dim ? 0.1 : 0.2) + ')';
+      g.strokeStyle = rgba(th.spotRms, opt.dim ? 0.1 : 0.2);
       g.beginPath(); g.arc(c, c, Math.min(field.rms_mm * k, px * 0.48), 0, Math.PI * 2); g.stroke();
       g.setLineDash([]);
     }
-    // 'screen' keeps overlapping wavelengths coloured where 'lighter' would burn them to white
-    g.globalCompositeOperation = 'screen';
+    // on the dark, 'screen' keeps overlapping wavelengths coloured where 'lighter' would burn them to white; on the
+    // light theme's panel the dots are deepened and laid over each other
+    g.globalCompositeOperation = th.spotBlend;
     var reveal = opt.reveal === undefined ? 1 : opt.reveal;
     var r = (opt.tiny ? 1.1 : 0.85) * s * (opt.dot || 1);
     (field.rays || []).forEach(function (ray) {
       var rgb = U.wavelengthRGB(ray.wavelength_nm) || [0.8, 0.85, 0.9];
-      var col = rgb.map(function (v) { return Math.round(clamp(v * 0.82 + 0.16, 0, 1) * 255); });
+      var col = rgb.map(function (v) { return Math.round(clamp(th.spotLift ? v * 0.82 + 0.16 : v * 0.72, 0, 1) * 255); });
       var pts = ray.points || [];
       var n = Math.ceil(pts.length * reveal);
       g.fillStyle = rgba(col, (opt.dim ? 0.4 : 0.6));
@@ -735,12 +742,12 @@
     var top = 2;
     series.forEach(function (sr) { sr.v.forEach(function (x) { top = Math.max(top, x); }); });
     var sq = Math.sqrt(top);
-    var font = lh < 22 ? 9 : 10;
+    var font = lh < 22 ? 9 : 10, th = theme();
     // the time grid: every 30 s
-    g.fillStyle = 'rgba(150, 190, 220, 0.07)';
+    g.fillStyle = rgba(th.grid, 0.07);
     for (var m = 30; m < n; m += 30) g.fillRect(Math.round(x0 + cw - m * dx), 0, 1, h);
     series.forEach(function (sr, li) {
-      var rgb = rgbOf(sr.seat.color);
+      var rgb = seatRGB(rgbOf(sr.seat.color));
       var y0 = li * (lh + gapY), base = y0 + lh - 1.5, span = lh - (lh > 30 ? 8 : 4);
       // the band
       var band = g.createLinearGradient(x0, 0, x0 + cw, 0);
@@ -753,19 +760,19 @@
       var hot = clamp(1 - since / 0.8, 0, 1);
       g.font = '600 ' + font + 'px ' + 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       g.textBaseline = 'top';
-      g.fillStyle = rgba(rgb, 0.95);
+      g.fillStyle = rgba(seatTextRGB(rgbOf(sr.seat.color)), 0.95);
       var nm = sr.seat.name.length > 7 ? sr.seat.name.slice(0, 6) + '…' : sr.seat.name;
       g.fillText(nm, 7, y0 + (lh > 30 ? 3 : 1));
       if (lh >= font * 2 + 4) {
         g.textBaseline = 'bottom';
-        g.fillStyle = 'rgba(230, 240, 248, ' + (0.55 + 0.45 * hot).toFixed(2) + ')';
+        g.fillStyle = rgba(th.ink, Number((0.55 + 0.45 * hot).toFixed(2)));
         g.font = '400 ' + (font + 2) + 'px ' + 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
         g.fillText(sr.rate >= 9.95 ? sr.rate.toFixed(0) : sr.rate.toFixed(1), 7, y0 + lh - 1);
       }
       // the trace (fills toward the lane's base), drawn additively so the ticks and the head glow over it
       g.save();
       g.beginPath(); g.rect(x0, y0, cw, lh); g.clip();
-      g.globalCompositeOperation = 'lighter';
+      g.globalCompositeOperation = th.blend;
       g.beginPath();
       for (var i = 0; i <= n; i++) {
         var x = x0 + (i - frac) * dx, y = base - Math.sqrt(sr.v[i]) / sq * span;
@@ -790,27 +797,27 @@
       var rg = g.createRadialGradient(hx, headY, 0, hx, headY, 4 + hot * 12);
       rg.addColorStop(0, rgba(rgb, 0.5 + 0.5 * hot)); rg.addColorStop(1, rgba(rgb, 0));
       g.fillStyle = rg; g.fillRect(hx - 18, headY - 18, 36, 36);
-      g.fillStyle = 'rgba(255, 255, 255, ' + (0.5 + 0.5 * hot).toFixed(2) + ')';
+      g.fillStyle = rgba(th.hot, Number((0.5 + 0.5 * hot).toFixed(2)));
       g.fillRect(hx - 1, headY - 1, 2, 2);
       g.restore();
     });
     // the grid's ages, on the last lane's base
     g.font = '500 8px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     g.textBaseline = 'bottom';
-    g.fillStyle = 'rgba(150, 190, 220, 0.45)';
+    g.fillStyle = rgba(th.grid, 0.45);
     for (var m2 = 30; m2 < n; m2 += 30) g.fillText('-' + m2 + 's', Math.round(x0 + cw - m2 * dx) + 3, h - 4);
     // ticks: a command rises through its seat's lane; a result is a diamond at the lane's top (filled: all met)
     var laneOf = Object.create(null);
     seats.forEach(function (seat, li) { laneOf[seat.key] = li; });
     this.ticks = this.ticks.filter(function (k) { return t - k.t < n + 2; });
-    g.globalCompositeOperation = 'lighter';
+    g.globalCompositeOperation = th.blend;
     this.ticks.forEach(function (k) {
       var li = laneOf[k.seat.key];
       if (li === undefined) return;
       var y0 = li * (lh + gapY);
       var x = Math.round(x0 + cw - (t - k.t) * dx);
       if (x < x0) return;
-      var rgb = rgbOf(k.seat.color);
+      var rgb = seatRGB(rgbOf(k.seat.color));
       var age = t - k.t, fresh = clamp(1 - age / 2.5, 0, 1);
       if (k.kind === 'dispatch') {
         g.fillStyle = rgba(rgb, 0.55 + 0.45 * fresh);
@@ -885,35 +892,35 @@
     var gut = 20;                                  // the scale's number sits right of the bars, never over them
     var pw = Math.max(RATE_N * 2, w - gut);
     var gap = pw / RATE_N > 6 ? 2 : 1, bw = pw / RATE_N - gap;
-    var base = h - 1, ph = Math.max(4, h - 3 - mark), unit = ph / top;
+    var base = h - 1, ph = Math.max(4, h - 3 - mark), unit = ph / top, th = theme();
     bins.forEach(function (b, i) {
       var x = Math.round(i * (bw + gap)), bwr = Math.max(1, Math.round(bw));
       // the slot (the history's frame), brighter toward now
-      g.fillStyle = 'rgba(150, 200, 235, ' + (0.03 + 0.04 * i / RATE_N).toFixed(3) + ')';
+      g.fillStyle = rgba(th.slot, 0.03 + 0.04 * i / RATE_N);
       g.fillRect(x, mark, bwr, h - mark);
       var y = base, now = i === RATE_N - 1;
       b.parts.forEach(function (p) {
         var hh = p.n / RATE_BIN * unit;
-        g.fillStyle = rgba(rgbOf(p.seat.color), now ? 0.95 : 0.72);
+        g.fillStyle = rgba(seatRGB(rgbOf(p.seat.color)), now ? 0.95 : 0.72);
         g.fillRect(x, y - hh, bwr, Math.max(1, hh - (hh > 3 ? 1 : 0)));
         y -= hh;
       });
-      if (now && b.parts.length) { g.fillStyle = 'rgba(255, 255, 255, 0.55)'; g.fillRect(x, Math.round(y), bwr, 1); }
+      if (now && b.parts.length) { g.fillStyle = rgba(th.hot, 0.55); g.fillRect(x, Math.round(y), bwr, 1); }
       // commands: a short seat-coloured dash each, stacked down from the top of the slot
       cmdBins[i].sort(function (p, q) { return p.seat.order - q.seat.order; });
       cmdBins[i].slice(0, 3).forEach(function (c, j) {
         var fresh = clamp(1 - (t - c.t) / 1.5, 0, 1);
-        g.fillStyle = fresh > 0 ? 'rgba(255, 255, 255, ' + (0.6 + 0.4 * fresh).toFixed(2) + ')' : rgba(rgbOf(c.seat.color), 0.95);
+        g.fillStyle = fresh > 0 ? rgba(th.hot, Number((0.6 + 0.4 * fresh).toFixed(2))) : rgba(seatRGB(rgbOf(c.seat.color)), 0.95);
         g.fillRect(x, j * 2 + (j ? 1 : 0), bwr, 1.5);
       });
     });
-    g.fillStyle = 'rgba(150, 200, 235, 0.25)';
+    g.fillStyle = rgba(th.slot, 0.25);
     g.fillRect(0, base, pw, 1);
     // the scale: its top as a hairline and a number
-    g.fillStyle = 'rgba(150, 200, 235, 0.14)';
+    g.fillStyle = rgba(th.slot, 0.14);
     g.fillRect(0, base - ph, pw, 1);
     g.font = '500 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    g.fillStyle = 'rgba(170, 205, 230, 0.55)';
+    g.fillStyle = rgba(th.scale, 0.55);
     g.textAlign = 'right'; g.textBaseline = 'top';
     g.fillText(evFmt(top), w, base - ph - 4);
   };
@@ -1623,6 +1630,14 @@
     });
     this.feat.key = '';
     this.recentKey = '';
+  };
+  // a theme switch: the spot plots are drawn again (the lanes and the rate are drawn every few frames anyway)
+  Panels.prototype.retheme = function () {
+    this.feat.key = '';
+    this.feat.drawnU = null;
+    this.recentKey = '';
+    this.traceAt = 0;
+    this.rateAt = 0;
   };
   VersionTree.prototype.relabel = function () {
     this.emptyEl.textContent = LT('No versions yet');

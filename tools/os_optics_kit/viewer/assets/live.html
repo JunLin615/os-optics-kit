@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme-fixed="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -36,6 +36,11 @@
       <button id="auto" class="auto on" type="button" title="Automatic selection (Escape)" data-i18n-title="Automatic selection (Escape)" data-i18n="AUTO">AUTO</button>
       <span class="onair" id="onair"><i></i><span data-i18n="LIVE">LIVE</span></span>
       <button id="langbtn" class="auto langbtn" type="button" hidden></button>
+      <select id="themesel" class="auto themesel" title="Appearance" aria-label="Appearance" data-i18n-title="Appearance" data-i18n-aria="Appearance" hidden>
+        <option value="system" data-i18n="System">System</option>
+        <option value="light" data-i18n="Light">Light</option>
+        <option value="dark" data-i18n="Dark">Dark</option>
+      </select>
     </div>
   </header>
   <div id="vtree" class="vtree" role="dialog" hidden></div>
@@ -50,6 +55,7 @@
 </div>
 <script src="/assets/three.bundle.js"></script>
 <script src="/assets/live-i18n.js"></script>
+<script src="/assets/live-theme.js"></script>
 <script src="/assets/live-scene.js"></script>
 <script src="/assets/live-director.js"></script>
 <script src="/assets/live-panels.js"></script>

@@ -1723,9 +1723,23 @@
       window.OSOPrefs.locale.set(LT.lang() === 'zh-CN' ? 'en' : 'zh-CN');
     });
   }
+  // standalone only: the appearance (System, Light, Dark), kept by prefs.js as on the classic page (embedded, the
+  // workbench sets it). The stage stays dark in both themes; the panels around it follow
+  var themeSel = $('themesel');
+  function labelTheme() {
+    if (!themeSel || !window.OSOPrefs) return;
+    themeSel.value = window.OSOPrefs.theme.pref();
+  }
+  if (themeSel && window.OSOPrefs && !window.OSOPrefs.embedded()) {
+    themeSel.hidden = false;
+    themeSel.addEventListener('change', function () { window.OSOPrefs.theme.set(themeSel.value); });
+  }
+  if (window.OSOPrefs) window.OSOPrefs.onChange(function (kind) { if (kind === 'theme') labelTheme(); });
+  // a theme switch, in place: the canvases take the new colours on their next frame
+  if (window.LiveTheme) window.LiveTheme.onChange(function () { panels.retheme(); });
   // a language switch, in place: the camera, the case on air and every open panel stay as they are
   LT.onChange(function () {
-    labelCamdir(); labelOnair(); labelGl(); labelLang();
+    labelCamdir(); labelOnair(); labelGl(); labelLang(); labelTheme();
     // an edit's text is measured against its parent bench: recomputed only while that bench is still at hand
     Object.keys(live.atts).forEach(function (k) {
       var a = live.atts[k];
@@ -1739,7 +1753,7 @@
     holdStage();
     panels.refresh(now());
   });
-  labelOnair(); labelGl(); labelLang();
+  labelOnair(); labelGl(); labelLang(); labelTheme();
   pushSafeRect(true);
   connect();
   raf = requestAnimationFrame(frame);

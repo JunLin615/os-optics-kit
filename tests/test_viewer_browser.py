@@ -40,6 +40,7 @@ import tempfile
 import threading
 import time
 from typing import Callable
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -3140,7 +3141,7 @@ def test_live_design_tree_resyncs_after_a_dropped_stream_rotation_and_lost_messa
                 browser.close()
 # ------------------------------------------------------------------------------------------------ embedded viewer (#143)
 _EMBED_PARENT_HTML = """<!doctype html><html><head><meta charset="utf-8"><title>workbench</title></head><body>
-<iframe id="viewer" src="{viewer_url}" style="width:900px;height:600px"></iframe>
+<iframe id="viewer" src="{viewer_url}" style="width:{frame_w}px;height:{frame_h}px;border:0"></iframe>
 <iframe id="sibling" src="{sibling_url}" style="width:10px;height:10px"></iframe>
 <script>
 window.__msgs = []; window.__viewerLoaded = false;
@@ -3165,9 +3166,10 @@ def _free_port() -> int:
 
 
 @contextlib.contextmanager
-def _workbench_pages(viewer_url: str, sibling_url_of, *, port: int = 0):
-    """A stand-in workbench on its own loopback port: /parent.html frames the Viewer and a cross-origin sibling;
-    /sandboxed.html is the same page served as a sandboxed document (an opaque "null" origin)."""
+def _workbench_pages(viewer_url: str, sibling_url_of, *, port: int = 0, frame: tuple[int, int] = (900, 600)):
+    """A stand-in workbench on its own loopback port: /parent.html frames the Viewer (``frame``: its width and height,
+    CSS px) and a cross-origin sibling; /sandboxed.html is the same page served as a sandboxed document (an opaque
+    "null" origin)."""
     pages: dict[str, bytes] = {}
     sandboxed = {"/sandboxed.html"}
 
@@ -3191,9 +3193,10 @@ def _workbench_pages(viewer_url: str, sibling_url_of, *, port: int = 0):
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     httpd.daemon_threads = True
     port = httpd.server_address[1]
-    origin = viewer_url.rstrip("/")
+    parts = urlsplit(viewer_url)
+    origin = f"{parts.scheme}://{parts.netloc}"
     pages["/parent.html"] = _EMBED_PARENT_HTML.format(viewer_url=viewer_url, sibling_url=sibling_url_of(port),
-                                                      viewer_origin=origin).encode()
+                                                      viewer_origin=origin, frame_w=frame[0], frame_h=frame[1]).encode()
     pages["/sandboxed.html"] = pages["/parent.html"]
     pages["/sibling.html"] = _EMBED_SIBLING_HTML.encode()
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -3607,3 +3610,260 @@ def test_classic_viewer_theme_follows_system_persists_a_choice_and_relabels_in_c
             assert not errors, errors
         finally:
             browser.close()
+
+
+# ------------------------------------------------------------------------------------------- Live page themes (#145)
+#: what the Live page shows of its theme: the resolved theme, the control, the stored choice and the colours of the
+#: places the tests compare (computed styles; the seats' light panel is their ::before)
+_LIVE_THEME_JS = """() => {
+  const q = s => document.querySelector(s), cs = e => e ? getComputedStyle(e) : null;
+  const sel = q('#themesel'), seats = q('#seats'), tab = q('.tab.on');
+  return {
+    theme: document.documentElement.getAttribute('data-os-optics-theme'),
+    scheme: getComputedStyle(document.documentElement).colorScheme,
+    hostPrefs: document.documentElement.getAttribute('data-host-prefs'),
+    sel: sel.value, selShown: !sel.hidden && getComputedStyle(sel).display !== 'none',
+    stored: localStorage.getItem('os-optics.viewer.theme'),
+    body: cs(document.body).backgroundColor, ink: cs(document.body).color,
+    top: cs(q('#top')).backgroundImage, deck: cs(q('.dp')).backgroundImage, deckText: cs(q('.dp-h span')).color,
+    card: getComputedStyle(seats, '::before').backgroundColor, cardContent: getComputedStyle(seats, '::before').content,
+    seatName: q('.seat-name') ? cs(q('.seat-name')).color : null,
+    featLabel: q('.f-label') ? cs(q('.f-label')).color : null,
+    tabOn: tab ? {color: cs(tab).color, bg: cs(tab).backgroundImage} : null,
+    canvas: window.LiveTheme ? window.LiveTheme.get().blend : null,
+  };
+}"""
+
+
+def _colors(css: str) -> list[tuple[float, float, float]]:
+    """The rgb() / rgba() colours in a computed CSS value, in order (0..255)."""
+    return [tuple(float(v) for v in m.groups()[:3])
+            for m in re.finditer(r"rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*[\d.]+)?\s*\)", css or "")]
+
+
+def _luminance(rgb: tuple[float, float, float]) -> float:
+    def lin(c: float) -> float:
+        c /= 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(c) for c in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _contrast(fg: str, bg: tuple[float, float, float]) -> float:
+    (text,) = _colors(fg)
+    hi, lo = sorted((_luminance(text), _luminance(bg)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _screenshot_dir(tmp_path: Path) -> Path:
+    """Where the Live theme screenshots go: $OS_OPTICS_KIT_SCREENSHOT_DIR (CI uploads it), else the test's own."""
+    out = Path(os.environ.get("OS_OPTICS_KIT_SCREENSHOT_DIR") or tmp_path / "screenshots")
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def _assert_live_dark(st: dict) -> None:
+    """The dark theme is the page's original look, token for token."""
+    assert (st["theme"], st["scheme"], st["canvas"]) == ("dark", "dark", "lighter"), st
+    assert st["body"] == "rgb(2, 3, 6)" and st["ink"] == "rgb(216, 230, 242)", st
+    assert "rgba(2, 4, 8, 0.7)" in st["top"], st
+    assert "rgba(10, 17, 26, 0.74)" in st["deck"] and "rgba(4, 7, 12, 0.66)" in st["deck"], st
+    assert st["deckText"] == "rgb(127, 147, 166)", st
+    assert st["cardContent"] == "none", st   # the seats float on the stage
+    assert st["seatName"] == "rgb(230, 240, 248)", st
+    assert st["featLabel"] == "rgb(240, 247, 252)", st
+
+
+def _assert_live_light(st: dict) -> None:
+    """Light instruments around the dark stage, every key text at a contrast of 4.5 or more on its panel."""
+    assert (st["theme"], st["scheme"], st["canvas"]) == ("light", "light", "source-over"), st
+    assert st["body"] == "rgb(2, 3, 6)", st   # the stage stays dark
+    deck = _colors(st["deck"])
+    (card,) = _colors(st["card"])
+    assert deck and all(_luminance(c) > 0.85 for c in deck), st
+    assert _luminance(card) > 0.85 and st["cardContent"] != "none", st
+    assert all(_luminance(c) > 0.85 for c in _colors(st["top"])), st
+    pairs = [("deck header", st["deckText"], deck), ("seat name", st["seatName"], [card]),
+             ("result title", st["featLabel"], [card]), ("tab on air", st["tabOn"]["color"], _colors(st["tabOn"]["bg"]))]
+    for name, fg, bgs in pairs:
+        for bg in bgs:
+            assert _contrast(fg, bg) >= 4.5, (name, fg, bg, _contrast(fg, bg))
+
+
+def test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the_classic_page(tmp_path):
+    """#145: standalone, the Live page follows the system's light or dark scheme (live, while it watches), keeps a
+    picked Light or Dark across a reload and on the linked classic page (the same stored choice), and System hands it
+    back to the system. Dark is the page's original look; light puts light panels with readable text around the dark
+    stage. Screenshots in English and Chinese, light and dark, with a real result on air."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _screenshot_dir(tmp_path)
+    channel = tmp_path / "channel"
+    _live_run(channel, _live_project(tmp_path / "w1" / "alpha.json", 0.001), tmp_path / "run-a1",
+              case="alpha", case_title="Alpha lens", agent="agent-a")
+    _live_run(channel, _live_project(tmp_path / "w2" / "beta.json", 0.002), tmp_path / "run-b1",
+              case="beta", case_title="Beta relay", agent="agent-b")
+    gamma = _LiveAttempt(channel, "gamma", _live_project(tmp_path / "w3" / "gamma.json", 0.003), title="Gamma",
+                         agent="agent-c")
+    theme = "() => document.documentElement.getAttribute('data-os-optics-theme')"
+    try:
+        with _live_server(channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="en-US",
+                                              color_scheme="dark")
+                    page = ctx.new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+                    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                    _wait_atts(page, "A['alpha/1'] && L.isCurrent(A['alpha/1']) && A['beta/1'] && A['gamma/1']")
+                    for i in range(1, 9):
+                        gamma.progress(i)
+                    page.evaluate("() => window.__live.hold('alpha')")
+                    page.wait_for_function("() => document.querySelector('#results .f-spots canvas') "
+                                           "&& document.querySelector('.tab.on')", timeout=20000)
+                    page.wait_for_timeout(2500)
+
+                    # the system is dark: the page follows it, as it always looked
+                    st = page.evaluate(_LIVE_THEME_JS)
+                    assert (st["sel"], st["selShown"], st["stored"], st["hostPrefs"]) == ("system", True, None, None), st
+                    _assert_live_dark(st)
+                    page.screenshot(path=str(shots / "live-standalone-en-dark.png"))
+                    page.click("#langbtn")
+                    page.wait_for_function("() => document.documentElement.lang === 'zh-CN'", timeout=5000)
+                    page.wait_for_timeout(1500)
+                    page.screenshot(path=str(shots / "live-standalone-zh-dark.png"))
+
+                    # the system turns light: so does the page, in place
+                    page.evaluate("() => { window.__marker = 1; }")
+                    page.emulate_media(color_scheme="light")
+                    page.wait_for_function(theme + " === 'light'", timeout=5000)
+                    page.wait_for_timeout(1500)
+                    st = page.evaluate(_LIVE_THEME_JS)
+                    assert st["sel"] == "system" and st["stored"] is None, st
+                    _assert_live_light(st)
+                    assert page.evaluate("() => window.__marker") == 1
+                    page.screenshot(path=str(shots / "live-standalone-zh-light.png"))
+                    page.click("#langbtn")
+                    page.wait_for_function("() => document.documentElement.lang === 'en'", timeout=5000)
+                    page.wait_for_timeout(1500)
+                    page.screenshot(path=str(shots / "live-standalone-en-light.png"))
+
+                    # a picked Dark wins over the light system and is kept across a reload
+                    page.select_option("#themesel", "dark")
+                    page.wait_for_function(theme + " === 'dark'", timeout=5000)
+                    assert page.evaluate(_LIVE_THEME_JS)["stored"] == "dark"
+                    page.reload(wait_until="domcontentloaded")
+                    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                    st = page.evaluate(_LIVE_THEME_JS)
+                    assert (st["theme"], st["sel"], st["stored"]) == ("dark", "dark", "dark"), st
+
+                    # a picked Light wins over a dark system, after a reload and on the classic (audit) page too
+                    page.select_option("#themesel", "light")
+                    page.wait_for_function(theme + " === 'light'", timeout=5000)
+                    page.emulate_media(color_scheme="dark")
+                    page.wait_for_timeout(300)
+                    assert page.evaluate(theme) == "light"
+                    page.reload(wait_until="domcontentloaded")
+                    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                    st = page.evaluate(_LIVE_THEME_JS)
+                    assert (st["theme"], st["sel"], st["stored"], st["scheme"]) == ("light", "light", "light", "light"), st
+                    audit = ctx.new_page()
+                    audit.on("pageerror", lambda e: errors.append(str(e)))
+                    audit.goto(server.url + "audit?stream=alpha/1", wait_until="domcontentloaded")
+                    audit.wait_for_selector("#theme-select", state="attached", timeout=20000)
+                    assert audit.evaluate(theme) == "light"
+                    assert audit.input_value("#theme-select") == "light"
+                    audit.close()
+
+                    # System hands the theme back to the (dark) system
+                    page.select_option("#themesel", "system")
+                    page.wait_for_function(theme + " === 'dark'", timeout=5000)
+                    st = page.evaluate(_LIVE_THEME_JS)
+                    assert (st["sel"], st["stored"]) == ("system", "system"), st
+                    ctx.close()
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        gamma.stop()
+
+
+def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path):
+    """#145: framed by the workbench (view --live --embed), the Live page takes the host's theme over the system's,
+    applies a change in place, never stores it and hides its own appearance control. Screenshots, light and dark."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.viewer import embed, endpoint
+
+    shots = _screenshot_dir(tmp_path)
+    channel = tmp_path / "channel"
+    _live_run(channel, _live_project(tmp_path / "w1" / "alpha.json", 0.001), tmp_path / "run-a1",
+              case="alpha", case_title="Alpha lens", agent="agent-a")
+    project = ROOT / "cases" / "three-group-zoom" / "project.json"
+    instance_id, secret = endpoint.new_identity()
+    config = embed.EmbedConfig(instance_id=instance_id, workspace="/ws", secret=secret, parent_origins=_LOOPBACK_PARENTS)
+    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0, live_channel=channel,
+                               embed=config) as server, \
+                _workbench_pages(server.url + "?camera=wide", lambda port: f"http://localhost:{port}/sibling.html",
+                                 frame=(1280, 800)) as port, \
+                sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 1300, "height": 820}, locale="en-US", color_scheme="dark")
+                page = ctx.new_page()
+                errors: list[str] = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(f"http://127.0.0.1:{port}/parent.html", wait_until="load")
+                page.wait_for_function("() => window.__viewerLoaded", timeout=30000)
+                frame = _viewer_frame(page, server.url.rstrip("/"))
+                assert frame is not None
+                frame.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                frame.wait_for_function("() => window.__osOpticsEmbed && window.__osOpticsEmbed.instanceId()",
+                                        timeout=10000)
+                # framed, the page never offers its own control, and follows the (dark) system until the host speaks
+                st = frame.evaluate(_LIVE_THEME_JS)
+                assert (st["theme"], st["selShown"], st["stored"]) == ("dark", False, None), st
+                page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), instance_id))
+                page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
+                                       timeout=10000)
+                frame.wait_for_function("() => window.__live.live.atts['alpha/1'] "
+                                        "&& window.__live.isCurrent(window.__live.live.atts['alpha/1'])", timeout=30000)
+                frame.evaluate("() => window.__live.hold('alpha')")
+                frame.wait_for_function("() => document.querySelector('#results .f-spots canvas')", timeout=20000)
+
+                # the host's light wins over the dark system: applied, never stored, the control stays hidden
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "light"})
+                frame.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-theme') "
+                                        "=== 'light'", timeout=5000)
+                page.wait_for_timeout(2500)
+                st = frame.evaluate(_LIVE_THEME_JS)
+                assert (st["hostPrefs"], st["selShown"], st["stored"]) == ("1", False, None), st
+                _assert_live_light(st)
+                assert frame.evaluate("() => window.OSOPrefs.theme.hostValue()") == "light"
+                page.locator("#viewer").screenshot(path=str(shots / "live-embedded-en-light.png"))
+
+                # and its dark, in place: the original look
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "dark"})
+                frame.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-theme') "
+                                        "=== 'dark'", timeout=5000)
+                page.wait_for_timeout(1500)
+                st = frame.evaluate(_LIVE_THEME_JS)
+                assert st["stored"] is None, st
+                _assert_live_dark(st)
+                page.locator("#viewer").screenshot(path=str(shots / "live-embedded-en-dark.png"))
+                # the system turning light does not move a host-decided theme
+                page.emulate_media(color_scheme="light")
+                page.wait_for_timeout(500)
+                assert frame.evaluate("() => document.documentElement.getAttribute('data-os-optics-theme')") == "dark"
+                ctx.close()
+                assert not errors, errors
+            finally:
+                browser.close()

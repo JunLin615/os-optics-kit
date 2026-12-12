@@ -15,8 +15,8 @@
  *
  * The page reads OSOPrefs.theme.resolved() ("light" | "dark") and OSOPrefs.locale.resolved() ("en" | "zh-CN"),
  * and hears changes as the DOM events "os-optics:prefs" ({kind, value}). <html> carries data-os-optics-theme,
- * the color-scheme and lang. A page whose stage is dark by design (the Live page) sets data-theme-fixed="dark" on
- * <html>: its native controls stay dark whatever the theme, and it still hears the theme for its light parts.
+ * the color-scheme and lang. Both pages have a light and a dark theme (the Live page keeps its 3D stage dark in both
+ * and themes the panels around it), so the color-scheme always follows the resolved theme.
  */
 (function () {
   'use strict';
@@ -69,7 +69,7 @@
     var v = resolved(kind);
     if (kind === 'theme') {
       root.setAttribute('data-os-optics-theme', v);
-      root.style.colorScheme = root.getAttribute('data-theme-fixed') || v;
+      root.style.colorScheme = v;
     } else {
       root.setAttribute('lang', v);
     }
