@@ -690,23 +690,6 @@ jobs:
           path: live-theme-screenshots/
           if-no-files-found: warn
           retention-days: 14
-      - name: TEMP review thumbnails in the log (to be removed before merge)
-        if: ${{ !cancelled() }}
-        run: |
-          python3 -m venv /tmp/thumbs
-          /tmp/thumbs/bin/pip -q install pillow
-          /tmp/thumbs/bin/python - <<'PY'
-          import base64, io, pathlib
-          from PIL import Image
-          for path in sorted(pathlib.Path("live-theme-screenshots").glob("*.png")):
-              img = Image.open(path).convert("RGB")
-              img = img.resize((1000, max(1, round(img.height * 1000 / img.width))), Image.LANCZOS)
-              buf = io.BytesIO()
-              img.save(buf, "JPEG", quality=50)
-              print(f"THUMB-BEGIN {path.name}")
-              print(base64.b64encode(buf.getvalue()).decode("ascii"))
-              print("THUMB-END", flush=True)
-          PY
       - name: Presentation with the selected Engine, Chrome and MP4 encoder
         if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
         env:
