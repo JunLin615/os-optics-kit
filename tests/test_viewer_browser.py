@@ -3673,10 +3673,15 @@ def _colors(css: str) -> list[tuple[float, float, float]]:
 
 
 def _rgba(css: str) -> tuple[float, float, float, float]:
-    """The one rgb() / rgba() colour of a computed CSS colour, with its alpha (1 for rgb())."""
-    m = re.fullmatch(r"rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\s*\)", (css or "").strip())
+    """A computed CSS colour as 0..255 channels and its alpha: rgb() / rgba(), or color(srgb r g b [/ a]) with 0..1
+    channels (what a color-mix() in srgb computes to)."""
+    css = (css or "").strip()
+    m = re.fullmatch(r"rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\s*\)", css)
+    if m:
+        return (float(m[1]), float(m[2]), float(m[3]), float(m[4]) if m[4] is not None else 1.0)
+    m = re.fullmatch(r"color\(srgb\s+([\d.e-]+)\s+([\d.e-]+)\s+([\d.e-]+)(?:\s*/\s*([\d.e-]+))?\s*\)", css)
     assert m, css
-    return (float(m[1]), float(m[2]), float(m[3]), float(m[4]) if m[4] is not None else 1.0)
+    return (float(m[1]) * 255.0, float(m[2]) * 255.0, float(m[3]) * 255.0, float(m[4]) if m[4] is not None else 1.0)
 
 
 def _over(fg: tuple[float, float, float], alpha: float, bg: tuple[float, float, float]) -> tuple[float, float, float]:
