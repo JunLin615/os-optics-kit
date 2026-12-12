@@ -65,6 +65,17 @@ def _get(port: int, path: str, headers: dict | None = None, host: str = "127.0.0
         conn.close()
 
 
+def _head(port: int, path: str) -> dict:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request("HEAD", path)
+        response = conn.getresponse()
+        response.read()
+        return {name.lower(): value for name, value in response.getheaders()}
+    finally:
+        conn.close()
+
+
 class _FakeSession:
     """Enough of a ViewerSession for the routes that never read a snapshot (assets, /api/embed/*)."""
 
@@ -548,6 +559,26 @@ class EmbeddedServerTests(unittest.TestCase):
         status, headers, _ = _get(server.port, "/api/embed/nope")
         self.assertEqual(status, 404)
         self.assertNotIn("x-frame-options", headers)
+
+    def test_embedded_pages_can_be_probed_cross_origin_but_data_and_assets_stay_same_origin(self):
+        # The workbench checks the Viewer is alive with a no-cors fetch of its URL from the workbench origin;
+        # Cross-Origin-Resource-Policy: same-origin made Chromium refuse it, so the real Viewer never showed.
+        server = self._server(_config())
+        status, headers, body = _get(server.port, "/")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/html"), headers["content-type"])
+        self.assertIn(b"embed-bridge.js", body)
+        self.assertEqual(headers["cross-origin-resource-policy"], "cross-origin")
+        self.assertTrue(headers["content-security-policy"].endswith("frame-ancestors 'self' dsh-app:"))
+        self.assertEqual(_head(server.port, "/")["cross-origin-resource-policy"], "cross-origin")
+        for path in ("/assets/live.css", "/assets/embed-bridge.js", "/assets/live.html", "/api/embed/nope"):
+            with self.subTest(path=path):
+                self.assertEqual(_get(server.port, path)[1]["cross-origin-resource-policy"], "same-origin")
+        ordinary = self._server(None)
+        status, headers, _ = _get(ordinary.port, "/")
+        self.assertEqual((status, headers["cross-origin-resource-policy"]), (200, "same-origin"))
+        self.assertEqual(embed.page_headers(server_module.COMMON_SECURITY_HEADERS, None),
+                         server_module.COMMON_SECURITY_HEADERS)
 
     def test_ordinary_mode_keeps_its_frame_policy_and_has_no_embed_routes(self):
         server = self._server(None)

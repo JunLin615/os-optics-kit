@@ -7,6 +7,13 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+### Fixed
+
+- Embedded Viewer (`view --live --embed`): pages and redirects now send `Cross-Origin-Resource-Policy: cross-origin`
+  (JSON routes and assets keep `same-origin`). The workbench checks that the Viewer is alive with a credential-less
+  `no-cors` fetch of its URL from the workbench origin, which `same-origin` made Chromium refuse, so the real Viewer
+  stayed "disconnected" in the packaged workbench. Who may frame the page is still decided by `frame-ancestors`.
+
 ### Added
 
 - Live page themes (#145): the Live console has System, Light and Dark appearances like the classic page. Standalone,
