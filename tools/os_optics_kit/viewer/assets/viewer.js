@@ -613,10 +613,13 @@
 
   function syncIframeLang(frame, clickButton) {
     var targetLang = lang === "zh" ? "zh-CN" : "en";
-    try {
-      window.localStorage.setItem("opensci-viewer-lang", targetLang);
-    } catch (_e) {
-      // ignore storage restrictions
+    // embedded, the workbench's language is never stored (the engine viewer on this origin keeps its own)
+    if (!(window.OSOPrefs && window.OSOPrefs.embedded())) {
+      try {
+        window.localStorage.setItem("opensci-viewer-lang", targetLang);
+      } catch (_e) {
+        // ignore storage restrictions
+      }
     }
     if (!clickButton || !frame) {
       return;
@@ -1949,6 +1952,8 @@
     window.OSOPrefs.onChange(function (kind) {
       if (kind === "locale") {
         relabel(detectLang());
+      } else if (kind === "theme" && themeSelect) {
+        themeSelect.value = window.OSOPrefs.theme.pref();
       }
     });
   }

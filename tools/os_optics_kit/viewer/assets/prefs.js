@@ -28,7 +28,6 @@
   try { embedded = window.parent !== window; } catch (e) { embedded = true; }
   var host = {theme: null, locale: null};
   // the page hides its own preference controls while a host decides (no second settings panel)
-  if (embedded) root.setAttribute('data-host-prefs', '1');
   var listeners = [];
 
   function read(kind) {
@@ -101,6 +100,7 @@
         if (kind === 'theme' && v !== 'light' && v !== 'dark') return false;
         if (kind === 'locale' && v !== 'en' && v !== 'zh-CN') return false;
         host[kind] = v;
+        root.setAttribute('data-host-prefs', '1');   // the host decides: the page's own controls step aside
         apply(kind);
         return true;
       },

@@ -196,7 +196,8 @@ is passed to the page as the DOM event `os-optics:select`; `insets` set the CSS 
 `theme` (never `"system"`; resolve it on the workbench side) and `locale` after `ready`, again whenever the
 workbench setting or the system value behind it changes, and after a reconnect. Map any Chinese locale to `"zh-CN"`
 and everything else to `"en"`; the viewer ignores any other value. The viewer applies host values without storing
-them, hides its own theme and language controls (`data-host-prefs="1"` on the root element), and follows the system
+them, hides its own theme and language controls once the first host value arrives (`data-host-prefs="1"` on the root
+element), never stores a choice while framed, and follows the system
 until the first message arrives. Standalone, the viewer keeps its own choices in `localStorage`
 (`os-optics.viewer.theme`: `system`, `light` or `dark`; `os-optics.viewer.locale`: `system`, `en` or `zh-CN`),
 applied before first paint by `/assets/prefs.js`; a `?lang=en|zh` query wins over the stored language until the

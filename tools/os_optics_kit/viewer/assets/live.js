@@ -1726,7 +1726,11 @@
   // a language switch, in place: the camera, the case on air and every open panel stay as they are
   LT.onChange(function () {
     labelCamdir(); labelOnair(); labelGl(); labelLang();
-    Object.keys(live.atts).forEach(function (k) { if (live.atts[k]) delete live.atts[k].editTxt; });
+    // an edit's text is measured against its parent bench: recomputed only while that bench is still at hand
+    Object.keys(live.atts).forEach(function (k) {
+      var a = live.atts[k];
+      if (a && a.editTxt !== undefined && beforeModel(a)) delete a.editTxt;
+    });
     show.lastTag = '';
     panels.relabel();
     vtree.relabel();
