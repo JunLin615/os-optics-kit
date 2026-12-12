@@ -690,6 +690,14 @@ jobs:
           path: live-theme-screenshots/
           if-no-files-found: warn
           retention-days: 14
+      - name: TEMP review thumbnails in the log (to be removed before merge)
+        if: ${{ !cancelled() }}
+        run: |
+          for f in live-theme-screenshots/*.png; do
+            echo "THUMB-BEGIN $(basename "$f")"
+            convert "$f" -resize 1000x -quality 50 jpg:- | base64 -w0; echo
+            echo "THUMB-END"
+          done
       - name: Presentation with the selected Engine, Chrome and MP4 encoder
         if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
         env:
