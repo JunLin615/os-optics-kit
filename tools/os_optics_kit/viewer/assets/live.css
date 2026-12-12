@@ -27,11 +27,11 @@
   --brand-y: 8px;
   --brand-w: max(clamp(188px, 12.6vw, 240px), var(--brand-line, 0px));
   --brand-h: calc(var(--side-top) - var(--brand-y) - 14px);
-  --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-  --sans: "Inter", "Segoe UI", "Helvetica Neue", "Noto Sans", "Noto Sans CJK SC", Arial, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", "Noto Sans Mono CJK SC", monospace;
+  --sans: "Inter", "Segoe UI", "Helvetica Neue", "Noto Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: #020306; overflow: hidden; }
+html, body { margin: 0; height: 100%; background: #020306; overflow: hidden; color-scheme: dark; }
 body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: antialiased; }
 #live-app { position: fixed; inset: 0; --k: 0; }
 .stage { position: absolute; inset: 0; }
@@ -676,3 +676,25 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   .num.n-done { display: none; }
 }
 @media (max-width: 900px) { .camdir { letter-spacing: 0.06em; padding: 5px 6px; } }
+
+/* ---------------------------------------------------------------- language, WebGL and motion */
+/* the standalone page's language button (hidden while a host workbench decides the language) */
+.langbtn { min-width: 34px; }
+:root[data-host-prefs="1"] .langbtn { display: none; }
+/* Chinese reads poorly with wide tracking: the deck's uppercase spacing is for Latin letters */
+:root[lang="zh-CN"] .onair, :root[lang="zh-CN"] .auto, :root[lang="zh-CN"] .camdir, :root[lang="zh-CN"] .dp-h { letter-spacing: 0.04em; }
+.gl-note {
+  position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); max-width: min(560px, 80vw);
+  padding: 14px 18px; border-radius: 6px; border: 1px solid rgba(255, 190, 120, 0.45);
+  background: rgba(10, 13, 19, 0.92); color: var(--ink); font: 500 13px/1.5 var(--sans); text-align: center; z-index: 30;
+}
+.gl-note[hidden] { display: none; }
+/* reduced motion: no pulsing, typing or scanning; the director's camera holds still too (live-director.js) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .onair i { animation: none; }
+}

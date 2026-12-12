@@ -1,0 +1,111 @@
+/* OS Optics Live: the page's words in English and Simplified Chinese.
+ *
+ * LT(text, vars) gives the page's English text in the current language: the English is the key (so a missing
+ * entry shows English, never a key), and {name} placeholders take vars. LT.word(w) translates a single status or
+ * phase word that may come from the engine or the hub ("trace", "failed"), and leaves an unknown one as it is.
+ * The language comes from prefs.js (the host workbench when embedded, else the user's stored choice, else the
+ * system); LT.onChange(fn) hears a switch, which the page applies in place (no reload: the camera, the case on
+ * air and every open panel stay as they are).
+ *
+ * Kept in English whatever the language: optical abbreviations (RMS, EFL, NA, F/#, MTF), units, version ids
+ * (v3, a12), node ids, case titles (the Project's own words) and agent names.
+ */
+(function () {
+  'use strict';
+  var ZH = {
+    // the deck and the top bar
+    'commands': '命令', 'activity': '活动', 'rate': '速率', 'rec/s': '记录/秒', 'ev/s': '事件/秒',
+    'TREE': '设计树', 'AUTO': '自动', 'LIVE': '实时', 'DIRECT': '运镜',
+    'Design tree': '设计树', 'Automatic selection (Escape)': '自动选择（Esc）', 'Camera direction (D)': '镜头运镜（D）',
+    'Design cases': '设计案例', 'Seats': '工位', 'Results': '结果',
+    'Earlier design cases': '早期设计案例', 'Earlier design cases: inactive, kept as history': '早期设计案例：已不活跃，保留为历史',
+    'Earlier {n}': '早期 {n}',
+    'Language': '语言', 'English': 'English', '中文': '中文',
+    // counters
+    'running': '运行中', 'runs done': '已完成运行', 'targets met': '已达标目标', 'met': '达标', 'paths': '光路',
+    '{n} paths': '{n} 条光路',
+    // statuses and result words
+    'starting': '启动中', 'start': '启动', 'quiet': '静默', 'done': '完成', 'finishing': '收尾中', 'history': '历史',
+    'failed': '失败', 'stopped': '已停止', 'cancelled': '已取消', 'lost': '已丢失', 'superseded': '已被取代',
+    'finished': '已完成', 'pending': '待验证', 'replaced': '已被替换', 'not current': '非当前', 'other input': '输入不同',
+    'no result': '无结果', 'result {w}': '结果{w}', 'idle': '空闲', 'local': '本地',
+    'another run is in its run directory now': '其运行目录中现在是另一次运行',
+    'its run failed the integrity or freshness check': '其运行未通过完整性或时效性检查',
+    'the run directory holds a run of other Project content': '运行目录中的运行来自不同的工程内容',
+    'it recorded no result': '它没有记录结果',
+    '{n} branches running': '{n} 个分支运行中',
+    'agent: {who}': '智能体：{who}', 'agents: {who}': '智能体：{who}',
+    // the stage note
+    'no longer in the channel': '已不在频道中', 'its Project cannot be shown': '其工程无法显示', 'no view yet': '尚无视图',
+    "showing {v}'s bench": '显示 {v} 的光学平台', "showing its case's bench": '显示该案例的光学平台',
+    'showing the home bench': '显示默认光学平台',
+    'The 3D view needs WebGL, which this browser or graphics driver does not provide. Results and the design tree still update; turn on hardware acceleration or update the graphics driver to see the optical system.':
+      '3D 视图需要 WebGL，但当前浏览器或显卡驱动不支持。结果和设计树仍会更新；开启硬件加速或更新显卡驱动后即可看到光学系统。',
+    'Connection to the Viewer lost. Reconnecting…': '与查看器的连接已断开，正在重新连接…',
+    // edits
+    'moved': '已移动', 'selection': '所选元件', 'radius': '半径', 'thickness': '厚度', 'value': '数值',
+    // version tree and history
+    'Version history of {title}': '{title} 的版本历史', 'Versions of {title}': '{title} 的版本',
+    '{n} version': '{n} 个版本', '{n} versions': '{n} 个版本', 'current {v}': '当前 {v}', 'no version': '无版本',
+    'No versions yet': '尚无版本', 'earlier kit: no versions': '旧版工具包：无版本', 'unversioned': '未建版本',
+    'CURRENT': '当前', 'RUNNING': '运行中', 'ON AIR': '直播中', 'earlier': '早期', 'Audit {what}': '审核 {what}',
+    'Design-tree node {id}': '设计树节点 {id}', 'Design-tree node {id} of {what}': '{what} 的设计树节点 {id}',
+    // design tree
+    'Design-tree nodes': '设计树节点', 'No nodes yet': '尚无节点', 'Inspect node {id}': '检查节点 {id}',
+    'Resolving render source…': '正在解析渲染来源…', 'This node cannot be read now.': '此节点暂时无法读取。',
+    'Shown as {what}': '显示为 {what}', '{n} linked attempt': '{n} 次关联尝试', '{n} linked attempts': '{n} 次关联尝试',
+    'Inspect ↗': '检查 ↗', 'Inspect': '检查', '{n} branch': '{n} 个分支', '{n} branches': '{n} 个分支',
+    '{n} node': '{n} 个节点', '{n} nodes': '{n} 个节点', 'run {state}': '运行{state}', 'Audit attempt {key} ({status})': '审核尝试 {key}（{status}）',
+    // command verbs and short marks
+    'run': '运行', 'edit': '编辑', 'result': '结果', 'fail': '失败', 'stop': '停止', 'sup': '取代', 'late': '延迟',
+    'Switch to Chinese': '切换到中文', 'Switch to English': '切换到英文',
+    // engine phases and execution outcomes (single words from the run)
+    'lower': '编译', 'trace': '光线追迹', 'evaluate': '评估', 'load': '加载', 'write': '写入', 'save': '保存',
+    'optimize': '优化', 'analyze': '分析', 'completed': '已完成', 'complete': '完成', 'succeeded': '成功',
+    'partial': '部分完成', 'timeout': '超时'
+  };
+  var listeners = [];
+  function lang() {
+    var P = window.OSOPrefs;
+    return P && P.locale.resolved() === 'zh-CN' ? 'zh-CN' : 'en';
+  }
+  function fill(s, vars) {
+    if (!vars) return s;
+    return s.replace(/\{(\w+)\}/g, function (m, k) { return Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m; });
+  }
+  function LT(text, vars) {
+    var s = lang() === 'zh-CN' && Object.prototype.hasOwnProperty.call(ZH, text) ? ZH[text] : text;
+    return fill(s, vars);
+  }
+  LT.lang = lang;
+  LT.word = function (w) {
+    var s = String(w === undefined || w === null ? '' : w);
+    if (lang() !== 'zh-CN') return s;
+    var k = s.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(ZH, k) ? ZH[k] : s;
+  };
+  LT.has = function (text) { return Object.prototype.hasOwnProperty.call(ZH, text); };
+  LT.onChange = function (fn) { if (typeof fn === 'function') listeners.push(fn); };
+  // the page's static words: data-i18n (text), data-i18n-title, data-i18n-aria (aria-label)
+  LT.applyStatic = function (scope) {
+    var rootEl = scope || document;
+    var nodes = rootEl.querySelectorAll('[data-i18n],[data-i18n-title],[data-i18n-aria]');
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i], k;
+      if ((k = n.getAttribute('data-i18n'))) n.textContent = LT(k);
+      if ((k = n.getAttribute('data-i18n-title'))) n.title = LT(k);
+      if ((k = n.getAttribute('data-i18n-aria'))) n.setAttribute('aria-label', LT(k));
+    }
+    document.title = lang() === 'zh-CN' ? 'OS Optics 实时' : 'OS Optics Live';
+  };
+  window.LT = LT;
+  if (window.OSOPrefs) {
+    window.OSOPrefs.onChange(function (kind) {
+      if (kind !== 'locale') return;
+      LT.applyStatic();
+      for (var i = 0; i < listeners.length; i++) { try { listeners[i](lang()); } catch (e) { /* a listener's error */ } }
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { LT.applyStatic(); });
+  else LT.applyStatic();
+})();

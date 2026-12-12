@@ -9,6 +9,16 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- Viewer appearance and language (v1.0 UX): the classic page gains a Dark theme and an Appearance control (System,
+  Light, Dark), kept in `localStorage` and applied before first paint by the new `/assets/prefs.js` (no flash of the
+  wrong theme). The Live page speaks Simplified Chinese as well as English (`/assets/live-i18n.js`: the deck, seats,
+  results, version tree, Earlier picker, design tree, statuses and engine phases), switches language in place with a
+  standalone 中文/EN button, and keeps its dark stage. The embed bridge gains `os-optics.locale` (`"en"` or
+  `"zh-CN"`), and `os-optics.theme` now takes effect on both pages; host values are applied, never stored, and hide
+  the page's own controls. Both pages honour `prefers-reduced-motion` (the Live camera starts fixed wide) and show
+  a visible keyboard focus ring; the Live page shows a plain message when WebGL is unavailable instead of failing,
+  marks a lost connection on its LIVE badge, and uses CJK-capable font stacks. Optical results are unchanged.
+
 - `os-optics-kit node layout docked|floating|minimized [--reason TEXT]` and `tree.layout` (#138): a `ui.layout`
   event in the design-tree journal, a presentation hint for a workbench showing the conversation (no ref changes;
   readers may ignore it). The published event schema documents it.

@@ -1,0 +1,132 @@
+/* OS Optics Viewer: appearance and language preferences, shared by the classic and the Live page.
+ *
+ * Loaded first in the head, as a blocking script, so the page's first paint already has its theme and language
+ * (no flash of the wrong theme). Two sources decide them:
+ *
+ *   standalone  the user's choice in this browser (localStorage, kept across restarts), "system" by default:
+ *               the theme then follows prefers-color-scheme and the language navigator.languages, live.
+ *   embedded    the host (the OS Optics workbench) is the authority: what it sends over the authenticated bridge
+ *               (os-optics.theme, os-optics.locale; see embed-bridge.js) wins and is never stored, so the
+ *               standalone choice in the same browser stays the user's own. Until the host speaks, the page
+ *               follows the system, which is what the host follows by default too.
+ *
+ * A ?lang=en|zh query (the classic page's documented override) wins over the stored choice until the user picks a
+ * language on the page; the host's value wins over both.
+ *
+ * The page reads OSOPrefs.theme.resolved() ("light" | "dark") and OSOPrefs.locale.resolved() ("en" | "zh-CN"),
+ * and hears changes as the DOM events "os-optics:prefs" ({kind, value}). <html> carries data-os-optics-theme,
+ * the color-scheme and lang. A page whose stage is dark by design (the Live page) sets data-theme-fixed="dark" on
+ * <html>: its native controls stay dark whatever the theme, and it still hears the theme for its light parts.
+ */
+(function () {
+  'use strict';
+  if (window.OSOPrefs) return;
+  var root = document.documentElement;
+  var KEYS = {theme: 'os-optics.viewer.theme', locale: 'os-optics.viewer.locale'};
+  var CHOICES = {theme: ['system', 'light', 'dark'], locale: ['system', 'en', 'zh-CN']};
+  var embedded = false;
+  try { embedded = window.parent !== window; } catch (e) { embedded = true; }
+  var host = {theme: null, locale: null};
+  // the page hides its own preference controls while a host decides (no second settings panel)
+  if (embedded) root.setAttribute('data-host-prefs', '1');
+  var listeners = [];
+
+  function read(kind) {
+    if (embedded) return 'system';
+    try {
+      var v = window.localStorage.getItem(KEYS[kind]);
+      return CHOICES[kind].indexOf(v) >= 0 ? v : 'system';
+    } catch (e) { return 'system'; }
+  }
+  var pref = {theme: read('theme'), locale: read('locale')};
+
+  var dark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function systemTheme() { return dark && dark.matches ? 'dark' : 'light'; }
+  function systemLocale() {
+    var langs = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || 'en'];
+    for (var i = 0; i < langs.length; i++) {
+      var l = String(langs[i] || '').toLowerCase();
+      if (l.indexOf('zh') === 0) return 'zh-CN';
+      if (l.indexOf('en') === 0) return 'en';
+    }
+    return 'en';
+  }
+  var queryLocale = null;
+  try {
+    var q = new URLSearchParams(window.location.search).get('lang');
+    queryLocale = q === 'zh' || q === 'zh-CN' ? 'zh-CN' : q === 'en' ? 'en' : null;
+  } catch (e) { /* no URLSearchParams */ }
+
+  function resolved(kind) {
+    if (host[kind]) return host[kind];
+    if (kind === 'locale' && queryLocale) return queryLocale;
+    var p = pref[kind];
+    if (p !== 'system') return p;
+    return kind === 'theme' ? systemTheme() : systemLocale();
+  }
+
+  var applied = {theme: null, locale: null};
+  function apply(kind) {
+    var v = resolved(kind);
+    if (kind === 'theme') {
+      root.setAttribute('data-os-optics-theme', v);
+      root.style.colorScheme = root.getAttribute('data-theme-fixed') || v;
+    } else {
+      root.setAttribute('lang', v);
+    }
+    if (applied[kind] === v) return;
+    var first = applied[kind] === null;
+    applied[kind] = v;
+    if (first) return;
+    for (var i = 0; i < listeners.length; i++) { try { listeners[i](kind, v); } catch (e) { /* a listener's error */ } }
+    try { window.dispatchEvent(new CustomEvent('os-optics:prefs', {detail: {kind: kind, value: v}})); } catch (e) { /* old */ }
+  }
+
+  function api(kind) {
+    return {
+      resolved: function () { return resolved(kind); },
+      pref: function () { return pref[kind]; },
+      choices: function () { return CHOICES[kind].slice(); },
+      // the standalone user's choice: stored, and ignored while the host decides
+      set: function (v) {
+        if (CHOICES[kind].indexOf(v) < 0) return false;
+        pref[kind] = v;
+        if (kind === 'locale') queryLocale = null;   // the user's own choice outlives the page's ?lang=
+        if (!embedded) { try { window.localStorage.setItem(KEYS[kind], v); } catch (e) { /* private mode */ } }
+        apply(kind);
+        return true;
+      },
+      // the host's value (the authenticated bridge only): never stored
+      host: function (v) {
+        if (kind === 'theme' && v !== 'light' && v !== 'dark') return false;
+        if (kind === 'locale' && v !== 'en' && v !== 'zh-CN') return false;
+        host[kind] = v;
+        apply(kind);
+        return true;
+      },
+      hostValue: function () { return host[kind]; },
+      hostControlled: function () { return host[kind] !== null || embedded; }
+    };
+  }
+
+  window.OSOPrefs = {
+    theme: api('theme'),
+    locale: api('locale'),
+    embedded: function () { return embedded; },
+    onChange: function (fn) { if (typeof fn === 'function') listeners.push(fn); }
+  };
+
+  if (dark) {
+    var onSystem = function () { apply('theme'); };
+    if (dark.addEventListener) dark.addEventListener('change', onSystem); else if (dark.addListener) dark.addListener(onSystem);
+  }
+  window.addEventListener('languagechange', function () { apply('locale'); });
+  // another tab of the standalone Viewer changed the stored choice
+  window.addEventListener('storage', function (e) {
+    if (embedded) return;
+    if (e.key === KEYS.theme) { pref.theme = read('theme'); apply('theme'); }
+    if (e.key === KEYS.locale) { pref.locale = read('locale'); apply('locale'); }
+  });
+  apply('theme');
+  apply('locale');
+})();

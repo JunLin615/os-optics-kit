@@ -43,9 +43,9 @@ ASSET_MEDIA_TYPES = {
     ".svg": "image/svg+xml",
 }
 KIT_ASSETS = (
-    "index.html", "viewer.css", "viewer.js", "engine-boot.js",
+    "index.html", "viewer.css", "viewer.js", "engine-boot.js", "prefs.js",
     "live.html", "live.css", "live.js", "live-scene.js", "live-director.js", "live-panels.js", "live-flows.js",
-    "live-scene-worker.js", "live-tree.js", embedding.BRIDGE_ASSET,
+    "live-scene-worker.js", "live-tree.js", "live-i18n.js", embedding.BRIDGE_ASSET,
 )
 #: SSE queue of a live-mode connection: state events and live messages share it, the oldest dropped when full.
 LIVE_SSE_QUEUE_SIZE = 512

@@ -512,9 +512,25 @@
   }
 
   // ------------------------------------------------------------------------------------------------ Stage
+  // a renderer that draws nothing, for a browser without WebGL
+  function nullRenderer() {
+    var c = document.createElement('canvas');
+    function nop() {}
+    return { domElement: c, setClearColor: nop, setPixelRatio: nop, setSize: nop, render: nop, compile: nop,
+             compileAsync: function () { return Promise.resolve(); }, dispose: nop, getContext: function () { return null; },
+             info: { render: {}, memory: {} }, capabilities: {}, outputColorSpace: null, toneMapping: null };
+  }
   function Stage(container) {
     this.container = container;
-    var r = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    var r;
+    try {
+      r = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    } catch (e) {
+      // no WebGL (a disabled GPU, a remote desktop, an old driver): the page keeps every panel and says why the stage
+      // is empty (live.js) instead of stopping as a black page
+      r = nullRenderer();
+      this.noGL = true;
+    }
     r.outputColorSpace = T.SRGBColorSpace;
     r.toneMapping = T.NoToneMapping;
     r.setClearColor(0x020306, 1);

@@ -158,6 +158,7 @@ window with `postMessage`; every message has `type` and `v: 1`.
 | workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context` |
 | workbench to viewer | `os-optics.insets` | `top`, `right`, `bottom`, `left` in CSS pixels |
 | workbench to viewer | `os-optics.theme` | `theme`: `"light"` or `"dark"` |
+| workbench to viewer | `os-optics.locale` | `locale`: `"en"` or `"zh-CN"` |
 | viewer to workbench | `os-optics.selection` | `instance_id`, `page` and the current selection |
 
 `proof` is the HMAC-SHA-256, keyed with the decoded secret, of the UTF-8 bytes of the compact JSON array
@@ -190,6 +191,19 @@ second, so an open page never speaks for a new instance on the same port. `selec
 is passed to the page as the DOM event `os-optics:select`; `insets` set the CSS variables `--os-optics-inset-*`;
 `theme` sets `data-os-optics-theme` on the root element. A page part reports its selection with the DOM event
 `os-optics:selection-changed`.
+
+**Appearance and language.** In embedded mode the workbench owns the theme and the language: send the resolved
+`theme` (never `"system"`; resolve it on the workbench side) and `locale` after `ready`, again whenever the
+workbench setting or the system value behind it changes, and after a reconnect. Map any Chinese locale to `"zh-CN"`
+and everything else to `"en"`; the viewer ignores any other value. The viewer applies host values without storing
+them, hides its own theme and language controls (`data-host-prefs="1"` on the root element), and follows the system
+until the first message arrives. Standalone, the viewer keeps its own choices in `localStorage`
+(`os-optics.viewer.theme`: `system`, `light` or `dark`; `os-optics.viewer.locale`: `system`, `en` or `zh-CN`),
+applied before first paint by `/assets/prefs.js`; a `?lang=en|zh` query wins over the stored language until the
+user picks one on the page. The Live page switches language in place (the camera, the case on air and open panels
+stay) and keeps its dark stage in both themes; the classic page has full light and dark themes. Both honour
+`prefers-reduced-motion` (the Live camera then starts fixed wide unless `?camera=` says otherwise). The DOM events
+`os-optics:theme` and `os-optics:locale` report each applied host value to page parts.
 
 In Desktop, keep the viewer on an origin distinct from the workbench and let the iframe keep its actual origin (for
 example `sandbox="allow-scripts allow-same-origin"`), since a sandbox without `allow-same-origin` gives it the opaque
