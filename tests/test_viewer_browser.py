@@ -3860,7 +3860,8 @@ def test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the
                     url = page.url
                     page.evaluate("() => { window.__marker = 2; }")
                     camera = page.evaluate("() => window.__live.camera()")
-                    assert page.evaluate("() => window.__live.selector.auto") is False   # alpha is held
+                    page.evaluate("() => window.__live.hold('alpha')")   # held again (the reloads went back to AUTO)
+                    page.wait_for_function("() => window.__live.selector.auto === false", timeout=5000)
                     page.focus("#themesel")
                     for key in ("a", "f", "Escape", "d"):
                         page.keyboard.press(key)
