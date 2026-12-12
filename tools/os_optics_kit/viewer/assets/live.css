@@ -680,6 +680,8 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 /* ---------------------------------------------------------------- language, WebGL and motion */
 /* the standalone page's language button (hidden while a host workbench decides the language) */
 .langbtn { min-width: 34px; }
+/* narrow: four cases need the whole strip beside the corner; the language stays as chosen (or ?lang=) */
+@media (max-width: 900px) { .langbtn { display: none; } }
 :root[data-host-prefs="1"] .langbtn { display: none; }
 /* Chinese reads poorly with wide tracking: the deck's uppercase spacing is for Latin letters */
 :root[lang="zh-CN"] .onair, :root[lang="zh-CN"] .auto, :root[lang="zh-CN"] .camdir, :root[lang="zh-CN"] .dp-h { letter-spacing: 0.04em; }
