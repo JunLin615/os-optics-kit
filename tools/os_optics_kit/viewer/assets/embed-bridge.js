@@ -114,7 +114,7 @@
     if (window.OSOPrefs) window.OSOPrefs.theme.host(d.theme);
     else {
       document.documentElement.setAttribute('data-os-optics-theme', d.theme);
-      document.documentElement.style.colorScheme = document.documentElement.getAttribute('data-theme-fixed') || d.theme;
+      document.documentElement.style.colorScheme = d.theme;
     }
     emit('os-optics:theme', {theme: d.theme});
   }

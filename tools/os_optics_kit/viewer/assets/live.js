@@ -1661,9 +1661,11 @@
 
   // ================================================================================================ keys
   // A: the audit page of what is on air; D: camera direction; F: full screen; Escape: closes an open version tree or
-  // Earlier picker (focus anywhere), else back to AUTO. Ignored while focus is in the version tree or the picker (their
-  // own keys)
+  // Earlier picker, else back to AUTO. Ignored while focus is in the version tree or the picker (their own keys) and
+  // while focus is in a form control (the theme menu: D, A, F and Escape belong to the control there)
   document.addEventListener('keydown', function (e) {
+    var el = e.target;
+    if (el && ((el.closest && el.closest('select,input,textarea')) || el.isContentEditable)) return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
     if (vtree.contains(document.activeElement) || earlier.contains(document.activeElement)) return;
     if (e.key === 'a' || e.key === 'A') {
@@ -1723,9 +1725,23 @@
       window.OSOPrefs.locale.set(LT.lang() === 'zh-CN' ? 'en' : 'zh-CN');
     });
   }
+  // standalone only: the appearance (System, Light, Dark), kept by prefs.js as on the classic page (embedded, the
+  // workbench sets it). The stage stays dark in both themes; the panels around it follow
+  var themeSel = $('themesel');
+  function labelTheme() {
+    if (!themeSel || !window.OSOPrefs) return;
+    themeSel.value = window.OSOPrefs.theme.pref();
+  }
+  if (themeSel && window.OSOPrefs && !window.OSOPrefs.embedded()) {
+    themeSel.hidden = false;
+    themeSel.addEventListener('change', function () { window.OSOPrefs.theme.set(themeSel.value); });
+  }
+  if (window.OSOPrefs) window.OSOPrefs.onChange(function (kind) { if (kind === 'theme') labelTheme(); });
+  // a theme switch, in place: the canvases take the new colours on their next frame
+  if (window.LiveTheme) window.LiveTheme.onChange(function () { panels.retheme(); });
   // a language switch, in place: the camera, the case on air and every open panel stay as they are
   LT.onChange(function () {
-    labelCamdir(); labelOnair(); labelGl(); labelLang();
+    labelCamdir(); labelOnair(); labelGl(); labelLang(); labelTheme();
     // an edit's text is measured against its parent bench: recomputed only while that bench is still at hand
     Object.keys(live.atts).forEach(function (k) {
       var a = live.atts[k];
@@ -1739,7 +1755,7 @@
     holdStage();
     panels.refresh(now());
   });
-  labelOnair(); labelGl(); labelLang();
+  labelOnair(); labelGl(); labelLang(); labelTheme();
   pushSafeRect(true);
   connect();
   raf = requestAnimationFrame(frame);
