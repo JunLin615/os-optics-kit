@@ -65,6 +65,17 @@ def _get(port: int, path: str, headers: dict | None = None, host: str = "127.0.0
         conn.close()
 
 
+def _head(port: int, path: str) -> dict:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request("HEAD", path)
+        response = conn.getresponse()
+        response.read()
+        return {name.lower(): value for name, value in response.getheaders()}
+    finally:
+        conn.close()
+
+
 class _FakeSession:
     """Enough of a ViewerSession for the routes that never read a snapshot (assets, /api/embed/*)."""
 
@@ -559,7 +570,8 @@ class EmbeddedServerTests(unittest.TestCase):
         self.assertIn(b"embed-bridge.js", body)
         self.assertEqual(headers["cross-origin-resource-policy"], "cross-origin")
         self.assertTrue(headers["content-security-policy"].endswith("frame-ancestors 'self' dsh-app:"))
-        for path in ("/assets/live.css", "/assets/embed-bridge.js", "/api/embed/nope"):
+        self.assertEqual(_head(server.port, "/")["cross-origin-resource-policy"], "cross-origin")
+        for path in ("/assets/live.css", "/assets/embed-bridge.js", "/assets/live.html", "/api/embed/nope"):
             with self.subTest(path=path):
                 self.assertEqual(_get(server.port, path)[1]["cross-origin-resource-policy"], "same-origin")
         ordinary = self._server(None)

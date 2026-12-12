@@ -243,7 +243,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
-        page = content_type.startswith("text/html")
+        # an embedded page (not the raw /assets/ copies) may be read by the workbench's liveness probe (embed.py)
+        page = content_type.startswith("text/html") and not self.path.startswith("/assets/")
         for name, value in (self.server.page_headers if page else self.server.security_headers):
             self.send_header(name, value)
         for name, value in extra_headers:
