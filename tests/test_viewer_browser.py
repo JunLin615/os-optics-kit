@@ -3669,11 +3669,16 @@ _LIVE_ON_AIR_SETTLED_JS = """() => {
   });
 }"""
 
-#: the pixels of the featured result's first spot plot and of the activity lanes (data URLs)
-_LIVE_CANVASES_JS = """() => ({
-  spots: document.querySelector('#results .f-spots canvas').toDataURL(),
-  trace: document.querySelector('#trace').toDataURL(),
-})"""
+# The spot plot is static between redraws; the activity lanes scroll with time, so their check reads only the first
+# lane's seat bar at the left edge (x 0..1, drawn in the theme's seat colour every frame), which time doesn't move.
+_LIVE_CANVASES_JS = """() => {
+  const t = document.querySelector('#trace');
+  const bar = t.getContext('2d').getImageData(0, Math.max(0, Math.floor(t.height * 0.1)), 1, 1).data;
+  return {
+    spots: document.querySelector('#results .f-spots canvas').toDataURL(),
+    trace: Array.from(bar).join(','),
+  };
+}"""
 
 
 def _colors(css: str) -> list[tuple[float, float, float]]:
