@@ -178,6 +178,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `tools/sweep.md` | `os-optics-kit sweep` | 运行参数网格扫描，保存并统计每个样本 |
 | `tools/compare.md` | `os-optics-kit compare` | 按目标和平面标识比较已保存的运行或扫描样本，并给出时效 |
 | `tools/node.md` | `os-optics-kit node` | 在工作区设计树（`.os-optics/`）中记录设计里程碑：把 Project 连同其运行的指标和证据提交到某个分支，再从任意进程列出、比较和检出节点；附 JSON Schema 和共享样例。[使用指南](docs/zh-CN/design-tree.md) |
+| `tools/team.md` | `os-optics-kit team` | 在任何智能体宿主上以团队方式完成长期设计：原样保存用户需求；台账区分需求、标准、事实和观点；路线、委派任务、由 kit 为新实例写好的简报、两阶段独立评审和私有 skill。[使用指南](docs/zh-CN/design-team.md) |
 | `tools/plot.md` | `os-optics-kit plot` | 绘制扫描曲线、热图、功率分布、条形图和直方图 |
 | `tools/report.md` | `os-optics-kit report` | 生成 Markdown 和 JSON 报告，含计数、诊断信息和产物哈希 |
 | `tools/render.md` | `os-optics-kit render` | 按指定相机角度渲染运行的演示级三维图，可对准单个元件，并输出清单文件（需要 Chrome 或 Chromium） |

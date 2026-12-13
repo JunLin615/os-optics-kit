@@ -259,6 +259,7 @@
     "SKILL.md": [
       "25e01c58a15f5c3a97068b950a7a2002de3562e3aef4164da2f702902a36e1ac",
       "572668987df33f65907d74157593e1d53d575fb7d66c8289cdde7b33753711d7",
+      "ada9b959f469a3ea14a13471d399a07843942a682d924aa871f2ef05bd968264",
       "b4ba444e57693ab6a74586879647c7ec3c0dc4d699f4569282173bc69146f924",
       "bcb85ef6e7397f4e8a147ad0d0227fb9a9edbbad6685746e69cce7cd0777d0c3",
       "c66e4c08396a098bb57e4e45eb31f532b46caebbe5426f9367738de4bf4b87e9"
@@ -270,6 +271,7 @@
       "2943ba5f48f97f2e62ef444f619dea5074117a7a3e93b0c3b901991cb006a842",
       "2ea7ba1bd93b7af83485ff6a043bcfbdaa37132edbebb06b7c17b1d9c11158ab",
       "5080e658be702c2572f245040bf7456042bc2b5c8e6d66323f045cf1e81418f4",
+      "67ab438da24500253fad224261273e476304134831f39a08c81db84f8b75cbc0",
       "d0db2a2e5b172a77e635d4e19246956900a6770d9f1a4aa1212dffbb229ef373",
       "d29bd4f933d34ad4f26574ea45f7141c7b1c073b5320b413d28d17a253651c92",
       "e236efcff4b9106d2dcdf967d4200de7117500f6e4c2c35538dde080694a8f92",
@@ -290,6 +292,9 @@
     ],
     "guides/context-budget.md": [
       "223e881f72894c616ecd8e6c9b52d1d54c40ae17708761141c86c1e0ec953391"
+    ],
+    "guides/knowledge.md": [
+      "a78935577138943f8146278dffbce2081632dfb2025b39b73d1af07ab522d220"
     ],
     "tools/cad.md": [
       "7d03b46fffb63790771f90c3b8268978cf84cb392cb5a9ff7d496374c5ee955e",
@@ -476,6 +481,9 @@
       "b9e8bbc6dd9f7a232534a0d7e2fabf6c969576c3f6d29e97269a44dcb431ef3d",
       "db802f69ba81533b64e689079d815c078bc7df40dba69730df15fbb57b0d7f38"
     ],
+    "tools/team.md": [
+      "32f1954d7748344ead7512e661068f719b76922f92d2f4126f5c2c3ceecd811b"
+    ],
     "tools/tolerance.md": [
       "234cf70a6fc52a7c6fbf258da62a17c34fcfe7def25b8ac4b48843fd2632ca3c",
       "2a978c084a2ad822a4c078944335490a2204119cfa4689a2548b17322943a14b",
@@ -495,6 +503,13 @@
     "tools/zoom.md": [
       "244d7702ddb6f3235495303e5c6401a763b51ac645e652167975ffcf72ddbb58",
       "7604c7e4d2aac80a5d5d97016b91a3dcc227e84763a2f73182af7d27c62b8647"
+    ],
+    "workflows/design-team.md": [
+      "c0abb2b0537c903a237cf639ac720881540193ca35d1110ec351cf52095898b2"
+    ],
+    "workflows/design-team/hosts.md": [
+      "83c022d3caaba27d1fdbdfdc33e5769571653d69ce7c6064b877f307779e36a8",
+      "f99ebcbdf82a923ae6ae9c54bf784221af0871c3c3acfba266386f1aaae22c26"
     ],
     "workflows/design-tree.md": [
       "4ed3b0c748000121f65111051b3e8d6abc12925caca2b964323bbad09b0eabd9"
@@ -521,6 +536,15 @@
     "workflows/lens-starting-point/start-design.md": [
       "3269e27f7e0f95d7ec95307383bcf8775c0687c98096d7880a39ca7d8155c6f2",
       "398cacea84f061be98935831423e706f69920a198eceee116d5cf62d8aea4c92"
+    ],
+    "workflows/mission-review.md": [
+      "b2f25fd76c5b3e61193838ca894f1a2eed60885a4d85c358c08f1414b4c6d828"
+    ],
+    "workflows/optical-review.md": [
+      "d11b4a3b10629569231e5de73b6937dca98b573284ae416a4362aaf13c2d8b0f"
+    ],
+    "workflows/optical-review/methods.md": [
+      "e66860d6f6105ccb21895f267705f5bbae3bda9061f28ed01f698eb55ef0346a"
     ],
     "workflows/run-case.md": [
       "67b0ec3d1da5bf30f58a2738e001aa1a5fd14364e60cdb419e9442b91d5122ba",

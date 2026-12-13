@@ -43,6 +43,7 @@ ROW_KEYWORDS = {
     "tools/measurements.md": ("measurement", "测量数据"),
     "tools/modulator.md": ("slm", "lcos", "dmd", "空间光调制器", "调制器"),
     "contrib/contrib-case.md": ("contribute", "贡献"),
+    "workflows/design-team.md": ("long", "team", "review", "learn", "长任务", "团队"),
 }
 
 #: representative requests and the page the entry should route each to (half of them in Chinese)
@@ -75,6 +76,8 @@ REQUESTS = (
     ("在空间光调制器上生成涡旋相位", "tools/modulator.md"),
     ("查看设计树里的分支", "workflows/design-tree.md"),
     ("把这个镜架的 CAD 模型放进光路", "tools/cad.md"),
+    ("run a long design with a team and independent reviews", "workflows/design-team.md"),
+    ("这是一个长任务，组织一个设计团队", "workflows/design-team.md"),
 )
 
 

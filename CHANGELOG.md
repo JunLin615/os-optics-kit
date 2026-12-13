@@ -7,6 +7,23 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+### Added
+
+- `os-optics-kit team` and the skill pages `workflows/design-team.md`, `workflows/optical-review.md` (with an
+  optional methods menu), `workflows/mission-review.md`, `guides/knowledge.md` and `tools/team.md`
+  (os-optics-agent#12): any agent host can run a long design as a resident lead with temporary staff, tactical
+  commanders and secretaries. `.os-optics/team/` keeps an append-only record beside the design tree: the user's
+  requirement verbatim (never rewritten), a ledger that keeps user changes and external constraints (with their
+  source) apart from the team's assumptions, criteria and strategies (versioned) and from facts (with evidence),
+  views and methods (with conditions, evidence strength and counterexamples), metric layers (final, proxy,
+  diagnostic), routes (a stopped route is not reported as infeasible), delegated tasks with mandates, handoff notes
+  and instance starts and ends, five host-neutral role cards, kit-written briefs for fresh helpers, two-stage
+  independent optical and mission reviews (the first stage withholds the team's criteria, views and rankings;
+  `review history` is refused before the first judgement) and observations for the lead (`team status`, no
+  thresholds). Private skills at task, project (`.os-optics/skills`) and user (`$OS_OPTICS_USER_SKILLS`, default
+  `~/.os-optics/skills`) scope carry provenance, never overwrite, never shadow `optical-design` and are never
+  published. Guide: `docs/en/design-team.md`.
+
 ### Changed
 
 - Live page in a narrow window: at 900 px wide or less, where the language button and the appearance control used

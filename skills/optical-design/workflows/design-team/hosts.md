@@ -1,0 +1,38 @@
+# design-team: on your host
+
+The kit writes the briefs and keeps the record; the host decides how a helper starts and what it may touch. Use the
+strongest option your host offers and say in the report which one you used.
+
+## Starting a helper
+
+| Your host can | Do this |
+| --- | --- |
+| start a helper with a fresh, empty context | give it only the `prompt` from `team brief` or `team review start` |
+| only start helpers that inherit your conversation | for a review, prefer a new session; else tell it to disregard the conversation and say so in final.md |
+| not start helpers | start a new session or conversation with the `prompt`; or ask the user to; as a last resort play the role yourself and mark the review not independent |
+
+A review's independence comes from the reviewer not seeing your reasoning. The brief already withholds the team's
+criteria and views for stage one; an inherited context would undo that.
+
+## Limiting what a helper may do
+
+- Staff think: give them reading, search and the kit's read-only commands, not file editing.
+- A commander needs the tools of its mandate; a secretary may also start helpers.
+- Where the host has named agent definitions, `os-optics-kit team role show ROLE` prints a card you can store as
+  one; the `prompt` still carries the project's brief.
+- The kit cannot enforce any of this. OS Optics Agent can: start the helper with the `subagent` tool's
+  `agent_preset` set to `os-optics-staff` (no editing, no delegation), `os-optics-commander` or
+  `os-optics-secretary`, and give it the `prompt`. Helpers there may start helpers of their own, three levels deep.
+
+## Long work across sessions
+
+- A new lead instance starts with `team brief lead` (the requirement, routes, open tasks, reviews).
+- A commander that runs out of room writes `team task handoff NAME FILE`; its successor's brief includes it.
+
+## Where private skills live
+
+- `task` scope: `.os-optics/team/skills/`, for this design only.
+- `project` scope: `.os-optics/skills/`, read by OS Optics Agent; elsewhere copy or link it into the host's project
+  skills folder.
+- `user` scope: `$OS_OPTICS_USER_SKILLS` (default `~/.os-optics/skills`); point it at your host's user skills folder
+  to have every project see them.

@@ -1,66 +1,68 @@
 # optical-design: commands
 
-Every reference, one line each: page — command — use. Kit commands start with `os-optics-kit`; `--help` lists
-options. Read the page before its command.
+Every reference: page — command — use. Kit commands start with `os-optics-kit`; `--help` lists options. Read
+the page before its command.
 
 ## Start a design
 
-- `workflows/run-case.md` — `cases list|show|copy|verify` — copy, run and check a worked case.
-- `workflows/lens-starting-point.md` — `os-optics-lens search|inspect|project` — a published lens as a starting point.
-- `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to native Projects.
-- `tools/export.md` — `export zmx|tolerance-report` — .zmx; tolerance budget.
-- `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts: exact optics, opaque mounts.
-- `tools/cad/export.md` — `cad export P.json --lens ID --out DIR` — lens STEP solids, ISO 10110 drawings.
-- `tools/dfx.md` — `dfx check P.json --family dfm,dfa,dft` — manufacture, assembly, test screening;
-  limits: `tools/dfx/profile.md`.
+- `workflows/run-case.md` — `cases list|copy|verify` — copy, run, check a worked case.
+- `workflows/lens-starting-point.md` — `os-optics-lens search|project` — a published lens as a start.
+- `tools/import-prescription.md` — `import-prescription FILE` — .zmx, .seq, .len to Projects.
+- `tools/export.md` — `export zmx|tolerance-report` — .zmx, tolerance budget.
+- `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL: exact optics, opaque mounts.
+- `tools/cad/export.md` — `cad export P.json --lens ID` — lens STEP solids, ISO 10110 drawings.
+- `tools/dfx.md` — `dfx check P.json` — manufacture, assembly, test screening; limits: `tools/dfx/profile.md`.
 - `tools/candidates.md` — `candidates --category ...` — catalog parts that pass filters.
 
 ## Edit and run
 
 - `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — IDs, units, edits by ID.
-- `tools/summary.md` — `summary RUN` — execution, targets, power budget, integrity.
+- `tools/summary.md` — `summary RUN` — execution, targets, power, integrity.
 - `tools/compare.md` — `compare RUN_A RUN_B` — what an edit changed.
 - `tools/node.md` — `node commit|diff|checkout|layout` — milestones with metrics, evidence.
 - `workflows/design-tree.md` — `node`, `optimize --commit-best` — record a session.
+- `workflows/design-team.md` — `team` — long design, as a team; reviews: `workflows/optical-review.md`,
+  `workflows/mission-review.md`; learning: `guides/knowledge.md`.
+- `tools/team.md` — `team init|ledger|brief|review|skill` — the team record.
 - `guides/context-budget.md` — none — keep output small.
-- `tools/view.md` — `view P.json|RUN` — live read-only 3D viewer; `--live` broadcast.
-- `tools/live.md` — `live run P.json --out-dir RUN`, `live demo` — a run with a live feed.
+- `tools/view.md` — `view P.json|RUN` — read-only 3D viewer; `--live` broadcast.
+- `tools/live.md` — `live run P.json`, `live demo` — a run with a live feed.
 
 ## Studies
 
-- `tools/sweep.md` — `sweep SPEC.json` — one- or two-parameter grid.
-- `tools/sensitivity.md` — `sensitivity SPEC.json` — which parameters a target depends on.
+- `tools/sweep.md` — `sweep SPEC.json` — 1- or 2-parameter grid.
+- `tools/sensitivity.md` — `sensitivity SPEC.json` — what a target depends on.
 - `tools/tolerance.md` — `tolerance SPEC.json` — seeded samples, optional compensation.
 - `tools/optimize.md` — `optimize SPEC.json` — bounded local optimization.
-- `tools/zoom.md` — `zoom SPEC.json` — moving-group positions per focal length.
-- `tools/study.md` — `study run|status|aggregate|candidates` — parallel, resumable evaluations.
+- `tools/zoom.md` — `zoom SPEC.json` — group positions per focal length.
+- `tools/study.md` — `study run|status|aggregate` — parallel, resumable evaluations.
 
 ## Imaging analysis
 
 - `tools/mtf.md` — `mtf RUN --monitor PLANE` — optical MTF per spectral line.
-- `tools/field.md` — `field RUN --monitor PLANE` — field curvature and distortion.
-- `tools/field-points.md` — `field-points P.json --plane ID` — stop-aimed field points, MTF.
-- `tools/fans.md` — `fans RUN --monitor PLANE` — ray fans and OPD.
-- `tools/image.md` — `image simulate RUN IMG` — an image through field-dependent PSFs.
+- `tools/field.md` — `field RUN` — field curvature and distortion.
+- `tools/field-points.md` — `field-points P.json` — stop-aimed field points, MTF.
+- `tools/fans.md` — `fans RUN` — ray fans and OPD.
+- `tools/image.md` — `image simulate RUN IMG` — an image through field PSFs.
 - `tools/sfr.md` — `sfr IMG --roi X,Y,W,H` — slanted-edge SFR vs design MTF.
 
 ## Results and presentation
 
 - `tools/plot.md` — `plot sweep|power|bars|histogram PATH` — plots of saved results.
 - `tools/report.md` — `report RUN|STUDY` — Markdown and JSON report.
-- `tools/render.md` — `render RUN` — presentation-grade 3D figures (Chrome).
-- `tools/present.md` — `present init|build|list|bundle` — slides, gallery, bundle.
+- `tools/render.md` — `render RUN` — presentation 3D figures (Chrome).
+- `tools/present.md` — `present init|build|bundle` — slides, gallery, bundle.
 
 ## Measurements and devices
 
-- `tools/measurements.md` — `measurements DATA.csv` — fit and residuals of detector data.
-- `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — SLM: LCOS, DMD;
+- `tools/measurements.md` — `measurements DATA.csv` — fit detector data.
+- `tools/modulator.md` — `modulator pattern|place|analyze` — SLM: LCOS, DMD;
   which package: `tools/modulator/lcos-dmd.md`.
 
 ## Contribute
 
-- `contrib/contrib-case.md` — `contrib case P.json --name NAME` — a design as a kit case.
-- `contrib/contrib-tool.md` — `contrib tool HELPER.py --name NAME` — a helper as a kit command.
+- `contrib/contrib-case.md` — `contrib case P.json` — a design as a kit case.
+- `contrib/contrib-tool.md` — `contrib tool HELPER.py` — a helper as a kit command.
 
 ## Contributed commands
 
