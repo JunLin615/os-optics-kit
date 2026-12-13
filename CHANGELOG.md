@@ -13,6 +13,11 @@ that are not in a release yet come first, under "Unreleased".
   (JSON routes and assets keep `same-origin`). The workbench checks that the Viewer is alive with a credential-less
   `no-cors` fetch of its URL from the workbench origin, which `same-origin` made Chromium refuse, so the real Viewer
   stayed "disconnected" in the packaged workbench. Who may frame the page is still decided by `frame-ancestors`.
+- Viewer server: the listen backlog is now 128 instead of socketserver's 5. The Live page opens about a dozen asset
+  requests at once, and Windows refuses connections when the backlog is full, so the Live page in a packaged workbench
+  sometimes never started.
+- Live page in Chinese: the design-tree inspector's render source ("computed run", "archived evidence", "Project
+  geometry preview (not a computed result)") is now translated instead of staying in English.
 
 ### Added
 

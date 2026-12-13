@@ -277,7 +277,7 @@
     else if (d.error) info.textContent = LT('This node cannot be read now.');
     else {
       var render = d.render || {}, run = d.run_status || {};
-      info.textContent = LT('Shown as {what}', { what: render.label || render.source || '?' }) +
+      info.textContent = LT('Shown as {what}', { what: LT(render.label || render.source || '?') }) +
         (run.state && run.state !== 'none' ? ' · ' + LT('run {state}', { state: LT.word(run.state) }) : '') +
         ((run.attempts || []).length ? ' · ' + LT(run.attempts.length > 1 ? '{n} linked attempts' : '{n} linked attempt', { n: run.attempts.length }) : '');
       info.setAttribute('data-source', render.source || '');
