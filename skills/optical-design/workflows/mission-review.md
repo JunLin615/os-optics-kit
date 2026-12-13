@@ -12,7 +12,7 @@ kind: workflow
 ## When to use
 
 - A long design has been optimising a stand-in for the goal for a while, the team's criteria have changed, or a
-  route is taking most of the effort; and always before the lead declares the goal met or out of reach.
+  route is taking most of the effort; especially before the lead declares the goal met or out of reach.
 - You are the reviewer and were given a mission-review brief.
 
 ## When not to use
@@ -22,7 +22,7 @@ kind: workflow
 
 ## Inputs
 
-**Lead.** `team review start mission [--focus TEXT]`; start a helper with a fresh, near-empty context and give it
+**Lead.** `team review start mission [--focus TEXT]` (a focus waits for stage two); start a helper with a fresh, near-empty context and give it
 only the returned `prompt` (`workflows/design-team/hosts.md`). Do not add your explanation of why the work is
 going the way it is: that is what the review must not inherit.
 

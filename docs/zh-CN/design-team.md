@@ -52,7 +52,7 @@ os-optics-kit team status                                       # 只给观察�
 | 没有子智能体 | 用 `prompt` 开启新会话，或自己扮演该角色并注明评审不独立。 |
 | 可按子智能体限制工具 | 参谋：只读工具；指挥官：授权所需工具；秘书：可启动子智能体。 |
 
-OS Optics Agent 为这些角色提供了子智能体预设，简报会交给已经配好工具的子智能体。Kit 本身无法强制隔离。
+OS Optics Agent 提供 OS Optics lead（主导者）预设和各角色的子智能体预设（`os-optics-staff`、`os-optics-commander`、`os-optics-secretary`），简报会交给已经配好工具的子智能体。Kit 本身无法强制隔离。
 
 ## 私有 skill
 

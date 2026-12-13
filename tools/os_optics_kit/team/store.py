@@ -128,16 +128,17 @@ class TeamStore:
         except FileNotFoundError:
             return []
         out = []
-        for line in data.split(b"\n")[:-1]:
+        for number, line in enumerate(data.split(b"\n")[:-1], start=1):
             if not line.strip():
                 continue
             try:
                 event = json.loads(line)
             except ValueError:
-                raise wc.WorkflowError("TEAM_JOURNAL_CORRUPT", f"{self.rel(self.journal)} holds a line that is not "
-                                       "JSON", path=self.rel(self.journal)) from None
-            if isinstance(event, dict) and isinstance(event.get("seq"), int):
-                out.append(event)
+                event = None
+            if not isinstance(event, dict) or not isinstance(event.get("seq"), int):
+                raise wc.WorkflowError("TEAM_JOURNAL_CORRUPT", f"{self.rel(self.journal)} line {number} is not a "
+                                       "journal event", path=self.rel(self.journal), line=number)
+            out.append(event)
         return out
 
     def append(self, event: dict) -> dict:
@@ -165,16 +166,20 @@ class TeamStore:
 
     def archive(self, text: str) -> dict:
         """Store ``text`` (UTF-8, LF) under ``files/<sha256>.md``; returns ``{sha256, path, chars}``."""
-        text = text.replace("\r\n", "\n")
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         path = self.root / "files" / f"{digest}.md"
         if not path.is_file():
-            wc.write_text_atomic(path, text)
+            wc.write_text_atomic(path, text, durable=True)
         return {"sha256": digest, "path": self.rel(path), "chars": len(text)}
 
     def read_archived(self, ref: dict) -> str:
         path = self.workspace / ref["path"]
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except FileNotFoundError:
+            raise wc.WorkflowError("TEAM_FILE_MISSING", f"{ref['path']} is recorded but missing",
+                                   path=ref["path"]) from None
         if hashlib.sha256(text.encode("utf-8")).hexdigest() != ref["sha256"]:
             raise wc.WorkflowError("TEAM_FILE_CORRUPT", f"{ref['path']} does not match its recorded SHA-256",
                                    path=ref["path"])

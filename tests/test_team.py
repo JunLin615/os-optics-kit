@@ -55,6 +55,13 @@ class TeamCase(unittest.TestCase):
 
 
 class RequirementAndLedgerTests(TeamCase):
+    def test_old_mac_line_endings_keep_the_archive_readable(self):
+        path = self.ws / "request.md"
+        path.write_bytes(b"line one\rline two\r\nline three\n")
+        api.init(brief=path, workspace=self.ws)
+        text = (self.ws / api.review_start("mission", workspace=self.ws)["path"]).read_text(encoding="utf-8")
+        self.assertIn("> line one\n> line two\n> line three", text)
+
     def test_requirement_is_verbatim_and_recorded_once(self):
         self.refused("TEAM_NOT_FOUND", api.status, workspace=self.ws)
         result = self.init()
@@ -148,6 +155,27 @@ class RouteTaskBriefTests(TeamCase):
         api.task_close("gal-opt", "reached 0.045 waves", workspace=self.ws)
         self.refused("TASK_CLOSED", api.task_handoff, "gal-opt", self.ws / "h.md", workspace=self.ws)
 
+    def test_briefs_get_their_own_files_and_staff_stay_independent(self):
+        self.init()
+        api.ledger_add("criterion", "SECRET-CRITERION", layer="final", workspace=self.ws)
+        api.ledger_add("view", "SECRET-VIEW", workspace=self.ws)
+        api.task_open("a", mandate="route a", workspace=self.ws)
+        api.task_open("b", mandate="route b", workspace=self.ws)
+        paths = {api.brief("tactical-commander", task=t, workspace=self.ws)["path"] for t in ("a", "b", "a")}
+        paths |= {api.brief("lead", workspace=self.ws)["path"] for _ in range(2)}
+        self.assertEqual(len(paths), 5, paths)
+        self.refused("USE_REVIEW_START", api.brief, "mission-staff", workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.brief, "lead", task="a", workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.brief, "optical-staff", task="a", workspace=self.ws)
+        staff = api.brief("optical-staff", focus="is route a sound?", workspace=self.ws)
+        text = (self.ws / staff["path"]).read_text(encoding="utf-8")
+        self.assertIn("is route a sound?", text)
+        for secret in ("SECRET-CRITERION", "SECRET-VIEW"):
+            self.assertNotIn(secret, text)
+        self.assertIn("criterion", staff["withheld"])
+        out = api.brief("lead", out="rel/lead.md", workspace=self.ws)
+        self.assertTrue(Path(out["path"]).is_absolute() or (self.ws / out["path"]).is_file())
+
     def test_lead_and_secretary_briefs_show_the_team_state(self):
         self.init()
         api.route_open("kep", intent="two positive groups", workspace=self.ws)
@@ -200,6 +228,15 @@ class ReviewTests(TeamCase):
         for secret in ("SECRET-VIEW", "SECRET-STRATEGY", "SECRET-REASON"):
             self.assertNotIn(secret, text)
 
+    def test_mission_focus_waits_for_the_second_stage(self):
+        result = api.review_start("mission", focus="LEAD-FOCUS", workspace=self.ws)
+        text = (self.ws / result["path"]).read_text(encoding="utf-8")
+        self.assertNotIn("LEAD-FOCUS", text)
+        self.assertIn("focus", result["withheld"])
+        api.review_submit(result["id"], self.write("i.md", "first\n"), stage="initial", workspace=self.ws)
+        history = api.review_history(result["id"], workspace=self.ws)
+        self.assertIn("LEAD-FOCUS", (self.ws / history["path"]).read_text(encoding="utf-8"))
+
     def test_cli_review_flow(self):
         code, out, err = self.cli("review", "start", "mission")
         self.assertEqual(code, 0, err)
@@ -218,6 +255,8 @@ class TreeStatusTests(TeamCase):
         self.assertEqual(status["branches_without_route"], ["main"])
         text = (self.ws / api.review_start("mission", workspace=self.ws)["path"]).read_text(encoding="utf-8")
         self.assertIn("`main` at node", text)
+        self.assertNotIn("paraxial start", text, "commit messages carry the team's views")
+        text = (self.ws / api.review_start("optical", workspace=self.ws)["path"]).read_text(encoding="utf-8")
         self.assertIn("paraxial start", text)
 
     @requires_engine
@@ -247,6 +286,10 @@ class SkillTests(TeamCase):
                      method="y", workspace=self.ws)
         self.refused("ARGUMENTS_INVALID", api.skill_new, "Bad_Name", scope="task", description="x", method="y",
                      workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.skill_new, "con", scope="task", description="x", method="y",
+                     workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.skill_new, "tip", scope="task", description="Use when: f/2",
+                     method="y", workspace=self.ws)
         made = api.skill_new("galilean-start", scope="task", description="Galilean start",
                              from_entries=[method["id"]], workspace=self.ws)
         text = Path(made["path"]).read_text(encoding="utf-8")

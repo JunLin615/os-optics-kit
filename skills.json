@@ -13,8 +13,8 @@
     "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 899,
-    "sha256": "ada9b959f469a3ea14a13471d399a07843942a682d924aa871f2ef05bd968264"
+    "tokens": 897,
+    "sha256": "6b760655abca654568a925f5dacdd36a820036119fbd73a303ec35765872cc21"
   },
   "references": [
     {
@@ -285,8 +285,8 @@
       "requires": "none",
       "path": "workflows/mission-review.md",
       "pages": [],
-      "tokens": 736,
-      "sha256": "b2f25fd76c5b3e61193838ca894f1a2eed60885a4d85c358c08f1414b4c6d828"
+      "tokens": 743,
+      "sha256": "875c1bdc04d6c7a764767a592799717516e8cf3772bdbd18f84d3165a2ce056e"
     },
     {
       "name": "modulator",
@@ -492,8 +492,8 @@
       "requires": "none",
       "path": "tools/team.md",
       "pages": [],
-      "tokens": 891,
-      "sha256": "32f1954d7748344ead7512e661068f719b76922f92d2f4126f5c2c3ceecd811b"
+      "tokens": 896,
+      "sha256": "5a38c297476fa049f99a38fd539f6fa41d74102ab3662001cc202eb5175577db"
     },
     {
       "name": "tolerance",
@@ -537,13 +537,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "ada9b959f469a3ea14a13471d399a07843942a682d924aa871f2ef05bd968264",
-      "tokens": 899
+      "sha256": "6b760655abca654568a925f5dacdd36a820036119fbd73a303ec35765872cc21",
+      "tokens": 897
     },
     {
       "path": "commands.md",
-      "sha256": "67ab438da24500253fad224261273e476304134831f39a08c81db84f8b75cbc0",
-      "tokens": 895
+      "sha256": "248b755093e78b65fc8f3e45c5c5f21bed015fd843b78cba6a318863c3faff30",
+      "tokens": 898
     },
     {
       "path": "contrib/contrib-case.md",
@@ -782,8 +782,8 @@
     },
     {
       "path": "tools/team.md",
-      "sha256": "32f1954d7748344ead7512e661068f719b76922f92d2f4126f5c2c3ceecd811b",
-      "tokens": 891
+      "sha256": "5a38c297476fa049f99a38fd539f6fa41d74102ab3662001cc202eb5175577db",
+      "tokens": 896
     },
     {
       "path": "tools/tolerance.md",
@@ -812,8 +812,8 @@
     },
     {
       "path": "workflows/design-team/hosts.md",
-      "sha256": "83c022d3caaba27d1fdbdfdc33e5769571653d69ce7c6064b877f307779e36a8",
-      "tokens": 559
+      "sha256": "c4ca130511fbc84ab0f545e1093cd94eecd1b6be492e2a193160e4b58726b45c",
+      "tokens": 568
     },
     {
       "path": "workflows/design-tree.md",
@@ -847,8 +847,8 @@
     },
     {
       "path": "workflows/mission-review.md",
-      "sha256": "b2f25fd76c5b3e61193838ca894f1a2eed60885a4d85c358c08f1414b4c6d828",
-      "tokens": 736
+      "sha256": "875c1bdc04d6c7a764767a592799717516e8cf3772bdbd18f84d3165a2ce056e",
+      "tokens": 743
     },
     {
       "path": "workflows/optical-review.md",

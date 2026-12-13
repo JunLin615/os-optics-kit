@@ -8,6 +8,7 @@ store only (branch heads and node metrics), never re-evaluated.
 from __future__ import annotations
 
 from importlib import resources
+import os
 from pathlib import Path
 import re
 from typing import Any, Iterable
@@ -40,7 +41,7 @@ _SAFE_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 def _text(value: Any, what: str, *, limit: int = MAX_TEXT) -> str:
     if not isinstance(value, str) or not value.strip():
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"{what} is empty")
-    value = value.replace("\r\n", "\n").strip()
+    value = value.replace("\r\n", "\n").replace("\r", "\n").strip()
     if len(value) > limit:
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"{what} is {len(value)} characters; at most {limit} (put a "
                                "longer text in a file and pass --file)", limit=limit)
@@ -436,8 +437,11 @@ WITHHELD = {
     "mission-initial": {"criterion": "the team's evaluation criteria", "assumption": "internal assumptions",
                         "strategy": "solution strategies", "view": "interpretations and attributions",
                         "metrics": "branch metrics and rankings (inspect raw results yourself)",
-                        "routes": "route statuses and notes", "reviews": "earlier reviews"},
-    "optical-initial": {"view": "interpretations and attributions", "strategy": "solution strategies",
+                        "routes": "route statuses and notes", "reviews": "earlier reviews",
+                        "commit-messages": "the team's commit messages (they carry its views)",
+                        "focus": "the lead's focus (shown at your second stage)"},
+    "optical-initial": {"criterion": "the team's evaluation criteria", "assumption": "internal assumptions",
+                        "view": "interpretations and attributions", "strategy": "solution strategies",
                         "route-notes": "route notes and stop reasons", "reviews": "earlier reviews"},
 }
 
@@ -480,11 +484,11 @@ def _quote(text: str) -> str:
     return "\n".join(f"> {line}" if line else ">" for line in text.split("\n"))
 
 
-def _branch_lines(tree: dict, *, metrics: bool) -> list[str]:
+def _branch_lines(tree: dict, *, metrics: bool, messages: bool = True) -> list[str]:
     rows = []
     for name, info in sorted(tree["branches"].items()):
         line = f"`{name}` at node `{info['node_id'][:12]}`"
-        if info.get("message"):
+        if messages and info.get("message"):
             line += f": {info['message']}"
         if metrics and info.get("metrics"):
             parts = []
@@ -497,7 +501,7 @@ def _branch_lines(tree: dict, *, metrics: bool) -> list[str]:
     return rows
 
 
-def _route_lines(state: dict, *, notes: bool) -> list[str]:
+def _route_lines(state: dict, *, notes: bool, every: bool = False) -> list[str]:
     rows = []
     for route in state["routes"].values():
         line = f"`{route['name']}` ({route['status']}, branch `{route['branch']}`): {route['intent']}"
@@ -505,7 +509,7 @@ def _route_lines(state: dict, *, notes: bool) -> list[str]:
             extra = [(h.get("reason") or h.get("text")) + (f" (spent: {h['spent']})" if h.get("spent") else "")
                      for h in route["history"] if h.get("reason") or h.get("text")]
             if extra:
-                line += " | " + " | ".join(extra[-3:])
+                line += " | " + " | ".join(extra if every else extra[-3:])
         rows.append(line)
     return rows
 
@@ -521,12 +525,13 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
     tree = _tree(store.workspace)
     parts = [card.rstrip(), _mission_inputs(store, state).rstrip()]
     withheld: dict = {}
-    if focus:
+    if focus and not (role == "mission-staff" and stage == "initial"):
         parts.append("## Focus from the lead\n\n" + _text(focus, "focus", limit=2000))
     if role == "mission-staff" and stage == "initial":
         withheld = WITHHELD["mission-initial"]
-        parts.append("## Design state (raw)\n\nBranch heads, without the team's metrics or rankings:\n\n" +
-                     _bullets(_branch_lines(tree, metrics=False)) + "\n\n" + INSPECT +
+        parts.append("## Design state (raw)\n\nBranch heads, without the team's metrics, rankings or commit "
+                     "messages:\n\n" + _bullets(_branch_lines(tree, metrics=False, messages=False)) + "\n\n" +
+                     INSPECT +
                      "\n\nUntil you have submitted your first independent judgement, do not read `.os-optics/team/` "
                      "beyond this brief.")
     elif role == "optical-staff" and stage == "initial":
@@ -551,7 +556,7 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
     else:
         internal = _current(state, INTERNAL_KINDS)
         knowledge = _current(state, ("fact", "view", "method"))
-        parts.append("## Team state\n\nRoutes:\n\n" + _bullets(_route_lines(state, notes=True)) +
+        parts.append("## Team state\n\nRoutes:\n\n" + _bullets(_route_lines(state, notes=True, every=stage == "history")) +
                      "\n\nCriteria, assumptions and strategies in force:\n\n" +
                      _bullets([_entry_line(e) for e in internal]) + "\n\nBranch heads:\n\n" +
                      _bullets(_branch_lines(tree, metrics=True)))
@@ -578,11 +583,29 @@ def brief(role: str, *, task: str | None = None, focus: str | None = None, out: 
           workspace=None) -> dict:
     """Write the starting brief for a fresh instance of ``role``; pass the new instance only the returned ``prompt``."""
     _choice(role, ROLES, "role")
+    if role == "mission-staff":
+        raise wc.WorkflowError("USE_REVIEW_START", "a mission review starts near-blank from 'os-optics-kit team review "
+                               "start mission', which records it and holds the team's records until its first "
+                               "judgement", role=role)
+    if task is not None and role in ("lead", "optical-staff"):
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"a {role} brief takes no --task (tasks belong to commanders and "
+                               "secretaries)", role=role)
     store = _store(workspace)
-    state = fold(store.events())
-    text, withheld = _build(store, state, role, task=task, focus=focus, stage=None)
-    path = Path(out) if out is not None else store.root / "briefs" / f"{role}-{state['last_seq']}.md"
-    wc.write_text_atomic(path, text)
+    with store.locked():
+        state = fold(store.events())
+        # optical staff outside a review get the same independent first-stage view, with --focus as their question
+        text, withheld = _build(store, state, role, task=task, focus=focus,
+                                stage="initial" if role == "optical-staff" else None)
+        if out is not None:
+            path = Path(out).absolute()
+        else:
+            folder = store.root / "briefs"
+            stem = f"{role}-{task}" if task else role
+            number = 1
+            while (folder / f"{stem}-{number}.md").exists():
+                number += 1
+            path = folder / f"{stem}-{number}.md"
+        wc.write_text_atomic(path, text)
     return _brief_result(store, path, text, withheld, role)
 
 
@@ -603,6 +626,9 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
         rid = _next_id(state, "R")
         folder = store.root / "reviews" / rid
         text, withheld = _build(store, state, REVIEW_ROLE[kind], task=None, focus=focus, stage="initial")
+        if kind == "mission" and focus:
+            text += ("\n## The lead's focus\n\nThe lead gave this review a focus. It is held until your second stage, so "
+                     "your first judgement starts from the mission inputs alone.\n")
         text += ("\n## Submitting\n\nWrite your first independent judgement to a file and run `os-optics-kit team "
                  f"review submit {rid} --stage initial FILE`. Then run `os-optics-kit team review history {rid}` for "
                  f"the team's records, compare, and submit `--stage final FILE`.\n")
@@ -649,6 +675,8 @@ def review_history(rid: str, *, workspace=None) -> dict:
                                "team's records, so the first judgement stays independent", id=rid)
     text, _ = _build(store, state, "lead", task=None, focus=None, stage="history")
     text = text.replace(role_card("lead")[1].rstrip(), "# Stage two: the team's records", 1)
+    if review.get("focus"):
+        text += "\n## The lead's focus for this review\n\n" + review["focus"] + "\n"
     path = store.workspace / review["dir"] / "brief-history.md"
     wc.write_text_atomic(path, text)
     return {"status": "COMPLETED", "id": rid, "path": store.rel(path), "tokens": fm.token_estimate(text)}
@@ -698,12 +726,13 @@ def status(*, workspace=None) -> dict:
 SKILL_SCOPES = ("task", "project", "user")
 #: names that belong to the public skills OS Optics ships; a private skill never shadows them
 RESERVED_SKILLS = ("optical-design",)
+_YAML_LEADS = "-?:,[]{}#&*!|>'\"%@`"
+_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
 
 def skill_root(scope: str, workspace=None) -> Path:
     """Folder of private skills at ``scope``: task (this design team), project (the workspace, read by the OS Optics
     harness) or user (``OS_OPTICS_USER_SKILLS``, else ``~/.os-optics/skills``; reusable across projects and hosts)."""
-    import os
     _choice(scope, SKILL_SCOPES, "scope")
     if scope == "user":
         env = os.environ.get("OS_OPTICS_USER_SKILLS")
@@ -716,6 +745,8 @@ def _skill_name(name: str) -> str:
     if not isinstance(name, str) or not _SAFE_NAME.fullmatch(name) or len(name) > 64:
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"skill name {name!r}: lowercase words joined by '-', at most "
                                "64 characters")
+    if name.split(".")[0] in _DEVICES:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"skill name {name!r} is a Windows device name")
     if name in RESERVED_SKILLS:
         raise wc.WorkflowError("SKILL_NAME_RESERVED", f"{name} is a public OS Optics skill; give the private skill "
                                "its own name", name=name)
@@ -729,6 +760,10 @@ def skill_new(name: str, *, scope: str, description: str, method: str | None = N
     description = _text(description, "description", limit=300)
     if "\n" in description:
         raise wc.WorkflowError("ARGUMENTS_INVALID", "the description is one line")
+    if ": " in description or " #" in description or description.endswith(":") or description[0] in _YAML_LEADS:
+        # front matter is read as YAML by agent hosts; keep it a plain scalar that every reader takes literally
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "the description cannot contain ': ' or ' #', end with ':' or "
+                               f"start with any of {_YAML_LEADS}; rephrase it")
     target = skill_root(scope, workspace) / name / "SKILL.md"
     if target.exists():
         raise wc.WorkflowError("SKILL_EXISTS", f"{target.as_posix()} exists; edit it, or choose another name",
@@ -757,8 +792,21 @@ def skill_new(name: str, *, scope: str, description: str, method: str | None = N
              "## Counterexamples", "", _bullets([c for e in entries for c in e.get("counterexamples", [])]), "",
              "## Provenance", "", f"- created {_store_time()} at scope {scope}",
              f"- workspace `{TeamStore(workspace).workspace.as_posix()}`", ""]
-    wc.write_text_atomic(target, "\n".join(lines))
+    _create(target, "\n".join(lines))
     return {"status": "COMPLETED", "name": name, "scope": scope, "path": target.as_posix()}
+
+
+def _create(target: Path, text: str) -> None:
+    """Write a new skill file, refusing (never overwriting) one another writer created meanwhile."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(target, "x", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except FileExistsError:
+        raise wc.WorkflowError("SKILL_EXISTS", f"{target.as_posix()} exists; edit it, or choose another name",
+                               path=target.as_posix()) from None
 
 
 def _store_time() -> str:
@@ -806,6 +854,6 @@ def skill_promote(name: str, *, to: str, workspace=None) -> dict:
     if target.exists():
         raise wc.WorkflowError("SKILL_EXISTS", f"{target.as_posix()} exists; merge by hand", path=target.as_posix())
     text = source.read_text(encoding="utf-8").rstrip() + f"\n- promoted {_store_time()} from {source_scope} to {to}\n"
-    wc.write_text_atomic(target, text)
+    _create(target, text)
     return {"status": "COMPLETED", "name": name, "scope": to, "path": target.as_posix(),
             "from": source.as_posix()}

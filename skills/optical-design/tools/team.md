@@ -11,13 +11,13 @@ kind: tool
 
 ## When to use
 
-- A long or open-ended design run as a team: `workflows/design-team.md` says how; this page lists the commands.
+- A long or open-ended design run as a team: `workflows/design-team.md` says how; here are the commands.
 - Starting a fresh helper without handing it your conclusions: `team brief ROLE` writes its prompt from the record.
 
 ## When not to use
 
 - A short task: the design tree alone is the record (`workflows/design-tree.md`).
-- Design history and metrics: `tools/node.md`; the team record points at nodes, it does not copy them.
+- Design history and metrics: `tools/node.md`; the record points at nodes.
 
 ## Inputs
 
@@ -32,7 +32,8 @@ kind: tool
 - `task open NAME --mandate TEXT [--role ROLE]`, `task mandate|close NAME TEXT`,
   `task handoff NAME FILE [--instance LABEL]`, `task instance NAME LABEL --start|--end`.
 - `role list|show ROLE`: lead, optical-staff, mission-staff, tactical-commander, secretary.
-- `brief ROLE [--task NAME] [--focus TEXT] [--out FILE]`.
+- `brief ROLE [--task NAME] [--focus TEXT] [--out FILE]`; optical staff get the stage-one view; mission
+  staff: `review start`.
 - `review start optical|mission [--focus TEXT]`, `review submit ID --stage initial|final FILE`, `review history ID`.
 - `skill new NAME --scope task|project|user --description TEXT (--method TEXT | --from ID...)`, `skill list`,
   `skill show NAME`, `skill promote NAME --to project|user`.
@@ -40,7 +41,7 @@ kind: tool
 
 ## Outputs
 
-- `.os-optics/team/`: `journal.jsonl` (append-only, gap-free `seq`), `files/` (archived texts by SHA-256),
+- `.os-optics/team/`: `journal.jsonl` (append-only), `files/` (archived texts by SHA-256),
   `briefs/`, `reviews/RN/` (brief-initial.md, initial.md, brief-history.md, final.md), `skills/`.
 - `brief` and `review start`: `path`, `tokens`, `withheld` (what stage one leaves out) and `prompt`, the one line
   to give the new instance. `review history` is refused (`INITIAL_JUDGEMENT_MISSING`) before the initial judgement.

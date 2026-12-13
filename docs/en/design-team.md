@@ -63,8 +63,9 @@ os-optics-kit team status                                       # observations, 
 | No helpers | Start a new session with the `prompt`, or play the role yourself and mark the review not independent. |
 | Tool restrictions per helper | Staff: read-only tools; commanders: what the mandate needs; secretaries: may start helpers. |
 
-OS Optics Agent ships helper presets for the roles, so there the briefs go to helpers that already have the right
-tools. The kit cannot enforce isolation by itself.
+OS Optics Agent ships an OS Optics lead preset and helper presets for the roles (`os-optics-staff`,
+`os-optics-commander`, `os-optics-secretary`), so there the briefs go to helpers that already have the right tools.
+The kit cannot enforce isolation by itself.
 
 ## Private skills
 

@@ -1,18 +1,18 @@
 # optical-design: commands
 
-Every reference: page — command — use. Kit commands start with `os-optics-kit`; `--help` lists options. Read
-the page before its command.
+Every reference: page — command — use. Kit commands start with `os-optics-kit`; `--help` lists
+options. Read the page before its command.
 
 ## Start a design
 
-- `workflows/run-case.md` — `cases list|copy|verify` — copy, run, check a worked case.
-- `workflows/lens-starting-point.md` — `os-optics-lens search|project` — a published lens as a start.
-- `tools/import-prescription.md` — `import-prescription FILE` — .zmx, .seq, .len to Projects.
-- `tools/export.md` — `export zmx|tolerance-report` — .zmx, tolerance budget.
-- `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL: exact optics, opaque mounts.
+- `workflows/run-case.md` — `cases list|show|copy|verify` — copy, run, check a worked case.
+- `workflows/lens-starting-point.md` — `os-optics-lens search|inspect|project` — a published lens as a start.
+- `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to Projects.
+- `tools/export.md` — `export zmx|tolerance-report` — .zmx; tolerance budget.
+- `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts: exact optics, opaque mounts.
 - `tools/cad/export.md` — `cad export P.json --lens ID` — lens STEP solids, ISO 10110 drawings.
 - `tools/dfx.md` — `dfx check P.json` — manufacture, assembly, test screening; limits: `tools/dfx/profile.md`.
-- `tools/candidates.md` — `candidates --category ...` — catalog parts that pass filters.
+- `tools/candidates.md` — `candidates --category ...` — catalog parts passing filters.
 
 ## Edit and run
 
@@ -21,9 +21,8 @@ the page before its command.
 - `tools/compare.md` — `compare RUN_A RUN_B` — what an edit changed.
 - `tools/node.md` — `node commit|diff|checkout|layout` — milestones with metrics, evidence.
 - `workflows/design-tree.md` — `node`, `optimize --commit-best` — record a session.
-- `workflows/design-team.md` — `team` — long design, as a team; reviews: `workflows/optical-review.md`,
-  `workflows/mission-review.md`; learning: `guides/knowledge.md`.
-- `tools/team.md` — `team init|ledger|brief|review|skill` — the team record.
+- `workflows/design-team.md` — `team` — long design as a team; `workflows/optical-review.md`,
+  `workflows/mission-review.md`, `guides/knowledge.md`, `tools/team.md`.
 - `guides/context-budget.md` — none — keep output small.
 - `tools/view.md` — `view P.json|RUN` — read-only 3D viewer; `--live` broadcast.
 - `tools/live.md` — `live run P.json`, `live demo` — a run with a live feed.
@@ -34,8 +33,8 @@ the page before its command.
 - `tools/sensitivity.md` — `sensitivity SPEC.json` — what a target depends on.
 - `tools/tolerance.md` — `tolerance SPEC.json` — seeded samples, optional compensation.
 - `tools/optimize.md` — `optimize SPEC.json` — bounded local optimization.
-- `tools/zoom.md` — `zoom SPEC.json` — group positions per focal length.
-- `tools/study.md` — `study run|status|aggregate` — parallel, resumable evaluations.
+- `tools/zoom.md` — `zoom SPEC.json` — moving-group positions per focal length.
+- `tools/study.md` — `study run|status|aggregate|candidates` — parallel, resumable runs.
 
 ## Imaging analysis
 
@@ -50,19 +49,19 @@ the page before its command.
 
 - `tools/plot.md` — `plot sweep|power|bars|histogram PATH` — plots of saved results.
 - `tools/report.md` — `report RUN|STUDY` — Markdown and JSON report.
-- `tools/render.md` — `render RUN` — presentation 3D figures (Chrome).
-- `tools/present.md` — `present init|build|bundle` — slides, gallery, bundle.
+- `tools/render.md` — `render RUN` — presentation-grade 3D figures (Chrome).
+- `tools/present.md` — `present init|build|list|bundle` — slides, gallery, bundle.
 
 ## Measurements and devices
 
-- `tools/measurements.md` — `measurements DATA.csv` — fit detector data.
-- `tools/modulator.md` — `modulator pattern|place|analyze` — SLM: LCOS, DMD;
+- `tools/measurements.md` — `measurements DATA.csv` — fit and residuals of detector data.
+- `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — SLM: LCOS, DMD;
   which package: `tools/modulator/lcos-dmd.md`.
 
 ## Contribute
 
-- `contrib/contrib-case.md` — `contrib case P.json` — a design as a kit case.
-- `contrib/contrib-tool.md` — `contrib tool HELPER.py` — a helper as a kit command.
+- `contrib/contrib-case.md` — `contrib case P.json --name NAME` — a design as a kit case.
+- `contrib/contrib-tool.md` — `contrib tool HELPER.py --name NAME` — a helper as a kit command.
 
 ## Contributed commands
 
