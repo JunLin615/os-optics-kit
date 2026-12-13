@@ -43,11 +43,16 @@
   }
   function deauth() { authed = false; parentOrigin = null; challengeSeq++; lastSelection = ''; }
   // the authentication of this page holds only while its server is still the instance that proved itself
-  function stillSameInstance() {
-    return loadConfig().then(function (c) {
+  // `fresh`: only an answer to a request started after this call counts (a message re-checks the instance after it
+  // was queued, never on an answer that was already on its way). A config that names another instance always ends
+  // the authentication; a failed or timed-out request ends only the authentication it was started under.
+  function stillSameInstance(fresh) {
+    var seq = challengeSeq;
+    var check = fresh ? freshConfig() : loadConfig();
+    return check.then(function (c) {
       if (!c || c.instance_id !== cfg.instance_id) { deauth(); return false; }
       return true;
-    }, function () { deauth(); return false; });
+    }, function () { if (seq === challengeSeq) deauth(); return false; });
   }
   function post(type, body) {
     if (!authed || !parentOrigin) return;
@@ -55,7 +60,7 @@
     var msg = {type: type, v: V, instance_id: cfg.instance_id};
     for (var k in body) if (Object.prototype.hasOwnProperty.call(body, k)) msg[k] = body[k];
     // in order, and each only after the instance is re-checked (and only for the authentication it was meant for)
-    outbox = outbox.then(stillSameInstance).then(function (same) {
+    outbox = outbox.then(function () { return stillSameInstance(true); }).then(function (same) {
       if (same && authed && seq === challengeSeq && parentOrigin === origin) window.parent.postMessage(msg, origin);
     }).catch(function () { /* a closed page */ });
   }
@@ -172,9 +177,17 @@
   // (a busy machine) is not sent a new request every second on top of the ones it has not answered yet. A request
   // that has not answered in CONFIG_TIMEOUT_MS fails, and stillSameInstance() then ends the authentication: the
   // parent's next challenge restores it once the server answers again.
-  var configInFlight = null;
+  var configInFlight = null, configGen = 0;
+  // an answer to a request started now or later: wait out the one in flight if it began earlier, then ask again
+  function freshConfig() {
+    var gen = configGen;
+    if (!configInFlight) return loadConfig();
+    var again = function () { return configGen === gen ? loadConfig() : (configInFlight || loadConfig()); };
+    return configInFlight.then(again, again);
+  }
   function loadConfig() {
     if (configInFlight) return configInFlight;
+    configGen++;
     var ctl = typeof AbortController === 'function' ? new AbortController() : null;
     var timer = ctl ? setTimeout(function () { ctl.abort(); }, CONFIG_TIMEOUT_MS) : null;
     var opts = {credentials: 'same-origin', cache: 'no-store', redirect: 'error'};
