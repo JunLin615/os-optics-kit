@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import socket
 import subprocess
 import sys
@@ -424,7 +425,11 @@ class LiveViewerTests(unittest.TestCase):
             self.assertEqual(page, (ROOT / "tools/os_optics_kit/viewer/assets/live.html").read_bytes())
             status, audit, _ = _http_get_bytes(f"{server.url}audit?stream=s1/1")
             self.assertIn(b"OS Optics Local Viewer", audit)
-            for asset in ("live.css", "live.js", "live-scene.js", "live-director.js", "live-scene-worker.js"):
+            # every script and style sheet the page names is served (the CSP allows only same-origin assets, and
+            # the server serves only its whitelist)
+            named = re.findall(rb'(?:src|href)="/assets/([\w.-]+)"', page)
+            self.assertIn(b"live-settings.js", named)
+            for asset in {"live-scene-worker.js", *(n.decode() for n in named if n != b"three.bundle.js")}:
                 self.assertEqual(_http_get_bytes(f"{server.url}assets/{asset}")[0], 200, asset)
             not_found = {
                 "api/live/cases/nope": "CASE_NOT_FOUND", "api/live/cases/S1": "CASE_NOT_FOUND",
@@ -1122,6 +1127,24 @@ class LiveViewerTests(unittest.TestCase):
                                       text=True, timeout=120)
                 self.assertEqual(done.returncode, 4, args)
                 self.assertEqual(json.loads(done.stderr)["error"]["code"], "USAGE")
+
+
+class LivePageAssetsTests(unittest.TestCase):
+    """The Live page's scripts and style sheets are all on the server's asset whitelist (the CSP is script-src
+    'self', and the server serves only KIT_ASSETS), its compact settings menu among them."""
+
+    def test_every_asset_the_live_page_names_is_whitelisted(self) -> None:
+        from os_optics_kit.viewer.server import KIT_ASSETS
+
+        html = (ROOT / "tools/os_optics_kit/viewer/assets/live.html").read_text(encoding="utf-8")
+        named = re.findall(r'(?:src|href)="/assets/([\w.-]+)"', html)
+        self.assertIn("live-settings.js", named)
+        # three.bundle.js is the Engine's (served from the installed Engine, not from the kit's assets)
+        self.assertEqual(sorted(set(named) - set(KIT_ASSETS) - {"three.bundle.js"}), [])
+        for name in named:
+            if name != "three.bundle.js":
+                self.assertTrue((ROOT / "tools/os_optics_kit/viewer/assets" / name).is_file(), name)
+        self.assertNotIn("<script>", html)   # no inline script under the CSP
 
 
 if __name__ == "__main__":

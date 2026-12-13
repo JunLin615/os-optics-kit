@@ -7,6 +7,17 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+### Changed
+
+- Live page in a narrow window: at 900 px wide or less, where the language button and the appearance control used
+  to be hidden, a gear button (Settings) now opens a small menu with Appearance (System, Light, Dark) and Language
+  (English, 简体中文). It sets the same stored choices as the full controls and the classic page, in place (no reload;
+  the camera, the case on air, the selected design-tree node and open panels stay), works from the keyboard (arrow
+  keys, Home/End, Escape returns focus to the button) and is labelled in both languages. In a window 560 px wide or
+  less the top bar's right-hand controls move to a strip of their own under it, so the case tabs, the design-tree
+  button and the on-air mark all stay on screen. Wider windows keep the full controls; embedded, the workbench still
+  decides and neither form is shown. The menu's script is the new `/assets/live-settings.js`.
+
 ### Fixed
 
 - Embedded Viewer (`view --live --embed`): pages and redirects now send `Cross-Origin-Resource-Policy: cross-origin`
