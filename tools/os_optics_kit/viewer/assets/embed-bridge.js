@@ -50,7 +50,8 @@
     var seq = challengeSeq;
     var check = fresh ? freshConfig() : loadConfig();
     return check.then(function (c) {
-      if (!c || c.instance_id !== cfg.instance_id) { deauth(); return false; }
+      if (!c) { if (seq === challengeSeq) deauth(); return false; }  // a busy server's error answer is a failure
+      if (c.instance_id !== cfg.instance_id) { deauth(); return false; }
       return true;
     }, function () { if (seq === challengeSeq) deauth(); return false; });
   }
@@ -60,7 +61,10 @@
     var msg = {type: type, v: V, instance_id: cfg.instance_id};
     for (var k in body) if (Object.prototype.hasOwnProperty.call(body, k)) msg[k] = body[k];
     // in order, and each only after the instance is re-checked (and only for the authentication it was meant for)
-    outbox = outbox.then(function () { return stillSameInstance(true); }).then(function (same) {
+    outbox = outbox.then(function () {
+      // a message queued behind an ended authentication is dropped without asking the server again
+      return authed && seq === challengeSeq && parentOrigin === origin ? stillSameInstance(true) : false;
+    }).then(function (same) {
       if (same && authed && seq === challengeSeq && parentOrigin === origin) window.parent.postMessage(msg, origin);
     }).catch(function () { /* a closed page */ });
   }
@@ -176,7 +180,8 @@
   // One /api/embed/config request at a time: the poll and every message share the one in flight, so a slow server
   // (a busy machine) is not sent a new request every second on top of the ones it has not answered yet. A request
   // that has not answered in CONFIG_TIMEOUT_MS fails, and stillSameInstance() then ends the authentication: the
-  // parent's next challenge restores it once the server answers again.
+  // parent's next challenge restores it once the server answers again. A message may wait for the request in flight
+  // and then one more (at most about 2 x CONFIG_TIMEOUT_MS), and messages go out one at a time in order.
   var configInFlight = null, configGen = 0;
   // an answer to a request started now or later: wait out the one in flight if it began earlier, then ask again
   function freshConfig() {
