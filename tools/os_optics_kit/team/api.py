@@ -66,10 +66,28 @@ def _choice(value: Any, choices: Iterable[str], what: str) -> str:
 # ------------------------------------------------------------------------------------------------- state
 
 def fold(events: list[dict]) -> dict:
-    """The current state of a journal: requirement, ledger (with supersession), routes, tasks and reviews."""
+    """The current state of a journal: requirement, ledger (with supersession), routes, tasks and reviews.
+
+    A journal whose ``seq`` has a gap or whose event lacks a field it needs (a hand edit) is refused as
+    ``TEAM_JOURNAL_CORRUPT`` rather than folded into a wrong state."""
+    where = [0]
+    try:
+        for number, event in enumerate(events, start=1):
+            where[0] = number
+            if event["seq"] != number:
+                raise KeyError("seq")
+        return _fold(events, where)
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError) as error:
+        raise wc.WorkflowError("TEAM_JOURNAL_CORRUPT", f"the team journal cannot be read at event {where[0]} "
+                               f"({type(error).__name__}: {error}); restore it from a copy or fix it by hand",
+                               seq=where[0]) from None
+
+
+def _fold(events: list[dict], where: list[int]) -> dict:
     state: dict = {"requirement": None, "ledger": {}, "order": [], "routes": {}, "tasks": {}, "reviews": {},
                    "last_seq": 0}
     for event in events:
+        where[0] = event["seq"]
         state["last_seq"] = event["seq"]
         kind = event.get("type")
         if kind == "ledger":
@@ -232,6 +250,9 @@ def ledger_add(kind: str, text: str | None = None, *, file: str | Path | None = 
     entry["origin"] = _choice(origin, ORIGINS, "origin")
     if kind in USER_KINDS and origin == "internal":
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"a {kind} comes from the user or an external party, not the team")
+    if kind in INTERNAL_KINDS and origin != "internal":
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"a {kind} is the team's own and revisable; record what the user "
+                               "or an external party requires as user-change or constraint, with --source")
     if origin in ("user", "external") and not source:
         raise wc.WorkflowError("SOURCE_REQUIRED", f"a {kind} with origin {origin} needs --source (where the user or "
                                "the external party stated it); the team's own choices are origin internal")
@@ -514,6 +535,12 @@ def _route_lines(state: dict, *, notes: bool, every: bool = False) -> list[str]:
     return rows
 
 
+INSPECT_MISSION = ("Raw material you may read yourself: the Project files and run folders in the workspace (each run's "
+                   "results and evaluation conditions), `os-optics-kit node show NODE` for a node's Project and metrics "
+                   "(its edit message is the team's wording: weigh it only after your first judgement), and the "
+                   "optical-design skill pages (`os-optics-kit skills show optical-design`).")
+NO_TEAM_FILES = ("\n\nUntil you have submitted your first independent judgement, do not read `.os-optics/team/` "
+                 "beyond this brief.")
 INSPECT = ("Raw material you may read yourself: `os-optics-kit node log --all`, `os-optics-kit node show NODE` (a node's "
            "Project, edit and metrics), the Project files and run folders in the workspace, and the optical-design "
            "skill pages (`os-optics-kit skills show optical-design`).")
@@ -531,15 +558,15 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
         withheld = WITHHELD["mission-initial"]
         parts.append("## Design state (raw)\n\nBranch heads, without the team's metrics, rankings or commit "
                      "messages:\n\n" + _bullets(_branch_lines(tree, metrics=False, messages=False)) + "\n\n" +
-                     INSPECT +
-                     "\n\nUntil you have submitted your first independent judgement, do not read `.os-optics/team/` "
-                     "beyond this brief.")
+                     INSPECT_MISSION + NO_TEAM_FILES)
     elif role == "optical-staff" and stage == "initial":
         withheld = WITHHELD["optical-initial"]
-        parts.append("## Design state\n\nRoutes (status and intent only):\n\n" +
+        parts.append("## Design state\n\nRoutes (status and intent only; intents and commit messages are the team's "
+                     "plans, shown so you can judge the routes: test them against the raw results):\n\n" +
                      _bullets(_route_lines(state, notes=False)) + "\n\nBranch heads with their metrics:\n\n" +
                      _bullets(_branch_lines(tree, metrics=True)) + "\n\nFacts on record:\n\n" +
-                     _bullets([_entry_line(e) for e in _current(state, ("fact",))]) + "\n\n" + INSPECT)
+                     _bullets([_entry_line(e) for e in _current(state, ("fact",))]) + "\n\n" + INSPECT +
+                     NO_TEAM_FILES)
     elif role == "tactical-commander" or (task is not None and role != "lead"):
         if task is None:
             raise wc.WorkflowError("ARGUMENTS_INVALID", "a tactical-commander brief needs --task NAME "
@@ -620,6 +647,8 @@ def _brief_result(store: TeamStore, path: Path, text: str, withheld: dict, role:
 def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict:
     """Open an independent review (``optical`` or ``mission``) and write its stage-one brief."""
     _choice(kind, REVIEW_KINDS, "review kind")
+    if focus is not None:
+        focus = _text(focus, "focus", limit=2000)
     store = _store(workspace)
     with store.locked():
         state = fold(store.events())
@@ -726,7 +755,7 @@ def status(*, workspace=None) -> dict:
 SKILL_SCOPES = ("task", "project", "user")
 #: names that belong to the public skills OS Optics ships; a private skill never shadows them
 RESERVED_SKILLS = ("optical-design",)
-_YAML_LEADS = "-?:,[]{}#&*!|>'\"%@`"
+_YAML_WORDS = {"y", "n", "yes", "no", "true", "false", "on", "off", "null"}
 _DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
 
@@ -760,10 +789,11 @@ def skill_new(name: str, *, scope: str, description: str, method: str | None = N
     description = _text(description, "description", limit=300)
     if "\n" in description:
         raise wc.WorkflowError("ARGUMENTS_INVALID", "the description is one line")
-    if ": " in description or " #" in description or description.endswith(":") or description[0] in _YAML_LEADS:
+    if (not description[0].isalpha() or description.lower() in _YAML_WORDS or ":" in description or "#" in description
+            or any(not ch.isprintable() for ch in description)):
         # front matter is read as YAML by agent hosts; keep it a plain scalar that every reader takes literally
-        raise wc.WorkflowError("ARGUMENTS_INVALID", "the description cannot contain ': ' or ' #', end with ':' or "
-                               f"start with any of {_YAML_LEADS}; rephrase it")
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "the description starts with a letter and holds no ':', '#', tab "
+                               "or control character, and is not a YAML word such as yes or null; rephrase it")
     target = skill_root(scope, workspace) / name / "SKILL.md"
     if target.exists():
         raise wc.WorkflowError("SKILL_EXISTS", f"{target.as_posix()} exists; edit it, or choose another name",
@@ -831,6 +861,7 @@ def skill_list(*, workspace=None) -> dict:
 
 
 def _find_skill(name: str, scope: str | None, workspace) -> tuple[str, Path]:
+    _skill_name(name)
     for candidate in (scope,) if scope else SKILL_SCOPES:
         path = skill_root(candidate, workspace) / name / "SKILL.md"
         if path.is_file():

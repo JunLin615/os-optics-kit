@@ -56,6 +56,24 @@ class TeamCase(unittest.TestCase):
 
 
 class RequirementAndLedgerTests(TeamCase):
+    def test_hand_edited_journal_is_refused_not_misread(self):
+        self.init()
+        api.route_open("kep", intent="two positive groups", workspace=self.ws)
+        journal = self.ws / ".os-optics" / "team" / "journal.jsonl"
+        lines = journal.read_text(encoding="utf-8").splitlines()
+        event = json.loads(lines[1])
+        del event["name"]
+        journal.write_text(lines[0] + "\n" + json.dumps(event) + "\n", encoding="utf-8")
+        error = self.refused("TEAM_JOURNAL_CORRUPT", api.status, workspace=self.ws)
+        self.assertEqual((error.details or {}).get("seq"), 2)
+        journal.write_text(lines[1] + "\n", encoding="utf-8")
+        self.refused("TEAM_JOURNAL_CORRUPT", api.status, workspace=self.ws)
+
+    def test_team_records_cannot_claim_the_users_origin(self):
+        self.init()
+        self.refused("ARGUMENTS_INVALID", api.ledger_add, "criterion", "WFE < 0.05", origin="user", source="mail",
+                     workspace=self.ws)
+
     def test_old_mac_line_endings_keep_the_archive_readable(self):
         path = self.ws / "request.md"
         path.write_bytes(b"line one\rline two\r\nline three\n")
@@ -231,6 +249,12 @@ class ReviewTests(TeamCase):
         for secret in ("SECRET-VIEW", "SECRET-STRATEGY", "SECRET-REASON"):
             self.assertNotIn(secret, text)
 
+    def test_mission_stage_one_points_at_no_commit_messages(self):
+        text = (self.ws / api.review_start("mission", workspace=self.ws)["path"]).read_text(encoding="utf-8")
+        self.assertNotIn("node log", text)
+        self.refused("ARGUMENTS_INVALID", api.review_start, "mission", focus="   ", workspace=self.ws)
+        self.assertFalse((self.ws / ".os-optics" / "team" / "reviews" / "R2").exists())
+
     def test_mission_focus_waits_for_the_second_stage(self):
         result = api.review_start("mission", focus="LEAD-FOCUS", workspace=self.ws)
         text = (self.ws / result["path"]).read_text(encoding="utf-8")
@@ -293,6 +317,11 @@ class SkillTests(TeamCase):
                      workspace=self.ws)
         self.refused("ARGUMENTS_INVALID", api.skill_new, "tip", scope="task", description="Use when: f/2",
                      method="y", workspace=self.ws)
+        for bad in ("yes", "2026-12-13", "a\tb", "x # y", "~"):
+            self.refused("ARGUMENTS_INVALID", api.skill_new, "tip", scope="task", description=bad, method="y",
+                         workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.skill_show, "../x", workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.skill_promote, "../x", to="user", workspace=self.ws)
         made = api.skill_new("galilean-start", scope="task", description="Galilean start",
                              from_entries=[method["id"]], workspace=self.ws)
         text = Path(made["path"]).read_text(encoding="utf-8")
