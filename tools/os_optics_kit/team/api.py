@@ -103,7 +103,10 @@ def _check_fields(event: dict) -> None:
         raise ValueError(f"unknown {kind} action {event.get('action')!r}")
     for field in _NEEDS[key]:
         value = event.get(field)
-        if value in (None, "") or (field != "note" and not isinstance(value, str)):
+        if field == "note":
+            if not isinstance(value, dict) or not isinstance(value.get("path"), str):
+                raise KeyError(field)
+        elif not isinstance(value, str) or not value:
             raise KeyError(field)
 
 
@@ -561,10 +564,10 @@ def _route_lines(state: dict, *, notes: bool, every: bool = False) -> list[str]:
 
 
 INSPECT_MISSION = ("Raw material you may read yourself: the Project files and run folders in the workspace (each run's "
-                   "results and evaluation conditions), `os-optics-kit node show NODE` for a node's Project and metrics "
-                   "(add `--project` for the Project alone: the node's edit message is the team's wording, which waits for "
-                   "stage two), and the "
-                   "optical-design skill pages (`os-optics-kit skills show optical-design`).")
+                   "results and evaluation conditions; `os-optics-kit summary RUN`), `os-optics-kit node show NODE "
+                   "--project` for a node's Project alone, and the optical-design skill pages (`os-optics-kit skills "
+                   "show optical-design`). Other `node` output carries the team's wording: it waits for "
+                   "stage two.")
 NO_TEAM_FILES = ("\n\nForm your own judgement first: do not read `.os-optics/team/` beyond this brief until it is "
                  "written down.")
 INSPECT = ("Raw material you may read yourself: `os-optics-kit node log --all`, `os-optics-kit node show NODE` (a node's "

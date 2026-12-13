@@ -164,6 +164,8 @@ class RouteTaskBriefTests(TeamCase):
         status = api.status(workspace=self.ws)
         self.assertEqual(status["observations"]["routes"]["stopped"], ["galilean"])
         self.assertTrue(any("not proofs of infeasibility" in n for n in status["notes"]))
+        self.assertEqual(status["observations"]["requirements_in_force"],
+                         {"requirement": 1, "user-change": 0, "constraint": 0, "criterion": 0})
 
     def test_commander_brief_carries_mandate_and_handoff(self):
         self.init()
@@ -328,6 +330,9 @@ class SkillTests(TeamCase):
                      workspace=self.ws)
         self.refused("ARGUMENTS_INVALID", api.skill_new, "tip", scope="task", description="Use when: f/2",
                      method="y", workspace=self.ws)
+        for device in ("com0", "lpt0", "con"):
+            self.refused("ARGUMENTS_INVALID", api.skill_new, device, scope="task", description="Use when slow",
+                         method="y", workspace=self.ws)
         for bad in ("yes", "2026-12-13", "a\tb", "x # y", "~"):
             self.refused("ARGUMENTS_INVALID", api.skill_new, "tip", scope="task", description=bad, method="y",
                          workspace=self.ws)

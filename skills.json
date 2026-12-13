@@ -492,8 +492,8 @@
       "requires": "none",
       "path": "tools/team.md",
       "pages": [],
-      "tokens": 900,
-      "sha256": "7ea64ca3ebfd07613acbe14e4cf7d3e0cd12f264ef7bae069b8d03cb9ae03a58"
+      "tokens": 899,
+      "sha256": "646f8d72094411f7919792ca2885b2828e9f24c87687d535c70db46d512def49"
     },
     {
       "name": "tolerance",
@@ -782,8 +782,8 @@
     },
     {
       "path": "tools/team.md",
-      "sha256": "7ea64ca3ebfd07613acbe14e4cf7d3e0cd12f264ef7bae069b8d03cb9ae03a58",
-      "tokens": 900
+      "sha256": "646f8d72094411f7919792ca2885b2828e9f24c87687d535c70db46d512def49",
+      "tokens": 899
     },
     {
       "path": "tools/tolerance.md",
