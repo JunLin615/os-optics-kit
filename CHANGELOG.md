@@ -20,6 +20,11 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- Embedded Viewer bridge: it sends one `/api/embed/config` request at a time. The once-a-second instance poll and the
+  messages to the parent share the request in flight instead of adding a new one every second while a slow server
+  (a busy machine) has not answered, and a request that has not answered in 10 s fails and ends the authentication
+  until the parent's next challenge. A message to the parent is still sent only after a config request started
+  after it was queued names the authenticated instance; the startup load shares the same request and timeout.
 - Embedded Viewer (`view --live --embed`): pages and redirects now send `Cross-Origin-Resource-Policy: cross-origin`
   (JSON routes and assets keep `same-origin`). The workbench checks that the Viewer is alive with a credential-less
   `no-cors` fetch of its URL from the workbench origin, which `same-origin` made Chromium refuse, so the real Viewer

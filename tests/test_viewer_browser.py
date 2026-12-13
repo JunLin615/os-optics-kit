@@ -3435,6 +3435,67 @@ def test_embedded_viewer_refuses_an_opaque_null_parent():
             browser.close()
 
 
+# In the frame: hold /api/embed/config requests for `delay` ms (forever when null), honouring an abort signal, and
+# count how many are in flight at once.
+_SLOW_CONFIG_JS = """delay => {
+  const real = window.fetch.bind(window);
+  window.__cfg = {inflight: 0, max: 0, total: 0, aborted: 0};
+  window.fetch = (url, opts) => {
+    if (String(url).indexOf('/api/embed/config') < 0) return real(url, opts);
+    const c = window.__cfg; c.inflight++; c.total++; c.max = Math.max(c.max, c.inflight);
+    return new Promise((resolve, reject) => {
+      const done = () => { c.inflight--; };
+      const sig = opts && opts.signal;
+      if (sig) sig.addEventListener('abort', () => { done(); c.aborted++; reject(new DOMException('aborted', 'AbortError')); });
+      if (delay !== null) setTimeout(() => { real(url, opts).then(r => { done(); resolve(r); }, e => { done(); reject(e); }); }, delay);
+    });
+  };
+}"""
+
+
+def test_embedded_viewer_sends_one_config_request_at_a_time_to_a_slow_server():
+    """A slow Viewer server (a busy machine) is not sent a new /api/embed/config request every second on top of the
+    ones it has not answered: the instance poll and the messages share the one in flight, a slow answer keeps the
+    authentication, and a request that never answers fails after CONFIG_TIMEOUT_MS and ends it (the parent's next
+    challenge restores it)."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    viewer_port = _free_port()
+    viewer_origin = f"http://127.0.0.1:{viewer_port}"
+    with _workbench_pages(viewer_origin + "/", lambda port: f"http://127.0.0.1:{port}/sibling.html") as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            with _embedded_viewer(_LOOPBACK_PARENTS, port=viewer_port) as (_server, descriptor):
+                page, errors = _open_workbench(browser, "http://127.0.0.1", port)
+                frame = _viewer_frame(page, viewer_origin)
+                assert frame is not None
+                frame.wait_for_function("() => window.__osOpticsEmbed && window.__osOpticsEmbed.instanceId()",
+                                        timeout=10000)
+                page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), descriptor["instance_id"]))
+                frame.wait_for_function("() => window.__osOpticsEmbed.authenticated()", timeout=10000)
+
+                # slow (3 s) answers: polls and messages wait for the one request instead of piling up
+                frame.evaluate(_SLOW_CONFIG_JS, 3000)
+                for i in range(6):
+                    frame.evaluate("i => window.dispatchEvent(new CustomEvent('os-optics:selection-changed', "
+                                   "{detail: {node_id: String(i).repeat(64)}}))", i)
+                    page.wait_for_timeout(1000)
+                stats = frame.evaluate("() => window.__cfg")
+                assert stats["total"] >= 2 and stats["max"] == 1, stats
+                assert frame.evaluate("() => window.__osOpticsEmbed.authenticated()") is True
+
+                # no answer at all: the request fails after its timeout and the authentication ends
+                frame.evaluate(_SLOW_CONFIG_JS, None)
+                frame.wait_for_function("() => !window.__osOpticsEmbed.authenticated()", timeout=20000)
+                stats = frame.evaluate("() => window.__cfg")
+                assert stats["aborted"] >= 1 and stats["max"] == 1, stats
+                assert not errors, errors
+        finally:
+            browser.close()
+
+
 def test_embedded_viewer_drops_its_authentication_when_restarted_on_the_same_port():
     """#143: a viewer restarted on the same port is a new instance: the open page stops speaking for the old one at
     once (every message to the parent re-checks the instance first), answers no challenge for the old instance, and
