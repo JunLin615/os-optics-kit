@@ -10,6 +10,7 @@ skills keep provenance, never overwrite and never shadow the public skill. Every
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -173,8 +174,10 @@ class RouteTaskBriefTests(TeamCase):
         for secret in ("SECRET-CRITERION", "SECRET-VIEW"):
             self.assertNotIn(secret, text)
         self.assertIn("criterion", staff["withheld"])
-        out = api.brief("lead", out="rel/lead.md", workspace=self.ws)
-        self.assertTrue(Path(out["path"]).is_absolute() or (self.ws / out["path"]).is_file())
+        with contextlib.chdir(self.ws):
+            out = api.brief("lead", out="rel/lead.md", workspace=self.ws)
+        self.assertEqual(out["path"], "rel/lead.md")
+        self.assertTrue((self.ws / "rel" / "lead.md").is_file())
 
     def test_lead_and_secretary_briefs_show_the_team_state(self):
         self.init()
