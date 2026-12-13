@@ -196,6 +196,7 @@ Each case holds `project.json` (the Project with its targets), `CASE.md` (for ag
 | `tools/sweep.md` | `os-optics-kit sweep` | Run a parameter grid sweep, every sample saved and counted |
 | `tools/compare.md` | `os-optics-kit compare` | Compare saved runs or sweep samples by target and plane ID, with freshness |
 | `tools/node.md` | `os-optics-kit node` | Record design milestones in a workspace design tree (`.os-optics/`): commit a Project with the metrics and evidence of its run on a branch, then list, compare and check out nodes from any process, with JSON Schemas and a shared fixture. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/design-tree.md) |
+| `tools/team.md` | `os-optics-kit team` | Run a long design as a team on any agent host: the user's requirement kept verbatim, a ledger that separates requirements, criteria, facts and views, routes, delegated tasks, kit-written briefs for fresh helpers, two-stage independent reviews and private skills. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/design-team.md) |
 | `tools/plot.md` | `os-optics-kit plot` | Draw sweep curves, heatmaps, power distributions, bar charts and histograms |
 | `tools/report.md` | `os-optics-kit report` | Assemble a Markdown and JSON report with counts, diagnostics and artifact hashes |
 | `tools/render.md` | `os-optics-kit render` | Render presentation-grade 3D figures of a run at chosen camera angles, with element framing and a manifest (needs Chrome or Chromium) |

@@ -12,12 +12,12 @@ tracer. Not for non-optical work or a formula with no design to run.
 
 ## Start here
 
-1. Check the install: `os-optics doctor`, `os-optics capabilities`, `os-optics-kit --help`.
+1. Check: `os-optics doctor`, `os-optics capabilities`, `os-optics-kit --help`.
 2. Fix units (nm, W, mm), object IDs and the user's target bounds; record every assumption.
 3. Start from a kit case, an os-optics-lens starting point, an imported prescription or
    `os-optics project example`.
 4. Loop: `os-optics project check P.json`, `project run P.json --out-dir RUN`, `os-optics-kit summary RUN`,
-   edit by ID, rerun or study; commit milestones (`workflows/design-tree.md`).
+   edit by ID, rerun or study; commit milestones.
 5. Keep output small: `guides/context-budget.md`.
 
 ## Route by task
@@ -33,6 +33,7 @@ tracer. Not for non-optical work or a formula with no design to run.
 | Sweep, sensitivity, tolerance (扫描、灵敏度、公差) | `tools/sweep.md`, `tools/sensitivity.md`, `tools/tolerance.md` |
 | Optimize, zoom, batch studies (优化、变焦) | `tools/optimize.md`, `tools/zoom.md`, `tools/study.md` |
 | Design history, branches, roll back (设计树) | `workflows/design-tree.md`, `tools/node.md` |
+| Long design: team, review, learn (长任务、团队) | `workflows/design-team.md` |
 | MTF, field, distortion, fans, image, SFR (像质、畸变) | `tools/mtf.md`, `tools/field.md`, `tools/field-points.md`, `tools/fans.md`, `tools/image.md`, `tools/sfr.md` |
 | Catalog parts (选型、目录) | `tools/candidates.md` |
 | Plots, report, slides (作图、报告、演示) | `tools/plot.md`, `tools/report.md`, `tools/render.md`, `tools/present.md` |
@@ -40,8 +41,8 @@ tracer. Not for non-optical work or a formula with no design to run.
 | SLM, LCOS, DMD (空间光调制器) | `tools/modulator.md`; LC cell physics: `tools/modulator/lcos-dmd.md` |
 | Contribute a case or tool (贡献) | `contrib/contrib-case.md`, `contrib/contrib-tool.md` |
 
-All commands: `commands.md`. Read a page before its command. Paths are relative to this folder, else
-`os-optics-kit skills show NAME [PAGE]` or `skills show commands.md`.
+All commands: `commands.md`; read a page before its command. Paths are relative to this folder, else
+`os-optics-kit skills show NAME [PAGE]`.
 
 ## Report honestly
 
@@ -49,5 +50,5 @@ All commands: `commands.md`. Read a page before its command. Paths are relative 
   without targets assesses none.
 - Quote values with `value_basis` and model-scope issues. `INDETERMINATE`, `UNKNOWN`, `OUT_OF_MODEL` and
   `PARTIAL` are not passes.
-- After an edit, earlier runs are `HISTORICAL` (`compare ... --project P.json`): rerun before citing.
+- After an edit, earlier runs are `HISTORICAL` (`tools/compare.md`): rerun before citing.
 - Name the engine version, catalog release and starting-point record behind a result.

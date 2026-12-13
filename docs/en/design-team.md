@@ -1,0 +1,84 @@
+# Design team
+
+`os-optics-kit team` lets any agent run a long optical design the way a small engineering team would: a resident
+lead that owns the user's goal and the strategy, temporary staff that give independent judgement, tactical
+commanders that carry out a mandate, and secretaries that keep the records in order. The kit supplies the shared
+record, the role cards and the briefs; the agent host supplies the helpers. It works on its own with any agent that
+can run shell commands, and OS Optics Agent adds matching helper presets.
+
+Short tasks need none of this: run the design and record milestones in the [design tree](design-tree.md).
+
+## The record
+
+Everything lives in `.os-optics/team/` beside the design tree, as an append-only journal:
+
+| Part | What it keeps |
+| --- | --- |
+| Requirement | The user's original request, verbatim (`team init --brief FILE`), never rewritten |
+| Ledger | User changes and external constraints (with their source), the team's assumptions, criteria and strategies (revisable, each version kept), facts (with evidence), views (interpretations) and methods (with conditions, evidence strength and counterexamples). Metric entries say whether they are the final goal, a proxy or a diagnostic. |
+| Routes | Each technical route, its design intent and status (active, paused, stopped). Stopping a route records a decision to stop investing, not a proof that it cannot work. |
+| Tasks | Delegated work: the mandate, its revisions, handoff notes between instances and the result. A task outlives the helpers that work on it. |
+| Reviews | Two-stage independent reviews: `reviews/R1/brief-initial.md`, `initial.md`, `brief-history.md`, `final.md`. |
+| Skills | Task-scope private skills; project and user scopes live elsewhere (below). |
+
+## Roles
+
+`os-optics-kit team role list` and `team role show ROLE` print the cards.
+
+- **Lead**: owns the root goal, chooses routes and how much effort each gets, keeps exploring new starting points
+  while the goal is unmet, delegates by mandate, reads raw results when it chooses, commissions reviews and decides.
+- **Optical staff**: an independent review of the routes, the design tree and the physics; proposes new structures
+  and experiments, never implements. Optional methods (per-surface diagnosis, fair evaluation of new structures,
+  structure mutation, grafting, parameter-space mapping, a diverse archive) are a menu, not a checklist.
+- **Mission staff**: an independent check that the team still solves the user's real problem. It judges first from
+  the user's words and raw results only, then compares with the team's criteria history and effort allocation.
+- **Tactical commander**: carries out one mandate autonomously with the kit's tools and leaves handoff notes.
+- **Secretary**: organises records, handoffs and helper succession within the lead's authority; decides no strategy.
+
+## Briefs
+
+`team brief ROLE [--task NAME]` and `team review start optical|mission` write the starting prompt for a fresh
+helper from the record and return one line, `prompt`, to give it. The lead never retells its own conclusions to a
+reviewer. A review's first-stage brief withholds the team's criteria, views and rankings (the `withheld` field says
+which), and `team review history ID` is refused until the first judgement is submitted.
+
+## A session
+
+```sh
+os-optics-kit team init --brief request.md
+os-optics-kit team ledger add criterion "RMS wavefront error at 633 nm" --layer final
+os-optics-kit team route open galilean --intent "negative first group, shortest length"
+os-optics-kit team task open gal-opt --mandate "drive galilean to the WFE goal; stop if it plateaus"
+os-optics-kit team brief tactical-commander --task gal-opt      # give the returned prompt to a fresh helper
+os-optics-kit team review start optical --focus "is galilean worth more effort?"
+os-optics-kit team status                                       # observations, no thresholds
+```
+
+## On different hosts
+
+| Host capability | Use |
+| --- | --- |
+| Helpers with a fresh context | Give each helper only the `prompt`. Best for reviews. |
+| Helpers that inherit the conversation | Start reviews in a new session if possible; otherwise note that the review is not fully independent. |
+| No helpers | Start a new session with the `prompt`, or play the role yourself and mark the review not independent. |
+| Tool restrictions per helper | Staff: read-only tools; commanders: what the mandate needs; secretaries: may start helpers. |
+
+OS Optics Agent ships an OS Optics lead preset and helper presets for the roles (`os-optics-staff`,
+`os-optics-commander`, `os-optics-secretary`), so there the briefs go to helpers that already have the right tools.
+The kit cannot enforce isolation by itself.
+
+## Private skills
+
+What the team learns belongs to the user. `team ledger add method` records a lesson with its conditions, evidence
+strength and counterexamples; `team skill new NAME --scope task|project|user` turns lessons into a skill with
+provenance, and `team skill promote` widens its scope:
+
+- task: `.os-optics/team/skills/`;
+- project: `.os-optics/skills/` (OS Optics Agent reads it; copy or link it for other hosts);
+- user: `$OS_OPTICS_USER_SKILLS`, default `~/.os-optics/skills` (point it at your host's user skills folder).
+
+Kit upgrades never touch private skills and nothing publishes them; contributing one publicly is the user's choice
+(`contrib`).
+
+Reference pages: `os-optics-kit skills show team`, `skills show design-team`, `skills show optical-review`,
+`skills show mission-review`, `skills show knowledge`.

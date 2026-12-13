@@ -13,8 +13,8 @@
     "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 899,
-    "sha256": "c66e4c08396a098bb57e4e45eb31f532b46caebbe5426f9367738de4bf4b87e9"
+    "tokens": 897,
+    "sha256": "6b760655abca654568a925f5dacdd36a820036119fbd73a303ec35765872cc21"
   },
   "references": [
     {
@@ -90,6 +90,20 @@
       "pages": [],
       "tokens": 871,
       "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb"
+    },
+    {
+      "name": "design-team",
+      "kind": "workflow",
+      "description": "Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, endless exploration and private learning, on any agent host.",
+      "version": "0.1.0",
+      "command": "os-optics-kit team",
+      "requires": "none",
+      "path": "workflows/design-team.md",
+      "pages": [
+        "workflows/design-team/hosts.md"
+      ],
+      "tokens": 897,
+      "sha256": "c0abb2b0537c903a237cf639ac720881540193ca35d1110ec351cf52095898b2"
     },
     {
       "name": "design-tree",
@@ -210,6 +224,18 @@
       "sha256": "f60c6c885fd7db151719f258b3614a1564b56758699b6fa5b4852f6987d5f833"
     },
     {
+      "name": "knowledge",
+      "kind": "guide",
+      "description": "Learn from design work without fooling yourself: separate a good prescription from a good method, record methods with conditions, evidence strength and counterexamples, and keep them as the user's private skills at task, project or user scope, never published automatically.",
+      "version": "0.1.0",
+      "command": "os-optics-kit team skill",
+      "requires": "none",
+      "path": "guides/knowledge.md",
+      "pages": [],
+      "tokens": 724,
+      "sha256": "a78935577138943f8146278dffbce2081632dfb2025b39b73d1af07ab522d220"
+    },
+    {
       "name": "lens-starting-point",
       "kind": "workflow",
       "description": "Turn a lens brief into an os-optics-lens query with units, hard constraints, targets and preferences; compare and inspect candidates; retrieve a native Project, check it with os-optics and hand an editable copy with its source record to the kit; or study a reference layout.",
@@ -251,6 +277,18 @@
       "sha256": "6c66e2edd54bbc815033e42b1faebfa401880b9f96f299f79517c68b57ffff0e"
     },
     {
+      "name": "mission-review",
+      "kind": "workflow",
+      "description": "An independent mission review: does the design work still serve the user's root goal? Staff judge first from the user's own words and the raw results only, then compare with the team's criteria history, resource allocation and opportunity cost, and recommend; the lead decides.",
+      "version": "0.1.0",
+      "command": "os-optics-kit team review",
+      "requires": "none",
+      "path": "workflows/mission-review.md",
+      "pages": [],
+      "tokens": 756,
+      "sha256": "cc3cab0677b63349a478bc94715fafb7295a54f227f53f8fd9e6a2556a99a70f"
+    },
+    {
       "name": "modulator",
       "kind": "tool",
       "description": "Generic LCOS phase and DMD profiles as os-optics ModulatorModelV1 JSON, generated drive patterns (blaze, gratings, vortex, lens, checkerboard) quantized to levels as .npy with SHA-256, placing a device into a Project with its pattern bound, and a summary of the engine's modulator field analysis.",
@@ -288,6 +326,20 @@
       "pages": [],
       "tokens": 874,
       "sha256": "ea1fe9bb2a9d2af162fa5dd76c1203aa4b70b314eed5df3a21cfd8162fbf55e6"
+    },
+    {
+      "name": "optical-review",
+      "kind": "workflow",
+      "description": "An independent optical review by temporary staff: the routes, the design tree and the physics behind them judged from a fresh context, in two stages, with optional diagnosis, fair-evaluation and exploration methods and experiments proposed rather than run.",
+      "version": "0.1.0",
+      "command": "os-optics-kit team review",
+      "requires": "none",
+      "path": "workflows/optical-review.md",
+      "pages": [
+        "workflows/optical-review/methods.md"
+      ],
+      "tokens": 711,
+      "sha256": "d11b4a3b10629569231e5de73b6937dca98b573284ae416a4362aaf13c2d8b0f"
     },
     {
       "name": "optimize",
@@ -432,6 +484,18 @@
       "sha256": "76c5659ab37f28a1b22231d56844dc668df880a4bf8e1451c124eb801c386d67"
     },
     {
+      "name": "team",
+      "kind": "tool",
+      "description": "The design team record in .os-optics/team/: the user's requirement verbatim, a ledger that keeps user requirements, team criteria, facts, views and methods apart, routes, delegated tasks with handoffs, kit-written role briefs, two-stage independent reviews and private skills.",
+      "version": "0.1.0",
+      "command": "os-optics-kit team",
+      "requires": "none",
+      "path": "tools/team.md",
+      "pages": [],
+      "tokens": 899,
+      "sha256": "646f8d72094411f7919792ca2885b2828e9f24c87687d535c70db46d512def49"
+    },
+    {
       "name": "tolerance",
       "kind": "tool",
       "description": "Seeded tolerance study - draw independent offsets from declared uniform or truncated-normal distributions, save the sample set before any run, run and count every sample, and report target distributions, optionally after solving compensators. Use it to estimate how often a design meets its targets.",
@@ -473,13 +537,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "c66e4c08396a098bb57e4e45eb31f532b46caebbe5426f9367738de4bf4b87e9",
-      "tokens": 899
+      "sha256": "6b760655abca654568a925f5dacdd36a820036119fbd73a303ec35765872cc21",
+      "tokens": 897
     },
     {
       "path": "commands.md",
-      "sha256": "d29bd4f933d34ad4f26574ea45f7141c7b1c073b5320b413d28d17a253651c92",
-      "tokens": 899
+      "sha256": "248b755093e78b65fc8f3e45c5c5f21bed015fd843b78cba6a318863c3faff30",
+      "tokens": 898
     },
     {
       "path": "contrib/contrib-case.md",
@@ -500,6 +564,11 @@
       "path": "guides/context-budget.md",
       "sha256": "223e881f72894c616ecd8e6c9b52d1d54c40ae17708761141c86c1e0ec953391",
       "tokens": 641
+    },
+    {
+      "path": "guides/knowledge.md",
+      "sha256": "a78935577138943f8146278dffbce2081632dfb2025b39b73d1af07ab522d220",
+      "tokens": 724
     },
     {
       "path": "tools/cad.md",
@@ -712,6 +781,11 @@
       "tokens": 800
     },
     {
+      "path": "tools/team.md",
+      "sha256": "646f8d72094411f7919792ca2885b2828e9f24c87687d535c70db46d512def49",
+      "tokens": 899
+    },
+    {
       "path": "tools/tolerance.md",
       "sha256": "f5b27060f880d847dc5d824f62176d1065c48e4b5b5be1e0be44847234941dd2",
       "tokens": 899
@@ -730,6 +804,16 @@
       "path": "tools/zoom.md",
       "sha256": "7604c7e4d2aac80a5d5d97016b91a3dcc227e84763a2f73182af7d27c62b8647",
       "tokens": 898
+    },
+    {
+      "path": "workflows/design-team.md",
+      "sha256": "c0abb2b0537c903a237cf639ac720881540193ca35d1110ec351cf52095898b2",
+      "tokens": 897
+    },
+    {
+      "path": "workflows/design-team/hosts.md",
+      "sha256": "c4ca130511fbc84ab0f545e1093cd94eecd1b6be492e2a193160e4b58726b45c",
+      "tokens": 568
     },
     {
       "path": "workflows/design-tree.md",
@@ -760,6 +844,21 @@
       "path": "workflows/lens-starting-point/start-design.md",
       "sha256": "398cacea84f061be98935831423e706f69920a198eceee116d5cf62d8aea4c92",
       "tokens": 810
+    },
+    {
+      "path": "workflows/mission-review.md",
+      "sha256": "cc3cab0677b63349a478bc94715fafb7295a54f227f53f8fd9e6a2556a99a70f",
+      "tokens": 756
+    },
+    {
+      "path": "workflows/optical-review.md",
+      "sha256": "d11b4a3b10629569231e5de73b6937dca98b573284ae416a4362aaf13c2d8b0f",
+      "tokens": 711
+    },
+    {
+      "path": "workflows/optical-review/methods.md",
+      "sha256": "e66860d6f6105ccb21895f267705f5bbae3bda9061f28ed01f698eb55ef0346a",
+      "tokens": 510
     },
     {
       "path": "workflows/run-case.md",

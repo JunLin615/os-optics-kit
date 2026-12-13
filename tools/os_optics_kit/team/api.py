@@ -1,0 +1,919 @@
+"""Team operations on the journal (``store.py``): the mission ledger, routes, tasks, reviews, briefs and status.
+
+Every function takes ``workspace`` (``store.find_workspace``) and returns a JSON-safe dict with ``status``; a refused
+request raises ``workflow_common.WorkflowError`` with a stable code. Engine-free: the design tree is read through its
+store only (branch heads and node metrics), never re-evaluated.
+"""
+
+from __future__ import annotations
+
+from importlib import resources
+import os
+from pathlib import Path
+import re
+from typing import Any, Iterable
+
+from .. import _frontmatter as fm
+from .. import workflow_common as wc
+from .store import TeamStore
+
+# ------------------------------------------------------------------------------------------------- vocabulary
+
+#: kinds the user owns: their own words, never rewritten by the team; a source (where the user said it) is required
+USER_KINDS = ("requirement", "user-change", "constraint")
+#: the team's own working assumptions, evaluation criteria and solution strategies
+INTERNAL_KINDS = ("assumption", "criterion", "strategy")
+#: what the team learned: facts need evidence, views are interpretations, methods are reusable lessons
+KNOWLEDGE_KINDS = ("fact", "view", "method")
+KINDS = USER_KINDS + INTERNAL_KINDS + KNOWLEDGE_KINDS
+LAYERS = ("final", "proxy", "diagnostic")
+ORIGINS = ("user", "external", "internal")
+EVIDENCE_STRENGTHS = ("anecdotal", "observed", "paired", "controlled")
+ROUTE_STATUSES = ("active", "paused", "stopped")
+REVIEW_KINDS = ("optical", "mission")
+REVIEW_ROLE = {"optical": "optical-staff", "mission": "mission-staff"}
+ROLES = ("lead", "optical-staff", "mission-staff", "tactical-commander", "secretary")
+MAX_TEXT = 4000
+_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
+_SAFE_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def _text(value: Any, what: str, *, limit: int = MAX_TEXT) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"{what} is empty")
+    value = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if len(value) > limit:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"{what} is {len(value)} characters; at most {limit} (put a "
+                               "longer text in a file and pass --file)", limit=limit)
+    return value
+
+
+def _name(value: Any, what: str) -> str:
+    if not isinstance(value, str) or not _NAME.fullmatch(value) or value.endswith((".", "-")):
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"{what} {value!r}: lowercase letters, digits, '.', '_' and '-', "
+                               "starting with a letter or digit, at most 63 characters")
+    return value
+
+
+def _choice(value: Any, choices: Iterable[str], what: str) -> str:
+    choices = tuple(choices)
+    if value not in choices:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"{what} {value!r}: one of {', '.join(choices)}",
+                               choices=list(choices))
+    return value
+
+
+# ------------------------------------------------------------------------------------------------- state
+
+def fold(events: list[dict]) -> dict:
+    """The current state of a journal: requirement, ledger (with supersession), routes, tasks and reviews.
+
+    A journal whose ``seq`` has a gap or whose event lacks a field it needs (a hand edit) is refused as
+    ``TEAM_JOURNAL_CORRUPT`` rather than folded into a wrong state."""
+    where = [0]
+    try:
+        for number, event in enumerate(events, start=1):
+            where[0] = number
+            if event["seq"] != number:
+                raise KeyError("seq")
+        return _fold(events, where)
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError) as error:
+        raise wc.WorkflowError("TEAM_JOURNAL_CORRUPT", f"the team journal cannot be read at event {where[0]} "
+                               f"({type(error).__name__}: {error}); restore it from a copy or fix it by hand",
+                               seq=where[0]) from None
+
+
+# Fields each journal event needs, by (type, action); a hand edit that drops one is refused, not folded.
+_NEEDS: dict[tuple[str, str | None], tuple[str, ...]] = {
+    ("ledger", None): ("id", "kind", "text", "origin"),
+    ("route", "open"): ("name",), ("route", "status"): ("name", "status"), ("route", "note"): ("name", "text"),
+    ("task", "open"): ("name", "mandate"), ("task", "mandate"): ("name", "mandate"),
+    ("task", "handoff"): ("name", "note"), ("task", "instance"): ("name", "label", "phase"),
+    ("task", "close"): ("name",),
+    ("review", "start"): ("id", "kind", "dir"), ("review", "submit"): ("id", "stage", "file"),
+}
+
+
+def _check_fields(event: dict) -> None:
+    kind = event.get("type")
+    if kind not in ("ledger", "route", "task", "review"):
+        return
+    key = (kind, None if kind == "ledger" else event.get("action"))
+    if key not in _NEEDS:
+        raise ValueError(f"unknown {kind} action {event.get('action')!r}")
+    for field in _NEEDS[key]:
+        value = event.get(field)
+        if field == "note":
+            if not isinstance(value, dict) or not isinstance(value.get("path"), str):
+                raise KeyError(field)
+        elif not isinstance(value, str) or not value:
+            raise KeyError(field)
+
+
+def _fold(events: list[dict], where: list[int]) -> dict:
+    state: dict = {"requirement": None, "ledger": {}, "order": [], "routes": {}, "tasks": {}, "reviews": {},
+                   "last_seq": 0}
+    for event in events:
+        where[0] = event["seq"]
+        _check_fields(event)
+        state["last_seq"] = event["seq"]
+        kind = event.get("type")
+        if kind == "ledger":
+            entry = {k: event[k] for k in event if k not in ("schema", "schema_version", "type")}
+            entry["superseded_by"] = None
+            state["ledger"][entry["id"]] = entry
+            state["order"].append(entry["id"])
+            if entry.get("kind") == "requirement":
+                state["requirement"] = entry
+            old = entry.get("supersedes")
+            if old in state["ledger"]:
+                state["ledger"][old]["superseded_by"] = entry["id"]
+        elif kind == "route":
+            name = event["name"]
+            if event["action"] == "open":
+                state["routes"][name] = {"name": name, "branch": event.get("branch"), "intent": event.get("intent"),
+                                         "status": "active", "opened_seq": event["seq"], "opened_t": event["t"],
+                                         "tree_seq": event.get("tree_seq", 0),
+                                         "history": []}
+            route = state["routes"].get(name)
+            if route is not None:
+                if event["action"] == "status":
+                    route["status"] = event["status"]
+                route["history"].append({k: event.get(k) for k in ("seq", "t", "action", "status", "reason", "text",
+                                                                    "spent", "by") if event.get(k) is not None})
+        elif kind == "task":
+            name = event["name"]
+            if event["action"] == "open":
+                state["tasks"][name] = {"name": name, "role": event.get("role"), "status": "open",
+                                        "mandates": [], "handoffs": [], "instances": [], "result": None,
+                                        "opened_seq": event["seq"]}
+            task = state["tasks"].get(name)
+            if task is None:
+                continue
+            if event["action"] in ("open", "mandate"):
+                task["mandates"].append({"seq": event["seq"], "text": event["mandate"], "by": event.get("by")})
+            elif event["action"] == "handoff":
+                task["handoffs"].append({"seq": event["seq"], "note": event["note"], "instance": event.get("instance")})
+            elif event["action"] == "instance":
+                task["instances"].append({"seq": event["seq"], "label": event["label"], "phase": event["phase"],
+                                          "reason": event.get("reason")})
+            elif event["action"] == "close":
+                task["status"] = "closed"
+                task["result"] = event.get("result")
+        elif kind == "review":
+            rid = event["id"]
+            if event["action"] == "start":
+                state["reviews"][rid] = {"id": rid, "kind": event["kind"], "focus": event.get("focus"),
+                                         "dir": event["dir"], "tree_seq": event.get("tree_seq", 0),
+                                         "started_seq": event["seq"], "started_t": event["t"], "initial": None,
+                                         "final": None}
+            review = state["reviews"].get(rid)
+            if review is not None and event["action"] == "submit":
+                review[event["stage"]] = {"seq": event["seq"], "file": event["file"]}
+    return state
+
+
+def _current(state: dict, kinds: Iterable[str]) -> list[dict]:
+    kinds = tuple(kinds)
+    return [state["ledger"][i] for i in state["order"]
+            if state["ledger"][i]["kind"] in kinds and state["ledger"][i]["superseded_by"] is None]
+
+
+def _store(workspace, *, require: bool = True) -> TeamStore:
+    store = TeamStore(workspace)
+    if require:
+        store.require()
+    return store
+
+
+def _read_text(text: str | None, file: str | Path | None, what: str, *, limit: int = MAX_TEXT) -> str:
+    if (text is None) == (file is None):
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"give the {what} as text or with --file, not both or neither")
+    if file is not None:
+        path = Path(file)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            raise wc.WorkflowError("INPUT_MISSING", f"{path.as_posix()} does not exist", path=path.as_posix()) from None
+        except UnicodeDecodeError:
+            raise wc.WorkflowError("ARGUMENTS_INVALID", f"{path.as_posix()} is not UTF-8 text",
+                                   path=path.as_posix()) from None
+    return _text(text, what, limit=limit)
+
+
+# ------------------------------------------------------------------------------------------------- tree (read-only)
+
+def _tree(workspace: Path) -> dict:
+    """``{branches: {name: {node_id, message, metrics}}, commits, seq}`` of the workspace's design tree, read through
+    its store without verification; empty when there is no tree."""
+    out: dict = {"branches": {}, "commits": 0, "seq": 0}
+    try:
+        from ..tree import store as tree_store
+        store = tree_store.TreeStore(workspace)
+        if not store.version_path.is_file():
+            return out
+        events = store.read_events(0)
+    except (wc.WorkflowError, OSError, ValueError):
+        return out
+    out["seq"] = max((e.get("seq", 0) for e in events), default=0)
+    out["commit_seqs"] = [e["seq"] for e in events if e.get("type") == "commit"]
+    out["commits"] = len(out["commit_seqs"])
+    for branch, node_id in store.branches().items():
+        info: dict = {"node_id": node_id}
+        try:
+            identity = store.read_node(node_id)["identity"]
+            info["message"] = identity.get("edit", {}).get("message")
+            items = (identity.get("metrics") or {}).get("items") or []
+            info["metrics"] = [{k: m.get(k) for k in ("id", "metric", "value", "unit", "status", "value_kind") if k in m}
+                               for m in items[:12]]
+        except (wc.WorkflowError, OSError, ValueError, KeyError, TypeError):
+            info["unreadable"] = True
+        out["branches"][branch] = info
+    return out
+
+
+# ------------------------------------------------------------------------------------------------- init and ledger
+
+def init(*, brief: str | Path | None = None, text: str | None = None, source: str = "user's original request",
+         workspace=None) -> dict:
+    """Record the user's original request, verbatim, as the project's requirement (once)."""
+    body = _read_text(text, brief, "requirement", limit=200_000)
+    store = _store(workspace, require=False)
+    with store.locked():
+        state = fold(store.events())
+        if state["requirement"] is not None:
+            raise wc.WorkflowError(
+                "REQUIREMENT_EXISTS", "the original requirement is already recorded and never rewritten; record what "
+                "the user changed with 'team ledger add user-change TEXT --source WHERE'",
+                id=state["requirement"]["id"])
+        archived = store.archive(body + "\n")
+        record = store.append({"type": "ledger", "id": _next_id(state, "L"), "kind": "requirement",
+                               "text": body if len(body) <= 600 else body[:600] + " ...", "file": archived,
+                               "source": _text(source, "source", limit=300), "origin": "user"})
+    return {"status": "COMPLETED", "id": record["id"], "seq": record["seq"], "file": archived["path"],
+            "workspace": store.workspace.as_posix()}
+
+
+def _next_id(state: dict, prefix: str) -> str:
+    if prefix == "L":
+        return f"L{len(state['ledger']) + 1}"
+    if prefix == "R":
+        return f"R{len(state['reviews']) + 1}"
+    raise AssertionError(prefix)
+
+
+def ledger_add(kind: str, text: str | None = None, *, file: str | Path | None = None, source: str | None = None,
+               origin: str | None = None, layer: str | None = None, evidence: list[str] | None = None,
+               supersedes: str | None = None, by: str | None = None, conditions: str | None = None,
+               strength: str | None = None, counterexamples: list[str] | None = None, workspace=None) -> dict:
+    """Append one ledger entry (module docstring of ``team_tool`` lists the rules per kind)."""
+    _choice(kind, KINDS, "kind")
+    if kind == "requirement":
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "the original requirement is recorded once with 'team init'; "
+                               "use kind user-change for what the user changed")
+    body = _read_text(text, file, f"{kind} text")
+    entry: dict = {"type": "ledger", "kind": kind, "text": body}
+    if origin is None:
+        origin = "user" if kind in ("user-change",) else "external" if kind == "constraint" else "internal"
+    entry["origin"] = _choice(origin, ORIGINS, "origin")
+    if kind in USER_KINDS and origin == "internal":
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"a {kind} comes from the user or an external party, not the team")
+    if kind in INTERNAL_KINDS and origin != "internal":
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"a {kind} is the team's own and revisable; record what the user "
+                               "or an external party requires as user-change or constraint, with --source")
+    if origin in ("user", "external") and not source:
+        raise wc.WorkflowError("SOURCE_REQUIRED", f"a {kind} with origin {origin} needs --source (where the user or "
+                               "the external party stated it); the team's own choices are origin internal")
+    if source:
+        entry["source"] = _text(source, "source", limit=300)
+    if layer is not None:
+        entry["layer"] = _choice(layer, LAYERS, "layer")
+    evidence = [_text(e, "evidence", limit=300) for e in (evidence or [])]
+    if kind == "fact" and not evidence:
+        raise wc.WorkflowError("EVIDENCE_REQUIRED", "a fact needs --evidence (a node id, run folder or file); an "
+                               "interpretation without evidence is a view")
+    if evidence:
+        entry["evidence"] = evidence
+    if kind == "method":
+        if not conditions or not strength:
+            raise wc.WorkflowError("ARGUMENTS_INVALID", "a method needs --conditions (where it applies) and "
+                                   f"--strength ({', '.join(EVIDENCE_STRENGTHS)})")
+    if conditions is not None:
+        entry["conditions"] = _text(conditions, "conditions", limit=1000)
+    if strength is not None:
+        entry["strength"] = _choice(strength, EVIDENCE_STRENGTHS, "strength")
+    if counterexamples:
+        entry["counterexamples"] = [_text(c, "counterexample", limit=1000) for c in counterexamples]
+    if by is not None:
+        entry["by"] = _text(by, "author", limit=80)
+    store = _store(workspace)
+    with store.locked():
+        state = fold(store.events())
+        if supersedes is not None:
+            old = state["ledger"].get(supersedes)
+            if old is None:
+                raise wc.WorkflowError("ENTRY_NOT_FOUND", f"no ledger entry {supersedes}", id=supersedes)
+            if old["superseded_by"] is not None:
+                raise wc.WorkflowError("ENTRY_SUPERSEDED", f"{supersedes} was already superseded by "
+                                       f"{old['superseded_by']}; supersede the current entry", id=supersedes,
+                                       current=old["superseded_by"])
+            if old["kind"] == "requirement":
+                raise wc.WorkflowError("REQUIREMENT_IMMUTABLE", "the original requirement is never superseded; record "
+                                       "the user's change as kind user-change")
+            if old["kind"] in USER_KINDS and (kind not in USER_KINDS or entry["origin"] == "internal"):
+                raise wc.WorkflowError("USER_RECORD_PROTECTED", f"{supersedes} is the user's or an external party's "
+                                       f"({old['kind']}); only a {old['kind']} or user-change with its own --source "
+                                       "can replace it, never a team record", id=supersedes)
+            entry["supersedes"] = supersedes
+        entry["id"] = _next_id(state, "L")
+        record = store.append(entry)
+    return {"status": "COMPLETED", "id": record["id"], "kind": kind, "seq": record["seq"],
+            **({"supersedes": supersedes} if supersedes else {})}
+
+
+def ledger_list(kinds: list[str] | None = None, *, all: bool = False, workspace=None) -> dict:
+    """Current ledger entries (every entry with ``all``), oldest first, optionally of some kinds."""
+    for kind in kinds or ():
+        _choice(kind, KINDS, "kind")
+    store = _store(workspace)
+    state = fold(store.events())
+    rows = [state["ledger"][i] for i in state["order"]
+            if (all or state["ledger"][i]["superseded_by"] is None)
+            and (not kinds or state["ledger"][i]["kind"] in kinds)]
+    return {"status": "COMPLETED", "entries": [{k: v for k, v in row.items() if v is not None} for row in rows]}
+
+
+# ------------------------------------------------------------------------------------------------- routes
+
+def route_open(name: str, *, intent: str, branch: str | None = None, by: str | None = None, workspace=None) -> dict:
+    _name(name, "route")
+    branch = _name(branch, "branch") if branch is not None else name
+    store = _store(workspace)
+    with store.locked():
+        state = fold(store.events())
+        if name in state["routes"]:
+            raise wc.WorkflowError("ROUTE_EXISTS", f"route {name} exists ({state['routes'][name]['status']}); change "
+                                   "its status with 'team route set'", route=name)
+        record = store.append({"type": "route", "action": "open", "name": name, "branch": branch,
+                               "intent": _text(intent, "intent", limit=1000),
+                               "tree_seq": _tree(store.workspace)["seq"],
+                               **({"by": _text(by, "author", limit=80)} if by else {})})
+    return {"status": "COMPLETED", "route": name, "branch": branch, "seq": record["seq"]}
+
+
+def route_set(name: str, *, status: str, reason: str, by: str | None = None, workspace=None) -> dict:
+    _choice(status, ROUTE_STATUSES, "status")
+    store = _store(workspace)
+    with store.locked():
+        state = fold(store.events())
+        if name not in state["routes"]:
+            raise wc.WorkflowError("ROUTE_NOT_FOUND", f"no route {name}", route=name)
+        record = store.append({"type": "route", "action": "status", "name": name, "status": status,
+                               "reason": _text(reason, "reason", limit=1000),
+                               **({"by": _text(by, "author", limit=80)} if by else {})})
+    out = {"status": "COMPLETED", "route": name, "route_status": status, "seq": record["seq"]}
+    if status == "stopped":
+        out["note"] = "stopped records a decision to stop investing; it does not prove the route infeasible"
+    return out
+
+
+def route_note(name: str, text: str, *, spent: str | None = None, by: str | None = None, workspace=None) -> dict:
+    store = _store(workspace)
+    with store.locked():
+        state = fold(store.events())
+        if name not in state["routes"]:
+            raise wc.WorkflowError("ROUTE_NOT_FOUND", f"no route {name}", route=name)
+        record = store.append({"type": "route", "action": "note", "name": name, "text": _text(text, "note"),
+                               **({"spent": _text(spent, "spent", limit=300)} if spent else {}),
+                               **({"by": _text(by, "author", limit=80)} if by else {})})
+    return {"status": "COMPLETED", "route": name, "seq": record["seq"]}
+
+
+# ------------------------------------------------------------------------------------------------- tasks
+
+def task_open(name: str, *, mandate: str, role: str = "tactical-commander", by: str | None = None,
+              workspace=None) -> dict:
+    _name(name, "task")
+    _choice(role, ROLES[1:], "role")
+    store = _store(workspace)
+    with store.locked():
+        state = fold(store.events())
+        if name in state["tasks"]:
+            raise wc.WorkflowError("TASK_EXISTS", f"task {name} exists", task=name)
+        record = store.append({"type": "task", "action": "open", "name": name, "role": role,
+                               "mandate": _text(mandate, "mandate"), **({"by": by} if by else {})})
+    return {"status": "COMPLETED", "task": name, "role": role, "seq": record["seq"]}
+
+
+def _open_task(state: dict, name: str) -> dict:
+    task = state["tasks"].get(name)
+    if task is None:
+        raise wc.WorkflowError("TASK_NOT_FOUND", f"no task {name}", task=name)
+    if task["status"] == "closed":
+        raise wc.WorkflowError("TASK_CLOSED", f"task {name} is closed", task=name)
+    return task
+
+
+def task_mandate(name: str, mandate: str, *, by: str | None = None, workspace=None) -> dict:
+    store = _store(workspace)
+    with store.locked():
+        _open_task(fold(store.events()), name)
+        record = store.append({"type": "task", "action": "mandate", "name": name, "mandate": _text(mandate, "mandate"),
+                               **({"by": by} if by else {})})
+    return {"status": "COMPLETED", "task": name, "seq": record["seq"]}
+
+
+def task_handoff(name: str, file: str | Path, *, instance: str | None = None, workspace=None) -> dict:
+    body = _read_text(None, file, "handoff note", limit=60_000)
+    store = _store(workspace)
+    with store.locked():
+        _open_task(fold(store.events()), name)
+        archived = store.archive(body + "\n")
+        record = store.append({"type": "task", "action": "handoff", "name": name, "note": archived,
+                               **({"instance": _text(instance, "instance", limit=80)} if instance else {})})
+    return {"status": "COMPLETED", "task": name, "note": archived["path"], "seq": record["seq"]}
+
+
+def task_instance(name: str, label: str, *, phase: str, reason: str | None = None, workspace=None) -> dict:
+    _choice(phase, ("start", "end"), "phase")
+    store = _store(workspace)
+    with store.locked():
+        _open_task(fold(store.events()), name)
+        record = store.append({"type": "task", "action": "instance", "name": name,
+                               "label": _text(label, "instance label", limit=80), "phase": phase,
+                               **({"reason": _text(reason, "reason", limit=500)} if reason else {})})
+    return {"status": "COMPLETED", "task": name, "instance": label, "phase": phase, "seq": record["seq"]}
+
+
+def task_close(name: str, result: str, *, workspace=None) -> dict:
+    store = _store(workspace)
+    with store.locked():
+        _open_task(fold(store.events()), name)
+        record = store.append({"type": "task", "action": "close", "name": name, "result": _text(result, "result")})
+    return {"status": "COMPLETED", "task": name, "seq": record["seq"]}
+
+
+# ------------------------------------------------------------------------------------------------- roles
+
+def _roles_dir():
+    return resources.files(__package__).joinpath("roles")
+
+
+def role_card(name: str) -> tuple[dict, str]:
+    _choice(name, ROLES, "role")
+    text = _roles_dir().joinpath(f"{name}.md").read_text(encoding="utf-8")
+    fields, body = fm.split(text)
+    return fields, body.strip() + "\n"
+
+
+def role_list() -> dict:
+    rows = []
+    for name in ROLES:
+        fields, body = role_card(name)
+        rows.append({"name": name, "description": fields["description"], "tokens": fm.token_estimate(body)})
+    return {"status": "COMPLETED", "roles": rows}
+
+
+def role_show(name: str) -> dict:
+    fields, body = role_card(name)
+    return {"status": "COMPLETED", "name": name, "description": fields["description"], "card": body}
+
+
+# ------------------------------------------------------------------------------------------------- briefs
+
+#: what a role's starting brief leaves out, and why (shown to the caller so the omission is visible, not silent)
+WITHHELD = {
+    "mission-initial": {"criterion": "the team's evaluation criteria", "assumption": "internal assumptions",
+                        "strategy": "solution strategies", "view": "interpretations and attributions",
+                        "metrics": "branch metrics and rankings (inspect raw results yourself)",
+                        "routes": "route statuses and notes", "reviews": "earlier reviews",
+                        "commit-messages": "the team's commit messages (they carry its views)",
+                        "focus": "the lead's focus (shown at your second stage)"},
+    "optical-initial": {"criterion": "the team's evaluation criteria", "assumption": "internal assumptions",
+                        "view": "interpretations and attributions", "strategy": "solution strategies",
+                        "route-notes": "route notes and stop reasons", "reviews": "earlier reviews"},
+}
+
+
+def _bullets(rows: list[str]) -> str:
+    return "\n".join(f"- {row}" for row in rows) if rows else "- (none)"
+
+
+def _entry_line(entry: dict) -> str:
+    bits = [f"{entry['id']} {entry['kind']}"]
+    for key in ("layer", "origin", "strength"):
+        if entry.get(key):
+            bits.append(f"{key} {entry[key]}")
+    if entry.get("supersedes"):
+        bits.append(f"supersedes {entry['supersedes']}")
+    line = f"[{', '.join(bits)}] {entry['text']}"
+    if entry.get("source"):
+        line += f" (source: {entry['source']})"
+    if entry.get("evidence"):
+        line += f" (evidence: {', '.join(entry['evidence'])})"
+    if entry.get("conditions"):
+        line += f" (conditions: {entry['conditions']})"
+    return line
+
+
+def _mission_inputs(store: TeamStore, state: dict) -> str:
+    requirement = state["requirement"]
+    if requirement is None:
+        body = "(no original requirement recorded yet: record it verbatim with `os-optics-kit team init --brief FILE`)"
+    else:
+        body = store.read_archived(requirement["file"]).rstrip()
+    user = _current(state, ("user-change", "constraint"))
+    return ("## Mission inputs\n\nThe user's original requirement, verbatim (" +
+            (requirement["id"] if requirement else "missing") + "):\n\n" + _quote(body) +
+            "\n\nUser-confirmed changes and explicit external constraints, in force:\n\n" +
+            _bullets([_entry_line(e) for e in user]) + "\n")
+
+
+def _quote(text: str) -> str:
+    return "\n".join(f"> {line}" if line else ">" for line in text.split("\n"))
+
+
+def _branch_lines(tree: dict, *, metrics: bool, messages: bool = True) -> list[str]:
+    rows = []
+    for name, info in sorted(tree["branches"].items()):
+        line = f"`{name}` at node `{info['node_id'][:12]}`"
+        if messages and info.get("message"):
+            line += f": {info['message']}"
+        if metrics and info.get("metrics"):
+            parts = []
+            for m in info["metrics"]:
+                value = m.get("value")
+                parts.append(f"{m.get('id')}={value if value is not None else m.get('value_kind')}"
+                             f"{' ' + m['unit'] if m.get('unit') and value is not None else ''}")
+            line += f" [{'; '.join(parts)}]"
+        rows.append(line)
+    return rows
+
+
+def _route_lines(state: dict, *, notes: bool, every: bool = False) -> list[str]:
+    rows = []
+    for route in state["routes"].values():
+        line = f"`{route['name']}` ({route['status']}, branch `{route['branch']}`): {route['intent']}"
+        if notes:
+            extra = [(h.get("reason") or h.get("text")) + (f" (spent: {h['spent']})" if h.get("spent") else "")
+                     for h in route["history"] if h.get("reason") or h.get("text")]
+            if extra:
+                line += " | " + " | ".join(extra if every else extra[-3:])
+        rows.append(line)
+    return rows
+
+
+INSPECT_MISSION = ("Raw material you may read yourself: the Project files and run folders in the workspace (each run's "
+                   "results and evaluation conditions; `os-optics-kit summary RUN`), `os-optics-kit node show NODE "
+                   "--project` for a node's Project alone, and the optical-design skill pages (`os-optics-kit skills "
+                   "show optical-design`). Other `node` output carries the team's wording: it waits for "
+                   "stage two.")
+NO_TEAM_FILES = ("\n\nForm your own judgement first: do not read `.os-optics/team/` beyond this brief until it is "
+                 "written down.")
+INSPECT = ("Raw material you may read yourself: `os-optics-kit node log --all`, `os-optics-kit node show NODE` (a node's "
+           "Project, edit and metrics), the Project files and run folders in the workspace, and the optical-design "
+           "skill pages (`os-optics-kit skills show optical-design`).")
+
+
+def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus: str | None,
+           stage: str | None) -> tuple[str, dict]:
+    _, card = role_card(role)
+    tree = _tree(store.workspace)
+    parts = [card.rstrip(), _mission_inputs(store, state).rstrip()]
+    withheld: dict = {}
+    if focus and not (role == "mission-staff" and stage == "initial"):
+        parts.append("## Focus from the lead\n\n" + _text(focus, "focus", limit=2000))
+    if role == "mission-staff" and stage == "initial":
+        withheld = WITHHELD["mission-initial"]
+        parts.append("## Design state (raw)\n\nBranch heads, without the team's metrics, rankings or commit "
+                     "messages:\n\n" + _bullets(_branch_lines(tree, metrics=False, messages=False)) + "\n\n" +
+                     INSPECT_MISSION + NO_TEAM_FILES)
+    elif role == "optical-staff" and stage == "initial":
+        withheld = WITHHELD["optical-initial"]
+        parts.append("## Design state\n\nRoutes (status and intent only; intents and commit messages are the team's "
+                     "plans, shown so you can judge the routes: test them against the raw results):\n\n" +
+                     _bullets(_route_lines(state, notes=False)) + "\n\nBranch heads with their metrics:\n\n" +
+                     _bullets(_branch_lines(tree, metrics=True)) + "\n\nFacts on record:\n\n" +
+                     _bullets([_entry_line(e) for e in _current(state, ("fact",))]) + "\n\n" + INSPECT +
+                     NO_TEAM_FILES)
+    elif role == "tactical-commander" or (task is not None and role != "lead"):
+        if task is None:
+            raise wc.WorkflowError("ARGUMENTS_INVALID", "a tactical-commander brief needs --task NAME "
+                                   "(open one with 'team task open NAME --mandate TEXT')")
+        record = _open_task(state, task)
+        last = record["handoffs"][-1] if record["handoffs"] else None
+        parts.append(f"## Your task: {task}\n\nMandate (latest last):\n\n" +
+                     _bullets([m["text"] for m in record["mandates"]]) +
+                     "\n\nCurrent criteria and assumptions (the team's, revisable; the mission inputs above are the "
+                     "user's):\n\n" + _bullets([_entry_line(e) for e in _current(state, ("criterion", "assumption"))]) +
+                     "\n\nBranch heads:\n\n" + _bullets(_branch_lines(tree, metrics=True)))
+        if last is not None:
+            parts.append("## Handoff from the previous instance\n\n" + store.read_archived(last["note"]).rstrip())
+    else:
+        internal = _current(state, INTERNAL_KINDS)
+        knowledge = _current(state, ("fact", "view", "method"))
+        parts.append("## Team state\n\nRoutes:\n\n" + _bullets(_route_lines(state, notes=True, every=stage == "history")) +
+                     "\n\nCriteria, assumptions and strategies in force:\n\n" +
+                     _bullets([_entry_line(e) for e in internal]) + "\n\nBranch heads:\n\n" +
+                     _bullets(_branch_lines(tree, metrics=True)))
+        tasks = [f"`{t['name']}` ({t['role']}): {t['mandates'][-1]['text']}"
+                 + (f" (latest handoff `{t['handoffs'][-1]['note']['path']}`)" if t["handoffs"] else "")
+                 for t in state["tasks"].values() if t["status"] == "open"]
+        parts.append("## Open tasks\n\n" + _bullets(tasks))
+        reviews = [f"{r['id']} {r['kind']}: " + (f"final `{r['dir']}/final.md`" if r["final"] else
+                                                   f"initial `{r['dir']}/initial.md`" if r["initial"] else "pending")
+                   for r in state["reviews"].values()]
+        parts.append("## Reviews\n\n" + _bullets(reviews[-5:]))
+        if stage == "history":
+            parts.append("## Records for your second stage\n\nEvery ledger entry, superseded ones included (criteria "
+                         "versions and their origins):\n\n" +
+                         _bullets([_entry_line(state["ledger"][i]) +
+                                   (f" (superseded by {state['ledger'][i]['superseded_by']})"
+                                    if state["ledger"][i]["superseded_by"] else "") for i in state["order"]]))
+        else:
+            parts.append("## Learned\n\n" + _bullets([_entry_line(e) for e in knowledge][-20:]))
+    return "\n\n".join(parts).rstrip() + "\n", withheld
+
+
+def brief(role: str, *, task: str | None = None, focus: str | None = None, out: str | Path | None = None,
+          workspace=None) -> dict:
+    """Write the starting brief for a fresh instance of ``role``; pass the new instance only the returned ``prompt``."""
+    _choice(role, ROLES, "role")
+    if role == "mission-staff":
+        raise wc.WorkflowError("USE_REVIEW_START", "a mission review starts near-blank from 'os-optics-kit team review "
+                               "start mission', which records it and holds the team's records until its first "
+                               "judgement", role=role)
+    if task is not None and role in ("lead", "optical-staff"):
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"a {role} brief takes no --task (tasks belong to commanders and "
+                               "secretaries)", role=role)
+    store = _store(workspace)
+    with store.locked():
+        state = fold(store.events())
+        # optical staff outside a review get the same independent first-stage view, with --focus as their question
+        text, withheld = _build(store, state, role, task=task, focus=focus,
+                                stage="initial" if role == "optical-staff" else None)
+        if out is not None:
+            path = Path(out).absolute()
+        else:
+            folder = store.root / "briefs"
+            stem = f"{role}-{task}" if task else role
+            number = 1
+            while (folder / f"{stem}-{number}.md").exists():
+                number += 1
+            path = folder / f"{stem}-{number}.md"
+        wc.write_text_atomic(path, text)
+    return _brief_result(store, path, text, withheld, role)
+
+
+def _brief_result(store: TeamStore, path: Path, text: str, withheld: dict, role: str) -> dict:
+    shown = store.rel(path) if path.resolve().is_relative_to(store.workspace.resolve()) else path.as_posix()
+    return {"status": "COMPLETED", "role": role, "path": shown, "tokens": fm.token_estimate(text),
+            "withheld": sorted(withheld), "prompt": f"Read {shown} and follow it. Work in {store.workspace.as_posix()}."}
+
+
+# ------------------------------------------------------------------------------------------------- reviews
+
+def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict:
+    """Open an independent review (``optical`` or ``mission``) and write its stage-one brief."""
+    _choice(kind, REVIEW_KINDS, "review kind")
+    if focus is not None:
+        focus = _text(focus, "focus", limit=2000)
+    store = _store(workspace)
+    with store.locked():
+        state = fold(store.events())
+        rid = _next_id(state, "R")
+        folder = store.root / "reviews" / rid
+        text, withheld = _build(store, state, REVIEW_ROLE[kind], task=None, focus=focus, stage="initial")
+        if kind == "mission" and focus:
+            text += ("\n## The lead's focus\n\nThe lead gave this review a focus. It is held until your second stage, so "
+                     "your first judgement starts from the mission inputs alone.\n")
+        text += ("\n## Submitting\n\nWrite your first independent judgement to a file and run `os-optics-kit team "
+                 f"review submit {rid} --stage initial FILE`. Then run `os-optics-kit team review history {rid}` for "
+                 f"the team's records, compare, and submit `--stage final FILE`.\n")
+        wc.write_text_atomic(folder / "brief-initial.md", text)
+        record = store.append({"type": "review", "action": "start", "id": rid, "kind": kind, "dir": store.rel(folder),
+                               "tree_seq": _tree(store.workspace)["seq"],
+                               **({"focus": _text(focus, "focus", limit=2000)} if focus else {})})
+    out = _brief_result(store, folder / "brief-initial.md", text, withheld, REVIEW_ROLE[kind])
+    out.update(id=rid, kind=kind, seq=record["seq"])
+    return out
+
+
+def _review(state: dict, rid: str) -> dict:
+    review = state["reviews"].get(rid)
+    if review is None:
+        raise wc.WorkflowError("REVIEW_NOT_FOUND", f"no review {rid}", id=rid)
+    return review
+
+
+def review_submit(rid: str, file: str | Path, *, stage: str, workspace=None) -> dict:
+    _choice(stage, ("initial", "final"), "stage")
+    body = _read_text(None, file, f"{stage} judgement", limit=60_000)
+    store = _store(workspace)
+    with store.locked():
+        review = _review(fold(store.events()), rid)
+        if review[stage] is not None:
+            raise wc.WorkflowError("REVIEW_STAGE_SUBMITTED", f"{rid} already has its {stage} judgement", id=rid)
+        if stage == "final" and review["initial"] is None:
+            raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement first", id=rid)
+        target = store.workspace / review["dir"] / f"{stage}.md"
+        wc.write_text_atomic(target, body + "\n")
+        record = store.append({"type": "review", "action": "submit", "id": rid, "stage": stage,
+                               "file": store.rel(target)})
+    return {"status": "COMPLETED", "id": rid, "stage": stage, "file": store.rel(target), "seq": record["seq"]}
+
+
+def review_history(rid: str, *, workspace=None) -> dict:
+    """The stage-two material of a review: every record the first stage withheld (refused before stage one)."""
+    store = _store(workspace)
+    state = fold(store.events())
+    review = _review(state, rid)
+    if review["initial"] is None:
+        raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement before reading the "
+                               "team's records, so the first judgement stays independent", id=rid)
+    text, _ = _build(store, state, "lead", task=None, focus=None, stage="history")
+    text = text.replace(role_card("lead")[1].rstrip(), "# Stage two: the team's records", 1)
+    if review.get("focus"):
+        text += "\n## The lead's focus for this review\n\n" + review["focus"] + "\n"
+    path = store.workspace / review["dir"] / "brief-history.md"
+    wc.write_text_atomic(path, text)
+    return {"status": "COMPLETED", "id": rid, "path": store.rel(path), "tokens": fm.token_estimate(text)}
+
+
+# ------------------------------------------------------------------------------------------------- status
+
+def status(*, workspace=None) -> dict:
+    """Observations for the lead: what changed since the last reviews, the route set, open tasks. No thresholds."""
+    store = _store(workspace)
+    state = fold(store.events())
+    tree = _tree(store.workspace)
+    commits = tree.get("commit_seqs", [])
+
+    def since(seq: int) -> int:
+        return sum(1 for s in commits if s > seq)
+
+    last = {kind: None for kind in REVIEW_KINDS}
+    for review in state["reviews"].values():
+        last[review["kind"]] = review
+    routes = {s: sorted(r["name"] for r in state["routes"].values() if r["status"] == s) for s in ROUTE_STATUSES}
+    newest_route = max(state["routes"].values(), key=lambda r: r["opened_seq"], default=None)
+    branch_routes = {r["branch"] for r in state["routes"].values()}
+    observations = {
+        "requirement_recorded": state["requirement"] is not None,
+        "design_commits": len(commits),
+        "commits_since_review": {k: (since(v["tree_seq"]) if v else None) for k, v in last.items()},
+        "last_review": {k: ({"id": v["id"], "stage": "final" if v["final"] else "initial" if v["initial"] else
+                             "pending"} if v else None) for k, v in last.items()},
+        "routes": routes,
+        "commits_since_newest_route": since(newest_route["tree_seq"]) if newest_route else None,
+        "branches_without_route": sorted(b for b in tree["branches"] if b not in branch_routes),
+        "requirements_in_force": {k: len(_current(state, (k,))) for k in ("requirement", "user-change",
+                                                                          "constraint", "criterion")},
+        "open_tasks": sorted(t["name"] for t in state["tasks"].values() if t["status"] == "open"),
+        "ledger": {k: len(_current(state, (k,))) for k in KINDS if _current(state, (k,))},
+    }
+    notes = []
+    if routes["stopped"]:
+        notes.append("stopped routes record decisions to stop investing, not proofs of infeasibility")
+    return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "observations": observations,
+            "notes": notes}
+
+
+# ------------------------------------------------------------------------------------------------- private skills
+
+SKILL_SCOPES = ("task", "project", "user")
+#: names that belong to the public skills OS Optics ships; a private skill never shadows them
+RESERVED_SKILLS = ("optical-design",)
+_YAML_WORDS = {"y", "n", "yes", "no", "true", "false", "on", "off", "null"}
+_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
+
+
+def skill_root(scope: str, workspace=None) -> Path:
+    """Folder of private skills at ``scope``: task (this design team), project (the workspace, read by the OS Optics
+    harness) or user (``OS_OPTICS_USER_SKILLS``, else ``~/.os-optics/skills``; reusable across projects and hosts)."""
+    _choice(scope, SKILL_SCOPES, "scope")
+    if scope == "user":
+        env = os.environ.get("OS_OPTICS_USER_SKILLS")
+        return Path(env).expanduser() if env else Path.home() / ".os-optics" / "skills"
+    root = TeamStore(workspace)
+    return root.root / "skills" if scope == "task" else root.workspace / ".os-optics" / "skills"
+
+
+def _skill_name(name: str) -> str:
+    if not isinstance(name, str) or not _SAFE_NAME.fullmatch(name) or len(name) > 64:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"skill name {name!r}: lowercase words joined by '-', at most "
+                               "64 characters")
+    if name.split(".")[0] in _DEVICES:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"skill name {name!r} is a Windows device name")
+    if name in RESERVED_SKILLS:
+        raise wc.WorkflowError("SKILL_NAME_RESERVED", f"{name} is a public OS Optics skill; give the private skill "
+                               "its own name", name=name)
+    return name
+
+
+def skill_new(name: str, *, scope: str, description: str, method: str | None = None,
+              from_entries: list[str] | None = None, workspace=None) -> dict:
+    """Write a private skill (``SKILL.md`` with provenance, conditions, evidence strength and counterexamples)."""
+    _skill_name(name)
+    description = _text(description, "description", limit=300)
+    if "\n" in description:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "the description is one line")
+    if (not description[0].isalpha() or description.lower() in _YAML_WORDS or ":" in description or "#" in description
+            or any(not ch.isprintable() for ch in description)):
+        # front matter is read as YAML by agent hosts; keep it a plain scalar that every reader takes literally
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "the description starts with a letter and holds no ':', '#', tab "
+                               "or control character, and is not a YAML word such as yes or null; rephrase it")
+    target = skill_root(scope, workspace) / name / "SKILL.md"
+    if target.exists():
+        raise wc.WorkflowError("SKILL_EXISTS", f"{target.as_posix()} exists; edit it, or choose another name",
+                               path=target.as_posix())
+    entries: list[dict] = []
+    if from_entries:
+        store = _store(workspace)
+        state = fold(store.events())
+        for eid in from_entries:
+            entry = state["ledger"].get(eid)
+            if entry is None:
+                raise wc.WorkflowError("ENTRY_NOT_FOUND", f"no ledger entry {eid}", id=eid)
+            entries.append(entry)
+    if method is None and not entries:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "give the method text (--method) or the ledger entries it comes "
+                               "from (--from ID)")
+    methods = [e for e in entries if e["kind"] == "method"]
+    lines = ["---", f"name: {name}", f"description: {description}", "---", "", f"# {name}", "",
+             "## Method", "", method.strip() if method else "\n\n".join(e["text"] for e in methods or entries), "",
+             "## When it applies", "", _bullets([e["conditions"] for e in methods if e.get("conditions")]
+                                                or ["(state the conditions before relying on it)"]), "",
+             "## Evidence", "", _bullets([f"{e['id']} {e['kind']}" + (f", strength {e['strength']}"
+                                                                      if e.get("strength") else "") +
+                                          (f": {', '.join(e['evidence'])}" if e.get("evidence") else "")
+                                          for e in entries] or ["(none recorded; treat as anecdotal)"]), "",
+             "## Counterexamples", "", _bullets([c for e in entries for c in e.get("counterexamples", [])]), "",
+             "## Provenance", "", f"- created {_store_time()} at scope {scope}",
+             f"- workspace `{TeamStore(workspace).workspace.as_posix()}`", ""]
+    _create(target, "\n".join(lines))
+    return {"status": "COMPLETED", "name": name, "scope": scope, "path": target.as_posix()}
+
+
+def _create(target: Path, text: str) -> None:
+    """Write a new skill file, refusing (never overwriting) one another writer created meanwhile."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(target, "x", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except FileExistsError:
+        raise wc.WorkflowError("SKILL_EXISTS", f"{target.as_posix()} exists; edit it, or choose another name",
+                               path=target.as_posix()) from None
+
+
+def _store_time() -> str:
+    from .store import timestamp
+    return timestamp()
+
+
+def skill_list(*, workspace=None) -> dict:
+    rows = []
+    for scope in SKILL_SCOPES:
+        root = skill_root(scope, workspace)
+        for path in sorted(root.glob("*/SKILL.md")) if root.is_dir() else ():
+            try:
+                fields, _ = fm.split(path.read_text(encoding="utf-8"))
+                description = fields.get("description")
+            except (fm.FrontMatterError, OSError, UnicodeDecodeError):
+                description = None
+            rows.append({"name": path.parent.name, "scope": scope, "description": description,
+                         "path": path.as_posix()})
+    return {"status": "COMPLETED", "skills": rows,
+            "roots": {scope: skill_root(scope, workspace).as_posix() for scope in SKILL_SCOPES}}
+
+
+def _find_skill(name: str, scope: str | None, workspace) -> tuple[str, Path]:
+    _skill_name(name)
+    for candidate in (scope,) if scope else SKILL_SCOPES:
+        path = skill_root(candidate, workspace) / name / "SKILL.md"
+        if path.is_file():
+            return candidate, path
+    raise wc.WorkflowError("SKILL_NOT_FOUND", f"no private skill {name}" + (f" at scope {scope}" if scope else ""),
+                           name=name)
+
+
+def skill_show(name: str, *, scope: str | None = None, workspace=None) -> dict:
+    found, path = _find_skill(name, scope, workspace)
+    return {"status": "COMPLETED", "name": name, "scope": found, "path": path.as_posix(),
+            "text": path.read_text(encoding="utf-8")}
+
+
+def skill_promote(name: str, *, to: str, workspace=None) -> dict:
+    """Copy a private skill to a wider private scope (task -> project -> user); never to a public skill."""
+    _choice(to, SKILL_SCOPES[1:], "target scope")
+    source_scope = SKILL_SCOPES[SKILL_SCOPES.index(to) - 1]
+    _, source = _find_skill(name, source_scope, workspace)
+    target = skill_root(to, workspace) / name / "SKILL.md"
+    if target.exists():
+        raise wc.WorkflowError("SKILL_EXISTS", f"{target.as_posix()} exists; merge by hand", path=target.as_posix())
+    text = source.read_text(encoding="utf-8").rstrip() + f"\n- promoted {_store_time()} from {source_scope} to {to}\n"
+    _create(target, text)
+    return {"status": "COMPLETED", "name": name, "scope": to, "path": target.as_posix(),
+            "from": source.as_posix()}

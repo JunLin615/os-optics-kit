@@ -1,0 +1,186 @@
+"""The team journal: ``.os-optics/team/`` beside the design tree, append-only and engine-free.
+
+Layout (inside the workspace's ``.os-optics/``)::
+
+    team/journal.jsonl   one JSON event per line, gap-free ``seq`` from 1; the state is the fold of the events
+    team/LOCK            the writer lock (never removed)
+    team/files/          archived texts by SHA-256 (requirements, handoff notes, review judgements)
+    team/briefs/         start prompts written by ``brief``
+    team/reviews/RN/     one folder per review: its briefs and the judgements submitted to it
+    team/skills/NAME/    task-scope private skills (no agent host reads them; ``team skill show`` does)
+
+A writer holds LOCK, reads the journal, checks its request against the folded state and appends one complete line.
+A reader skips a final line without its newline (a writer was interrupted); the next writer cuts it. No event is
+ever rewritten: a correction is a new event (``supersedes``), so every earlier record stays readable for tracing.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import time
+from typing import Iterator
+
+from .. import workflow_common as wc
+from .._filelock import sharing_retry, try_lock, unlock
+
+STORE_DIR = ".os-optics"
+TEAM_DIR = "team"
+JOURNAL = "journal.jsonl"
+SCHEMA = "os-optics-kit.team.event"
+SCHEMA_VERSION = 1
+LOCK_WAIT_S = 30.0
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def timestamp() -> str:
+    """UTC now, or ``SOURCE_DATE_EPOCH`` when set (reproducible test journals)."""
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    seconds = float(epoch) if epoch and epoch.strip().isdigit() else time.time()
+    return time.strftime(TIME_FORMAT, time.gmtime(seconds))
+
+
+def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
+    """``workspace`` as given, else the nearest of the current directory and its ancestors holding ``.os-optics/team``
+    or a design tree (``.os-optics/VERSION``), else the current directory."""
+    if workspace is not None:
+        return Path(workspace)
+    here = Path.cwd()
+    for folder in (here, *here.parents):
+        store = folder / STORE_DIR
+        if (store / TEAM_DIR).is_dir() or (store / "VERSION").is_file():
+            return folder
+    return here
+
+
+class TeamStore:
+    """The ``.os-optics/team`` folder of one workspace."""
+
+    def __init__(self, workspace: str | os.PathLike | None = None):
+        self.workspace = find_workspace(workspace).resolve()
+        self.root = self.workspace / STORE_DIR / TEAM_DIR
+        self.journal = self.root / JOURNAL
+        self.lock_path = self.root / "LOCK"
+
+    # ------------------------------------------------------------------------------------------------- paths
+
+    def rel(self, path: Path) -> str:
+        """``path`` relative to the workspace, POSIX spelling (absolute when outside it)."""
+        try:
+            return Path(path).resolve().relative_to(self.workspace).as_posix()
+        except ValueError:
+            return Path(path).resolve().as_posix()
+
+    def exists(self) -> bool:
+        return self.journal.is_file()
+
+    def require(self) -> None:
+        if not self.exists():
+            raise wc.WorkflowError(
+                "TEAM_NOT_FOUND", f"no team journal in {self.workspace.as_posix()}: start one with "
+                "'os-optics-kit team init --brief FILE' (the user's original request), or pass --workspace DIR",
+                workspace=self.workspace.as_posix())
+
+    # ------------------------------------------------------------------------------------------------- lock
+
+    @contextlib.contextmanager
+    def locked(self, wait_s: float | None = None) -> Iterator[None]:
+        self.root.mkdir(parents=True, exist_ok=True)
+        lock_file = self.rel(self.lock_path)
+        try:
+            fd = sharing_retry(lambda: os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o644))
+        except OSError as exc:
+            raise wc.WorkflowError("TEAM_LOCK_UNAVAILABLE", f"{lock_file} cannot be opened ({exc.strerror or exc})",
+                                   path=lock_file) from None
+        try:
+            budget = LOCK_WAIT_S if wait_s is None else float(wait_s)
+            deadline = time.monotonic() + budget
+            while True:
+                try:
+                    try_lock(fd)
+                    break
+                except (BlockingIOError, PermissionError):
+                    if time.monotonic() >= deadline:
+                        raise wc.WorkflowError("TEAM_LOCK_BUSY", f"another process held {lock_file} for more than "
+                                               f"{budget:g} s; try again", wait_s=budget) from None
+                    time.sleep(0.01)
+                except OSError as exc:
+                    raise wc.WorkflowError(
+                        "TEAM_LOCK_UNAVAILABLE", f"{lock_file} cannot be locked ({exc.strerror or exc}): use a "
+                        "workspace on a local disk", path=lock_file) from None
+            try:
+                yield
+            finally:
+                with contextlib.suppress(OSError):
+                    unlock(fd)
+        finally:
+            os.close(fd)
+
+    # ------------------------------------------------------------------------------------------------- journal
+
+    def events(self) -> list[dict]:
+        """Every complete event, in ``seq`` order; a final line without its newline is skipped."""
+        try:
+            data = self.journal.read_bytes()
+        except FileNotFoundError:
+            return []
+        out = []
+        for number, line in enumerate(data.split(b"\n")[:-1], start=1):
+            if not line.strip():
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                event = None
+            if not isinstance(event, dict) or not isinstance(event.get("seq"), int):
+                raise wc.WorkflowError("TEAM_JOURNAL_CORRUPT", f"{self.rel(self.journal)} line {number} is not a "
+                                       "journal event", path=self.rel(self.journal), line=number)
+            out.append(event)
+        return out
+
+    def append(self, event: dict) -> dict:
+        """Append ``event`` (caller holds the lock and passed its checks); returns it with ``seq`` and ``t``."""
+        previous = self.events()
+        record = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION, "seq": len(previous) + 1, "t": timestamp(),
+                  **event}
+        line = json.dumps(wc.json_safe(record), ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n"
+        self.root.mkdir(parents=True, exist_ok=True)
+        if self.journal.is_file():
+            data = self.journal.read_bytes()
+            if data and not data.endswith(b"\n"):
+                # an interrupted writer left half a line (never part of the record): cut it before appending
+                with open(self.journal, "r+b") as handle:
+                    handle.truncate(data.rfind(b"\n") + 1)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+        with open(self.journal, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(line)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return record
+
+    # ------------------------------------------------------------------------------------------------- files
+
+    def archive(self, text: str) -> dict:
+        """Store ``text`` (UTF-8, LF) under ``files/<sha256>.md``; returns ``{sha256, path, chars}``."""
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        path = self.root / "files" / f"{digest}.md"
+        if not path.is_file():
+            wc.write_text_atomic(path, text, durable=True)
+        return {"sha256": digest, "path": self.rel(path), "chars": len(text)}
+
+    def read_archived(self, ref: dict) -> str:
+        path = self.workspace / ref["path"]
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except FileNotFoundError:
+            raise wc.WorkflowError("TEAM_FILE_MISSING", f"{ref['path']} is recorded but missing",
+                                   path=ref["path"]) from None
+        if hashlib.sha256(text.encode("utf-8")).hexdigest() != ref["sha256"]:
+            raise wc.WorkflowError("TEAM_FILE_CORRUPT", f"{ref['path']} does not match its recorded SHA-256",
+                                   path=ref["path"])
+        return text

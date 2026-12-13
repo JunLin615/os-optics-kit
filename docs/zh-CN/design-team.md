@@ -1,0 +1,67 @@
+# 设计团队
+
+`os-optics-kit team` 让任何智能体都能像一个小型工程团队那样完成长期的光学设计：常驻的主导者（lead）掌握用户目标和战略，临时参谋（staff）给出独立判断，战术指挥官（tactical commander）执行授权任务，秘书（secretary）整理记录。Kit 提供共享记录、角色卡和启动简报；子智能体由宿主提供。只要智能体能运行命令行即可单独使用；OS Optics Agent 另外提供了对应的子智能体预设。
+
+简单任务不需要这些：直接设计，并在[设计树](design-tree.md)中记录里程碑即可。
+
+## 记录
+
+所有内容以只追加日志的形式保存在设计树旁的 `.os-optics/team/` 中：
+
+| 部分 | 保存什么 |
+| --- | --- |
+| 原始需求 | 用户的原话（`team init --brief FILE`），永不改写 |
+| 台账 | 用户变更与外部约束（附来源）、团队的假设、评价标准和策略（可修订，保留每个版本）、事实（附证据）、观点（解释）和方法（附适用条件、证据强度和反例）。带指标的条目注明它是最终目标、代理指标还是诊断指标。 |
+| 路线 | 每条技术路线、设计意图和状态（active、paused、stopped）。停止一条路线只记录"停止投入"的决定，并不证明它不可行。 |
+| 任务 | 委派的工作：授权、修订、实例之间的交接说明和结果。任务的生命周期独立于执行它的实例。 |
+| 评审 | 两阶段独立评审：`reviews/R1/brief-initial.md`、`initial.md`、`brief-history.md`、`final.md`。 |
+| Skills | 任务级私有 skill；项目级和用户级见下文。 |
+
+## 角色
+
+`os-optics-kit team role list` 与 `team role show ROLE` 打印角色卡。
+
+- **主导者**：掌握根目标，选择路线并分配投入；目标未达成时持续探索新的初始结构；按授权委派；随时可自行查看原始结果；发起评审并做决定。
+- **光学参谋**：独立评审技术路线、设计树和背后的物理；提出新结构和实验，但不动手实现。可选方法（逐面诊断、新结构公平评价、结构变异、跨构型嫁接、参数空间映射、多样性存档）是菜单，不是清单。
+- **任务参谋**：独立检查团队是否仍在解决用户真正的问题。先只依据用户原话和原始结果独立判断，再与团队的标准历史和投入分配对比。
+- **战术指挥官**：使用 kit 工具自主完成一项授权任务，并留下交接说明。
+- **秘书**：在主导者授权范围内整理记录、交接和实例接替；不决定战略。
+
+## 启动简报
+
+`team brief ROLE [--task NAME]` 和 `team review start optical|mission` 根据记录为新实例写好启动提示，并返回一行 `prompt` 交给它。主导者不必向评审者复述自己的结论。评审第一阶段的简报不包含团队的评价标准、观点和排名（`withheld` 字段列出了哪些），提交第一阶段判断之前 `team review history ID` 会被拒绝。
+
+## 一次会话
+
+```sh
+os-optics-kit team init --brief request.md
+os-optics-kit team ledger add criterion "633 nm 均方根波前误差" --layer final
+os-optics-kit team route open galilean --intent "负透镜在前，长度最短"
+os-optics-kit team task open gal-opt --mandate "把 galilean 路线优化到波前目标；停滞时停止"
+os-optics-kit team brief tactical-commander --task gal-opt      # 把返回的 prompt 交给新的子智能体
+os-optics-kit team review start optical --focus "galilean 还值得继续投入吗？"
+os-optics-kit team status                                       # 只给观察，不设阈值
+```
+
+## 不同宿主
+
+| 宿主能力 | 用法 |
+| --- | --- |
+| 可启动全新上下文的子智能体 | 只把 `prompt` 交给它。评审最适合这样做。 |
+| 子智能体会继承对话 | 尽量在新会话中做评审；否则注明评审并非完全独立。 |
+| 没有子智能体 | 用 `prompt` 开启新会话，或自己扮演该角色并注明评审不独立。 |
+| 可按子智能体限制工具 | 参谋：只读工具；指挥官：授权所需工具；秘书：可启动子智能体。 |
+
+OS Optics Agent 提供 OS Optics lead（主导者）预设和各角色的子智能体预设（`os-optics-staff`、`os-optics-commander`、`os-optics-secretary`），简报会交给已经配好工具的子智能体。Kit 本身无法强制隔离。
+
+## 私有 skill
+
+团队学到的东西属于用户。`team ledger add method` 记录一条经验及其条件、证据强度和反例；`team skill new NAME --scope task|project|user` 把经验整理成带来源的 skill，`team skill promote` 扩大其范围：
+
+- 任务级：`.os-optics/team/skills/`；
+- 项目级：`.os-optics/skills/`（OS Optics Agent 会读取；其他宿主可复制或链接）；
+- 用户级：`$OS_OPTICS_USER_SKILLS`，默认 `~/.os-optics/skills`（可指向宿主的用户 skills 目录）。
+
+Kit 升级不会改动私有 skill，也没有任何命令会公开发布它们；是否公开贡献由用户决定（`contrib`）。
+
+参考页：`os-optics-kit skills show team`、`skills show design-team`、`skills show optical-review`、`skills show mission-review`、`skills show knowledge`。

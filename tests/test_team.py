@@ -1,0 +1,383 @@
+"""The design team record (issue os-optics-agent#12): ``os-optics-kit team``, engine-free except where marked.
+
+The user's requirement is recorded verbatim once and never rewritten; user-owned entries are superseded only by
+user-owned entries with a source; facts need evidence and methods need conditions and evidence strength; a stopped
+route is not reported as infeasible; briefs are written by the kit from the record (a commander's carries its
+mandate and the last handoff); a review's first stage withholds the team's criteria, views and rankings and the
+second stage is refused until the first judgement is in; status reports observations, not thresholds; private
+skills keep provenance, never overwrite and never shadow the public skill. Every role card is host-neutral.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+from pathlib import Path
+import unittest
+
+from tests import tree_fixtures as tf
+from tests.workflow_fixtures import TempDir, invoke, requires_engine
+
+from os_optics_kit import _frontmatter as fm, cli, skills, team_tool
+from os_optics_kit import workflow_common as wc
+from os_optics_kit.team import api
+from os_optics_kit.team.store import TeamStore
+
+REQUEST = "Design a 4x beam expander for 633 nm, 1 mm input beam, RMS wavefront error under 0.05 waves.\n"
+
+
+class TeamCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = TempDir()
+        self.ws = self._tmp.__enter__()
+        self.addCleanup(self._tmp.__exit__, None, None, None)
+        for key in ("OS_OPTICS_USER_SKILLS", "SOURCE_DATE_EPOCH"):
+            self.addCleanup(os.environ.pop, key, None) if key not in os.environ else \
+                self.addCleanup(os.environ.__setitem__, key, os.environ[key])
+        os.environ["OS_OPTICS_USER_SKILLS"] = str(self.ws / "user-skills")
+
+    def write(self, name: str, text: str) -> Path:
+        path = self.ws / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def init(self):
+        return api.init(brief=self.write("request.md", REQUEST), workspace=self.ws)
+
+    def refused(self, code: str, fn, *args, **kwargs) -> wc.WorkflowError:
+        with self.assertRaises(wc.WorkflowError) as caught:
+            fn(*args, **kwargs)
+        self.assertEqual(caught.exception.code, code, caught.exception)
+        return caught.exception
+
+    def cli(self, *argv):
+        return invoke(team_tool.main, [*argv, "--workspace", str(self.ws)])
+
+
+class RequirementAndLedgerTests(TeamCase):
+    def test_hand_edited_journal_is_refused_not_misread(self):
+        self.init()
+        api.route_open("kep", intent="two positive groups", workspace=self.ws)
+        journal = self.ws / ".os-optics" / "team" / "journal.jsonl"
+        lines = journal.read_text(encoding="utf-8").splitlines()
+        event = json.loads(lines[1])
+        del event["name"]
+        journal.write_text(lines[0] + "\n" + json.dumps(event) + "\n", encoding="utf-8")
+        error = self.refused("TEAM_JOURNAL_CORRUPT", api.status, workspace=self.ws)
+        self.assertEqual((error.details or {}).get("seq"), 2)
+        journal.write_text(lines[1] + "\n", encoding="utf-8")
+        self.refused("TEAM_JOURNAL_CORRUPT", api.status, workspace=self.ws)
+        for broken in ({"text": None}, {"origin": 3}):
+            ledger = json.loads(lines[0])
+            ledger.update(broken)
+            journal.write_text(json.dumps(ledger) + "\n", encoding="utf-8")
+            self.refused("TEAM_JOURNAL_CORRUPT", api.brief, "lead", workspace=self.ws)
+        journal.write_text(lines[0] + "\n" + json.dumps({**event, "name": "kep", "action": "jump"}) + "\n",
+                           encoding="utf-8")
+        self.refused("TEAM_JOURNAL_CORRUPT", api.status, workspace=self.ws)
+        journal.write_text(lines[0] + "\nnot json\n", encoding="utf-8")
+        self.refused("TEAM_JOURNAL_CORRUPT", api.status, workspace=self.ws)
+
+    def test_team_records_cannot_claim_the_users_origin(self):
+        self.init()
+        for origin in ("user", "external"):
+            self.refused("ARGUMENTS_INVALID", api.ledger_add, "criterion", "WFE < 0.05", origin=origin, source="mail",
+                         workspace=self.ws)
+
+    def test_old_mac_line_endings_keep_the_archive_readable(self):
+        path = self.ws / "request.md"
+        path.write_bytes(b"line one\rline two\r\nline three\n")
+        api.init(brief=path, workspace=self.ws)
+        text = (self.ws / api.review_start("mission", workspace=self.ws)["path"]).read_text(encoding="utf-8")
+        self.assertIn("> line one\n> line two\n> line three", text)
+
+    def test_requirement_is_verbatim_and_recorded_once(self):
+        self.refused("TEAM_NOT_FOUND", api.status, workspace=self.ws)
+        result = self.init()
+        self.assertEqual(result["id"], "L1")
+        store = TeamStore(self.ws)
+        entry = api.fold(store.events())["requirement"]
+        self.assertEqual(store.read_archived(entry["file"]), REQUEST)
+        self.refused("REQUIREMENT_EXISTS", api.init, text="something else", workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.ledger_add, "requirement", "x", workspace=self.ws)
+
+    def test_user_records_are_protected(self):
+        self.init()
+        self.refused("SOURCE_REQUIRED", api.ledger_add, "user-change", "allow 150 mm", workspace=self.ws)
+        change = api.ledger_add("user-change", "allow 150 mm length", source="user, chat", workspace=self.ws)
+        criterion = api.ledger_add("criterion", "RMS WFE at 633 nm", layer="final", workspace=self.ws)
+        self.refused("REQUIREMENT_IMMUTABLE", api.ledger_add, "criterion", "x", supersedes="L1", workspace=self.ws)
+        self.refused("USER_RECORD_PROTECTED", api.ledger_add, "assumption", "length is soft",
+                     supersedes=change["id"], workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.ledger_add, "constraint", "x", origin="internal", workspace=self.ws)
+        newer = api.ledger_add("user-change", "allow 160 mm", source="user, mail", supersedes=change["id"],
+                               workspace=self.ws)
+        revised = api.ledger_add("criterion", "RMS WFE over the field", layer="final", supersedes=criterion["id"],
+                                 workspace=self.ws)
+        self.refused("ENTRY_SUPERSEDED", api.ledger_add, "criterion", "x", supersedes=criterion["id"],
+                     workspace=self.ws)
+        current = {e["id"] for e in api.ledger_list(workspace=self.ws)["entries"]}
+        self.assertEqual(current, {"L1", newer["id"], revised["id"]})
+        every = api.ledger_list(all=True, workspace=self.ws)["entries"]
+        self.assertEqual(len(every), 5)
+        old = next(e for e in every if e["id"] == criterion["id"])
+        self.assertEqual(old["superseded_by"], revised["id"])
+
+    def test_facts_need_evidence_and_methods_need_conditions(self):
+        self.init()
+        self.refused("EVIDENCE_REQUIRED", api.ledger_add, "fact", "L2 limits the WFE", workspace=self.ws)
+        api.ledger_add("fact", "spot 3 um", evidence=["1a2b3c4d5e6f"], layer="proxy", workspace=self.ws)
+        api.ledger_add("view", "L2 bending limits the WFE", by="optical-staff", workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.ledger_add, "method", "start Galilean", workspace=self.ws)
+        method = api.ledger_add("method", "start Galilean from paraxial", conditions="low power",
+                                strength="paired", counterexamples=["fails at f/2"], workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.ledger_add, "method", "x", conditions="c", strength="proven",
+                     workspace=self.ws)
+        entry = api.ledger_list(["method"], workspace=self.ws)["entries"][0]
+        self.assertEqual((entry["id"], entry["strength"], entry["counterexamples"]),
+                         (method["id"], "paired", ["fails at f/2"]))
+
+    def test_journal_is_gap_free_and_survives_a_cut_line(self):
+        self.init()
+        api.ledger_add("assumption", "paraxial is enough to start", workspace=self.ws)
+        journal = self.ws / ".os-optics" / "team" / "journal.jsonl"
+        with journal.open("a", encoding="utf-8") as handle:
+            handle.write('{"seq": 3, "type": "led')
+        self.assertEqual([e["seq"] for e in TeamStore(self.ws).events()], [1, 2])
+        api.ledger_add("assumption", "glass from the catalog", workspace=self.ws)
+        self.assertEqual([e["seq"] for e in TeamStore(self.ws).events()], [1, 2, 3])
+        for line in journal.read_text(encoding="utf-8").splitlines():
+            self.assertEqual(json.loads(line)["schema"], "os-optics-kit.team.event")
+
+
+class RouteTaskBriefTests(TeamCase):
+    def test_routes_and_stopping_is_not_infeasibility(self):
+        self.init()
+        api.route_open("galilean", intent="negative first group", workspace=self.ws)
+        self.refused("ROUTE_EXISTS", api.route_open, "galilean", intent="x", workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.route_set, "galilean", status="infeasible", reason="x",
+                     workspace=self.ws)
+        result = api.route_set("galilean", status="stopped", reason="WFE plateau", workspace=self.ws)
+        self.assertIn("not prove", result["note"])
+        api.route_note("galilean", "tried 3 starts", spent="12 runs", workspace=self.ws)
+        status = api.status(workspace=self.ws)
+        self.assertEqual(status["observations"]["routes"]["stopped"], ["galilean"])
+        self.assertTrue(any("not proofs of infeasibility" in n for n in status["notes"]))
+        self.assertEqual(status["observations"]["requirements_in_force"],
+                         {"requirement": 1, "user-change": 0, "constraint": 0, "criterion": 0})
+
+    def test_commander_brief_carries_mandate_and_handoff(self):
+        self.init()
+        api.ledger_add("criterion", "RMS WFE under 0.05 waves", layer="final", workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.brief, "tactical-commander", workspace=self.ws)
+        api.task_open("gal-opt", mandate="drive galilean to the WFE goal", workspace=self.ws)
+        api.task_mandate("gal-opt", "also keep length under 120 mm", workspace=self.ws)
+        api.task_instance("gal-opt", "c1", phase="start", workspace=self.ws)
+        api.task_handoff("gal-opt", self.write("h.md", "best 0.07 waves at node abc; next: aspherise L2\n"),
+                         instance="c1", workspace=self.ws)
+        api.task_instance("gal-opt", "c1", phase="end", reason="context full", workspace=self.ws)
+        result = api.brief("tactical-commander", task="gal-opt", workspace=self.ws)
+        text = (self.ws / result["path"]).read_text(encoding="utf-8")
+        for needle in ("# Tactical commander", REQUEST.strip(), "drive galilean", "also keep length",
+                       "aspherise L2", "RMS WFE under 0.05 waves"):
+            self.assertIn(needle, text)
+        self.assertEqual(result["prompt"], f"Read {result['path']} and follow it. Work in {self.ws.as_posix()}.")
+        self.assertEqual(result["tokens"], fm.token_estimate(text))
+        api.task_close("gal-opt", "reached 0.045 waves", workspace=self.ws)
+        self.refused("TASK_CLOSED", api.task_handoff, "gal-opt", self.ws / "h.md", workspace=self.ws)
+
+    def test_briefs_get_their_own_files_and_staff_stay_independent(self):
+        self.init()
+        api.ledger_add("criterion", "SECRET-CRITERION", layer="final", workspace=self.ws)
+        api.ledger_add("view", "SECRET-VIEW", workspace=self.ws)
+        api.task_open("a", mandate="route a", workspace=self.ws)
+        api.task_open("b", mandate="route b", workspace=self.ws)
+        paths = {api.brief("tactical-commander", task=t, workspace=self.ws)["path"] for t in ("a", "b", "a")}
+        paths |= {api.brief("lead", workspace=self.ws)["path"] for _ in range(2)}
+        self.assertEqual(len(paths), 5, paths)
+        self.refused("USE_REVIEW_START", api.brief, "mission-staff", workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.brief, "lead", task="a", workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.brief, "optical-staff", task="a", workspace=self.ws)
+        staff = api.brief("optical-staff", focus="is route a sound?", workspace=self.ws)
+        text = (self.ws / staff["path"]).read_text(encoding="utf-8")
+        self.assertIn("is route a sound?", text)
+        for secret in ("SECRET-CRITERION", "SECRET-VIEW"):
+            self.assertNotIn(secret, text)
+        self.assertIn("criterion", staff["withheld"])
+        with contextlib.chdir(self.ws):
+            out = api.brief("lead", out="rel/lead.md", workspace=self.ws)
+        self.assertEqual(out["path"], "rel/lead.md")
+        self.assertTrue((self.ws / "rel" / "lead.md").is_file())
+
+    def test_lead_and_secretary_briefs_show_the_team_state(self):
+        self.init()
+        api.route_open("kep", intent="two positive groups", workspace=self.ws)
+        api.ledger_add("strategy", "explore kep before aspheres", workspace=self.ws)
+        for role in ("lead", "secretary"):
+            text = (self.ws / api.brief(role, workspace=self.ws)["path"]).read_text(encoding="utf-8")
+            self.assertIn("explore kep before aspheres", text)
+            self.assertIn("two positive groups", text)
+
+
+class ReviewTests(TeamCase):
+    def setUp(self):
+        super().setUp()
+        self.init()
+        api.ledger_add("constraint", "length under 120 mm", source="user, chat", workspace=self.ws)
+        api.ledger_add("criterion", "SECRET-CRITERION spot under 2 um", layer="proxy", workspace=self.ws)
+        api.ledger_add("view", "SECRET-VIEW L2 is the culprit", workspace=self.ws)
+        api.ledger_add("strategy", "SECRET-STRATEGY push kep", workspace=self.ws)
+        api.route_open("kep", intent="ROUTE-INTENT two positive groups", workspace=self.ws)
+        api.route_set("kep", status="paused", reason="SECRET-REASON slow", workspace=self.ws)
+
+    def test_mission_review_starts_blank_and_history_waits(self):
+        result = api.review_start("mission", workspace=self.ws)
+        self.assertEqual(result["id"], "R1")
+        self.assertTrue({"criterion", "view", "strategy", "metrics", "routes"} <= set(result["withheld"]))
+        text = (self.ws / result["path"]).read_text(encoding="utf-8")
+        self.assertIn(REQUEST.strip(), text)
+        self.assertIn("length under 120 mm", text)
+        for secret in ("SECRET-", "ROUTE-INTENT"):
+            self.assertNotIn(secret, text)
+        self.refused("INITIAL_JUDGEMENT_MISSING", api.review_history, "R1", workspace=self.ws)
+        self.refused("INITIAL_JUDGEMENT_MISSING", api.review_submit, "R1", self.write("f.md", "final"),
+                     stage="final", workspace=self.ws)
+        api.review_submit("R1", self.write("i.md", "the goal is a short expander"), stage="initial",
+                          workspace=self.ws)
+        self.refused("REVIEW_STAGE_SUBMITTED", api.review_submit, "R1", self.ws / "i.md", stage="initial",
+                     workspace=self.ws)
+        history = (self.ws / api.review_history("R1", workspace=self.ws)["path"]).read_text(encoding="utf-8")
+        for secret in ("SECRET-CRITERION", "SECRET-VIEW", "SECRET-STRATEGY", "SECRET-REASON"):
+            self.assertIn(secret, history)
+        api.review_submit("R1", self.ws / "f.md", stage="final", workspace=self.ws)
+        last = api.status(workspace=self.ws)["observations"]["last_review"]["mission"]
+        self.assertEqual(last, {"id": "R1", "stage": "final"})
+
+    def test_optical_review_sees_routes_but_not_views(self):
+        result = api.review_start("optical", focus="is kep worth more?", workspace=self.ws)
+        text = (self.ws / result["path"]).read_text(encoding="utf-8")
+        self.assertIn("ROUTE-INTENT", text)
+        self.assertIn("is kep worth more?", text)
+        for secret in ("SECRET-VIEW", "SECRET-STRATEGY", "SECRET-REASON"):
+            self.assertNotIn(secret, text)
+
+    def test_mission_stage_one_points_at_no_commit_messages(self):
+        text = (self.ws / api.review_start("mission", workspace=self.ws)["path"]).read_text(encoding="utf-8")
+        self.assertNotIn("node log", text)
+        self.refused("ARGUMENTS_INVALID", api.review_start, "mission", focus="   ", workspace=self.ws)
+        self.assertFalse((self.ws / ".os-optics" / "team" / "reviews" / "R2").exists())
+
+    def test_mission_focus_waits_for_the_second_stage(self):
+        result = api.review_start("mission", focus="LEAD-FOCUS", workspace=self.ws)
+        text = (self.ws / result["path"]).read_text(encoding="utf-8")
+        self.assertNotIn("LEAD-FOCUS", text)
+        self.assertIn("focus", result["withheld"])
+        api.review_submit(result["id"], self.write("i.md", "first\n"), stage="initial", workspace=self.ws)
+        history = api.review_history(result["id"], workspace=self.ws)
+        self.assertIn("LEAD-FOCUS", (self.ws / history["path"]).read_text(encoding="utf-8"))
+
+    def test_cli_review_flow(self):
+        code, out, err = self.cli("review", "start", "mission")
+        self.assertEqual(code, 0, err)
+        code, _, err = self.cli("review", "history", out["id"])
+        self.assertEqual(code, 4)
+        self.assertEqual(json.loads(err)["error"]["code"], "INITIAL_JUDGEMENT_MISSING")
+
+
+class TreeStatusTests(TeamCase):
+    def test_branch_heads_reach_briefs_without_the_engine(self):
+        synthetic = tf.Synthetic(self.ws)
+        node = synthetic.node("baseline", message="paraxial start")
+        tf.write_ref(self.ws, "main", node)
+        self.init()
+        status = api.status(workspace=self.ws)["observations"]
+        self.assertEqual(status["branches_without_route"], ["main"])
+        text = (self.ws / api.review_start("mission", workspace=self.ws)["path"]).read_text(encoding="utf-8")
+        self.assertIn("`main` at node", text)
+        self.assertNotIn("paraxial start", text, "commit messages carry the team's views")
+        text = (self.ws / api.review_start("optical", workspace=self.ws)["path"]).read_text(encoding="utf-8")
+        self.assertIn("paraxial start", text)
+
+    @requires_engine
+    def test_commits_since_review_and_newest_route(self):
+        project = tf.write_json(self.ws / "p.json", tf.radius_project())
+        self.init()
+        self.assertEqual(tf.run_node("commit", str(project), "--branch", "main", "-m", "base",
+                                     workspace=self.ws)[0], 0)
+        api.review_start("optical", workspace=self.ws)
+        api.route_open("wide", intent="wider plane", workspace=self.ws)
+        project2 = tf.write_json(self.ws / "q.json", tf.radius_project(radius_mm=13.0))
+        self.assertEqual(tf.run_node("commit", str(project2), "--branch", "main", "-m", "wider",
+                                     workspace=self.ws)[0], 0)
+        observations = api.status(workspace=self.ws)["observations"]
+        self.assertEqual(observations["design_commits"], 2)
+        self.assertEqual(observations["commits_since_review"]["optical"], 1)
+        self.assertEqual(observations["commits_since_newest_route"], 1)
+
+
+class SkillTests(TeamCase):
+    def test_private_skills_keep_provenance_and_never_overwrite(self):
+        self.init()
+        method = api.ledger_add("method", "Galilean from paraxial, then bend L2", conditions="visible, low power",
+                                strength="observed", evidence=["1a2b3c"], counterexamples=["f/2"],
+                                workspace=self.ws)
+        self.refused("SKILL_NAME_RESERVED", api.skill_new, "optical-design", scope="task", description="x",
+                     method="y", workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.skill_new, "Bad_Name", scope="task", description="x", method="y",
+                     workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.skill_new, "con", scope="task", description="x", method="y",
+                     workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.skill_new, "tip", scope="task", description="Use when: f/2",
+                     method="y", workspace=self.ws)
+        for device in ("com0", "lpt0", "con"):
+            self.refused("ARGUMENTS_INVALID", api.skill_new, device, scope="task", description="Use when slow",
+                         method="y", workspace=self.ws)
+        for bad in ("yes", "2026-12-13", "a\tb", "x # y", "~"):
+            self.refused("ARGUMENTS_INVALID", api.skill_new, "tip", scope="task", description=bad, method="y",
+                         workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.skill_show, "../x", workspace=self.ws)
+        self.refused("ARGUMENTS_INVALID", api.skill_promote, "../x", to="user", workspace=self.ws)
+        made = api.skill_new("galilean-start", scope="task", description="Galilean start",
+                             from_entries=[method["id"]], workspace=self.ws)
+        text = Path(made["path"]).read_text(encoding="utf-8")
+        fields, body = fm.split(text)
+        self.assertEqual(fields, {"name": "galilean-start", "description": "Galilean start"})
+        for needle in ("visible, low power", "strength observed", "1a2b3c", "f/2", "## Provenance"):
+            self.assertIn(needle, body)
+        self.refused("SKILL_EXISTS", api.skill_new, "galilean-start", scope="task", description="x", method="y",
+                     workspace=self.ws)
+        api.skill_promote("galilean-start", to="project", workspace=self.ws)
+        promoted = api.skill_promote("galilean-start", to="user", workspace=self.ws)
+        self.assertTrue(Path(promoted["path"]).is_relative_to(self.ws / "user-skills"))
+        self.refused("SKILL_EXISTS", api.skill_promote, "galilean-start", to="user", workspace=self.ws)
+        scopes = [row["scope"] for row in api.skill_list(workspace=self.ws)["skills"]]
+        self.assertEqual(scopes, ["task", "project", "user"])
+        self.assertTrue((self.ws / ".os-optics" / "skills" / "galilean-start" / "SKILL.md").is_file())
+        self.assertEqual(api.skill_show("galilean-start", scope="user", workspace=self.ws)["scope"], "user")
+
+    def test_user_and_project_skills_need_no_team(self):
+        made = api.skill_new("quick-tip", scope="project", description="a tip", method="do x first",
+                             workspace=self.ws)
+        self.assertTrue(Path(made["path"]).is_file())
+        self.assertFalse((self.ws / ".os-optics" / "team" / "journal.jsonl").exists())
+
+
+class RoleAndCommandTests(unittest.TestCase):
+    def test_role_cards_are_host_neutral_and_small(self):
+        for row in api.role_list()["roles"]:
+            with self.subTest(role=row["name"]):
+                card = api.role_show(row["name"])["card"]
+                self.assertLessEqual(fm.token_estimate(card), 900)
+                for term in skills.HOST_TERMS:
+                    self.assertNotIn(term, card)
+
+    def test_command_is_registered_and_documented(self):
+        self.assertEqual(cli.COMMANDS["team"][0], "team_tool")
+        page = Path(skills.__file__).resolve().parents[2] / "skills" / "optical-design" / "tools" / "team.md"
+        if page.is_file():  # a checkout; an installed wheel has the page under _data
+            self.assertIn("os-optics-kit team", page.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()
