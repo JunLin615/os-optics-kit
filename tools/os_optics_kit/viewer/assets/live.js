@@ -1141,7 +1141,11 @@
     var gap = clamp(W * 0.05, 28, 110);
     var x0 = (seats.offsetLeft + seats.offsetWidth + gap) / W;
     var x1 = (results.offsetLeft - gap) / W;
-    var y0 = (top.offsetTop + top.offsetHeight + clamp(H * 0.05, 16, 56)) / H;
+    // a phone-wide window puts the bar's right end on a strip of its own under the bar (live.css): the stage starts
+    // under whichever is lower
+    var te = top.querySelector('.top-end');
+    var topBottom = Math.max(top.offsetTop + top.offsetHeight, te ? te.getBoundingClientRect().bottom : 0);
+    var y0 = (topBottom + clamp(H * 0.05, 16, 56)) / H;
     var y1 = (status.offsetTop - clamp(H * 0.03, 10, 32)) / H;
     if (x1 - x0 < 0.3) { var c = (x0 + x1) / 2; x0 = c - 0.15; x1 = c + 0.15; }
     return { x0: +x0.toFixed(4), x1: +x1.toFixed(4), y0: +y0.toFixed(4), y1: +y1.toFixed(4) };

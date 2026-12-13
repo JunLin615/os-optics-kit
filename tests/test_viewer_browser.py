@@ -3993,3 +3993,438 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
                 assert not errors, errors
             finally:
                 browser.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The standalone page's appearance and language at every width: the full controls where they fit, else the compact
+# settings menu (#prefsbtn, #prefsmenu); never either while a host decides.
+
+_PREFS_WIDTHS = (375, 640, 768, 900, 1024, 1366, 1920)
+
+
+def _prefs_height(width: int) -> int:
+    return 760 if width < 600 else 820
+
+
+#: where the Live page offers its appearance and language now (the full controls or the gear: each one's box and
+#: whether it is the element at its own centre), and the boxes of everything around it that it must not cover
+_LIVE_PREFS_LAYOUT_JS = """() => {
+  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+  const shown = e => !!e && !e.hidden && e.getClientRects().length > 0 && getComputedStyle(e).display !== 'none'
+    && getComputedStyle(e).visibility !== 'hidden';
+  const box = e => { const r = e.getBoundingClientRect(); return {x: r.left, y: r.top, w: r.width, h: r.height}; };
+  const hit = e => { const r = e.getBoundingClientRect();
+    const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!t && e.contains(t); };
+  const ctl = id => { const e = document.getElementById(id); return shown(e) ? {box: box(e), hit: hit(e)} : null; };
+  const others = {};
+  for (const [name, sel] of [['tree', '#treebtn'], ['auto', '#auto'], ['camdir', '#camdir'], ['onair', '#onair'],
+      ['earlier', '#earlier'], ['brand', '#brand'], ['tabs', '#tabs'], ['note', '#note'], ['seats', '#seats'],
+      ['results', '#results'], ['deck', '#status'], ['tag', '#tag'], ['dtree', '#dtree']]) {
+    const e = document.querySelector(sel);
+    if (shown(e) && e.getBoundingClientRect().width > 0 && (name !== 'note' || e.textContent)) others[name] = box(e);
+  }
+  const menu = document.getElementById('prefsmenu');
+  return {vw, vh, lang: ctl('langbtn'), theme: ctl('themesel'), gear: ctl('prefsbtn'), others,
+          menu: shown(menu) ? box(menu) : null, host: document.documentElement.getAttribute('data-host-prefs')};
+}"""
+
+#: the classic page's appearance select and language buttons, and the top-bar parts around them
+_CLASSIC_PREFS_LAYOUT_JS = """() => {
+  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+  const shown = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).display !== 'none'
+    && getComputedStyle(e).visibility !== 'hidden';
+  const box = e => { const r = e.getBoundingClientRect(); return {x: r.left, y: r.top, w: r.width, h: r.height}; };
+  const hit = e => { const r = e.getBoundingClientRect();
+    const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!t && e.contains(t); };
+  const ctl = sel => { const e = document.querySelector(sel); return shown(e) ? {box: box(e), hit: hit(e)} : null; };
+  const others = {};
+  for (const [name, sel] of [['title', '#app-title'], ['pills', '.status-pills'], ['source', '#source-path']]) {
+    const e = document.querySelector(sel);
+    if (shown(e) && e.getBoundingClientRect().width > 0) others[name] = box(e);
+  }
+  return {vw, vh, theme: ctl('#theme-select'), en: ctl('#btn-lang-en'), zh: ctl('#btn-lang-zh'), others};
+}"""
+
+
+def _overlap(a: dict, b: dict) -> bool:
+    """Two boxes share more than a hairline."""
+    return (a["x"] < b["x"] + b["w"] - 0.5 and b["x"] < a["x"] + a["w"] - 0.5
+            and a["y"] < b["y"] + b["h"] - 0.5 and b["y"] < a["y"] + a["h"] - 0.5)
+
+
+def _inside(a: dict, vw: float, vh: float) -> bool:
+    return a["x"] >= -0.5 and a["y"] >= -0.5 and a["x"] + a["w"] <= vw + 0.5 and a["y"] + a["h"] <= vh + 0.5
+
+
+def _assert_live_prefs_reachable(st: dict, width: int) -> None:
+    """At 900 px or less the gear, else the language button and the appearance select: shown, inside the window, the
+    element at their own centre, and clear of every other control, status mark and panel; the TREE button, AUTO and
+    the on-air mark stay inside the window too."""
+    where = f"Live page at {width} px: {st}"
+    if width <= 900:
+        assert st["gear"] and st["lang"] is None and st["theme"] is None, where
+        controls = {"gear": st["gear"]}
+    else:
+        assert st["lang"] and st["theme"] and st["gear"] is None, where
+        controls = {"lang": st["lang"], "theme": st["theme"]}
+    for name in ("tree", "auto", "onair"):
+        assert name in st["others"] and _inside(st["others"][name], st["vw"], st["vh"]), (name, where)
+    names = list(controls)
+    for name, c in controls.items():
+        assert c["hit"] and _inside(c["box"], st["vw"], st["vh"]), (name, where)
+        for other, b in st["others"].items():
+            assert not _overlap(c["box"], b), (name, other, where)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            assert not _overlap(controls[a]["box"], controls[b]["box"]), (a, b, where)
+
+
+def _tree_workspace(tmp_path: Path) -> Path:
+    workspace = tmp_path / "ws"
+    shutil.copytree(ROOT / "docs" / "design-tree" / "fixture", workspace)
+    return workspace
+
+
+def test_live_and_classic_pages_offer_language_and_appearance_at_every_width(tmp_path):
+    """v1.0 UX: standalone, the Live page offers a way to change its language and appearance at 375, 640, 768, 900,
+    1024, 1366 and 1920 px: the full controls above 900 px, the gear of the compact settings menu at 900 px or less;
+    either is inside the window, clickable (the element at its centre) and covers neither the TREE button, AUTO, the
+    camera control, the on-air mark, the brand corner, the tabs, the seats, the results, the deck nor the stage note,
+    and the menu it opens fits the window. The classic page's appearance select and both language buttons are on
+    screen at every width too. Once a host decides (data-host-prefs), neither form is offered, narrow or wide."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    _live_run(channel, _live_project(tmp_path / "w1" / "alpha.json", 0.001), tmp_path / "run-a1",
+              case="alpha", case_title="Alpha lens", agent="agent-a")
+    with _live_server(channel, tree=_tree_workspace(tmp_path)) as server:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 1366, "height": 820}, locale="en-US")
+                page = ctx.new_page()
+                errors: list[str] = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+                page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                page.wait_for_function("() => window.OSOpticsTree && window.OSOpticsTree.state().enabled "
+                                       "&& !document.getElementById('treebtn').hidden", timeout=20000)
+                _wait_atts(page, "A['alpha/1'] && L.isCurrent(A['alpha/1'])")
+                page.evaluate("() => window.__live.hold('alpha')")
+                for width in _PREFS_WIDTHS:
+                    page.set_viewport_size({"width": width, "height": _prefs_height(width)})
+                    page.evaluate(_TWO_FRAMES_JS)
+                    page.wait_for_timeout(150)
+                    st = page.evaluate(_LIVE_PREFS_LAYOUT_JS)
+                    _assert_live_prefs_reachable(st, width)
+                    if width <= 900:
+                        page.click("#prefsbtn")
+                        page.wait_for_function("() => !document.getElementById('prefsmenu').hidden", timeout=5000)
+                        st = page.evaluate(_LIVE_PREFS_LAYOUT_JS)
+                        assert st["menu"] and _inside(st["menu"], st["vw"], st["vh"]), (width, st)
+                        assert page.get_attribute("#prefsbtn", "aria-expanded") == "true"
+                        assert page.locator("#prefsmenu [role=menuitemradio]").count() == 5
+                        page.keyboard.press("Escape")
+                        page.wait_for_function("() => document.getElementById('prefsmenu').hidden", timeout=5000)
+
+                # the classic page: its appearance select and language buttons are on screen at every width
+                audit = ctx.new_page()
+                audit.on("pageerror", lambda e: errors.append(str(e)))
+                audit.goto(server.url + "audit?stream=alpha/1", wait_until="domcontentloaded")
+                audit.wait_for_selector("#theme-select", state="attached", timeout=20000)
+                for width in _PREFS_WIDTHS:
+                    audit.set_viewport_size({"width": width, "height": _prefs_height(width)})
+                    audit.evaluate(_TWO_FRAMES_JS)
+                    st = audit.evaluate(_CLASSIC_PREFS_LAYOUT_JS)
+                    controls = {k: st[k] for k in ("theme", "en", "zh")}
+                    for name, c in controls.items():
+                        assert c and c["hit"] and _inside(c["box"], st["vw"], st["vh"]), (width, name, st)
+                        for other, b in st["others"].items():
+                            assert not _overlap(c["box"], b), (width, name, other, st)
+                    assert not _overlap(st["theme"]["box"], st["en"]["box"]), (width, st)
+                    assert not _overlap(st["theme"]["box"], st["zh"]["box"]), (width, st)
+                audit.close()
+
+                # a host decides (as the workbench's bridge does): neither form is offered, narrow or wide
+                page.evaluate("() => window.OSOPrefs.theme.host('dark')")
+                assert page.evaluate("() => document.documentElement.getAttribute('data-host-prefs')") == "1"
+                for width in (375, 768, 1366):
+                    page.set_viewport_size({"width": width, "height": _prefs_height(width)})
+                    page.evaluate(_TWO_FRAMES_JS)
+                    st = page.evaluate(_LIVE_PREFS_LAYOUT_JS)
+                    assert (st["gear"], st["lang"], st["theme"], st["menu"]) == (None, None, None, None), (width, st)
+                ctx.close()
+                assert not errors, errors
+            finally:
+                browser.close()
+
+
+#: the state a preference switch must leave alone, and the menu's own
+_LIVE_PREFS_STATE_JS = """() => {
+  const L = window.__live, m = document.getElementById('prefsmenu'), b = document.getElementById('prefsbtn');
+  const a = document.activeElement;
+  return {
+    marker: window.__marker || null, caseKey: L.show.caseKey, auto: L.selector.auto, camera: L.camera(),
+    selected: window.OSOpticsTree ? window.OSOpticsTree.state().selected : null,
+    running: !!(L.live.atts['gamma/1'] && L.isRunning(L.live.atts['gamma/1'])),
+    lang: document.documentElement.lang, theme: document.documentElement.getAttribute('data-os-optics-theme'),
+    storedTheme: localStorage.getItem('os-optics.viewer.theme'),
+    storedLocale: localStorage.getItem('os-optics.viewer.locale'),
+    open: !m.hidden, expanded: b.getAttribute('aria-expanded'), title: b.title, label: b.getAttribute('aria-label'),
+    focus: a ? (a.id || (a.getAttribute('data-pref') ? a.getAttribute('data-pref') + ':' + a.getAttribute('data-value')
+      : a.tagName)) : null,
+    checked: [...m.querySelectorAll('[aria-checked=true]')].map(e => e.getAttribute('data-value')),
+    heads: [...m.querySelectorAll('.pm-h')].map(e => e.textContent),
+    items: [...m.querySelectorAll('[role=menuitemradio]')].map(e => e.textContent),
+    stage: getComputedStyle(document.body).backgroundColor,
+  };
+}"""
+
+
+def test_live_compact_settings_menu_switches_in_place_persists_and_closes_with_escape(tmp_path):
+    """v1.0 UX: at 375 px the gear opens the compact settings menu from the keyboard (Enter: the first item; arrows
+    move; Enter chooses and the menu stays open). Choosing Dark and 简体中文 applies both in place (no reload: a window
+    marker survives; the case on air, the selection mode, the camera, the selected design-tree node and the running
+    attempt stay), stores them, relabels the menu and the gear's tooltip in Chinese, and keeps the 3D stage dark; the
+    page's D shortcut belongs to the menu while it has focus. Escape closes the menu and returns focus to the gear; a
+    press outside closes it. Both choices hold after a reload and on the classic page."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    index = json.loads((ROOT / "docs" / "design-tree" / "fixture-index.json").read_text(encoding="utf-8"))
+    m02 = index["nodes"]["m02"]["node_id"]
+    channel = tmp_path / "channel"
+    _live_run(channel, _live_project(tmp_path / "w1" / "alpha.json", 0.001), tmp_path / "run-a1",
+              case="alpha", case_title="Alpha lens", agent="agent-a")
+    gamma = _LiveAttempt(channel, "gamma", _live_project(tmp_path / "w3" / "gamma.json", 0.003), title="Gamma",
+                         agent="agent-c")
+    try:
+        with _live_server(channel, tree=_tree_workspace(tmp_path)) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    ctx = browser.new_context(viewport={"width": 375, "height": 760}, locale="en-US",
+                                              color_scheme="light")
+                    page = ctx.new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+                    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                    page.wait_for_function("() => window.OSOpticsTree && window.OSOpticsTree.state().nodes === 20",
+                                           timeout=20000)
+                    _wait_atts(page, "A['alpha/1'] && L.isCurrent(A['alpha/1']) && A['gamma/1']")
+                    gamma.progress(3)
+                    page.evaluate("() => window.__live.hold('alpha')")
+                    page.evaluate("id => { window.OSOpticsTree.select(id); window.OSOpticsTree.close(); }", m02)
+                    page.wait_for_function("id => window.OSOpticsTree.state().selected === id", arg=m02, timeout=5000)
+                    page.evaluate("() => { window.__marker = 7; }")
+                    before = page.evaluate(_LIVE_PREFS_STATE_JS)
+                    assert (before["lang"], before["theme"], before["storedTheme"], before["storedLocale"]) == (
+                        "en", "light", None, None), before
+                    assert before["running"] and before["caseKey"] == "alpha" and before["selected"] == m02, before
+                    assert (before["title"], before["label"]) == ("Settings: appearance and language",) * 2, before
+                    assert before["stage"] == "rgb(2, 3, 6)", before
+
+                    # from the keyboard: Enter opens on the first item (System, checked)
+                    page.focus("#prefsbtn")
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => !document.getElementById('prefsmenu').hidden", timeout=5000)
+                    st = page.evaluate(_LIVE_PREFS_STATE_JS)
+                    assert (st["expanded"], st["focus"], st["checked"]) == ("true", "theme:system", ["system", "en"]), st
+                    assert st["heads"] == ["Appearance", "Language"], st
+                    assert st["items"] == ["System", "Light", "Dark", "English", "简体中文"], st
+                    page.keyboard.press("ArrowUp")   # wraps to the last item
+                    assert page.evaluate(_LIVE_PREFS_STATE_JS)["focus"] == "locale:zh-CN"
+                    page.keyboard.press("Home")
+                    page.keyboard.press("ArrowDown")
+                    page.keyboard.press("ArrowDown")
+                    assert page.evaluate(_LIVE_PREFS_STATE_JS)["focus"] == "theme:dark"
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-theme') "
+                                           "=== 'dark'", timeout=5000)
+                    page.keyboard.press("d")   # the camera shortcut belongs to the menu while it has focus
+                    page.keyboard.press("End")
+                    page.keyboard.press("Enter")
+                    page.wait_for_function("() => document.documentElement.lang === 'zh-CN'", timeout=5000)
+                    st = page.evaluate(_LIVE_PREFS_STATE_JS)
+                    assert (st["open"], st["focus"], st["checked"]) == (True, "locale:zh-CN", ["dark", "zh-CN"]), st
+                    assert (st["storedTheme"], st["storedLocale"]) == ("dark", "zh-CN"), st
+                    assert st["heads"] == ["外观", "语言"], st
+                    assert st["items"] == ["跟随系统", "浅色", "深色", "English", "简体中文"], st
+                    assert (st["title"], st["label"]) == ("设置：外观与语言",) * 2, st
+                    # in place: nothing reloaded or moved
+                    assert st["marker"] == 7 and st["stage"] == "rgb(2, 3, 6)", st
+                    for key in ("caseKey", "auto", "camera", "selected", "running"):
+                        assert st[key] == before[key], (key, st, before)
+
+                    # Escape closes it and gives the focus back to the gear
+                    page.keyboard.press("Escape")
+                    page.wait_for_function("() => document.getElementById('prefsmenu').hidden", timeout=5000)
+                    st = page.evaluate(_LIVE_PREFS_STATE_JS)
+                    assert (st["open"], st["expanded"], st["focus"]) == (False, "false", "prefsbtn"), st
+                    assert st["auto"] == before["auto"], st   # that Escape was the menu's, not the page's (AUTO)
+                    # a press outside closes it
+                    page.click("#prefsbtn")
+                    page.wait_for_function("() => !document.getElementById('prefsmenu').hidden", timeout=5000)
+                    page.mouse.click(187, 330)   # the stage, between the seats and the results
+                    page.wait_for_function("() => document.getElementById('prefsmenu').hidden", timeout=5000)
+                    assert page.get_attribute("#prefsbtn", "aria-expanded") == "false"
+
+                    # kept: after a reload and on the classic page
+                    page.reload(wait_until="domcontentloaded")
+                    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                    st = page.evaluate(_LIVE_PREFS_STATE_JS)
+                    assert (st["lang"], st["theme"], st["marker"]) == ("zh-CN", "dark", None), st
+                    assert page.is_visible("#prefsbtn")
+                    audit = ctx.new_page()
+                    audit.on("pageerror", lambda e: errors.append(str(e)))
+                    audit.goto(server.url + "audit?stream=alpha/1", wait_until="domcontentloaded")
+                    audit.wait_for_selector("#theme-select", state="attached", timeout=20000)
+                    audit.wait_for_function("() => document.documentElement.lang === 'zh-CN' "
+                                            "&& document.documentElement.getAttribute('data-os-optics-theme') === 'dark' "
+                                            "&& document.getElementById('theme-select').value === 'dark' "
+                                            "&& document.getElementById('btn-lang-zh').getAttribute('aria-pressed') "
+                                            "=== 'true'", timeout=10000)
+                    audit.close()
+                    ctx.close()
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        gamma.stop()
+
+
+def test_live_page_embedded_offers_no_standalone_preference_controls_at_any_width(tmp_path):
+    """Framed by the workbench (view --live --embed), the Live page offers neither its full preference controls nor
+    the compact settings menu, narrow or wide, before and after the host sends its theme and language, and it follows
+    the host's language in place."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.viewer import embed, endpoint
+
+    channel = tmp_path / "channel"
+    channel.mkdir()
+    project = ROOT / "cases" / "three-group-zoom" / "project.json"
+    instance_id, secret = endpoint.new_identity()
+    config = embed.EmbedConfig(instance_id=instance_id, workspace="/ws", secret=secret, parent_origins=_LOOPBACK_PARENTS)
+    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0, live_channel=channel,
+                               embed=config) as server, \
+                _workbench_pages(server.url + "?camera=wide", lambda port: f"http://localhost:{port}/sibling.html",
+                                 frame=(375, 700)) as port, \
+                sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1500, "height": 900}, locale="en-US")
+                errors: list[str] = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(f"http://127.0.0.1:{port}/parent.html", wait_until="load")
+                page.wait_for_function("() => window.__viewerLoaded", timeout=30000)
+                frame = _viewer_frame(page, server.url.rstrip("/"))
+                assert frame is not None
+                frame.wait_for_function(_LIVE_READY_JS, timeout=30000)
+
+                def check(where: str) -> None:
+                    for width in (375, 768, 1366):
+                        page.evaluate("w => { document.getElementById('viewer').style.width = w + 'px'; }", width)
+                        frame.wait_for_function("w => window.innerWidth === w", arg=width,
+                                                timeout=5000)
+                        frame.evaluate(_TWO_FRAMES_JS)
+                        st = frame.evaluate(_LIVE_PREFS_LAYOUT_JS)
+                        assert (st["gear"], st["lang"], st["theme"], st["menu"]) == (None, None, None, None), (
+                            where, width, st)
+
+                check("before the host speaks")
+                page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), instance_id))
+                page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
+                                       timeout=10000)
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "light"})
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "zh-CN"})
+                frame.wait_for_function("() => document.documentElement.lang === 'zh-CN' "
+                                        "&& document.documentElement.getAttribute('data-os-optics-theme') === 'light' "
+                                        "&& document.documentElement.getAttribute('data-host-prefs') === '1'",
+                                        timeout=5000)
+                check("after the host's theme and language")
+                assert frame.evaluate("() => localStorage.getItem('os-optics.viewer.locale')") is None
+                assert not errors, errors
+            finally:
+                browser.close()
+
+
+#: the compact and the wide Live page, in English and Chinese, light and dark (review screenshots)
+_COMPACT_SHOT_COMBOS = (("en", "light"), ("en", "dark"), ("zh-CN", "light"), ("zh-CN", "dark"))
+
+
+def test_live_page_preference_controls_screenshots_narrow_and_wide(tmp_path):
+    """Review screenshots of the Live page at 375 px (the compact settings menu, and once with it open) and at
+    1366 px (the full controls), in English and Chinese, light and dark, with a result on air and the design tree on
+    (OS_OPTICS_KIT_SCREENSHOT_DIR/compact-prefs/live-<width>-<lang>-<theme>.png). The 3D stage stays dark in light."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
+
+    shots = _screenshot_dir(tmp_path) / "compact-prefs"
+    shots.mkdir(parents=True, exist_ok=True)
+    channel = tmp_path / "channel"
+    _live_run(channel, _live_project(tmp_path / "w1" / "alpha.json", 0.001), tmp_path / "run-a1",
+              case="alpha", case_title="Alpha lens", agent="agent-a")
+    _live_run(channel, _live_project(tmp_path / "w2" / "beta.json", 0.002), tmp_path / "run-b1",
+              case="beta", case_title="Beta relay", agent="agent-b")
+    gamma = _LiveAttempt(channel, "gamma", _live_project(tmp_path / "w3" / "gamma.json", 0.003), title="Gamma",
+                         agent="agent-c")
+    try:
+        with _live_server(channel, tree=_tree_workspace(tmp_path)) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    ctx = browser.new_context(viewport={"width": 1366, "height": 820}, locale="en-US")
+                    page = ctx.new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+                    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                    _wait_atts(page, "A['alpha/1'] && L.isCurrent(A['alpha/1']) && A['beta/1'] && A['gamma/1']")
+                    page.wait_for_function("() => window.OSOpticsTree && window.OSOpticsTree.state().enabled "
+                                           "&& !document.getElementById('treebtn').hidden", timeout=20000)
+                    for i in range(1, 6):
+                        gamma.progress(i)
+                    page.evaluate("() => window.__live.hold('alpha')")
+
+                    def settle() -> None:
+                        page.evaluate(_TWO_FRAMES_JS)
+                        try:
+                            page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=15000, polling=100)
+                        except PlaywrightTimeout:
+                            page.wait_for_timeout(800)   # a review picture: taken as it stands
+
+                    for width in (375, 1366):
+                        page.set_viewport_size({"width": width, "height": _prefs_height(width)})
+                        for lang, theme in _COMPACT_SHOT_COMBOS:
+                            page.evaluate("([l, t]) => { window.OSOPrefs.locale.set(l); window.OSOPrefs.theme.set(t); }",
+                                          [lang, theme])
+                            page.wait_for_function("([l, t]) => document.documentElement.lang === l && document"
+                                                   ".documentElement.getAttribute('data-os-optics-theme') === t",
+                                                   arg=[lang, theme], timeout=5000)
+                            settle()
+                            st = page.evaluate(_LIVE_PREFS_LAYOUT_JS)
+                            _assert_live_prefs_reachable(st, width)
+                            assert page.evaluate("() => getComputedStyle(document.body).backgroundColor") == \
+                                "rgb(2, 3, 6)"   # the stage stays dark
+                            page.screenshot(path=str(shots / f"live-{width}-{lang.split('-')[0]}-{theme}.png"))
+                    # the compact menu open (Chinese, dark)
+                    page.set_viewport_size({"width": 375, "height": _prefs_height(375)})
+                    settle()
+                    page.click("#prefsbtn")
+                    page.wait_for_function("() => !document.getElementById('prefsmenu').hidden", timeout=5000)
+                    page.evaluate(_TWO_FRAMES_JS)
+                    page.screenshot(path=str(shots / "live-375-zh-dark-menu.png"))
+                    page.keyboard.press("Escape")
+                    ctx.close()
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        gamma.stop()

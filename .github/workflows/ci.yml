@@ -683,6 +683,33 @@ jobs:
           OS_OPTICS_KIT_SCREENSHOT_DIR: ${{ github.workspace }}/live-theme-screenshots
         run: |
           run-alignment/.venv/bin/python -m pytest tests/test_viewer_browser.py --basetemp=run-alignment/viewer-proof --junitxml=run-alignment/viewer-tests.xml
+      # TEMPORARY (kit PR feat/live-compact-prefs; remove before merging): prints small JPEG thumbnails of the Live
+      # page's compact-settings review screenshots into the job log between "THUMB-BEGIN <name>" and "THUMB-END", so
+      # they can be reviewed where the artifact cannot be downloaded. Pillow lives in a throwaway venv.
+      - name: TEMPORARY - print the compact-settings screenshot thumbnails
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/thumbs"
+          "$RUNNER_TEMP/thumbs/bin/python" -m pip install -q pillow
+          "$RUNNER_TEMP/thumbs/bin/python" - "$GITHUB_WORKSPACE/live-theme-screenshots/compact-prefs" <<'PY'
+          import base64
+          import io
+          import sys
+          from pathlib import Path
+
+          from PIL import Image
+
+          for png in sorted(Path(sys.argv[1]).glob("*.png")):
+              im = Image.open(png).convert("RGB")
+              im.thumbnail((760, 760))
+              buf = io.BytesIO()
+              im.save(buf, "JPEG", quality=72, optimize=True)
+              data = base64.b64encode(buf.getvalue()).decode()
+              print(f"THUMB-BEGIN {png.stem}")
+              for i in range(0, len(data), 1000):
+                  print(data[i:i + 1000])
+              print("THUMB-END")
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

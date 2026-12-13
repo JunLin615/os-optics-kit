@@ -860,11 +860,54 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 }
 .themesel:hover { color: var(--ink-hi); }
 .themesel option { text-transform: none; letter-spacing: 0; font-family: var(--sans); color: var(--ink); background: var(--card-bg, #0a111a); }
-/* narrow: four cases need the whole strip beside the corner; the language and the appearance stay as chosen (or
-   ?lang=) */
+/* narrow: four cases need the whole strip beside the corner, so the two give way to one gear button that opens a
+   small menu with both (live-settings.js): the same stored choices, set in place */
 @media (max-width: 900px) { .langbtn, .themesel { display: none; } }
-:root[data-host-prefs="1"] .langbtn, :root[data-host-prefs="1"] .themesel { display: none; }
 .themesel[hidden] { display: none; }
+.prefsbtn { display: none; align-items: center; justify-content: center; padding: 4px 7px; letter-spacing: 0; }
+.prefsbtn svg { display: block; width: 12px; height: 12px; }
+.prefsbtn:hover, .prefsbtn[aria-expanded="true"] { color: var(--ink-hi); border-color: var(--tl-hi); }
+@media (max-width: 900px) { .prefsbtn:not([hidden]) { display: inline-flex; } }
+.prefsmenu {
+  position: fixed; z-index: 24; left: 0; top: 0; min-width: 150px; max-width: calc(100vw - 16px); padding: 4px;
+  border: 1px solid rgba(var(--hl), 0.2); border-radius: 4px; color: var(--ink); font: 500 12px/1.3 var(--sans);
+  background: var(--pop-bg); box-shadow: var(--pop-shadow);
+}
+.prefsmenu[hidden] { display: none; }
+.pm-group + .pm-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.pm-h { padding: 4px 8px 3px; font: 600 9.5px/1.2 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
+:root[lang="zh-CN"] .pm-h { letter-spacing: 0.04em; }
+.pm-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; margin: 0; padding: 6px 10px 6px 8px; border: 0;
+  border-radius: 3px; color: var(--ink); background: transparent; font: inherit; text-align: left; cursor: pointer;
+  white-space: nowrap;
+}
+.pm-item::before {   /* the radio mark: a ring, filled for the choice in force */
+  content: ""; flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; border: 1px solid rgba(var(--tl), 0.5);
+}
+.pm-item[aria-checked="true"] { color: var(--ink-hi); }
+.pm-item[aria-checked="true"]::before { background: var(--acc); border-color: var(--acc); }
+.pm-item:hover { background: rgba(var(--hl), 0.07); }
+.pm-item:focus { outline: none; }
+.pm-item:focus-visible { box-shadow: inset 0 0 0 2px var(--acc); }
+.prefsbtn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+/* a phone-wide window: the top bar's right end (camera, tree, AUTO, the on-air mark, the gear) moves to a strip of
+   its own under the bar's right end, below the brand corner, so the tabs keep the bar's width beside the corner; the
+   seats, the results and the design tree start under that strip and the stage note between the seats and the results */
+@media (max-width: 560px) {
+  :root { --brand-h: 46px; --side-top: 102px; }
+  .top-end {
+    position: absolute; right: 8px; top: 58px; height: 30px; gap: 8px; padding: 0 8px; border-radius: 4px;
+    border: 1px solid rgba(var(--hl), 0.16); background: var(--pop-bg); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  }
+  .dtree { top: 96px; }
+  .stage-note {
+    top: calc(var(--side-top) - 2px); left: calc(20px + var(--seats-w)); transform: none;
+    max-width: calc(100vw - var(--seats-w) - var(--results-w) - 50px);
+  }
+}
+/* embedded: the workbench decides both, and the page offers neither form */
+:root[data-host-prefs="1"] :is(.langbtn, .themesel, .prefsbtn, .prefsmenu) { display: none; }
 /* Chinese reads poorly with wide tracking: the deck's uppercase spacing is for Latin letters */
 :root[lang="zh-CN"] .onair, :root[lang="zh-CN"] .auto, :root[lang="zh-CN"] .camdir, :root[lang="zh-CN"] .dp-h { letter-spacing: 0.04em; }
 .gl-note {
