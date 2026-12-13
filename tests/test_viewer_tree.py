@@ -948,10 +948,6 @@ class TreeViewerTests(unittest.TestCase):
                 proc.communicate(timeout=30)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RenderSourceLabelsTranslatedTests(unittest.TestCase):
     """The inspector shows the render source's label through LT(), so every label needs a Chinese entry."""
 
@@ -974,3 +970,7 @@ class ViewerListenBacklogTests(unittest.TestCase):
         from os_optics_kit.viewer import server as server_module
 
         self.assertGreaterEqual(server_module._ViewerHTTPServer.request_queue_size, 64)
+
+
+if __name__ == "__main__":
+    unittest.main()

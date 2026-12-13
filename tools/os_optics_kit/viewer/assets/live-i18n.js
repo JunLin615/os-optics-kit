@@ -56,7 +56,8 @@
     'Shown as {what}': '显示为 {what}',
     // the render sources the tree reports (tree_source.py _project_label)
     'computed run': '计算运行', 'archived evidence': '存档证据',
-    'Project geometry preview (not a computed result)': '项目几何预览（非计算结果）', '{n} linked attempt': '{n} 次关联尝试', '{n} linked attempts': '{n} 次关联尝试',
+    'Project geometry preview (not a computed result)': '项目几何预览（非计算结果）',
+    '{n} linked attempt': '{n} 次关联尝试', '{n} linked attempts': '{n} 次关联尝试',
     'Inspect ↗': '检查 ↗', 'Inspect': '检查', '{n} branch': '{n} 个分支', '{n} branches': '{n} 个分支',
     '{n} node': '{n} 个节点', '{n} nodes': '{n} 个节点', 'run {state}': '运行{state}', 'Audit attempt {key} ({status})': '审核尝试 {key}（{status}）',
     // command verbs and short marks
