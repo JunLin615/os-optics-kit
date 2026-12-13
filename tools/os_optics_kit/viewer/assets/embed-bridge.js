@@ -18,12 +18,12 @@
  * a Viewer instance change (the server restarted behind the page) ends it. Every message to the parent after the
  * proof first re-reads /api/embed/config and is sent only while it still names the authenticated instance, so a
  * restart on the same port never lets this page speak for the new instance; a poll also drops the authentication
- * within CONFIG_POLL_MS when nothing is being sent.
+ * within CONFIG_POLL_MS when nothing is being sent (one config request at a time; CONFIG_TIMEOUT_MS bounds it).
  */
 (function () {
   'use strict';
   if (window.parent === window || window.__osOpticsEmbed) return;
-  var V = 1, NONCE = /^[A-Za-z0-9_-]{43,342}$/, MAX_QUEUE = 16, SELECTION_POLL_MS = 400, CONFIG_POLL_MS = 1000;
+  var V = 1, NONCE = /^[A-Za-z0-9_-]{43,342}$/, MAX_QUEUE = 16, SELECTION_POLL_MS = 400, CONFIG_POLL_MS = 1000, CONFIG_TIMEOUT_MS = 10000;
   var cfg = null, queue = [], parentOrigin = null, authed = false, challengeSeq = 0, lastSelection = '';
   var outbox = Promise.resolve();
   function pageKind() { return window.__live ? 'live' : (location.pathname === '/audit' ? 'audit' : 'classic'); }
@@ -168,9 +168,21 @@
     else if (queue.length < MAX_QUEUE) queue.push(e);
   });
 
+  // One /api/embed/config request at a time: the poll and every message share the one in flight, so a slow server
+  // (a busy machine) is not sent a new request every second on top of the ones it has not answered yet. A request
+  // that has not answered in CONFIG_TIMEOUT_MS fails, and stillSameInstance() then ends the authentication: the
+  // parent's next challenge restores it once the server answers again.
+  var configInFlight = null;
   function loadConfig() {
-    return fetch('/api/embed/config', {credentials: 'same-origin', cache: 'no-store', redirect: 'error'})
-      .then(function (r) { return r.ok ? r.json() : null; });
+    if (configInFlight) return configInFlight;
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, CONFIG_TIMEOUT_MS) : null;
+    var opts = {credentials: 'same-origin', cache: 'no-store', redirect: 'error'};
+    if (ctl) opts.signal = ctl.signal;
+    var p = fetch('/api/embed/config', opts).then(function (r) { return r.ok ? r.json() : null; });
+    configInFlight = p.then(function (c) { done(); return c; }, function (e) { done(); throw e; });
+    function done() { if (timer) clearTimeout(timer); configInFlight = null; }
+    return configInFlight;
   }
   (function start(tries) {
     loadConfig().then(function (c) {
@@ -183,7 +195,7 @@
 
   setInterval(pollSelection, SELECTION_POLL_MS);
   // the server behind this page restarted (a new instance): the authentication belonged to the old one
-  setInterval(function () { if (authed) stillSameInstance(); }, CONFIG_POLL_MS);
+  setInterval(function () { if (authed && !configInFlight) stillSameInstance(); }, CONFIG_POLL_MS);
 
   window.__osOpticsEmbed = {
     authenticated: function () { return authed; },
