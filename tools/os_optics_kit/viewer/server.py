@@ -136,6 +136,10 @@ def validate_loopback_host(host: str) -> str:
 class _ViewerHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # The listen backlog. socketserver's default is 5; a page opens a dozen or so asset requests at once (live.html
+    # loads ~11 scripts and its styles), and Windows refuses connections outright when the backlog is full
+    # (ERR_CONNECTION_REFUSED) where Linux queues them, so the Live page in a workbench sometimes never started.
+    request_queue_size = 128
 
     def __init__(
         self,

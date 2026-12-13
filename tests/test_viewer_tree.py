@@ -948,5 +948,29 @@ class TreeViewerTests(unittest.TestCase):
                 proc.communicate(timeout=30)
 
 
+class RenderSourceLabelsTranslatedTests(unittest.TestCase):
+    """The inspector shows the render source's label through LT(), so every label needs a Chinese entry."""
+
+    def test_every_render_source_label_has_a_chinese_entry(self) -> None:
+        from os_optics_kit.viewer import tree_source
+
+        assets = Path(tree_source.__file__).resolve().parent / "assets"
+        i18n = (assets / "live-i18n.js").read_text(encoding="utf-8")
+        for source in ("run", "archived", "preview"):
+            label = tree_source._project_label(source)
+            self.assertIn("'" + label + "':", i18n, msg=label)
+        tree_js = (assets / "live-tree.js").read_text(encoding="utf-8")
+        self.assertIn("what: LT(render.label", tree_js)
+
+
+class ViewerListenBacklogTests(unittest.TestCase):
+    """Windows refuses connections once the listen backlog is full; a page opens about a dozen requests at once."""
+
+    def test_backlog_is_well_above_socketservers_default(self) -> None:
+        from os_optics_kit.viewer import server as server_module
+
+        self.assertGreaterEqual(server_module._ViewerHTTPServer.request_queue_size, 64)
+
+
 if __name__ == "__main__":
     unittest.main()
