@@ -45,8 +45,8 @@ kind: tool
   `briefs/`, `reviews/RN/` (brief-initial.md, initial.md, brief-history.md, final.md), `skills/`.
 - `brief` and `review start`: `path`, `tokens`, `withheld` (what stage one leaves out) and `prompt`, the one line
   to give the new instance. `review history` is refused (`INITIAL_JUDGEMENT_MISSING`) before the initial judgement.
-- `status`: observations only (commits since each review, routes, branches without a route, criteria by origin,
-  open tasks); no thresholds. Stopping a route is not proof of infeasibility.
+- `status`: observations only (commits since each review, routes, branches without a route, user vs team
+  requirement counts, open tasks); no thresholds. Stopping a route is not proof of infeasibility.
 - Exit 0; 4 refused: `TEAM_NOT_FOUND`, `SOURCE_REQUIRED`, `EVIDENCE_REQUIRED`, `USER_RECORD_PROTECTED`,
   `SKILL_EXISTS`, `TEAM_LOCK_BUSY`, ...
 

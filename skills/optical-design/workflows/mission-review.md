@@ -28,9 +28,9 @@ going the way it is: that is what the review must not inherit.
 
 **Reviewer, stage one.** Your brief holds only your duty, the user's original requirement verbatim, the changes
 the user confirmed and explicit external constraints, and pointers to the raw material. You may read Projects,
-raw results and evaluation conditions (`node show REF`, `summary RUN`). Do not read the team's records or
-commit messages yet. Judge independently: what is the user's real problem, what would count as solving it, which design
-directions and results serve it, what is missing. Submit `team review submit ID FILE --stage initial`.
+raw results and evaluation conditions (`node show REF --project`, `summary RUN`). Do not read the team's records
+or commit messages yet; branch names are the team's labels too. Judge independently: what is the user's real
+problem, what would count as solving it, which design directions and results serve it, what is missing. Submit `team review submit ID FILE --stage initial`.
 
 **Reviewer, stage two.** `team review history ID`: criteria versions and their sources, assumptions, strategies,
 views, route notes and effort spent. Compare: where the team's criteria drifted from the user's words, which

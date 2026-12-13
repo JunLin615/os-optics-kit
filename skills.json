@@ -285,8 +285,8 @@
       "requires": "none",
       "path": "workflows/mission-review.md",
       "pages": [],
-      "tokens": 743,
-      "sha256": "0667f4e806314beeeaaf19e11fa797cef0bb98fe2f838d37eb59fc805871ed2a"
+      "tokens": 756,
+      "sha256": "cc3cab0677b63349a478bc94715fafb7295a54f227f53f8fd9e6a2556a99a70f"
     },
     {
       "name": "modulator",
@@ -492,8 +492,8 @@
       "requires": "none",
       "path": "tools/team.md",
       "pages": [],
-      "tokens": 896,
-      "sha256": "5a38c297476fa049f99a38fd539f6fa41d74102ab3662001cc202eb5175577db"
+      "tokens": 900,
+      "sha256": "7ea64ca3ebfd07613acbe14e4cf7d3e0cd12f264ef7bae069b8d03cb9ae03a58"
     },
     {
       "name": "tolerance",
@@ -782,8 +782,8 @@
     },
     {
       "path": "tools/team.md",
-      "sha256": "5a38c297476fa049f99a38fd539f6fa41d74102ab3662001cc202eb5175577db",
-      "tokens": 896
+      "sha256": "7ea64ca3ebfd07613acbe14e4cf7d3e0cd12f264ef7bae069b8d03cb9ae03a58",
+      "tokens": 900
     },
     {
       "path": "tools/tolerance.md",
@@ -847,8 +847,8 @@
     },
     {
       "path": "workflows/mission-review.md",
-      "sha256": "0667f4e806314beeeaaf19e11fa797cef0bb98fe2f838d37eb59fc805871ed2a",
-      "tokens": 743
+      "sha256": "cc3cab0677b63349a478bc94715fafb7295a54f227f53f8fd9e6a2556a99a70f",
+      "tokens": 756
     },
     {
       "path": "workflows/optical-review.md",

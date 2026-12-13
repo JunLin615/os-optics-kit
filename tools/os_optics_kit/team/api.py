@@ -83,11 +83,36 @@ def fold(events: list[dict]) -> dict:
                                seq=where[0]) from None
 
 
+# Fields each journal event needs, by (type, action); a hand edit that drops one is refused, not folded.
+_NEEDS: dict[tuple[str, str | None], tuple[str, ...]] = {
+    ("ledger", None): ("id", "kind", "text", "origin"),
+    ("route", "open"): ("name",), ("route", "status"): ("name", "status"), ("route", "note"): ("name", "text"),
+    ("task", "open"): ("name", "mandate"), ("task", "mandate"): ("name", "mandate"),
+    ("task", "handoff"): ("name", "note"), ("task", "instance"): ("name", "label", "phase"),
+    ("task", "close"): ("name",),
+    ("review", "start"): ("id", "kind", "dir"), ("review", "submit"): ("id", "stage", "file"),
+}
+
+
+def _check_fields(event: dict) -> None:
+    kind = event.get("type")
+    if kind not in ("ledger", "route", "task", "review"):
+        return
+    key = (kind, None if kind == "ledger" else event.get("action"))
+    if key not in _NEEDS:
+        raise ValueError(f"unknown {kind} action {event.get('action')!r}")
+    for field in _NEEDS[key]:
+        value = event.get(field)
+        if value in (None, "") or (field != "note" and not isinstance(value, str)):
+            raise KeyError(field)
+
+
 def _fold(events: list[dict], where: list[int]) -> dict:
     state: dict = {"requirement": None, "ledger": {}, "order": [], "routes": {}, "tasks": {}, "reviews": {},
                    "last_seq": 0}
     for event in events:
         where[0] = event["seq"]
+        _check_fields(event)
         state["last_seq"] = event["seq"]
         kind = event.get("type")
         if kind == "ledger":
@@ -537,10 +562,11 @@ def _route_lines(state: dict, *, notes: bool, every: bool = False) -> list[str]:
 
 INSPECT_MISSION = ("Raw material you may read yourself: the Project files and run folders in the workspace (each run's "
                    "results and evaluation conditions), `os-optics-kit node show NODE` for a node's Project and metrics "
-                   "(its edit message is the team's wording: weigh it only after your first judgement), and the "
+                   "(add `--project` for the Project alone: the node's edit message is the team's wording, which waits for "
+                   "stage two), and the "
                    "optical-design skill pages (`os-optics-kit skills show optical-design`).")
-NO_TEAM_FILES = ("\n\nUntil you have submitted your first independent judgement, do not read `.os-optics/team/` "
-                 "beyond this brief.")
+NO_TEAM_FILES = ("\n\nForm your own judgement first: do not read `.os-optics/team/` beyond this brief until it is "
+                 "written down.")
 INSPECT = ("Raw material you may read yourself: `os-optics-kit node log --all`, `os-optics-kit node show NODE` (a node's "
            "Project, edit and metrics), the Project files and run folders in the workspace, and the optical-design "
            "skill pages (`os-optics-kit skills show optical-design`).")
@@ -738,8 +764,8 @@ def status(*, workspace=None) -> dict:
         "routes": routes,
         "commits_since_newest_route": since(newest_route["tree_seq"]) if newest_route else None,
         "branches_without_route": sorted(b for b in tree["branches"] if b not in branch_routes),
-        "criteria_in_force": {o: sum(1 for e in _current(state, ("criterion",)) if e["origin"] == o)
-                              for o in ORIGINS},
+        "requirements_in_force": {k: len(_current(state, (k,))) for k in ("requirement", "user-change",
+                                                                          "constraint", "criterion")},
         "open_tasks": sorted(t["name"] for t in state["tasks"].values() if t["status"] == "open"),
         "ledger": {k: len(_current(state, (k,))) for k in KINDS if _current(state, (k,))},
     }
@@ -756,7 +782,7 @@ SKILL_SCOPES = ("task", "project", "user")
 #: names that belong to the public skills OS Optics ships; a private skill never shadows them
 RESERVED_SKILLS = ("optical-design",)
 _YAML_WORDS = {"y", "n", "yes", "no", "true", "false", "on", "off", "null"}
-_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
 
 
 def skill_root(scope: str, workspace=None) -> Path:

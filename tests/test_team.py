@@ -68,11 +68,22 @@ class RequirementAndLedgerTests(TeamCase):
         self.assertEqual((error.details or {}).get("seq"), 2)
         journal.write_text(lines[1] + "\n", encoding="utf-8")
         self.refused("TEAM_JOURNAL_CORRUPT", api.status, workspace=self.ws)
+        for broken in ({"text": None}, {"origin": 3}):
+            ledger = json.loads(lines[0])
+            ledger.update(broken)
+            journal.write_text(json.dumps(ledger) + "\n", encoding="utf-8")
+            self.refused("TEAM_JOURNAL_CORRUPT", api.brief, "lead", workspace=self.ws)
+        journal.write_text(lines[0] + "\n" + json.dumps({**event, "name": "kep", "action": "jump"}) + "\n",
+                           encoding="utf-8")
+        self.refused("TEAM_JOURNAL_CORRUPT", api.status, workspace=self.ws)
+        journal.write_text(lines[0] + "\nnot json\n", encoding="utf-8")
+        self.refused("TEAM_JOURNAL_CORRUPT", api.status, workspace=self.ws)
 
     def test_team_records_cannot_claim_the_users_origin(self):
         self.init()
-        self.refused("ARGUMENTS_INVALID", api.ledger_add, "criterion", "WFE < 0.05", origin="user", source="mail",
-                     workspace=self.ws)
+        for origin in ("user", "external"):
+            self.refused("ARGUMENTS_INVALID", api.ledger_add, "criterion", "WFE < 0.05", origin=origin, source="mail",
+                         workspace=self.ws)
 
     def test_old_mac_line_endings_keep_the_archive_readable(self):
         path = self.ws / "request.md"
