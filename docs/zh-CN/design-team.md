@@ -4,6 +4,26 @@
 
 简单任务不需要这些：直接设计，并在[设计树](design-tree.md)中记录里程碑即可。
 
+## 设计模式
+
+用户的设计模式决定智能体是否主动采用团队架构。它是所有智能体宿主共用的一项设置：
+
+| 模式 | 智能体的做法 |
+| --- | --- |
+| 自主设计（Autonomous），默认 | 主导设计并自主完成。按任务决定如何组织：简单任务独自完成，长期或困难的任务以团队方式进行（记录、子智能体、独立评审）。 |
+| 用户主导（User-Directed） | 按用户的指示工作，不主动建立团队记录、启动子智能体或发起评审。用户需要时，所有工具、skill 和 `team` 命令仍可使用。 |
+
+两种模式下，用户的明确指示都优先。没有单独的“自动”模式：自主设计本身就会按任务调整组织方式。
+
+```sh
+os-optics-kit mode                      # 当前模式及其对智能体的要求
+os-optics-kit mode set user-directed    # 或：autonomous、自主设计、用户主导
+os-optics-kit mode clear                # 恢复默认
+```
+
+设置保存在 `~/.os-optics/settings.json`（可用 `$OS_OPTICS_USER_SETTINGS` 指定其他位置）；宿主可用
+`OS_OPTICS_DESIGN_MODE` 为单次会话覆盖。智能体在每个新任务开始时运行 `os-optics-kit mode` 读取它（skill 的第一步已写明）。OS Optics Agent 在工作台顶部显示同一设置。
+
 ## 记录
 
 所有内容以只追加日志的形式保存在设计树旁的 `.os-optics/team/` 中：

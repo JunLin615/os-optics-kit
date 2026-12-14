@@ -775,8 +775,10 @@ def status(*, workspace=None) -> dict:
     notes = []
     if routes["stopped"]:
         notes.append("stopped routes record decisions to stop investing, not proofs of infeasibility")
-    return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "observations": observations,
-            "notes": notes}
+    from .. import design_mode
+
+    return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "design_mode": design_mode.current(),
+            "observations": observations, "notes": notes}
 
 
 # ------------------------------------------------------------------------------------------------- private skills

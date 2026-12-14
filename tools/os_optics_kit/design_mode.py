@@ -1,0 +1,154 @@
+"""The user's design mode: how far an agent organises a design on its own (os-optics-agent#12 team architecture).
+
+``autonomous`` (自主设计, the default): the agent leads the work and decides per task how to organise it, working
+alone on a short task and adopting the design-team architecture (``workflows/design-team.md``: team record,
+helpers, independent reviews) when the work is long or hard. ``user-directed`` (用户主导): the agent follows the
+user's direction and does not start the team architecture on its own; every tool, skill and ``team`` command stays
+available when the user asks for it. In both modes the user's explicit request wins.
+
+The mode is a user setting shared by every agent host: ``OS_OPTICS_DESIGN_MODE`` (a host's session override), else
+``design_mode`` in the user settings file ``$OS_OPTICS_USER_SETTINGS`` (default ``~/.os-optics/settings.json``), else
+``autonomous``. A value that is not a mode is ignored with a warning. The file keeps keys this module does not know.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from . import workflow_common as wc
+
+AUTONOMOUS = "autonomous"
+USER_DIRECTED = "user-directed"
+MODES = (AUTONOMOUS, USER_DIRECTED)
+DEFAULT = AUTONOMOUS
+ENV_MODE = "OS_OPTICS_DESIGN_MODE"
+ENV_SETTINGS = "OS_OPTICS_USER_SETTINGS"
+SETTINGS_SCHEMA = "os-optics-kit.settings"
+SETTINGS_VERSION = 1
+KEY = "design_mode"
+
+LABELS = {
+    AUTONOMOUS: {"en": "Autonomous", "zh": "自主设计"},
+    USER_DIRECTED: {"en": "User-Directed", "zh": "用户主导"},
+}
+GUIDANCE = {
+    AUTONOMOUS: (
+        "Lead the design and finish it on your own. Decide per task how to organise it: work alone on a short task; "
+        "for a long or hard one adopt the design team (os-optics-kit skills show design-team): record the "
+        "requirement, delegate to helpers, have the route and criteria reviewed independently and keep trying new "
+        "starts while a target is unmet. The user's explicit instructions win."
+    ),
+    USER_DIRECTED: (
+        "Follow the user's direction. Do not start a team record, helpers or independent reviews on your own; "
+        "suggest them when they would help and use them when the user asks. Every tool, skill and team command "
+        "stays available."
+    ),
+}
+_ALIASES = {
+    "autonomous": AUTONOMOUS, "auto": AUTONOMOUS, "自主设计": AUTONOMOUS, "自主": AUTONOMOUS,
+    "user-directed": USER_DIRECTED, "user_directed": USER_DIRECTED, "userdirected": USER_DIRECTED,
+    "directed": USER_DIRECTED, "用户主导": USER_DIRECTED,
+}
+
+
+def normalize(value) -> str | None:
+    """The mode ``value`` names (English name, a short alias or the Chinese label), else None."""
+    if not isinstance(value, str):
+        return None
+    word = value.strip()
+    return _ALIASES.get(word.lower().replace(" ", "-"), _ALIASES.get(word))
+
+
+def settings_path() -> Path:
+    """The user settings file: ``$OS_OPTICS_USER_SETTINGS``, else ``~/.os-optics/settings.json``."""
+    env = os.environ.get(ENV_SETTINGS)
+    return Path(env).expanduser() if env and env.strip() else Path.home() / ".os-optics" / "settings.json"
+
+
+def _read(path: Path) -> tuple[dict | None, str | None]:
+    """``(document, warning)``: None and no warning for a missing file, None and a warning for an unreadable one."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, None
+    except OSError as exc:
+        return None, f"cannot read {path.as_posix()}: {exc.strerror or exc}"
+    try:
+        document = json.loads(text) if text.strip() else {}
+    except ValueError as exc:
+        return None, f"{path.as_posix()} is not JSON ({exc}); using the default"
+    if not isinstance(document, dict):
+        return None, f"{path.as_posix()} is not a JSON object; using the default"
+    return document, None
+
+
+def resolve() -> dict:
+    """The mode in force: ``{"mode", "source": env|user|default, "path", "warnings"}``."""
+    warnings: list[str] = []
+    path = settings_path()
+    env = os.environ.get(ENV_MODE)
+    if env is not None and env.strip():
+        mode = normalize(env)
+        if mode:
+            return {"mode": mode, "source": "env", "path": path.as_posix(), "warnings": warnings}
+        warnings.append(f"{ENV_MODE}={env!r} is not a design mode ({', '.join(MODES)}); ignored")
+    document, warning = _read(path)
+    if warning:
+        warnings.append(warning)
+    if document is not None and KEY in document:
+        mode = normalize(document[KEY])
+        if mode:
+            return {"mode": mode, "source": "user", "path": path.as_posix(), "warnings": warnings}
+        warnings.append(f"{KEY}={document[KEY]!r} in {path.as_posix()} is not a design mode; using the default")
+    return {"mode": DEFAULT, "source": "default", "path": path.as_posix(), "warnings": warnings}
+
+
+def current() -> str:
+    """Just the mode in force."""
+    return resolve()["mode"]
+
+
+def describe(state: dict | None = None) -> dict:
+    """The JSON report of ``state`` (default: ``resolve()``)."""
+    state = state or resolve()
+    mode = state["mode"]
+    report = {"status": "COMPLETED", "mode": mode, "label": LABELS[mode], "source": state["source"],
+              "settings": state["path"], "guidance": GUIDANCE[mode]}
+    if state["source"] == "env":
+        report["note"] = f"{ENV_MODE} overrides the saved setting for this session"
+    if state["warnings"]:
+        report["warnings"] = state["warnings"]
+    return report
+
+
+def _write(update) -> Path:
+    path = settings_path()
+    document, warning = _read(path)
+    if warning and document is None and path.exists():
+        raise wc.WorkflowError("SETTINGS_UNREADABLE", f"{warning.split('; ')[0]}; fix or remove it first",
+                               path=path.as_posix())
+    document = dict(document or {})
+    update(document)
+    document["schema"] = SETTINGS_SCHEMA
+    document["schema_version"] = SETTINGS_VERSION
+    wc.write_json_atomic(path, document)
+    return path
+
+
+def save(mode: str) -> dict:
+    """Save ``mode`` (any spelling ``normalize`` accepts) as the user's setting; the report afterwards."""
+    chosen = normalize(mode)
+    if chosen is None:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"design mode {mode!r}: one of {', '.join(MODES)} "
+                               "(or 自主设计, 用户主导)", modes=list(MODES))
+    _write(lambda document: document.__setitem__(KEY, chosen))
+    return describe()
+
+
+def clear() -> dict:
+    """Remove the saved setting (the default, autonomous, applies); the report afterwards."""
+    if settings_path().exists():
+        _write(lambda document: document.pop(KEY, None))
+    return describe()

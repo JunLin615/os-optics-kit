@@ -8,6 +8,29 @@ can run shell commands, and OS Optics Agent adds matching helper presets.
 
 Short tasks need none of this: run the design and record milestones in the [design tree](design-tree.md).
 
+## Design mode
+
+The user's design mode decides whether an agent adopts the team on its own. It is one setting shared by every
+agent host:
+
+| Mode | What the agent does |
+| --- | --- |
+| Autonomous (自主设计), the default | Leads the design and finishes it on its own. It decides per task how to organise the work: alone for a short task, as a team (record, helpers, independent reviews) when the work is long or hard. |
+| User-Directed (用户主导) | Follows the user's direction and starts no team record, helpers or reviews on its own. Every tool, skill and `team` command stays available when the user asks for it. |
+
+In both modes the user's explicit instructions win. There is no separate automatic mode: Autonomous already sizes
+the organisation to the task.
+
+```sh
+os-optics-kit mode                      # the mode in force and what it asks of the agent
+os-optics-kit mode set user-directed    # or: autonomous, 自主设计, 用户主导
+os-optics-kit mode clear                # back to the default
+```
+
+The setting lives in `~/.os-optics/settings.json` (`$OS_OPTICS_USER_SETTINGS` to move it); a host can override it for
+one session with `OS_OPTICS_DESIGN_MODE`. An agent reads it with `os-optics-kit mode` at the start of each new
+brief (the skill's first step says so). OS Optics Agent shows the same setting in its workbench header.
+
 ## The record
 
 Everything lives in `.os-optics/team/` beside the design tree, as an append-only journal:

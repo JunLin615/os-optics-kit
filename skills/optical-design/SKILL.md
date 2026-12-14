@@ -12,7 +12,8 @@ tracer. Not for non-optical work or a formula with no design to run.
 
 ## Start here
 
-1. Check: `os-optics doctor`, `os-optics capabilities`, `os-optics-kit --help`.
+1. Check: `os-optics doctor`, `os-optics capabilities`, `os-optics-kit --help`;
+   `os-optics-kit mode`: the user's design mode; follow it.
 2. Fix units (nm, W, mm), object IDs and the user's target bounds; record every assumption.
 3. Start from a kit case, an os-optics-lens starting point, an imported prescription or
    `os-optics project example`.
@@ -38,7 +39,7 @@ tracer. Not for non-optical work or a formula with no design to run.
 | Catalog parts (选型、目录) | `tools/candidates.md` |
 | Plots, report, slides (作图、报告、演示) | `tools/plot.md`, `tools/report.md`, `tools/render.md`, `tools/present.md` |
 | Detector measurements (测量数据) | `tools/measurements.md` |
-| SLM, LCOS, DMD (空间光调制器) | `tools/modulator.md`; LC cell physics: `tools/modulator/lcos-dmd.md` |
+| SLM, LCOS, DMD, LC cells (空间光调制器) | `tools/modulator.md` |
 | Contribute a case or tool (贡献) | `contrib/contrib-case.md`, `contrib/contrib-tool.md` |
 
 All commands: `commands.md`; read a page before its command. Paths are relative to this folder, else
@@ -48,7 +49,7 @@ All commands: `commands.md`; read a page before its command. Paths are relative 
 
 - A target is met only when a run assessed it `MET` (`os-optics results targets RUN`, `summary RUN`); a Project
   without targets assesses none.
-- Quote values with `value_basis` and model-scope issues. `INDETERMINATE`, `UNKNOWN`, `OUT_OF_MODEL` and
+- Quote `value_basis` and model-scope issues. `INDETERMINATE`, `UNKNOWN`, `OUT_OF_MODEL` and
   `PARTIAL` are not passes.
 - After an edit, earlier runs are `HISTORICAL` (`tools/compare.md`): rerun before citing.
 - Name the engine version, catalog release and starting-point record behind a result.

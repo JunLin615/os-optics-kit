@@ -1,7 +1,7 @@
 # optical-design: commands
 
 Every reference: page — command — use. Kit commands start with `os-optics-kit`; `--help` lists
-options. Read the page before its command.
+options.
 
 ## Start a design
 
@@ -21,6 +21,7 @@ options. Read the page before its command.
 - `tools/compare.md` — `compare RUN_A RUN_B` — what an edit changed.
 - `tools/node.md` — `node commit|diff|checkout|layout` — milestones with metrics, evidence.
 - `workflows/design-tree.md` — `node`, `optimize --commit-best` — record a session.
+- `tools/mode.md` — `mode` — the user's design mode.
 - `workflows/design-team.md` — `team` — long design as a team; `workflows/optical-review.md`,
   `workflows/mission-review.md`, `guides/knowledge.md`, `tools/team.md`.
 - `guides/context-budget.md` — none — keep output small.
@@ -49,7 +50,7 @@ options. Read the page before its command.
 
 - `tools/plot.md` — `plot sweep|power|bars|histogram PATH` — plots of saved results.
 - `tools/report.md` — `report RUN|STUDY` — Markdown and JSON report.
-- `tools/render.md` — `render RUN` — presentation-grade 3D figures (Chrome).
+- `tools/render.md` — `render RUN` — 3D figures (Chrome).
 - `tools/present.md` — `present init|build|list|bundle` — slides, gallery, bundle.
 
 ## Measurements and devices

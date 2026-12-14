@@ -32,10 +32,12 @@ class TeamCase(unittest.TestCase):
         self._tmp = TempDir()
         self.ws = self._tmp.__enter__()
         self.addCleanup(self._tmp.__exit__, None, None, None)
-        for key in ("OS_OPTICS_USER_SKILLS", "SOURCE_DATE_EPOCH"):
+        for key in ("OS_OPTICS_USER_SKILLS", "SOURCE_DATE_EPOCH", "OS_OPTICS_USER_SETTINGS", "OS_OPTICS_DESIGN_MODE"):
             self.addCleanup(os.environ.pop, key, None) if key not in os.environ else \
                 self.addCleanup(os.environ.__setitem__, key, os.environ[key])
         os.environ["OS_OPTICS_USER_SKILLS"] = str(self.ws / "user-skills")
+        os.environ["OS_OPTICS_USER_SETTINGS"] = str(self.ws / "user-settings.json")
+        os.environ.pop("OS_OPTICS_DESIGN_MODE", None)
 
     def write(self, name: str, text: str) -> Path:
         path = self.ws / name
@@ -163,6 +165,7 @@ class RouteTaskBriefTests(TeamCase):
         api.route_note("galilean", "tried 3 starts", spent="12 runs", workspace=self.ws)
         status = api.status(workspace=self.ws)
         self.assertEqual(status["observations"]["routes"]["stopped"], ["galilean"])
+        self.assertEqual(status["design_mode"], "autonomous")
         self.assertTrue(any("not proofs of infeasibility" in n for n in status["notes"]))
         self.assertEqual(status["observations"]["requirements_in_force"],
                          {"requirement": 1, "user-change": 0, "constraint": 0, "criterion": 0})

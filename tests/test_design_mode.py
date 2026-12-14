@@ -1,0 +1,120 @@
+"""The user's design mode (``os-optics-kit mode``): one setting for every agent host, engine-free.
+
+Autonomous is the default; ``OS_OPTICS_DESIGN_MODE`` overrides the saved setting; an invalid value never wins and
+is reported; ``set`` and ``clear`` keep keys they do not own; the Chinese labels are accepted; the skill routes to
+the mode and ``team status`` reports it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import unittest
+
+from tests.workflow_fixtures import TempDir, invoke
+
+from os_optics_kit import cli, design_mode, mode_tool, skills
+
+
+class DesignModeTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = TempDir()
+        self.dir = self._tmp.__enter__()
+        self.addCleanup(self._tmp.__exit__, None, None, None)
+        for key in (design_mode.ENV_SETTINGS, design_mode.ENV_MODE):
+            if key in os.environ:
+                self.addCleanup(os.environ.__setitem__, key, os.environ[key])
+            else:
+                self.addCleanup(os.environ.pop, key, None)
+        self.settings = self.dir / "nested" / "settings.json"
+        os.environ[design_mode.ENV_SETTINGS] = str(self.settings)
+        os.environ.pop(design_mode.ENV_MODE, None)
+
+    def run_mode(self, *argv):
+        return invoke(mode_tool.main, list(argv))
+
+    def test_default_is_autonomous(self):
+        code, report, _ = self.run_mode()
+        self.assertEqual(code, 0)
+        self.assertEqual((report["mode"], report["source"]), ("autonomous", "default"))
+        self.assertEqual(report["label"], {"en": "Autonomous", "zh": "自主设计"})
+        self.assertIn("design team", report["guidance"])
+        self.assertNotIn("warnings", report)
+        self.assertFalse(self.settings.exists())
+
+    def test_set_persists_and_keeps_other_keys(self):
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text(json.dumps({"other": {"keep": 1}}), encoding="utf-8")
+        code, report, _ = self.run_mode("set", "用户主导")
+        self.assertEqual(code, 0)
+        self.assertEqual((report["mode"], report["source"]), ("user-directed", "user"))
+        self.assertEqual(report["label"]["zh"], "用户主导")
+        self.assertIn("Do not start a team record", report["guidance"])
+        stored = json.loads(self.settings.read_text(encoding="utf-8"))
+        self.assertEqual(stored["design_mode"], "user-directed")
+        self.assertEqual(stored["other"], {"keep": 1})
+        self.assertEqual(stored["schema"], "os-optics-kit.settings")
+        self.assertEqual(design_mode.current(), "user-directed")
+        code, report, _ = self.run_mode("show")
+        self.assertEqual(report["mode"], "user-directed")
+        code, report, _ = self.run_mode("clear")
+        self.assertEqual((code, report["mode"], report["source"]), (0, "autonomous", "default"))
+        stored = json.loads(self.settings.read_text(encoding="utf-8"))
+        self.assertNotIn("design_mode", stored)
+        self.assertEqual(stored["other"], {"keep": 1})
+
+    def test_aliases(self):
+        for spelling, mode in (("autonomous", "autonomous"), ("Autonomous", "autonomous"), ("自主设计", "autonomous"),
+                               ("User-Directed", "user-directed"), ("user directed", "user-directed"),
+                               ("user_directed", "user-directed")):
+            self.assertEqual(design_mode.normalize(spelling), mode, spelling)
+        for bad in ("", "auto-mode", None, 3):
+            self.assertIsNone(design_mode.normalize(bad))
+
+    def test_env_overrides_and_invalid_values_are_reported(self):
+        self.run_mode("set", "user-directed")
+        os.environ[design_mode.ENV_MODE] = "autonomous"
+        _, report, _ = self.run_mode()
+        self.assertEqual((report["mode"], report["source"]), ("autonomous", "env"))
+        self.assertIn("note", report)
+        os.environ[design_mode.ENV_MODE] = "bogus"
+        _, report, _ = self.run_mode()
+        self.assertEqual((report["mode"], report["source"]), ("user-directed", "user"))
+        self.assertTrue(any("bogus" in w for w in report["warnings"]))
+        os.environ.pop(design_mode.ENV_MODE)
+        self.settings.write_text(json.dumps({"design_mode": "auto"}), encoding="utf-8")
+        _, report, _ = self.run_mode()
+        self.assertEqual(report["mode"], "autonomous")
+        self.settings.write_text(json.dumps({"design_mode": "sideways"}), encoding="utf-8")
+        _, report, _ = self.run_mode()
+        self.assertEqual((report["mode"], report["source"]), ("autonomous", "default"))
+        self.assertTrue(report["warnings"])
+
+    def test_unreadable_settings_are_never_overwritten(self):
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text("[1, 2", encoding="utf-8")
+        _, report, _ = self.run_mode()
+        self.assertEqual(report["mode"], "autonomous")
+        self.assertTrue(report["warnings"])
+        code, report, err = self.run_mode("set", "user-directed")
+        self.assertEqual((code, report), (4, None))
+        self.assertEqual(json.loads(err)["error"]["code"], "SETTINGS_UNREADABLE")
+        self.assertEqual(self.settings.read_text(encoding="utf-8"), "[1, 2")
+
+    def test_refusal(self):
+        code, report, err = self.run_mode("set", "manual")
+        self.assertEqual((code, report), (4, None))
+        self.assertEqual(json.loads(err)["error"]["code"], "ARGUMENTS_INVALID")
+        self.assertFalse(self.settings.exists())
+
+    def test_cli_and_skill_route_to_the_mode(self):
+        self.assertIn("mode", cli.COMMANDS)
+        skill = Path(__file__).resolve().parents[1] / skills.ENTRY_DIR
+        self.assertIn("os-optics-kit mode", (skill / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("tools/mode.md", (skill / "workflows" / "design-team.md").read_text(encoding="utf-8"))
+        self.assertTrue((skill / "tools" / "mode.md").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

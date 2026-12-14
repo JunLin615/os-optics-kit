@@ -89,6 +89,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "node": ("node_tool", "design tree: commit Projects with metrics and evidence, branch, log, diff and check out"),
     "team": ("team_tool", "design team record: mission ledger, routes, tasks, role briefs, independent reviews, "
                           "private skills"),
+    "mode": ("mode_tool", "the user's design mode: autonomous (team when needed) or user-directed; show, set, clear"),
     "cases": ("cases", "list, show, copy and verify the engine-reproducible cases"),
     "skills": ("skills", "show and install the vendor-neutral optical-design agent skill and its references"),
     "contrib": ("contrib", "prepare a case or tool contribution as a PR-ready patch or bundle"),
