@@ -564,7 +564,7 @@ def _route_lines(state: dict, *, notes: bool, every: bool = False) -> list[str]:
     return rows
 
 
-#: Every helper brief ends with this: a helper has nobody to ask, whatever the design mode (os-optics-agent#12).
+#: Every helper brief includes this: a helper has nobody to ask, whatever the design mode (os-optics-agent#12).
 HELPER_UNATTENDED = (
     "## Working unattended\n\nNobody is waiting to answer your questions: not the user, not the lead. Do not ask "
     "the user or the lead to confirm, approve, clarify or choose, or to start, switch or approve something for you, "

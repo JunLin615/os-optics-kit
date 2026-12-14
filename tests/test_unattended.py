@@ -26,37 +26,56 @@ REQUEST = "Design a 4x beam expander for 633 nm, 1 mm input beam, RMS wavefront 
 
 #: phrases that make a design wait for a human
 BLOCKING = re.compile(
-    r"\bask(s|ing)? (the |your |them\b)(user\b)?|\bask them\b|confirm with the user|check with the user|"
-    r"wait(s|ing)? (for|on) (the |a |their )?(user|reply|answer|human|approval|go-ahead|confirmation)|"
-    r"await(s|ing)? (the user|approval|confirmation|a reply)|\buser'?s? (approval|confirmation|go-ahead)\b|"
-    r"until the user|let the user (choose|decide|pick)|stop and ask|ask the user to",
+    r"\bask(s|ed|ing)? (the |your )?(user|them|him|her)\b|"
+    r"\bask(s|ed|ing)? (for (the user'?s? |their |your |a )?(confirmation|approval|permission|clarification|"
+    r"decision|choice|go-ahead|input|reply|answer)|whether|if)\b|"
+    r"\b(confirm|check)(s|ed|ing)? with the user|"
+    r"\bwait(s|ed|ing)? (for|on) (the |a |their |your )?(user|reply|replies|answer|response|human|approval|"
+    r"go-ahead|confirmation|input)|"
+    r"\bawait(s|ed|ing)? (the |their |a |your )?(user|approval|confirmation|reply|answer|response|input|go-ahead)|"
+    r"\b(get|gets|obtain|request|seek)(s|ing)? (the user'?s? |their |your )?(approval|confirmation|go-ahead|"
+    r"sign-off|permission)|"
+    r"\buser'?s? (approval|confirmation|go-ahead|sign-off)\b|\buntil the user|"
+    r"\blet (the user|them) (choose|decide|pick)|\bstop (and|to) ask|\bprompt(s|ed|ing)? the user",
     re.IGNORECASE)
 #: a negation that directly governs the blocking verb ("do not wait for a reply", "never ask the user")
 NEGATED = re.compile(r"(\b(not|never|no need to)|n't)\s+(stop to\s+|stop and\s+)?$", re.IGNORECASE)
 
 
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", " ", text)
+
+
+def blocking_spans(text: str) -> list[tuple[int, int]]:
+    """Spans, in ``_flat(text)``, of phrases that would make an agent wait for a human; a phrase whose verb is directly
+    negated ("do not wait for a reply", "never ask the user") is not one ("not until the user ..." still is)."""
+    flat = _flat(text)
+    return [match.span() for match in BLOCKING.finditer(flat)
+            if match.group(0).lower().startswith("until") or not NEGATED.search(flat[max(0, match.start() - 30):match.start()])]
+
+
 def blocking(text: str) -> str | None:
-    """The first phrase in ``text`` (line breaks read as spaces) that would make an agent wait for a human, ignoring
-    one directly negated ("do not wait for a reply", "never ask the user"); else None."""
-    flat = re.sub(r"\s+", " ", text)
-    for match in BLOCKING.finditer(flat):
-        if not NEGATED.search(flat[max(0, match.start() - 30):match.start()]):
-            return match.group(0)
-    return None
+    """The first blocking phrase in ``text`` (line breaks read as spaces), else None."""
+    spans = blocking_spans(text)
+    return _flat(text)[slice(*spans[0])] if spans else None
 
 
-def _sentences(text: str) -> list[str]:
-    return [part.strip() for part in re.split(r"(?<=[.;!?])\s+|\n\s*\n|\n\s*[-|*#]", re.sub(r"[ \t]*\n[ \t]*(?![-|*#\n])", " ", text))
-            if part.strip()]
+def unallowed(text: str, allowed: list[str]) -> list[str]:
+    """Each blocking phrase in ``text`` that does not lie inside an occurrence of one of the ``allowed`` phrases, with
+    its context."""
+    flat = _flat(text)
+    covered = [(m.start(), m.end()) for words in allowed for m in re.finditer(re.escape(_flat(words)), flat)]
+    return [flat[max(0, a - 60):b + 30] for a, b in blocking_spans(text)
+            if not any(lo <= a and b <= hi for lo, hi in covered)]
 
 
-#: (page, the exact blocking sentence's distinguishing words): asks for user-directed mode or a genuine authorisation
-#: boundary (publishing under the user's GitHub account)
+#: page -> exact phrases that may ask: user-directed mode, or a genuine authorisation boundary (publishing under the
+#: user's GitHub account)
 ALLOWED = {
-    ("contrib/contrib-case.md", "publishes under the user's GitHub account: confirm with the user first"),
-    ("contrib/contrib-tool.md", "publishes under the user's GitHub account: confirm with the user first"),
-    ("workflows/mission-review.md", "in `user-directed`, ask the user."),
-    ("tools/mode.md", "In `user-directed`, ask the user when a choice is theirs."),
+    "contrib/contrib-case.md": ["publishes under the user's GitHub account: confirm with the user first"],
+    "contrib/contrib-tool.md": ["publishes under the user's GitHub account: confirm with the user first"],
+    "workflows/mission-review.md": ["in `user-directed`, ask the user."],
+    "tools/mode.md": ["In `user-directed`, ask the user when a choice is theirs."],
 }
 
 
@@ -164,17 +183,21 @@ class NoBlockingGuidanceTests(unittest.TestCase):
     def test_no_page_waits_for_the_user(self):
         found = []
         for name, text in self.pages():
-            for sentence in _sentences(text):
-                if blocking(sentence) and not any(page == name and words in sentence for page, words in ALLOWED):
-                    found.append(f"{name}: {sentence}")
+            found += [f"{name}: ...{context}..." for context in unallowed(text, ALLOWED.get(name, []))]
         self.assertEqual(found, [])
 
     def test_the_allowed_asks_still_exist(self):
         # a stale allowance would hide a regression elsewhere on the page
         pages = dict(self.pages())
-        for page, words in ALLOWED:
-            with self.subTest(page=page):
-                self.assertTrue(any(blocking(sentence) and words in sentence for sentence in _sentences(pages[page])))
+        for page, phrases in ALLOWED.items():
+            for words in phrases:
+                with self.subTest(page=page, words=words):
+                    self.assertIn(_flat(words), _flat(pages[page]))
+                    self.assertIsNotNone(blocking(words))
+
+    def test_an_allowance_covers_only_its_own_phrase(self):
+        text = "In `user-directed`, ask the user when a choice is theirs.\n  - In autonomous mode wait for the user."
+        self.assertEqual(len(unallowed(text, ALLOWED["tools/mode.md"])), 1)
 
     def test_the_lint_catches_blocking_phrases(self):
         for text in ("Ask the user when the goal is unclear.", "or ask the user to start it",
@@ -182,10 +205,16 @@ class NoBlockingGuidanceTests(unittest.TestCase):
                      "Stop until the user answers.", "When a tool is not available, ask the user to install it.",
                      "If no reviewer is available, ask the user.", "If unsure, ask the\nuser.",
                      "Check with the user first.", "Let the user choose the glass.", "Await approval of the plan.",
-                     "Get the user's go-ahead.", "Stop and ask.", "Ask them which route to take."):
+                     "Get the user's go-ahead.", "Stop and ask.", "Ask them which route to take.",
+                     "Ask for confirmation before optimising.", "Ask for approval of the plan.",
+                     "Stop to ask for confirmation.", "Await their reply.", "Wait for a response from the user.",
+                     "Get approval before you publish.", "Ask whether to continue.",
+                     "Prompt the user for the wavelength.", "Present the options and let them pick.",
+                     "The agent asked the user.", "Not until the user confirms."):
             self.assertIsNotNone(blocking(text), text)
         for text in ("Do not wait for a reply.", "Never ask the user.", "Do not stop to ask for confirmation.",
-                     "don't wait for their reply"):
+                     "don't wait for their reply", "Ask the reviewer for a second opinion.",
+                     "Ask the optical staff to check the route.", "Do not ask for confirmation, approval or a choice."):
             self.assertIsNone(blocking(text), text)
 
 
