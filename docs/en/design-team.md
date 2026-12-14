@@ -31,6 +31,23 @@ The setting lives in `~/.os-optics/settings.json` (`$OS_OPTICS_USER_SETTINGS` to
 one session with `OS_OPTICS_DESIGN_MODE`. An agent reads it with `os-optics-kit mode` at the start of each new
 brief (the skill's first step says so). OS Optics Agent shows the same setting in its workbench header.
 
+### Working unattended (Autonomous)
+
+In Autonomous mode nobody is expected to answer while the design runs, and the user may still step in at any time:
+their instructions win. The agent and every helper it starts resolve ordinary ambiguity themselves (the most
+reasonable reading, recorded as an assumption, with another reading kept open as a route when it matters), settle
+doubt by reasoning, the kit's tools, experiments or independent staff reviews, adapt when a tool, helper or host
+capability is missing, and never ask for approval of a plan, result or next step. Difficulty, missing nonessential
+detail or an optimisation that missed its target is no reason to stop; a target is called unreachable only with
+evidence that a stated limit cannot be met. What only the user may authorise (publishing under their account,
+spending, actions outside the design) is left undone and named in the final report, never assumed.
+
+`os-optics-kit mode` reports `interaction`: `unattended` in Autonomous, `interactive` in User-Directed, where the
+agent asks the user when a choice is theirs. Every helper brief from `team brief` or `team review start` includes
+a "Working unattended" section in both modes, because a helper has nobody to ask; the lead's brief has one in
+Autonomous mode. Hosts may also enforce it at runtime: OS Optics Agent, through OS Optics Harness, denies blocking questions to every agent
+while the mode is Autonomous.
+
 ## The record
 
 Everything lives in `.os-optics/team/` beside the design tree, as an append-only journal:

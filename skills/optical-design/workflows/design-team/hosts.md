@@ -11,7 +11,7 @@ In OS Optics Agent, the Design mode setting in the workbench header is the user'
 | --- | --- |
 | start a helper with a fresh, empty context | give it only the `prompt` from `team brief` or `team review start` |
 | only start helpers that inherit your conversation | for a review, prefer a new session; else tell it to disregard the conversation and say so in final.md |
-| not start helpers | start a new session or conversation with the `prompt`; or ask the user to; as a last resort play the role yourself and mark the review not independent |
+| not start helpers | start a new session or conversation with the `prompt` yourself if the host lets you; otherwise play the role yourself and mark the review not independent. In autonomous mode, never leave it to the user |
 
 A review's independence comes from the reviewer not seeing your reasoning. The brief already withholds the team's
 criteria and views for stage one; an inherited context would undo that.

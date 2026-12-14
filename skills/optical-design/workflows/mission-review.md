@@ -38,7 +38,9 @@ explanations hold, how effort was allocated and what it cost in routes not tried
 `--stage final`.
 
 **Lead, after.** Decide. A criterion you change is superseded, not deleted (`ledger add criterion ... --supersedes
-ID`); the user's requirement is never rewritten. Ask the user when the review shows the goal itself is unclear.
+ID`); the user's requirement is never rewritten. If the review shows the goal itself is unclear: in design mode
+`autonomous`, take the most reasonable reading, record it as an assumption with the alternatives and keep a route
+open for another reading; in `user-directed`, ask the user.
 
 ## Outputs
 

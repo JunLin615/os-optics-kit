@@ -34,20 +34,21 @@ A stopped route is not an infeasible one.
 then `team brief tactical-commander --task NAME` and start a fresh helper with only the returned `prompt`. The
 commander chooses its own methods and helpers; do not script its steps. It leaves `team task handoff` notes.
 
-**Keep your own eyes.** Read raw results yourself (`node log`, `node show`, runs) whenever you choose, not only
-reports. `team status` lists what changed; you decide what it means.
+**Keep your own eyes.** Read raw results yourself (`node log`, `node show`, runs), not only reports.
+`team status` lists what changed.
 
 **Ask for independent judgement** at moments you judge useful (a plateau, a new route, before delivery):
 `team review start optical` (`workflows/optical-review.md`) or `team review start mission`
 (`workflows/mission-review.md`). Give the reviewer only the `prompt`; read its final.md; you decide.
 
 **A secretary** (`team brief secretary`) can keep records, handoffs and helper succession in order when they grow;
-it organises and may consult staff, but changes no strategy or authority.
+it organises, consults staff, decides no strategy.
 
 **Record honestly.** Facts need evidence; interpretations are views; mark metrics `--layer final|proxy|diagnostic`.
 Lessons worth keeping: `guides/knowledge.md`.
 
-How helpers, isolation and permissions map onto your host: `workflows/design-team/hosts.md`.
+Helpers per host: `workflows/design-team/hosts.md`. In autonomous mode nobody answers questions
+(`tools/mode.md`): decide, record assumptions, never wait.
 
 ## Outputs
 
