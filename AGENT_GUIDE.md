@@ -26,7 +26,6 @@ read one before its command. `skills show [NAME [PAGE]]` prints the entry, a ref
 | Explore a parameter grid | `sweep SPEC.json --base P.json --out STUDY` |
 | What an edit changed | `compare RUN_A RUN_B --project P.json --out CMP` |
 | Design tree; team work | `node commit P.json --run RUN`; `node diff`; `workflows/design-team.md` |
-| The user's design mode | `mode` (autonomous: team when needed; user-directed: follow the user); `mode set MODE` |
 | Plots and a report | `plot sweep STUDY --y target:ID`; `report STUDY --project CURRENT.json` |
 | Presentation 3D figures (Chrome) | `render RUN --out FIGURES --camera 55,22 --background transparent` |
 | Presentation material | `present init RUN STUDY --out DIR` (`RUN_A RUN_B --labels A,B`, `--animate`); `present build DIR/presentation.json [--set theme.language=zh-CN]`; `present list`/`bundle`/`settings` |
