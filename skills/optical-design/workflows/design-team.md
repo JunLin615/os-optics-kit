@@ -18,7 +18,7 @@ kind: workflow
 
 - A short task (one case, one edit, one study): work directly and record milestones (`workflows/design-tree.md`).
   Use as much of this page as the task needs and no more.
-- Design mode `user-directed` (`tools/mode.md`), unless the user asks.
+- Design mode `user-directed` (`tools/mode.md`), unless the user asks or began it.
 
 ## Inputs
 
@@ -68,7 +68,7 @@ os-optics-kit team status
 ## Limits
 
 - No quotas or fixed cadence: how often to review, explore or delegate is the lead's judgement.
-- The host, not the kit, gives isolation and permissions.
+- Isolation and permissions come from the host.
 
 ## Version
 

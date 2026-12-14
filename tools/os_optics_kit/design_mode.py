@@ -8,7 +8,10 @@ available when the user asks for it. In both modes the user's explicit request w
 
 The mode is a user setting shared by every agent host: ``OS_OPTICS_DESIGN_MODE`` (a host's session override), else
 ``design_mode`` in the user settings file ``$OS_OPTICS_USER_SETTINGS`` (default ``~/.os-optics/settings.json``), else
-``autonomous``. A value that is not a mode is ignored with a warning. The file keeps keys this module does not know.
+``autonomous``. A value that is not a mode is ignored with a warning. The file keeps keys this module does not know;
+a write is atomic, and of two writers at the same moment the last one wins.
+
+The mode is for the agent that answers the user. A helper started from a ``team brief`` follows its brief.
 """
 
 from __future__ import annotations
@@ -38,23 +41,26 @@ GUIDANCE = {
         "Lead the design and finish it on your own. Decide per task how to organise it: work alone on a short task; "
         "for a long or hard one adopt the design team (os-optics-kit skills show design-team): record the "
         "requirement, delegate to helpers, have the route and criteria reviewed independently and keep trying new "
-        "starts while a target is unmet. The user's explicit instructions win."
+        "starts while a target is unmet. The user's explicit instructions win. A helper working from a team brief "
+        "follows its brief instead."
     ),
     USER_DIRECTED: (
         "Follow the user's direction. Do not start a team record, helpers or independent reviews on your own; "
-        "suggest them when they would help and use them when the user asks. Every tool, skill and team command "
-        "stays available."
+        "suggest them when they would help and use them when the user asks (a team record the user started may be "
+        "resumed). Every tool, skill and team command stays available. A helper working from a team brief follows its "
+        "brief instead."
     ),
 }
 _ALIASES = {
-    "autonomous": AUTONOMOUS, "auto": AUTONOMOUS, "自主设计": AUTONOMOUS, "自主": AUTONOMOUS,
+    "autonomous": AUTONOMOUS, "自主设计": AUTONOMOUS,
     "user-directed": USER_DIRECTED, "user_directed": USER_DIRECTED, "userdirected": USER_DIRECTED,
-    "directed": USER_DIRECTED, "用户主导": USER_DIRECTED,
+    "用户主导": USER_DIRECTED,
 }
 
 
 def normalize(value) -> str | None:
-    """The mode ``value`` names (English name, a short alias or the Chinese label), else None."""
+    """The mode ``value`` names (its English name in any case, with '-', '_' or a space, or its Chinese label), else
+    None."""
     if not isinstance(value, str):
         return None
     word = value.strip()
@@ -144,11 +150,12 @@ def save(mode: str) -> dict:
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"design mode {mode!r}: one of {', '.join(MODES)} "
                                "(or 自主设计, 用户主导)", modes=list(MODES))
     _write(lambda document: document.__setitem__(KEY, chosen))
-    return describe()
+    return dict(describe(), saved=chosen)
 
 
 def clear() -> dict:
     """Remove the saved setting (the default, autonomous, applies); the report afterwards."""
-    if settings_path().exists():
-        _write(lambda document: document.pop(KEY, None))
+    document, _ = _read(settings_path())
+    if document is not None and KEY in document:
+        _write(lambda stored: stored.pop(KEY, None))
     return describe()

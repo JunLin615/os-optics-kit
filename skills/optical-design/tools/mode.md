@@ -16,6 +16,7 @@ kind: tool
 
 ## When not to use
 
+- You are a helper working from a `team brief`: follow your brief; the mode is for the agent the user talks to.
 - The user has just told you how to work on this task: their words win in both modes.
 
 ## Inputs
@@ -31,15 +32,15 @@ ignored with a warning.
 
 ## Outputs
 
-One JSON line: `mode`, `label` (`en`, `zh`), `source` (`env`, `user` or `default`), `settings` (the file),
-`guidance`, optional `note` and `warnings`. `team status` also reports `design_mode`.
+One JSON line: `mode` (in force), `label` (`en`, `zh`), `source` (`env`, `user` or `default`), `settings` (the
+file), `guidance`, optional `note` and `warnings`; `set` adds `saved`. `team status` also reports `design_mode`.
 
 ### Modes
 
 | Mode | What you do |
 | --- | --- |
 | `autonomous` (自主设计) | Lead and finish the design on your own. Decide per task how to organise it: alone for a short task; for a long or hard one adopt the design team (`workflows/design-team.md`): record the requirement, delegate to helpers, commission independent reviews. |
-| `user-directed` (用户主导) | Follow the user's direction. Do not start a team record, helpers or independent reviews on your own; suggest them when they would help. Every tool, skill and `team` command stays available when the user asks. |
+| `user-directed` (用户主导) | Follow the user's direction. Do not start a team record, helpers or independent reviews on your own; suggest them when they would help; resume a team record the user started. Every tool, skill and `team` command stays available when the user asks. |
 
 ## Minimal example
 
@@ -51,7 +52,7 @@ os-optics-kit mode set user-directed
 ## Limits
 
 - The mode guides you; it blocks no command. Refusals: `ARGUMENTS_INVALID` (not a mode), `SETTINGS_UNREADABLE`
-  (the settings file is not a JSON object; nothing is written); exit 4 with `{"error": ...}` on stderr.
+  (the settings file exists but cannot be read, is not JSON or is not an object; nothing is written); exit 4 with `{"error": ...}` on stderr.
 
 ## Version
 

@@ -13,8 +13,8 @@
     "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 900,
-    "sha256": "dbb7d28c4e4535858ef392094940b73ee225501a0fb2d81355ad4cd328798b50"
+    "tokens": 896,
+    "sha256": "a59f9f35516c447eac3a1743128d3cb6773e0852e499c52da80ca742aab178a1"
   },
   "references": [
     {
@@ -103,7 +103,7 @@
         "workflows/design-team/hosts.md"
       ],
       "tokens": 900,
-      "sha256": "a6fa017a4d38f510d3efed137234d63772f5571be024365c792e0618a2e2abe3"
+      "sha256": "70bab728396831e50a2eb9669fbf908288da50c247177830dfc9cc56ccb33151"
     },
     {
       "name": "design-tree",
@@ -297,8 +297,8 @@
       "requires": "none",
       "path": "tools/mode.md",
       "pages": [],
-      "tokens": 577,
-      "sha256": "038e6d24469a4d48a4a7a1539dcb152f1c90cf705be63f9c84803db7d1c633a0"
+      "tokens": 632,
+      "sha256": "9ef2dbdccb2f9920b28c3079fb750bb6690f5ef37309e52714e9f20e43160021"
     },
     {
       "name": "modulator",
@@ -549,8 +549,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "dbb7d28c4e4535858ef392094940b73ee225501a0fb2d81355ad4cd328798b50",
-      "tokens": 900
+      "sha256": "a59f9f35516c447eac3a1743128d3cb6773e0852e499c52da80ca742aab178a1",
+      "tokens": 896
     },
     {
       "path": "commands.md",
@@ -684,8 +684,8 @@
     },
     {
       "path": "tools/mode.md",
-      "sha256": "038e6d24469a4d48a4a7a1539dcb152f1c90cf705be63f9c84803db7d1c633a0",
-      "tokens": 577
+      "sha256": "9ef2dbdccb2f9920b28c3079fb750bb6690f5ef37309e52714e9f20e43160021",
+      "tokens": 632
     },
     {
       "path": "tools/modulator.md",
@@ -824,7 +824,7 @@
     },
     {
       "path": "workflows/design-team.md",
-      "sha256": "a6fa017a4d38f510d3efed137234d63772f5571be024365c792e0618a2e2abe3",
+      "sha256": "70bab728396831e50a2eb9669fbf908288da50c247177830dfc9cc56ccb33151",
       "tokens": 900
     },
     {

@@ -69,7 +69,7 @@ class DesignModeTest(unittest.TestCase):
                                ("User-Directed", "user-directed"), ("user directed", "user-directed"),
                                ("user_directed", "user-directed")):
             self.assertEqual(design_mode.normalize(spelling), mode, spelling)
-        for bad in ("", "auto-mode", None, 3):
+        for bad in ("", "auto", "auto-mode", None, 3):
             self.assertIsNone(design_mode.normalize(bad))
 
     def test_env_overrides_and_invalid_values_are_reported(self):
@@ -83,9 +83,9 @@ class DesignModeTest(unittest.TestCase):
         self.assertEqual((report["mode"], report["source"]), ("user-directed", "user"))
         self.assertTrue(any("bogus" in w for w in report["warnings"]))
         os.environ.pop(design_mode.ENV_MODE)
-        self.settings.write_text(json.dumps({"design_mode": "auto"}), encoding="utf-8")
+        self.settings.write_text(json.dumps({"design_mode": "自主设计"}), encoding="utf-8")
         _, report, _ = self.run_mode()
-        self.assertEqual(report["mode"], "autonomous")
+        self.assertEqual((report["mode"], report["source"]), ("autonomous", "user"))
         self.settings.write_text(json.dumps({"design_mode": "sideways"}), encoding="utf-8")
         _, report, _ = self.run_mode()
         self.assertEqual((report["mode"], report["source"]), ("autonomous", "default"))
@@ -101,6 +101,37 @@ class DesignModeTest(unittest.TestCase):
         self.assertEqual((code, report), (4, None))
         self.assertEqual(json.loads(err)["error"]["code"], "SETTINGS_UNREADABLE")
         self.assertEqual(self.settings.read_text(encoding="utf-8"), "[1, 2")
+
+    def test_set_under_an_env_override_reports_what_was_saved(self):
+        os.environ[design_mode.ENV_MODE] = "autonomous"
+        code, report, _ = self.run_mode("set", "user-directed")
+        self.assertEqual((code, report["mode"], report["source"], report["saved"]),
+                         (0, "autonomous", "env", "user-directed"))
+        self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8"))["design_mode"], "user-directed")
+
+    def test_clear_without_a_setting_writes_nothing(self):
+        code, report, _ = self.run_mode("clear")
+        self.assertEqual((code, report["mode"]), (0, "autonomous"))
+        self.assertFalse(self.settings.exists())
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text('{"other": 1}', encoding="utf-8")
+        self.run_mode("clear")
+        self.assertEqual(self.settings.read_text(encoding="utf-8"), '{"other": 1}')
+
+    def test_a_directory_at_the_settings_path(self):
+        self.settings.mkdir(parents=True)
+        _, report, _ = self.run_mode()
+        self.assertEqual(report["mode"], "autonomous")
+        self.assertTrue(report["warnings"])
+        code, _, err = self.run_mode("set", "user-directed")
+        self.assertEqual(code, 4)
+        self.assertEqual(json.loads(err)["error"]["code"], "SETTINGS_UNREADABLE")
+
+    def test_through_the_cli(self):
+        code, report, _ = invoke(cli.main, ["mode", "set", "user-directed"])
+        self.assertEqual((code, report["mode"]), (0, "user-directed"))
+        code, report, _ = invoke(cli.main, ["mode"])
+        self.assertEqual((code, report["mode"], report["source"]), (0, "user-directed", "user"))
 
     def test_refusal(self):
         code, report, err = self.run_mode("set", "manual")

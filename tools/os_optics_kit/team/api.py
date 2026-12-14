@@ -14,6 +14,7 @@ import re
 from typing import Any, Iterable
 
 from .. import _frontmatter as fm
+from .. import design_mode
 from .. import workflow_common as wc
 from .store import TeamStore
 
@@ -775,9 +776,9 @@ def status(*, workspace=None) -> dict:
     notes = []
     if routes["stopped"]:
         notes.append("stopped routes record decisions to stop investing, not proofs of infeasibility")
-    from .. import design_mode
-
-    return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "design_mode": design_mode.current(),
+    mode = design_mode.resolve()
+    notes += mode["warnings"]
+    return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "design_mode": mode["mode"],
             "observations": observations, "notes": notes}
 
 
