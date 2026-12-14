@@ -3,7 +3,7 @@ name: design-tree
 description: Record a design session in the workspace design tree: when to commit a node, artifacts before the commit, citing node ids, branching candidates, rollback with checkout, optimize --commit-best, and layout hints during long studies.
 version: 0.1.0
 command: os-optics-kit node
-requires: os-optics>=0.16,<0.17
+requires: os-optics>=0.17,<0.18
 kind: workflow
 ---
 
