@@ -3,7 +3,7 @@ name: lens-starting-point
 description: Turn a lens brief into an os-optics-lens query with units, hard constraints, targets and preferences; compare and inspect candidates; retrieve a native Project, check it with os-optics and hand an editable copy with its source record to the kit; or study a reference layout.
 version: 0.1.1
 command: none
-requires: os-optics-lens; os-optics>=0.16,<0.17
+requires: os-optics-lens; os-optics>=0.17,<0.18
 kind: workflow
 ---
 

@@ -3,7 +3,7 @@ name: node
 description: Record design milestones in the workspace design tree (.os-optics/): commit a Project with run metrics and evidence on a branch, list, show, diff and check out nodes from any process; compare-and-swap refs, gc, JSON Schemas.
 version: 0.2.0
 command: os-optics-kit node
-requires: os-optics>=0.16,<0.17
+requires: os-optics>=0.17,<0.18
 kind: tool
 ---
 

@@ -5,7 +5,14 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
-## Unreleased
+## 0.8.0
+
+Kit requires `os-optics>=0.17,<0.18`, verified with os-optics 0.17.0 and catalog release 2026-10-28.1. A Kit release
+supports one Engine minor: use os-optics-kit 0.7.0 with os-optics 0.16. os-optics 0.17.0 leaves every Engine input
+hash unchanged and adds the prescription writer that `export zmx` and `export manufacturing` use. This release brings
+the design-team architecture (`os-optics-kit team`), the user's design mode (`os-optics-kit mode`: Autonomous, the
+default, or User-Directed), unattended guidance for Autonomous mode, the design tree (`os-optics-kit node`,
+`view --tree`), the embedded Viewer and the Live page themes.
 
 ### Added
 
