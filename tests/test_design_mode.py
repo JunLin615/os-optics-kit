@@ -127,6 +127,37 @@ class DesignModeTest(unittest.TestCase):
         self.assertEqual(code, 4)
         self.assertEqual(json.loads(err)["error"]["code"], "SETTINGS_UNREADABLE")
 
+    def test_encodings_and_foreign_files(self):
+        self.settings.parent.mkdir(parents=True)
+        # a UTF-8 byte order mark is fine
+        self.settings.write_bytes(b"\xef\xbb\xbf" + json.dumps({"design_mode": "用户主导"}, ensure_ascii=False).encode())
+        _, report, _ = self.run_mode()
+        self.assertEqual((report["mode"], report["source"]), ("user-directed", "user"))
+        # another encoding is reported, never overwritten, and does not break team status
+        gbk = json.dumps({"design_mode": "用户主导"}, ensure_ascii=False).encode("gbk")
+        self.settings.write_bytes(gbk)
+        code, report, _ = self.run_mode()
+        self.assertEqual((code, report["mode"]), (0, "autonomous"))
+        self.assertIn("UTF-8", report["warnings"][0])
+        for args in (("set", "user-directed"), ("clear",)):
+            code, _, err = self.run_mode(*args)
+            self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "SETTINGS_UNREADABLE"), args)
+        self.assertEqual(self.settings.read_bytes(), gbk)
+        # another tool's file, or a newer version of this one, is left unchanged
+        for document in ({"schema": "other-tool", "schema_version": 3}, {"schema": "os-optics-kit.settings",
+                                                                         "schema_version": 2}):
+            self.settings.write_text(json.dumps(document), encoding="utf-8")
+            code, _, err = self.run_mode("set", "user-directed")
+            self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "SETTINGS_UNREADABLE"), document)
+            self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8")), document)
+
+    def test_a_parent_that_is_a_file_is_refused_cleanly(self):
+        blocker = self.dir / "afile"
+        blocker.write_text("x", encoding="utf-8")
+        os.environ[design_mode.ENV_SETTINGS] = str(blocker / "settings.json")
+        code, _, err = self.run_mode("set", "user-directed")
+        self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "SETTINGS_UNREADABLE"))
+
     def test_through_the_cli(self):
         code, report, _ = invoke(cli.main, ["mode", "set", "user-directed"])
         self.assertEqual((code, report["mode"]), (0, "user-directed"))
@@ -142,7 +173,7 @@ class DesignModeTest(unittest.TestCase):
     def test_cli_and_skill_route_to_the_mode(self):
         self.assertIn("mode", cli.COMMANDS)
         skill = Path(__file__).resolve().parents[1] / skills.ENTRY_DIR
-        self.assertIn("os-optics-kit mode", (skill / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("tools/mode.md", (skill / "SKILL.md").read_text(encoding="utf-8"))
         self.assertIn("tools/mode.md", (skill / "workflows" / "design-team.md").read_text(encoding="utf-8"))
         self.assertTrue((skill / "tools" / "mode.md").is_file())
 

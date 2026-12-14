@@ -76,9 +76,11 @@ def settings_path() -> Path:
 def _read(path: Path) -> tuple[dict | None, str | None]:
     """``(document, warning)``: None and no warning for a missing file, None and a warning for an unreadable one."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return None, None
+    except UnicodeDecodeError:
+        return None, f"{path.as_posix()} is not UTF-8 text; using the default"
     except OSError as exc:
         return None, f"cannot read {path.as_posix()}: {exc.strerror or exc}"
     try:
@@ -132,9 +134,14 @@ def describe(state: dict | None = None) -> dict:
 def _write(update) -> Path:
     path = settings_path()
     document, warning = _read(path)
-    if warning and document is None and path.exists():
+    if warning:
         raise wc.WorkflowError("SETTINGS_UNREADABLE", f"{warning.split('; ')[0]}; fix or remove it first",
                                path=path.as_posix())
+    schema, version = (document or {}).get("schema"), (document or {}).get("schema_version")
+    if (schema is not None and schema != SETTINGS_SCHEMA) or \
+            (isinstance(version, int) and not isinstance(version, bool) and version > SETTINGS_VERSION):
+        raise wc.WorkflowError("SETTINGS_UNREADABLE", f"{path.as_posix()} is {schema!r} version {version!r}, not "
+                               f"{SETTINGS_SCHEMA} {SETTINGS_VERSION}; it was left unchanged", path=path.as_posix())
     document = dict(document or {})
     update(document)
     document["schema"] = SETTINGS_SCHEMA
@@ -154,8 +161,9 @@ def save(mode: str) -> dict:
 
 
 def clear() -> dict:
-    """Remove the saved setting (the default, autonomous, applies); the report afterwards."""
-    document, _ = _read(settings_path())
-    if document is not None and KEY in document:
+    """Remove the saved setting (the default, autonomous, applies); the report afterwards. Refused, like ``save``,
+    when the file exists but cannot be read."""
+    document, warning = _read(settings_path())
+    if warning or (document is not None and KEY in document):
         _write(lambda stored: stored.pop(KEY, None))
     return describe()

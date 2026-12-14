@@ -166,6 +166,15 @@ class RouteTaskBriefTests(TeamCase):
         status = api.status(workspace=self.ws)
         self.assertEqual(status["observations"]["routes"]["stopped"], ["galilean"])
         self.assertEqual(status["design_mode"], "autonomous")
+        os.environ["OS_OPTICS_DESIGN_MODE"] = "用户主导"
+        self.assertEqual(api.status(workspace=self.ws)["design_mode"], "user-directed")
+        os.environ["OS_OPTICS_DESIGN_MODE"] = "turbo"
+        status = api.status(workspace=self.ws)
+        self.assertEqual(status["design_mode"], "autonomous")
+        self.assertTrue(any("OS_OPTICS_DESIGN_MODE" in n for n in status["notes"]))
+        os.environ.pop("OS_OPTICS_DESIGN_MODE")
+        (self.ws / "user-settings.json").write_bytes('{"design_mode": "用户主导"}'.encode("gbk"))
+        self.assertEqual(api.status(workspace=self.ws)["design_mode"], "autonomous", "an unreadable file is a note")
         self.assertTrue(any("not proofs of infeasibility" in n for n in status["notes"]))
         self.assertEqual(status["observations"]["requirements_in_force"],
                          {"requirement": 1, "user-change": 0, "constraint": 0, "criterion": 0})

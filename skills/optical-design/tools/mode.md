@@ -1,6 +1,6 @@
 ---
 name: mode
-description: The user's design mode, shared by every agent host - autonomous (自主设计, default) leads and adopts the design team when the work is long or hard; user-directed (用户主导) follows the user and starts no team on its own; every tool stays available. Read it at each new brief.
+description: The user's design mode, shared by every agent host - autonomous (自主设计, default) leads and adopts the design team when the work is long or hard; user-directed (用户主导) follows the user and starts no team on its own; every tool stays available. Read it at each new user request.
 version: 0.1.0
 command: os-optics-kit mode
 requires: none
@@ -11,7 +11,7 @@ kind: tool
 
 ## When to use
 
-- At the start of each new brief, before deciding how to organise the work: `os-optics-kit mode`.
+- At the start of each new user request, before deciding how to organise the work: `os-optics-kit mode`.
 - The user asks to change how much you do on your own: `mode set autonomous|user-directed`.
 
 ## When not to use
@@ -52,7 +52,7 @@ os-optics-kit mode set user-directed
 ## Limits
 
 - The mode guides you; it blocks no command. Refusals: `ARGUMENTS_INVALID` (not a mode), `SETTINGS_UNREADABLE`
-  (the settings file exists but cannot be read, is not JSON or is not an object; nothing is written); exit 4 with `{"error": ...}` on stderr.
+  (the settings file cannot be read, is not a UTF-8 JSON object or belongs to another schema; nothing is written); exit 4 with `{"error": ...}` on stderr.
 
 ## Version
 
