@@ -28,12 +28,12 @@ tracer. Not for non-optical work or a formula with no design to run.
 | Lens design: a published prescription as starting point (镜头设计、初始结构) | `workflows/lens-starting-point.md` |
 | Import .zmx, .seq, .len (导入) | `tools/import-prescription.md` |
 | CAD parts: STEP, STL, mounts (镜架) | `tools/cad.md` |
-| IDs and units, edit by ID (修改) | `tools/edit.md` |
+| IDs, units, edit by ID (修改) | `tools/edit.md` |
 | Run, ray tracing, spot, compare, 3D view (光路仿真、光线追迹、光斑) | `tools/summary.md`, `tools/compare.md`, `tools/view.md` |
 | Sweep, sensitivity, tolerance (扫描、灵敏度、公差) | `tools/sweep.md`, `tools/sensitivity.md`, `tools/tolerance.md` |
 | Optimize, zoom, batch studies (优化、变焦) | `tools/optimize.md`, `tools/zoom.md`, `tools/study.md` |
-| Design history, branches, roll back (设计树) | `workflows/design-tree.md`, `tools/node.md` |
-| Long design: team, review, learn (长任务、团队) | `workflows/design-team.md` |
+| History, branches, roll back (设计树) | `workflows/design-tree.md`, `tools/node.md` |
+| Long design: team, review, learn (长任务、团队) | `workflows/design-team.md`, `tools/mode.md` |
 | MTF, field, distortion, fans, image, SFR (像质、畸变) | `tools/mtf.md`, `tools/field.md`, `tools/field-points.md`, `tools/fans.md`, `tools/image.md`, `tools/sfr.md` |
 | Catalog parts (选型、目录) | `tools/candidates.md` |
 | Plots, report, slides (作图、报告、演示) | `tools/plot.md`, `tools/report.md`, `tools/render.md`, `tools/present.md` |

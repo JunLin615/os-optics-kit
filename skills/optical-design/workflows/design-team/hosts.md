@@ -3,6 +3,8 @@
 The kit writes the briefs and keeps the record; the host decides how a helper starts and what it may touch. Use the
 strongest option your host offers and say in the report which one you used.
 
+In OS Optics Agent, the Design mode setting in the workbench header is the user's `os-optics-kit mode`.
+
 ## Starting a helper
 
 | Your host can | Do this |

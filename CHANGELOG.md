@@ -9,6 +9,13 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- `os-optics-kit mode` and the skill page `tools/mode.md`: the user's design mode, one setting for every agent
+  host. Autonomous (自主设计, the default) leads the design and adopts the design team on its own when the work is
+  long or hard; User-Directed (用户主导) follows the user and starts no team record, helpers or reviews on its own,
+  with every tool still available. `mode set|clear` writes `design_mode` to `~/.os-optics/settings.json`
+  (`$OS_OPTICS_USER_SETTINGS`); `OS_OPTICS_DESIGN_MODE` overrides it for a session. The skill's first step reads
+  it, `workflows/design-team.md` says when to adopt the team per mode, and `team status` reports `design_mode`.
+  Guide: `docs/en/design-team.md#design-mode`.
 - `os-optics-kit team` and the skill pages `workflows/design-team.md`, `workflows/optical-review.md` (with an
   optional methods menu), `workflows/mission-review.md`, `guides/knowledge.md` and `tools/team.md`
   (os-optics-agent#12): any agent host can run a long design as a resident lead with temporary staff, tactical
