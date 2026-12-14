@@ -24,29 +24,39 @@ from os_optics_kit.team import api
 ROOT = Path(__file__).resolve().parents[1]
 REQUEST = "Design a 4x beam expander for 633 nm, 1 mm input beam, RMS wavefront error under 0.05 waves.\n"
 
-#: phrases that make a design wait for a human answer
-BLOCKING = re.compile(r"\bask(s|ing)? (the |your )?user\b|confirm with the user|wait(s|ing)? for (the |a )?(user|reply|"
-                      r"answer|human)|\buser'?s? (approval|confirmation)\b|until the user|ask the user to",
-                      re.IGNORECASE)
-NEGATED = re.compile(r"\b(not|never|no|nobody)\b|n't", re.IGNORECASE)
+#: phrases that make a design wait for a human
+BLOCKING = re.compile(
+    r"\bask(s|ing)? (the |your |them\b)(user\b)?|\bask them\b|confirm with the user|check with the user|"
+    r"wait(s|ing)? (for|on) (the |a |their )?(user|reply|answer|human|approval|go-ahead|confirmation)|"
+    r"await(s|ing)? (the user|approval|confirmation|a reply)|\buser'?s? (approval|confirmation|go-ahead)\b|"
+    r"until the user|let the user (choose|decide|pick)|stop and ask|ask the user to",
+    re.IGNORECASE)
+#: a negation that directly governs the blocking verb ("do not wait for a reply", "never ask the user")
+NEGATED = re.compile(r"(\b(not|never|no need to)|n't)\s+(stop to\s+|stop and\s+)?$", re.IGNORECASE)
 
 
 def blocking(text: str) -> str | None:
-    """The first phrase in ``text`` that would make an agent wait for a human, ignoring negated ones ("do not wait
-    for a reply") within the same sentence; else None."""
-    for match in BLOCKING.finditer(text):
-        before = re.split(r"[.;:!?]", text[max(0, match.start() - 40):match.start()])[-1]
-        if not NEGATED.search(before):
+    """The first phrase in ``text`` (line breaks read as spaces) that would make an agent wait for a human, ignoring
+    one directly negated ("do not wait for a reply", "never ask the user"); else None."""
+    flat = re.sub(r"\s+", " ", text)
+    for match in BLOCKING.finditer(flat):
+        if not NEGATED.search(flat[max(0, match.start() - 30):match.start()]):
             return match.group(0)
     return None
 
 
-#: (page, the line's distinguishing words): asks that are for user-directed mode or a genuine authorisation boundary
+def _sentences(text: str) -> list[str]:
+    return [part.strip() for part in re.split(r"(?<=[.;!?])\s+|\n\s*\n|\n\s*[-|*#]", re.sub(r"[ \t]*\n[ \t]*(?![-|*#\n])", " ", text))
+            if part.strip()]
+
+
+#: (page, the exact blocking sentence's distinguishing words): asks for user-directed mode or a genuine authorisation
+#: boundary (publishing under the user's GitHub account)
 ALLOWED = {
-    ("contrib/contrib-case.md", "publishes under the user's GitHub account"),
-    ("contrib/contrib-tool.md", "publishes under the user's GitHub account"),
-    ("workflows/mission-review.md", "`user-directed`"),
-    ("tools/mode.md", "`user-directed`"),
+    ("contrib/contrib-case.md", "publishes under the user's GitHub account: confirm with the user first"),
+    ("contrib/contrib-tool.md", "publishes under the user's GitHub account: confirm with the user first"),
+    ("workflows/mission-review.md", "in `user-directed`, ask the user."),
+    ("tools/mode.md", "In `user-directed`, ask the user when a choice is theirs."),
 }
 
 
@@ -123,6 +133,18 @@ class BriefTests(unittest.TestCase):
         os.environ["OS_OPTICS_DESIGN_MODE"] = "user-directed"
         self.assertNotIn("Working unattended", self.lead_brief())
 
+    def test_the_lead_brief_never_waits_for_the_user(self):
+        os.environ["OS_OPTICS_DESIGN_MODE"] = "autonomous"
+        self.assertIsNone(blocking(self.lead_brief()))
+
+    def test_the_review_history_adds_no_section_on_working_unattended(self):
+        os.environ["OS_OPTICS_DESIGN_MODE"] = "autonomous"
+        rid = api.review_start("mission", workspace=self.ws)["id"]
+        (self.ws / "initial.md").write_text("the goal is a short expander\n", encoding="utf-8")
+        api.review_submit(rid, self.ws / "initial.md", stage="initial", workspace=self.ws)
+        text = (self.ws / api.review_history(rid, workspace=self.ws)["path"]).read_text(encoding="utf-8")
+        self.assertNotIn("Working unattended", text)
+
     def test_the_review_brief_still_ends_with_its_submission_steps(self):
         text = self.helper_briefs()["mission-review"]
         self.assertLess(text.index("## Working unattended"), text.index("## Submitting"))
@@ -142,9 +164,9 @@ class NoBlockingGuidanceTests(unittest.TestCase):
     def test_no_page_waits_for_the_user(self):
         found = []
         for name, text in self.pages():
-            for line in text.splitlines():
-                if blocking(line) and not any(page == name and words in line for page, words in ALLOWED):
-                    found.append(f"{name}: {line.strip()}")
+            for sentence in _sentences(text):
+                if blocking(sentence) and not any(page == name and words in sentence for page, words in ALLOWED):
+                    found.append(f"{name}: {sentence}")
         self.assertEqual(found, [])
 
     def test_the_allowed_asks_still_exist(self):
@@ -152,14 +174,19 @@ class NoBlockingGuidanceTests(unittest.TestCase):
         pages = dict(self.pages())
         for page, words in ALLOWED:
             with self.subTest(page=page):
-                self.assertTrue(any(blocking(line) and words in line for line in pages[page].splitlines()))
+                self.assertTrue(any(blocking(sentence) and words in sentence for sentence in _sentences(pages[page])))
 
     def test_the_lint_catches_blocking_phrases(self):
         for text in ("Ask the user when the goal is unclear.", "or ask the user to start it",
                      "Wait for the user's reply before optimising.", "Get the user's approval of the plan.",
-                     "Stop until the user answers."):
+                     "Stop until the user answers.", "When a tool is not available, ask the user to install it.",
+                     "If no reviewer is available, ask the user.", "If unsure, ask the\nuser.",
+                     "Check with the user first.", "Let the user choose the glass.", "Await approval of the plan.",
+                     "Get the user's go-ahead.", "Stop and ask.", "Ask them which route to take."):
             self.assertIsNotNone(blocking(text), text)
-        self.assertIsNone(blocking("Do not wait for a reply."))
+        for text in ("Do not wait for a reply.", "Never ask the user.", "Do not stop to ask for confirmation.",
+                     "don't wait for their reply"):
+            self.assertIsNone(blocking(text), text)
 
 
 if __name__ == "__main__":

@@ -43,9 +43,9 @@ evidence that a stated limit cannot be met. What only the user may authorise (pu
 spending, actions outside the design) is left undone and named in the final report, never assumed.
 
 `os-optics-kit mode` reports `interaction`: `unattended` in Autonomous, `interactive` in User-Directed, where the
-agent asks the user when a choice is theirs. Every helper brief from `team brief` or `team review start` ends with
+agent asks the user when a choice is theirs. Every helper brief from `team brief` or `team review start` includes
 a "Working unattended" section in both modes, because a helper has nobody to ask; the lead's brief has one in
-Autonomous mode. Hosts may also enforce it at runtime: OS Optics Agent denies blocking questions to every agent
+Autonomous mode. Hosts may also enforce it at runtime: OS Optics Agent, through OS Optics Harness, denies blocking questions to every agent
 while the mode is Autonomous.
 
 ## The record

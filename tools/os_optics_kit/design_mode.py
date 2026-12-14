@@ -12,8 +12,9 @@ The mode is a user setting shared by every agent host: ``OS_OPTICS_DESIGN_MODE``
 a write is atomic, and of two writers at the same moment the last one wins.
 
 In autonomous mode the work runs unattended (``UNATTENDED``): the agent settles ordinary ambiguity itself, records
-its assumptions and never waits for an answer, while instructions the user sends at any time still win. Hosts may
-enforce this at runtime (OS Optics Harness denies blocking questions to every agent while the mode is autonomous).
+its assumptions and never waits for an answer, while instructions the user sends at any time still win. A host may
+also enforce this at runtime (OS Optics Agent, through OS Optics Harness, denies blocking questions to every agent
+while the mode is autonomous).
 
 The mode is for the agent that answers the user. A helper started from a ``team brief`` follows its brief, and every
 helper brief says that nobody waits to answer the helper's questions.
@@ -60,8 +61,8 @@ GUIDANCE = {
         "Lead the design and finish it on your own. Decide per task how to organise it: work alone on a short task; "
         "for a long or hard one adopt the design team (os-optics-kit skills show design-team): record the "
         "requirement, delegate to helpers, have the route and criteria reviewed independently and keep trying new "
-        "starts while a target is unmet. The user's explicit instructions win. A helper working from a team brief "
-        "follows its brief instead. " + UNATTENDED
+        "starts while a target is unmet. The user's explicit instructions win. " + UNATTENDED + " A helper working "
+        "from a team brief follows its brief instead."
     ),
     USER_DIRECTED: (
         "Follow the user's direction. Do not start a team record, helpers or independent reviews on your own; "

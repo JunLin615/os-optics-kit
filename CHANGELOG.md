@@ -13,7 +13,7 @@ that are not in a release yet come first, under "Unreleased".
   `os-optics-kit mode` reports `interaction` (`unattended` or `interactive`) and its autonomous guidance says to
   settle ordinary ambiguity, record assumptions, adapt to missing tools or helpers, never wait for approval or a
   reply, and treat difficulty or a missed target as no reason to stop, while keeping the user's instructions,
-  requirements and authorisation boundaries. Every helper brief (`team brief`, `team review start`) ends with a
+  requirements and authorisation boundaries. Every helper brief (`team brief`, `team review start`) includes a
   "Working unattended" section in both modes; the lead's brief has one in autonomous mode. `tools/mode.md` gains a
   "Working unattended" section and the skill's first step reads the mode. Guide:
   `docs/en/design-team.md#working-unattended-autonomous`.

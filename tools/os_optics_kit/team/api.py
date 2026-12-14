@@ -567,13 +567,14 @@ def _route_lines(state: dict, *, notes: bool, every: bool = False) -> list[str]:
 #: Every helper brief ends with this: a helper has nobody to ask, whatever the design mode (os-optics-agent#12).
 HELPER_UNATTENDED = (
     "## Working unattended\n\nNobody is waiting to answer your questions: not the user, not the lead. Do not ask "
-    "anyone to confirm, approve, clarify or choose, and do not wait for a reply or ask anyone to start, switch or "
-    "approve something for you. Settle ordinary ambiguity yourself: take the most reasonable reading, say so in your "
-    "result as an assumption and note the other readings. When a tool, helper or host capability is unavailable, "
-    "adapt and go on with what you have. Difficulty, missing nonessential detail or a run that missed its target is "
-    "no reason to stop: call something impossible only with evidence that a stated limit cannot be met, and blocked "
-    "only when an essential capability is missing with no substitute. Choices that are not yours go into your result "
-    "for the lead, and you finish the rest.\n"
+    "the user or the lead to confirm, approve, clarify or choose, or to start, switch or approve something for you, "
+    "and do not wait for their reply. Waiting for the result of a helper you started, or asking staff for "
+    "a judgement, is part of your work. Settle ordinary ambiguity yourself: take the most reasonable reading, say so "
+    "in your result as an assumption and note the other readings. When a tool, helper or host capability is "
+    "unavailable, adapt and go on with what you have. Stay within your brief's limits; inside them, difficulty, "
+    "missing nonessential detail or a run that missed its target is no reason to stop: call something impossible "
+    "only with evidence that a stated limit cannot be met, and blocked only when an essential capability is missing "
+    "with no substitute. Choices that are not yours go into your result for the lead, and you finish the rest.\n"
 )
 
 
@@ -654,7 +655,10 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
                                     if state["ledger"][i]["superseded_by"] else "") for i in state["order"]]))
         else:
             parts.append("## Learned\n\n" + _bullets([_entry_line(e) for e in knowledge][-20:]))
-    parts.append(_lead_unattended() if role == "lead" else HELPER_UNATTENDED)
+    # the second-stage review material (stage "history") is the lead's view of the record, read by a reviewer who
+    # already has the helper section from stage one: it gets neither section
+    if stage != "history":
+        parts.append(_lead_unattended() if role == "lead" else HELPER_UNATTENDED)
     return "\n\n".join(p for p in parts if p).rstrip() + "\n", withheld
 
 
