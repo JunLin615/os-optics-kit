@@ -9,6 +9,15 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- Autonomous design mode runs unattended: nobody is expected to answer, and the user may step in at any time.
+  `os-optics-kit mode` reports `interaction` (`unattended` or `interactive`) and its autonomous guidance says to
+  settle ordinary ambiguity, record assumptions, adapt to missing tools or helpers, never wait for approval or a
+  reply, and treat difficulty or a missed target as no reason to stop, while keeping the user's instructions,
+  requirements and authorisation boundaries. Every helper brief (`team brief`, `team review start`) ends with a
+  "Working unattended" section in both modes; the lead's brief has one in autonomous mode. `tools/mode.md` gains a
+  "Working unattended" section and the skill's first step reads the mode. Guide:
+  `docs/en/design-team.md#working-unattended-autonomous`.
+
 - `os-optics-kit mode` and the skill page `tools/mode.md`: the user's design mode, one setting for every agent
   host. Autonomous (自主设计, the default) leads the design and adopts the design team on its own when the work is
   long or hard; User-Directed (用户主导) follows the user and starts no team record, helpers or reviews on its own,
@@ -44,6 +53,11 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- Guidance no longer makes an autonomous design wait for a human: `workflows/mission-review.md` asks the user about
+  an unclear goal only in user-directed mode (autonomous records the most reasonable reading as an assumption and
+  keeps a route for another), and `workflows/design-team/hosts.md` no longer suggests asking the user to start a
+  helper session. A regression test scans every skill page, role card and the autonomous guidance for phrases that
+  wait for the user; the only asks left are for user-directed mode and publishing under the user's GitHub account.
 - Embedded Viewer bridge: it sends one `/api/embed/config` request at a time. The once-a-second instance poll and the
   messages to the parent share the request in flight instead of adding a new one every second while a slow server
   (a busy machine) has not answered, and a request that has not answered in 10 s fails and ends the authentication

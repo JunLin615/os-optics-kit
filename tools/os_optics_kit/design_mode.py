@@ -11,7 +11,12 @@ The mode is a user setting shared by every agent host: ``OS_OPTICS_DESIGN_MODE``
 ``autonomous``. A value that is not a mode is ignored with a warning. The file keeps keys this module does not know;
 a write is atomic, and of two writers at the same moment the last one wins.
 
-The mode is for the agent that answers the user. A helper started from a ``team brief`` follows its brief.
+In autonomous mode the work runs unattended (``UNATTENDED``): the agent settles ordinary ambiguity itself, records
+its assumptions and never waits for an answer, while instructions the user sends at any time still win. Hosts may
+enforce this at runtime (OS Optics Harness denies blocking questions to every agent while the mode is autonomous).
+
+The mode is for the agent that answers the user. A helper started from a ``team brief`` follows its brief, and every
+helper brief says that nobody waits to answer the helper's questions.
 """
 
 from __future__ import annotations
@@ -36,21 +41,37 @@ LABELS = {
     AUTONOMOUS: {"en": "Autonomous", "zh": "自主设计"},
     USER_DIRECTED: {"en": "User-Directed", "zh": "用户主导"},
 }
+#: How an agent in autonomous mode treats the user: nobody waits to answer, yet the user may step in at any time.
+#: Shared by ``GUIDANCE`` and the team briefs (``team.api``).
+UNATTENDED = (
+    "Work unattended: nobody is waiting to answer. Do not stop to ask for confirmation, approval of a plan, strategy, "
+    "result or next step, clarification or a choice, and do not wait for a reply. Settle ordinary ambiguity yourself: "
+    "take the most reasonable reading, record it as an assumption and keep another reading open as a route when it "
+    "matters. Resolve uncertainty by reasoning, the kit's tools, experiments or independent staff reviews; when a "
+    "tool, helper or host capability is unavailable, adapt and go on. Difficulty, missing nonessential detail or an "
+    "optimisation that did not reach a target is no reason to stop: call a target unreachable only with evidence that "
+    "a stated limit cannot be met, and the work blocked only when an essential capability is missing with no "
+    "substitute. Leave undone, and name in your final report, only what the user alone may authorise (publishing, "
+    "spending, actions outside the design); never invent that authority or rewrite the user's requirements. "
+    "Instructions the user sends at any time win."
+)
 GUIDANCE = {
     AUTONOMOUS: (
         "Lead the design and finish it on your own. Decide per task how to organise it: work alone on a short task; "
         "for a long or hard one adopt the design team (os-optics-kit skills show design-team): record the "
         "requirement, delegate to helpers, have the route and criteria reviewed independently and keep trying new "
         "starts while a target is unmet. The user's explicit instructions win. A helper working from a team brief "
-        "follows its brief instead."
+        "follows its brief instead. " + UNATTENDED
     ),
     USER_DIRECTED: (
         "Follow the user's direction. Do not start a team record, helpers or independent reviews on your own; "
         "suggest them when they would help and use them when the user asks (a team record the user started may be "
-        "resumed). Every tool, skill and team command stays available. A helper working from a team brief follows its "
-        "brief instead."
+        "resumed). Ask the user when a choice is theirs. Every tool, skill and team command stays available. A helper "
+        "working from a team brief follows its brief instead."
     ),
 }
+#: Whether the user is expected to answer while the agent works.
+INTERACTION = {AUTONOMOUS: "unattended", USER_DIRECTED: "interactive"}
 _ALIASES = {
     "autonomous": AUTONOMOUS, "自主设计": AUTONOMOUS,
     "user-directed": USER_DIRECTED, "user_directed": USER_DIRECTED, "userdirected": USER_DIRECTED,
@@ -123,7 +144,7 @@ def describe(state: dict | None = None) -> dict:
     state = state or resolve()
     mode = state["mode"]
     report = {"status": "COMPLETED", "mode": mode, "label": LABELS[mode], "source": state["source"],
-              "settings": state["path"], "guidance": GUIDANCE[mode]}
+              "settings": state["path"], "interaction": INTERACTION[mode], "guidance": GUIDANCE[mode]}
     if state["source"] == "env":
         report["note"] = f"{ENV_MODE} overrides the saved setting for this session"
     if state["warnings"]:

@@ -564,6 +564,27 @@ def _route_lines(state: dict, *, notes: bool, every: bool = False) -> list[str]:
     return rows
 
 
+#: Every helper brief ends with this: a helper has nobody to ask, whatever the design mode (os-optics-agent#12).
+HELPER_UNATTENDED = (
+    "## Working unattended\n\nNobody is waiting to answer your questions: not the user, not the lead. Do not ask "
+    "anyone to confirm, approve, clarify or choose, and do not wait for a reply or ask anyone to start, switch or "
+    "approve something for you. Settle ordinary ambiguity yourself: take the most reasonable reading, say so in your "
+    "result as an assumption and note the other readings. When a tool, helper or host capability is unavailable, "
+    "adapt and go on with what you have. Difficulty, missing nonessential detail or a run that missed its target is "
+    "no reason to stop: call something impossible only with evidence that a stated limit cannot be met, and blocked "
+    "only when an essential capability is missing with no substitute. Choices that are not yours go into your result "
+    "for the lead, and you finish the rest.\n"
+)
+
+
+def _lead_unattended() -> str:
+    """The lead's section on working unattended: in autonomous mode only (``design_mode.UNATTENDED``)."""
+    if design_mode.current() != design_mode.AUTONOMOUS:
+        return ""
+    return ("## Working unattended (design mode autonomous)\n\n" + design_mode.UNATTENDED + " Record each "
+            "assumption with `os-optics-kit team ledger add assumption TEXT`.\n")
+
+
 INSPECT_MISSION = ("Raw material you may read yourself: the Project files and run folders in the workspace (each run's "
                    "results and evaluation conditions; `os-optics-kit summary RUN`), `os-optics-kit node show NODE "
                    "--project` for a node's Project alone, and the optical-design skill pages (`os-optics-kit skills "
@@ -633,7 +654,8 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
                                     if state["ledger"][i]["superseded_by"] else "") for i in state["order"]]))
         else:
             parts.append("## Learned\n\n" + _bullets([_entry_line(e) for e in knowledge][-20:]))
-    return "\n\n".join(parts).rstrip() + "\n", withheld
+    parts.append(_lead_unattended() if role == "lead" else HELPER_UNATTENDED)
+    return "\n\n".join(p for p in parts if p).rstrip() + "\n", withheld
 
 
 def brief(role: str, *, task: str | None = None, focus: str | None = None, out: str | Path | None = None,

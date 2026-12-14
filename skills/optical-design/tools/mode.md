@@ -1,7 +1,7 @@
 ---
 name: mode
 description: The user's design mode, shared by every agent host - autonomous (自主设计, default) leads and adopts the design team when the work is long or hard; user-directed (用户主导) follows the user and starts no team on its own; every tool stays available. Read it at each new user request.
-version: 0.1.0
+version: 0.2.0
 command: os-optics-kit mode
 requires: none
 kind: tool
@@ -32,7 +32,7 @@ ignored with a warning.
 
 ## Outputs
 
-One JSON line: `mode` (in force), `label` (`en`, `zh`), `source` (`env`, `user` or `default`), `settings` (the
+One JSON line: `mode` (in force), `interaction` (`unattended` or `interactive`), `label` (`en`, `zh`), `source` (`env`, `user` or `default`), `settings` (the
 file), `guidance`, optional `note` and `warnings`; `set` adds `saved`. `team status` also reports `design_mode`.
 
 ### Modes
@@ -41,6 +41,19 @@ file), `guidance`, optional `note` and `warnings`; `set` adds `saved`. `team sta
 | --- | --- |
 | `autonomous` (自主设计) | Lead and finish the design on your own. Decide per task how to organise it: alone for a short task; for a long or hard one adopt the design team (`workflows/design-team.md`): record the requirement, delegate to helpers, commission independent reviews. |
 | `user-directed` (用户主导) | Follow the user's direction. Do not start a team record, helpers or independent reviews on your own; suggest them when they would help; resume a team record the user started. Every tool, skill and `team` command stays available when the user asks. |
+
+### Working unattended (autonomous)
+
+Nobody waits to answer, yet the user may step in at any time and their instructions win.
+
+- Do not ask for confirmation, approval of a plan, result or next step, clarification or a choice; never wait.
+- Settle ordinary ambiguity: take the most reasonable reading, record it as an assumption, keep another reading as a
+  route when it matters. Resolve doubt by reasoning, tools, experiments or staff reviews.
+- A missing tool, helper or host capability: adapt and go on. Difficulty, missing nonessential detail or a missed
+  target is no reason to stop; call a target unreachable only with evidence that a stated limit cannot be met.
+- Leave undone, and name in your report, only what the user alone may authorise (publishing, spending).
+
+In `user-directed`, ask the user when a choice is theirs.
 
 ## Minimal example
 
@@ -56,4 +69,4 @@ os-optics-kit mode set user-directed
 
 ## Version
 
-0.1.0: first version.
+0.2.0: `interaction`; working unattended. 0.1.0: first version.
