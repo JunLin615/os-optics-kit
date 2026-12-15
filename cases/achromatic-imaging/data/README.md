@@ -22,5 +22,6 @@ and equality of short/long paraxial BFL, then rounds radii to 1 nm. `prescriptio
 surface figure error and bulk absorption are zero in this declared model. The case code, prescription and
 documentation are original MIT contributions.
 
-`snapshot.json` is a compact numerical reference from the released Engine, with the source Project digest.
+`snapshot.json` preserves a historical os-optics 0.13.0 run and the digest of its original Project.
+The current workflow and case verification run independently of it.
 Full runs and analysis arrays are generated into the user's output directory.

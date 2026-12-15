@@ -56,7 +56,7 @@ Si at n=3.43 reflects 0.30 per face); imaging quantities are weighted by the tra
 
 - `prescription.csv`, `input_prescription.csv`: optimised and input surface tables
 - `project.json`, `expected.json`, `imaging-request.json`: Project, verdict, imaging request
-- `data/engine-midwave.json`: every number above, from the engine
+- `data/engine-midwave.json` holds historical 0.13.0 output.
 - `README.md`, `README.zh-CN.md`; `images/` recorded in `images.json` (iso, section, MTF, spot,
   wavefront with Strehl)
 - `figures.py`: `python figures.py RUN --out images` draws the figures

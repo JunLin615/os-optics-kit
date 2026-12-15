@@ -90,8 +90,8 @@ The native `presentation.json` describes that 3D view; the full gallery register
 At the shared image plane the full-pupil RMS radii are 0.869/0.421/0.614 µm, and the 50% energy radii are
 approximately 3.27/3.92/4.39 µm. All five native targets are MET and the derived nominal checks pass.
 Moving the image plane by +0.15 mm keeps the same criteria and supplies an unmet derived comparison.
-The compact [numerical snapshot](data/snapshot.json) records values and Engine identity of the os-optics 0.13.0
-workflow run; os-optics 0.14.0 reproduces its native target values exactly.
+The [numerical snapshot](data/snapshot.json) preserves the historical os-optics 0.13.0 run and its original
+Engine identity. The workflow computes fresh results from the Project. Case verification uses `expected.json`.
 
 Diagnostic best focus minimizes **full-pupil geometric RMS**, using its squared radius at offsets −0.1, 0,
 +0.1 mm. A quadratic gives each minimum; an additional native evaluation verifies each prediction. The

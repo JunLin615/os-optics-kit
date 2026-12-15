@@ -120,9 +120,9 @@ from that run with the same `results imaging` call (matplotlib comes with `pip i
 The same curves as a table with their status, one figure per field and wavelength:
 `os-optics-kit mtf run --monitor image_plane --request imaging-request.json --out mtf`.
 
-`data/engine-midwave.json` holds every quantity the engine produced for this run, with its state, basis
-and — where the engine declined it — the reason and message verbatim. `expected.json` holds the run
-status and the assessment of each target.
+`data/engine-midwave.json` preserves the historical os-optics 0.13.0 results, including the original states,
+reasons and messages. Current case verification uses the run status and target assessments in `expected.json`
+independently of this record.
 
 The surface table in `prescription.csv` imports directly:
 

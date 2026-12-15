@@ -58,8 +58,9 @@ python workflow.py present --out finer --dest finer-zh-dark --language zh-CN --b
 
 默认加密网格给出的采样通过区间为 **[−0.77, +0.79] mm**。下边界由 −0.78 mm（FAIL）与 −0.77 mm（PASS）
 夹逼，上边界由 +0.79 mm（PASS）与 +0.80 mm（FAIL）夹逼。每个区间宽度至多 0.01 mm。
-这是针对声明光源及理想透镜的采样轴向位置答案。[数值快照](data/snapshot.json)记录精确运行数值与参考误差；
-输出中的 `verification.json` 记录所选加密分辨率实际产生的区间。
+这是针对声明光源及理想透镜的采样轴向位置答案。[数值快照](data/snapshot.json)保留 os-optics 0.13.0
+的历史结果、当时的 Project 摘要和参考误差。工作流按所选加密分辨率计算区间并写入 `verification.json`。
+案例验证依据为 `expected.json`，不依赖历史快照。
 
 光源到透镜、透镜到探测面的距离朝相反方向变化，因而上下限不必对称。表中保留全部通过与失败样本。
 目标始终为 20 µm；扫描时不移动探测面去追随焦点。

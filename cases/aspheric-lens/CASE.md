@@ -53,6 +53,6 @@ Both land 9/9 sources on the image plane with 14 quantities each.
 
 - `prescription.csv`, `input_prescription.csv`: optimised aspheric and input surface tables
 - `project.json`, `expected.json`, `imaging-request.json`: Project, verdict, imaging request
-- `studies/`: aspheric and spherical-control tables; `data/engine-aspheric.json`: every engine number
+- `studies/` holds both tables. `data/engine-aspheric.json` is a historical 0.13.0 comparison.
 - `README.md`, `README.zh-CN.md`; `images/` recorded in `images.json` (iso, section, MTF, Strehl, spot)
 - `figures.py`: `python figures.py RUN --out images` draws the figures

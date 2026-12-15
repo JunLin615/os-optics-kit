@@ -110,8 +110,9 @@ this case, so its numbers stay in the table above.
 The same curves as a table with their status, one figure per field and wavelength:
 `os-optics-kit mtf run --monitor image_plane --request imaging-request.json --out mtf`.
 
-`data/engine-aspheric.json` holds both versions side by side: every quantity with its state, basis and —
-where the engine declined it — the reason and message verbatim. `studies/aspheric.csv` and
+`data/engine-aspheric.json` preserves the historical os-optics 0.13.0 comparison of both designs, including
+the original states, reasons and messages. Current case verification uses `expected.json` independently of this
+record. `studies/aspheric.csv` and
 `studies/spherical-control.csv` are the two surface tables; `prescription.csv` is the aspheric one, and
 `input_prescription.csv` is the input prescription, without the stop row.
 
