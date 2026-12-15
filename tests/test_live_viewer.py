@@ -1128,6 +1128,103 @@ class LiveViewerTests(unittest.TestCase):
                 self.assertEqual(done.returncode, 4, args)
                 self.assertEqual(json.loads(done.stderr)["error"]["code"], "USAGE")
 
+    def test_a_run_that_may_write_only_its_workspace_reaches_the_running_viewer(self):
+        """An agent's sandboxed shell may write only in its workspace (DSH workspace-write: bwrap, Seatbelt, a Windows
+        restricted token): its ``live run`` publishes to the workspace's channel, which the workspace's running Viewer
+        already follows, so the run shows without a restart. The user's cache folder is unwritable here."""
+        from os_optics_kit.tree import store as tree_store
+
+        with TempDir() as tmp:
+            workspace = tmp / "workspace"
+            tree_store.open_store(workspace, create=True)
+            design = workspace / "designs" / "zoom"
+            design.mkdir(parents=True)
+            project = design / "project.json"
+            project.write_bytes(FAST_PROJECT.read_bytes())
+            home = workspace / "home.json"
+            home.write_bytes(FAST_PROJECT.read_bytes())
+            blocker = tmp / "cache-not-writable"
+            blocker.write_text("x", encoding="utf-8")
+            env = {key: value for key, value in os.environ.items() if key != "OS_OPTICS_KIT_LIVE_CHANNEL"}
+            env.update({"OPENSCI_CATALOG_CHECK_INTERVAL": "0", "XDG_CACHE_HOME": str(blocker),
+                        "LOCALAPPDATA": str(blocker)})
+            channel = workspace / ".os-optics" / "live"
+            viewer = subprocess.Popen([sys.executable, *KIT, "view", str(home), "--live", "--no-open"],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=tmp)
+            try:
+                ready = json.loads(viewer.stdout.readline())
+                self.assertEqual(ready["live"]["channel"], channel.resolve().as_posix())
+                run = subprocess.run([sys.executable, *KIT, "live", "run", str(project), "--out-dir",
+                                      str(workspace / "results" / "r1"), "--case", "zoom"],
+                                     capture_output=True, text=True, env=env, cwd=workspace, timeout=300)
+                self.assertIn(run.returncode, (0, 1), run.stderr)
+                self.assertNotIn("LIVE_CHANNEL_UNWRITABLE", run.stderr)
+                self.assertEqual(_identity(run.stderr)["channel"], channel.resolve().as_posix())
+                if os.name != "nt":
+                    self.assertEqual(channel.stat().st_mode & 0o777, 0o700)  # never wider than its owner
+                deadline = time.monotonic() + 120
+                while True:  # the same Viewer process, never restarted
+                    _status, state, _ = _http_get_status_json(f"{ready['url']}api/live/state")
+                    cases = {case["case_key"]: case for case in state.get("cases", [])}
+                    attempts = {a["attempt"]: a for a in cases.get("zoom", {}).get("attempts", [])}
+                    if attempts.get(1, {}).get("result_state") == "verified":
+                        break
+                    self.assertLess(time.monotonic(), deadline, json.dumps(state)[:4000])
+                    time.sleep(0.2)
+                self.assertIsNone(viewer.poll())
+            finally:
+                viewer.terminate()
+                viewer.communicate(timeout=30)
+
+
+    def test_a_workspace_created_under_a_running_viewer_keeps_its_runs_on_its_channel(self):
+        """The documented order of a standalone session: ``view P --live`` in a folder without a design tree, a
+        ``live run``, the first ``node commit`` (which creates the design tree there), another ``live run``. The second
+        run still publishes to the channel the running Viewer follows, as attempt 2 of the same version."""
+        with TempDir() as tmp:
+            work = tmp / "bench"
+            work.mkdir()
+            project = work / "p.json"
+            project.write_bytes(FAST_PROJECT.read_bytes())
+            env = {key: value for key, value in os.environ.items() if key != "OS_OPTICS_KIT_LIVE_CHANNEL"}
+            env.update({"OPENSCI_CATALOG_CHECK_INTERVAL": "0", "XDG_CACHE_HOME": str(tmp / "cache"),
+                        "LOCALAPPDATA": str(tmp / "cache")})
+            viewer = subprocess.Popen([sys.executable, *KIT, "view", "p.json", "--live", "--no-open"],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=work)
+            try:
+                ready = json.loads(viewer.stdout.readline())
+                channel = ready["live"]["channel"]
+                identities = []
+                for n, before in enumerate(("r0", "commit", "r1")):
+                    if before == "commit":
+                        done = subprocess.run([sys.executable, *KIT, "node", "commit", "p.json", "--branch", "main",
+                                               "-m", "baseline", "--run", "r0"],
+                                              capture_output=True, text=True, env=env, cwd=work, timeout=300)
+                        self.assertEqual(done.returncode, 0, done.stderr)
+                        self.assertTrue((work / ".os-optics" / "VERSION").is_file())
+                        continue
+                    run = subprocess.run([sys.executable, *KIT, "live", "run", "p.json", "--out-dir", before,
+                                          "--case", "zoom"], capture_output=True, text=True, env=env, cwd=work,
+                                         timeout=300)
+                    self.assertIn(run.returncode, (0, 1), (n, run.stderr))
+                    identities.append(_identity(run.stderr))
+                self.assertEqual([(i["channel"], i["version"], i["attempt"], i["created"]) for i in identities],
+                                 [(channel, "v1", 1, True), (channel, "v1", 2, False)])
+                deadline = time.monotonic() + 120
+                while True:  # the same Viewer process, never restarted
+                    _status, state, _ = _http_get_status_json(f"{ready['url']}api/live/state")
+                    cases = {case["case_key"]: case for case in state.get("cases", [])}
+                    attempts = {a["attempt"]: a.get("result_state") for a in cases.get("zoom", {}).get("attempts", [])}
+                    if attempts.get(2) == "verified":
+                        break
+                    self.assertLess(time.monotonic(), deadline, json.dumps(state)[:4000])
+                    time.sleep(0.2)
+                self.assertEqual(set(attempts), {1, 2})
+                self.assertIsNone(viewer.poll())
+            finally:
+                viewer.terminate()
+                viewer.communicate(timeout=30)
+
 
 class LivePageAssetsTests(unittest.TestCase):
     """The Live page's scripts and style sheets are all on the server's asset whitelist (the CSP is script-src

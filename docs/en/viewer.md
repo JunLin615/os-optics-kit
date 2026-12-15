@@ -96,10 +96,22 @@ runs have ended (exit status 0). Refused input exits with status 4. The same com
 `live run` is `os-optics project run --progress json` with its progress records copied to a live channel, a folder
 outside the run directory:
 
-- **Channel location:** by default one per Project folder under your own cache folder:
-  `%LOCALAPPDATA%\os-optics-kit\live` on Windows, `~/.cache/os-optics-kit/live` elsewhere. The
+- **Channel location:** a Project in a workspace (the nearest folder from the Project's folder up that holds a design
+  tree, `.os-optics/VERSION`; the [design tree](design-tree.md) and the OS Optics Agent's workspace have one) uses the
+  workspace's channel `.os-optics/live`, shared by every Project of the workspace and by its Viewer. A run that may
+  write only inside its workspace, such as a command an agent runs in its sandboxed shell, can publish there, and the
+  running Viewer shows it without a restart. The folder is created private to you (mode 0700 on macOS and Linux;
+  on Windows it has the workspace's access). Keep it out of version control (`.os-optics/live/` in `.gitignore`).
+  A Project outside a workspace keeps one channel per Project folder under your own cache folder:
+  `%LOCALAPPDATA%\os-optics-kit\live` on Windows, `~/.cache/os-optics-kit/live` elsewhere. A folder keeps that
+  cache channel after a workspace is created around it (for example `view P.json --live`, `live run`, then the first
+  `node commit`), so the running Viewer still shows the later runs and each case's versions go on in one place;
+  `live case list --project P.json` prints the channel a Project uses. The
   `OS_OPTICS_KIT_LIVE_CHANNEL` environment variable replaces that default for `live run`, `live case` and
   `view --live`; `--channel DIR` overrides both.
+- **Channels of earlier kits:** kits before this one used the cache folder for every Project. What they published
+  there stays there: `live case list --project P.json` names it in `earlier_channel` when it exists, and
+  `view P.json --live --channel DIR` or `live case list --channel DIR` reads it.
 - **Behaviour:** its output, run directory and exit code are those of `os-optics project run`, and a signal stops it
   as it stops that command. A channel that cannot be written never fails the run: a warning goes to stderr and the
   run continues without a broadcast.

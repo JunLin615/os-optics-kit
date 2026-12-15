@@ -24,9 +24,11 @@ SIGTERM. Pass ``--once`` to print one snapshot envelope JSON on stdout and exit 
 ``--live`` serves the broadcast page at / and the classic page at /audit (``/audit?stream=CASE/N`` for one attempt
 of a design case, ``?stream=CASE`` for the attempt the case shows; an id that names no case, an earlier kit's stream
 ``~ID``), and follows the live channel that ``os-optics-kit live run`` writes: ``--channel DIR``, else the folder in
-the environment variable OS_OPTICS_KIT_LIVE_CHANNEL, else the channel of PATH's folder (the Project's folder; for a run
-directory, that of --project, else the run directory's parent). PATH is the home scene shown before any attempt
-starts. The startup record then holds "live": {"channel", "url"}.
+the environment variable OS_OPTICS_KIT_LIVE_CHANNEL, else the channel ``live run`` uses for PATH (for a run directory,
+for --project, else for a file in the run directory's parent): its workspace's ``.os-optics/live`` when it lies in a
+workspace with a design tree, else the channel of its folder (which the folder keeps when a workspace is created
+around it while this Viewer follows it). PATH is the home scene shown before any attempt starts.
+The startup record then holds "live": {"channel", "url"}.
 
 ``--tree [DIR]`` adds the read-only design tree (``os-optics-kit node``) of the workspace DIR (default: the nearest
 folder holding ``.os-optics/VERSION`` from PATH's folder, else from the current directory): ``/api/tree/state``,
@@ -94,7 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
                              "(classic page at /audit)")
     parser.add_argument("--channel", type=Path, default=None,
                         help="live channel folder (with --live; default: $OS_OPTICS_KIT_LIVE_CHANNEL, else the "
-                             "channel of PATH's folder)")
+                             "workspace's .os-optics/live, else the channel of PATH's folder)")
     parser.add_argument("--tree", nargs="?", const="", default=None, metavar="DIR",
                         help="read-only design tree of workspace DIR (default: the nearest .os-optics/ from PATH's "
                              "folder, else from the current directory); /audit?node=<id> opens a node")
@@ -210,14 +212,18 @@ def main(argv: list[str] | None = None) -> int:
                 raise SnapshotError("USAGE", "--live serves a broadcast and cannot be combined with --once")
             live_channel = None
             if args.live:
-                from .live.channel import default_channel
+                from .live.channel import default_channel, keep_folder_channel
 
                 if args.channel is not None:
                     live_channel = args.channel.resolve()
                 else:
-                    # $OS_OPTICS_KIT_LIVE_CHANNEL when set; else a run directory stands where its Project would: its
-                    # parent folder names the channel.
+                    # $OS_OPTICS_KIT_LIVE_CHANNEL when set; else the workspace's channel, else the folder's; a run
+                    # directory stands where its Project would (in its parent folder).
                     live_channel = default_channel(spec.project_path or spec.input_path)
+                    # A folder's cache channel this Viewer follows stays the folder's channel when a workspace is
+                    # created around the folder while it runs (the first `node commit`), so later runs still reach it.
+                    with contextlib.suppress(OSError):
+                        keep_folder_channel(live_channel, spec.project_path or spec.input_path)
             tree_workspace = None
             if args.tree is not None:
                 if args.once:

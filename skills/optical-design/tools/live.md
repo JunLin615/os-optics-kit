@@ -28,8 +28,8 @@ os-optics-kit live case list|show CASE|current CASE VERSION [--channel DIR | --p
 os-optics-kit live demo [--lenses 5 | --case NAME ...] [--max-heavy 4] [--no-open] [--exit-when-done]
 ```
 
-`live run` is `os-optics project run --progress json` feeding a channel (one per Project folder, or
-`$OS_OPTICS_KIT_LIVE_CHANNEL`). Keep `--case` across a design's revisions and file names. Same content as
+`live run` is `os-optics project run --progress json` feeding a channel (`tools/view.md`). Keep
+`--case` across a design's revisions and file names. Same content as
 a version: a retry. Parent: declared, else the version the `edit` record beside P started from, else the current
 version. A run makes its version current (not with `--keep-current`): name `--parent` for parallel branches.
 `--agent` (default `$OS_OPTICS_KIT_LIVE_AGENT`), `--case-title`, `--label`: 1-48 printable characters.

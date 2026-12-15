@@ -9,6 +9,16 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Changed
 
+- `live run`, `live case` and `view --live` default to the workspace's own channel, `.os-optics/live`, for a
+  Project in a workspace with a design tree (the OS Optics Agent's workspace has one), instead of a folder in the
+  user's cache. An agent's `live run` in its sandboxed shell (allowed to write only its workspace) failed to publish
+  with `LIVE_CHANNEL_UNWRITABLE`, and the Viewer showed the design only after a restart; it now reaches the running
+  Viewer, on Windows, macOS and Linux. A run in a workspace also takes its run-directory lock there. The channel
+  folder is created private to its owner on macOS and Linux. Outside a workspace nothing changes, and a folder whose
+  cache channel was in use before a workspace was created around it (`view --live`, then the first `node commit`)
+  keeps it, so a running Viewer and its cases are not split;
+  `OS_OPTICS_KIT_LIVE_CHANNEL` and `--channel` still win. What earlier kits published stays in the cache:
+  `live case list --project P.json` names it (`earlier_channel`). Guide: `docs/en/viewer.md`.
 - The Live page's Light theme now covers its 3D stage: the bench is drawn as ink on paper (a light backdrop and
   floor, grey hardware, glass tinted and outlined, the light in normal blending), each wavelength keeping its hue,
   near-infrared and ultraviolet false colours included, and darkened only as far as it takes to stand at 3:1 against

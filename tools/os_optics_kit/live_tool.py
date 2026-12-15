@@ -56,12 +56,16 @@ Examples (the stderr "live" line shows the version and attempt each run got):
     os-optics-kit live case show sonnar --project sonnar-1.json
     os-optics-kit live case current sonnar v1 --project sonnar-1.json
 
-The channel: ``--channel DIR``; else the OS_OPTICS_KIT_LIVE_CHANNEL environment variable; else the channel shared by
-every Project of one folder (a folder under your own cache folder named by a hash of the Project's folder), so
-``live run DIR/a.json`` and ``view DIR/b.json --live`` meet without options. ``live case`` reads ``--channel DIR``,
-else the channel ``live run P.json`` uses for ``--project P.json``, else OS_OPTICS_KIT_LIVE_CHANNEL; it prints one
-JSON document on stdout; ``case list`` marks ``archived`` a case with no file newer than 12 hours (the viewer gives it
-no tab until its next run). ``case show ~ID`` shows a stream an earlier kit wrote.
+The channel: ``--channel DIR``; else the OS_OPTICS_KIT_LIVE_CHANNEL environment variable; else, for a Project in a
+workspace (the nearest folder from the Project's folder up holding a design tree, ``.os-optics/VERSION``), the
+workspace's channel ``.os-optics/live``, which a run allowed to write only in its workspace (an agent's sandboxed shell)
+can write; else the channel shared by every Project of one folder (a folder under your own cache folder named by a hash
+of the Project's folder), which a folder keeps when a workspace is created around it later. So ``live run DIR/a.json`` and ``view DIR/b.json --live`` meet without options, and so do
+any two Projects of one workspace. ``live case`` reads ``--channel DIR``, else the channel ``live run P.json`` uses for
+``--project P.json``, else OS_OPTICS_KIT_LIVE_CHANNEL; it prints one JSON document on stdout; ``case list`` marks
+``archived`` a case with no file newer than 12 hours (the viewer gives it no tab until its next run), and with
+``--project`` names in ``earlier_channel`` the cache channel earlier kits used for that Project's folder when it exists
+(read it with ``--channel``). ``case show ~ID`` shows a stream an earlier kit wrote.
 
 Exit codes: ``live run``: the run's (0-3 and 130 as ``os-optics project run``); 4 refused input before anything
 started (missing Project, invalid id or name, --out-dir and the channel nested, PARENT_NOT_FOUND, PARENT_IS_SELF,
@@ -98,7 +102,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("project", type=Path, help="native Project JSON file")
     run.add_argument("--out-dir", type=Path, required=True, help="run directory (as os-optics project run)")
     run.add_argument("--channel", type=Path, default=None, help="live channel folder (default: "
-                     "$OS_OPTICS_KIT_LIVE_CHANNEL, else shared by the Project's folder)")
+                     "$OS_OPTICS_KIT_LIVE_CHANNEL, else the workspace's .os-optics/live, else shared by the Project's "
+                     "folder)")
     run.add_argument("--case", default=None, help="design case id [a-z0-9][a-z0-9._-]{0,63}; keep it for every "
                      "revision of a design (default: the edit record's case, else from the Project's name and path)")
     run.add_argument("--stream-id", default=None, help="older name of --case")
@@ -168,6 +173,7 @@ def _case_channel(args: argparse.Namespace) -> Path:
 
 def _case(args: argparse.Namespace) -> int:
     from .live import registry
+    from .live.channel import earlier_channel
 
     if args.case_action is None:
         raise LiveRunError("USAGE", "choose an action: list, show or current (os-optics-kit live case --help)")
@@ -175,6 +181,9 @@ def _case(args: argparse.Namespace) -> int:
     document: dict[str, Any] | None
     if args.case_action == "list":
         document = registry.case_list(channel)
+        earlier = earlier_channel(args.project) if args.project is not None and args.channel is None else None
+        if earlier is not None and earlier != channel:
+            document["earlier_channel"] = earlier.as_posix()  # what earlier kits published for this folder
     elif args.case_action == "show":
         document = registry.case_tree(channel, args.case)
         if document is None and not args.case.startswith("~") and registry.legacy_stream(channel, args.case):

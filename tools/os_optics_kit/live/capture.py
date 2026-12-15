@@ -32,7 +32,8 @@ from typing import IO, Any, Sequence
 from .._engine import require_engine
 from ..study.store import _sharing_retry, _try_lock, _unlock, process_state
 from . import registry
-from .channel import channels_root, default_channel, default_label, default_stream_id, file_identity
+from .channel import (channels_root, default_channel, default_label, default_stream_id, file_identity,
+                      keep_folder_channel, make_channel, run_dirs_lock_roots)
 from .registry import AttemptWriter, LiveRunError, Registration, valid_id
 
 __all__ = ["LiveRunError", "default_channel", "default_stream_id", "run_stream"]
@@ -148,39 +149,53 @@ def _input_binding(run_dir: Path, data: bytes, project_sha256: str) -> tuple[str
     return run_sha, "changed"
 
 
-def _run_dir_lock(run_dir: Path) -> int | None:
-    """Take this user's lock of the run directory (``run-dirs/<hash>.lock`` beside the channels folder, so it holds
-    across channels) and return its descriptor; release with ``_release``. RUN_DIR_BUSY while another live run holds
-    it. None when the lock cannot be taken for another reason: the run goes on without it (``input_binding`` still
-    tells a result of other content)."""
+def _open_lock(path: Path) -> int:
+    return _sharing_retry(lambda: os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+
+
+def _run_dir_lock(run_dir: Path) -> list[int]:
+    """Take the locks of the run directory (``run-dirs/<hash>.lock`` in each of ``run_dirs_lock_roots``: beside the
+    user's channels folder and in its workspace's channel folder, so it holds across channels and across a workspace
+    created between two runs) and return their descriptors; release with ``_release``. RUN_DIR_BUSY while another
+    live run holds one. A lock that cannot be taken for another reason (a folder the run may not write, as in an
+    agent's sandboxed shell) is left out; with none, the run goes on without one (``input_binding`` still tells a
+    result of other content)."""
     key = run_dir.as_posix()
     if os.name == "nt":
         key = key.lower()  # one folder, one lock, whatever the case of the path it was named by
-    path = channels_root().parent / "run-dirs" / (hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".lock")
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd = _sharing_retry(lambda: os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
-    except OSError:
-        return None
-    try:
-        _try_lock(fd)
-    except (BlockingIOError, PermissionError):  # held by another live run
-        os.close(fd)
-        raise LiveRunError("RUN_DIR_BUSY", f"another live run is writing {run_dir.as_posix()}; give another "
-                           "--out-dir", out_dir=run_dir.as_posix()) from None
-    except OSError:
-        os.close(fd)
-        return None
-    return fd
+    name = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".lock"
+    held: list[int] = []
+    for root in run_dirs_lock_roots(run_dir):
+        path = root / name
+        try:
+            if root.parent != channels_root().parent:
+                make_channel(root.parent)  # a workspace's channel folder is created private, as a channel is
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd = _open_lock(path)
+        except OSError:
+            continue
+        try:
+            _try_lock(fd)
+        except (BlockingIOError, PermissionError):  # held by another live run
+            os.close(fd)
+            _release(held)
+            raise LiveRunError("RUN_DIR_BUSY", f"another live run is writing {run_dir.as_posix()}; give another "
+                               "--out-dir", out_dir=run_dir.as_posix()) from None
+        except OSError:
+            os.close(fd)
+            continue
+        held.append(fd)
+    return held
 
 
-def _release(fd: int | None) -> None:
-    if fd is None:
-        return
-    with contextlib.suppress(OSError):
-        _unlock(fd)
-    with contextlib.suppress(OSError):
-        os.close(fd)
+def _release(fds: list[int] | None) -> None:
+    for fd in fds or ():
+        with contextlib.suppress(OSError):
+            _unlock(fd)
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
 def _project_facts(data: bytes) -> tuple[Any, list[float]]:
     """The Project's compute budget and its sources' distinct wavelengths (the broadcast colours a stream by them).
 
@@ -429,6 +444,11 @@ def run_stream(
             raise  # a refusal: nothing has started
         except Exception as exc:  # noqa: BLE001 - a channel that cannot be written or locked never stops a run
             _warn(stderr, "LIVE_CHANNEL_UNWRITABLE", f"{type(exc).__name__}: {exc}", channel=channel_dir.as_posix())
+        if registration is not None and channel is None:
+            # Outside a workspace the default is the folder's cache channel: it stays the folder's channel when a
+            # workspace is created around the folder later (the first `node commit`), as for the Viewer following it.
+            with contextlib.suppress(OSError):
+                keep_folder_channel(channel_dir, project_path)
         for warning in registration.warnings if registration is not None else ():
             _warn(stderr, **warning)
         # The Engine runs the registered bytes: a private copy beside the Project, removed when the Engine exits.
