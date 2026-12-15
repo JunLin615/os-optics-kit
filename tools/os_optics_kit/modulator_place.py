@@ -25,8 +25,8 @@ V, "content"?}`` for a ``UNIFORM`` pattern, else ``{"kind", "params", "levels"?,
 "file_name"?}`` with the ``modulator pattern`` options (``modulator.pattern``); the ``.npy`` is written beside the
 output Project and bound by its SHA-256 (``FILE``).
 
-The engine reads a ``LEVELS`` file through the device model's own phase response, so a placed model that states one at
-the quantization wavelength must give every level the same phase (``RESPONSE_NOT_IN_MODEL`` otherwise). With
+The engine reads a ``LEVELS`` file through the device model's own phase response. The model must state a response at
+the quantization wavelength and give every level the same phase (``RESPONSE_NOT_IN_MODEL`` otherwise). With
 ``profile``, a supplied LCOS response (a ``response`` file or object) is the placed device's: it replaces the template's
 assumed responses in the declared model, and the recipe states ``"response": "model"``. A ``model`` or catalog device,
 and ``set_pattern``, keep their model as it is.
@@ -291,15 +291,18 @@ class StagedPattern:
 
 
 def _check_read_through(document: dict, model: dict) -> None:
-    """Refuse a ``LEVELS`` file quantized through a response whose level phases differ from those the device model
-    states at that wavelength: the engine reads the levels through the model's. A model with no response there is
-    left to the engine's check of the Project."""
+    """Require matching level phases at the quantization wavelength. The Engine checks the light wavelength,
+    which can be different and have a valid response of its own."""
     quantization = document.get("quantization")
     if document["content"] != "LEVELS" or quantization is None:
         return
     used = quantization["response"]
     wavelength = float(used["wavelength_nm"])
-    for stated in model.get("phase_responses") or ():
+    responses = model.get("phase_responses")
+    if not responses:
+        # With no response at all the Engine already rejects LEVELS as PROJECT_REJECTED.
+        return
+    for stated in responses:
         if float(stated["wavelength_nm"]) != wavelength:
             continue
         ours, theirs = mod.level_phases(used), mod.level_phases(stated)
@@ -317,6 +320,12 @@ def _check_read_through(document: dict, model: dict) -> None:
             f"--response model --wavelength-nm {used['wavelength_nm']}'. Or write the phases of your response's "
             "levels instead of levels: repeat this command with --content PHASE_RAD.",
             wavelength_nm=wavelength, quantization_levels=int(ours.size), model_levels=int(theirs.size))
+    raise wc.WorkflowError(
+        "RESPONSE_NOT_IN_MODEL",
+        f"The device model has no phase response at the quantization wavelength of {used['wavelength_nm']} nm. "
+        "Use a response calibrated at the light wavelength, for example --response model --wavelength-nm W "
+        "with W in the model's phase responses.",
+        wavelength_nm=wavelength, available_nm=mod._wavelengths(model))
 
 
 def _supplied_response(recipe: dict | None, device: dict) -> tuple[dict | None, dict, dict | None]:
@@ -335,8 +344,8 @@ def _supplied_response(recipe: dict | None, device: dict) -> tuple[dict | None, 
 def stage_pattern(recipe: dict, model: dict, directory, *, default_name: str = "pattern.npy",
                   overwrite: bool = False) -> tuple[dict, StagedPattern | None]:
     """Generate the pattern of ``recipe`` for ``model`` into a staging directory inside ``directory`` (``FILE``) or
-    state it (``uniform``): ``(modulator_pattern JSON, the staged file or None)``. A ``LEVELS`` file the model would
-    read through other level phases is refused (``RESPONSE_NOT_IN_MODEL``). An existing destination with the same
+    state it (``uniform``): ``(modulator_pattern JSON, the staged file or None)``. A ``LEVELS`` file without matching
+    level phases at the quantization wavelength is refused (``RESPONSE_NOT_IN_MODEL``). An existing destination with the same
     bytes is kept; one with other bytes is refused (``OUTPUT_EXISTS``) unless ``overwrite``. Nothing replaces the
     destination before ``StagedPattern.commit``."""
     recipe = _recipe(recipe) or {}

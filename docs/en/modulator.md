@@ -126,6 +126,10 @@ whose phase is nearest to the target modulo 2 pi. This inverts any table, monoto
 the lowest level. `--wrap stroke` (LINEAR only) takes `round(phase * levels / stroke) mod levels` instead: the
 phase is wrapped to the device stroke.
 
+For a `TABLE`, level selection and `quantization.error_rad` use phase alone. The closest phase wins even if
+its field amplitude is small. When the engine reads `LEVELS`, it applies the selected level's `amplitude`
+from the device response, or 1 if the table omits it.
+
 `quantization.error_rad` reports the rms, maximum and mean of the shown phase minus the target, wrapped to
 `[-pi, pi)`. For an ideal LINEAR 2 pi response the rms is `(2 pi / N) / sqrt(12)`. `response_in_model` says
 whether the device model holds the same response at that wavelength. The engine reads a `LEVELS` pattern through
@@ -166,10 +170,13 @@ os-optics-kit modulator place base.json --instance-id DMD --profile dmd-1920x108
 - `--sku SKU`: a catalog product, resolved with the active catalog or `--catalog FILE`; `--catalog-version` pins
   the release.
 
-The engine reads a `LEVELS` file through the placed model's own response. If the model states a response at the
-quantization wavelength whose level count or level phases (modulo 2 pi) differ from the response the levels were
-quantized through, `place` and `set-pattern` refuse the pattern (`RESPONSE_NOT_IN_MODEL`) and write nothing. To use
-a measured table:
+The engine reads a `LEVELS` file through the placed model's own response. The model must declare a response
+at the quantization wavelength with the same level count and level phases (modulo 2 pi). If only other wavelengths
+or different level phases or counts are available, `place` and `set-pattern` return `RESPONSE_NOT_IN_MODEL`.
+With no response at all the engine rejects the edit (`PROJECT_REJECTED`). Both refusals leave existing files unchanged.
+When the model declares multiple wavelengths, choosing one for quantization leaves the source wavelength unchanged.
+The engine applies the response at the light wavelength to the stored levels.
+Use a table calibrated at the light wavelength. For example, with a 532 nm source and table, run
 
 ```bash
 os-optics-kit modulator place base.json --instance-id SLM --profile lcos-phase-1920x1200-8um \
