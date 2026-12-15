@@ -79,6 +79,8 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 
 `dfx.json`, `dfx.md` and `dfx.csv` are written in `--out` whatever the outcome. Stdout is a compact JSON summary
 (`worst_status`, `counts`, `families`, `profile`, `gate`).
+Each row of `dfx.csv` ends with a `notice` column. It carries the profile statement and any public-screening
+notices so that a row copied into a spreadsheet still identifies the limits of the screening.
 
 - `summary.status`: the worst status of the selected families; `summary.by_family`: each family's status and counts.
 - `rows[]`: `rule_id`, `family`, `subject.id` (`L1`, `L1/S2`, `L1/S2@CLEAR`, `L1+L2`, `plan:r0002/mnt-1`),

@@ -8,9 +8,10 @@ python scripts/check_alignment.py --kit-wheel dist/os_optics_kit-0.4.0-py3-none-
 python scripts/check_alignment.py --optional all --out run-alignment-full
 python scripts/check_alignment.py --setup-only --out run-setup
 
-The engine comes from PyPI (the verified version in baseline.json, an exact version, or latest) or from a local wheel;
-the kit comes from this checkout or from a built wheel. The catalog snapshot is synchronized by release from the
-catalog service, or imported from a file; either way its SHA-256 must match. alignment-checks.json lists the checks.
+By default the engine comes from PyPI at the candidate version in baseline.json, or the verified version if no
+candidate is set. An exact version, latest or a local wheel overrides this selection. The kit comes from this
+checkout or from a built wheel. The runner syncs the catalog release from the service or imports a file.
+In both cases its SHA-256 must match. alignment-checks.json lists the checks.
 A check never changes baseline.json, alignment-checks.json or any other tracked file.
 """
 
@@ -24,6 +25,11 @@ import subprocess
 import sys
 import urllib.request
 from urllib.parse import urlparse
+
+try:
+    from scripts import engine_gate
+except ImportError:  # run as a script: scripts/ is on sys.path
+    import engine_gate
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,7 +123,7 @@ def read_baseline(root):
         raise ValueError(f"catalog.version: expected a release such as 2026-10-28.1, got {catalog.get('version')!r}")
     if not isinstance(catalog.get("sha256"), str) or not SHA256.fullmatch(catalog["sha256"]):
         raise ValueError("catalog.sha256: expected 64 lower-case hexadecimal characters")
-    return {"engine_version": release_version(engine.get("verified_version")),
+    return {"engine": engine, "engine_version": release_version(engine.get("verified_version")),
             "requirement": engine.get("requirement"), "kit_version": release_version(document.get("kit_version")),
             "catalog_version": catalog["version"], "catalog_sha256": catalog["sha256"],
             "python": document.get("python")}
@@ -674,8 +680,9 @@ class AlignmentCheck:
 
     # Sequence -----------------------------------------------------------------------------------
 
-    def _artifacts(self, requested):
+    def _artifacts(self, baseline):
         """Resolve the engine version and check local wheels; return False after recording a failure."""
+        requested = self.report["requested_version"]
         try:
             if self.engine_wheel:
                 if not self.engine_wheel.is_file():
@@ -691,9 +698,10 @@ class AlignmentCheck:
                 self.target = version
             elif requested == "latest":
                 self.target = latest_version()
+            elif requested == "baseline":
+                self.target = engine_gate.engine_under_test(baseline)["version"]
             else:
-                self.target = release_version(self.report["baseline_version"] if requested == "baseline"
-                                              else requested)
+                self.target = release_version(requested)
             self.report["candidate_version"] = self.target
             self.record("release-selection", "setup", "PASS", [], resolved_version=self.target)
         except Exception as exc:
@@ -746,7 +754,7 @@ class AlignmentCheck:
         if self.only or self.skip_names or self.setup_only:
             self.report["selection"]["left_out"] = [check["name"] for check in definitions["checks"]
                                                     if not check["optional"] and check["name"] not in selected]
-        if not self._artifacts(self.report["requested_version"]):
+        if not self._artifacts(baseline):
             return
         blocker = self._default_environment(definitions["default_requirements"])
         default = None if blocker else self.environments[None]
@@ -835,7 +843,8 @@ class AlignmentCheck:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--engine", "--candidate", dest="engine", metavar="VERSION|latest",
-                        help="os-optics from PyPI: an exact version or latest (default: the verified baseline)")
+                        help="os-optics from PyPI, defaulting to the baseline candidate if set, "
+                             "otherwise the verified version")
     parser.add_argument("--engine-wheel", type=Path, help="Install os-optics from this local wheel instead of PyPI")
     parser.add_argument("--engine-sha256", help="Expected SHA-256 of --engine-wheel")
     parser.add_argument("--kit-wheel", type=Path, help="Install os-optics-kit from this wheel (default: this checkout)")

@@ -245,16 +245,14 @@ class GateVersionInstallTests(unittest.TestCase):
     """Run 45676235040: the gate said 0.14.0, the alignment runner installed baseline's verified 0.13.0."""
 
     def test_the_alignment_runner_installs_exactly_the_gate_version(self):
-        gate_version = engine_gate.engine_under_test(baseline("0.13.0", "0.14.0"))["version"]
+        document = baseline("0.13.0", "0.14.0")
+        gate_version = engine_gate.engine_under_test(document)["version"]
         self.assertEqual(gate_version, "0.14.0")
-        # what check_alignment.py installs for the version the gate selected: that version, not
-        # engine.verified_version; only the "baseline" request installs the verified engine
         with tempfile.TemporaryDirectory() as tmp:
-            for requested, expected in ((gate_version, "0.14.0"), ("baseline", "0.13.0")):
+            for requested, expected in ((gate_version, "0.14.0"), ("baseline", gate_version), ("0.13.0", "0.13.0")):
                 with self.subTest(requested=requested):
                     runner = check_alignment.AlignmentCheck(ROOT, Path(tmp) / requested, requested)
-                    runner.report["baseline_version"] = "0.13.0"
-                    self.assertTrue(runner._artifacts(requested))
+                    self.assertTrue(runner._artifacts(document))
                     self.assertEqual(runner.target, expected)
                     self.assertEqual(runner._engine_requirement(), f"os-optics[protected]=={expected}")
 

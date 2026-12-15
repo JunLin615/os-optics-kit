@@ -1627,12 +1627,19 @@ def test_live_rate_counts_observed_events_and_keeps_commands_apart(tmp_path):
                 st = page.evaluate(_LIVE_DECK_JS)
                 assert (st["unit"], st["events"], st["commands"], st["total"]) == ("ev/s", 0, 0, ""), st
 
+                def wait_for_deck(events):
+                    # Events count immediately. The command row appears on the log's next beat.
+                    page.wait_for_function("""n => {
+                        const deck = window.__live.panels.debug().deck;
+                        return deck.events >= n && deck.rows >= 1;
+                    }""", arg=events, timeout=15000)
+
                 # one dispatch and three Engine progress records, seen live: four events, one command
                 writer = _LiveAttempt(channel, "s1", blank, label="S", agent="agent-a", title="zoom")
                 assert writer.n == 1
                 for done in range(1, 4):
                     writer.progress(done)
-                page.wait_for_function("() => window.__live.panels.debug().deck.events >= 4", timeout=15000)
+                wait_for_deck(4)
                 page.wait_for_function("() => document.querySelector('#rate-v b').textContent !== '0'",
                                        timeout=5000)
                 st = page.evaluate(_LIVE_DECK_JS)
@@ -1642,7 +1649,7 @@ def test_live_rate_counts_observed_events_and_keeps_commands_apart(tmp_path):
                 # more progress: more events, still the one command
                 for done in range(4, 9):
                     writer.progress(done)
-                page.wait_for_function("() => window.__live.panels.debug().deck.events >= 9", timeout=15000)
+                wait_for_deck(9)
                 st = page.evaluate(_LIVE_DECK_JS)
                 assert (st["events"], st["commands"], st["rows"], st["total"]) == (9, 1, 1, "Σ 1 cmd"), st
                 assert float(st["big"]) > 0, st
@@ -1650,7 +1657,7 @@ def test_live_rate_counts_observed_events_and_keeps_commands_apart(tmp_path):
                 # the run's end is one more event, not a command
                 writer.stop()
                 writer.writer.end(exit_code=0, run_dir=str(tmp_path / "run"), execution_outcome="COMPLETED")
-                page.wait_for_function("() => window.__live.panels.debug().deck.events >= 10", timeout=15000)
+                wait_for_deck(10)
                 page.wait_for_function("() => window.__live.live.atts['s1/1'].status === 'finished'", timeout=5000)
                 st = page.evaluate(_LIVE_DECK_JS)
                 assert (st["events"], st["commands"], st["rows"], st["total"]) == (10, 1, 1, "Σ 1 cmd"), st

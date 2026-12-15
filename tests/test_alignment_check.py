@@ -394,6 +394,29 @@ class AlignmentRunnerTests(unittest.TestCase):
         self.assertTrue(Path(self.calls(commands, "--report")[0].args[0][0]).is_relative_to(self.out / ".venv"))
         self.assertFalse([call for call in commands.call_args_list if str(alias) in " ".join(call.args[0])])
 
+    def test_default_installs_the_candidate_and_keeps_the_verified_baseline_in_the_report(self):
+        self.baseline["engine"].update(candidate_version="0.7.0", requirement=">=0.7,<0.8")
+        (self.root / "baseline.json").write_text(json.dumps(self.baseline), encoding="utf-8")
+        runner = alignment.AlignmentCheck(self.root, self.out, only=["kit-cli"])
+        with patch.object(alignment.subprocess, "run", side_effect=self.fake_processes(version="0.7.0")) as commands:
+            report = runner.run()
+        self.assertIn("os-optics[protected]==0.7.0", self.calls(commands, "--report")[0].args[0])
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual((report["requested_version"], report["baseline_version"], report["candidate_version"],
+                          report["installed_version"]), ("baseline", "0.6.1", "0.7.0", "0.7.0"))
+
+    def test_default_rejects_an_out_of_range_engine_before_installation(self):
+        for field in ("verified_version", "candidate_version"):
+            with self.subTest(field=field):
+                engine = {**self.baseline["engine"], field: "0.7.0"}
+                baseline = dict(self.baseline, engine=engine)
+                (self.root / "baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+                with patch.object(alignment.subprocess, "run") as commands:
+                    report = alignment.AlignmentCheck(self.root, self.out / field).run()
+                self.assertEqual(commands.call_count, 0)
+                self.assertEqual(report["status"], "FAIL")
+                self.assertIn(f"engine.{field} 0.7.0 is outside engine.requirement", report["checks"][-1]["error"])
+
     def test_latest_candidate_is_resolved_and_kept_even_outside_the_declared_range(self):
         runner = alignment.AlignmentCheck(self.root, self.out, "latest")
         with patch.object(alignment, "latest_version", return_value="0.7.0") as latest, \
