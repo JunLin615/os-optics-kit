@@ -3,7 +3,7 @@ name: tolerance
 description: Seeded tolerance study - draw independent offsets from declared uniform or truncated-normal distributions, save the sample set before any run, run and count every sample, and report target distributions, optionally after solving compensators. Use it to estimate how often a design meets its targets.
 version: 0.6.0
 command: os-optics-kit tolerance
-requires: os-optics>=0.16,<0.17
+requires: os-optics>=0.17,<0.18
 kind: tool
 ---
 

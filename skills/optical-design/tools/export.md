@@ -3,7 +3,7 @@ name: export
 description: Export a coaxial Project's whole optical system as a sequential .zmx subset or a lens manufacturing table, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log of what it states exactly, approximately or not at all.
 version: 0.3.0
 command: os-optics-kit export
-requires: os-optics>=0.16,<0.17
+requires: os-optics>=0.17,<0.18
 kind: tool
 ---
 
