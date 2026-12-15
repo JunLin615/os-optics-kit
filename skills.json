@@ -94,7 +94,7 @@
     {
       "name": "design-team",
       "kind": "workflow",
-      "description": "Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, endless exploration and private learning, on any agent host.",
+      "description": "Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, continued exploration and private learning, on any agent host.",
       "version": "0.1.0",
       "command": "os-optics-kit team",
       "requires": "none",
@@ -102,8 +102,8 @@
       "pages": [
         "workflows/design-team/hosts.md"
       ],
-      "tokens": 899,
-      "sha256": "f1eb90e7899776b06bd314b8e1bf512cc80648faba8999e490b4faff548ca7e2"
+      "tokens": 900,
+      "sha256": "a969516de7c3eb608813a27420aeb4b6b057a18b5e29caca1635ebe0015b0382"
     },
     {
       "name": "design-tree",
@@ -232,8 +232,8 @@
       "requires": "none",
       "path": "guides/knowledge.md",
       "pages": [],
-      "tokens": 724,
-      "sha256": "a78935577138943f8146278dffbce2081632dfb2025b39b73d1af07ab522d220"
+      "tokens": 768,
+      "sha256": "a54be2a406d6d8a3cc9196dd8534258c105bf6c7fdbd0f4fd56fccdcfabfbeea"
     },
     {
       "name": "lens-starting-point",
@@ -249,8 +249,8 @@
         "workflows/lens-starting-point/reference-layout.md",
         "workflows/lens-starting-point/start-design.md"
       ],
-      "tokens": 885,
-      "sha256": "88de39869aeb65ad963ddca3516d7b2cbc25a665f0779b06e47f07d2dbf42a68"
+      "tokens": 895,
+      "sha256": "40b7cadbc370be54f5eaec0bb2003b645e2e65777410f8cbd773d19056278c19"
     },
     {
       "name": "live",
@@ -297,8 +297,8 @@
       "requires": "none",
       "path": "tools/mode.md",
       "pages": [],
-      "tokens": 870,
-      "sha256": "a7f8ea53d0ab40f8b1c80700cc4bf5a97c5236cbec7f819fc1f02f75b8a707dc"
+      "tokens": 899,
+      "sha256": "6db9055d5f11f9ade11c92185f9649e4ddf5e35745417d407f6461170b1cbc53"
     },
     {
       "name": "modulator",
@@ -579,8 +579,8 @@
     },
     {
       "path": "guides/knowledge.md",
-      "sha256": "a78935577138943f8146278dffbce2081632dfb2025b39b73d1af07ab522d220",
-      "tokens": 724
+      "sha256": "a54be2a406d6d8a3cc9196dd8534258c105bf6c7fdbd0f4fd56fccdcfabfbeea",
+      "tokens": 768
     },
     {
       "path": "tools/cad.md",
@@ -684,8 +684,8 @@
     },
     {
       "path": "tools/mode.md",
-      "sha256": "a7f8ea53d0ab40f8b1c80700cc4bf5a97c5236cbec7f819fc1f02f75b8a707dc",
-      "tokens": 870
+      "sha256": "6db9055d5f11f9ade11c92185f9649e4ddf5e35745417d407f6461170b1cbc53",
+      "tokens": 899
     },
     {
       "path": "tools/modulator.md",
@@ -824,13 +824,13 @@
     },
     {
       "path": "workflows/design-team.md",
-      "sha256": "f1eb90e7899776b06bd314b8e1bf512cc80648faba8999e490b4faff548ca7e2",
-      "tokens": 899
+      "sha256": "a969516de7c3eb608813a27420aeb4b6b057a18b5e29caca1635ebe0015b0382",
+      "tokens": 900
     },
     {
       "path": "workflows/design-team/hosts.md",
-      "sha256": "59aebafc2a864ca271e97f40b6a2596ec9c59aacda56bf60dbd25b6827fd3675",
-      "tokens": 607
+      "sha256": "3ed148c7d757a5fb43ff780a44dd4c80fa16ef5104e29f83eb2676f2eb67ea58",
+      "tokens": 625
     },
     {
       "path": "workflows/design-tree.md",
@@ -839,13 +839,13 @@
     },
     {
       "path": "workflows/lens-starting-point.md",
-      "sha256": "88de39869aeb65ad963ddca3516d7b2cbc25a665f0779b06e47f07d2dbf42a68",
-      "tokens": 885
+      "sha256": "40b7cadbc370be54f5eaec0bb2003b645e2e65777410f8cbd773d19056278c19",
+      "tokens": 895
     },
     {
       "path": "workflows/lens-starting-point/brief.md",
-      "sha256": "65121b0c768c3c359e93c0bf818d9b6329d454bae954d0e0cf387ffd73f73e60",
-      "tokens": 881
+      "sha256": "d1dca560d34ecaaa69efa8b3f26b9a299319ff528a3b6633782f79b8da3db066",
+      "tokens": 900
     },
     {
       "path": "workflows/lens-starting-point/example.md",

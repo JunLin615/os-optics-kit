@@ -25,7 +25,7 @@ kind: workflow
 
 - The brief, written down first with units: band (nm), focal length (mm), f-number and its convention, image
   format or circle (mm), back-focus endpoints (mm). Mark each item a hard limit, a target with a tolerance, a
-  preference or a check after retrieval: `workflows/lens-starting-point/brief.md`.
+  preference or a check after retrieval, and its source (`user` or `assumed`): `workflows/lens-starting-point/brief.md`.
 - `os-optics-lens` with its bundled index (`os-optics-lens info` names the snapshot). Users install the
   published os-optics-lens. Developers build os-optics-lens `main` from source (`uv build --wheel`) in an
   environment of its own; a PyPI wheel with the same version string is another collection.

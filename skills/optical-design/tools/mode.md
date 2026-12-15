@@ -53,7 +53,8 @@ Nobody waits to answer, yet the user may step in at any time and their instructi
   target is no reason to stop; call a target unreachable only with evidence that a stated limit cannot be met.
 - Leave undone, and name in your report, only what the user alone may authorise (publishing, spending).
 
-In `user-directed`, ask the user when a choice is theirs.
+In `user-directed`, ask the user when a choice is theirs. In both modes the user's explicit decisions win;
+label your own thresholds, rankings and shortlists as assumptions.
 
 ## Minimal example
 

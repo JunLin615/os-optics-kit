@@ -22,10 +22,10 @@ criteria and views for stage one; an inherited context would undo that.
 - A commander needs the tools of its mandate; a secretary may also start helpers.
 - Where the host has named agent definitions, `os-optics-kit team role show ROLE` prints a card you can store as
   one; the `prompt` still carries the project's brief.
-- The kit cannot enforce any of this. OS Optics Agent can: run the session with the OS Optics lead preset, start
-  each helper with the `subagent` tool's `agent_preset` set to `os-optics-staff` (no editing, no delegation),
-  `os-optics-commander` or `os-optics-secretary`, and give it the `prompt`. Helpers may start their own, three
-  levels deep.
+- The kit cannot enforce any of this. OS Optics Agent applies it through presets (not a security sandbox: staff
+  keep the shell): run the session with the OS Optics lead preset, start each helper with the `subagent` tool's
+  `agent_preset` set to `os-optics-staff` (no file editing, no delegation), `os-optics-commander` or
+  `os-optics-secretary`, and give it the `prompt`. Helpers may start their own, three levels deep.
 
 ## Long work across sessions
 

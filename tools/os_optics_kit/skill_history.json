@@ -309,6 +309,7 @@
       "223e881f72894c616ecd8e6c9b52d1d54c40ae17708761141c86c1e0ec953391"
     ],
     "guides/knowledge.md": [
+      "a54be2a406d6d8a3cc9196dd8534258c105bf6c7fdbd0f4fd56fccdcfabfbeea",
       "a78935577138943f8146278dffbce2081632dfb2025b39b73d1af07ab522d220"
     ],
     "tools/cad.md": [
@@ -442,6 +443,7 @@
     "tools/mode.md": [
       "038e6d24469a4d48a4a7a1539dcb152f1c90cf705be63f9c84803db7d1c633a0",
       "5784b11dd73833a5a8eebb1b5b8c28d83292c17a8a6d5ccc5867ad62dfd30881",
+      "6db9055d5f11f9ade11c92185f9649e4ddf5e35745417d407f6461170b1cbc53",
       "9ef2dbdccb2f9920b28c3079fb750bb6690f5ef37309e52714e9f20e43160021",
       "a7f8ea53d0ab40f8b1c80700cc4bf5a97c5236cbec7f819fc1f02f75b8a707dc"
     ],
@@ -597,11 +599,13 @@
     "workflows/design-team.md": [
       "70bab728396831e50a2eb9669fbf908288da50c247177830dfc9cc56ccb33151",
       "a6fa017a4d38f510d3efed137234d63772f5571be024365c792e0618a2e2abe3",
+      "a969516de7c3eb608813a27420aeb4b6b057a18b5e29caca1635ebe0015b0382",
       "c0abb2b0537c903a237cf639ac720881540193ca35d1110ec351cf52095898b2",
       "f1eb90e7899776b06bd314b8e1bf512cc80648faba8999e490b4faff548ca7e2"
     ],
     "workflows/design-team/hosts.md": [
       "11f21ccdf4660b8f918513242d395e419a03bab0c5f51a02e91f2f486b5b5f4b",
+      "3ed148c7d757a5fb43ff780a44dd4c80fa16ef5104e29f83eb2676f2eb67ea58",
       "59aebafc2a864ca271e97f40b6a2596ec9c59aacda56bf60dbd25b6827fd3675",
       "83c022d3caaba27d1fdbdfdc33e5769571653d69ce7c6064b877f307779e36a8",
       "c4ca130511fbc84ab0f545e1093cd94eecd1b6be492e2a193160e4b58726b45c",
@@ -614,6 +618,7 @@
     ],
     "workflows/lens-starting-point.md": [
       "0a2f9b5765480f1204cfcdda46e014e736192e941a341e997c250e2bb162ccfb",
+      "40b7cadbc370be54f5eaec0bb2003b645e2e65777410f8cbd773d19056278c19",
       "68524372a4c062b3b4483121ff90d948b5a84ea841209b43de0274915d6b3fce",
       "75162f782fa4d14de83664cacbb36cb3d796e0830ab1bbc28d9d67cb1c13422f",
       "88de39869aeb65ad963ddca3516d7b2cbc25a665f0779b06e47f07d2dbf42a68",
@@ -621,6 +626,7 @@
     ],
     "workflows/lens-starting-point/brief.md": [
       "65121b0c768c3c359e93c0bf818d9b6329d454bae954d0e0cf387ffd73f73e60",
+      "d1dca560d34ecaaa69efa8b3f26b9a299319ff528a3b6633782f79b8da3db066",
       "f8b68c6d84f48cd2add572638722ec6dfc0a5336ffe79fc317fd84df2708e6fc"
     ],
     "workflows/lens-starting-point/example.md": [
