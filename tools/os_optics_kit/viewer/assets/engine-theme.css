@@ -1,0 +1,53 @@
+/* The engine frame of the classic (audit) page in the Dark theme: the engine's own panels (toolbar, legend, footer,
+   labels, tooltip, banner) in the classic page's dark palette. Loaded after the engine's viewer.css; engine-theme.js
+   sets data-os-optics-theme on this frame's <html> before the first paint, and the classic page keeps it in step.
+
+   Only for an engine that does not theme itself: one that does marks <html data-os-optics-theme-applied> and these
+   rules step aside. The 3D scene is never touched here (an engine without theme support keeps the scene document's
+   backdrop in both themes), nor is anything the engine exports (Save PNG reads the 3D canvas only).
+   Light is the engine's own look. */
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) {
+  --bg: #0f141b;
+  --panel: #161d27;
+  --ink: #e6edf6;
+  --muted: #8e9db1;
+  --line: #2a3545;
+  --accent: #7cb6ff;
+  --warn-bg: #2d220d;
+  --warn-ink: #f8cf86;
+  color-scheme: dark;
+}
+/* the engine's colour literals (engine viewer.css), in the same palette */
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) button:not(.active),
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) select {
+  background: #1b2330;
+}
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) button.active {
+  color: #0b1017;
+}
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) .label {
+  background: rgba(22, 29, 39, 0.88);
+}
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) .label::before {
+  border-top-color: #5b6a7d;
+}
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) #banner {
+  border-color: #6b4f16;
+}
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) #tooltip {
+  background: rgba(230, 237, 246, 0.94);
+  color: #0f141b;
+}
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) .swatch:not(.line) {
+  border-color: rgba(230, 237, 246, 0.35);
+}
+/* a faint light casing: deep blue and violet beam lines (405-450 nm) stay visible on the dark panel */
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) .swatch.line {
+  box-shadow: 0 0 0 1px rgba(230, 237, 246, 0.42);
+}
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) #details td {
+  border-bottom-color: #212b39;
+}
+:root[data-os-optics-theme="dark"]:not([data-os-optics-theme-applied]) #error {
+  color: #ffb1b5;
+}

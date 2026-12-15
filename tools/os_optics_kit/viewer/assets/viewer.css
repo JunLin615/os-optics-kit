@@ -43,7 +43,9 @@
 }
 
 /* Dark appearance: chosen in the standalone Viewer, or sent by the host workbench (prefs.js sets the attribute
-   before the first paint). The 3D scene keeps the engine's own background in both. */
+   before the first paint). The engine frames follow it (engine-theme.js/.css, kept in step by viewer.js): their
+   panels always; their 3D scene when the engine themes its scene (data-scene-theme="engine" on the frame), else the
+   scene keeps the scene document's backdrop. */
 :root[data-os-optics-theme="dark"] {
   --bg: #0f141b;
   --surface: #161d27;
@@ -935,6 +937,16 @@ button:focus:not(:focus-visible) {
 :root[data-host-prefs="1"] .prefs-switch,
 :root[data-host-prefs="1"] .lang-switch {
   display: none;
+}
+
+/* Embedded, until the host's theme arrives (prefs.js; at most 1.5 s): the page is held, showing the host behind it,
+   so a host set to another theme than the system's does not flash the system's theme after every load. */
+:root[data-host-pending="1"],
+:root[data-host-pending="1"] body {
+  background: transparent;
+}
+:root[data-host-pending="1"] #app {
+  visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {

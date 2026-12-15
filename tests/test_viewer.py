@@ -970,10 +970,19 @@ class ViewerLiveFollowAndResilienceTests(unittest.TestCase):
                     # refused scene instead of stalling.
                     st_page, page_html, _ = _http_get_bytes(f"{server.url}engine-view/{snap_latest['snapshot_id']}/")
                     self.assertEqual(st_page, 200)
-                    for ref in (b'src="/assets/engine-boot.js"', b'href="/engine-assets/viewer.css"',
+                    for ref in (b'src="/assets/engine-boot.js"', b'src="/assets/engine-theme.js"',
+                                b'href="/engine-assets/viewer.css"', b'href="/assets/engine-theme.css"',
                                 b'src="/engine-assets/three.bundle.js"', b'src="/engine-assets/viewer.js"'):
-                        self.assertIn(ref, page_html)
-                    self.assertLess(page_html.index(b"engine-boot.js"), page_html.index(b"/engine-assets/"))
+                        self.assertEqual(page_html.count(ref), 1, ref)
+                    # engine-boot.js first (it records any asset that fails, these included); then the theme on <html>
+                    # before any stylesheet (the first paint is in the page's theme); Kit's panel theming after the
+                    # engine's stylesheet, which it overrides; all in the head, as served files (CSP style-src 'self')
+                    order = [page_html.index(ref) for ref in (
+                        b"/assets/engine-boot.js", b"/assets/engine-theme.js", b"/engine-assets/viewer.css",
+                        b"/assets/engine-theme.css")]
+                    self.assertEqual(order, sorted(order))
+                    self.assertLess(order[-1], page_html.index(b"</head>"))
+                    self.assertNotIn(b"<style", page_html)
                     for name, ctype in (("viewer.js", "text/javascript"), ("three.bundle.js", "text/javascript"),
                                         ("viewer.css", "text/css"), ("THREE_LICENSE.txt", "text/plain")):
                         with self.subTest(engine_asset=name):
@@ -983,9 +992,13 @@ class ViewerLiveFollowAndResilienceTests(unittest.TestCase):
                             self.assertEqual(hdr_asset["cache-control"], "no-store")
                             self.assertNotIn("x-viewer-snapshot-id", hdr_asset)
                             self.assertGreater(len(body_asset), 0)
-                    st_boot, _boot_body, hdr_boot = _http_get_bytes(f"{server.url}assets/engine-boot.js")
-                    self.assertEqual(st_boot, 200)
-                    self.assertTrue(hdr_boot["content-type"].startswith("text/javascript"))
+                    for name, ctype in (("engine-boot.js", "text/javascript"), ("engine-theme.js", "text/javascript"),
+                                        ("engine-theme.css", "text/css")):
+                        with self.subTest(kit_asset=name):
+                            st_boot, boot_body, hdr_boot = _http_get_bytes(f"{server.url}assets/{name}")
+                            self.assertEqual(st_boot, 200)
+                            self.assertTrue(hdr_boot["content-type"].startswith(ctype))
+                            self.assertGreater(len(boot_body), 0)
                     for missing in (f"{server.url}engine-assets/index.html", f"{server.url}engine-assets/view.json",
                                     f"{server.url}engine-view/{snap_latest['snapshot_id']}/viewer.js"):
                         with self.subTest(missing=missing):
@@ -1681,6 +1694,44 @@ class ViewerCatalogGeometryTests(unittest.TestCase):
         self.assertIn("SRC", snap["scene"]["view_placeholder_part_ids"])
         self.assertIn("catalog", snap["scene"]["geometry_sources"])
         self.assertIn("view_placeholder", snap["scene"]["geometry_sources"])
+
+
+@requires_engine
+class ViewerEmbeddedPagesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        quiet_environment()
+
+    def test_every_page_route_serves_the_bridge_when_embedded_and_never_otherwise(self):
+        """Embedded, each Viewer page carries the bridge (the host's theme and language reach it only through it):
+        the classic page at /, and the audit page of a design tree (view --tree, /audit?node=, a ◆ link of the
+        command center) as well; an ordinary viewer serves none. An engine frame never carries it."""
+        from os_optics_kit.viewer import embed, endpoint
+
+        bridge = embed.BRIDGE_ASSET.encode()
+        fixture = ROOT / "docs" / "design-tree" / "fixture"
+        with TempDir() as tmp:
+            ws = Path(tmp) / "ws"
+            shutil.copytree(fixture, ws)
+            for embedded in (True, False):
+                config = None
+                if embedded:
+                    instance_id, secret = endpoint.new_identity()
+                    config = embed.EmbedConfig(instance_id=instance_id, workspace=str(ws), secret=secret,
+                                               parent_origins=("dsh-app:",))
+                with ViewerSession(resolve_target(DETECTOR_CASE_PROJECT), poll_interval=0.2) as session:
+                    session.load_initial()
+                    with LocalViewerServer(session, port=0, tree=ws, embed=config) as server:
+                        for path in ("", "audit", "audit?node=" + "a" * 64):
+                            with self.subTest(embedded=embedded, path=path):
+                                status, body, _ = _http_get_bytes(server.url + path)
+                                self.assertEqual(status, 200)
+                                self.assertEqual(body.count(bridge), 1 if embedded else 0)
+                                self.assertLess(body.index(b"/assets/prefs.js"), body.index(b"</head>"))
+                        snap = session.state.envelope()["snapshot"]
+                        status, page, _ = _http_get_bytes(f"{server.url}engine-view/{snap['snapshot_id']}/")
+                        self.assertEqual(status, 200)
+                        self.assertNotIn(bridge, page)
 
 
 if __name__ == "__main__":

@@ -15,8 +15,12 @@
  *
  * The page reads OSOPrefs.theme.resolved() ("light" | "dark") and OSOPrefs.locale.resolved() ("en" | "zh-CN"),
  * and hears changes as the DOM events "os-optics:prefs" ({kind, value}). <html> carries data-os-optics-theme,
- * the color-scheme and lang. Both pages have a light and a dark theme (the Live page keeps its 3D stage dark in both
- * and themes the panels around it), so the color-scheme always follows the resolved theme.
+ * the color-scheme and lang. Light and Dark each theme the whole page (the classic page passes the theme on to its
+ * engine frames), so the color-scheme always follows the resolved theme.
+ *
+ * Embedded, <html> also carries data-host-pending="1" from the start until the host's first theme arrives (at most
+ * HOST_WAIT_MS): a page can hold its first paint on it, so a host set to another theme than the system's does not
+ * show the system's theme for a moment after every load (the host speaks only after the authenticated handshake).
  */
 (function () {
   'use strict';
@@ -27,6 +31,14 @@
   var embedded = false;
   try { embedded = window.parent !== window; } catch (e) { embedded = true; }
   var host = {theme: null, locale: null};
+  // embedded: how long a page may hold its first paint for the host's theme (a host that never sends one, or a
+  // handshake that fails, costs at most this once per load)
+  var HOST_WAIT_MS = 1500;
+  function release() { root.removeAttribute('data-host-pending'); }
+  if (embedded) {
+    root.setAttribute('data-host-pending', '1');
+    window.setTimeout(release, HOST_WAIT_MS);
+  }
   // the page hides its own preference controls while a host decides (no second settings panel)
   var listeners = [];
 
@@ -102,6 +114,7 @@
         host[kind] = v;
         root.setAttribute('data-host-prefs', '1');   // the host decides: the page's own controls step aside
         apply(kind);
+        if (kind === 'theme') release();
         return true;
       },
       hostValue: function () { return host[kind]; },

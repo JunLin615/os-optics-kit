@@ -43,7 +43,7 @@ ASSET_MEDIA_TYPES = {
     ".svg": "image/svg+xml",
 }
 KIT_ASSETS = (
-    "index.html", "viewer.css", "viewer.js", "engine-boot.js", "prefs.js",
+    "index.html", "viewer.css", "viewer.js", "engine-boot.js", "engine-theme.js", "engine-theme.css", "prefs.js",
     "live.html", "live.css", "live.js", "live-scene.js", "live-director.js", "live-panels.js", "live-flows.js",
     "live-scene-worker.js", "live-tree.js", "live-i18n.js", "live-theme.js", "live-settings.js",
     embedding.BRIDGE_ASSET,
@@ -98,12 +98,18 @@ def _engine_index_html() -> bytes:
 
     ``/assets/engine-boot.js`` loads first and records a script or style that failed to load (or an error raised while
     the engine started), so the host page can tell a failed start from a slow scene and never waits on it forever.
+    ``/assets/engine-theme.js`` follows it, before any stylesheet: it puts the classic page's resolved theme on the
+    frame's ``<html>`` (``data-os-optics-theme``) before the first paint. ``/assets/engine-theme.css`` comes after the
+    engine's stylesheet and themes the engine's panels for an engine that does not theme itself. Both are served files:
+    the page's CSP (``style-src 'self'``) refuses inline styles.
     """
     html = _engine_asset_bytes("index.html").decode("utf-8")
     html = html.replace(
         "<!--STYLE-->",
         '<script src="/assets/engine-boot.js"></script>\n'
-        f'<link rel="stylesheet" href="{ENGINE_ASSET_PREFIX}viewer.css">',
+        '<script src="/assets/engine-theme.js"></script>\n'
+        f'<link rel="stylesheet" href="{ENGINE_ASSET_PREFIX}viewer.css">\n'
+        '<link rel="stylesheet" href="/assets/engine-theme.css">',
     )
     html = html.replace("<!--DOCUMENT-->", "")
     html = html.replace(
@@ -535,7 +541,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         params = parse_qs(query, keep_blank_values=True)
         node_param = params.get("node", [None])[0]
         if path == "/audit" and self.server.live_hub is None:
-            self._send_bytes(HTTPStatus.OK, _kit_asset_bytes("index.html"), "text/html; charset=utf-8", head=head)
+            # as served everywhere else: embedded, with the bridge (the host's theme and language reach it)
+            self._send_bytes(HTTPStatus.OK, self._page("index.html"), "text/html; charset=utf-8", head=head)
             return True
         if not (path.startswith(TREE_ROUTE + "/") or (
                 node_param is not None and path in ("/api/snapshot", "/api/events"))):

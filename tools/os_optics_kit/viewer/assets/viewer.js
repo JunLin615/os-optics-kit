@@ -641,6 +641,40 @@
     }
   }
 
+  // The engine frames follow this page's resolved theme (Kit -> engine frame contract, engine-theme.js): the attribute
+  // on the frame's <html> is set before its first paint by engine-theme.js and kept in step from here, in place (no
+  // reload: the camera, the selection and the scene stay). An engine that themes its 3D scene says so
+  // (__opensciViewer.themeSupport === 1: data-scene-theme="engine"); with one that does not, engine-theme.css themes
+  // its panels and the scene keeps its document backdrop (data-scene-theme="document").
+  function resolvedTheme() {
+    var P = window.OSOPrefs;
+    var v = P ? P.theme.resolved() : document.documentElement.getAttribute("data-os-optics-theme");
+    return v === "dark" ? "dark" : "light";
+  }
+
+  function syncFrameTheme(frame) {
+    if (!frame) {
+      return;
+    }
+    var theme = resolvedTheme();
+    try {
+      var doc = frame.contentDocument;
+      var root = doc && doc.documentElement;
+      if (root && root.getAttribute("data-os-optics-theme") !== theme) {
+        root.setAttribute("data-os-optics-theme", theme);
+      }
+      var win = frame.contentWindow;
+      var v = win && win.__opensciViewer;
+      if (v) {
+        frame.setAttribute("data-scene-theme", v.themeSupport === 1 ? "engine" : "document");
+      } else {
+        frame.removeAttribute("data-scene-theme");
+      }
+    } catch (_e) {
+      // ignore cross-document access error
+    }
+  }
+
   // A hidden pill carries no text and no tone: what a reader of the DOM (an agent, a screen reader, a text search)
   // finds is what the page shows, never the label of an earlier snapshot.
   function setPill(id, label, tone) {
@@ -1618,6 +1652,7 @@
     var staging = getStagingFrame();
     var oldActive = getActiveFrame();
     syncIframeLang(staging, false);
+    syncFrameTheme(staging);
 
     function finishCommit() {
       if (myToken !== transitionToken) {
@@ -1625,6 +1660,7 @@
       }
       stopPendingPoll();
       syncIframeLang(staging, true);
+      syncFrameTheme(staging);
 
       // The reader's camera, read at the moment of the swap (an orbit made while this scene loaded is kept), is the
       // camera of the incoming frame's first visible picture.
@@ -1952,8 +1988,13 @@
     window.OSOPrefs.onChange(function (kind) {
       if (kind === "locale") {
         relabel(detectLang());
-      } else if (kind === "theme" && themeSelect) {
-        themeSelect.value = window.OSOPrefs.theme.pref();
+      } else if (kind === "theme") {
+        if (themeSelect) {
+          themeSelect.value = window.OSOPrefs.theme.pref();
+        }
+        // both frames: the one shown and the one staging (a page still loading reads the new theme itself)
+        syncFrameTheme(getActiveFrame());
+        syncFrameTheme(getStagingFrame());
       }
     });
   }
