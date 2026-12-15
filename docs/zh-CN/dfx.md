@@ -74,6 +74,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 
 无论结果如何，`dfx.json`、`dfx.md` 和 `dfx.csv` 都会写入 `--out`。标准输出是一份紧凑的 JSON 摘要（`worst_status`、
 `counts`、`families`、`profile`、`gate`）。
+`dfx.csv` 每行的最后一列 `notice` 包含配置文件的声明和适用的公开数据筛查提示。单独复制一行到电子表格时，也能看到筛查的适用范围。
 
 - `summary.status`：所选各族中最差的状态；`summary.by_family`：每个族的状态和计数。
 - `rows[]`：`rule_id`、`family`、`subject.id`（`L1`、`L1/S2`、`L1/S2@CLEAR`、`L1+L2`、`plan:r0002/mnt-1`）、
