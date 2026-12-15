@@ -43,9 +43,9 @@ Development and release are separate tracks.
   package to a published PyPI version to pass, and never takes the live online catalog as its acceptance baseline.
 - **Release**: the PyPI packages, the official website and the online catalog form their own coordinated release
   and deployment track, run by the maintainers. `os-optics-lens` is on PyPI as its own release; the Kit does
-  not depend on it. The runner's PyPI modes (the verified engine, `--engine VERSION`, `--engine latest`), the
-  release-baseline path of CI and a local candidate run (`--engine VERSION|latest`) check published packages for that
-  track; see [Merge features and publish a release](#merge-features-and-publish-a-release).
+  not depend on it. The runner's PyPI modes (the default from `baseline.json`, `--engine VERSION`, `--engine latest`)
+  and the release-baseline path of CI check published packages for that track. See
+  [Merge features and publish a release](#merge-features-and-publish-a-release).
 
 ## Deterministic catalog snapshot
 
@@ -62,11 +62,17 @@ A different release can be checked with `--catalog-release VERSION --catalog-sha
 
 ## Run the checks
 
-The runner needs only the standard library. It creates a fresh environment in the output directory, installs the
-engine and the kit there, prepares the catalog and runs the checks in `alignment-checks.json`:
+Without `--engine` or `--engine-wheel`, the runner follows `scripts/engine_gate.py`. It selects
+`engine.candidate_version` from `baseline.json` when set, otherwise `engine.verified_version`. It checks that
+exact version against `engine.requirement` using `packaging` or the copy bundled with pip. A mismatch stops the
+run before installation. If the candidate is unavailable on PyPI, pass its local wheel with `--engine-wheel`.
+The report keeps `engine.verified_version` as `baseline_version` and records the selected version as `candidate_version`.
+
+The runner creates a fresh environment in the output directory, installs the engine and the kit there, prepares
+the catalog and runs the checks in `alignment-checks.json`.
 
 ```bash
-python scripts/check_alignment.py --out run-alignment                     # verified engine from PyPI
+python scripts/check_alignment.py --out run-alignment                     # candidate if set, else verified
 python scripts/check_alignment.py --engine latest --out run-latest        # newest engine release
 python scripts/check_alignment.py --engine 0.13.0 --out run-0130          # an exact release
 python scripts/check_alignment.py --engine-wheel os_optics-X.Y.Z-py3-none-any.whl \
