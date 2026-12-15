@@ -674,6 +674,38 @@ class GcTests(StoreCase):
         self.assertFalse(any(again["removed"].values()), again)
         self.assertEqual(len(tf.raw_events(self.ws)), 1, "nothing removed -> no gc event")
 
+    def test_gc_rechecks_mtime_before_unlink(self):
+        # Both groups are old and unreachable. A writer reuses the orphan just after the blob scan.
+        art = self.syn.artifact(b"unused evidence\n")
+        obj = self.syn.object("unused")
+        node = self.syn.node("unused", project=obj, artifacts=[art])
+        unused = (tf.node_path(self.ws, node), tf.object_path(self.ws, obj["hash"]),
+                  tf.artifact_path(self.ws, art["sha256"], "txt"))
+        for path in unused:
+            tf.age(path, 7200)
+        refreshed = (tf.node_path(self.ws, self.orphan), tf.object_path(self.ws, self.orphan_obj["hash"]),
+                     tf.artifact_path(self.ws, self.orphan_art["sha256"], "txt"))
+        stray = tree_store.TreeStore._stray
+
+        def refresh_after_scan(store):
+            leftovers = stray(store)
+            for path in refreshed:
+                os.utime(path)
+            return leftovers
+
+        with mock.patch.object(tree_store.TreeStore, "_stray", refresh_after_scan):
+            result = tree.gc(workspace=self.ws)
+        for kind, refreshed_key, unused_key in (("nodes", self.orphan, node),
+                                                 ("objects", self.orphan_obj["hash"], obj["hash"]),
+                                                 ("artifacts", self.orphan_art["sha256"], art["sha256"])):
+            self.assertCountEqual(result["eligible"][kind], [refreshed_key, unused_key])
+        self.assertEqual(result["removed"], {"nodes": 1, "objects": 1, "artifacts": 1, "tmp": 2})
+        for path in refreshed:
+            self.assertTrue(path.is_file(), path)
+        for path in unused:
+            self.assertFalse(path.exists(), path)
+        tf.check_node_blobs(self.ws, self.orphan)
+
     def test_grace_zero_collects_recent_unreachable_data(self):
         tree.gc(grace_s=0, workspace=self.ws)
         self.assertFalse(tf.node_path(self.ws, self.recent).exists())
