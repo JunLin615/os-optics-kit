@@ -89,6 +89,14 @@ class AlignmentReportingTests(unittest.TestCase):
         self.assertIn("--engine-wheel os_optics-0.9.0-py3-none-any.whl --engine-sha256 " + "b" * 64, summary)
         self.assertNotIn("--engine 0.9.0", summary)
 
+    def test_reproduction_pins_the_default_candidate_and_an_explicit_verified_version(self):
+        verified = report()
+        verified["requested_version"] = verified["baseline_version"]
+        self.assertIn("--engine 0.6.1", render_summary(verified))
+        candidate = report("0.7.0")
+        candidate["requested_version"] = "baseline"
+        self.assertIn("--engine 0.7.0", render_summary(candidate))
+
     def test_verified_pass_is_quiet_without_http(self):
         http = FakeHTTP()
         self.assertEqual(publish_report(report(), http.client()), {
@@ -389,7 +397,7 @@ class AlignmentReportingTests(unittest.TestCase):
         self.assertIn("--engine 0.8.0 --kit-wheel os_optics_kit-0.2.0-py3-none-any.whl --catalog-release 2026-11-01.1 "
                       "--catalog-sha256 " + "e" * 64 + " --skip cases-verify", summary)
         source = report()
-        source.update(kit_version="0.1.0", kit_source={"mode": "source", "file": None})
+        source.update(requested_version="baseline", kit_version="0.1.0", kit_source={"mode": "source", "file": None})
         self.assertIn("| Kit | 0.1.0 from source checkout |", render_summary(read_back(source)))
         self.assertIn("--out run-alignment\n```", render_summary(read_back(source)))
 

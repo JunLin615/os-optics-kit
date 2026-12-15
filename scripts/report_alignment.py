@@ -196,8 +196,10 @@ def render_summary(report, run_url="", artifact_url=""):
         if engine.get("sha256"):
             reproduction += ["--engine-sha256", engine["sha256"]]
     else:
-        version = observed_version(report) or report.get("requested_version", "baseline")
-        if version not in ("baseline", report.get("baseline_version")):
+        requested = report.get("requested_version", "baseline")
+        version = observed_version(report) or requested
+        # An explicit pin to the verified version still matters when the default selects a candidate.
+        if version != "baseline" and (requested != "baseline" or version != report.get("baseline_version")):
             reproduction += ["--engine", version]
     kit = report.get("kit_source") or {}
     if kit.get("mode") == "wheel":
