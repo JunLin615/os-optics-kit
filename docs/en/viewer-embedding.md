@@ -197,16 +197,33 @@ is passed to the page as the DOM event `os-optics:select`; `insets` set the CSS 
 workbench setting or the system value behind it changes, and after a reconnect. Map any Chinese locale to `"zh-CN"`
 and everything else to `"en"`; the viewer ignores any other value. The viewer applies host values without storing
 them, hides its own theme and language controls once the first host value arrives (`data-host-prefs="1"` on the root
-element), never stores a choice while framed, and follows the system
-until the first message arrives. Standalone, the viewer keeps its own choices in `localStorage`
-(`os-optics.viewer.theme`: `system`, `light` or `dark`; `os-optics.viewer.locale`: `system`, `en` or `zh-CN`),
-applied before first paint by `/assets/prefs.js`; a `?lang=en|zh` query wins over the stored language until the
-user picks one on the page. Both pages have System, Light and Dark appearances: standalone, the classic page's
-Appearance control and the Live page's compact control beside its language button set the same stored choice, so
+element), never stores a choice while framed, and follows the system if no host theme arrives within 1.5 s.
+Standalone, the viewer keeps its own choices in `localStorage` (`os-optics.viewer.theme`: `system`, `light` or
+`dark`; `os-optics.viewer.locale`: `system`, `en` or `zh-CN`), applied before first paint by `/assets/prefs.js`; a
+`?lang=en|zh` query wins over the stored language until the user picks one on the page. Both pages have System,
+Light and Dark appearances: standalone, the classic page's Appearance control and the Live page's compact control
+beside its language button set the same stored choice, so
 it holds after a reload and from one page to the other. In a window 900 px wide or less the Live page replaces its
 theme control and its language button with a gear button (Settings) that opens a small menu of both (System, Light,
-Dark; English, 简体中文), which sets the same stored choices in place; embedded, neither form is shown. The Live page keeps its 3D stage dark in both themes (its light is drawn additively) and turns its tab
-bar, seats, results, deck, popovers and controls light; it switches language and theme in place (the camera, the case on air and open panels stay). Both honour
+Dark; English, 简体中文), which sets the same stored choices in place; embedded, neither form is shown. Each theme
+covers the whole Live page, its 3D stage included. Light draws the stage as ink on paper: a light backdrop and floor,
+the bench in grey, and the light in normal blending, each wavelength's colour keeping its hue (near-infrared and
+ultraviolet keep their false colours) and darkened only as far as it takes to stand at 3:1 against the paper; the
+strands between seats and bench, the tab bar, seats, results, deck, popovers and controls follow. Dark is the
+broadcast look: light added on a dark stage, with the bench and every wavelength lifted to the same 3:1. Traced rays
+stay stronger than the schematic light drawn before a result. Every ray is drawn on its traced path in both themes;
+where beams of several wavelengths travel together (an achromat's F, d and C), each is drawn over the next with a
+narrower stroke (the longest wavelength widest), so every colour shows as a rim around the next and all of them end
+at their spots: only the stroke's width tells them apart, never a moved path. Both pages switch language and theme in place (the
+camera, the bench, the case on air, the selection, a running attempt and open panels stay; the stage changes its
+colours without rebuilding its scene). Embedded, both pages stay hidden until the host's first theme arrives (at
+most 1.5 s; the workbench's background shows through), so a host set to another theme than the system's does not
+flash the other one. The classic (audit) page passes its theme on to the engine's Optical Simulation View in place:
+from the first paint, on every change, and when opened through the Live page's `A` key or the design tree's Inspect
+↗. The view's toolbar, legend, labels and footer always follow. Its 3D scene follows with an engine that themes its
+scene. With os-optics 0.17 and earlier, the scene keeps its dark backdrop in both themes; a later engine release
+brings the themed scene without a Kit change. The camera, the selection and the scene stay on a switch, and the
+engine's Save PNG never follows the theme. Both pages honour
 `prefers-reduced-motion` (the Live camera then starts fixed wide unless `?camera=` says otherwise). The DOM events
 `os-optics:theme` and `os-optics:locale` report each applied host value to page parts.
 

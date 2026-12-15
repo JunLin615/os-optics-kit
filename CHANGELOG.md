@@ -5,6 +5,22 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
+## Unreleased
+
+### Changed
+
+- The Live page's Light theme now covers its 3D stage: the bench is drawn as ink on paper (a light backdrop and
+  floor, grey hardware, glass tinted and outlined, the light in normal blending), each wavelength keeping its hue,
+  near-infrared and ultraviolet false colours included, and darkened only as far as it takes to stand at 3:1 against
+  the paper; the strands between seats and bench, the vignette, the curtain, the captions and the activity lanes
+  follow. Dark stays the broadcast look, with the bench and the blue end of the spectrum lifted to the same 3:1.
+  Rays stay on their traced paths in both themes: beams of several wavelengths that travel together are drawn one
+  over another with nested stroke widths (longest wavelength widest), so each colour shows without moving a ray.
+  A theme switch is in place: the camera, the bench, the selection, a running attempt and the compiled shaders stay.
+  Embedded, the Live page stays hidden until the host's first theme arrives (at most a short wait), as the classic
+  page does. The command log's timestamps and the panels' units are no longer faded below 4.5:1. Guide:
+  `docs/en/viewer-embedding.md`.
+
 ## 0.8.0
 
 Kit requires `os-optics>=0.17,<0.18`, verified with os-optics 0.17.0 and catalog release 2026-10-28.1. A Kit release

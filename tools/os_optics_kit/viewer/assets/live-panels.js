@@ -109,16 +109,19 @@
       g.setLineDash([]);
     }
     // on the dark, 'screen' keeps overlapping wavelengths coloured where 'lighter' would burn them to white; on the
-    // light theme's panel the dots are deepened and laid over each other
+    // light theme's panel the dots are inked as the stage inks its light (the wavelength's hue, deepened as far as
+    // it takes to read on paper) and laid over each other
     g.globalCompositeOperation = th.spotBlend;
     var reveal = opt.reveal === undefined ? 1 : opt.reveal;
     var r = (opt.tiny ? 1.1 : 0.85) * s * (opt.dot || 1);
+    var inked = !th.spotLift && window.LiveTheme;
     (field.rays || []).forEach(function (ray) {
       var rgb = U.wavelengthRGB(ray.wavelength_nm) || [0.8, 0.85, 0.9];
-      var col = rgb.map(function (v) { return Math.round(clamp(th.spotLift ? v * 0.82 + 0.16 : v * 0.72, 0, 1) * 255); });
+      var col = inked ? window.LiveTheme.ink(rgb).map(function (v) { return Math.round(v * 255); })
+        : rgb.map(function (v) { return Math.round(clamp(th.spotLift ? v * 0.82 + 0.16 : v * 0.72, 0, 1) * 255); });
       var pts = ray.points || [];
       var n = Math.ceil(pts.length * reveal);
-      g.fillStyle = rgba(col, (opt.dim ? 0.4 : 0.6));
+      g.fillStyle = rgba(col, (opt.dim ? 0.4 : inked ? 0.85 : 0.6));
       if (!opt.tiny && !opt.dim) { g.shadowColor = rgba(col, 0.7); g.shadowBlur = 1.2 * s; }
       for (var i = 0; i < n; i++) {
         var p = pts[i];

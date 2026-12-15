@@ -24,7 +24,8 @@
   var HINT_S = 30;       // the attempt a switch was for stays on air this long (and through a reveal)
   var PIN_KEEP_S = 30;   // a pinned attempt's view is asked for this often (the hub keeps a pinned session alive)
   // a featured attempt without a view (snapshot) of its own is asked for at once and this often (the request pins it in
-  // the hub, which builds its session); the stage stays dark for it this long at most, then shows what it can with a note
+  // the hub, which builds its session); the stage stays curtained for it this long at most, then shows what it can with
+  // a note
   var VIEW_ASK_S = 3, VIEW_WAIT_S = 15;
   // case colours: categorical, by a hash of the case key with linear probing against earlier cases (stable across
   // reloads; the 3D light keeps its wavelengths)
@@ -655,8 +656,8 @@
       if (show.model && show.model.owner === a.caseKey) return show.model;
     }
     // an attempt without a snapshot (a new one, one whose view is being built, one with none to show): its case's
-    // bench stays, else another of its case's built benches comes (the page holds the stage dark for any other case's
-    // bench while the attempt's own view may still come)
+    // bench stays, else another of its case's built benches comes (the page keeps the stage curtained for any other
+    // case's bench while the attempt's own view may still come)
     if (a && !a.snapshot && show.model && show.model.owner === a.caseKey) return show.model;
     var cb = a && !a.snapshot ? caseBench(a.caseKey) : null;
     if (cb) return cb;
@@ -674,8 +675,9 @@
     return !!(a && m && isCurrent(a) && m.attemptKey === a.id && m.snapshotId === a.snapshot.snapshot_id && m.hasTraced());
   }
 
-  // a featured case's bench is its own: until its scene is on the stage, the stage stays dark; never for an attempt
-  // that has no view to come (the stage shows what it has, and the note says why)
+  // a featured case's bench is its own: until its scene is on the stage, the stage stays curtained; never for an
+  // attempt that has no view to come (the stage shows what it has, and the note says why). (Embedded, the whole page
+  // is held until the host's first theme arrives: live.css, on prefs.js's data-host-pending.)
   var noteEl = $('note');
   function holdStage() {
     var a = featured(), m = show.model;
@@ -810,7 +812,7 @@
     if (!show.model) return;
     if (a && show.attempt !== a.id && show.model.owner === a.caseKey) {
       // a new attempt on air (or a switch to this case): direct it from its state, located on its case's bench only
-      // (while another case's bench stands in, the stage is held dark and the attempt waits for its geometry)
+      // (while another case's bench stands in, the stage is held curtained and the attempt waits for its geometry)
       show.attempt = a.id;
       show.revealedFor = null;
       var running = a.status === 'running' && a.liveness !== 'lost';
@@ -1583,7 +1585,7 @@
     }
     // layout: the panels recede as the director moves into a close-up
     fallbackLayout(dt);
-    // while the stage is held dark (the featured bench is loading) the operations view stays up
+    // while the stage is held curtained (the featured bench is loading) the operations view stays up
     show.holdK = approach(show.holdK || 0, show.ownBench === false ? 1 : 0, 3, dt);
     var k = clamp(layoutK() || 0, 0, 1) * (1 - show.holdK);
     if (Math.abs(k - show.k) > 0.002 || (k !== show.k && (k === 0 || k === 1))) {
@@ -1730,7 +1732,7 @@
     });
   }
   // standalone only: the appearance (System, Light, Dark), kept by prefs.js as on the classic page (embedded, the
-  // workbench sets it). The stage stays dark in both themes; the panels around it follow
+  // workbench sets it). It covers the whole page: the panels, the 3D stage, its light and the strands
   var themeSel = $('themesel');
   function labelTheme() {
     if (!themeSel || !window.OSOPrefs) return;
@@ -1741,8 +1743,16 @@
     themeSel.addEventListener('change', function () { window.OSOPrefs.theme.set(themeSel.value); });
   }
   if (window.OSOPrefs) window.OSOPrefs.onChange(function (kind) { if (kind === 'theme') labelTheme(); });
-  // a theme switch, in place: the canvases take the new colours on their next frame
-  if (window.LiveTheme) window.LiveTheme.onChange(function () { panels.retheme(); });
+  // a theme switch, in place: the canvases, the strands and the 3D stage take the new colours on their next frame (the
+  // stage by uniforms only: the camera, the bench, its state and its compiled programs stay)
+  if (window.LiveTheme) {
+    window.LiveTheme.onChange(function () {
+      var th = window.LiveTheme.get();
+      panels.retheme();
+      stage.applyTheme(th);
+      flows.retheme(th);
+    });
+  }
   // a language switch, in place: the camera, the case on air and every open panel stay as they are
   LT.onChange(function () {
     labelCamdir(); labelOnair(); labelGl(); labelLang(); labelTheme();
