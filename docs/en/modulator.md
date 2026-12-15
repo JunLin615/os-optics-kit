@@ -174,6 +174,8 @@ The engine reads a `LEVELS` file through the placed model's own response. The mo
 at the quantization wavelength with the same level count and level phases (modulo 2 pi). If only other wavelengths
 or different level phases or counts are available, `place` and `set-pattern` return `RESPONSE_NOT_IN_MODEL`.
 With no response at all the engine rejects the edit (`PROJECT_REJECTED`). Both refusals leave existing files unchanged.
+When the model declares multiple wavelengths, choosing one for quantization leaves the source wavelength unchanged.
+The engine applies the response at the light wavelength to the stored levels.
 Use a table calibrated at the light wavelength. For example, with a 532 nm source and table, run
 
 ```bash

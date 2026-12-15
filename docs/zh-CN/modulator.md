@@ -158,6 +158,7 @@ os-optics-kit modulator place base.json --instance-id DMD --profile dmd-1920x108
 引擎按所放置模型自身的响应读取 `LEVELS` 文件。模型必须在量化波长处声明响应，且灰阶数和各灰阶相位（模 2 pi）
 须与量化所用响应一致。如果只有其他波长的响应，或灰阶数、相位不符，`place` 和 `set-pattern` 返回 `RESPONSE_NOT_IN_MODEL`。
 如果没有任何响应，引擎会拒绝该编辑（`PROJECT_REJECTED`）。两种拒绝都不会更改已有文件。
+如果模型声明了多个波长的响应，选择其中一个波长量化不会改变光源波长。引擎按光源波长对应的响应读取已保存的灰阶。
 请使用在光源波长下标定的响应表。以下命令适用于光源和标定波长均为 532 nm 的情况。
 
 ```bash
