@@ -27,7 +27,7 @@ PRODUCED = (JSON_FILE, MARKDOWN_FILE, CSV_FILE)
 CSV_COLUMNS = ("family", "rule_id", "subject_kind", "subject_id", "element_id", "surface_id", "domain", "metric_id",
                "measurement_state", "value", "lower", "upper", "unit", "location", "comparator", "limit_value",
                "limit_unit", "limit_id", "scope", "policy", "basis", "source_refs", "outcome", "status", "reason",
-               "profile_id", "profile_version", "profile_status", "message")
+               "profile_id", "profile_version", "profile_status", "message", "notice")
 #: Markdown cell length before it is shortened (the JSON keeps everything).
 MD_CELL_LIMIT = 240
 #: Significant digits of a number shown in ``dfx.md`` (``dfx.json`` and ``dfx.csv`` keep the exact text).
@@ -74,8 +74,13 @@ def render_csv(report: Mapping[str, Any]) -> str:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(CSV_COLUMNS)
+    # Keep the profile context when a reader filters the spreadsheet or copies a single row.
+    notice = " ".join(" ".join(text.splitlines()) for text in report.get("notices") or [])
+    if notice.lstrip().startswith(("=", "+", "-", "@")):
+        notice = "'" + notice  # a user-supplied profile statement is spreadsheet text
     for row in report["rows"]:
         values = _csv_row(row)
+        values["notice"] = notice
         writer.writerow(["" if values[c] is None else str(values[c]) for c in CSV_COLUMNS])
     return buffer.getvalue()
 

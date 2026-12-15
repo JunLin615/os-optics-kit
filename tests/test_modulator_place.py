@@ -391,6 +391,28 @@ class PlaceTests(unittest.TestCase):
         shown = mp.set_pattern(placed, "SLM", {**vortex, "response": str(table), "content": "PHASE_RAD"})
         self.assertEqual(shown["modulator_pattern"]["content"], "PHASE_RAD")
 
+    def test_levels_require_the_quantization_wavelength_in_the_placed_model(self):
+        # The source has a valid 532 nm response. That must not mask a 633 nm calibration.
+        table, model = self.tmp / "table633.json", self.tmp / "model.json"
+        table.write_text(json.dumps(self.measured_table(wavelength="633")), encoding="utf-8")
+        model.write_text(json.dumps(M.profile(LCOS_PROFILE)["model"]), encoding="utf-8")
+        placed, out = self.tmp / "placed.json", self.tmp / "new.json"
+        mp.place(self.project, "SLM", profile=LCOS_PROFILE, out=placed)
+        before = placed.read_bytes()
+        for command in (["set-pattern", str(placed)],
+                        ["place", str(self.project), "--model", str(model), "--wavelength-nm", "633", "--out", str(out)]):
+            with self.subTest(command=command[0]):
+                code, _, err = invoke(M.main, [*command, "--instance-id", "SLM", "--pattern", "vortex", "--charge", "5",
+                                               "--response", str(table), "--pattern-file", "vortex633.npy"])
+                self.assertEqual(code, 4, err)
+                error = json.loads(err)["error"]
+                self.assertEqual(error["code"], "RESPONSE_NOT_IN_MODEL")
+                self.assertIn("633", error["message"])
+                self.assertEqual(placed.read_bytes(), before)
+                self.assertFalse(out.exists())
+                self.assertFalse((self.tmp / "vortex633.npy").exists())
+                self.assertFalse(list(self.tmp.glob(".pattern-*")))
+
     def test_levels_or_a_response_that_would_be_discarded_are_refused(self):
         """Without --pattern, or beside a uniform pattern, nothing applies a supplied table: refused, even for a file
         that does not exist, and nothing is written."""

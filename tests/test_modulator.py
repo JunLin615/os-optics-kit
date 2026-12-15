@@ -301,6 +301,18 @@ class QuantizationTests(unittest.TestCase):
         short = {"kind": "TABLE", "phase_rad": ["0", "1", "2", "3"]}
         self.assertEqual(M.quantize(np.array([3.4, 5.9]), short)[0].tolist(), [3, 0])
 
+    def test_table_quantization_uses_only_phase_even_at_low_amplitude(self):
+        import numpy as np
+
+        table = {"kind": "TABLE", "phase_rad": ["0", "1", "1.0001", "3"]}
+        target = np.array([0.99, 1.0001, 0.5])
+        expected = M.quantize(target, table)
+        levels, shown, error = M.quantize(target, {**table, "amplitude": ["1", "0.05", "1", "1"]})
+        self.assertEqual(levels.tolist(), [1, 2, 0])
+        np.testing.assert_array_equal(levels, expected[0])
+        np.testing.assert_array_equal(shown, expected[1])
+        self.assertEqual(error, expected[2])
+
     def test_table_equals_linear_when_it_lists_the_same_phases(self):
         import numpy as np
 

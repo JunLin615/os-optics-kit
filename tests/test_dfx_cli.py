@@ -224,6 +224,8 @@ class Rendering(fx.CatalogPatched):
         rows = list(csv.DictReader(io.StringIO(text, newline="")))
         self.assertEqual(list(rows[0]), list(rp.CSV_COLUMNS))
         self.assertEqual(len(rows), len(report["rows"]))
+        self.assertIn("not supplier approved", rows[0]["notice"])
+        self.assertEqual({r["notice"] for r in rows}, {" ".join(report["notices"])})
         sphere = next(r for r in rows if r["subject_id"] == "L1/S1@CLEAR")
         self.assertEqual((sphere["element_id"], sphere["surface_id"], sphere["domain"]), ("L1", "S1", "CLEAR"))
         self.assertEqual(sphere["location"], '{"r_mm":"12","region":"RIM"}')
@@ -235,6 +237,14 @@ class Rendering(fx.CatalogPatched):
             data = (tmp / "dfx.csv").read_bytes()
             self.assertTrue(data.startswith(b"\xef\xbb\xbf"))
             self.assertEqual(data[3:].decode("utf-8"), text)
+
+    def test_csv_profile_notices_keep_one_record_per_line(self) -> None:
+        report = self.report()
+        for notices, expected in (([], ""), (['One, "two"\r\nthree', "four"], 'One, "two" three four'),
+                                  (["=1+2"], "'=1+2")):
+            text = rp.render_csv({**report, "notices": notices})
+            self.assertEqual(len(text.splitlines()), len(report["rows"]) + 1)
+            self.assertEqual({r["notice"] for r in csv.DictReader(io.StringIO(text))}, {expected})
 
     def test_markdown(self) -> None:
         text = rp.render_markdown(self.report())
