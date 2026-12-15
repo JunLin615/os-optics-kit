@@ -44,7 +44,8 @@ Wrapping and quantization: phases are wrapped to [0, 2 pi) (``--wrap none`` keep
 ``--response`` quantize to drive levels: ``--response FILE`` (a LINEAR or TABLE phase response JSON),
 ``--response model`` (the device's response at ``--wavelength-nm``) or none (LINEAR, 2 pi over N levels at
 ``--wavelength-nm``). Each pixel gets the level whose phase is nearest modulo 2 pi (any table, monotonic or not;
-ties to the lowest level); ``--wrap stroke`` instead takes ``round(phase N / stroke) mod N`` of a LINEAR response.
+ties to the lowest level). TABLE amplitude does not affect level selection or the reported phase error.
+``--wrap stroke`` instead takes ``round(phase N / stroke) mod N`` of a LINEAR response.
 ``quantization.error_rad`` states the wrapped error of the shown phase. The file holds levels (``LEVELS``, uint8 up
 to 256 levels, else uint16) unless ``--content PHASE_RAD`` asks for the phases of the chosen levels.
 
@@ -57,7 +58,7 @@ the generic DMD, ``--aoi-deg 24 --tilt-axis-deg 45`` sends the on light along th
 generate the ``.npy`` beside the output Project and bind it (``FILE`` + SHA-256); ``uniform`` states a ``UNIFORM``
 value; without ``--pattern`` the device shows phase 0 / every mirror on. ``place`` and ``set-pattern`` refuse
 ``--levels`` or a ``--response`` file without ``--pattern`` or beside ``uniform`` (``BAD_ARGUMENT``). The engine reads a ``LEVELS`` file through the
-placed model's own response, so ``place`` and ``set-pattern`` refuse one quantized through other level phases
+placed model's own response, so ``place`` and ``set-pattern`` refuse a missing calibration wavelength or other level phases
 (``RESPONSE_NOT_IN_MODEL``); ``place --profile NAME --response FILE`` states FILE as the placed device's response in
 place of the template's. ``set-pattern`` changes the pattern of a
 placed device (engine ``set_value``). ``analyze`` runs the engine's ``results modulator`` analysis of a run and
@@ -514,7 +515,8 @@ def wrapped_error(achieved, target):
 def quantize(phase, response: dict, wrap: str = "2pi"):
     """Drive levels showing ``phase`` (rad) through ``response`` (LINEAR or TABLE JSON). ``wrap="2pi"``: each pixel
     gets the level whose phase is nearest modulo 2 pi (ties to the lowest level); ``wrap="stroke"`` (LINEAR only):
-    ``round(phase levels / stroke) mod levels``. Returns ``(levels, shown_phase, error_stats)``."""
+    ``round(phase levels / stroke) mod levels``. TABLE selection uses phase alone, regardless of ``amplitude``.
+    Returns ``(levels, shown_phase, error_stats)``."""
     import numpy as np
 
     table = level_phases(response)
@@ -859,8 +861,9 @@ def _pattern_options(parser) -> None:
     parser.add_argument("--focal-length-mm", type=float, help="lens focal length (> 0 focuses)")
     parser.add_argument("--wavelength-nm", type=float, help="lens design wavelength; response wavelength")
     parser.add_argument("--levels", type=int, help="quantize to N drive levels")
-    parser.add_argument("--response", help="LINEAR/TABLE response JSON file, or 'model' (the device's response); "
-                        "with place --profile, the file is the placed device's response")
+    parser.add_argument("--response", help="LINEAR/TABLE response JSON file, or 'model' (the device's response). "
+                        "TABLE quantization selects levels by phase alone, regardless of amplitude. "
+                        "With place --profile, the file is the placed device's response")
     parser.add_argument("--wrap", choices=("2pi", "stroke", "none"), help="phase wrap (default 2pi)")
     parser.add_argument("--content", choices=CONTENTS, help="file content (default LEVELS when quantized)")
 

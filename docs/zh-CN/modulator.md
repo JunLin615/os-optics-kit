@@ -117,6 +117,9 @@ LINEAR 响应中，灰阶 `g` 的相位为 `stroke * g / levels`。默认情况�
 目标的灰阶。这一规则可以反查任意查找表，无论单调与否；恰好相等时取较低的灰阶。`--wrap stroke`（仅 LINEAR）
 改用 `round(phase * levels / stroke) mod levels`，即把相位折叠到器件的相位行程。
 
+对 `TABLE` 响应，灰阶选择和 `quantization.error_rad` 只看相位。即使某个灰阶的场振幅很小，只要它的相位最接近
+目标，仍会选中它。引擎读取 `LEVELS` 时，使用器件响应表中该灰阶的 `amplitude`，表中未给出时取 1。
+
 `quantization.error_rad` 给出显示相位减目标相位（折叠到 `[-pi, pi)`）的均方根、最大值和平均值。理想 LINEAR
 2 pi 响应的均方根为 `(2 pi / N) / sqrt(12)`。`response_in_model` 说明器件模型在该波长是否包含同一响应。引擎通过
 这个响应读取 `LEVELS` 图样；`PHASE_RAD` 图样不需要。
@@ -152,8 +155,10 @@ os-optics-kit modulator place base.json --instance-id DMD --profile dmd-1920x108
 - `--model MODEL.json`：一个 `ModulatorModelV1` JSON，按原样作为声明模型加入。
 - `--sku SKU`：目录产品，用当前目录或 `--catalog FILE` 解析；`--catalog-version` 固定发布版本。
 
-引擎按所放置模型自身的响应读取 `LEVELS` 文件。如果模型在量化波长处声明的响应，与量化所用响应的灰阶数或各灰阶相位
-（模 2 pi）不同，`place` 和 `set-pattern` 会拒绝该图样（`RESPONSE_NOT_IN_MODEL`），不写任何文件。使用实测响应表：
+引擎按所放置模型自身的响应读取 `LEVELS` 文件。模型必须在量化波长处声明响应，且灰阶数和各灰阶相位（模 2 pi）
+须与量化所用响应一致。如果只有其他波长的响应，或灰阶数、相位不符，`place` 和 `set-pattern` 返回 `RESPONSE_NOT_IN_MODEL`。
+如果没有任何响应，引擎会拒绝该编辑（`PROJECT_REJECTED`）。两种拒绝都不会更改已有文件。
+请使用在光源波长下标定的响应表。以下命令适用于光源和标定波长均为 532 nm 的情况。
 
 ```bash
 os-optics-kit modulator place base.json --instance-id SLM --profile lcos-phase-1920x1200-8um \
