@@ -43,12 +43,12 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           LANGUAGE: ${{ matrix.language }}
         run: python3 scripts/ci_plan.py codeql --language "$LANGUAGE" --event "$EVENT" "$BASE" "$HEAD"
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: ${{ steps.select.outputs.analyze == 'true' }}
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: ${{ steps.select.outputs.analyze == 'true' }}
         with:
           category: /language:${{ matrix.language }}
