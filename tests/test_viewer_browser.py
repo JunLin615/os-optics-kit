@@ -5140,3 +5140,242 @@ def test_live_page_preference_controls_screenshots_narrow_and_wide(tmp_path):
                     browser.close()
     finally:
         gamma.stop()
+
+
+# ------------------------------------------------------------------------------------ a bundled example (See an example)
+def _tree_state(root: Path) -> dict[str, str]:
+    """Every file and folder under ``root``: relative path -> content hash ('dir' for a folder)."""
+    import hashlib
+
+    out: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        out[rel] = "dir" if path.is_dir() else hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
+
+
+def _frame_texts(px: _StagePixels, frame, clip, selector: str) -> list[dict]:
+    """_StagePixels.texts for a framed page: each shown text matching ``selector`` in ``frame`` against what is drawn
+    around it in a screenshot of the iframe element ``clip``."""
+    import base64
+
+    items = frame.evaluate(_LIVE_TEXTS_JS, selector)
+    rect = frame.evaluate(_LIVE_STAGE_RECT_JS)
+    png = clip.screenshot()
+    got = px.reader.evaluate(_PIXELS_JS, {"png": base64.b64encode(png).decode(), "rect": rect, "sets": {}, "win": 1,
+                                          "hw": [], "region": [], "boxes": [t["box"] for t in items]})
+    out = []
+    for t, back in zip(items, got["backs"]):
+        if back is None:
+            continue
+        r, g, b, a = _rgba(t["color"])
+        seen = _over((r, g, b), a * t["opacity"], tuple(back))
+        large = t["size"] >= 24 or (t["size"] >= 18.66 and t["weight"] >= 700)
+        out.append({**t, "back": back, "contrast": _contrast(f"rgb({seen[0]}, {seen[1]}, {seen[2]})", tuple(back)),
+                    "needs": 3.0 if large else 4.5})
+    return out
+
+
+_EXAMPLE_STATE_JS = "() => window.__live.example.state()"
+#: the example bar's texts on the bar itself (read against the bar as drawn); its badge and Back button are chips of
+#: their own solid colour (_assert_example_chips)
+_EXAMPLE_TEXTS = ".example-bar .ex-text span"
+_EXAMPLE_CHIPS_JS = """() => Array.from(document.querySelectorAll('.example-bar .ex-badge, .example-bar .ex-back')).map(e => {
+  const cs = getComputedStyle(e); return {cls: e.className, color: cs.color, bg: cs.backgroundColor, text: e.textContent};
+})"""
+
+
+def _assert_example_chips(frame, where: str) -> None:
+    """The example badge and the Back button: their text at 4.5:1 or more on their own solid fill."""
+    chips = frame.evaluate(_EXAMPLE_CHIPS_JS)
+    assert len(chips) == 2, (where, chips)
+    for c in chips:
+        r, g, b, a = _rgba(c["bg"])
+        assert a == 1.0, (where, c)
+        assert _contrast(c["color"], (r, g, b)) >= 4.5, (where, c, round(_contrast(c["color"], (r, g, b)), 2))
+#: the example holds the stage, its light whole, the theme applied to the stage, the curtain up
+_EXAMPLE_SHOWN_JS = """() => {
+  const L = window.__live, s = L && L.example.state(), m = L && L.stage.model, c = document.getElementById('curtain');
+  return !!(s && s.state === 'shown' && s.onStage && m && m.owner === '~example' && m.hasTraced() && m.state.traced > 0.97
+    && !c.classList.contains('down') && !c.classList.contains('hold') && window.LiveTheme
+    && window.LiveTheme.get().name === document.documentElement.getAttribute('data-os-optics-theme'));
+}"""
+_EXAMPLE_BAR_JS = """() => {
+  const bar = document.getElementById('example-bar'), q = s => bar && bar.querySelector(s);
+  const vis = s => { const e = document.querySelector(s); return e ? getComputedStyle(e).visibility : null; };
+  return {shown: !!bar && !bar.hidden && getComputedStyle(bar).display !== 'none',
+    badge: q('.ex-badge') && q('.ex-badge').textContent, title: q('.ex-title') && q('.ex-title').textContent,
+    sub: q('.ex-sub') && q('.ex-sub').textContent, res: q('.ex-res') && q('.ex-res').textContent,
+    back: q('.ex-back') && q('.ex-back').textContent, label: bar && bar.getAttribute('aria-label'),
+    seats: vis('#seats'), results: vis('#results'), deck: vis('#status')};
+}"""
+
+
+def test_live_page_embedded_shows_a_bundled_example_only_after_the_proof_and_returns_to_the_project(tmp_path):
+    """The workbench's "See an example" (os-optics.example.show, announced by the capability "examples" in ready):
+    the Live page ignores it before the host's proof, from another window and when malformed; after the proof it
+    shows a bundled, catalog-free case (the Viewer's default, computed by the Viewer server) on the stage, read-only,
+    labelled as an example in English and Chinese with a way back, as real geometry and traced light in Light and in
+    Dark (the frame's pixels); nothing is written into the workspace; Back (and a selection of the project's own)
+    returns the stage and the panels to the project. Screenshots, light and dark, English and Chinese."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.viewer import embed, endpoint
+
+    shots = _screenshot_dir(tmp_path)
+    ws = tmp_path / "ws"
+    channel = ws / "channel"
+    project = _live_project(ws / "alpha.json", 0.001)
+    _live_run(channel, project, ws / "run-a1", case="alpha", case_title="Alpha lens", agent="agent-a")
+    instance_id, secret = endpoint.new_identity()
+    config = embed.EmbedConfig(instance_id=instance_id, workspace=str(ws), secret=secret,
+                               parent_origins=_LOOPBACK_PARENTS)
+    temp_root = Path(tempfile.gettempdir())
+    temp_before = {p.name for p in temp_root.glob("os-optics-kit-example-*")}
+    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0, live_channel=channel,
+                               embed=config) as server, \
+                _workbench_pages(server.url + "?camera=wide", lambda port: f"http://localhost:{port}/sibling.html",
+                                 frame=(1280, 800)) as port, \
+                sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 1300, "height": 820}, locale="en-US", color_scheme="light")
+                px = _StagePixels(ctx)
+                errors: list[str] = []
+                page = ctx.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(f"http://127.0.0.1:{port}/parent.html", wait_until="load")
+                page.wait_for_function("() => window.__viewerLoaded", timeout=30000)
+                frame = _viewer_frame(page, server.url.rstrip("/"))
+                assert frame is not None
+                sibling = next(f for f in page.frames if f.url.endswith("/sibling.html"))
+                frame.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                frame.wait_for_function("() => window.__osOpticsEmbed && window.__osOpticsEmbed.instanceId()",
+                                        timeout=10000)
+                frame.wait_for_function("() => window.__live.live.atts['alpha/1'] "
+                                        "&& window.__live.isCurrent(window.__live.live.atts['alpha/1'])", timeout=30000)
+                workspace_before = _tree_state(ws)
+                show = {"type": "os-optics.example.show", "v": 1}
+
+                # before the proof: ignored, nothing on its way
+                page.evaluate("m => window.toViewer(m)", show)
+                page.wait_for_timeout(1200)
+                assert frame.evaluate(_EXAMPLE_STATE_JS)["state"] == "off"
+
+                # the proof: ready announces the capability
+                page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), instance_id))
+                page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
+                                       timeout=10000)
+                ready = page.evaluate("() => window.__msgs.find(m => m.fromViewer "
+                                      "&& m.data.type === 'os-optics.ready').data")
+                assert (ready["page"], ready.get("capabilities")) == ("live", ["examples"]), ready
+
+                # after the proof: another window (a sibling on an approved origin pattern), a malformed message and
+                # one for another instance are ignored
+                sibling.evaluate("m => parent.frames[0].postMessage(m, '*')", show)
+                for bad in ({**show, "case": 7}, {**show, "case": "../ideal-lens-focus"}, {**show, "case": "Ideal Lens"},
+                            {**show, "case": "x" * 65}, {**show, "v": 2}, {"type": "os-optics.example.show"},
+                            {**show, "instance_id": "0" * 32}):
+                    page.evaluate("m => window.toViewer(m)", bad)
+                page.wait_for_timeout(1200)
+                assert frame.evaluate(_EXAMPLE_STATE_JS)["state"] == "off"
+                assert frame.evaluate(_EXAMPLE_BAR_JS)["shown"] is False
+
+                # the host's light theme, then its example: the default bundled case on the stage, labelled
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "light"})
+                frame.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-theme') "
+                                        "=== 'light'", timeout=5000)
+                page.evaluate("m => window.toViewer(m)", show)
+                frame.wait_for_function(_EXAMPLE_SHOWN_JS, timeout=60000, polling=100)
+                state = frame.evaluate(_EXAMPLE_STATE_JS)
+                assert (state["name"], state["title"]) == ("ideal-lens-focus", "Gaussian focus of an ideal thin lens"), state
+                bar = frame.evaluate(_EXAMPLE_BAR_JS)
+                assert bar["shown"] and bar["badge"] == "EXAMPLE" and bar["label"] == "Example", bar
+                assert bar["title"] == "Gaussian focus of an ideal thin lens", bar
+                assert "not part of your project" in bar["sub"] and "read-only" in bar["sub"], bar
+                assert bar["res"].startswith("1 of 1 targets met"), bar
+                assert bar["back"] == "← Back to your project", bar
+                # the project's panels step aside while the example holds the stage
+                assert (bar["seats"], bar["results"], bar["deck"]) == ("hidden", "hidden", "hidden"), bar
+                clip = page.locator("#viewer")
+                m = px.measure(page, frame=frame, clip_to=clip, shot=shots / "live-example-en-light.png")
+                _assert_stage_theme(m, "light", "example light")
+                _assert_traced_light(m, "light", "example light", min_points=3)
+                _assert_hardware(m, "light", "example light")
+                _assert_texts_read(_frame_texts(px, frame, clip, _EXAMPLE_TEXTS), "example bar light", min_count=3)
+                _assert_example_chips(frame, "example bar light")
+
+                # Dark, in place
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "dark"})
+                frame.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-theme') "
+                                        "=== 'dark'", timeout=5000)
+                frame.wait_for_function(_EXAMPLE_SHOWN_JS, timeout=30000, polling=100)
+                m = px.measure(page, frame=frame, clip_to=clip, shot=shots / "live-example-en-dark.png")
+                _assert_stage_theme(m, "dark", "example dark")
+                _assert_traced_light(m, "dark", "example dark", min_points=3)
+                _assert_hardware(m, "dark", "example dark")
+                _assert_texts_read(_frame_texts(px, frame, clip, _EXAMPLE_TEXTS), "example bar dark", min_count=3)
+                _assert_example_chips(frame, "example bar dark")
+
+                # Chinese, in place (the case's own Chinese title)
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "zh-CN"})
+                frame.wait_for_function("() => document.documentElement.lang === 'zh-CN'", timeout=5000)
+                bar = frame.evaluate(_EXAMPLE_BAR_JS)
+                assert (bar["badge"], bar["label"], bar["back"]) == ("示例", "示例", "← 返回你的项目"), bar
+                assert bar["title"] == "理想薄透镜的高斯聚焦" and "不属于你的项目" in bar["sub"], bar
+                assert bar["res"].startswith("1 个目标中 1 个达标"), bar
+                for theme in ("dark", "light"):
+                    page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": theme})
+                    frame.wait_for_function(f"() => document.documentElement.getAttribute('data-os-optics-theme') "
+                                            f"=== '{theme}'", timeout=5000)
+                    frame.wait_for_function(_EXAMPLE_SHOWN_JS, timeout=30000, polling=100)
+                    m = px.measure(page, frame=frame, clip_to=clip, shot=shots / f"live-example-zh-{theme}.png")
+                    _assert_stage_theme(m, theme, f"example zh {theme}")
+                    _assert_traced_light(m, theme, f"example zh {theme}", min_points=3)
+                    _assert_texts_read(_frame_texts(px, frame, clip, _EXAMPLE_TEXTS), f"example bar zh {theme}",
+                                       min_count=3)
+                    _assert_example_chips(frame, f"example bar zh {theme}")
+
+                # Back: the project's bench and panels return
+                frame.click("#example-bar .ex-back")
+                frame.wait_for_function("() => window.__live.example.state().state === 'off' "
+                                        "&& window.__live.stage.model && window.__live.stage.model.owner !== '~example'",
+                                        timeout=10000)
+                frame.evaluate("() => window.__live.hold('alpha')")
+                frame.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
+                assert frame.evaluate("() => window.__live.stage.model.owner") == "alpha"
+                bar = frame.evaluate(_EXAMPLE_BAR_JS)
+                assert not bar["shown"] and (bar["seats"], bar["results"], bar["deck"]) == ("visible",) * 3, bar
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "en"})
+                m = px.measure(page, frame=frame, clip_to=clip, shot=shots / "live-example-back-en-light.png")
+                _assert_stage_theme(m, "light", "back to the project")
+                _assert_hardware(m, "light", "back to the project")
+
+                # a well-formed name that is no example: a notice with the way back, the project's bench kept
+                page.evaluate("m => window.toViewer(m)", {**show, "case": "no-such-example"})
+                frame.wait_for_function("() => window.__live.example.state().state === 'failed'", timeout=30000)
+                bar = frame.evaluate(_EXAMPLE_BAR_JS)
+                assert bar["shown"] and bar["sub"] == "The example could not be shown." and bar["back"], bar
+                assert frame.evaluate("() => window.__live.stage.model.owner") == "alpha"
+                frame.locator("#example-bar .ex-back").press("Escape")   # Escape also goes back
+                frame.wait_for_function("() => window.__live.example.state().state === 'off'", timeout=10000)
+
+                # shown again, a selection of the project's own (the host picks its attempt) also returns to it
+                page.evaluate("m => window.toViewer(m)", {**show, "case": "ideal-lens-focus"})
+                frame.wait_for_function(_EXAMPLE_SHOWN_JS, timeout=30000, polling=100)
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.select", "v": 1, "attempt": "alpha/1"})
+                frame.wait_for_function("() => window.__live.example.state().state === 'off'", timeout=10000)
+                frame.wait_for_function("() => window.__live.stage.model && window.__live.stage.model.owner === 'alpha'",
+                                        timeout=30000)
+
+                # nothing was written into the workspace, and the example's private evaluation folder is gone
+                assert _tree_state(ws) == workspace_before
+                assert {p.name for p in temp_root.glob("os-optics-kit-example-*")} == temp_before
+                ctx.close()
+                assert not errors, errors
+            finally:
+                browser.close()

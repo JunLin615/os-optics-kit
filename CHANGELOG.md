@@ -21,6 +21,16 @@ that are not in a release yet come first, under "Unreleased".
   page does. The command log's timestamps and the panels' units are no longer faded below 4.5:1. Guide:
   `docs/en/viewer-embedding.md`.
 
+### Added
+
+- The embedded Live page can show a bundled example design without a model: it announces
+  `capabilities: ["examples"]` in its `ready`, and on `os-optics.example.show {case?}` from the authenticated
+  workbench (the workbench's "See an example") it shows one of the Kit's catalog-free cases (the default when none is
+  named) on its stage, read-only, labelled as an example in English and Chinese, with its traced light and target
+  results, in Light and Dark, until "Back to your project", Escape or a selection of the project's own returns to the
+  project. The Viewer server computes the example in a private temporary directory it removes at once
+  (`/api/examples`); nothing is read from or written to the workspace. Guide: `docs/en/viewer-embedding.md`.
+
 ## 0.8.0
 
 Kit requires `os-optics>=0.17,<0.18`, verified with os-optics 0.17.0 and catalog release 2026-10-28.1. A Kit release

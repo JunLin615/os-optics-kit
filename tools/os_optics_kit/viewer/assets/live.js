@@ -3,7 +3,7 @@
    director. A design case is one lens design of the channel (one tab, one seat); its versions form a tree (parent
    links); each `live run` of a version is an attempt. Messages apply to their own attempt, whatever else runs. An
    archived case (inactive before the viewer started) has no tab and no seat: its history opens from the Earlier picker.
-   Talks only to /api/live/*, /api/events and /audit. */
+   Talks only to /api/live/*, /api/events, /api/examples/* (a bundled example) and /audit. */
 (function () {
   'use strict';
   var T = window.OPENSCI_THREE;
@@ -648,6 +648,8 @@
   // the model to show for the featured attempt: its own latest snapshot; before it has one, its case's geometry on
   // stage, else the home geometry
   function wantedModel() {
+    // a bundled example on show (or on its way) holds the stage until the user goes back to the project
+    if (example.state !== 'off') return example.model || show.model;
     var a = featured();
     if (a && a.snapshot) {
       var m = ensureModel(a, a.snapshot);
@@ -671,6 +673,7 @@
 
   // a result is visible only for the featured attempt, from its own snapshot's model
   function resultVisible() {
+    if (onExample()) return show.model.hasTraced();   // an example is a computed result of its own
     var a = featured(), m = show.model;
     return !!(a && m && isCurrent(a) && m.attemptKey === a.id && m.snapshotId === a.snapshot.snapshot_id && m.hasTraced());
   }
@@ -681,8 +684,8 @@
   var noteEl = $('note');
   function holdStage() {
     var a = featured(), m = show.model;
-    var miss = viewMissing(a);
-    var own = !a || !!(m && m.owner === a.caseKey) || !!miss;
+    var miss = example.state !== 'off' ? null : viewMissing(a);
+    var own = example.state !== 'off' || !a || !!(m && m.owner === a.caseKey) || !!miss;
     if (own !== show.ownBench) { show.ownBench = own; $('curtain').classList.toggle('hold', !own); }
     var note = '';
     if (miss && m && m.attemptKey !== a.id) {
@@ -799,17 +802,20 @@
     var m = wantedModel();
     if (m && m !== show.model) {
       // the same case getting its own (or newer) geometry keeps the director's plan; a switch starts fresh
-      var keep = show.modelCase === show.caseKey && show.model !== null;
+      var keep = show.modelCase === show.caseKey && show.model !== null &&
+        m.owner !== EXAMPLE && show.model.owner !== EXAMPLE;
       show.modelCase = show.caseKey;
       show.model = m;
       stage.setModel(m);
       camDir.setModel(m, { keepShot: keep });
       rememberBench(m);
       if (m.owner === HOME && !a) camDir.mode = 'idle';
+      if (m.owner === EXAMPLE) camDir.onSettled();   // its light is shown whole, at once (no reveal)
       evict();
     }
     holdStage();
     if (!show.model) return;
+    if (show.model.owner === EXAMPLE) return;   // the featured attempt is directed on its own bench only
     if (a && show.attempt !== a.id && show.model.owner === a.caseKey) {
       // a new attempt on air (or a switch to this case): direct it from its state, located on its case's bench only
       // (while another case's bench stands in, the stage is held curtained and the attempt waits for its geometry)
@@ -831,12 +837,154 @@
     if (!a && show.model.owner === HOME && camDir.mode !== 'idle' && camDir.mode !== 'settled') camDir.mode = 'idle';
   }
 
+  // ================================================================================================ example
+  // A bundled example design, shown when the workbench asks for one (its "See an example": os-optics.example.show
+  // through embed-bridge.js, accepted only after the host's proof) or through window.__live.example.show. It is a
+  // catalog-free Kit case that the Viewer server computes in memory (/api/examples/<name>; examples.py), never read
+  // from or written into the workspace and with no model involved. It holds the stage read-only and is labelled as an
+  // example; the user's own cases keep running underneath (their panels step aside while it is shown), and "Back to
+  // your project" (or Escape, or the host selecting something of the project) returns to them.
+  var EXAMPLE = '~example';   // the example bench's owner: never a case key, an attempt key or HOME
+  var EXAMPLE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+  // state: off | loading | shown | failed; seq: the request a load belongs to (a later request or Back cancels it)
+  var example = { state: 'off', name: null, seq: 0, info: null, model: null, rgbs: null };
+  function onExample() { return !!(show.model && show.model.owner === EXAMPLE); }
+  (function () {   // its styles (the CSP is style-src 'self': a style sheet of the page's own, never inline)
+    var link = document.createElement('link');
+    link.rel = 'stylesheet'; link.href = '/assets/live-example.css';
+    document.head.appendChild(link);
+  })();
+  var exBar = null;
+  function exampleBar() {
+    if (exBar) return exBar;
+    var bar = el('div', 'example-bar');
+    bar.id = 'example-bar';
+    bar.setAttribute('role', 'region');
+    bar.hidden = true;
+    var badge = el('span', 'ex-badge'), text = el('div', 'ex-text');
+    var title = el('span', 'ex-title'), sub = el('span', 'ex-sub'), res = el('span', 'ex-res');
+    text.appendChild(title); text.appendChild(sub); text.appendChild(res);
+    var back = el('button', 'ex-back');
+    back.type = 'button';
+    back.addEventListener('click', function () { hideExample(); });
+    bar.appendChild(badge); bar.appendChild(text); bar.appendChild(back);
+    appEl.appendChild(bar);
+    exBar = { bar: bar, badge: badge, title: title, sub: sub, res: res, back: back };
+    return exBar;
+  }
+  function exampleResult(info) {
+    var ts = info && Array.isArray(info.targets) ? info.targets : [];
+    if (!ts.length) return '';
+    var met = ts.filter(function (t) { return t && t.assessment === 'MET'; }).length;
+    var line = LT('{met} of {n} targets met', { met: met, n: ts.length });
+    var t = ts[0], b = t && t.bounds || {};
+    if (t && num(t.value) !== null) {
+      var v = fmtValue(t.value, t.unit), lim = num(b.maximum) !== null ? fmtValue(b.maximum, t.unit) : null;
+      line += ' · ' + words(t.target_id) + ' ' + v.v + ' ' + v.u + (lim ? ' (≤ ' + lim.v + ' ' + lim.u + ')' : '');
+    }
+    return line;
+  }
+  function renderExample() {
+    var on = example.state !== 'off';
+    appEl.classList.toggle('example-on', on);
+    if (!on && !exBar) return;
+    var E = exampleBar();
+    E.bar.hidden = !on;
+    if (!on) return;
+    var info = example.info, zh = LT.lang() === 'zh-CN';
+    E.bar.setAttribute('aria-label', LT('Example'));
+    E.bar.setAttribute('data-state', example.state);
+    E.badge.textContent = LT('EXAMPLE');
+    E.title.textContent = info ? (zh ? info.title_zh || info.title : info.title) : '';
+    E.sub.textContent = example.state === 'loading' ? LT('Loading the example…')
+      : example.state === 'failed' ? LT('The example could not be shown.')
+        : LT('A read-only example that comes with OS Optics. It is not part of your project, and nothing is saved.');
+    E.res.textContent = example.state === 'shown' ? exampleResult(info) : '';
+    E.back.textContent = '← ' + LT('Back to your project');
+  }
+  // show the example `name` (null: the Viewer's default); true when the request was taken
+  function showExample(name) {
+    if (name !== undefined && name !== null && (typeof name !== 'string' || !EXAMPLE_NAME.test(name))) return false;
+    if (name && name === example.name && example.state !== 'off' && example.state !== 'failed') return true;
+    var seq = ++example.seq;
+    example.state = 'loading';
+    example.name = name || null;
+    example.info = null;
+    renderExample();
+    var current = function () { return seq === example.seq; };
+    (name ? Promise.resolve(name) : fetchJSON('/api/examples').then(function (list) {
+      if (!list || typeof list.default !== 'string' || !EXAMPLE_NAME.test(list.default)) throw new Error('no default example');
+      return list.default;
+    })).then(function (n) {
+      if (!current()) return null;
+      example.name = n;
+      var base = '/api/examples/' + encodeURIComponent(n);
+      return fetchJSON(base).then(function (info) {
+        if (!current()) return null;
+        example.info = info;
+        renderExample();
+        return loadScene(base + '/scene');
+      }).then(function (doc) {
+        if (!doc || !current()) return null;
+        var seen = Object.create(null), rgbs = [];
+        (doc.beams || []).forEach(function (b) {
+          var w = b && b.wavelength_nm;
+          if (seen[w]) return;
+          seen[w] = true;
+          var c = wavelengthRGB(w);
+          if (c) rgbs.push(c);
+        });
+        example.rgbs = rgbs.length ? rgbs : null;
+        return LS.Model.build ? LS.Model.build(stage, doc) : new LS.Model(stage, doc);
+      }).then(function (model) {
+        if (!model) return null;
+        model.owner = EXAMPLE; model.attemptKey = null; model.versionId = null; model.snapshotId = null;
+        return stage.precompile ? stage.precompile(model) : model;
+      });
+    }).then(function (model) {
+      if (!model) return;
+      if (!current()) { model.dispose(); return; }
+      var old = example.model;
+      example.model = model;
+      example.state = 'shown';
+      renderExample();
+      curtain(function () {
+        applyModel();
+        if (old && old !== show.model) old.dispose();
+      });
+    }).catch(function () {
+      if (!current()) return;
+      example.state = 'failed';
+      renderExample();
+    });
+    return true;
+  }
+  // back to the project: the stage takes the project's bench again, the panels come back
+  function hideExample() {
+    if (example.state === 'off') return;
+    example.seq++;
+    example.state = 'off';
+    example.name = null;
+    example.info = null;
+    renderExample();
+    var old = example.model;
+    example.model = null;
+    show.attempt = null;   // the featured attempt is directed again on its own bench
+    curtain(function () {
+      applyModel();
+      if (show.model === old) { stage.setModel(null); show.model = null; }   // nothing of the project built yet
+      if (old) old.dispose();
+      tick(true);
+    });
+  }
+
   // ================================================================================================ selection
   // a tab holds its case (AUTO off; the stage follows the case's display attempt); a version-tree pick pins one attempt
   // (AUTO off; nothing moves it); AUTO hands the choice back to the director. None of them touches a case's current
-  // version
+  // version. Each is a choice of the project's own: it ends an example on show
   function holdCase(ck) {
     if (!live.cases[ck]) return;
+    hideExample();
     show.pinned = null;
     selector.hold(ck, now());
     tick(true);
@@ -846,6 +994,7 @@
   function pinAttempt(key) {
     var a = live.atts[key];
     if (!a) return;
+    hideExample();
     show.pinned = key;
     selector.hold(a.caseKey, now());
     tick(true);
@@ -853,6 +1002,7 @@
     renderTabs();
   }
   function resumeAuto() {
+    hideExample();
     show.pinned = null;
     selector.resume();
     renderTabs();
@@ -1597,12 +1747,13 @@
     // light
     var m = show.model;
     if (m) {
-      m.setLight(a ? a.rgbs : null);
+      var exOn = m.owner === EXAMPLE;
+      m.setLight(exOn ? example.rgbs : a ? a.rgbs : null);
       var st = m.state, res = resultVisible();
       var head = res ? (camDir.revealHead === null ? 0 : camDir.revealHead) : 0;
       st.head = head;
       st.traced = res ? approach(st.traced, 1, 4, dt) : 0;           // never fades out slowly: off at once
-      var running = !!a && a.status === 'running';
+      var running = !exOn && !!a && a.status === 'running';
       var schemTarget = res ? clamp(1 - head * 1.1, 0, 1) : (a ? (running ? 1 : 0.55) : 0.6);
       st.schem = approach(st.schem, schemTarget, res ? 6 : 1.2, dt);
       var spotWas = st.spot;
@@ -1685,6 +1836,7 @@
     } else if (e.key === 'Escape') {
       if (vtree.isOpen()) vtree.close(true);
       else if (earlier.isOpen()) earlier.close(true);
+      else if (example.state !== 'off') hideExample();
       else if (!selector.auto) resumeAuto();
     }
   });
@@ -1699,7 +1851,14 @@
     resync: resync, connect: connect, render: function () { renderTabs(); panels.refresh(now()); },
     advance: function (s) { clockAhead += Math.max(0, +s || 0); tick(true); return now(); },
     isRunning: isRunning, isCurrent: isCurrent, cases: selectorCases,
-    autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; }
+    autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; },
+    // a bundled example (embed-bridge.js's os-optics.example.show): show(name or null), back(), state()
+    example: {
+      show: showExample, back: hideExample,
+      state: function () {
+        return { state: example.state, name: example.name, onStage: onExample(), title: example.info ? example.info.title : null };
+      }
+    }
   };
   // the on-air mark: LIVE, or (the channel down) the reconnecting note as its title
   function labelOnair() {
@@ -1767,6 +1926,7 @@
     earlier.relabel();
     renderTabs();
     holdStage();
+    renderExample();
     panels.refresh(now());
   });
   labelOnair(); labelGl(); labelLang(); labelTheme();

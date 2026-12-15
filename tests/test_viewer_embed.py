@@ -1282,5 +1282,99 @@ class EmbedTreeCLITests(unittest.TestCase):
         self.assertIsNone(self._descriptor_at(self.tree_ws)["tree_root"])
 
 
+
+# --------------------------------------------------------------------------------------------- bundled examples
+
+def _tree_state(root: Path) -> dict[str, str]:
+    """Every file and folder under ``root``: relative path -> content hash ('dir' for a folder)."""
+    return {p.relative_to(root).as_posix(): "dir" if p.is_dir() else hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(root.rglob("*"))}
+
+
+def _catalog_free_cases() -> set[str]:
+    """What the case index says can be shown with no catalog download: catalog null and a Project JSON."""
+    index = json.loads((ROOT / "cases.json").read_text(encoding="utf-8"))
+    return {c["name"] for c in index["cases"]
+            if "catalog" in c and c["catalog"] is None and (ROOT / "cases" / c["name"] / "project.json").is_file()}
+
+
+@requires_engine
+class ExampleRouteTests(unittest.TestCase):
+    """The Viewer's bundled examples (examples.py; the workbench's "See an example" through os-optics.example.show):
+    the catalog-free cases the Kit ships, computed by the Viewer server without a model, never from or into the
+    workspace. The page side (bridge acceptance, the stage's pixels, Back) is in test_viewer_browser.py."""
+
+    def setUp(self):
+        tmp = TempDir()
+        self.ws = tmp.__enter__()
+        self.addCleanup(tmp.__exit__, None, None, None)
+        shutil.copyfile(PROJECT, self.ws / "p.json")
+        private = TempDir()
+        self.tmpdir = private.__enter__()
+        self.addCleanup(private.__exit__, None, None, None)
+
+    def _viewer(self) -> tuple[_Viewer, int]:
+        # the launcher's shape: view <workspace project> --live --embed, run in the workspace, with its own TMPDIR
+        with mock.patch.dict(ENV, {"TMPDIR": str(self.tmpdir), "TEMP": str(self.tmpdir), "TMP": str(self.tmpdir)}):
+            viewer = _Viewer(self.ws, "--live", "--port", "0")
+        self.addCleanup(viewer.stop)
+        record = viewer.ready()
+        return viewer, int(record["port"])
+
+    def test_the_examples_are_the_catalog_free_bundled_cases(self):
+        _viewer, port = self._viewer()
+        status, headers, body = _get(port, "/api/examples")
+        self.assertEqual((status, headers["content-type"]), (200, "application/json; charset=utf-8"), body)
+        listing = json.loads(body)
+        names = [e["name"] for e in listing["examples"]]
+        self.assertEqual(set(names), _catalog_free_cases())
+        self.assertIn(listing["default"], names)
+        for entry in listing["examples"]:
+            self.assertTrue(entry["title"] and entry["title_zh"], entry)
+        # a case that needs a catalog, a name outside the grammar, an encoded path and other shapes are not examples
+        index = json.loads((ROOT / "cases.json").read_text(encoding="utf-8"))
+        with_catalog = next(c["name"] for c in index["cases"] if c.get("catalog") is not None)
+        for path, code in ((f"/api/examples/{with_catalog}", "EXAMPLE_NOT_FOUND"),
+                           ("/api/examples/no-such-case", "EXAMPLE_NOT_FOUND"),
+                           ("/api/examples/..%2Fcases.json", "EXAMPLE_NOT_FOUND"),
+                           ("/api/examples/Ideal-Lens-Focus", "EXAMPLE_NOT_FOUND"),
+                           (f"/api/examples/{listing['default']}/project", "NOT_FOUND"),
+                           (f"/api/examples/{listing['default']}/scene/x", "NOT_FOUND")):
+            status, _, body = _get(port, path)
+            self.assertEqual((status, json.loads(body)["error"]["code"]), (404, code), path)
+
+    def test_the_default_example_is_computed_without_a_model_and_writes_nothing_into_the_workspace(self):
+        viewer, port = self._viewer()
+        before = _tree_state(self.ws)   # after the start: the endpoint descriptor is the Viewer's own
+        listing = json.loads(_get(port, "/api/examples")[2])
+        name = listing["default"]
+        status, _, body = _get(port, f"/api/examples/{name}")
+        self.assertEqual(status, 200, body)
+        summary = json.loads(body)
+        entry = next(e for e in listing["examples"] if e["name"] == name)
+        self.assertEqual({k: summary[k] for k in ("name", "title", "title_zh")}, entry)
+        self.assertTrue(summary["targets"] and summary["requirement_outcome"], summary)
+        status, _, scene_body = _get(port, f"/api/examples/{name}/scene")
+        self.assertEqual(status, 200, scene_body)
+        scene = json.loads(scene_body)
+        # real geometry and traced light: parts, and beams with traced runs
+        self.assertTrue(scene["parts"], scene.keys())
+        self.assertTrue(any(b.get("runs") for b in scene["beams"]), [b.keys() for b in scene["beams"]])
+        # computed once: a second request is the same document
+        self.assertEqual(_get(port, f"/api/examples/{name}/scene")[2], scene_body)
+        self.assertEqual(_get(port, f"/api/examples/{name}")[2], body)
+        headers = _head(port, f"/api/examples/{name}/scene")
+        self.assertEqual(headers["content-type"], "application/json; charset=utf-8")
+        # no local path reaches the page: neither the workspace's, the Kit's nor the private evaluation folder's
+        for text in (body, scene_body):
+            for local in (str(self.ws), str(self.tmpdir), str(ROOT)):
+                self.assertNotIn(local.encode(), text)
+        self.assertEqual(_tree_state(self.ws), before)
+        self.assertEqual(sorted(p.name for p in self.tmpdir.iterdir() if p.name.startswith("os-optics-kit-example")),
+                         [])
+        logs = viewer.stop()
+        self.assertNotIn("Traceback", logs)
+
+
 if __name__ == "__main__":
     unittest.main()

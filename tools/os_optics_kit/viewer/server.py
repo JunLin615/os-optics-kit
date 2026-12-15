@@ -26,6 +26,7 @@ from .._engine import engine_version
 from .._version import __version__ as KIT_VERSION
 from ..workflow_common import WorkflowError
 from . import embed as embedding
+from . import examples as bundled_examples
 from .snapshot import SnapshotError
 from .watcher import ViewerSession
 
@@ -45,7 +46,7 @@ ASSET_MEDIA_TYPES = {
 KIT_ASSETS = (
     "index.html", "viewer.css", "viewer.js", "engine-boot.js", "engine-theme.js", "engine-theme.css", "prefs.js",
     "live.html", "live.css", "live.js", "live-scene.js", "live-director.js", "live-panels.js", "live-flows.js",
-    "live-scene-worker.js", "live-tree.js", "live-i18n.js", "live-theme.js", "live-settings.js",
+    "live-scene-worker.js", "live-tree.js", "live-i18n.js", "live-theme.js", "live-settings.js", "live-example.css",
     embedding.BRIDGE_ASSET,
 )
 #: SSE queue of a live-mode connection: state events and live messages share it, the oldest dropped when full.
@@ -170,6 +171,8 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
             self.allow_reuse_address = not self.exclusive_bind
         self.live_hub: LiveHub | None = None
         self.tree_source: TreeSource | None = None
+        # the bundled examples (examples.py): read-only, computed on their first request, never from the workspace
+        self.examples = bundled_examples.ExampleLibrary()
         self.host_label = host_label
         self.heartbeat_interval = heartbeat_interval
         self.engine_version_str = engine_version()
@@ -530,6 +533,32 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         else:
             self._send_envelope(session, session_key, head=head)
 
+    def _handle_examples(self, rest: str, *, head: bool) -> None:
+        """``/api/examples``, ``/api/examples/<name>`` and ``/api/examples/<name>/scene`` (examples.py)."""
+        library = self.server.examples
+        if rest in ("", "/"):
+            self._send_json(HTTPStatus.OK, library.listing(), head=head)
+            return
+        parts = [unquote(part) for part in rest[1:].split("/")]  # split before unquoting: %2F never makes a segment
+        if len(parts) > 2 or (len(parts) == 2 and parts[1] != "scene"):
+            self._send_not_found("NOT_FOUND", f"not found: {bundled_examples.EXAMPLES_ROUTE}{rest[:200]}", head=head)
+            return
+        try:
+            built = library.get(parts[0])
+        except SnapshotError as exc:
+            self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": {
+                "code": exc.code, "message": str(exc)}}, head=head)
+            return
+        except Exception as exc:  # noqa: BLE001 - an Engine failure on a bundled case is an answer, not a dropped request
+            self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": {
+                "code": "EXAMPLE_FAILED", "message": f"the example could not be computed: {type(exc).__name__}"}},
+                head=head)
+            return
+        if built is None:
+            self._send_not_found("EXAMPLE_NOT_FOUND", f"no bundled example {parts[0][:80]!r}", head=head)
+            return
+        self._send_json(HTTPStatus.OK, built.scene_document if len(parts) == 2 else built.summary, head=head)
+
     def _handle_tree(self, path: str, query: str, *, head: bool) -> bool:
         """Design-tree routes (``--tree``); False leaves the request to the live and classic routes. Read-only:
         nothing here writes the store or moves a ref."""
@@ -650,6 +679,9 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             return
         if self.server.embed is not None and path.startswith("/api/embed/"):
             embedding.handle_request(self, path, parsed.query, head=head)
+            return
+        if path == bundled_examples.EXAMPLES_ROUTE or path.startswith(bundled_examples.EXAMPLES_ROUTE + "/"):
+            self._handle_examples(path[len(bundled_examples.EXAMPLES_ROUTE):], head=head)
             return
 
         if self.server.live_hub is not None and self._handle_live(path, parsed.query, head=head):

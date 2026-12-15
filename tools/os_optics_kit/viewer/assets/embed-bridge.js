@@ -8,10 +8,18 @@
  *
  *   parent -> viewer  os-optics.auth.challenge {v: 1, nonce, instance_id}
  *   viewer -> parent  os-optics.auth.proof     {v: 1, nonce, instance_id, proof}   to that exact origin
- *   viewer -> parent  os-optics.ready          {v: 1, instance_id, page}           after the proof
+ *   viewer -> parent  os-optics.ready          {v: 1, instance_id, page, capabilities?}   after the proof
  *   parent -> viewer  os-optics.select | os-optics.insets | os-optics.theme        only once authenticated
  *   parent -> viewer  os-optics.locale         {v: 1, instance_id, locale}         only once authenticated
+ *   parent -> viewer  os-optics.example.show   {v: 1, case?}                       only once authenticated
  *   viewer -> parent  os-optics.selection      {v: 1, instance_id, page, ...}      only once authenticated
+ *
+ * Capabilities: the Live page announces `capabilities: ["examples"]` in its ready (sent once the page's scripts have
+ * run): it then shows a bundled, catalog-free example design on os-optics.example.show (`case`: a bundled case name;
+ * none: the Viewer's default), read-only, labelled as an example and with a way back to the project, computed by the
+ * Viewer server without a model and without writing to the workspace (examples.py). A page without it (the audit
+ * and classic pages) omits the key. A message whose `case` is not a case name, or whose `instance_id` (optional)
+ * names another instance, is ignored.
  *
  * The proof is computed by the Viewer server (/api/embed/proof, same-origin only): the per-instance secret never
  * reaches this page, a URL or a message. A new challenge withdraws the earlier authentication until it is answered;
@@ -72,6 +80,14 @@
     try { window.dispatchEvent(new CustomEvent(name, {detail: detail})); } catch (e) { /* a listener's error */ }
   }
   function str(x) { return typeof x === 'string' && x.length > 0 && x.length <= 300 ? x : null; }
+  var EXAMPLE_CASE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+  function exampleApi() { var L = window.__live; return L && L.example && typeof L.example.show === 'function' ? L.example : null; }
+  // what this page can do beyond protocol v1 (asked when ready is sent: after the page's own scripts have run)
+  function capabilities() { return exampleApi() ? ['examples'] : []; }
+  function whenLoaded(fn) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, {once: true});
+    else fn();
+  }
 
   // ------------------------------------------------------------------------------------------- authentication
   function onChallenge(e, d) {
@@ -86,9 +102,15 @@
         window.parent.postMessage({type: 'os-optics.auth.proof', v: V, nonce: nonce, instance_id: p.instance_id,
                                    proof: p.proof}, origin);
         parentOrigin = origin; authed = true; lastSelection = '';  // after the proof: this seq's authentication
-        post('os-optics.ready', {page: pageKind()});
-        emit('os-optics:authenticated', {origin: origin});
-        pollSelection();
+        // ready names the page and what it can do: both known once its scripts have run
+        whenLoaded(function () {
+          if (seq !== challengeSeq) return;
+          var caps = capabilities(), ready = {page: pageKind()};
+          if (caps.length) ready.capabilities = caps;
+          post('os-optics.ready', ready);
+          emit('os-optics:authenticated', {origin: origin});
+          pollSelection();
+        });
       })
       .catch(function () { /* no proof: the parent's challenge times out */ });
   }
@@ -98,6 +120,9 @@
     var detail = {node_id: str(d.node_id), branch: str(d.branch), case: str(d['case']), attempt: str(d.attempt),
                   auto: d.auto === true, context: str(d.context)};
     var L = window.__live;
+    // a selection of the project's own (a node, an attempt, a case or AUTO) ends an example on show; the focus context
+    // alone (branch, working directory) does not
+    if (exampleApi() && (detail.node_id || detail.attempt || detail['case'] || detail.auto)) exampleApi().back();
     if (L) {
       if (detail.auto && L.auto) L.auto();
       else if (detail.attempt && L.pin) L.pin(detail.attempt);
@@ -126,6 +151,14 @@
       document.documentElement.style.colorScheme = d.theme;
     }
     emit('os-optics:theme', {theme: d.theme});
+  }
+  // a bundled example (Live page only): {case?} names one, none is the Viewer's default
+  function onExample(d) {
+    var api = exampleApi(), name = d['case'];
+    if (!api) return;
+    if (name !== undefined && name !== null && (typeof name !== 'string' || !EXAMPLE_CASE.test(name))) return;
+    if (d.instance_id !== undefined && d.instance_id !== cfg.instance_id) return;
+    if (api.show(name || null)) emit('os-optics:example', {case: name || null});
   }
   function onLocale(d) {
     if (d.locale !== 'en' && d.locale !== 'zh-CN') return;
@@ -171,6 +204,7 @@
     else if (d.type === 'os-optics.insets') onInsets(d);
     else if (d.type === 'os-optics.theme') onTheme(d);
     else if (d.type === 'os-optics.locale') onLocale(d);
+    else if (d.type === 'os-optics.example.show') onExample(d);
   }
   window.addEventListener('message', function (e) {
     if (cfg) handle(e);

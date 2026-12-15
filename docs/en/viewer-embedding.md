@@ -154,11 +154,12 @@ window with `postMessage`; every message has `type` and `v: 1`.
 | --- | --- | --- |
 | workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id` |
 | viewer to workbench | `os-optics.auth.proof` | `nonce`, `instance_id`, `proof` |
-| viewer to workbench | `os-optics.ready` | `instance_id`, `page` (after the proof) |
+| viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any (after the proof) |
 | workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context` |
 | workbench to viewer | `os-optics.insets` | `top`, `right`, `bottom`, `left` in CSS pixels |
 | workbench to viewer | `os-optics.theme` | `theme`: `"light"` or `"dark"` |
 | workbench to viewer | `os-optics.locale` | `locale`: `"en"` or `"zh-CN"` |
+| workbench to viewer | `os-optics.example.show` | optional `case` (Live page, `capabilities: ["examples"]`) |
 | viewer to workbench | `os-optics.selection` | `instance_id`, `page` and the current selection |
 
 `proof` is the HMAC-SHA-256, keyed with the decoded secret, of the UTF-8 bytes of the compact JSON array
@@ -226,6 +227,20 @@ brings the themed scene without a Kit change. The camera, the selection and the 
 engine's Save PNG never follows the theme. Both pages honour
 `prefers-reduced-motion` (the Live camera then starts fixed wide unless `?camera=` says otherwise). The DOM events
 `os-optics:theme` and `os-optics:locale` report each applied host value to page parts.
+
+**Bundled example.** The Live page lists `capabilities: ["examples"]` in its `ready`; the audit page omits the
+member. A workbench that sees it may send `os-optics.example.show`, with an optional `case` naming a bundled case
+(without it, the viewer's default example). The page then shows that case on its stage, read-only and labelled as an
+example in the page's language, with its traced light and its target results, in either theme. "Back to your project",
+Escape, or a selection of the project's own from the workbench (`select` with `node_id`, `case`, `attempt` or
+`auto`; the focus context alone keeps the example) returns to the project. While the example is shown, the project's
+panels step aside and its cases keep running underneath. The examples are the Kit's catalog-free cases: those whose
+`cases.json` entry has `"catalog": null` and a `project.json`. The viewer server computes one with the Engine on its
+first request, in a private temporary directory that it removes at once, and keeps only the scene and a short summary
+in memory (`/api/examples`, `/api/examples/<name>`, `/api/examples/<name>/scene`). No model is called, nothing is
+downloaded, and nothing is read from or written to the workspace. The message is accepted under the same rules as
+every application message: after the proof, and from the authenticated parent. A `case` that is not a case name, or an
+`instance_id` that names another instance, is ignored. A name that is not an example shows a notice with the way back.
 
 In Desktop, keep the viewer on an origin distinct from the workbench and let the iframe keep its actual origin (for
 example `sandbox="allow-scripts allow-same-origin"`), since a sandbox without `allow-same-origin` gives it the opaque
