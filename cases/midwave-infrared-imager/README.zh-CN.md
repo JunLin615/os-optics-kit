@@ -104,8 +104,8 @@ python figures.py run --out images
 同一组曲线连同其状态写成表格，并为每个视场和波长各画一张图：
 `os-optics-kit mtf run --monitor image_plane --request imaging-request.json --out mtf`。
 
-`data/engine-midwave.json` 收录了引擎为这次运行产出的每一个量，连同它的状态、依据，以及引擎拒绝给出
-时的 `reason` 与 `message` 原文。`expected.json` 记录运行状态与每条目标的判定。
+`data/engine-midwave.json` 保留 os-optics 0.13.0 的历史结果，包括当时的状态、`reason` 和 `message` 原文。
+当前案例验证依据为 `expected.json` 中的运行状态和每条目标的判定，不依赖这份历史记录。
 
 `prescription.csv` 可直接导入：
 

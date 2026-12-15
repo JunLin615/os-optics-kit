@@ -1,6 +1,7 @@
 {
   "catalog": null,
   "engine": "0.13.0",
+  "record_note": "Historical os-optics 0.13.0 output. Current case calculations and verification use project.json and expected.json independently of this record.",
   "engine_build_id": "0.13.0+3d35df1120bed843",
   "native_outcome": "PASS",
   "native_targets": [

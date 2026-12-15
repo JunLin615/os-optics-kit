@@ -42,12 +42,13 @@ both transitions refined to brackets at most 0.01 mm wide by default. Each bound
 
 os-optics 0.17.0, no catalog, vacuum (`environment.pressure_pa` 0, as on 0.13.0): PASS, `spot_radius` MET, radius 12.414 µm.
 Every sampled radius is checked against an independent complex-q calculation.
-`expected.json` verifies the nominal native result; `data/snapshot.json` is the 0.13.0 run, which 0.14.0 reproduces; `verification.json` in the output records the actual interval,
+`expected.json` verifies the nominal native result. The generated `verification.json` records the actual interval,
 boundary brackets, resolution, reference error and identities.
 
 ## Files
 
 `project.json`, `expected.json`: requirement and native baseline. `workflow.py`: shared compute/study/redraw steps.
-`data/snapshot.json`: numerical baseline. `README.md`, `README.zh-CN.md`: the illustrated pages;
+`data/snapshot.json` preserves the historical os-optics 0.13.0 run. Computation and verification run independently
+of this file. `README.md` and `README.zh-CN.md` illustrate the case.
 `images.json` records the system views in `images/`.
 Generated outputs include saved runs, coarse/refined studies, comparison, reports, offline gallery and ZIP bundle.

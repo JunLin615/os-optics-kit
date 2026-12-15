@@ -2,6 +2,7 @@
   "case": "midwave-infrared-imager",
   "catalog": "2026-10-28.1",
   "engine": "0.13.0",
+  "record_note": "Historical os-optics 0.13.0 output. Current case calculations and verification use project.json and expected.json independently of this record.",
   "evaluation_aperture": {
     "f_number_nominal": 2.0,
     "image_space_na_measured": 0.0598038835,

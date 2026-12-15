@@ -96,8 +96,9 @@ python figures.py run --out images
 同一组曲线连同其状态写成表格，并为每个视场和波长各画一张图：
 `os-optics-kit mtf run --monitor image_plane --request imaging-request.json --out mtf`。
 
-`data/engine-aspheric.json` 把两个版本并排放：每一个量连同它的状态、依据，以及引擎拒绝时的 `reason`
-与 `message` 原文。`studies/aspheric.csv` 与 `studies/spherical-control.csv` 是两个面型表，
+`data/engine-aspheric.json` 保留 os-optics 0.13.0 对两个设计的历史比较，包括当时的状态、
+`reason` 和 `message` 原文。当前案例验证依据为 `expected.json`，不依赖这份历史记录。
+`studies/aspheric.csv` 与 `studies/spherical-control.csv` 是两个面型表，
 `prescription.csv` 是非球面版，`input_prescription.csv` 是输入处方（不含光阑行）。
 
 `studies/optimize-aspheric.json` 是针对本 Project 的 `os-optics-kit optimize` 规格：五个面型与像面变量，九个光斑目标
