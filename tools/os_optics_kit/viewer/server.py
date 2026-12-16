@@ -26,6 +26,7 @@ from .._engine import engine_version
 from .._version import __version__ as KIT_VERSION
 from ..workflow_common import WorkflowError
 from . import embed as embedding
+from . import examples as bundled_examples
 from .snapshot import SnapshotError
 from .watcher import ViewerSession
 
@@ -43,9 +44,11 @@ ASSET_MEDIA_TYPES = {
     ".svg": "image/svg+xml",
 }
 KIT_ASSETS = (
-    "index.html", "viewer.css", "viewer.js", "engine-boot.js", "prefs.js",
+    "index.html", "viewer.css", "viewer.js", "engine-boot.js", "engine-save.js", "engine-theme.js", "engine-theme.css",
+    "prefs.js",
     "live.html", "live.css", "live.js", "live-scene.js", "live-director.js", "live-panels.js", "live-flows.js",
-    "live-scene-worker.js", "live-tree.js", "live-i18n.js", "live-theme.js", "live-settings.js",
+    "live-scene-worker.js", "live-tree.js", "live-i18n.js", "live-theme.js", "live-settings.js", "live-example.css",
+    "live-workspace.css", "live-embedded.css", "live-inspect.js", "live-inspect.css",
     embedding.BRIDGE_ASSET,
 )
 #: SSE queue of a live-mode connection: state events and live messages share it, the oldest dropped when full.
@@ -98,12 +101,21 @@ def _engine_index_html() -> bytes:
 
     ``/assets/engine-boot.js`` loads first and records a script or style that failed to load (or an error raised while
     the engine started), so the host page can tell a failed start from a slow scene and never waits on it forever.
+    ``/assets/engine-save.js`` hands the page's downloads (its Save PNG) to the host when the Viewer is embedded (the
+    workbench's frame has no downloads; embed-bridge.js sends them as ``os-optics.download``).
+    ``/assets/engine-theme.js`` follows it, before any stylesheet: it puts the classic page's resolved theme on the
+    frame's ``<html>`` (``data-os-optics-theme``) before the first paint. ``/assets/engine-theme.css`` comes after the
+    engine's stylesheet and themes the engine's panels for an engine that does not theme itself. Both are served files:
+    the page's CSP (``style-src 'self'``) refuses inline styles.
     """
     html = _engine_asset_bytes("index.html").decode("utf-8")
     html = html.replace(
         "<!--STYLE-->",
         '<script src="/assets/engine-boot.js"></script>\n'
-        f'<link rel="stylesheet" href="{ENGINE_ASSET_PREFIX}viewer.css">',
+        '<script src="/assets/engine-save.js"></script>\n'
+        '<script src="/assets/engine-theme.js"></script>\n'
+        f'<link rel="stylesheet" href="{ENGINE_ASSET_PREFIX}viewer.css">\n'
+        '<link rel="stylesheet" href="/assets/engine-theme.css">',
     )
     html = html.replace("<!--DOCUMENT-->", "")
     html = html.replace(
@@ -164,6 +176,8 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
             self.allow_reuse_address = not self.exclusive_bind
         self.live_hub: LiveHub | None = None
         self.tree_source: TreeSource | None = None
+        # the bundled examples (examples.py): read-only, computed on their first request, never from the workspace
+        self.examples = bundled_examples.ExampleLibrary()
         self.host_label = host_label
         self.heartbeat_interval = heartbeat_interval
         self.engine_version_str = engine_version()
@@ -524,6 +538,32 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         else:
             self._send_envelope(session, session_key, head=head)
 
+    def _handle_examples(self, rest: str, *, head: bool) -> None:
+        """``/api/examples``, ``/api/examples/<name>`` and ``/api/examples/<name>/scene`` (examples.py)."""
+        library = self.server.examples
+        if rest in ("", "/"):
+            self._send_json(HTTPStatus.OK, library.listing(), head=head)
+            return
+        parts = [unquote(part) for part in rest[1:].split("/")]  # split before unquoting: %2F never makes a segment
+        if len(parts) > 2 or (len(parts) == 2 and parts[1] != "scene"):
+            self._send_not_found("NOT_FOUND", f"not found: {bundled_examples.EXAMPLES_ROUTE}{rest[:200]}", head=head)
+            return
+        try:
+            built = library.get(parts[0])
+        except SnapshotError as exc:
+            self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": {
+                "code": exc.code, "message": str(exc)}}, head=head)
+            return
+        except Exception as exc:  # noqa: BLE001 - an Engine failure on a bundled case is an answer, not a dropped request
+            self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": {
+                "code": "EXAMPLE_FAILED", "message": f"the example could not be computed: {type(exc).__name__}"}},
+                head=head)
+            return
+        if built is None:
+            self._send_not_found("EXAMPLE_NOT_FOUND", f"no bundled example {parts[0][:80]!r}", head=head)
+            return
+        self._send_json(HTTPStatus.OK, built.scene_document if len(parts) == 2 else built.summary, head=head)
+
     def _handle_tree(self, path: str, query: str, *, head: bool) -> bool:
         """Design-tree routes (``--tree``); False leaves the request to the live and classic routes. Read-only:
         nothing here writes the store or moves a ref."""
@@ -535,7 +575,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         params = parse_qs(query, keep_blank_values=True)
         node_param = params.get("node", [None])[0]
         if path == "/audit" and self.server.live_hub is None:
-            self._send_bytes(HTTPStatus.OK, _kit_asset_bytes("index.html"), "text/html; charset=utf-8", head=head)
+            # as served everywhere else: embedded, with the bridge (the host's theme and language reach it)
+            self._send_bytes(HTTPStatus.OK, self._page("index.html"), "text/html; charset=utf-8", head=head)
             return True
         if not (path.startswith(TREE_ROUTE + "/") or (
                 node_param is not None and path in ("/api/snapshot", "/api/events"))):
@@ -643,6 +684,9 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             return
         if self.server.embed is not None and path.startswith("/api/embed/"):
             embedding.handle_request(self, path, parsed.query, head=head)
+            return
+        if path == bundled_examples.EXAMPLES_ROUTE or path.startswith(bundled_examples.EXAMPLES_ROUTE + "/"):
+            self._handle_examples(path[len(bundled_examples.EXAMPLES_ROUTE):], head=head)
             return
 
         if self.server.live_hub is not None and self._handle_live(path, parsed.query, head=head):

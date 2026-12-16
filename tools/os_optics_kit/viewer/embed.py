@@ -3,14 +3,21 @@
 Frame policy. Ordinary ``view`` keeps ``X-Frame-Options: SAMEORIGIN`` and ``frame-ancestors 'self'``. In embedded mode
 every response of this Viewer instance drops ``X-Frame-Options`` and sends ``frame-ancestors 'self' <parent
 origins>``, where the parent origins are configured per instance, independently of the listener address
-(``--parent-origin``; default ``DEFAULT_PARENT_ORIGINS``: only the ``dsh-app:`` Desktop scheme). A Web workbench's
+(``--parent-origin``; default ``DEFAULT_PARENT_ORIGINS``: only DSH Desktop's exact renderer origin ``dsh-app://app``).
+A Web workbench's
 origin is never implied: it is given explicitly, as the exact ``http://127.0.0.1:<port>`` or
 ``http://localhost:<port>`` it is served from (a ``:*`` port is accepted when given explicitly, and admits every page
 on that host, whatever its port: on loopback that includes another OS user's local server, so ``view`` warns on
 stderr). Ports are canonical decimal (``:05173`` is ``:5173``, the default port is dropped), as browsers serialize
 origins. ``'self'`` stays because the Viewer frames its own engine pages. Chromium refuses
 the source expression ``http://[::1]:*`` in ``frame-ancestors``, so an IPv6-literal parent is refused here: a
-workbench served from ``[::1]`` is unsupported in v1. The only scheme-only source accepted is ``CUSTOM_SCHEMES``.
+workbench served from ``[::1]`` is unsupported in v1.
+
+Custom schemes (``CUSTOM_SCHEMES``: DSH Desktop's ``dsh-app``) come in two forms. The exact origin
+``dsh-app://<host>`` (one DNS label, no port, path, user or wildcard; lowercased, as browsers serialize it) admits that
+one origin only: DSH Desktop serves its workbench from ``dsh-app://app``, while sibling origins of the same scheme
+(``dsh-app://shell`` serves the update windows) are refused. The scheme source ``dsh-app:`` admits every page of the
+scheme; it is still accepted when given explicitly, for launchers that predate the exact form.
 
 Routes (embedded mode only; GET/HEAD like every other route):
 
@@ -46,11 +53,14 @@ from .snapshot import SnapshotError
 
 #: The bind address of an embedded Viewer: an explicit IPv4 loopback socket (never a hostname, wildcard or IPv6).
 EMBED_HOST = "127.0.0.1"
-#: Approved workbench (parent) origins when ``--parent-origin`` is not given: the Desktop scheme only; a Web workbench
-#: names its own origin explicitly.
-DEFAULT_PARENT_ORIGINS = ("dsh-app:",)
-#: The only custom schemes a scheme-only parent source may name (DSH Desktop's). Every other scheme (http, ws,
-#: chrome-extension, moz-extension, file, ...) is refused, since a scheme source admits every page of that scheme.
+#: DSH Desktop's renderer (workbench) origin: the one page origin that frames the Viewer in the desktop app.
+DESKTOP_PARENT_ORIGIN = "dsh-app://app"
+#: Approved workbench (parent) origins when ``--parent-origin`` is not given: DSH Desktop's exact origin only (not the
+#: whole ``dsh-app:`` scheme, whose other hosts are not the workbench); a Web workbench names its own origin explicitly.
+DEFAULT_PARENT_ORIGINS = (DESKTOP_PARENT_ORIGIN,)
+#: The only custom schemes a parent origin may name (DSH Desktop's), as an exact ``scheme://host`` origin or as a
+#: scheme source ``scheme:``. Every other scheme (http(s) aside: ws, chrome-extension, moz-extension, file, ...) is
+#: refused.
 CUSTOM_SCHEMES = frozenset({"dsh-app"})
 #: The page bridge, inserted into the Viewer's own pages in embedded mode.
 BRIDGE_ASSET = "embed-bridge.js"
@@ -58,13 +68,17 @@ _BRIDGE_TAG = b'<script src="/assets/embed-bridge.js"></script>\n'
 
 _HOST_SOURCE = re.compile(r"(https?)://([a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?)(?::(\*|[0-9]{1,5}))?")
 _SCHEME_SOURCE = re.compile(r"([a-z][a-z0-9+.-]{0,31}):")
+# a custom-scheme origin: scheme://one-dns-label (no dot, port, path, query, user or wildcard)
+_CUSTOM_ORIGIN = re.compile(r"([a-z][a-z0-9+.-]{0,31})://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)")
 
 
 def validate_parent_origin(value: str) -> str:
     """One approved parent origin in its canonical spelling, or ``EMBED_ORIGIN_INVALID``.
 
     Accepted: ``http(s)://HOST[:PORT|:*]`` (a DNS name or an IPv4 literal; no path, user or wildcard host; a ``:*``
-    port admits every port of that host) and a scheme source of ``CUSTOM_SCHEMES`` (``dsh-app:``)."""
+    port admits every port of that host), the exact origin ``<custom scheme>://<host>`` of a ``CUSTOM_SCHEMES`` scheme
+    (``dsh-app://app``: one DNS label as the host; no port, path, user or wildcard) and, for older launchers, the scheme
+    source ``dsh-app:``."""
     text = str(value).strip()
     lowered = text.lower()
 
@@ -86,6 +100,12 @@ def validate_parent_origin(value: str) -> str:
         if port is not None and port != "*" and int(port) == (80 if scheme == "http" else 443):
             port = None  # the default port: one spelling
         return f"{scheme}://{host}" + (f":{port}" if port else "")
+    match = _CUSTOM_ORIGIN.fullmatch(lowered)
+    if match:
+        if match.group(1) not in CUSTOM_SCHEMES:
+            raise refuse(f"the scheme {match.group(1)}: is not an approved workbench scheme (only "
+                         f"{', '.join(sorted(CUSTOM_SCHEMES))})")
+        return lowered
     match = _SCHEME_SOURCE.fullmatch(lowered)
     if match:
         if match.group(1) not in CUSTOM_SCHEMES:
@@ -93,7 +113,7 @@ def validate_parent_origin(value: str) -> str:
                          f"{', '.join(sorted(s + ':' for s in CUSTOM_SCHEMES))}); a scheme alone admits every page of "
                          "that scheme")
         return lowered
-    raise refuse("use http(s)://HOST[:PORT|:*] or the dsh-app: scheme")
+    raise refuse("use http(s)://HOST[:PORT|:*], the exact dsh-app://app origin or the dsh-app: scheme")
 
 
 def parent_origins(values: Iterable[str] | None) -> tuple[str, ...]:
@@ -112,7 +132,9 @@ def parent_origins(values: Iterable[str] | None) -> tuple[str, ...]:
 def origin_allowed(origin: str, patterns: Iterable[str]) -> bool:
     """Does the serialized ``origin`` (``event.origin``) match one approved pattern? An opaque ``"null"`` never does.
 
-    The page bridge (``embed-bridge.js``) applies the same rule."""
+    A scheme source (``dsh-app:``) matches every ``dsh-app://<host>``; a ``:*`` port every port of its host; any other
+    pattern (``dsh-app://app``, ``http://127.0.0.1:5173``) only the equal origin. The page bridge (``embed-bridge.js``)
+    applies the same rule."""
     if not origin or origin == "null":
         return False
     for pattern in patterns:

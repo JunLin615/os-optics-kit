@@ -8,10 +8,45 @@
  *
  *   parent -> viewer  os-optics.auth.challenge {v: 1, nonce, instance_id}
  *   viewer -> parent  os-optics.auth.proof     {v: 1, nonce, instance_id, proof}   to that exact origin
- *   viewer -> parent  os-optics.ready          {v: 1, instance_id, page}           after the proof
+ *   viewer -> parent  os-optics.ready          {v: 1, instance_id, page, capabilities?}   after the proof
  *   parent -> viewer  os-optics.select | os-optics.insets | os-optics.theme        only once authenticated
  *   parent -> viewer  os-optics.locale         {v: 1, instance_id, locale}         only once authenticated
+ *   parent -> viewer  os-optics.example.show   {v: 1, case?}                       only once authenticated
+ *   parent -> viewer  os-optics.layout         {v: 1, layout}                      only once authenticated
  *   viewer -> parent  os-optics.selection      {v: 1, instance_id, page, ...}      only once authenticated
+ *   viewer -> parent  os-optics.download       {v: 1, instance_id, filename, mime, data}   only once authenticated
+ *
+ * Capabilities: the Live page announces "examples" in `capabilities` in its ready (sent once the page's scripts have
+ * run): it then shows a bundled, catalog-free example design on os-optics.example.show (`case`: a bundled case name;
+ * none: the Viewer's default), read-only, labelled as an example and with a way back to the project, computed by the
+ * Viewer server without a model and without writing to the workspace (examples.py). A page without it (the audit
+ * and classic pages) does not list it. A message whose `case` is not a case name, or whose `instance_id` (optional)
+ * names another instance, is ignored.
+ * The Live page also announces "layout": it then takes os-optics.layout {layout: "workspace" | "presentation"} (the
+ * host's choice between the embedded engineering workspace and the presentation look; never stored), sets
+ * <html data-os-optics-layout> and dispatches the window event "os-optics:layout" {detail: {layout}} for the page's
+ * layout code (prefs.js, live.js). Its ready names the layout in force (`layout`). Another value is ignored, and so is
+ * the message on a page without the capability.
+ *
+ * The Live page's ready also names the example os-optics.example.show without a `case` opens:
+ * `example: {name, title, title_zh}` (the Viewer's default of /api/examples; omitted when it has none), so the host can
+ * describe the very example it offers.
+ * Every page of an embedded Viewer announces "download": the workbench frames it without downloads, so a download a
+ * page of the Viewer starts (the 3D view's Save PNG, in the audit page or the Live page's Inspect overlay: engine-save.js
+ * hands it to the nearest page of this origin that runs the bridge) is sent to the host instead, which saves it:
+ * os-optics.download {filename, mime, data}. `filename` is the file's own name made safe ([A-Za-z0-9._ ()-], at most
+ * 120 characters) with one of the extensions .png .csv .json .txt, `mime` the type that extension stands for, and `data`
+ * the file's bytes in base64 (at most DOWNLOAD_MAX bytes decoded). Anything else is not sent (the page's own download
+ * is tried instead, which the workbench's frame may refuse); a blob: URL, readable only after the click, that turns
+ * out not to be such a file calls the caller's `fallback` (engine-save.js: the page's own download). Standalone pages
+ * keep their direct download.
+ *
+ * Origins: an approved parent origin is a scheme source (`dsh-app:`, every page of that scheme: kept for older
+ * launchers), an exact origin (`dsh-app://app`, `http://127.0.0.1:5173`: equal strings only, as browsers serialize
+ * event.origin in lowercase) or an http(s) host with a `:*` port. embed.py validates them and applies the same rule.
+ *
+ * Inside the Live page's own Inspect overlay (live-inspect.js: a same-origin frame of /audit) the bridge stays inert:
+ * that frame's parent is the Live page, not the workbench, and the workbench never addresses it.
  *
  * The proof is computed by the Viewer server (/api/embed/proof, same-origin only): the per-instance secret never
  * reaches this page, a URL or a message. A new challenge withdraws the earlier authentication until it is answered;
@@ -23,6 +58,8 @@
 (function () {
   'use strict';
   if (window.parent === window || window.__osOpticsEmbed) return;
+  // a frame of the Viewer's own page (the Live page's Inspect overlay): not the workbench's, nothing to answer
+  try { if (window.parent.location.origin === location.origin) return; } catch (e) { /* cross-origin: the workbench */ }
   var V = 1, NONCE = /^[A-Za-z0-9_-]{43,342}$/, MAX_QUEUE = 16, SELECTION_POLL_MS = 400, CONFIG_POLL_MS = 1000, CONFIG_TIMEOUT_MS = 10000;
   var cfg = null, queue = [], parentOrigin = null, authed = false, challengeSeq = 0, lastSelection = '';
   var outbox = Promise.resolve();
@@ -72,6 +109,45 @@
     try { window.dispatchEvent(new CustomEvent(name, {detail: detail})); } catch (e) { /* a listener's error */ }
   }
   function str(x) { return typeof x === 'string' && x.length > 0 && x.length <= 300 ? x : null; }
+  var EXAMPLE_CASE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+  function exampleApi() { var L = window.__live; return L && L.example && typeof L.example.show === 'function' ? L.example : null; }
+  // what this page can do beyond protocol v1 (asked when ready is sent: after the page's own scripts have run)
+  function capabilities() {
+    var caps = exampleApi() ? ['examples'] : [];
+    if (window.__live) caps.push('layout');
+    caps.push('download');
+    return caps;
+  }
+  // the example os-optics.example.show without a case opens (the Viewer's default): {name, title, title_zh} or null
+  var EXAMPLE_TIMEOUT_MS = 5000, defaultExample = null;
+  function exampleInfo() {
+    if (defaultExample) return defaultExample;
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, EXAMPLE_TIMEOUT_MS) : null;
+    var opts = {credentials: 'same-origin', cache: 'no-store', redirect: 'error'};
+    if (ctl) opts.signal = ctl.signal;
+    defaultExample = fetch('/api/examples', opts).then(function (r) { return r.ok ? r.json() : null; }).then(function (l) {
+      if (timer) clearTimeout(timer);
+      var name = l && l['default'], list = l && Array.isArray(l.examples) ? l.examples : [];
+      for (var i = 0; i < list.length; i++) {
+        var x = list[i];
+        if (x && x.name === name && EXAMPLE_CASE.test(name) && str(x.title)) {
+          return {name: name, title: x.title, title_zh: str(x.title_zh) || x.title};
+        }
+      }
+      return null;
+    }, function () { if (timer) clearTimeout(timer); defaultExample = null; return null; });
+    return defaultExample;
+  }
+  var LAYOUTS = ['workspace', 'presentation'];
+  function currentLayout() {
+    var v = document.documentElement.getAttribute('data-os-optics-layout');
+    return LAYOUTS.indexOf(v) >= 0 ? v : null;
+  }
+  function whenLoaded(fn) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, {once: true});
+    else fn();
+  }
 
   // ------------------------------------------------------------------------------------------- authentication
   function onChallenge(e, d) {
@@ -86,9 +162,21 @@
         window.parent.postMessage({type: 'os-optics.auth.proof', v: V, nonce: nonce, instance_id: p.instance_id,
                                    proof: p.proof}, origin);
         parentOrigin = origin; authed = true; lastSelection = '';  // after the proof: this seq's authentication
-        post('os-optics.ready', {page: pageKind()});
-        emit('os-optics:authenticated', {origin: origin});
-        pollSelection();
+        // ready names the page and what it can do: both known once its scripts have run
+        whenLoaded(function () {
+          if (seq !== challengeSeq) return;
+          var caps = capabilities(), ready = {page: pageKind()};
+          if (caps.length) ready.capabilities = caps;
+          if (caps.indexOf('layout') >= 0 && currentLayout()) ready.layout = currentLayout();
+          // the Live page names its default example (a short read of the example list: never a computation)
+          (caps.indexOf('examples') >= 0 ? exampleInfo() : Promise.resolve(null)).then(function (ex) {
+            if (seq !== challengeSeq) return;
+            if (ex) ready.example = ex;
+            post('os-optics.ready', ready);
+            emit('os-optics:authenticated', {origin: origin});
+            pollSelection();
+          });
+        });
       })
       .catch(function () { /* no proof: the parent's challenge times out */ });
   }
@@ -98,6 +186,9 @@
     var detail = {node_id: str(d.node_id), branch: str(d.branch), case: str(d['case']), attempt: str(d.attempt),
                   auto: d.auto === true, context: str(d.context)};
     var L = window.__live;
+    // a selection of the project's own (a node, an attempt, a case or AUTO) ends an example on show; the focus context
+    // alone (branch, working directory) does not
+    if (exampleApi() && (detail.node_id || detail.attempt || detail['case'] || detail.auto)) exampleApi().back();
     if (L) {
       if (detail.auto && L.auto) L.auto();
       else if (detail.attempt && L.pin) L.pin(detail.attempt);
@@ -126,6 +217,21 @@
       document.documentElement.style.colorScheme = d.theme;
     }
     emit('os-optics:theme', {theme: d.theme});
+  }
+  // a bundled example (Live page only): {case?} names one, none is the Viewer's default
+  function onExample(d) {
+    var api = exampleApi(), name = d['case'];
+    if (!api) return;
+    if (name !== undefined && name !== null && (typeof name !== 'string' || !EXAMPLE_CASE.test(name))) return;
+    if (d.instance_id !== undefined && d.instance_id !== cfg.instance_id) return;
+    if (api.show(name || null)) emit('os-optics:example', {case: name || null});
+  }
+  // the host's layout for the Live page: the page's layout code hears the event (prefs.js keeps it as the host's)
+  function onLayout(d) {
+    if (capabilities().indexOf('layout') < 0 || LAYOUTS.indexOf(d.layout) < 0) return;
+    if (d.instance_id !== undefined && d.instance_id !== cfg.instance_id) return;
+    emit('os-optics:layout', {layout: d.layout});
+    document.documentElement.setAttribute('data-os-optics-layout', d.layout);
   }
   function onLocale(d) {
     if (d.locale !== 'en' && d.locale !== 'zh-CN') return;
@@ -160,6 +266,78 @@
     }
   });
 
+  // ------------------------------------------------------------------------------------------- downloads, to the host
+  // a download a page of this Viewer starts goes to the host, which saves it (the workbench's frame has no downloads)
+  var DOWNLOAD_TYPES = {png: 'image/png', csv: 'text/csv', json: 'application/json', txt: 'text/plain'};
+  var DOWNLOAD_MAX = 25 * 1024 * 1024, DOWNLOAD_NAME = /^[A-Za-z0-9._ ()-]{1,120}$/, B64 = /^[A-Za-z0-9+\/]*={0,2}$/;
+  // the file's own name made safe: its last path part, other characters as "_", at most 120 characters with its
+  // extension kept; null without an extension the host saves
+  function downloadName(name) {
+    var s = String(name == null ? '' : name).split(/[\\/]/).pop().replace(/[^A-Za-z0-9._ ()-]+/g, '_');
+    s = s.replace(/^[\s.]+/, '').replace(/\s+$/, '');
+    var m = /\.([A-Za-z0-9]{1,8})$/.exec(s), ext = m ? m[1].toLowerCase() : '';
+    if (!DOWNLOAD_TYPES[ext]) return null;
+    var stem = s.slice(0, s.length - ext.length - 1).replace(/[\s.]+$/, '') || 'download';
+    s = stem.slice(0, 120 - ext.length - 1) + '.' + ext;
+    return DOWNLOAD_NAME.test(s) ? s : null;
+  }
+  function bytesB64(bytes) {
+    var out = '', CH = 0x8000;
+    for (var i = 0; i < bytes.length; i += CH) out += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    return btoa(out);
+  }
+  function b64Size(b64) { return Math.floor(b64.length * 3 / 4) - (/==$/.test(b64) ? 2 : /=$/.test(b64) ? 1 : 0); }
+  // a data: URL as {type, b64}, or null when it is not one
+  function dataUrl(url) {
+    var m = /^data:([^,]*?),/i.exec(url);
+    if (!m) return null;
+    var meta = m[1].split(';'), type = (meta[0] || '').trim().toLowerCase(), body = url.slice(m[0].length);
+    var b64 = meta.slice(1).some(function (p) { return p.trim().toLowerCase() === 'base64'; });
+    if (b64) { body = body.replace(/\s+/g, ''); return B64.test(body) && body.length % 4 === 0 ? {type: type, b64: body} : null; }
+    try { return {type: type, b64: bytesB64(new TextEncoder().encode(decodeURIComponent(body)))}; } catch (e) { return null; }
+  }
+  // {filename, url (a data: or blob: URL of this origin) | blob, fallback?}: true when the host is sent it (it saves
+  // it), false when the page's own download should be tried (not embedded, not authenticated, a name or type the host
+  // does not take, a file over DOWNLOAD_MAX). A Blob is judged by its type and size at once; a blob: URL can only be
+  // read after the click, so a file it turns out the host does not take (or that is gone) calls `fallback` (the
+  // page's own download, engine-save.js) instead of being dropped
+  function download(req) {
+    if (!authed || !parentOrigin || !req || typeof req !== 'object') return false;
+    var name = downloadName(req.filename);
+    if (!name) return false;
+    var mime = DOWNLOAD_TYPES[name.split('.').pop().toLowerCase()];
+    var takes = function (type, size) {
+      return !(type && type.split(';')[0].trim().toLowerCase() !== mime && type !== 'application/octet-stream')
+        && size <= DOWNLOAD_MAX;
+    };
+    var send = function (type, b64) {
+      if (!takes(type, b64Size(b64))) return false;
+      post('os-optics.download', {filename: name, mime: mime, data: b64});
+      return true;
+    };
+    var url = typeof req.url === 'string' ? req.url : '';
+    if (/^data:/i.test(url)) {
+      var d = dataUrl(url);
+      return !!d && send(d.type, d.b64);
+    }
+    var fallback = typeof req.fallback === 'function' ? req.fallback : function () {};
+    var blob;
+    if (typeof Blob === 'function' && req.blob instanceof Blob) {
+      if (!takes(req.blob.type, req.blob.size)) return false;
+      blob = Promise.resolve(req.blob);
+    } else if (/^blob:/i.test(url) && url.indexOf('blob:' + location.origin + '/') === 0) {
+      blob = fetch(url).then(function (r) { return r.blob(); });
+    } else {
+      return false;
+    }
+    // read now (a blob: URL may be revoked right after the click), sent once read
+    blob.then(function (b) {
+      if (!b || !takes(b.type, b.size)) { fallback(); return; }
+      return b.arrayBuffer().then(function (buf) { if (!send(b.type, bytesB64(new Uint8Array(buf)))) fallback(); });
+    }).catch(function () { fallback(); });
+    return true;
+  }
+
   // ------------------------------------------------------------------------------------------- dispatch
   function handle(e) {
     if (e.source !== window.parent || !approved(e.origin)) return;
@@ -171,6 +349,8 @@
     else if (d.type === 'os-optics.insets') onInsets(d);
     else if (d.type === 'os-optics.theme') onTheme(d);
     else if (d.type === 'os-optics.locale') onLocale(d);
+    else if (d.type === 'os-optics.example.show') onExample(d);
+    else if (d.type === 'os-optics.layout') onLayout(d);
   }
   window.addEventListener('message', function (e) {
     if (cfg) handle(e);
@@ -218,6 +398,12 @@
   window.__osOpticsEmbed = {
     authenticated: function () { return authed; },
     parentOrigin: function () { return parentOrigin; },
-    instanceId: function () { return cfg ? cfg.instance_id : null; }
+    instanceId: function () { return cfg ? cfg.instance_id : null; },
+    // the parent-origin rule (embed.py's origin_allowed, the same rule): does the serialized origin match a pattern?
+    matches: function (origin, pattern) { return typeof origin === 'string' && typeof pattern === 'string' && matches(origin, pattern); },
+    // a download for the host to save (engine-save.js): {filename, url | blob} -> true when the host is sent it
+    download: download,
+    // the name the host is sent for a file name, or null (for tests and tools)
+    downloadName: downloadName
   };
 })();

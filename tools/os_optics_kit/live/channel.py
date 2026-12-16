@@ -61,7 +61,8 @@ def default_stream_id(project_path: str | Path) -> str:
 
 
 def channels_root() -> Path:
-    """The user's own folder of default channels: never a shared temporary folder another user could plant files in.
+    """The user's own folder of the channels of Projects outside a workspace: never a shared temporary folder another
+    user could plant files in.
 
     Windows: %LOCALAPPDATA%\\os-optics-kit\\live; elsewhere $XDG_CACHE_HOME/os-optics-kit/live (~/.cache by default)."""
     if os.name == "nt":
@@ -71,15 +72,21 @@ def channels_root() -> Path:
     return Path(base) / "os-optics-kit" / "live"
 
 
-#: A channel folder that replaces the per-folder default of ``live run``, ``live case`` and ``view --live`` (an
-#: orchestrator sets it once for all its workers; ``--channel`` still wins).
+#: A channel folder that replaces the default of ``live run``, ``live case`` and ``view --live`` (an orchestrator sets
+#: it once for all its workers; ``--channel`` still wins).
 CHANNEL_ENV = "OS_OPTICS_KIT_LIVE_CHANNEL"
+#: A workspace's own channel, inside its design-tree store: ``<workspace>/.os-optics/live``.
+WORKSPACE_CHANNEL_DIR = "live"
+#: The file that keeps a folder's cache channel (``folder_channel``) as that folder's channel once a workspace appears
+#: around it: written by this kit when ``live run`` or ``view --live`` uses the channel outside any workspace.
+FOLDER_MARK = "folder.json"
+FOLDER_SCHEMA = "os-optics-kit.live.folder-channel"
 
 
 def default_channel(project_path: str | Path) -> Path:
     """The channel a Project's runs use without ``--channel``: ``$OS_OPTICS_KIT_LIVE_CHANNEL`` when it is set, else
-    the channel shared by every Project of the Project's folder (``folder_channel``)."""
-    return env_channel() or folder_channel(project_path)
+    the channel of the Project's workspace (``project_channel``)."""
+    return env_channel() or project_channel(project_path)
 
 
 def env_channel() -> Path | None:
@@ -88,13 +95,102 @@ def env_channel() -> Path | None:
     return Path(configured).expanduser().resolve() if configured else None
 
 
+def store_workspace(path: str | Path) -> Path | None:
+    """The workspace the file ``path`` lies in: the nearest of its folder and that folder's ancestors holding a
+    design-tree store (``.os-optics/VERSION``, the rule of ``node`` and ``view --tree``), or None."""
+    return folder_workspace(Path(path).resolve().parent)
+
+
+def folder_workspace(folder: str | Path) -> Path | None:
+    """The nearest of ``folder`` and its ancestors holding a design-tree store, or None."""
+    from ..tree.store import STORE_DIR
+
+    start = Path(folder).resolve()
+    return next((each for each in (start, *start.parents) if (each / STORE_DIR / "VERSION").is_file()), None)
+
+
+def workspace_channel(workspace: str | Path) -> Path:
+    """The channel of a workspace: ``<workspace>/.os-optics/live``. Inside the workspace, so a run that may write
+    only there (an agent's sandboxed shell) can publish, and the workspace's Viewer reads the same folder."""
+    from ..tree.store import STORE_DIR
+
+    return Path(workspace) / STORE_DIR / WORKSPACE_CHANNEL_DIR
+
+
+def project_channel(project_path: str | Path) -> Path:
+    """The channel of a Project (or a run directory, which stands where its Project would) without the environment.
+
+    Outside a workspace, the one of its folder (``folder_channel``). In a workspace, the workspace's
+    (``workspace_channel``), unless this kit already used the folder's channel while the folder lay outside any
+    workspace (``FOLDER_MARK``): the first ``node commit`` creates the workspace around a folder whose Viewer and case
+    lineage follow that channel, so it stays the folder's channel and nothing is split between two channels."""
+    workspace = store_workspace(project_path)
+    folder = folder_channel(project_path)
+    if workspace is None or (folder / FOLDER_MARK).is_file():
+        return folder
+    return workspace_channel(workspace)
+
+
 def folder_channel(project_path: str | Path) -> Path:
-    """The channel shared by every Project of one folder, so ``live run`` and ``view --live`` meet without options."""
+    """The channel shared by every Project of one folder, in the user's cache (``channels_root``): the default for a
+    Project outside a workspace, and the one earlier kits used for every Project."""
     parent = str(Path(project_path).resolve().parent)
     if os.name == "nt":
         parent = parent.lower()  # one folder has one channel whatever the case of the path it was named by
     digest = hashlib.sha256(parent.encode("utf-8")).hexdigest()[:16]
     return channels_root() / digest
+
+
+def keep_folder_channel(channel: str | Path, project_path: str | Path) -> None:
+    """Mark ``channel`` as the channel of the Project's folder when it is that folder's cache channel
+    (``folder_channel``: the default outside a workspace), creating it if needed, so a workspace created around the
+    folder later does not move the folder's runs away from it (``project_channel``). Nothing for any other channel.
+    Raises OSError when the channel cannot be written."""
+    folder = folder_channel(project_path)
+    if Path(channel) != folder or (folder / FOLDER_MARK).is_file():
+        return
+    make_channel(folder)
+    atomic_write_json(folder / FOLDER_MARK, {"schema": FOLDER_SCHEMA, "schema_version": SCHEMA_VERSION,
+                                            "folder": Path(project_path).resolve().parent.as_posix()})
+
+
+def earlier_channel(project_path: str | Path) -> Path | None:
+    """The cache channel earlier kits used for a Project now given its workspace's channel (``folder_channel``, not
+    kept by this kit), when that folder exists: what they published there stays there, read with ``--channel``. None
+    otherwise."""
+    if store_workspace(project_path) is None:
+        return None
+    earlier = folder_channel(project_path)
+    return earlier if earlier.is_dir() and not (earlier / FOLDER_MARK).is_file() else None
+
+
+def make_channel(channel: str | Path) -> None:
+    """Create a channel folder that does not exist yet. On POSIX it is created owner-only (0700), so what it holds is
+    never more readable than its owner's own files; on Windows it inherits the folder it lies in (its workspace's
+    access, which an agent sandbox's write grant is part of: an explicit owner-only ACL would drop that grant)."""
+    channel = Path(channel)
+    if channel.is_dir():
+        return
+    channel.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if os.name == "nt":
+            channel.mkdir()
+        else:
+            channel.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+
+
+def run_dirs_lock_roots(run_dir: str | Path) -> list[Path]:
+    """The folders of the run-directory locks of ``live run`` for ``run_dir`` (one lock per folder whatever the
+    channel), each taken where it can be written: ``run-dirs`` beside the user's channels folder, and ``run-dirs`` in
+    the channel folder of the workspace ``run_dir`` lies in (writable wherever the run is). Two runs of one folder
+    always share one of them, also when a workspace was created around the folder between them."""
+    roots = [channels_root().parent / "run-dirs"]
+    workspace = folder_workspace(run_dir)
+    if workspace is not None:
+        roots.append(workspace_channel(workspace) / "run-dirs")
+    return roots
 
 
 def file_identity(path: str | Path) -> dict[str, Any] | None:

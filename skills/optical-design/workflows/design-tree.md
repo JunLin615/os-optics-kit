@@ -24,7 +24,10 @@ kind: workflow
 **Commit a milestone**, not every edit: the baseline, each accepted design change, each optimization or tolerance
 result, the delivered design. Order: write the Project, run it (`os-optics project run P.json --out-dir RUN`), write
 any figures or reports, then `node commit P.json --run RUN --artifact ROLE=FILE -m "what changed and why"`. The
-run must be current for the Project (`METRICS_STALE` otherwise).
+run must be current for the Project (`METRICS_STALE` otherwise). In `-m`, mark a threshold, ranking or shortlist you
+chose as `assumed`, apart from the user's requirements. A Project target you add only to steer a search (an
+optimize or sweep source) gets an id starting `assumed_` and stays out of the delivered Project, so it never
+reads later as a user target.
 
 **Cite** the returned `node_id` (12 hex characters are enough) next to every metric you quote, and in the final
 report.

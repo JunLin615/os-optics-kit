@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -251,6 +252,17 @@ class GroupTests(unittest.TestCase):
                        for node in ci_plan._top_level_nodes(self.repo, rel) if node not in deselected]
         self.assertEqual(sorted(placed), sorted(nodes))
         self.assertEqual(len(self.groups), len(ci_plan.TEST_GROUPS) + 1)
+
+    def test_every_browser_test_file_runs_in_the_browser_job(self):
+        """A *_browser.py test needs Chrome: an Engine test group would only skip it (and report green), so each one
+        is a browser test, and a pytest command of the browser job names each browser test."""
+        files = set(self.repo.test_files())
+        self.assertLessEqual({rel for rel in files if rel.endswith("_browser.py")}, set(ci_plan.BROWSER_TESTS))
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        commands = " ".join(re.findall(r"-m pytest ((?:\\\n|[^\n])*)", workflow))
+        for rel in sorted(ci_plan.BROWSER_TESTS & files):
+            with self.subTest(test=rel):
+                self.assertIn(rel, commands.split())
 
     def test_a_class_named_in_a_group_exists(self):
         for entry in (entry for group in ci_plan.TEST_GROUPS for entry in group if "::" in entry):

@@ -33,8 +33,9 @@ can fail on one problem. Record the result as a node and, separately, the method
 fixed. One success is anecdotal.
 
 **A skill** packages methods for reuse, with provenance: `team skill new NAME --scope task|project|user
---description TEXT --from ID...`. Start at task scope; `team skill promote NAME --to project`, then `--to user`
-once it has held up elsewhere. Edit a skill when new evidence or counterexamples arrive.
+--description TEXT --from ID...` (at least one method entry; criteria, assumptions and the user's requirements go
+along only as labelled context, never as a rule for another project: `METHOD_REQUIRED` otherwise). Start at task
+scope; `team skill promote NAME --to project`, then `--to user` once it has held up elsewhere. Edit a skill when new evidence or counterexamples arrive.
 
 **Use them critically.** Read a private skill's conditions and counterexamples before relying on it; a skill is a
 prior, not a rule.

@@ -1,5 +1,5 @@
-/* Live broadcast: the flows of light between the page's places (one 2D canvas, additive, CSS px at device pixel ratio
-   1). Immediate mode: the page declares every frame the links it wants (a bundle of fine bezier strands from one screen
+/* Live broadcast: the flows of light between the page's places (one 2D canvas, CSS px at device pixel ratio 1; drawn
+   additively on the dark stage and as ink with normal compositing on the light one: retheme). Immediate mode: the page declares every frame the links it wants (a bundle of fine bezier strands from one screen
    point to another) and the seat hubs they leave from; a link not declared fades out. On the links run streams of moving
    highlights: a steady trickle at the rate the page sets (Engine progress rate) plus bursts the page asks for (one per
    real record). Events add impulses (a command dispatched by a seat: a bolt from its hub to its target), flights (a
@@ -25,14 +25,26 @@
     var n = parseInt(String(c || '#a9c3d6').slice(1), 16);
     return [n >> 16 & 255, n >> 8 & 255, n & 255];
   }
-  function rgba(rgb, a) { return 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + clamp(a, 0, 1).toFixed(3) + ')'; }
-  // a hotter version of a colour (towards white), for cores
+  // the theme (retheme, from live-theme.js; live.css --cv-stage-*): how the canvas composes on the stage, the colour a
+  // core runs toward (white on the dark stage, the ink's deepest on paper), how strongly strokes and glows are drawn,
+  // and each colour as drawn (on paper: its ink, the hue kept, LiveTheme.ink255)
+  var TH = { blend: 'lighter', core: [255, 255, 255], alpha: 1, glow: 1, ink: null };
+  var inks = Object.create(null);
+  function ink(rgb) {
+    if (!TH.ink) return rgb;
+    var key = rgb[0] + ',' + rgb[1] + ',' + rgb[2];
+    return inks[key] || (inks[key] = TH.ink(rgb));
+  }
+  function rgba(rgb, a) { return 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + clamp(a * TH.alpha, 0, 1).toFixed(3) + ')'; }
+  function glowA(a) { return clamp(a * TH.glow, 0, 1); }
+  // a hotter version of a colour (towards the core: white on the dark stage), for cores
   function hot(rgb, w) {
-    return [Math.round(rgb[0] + (255 - rgb[0]) * w), Math.round(rgb[1] + (255 - rgb[1]) * w), Math.round(rgb[2] + (255 - rgb[2]) * w)];
+    var c = TH.core;
+    return [Math.round(rgb[0] + (c[0] - rgb[0]) * w), Math.round(rgb[1] + (c[1] - rgb[1]) * w), Math.round(rgb[2] + (c[2] - rgb[2]) * w)];
   }
   function easeOut(u, p) { return 1 - Math.pow(1 - u, p); }
 
-  // soft round glow sprites, one per colour (drawn scaled with drawImage: cheap on every canvas backend)
+  // soft round glow sprites, one per colour and theme (drawn scaled with drawImage: cheap on every canvas backend)
   var sprites = Object.create(null);
   function sprite(rgb) {
     var key = rgb.join(',');
@@ -70,12 +82,27 @@
     this.activity = 0;       // the work on air, 0..1 (the page sets it: Engine progress over all running streams)
     this.tints = [];         // colours of the seats at work (the page sets them): some motes take them
     this.bench = null;       // {a, b, r}: the featured bench on screen (a segment and a radius): the motes keep off it
-    this.field = null;       // {x0, x1, y1}: the dark space between the panels, above the deck (the page sets it)
+    this.field = null;       // {x0, x1, y1}: the open stage between the panels, above the deck (the page sets it)
+    this.quiet = false;      // true: nothing is drawn (the workspace layout without its diagnostics); what the flows
+                             // carry still arrives on time (a result's flight lands it, a dispatch's bolt starts its light)
     this.stats = { links: 0, comets: 0, flights: 0, impulses: 0, sparks: 0, motes: 0 };
     this.resize();
+    if (window.LiveTheme) this.retheme(window.LiveTheme.get());
     var self = this;
     window.addEventListener('resize', function () { self.resize(); });
   }
+
+  // the theme, in place: what is on the canvas now is drawn in it from the next frame
+  Flows.prototype.retheme = function (th) {
+    var light = !!th && th.stageBlend !== 'lighter';
+    TH.blend = th ? th.stageBlend : 'lighter';
+    TH.core = th ? th.stageCore : [255, 255, 255];
+    TH.alpha = th ? th.stageAlpha : 1;
+    TH.glow = light ? 0.55 : 1;
+    TH.ink = light && window.LiveTheme ? window.LiveTheme.ink255 : null;
+    inks = Object.create(null);
+    sprites = Object.create(null);
+  };
 
   Flows.prototype.resize = function () {
     this.W = window.innerWidth; this.H = window.innerHeight;
@@ -226,12 +253,14 @@
 
   // ------------------------------------------------------------------------------------------ frame
   Flows.prototype.draw = function (t, dt, gain) {
+    if (this.quiet) return this.carry(t);
+    this.cleared = false;
     var g = this.ctx;
     this.gain = gain === undefined ? 1 : gain;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, this.cv.width, this.cv.height);
-    g.globalCompositeOperation = 'lighter';
+    g.globalCompositeOperation = TH.blend;
     g.lineCap = 'round'; g.lineJoin = 'round';
     this.runFlights(t);
     this.drawMotes(t, dt);
@@ -259,6 +288,28 @@
     this.frame++;
     this.stats = { links: nLinks, comets: nParts, flights: this.flights.length, impulses: this.impulses.length,
       sparks: this.sparks.length, motes: this.motes.length };
+  };
+
+  // quiet: the canvas is cleared once and nothing is drawn; flights still land and bolts still arrive at the end of
+  // their travel (their onArrive fires as when drawn), the rest (links, highlights, flares, sparks) is dropped
+  Flows.prototype.carry = function (t) {
+    if (!this.cleared) {
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.clearRect(0, 0, this.cv.width, this.cv.height);
+      this.cleared = true;
+    }
+    this.runFlights(t);
+    this.impulses = this.impulses.filter(function (B) {
+      if (t - B.t0 < B.travel) return true;
+      if (!B.arrived) { B.arrived = true; if (B.opt.onArrive) B.opt.onArrive(); }
+      return false;
+    });
+    this.links = Object.create(null);
+    this.flares = [];
+    this.sparks = [];
+    this.frame++;
+    this.stats = { links: 0, comets: 0, flights: this.flights.length, impulses: this.impulses.length, sparks: 0,
+      motes: this.motes.length };
   };
 
   // flights declare their links (a flight may start another on arrival: it joins the list after this pass)
@@ -324,7 +375,7 @@
   };
 
   Flows.prototype.drawLink = function (L) {
-    var g = this.ctx, o = L.opt, n = o.n || 5, rgb = L.rgb, cp = L.cp, S = this.S;
+    var g = this.ctx, o = L.opt, n = o.n || 5, rgb = ink(L.rgb), cp = L.cp, S = this.S;
     var a = L.s * this.gain * (o.alpha || 0.16) * (1 + 0.8 * L.hot);
     if (a < 0.002) return;
     // the bundle's body: a wide faint stroke along its middle (the glow of many strands)
@@ -359,7 +410,7 @@
     // where the strands converge: a glow that warms with arriving light
     if (o.sink !== false) {
       var r = (10 + 26 * L.hot + (o.sinkR || 0)) * S;
-      g.globalAlpha = clamp(L.s * this.gain * (0.35 + 0.65 * L.hot), 0, 1);
+      g.globalAlpha = glowA(L.s * this.gain * (0.35 + 0.65 * L.hot));
       g.drawImage(sprite(rgb), L.p1.x - r, L.p1.y - r, 2 * r, 2 * r);
       g.globalAlpha = 1;
     }
@@ -367,7 +418,7 @@
 
   // the lance of a flight: a thick bright run of the middle strands behind its head, and the head itself
   Flows.prototype.drawLance = function (L, ld) {
-    var g = this.ctx, n = L.opt.n || 5, cp = L.cp, S = this.S, e = ld.e, rgb = ld.rgb;
+    var g = this.ctx, n = L.opt.n || 5, cp = L.cp, S = this.S, e = ld.e, rgb = ink(ld.rgb);
     var vis = Math.max(L.s, 0.5) * this.gain * (1 - 0.6 * this.k);
     var tail = Math.max(0, e - 0.42), N = 16;
     var mids = [Math.floor((n - 1) / 2)];
@@ -392,13 +443,13 @@
       g.stroke();
     }
     var r = 26 * S * ld.w;
-    g.globalAlpha = clamp(vis, 0, 1);
+    g.globalAlpha = glowA(vis);
     g.drawImage(sprite(rgb), hx - r, hy - r, 2 * r, 2 * r);
     g.drawImage(sprite(hot(rgb, 0.5)), hx - r * 0.4, hy - r * 0.4, r * 0.8, r * 0.8);
     g.globalAlpha = 1;
     // the lance sheds a few sparks
     if (Math.random() < 0.7) {
-      var sc = ld.cols ? ld.cols[Math.floor(Math.random() * ld.cols.length)] : rgb;
+      var sc = ld.cols ? ld.cols[Math.floor(Math.random() * ld.cols.length)] : ld.rgb;
       this.spark(hx, hy, (hx - tx) * 0.15 + (Math.random() - 0.5) * 90 * S, (hy - ty) * 0.15 + (Math.random() - 0.5) * 90 * S,
         sc, 0.35 + Math.random() * 0.4, 0.8);
     }
@@ -443,28 +494,28 @@
     }
     L.parts = keep;
     for (var oi = 0; oi < order.length; oi++) {
-      var G = groups[order[oi]], pts = G.pts, v = G.vis * (1 + 0.25 * L.hot), i;
+      var G = groups[order[oi]], pts = G.pts, v = G.vis * (1 + 0.25 * L.hot), i, prgb = ink(G.rgb);
       // soft body
-      g.strokeStyle = rgba(G.rgb, 0.16 * v);
+      g.strokeStyle = rgba(prgb, 0.16 * v);
       g.lineWidth = 4.2 * S;
       g.beginPath();
       for (i = 0; i < pts.length; i += 7) { g.moveTo(pts[i + 2], pts[i + 3]); g.lineTo(pts[i + 4], pts[i + 5]); }
       g.stroke();
       // the streak
-      g.strokeStyle = rgba(G.rgb, 0.7 * v);
+      g.strokeStyle = rgba(prgb, 0.7 * v);
       g.lineWidth = 1.25 * Math.max(0.8, S);
       g.beginPath();
       for (i = 0; i < pts.length; i += 7) { g.moveTo(pts[i], pts[i + 1]); g.lineTo(pts[i + 2], pts[i + 3]); g.lineTo(pts[i + 4], pts[i + 5]); }
       g.stroke();
       // a few heads carry a glow
       if (L.opt.pglow) {
-        var spr = sprite(G.rgb), gr2 = L.opt.pglow * S;
-        g.globalAlpha = clamp(0.8 * v, 0, 1);
+        var spr = sprite(prgb), gr2 = L.opt.pglow * S;
+        g.globalAlpha = glowA(0.8 * v);
         for (i = 0; i < pts.length; i += 21) g.drawImage(spr, pts[i + 4] - gr2, pts[i + 5] - gr2, 2 * gr2, 2 * gr2);
         g.globalAlpha = 1;
       }
       // hot heads
-      g.fillStyle = rgba(hot(G.rgb, 0.65), Math.min(1, 1.1 * v));
+      g.fillStyle = rgba(hot(prgb, 0.65), Math.min(1, 1.1 * v));
       g.beginPath();
       for (i = 0; i < pts.length; i += 7) {
         var r = 1.25 * pts[i + 6] * Math.max(0.8, S);
@@ -485,15 +536,15 @@
       H.lv = approach(H.lv, Math.max(0, H.want), 2.5, dt);
       H.ring = Math.max(0, H.ring - dt * 1.4);
       if (H.s < 0.01 && H.want < 0) { delete this.hubs[k]; continue; }
-      var x = H.p.x, y = H.p.y, a = H.s * this.gain, lv = H.lv;
+      var x = H.p.x, y = H.p.y, a = H.s * this.gain, lv = H.lv, hrgb = ink(H.rgb);
       H.spin += dt * (0.4 + 3.2 * lv);
       // the glow
       var r = (11 + 16 * lv + 22 * H.ring) * S;
-      g.globalAlpha = clamp(a * (0.45 + 0.55 * lv + 0.6 * H.ring), 0, 1);
-      g.drawImage(sprite(H.rgb), x - r, y - r, 2 * r, 2 * r);
+      g.globalAlpha = glowA(a * (0.45 + 0.55 * lv + 0.6 * H.ring));
+      g.drawImage(sprite(hrgb), x - r, y - r, 2 * r, 2 * r);
       g.globalAlpha = 1;
       // two arcs turning with the seat's work, a third ring for a fan-out
-      g.strokeStyle = rgba(H.rgb, a * (0.35 + 0.5 * lv));
+      g.strokeStyle = rgba(hrgb, a * (0.35 + 0.5 * lv));
       g.lineWidth = 1.2 * Math.max(0.8, S);
       var rr = 7.5 * S;
       g.beginPath();
@@ -507,12 +558,12 @@
       }
       g.stroke();
       // the core
-      g.fillStyle = rgba(hot(H.rgb, 0.5), a * (0.6 + 0.4 * lv));
+      g.fillStyle = rgba(hot(hrgb, 0.5), a * (0.6 + 0.4 * lv));
       g.beginPath(); g.arc(x, y, 2.2 * S, 0, Math.PI * 2); g.fill();
       // the dispatch shock
       if (H.ring > 0) {
         var u = 1 - H.ring;
-        g.strokeStyle = rgba(hot(H.rgb, 0.3), a * H.ring * 0.9);
+        g.strokeStyle = rgba(hot(hrgb, 0.3), a * H.ring * 0.9);
         g.lineWidth = 2 * S * H.ring + 0.6;
         g.beginPath(); g.arc(x, y, (8 + 60 * easeOut(u, 2.5)) * S, 0, Math.PI * 2); g.stroke();
       }
@@ -542,7 +593,7 @@
       }
       var cp = boltPts(B.a, B.b, B.inn || o.inn || [1, 0], B.side, B.cp);
       var u = clamp(tau / B.travel, 0, 1), e = easeOut(u, 1.7);
-      var rgb = B.rgb, core = o.edit ? [255, 226, 178] : hot(rgb, 0.7);
+      var rgb = ink(B.rgb), core = o.edit ? ink([255, 226, 178]) : hot(rgb, 0.7);
       // after the head passes the whole path glows and fades
       var after = tau > B.travel ? Math.exp(-(tau - B.travel) * 2.6) : 0;
       if (after > 0.02) {
@@ -577,19 +628,19 @@
           g.stroke();
         }
         var r = 52 * S;
-        g.globalAlpha = clamp(vk, 0, 1);
+        g.globalAlpha = glowA(vk);
         g.drawImage(sprite(rgb), hx - r, hy - r, 2 * r, 2 * r);
         g.drawImage(sprite(core), hx - r * 0.4, hy - r * 0.4, r * 0.8, r * 0.8);
         g.globalAlpha = 1;
         // the bolt sheds sparks and pushes the motes aside
         for (var s = 0; s < 2; s++) {
           var ang = Math.random() * Math.PI * 2, sv = (40 + Math.random() * 120) * S;
-          self.spark(hx, hy, Math.cos(ang) * sv, Math.sin(ang) * sv, Math.random() < 0.4 ? core : rgb, 0.3 + Math.random() * 0.5, 0.9);
+          self.spark(hx, hy, Math.cos(ang) * sv, Math.sin(ang) * sv, Math.random() < 0.4 && o.edit ? [255, 226, 178] : B.rgb, 0.3 + Math.random() * 0.5, 0.9);
         }
         self.push(hx, hy, 90 * S, 260 * S);
       } else if (!B.arrived) {
         B.arrived = true;
-        self.flare(B.b, o.edit ? [rgb, core] : rgb, o.edit ? 0.55 : 0.45);
+        self.flare(B.b, o.edit ? [B.rgb, [255, 226, 178]] : B.rgb, o.edit ? 0.55 : 0.45);
         if (o.onArrive) o.onArrive();
       }
       return true;
@@ -604,10 +655,10 @@
       if (u >= 1) return false;
       if (u < 0) return true;
       var p = F.power, a = (1 - u) * vk;
-      var c0 = F.cols[0];
+      var c0 = ink(F.cols[0]);
       // the core
       var r = (20 + 70 * p) * S * (0.6 + 0.8 * easeOut(clamp(u * 3, 0, 1), 2));
-      g.globalAlpha = clamp(a * a * 1.2, 0, 1);
+      g.globalAlpha = glowA(a * a * 1.2);
       g.drawImage(sprite(c0), F.x - r, F.y - r, 2 * r, 2 * r);
       g.drawImage(sprite(hot(c0, 0.6)), F.x - r * 0.3, F.y - r * 0.3, r * 0.6, r * 0.6);
       g.globalAlpha = 1;
@@ -615,7 +666,7 @@
       for (var i = 0; i < F.cols.length; i++) {
         var ui = clamp(u * 1.5 - i * 0.08, 0, 1);
         if (ui <= 0 || ui >= 1) continue;
-        g.strokeStyle = rgba(F.cols[i], (1 - ui) * 0.8 * vk);
+        g.strokeStyle = rgba(ink(F.cols[i]), (1 - ui) * 0.8 * vk);
         g.lineWidth = (2.6 * (1 - ui) + 0.6) * S;
         g.beginPath(); g.arc(F.x, F.y, (10 + 110 * p) * S * easeOut(ui, 3), 0, Math.PI * 2); g.stroke();
       }
@@ -651,7 +702,7 @@
     g.lineWidth = 1.3 * Math.max(0.8, S);
     for (var i = 0; i < order.length; i++) {
       var G = groups[order[i]], pts = G.pts;
-      g.strokeStyle = rgba(hot(G.rgb, 0.35), G.a * vk);
+      g.strokeStyle = rgba(hot(ink(G.rgb), 0.35), G.a * vk);
       g.beginPath();
       for (var j = 0; j < pts.length; j += 4) { g.moveTo(pts[j], pts[j + 1]); g.lineTo(pts[j + 2] + 0.5, pts[j + 3] + 0.5); }
       g.stroke();
@@ -673,7 +724,7 @@
       m.vx += dx * k; m.vy += dy * k;
     }
   };
-  // long faint filaments across the dark space, slowly undulating, a highlight now and then running along them
+  // long faint filaments across the open stage, slowly undulating, a highlight now and then running along them
   Flows.prototype.drawFilaments = function (t, x0, x1, vis) {
     var g = this.ctx, H = this.H, S = this.S, act = this.activity, tints = this.tints, n = 5;
     var span = x1 - x0, bench = this.bench;
@@ -690,7 +741,7 @@
       var ph = i * 1.93, w = Math.sin(t * 0.05 + ph);
       var y0 = H * (0.18 + 0.66 * ((i * 0.37) % 1)), y1 = H * (0.15 + 0.7 * ((i * 0.61 + 0.3) % 1));
       var c1 = H * (0.5 + 0.45 * Math.sin(t * 0.07 + ph * 1.3)), c2 = H * (0.5 + 0.45 * Math.cos(t * 0.06 + ph * 0.7));
-      var rgb = tints.length && i % 2 ? tints[i % tints.length] : NEUTRAL;
+      var rgb = ink(tints.length && i % 2 ? tints[i % tints.length] : NEUTRAL);
       var a = (0.06 + 0.06 * act) * vis * (0.6 + 0.4 * w);
       C[0] = x0 - 30; C[1] = y0; C[2] = x0 + span * 0.35; C[3] = c1; C[4] = x0 + span * 0.65; C[5] = c2; C[6] = x1 + 30; C[7] = y1;
       if (by) {
@@ -731,7 +782,7 @@
     var groups = Object.create(null), order = [];
     var bx = 0, by = 0, bdx = 0, bdy = 0, bl2 = 1, br = 0;
     if (bench) { bx = bench.a.x; by = bench.a.y; bdx = bench.b.x - bx; bdy = bench.b.y - by; bl2 = bdx * bdx + bdy * bdy || 1; br = bench.r; }
-    // the dark space between the panels (where the field is at full strength; it thins out over the panels)
+    // the open stage between the panels (where the field is at full strength; it thins out over the panels)
     var x0 = field ? field.x0 : W * 0.15, x1 = field ? field.x1 : W * 0.85, ramp = 60 * S;
     var y1 = field && field.y1 ? field.y1 : H;
     var len = 0.1 + 0.16 * act, glints = [];
@@ -773,14 +824,14 @@
     }
     var gs = 7 * S;
     for (var q = 0; q < glints.length; q += 4) {
-      g.globalAlpha = clamp(glints[q + 2] * vis * 0.8, 0, 1);
-      g.drawImage(sprite(glints[q + 3]), glints[q] - gs, glints[q + 1] - gs, 2 * gs, 2 * gs);
+      g.globalAlpha = glowA(glints[q + 2] * vis * 0.8);
+      g.drawImage(sprite(ink(glints[q + 3])), glints[q] - gs, glints[q + 1] - gs, 2 * gs, 2 * gs);
     }
     g.globalAlpha = 1;
     g.lineWidth = Math.max(0.9, S);
     for (var o = 0; o < order.length; o++) {
       var Gr = groups[order[o]], pts = Gr.pts;
-      g.strokeStyle = rgba(Gr.rgb, Gr.a * vis);
+      g.strokeStyle = rgba(ink(Gr.rgb), Gr.a * vis);
       g.beginPath();
       for (var j = 0; j < pts.length; j += 4) { g.moveTo(pts[j], pts[j + 1]); g.lineTo(pts[j + 2] + 0.4, pts[j + 3] + 0.4); }
       g.stroke();

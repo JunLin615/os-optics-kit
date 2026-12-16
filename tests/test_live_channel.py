@@ -25,6 +25,7 @@ from unittest import mock
 
 from os_optics_kit import live_tool
 from os_optics_kit.live import capture, registry
+from os_optics_kit.live import channel as live_channel
 from os_optics_kit.live.channel import (
     CHANNEL_ENV,
     END_SCHEMA,
@@ -171,6 +172,71 @@ class NamesTests(unittest.TestCase):
                 self.assertEqual(default_channel(usual), tmp / "shared")
                 self.assertEqual(default_channel(tmp / "elsewhere" / "p.json"), tmp / "shared")
                 self.assertEqual(folder_channel(usual).parent, channels_root())
+
+    def test_a_project_in_a_workspace_uses_the_workspace_channel(self):
+        """A Project anywhere in a workspace (a design tree's ``.os-optics/VERSION`` in its folder or above) and that
+        workspace's Viewer meet in ``<workspace>/.os-optics/live``: a folder a run confined to its workspace (an agent's
+        sandboxed shell) can write. Outside a workspace the user's cache keeps one channel per folder."""
+        from os_optics_kit.tree import store as tree_store
+
+        with TempDir() as tmp, mock.patch.dict(os.environ, {CHANNEL_ENV: "", "XDG_CACHE_HOME": str(tmp / "cache"),
+                                                            "LOCALAPPDATA": str(tmp / "cache")}):
+            workspace = tmp / "ws"
+            tree_store.open_store(workspace, create=True)
+            channel = workspace.resolve() / ".os-optics" / "live"
+            for inside in (workspace / "a.json", workspace / "designs" / "x" / "p.json",
+                           workspace / "results" / "r1"):  # a run directory stands where its Project would
+                self.assertEqual(default_channel(inside), channel, inside)
+                self.assertEqual(live_channel.store_workspace(inside), workspace.resolve())
+            self.assertEqual(live_channel.workspace_channel(workspace), workspace / ".os-optics" / "live")
+            self.assertEqual(live_channel.run_dirs_lock_roots(workspace / "results" / "r1"),
+                             [channels_root().parent / "run-dirs", channel / "run-dirs"])
+            outside = tmp / "elsewhere" / "p.json"
+            self.assertEqual(default_channel(outside), folder_channel(outside))
+            self.assertEqual(default_channel(outside).parent, channels_root())
+            self.assertEqual(live_channel.run_dirs_lock_roots(tmp / "elsewhere" / "r"),
+                             [channels_root().parent / "run-dirs"])
+            # The nearest workspace wins (a workspace inside another).
+            inner = workspace / "sub"
+            tree_store.open_store(inner, create=True)
+            self.assertEqual(default_channel(inner / "p.json"), inner.resolve() / ".os-optics" / "live")
+            # The environment still names one channel for every Project, in a workspace or not.
+            with mock.patch.dict(os.environ, {CHANNEL_ENV: str(tmp / "shared")}):
+                self.assertEqual(default_channel(workspace / "a.json"), (tmp / "shared").resolve())
+            # What an earlier kit published for the folder stays in the cache and is named, never moved.
+            self.assertIsNone(live_channel.earlier_channel(workspace / "a.json"))
+            folder_channel(workspace / "a.json").mkdir(parents=True)
+            self.assertEqual(live_channel.earlier_channel(workspace / "a.json"), folder_channel(workspace / "a.json"))
+            self.assertIsNone(live_channel.earlier_channel(outside))
+
+    def test_a_folder_keeps_the_cache_channel_it_used_before_a_workspace_was_created_around_it(self):
+        """``view P --live`` and ``live run`` in a folder without a design tree use its cache channel; the first ``node
+        commit`` then creates the workspace around the folder. The folder keeps that channel, so the Viewer started
+        before still receives the later runs and a case's versions and attempts go on in one channel. Other folders
+        of the workspace, and a folder whose cache channel only an earlier kit used, get the workspace's channel."""
+        from os_optics_kit.tree import store as tree_store
+
+        with TempDir() as tmp, mock.patch.dict(os.environ, {CHANNEL_ENV: "", "XDG_CACHE_HOME": str(tmp / "cache"),
+                                                            "LOCALAPPDATA": str(tmp / "cache")}):
+            project = tmp / "bench" / "p.json"
+            cache = folder_channel(project)
+            self.assertEqual(default_channel(project), cache)
+            live_channel.keep_folder_channel(tmp / "shared", project)  # not the folder's channel: nothing to keep
+            self.assertFalse((tmp / "shared").exists())
+            live_channel.keep_folder_channel(cache, project)  # what view --live and live run do with it
+            self.assertEqual(_read(cache / live_channel.FOLDER_MARK)["folder"], project.parent.resolve().as_posix())
+            if os.name != "nt":
+                self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
+            tree_store.open_store(tmp / "bench", create=True)  # the first node commit
+            workspace_channel = (tmp / "bench").resolve() / ".os-optics" / "live"
+            self.assertEqual(default_channel(project), cache)
+            self.assertEqual(default_channel(tmp / "bench" / "sub" / "q.json"), workspace_channel)
+            self.assertIsNone(live_channel.earlier_channel(project))  # it is the channel, not an earlier one
+            older = tmp / "older" / "p.json"
+            folder_channel(older).mkdir(parents=True)  # an earlier kit's channel: never marked
+            tree_store.open_store(older.parent, create=True)
+            self.assertEqual(default_channel(older), older.parent.resolve() / ".os-optics" / "live")
+            self.assertEqual(live_channel.earlier_channel(older), folder_channel(older))
 
 
 class WriterReaderTests(unittest.TestCase):
@@ -326,6 +392,47 @@ class ChangesTests(unittest.TestCase):
 class LiveRunTests(unittest.TestCase):
     def _env(self, tmp: Path, mode: str) -> dict:
         return fake_env(tmp, mode)
+
+    def test_a_run_confined_to_its_workspace_publishes_without_options(self):
+        """The failure an agent met (os-optics-kit live run through the DSH shell tool's workspace-write sandbox):
+        nothing but the workspace may be written, here the user's cache folder is a file. The run publishes to the
+        workspace's channel, its run-directory lock included, and ``live case`` finds it from the Project."""
+        from os_optics_kit.tree import store as tree_store
+
+        with TempDir() as tmp:
+            workspace = tmp / "ws"
+            tree_store.open_store(workspace, create=True)
+            project = _project(workspace / "designs")
+            blocker = tmp / "cache-not-writable"
+            blocker.write_text("x", encoding="utf-8")
+            env = {**self._env(tmp, "ok"), "XDG_CACHE_HOME": str(blocker), "LOCALAPPDATA": str(blocker)}
+            with mock.patch("os_optics_kit.live.capture.require_engine"):
+                code, out, _err, lines = _live_run([str(project), "--out-dir", str(workspace / "results" / "r1"),
+                                                    "--case", "bench"], env)
+            self.assertEqual((code, json.loads(out)["status"]), (1, "FAIL"))
+            self.assertEqual(_warnings(lines), {"W": {"code": "W"}})  # the stand-in's own warning only
+            channel = workspace.resolve() / ".os-optics" / "live"
+            self.assertEqual(next(x["live"] for x in lines if "live" in x)["channel"], channel.as_posix())
+            self.assertEqual(_read(channel / "designs" / "bench" / "attempts" / "end-1.json")["input_binding"],
+                             "exact")
+            self.assertEqual(len(list((channel / "run-dirs").glob("*.lock"))), 1)
+            if os.name != "nt":
+                self.assertEqual(channel.stat().st_mode & 0o777, 0o700)  # never more readable than its owner's
+            out_buf = io.StringIO()
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdout", out_buf):
+                self.assertEqual(live_tool.main(["case", "list", "--project", str(project)]), 0)
+            listing = json.loads(out_buf.getvalue())
+            self.assertEqual((listing["channel"], [c["case_key"] for c in listing["cases"]]),
+                             (channel.as_posix(), ["bench"]))
+            self.assertNotIn("earlier_channel", listing)
+            # The cache channel an earlier kit used for this folder is named, so what it published can be read.
+            cache = tmp / "cache"
+            with mock.patch.dict(os.environ, {**env, "XDG_CACHE_HOME": str(cache), "LOCALAPPDATA": str(cache)}):
+                folder_channel(project).mkdir(parents=True)
+                out_buf = io.StringIO()
+                with mock.patch("sys.stdout", out_buf):
+                    self.assertEqual(live_tool.main(["case", "list", "--project", str(project)]), 0)
+                self.assertEqual(json.loads(out_buf.getvalue())["earlier_channel"], folder_channel(project).as_posix())
 
     def test_refused_input_exits_4_before_anything_runs(self):
         with TempDir() as tmp:
@@ -913,7 +1020,7 @@ class RunDirLockTests(unittest.TestCase):
         with TempDir() as tmp, mock.patch.dict(os.environ, fake_env(tmp, "ok")):
             first = capture._run_dir_lock(tmp / "a")
             try:
-                self.assertIsNotNone(first)
+                self.assertTrue(first)
                 second = capture._run_dir_lock(tmp / "b")  # another folder: its own lock
                 capture._release(second)
                 with self.assertRaises(capture.LiveRunError) as caught:
@@ -923,6 +1030,39 @@ class RunDirLockTests(unittest.TestCase):
             finally:
                 capture._release(first)
             capture._release(capture._run_dir_lock(tmp / "a"))  # released: free again
+
+    def test_the_lock_holds_across_a_workspace_created_between_two_runs(self):
+        """A run that began before the first ``node commit`` created a workspace around its folder still makes a later
+        run of the same directory RUN_DIR_BUSY, and a run that may write only its workspace (the cache unwritable, as
+        in an agent's sandboxed shell) still meets a run that may write both."""
+        from os_optics_kit.tree import store as tree_store
+
+        with TempDir() as tmp, mock.patch.dict(os.environ, fake_env(tmp, "ok")):
+            run_dir = (tmp / "bench" / "r0").resolve()
+            first = capture._run_dir_lock(run_dir)
+            try:
+                self.assertTrue(first)
+                tree_store.open_store(tmp / "bench", create=True)
+                with self.assertRaises(capture.LiveRunError) as caught:
+                    capture._run_dir_lock(run_dir)
+                self.assertEqual(caught.exception.code, "RUN_DIR_BUSY")
+            finally:
+                capture._release(first)
+            blocker = tmp / "cache-not-writable"
+            blocker.write_text("x", encoding="utf-8")
+            second = capture._run_dir_lock(run_dir)
+            try:
+                self.assertEqual(len(second), 2)  # the cache's and the workspace's
+                with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(blocker), "LOCALAPPDATA": str(blocker)}):
+                    with self.assertRaises(capture.LiveRunError) as caught:
+                        capture._run_dir_lock(run_dir)
+                    self.assertEqual(caught.exception.code, "RUN_DIR_BUSY")
+            finally:
+                capture._release(second)
+            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(blocker), "LOCALAPPDATA": str(blocker)}):
+                confined = capture._run_dir_lock(run_dir)
+                self.assertEqual(len(confined), 1)  # the workspace's only
+                capture._release(confined)
 
 
 class SpotDiagramTests(unittest.TestCase):

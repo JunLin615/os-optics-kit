@@ -4,7 +4,7 @@
    design tree's branches and nodes as a role=tree (roots first, children by commit order) with branch and HEAD
    badges, each node's metrics score and message; selecting a node (click, Enter or Space) pins it and shows its
    render source and run status, with a link that opens the same node in the classic inspection page
-   (/audit?node=<id>). Selection is read-only: it changes only this page (never a branch ref or HEAD) and stays on its
+   (/audit?node=<id>): inside this page when it is embedded (live-inspect.js), in a new tab standalone. Selection is read-only: it changes only this page (never a branch ref or HEAD) and stays on its
    node as new commits arrive.
 
    Updates come on the page's one SSE stream (/api/events, event "tree", passed in by live.js through
@@ -42,6 +42,14 @@
     });
   }
   function short(id) { return String(id || '').slice(0, 12); }
+  // an Inspect link (live-inspect.js): embedded, it opens the audit page inside this page (no new window); standalone,
+  // in a new tab as before
+  function inspectLink(a, url) {
+    if (window.OSOpticsInspect) { window.OSOpticsInspect.link(a, url); return; }
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+  }
   function cssq(s) { return String(s).replace(/["\\]/g, '\\$&'); }
 
   // ------------------------------------------------------------------------------------------------ data
@@ -238,9 +246,7 @@
         if (sc.text) line.appendChild(el('span', 'vt-score ' + sc.cls, sc.text));
         if (n.message) { var nt = el('span', 'vt-note', n.message); nt.title = n.message; line.appendChild(nt); }
         var a = el('a', 'vt-audit', '↗');
-        a.href = '/audit?node=' + encodeURIComponent(r.id);
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
+        inspectLink(a, '/audit?node=' + encodeURIComponent(r.id));
         a.tabIndex = -1;
         a.title = LT('Inspect node {id}', { id: short(r.id) });
         a.setAttribute('aria-label', LT('Inspect node {id}', { id: short(r.id) }));
@@ -285,16 +291,12 @@
     detailEl.appendChild(info);
     var acts = el('div', 'dt-d-acts');
     var a = el('a', 'dt-open', LT('Inspect') + ' ↗');
-    a.href = '/audit?node=' + encodeURIComponent(id);
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
+    inspectLink(a, '/audit?node=' + encodeURIComponent(id));
     acts.appendChild(a);
     ((d && d.run_status && d.run_status.attempts) || []).forEach(function (x) {
       if (!x.attempt_key) return;
       var l = el('a', 'vt-audit', x.attempt_key + ' ↗');
-      l.href = '/audit?stream=' + encodeURIComponent(x.attempt_key);
-      l.target = '_blank';
-      l.rel = 'noopener noreferrer';
+      inspectLink(l, '/audit?stream=' + encodeURIComponent(x.attempt_key));
       l.title = LT('Audit attempt {key} ({status})', { key: x.attempt_key, status: LT.word(x.status || '') });
       acts.appendChild(l);
     });
@@ -347,6 +349,9 @@
     });
     document.addEventListener('pointerdown', function (e) {
       if (!T.opened || root.contains(e.target) || (btn && btn.contains(e.target))) return;
+      // the workspace layout docks the tree as a column beside the stage (live-workspace.css): it covers nothing, so a
+      // press elsewhere (orbiting the stage, a tab, a fold) leaves it open; TREE and Escape (in the tree) close it
+      if (document.documentElement.getAttribute('data-os-optics-layout') === 'workspace') return;
       close(false);
     }, true);
   }

@@ -8,8 +8,8 @@ found, which pages may frame it, and how the workbench verifies that the framed 
 before it reveals the frame or sends it workspace data.
 
 ```bash
-# as the launcher runs it: the Desktop workbench (dsh-app:, the default parent origin)
-os-optics-kit view project.json --live --embed --ensure
+# as the launcher runs it: the Desktop workbench (dsh-app://app, also the default parent origin)
+os-optics-kit view project.json --live --embed --ensure --parent-origin dsh-app://app
 # a Web workbench names its exact origin
 os-optics-kit view project.json --live --embed --ensure --parent-origin http://127.0.0.1:5173
 ```
@@ -42,15 +42,35 @@ name, including `localhost`, gets `403 FORBIDDEN_HOST`.
 Every response of an embedded viewer omits `X-Frame-Options` and sends
 `Content-Security-Policy: ... frame-ancestors 'self' <parent origins>`. The parent origins belong to this viewer
 instance and are configured independently of its listener address, with `--parent-origin ORIGIN` (repeatable; it
-replaces the default). The default is only `dsh-app:`, the Desktop workbench's scheme. No `http(s)` parent is ever
+replaces the default). The default is only `dsh-app://app`, the origin DSH Desktop serves its workbench from. No
+`http(s)` parent is ever
 implied: a Web workbench passes its own origin explicitly, normally the exact `http://127.0.0.1:<port>` or
 `http://localhost:<port>` it is served from, since every page on an approved origin can frame the viewer and, once it
 has proved itself, receive its selection messages. Ports are compared in canonical decimal, as a browser serializes
 an origin: `http://127.0.0.1:05173` is stored as `http://127.0.0.1:5173`, and a scheme's default port is dropped.
 
-An origin is `http://HOST[:PORT|:*]` or `https://...` with a DNS name or an IPv4 literal, or the scheme `dsh-app:`
-(the only scheme-only source accepted; `chrome-extension:`, `moz-extension:`, `ws:`, `file:` and every other scheme
-are refused, since a scheme source admits every page of that scheme). A `:*` port (for example
+An origin is one of:
+
+- `http://HOST[:PORT|:*]` or `https://...` with a DNS name or an IPv4 literal;
+- the exact desktop origin `dsh-app://HOST`: the `dsh-app` scheme and one DNS label as the host, with no port, path,
+  user or wildcard. It is lowercased, as browsers serialize it, so `DSH-APP://APP` is stored as `dsh-app://app`. It
+  admits that one origin only. For a viewer started with `--parent-origin dsh-app://app`, these are all refused:
+  - the update windows' `dsh-app://shell` and any other host (`dsh-app://main`, `dsh-app://appx`,
+    `dsh-app://app.evil`);
+  - `dsh-app://app:1234`, `dsh-app://app/path`, `dsh-app://user@app` and `dsh-app://*`;
+  - `dsh-other://app` and `dsh-app-evil://app`;
+  - `http://app`, an opaque `null` and `file://`;
+- the scheme source `dsh-app:`, which admits every `dsh-app://<host>`. It is still accepted when given explicitly, for
+  launchers that predate the exact form. It is the only scheme-only source accepted: `chrome-extension:`,
+  `moz-extension:`, `ws:`, `file:` and every other scheme are refused, since a scheme source admits every page of
+  that scheme.
+
+The OS Optics launcher passes the exact `dsh-app://app`. Why the default is the exact origin too: the default serves a
+start without `--parent-origin`, and the only workbench that frames an embedded viewer from `dsh-app` is the one DSH
+Desktop serves from `dsh-app://app`. Other `dsh-app` hosts (`shell` for update windows) are not the workbench and must
+not frame it. A launcher that still passes `dsh-app:` keeps working, because it names the value explicitly.
+
+A `:*` port (for example
 `http://127.0.0.1:*`) is accepted when given explicitly but is much broader: it admits **any page served on that
 loopback host at any port, including a server run by another operating-system user on the same machine**, which can
 then frame the viewer and receive its selection messages once it has proved itself. Prefer the exact port; when a
@@ -60,11 +80,16 @@ stderr. Chromium rejects the source expression `http://[::1]:*` in
 serve it from `127.0.0.1` or `localhost`.
 
 **DSH Desktop requirement.** Chromium and Electron serialize the origin of a page on an unregistered custom scheme
-as the opaque `"null"`, which the viewer treats as unauthenticated and `frame-ancestors dsh-app:` does not match.
-DSH Desktop must register `dsh-app` as a standard, secure scheme (in Electron,
+as the opaque `"null"`. The viewer treats that origin as unauthenticated, and `frame-ancestors dsh-app://app` does
+not match it. DSH Desktop must register `dsh-app` as a standard, secure scheme (in Electron,
 `protocol.registerSchemesAsPrivileged([{scheme: "dsh-app", privileges: {standard: true, secure: true}}])`), so its
-pages have the origin `dsh-app://<host>`. The automated browser tests cover `http` parents and the refusal of an
-opaque parent; the `dsh-app:` origin itself must be checked in the Desktop runtime.
+pages have the origin `dsh-app://<host>`. The automated browser tests cover:
+
+- `http` parents;
+- the refusal of an opaque parent;
+- the agreement between the bridge's origin rule and the server's.
+
+Whether Electron accepts `frame-ancestors dsh-app://app` must be checked in the Desktop runtime itself.
 
 An ordinary viewer keeps `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'`.
 
@@ -154,12 +179,15 @@ window with `postMessage`; every message has `type` and `v: 1`.
 | --- | --- | --- |
 | workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id` |
 | viewer to workbench | `os-optics.auth.proof` | `nonce`, `instance_id`, `proof` |
-| viewer to workbench | `os-optics.ready` | `instance_id`, `page` (after the proof) |
+| viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any, `layout` and `example` (Live page) (after the proof) |
 | workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context` |
 | workbench to viewer | `os-optics.insets` | `top`, `right`, `bottom`, `left` in CSS pixels |
 | workbench to viewer | `os-optics.theme` | `theme`: `"light"` or `"dark"` |
 | workbench to viewer | `os-optics.locale` | `locale`: `"en"` or `"zh-CN"` |
+| workbench to viewer | `os-optics.example.show` | optional `case` (Live page, `capabilities: ["examples"]`) |
+| workbench to viewer | `os-optics.layout` | `layout`: `"workspace"` or `"presentation"` (Live page, `capabilities: ["layout"]`) |
 | viewer to workbench | `os-optics.selection` | `instance_id`, `page` and the current selection |
+| viewer to workbench | `os-optics.download` | `instance_id`, `filename`, `mime`, `data` (`capabilities: ["download"]`) |
 
 `proof` is the HMAC-SHA-256, keyed with the decoded secret, of the UTF-8 bytes of the compact JSON array
 `["os-optics.viewer-auth.v1", nonce, instance_id, viewer_origin]` (`viewer_origin` is the descriptor's `origin`),
@@ -197,18 +225,89 @@ is passed to the page as the DOM event `os-optics:select`; `insets` set the CSS 
 workbench setting or the system value behind it changes, and after a reconnect. Map any Chinese locale to `"zh-CN"`
 and everything else to `"en"`; the viewer ignores any other value. The viewer applies host values without storing
 them, hides its own theme and language controls once the first host value arrives (`data-host-prefs="1"` on the root
-element), never stores a choice while framed, and follows the system
-until the first message arrives. Standalone, the viewer keeps its own choices in `localStorage`
-(`os-optics.viewer.theme`: `system`, `light` or `dark`; `os-optics.viewer.locale`: `system`, `en` or `zh-CN`),
-applied before first paint by `/assets/prefs.js`; a `?lang=en|zh` query wins over the stored language until the
-user picks one on the page. Both pages have System, Light and Dark appearances: standalone, the classic page's
-Appearance control and the Live page's compact control beside its language button set the same stored choice, so
+element), never stores a choice while framed, and follows the system if no host theme arrives within 1.5 s.
+Standalone, the viewer keeps its own choices in `localStorage` (`os-optics.viewer.theme`: `system`, `light` or
+`dark`; `os-optics.viewer.locale`: `system`, `en` or `zh-CN`), applied before first paint by `/assets/prefs.js`; a
+`?lang=en|zh` query wins over the stored language until the user picks one on the page. Both pages have System,
+Light and Dark appearances: standalone, the classic page's Appearance control and the Live page's compact control
+beside its language button set the same stored choice, so
 it holds after a reload and from one page to the other. In a window 900 px wide or less the Live page replaces its
 theme control and its language button with a gear button (Settings) that opens a small menu of both (System, Light,
-Dark; English, 简体中文), which sets the same stored choices in place; embedded, neither form is shown. The Live page keeps its 3D stage dark in both themes (its light is drawn additively) and turns its tab
-bar, seats, results, deck, popovers and controls light; it switches language and theme in place (the camera, the case on air and open panels stay). Both honour
+Dark; English, 简体中文), which sets the same stored choices in place; embedded, neither form is shown. Each theme
+covers the whole Live page, its 3D stage included. Light draws the stage as ink on paper: a light backdrop and floor,
+the bench in grey, and the light in normal blending, each wavelength's colour keeping its hue (near-infrared and
+ultraviolet keep their false colours) and darkened only as far as it takes to stand at 3:1 against the paper; the
+strands between seats and bench, the tab bar, seats, results, deck, popovers and controls follow. Dark is the
+broadcast look: light added on a dark stage, with the bench and every wavelength lifted to the same 3:1. Traced rays
+stay stronger than the schematic light drawn before a result. Every ray is drawn on its traced path in both themes;
+where beams of several wavelengths travel together (an achromat's F, d and C), each is drawn over the next with a
+narrower stroke (the longest wavelength widest), so every colour shows as a rim around the next and all of them end
+at their spots: only the stroke's width tells them apart, never a moved path. Both pages switch language and theme in place (the
+camera, the bench, the case on air, the selection, a running attempt and open panels stay; the stage changes its
+colours without rebuilding its scene). Embedded, both pages stay hidden until the host's first theme arrives (at
+most 1.5 s; the workbench's background shows through), so a host set to another theme than the system's does not
+flash the other one. The classic (audit) page passes its theme on to the engine's Optical Simulation View in place:
+from the first paint, on every change, and when opened through the Live page's `A` key or the design tree's Inspect
+↗. The view's toolbar, legend, labels and footer always follow. Its 3D scene follows with an engine that themes its
+scene. With os-optics 0.17 and earlier, the scene keeps its dark backdrop in both themes; a later engine release
+brings the themed scene without a Kit change. The camera, the selection and the scene stay on a switch, and the
+engine's Save PNG never follows the theme. Both pages honour
 `prefers-reduced-motion` (the Live camera then starts fixed wide unless `?camera=` says otherwise). The DOM events
 `os-optics:theme` and `os-optics:locale` report each applied host value to page parts.
+
+**Bundled example.** The Live page lists `capabilities: ["examples"]` in its `ready`; the audit page omits the member. A
+workbench that sees it may send `os-optics.example.show`, with an optional `case` naming a bundled case (without it, the
+viewer's default example). The Live page's `ready` names that default as `example`: `{"name", "title", "title_zh"}`, the
+entry of `/api/examples` named by its `default` (omitted when the Viewer has no example), so the workbench can describe
+the very example it offers instead of promising one of its own. The page reads the list for it (a short read that never
+computes an example) before it sends `ready`. The page then shows that case on its stage, read-only and labelled as an
+example in the page's language, with its traced light and its target results, in either theme. "Back to your project",
+Escape, or a selection of the project's own from the workbench (`select` with `node_id`, `case`, `attempt` or `auto`;
+the focus context alone keeps the example) returns to the project. While the example is shown, the project's panels step
+aside and its cases keep running underneath. The examples are the Kit's catalog-free cases: those whose `cases.json`
+entry has `"catalog": null` and a `project.json`. The viewer server computes one with the Engine on its first request,
+in a private temporary directory that it removes at once, and keeps only the scene and a short summary in memory
+(`/api/examples`, `/api/examples/<name>`, `/api/examples/<name>/scene`). No model is called, nothing is downloaded, and
+nothing is read from or written to the workspace. The message is accepted under the same rules as every application
+message: after the proof, and from the authenticated parent. A `case` that is not a case name, or an `instance_id` that
+names another instance, is ignored. A name that is not an example shows a notice with the way back.
+
+**Layout.** The Live page also lists `"layout"` in its `capabilities`, and its `ready` names the layout in force
+(`layout`). After the proof, a workbench may send `os-optics.layout` with `layout` set to `"workspace"` (the embedded
+engineering workspace, the default when framed) or `"presentation"` (the broadcast look, the default standalone). The
+page then sets `data-os-optics-layout` on its root element and dispatches the DOM event `os-optics:layout` with
+`{layout}` for its layout code. The choice is the host's: it is never stored. Any other value, a message before the
+proof, and the message on a page without the capability (the audit and classic pages) are ignored.
+Inside the workbench the presentation drops its own brand corner (the workbench's header names the product) and reads
+whole at the frame's size: tabs as wide as their names (a name wider than a narrow frame's strip takes a second line),
+the seats' names and agents, the result's rows and the deck's command rows wrapping instead of being cut, and the
+activity lanes naming each case whole, on further lines when one is too short, the traces under the names. In a frame
+under 640 px the seats are a narrow rail, each seat's colour and counts with its case's name wrapped under them, and the
+deck shows the commands and the activity lanes; under 400 px those two each take the deck's whole width, the deck
+scrolling from one to the other. The close-up's caption wraps. The workspace's toolbar wraps its controls to a further
+line rather than running past the frame, and its diagnostics drawer is at most two rows of instruments tall (it
+scrolls), leaving the stage at least as much.
+
+**Saving files through the workbench.** The workbench frames the viewer without `allow-downloads`, so a download the
+page starts itself would save nothing there. Every page of an embedded viewer therefore lists `"download"` in its
+`capabilities`, and after the proof it sends a download to the workbench instead of starting it: the 3D view's
+**Save PNG** on the audit page, framed directly or in the Live page's Inspect overlay (the overlay's page hands it to
+the Live page, which sends it). The message is `os-optics.download` with:
+
+- `filename`: the file's own name made safe: its last path part, every character outside `[A-Za-z0-9._ ()-]`
+  replaced by `_`, leading dots and spaces removed, at most 120 characters with the extension kept. Only the
+  extensions `.png`, `.csv`, `.json` and `.txt` are sent;
+- `mime`: the type for that extension (`image/png`, `text/csv`, `application/json`, `text/plain`). A file whose own
+  type is another (other than `application/octet-stream`) is not sent;
+- `data`: the file's bytes in standard base64, at most 25 MiB decoded.
+
+The workbench saves the file from its own page (its download or save flow); it accepts the message only from the
+authenticated frame at its exact origin, and checks the name, the type and the size again. A file the viewer does not
+send (another extension, a larger file, before the proof) is left to the page's own download, which the workbench's
+frame may refuse. A file given as a `Blob` is judged by its type and size at once; one given as a `blob:` URL can only
+be read after the click, so when it then turns out not to be such a file (or is gone), the page's own download is
+started for it then, as if it had not been sent. A standalone page (a browser tab of its own) downloads directly, as
+before.
 
 In Desktop, keep the viewer on an origin distinct from the workbench and let the iframe keep its actual origin (for
 example `sandbox="allow-scripts allow-same-origin"`), since a sandbox without `allow-same-origin` gives it the opaque
@@ -221,3 +320,48 @@ routes and assets keep `same-origin`, and `frame-ancestors` still decides who ma
 
 The v1 proof protects a workbench against a stale descriptor whose port another process (without the secret) now
 holds. Hostile code with the same file privileges and general relay resistance are outside the v1 threat model.
+
+## Inspect inside the Live page
+
+The workbench frames the viewer without popups, so a link that opens a new tab would open nothing there. Embedded,
+the Live page therefore opens the audit page inside itself. This covers the design tree's **Inspect ↗**, the ↗ of
+every tree row, the tree detail's attempt links, the version tree's ↗ and ◆ links, and the `A` key. The audit page
+(`/audit?node=<id>` or `/audit?stream=<case>/<n>`, from the viewer's own origin) is shown in an overlay over the Live
+page, as a same-origin `<iframe>` with `sandbox="allow-scripts allow-same-origin allow-downloads"` (the workbench
+frame's own flags plus downloads, so the audit page's 3D view can save its PNG where the surrounding frame allows
+downloads; still no popups, top navigation or forms). Inside the workbench, whose frame has no downloads, the 3D view's
+**Save PNG** goes to the workbench as `os-optics.download` (see "Saving files through the workbench" above):
+
+- **The Live page is never left.** Its document is not unloaded and the workbench's frame does not reload, so it
+  keeps its selection, camera, AUTO, open trees and bundled example. Its event stream and the workbench's
+  authentication of the page stay as well: the workbench sees no new `load` and needs no new challenge.
+- **Back.** The audit page shows **← Back to Live** (localized; `← 返回实时视图` in Chinese) at the start of its
+  top bar, and `Esc` does the same. Both close the overlay by a same-origin call into the Live page, and focus returns
+  to the link that opened it. Until the audit page has started (or if it cannot start), the overlay shows its own bar
+  with the same Back control, and `Esc` works there too. `Esc` closes the overlay wherever the keyboard is: on the
+  Live page, on the audit page, in its 3D view and on an error answer shown in the overlay.
+- **Theme and language.** The overlay takes the Live page's theme and language before its first paint (it is a
+  framed page, so `prefs.js` makes it host-controlled; the Live page is its host). It follows them in place when the
+  workbench changes them.
+- **Insets.** The overlay stays inside the workbench's insets (`--os-optics-inset-*`).
+- **Nothing outside the page.** No popup, no `allow-popups`, no system browser and no secret in a URL: the overlay's
+  URL carries only the node id or attempt key. Only same-origin `/audit` URLs open. Inspect links carry no `target`
+  when embedded, and a click of any kind never asks for a new window. Links to other sites (the GitHub and website
+  links of the brand corner) are not shown when embedded.
+- **The page bridge stays inert inside the overlay.** The overlay's parent is the Live page, not the workbench, so
+  the bridge does not run there and the workbench never addresses that frame.
+- **The workbench navigates.** A `select` that names a node, an attempt, a case or AUTO closes the overlay; the
+  focus context alone (branch, working directory) does not.
+- **Examples.** A bundled example shown by the workbench (`os-optics.example.show`) closes the overlay. The example's
+  "Back to your project" is unchanged.
+- **At the workbench's size.** The audit page is one column in a frame 960 px wide or less: its header, badges and
+  figures wrap instead of widening the page, and the 3D view takes the overlay's height left beside the scene's own
+  header and footer (at least a 16:9 picture of its width; the page scrolls for the rest). A geometry preview's
+  notices read as sentences in the page's language; their codes stay in each notice's tooltip and `data-code`.
+
+A standalone Live page (a browser tab of its own) keeps its new-tab links; there, `A` opens the same overlay. The
+audit page opened on its own (a new tab or a direct URL) has no Back control, and its `Esc` still goes to the Live
+page (`/`).
+
+The script and its styles are served files (`/assets/live-inspect.js`, `/assets/live-inspect.css`). The page CSP
+(`script-src 'self'; style-src 'self'; frame-src 'self'`) has no inline exception.

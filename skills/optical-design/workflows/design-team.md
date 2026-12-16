@@ -1,6 +1,6 @@
 ---
 name: design-team
-description: Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, endless exploration and private learning, on any agent host.
+description: Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, continued exploration and private learning, on any agent host.
 version: 0.1.0
 command: os-optics-kit team
 requires: none
@@ -12,12 +12,12 @@ kind: workflow
 ## When to use
 
 - The design will take many runs, several routes or more than one session, or the goal is hard to reach.
-- Resuming such a design: `os-optics-kit team status` and `team brief lead` rebuild the picture.
+- Resuming one: `team status` and `team brief lead` rebuild the picture.
 
 ## When not to use
 
-- A short task (one case, one edit, one study): work directly and record milestones (`workflows/design-tree.md`).
-  Use as much of this page as the task needs and no more.
+- A short task (one case, one edit, one study): work directly, record milestones (`workflows/design-tree.md`)
+  using only as much of this page as it needs.
 - Design mode `user-directed` (`tools/mode.md`), unless the user asks or began it.
 
 ## Inputs
@@ -27,8 +27,8 @@ changes as `ledger add user-change TEXT --source WHERE`. Your criteria, assumpti
 revise (`ledger add criterion ... --supersedes ID`); the user's words are never rewritten.
 
 **Strategy is intelligence.** Decide the routes (`team route open`), why each exists, and when to pause or stop
-investing. While the goal is unmet, keep trying new starting points and structures; vary the effort, never stop.
-A stopped route is not an infeasible one.
+investing. While the goal is unmet and the user has not stopped or redirected the task, keep trying new starts
+and structures; vary the effort, never stop. A stopped route is not an infeasible one.
 
 **Delegate by mandate.** For a block of execution, `team task open NAME --mandate TEXT` (goal, limits, authority),
 then `team brief tactical-commander --task NAME` and start a fresh helper with only the returned `prompt`. The

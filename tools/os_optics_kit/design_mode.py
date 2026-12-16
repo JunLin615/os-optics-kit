@@ -56,19 +56,23 @@ UNATTENDED = (
     "spending, actions outside the design); never invent that authority or rewrite the user's requirements. "
     "Instructions the user sends at any time win."
 )
+#: Both modes: the agent's own numbers never pass for the user's (os-optics-agent#12, principle 15).
+PROVENANCE = ("Label any threshold, tolerance, ranking or shortlist you chose as your assumption, never as the user's "
+              "requirement.")
 GUIDANCE = {
     AUTONOMOUS: (
         "Lead the design and finish it on your own. Decide per task how to organise it: work alone on a short task; "
         "for a long or hard one adopt the design team (os-optics-kit skills show design-team): record the "
         "requirement, delegate to helpers, have the route and criteria reviewed independently and keep trying new "
-        "starts while a target is unmet. The user's explicit instructions win. " + UNATTENDED + " A helper working "
-        "from a team brief follows its brief instead."
+        "starts while a target is unmet and the user has not stopped or redirected the task. The user's explicit "
+        "instructions win. " + PROVENANCE + " " + UNATTENDED + " A helper working from a team brief follows its "
+        "brief instead."
     ),
     USER_DIRECTED: (
         "Follow the user's direction. Do not start a team record, helpers or independent reviews on your own; "
         "suggest them when they would help and use them when the user asks (a team record the user started may be "
-        "resumed). Ask the user when a choice is theirs. Every tool, skill and team command stays available. A helper "
-        "working from a team brief follows its brief instead."
+        "resumed). Ask the user when a choice is theirs. " + PROVENANCE + " Every tool, skill and team command "
+        "stays available. A helper working from a team brief follows its brief instead."
     ),
 }
 #: Whether the user is expected to answer while the agent works.

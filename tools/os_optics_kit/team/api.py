@@ -578,12 +578,34 @@ HELPER_UNATTENDED = (
 )
 
 
-def _lead_unattended() -> str:
-    """The lead's section on working unattended: in autonomous mode only (``design_mode.UNATTENDED``)."""
+#: The lead's section in user-directed mode: helpers still work unattended (``HELPER_UNATTENDED``) and return the
+#: choices that are not theirs, so the lead is where a user-owned choice must reach the user (os-optics-agent#12).
+LEAD_USER_DIRECTED = (
+    "## The user directs this design (design mode user-directed)\n\nFollow the user's direction; the user's explicit "
+    "decisions win. Choices that are the user's, including those your helpers return as open, go to the user: do not "
+    "settle them as team assumptions or criteria. Record the user's answer with `os-optics-kit team ledger add "
+    "user-change TEXT --source WHERE`.\n"
+)
+
+
+def _lead_mode_section() -> str:
+    """The lead's section on the design mode: working unattended in autonomous mode (``design_mode.UNATTENDED``),
+    routing the user's choices to the user in user-directed mode."""
     if design_mode.current() != design_mode.AUTONOMOUS:
-        return ""
+        return LEAD_USER_DIRECTED
     return ("## Working unattended (design mode autonomous)\n\n" + design_mode.UNATTENDED + " Record each "
             "assumption with `os-optics-kit team ledger add assumption TEXT`.\n")
+
+
+#: What a mandate is: the lead's instruction, never the user's requirement (os-optics-agent#12 principle 15).
+MANDATE_LABEL = ("Mandate from the lead (latest last). It is the lead's, not the user's: a limit or number in it that "
+                 "the mission inputs above do not state is a team criterion the lead may revise, not a requirement.")
+#: What a handoff note is: orientation from the previous instance, not a fact chain (principles 7, 10 and 11).
+HANDOFF_LABEL = ("Written by that instance for orientation. Its rankings, shortlists, thresholds and what it ruled out "
+                 "are its views under its criteria, not the user's requirements and not proof of infeasibility. Take "
+                 "facts from the ledger, the design tree and the runs it cites.")
+#: The heading of the team's own entries wherever a brief lists them next to the mission inputs.
+TEAM_VIEWS = "the team's, revisable; the mission inputs above are the user's"
 
 
 INSPECT_MISSION = ("Raw material you may read yourself: the Project files and run folders in the workspace (each run's "
@@ -625,24 +647,26 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
                                    "(open one with 'team task open NAME --mandate TEXT')")
         record = _open_task(state, task)
         last = record["handoffs"][-1] if record["handoffs"] else None
-        parts.append(f"## Your task: {task}\n\nMandate (latest last):\n\n" +
+        parts.append(f"## Your task: {task}\n\n{MANDATE_LABEL}\n\n" +
                      _bullets([m["text"] for m in record["mandates"]]) +
-                     "\n\nCurrent criteria and assumptions (the team's, revisable; the mission inputs above are the "
-                     "user's):\n\n" + _bullets([_entry_line(e) for e in _current(state, ("criterion", "assumption"))]) +
+                     f"\n\nCurrent criteria and assumptions ({TEAM_VIEWS}):\n\n" +
+                     _bullets([_entry_line(e) for e in _current(state, ("criterion", "assumption"))]) +
                      "\n\nBranch heads:\n\n" + _bullets(_branch_lines(tree, metrics=True)))
         if last is not None:
-            parts.append("## Handoff from the previous instance\n\n" + store.read_archived(last["note"]).rstrip())
+            parts.append(f"## Handoff from the previous instance\n\n{HANDOFF_LABEL}\n\n" +
+                         store.read_archived(last["note"]).rstrip())
     else:
         internal = _current(state, INTERNAL_KINDS)
         knowledge = _current(state, ("fact", "view", "method"))
         parts.append("## Team state\n\nRoutes:\n\n" + _bullets(_route_lines(state, notes=True, every=stage == "history")) +
-                     "\n\nCriteria, assumptions and strategies in force:\n\n" +
+                     f"\n\nCriteria, assumptions and strategies in force ({TEAM_VIEWS}):\n\n" +
                      _bullets([_entry_line(e) for e in internal]) + "\n\nBranch heads:\n\n" +
                      _bullets(_branch_lines(tree, metrics=True)))
         tasks = [f"`{t['name']}` ({t['role']}): {t['mandates'][-1]['text']}"
                  + (f" (latest handoff `{t['handoffs'][-1]['note']['path']}`)" if t["handoffs"] else "")
                  for t in state["tasks"].values() if t["status"] == "open"]
-        parts.append("## Open tasks\n\n" + _bullets(tasks))
+        parts.append("## Open tasks\n\nEach with its latest mandate (the lead's, revisable; not the user's "
+                     "requirements):\n\n" + _bullets(tasks))
         reviews = [f"{r['id']} {r['kind']}: " + (f"final `{r['dir']}/final.md`" if r["final"] else
                                                    f"initial `{r['dir']}/initial.md`" if r["initial"] else "pending")
                    for r in state["reviews"].values()]
@@ -658,7 +682,7 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
     # the second-stage review material (stage "history") is the lead's view of the record, read by a reviewer who
     # already has the helper section from stage one: it gets neither section
     if stage != "history":
-        parts.append(_lead_unattended() if role == "lead" else HELPER_UNATTENDED)
+        parts.append(_lead_mode_section() if role == "lead" else HELPER_UNATTENDED)
     return "\n\n".join(p for p in parts if p).rstrip() + "\n", withheld
 
 
@@ -869,17 +893,33 @@ def skill_new(name: str, *, scope: str, description: str, method: str | None = N
         raise wc.WorkflowError("ARGUMENTS_INVALID", "give the method text (--method) or the ledger entries it comes "
                                "from (--from ID)")
     methods = [e for e in entries if e["kind"] == "method"]
+    if method is None and not methods:
+        # a criterion, assumption or strategy is one project's internal choice, a requirement or constraint one user's
+        # demand of one project: packaged as a Method a later instance would read it as a rule (os-optics-agent#12)
+        raise wc.WorkflowError("METHOD_REQUIRED", "a skill packages a method: --from needs at least one method entry "
+                               "(team ledger add method ...), or write the method yourself with --method; the other "
+                               "entries are kept as labelled context, never as the method",
+                               kinds=sorted({e["kind"] for e in entries}))
+    context = [e for e in entries if e["kind"] != "method"]
     lines = ["---", f"name: {name}", f"description: {description}", "---", "", f"# {name}", "",
-             "## Method", "", method.strip() if method else "\n\n".join(e["text"] for e in methods or entries), "",
+             "## Method", "", method.strip() if method else "\n\n".join(e["text"] for e in methods), "",
              "## When it applies", "", _bullets([e["conditions"] for e in methods if e.get("conditions")]
                                                 or ["(state the conditions before relying on it)"]), "",
-             "## Evidence", "", _bullets([f"{e['id']} {e['kind']}" + (f", strength {e['strength']}"
-                                                                      if e.get("strength") else "") +
+             "## Evidence", "", _bullets([f"{e['id']} {e['kind']}, origin {e['origin']}" +
+                                          (f", strength {e['strength']}" if e.get("strength") else "") +
                                           (f": {', '.join(e['evidence'])}" if e.get("evidence") else "")
                                           for e in entries] or ["(none recorded; treat as anecdotal)"]), "",
-             "## Counterexamples", "", _bullets([c for e in entries for c in e.get("counterexamples", [])]), "",
-             "## Provenance", "", f"- created {_store_time()} at scope {scope}",
-             f"- workspace `{TeamStore(workspace).workspace.as_posix()}`", ""]
+             "## Counterexamples", "", _bullets([c for e in entries for c in e.get("counterexamples", [])]), ""]
+    if context:
+        lines += ["## Context from the source project", "",
+                  "Recorded in the project this skill came from, for context only. The team's criteria, assumptions "
+                  "and strategies there were its own revisable choices, and the user's requirements there belonged "
+                  "to that project: none of them is a requirement in a project that uses this skill.", "",
+                  _bullets([_entry_line(e) for e in context]), ""]
+    lines += ["## Provenance", "", f"- created {_store_time()} at scope {scope}",
+              f"- workspace `{TeamStore(workspace).workspace.as_posix()}`",
+              "- a method with its evidence, not a requirement in any project: check its conditions and "
+              "counterexamples before relying on it", ""]
     _create(target, "\n".join(lines))
     return {"status": "COMPLETED", "name": name, "scope": scope, "path": target.as_posix()}
 

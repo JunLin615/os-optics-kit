@@ -1,19 +1,62 @@
 /* Live broadcast page (os-optics-kit view --live). HOME: seats left, the bench in the middle, results right, the
-   instrument deck below (at least a fifth of the viewport's height), dark space between them for the light.
+   instrument deck below (at least a fifth of the viewport's height), the open stage between them for the light.
    Close-up (--k -> 1): the panels recede to slim edges.
-   Themes (prefs.js sets data-os-optics-theme on <html>: light | dark). The colours are custom properties: the set
-   below is the dark theme (the default, and the page's original look); the light set follows it. The stage (the 3D
-   bench, its light, the strands between the places and the close-up caption) stays dark in both: its light is drawn
-   additively and needs the dark. In the light theme the instruments around it (the tab bar, the seats, the results,
-   the deck, the popovers and the controls) become light panels. Triplets (r, g, b) take an alpha where used; the
-   --cv-* ones are read by the canvases (live-theme.js). */
+   Themes (prefs.js sets data-os-optics-theme on <html>: light | dark). Each theme covers the whole page, the stage
+   included. The colours are custom properties: the set below is the dark theme (the default: the broadcast look,
+   light drawn additively on a dark stage); the light set follows it (ink on paper: the bench, its light and the strands
+   drawn with normal blending, each wavelength colour in its own hue, deepened only as far as needed to read on the
+   paper). Triplets (r, g, b) take an alpha where used; the --cv-* ones are read by the canvases and the --gl-* ones
+   (0..1 display colours) by the 3D stage (live-theme.js).
+   Layouts (prefs.js sets data-os-optics-layout on <html>): this file is the presentation (the broadcast; standalone by
+   default). The engineering workspace (the default when the workbench embeds the page) is live-workspace.css, scoped
+   to data-os-optics-layout="workspace": its docks (.dock), headers (.dock-h), open stage cell (.stage-cell) and
+   diagnostics control (.diagbtn) take no part here. */
 :root {
   color-scheme: dark;
-  /* the stage: the same in both themes */
+  /* the stage: its backdrop (also behind a page without WebGL), the curtain between benches, the vignette at its
+     edges, and the close-up caption on it */
   --stage-bg: #020306;
+  --stage-curtain: #010204;
   --stage-ink: #eef6fc;
   --stage-dim: #7f93a6;
   --stage-edit: #ffd9a0;
+  --stage-glow: 0 1px 12px rgba(0, 0, 0, 0.8);
+  --vig: 0, 0, 0;
+  --vig-edge: 0.55;
+  --vig-top: 0.55;
+  --vig-deck: 0.62;
+  --vig-deck-k: 0.3;
+  --vig-bottom: 0.6;
+  /* the 3D stage (live-scene.js, 0..1 display colours): paper 0 draws light additively; paper 1 draws it as ink,
+     with normal blending. A light's colour keeps its hue and is changed in value only as far as it takes to stand
+     at --gl-min-contrast against --gl-ink-bg (deepened on paper, lifted on the dark) */
+  --gl-paper: 0;
+  --gl-zenith: 0.004, 0.006, 0.011;
+  --gl-horizon: 0.028, 0.040, 0.056;
+  /* the optical table: lighter than the backdrop below the horizon (horizon x 0.55), so the bench stands on a
+     visible table that fades into the dark with distance */
+  --gl-floor: 0.110, 0.122, 0.140;
+  /* the bench's metal lifted with the table, so the hardware still stands at 3:1 or more on it */
+  --gl-metal: 0.480, 0.516, 0.576;
+  --gl-metal-dark: 0.264, 0.288, 0.336;
+  --gl-metal-accent: 0.528, 0.564, 0.624;
+  --gl-metal-rim: 0.30, 0.40, 0.50;
+  --gl-glass: 0.10, 0.17, 0.24;
+  --gl-glass-rim: 0.55, 0.82, 1.00;
+  --gl-edge: 0.020, 0.026, 0.034;
+  --gl-line: 0.62, 0.86, 1.00;
+  --gl-sensor: 0.012, 0.018, 0.028;
+  --gl-sensor-frame: 0.25, 0.55, 0.70;
+  --gl-reticle: 0.75, 0.90, 1.00;
+  --gl-dust: 0.55, 0.70, 0.85;
+  --gl-glow: 0.40, 0.70, 0.90;
+  --gl-ink-bg: 0.028, 0.040, 0.056;
+  --gl-min-contrast: 3;
+  /* the strands between the places (live-flows.js): how they are composed on the stage, the colour their cores run
+     toward, and how strongly they are drawn */
+  --cv-stage-blend: lighter;
+  --cv-stage-core: 255, 255, 255;
+  --cv-stage-alpha: 1;
   /* text */
   --ink: #d8e6f2;
   --dim: #7f93a6;
@@ -104,9 +147,45 @@
   --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", "Noto Sans Mono CJK SC", monospace;
   --sans: "Inter", "Segoe UI", "Helvetica Neue", "Noto Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif;
 }
-/* the light theme: light instruments around the dark stage */
+/* the light theme: light instruments around a light stage */
 :root[data-os-optics-theme="light"] {
   color-scheme: light;
+  --stage-bg: #eef2f6;
+  --stage-curtain: #eef2f6;
+  --stage-ink: #0d1824;
+  --stage-dim: #4a5d70;
+  --stage-edit: #94540a;
+  --stage-glow: 0 0 6px rgba(238, 242, 246, 0.95);
+  --vig: 40, 62, 86;
+  --vig-edge: 0.10;
+  --vig-top: 0;
+  --vig-deck: 0.05;
+  --vig-deck-k: 0.025;
+  --vig-bottom: 0.06;
+  --gl-paper: 1;
+  --gl-zenith: 0.955, 0.963, 0.972;
+  --gl-horizon: 0.870, 0.890, 0.915;
+  --gl-floor: 0.900, 0.914, 0.932;
+  --gl-metal: 0.380, 0.410, 0.450;
+  --gl-metal-dark: 0.290, 0.320, 0.360;
+  --gl-metal-accent: 0.520, 0.550, 0.590;
+  --gl-metal-rim: 0.10, 0.16, 0.24;
+  --gl-glass: 0.62, 0.74, 0.86;
+  --gl-glass-rim: 0.08, 0.27, 0.46;
+  --gl-edge: 0.36, 0.46, 0.57;
+  --gl-line: 0.06, 0.22, 0.40;
+  --gl-sensor: 0.800, 0.830, 0.870;
+  --gl-sensor-frame: 0.07, 0.25, 0.40;
+  --gl-reticle: 0.07, 0.25, 0.42;
+  --gl-dust: 0.30, 0.40, 0.50;
+  --gl-glow: 0.30, 0.50, 0.70;
+  --gl-ink-bg: 0.870, 0.890, 0.915;
+  /* a thin ray's antialiased edge falls short of its colour's own contrast on paper: the margin keeps it at 3:1 */
+  --gl-min-contrast: 3.5;
+  --cv-stage-blend: source-over;
+  --cv-stage-core: 10, 22, 34;
+  --cv-stage-alpha: 1.6;
+  --strip-shadow: 0 4px 14px rgba(20, 40, 60, 0.14);
   --ink: #1a2836;
   --dim: #556779;
   --ink-hi: #0d1824;
@@ -141,7 +220,7 @@
   --tab-line: rgba(30, 60, 90, 0.16);
   --tab-on-line: rgba(30, 60, 90, 0.24);
   --pop-bg: linear-gradient(180deg, #ffffff, #f4f7fa);
-  --pop-shadow: 0 14px 44px rgba(0, 0, 0, 0.45);
+  --pop-shadow: 0 14px 44px rgba(20, 40, 60, 0.22);
   --deck-bg: linear-gradient(180deg, #ffffff, #f1f4f7);
   --brand-top: 255, 255, 255;
   --brand-bot: 242, 245, 248;
@@ -157,10 +236,8 @@
   --note-bg: rgba(255, 255, 255, 0.96);
   --gl-bg: rgba(255, 255, 255, 0.97);
   --spot-bg: radial-gradient(circle, rgba(212, 222, 232, 0.95), rgba(236, 241, 246, 0) 70%);
-  /* the seats' and results' panels (light only: in the dark theme they float on the stage) */
+  /* the appearance menu's options */
   --card-bg: #f5f7fa;
-  --card-line: rgba(30, 60, 90, 0.12);
-  --card-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
   --cv-blend: source-over;
   --cv-grid: 40, 70, 100;
   --cv-ink: 14, 26, 38;
@@ -179,18 +256,30 @@
 html, body { margin: 0; height: 100%; background: var(--stage-bg); overflow: hidden; }
 body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: antialiased; }
 #live-app { position: fixed; inset: 0; --k: 0; }
+/* the workspace's parts (live-workspace.css): in the presentation the docks are no boxes of their own (their seats
+   and results are placed as before), their headers, the open stage cell and the diagnostics control are not shown */
+.dock { display: contents; }
+.dock-h, .stage-cell { display: none; }
+:root:not([data-os-optics-layout="workspace"]) .diagbtn { display: none; }
+/* embedded in the workbench, nothing on the page leads out of it: the brand corner keeps the name only */
+:root[data-os-optics-embedded="1"] :is(.brand-gh, .brand-url, .brand-dot) { display: none; }
 .stage { position: absolute; inset: 0; }
 .stage-canvas { display: block; cursor: grab; }
 .stage-canvas:active { cursor: grabbing; }
 .vignette {
   position: absolute; inset: 0; pointer-events: none;
   background:
-    radial-gradient(ellipse 75% 70% at 50% 52%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.55) 100%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0, rgba(0, 0, 0, 0) 90px, rgba(0, 0, 0, 0) calc(100% - var(--deck-h) - 90px), rgba(0, 0, 0, calc(0.62 - var(--k) * 0.3)) calc(100% - var(--deck-h) + 20px), rgba(0, 0, 0, 0.6) 100%);
+    radial-gradient(ellipse 75% 70% at 50% 52%, rgba(var(--vig), 0) 55%, rgba(var(--vig), var(--vig-edge)) 100%),
+    linear-gradient(180deg, rgba(var(--vig), var(--vig-top)) 0, rgba(var(--vig), 0) 90px, rgba(var(--vig), 0) calc(100% - var(--deck-h) - 90px), rgba(var(--vig), calc(var(--vig-deck) - var(--k) * var(--vig-deck-k))) calc(100% - var(--deck-h) + 20px), rgba(var(--vig), var(--vig-bottom)) 100%);
 }
 .flows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.curtain { position: absolute; inset: 0; background: #010204; opacity: 0; pointer-events: none; transition: opacity 0.28s ease; }
+.curtain { position: absolute; inset: 0; background: var(--stage-curtain); opacity: 0; pointer-events: none; transition: opacity 0.28s ease; }
 .curtain.down, .curtain.hold { opacity: 1; transition: opacity 0.18s ease; }
+/* embedded, until the host's first theme arrives (prefs.js's data-host-pending, a short wait at most): the page is
+   held, the host showing behind it, so a host set to another theme than the system's never shows the other one */
+:root[data-host-pending="1"],
+:root[data-host-pending="1"] body { background: transparent; }
+:root[data-host-pending="1"] #live-app { visibility: hidden; }
 
 /* ---------------------------------------------------------------- tabs (one per design case) */
 .top {
@@ -636,7 +725,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   font: 600 9px/1 var(--mono); letter-spacing: 0.2em; text-transform: uppercase; color: var(--dim); white-space: nowrap;
 }
 .dp-h b { color: var(--acc); font-weight: 600; letter-spacing: 0.08em; }
-.dp-h em { margin-left: auto; font-style: normal; letter-spacing: 0.12em; opacity: 0.75; overflow: hidden; text-overflow: ellipsis; }
+.dp-h em { margin-left: auto; font-style: normal; letter-spacing: 0.12em; overflow: hidden; text-overflow: ellipsis; }
 .dp-h em:empty { display: none; }
 
 /* 01 commands: newest on top; each arrives as a beat (the list steps down, the new row flashes in its seat colour) */
@@ -656,7 +745,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   padding-left: 7px; font: 500 11px/1 var(--sans); color: var(--ink-2); white-space: nowrap; min-width: 0;
 }
 .lr::before { content: ""; position: absolute; left: 0; top: 3px; bottom: 3px; width: 2px; border-radius: 1px; background: var(--seat); opacity: 0.35; }
-.lr .lt { font: 500 10px/1 var(--mono); color: var(--dim); opacity: 0.7; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.lr .lt { font: 500 10px/1 var(--mono); color: var(--dim); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
 .lr .ls { font: 600 10.5px/1 var(--mono); color: var(--seat); flex: 0 0 auto; max-width: 7em; overflow: hidden; text-overflow: ellipsis; }
 .lr .lv { font: 600 9.5px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-hi2); flex: 0 0 3.6em; }
 .lr .lx { color: var(--ink-hi2); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
@@ -722,7 +811,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 }
 .tag.show { opacity: calc(var(--k) * 1.6 - 0.6); }
 .tag-k { font: 600 10px/1 var(--mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--stage-dim); margin-bottom: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tag-v { display: flex; align-items: center; gap: 10px; font: 500 17px/1.1 var(--sans); color: var(--stage-ink); letter-spacing: 0.01em; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.8); }
+.tag-v { display: flex; align-items: center; gap: 10px; font: 500 17px/1.1 var(--sans); color: var(--stage-ink); letter-spacing: 0.01em; text-shadow: var(--stage-glow); }
 .tag-v.edit #tag-v { color: var(--stage-edit); }
 .tag-n { font: 500 12px/1 var(--mono); color: var(--stage-dim); }
 .beat { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
@@ -823,31 +912,38 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 @media (max-width: 900px) { .camdir { letter-spacing: 0.06em; padding: 5px 6px; } }
 
 /* ---------------------------------------------------------------- the light theme's panels */
-/* the tab bar is a solid strip; the seats and the results stand on panels (in the dark theme they float on the stage),
-   which recede with them into a close-up; the deck's instruments and the brand corner are light cards */
-:root[data-os-optics-theme="light"] .top { box-shadow: inset 0 -1px 0 rgba(30, 60, 90, 0.16), 0 2px 14px rgba(0, 0, 0, 0.4); }
-:root[data-os-optics-theme="light"] .seats::before,
-:root[data-os-optics-theme="light"] .results::before {
-  content: ""; position: absolute; z-index: -1; top: -12px; bottom: -12px; pointer-events: none;
-  background: var(--card-bg); border: 1px solid var(--card-line); border-radius: 4px; box-shadow: var(--card-shadow);
-  opacity: calc(1 - var(--k) * 1.15);
-}
-:root[data-os-optics-theme="light"] .seats::before { left: -12px; right: -4px; }
-:root[data-os-optics-theme="light"] .results::before { left: -8px; right: -12px; }
-/* the strands are light on the stage: screened, they light the dark and leave the light panels as they are */
-:root[data-os-optics-theme="light"] .flows { mix-blend-mode: screen; }
-:root[data-os-optics-theme="light"] .dp { box-shadow: 0 6px 22px rgba(0, 0, 0, 0.38); }
-:root[data-os-optics-theme="light"] .brand { box-shadow: 0 6px 20px rgba(0, 0, 0, calc(0.4 * var(--frame))); }
-:root[data-os-optics-theme="light"] .stage-note { box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
-/* glows are for light on the dark; on the light panels the numbers and names stand plain */
+/* the tab bar is a solid strip; the seats and the results float on the stage, as in the dark theme (no panel behind
+   either column: a column-high card stood mostly empty behind a few entries); the deck's instruments and the brand
+   corner are light cards */
+:root[data-os-optics-theme="light"] .top { box-shadow: inset 0 -1px 0 rgba(30, 60, 90, 0.16), 0 2px 14px rgba(20, 40, 60, 0.14); }
+/* on the light stage the cards stand on paper: soft shadows (the dark theme's heavy ones lift them off the black) */
+:root[data-os-optics-theme="light"] .dp { box-shadow: 0 6px 22px rgba(20, 40, 60, 0.13); }
+:root[data-os-optics-theme="light"] .brand { box-shadow: 0 6px 20px rgba(20, 40, 60, calc(0.14 * var(--frame))); }
+:root[data-os-optics-theme="light"] .stage-note { box-shadow: 0 4px 16px rgba(20, 40, 60, 0.14); }
+/* the close-up caption's beat is a seat's colour on the stage: deepened on paper, as the seats' texts are */
+:root[data-os-optics-theme="light"] .beat i { background: color-mix(in srgb, var(--accent, #5fd4ff) 50%, #0a1622); }
+/* glows are for light on the dark; on the light theme the numbers and names stand plain */
 :root[data-os-optics-theme="light"] :is(.f-score b, .num.n-met b, .rate-v b, .brand-name, .vt-row.air > .vt-line .vt-id,
   .dt-row.sel > .vt-line .vt-id) { text-shadow: none; }
 :root[data-os-optics-theme="light"] .tab.on::before { box-shadow: none; }
-/* a seat's colour is a light's colour: as text on a light panel it is deepened, so it reads (every seat colour at
-   4.5:1 or more on the panels and the tab strip), and drawn whole, not faded */
+/* a seat's colour is a light's colour: as text on a light surface it is deepened, so it reads (every seat colour at
+   4.5:1 or more on the cards and the tab strip), and drawn whole, not faded */
 :root[data-os-optics-theme="light"] :is(.seat-who, .seat-n, .seat-act .v, .f-seat, .lr .ls, .vt-row.air > .vt-line .vt-id,
   .dt-row.sel > .vt-line .vt-id) { color: color-mix(in srgb, var(--seat) 40%, #0a1622); }
 :root[data-os-optics-theme="light"] .seat-who { opacity: 1; }
+/* the presentation's seats and results stand on the stage itself, darker than a card: their texts take the stage's
+   soft halo (the close-up caption's), their dim and status texts deeper inks, and a seat's colour as text is deepened
+   further, so each reads at 4.5:1 or more on the stage around it (every seat colour included); a finished run
+   recedes by its ink, not by fading (faded ink on paper falls far under 4.5:1) */
+:root[data-os-optics-theme="light"]:not([data-os-optics-layout="workspace"]) :is(.seats, .results) {
+  --dim: #42556a; --met: #065f45; --unmet: #7f3e00; --bad: #9c1c2d; --edit: #7d4708; text-shadow: var(--stage-glow);
+}
+:root[data-os-optics-theme="light"]:not([data-os-optics-layout="workspace"]) .seats .run:not(.running) { opacity: 1; }
+:root[data-os-optics-theme="light"]:not([data-os-optics-layout="workspace"]) .seats .run:not(.running):not(.air) .rp {
+  color: var(--dim);
+}
+:root[data-os-optics-theme="light"]:not([data-os-optics-layout="workspace"]) :is(.seats, .results)
+  :is(.seat-who, .seat-n, .seat-act .v, .f-seat) { color: color-mix(in srgb, var(--seat) 32%, #0a1622); }
 :root[data-os-optics-theme="light"] .tab .who { color: color-mix(in srgb, var(--accent) 40%, #0a1622); }
 
 /* ---------------------------------------------------------------- language, appearance, WebGL and motion */
@@ -898,7 +994,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   :root { --brand-h: 46px; --side-top: 102px; }
   .top-end {
     position: absolute; right: 8px; top: 58px; height: 30px; gap: 8px; padding: 0 8px; border-radius: 4px;
-    border: 1px solid rgba(var(--hl), 0.16); background: var(--pop-bg); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(var(--hl), 0.16); background: var(--pop-bg); box-shadow: var(--strip-shadow, 0 4px 14px rgba(0, 0, 0, 0.35));
   }
   .dtree { top: 96px; }
   .stage-note {

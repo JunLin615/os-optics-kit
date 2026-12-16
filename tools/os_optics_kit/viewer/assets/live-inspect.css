@@ -1,0 +1,49 @@
+/* OS Optics Viewer: Inspect inside the Live page (live-inspect.js), and the audit page's "Back to Live" control when
+   it is shown there (viewer.js). One served style sheet for both: the CSP is style-src 'self', so nothing is inline.
+
+   The overlay covers the Live app inside the host's insets (--os-optics-inset-*, set by embed-bridge.js), with the
+   audit page's own colours (the classic page's light and dark surfaces), so the frame's page never flashes against a
+   Live-coloured backdrop. Its bar (Back to Live and what is inspected) steps aside once the audit page shows its own
+   Back control (.oi-attached). */
+.oso-inspect {
+  --oi-bg: #f3f5f9; --oi-surface: #ffffff; --oi-border: #dde3ec; --oi-text: #131c28; --oi-muted: #6b7a90;
+  --oi-accent: #0f6fa8; --oi-on-accent: #ffffff; --oi-focus: #2563eb; --oi-shadow: 0 18px 48px rgba(20, 40, 60, 0.22);
+  position: fixed; z-index: 1000;
+  top: var(--os-optics-inset-top, 0px); right: var(--os-optics-inset-right, 0px);
+  bottom: var(--os-optics-inset-bottom, 0px); left: var(--os-optics-inset-left, 0px);
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--oi-bg); color: var(--oi-text); box-shadow: var(--oi-shadow);
+  font: 500 13px/1.4 "Inter", "Segoe UI", "Helvetica Neue", "Noto Sans", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif;
+}
+:root[data-os-optics-theme="dark"] .oso-inspect {
+  --oi-bg: #0f141b; --oi-surface: #161d27; --oi-border: #2a3545; --oi-text: #e6edf6; --oi-muted: #8e9db1;
+  --oi-accent: #7cc8f5; --oi-on-accent: #0b1118; --oi-focus: #7cc8f5; --oi-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
+}
+.oso-inspect[hidden] { display: none; }
+.oso-inspect .oi-bar {
+  flex: none; display: flex; align-items: center; gap: 12px; min-width: 0;
+  padding: 8px 12px; background: var(--oi-surface); border-bottom: 1px solid var(--oi-border);
+}
+.oso-inspect.oi-attached .oi-bar { display: none; }
+.oso-inspect .oi-title {
+  flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--oi-text); font-weight: 600;
+}
+.oso-inspect .oi-loading { flex: none; color: var(--oi-muted); font-size: 12px; }
+.oso-inspect:not(.oi-wait) .oi-loading { display: none; }
+.oso-inspect .oi-body { position: relative; flex: 1 1 auto; min-height: 0; }
+.oso-inspect .oi-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--oi-bg); }
+
+/* the Back to Live control: the overlay's bar and the audit page's top bar (shown there only inside the overlay) */
+.oso-back-live {
+  flex: none; cursor: pointer; white-space: nowrap;
+  font: 600 13px/1 "Inter", "Segoe UI", "Helvetica Neue", "Noto Sans", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif;
+  padding: 8px 12px; border-radius: 6px;
+  color: var(--oi-on-accent, #ffffff); background: var(--oi-accent, #0f6fa8); border: 1px solid var(--oi-accent, #0f6fa8);
+}
+.oso-back-live:hover { filter: brightness(1.08); }
+.oso-back-live:focus-visible { outline: 2px solid var(--oi-focus, #2563eb); outline-offset: 2px; }
+/* on the audit page (viewer.js adds it to its top bar) the same colours, from its own theme */
+#btn-back-live { --oi-accent: #0f6fa8; --oi-on-accent: #ffffff; --oi-focus: #2563eb; }
+:root[data-os-optics-theme="dark"] #btn-back-live { --oi-accent: #7cc8f5; --oi-on-accent: #0b1118; --oi-focus: #7cc8f5; }

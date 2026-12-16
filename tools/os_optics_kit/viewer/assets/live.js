@@ -3,7 +3,7 @@
    director. A design case is one lens design of the channel (one tab, one seat); its versions form a tree (parent
    links); each `live run` of a version is an attempt. Messages apply to their own attempt, whatever else runs. An
    archived case (inactive before the viewer started) has no tab and no seat: its history opens from the Earlier picker.
-   Talks only to /api/live/*, /api/events and /audit. */
+   Talks only to /api/live/*, /api/events, /api/examples/* (a bundled example) and /audit. */
 (function () {
   'use strict';
   var T = window.OPENSCI_THREE;
@@ -24,7 +24,8 @@
   var HINT_S = 30;       // the attempt a switch was for stays on air this long (and through a reveal)
   var PIN_KEEP_S = 30;   // a pinned attempt's view is asked for this often (the hub keeps a pinned session alive)
   // a featured attempt without a view (snapshot) of its own is asked for at once and this often (the request pins it in
-  // the hub, which builds its session); the stage stays dark for it this long at most, then shows what it can with a note
+  // the hub, which builds its session); the stage stays curtained for it this long at most, then shows what it can with
+  // a note
   var VIEW_ASK_S = 3, VIEW_WAIT_S = 15;
   // case colours: categorical, by a hash of the case key with linear probing against earlier cases (stable across
   // reloads; the 3D light keeps its wavelengths)
@@ -32,6 +33,10 @@
     '#4fe0d2', '#f28be6', '#b8e86b', '#ffd27a'];
 
   function $(id) { return document.getElementById(id); }
+  // the layout (prefs.js decides it before the first paint: the workspace when embedded, else the presentation; the
+  // host may switch it): live-workspace.css lays the page out, the layout code below (after the flows) keeps the rest
+  function isWorkspace() { return document.documentElement.getAttribute('data-os-optics-layout') === 'workspace'; }
+  var workspaceOn = isWorkspace();
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -647,6 +652,8 @@
   // the model to show for the featured attempt: its own latest snapshot; before it has one, its case's geometry on
   // stage, else the home geometry
   function wantedModel() {
+    // a bundled example on show (or on its way) holds the stage until the user goes back to the project
+    if (example.state !== 'off') return example.model || show.model;
     var a = featured();
     if (a && a.snapshot) {
       var m = ensureModel(a, a.snapshot);
@@ -655,8 +662,8 @@
       if (show.model && show.model.owner === a.caseKey) return show.model;
     }
     // an attempt without a snapshot (a new one, one whose view is being built, one with none to show): its case's
-    // bench stays, else another of its case's built benches comes (the page holds the stage dark for any other case's
-    // bench while the attempt's own view may still come)
+    // bench stays, else another of its case's built benches comes (the page keeps the stage curtained for any other
+    // case's bench while the attempt's own view may still come)
     if (a && !a.snapshot && show.model && show.model.owner === a.caseKey) return show.model;
     var cb = a && !a.snapshot ? caseBench(a.caseKey) : null;
     if (cb) return cb;
@@ -670,17 +677,19 @@
 
   // a result is visible only for the featured attempt, from its own snapshot's model
   function resultVisible() {
+    if (onExample()) return show.model.hasTraced();   // an example is a computed result of its own
     var a = featured(), m = show.model;
     return !!(a && m && isCurrent(a) && m.attemptKey === a.id && m.snapshotId === a.snapshot.snapshot_id && m.hasTraced());
   }
 
-  // a featured case's bench is its own: until its scene is on the stage, the stage stays dark; never for an attempt
-  // that has no view to come (the stage shows what it has, and the note says why)
+  // a featured case's bench is its own: until its scene is on the stage, the stage stays curtained; never for an
+  // attempt that has no view to come (the stage shows what it has, and the note says why). (Embedded, the whole page
+  // is held until the host's first theme arrives: live.css, on prefs.js's data-host-pending.)
   var noteEl = $('note');
   function holdStage() {
     var a = featured(), m = show.model;
-    var miss = viewMissing(a);
-    var own = !a || !!(m && m.owner === a.caseKey) || !!miss;
+    var miss = example.state !== 'off' ? null : viewMissing(a);
+    var own = example.state !== 'off' || !a || !!(m && m.owner === a.caseKey) || !!miss;
     if (own !== show.ownBench) { show.ownBench = own; $('curtain').classList.toggle('hold', !own); }
     var note = '';
     if (miss && m && m.attemptKey !== a.id) {
@@ -797,20 +806,23 @@
     var m = wantedModel();
     if (m && m !== show.model) {
       // the same case getting its own (or newer) geometry keeps the director's plan; a switch starts fresh
-      var keep = show.modelCase === show.caseKey && show.model !== null;
+      var keep = show.modelCase === show.caseKey && show.model !== null &&
+        m.owner !== EXAMPLE && show.model.owner !== EXAMPLE;
       show.modelCase = show.caseKey;
       show.model = m;
       stage.setModel(m);
       camDir.setModel(m, { keepShot: keep });
       rememberBench(m);
       if (m.owner === HOME && !a) camDir.mode = 'idle';
+      if (m.owner === EXAMPLE) camDir.onSettled();   // its light is shown whole, at once (no reveal)
       evict();
     }
     holdStage();
     if (!show.model) return;
+    if (show.model.owner === EXAMPLE) return;   // the featured attempt is directed on its own bench only
     if (a && show.attempt !== a.id && show.model.owner === a.caseKey) {
       // a new attempt on air (or a switch to this case): direct it from its state, located on its case's bench only
-      // (while another case's bench stands in, the stage is held dark and the attempt waits for its geometry)
+      // (while another case's bench stands in, the stage is held curtained and the attempt waits for its geometry)
       show.attempt = a.id;
       show.revealedFor = null;
       var running = a.status === 'running' && a.liveness !== 'lost';
@@ -829,12 +841,154 @@
     if (!a && show.model.owner === HOME && camDir.mode !== 'idle' && camDir.mode !== 'settled') camDir.mode = 'idle';
   }
 
+  // ================================================================================================ example
+  // A bundled example design, shown when the workbench asks for one (its "See an example": os-optics.example.show
+  // through embed-bridge.js, accepted only after the host's proof) or through window.__live.example.show. It is a
+  // catalog-free Kit case that the Viewer server computes in memory (/api/examples/<name>; examples.py), never read
+  // from or written into the workspace and with no model involved. It holds the stage read-only and is labelled as an
+  // example; the user's own cases keep running underneath (their panels step aside while it is shown), and "Back to
+  // your project" (or Escape, or the host selecting something of the project) returns to them.
+  var EXAMPLE = '~example';   // the example bench's owner: never a case key, an attempt key or HOME
+  var EXAMPLE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+  // state: off | loading | shown | failed; seq: the request a load belongs to (a later request or Back cancels it)
+  var example = { state: 'off', name: null, seq: 0, info: null, model: null, rgbs: null };
+  function onExample() { return !!(show.model && show.model.owner === EXAMPLE); }
+  (function () {   // its styles (the CSP is style-src 'self': a style sheet of the page's own, never inline)
+    var link = document.createElement('link');
+    link.rel = 'stylesheet'; link.href = '/assets/live-example.css';
+    document.head.appendChild(link);
+  })();
+  var exBar = null;
+  function exampleBar() {
+    if (exBar) return exBar;
+    var bar = el('div', 'example-bar');
+    bar.id = 'example-bar';
+    bar.setAttribute('role', 'region');
+    bar.hidden = true;
+    var badge = el('span', 'ex-badge'), text = el('div', 'ex-text');
+    var title = el('span', 'ex-title'), sub = el('span', 'ex-sub'), res = el('span', 'ex-res');
+    text.appendChild(title); text.appendChild(sub); text.appendChild(res);
+    var back = el('button', 'ex-back');
+    back.type = 'button';
+    back.addEventListener('click', function () { hideExample(); });
+    bar.appendChild(badge); bar.appendChild(text); bar.appendChild(back);
+    appEl.appendChild(bar);
+    exBar = { bar: bar, badge: badge, title: title, sub: sub, res: res, back: back };
+    return exBar;
+  }
+  function exampleResult(info) {
+    var ts = info && Array.isArray(info.targets) ? info.targets : [];
+    if (!ts.length) return '';
+    var met = ts.filter(function (t) { return t && t.assessment === 'MET'; }).length;
+    var line = LT('{met} of {n} targets met', { met: met, n: ts.length });
+    var t = ts[0], b = t && t.bounds || {};
+    if (t && num(t.value) !== null) {
+      var v = fmtValue(t.value, t.unit), lim = num(b.maximum) !== null ? fmtValue(b.maximum, t.unit) : null;
+      line += ' · ' + words(t.target_id) + ' ' + v.v + ' ' + v.u + (lim ? ' (≤ ' + lim.v + ' ' + lim.u + ')' : '');
+    }
+    return line;
+  }
+  function renderExample() {
+    var on = example.state !== 'off';
+    appEl.classList.toggle('example-on', on);
+    if (!on && !exBar) return;
+    var E = exampleBar();
+    E.bar.hidden = !on;
+    if (!on) return;
+    var info = example.info, zh = LT.lang() === 'zh-CN';
+    E.bar.setAttribute('aria-label', LT('Example'));
+    E.bar.setAttribute('data-state', example.state);
+    E.badge.textContent = LT('EXAMPLE');
+    E.title.textContent = info ? (zh ? info.title_zh || info.title : info.title) : '';
+    E.sub.textContent = example.state === 'loading' ? LT('Loading the example…')
+      : example.state === 'failed' ? LT('The example could not be shown.')
+        : LT('A read-only example that comes with OS Optics. It is not part of your project, and nothing is saved.');
+    E.res.textContent = example.state === 'shown' ? exampleResult(info) : '';
+    E.back.textContent = '← ' + LT('Back to your project');
+  }
+  // show the example `name` (null: the Viewer's default); true when the request was taken
+  function showExample(name) {
+    if (name !== undefined && name !== null && (typeof name !== 'string' || !EXAMPLE_NAME.test(name))) return false;
+    if (name && name === example.name && example.state !== 'off' && example.state !== 'failed') return true;
+    var seq = ++example.seq;
+    example.state = 'loading';
+    example.name = name || null;
+    example.info = null;
+    renderExample();
+    var current = function () { return seq === example.seq; };
+    (name ? Promise.resolve(name) : fetchJSON('/api/examples').then(function (list) {
+      if (!list || typeof list.default !== 'string' || !EXAMPLE_NAME.test(list.default)) throw new Error('no default example');
+      return list.default;
+    })).then(function (n) {
+      if (!current()) return null;
+      example.name = n;
+      var base = '/api/examples/' + encodeURIComponent(n);
+      return fetchJSON(base).then(function (info) {
+        if (!current()) return null;
+        example.info = info;
+        renderExample();
+        return loadScene(base + '/scene');
+      }).then(function (doc) {
+        if (!doc || !current()) return null;
+        var seen = Object.create(null), rgbs = [];
+        (doc.beams || []).forEach(function (b) {
+          var w = b && b.wavelength_nm;
+          if (seen[w]) return;
+          seen[w] = true;
+          var c = wavelengthRGB(w);
+          if (c) rgbs.push(c);
+        });
+        example.rgbs = rgbs.length ? rgbs : null;
+        return LS.Model.build ? LS.Model.build(stage, doc) : new LS.Model(stage, doc);
+      }).then(function (model) {
+        if (!model) return null;
+        model.owner = EXAMPLE; model.attemptKey = null; model.versionId = null; model.snapshotId = null;
+        return stage.precompile ? stage.precompile(model) : model;
+      });
+    }).then(function (model) {
+      if (!model) return;
+      if (!current()) { model.dispose(); return; }
+      var old = example.model;
+      example.model = model;
+      example.state = 'shown';
+      renderExample();
+      curtain(function () {
+        applyModel();
+        if (old && old !== show.model) old.dispose();
+      });
+    }).catch(function () {
+      if (!current()) return;
+      example.state = 'failed';
+      renderExample();
+    });
+    return true;
+  }
+  // back to the project: the stage takes the project's bench again, the panels come back
+  function hideExample() {
+    if (example.state === 'off') return;
+    example.seq++;
+    example.state = 'off';
+    example.name = null;
+    example.info = null;
+    renderExample();
+    var old = example.model;
+    example.model = null;
+    show.attempt = null;   // the featured attempt is directed again on its own bench
+    curtain(function () {
+      applyModel();
+      if (show.model === old) { stage.setModel(null); show.model = null; }   // nothing of the project built yet
+      if (old) old.dispose();
+      tick(true);
+    });
+  }
+
   // ================================================================================================ selection
   // a tab holds its case (AUTO off; the stage follows the case's display attempt); a version-tree pick pins one attempt
   // (AUTO off; nothing moves it); AUTO hands the choice back to the director. None of them touches a case's current
-  // version
+  // version. Each is a choice of the project's own: it ends an example on show
   function holdCase(ck) {
     if (!live.cases[ck]) return;
+    hideExample();
     show.pinned = null;
     selector.hold(ck, now());
     tick(true);
@@ -844,6 +998,7 @@
   function pinAttempt(key) {
     var a = live.atts[key];
     if (!a) return;
+    hideExample();
     show.pinned = key;
     selector.hold(a.caseKey, now());
     tick(true);
@@ -851,6 +1006,7 @@
     renderTabs();
   }
   function resumeAuto() {
+    hideExample();
     show.pinned = null;
     selector.resume();
     renderTabs();
@@ -1030,7 +1186,9 @@
   }
   // the choice lasts for this tab's session (a trip to the audit page and back keeps it); ?camera= wins
   var CAM_KEY = 'os-optics-kit.live.camera';
+  var camExplicit = false;   // the viewer chose (D, the control, ?camera=, earlier in this tab's session)
   function setDirected(on) {
+    camExplicit = true;
     camDir.setDirected(on);
     renderCamdir();
     try { sessionStorage.setItem(CAM_KEY, on ? 'directed' : 'wide'); } catch (e) { /* storage off: this page only */ }
@@ -1041,10 +1199,15 @@
   // reduced motion (the system setting): the camera holds still unless the viewer chose the directed camera
   var reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   var camChoice = camQ ? camQ[1] : camS;
-  if (camChoice === 'wide' || (!camChoice && reducedMotion)) camDir.setDirected(false);
+  if (camChoice) camExplicit = true;
+  // the workspace layout (prefs.js) keeps the camera where the engineer puts it unless the directed camera is chosen;
+  // the presentation is directed
+  if (camChoice === 'wide' || (!camChoice && (reducedMotion || isWorkspace()))) camDir.setDirected(false);
   renderCamdir();
   // overflow: the featured tab stays in view; a wheel scrolls the row; the edges fade where tabs continue
   tabsNav.addEventListener('wheel', function (e) {
+    // the workspace's tabs wrap to rows (live-workspace.css): past its last row the bar scrolls up and down by itself
+    if (workspaceOn) { show.tabsScrolledAt = now(); return; }
     if (tabsNav.scrollWidth <= tabsNav.clientWidth) return;
     tabsNav.scrollLeft += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY);
     show.tabsScrolledAt = now();
@@ -1052,6 +1215,18 @@
   }, { passive: false });
   tabsNav.addEventListener('scroll', function () { if (vtree.isOpen()) vtree.place(); });
   function keepTabInView(t) {
+    if (workspaceOn) {
+      // the workspace: rows of tabs; when there are more rows than the bar shows, the featured tab's row is in view
+      tabsNav.classList.remove('fl', 'fr');
+      if (tabsNav.scrollHeight <= tabsNav.clientHeight + 1 || t - (show.tabsScrolledAt || -99) < 6 || vtree.isOpen()) return;
+      var W = tabEls[show.caseKey];
+      if (!W) return;
+      var tp = W.wrap.offsetTop, bt = tp + W.wrap.offsetHeight, wantY = tabsNav.scrollTop;
+      if (tp < wantY) wantY = tp;
+      else if (bt > wantY + tabsNav.clientHeight) wantY = bt - tabsNav.clientHeight;
+      if (Math.abs(wantY - tabsNav.scrollTop) > 1) tabsNav.scrollTop = wantY;
+      return;
+    }
     var over = tabsNav.scrollWidth > tabsNav.clientWidth + 1;
     tabsNav.classList.toggle('fl', over && tabsNav.scrollLeft > 2);
     tabsNav.classList.toggle('fr', over && tabsNav.scrollLeft < tabsNav.scrollWidth - tabsNav.clientWidth - 2);
@@ -1134,20 +1309,40 @@
     return p && p.visible !== false ? p : null;
   }
 
-  // the safe rect for the HOME shot: between the seats and the results, under the tabs, above the instrument deck
+  // the host's insets (embed-bridge.js: the parts of the frame its chat covers), CSS px
+  function insets() {
+    var cs = getComputedStyle(document.documentElement), out = {};
+    ['top', 'right', 'bottom', 'left'].forEach(function (k) {
+      var v = parseFloat(cs.getPropertyValue('--os-optics-inset-' + k));
+      out[k] = isFinite(v) && v > 0 ? v : 0;
+    });
+    return out;
+  }
+  // the safe rect for the HOME shot. The presentation: between the seats and the results, under the tabs, above the
+  // instrument deck. The workspace: its grid's open stage cell (between the docked columns, under the toolbar, above
+  // the strips and the drawer), a margin in from its edges. Either way clear of the host's insets.
+  var stageCell = $('stage-cell');
   function safeRect() {
-    var W = window.innerWidth, H = window.innerHeight;
-    var seats = $('seats'), results = $('results'), status = $('status'), top = $('top');
-    var gap = clamp(W * 0.05, 28, 110);
-    var x0 = (seats.offsetLeft + seats.offsetWidth + gap) / W;
-    var x1 = (results.offsetLeft - gap) / W;
-    // a phone-wide window puts the bar's right end on a strip of its own under the bar (live.css): the stage starts
-    // under whichever is lower
-    var te = top.querySelector('.top-end');
-    var topBottom = Math.max(top.offsetTop + top.offsetHeight, te ? te.getBoundingClientRect().bottom : 0);
-    var y0 = (topBottom + clamp(H * 0.05, 16, 56)) / H;
-    var y1 = (status.offsetTop - clamp(H * 0.03, 10, 32)) / H;
+    var W = window.innerWidth, H = window.innerHeight, ins = insets(), x0, x1, y0, y1;
+    if (workspaceOn && stageCell) {
+      // the presentation's margins (below), taken from the cell instead of the window: the same shot, in the cell
+      var r = stageCell.getBoundingClientRect(), mx = clamp(r.width * 0.05, 16, 110);
+      x0 = (r.left + mx) / W; x1 = (r.right - mx) / W;
+      y0 = (r.top + clamp(r.height * 0.05, 12, 56)) / H; y1 = (r.bottom - clamp(r.height * 0.03, 10, 32)) / H;
+    } else {
+      var seats = $('seats'), results = $('results'), status = $('status'), top = $('top');
+      var gap = clamp(W * 0.05, 28, 110);
+      x0 = (Math.max(seats.offsetLeft + seats.offsetWidth, ins.left) + gap) / W;
+      x1 = (Math.min(results.offsetLeft, W - ins.right) - gap) / W;
+      // a phone-wide window puts the bar's right end on a strip of its own under the bar (live.css): the stage starts
+      // under whichever is lower
+      var te = top.querySelector('.top-end');
+      var topBottom = Math.max(top.offsetTop + top.offsetHeight, te ? te.getBoundingClientRect().bottom : 0, ins.top);
+      y0 = (topBottom + clamp(H * 0.05, 16, 56)) / H;
+      y1 = (Math.min(status.offsetTop, H - ins.bottom) - clamp(H * 0.03, 10, 32)) / H;
+    }
     if (x1 - x0 < 0.3) { var c = (x0 + x1) / 2; x0 = c - 0.15; x1 = c + 0.15; }
+    if (workspaceOn && y1 - y0 < 0.2) { var cy = (y0 + y1) / 2; y0 = cy - 0.1; y1 = cy + 0.1; }
     return { x0: +x0.toFixed(4), x1: +x1.toFixed(4), y0: +y0.toFixed(4), y1: +y1.toFixed(4) };
   }
   function pushSafeRect(force) {
@@ -1495,6 +1690,11 @@
 
   // the brand corner follows the layout: its frame fades with --k (CSS); past halfway it slims to one line and its GitHub
   // link leaves (inert: no click, no focus) until the wide shot
+  // embedded in the workbench the page renders no link that leaves it: the brand corner keeps the name only
+  if (window.OSOPrefs && window.OSOPrefs.embedded()) {
+    Array.prototype.forEach.call(document.querySelectorAll('#brand .brand-gh, #brand .brand-url, #brand .brand-dot'),
+      function (e) { e.remove(); });
+  }
   var brandEl = $('brand'), brandGh = brandEl && brandEl.querySelector('.brand-gh');
   var brandMoving = brandEl ? Array.prototype.slice.call(brandEl.querySelectorAll('.brand-name, .brand-url, .brand-gh')) : [];
   function brandSlim(on) {
@@ -1544,6 +1744,117 @@
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(brandFit);
   window.addEventListener('resize', brandFit);
 
+  // ================================================================================================ layout
+  // The workspace (live-workspace.css): the cases and the result docked beside the stage and collapsible, the design
+  // tree docked, the instrument deck and the strands of light in a Diagnostics drawer (closed until asked for). What
+  // the viewer folds or opens is kept for this page's session (sessionStorage: a reload or a reconnect of the same
+  // frame keeps it; the workbench starts each Viewer on a new loopback port, a new origin, so nothing is left behind
+  // per start). Never anything of the host's: the layout itself is the host's (prefs.js). A narrow frame folds the
+  // cases to a rail unless the viewer opened them (their tabs name them whole).
+  // The workspace's own words (the rest are live-i18n.js's)
+  var WS_ZH = {
+    'Diagnostics': '诊断', 'Diagnostics: commands, activity and rate': '诊断：命令、活动与速率',
+    'Collapse {what}': '收起{what}', 'Expand {what}': '展开{what}'
+  };
+  function WT(en, vars) { return LT(LT.lang() === 'zh-CN' && WS_ZH[en] ? WS_ZH[en] : en, vars); }
+  var WS_KEY = 'os-optics.viewer.workspace';
+  var ws = { seats: null, results: null, diag: false };   // null: the default for the frame's width
+  try {
+    var wsSaved = JSON.parse(window.sessionStorage.getItem(WS_KEY) || 'null');
+    if (wsSaved && typeof wsSaved === 'object') {
+      ['seats', 'results'].forEach(function (k) { if (typeof wsSaved[k] === 'boolean') ws[k] = wsSaved[k]; });
+      ws.diag = wsSaved.diag === true;
+    }
+  } catch (e) { /* storage off or unreadable: the defaults */ }
+  function saveWorkspace() {
+    try { window.sessionStorage.setItem(WS_KEY, JSON.stringify(ws)); } catch (e) { /* storage off: this page only */ }
+  }
+  var narrowMq = window.matchMedia ? window.matchMedia('(max-width: 760px)') : null;
+  // the default, until the viewer folds or opens a column: nothing to show folds it (no design case yet), and a narrow
+  // frame folds the cases to a rail (their tabs name them)
+  var wsCases = false;
+  function folded(which) {
+    if (ws[which] !== null) return ws[which];
+    if (!wsCases) return true;
+    return which === 'seats' && !!(narrowMq && narrowMq.matches);
+  }
+  var diagBtn = $('diagbtn'), seatsFold = $('seats-fold'), resultsFold = $('results-fold');
+  var seatsTitle = $('seats-title'), resultsTitle = $('results-title');
+  function labelWorkspace() {
+    if (seatsTitle) seatsTitle.textContent = LT('Design cases');
+    if (resultsTitle) resultsTitle.textContent = LT('Results');
+    if (diagBtn) {
+      diagBtn.textContent = WT('Diagnostics');
+      diagBtn.title = WT('Diagnostics: commands, activity and rate');
+    }
+    [[seatsFold, 'seats', 'Design cases'], [resultsFold, 'results', 'Results']].forEach(function (f) {
+      if (!f[0]) return;
+      var lab = WT(folded(f[1]) ? 'Expand {what}' : 'Collapse {what}', { what: LT(f[2]) });
+      f[0].title = lab;
+      f[0].setAttribute('aria-label', lab);
+      f[0].setAttribute('aria-expanded', folded(f[1]) ? 'false' : 'true');
+    });
+  }
+  // where the open stage cell is (the stage's notes and the example bar centre on it: live-workspace.css)
+  function measureStage() {
+    if (!workspaceOn || !stageCell) return;
+    var r = stageCell.getBoundingClientRect(), st = document.documentElement.style;
+    st.setProperty('--ws-stage-l', Math.round(r.left) + 'px');
+    st.setProperty('--ws-stage-t', Math.round(r.top) + 'px');
+    st.setProperty('--ws-stage-w', Math.round(r.width) + 'px');
+    st.setProperty('--ws-stage-h', Math.round(r.height) + 'px');
+  }
+  var relayoutAt = 0;
+  function relayout() {
+    if (relayoutAt) return;
+    relayoutAt = requestAnimationFrame(function () {
+      relayoutAt = 0;
+      measureStage();
+      panels.place();
+      pushSafeRect(true);
+      if (vtree.isOpen()) vtree.place();
+      if (earlier.isOpen()) earlier.place();
+    });
+  }
+  function applyLayout() {
+    var on = isWorkspace(), was = workspaceOn;
+    workspaceOn = on;
+    appEl.classList.toggle('ws-seats-folded', on && folded('seats'));
+    appEl.classList.toggle('ws-results-folded', on && folded('results'));
+    appEl.classList.toggle('ws-diag', on && ws.diag);
+    if (diagBtn) {
+      diagBtn.hidden = !on;
+      diagBtn.setAttribute('aria-expanded', on && ws.diag ? 'true' : 'false');
+    }
+    // the strands of light are diagnostics in the workspace: not drawn (what they carry still arrives) until asked for
+    flows.quiet = on && !ws.diag;
+    if (on !== was) {
+      // the camera follows the layout unless the viewer chose: fixed in the workspace, directed in the presentation
+      if (!camExplicit) { camDir.setDirected(!on && !reducedMotion); renderCamdir(); }
+      if (on) { show.k = 0; appEl.style.setProperty('--k', '0'); brandSlim(false); }
+      show.feat = null;
+    }
+    labelWorkspace();
+    relayout();
+  }
+  function toggleFold(which) {
+    ws[which] = !folded(which);
+    saveWorkspace();
+    applyLayout();
+  }
+  if (seatsFold) seatsFold.addEventListener('click', function () { toggleFold('seats'); });
+  if (resultsFold) resultsFold.addEventListener('click', function () { toggleFold('results'); });
+  if (diagBtn) diagBtn.addEventListener('click', function () { ws.diag = !ws.diag; saveWorkspace(); applyLayout(); });
+  if (narrowMq) {
+    var onNarrow = function () { applyLayout(); };
+    if (narrowMq.addEventListener) narrowMq.addEventListener('change', onNarrow); else if (narrowMq.addListener) narrowMq.addListener(onNarrow);
+  }
+  if (window.OSOPrefs) window.OSOPrefs.onChange(function (kind) { if (kind === 'layout') applyLayout(); });
+  // the host's insets moved (its chat floats, docks or is minimized): the stage is framed clear of them
+  window.addEventListener('os-optics:insets', relayout);
+  // the grid's open cell changes with the columns, the strips, the drawer, the tree and the insets
+  if (window.ResizeObserver && stageCell) new ResizeObserver(function () { if (workspaceOn) relayout(); }).observe(stageCell);
+
   // ================================================================================================ frame loop
   var appEl = $('live-app');
   var last = now(), frameTimes = [], qualityAt = 0, raf = 0, ticker = 0, safeAt = 0;
@@ -1555,7 +1866,12 @@
     var t = now(), dt = Math.min(t - last, 0.1);
     frameTimes.push(t - last);
     last = t;
-    if (t - ticker > 0.5) { ticker = t; tick(false); }
+    if (t - ticker > 0.5) {
+      ticker = t;
+      tick(false);
+      // the workspace's default folds follow whether there is a design case to show
+      if ((live.caseOrder.length > 0) !== wsCases) { wsCases = live.caseOrder.length > 0; if (workspaceOn) applyLayout(); }
+    }
     keepView(t);
     // this frame's layout reads first (the panels, the tabs), then the writes
     var tabList = [tabsNav];
@@ -1583,9 +1899,10 @@
     }
     // layout: the panels recede as the director moves into a close-up
     fallbackLayout(dt);
-    // while the stage is held dark (the featured bench is loading) the operations view stays up
+    // while the stage is held curtained (the featured bench is loading) the operations view stays up
     show.holdK = approach(show.holdK || 0, show.ownBench === false ? 1 : 0, 3, dt);
-    var k = clamp(layoutK() || 0, 0, 1) * (1 - show.holdK);
+    // (the workspace's columns are docked: no close-up slide, whatever the camera does)
+    var k = workspaceOn ? 0 : clamp(layoutK() || 0, 0, 1) * (1 - show.holdK);
     if (Math.abs(k - show.k) > 0.002 || (k !== show.k && (k === 0 || k === 1))) {
       show.k = k;
       appEl.style.setProperty('--k', k.toFixed(3));
@@ -1595,12 +1912,13 @@
     // light
     var m = show.model;
     if (m) {
-      m.setLight(a ? a.rgbs : null);
+      var exOn = m.owner === EXAMPLE;
+      m.setLight(exOn ? example.rgbs : a ? a.rgbs : null);
       var st = m.state, res = resultVisible();
       var head = res ? (camDir.revealHead === null ? 0 : camDir.revealHead) : 0;
       st.head = head;
       st.traced = res ? approach(st.traced, 1, 4, dt) : 0;           // never fades out slowly: off at once
-      var running = !!a && a.status === 'running';
+      var running = !exOn && !!a && a.status === 'running';
       var schemTarget = res ? clamp(1 - head * 1.1, 0, 1) : (a ? (running ? 1 : 0.55) : 0.6);
       st.schem = approach(st.schem, schemTarget, res ? 6 : 1.2, dt);
       var spotWas = st.spot;
@@ -1626,7 +1944,7 @@
     tabGlow(t);
     pendingLanding(t);
     launchLanding(t, k);
-    declareFlows(t, k);
+    if (!flows.quiet) declareFlows(t, k);
     flows.k = k;
     flows.draw(t, dt, 1);
     updateTag(t);
@@ -1664,7 +1982,7 @@
   });
 
   // ================================================================================================ keys
-  // A: the audit page of what is on air; D: camera direction; F: full screen; Escape: closes an open version tree or
+  // A: the audit page of what is on air (inside this page); D: camera direction; F: full screen; Escape: closes an open version tree or
   // Earlier picker, else back to AUTO. Ignored while focus is in the version tree or the picker (their own keys) and
   // while focus is in a form control (the theme menu: D, A, F and Escape belong to the control there)
   document.addEventListener('keydown', function (e) {
@@ -1673,8 +1991,9 @@
     if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
     if (vtree.contains(document.activeElement) || earlier.contains(document.activeElement)) return;
     if (e.key === 'a' || e.key === 'A') {
-      var id = show.attemptKey;
-      location.assign(id ? '/audit?stream=' + encodeURIComponent(id) : '/audit');
+      // inside this page (live-inspect.js): the page, its camera, trees and channel stay as they are behind it
+      var id = show.attemptKey, url = id ? '/audit?stream=' + encodeURIComponent(id) : '/audit';
+      if (!(window.OSOpticsInspect && window.OSOpticsInspect.open(url))) location.assign(url);
     } else if (e.key === 'd' || e.key === 'D') {
       if (!e.repeat) setDirected(!camDir.directed);
     } else if (e.key === 'f' || e.key === 'F') {
@@ -1683,6 +2002,7 @@
     } else if (e.key === 'Escape') {
       if (vtree.isOpen()) vtree.close(true);
       else if (earlier.isOpen()) earlier.close(true);
+      else if (example.state !== 'off') hideExample();
       else if (!selector.auto) resumeAuto();
     }
   });
@@ -1691,13 +2011,29 @@
     live: live, show: show, director: camDir, selector: selector, stage: stage, panels: panels, flows: flows, vtree: vtree,
     earlier: earlier,
     layoutK: function () { return show.k; }, safeRect: function () { return show.safe; },
+    // the layout (prefs.js's) and the workspace's folds and drawer: state(), fold('seats'|'results', on), diagnostics(on)
+    workspace: {
+      state: function () {
+        return { layout: workspaceOn ? 'workspace' : 'presentation', seatsFolded: folded('seats'),
+          resultsFolded: folded('results'), diagnostics: ws.diag, flows: !flows.quiet };
+      },
+      fold: function (which, on) { if (which in ws && which !== 'diag') { ws[which] = !!on; saveWorkspace(); applyLayout(); } },
+      diagnostics: function (on) { ws.diag = !!on; saveWorkspace(); applyLayout(); }
+    },
     camera: function () { return camDir.directed ? 'directed' : 'wide'; }, setCamera: function (mode) { setDirected(mode !== 'wide'); },
     // for tests and tools: the page and server clocks, the selection, a director tick now
     now: now, serverNow: serverNow, pin: pinAttempt, hold: holdCase, auto: resumeAuto, tick: function () { tick(true); },
     resync: resync, connect: connect, render: function () { renderTabs(); panels.refresh(now()); },
     advance: function (s) { clockAhead += Math.max(0, +s || 0); tick(true); return now(); },
     isRunning: isRunning, isCurrent: isCurrent, cases: selectorCases,
-    autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; }
+    autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; },
+    // a bundled example (embed-bridge.js's os-optics.example.show): show(name or null), back(), state()
+    example: {
+      show: showExample, back: hideExample,
+      state: function () {
+        return { state: example.state, name: example.name, onStage: onExample(), title: example.info ? example.info.title : null };
+      }
+    }
   };
   // the on-air mark: LIVE, or (the channel down) the reconnecting note as its title
   function labelOnair() {
@@ -1730,7 +2066,7 @@
     });
   }
   // standalone only: the appearance (System, Light, Dark), kept by prefs.js as on the classic page (embedded, the
-  // workbench sets it). The stage stays dark in both themes; the panels around it follow
+  // workbench sets it). It covers the whole page: the panels, the 3D stage, its light and the strands
   var themeSel = $('themesel');
   function labelTheme() {
     if (!themeSel || !window.OSOPrefs) return;
@@ -1741,11 +2077,19 @@
     themeSel.addEventListener('change', function () { window.OSOPrefs.theme.set(themeSel.value); });
   }
   if (window.OSOPrefs) window.OSOPrefs.onChange(function (kind) { if (kind === 'theme') labelTheme(); });
-  // a theme switch, in place: the canvases take the new colours on their next frame
-  if (window.LiveTheme) window.LiveTheme.onChange(function () { panels.retheme(); });
+  // a theme switch, in place: the canvases, the strands and the 3D stage take the new colours on their next frame (the
+  // stage by uniforms only: the camera, the bench, its state and its compiled programs stay)
+  if (window.LiveTheme) {
+    window.LiveTheme.onChange(function () {
+      var th = window.LiveTheme.get();
+      panels.retheme();
+      stage.applyTheme(th);
+      flows.retheme(th);
+    });
+  }
   // a language switch, in place: the camera, the case on air and every open panel stay as they are
   LT.onChange(function () {
-    labelCamdir(); labelOnair(); labelGl(); labelLang(); labelTheme();
+    labelCamdir(); labelOnair(); labelGl(); labelLang(); labelTheme(); labelWorkspace();
     // an edit's text is measured against its parent bench: recomputed only while that bench is still at hand
     Object.keys(live.atts).forEach(function (k) {
       var a = live.atts[k];
@@ -1757,9 +2101,11 @@
     earlier.relabel();
     renderTabs();
     holdStage();
+    renderExample();
     panels.refresh(now());
   });
   labelOnair(); labelGl(); labelLang(); labelTheme();
+  applyLayout();
   pushSafeRect(true);
   connect();
   raf = requestAnimationFrame(frame);

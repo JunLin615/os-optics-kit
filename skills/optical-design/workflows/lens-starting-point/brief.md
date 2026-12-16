@@ -1,7 +1,8 @@
 # lens-starting-point: from a brief to a query
 
 1. Write the brief as rows: quantity, value, unit, kind (hard limit, target with tolerance, preference, or a check
-   after retrieval). Keep it as `brief.json` beside the work.
+   after retrieval), source (`user` or `assumed`; an assumed limit is a check after retrieval). Keep it as
+   `brief.json` beside the work.
 2. See what the collection holds: `os-optics-lens facets --facet design_type --facet image_format --facet band`.
 3. Map every row to a fact: `os-optics-lens fields --fact KEY` gives the unit, operators, condition keys, the number
    of records that state it and an `example_constraint`. Values are in the fact's unit (`_mm`, `_nm`; f-number `1`).

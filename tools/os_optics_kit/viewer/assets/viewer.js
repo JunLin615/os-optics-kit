@@ -1,6 +1,26 @@
 (function () {
   "use strict";
 
+  // Shown inside the Live page's Inspect overlay (live-inspect.js: this page in a same-origin frame of the Live page),
+  // the page takes the Live page's theme and language as its host's before its first labels, shows a "Back to Live"
+  // control and makes Escape close the overlay (the Live page underneath was never left). Elsewhere: null.
+  var inspectHost = (function () {
+    try {
+      var host = window.parent !== window ? window.parent.OSOpticsInspect : null;
+      if (!host || window.parent.location.origin !== window.location.origin || !host.owns(window.frameElement)) {
+        return null;
+      }
+      var prefs = host.prefs();
+      if (window.OSOPrefs) {
+        window.OSOPrefs.theme.host(prefs.theme);
+        window.OSOPrefs.locale.host(prefs.locale);
+      }
+      return host;
+    } catch (_e) {
+      return null;   // another origin's frame, or no Live page around this one
+    }
+  })();
+
   var displayedSnapshot = null;
   var displayedSnapshotId = null;
   var stagingSnapshot = null;
@@ -59,6 +79,8 @@
   var STRINGS = {
     en: {
       appTitle: "OS Optics Local Viewer",
+      backToLive: "Back to Live",
+      backToLiveTitle: "Back to Live (Esc)",
       themeLabel: "Appearance",
       themeSystem: "System",
       themeLight: "Light",
@@ -229,11 +251,14 @@
         EVALUATE_NOT_AUTORERUN: "The Project file changed after the initial --evaluate run. The viewer does not auto-rerun simulations on file edits.",
         RAY_DATA_SUMMARY_ONLY: "Summary ray data (--ray-data summary): drawable branches and power ledger are shown; the optional per-ray plane-crossing table is absent.",
         SCHEMATIC_GEOMETRY_USED: "Schematic placeholder geometry is used for parts without resolved catalog or nominal dimensions ({parts}).",
-        CONFIGURATION_NOT_IN_RUN: "Selected configuration is not recorded in the attached run; showing its uncomputed Project geometry preview only."
+        CONFIGURATION_NOT_IN_RUN: "Selected configuration is not recorded in the attached run; showing its uncomputed Project geometry preview only.",
+        TREE_GEOMETRY_PREVIEW: "Project geometry preview of design-tree node {node}: no matching run or archived evidence, so this is not a computed result."
       }
     },
     zh: {
       appTitle: "OS Optics 本地查看器",
+      backToLive: "返回实时视图",
+      backToLiveTitle: "返回实时视图（Esc）",
       themeLabel: "外观",
       themeSystem: "跟随系统",
       themeLight: "浅色",
@@ -404,7 +429,8 @@
         EVALUATE_NOT_AUTORERUN: "工程文件在初始 --evaluate 后已修改；为避免频繁重算，查看器不会在文件保存时自动重新运行仿真。",
         RAY_DATA_SUMMARY_ONLY: "当前运行保存为摘要光线模式（--ray-data summary）：3D 光线分支与功率账本完整可用，可选的逐光线平面交叉明细表未记录。",
         SCHEMATIC_GEOMETRY_USED: "部分未计算元件缺少目录或标称尺寸（{parts}），已按示意占位几何绘制并明确标注。",
-        CONFIGURATION_NOT_IN_RUN: "所选构型未包含在关联的运行目录中，当前仅展示该构型的未计算工程几何预览。"
+        CONFIGURATION_NOT_IN_RUN: "所选构型未包含在关联的运行目录中，当前仅展示该构型的未计算工程几何预览。",
+        TREE_GEOMETRY_PREVIEW: "设计树节点 {node} 的工程几何预览：没有匹配的运行结果或归档证据，因此这不是计算结果。"
       }
     }
   };
@@ -641,6 +667,40 @@
     }
   }
 
+  // The engine frames follow this page's resolved theme (Kit -> engine frame contract, engine-theme.js): the attribute
+  // on the frame's <html> is set before its first paint by engine-theme.js and kept in step from here, in place (no
+  // reload: the camera, the selection and the scene stay). An engine that themes its 3D scene says so
+  // (__opensciViewer.themeSupport === 1: data-scene-theme="engine"); with one that does not, engine-theme.css themes
+  // its panels and the scene keeps its document backdrop (data-scene-theme="document").
+  function resolvedTheme() {
+    var P = window.OSOPrefs;
+    var v = P ? P.theme.resolved() : document.documentElement.getAttribute("data-os-optics-theme");
+    return v === "dark" ? "dark" : "light";
+  }
+
+  function syncFrameTheme(frame) {
+    if (!frame) {
+      return;
+    }
+    var theme = resolvedTheme();
+    try {
+      var doc = frame.contentDocument;
+      var root = doc && doc.documentElement;
+      if (root && root.getAttribute("data-os-optics-theme") !== theme) {
+        root.setAttribute("data-os-optics-theme", theme);
+      }
+      var win = frame.contentWindow;
+      var v = win && win.__opensciViewer;
+      if (v) {
+        frame.setAttribute("data-scene-theme", v.themeSupport === 1 ? "engine" : "document");
+      } else {
+        frame.removeAttribute("data-scene-theme");
+      }
+    } catch (_e) {
+      // ignore cross-document access error
+    }
+  }
+
   // A hidden pill carries no text and no tone: what a reader of the DOM (an agent, a screen reader, a text search)
   // finds is what the page shows, never the label of an earlier snapshot.
   function setPill(id, label, tone) {
@@ -690,6 +750,11 @@
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
     el("app-title").textContent = t("appTitle");
     document.title = t("appTitle");
+    var backLive = document.getElementById("btn-back-live");
+    if (backLive) {
+      backLive.textContent = "\u2190 " + t("backToLive");
+      backLive.title = t("backToLiveTitle");
+    }
     var themeSel = document.getElementById("theme-select");
     if (themeSel) {
       themeSel.setAttribute("aria-label", t("themeLabel"));
@@ -778,12 +843,20 @@
           reasons = ((snap.execution && snap.execution.budgets && snap.execution.budgets.exhausted) || []).join(", ") || "budget";
         }
         var parts = ((snap.scene && snap.scene.schematic_part_ids) || []).join(", ") || "—";
-        displayMsg = localized.replace("{reasons}", reasons).replace("{parts}", parts);
+        var node = (new URLSearchParams(window.location.search).get("node") || "").slice(0, 12) || "—";
+        displayMsg = localized.replace("{reasons}", reasons).replace("{parts}", parts).replace("{node}", node);
       }
       main.appendChild(h("span", "", displayMsg));
       row.appendChild(main);
       if (n.code) {
-        row.appendChild(h("span", "banner-code", n.code));
+        // a notice this page words in its language shows those words; its code stays on the row (its tooltip and
+        // data-code) for a report. One it does not know shows the server's words with the code beside them.
+        row.setAttribute("data-code", n.code);
+        if (localized) {
+          row.title = n.code;
+        } else {
+          row.appendChild(h("span", "banner-code", n.code));
+        }
       }
       box.appendChild(row);
     });
@@ -1618,6 +1691,7 @@
     var staging = getStagingFrame();
     var oldActive = getActiveFrame();
     syncIframeLang(staging, false);
+    syncFrameTheme(staging);
 
     function finishCommit() {
       if (myToken !== transitionToken) {
@@ -1625,6 +1699,7 @@
       }
       stopPendingPoll();
       syncIframeLang(staging, true);
+      syncFrameTheme(staging);
 
       // The reader's camera, read at the moment of the swap (an orbit made while this scene loaded is kept), is the
       // camera of the incoming frame's first visible picture.
@@ -1647,6 +1722,7 @@
       stagingSnapshot = null;
       abandonedFrames = 0;
       commitSnapshotPanel(snap);
+      fitScene(false);
 
       if (queuedSnapshot !== null && queuedSnapshot.snapshot_id !== displayedSnapshotId) {
         pumpQueuedSnapshot();
@@ -1952,19 +2028,149 @@
     window.OSOPrefs.onChange(function (kind) {
       if (kind === "locale") {
         relabel(detectLang());
-      } else if (kind === "theme" && themeSelect) {
-        themeSelect.value = window.OSOPrefs.theme.pref();
+      } else if (kind === "theme") {
+        if (themeSelect) {
+          themeSelect.value = window.OSOPrefs.theme.pref();
+        }
+        // both frames: the one shown and the one staging (a page still loading reads the new theme itself)
+        syncFrameTheme(getActiveFrame());
+        syncFrameTheme(getStagingFrame());
       }
     });
   }
 
   // The audit page of a live broadcast: Esc goes back to the broadcast (outside full screen, where Esc leaves it).
+  // Inside the Live page's Inspect overlay that is closing the overlay (a call into the Live page, same origin), with
+  // a visible Back control at the start of the top bar; the Live page was never left, so nothing reloads.
+  if (inspectHost) {
+    (function () {
+      var css = document.createElement("link");
+      css.rel = "stylesheet";
+      css.href = "/assets/live-inspect.css";
+      document.head.appendChild(css);
+      var back = document.createElement("button");
+      back.type = "button";
+      back.id = "btn-back-live";
+      back.className = "oso-back-live";
+      back.addEventListener("click", function () { inspectHost.close(); });
+      var left = document.querySelector(".topbar-left");
+      if (left) {
+        left.insertBefore(back, left.firstChild);
+      } else {
+        document.body.insertBefore(back, document.body.firstChild);
+      }
+      inspectHost.attached(document);
+      // Escape in the 3D view (the engine frames: documents of their own) closes the overlay too
+      ["engine-frame-a", "engine-frame-b"].forEach(function (id) {
+        var frame = document.getElementById(id);
+        if (!frame || typeof inspectHost.escapeIn !== "function") {
+          return;
+        }
+        frame.addEventListener("load", function () { inspectHost.escapeIn(frame.contentWindow); });
+        inspectHost.escapeIn(frame.contentWindow);
+      });
+    })();
+  }
   if (window.location.pathname === "/audit") {
     document.addEventListener("keydown", function (event) {
       if (event.key === "Escape" && !document.fullscreenElement && !event.defaultPrevented) {
-        window.location.assign("/");
+        if (inspectHost) {
+          event.preventDefault();
+          inspectHost.close();
+        } else {
+          window.location.assign("/");
+        }
       }
     });
+  }
+
+  // The scene's height when the page is one column (a narrow window, or the Live page's Inspect overlay beside the
+  // workbench's chat; viewer.css): the 3D view's frame fills what the window leaves beside the scene's own header and
+  // footer (the top bar scrolls away above it, the inspector's cards follow below it), and is never so short that the
+  // engine's 3D canvas inside it gets less than a 16:9 picture of its width (the engine's own controls above the canvas
+  // wrap to more rows in a narrow frame). The canvas is measured in the engine's page (same origin) and the frame grown
+  // or shrunk by what it lacks or has to spare, a few frames in a row until it holds; a two-column page keeps its
+  // columns at the window's height. Every size is measured: never a share of the viewport.
+  var sceneWrap = document.querySelector(".viewport-frame-wrap");
+  var scenePane = sceneWrap ? sceneWrap.parentElement : null;
+  var oneColumn = window.matchMedia ? window.matchMedia("(max-width: 960px)") : null;
+  var SCENE_ASPECT = 9 / 16;
+  var sceneFitRaf = 0;
+  var sceneFitRounds = 0;
+  function sceneCanvas() {
+    try {
+      var doc = getActiveFrame().contentDocument;
+      var canvas = doc && doc.querySelector("canvas");
+      var box = canvas ? canvas.getBoundingClientRect() : null;
+      return box && box.width > 0 ? box : null;
+    } catch (_e) {
+      return null;
+    }
+  }
+  function fitSceneNow() {
+    sceneFitRaf = 0;
+    if (!sceneWrap || !scenePane) {
+      return;
+    }
+    if (!oneColumn || !oneColumn.matches) {
+      if (sceneWrap.style.height) {
+        sceneWrap.style.removeProperty("height");
+      }
+      return;
+    }
+    var current = sceneWrap.getBoundingClientRect().height;
+    var chrome = scenePane.getBoundingClientRect().height - current;
+    var target = Math.max(window.innerHeight - chrome, 0);
+    var canvas = sceneCanvas();
+    if (canvas) {
+      var need = canvas.width * SCENE_ASPECT;
+      if (canvas.height < need - 1) {
+        target = Math.max(target, current + (need - canvas.height));
+      } else if (current > target) {
+        target = Math.max(target, current - (canvas.height - need));
+      } else {
+        target = Math.max(target, current);
+      }
+    }
+    target = Math.round(target);
+    if (Math.abs(target - current) > 1) {
+      sceneWrap.style.height = target + "px";
+      // the engine's page lays its canvas out again: measured once more on a later frame (a few rounds at most)
+      if (sceneFitRounds++ < 8) {
+        fitScene(true);
+      }
+    } else {
+      sceneFitRounds = 0;
+    }
+  }
+  function fitScene(again) {
+    if (!again) {
+      sceneFitRounds = 0;
+    }
+    if (!sceneFitRaf) {
+      sceneFitRaf = window.requestAnimationFrame(fitSceneNow);
+    }
+  }
+  if (sceneWrap) {
+    window.addEventListener("resize", function () { fitScene(false); });
+    if (oneColumn && oneColumn.addEventListener) {
+      oneColumn.addEventListener("change", function () { fitScene(false); });
+    }
+    ["engine-frame-a", "engine-frame-b"].forEach(function (id) {
+      var frame = document.getElementById(id);
+      if (frame) {
+        frame.addEventListener("load", function () { fitScene(false); });
+      }
+    });
+    if (window.ResizeObserver && scenePane) {
+      var sceneObserver = new ResizeObserver(function () { fitScene(false); });
+      Array.prototype.forEach.call(scenePane.children, function (child) {
+        if (child !== sceneWrap) {
+          sceneObserver.observe(child);
+        }
+      });
+    }
+    fitScene(false);
   }
 
   applyStaticLabels();

@@ -43,7 +43,9 @@
 }
 
 /* Dark appearance: chosen in the standalone Viewer, or sent by the host workbench (prefs.js sets the attribute
-   before the first paint). The 3D scene keeps the engine's own background in both. */
+   before the first paint). The engine frames follow it (engine-theme.js/.css, kept in step by viewer.js): their
+   panels always; their 3D scene when the engine themes its scene (data-scene-theme="engine" on the frame), else the
+   scene keeps the scene document's backdrop. */
 :root[data-os-optics-theme="dark"] {
   --bg: #0f141b;
   --surface: #161d27;
@@ -877,6 +879,10 @@ th {
 
 /* ─── Responsive Breakpoint ───────────────────────────────────────── */
 
+/* One column (a narrow window, or the Live page's Inspect overlay beside the workbench's chat): the page scrolls; the
+   scene comes first, its 3D view as tall as viewer.js measures (it fills what the window leaves beside the scene's own
+   header and footer, and never gives the engine's 3D canvas less than a 16:9 picture of its width); 420px only until
+   it is measured. Nothing is wider than the page: long values wrap, tables scroll inside their cards. */
 @media (max-width: 960px) {
   #app {
     height: auto;
@@ -884,8 +890,39 @@ th {
   }
 
   .workspace {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(420px, 56vh) auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+
+  .viewport-frame-wrap {
+    flex: none;
+    height: 420px;
+  }
+
+  .topbar, .topbar-left, .topbar-right, .brand-title-wrap, .pane-header, .pane-title-group, .card-head {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .brand-title-wrap h1,
+  .binding-stamp,
+  .kpi-value,
+  .kpi-sub,
+  .kv-key {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .branch-chips {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  .pane-meta,
+  .card-sub,
+  .banner-main {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .viewport-pane {
@@ -935,6 +972,16 @@ button:focus:not(:focus-visible) {
 :root[data-host-prefs="1"] .prefs-switch,
 :root[data-host-prefs="1"] .lang-switch {
   display: none;
+}
+
+/* Embedded, until the host's theme arrives (prefs.js; at most 1.5 s): the page is held, showing the host behind it,
+   so a host set to another theme than the system's does not flash the system's theme after every load. */
+:root[data-host-pending="1"],
+:root[data-host-pending="1"] body {
+  background: transparent;
+}
+:root[data-host-pending="1"] #app {
+  visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {

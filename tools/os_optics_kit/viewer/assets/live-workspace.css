@@ -1,0 +1,480 @@
+/* OS Optics Live: the engineering workspace layout (<html data-os-optics-layout="workspace">, set by prefs.js before
+   the first paint: the default when the OS Optics workbench embeds the page; the host may switch to the presentation
+   and back over the bridge, os-optics.layout).
+
+   The presentation (live.css alone) is the broadcast: panels floating over a full-bleed stage, an instrument deck at
+   the bottom, strands of light between them. The workspace puts the optical model and the design controls first:
+     - one toolbar (the design cases' tabs, then the camera, design-tree, automatic-selection and diagnostics
+       controls): the controls go under the tabs only when both do not fit, and wrap among themselves when one row of
+       them is wider than the frame (every control stays inside it); the tabs wrap to further rows, each as wide as
+       its case's name (never cut), up to four rows (then they scroll); a tab's name keeps clear of its progress
+       underline;
+     - the design cases (left) and the result (right) as docked columns beside the stage, never over it, each
+       collapsible; a narrow frame (a docked chat beside it) puts the result in a strip under the stage and folds the
+       cases to a rail;
+     - the design tree docked as a column (a strip in a narrow frame), not a popover over the results;
+     - the instrument deck (commands, activity, rate, the counts) and the strands of light on demand only: the
+       Diagnostics control opens them as a drawer under the stage, its command rows and activity lanes naming the
+       cases whole (a row grows a line rather than cutting or overlapping). The drawer shows up to two rows of
+       instruments whole (then it scrolls); while it is open the stage's row keeps two rows of instruments' height
+       (--ws-stage-min-diag) and the drawer gives way first; a narrow frame's drawer takes the result strip's place
+       while it is open (the result comes back when it closes), so a short frame keeps a usable stage;
+     - no brand corner (the workbench shows the product's name) and no link that leaves the workbench;
+     - the host's insets (the parts of the frame its floating or minimized chat covers, --os-optics-inset-*) are kept
+       clear: the whole grid sits inside them.
+   Every size here comes from the content (its type scale: em, rows) or from the frame's grid, never a share of the
+   viewport. The stage itself stays full-bleed behind the grid (the 3D canvas does not move); #stage-cell is the grid's
+   open cell, and live.js frames the bench in it (safeRect) and centres the stage's notes on it (--ws-stage-*).
+
+   Host coordination: the colours, type, radii, spacing and toolbar metrics below mirror the values the OS Optics
+   workbench documents as the host's (Harness packages/dsh-plugin-os-optics/src/client/styles.ts, its header tables:
+   the source of truth; read there from DeepSeek Harness ui-theme/ui-primitives/ui-conversation at dsh 0.3.0-rc.2):
+     bg-base            light rgb(255 255 255)       dark rgb(21 21 23)           the page under the docks
+     bg-layer-1         light rgb(255 255 255)       dark rgb(35 35 36)           toolbar and panels
+     bg-layer-2         light rgb(255 255 255)       dark rgb(44 44 46)           raised (popovers, notes)
+     border-l3, 0.5px   light rgba(0 0 0 / .12)      dark rgba(255 255 255 / .16) toolbar and panel rule; controls
+                                                                                  outlined by it as an inset 0.5px rule
+     label-primary      light rgb(15 17 21)          dark rgb(249 250 251)        titles, control text
+     label-secondary    light rgb(97 102 107)        dark rgb(207 211 214)        secondary text
+     label-tertiary     light rgb(129 133 140)       dark rgb(173 178 184)
+     hover / pressed    light rgba(38 49 72 / .06) / .1   dark rgba(255 255 255 / .08) / .14
+     accent (state)     rgb(65 118 230)
+     toolbar            50px high: 10px block padding around a 30px row; 20px inline padding
+     compact control    28px high, 0 10px padding, radius 8px (radius-sm), 12px/18px type, label-primary
+     radii 4 / 8 / 12px; type 14px/20px title (500), 13px/20px body, 12px/18px controls, 11px/14px caption;
+     spacing on a 4px grid: 8px between controls, 12px between groups; the host's font stack (base.css)
+   The page cannot read the host's variables (another document): a change of these values in styles.ts is mirrored
+   here (the Kit's browser test compares this toolbar with a stand-in host drawn to the same documented metrics).
+   Tertiary text on white is under 4.5:1, so small text uses the secondary label colour in Light.
+   The surfaces over the stage are drawn at 99 % opacity, not 100 %: Chromium's compositor drops the parts of the 3D
+   stage's canvas it believes an opaque box covers, and it misjudges that box for a scroller (the docked design tree)
+   and for the drawer (its animated instruments), leaving the open stage blank. A surface that is not opaque is never
+   used to cull; at 99 % it looks the same. */
+:root[data-os-optics-layout="workspace"] {
+  --ws-base: rgba(21, 21, 23, 0.99);
+  --ws-surface: rgba(35, 35, 36, 0.99);
+  --ws-surface-2: rgba(44, 44, 46, 0.99);
+  --ws-border: rgba(255, 255, 255, 0.16);
+  --ws-rule: 0.5px;
+  --ws-label: rgb(249, 250, 251);
+  --ws-label-2: rgb(207, 211, 214);
+  --ws-label-3: rgb(173, 178, 184);
+  --ws-hover: rgba(255, 255, 255, 0.08);
+  --ws-active: rgba(255, 255, 255, 0.14);
+  --ws-accent: rgb(65, 118, 230);
+  --ws-radius-xs: 4px;
+  --ws-radius-sm: 8px;
+  --ws-radius-md: 12px;
+  --ws-bar-h: 50px;
+  --ws-bar-pad-b: 10px;
+  --ws-bar-pad-i: 20px;
+  --ws-row-h: 30px;
+  --ws-ctl-h: 28px;
+  --ws-gap: 8px;
+  --ws-group-gap: 12px;
+  --ws-stage-min: 8em;
+  /* one row of the drawer's instruments (five command rows and the instrument's header), and the stage's least
+     height while the drawer is open: two such rows */
+  --ws-deck-row: calc(var(--row) * 5 + 36px);
+  --ws-stage-min-diag: calc(2 * var(--ws-deck-row) + var(--ws-gap));
+  --ws-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Helvetica Neue", Helvetica, Arial, "Noto Sans", "Noto Sans CJK SC", sans-serif;
+  --ws-code: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC",
+    "Microsoft YaHei", "Noto Sans Mono CJK SC", monospace;
+  /* the page's own tokens, mapped onto the host's (text, lines, surfaces, type) */
+  --sans: var(--ws-font);
+  --mono: var(--ws-code);
+  --ink: var(--ws-label-2);
+  --ink-2: var(--ws-label-2);
+  --ink-3: var(--ws-label-2);
+  --ink-hi: var(--ws-label);
+  --ink-hi2: var(--ws-label);
+  --ink-title: var(--ws-label);
+  --dim: var(--ws-label-3);
+  --line: var(--ws-border);
+  --top-bg: var(--ws-surface);
+  --tab-bg: transparent;
+  --tab-on-bg: var(--ws-active);
+  --tab-line: var(--ws-border);
+  --tab-on-line: var(--ws-border);
+  --pop-bg: var(--ws-surface-2);
+  --deck-bg: var(--ws-surface);
+  --row: 18px;
+  /* where the stage's open cell is (live.js sets these from #stage-cell; until then the whole frame) */
+  --ws-stage-l: 0px;
+  --ws-stage-t: var(--ws-bar-h);
+  --ws-stage-w: 100vw;
+  --ws-stage-h: calc(100vh - var(--ws-bar-h));
+}
+:root[data-os-optics-layout="workspace"][data-os-optics-theme="light"] {
+  --ws-base: rgba(255, 255, 255, 0.99);
+  --ws-surface: rgba(255, 255, 255, 0.99);
+  --ws-surface-2: rgba(255, 255, 255, 0.99);
+  --ws-border: rgba(0, 0, 0, 0.12);
+  --ws-label: rgb(15, 17, 21);
+  --ws-label-2: rgb(97, 102, 107);
+  --ws-label-3: rgb(97, 102, 107);
+  --ws-hover: rgba(38, 49, 72, 0.06);
+  --ws-active: rgba(38, 49, 72, 0.10);
+  --pop-shadow: 0 8px 28px rgba(20, 40, 60, 0.16);
+}
+
+/* ---------------------------------------------------------------- the grid */
+:root[data-os-optics-layout="workspace"] #live-app {
+  --k: 0 !important;   /* no close-up slide: the columns stay docked (live.js keeps its layout at HOME too) */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  /* the stage's row keeps a few lines of type at least (--ws-stage-min); the drawer gives way first */
+  grid-template-rows: auto minmax(var(--ws-stage-min), 1fr) minmax(0, auto);
+  grid-template-areas:
+    "top   top   top  top"
+    "seats stage tree results"
+    "deck  deck  deck deck";
+  padding: var(--os-optics-inset-top, 0px) var(--os-optics-inset-right, 0px) var(--os-optics-inset-bottom, 0px)
+    var(--os-optics-inset-left, 0px);
+  font-family: var(--ws-font);
+}
+/* the drawer open: the stage keeps two rows of instruments' height, the drawer gives way first */
+:root[data-os-optics-layout="workspace"] #live-app.ws-diag { --ws-stage-min: var(--ws-stage-min-diag); }
+:root[data-os-optics-layout="workspace"] .stage-cell { display: block; grid-area: stage; min-width: 0; min-height: 0; pointer-events: none; }
+/* the broadcast's dressing is not part of the workspace */
+:root[data-os-optics-layout="workspace"] :is(.vignette, .brand, .tag) { display: none; }
+:root[data-os-optics-layout="workspace"] .flows { display: none; }
+:root[data-os-optics-layout="workspace"] #live-app.ws-diag .flows { display: block; }
+
+/* ---------------------------------------------------------------- the toolbar */
+/* the host's toolbar: 50px (10px block padding around 30px rows), 20px inline padding, its rule under it. The tabs
+   come first and wrap to further rows (each tab as wide as its words: a case's name is never cut); the controls
+   follow them on the same row while both fit, else on a row of their own. A name wider than the whole bar wraps
+   inside its tab. The tab rows stop at four (then they scroll): what the stage keeps comes from the rows, not from a
+   share of the frame. */
+:root[data-os-optics-layout="workspace"] .top {
+  grid-area: top; position: relative; inset: auto; z-index: 2; height: auto; min-height: var(--ws-bar-h);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--ws-group-gap);
+  padding: var(--ws-bar-pad-b) var(--ws-bar-pad-i); background: var(--ws-surface);
+  border-bottom: var(--ws-rule) solid var(--ws-border); box-shadow: none;
+}
+:root[data-os-optics-layout="workspace"] .tabs {
+  flex: 1 1 auto; min-width: 0; max-width: 100%; height: auto; align-self: center;
+  overflow-x: hidden; overflow-y: auto; max-height: calc(4 * var(--ws-row-h) + 3 * 6px);
+  -webkit-mask-image: none; mask-image: none; scrollbar-width: thin;
+}
+:root[data-os-optics-layout="workspace"] .tabs-track {
+  flex-wrap: wrap; align-items: stretch; gap: 6px; height: auto; width: auto; min-width: 0;
+}
+:root[data-os-optics-layout="workspace"] .tabw { flex: 0 1 auto; max-width: 100%; min-width: 0; align-items: stretch; }
+:root[data-os-optics-layout="workspace"] .tab {
+  /* the name's line ends 2px above the 2px progress underline at the tab's foot (its descenders clear it); the two
+     lines (agent, name) and that room make the host's 30px row */
+  flex: 0 1 auto; height: auto; min-height: var(--ws-row-h); min-width: 0; max-width: none; padding: 0 10px 4px 9px; gap: 8px;
+  border: 0; border-radius: var(--ws-radius-sm) 0 0 var(--ws-radius-sm);
+  box-shadow: inset 0 0 0 var(--ws-rule) var(--ws-border);
+  background: transparent; color: var(--ws-label-2); font: 500 12px/1.25 var(--ws-font); letter-spacing: 0;
+}
+:root[data-os-optics-layout="workspace"] .tab:hover { background: var(--ws-hover); color: var(--ws-label); }
+:root[data-os-optics-layout="workspace"] .tab.on { background: var(--ws-active); color: var(--ws-label); }
+:root[data-os-optics-layout="workspace"] .tab::before { left: 8px; right: 8px; top: auto; bottom: 0; height: 2px; }
+:root[data-os-optics-layout="workspace"] .tab.on::before { box-shadow: none; }
+:root[data-os-optics-layout="workspace"] .tab .txt { gap: 0; }
+:root[data-os-optics-layout="workspace"] .tab .label {
+  line-height: 14px; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+}
+:root[data-os-optics-layout="workspace"] .tab .sub { flex-wrap: wrap; white-space: normal; gap: 0 6px; }
+:root[data-os-optics-layout="workspace"] .tab .sub,
+:root[data-os-optics-layout="workspace"] .tab .who,
+:root[data-os-optics-layout="workspace"] .tab .act { font-size: 11px; line-height: 12px; letter-spacing: 0; }
+:root[data-os-optics-layout="workspace"] .tab .who { max-width: none; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+:root[data-os-optics-layout="workspace"] .tab .act { overflow-wrap: anywhere; }
+:root[data-os-optics-layout="workspace"] .tab .st { font: 600 11px/1 var(--ws-code); }
+:root[data-os-optics-layout="workspace"] .tab .rx { display: none; }
+:root[data-os-optics-layout="workspace"] .vt-toggle {
+  height: auto; min-height: var(--ws-row-h); width: 22px; margin-left: 0; border: 0;
+  box-shadow: inset 0 0 0 var(--ws-rule) var(--ws-border);
+  border-radius: 0 var(--ws-radius-sm) var(--ws-radius-sm) 0; background: transparent; color: var(--ws-label-2);
+}
+:root[data-os-optics-layout="workspace"] .tab.on + .vt-toggle { background: var(--ws-active); color: var(--ws-label); }
+:root[data-os-optics-layout="workspace"] .earlier {
+  margin-top: 0; height: var(--ws-ctl-h); padding: 0 10px; font: 500 12px/18px var(--ws-font); letter-spacing: 0;
+  border: 0; border-radius: var(--ws-radius-sm); box-shadow: inset 0 0 0 var(--ws-rule) var(--ws-border); color: var(--ws-label);
+}
+:root[data-os-optics-layout="workspace"] .top-end {
+  position: static; height: auto; margin-left: auto; padding: 0; gap: 6px var(--ws-gap); flex: 0 1 auto;
+  min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end;
+  border: 0; border-radius: 0; background: none; box-shadow: none;
+}
+/* the host's compact control (its Button .sm): 28px, 0 10px, radius 8px, an inset 0.5px rule, primary text */
+:root[data-os-optics-layout="workspace"] :is(.auto, .camdir) {
+  height: var(--ws-ctl-h); padding: 0 10px; display: inline-flex; align-items: center; justify-content: center;
+  font: 500 12px/18px var(--ws-font); letter-spacing: 0; text-transform: none; white-space: nowrap;
+  color: var(--ws-label); background: transparent; border: 0; border-radius: var(--ws-radius-sm);
+  box-shadow: inset 0 0 0 var(--ws-rule) var(--ws-border);
+}
+:root[data-os-optics-layout="workspace"] :is(.auto, .camdir):hover { background: var(--ws-hover); color: var(--ws-label); }
+/* pressed (the host's aria-pressed fill) */
+:root[data-os-optics-layout="workspace"] :is(.auto, .camdir).on,
+:root[data-os-optics-layout="workspace"] .diagbtn[aria-expanded="true"],
+:root[data-os-optics-layout="workspace"] .treebtn[aria-expanded="true"] {
+  color: var(--ws-label); background: var(--ws-active); box-shadow: inset 0 0 0 var(--ws-rule) var(--ws-border);
+}
+:root[data-os-optics-layout="workspace"] :is(.auto, .camdir, .tab, .vt-toggle, .earlier):focus-visible {
+  outline: 2px solid var(--ws-accent); outline-offset: 1px;
+}
+:root[data-os-optics-layout="workspace"] .camdir:empty { display: none; }
+:root[data-os-optics-layout="workspace"] :is(.auto, .camdir)[hidden] { display: none; }
+:root[data-os-optics-layout="workspace"] .onair { font: 500 11px/14px var(--ws-font); letter-spacing: 0; gap: 6px; color: var(--ws-label-2); }
+
+/* ---------------------------------------------------------------- the docked columns */
+:root[data-os-optics-layout="workspace"] .dock {
+  display: flex; flex-direction: column; position: relative; z-index: 1; min-height: 0; min-width: 0;
+  background: var(--ws-surface); color: var(--ws-label-2);
+}
+:root[data-os-optics-layout="workspace"] .dock-seats { grid-area: seats; border-right: var(--ws-rule) solid var(--ws-border); width: max-content; min-width: 11em; max-width: 18em; }
+:root[data-os-optics-layout="workspace"] .dock-results { grid-area: results; border-left: var(--ws-rule) solid var(--ws-border); width: 19em; }
+:root[data-os-optics-layout="workspace"] .dock-h {
+  display: flex; align-items: center; gap: 6px; flex: 0 0 auto; min-height: 36px; padding: 4px 6px 4px 12px;
+  border-bottom: var(--ws-rule) solid var(--ws-border); font: 500 13px/20px var(--ws-font); color: var(--ws-label);
+}
+:root[data-os-optics-layout="workspace"] .dock-t { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+:root[data-os-optics-layout="workspace"] .dock-fold {
+  flex: 0 0 auto; width: var(--ws-ctl-h); height: var(--ws-ctl-h); padding: 0; margin: 0; display: inline-flex;
+  align-items: center; justify-content: center; cursor: pointer; color: var(--ws-label-2); background: transparent;
+  border: 0; border-radius: var(--ws-radius-sm);
+}
+:root[data-os-optics-layout="workspace"] .dock-fold:hover { background: var(--ws-hover); color: var(--ws-label); }
+:root[data-os-optics-layout="workspace"] .dock-fold:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 1px; }
+/* the chevron points the way the column goes: the cases' toward the left edge, the result's toward the right */
+:root[data-os-optics-layout="workspace"] .dock-fold i {
+  width: 7px; height: 7px; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: translateX(1px) rotate(45deg);
+}
+:root[data-os-optics-layout="workspace"] .dock-results .dock-fold i { transform: translateX(-1px) rotate(-135deg); }
+:root[data-os-optics-layout="workspace"] #live-app.ws-seats-folded .dock-seats .dock-fold i { transform: translateX(-1px) rotate(-135deg); }
+:root[data-os-optics-layout="workspace"] #live-app.ws-results-folded .dock-results .dock-fold i { transform: translateX(1px) rotate(45deg); }
+/* folded: a rail with its control and its title written down the rail */
+:root[data-os-optics-layout="workspace"] #live-app.ws-seats-folded .dock-seats,
+:root[data-os-optics-layout="workspace"] #live-app.ws-results-folded .dock-results { width: auto; min-width: 0; }
+:root[data-os-optics-layout="workspace"] #live-app.ws-seats-folded #seats,
+:root[data-os-optics-layout="workspace"] #live-app.ws-results-folded #results { display: none; }
+:root[data-os-optics-layout="workspace"] #live-app.ws-seats-folded .dock-seats .dock-h,
+:root[data-os-optics-layout="workspace"] #live-app.ws-results-folded .dock-results .dock-h {
+  flex-direction: column; padding: 6px 4px; gap: 10px; border-bottom: 0;
+}
+:root[data-os-optics-layout="workspace"] #live-app.ws-seats-folded .dock-seats .dock-t,
+:root[data-os-optics-layout="workspace"] #live-app.ws-results-folded .dock-results .dock-t {
+  writing-mode: vertical-rl; order: 2; flex: 0 0 auto;
+}
+
+/* the seats: in the column's flow, each as tall as its rows (live-panels.js's slots are the presentation's) */
+:root[data-os-optics-layout="workspace"] .seats {
+  position: relative; inset: auto; top: auto; bottom: auto; left: auto; width: auto; transform: none;
+  flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 8px 0 8px 12px; pointer-events: auto;
+  scrollbar-width: thin;
+}
+:root[data-os-optics-layout="workspace"] .seat {
+  position: relative; left: auto; right: auto; top: auto !important; height: auto !important; padding: 0 10px 10px 0;
+}
+:root[data-os-optics-layout="workspace"] .seat > :not(.port) { opacity: 1; }
+:root[data-os-optics-layout="workspace"] .seat.more::after { opacity: 1; }
+/* a case's name and its agents read whole: a name longer than the column wraps instead of being cut. The action that
+   unfurls takes what is left of the line and never widens the column (the column, and with it the stage's open cell
+   and the camera's shot, does not move while agents work) */
+:root[data-os-optics-layout="workspace"] .seat-head { height: auto; min-height: 26px; gap: 2px 8px; padding: 4px 0; }
+:root[data-os-optics-layout="workspace"] .seat-name,
+:root[data-os-optics-layout="workspace"] .seat-head.acting .seat-name {
+  /* beside its dot (8px and the 8px gap) on the first line, however long; the agent follows, else under it */
+  font: 600 12px/1.25 var(--ws-font); letter-spacing: 0; min-width: 0; max-width: calc(100% - 16px); flex: 0 1 auto;
+  white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+}
+:root[data-os-optics-layout="workspace"] .seat-head { flex-wrap: wrap; }
+:root[data-os-optics-layout="workspace"] .seat-who,
+:root[data-os-optics-layout="workspace"] .seat-head.acting .seat-who {
+  display: inline; font: 500 11px/1.25 var(--ws-font); flex: 0 0 auto; max-width: 100%; white-space: normal;
+  overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+}
+:root[data-os-optics-layout="workspace"] .seat-who:empty { display: none; }
+:root[data-os-optics-layout="workspace"] .seat-act { flex: 1 1 0; min-width: 0; contain: inline-size; }
+:root[data-os-optics-layout="workspace"] .seat-head:not(.acting) .seat-act { display: none; }
+:root[data-os-optics-layout="workspace"] .seat-head.acting .seat-n:not(:empty) { display: inline; }
+:root[data-os-optics-layout="workspace"] .seat-n { font: 600 11px/1 var(--ws-code); }
+:root[data-os-optics-layout="workspace"] .seat-act { font-size: 12px; }
+:root[data-os-optics-layout="workspace"] .run { height: 22px; font: 500 12px/1 var(--ws-font); }
+:root[data-os-optics-layout="workspace"] .run .rp, :root[data-os-optics-layout="workspace"] .run .rl, :root[data-os-optics-layout="workspace"] .run .ra { display: inline; }
+:root[data-os-optics-layout="workspace"] .run .rs { font: 600 11px/1 var(--ws-code); margin-left: auto; }
+:root[data-os-optics-layout="workspace"] .run:not(.running) { opacity: 0.85; }
+:root[data-os-optics-layout="workspace"] .port { display: none; }
+:root[data-os-optics-layout="workspace"] #live-app.ws-diag .port { display: block; }
+
+/* the result: in the column's flow */
+:root[data-os-optics-layout="workspace"] .results {
+  position: relative; inset: auto; top: auto; bottom: auto; right: auto; width: auto; transform: none;
+  flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 10px 10px 10px 0; gap: 12px;
+  pointer-events: auto; scrollbar-width: thin;
+  --spot-max: 104px;
+}
+:root[data-os-optics-layout="workspace"] .results > .edge { display: none; }
+:root[data-os-optics-layout="workspace"] .results > section { opacity: 1; }
+:root[data-os-optics-layout="workspace"] .feat { padding: 2px 4px 8px 14px; }
+:root[data-os-optics-layout="workspace"] .feat::before { left: 0; height: 40px; box-shadow: none; }
+:root[data-os-optics-layout="workspace"] .f-who {
+  font: 600 11px/14px var(--ws-font); letter-spacing: 0; height: auto; min-height: 16px; flex-wrap: wrap; row-gap: 2px;
+  white-space: normal;
+}
+:root[data-os-optics-layout="workspace"] .f-seat { overflow-wrap: anywhere; min-width: 0; }
+:root[data-os-optics-layout="workspace"] .f-proj {
+  font-size: 12px; line-height: 16px; letter-spacing: 0; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; min-width: 0;
+}
+:root[data-os-optics-layout="workspace"] .f-label { font: 600 15px/1.25 var(--ws-font); white-space: normal; overflow-wrap: anywhere; }
+:root[data-os-optics-layout="workspace"] .f-title { flex-wrap: wrap; gap: 4px 10px; }
+:root[data-os-optics-layout="workspace"] .f-att { font: 500 12px/1 var(--ws-code); }
+:root[data-os-optics-layout="workspace"] .f-score b { font-size: 28px; text-shadow: none; }
+:root[data-os-optics-layout="workspace"] .f-unit { font: 600 11px/1 var(--ws-font); letter-spacing: 0.04em; }
+:root[data-os-optics-layout="workspace"] .f-phase { font-size: 12px; }
+:root[data-os-optics-layout="workspace"] .f-spots .lab { font: 500 11px/1.1 var(--ws-code); }
+:root[data-os-optics-layout="workspace"] .f-trail .h { font: 500 10px/1 var(--ws-code); }
+:root[data-os-optics-layout="workspace"] .recent { padding-left: 14px; }
+:root[data-os-optics-layout="workspace"] .rrow { font: 500 12px/1 var(--ws-font); }
+:root[data-os-optics-layout="workspace"] .rrow { height: auto; min-height: 26px; padding: 3px 0; }
+:root[data-os-optics-layout="workspace"] .rrow .rp,
+:root[data-os-optics-layout="workspace"] .rrow .rl {
+  font-size: 11px; line-height: 14px; letter-spacing: 0; white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+:root[data-os-optics-layout="workspace"] .rrow b { font: 600 12px/1 var(--ws-code); }
+
+/* ---------------------------------------------------------------- the design tree, docked */
+:root[data-os-optics-layout="workspace"] .dtree {
+  grid-area: tree; position: relative; z-index: 1; inset: auto; left: auto; right: auto; top: auto;
+  min-width: 0; width: max-content; max-width: 26em; max-height: none; min-height: 0; overflow: auto;
+  border: 0; border-left: var(--ws-rule) solid var(--ws-border); border-radius: 0; box-shadow: none; padding: 0 10px 8px;
+  background: var(--ws-surface); color: var(--ws-label-2); font: 500 12px/1.35 var(--ws-font);
+  scroll-padding-top: 3em;   /* a row scrolled into view is not left under the sticky title */
+}
+:root[data-os-optics-layout="workspace"] .dtree::before { display: none; }
+/* its title stays at the top of the column while its rows scroll (the selected row is scrolled into view) */
+:root[data-os-optics-layout="workspace"] .dtree .vt-h {
+  position: sticky; top: 0; z-index: 1; margin: 0 -10px 4px; padding: 8px 10px;
+  white-space: normal; flex-wrap: wrap; gap: 4px 12px; background: var(--ws-surface);
+}
+:root[data-os-optics-layout="workspace"] .dtree .vt-title { font: 600 13px/1.2 var(--ws-font); color: var(--ws-label); }
+:root[data-os-optics-layout="workspace"] .dtree :is(.vt-meta, .vt-agent) { font: 500 11px/1.2 var(--ws-code); letter-spacing: 0; }
+:root[data-os-optics-layout="workspace"] .dtree .vt-note { font-size: 12px; }
+:root[data-os-optics-layout="workspace"] .dtree .dt-d-info { font-size: 12px; }
+:root[data-os-optics-layout="workspace"] .dtree .vt-b { font-size: 10px; }
+
+/* ---------------------------------------------------------------- the diagnostics drawer (the instrument deck) */
+:root[data-os-optics-layout="workspace"] .status {
+  grid-area: deck; position: relative; inset: auto; left: auto; right: auto; bottom: auto; transform: none;
+  height: auto; display: none; pointer-events: auto; z-index: 1;
+  /* as many instruments per row as fit at their content's width (the commands and the activity lanes, which carry
+     the cases' names whole, two tracks each); each row as tall as five command rows. As tall as its rows: the grid's
+     stage row keeps its least height first, and the drawer scrolls in what is left */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr));
+  grid-auto-rows: var(--ws-deck-row);
+  grid-auto-flow: row dense;
+  /* two rows of instruments at most (the stage keeps as much at least), then it scrolls */
+  max-height: calc(2 * var(--ws-deck-row) + 3 * var(--ws-gap)); min-height: 0; overflow-y: auto; scrollbar-width: thin;
+  gap: var(--ws-gap); padding: var(--ws-gap); background: var(--ws-base); border-top: var(--ws-rule) solid var(--ws-border);
+}
+:root[data-os-optics-layout="workspace"] #live-app.ws-diag .status { display: grid; }
+:root[data-os-optics-layout="workspace"] .dp {
+  border: 0; border-radius: var(--ws-radius-sm); background: var(--ws-surface); box-shadow: inset 0 0 0 var(--ws-rule) var(--ws-border);
+  padding: 8px 10px;
+}
+:root[data-os-optics-layout="workspace"] .dp > * { opacity: 1; }
+:root[data-os-optics-layout="workspace"] .dp::before, :root[data-os-optics-layout="workspace"] .dp::after { display: none; }
+:root[data-os-optics-layout="workspace"] .dp-h { font: 600 11px/1 var(--ws-font); letter-spacing: 0.04em; height: 14px; flex-basis: 14px; }
+:root[data-os-optics-layout="workspace"] .dp-h em { display: inline; }
+:root[data-os-optics-layout="workspace"] :is(.dp-log, .dp-act) { grid-column: span 2; }
+/* a command row reads whole: the case's name, what was done and to which version wrap to a further line of the row
+   (the row grows; the list's older rows leave at the bottom) instead of being cut or drawn over the next row */
+:root[data-os-optics-layout="workspace"] .lr {
+  height: auto; min-height: var(--row); flex: 0 0 auto; flex-wrap: wrap; align-items: baseline; gap: 1px 8px;
+  padding: 2px 0 2px 9px; white-space: normal; font: 500 12px/16px var(--ws-font);
+}
+:root[data-os-optics-layout="workspace"] .lr .lv { font: 600 10px/16px var(--ws-code); letter-spacing: 0.04em; flex: 0 0 auto; }
+:root[data-os-optics-layout="workspace"] .lr :is(.ls, .lx, .lp) {
+  /* at least as wide as its longest word (a short "5/5 met" moves to the row's next line rather than breaking in a
+     word); a word wider than the row breaks */
+  max-width: 100%; min-width: auto; flex: 0 1 auto; overflow: visible; text-overflow: clip; overflow-wrap: break-word;
+}
+:root[data-os-optics-layout="workspace"] .lr .ls { font: 600 11px/16px var(--ws-code); }
+:root[data-os-optics-layout="workspace"] .lr :is(.lt, .la) { display: inline; font: 500 10px/16px var(--ws-code); }
+:root[data-os-optics-layout="workspace"] .rate-v b, :root[data-os-optics-layout="workspace"] .num b { text-shadow: none; }
+:root[data-os-optics-layout="workspace"] .rate-v span { display: inline; }
+:root[data-os-optics-layout="workspace"] .dp-nums { padding: 8px 12px; }
+:root[data-os-optics-layout="workspace"] .nums { flex-direction: row; flex-wrap: wrap; justify-content: space-around; align-items: center; }
+:root[data-os-optics-layout="workspace"] .num { align-items: center; }
+:root[data-os-optics-layout="workspace"] .num.n-done { display: flex; }
+:root[data-os-optics-layout="workspace"] .num b { font-size: 24px; }
+:root[data-os-optics-layout="workspace"] .num span { font: 600 11px/1.2 var(--ws-font); letter-spacing: 0.02em; text-transform: none; }
+
+/* ---------------------------------------------------------------- notes on the stage: centred on its open cell */
+:root[data-os-optics-layout="workspace"] .stage-note {
+  top: calc(var(--ws-stage-t) + 10px); left: calc(var(--ws-stage-l) + var(--ws-stage-w) / 2); transform: translateX(-50%);
+  max-width: calc(var(--ws-stage-w) - 24px); font: 500 12px/1.3 var(--ws-font); letter-spacing: 0;
+  border-radius: var(--ws-radius-sm); border-color: var(--ws-border); background: var(--ws-surface-2); color: var(--ws-label-2);
+  z-index: 3;
+}
+:root[data-os-optics-layout="workspace"] .gl-note {
+  left: calc(var(--ws-stage-l) + var(--ws-stage-w) / 2); top: calc(var(--ws-stage-t) + var(--ws-stage-h) / 2);
+  max-width: min(560px, calc(var(--ws-stage-w) - 32px));
+}
+:root[data-os-optics-layout="workspace"] .example-bar {
+  top: calc(var(--ws-stage-t) + 10px); left: calc(var(--ws-stage-l) + var(--ws-stage-w) / 2);
+  max-width: min(760px, calc(var(--ws-stage-w) - 24px)); border-radius: var(--ws-radius-sm); font-family: var(--ws-font);
+}
+/* an example holds the stage: the project's columns step aside (their places kept: the camera frames the example in
+   the same open cell, and nothing moves when the project returns) */
+:root[data-os-optics-layout="workspace"] #live-app.example-on :is(.dock, .dtree) { visibility: hidden; }
+
+/* ---------------------------------------------------------------- popovers in the host's surfaces */
+:root[data-os-optics-layout="workspace"] :is(.vtree:not(.dtree), .earlier-list) {
+  border-color: var(--ws-border); border-radius: var(--ws-radius-sm); font-family: var(--ws-font);
+}
+
+/* ---------------------------------------------------------------- a narrow frame (a docked chat beside it) */
+/* the stage keeps the frame's width: the cases fold to a rail at its left (live.js), the result and the design tree
+   become strips under the stage, each as tall as its content */
+@media (max-width: 760px) {
+  :root[data-os-optics-layout="workspace"] #live-app {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(var(--ws-stage-min), 1fr) minmax(0, auto) minmax(0, auto) minmax(0, auto);
+    grid-template-areas:
+      "top   top"
+      "seats stage"
+      "tree  tree"
+      "results results"
+      "deck  deck";
+  }
+  :root[data-os-optics-layout="workspace"] .dock-seats { max-width: 14em; min-width: 9em; }
+  /* the drawer open: it takes the result strip's place (the strip comes back when it closes) */
+  :root[data-os-optics-layout="workspace"] #live-app.ws-diag .dock-results { display: none; }
+  :root[data-os-optics-layout="workspace"] .dock-results { width: auto; border-left: 0; border-top: var(--ws-rule) solid var(--ws-border); }
+  :root[data-os-optics-layout="workspace"] .dtree {
+    width: auto; max-width: none; max-height: calc(var(--row) * 8 + 64px);
+    border-left: 0; border-top: var(--ws-rule) solid var(--ws-border);
+  }
+  /* the result strip: the figures at the left, the spot plots at the right, no list of the other cases (their tabs
+     carry their status) */
+  :root[data-os-optics-layout="workspace"] .results { padding: 8px 12px 10px 0; overflow: hidden; --spot-max: 64px; }
+  :root[data-os-optics-layout="workspace"] .recent { display: none; }
+  :root[data-os-optics-layout="workspace"] .feat {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: start;
+  }
+  :root[data-os-optics-layout="workspace"] .feat > :not(.f-spots) { grid-column: 1; }
+  :root[data-os-optics-layout="workspace"] .feat > .f-spots { grid-column: 2; grid-row: 1 / span 4; margin-top: 0; }
+  :root[data-os-optics-layout="workspace"] .feat > .f-trail { display: none; }
+  /* folded, the strip is its header row alone */
+  :root[data-os-optics-layout="workspace"] #live-app.ws-results-folded .dock-results .dock-h { flex-direction: row; padding: 4px 6px 4px 12px; }
+  :root[data-os-optics-layout="workspace"] #live-app.ws-results-folded .dock-results .dock-t { writing-mode: horizontal-tb; order: 0; flex: 1 1 auto; }
+  /* the strip's chevron: down (it folds down), up once folded */
+  :root[data-os-optics-layout="workspace"] .dock-results .dock-fold i { transform: translateY(-2px) rotate(-45deg); }
+  :root[data-os-optics-layout="workspace"] #live-app.ws-results-folded .dock-results .dock-fold i { transform: translateY(2px) rotate(135deg); }
+}
+/* a drawer of one track: each instrument on its own row */
+@media (max-width: 400px) {
+  :root[data-os-optics-layout="workspace"] :is(.dp-log, .dp-act) { grid-column: auto; }
+  /* the activity lanes two rows tall: a case's name takes a second line in a lane this narrow (live-panels.js) */
+  :root[data-os-optics-layout="workspace"] .dp-act { grid-row: span 2; }
+}
+/* reduced motion: the workspace has no motion of its own beyond the page's (live.css handles the rest) */

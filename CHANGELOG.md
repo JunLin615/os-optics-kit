@@ -5,6 +5,92 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
+## Unreleased
+
+### Changed
+
+- `live run`, `live case` and `view --live` default to the workspace's own channel, `.os-optics/live`, for a
+  Project in a workspace with a design tree (the OS Optics Agent's workspace has one), instead of a folder in the
+  user's cache. An agent's `live run` in its sandboxed shell (allowed to write only its workspace) failed to publish
+  with `LIVE_CHANNEL_UNWRITABLE`, and the Viewer showed the design only after a restart; it now reaches the running
+  Viewer, on Windows, macOS and Linux. A run in a workspace also takes its run-directory lock there. The channel
+  folder is created private to its owner on macOS and Linux. Outside a workspace nothing changes, and a folder whose
+  cache channel was in use before a workspace was created around it (`view --live`, then the first `node commit`)
+  keeps it, so a running Viewer and its cases are not split;
+  `OS_OPTICS_KIT_LIVE_CHANNEL` and `--channel` still win. What earlier kits published stays in the cache:
+  `live case list --project P.json` names it (`earlier_channel`). Guide: `docs/en/viewer.md`.
+- The Live page's Light theme now covers its 3D stage: the bench is drawn as ink on paper (a light backdrop and
+  floor, grey hardware, glass tinted and outlined, the light in normal blending), each wavelength keeping its hue,
+  near-infrared and ultraviolet false colours included, and darkened only as far as it takes to stand at 3:1 against
+  the paper; the strands between seats and bench, the vignette, the curtain, the captions and the activity lanes
+  follow. Dark stays the broadcast look, with the bench and the blue end of the spectrum lifted to the same 3:1.
+  Rays stay on their traced paths in both themes: beams of several wavelengths that travel together are drawn one
+  over another with nested stroke widths (longest wavelength widest), so each colour shows without moving a ray.
+  A theme switch is in place: the camera, the bench, the selection, a running attempt and the compiled shaders stay.
+  Embedded, the Live page stays hidden until the host's first theme arrives (at most a short wait), as the classic
+  page does. The command log's timestamps and the panels' units are no longer faded below 4.5:1. Guide:
+  `docs/en/viewer-embedding.md`.
+- `view --embed` now admits DSH Desktop's exact workbench origin `dsh-app://app` by default, instead of the whole
+  `dsh-app:` scheme (the 0.8.0 default). `--parent-origin` accepts the exact form `dsh-app://<host>` (one DNS label;
+  no port, path, user or wildcard; `DSH-APP://APP` is canonicalized to lowercase), so sibling origins of the scheme,
+  such as the update windows' `dsh-app://shell`, are refused. The scheme source `dsh-app:` is still accepted when
+  given explicitly, for launchers that pass it. Guide: `docs/en/viewer-embedding.md`.
+- Embedded, the Live page shows no links to other sites (the GitHub and website links of its brand corner): the
+  workbench frame cannot open them.
+- Embedded, the Live page reads at the sizes the OS Optics workbench gives it (measured in the desktop app: 554 x 742
+  beside the chat at a 1280 x 792 window, 298 x 617 at 1024 x 700): the workspace's toolbar wraps its controls
+  (AUTO, LIVE) to a further line instead of running past the frame; the tabs' text clears their underline; the
+  Diagnostics drawer is at most two rows of instruments (it scrolls) and, in a narrow frame, takes the result strip's
+  place, so the stage keeps at least as much height (at 298 x 617: 260 px, was 104). The presentation inside the
+  workbench shows no brand corner of its own and reads whole: tab, seat, result and command labels wrap instead of
+  being cut, the activity lanes name each case whole (on further lines, the traces under the names), a command
+  row's word is never broken across lines, the close-up's caption wraps, under 640 px the seats are a rail with each
+  case's name wrapped under its colour and counts and the deck shows the commands and the activity lanes, and under
+  400 px those two each take the deck's width (the deck scrolls). Inspect's audit page is one column at 960 px or less: its header and
+  figures wrap (no horizontal scroll at 298 px, was 408 px wide) and its 3D view takes the overlay's height (at
+  least a 16:9 picture; 554 x 311 at 554 px, was a 38-69 px strip). A geometry preview's notices
+  (`GEOMETRY_PREVIEW_ONLY`, `TREE_GEOMETRY_PREVIEW`) read as sentences in English and Chinese, the code kept in the
+  tooltip. Guide: `docs/en/viewer-embedding.md`.
+
+### Added
+
+- Inspect inside the Live page: the design tree's row and detail links, the detail's attempt links, the version
+  tree's attempt and node links and keyboard A open the audit page (`/audit?node=` or `?stream=`) in an overlay of
+  the Live page, a same-origin frame of the Viewer's own origin, with a "Back to Live" control (English and Chinese)
+  and Escape. The Live page is never unloaded, so its selection, camera, AUTO, open trees, example, event stream and
+  the host's authentication stay as they were; the overlay takes the page's theme and language and follows changes.
+  Embedded, the links carry no `target` and never ask for a new window (the workbench frame has no popups);
+  standalone they still open a new tab. The overlay frame is sandboxed (scripts, same origin and downloads, so the
+  3D view's Save PNG works; no popups, top navigation or forms). Guide: `docs/en/viewer-embedding.md`.
+- Embedded in the OS Optics workbench, the Live page opens as an engineering workspace: the design cases' tabs
+  (names whole, wrapping to further rows) and the camera, design-tree, Diagnostics and AUTO controls in one toolbar
+  drawn to the workbench's metrics; the design cases and the result as docked, collapsible columns beside the bench
+  (strips under it in a narrow frame); the design tree docked and left open while the bench is orbited; the
+  instrument deck and the strands of light in a Diagnostics drawer, closed until opened; no brand corner and no link
+  out; the host's insets kept clear. The first reveal waits briefly for the host's layout as it does for its theme.
+  Standalone, the page stays the broadcast (the presentation), which the workbench may also choose. In Dark the
+  optical table now stands clearly off the backdrop. Guide: `docs/en/viewer.md`.
+- The embedded Live page announces the `layout` capability (and its layout) in its `ready` and takes
+  `os-optics.layout {v: 1, layout: "workspace" | "presentation"}` from the authenticated workbench: it sets
+  `<html data-os-optics-layout>` and dispatches the window event `os-optics:layout` `{detail: {layout}}`; the classic
+  and audit pages ignore it. Guide: `docs/en/viewer-embedding.md`.
+
+- The embedded Live page can show a bundled example design without a model: it announces
+  `capabilities: ["examples"]` in its `ready`, and on `os-optics.example.show {case?}` from the authenticated
+  workbench (the workbench's "See an example") it shows one of the Kit's catalog-free cases (the default when none is
+  named) on its stage, read-only, labelled as an example in English and Chinese, with its traced light and target
+  results, in Light and Dark, until "Back to your project", Escape or a selection of the project's own returns to the
+  project. The Viewer server computes the example in a private temporary directory it removes at once
+  (`/api/examples`); nothing is read from or written to the workspace. Guide: `docs/en/viewer-embedding.md`.
+- Embedded, a download the Viewer starts (the 3D view's Save PNG, on the audit page or in the Live page's Inspect
+  overlay) goes to the workbench, whose frame has no downloads: every embedded page lists `"download"` in its
+  `capabilities`, and after the proof sends `os-optics.download {v: 1, instance_id, filename, mime, data}`, the file
+  name made safe (`[A-Za-z0-9._ ()-]`, at most 120 characters, `.png`, `.csv`, `.json` or `.txt`), its type and its
+  bytes in base64 (at most 25 MiB). A `blob:` file found, once read, not to be one the workbench takes falls back to
+  the page's own download. Standalone pages download directly as before. Guide: `docs/en/viewer-embedding.md`.
+- The Live page's `ready` names the example `os-optics.example.show` without a `case` opens:
+  `example: {name, title, title_zh}` (the `default` of `/api/examples`), so the workbench describes that example.
+
 ## 0.8.0
 
 Kit requires `os-optics>=0.17,<0.18`, verified with os-optics 0.17.0 and catalog release 2026-10-28.1. A Kit release

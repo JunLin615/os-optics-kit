@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-os-optics-layouts="workspace presentation">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,14 +8,23 @@
 <title>OS Optics Live</title>
 <script src="/assets/prefs.js"></script>
 <link rel="stylesheet" href="/assets/live.css">
+<link rel="stylesheet" href="/assets/live-workspace.css">
+<link rel="stylesheet" href="/assets/live-embedded.css">
 </head>
 <body>
 <div id="live-app">
   <div id="stage" class="stage"></div>
   <div class="vignette"></div>
   <div id="curtain" class="curtain"></div>
-  <aside id="seats" class="seats" aria-label="Seats" data-i18n-aria="Seats"></aside>
-  <aside id="results" class="results" aria-label="Results" data-i18n-aria="Results"></aside>
+  <div id="stage-cell" class="stage-cell" aria-hidden="true"></div>
+  <section id="seats-dock" class="dock dock-seats">
+    <header class="dock-h"><span class="dock-t" id="seats-title"></span><button id="seats-fold" class="dock-fold" type="button" aria-controls="seats" aria-expanded="true"><i aria-hidden="true"></i></button></header>
+    <aside id="seats" class="seats" aria-label="Seats" data-i18n-aria="Seats"></aside>
+  </section>
+  <section id="results-dock" class="dock dock-results">
+    <header class="dock-h"><span class="dock-t" id="results-title"></span><button id="results-fold" class="dock-fold" type="button" aria-controls="results" aria-expanded="true"><i aria-hidden="true"></i></button></header>
+    <aside id="results" class="results" aria-label="Results" data-i18n-aria="Results"></aside>
+  </section>
   <footer id="status" class="status deck">
     <section class="dp dp-log"><header class="dp-h"><b>01</b><span data-i18n="commands">commands</span><em id="log-n"></em></header><div id="cmdlog" class="log"><div id="cmdlog-in" class="log-in"></div></div></section>
     <section class="dp dp-act"><header class="dp-h"><b>02</b><span data-i18n="activity">activity</span><em data-i18n="rec/s">rec/s</em></header><div class="act-body"><canvas id="trace" class="trace"></canvas><i class="scan"></i></div></section>
@@ -33,6 +42,7 @@
     <div class="top-end">
       <button id="camdir" class="camdir" type="button"></button>
       <button id="treebtn" class="auto treebtn" type="button" aria-haspopup="dialog" aria-controls="dtree" aria-expanded="false" title="Design tree" data-i18n-title="Design tree" data-i18n="TREE" hidden>TREE</button>
+      <button id="diagbtn" class="auto diagbtn" type="button" aria-controls="status" aria-expanded="false" hidden></button>
       <button id="auto" class="auto on" type="button" title="Automatic selection (Escape)" data-i18n-title="Automatic selection (Escape)" data-i18n="AUTO">AUTO</button>
       <span class="onair" id="onair"><i></i><span data-i18n="LIVE">LIVE</span></span>
       <button id="langbtn" class="auto langbtn" type="button" hidden></button>
@@ -69,6 +79,7 @@
 </div>
 <script src="/assets/three.bundle.js"></script>
 <script src="/assets/live-i18n.js"></script>
+<script src="/assets/live-inspect.js"></script>
 <script src="/assets/live-theme.js"></script>
 <script src="/assets/live-settings.js"></script>
 <script src="/assets/live-scene.js"></script>

@@ -43,7 +43,7 @@ from typing import Any, BinaryIO, Iterator
 
 from .. import workflow_common as wc
 from ..study.store import _sharing_retry, _try_lock, _unlock, process_state
-from .channel import (END_SCHEMA, STREAM_SCHEMA, _read_json_file, file_identity, valid_stream_id)
+from .channel import (END_SCHEMA, STREAM_SCHEMA, _read_json_file, file_identity, make_channel, valid_stream_id)
 
 __all__ = [
     "ATTEMPT_SCHEMA", "BEAT_S", "CASE_SCHEMA", "CURRENT_SCHEMA", "LATE_S", "LOST_S", "RETENTION_S", "VERSION_SCHEMA",
@@ -801,6 +801,7 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
         if not root:
             _derived_parent({}, None, changes, digest, case_id, project_path)  # BASE_NOT_REGISTERED
     try:
+        make_channel(channel)  # a new channel folder is private to its owner (POSIX)
         (folder / "versions").mkdir(parents=True, exist_ok=True)
         (folder / "attempts").mkdir(exist_ok=True)
     except OSError as exc:

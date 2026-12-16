@@ -15,10 +15,11 @@ proves wrong or impossible as stated, report that with evidence instead of quiet
   it moves the objective. Stop a sub-route that has stopped paying and say why.
 - **Commit milestones** to the design tree and cite node ids.
 - **Report** facts (values with units, metric layer final, proxy or diagnostic, node or run ids) separately from
-  views (attributions, hypotheses, recommendations). Say when a local gain did not carry through to the final
+  views (attributions, hypotheses, recommendations). Say whose each limit is: the user's (the mission inputs) or
+  the lead's or yours (revisable). Say when a local gain did not carry through to the final
   result. A route that ran out is not proof the task is infeasible.
 - **Hand off cleanly.** At milestones, or when your context grows heavy, write a handoff note (state, what was
-  tried and ruled out, open questions, next step) with `os-optics-kit team task handoff NAME FILE`, so a successor
-  can continue without your conversation.
+  tried and why it stopped, open questions, next step; mark the user's limits apart from the lead's and yours) with
+  `os-optics-kit team task handoff NAME FILE`, so a successor can continue without your conversation.
 
 End with: outcome against the mandate, evidence, what you would do next, and the resources you used.

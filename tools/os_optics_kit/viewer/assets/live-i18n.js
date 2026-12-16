@@ -69,7 +69,13 @@
     // engine phases and execution outcomes (single words from the run)
     'lower': '编译', 'trace': '光线追迹', 'evaluate': '评估', 'load': '加载', 'write': '写入', 'save': '保存',
     'optimize': '优化', 'analyze': '分析', 'completed': '已完成', 'complete': '完成', 'succeeded': '成功',
-    'partial': '部分完成', 'timeout': '超时'
+    'partial': '部分完成', 'timeout': '超时',
+    // a bundled example on show (live.js "example")
+    'Example': '示例', 'EXAMPLE': '示例', 'Back to your project': '返回你的项目',
+    'Loading the example…': '正在加载示例…', 'The example could not be shown.': '无法显示此示例。',
+    'A read-only example that comes with OS Optics. It is not part of your project, and nothing is saved.':
+      'OS Optics 自带的只读示例。它不属于你的项目，也不会保存任何内容。',
+    '{met} of {n} targets met': '{n} 个目标中 {met} 个达标'
   };
   var listeners = [];
   function lang() {

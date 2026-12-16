@@ -64,8 +64,8 @@
       "requires": "none",
       "path": "guides/context-budget.md",
       "pages": [],
-      "tokens": 641,
-      "sha256": "223e881f72894c616ecd8e6c9b52d1d54c40ae17708761141c86c1e0ec953391"
+      "tokens": 678,
+      "sha256": "f60cdba4564b000a6f6f17058dc52194cd0d1dcc272e4e69e2b275365af99e59"
     },
     {
       "name": "contrib-case",
@@ -94,7 +94,7 @@
     {
       "name": "design-team",
       "kind": "workflow",
-      "description": "Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, endless exploration and private learning, on any agent host.",
+      "description": "Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, continued exploration and private learning, on any agent host.",
       "version": "0.1.0",
       "command": "os-optics-kit team",
       "requires": "none",
@@ -102,8 +102,8 @@
       "pages": [
         "workflows/design-team/hosts.md"
       ],
-      "tokens": 899,
-      "sha256": "f1eb90e7899776b06bd314b8e1bf512cc80648faba8999e490b4faff548ca7e2"
+      "tokens": 900,
+      "sha256": "a969516de7c3eb608813a27420aeb4b6b057a18b5e29caca1635ebe0015b0382"
     },
     {
       "name": "design-tree",
@@ -114,8 +114,8 @@
       "requires": "os-optics>=0.17,<0.18",
       "path": "workflows/design-tree.md",
       "pages": [],
-      "tokens": 678,
-      "sha256": "23e2bc2ca8d7e2723abb290acb8984e5278969547a15ff76097b789177839b4a"
+      "tokens": 753,
+      "sha256": "7ecd9b3c7696c480cede539c521f3530154781473be4d6ab1aab0a4449de21dd"
     },
     {
       "name": "dfx",
@@ -232,8 +232,8 @@
       "requires": "none",
       "path": "guides/knowledge.md",
       "pages": [],
-      "tokens": 724,
-      "sha256": "a78935577138943f8146278dffbce2081632dfb2025b39b73d1af07ab522d220"
+      "tokens": 768,
+      "sha256": "a54be2a406d6d8a3cc9196dd8534258c105bf6c7fdbd0f4fd56fccdcfabfbeea"
     },
     {
       "name": "lens-starting-point",
@@ -249,8 +249,8 @@
         "workflows/lens-starting-point/reference-layout.md",
         "workflows/lens-starting-point/start-design.md"
       ],
-      "tokens": 885,
-      "sha256": "88de39869aeb65ad963ddca3516d7b2cbc25a665f0779b06e47f07d2dbf42a68"
+      "tokens": 895,
+      "sha256": "40b7cadbc370be54f5eaec0bb2003b645e2e65777410f8cbd773d19056278c19"
     },
     {
       "name": "live",
@@ -261,8 +261,8 @@
       "requires": "os-optics>=0.17,<0.18",
       "path": "tools/live.md",
       "pages": [],
-      "tokens": 900,
-      "sha256": "eddde2b101969b23b03c86631988c28bed5935346a459c0f2db8acf7148cbca9"
+      "tokens": 890,
+      "sha256": "1c3bbf196cd11b55b83d83244e29d520da9a1d8c38b55f04d8a696f73dc51b50"
     },
     {
       "name": "measurements",
@@ -297,8 +297,8 @@
       "requires": "none",
       "path": "tools/mode.md",
       "pages": [],
-      "tokens": 870,
-      "sha256": "a7f8ea53d0ab40f8b1c80700cc4bf5a97c5236cbec7f819fc1f02f75b8a707dc"
+      "tokens": 899,
+      "sha256": "6db9055d5f11f9ade11c92185f9649e4ddf5e35745417d407f6461170b1cbc53"
     },
     {
       "name": "modulator",
@@ -530,8 +530,8 @@
       "requires": "os-optics>=0.17,<0.18",
       "path": "tools/view.md",
       "pages": [],
-      "tokens": 875,
-      "sha256": "ae9299721f72bd5272c165b7184e5bb686b247e2928ee89217ba84b92064b1b6"
+      "tokens": 885,
+      "sha256": "00d710ca4c9893cf6474070f82398e441df6034cd93825789ca880607e405ff6"
     },
     {
       "name": "zoom",
@@ -574,13 +574,13 @@
     },
     {
       "path": "guides/context-budget.md",
-      "sha256": "223e881f72894c616ecd8e6c9b52d1d54c40ae17708761141c86c1e0ec953391",
-      "tokens": 641
+      "sha256": "f60cdba4564b000a6f6f17058dc52194cd0d1dcc272e4e69e2b275365af99e59",
+      "tokens": 678
     },
     {
       "path": "guides/knowledge.md",
-      "sha256": "a78935577138943f8146278dffbce2081632dfb2025b39b73d1af07ab522d220",
-      "tokens": 724
+      "sha256": "a54be2a406d6d8a3cc9196dd8534258c105bf6c7fdbd0f4fd56fccdcfabfbeea",
+      "tokens": 768
     },
     {
       "path": "tools/cad.md",
@@ -674,8 +674,8 @@
     },
     {
       "path": "tools/live.md",
-      "sha256": "eddde2b101969b23b03c86631988c28bed5935346a459c0f2db8acf7148cbca9",
-      "tokens": 900
+      "sha256": "1c3bbf196cd11b55b83d83244e29d520da9a1d8c38b55f04d8a696f73dc51b50",
+      "tokens": 890
     },
     {
       "path": "tools/measurements.md",
@@ -684,8 +684,8 @@
     },
     {
       "path": "tools/mode.md",
-      "sha256": "a7f8ea53d0ab40f8b1c80700cc4bf5a97c5236cbec7f819fc1f02f75b8a707dc",
-      "tokens": 870
+      "sha256": "6db9055d5f11f9ade11c92185f9649e4ddf5e35745417d407f6461170b1cbc53",
+      "tokens": 899
     },
     {
       "path": "tools/modulator.md",
@@ -719,8 +719,8 @@
     },
     {
       "path": "tools/optimize/interpret.md",
-      "sha256": "c3fe85a02482d13872163f7c89aa9a0a7c393a8f880e2a159a514d32f73796f1",
-      "tokens": 804
+      "sha256": "6ead52a9bfea5e7ab591982a27b0ebc5c1ab2e57a36dd2ebfac2556d85ff09c6",
+      "tokens": 894
     },
     {
       "path": "tools/optimize/spec.md",
@@ -814,8 +814,8 @@
     },
     {
       "path": "tools/view.md",
-      "sha256": "ae9299721f72bd5272c165b7184e5bb686b247e2928ee89217ba84b92064b1b6",
-      "tokens": 875
+      "sha256": "00d710ca4c9893cf6474070f82398e441df6034cd93825789ca880607e405ff6",
+      "tokens": 885
     },
     {
       "path": "tools/zoom.md",
@@ -824,28 +824,28 @@
     },
     {
       "path": "workflows/design-team.md",
-      "sha256": "f1eb90e7899776b06bd314b8e1bf512cc80648faba8999e490b4faff548ca7e2",
-      "tokens": 899
+      "sha256": "a969516de7c3eb608813a27420aeb4b6b057a18b5e29caca1635ebe0015b0382",
+      "tokens": 900
     },
     {
       "path": "workflows/design-team/hosts.md",
-      "sha256": "59aebafc2a864ca271e97f40b6a2596ec9c59aacda56bf60dbd25b6827fd3675",
-      "tokens": 607
+      "sha256": "3ed148c7d757a5fb43ff780a44dd4c80fa16ef5104e29f83eb2676f2eb67ea58",
+      "tokens": 625
     },
     {
       "path": "workflows/design-tree.md",
-      "sha256": "23e2bc2ca8d7e2723abb290acb8984e5278969547a15ff76097b789177839b4a",
-      "tokens": 678
+      "sha256": "7ecd9b3c7696c480cede539c521f3530154781473be4d6ab1aab0a4449de21dd",
+      "tokens": 753
     },
     {
       "path": "workflows/lens-starting-point.md",
-      "sha256": "88de39869aeb65ad963ddca3516d7b2cbc25a665f0779b06e47f07d2dbf42a68",
-      "tokens": 885
+      "sha256": "40b7cadbc370be54f5eaec0bb2003b645e2e65777410f8cbd773d19056278c19",
+      "tokens": 895
     },
     {
       "path": "workflows/lens-starting-point/brief.md",
-      "sha256": "65121b0c768c3c359e93c0bf818d9b6329d454bae954d0e0cf387ffd73f73e60",
-      "tokens": 881
+      "sha256": "d1dca560d34ecaaa69efa8b3f26b9a299319ff528a3b6633782f79b8da3db066",
+      "tokens": 900
     },
     {
       "path": "workflows/lens-starting-point/example.md",

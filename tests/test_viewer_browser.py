@@ -2578,10 +2578,10 @@ def test_live_finished_attempts_without_a_result_say_why_and_the_case_strip_is_n
             late.stop()
 
 
-def test_live_featured_attempt_without_a_view_asks_for_it_and_never_holds_the_stage_dark(tmp_path):
+def test_live_featured_attempt_without_a_view_asks_for_it_and_never_holds_the_stage_curtained(tmp_path):
     """A featured attempt with no snapshot is asked for at once (a version-tree pin, a held tab) and again while it has
     none, so its view comes in seconds, not at the next keep-alive. An attempt that cannot get one (its Project is no
-    Project; no Project at all, past the wait) never keeps the stage dark: the stage shows the home bench and a note
+    Project; no Project at all, past the wait) never keeps the stage curtained: the stage shows the home bench and a note
     says why."""
     browser_path = _live_browser_path()
     from playwright.sync_api import sync_playwright
@@ -2624,7 +2624,7 @@ def test_live_featured_attempt_without_a_view_asks_for_it_and_never_holds_the_st
                     st = page.evaluate(_LIVE_STAGE_JS)
                     assert (st["attemptKey"], st["hold"], st["note"]) == ("alpha/1", False, ""), st
 
-                    # a held tab whose attempt's Project is no Project: asked for at once; no dark stage, a note
+                    # a held tab whose attempt's Project is no Project: asked for at once; no curtained stage, a note
                     t0 = time.monotonic()
                     page.evaluate("() => window.__live.hold('gamma')")
                     page.wait_for_function("""() => !document.getElementById('curtain').classList.contains('hold')
@@ -3160,7 +3160,8 @@ window.addEventListener('message', e => {{
 window.toViewer = msg => viewer.contentWindow.postMessage(msg, {viewer_origin!r});
 </script></body></html>"""
 _EMBED_SIBLING_HTML = "<!doctype html><html><head><title>sibling</title></head><body>sibling</body></html>"
-#: Approved parent origins of a test workbench on loopback, given explicitly: the default admits only dsh-app:.
+#: Approved parent origins of a test workbench on loopback, given explicitly: the default admits only DSH Desktop's
+#: dsh-app://app.
 _LOOPBACK_PARENTS = ("http://127.0.0.1:*", "http://localhost:*", "dsh-app:")
 
 
@@ -3257,7 +3258,7 @@ def _open_workbench(browser, workbench_origin: str, port: int, page_name: str = 
 
 
 def test_embedded_viewer_is_framed_only_by_approved_parents():
-    """#143: --embed admits only the approved workbench origins through frame-ancestors: by default only dsh-app:
+    """#143: --embed admits only the approved workbench origins through frame-ancestors: by default only dsh-app://app
     (no loopback page is implied), an exact http://127.0.0.1:<port> or an explicit :* port when given; a parent outside
     the list, and every parent of an ordinary viewer, is refused."""
     browser_path = _live_browser_path()
@@ -3266,7 +3267,7 @@ def test_embedded_viewer_is_framed_only_by_approved_parents():
     workbench_port = _free_port()
     exact = (f"http://127.0.0.1:{workbench_port}",)
     cases = [  # (viewer embedded?, approved origins, workbench origin, framed?)
-        (True, None, "http://127.0.0.1", False),  # the default: dsh-app: only
+        (True, None, "http://127.0.0.1", False),  # the default: dsh-app://app only
         (True, None, "http://localhost", False),
         (True, exact, "http://127.0.0.1", True),
         (True, exact, "http://localhost", False),
@@ -3682,7 +3683,8 @@ def test_classic_viewer_theme_follows_system_persists_a_choice_and_relabels_in_c
 
 # ------------------------------------------------------------------------------------------- Live page themes (#145)
 #: what the Live page shows of its theme: the resolved theme, the control, the stored choice and the colours of the
-#: places the tests compare (computed styles; the seats' light panel is their ::before)
+#: places the tests compare (computed styles); the seats' and the results' ::before, which would draw a panel behind
+#: either column (none in either theme: they float on the stage)
 _LIVE_THEME_JS = """() => {
   const q = s => document.querySelector(s), cs = e => e ? getComputedStyle(e) : null;
   const sel = q('#themesel'), seats = q('#seats'), tab = q('.tab.on');
@@ -3700,15 +3702,14 @@ _LIVE_THEME_JS = """() => {
     tabOn: tab ? {color: cs(tab).color, bg: cs(tab).backgroundImage} : null,
     canvas: window.LiveTheme ? window.LiveTheme.get().blend : null,
     resultsCard: getComputedStyle(q('#results'), '::before').backgroundColor,
-    // the seat-coloured texts on the seats' and the results' panels, with the opacity they are drawn at (their own
-    // and their ancestors' up to the panel)
-    seatText: [...document.querySelectorAll('#seats .seat-who, #results .f-seat')].map(e => {
-      let opacity = 1;
-      for (let n = e; n && n.id !== 'seats' && n.id !== 'results'; n = n.parentElement) opacity *= +cs(n).opacity;
-      return {cls: e.className, color: cs(e).color, opacity, panel: e.closest('#seats') ? 'seats' : 'results'};
-    }),
+    resultsCardContent: getComputedStyle(q('#results'), '::before').content,
   };
 }"""
+
+#: the seats' and the results' texts the light theme must keep legible on the stage behind them: the seat's name, the
+#: agent on it or, while the seat is acting, its action's value (in its place: a seat's colour as text), the featured
+#: result's title and its seat (read as drawn: _StagePixels.texts)
+_LIVE_SEAT_TEXTS = "#seats .seat-name, #seats .seat-who, #seats .seat-act .v, #results .f-label, #results .f-seat"
 
 #: the Live page settled with a result on air: the tab, a seat and the featured result shown, the spot plots drawn
 #: whole (none left blank) in the theme now applied, the stage's curtain up on the case's own bench, and no finite
@@ -3793,6 +3794,403 @@ def _screenshot_dir(tmp_path: Path) -> Path:
     return out
 
 
+# ------------------------------------------------------------------------------------ the Live stage as rendered (pixels)
+# A theme must reach what the page draws, not only its CSS: a light body can sit behind a dark or blank canvas. These
+# helpers read a screenshot's pixels (decoded by the browser in a blank page of the same context: no image library is
+# needed) where the page says its parts are: the open stage between the panels, the traced rays (each beam's path),
+# the schematic light and the bench's hardware.
+
+#: the open stage between the panels (CSS px): right of the seats, left of the results, below the tab bar, above the
+#: deck; and the boxes that cover it (none of the samples is taken under them)
+_LIVE_STAGE_RECT_JS = """() => {
+  const r = s => { const e = document.querySelector(s); if (!e) return null;
+    const b = e.getBoundingClientRect(); return b.width && b.height ? {x0: b.left, y0: b.top, x1: b.right, y1: b.bottom} : null; };
+  const seats = r('#seats'), results = r('#results'), deck = r('#status'), top = r('#top');
+  const x0 = Math.ceil((seats ? seats.x1 : 0) + 16), x1 = Math.floor((results ? results.x0 : innerWidth) - 16);
+  const y0 = Math.ceil((top ? top.y1 : 0) + 24), y1 = Math.floor((deck ? deck.y0 : innerHeight) - 12);
+  const covers = ['#seats', '#results', '#status', '#top', '#brand', '#note', '#tag', '#gl-note', '#dtree', '#vtree',
+    '.top-end'].map(r).filter(Boolean);
+  return {x0, y0, x1, y1, covers, dpr: devicePixelRatio, w: innerWidth, h: innerHeight};
+}"""
+
+#: where the bench's light and hardware are on screen (CSS px), from the scene the stage drew: per traced beam, points
+#: on its traced path itself (along its PRIMARY rays' segments, where the scene document puts them: a drawing that
+#: moved a ray aside would miss them), its wavelength, its scene colour and its stroke's nesting; points on the
+#: schematic light's rays; points on the hardware
+_LIVE_STAGE_POINTS_JS = """() => {
+  const L = window.__live, st = L.stage, m = st.model, T = window.OPENSCI_THREE;
+  if (!m) return null;
+  const out = {beams: [], schematic: [], hardware: []};
+  const P = (v) => { const s = st.toScreen(v); return s.visible ? [s.x, s.y] : null; };
+  (m.tracedGroups || []).forEach(g => {
+    const pts = [], normals = [];
+    (g.beam.runs || []).forEach(r => {
+      if ((r.role || 'PRIMARY') !== 'PRIMARY' || !r.points || r.points.length < 2) return;
+      for (let i = 0; i + 1 < r.points.length; i++) {
+        const a = new T.Vector3(...r.points[i]), b = new T.Vector3(...r.points[i + 1]);
+        if (b.clone().sub(a).lengthSq() < 1e-10) continue;
+        const sa = P(a), sb = P(b);
+        let nx = 0, ny = 0;
+        if (sa && sb) { const dx = sb[0] - sa[0], dy = sb[1] - sa[1], l = Math.hypot(dx, dy); if (l > 1e-6) { nx = -dy / l; ny = dx / l; } }
+        for (const u of [0.3, 0.5, 0.7]) {
+          const q = P(a.clone().lerp(b, u));
+          if (q) { pts.push(q); normals.push([nx, ny]); }
+        }
+      }
+    });
+    out.beams.push({nm: g.beam.wavelength_nm, rgb: g.beam.rgb, nest: g.nest, drawn: g.color.toArray(), points: pts,
+      normals});
+  });
+  (m.schematicLines || []).forEach(ln => {
+    for (let i = 1; i + 1 < ln.points.length; i++) { const q = P(ln.points[i]); if (q) out.schematic.push(q); }
+  });
+  (m.benchMarks || []).forEach(v => { const q = P(v); if (q) out.hardware.push(q); });
+  return out;
+}"""
+
+#: a screenshot's pixels (PNG, base64): the stage rectangle's luminance (median, p10, p90, the share of dark and of
+#: light pixels); per point the pixel of greatest contrast against the stage's median in a window of +-win CSS px (its
+#: contrast and colour); per hardware point the contrast its window's stronger quarter of pixels reaches (a thin rail
+#: fills that much of a 7 CSS px window); in the region within 3 CSS px of the ``region`` points, the pixels that
+#: stand at 2:1 or more (contrast and colour) and how many pixels the region has; per box of ``boxes`` the median
+#: pixel of a 2 CSS px ring around it (what a text in the box is read against)
+_PIXELS_JS = """async ({png, rect, sets, win, hw, region, boxes}) => {
+  const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+  const bmp = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
+  const cv = new OffscreenCanvas(bmp.width, bmp.height), g = cv.getContext('2d', {willReadFrequently: true});
+  g.drawImage(bmp, 0, 0);
+  const W = bmp.width, H = bmp.height, d = g.getImageData(0, 0, W, H).data, k = W / rect.w;
+  const LUT = new Float64Array(256);
+  for (let i = 0; i < 256; i++) { const c = i / 255; LUT[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  const lum = i => 0.2126 * LUT[d[i]] + 0.7152 * LUT[d[i + 1]] + 0.0722 * LUT[d[i + 2]];
+  const inCover = (x, y) => rect.covers.some(c => x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1);
+  const ls = [];
+  const step = Math.max(1, Math.round(k));
+  for (let y = Math.round(rect.y0 * k); y < Math.round(rect.y1 * k); y += step) {
+    for (let x = Math.round(rect.x0 * k); x < Math.round(rect.x1 * k); x += step) {
+      if (inCover(x / k, y / k)) continue;
+      ls.push(lum((y * W + x) * 4));
+    }
+  }
+  ls.sort((a, b) => a - b);
+  const q = f => ls.length ? ls[Math.min(ls.length - 1, Math.floor(f * ls.length))] : null;
+  const ref = q(0.5);
+  const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const stage = {median: ref, p10: q(0.1), p90: q(0.9), n: ls.length,
+    dark: ls.filter(v => v < 0.05).length / Math.max(ls.length, 1), light: ls.filter(v => v > 0.6).length / Math.max(ls.length, 1)};
+  const out = {};
+  for (const name of Object.keys(sets)) {
+    out[name] = sets[name].map(([x, y]) => {
+      if (inCover(x, y)) return null;
+      let best = null;
+      for (let dy = -win; dy <= win; dy += 1 / k) for (let dx = -win; dx <= win; dx += 1 / k) {
+        const px = Math.round((x + dx) * k), py = Math.round((y + dy) * k);
+        if (px < 0 || py < 0 || px >= W || py >= H) continue;
+        const i = (py * W + px) * 4, c = contrast(lum(i), ref);
+        if (!best || c > best.c) best = {c, rgb: [d[i], d[i + 1], d[i + 2]]};
+      }
+      return best;
+    }).filter(Boolean);
+  }
+  const hardware = (hw || []).map(([x, y]) => {
+    if (inCover(x, y)) return null;
+    const v = [], r = Math.max(3, Math.round(3 * k));
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const px = Math.round(x * k) + dx, py = Math.round(y * k) + dy;
+      if (px >= 0 && py >= 0 && px < W && py < H) v.push(contrast(lum((py * W + px) * 4), ref));
+    }
+    v.sort((a, b) => a - b);
+    return {c: v[Math.floor(v.length * 0.75)]};
+  }).filter(Boolean);
+  const seen = new Set(), pixels = [];
+  (region || []).forEach(([x, y]) => {
+    if (inCover(x, y)) return;
+    const r = Math.round(3 * k);
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const px = Math.round(x * k) + dx, py = Math.round(y * k) + dy, j = py * W + px;
+      if (px < 0 || py < 0 || px >= W || py >= H || seen.has(j)) continue;
+      seen.add(j);
+      const i = j * 4, c = contrast(lum(i), ref);
+      if (c >= 2) pixels.push([c, d[i], d[i + 1], d[i + 2]]);
+    }
+  });
+  const backs = (boxes || []).map(b => {
+    const v = [], X0 = Math.round(b.x0 * k), X1 = Math.round(b.x1 * k), Y0 = Math.round(b.y0 * k), Y1 = Math.round(b.y1 * k);
+    const m = Math.max(2, Math.round(2 * k));
+    for (let y = Y0 - m; y < Y1 + m; y++) for (let x = X0 - m; x < X1 + m; x++) {
+      if (x >= X0 && x < X1 && y >= Y0 && y < Y1) continue;
+      if (x >= 0 && y >= 0 && x < W && y < H) { const i = (y * W + x) * 4; v.push([lum(i), d[i], d[i + 1], d[i + 2]]); }
+    }
+    v.sort((a, b) => a[0] - b[0]);
+    return v.length ? v[Math.floor(v.length / 2)].slice(1) : null;
+  });
+  return {stage, points: out, hardware, region: {n: seen.size, pixels}, backs};
+}"""
+
+
+def _hue(rgb) -> float | None:
+    """The HSV hue (degrees) of a 0..1 or 0..255 colour, or None for a grey."""
+    top = max(rgb)
+    r, g, b = (c / top for c in rgb) if top > 0 else (0.0, 0.0, 0.0)
+    hi, lo = max(r, g, b), min(r, g, b)
+    if top <= 0 or hi - lo < 0.12:
+        return None
+    if hi == r:
+        h = ((g - b) / (hi - lo)) % 6
+    elif hi == g:
+        h = (b - r) / (hi - lo) + 2
+    else:
+        h = (r - g) / (hi - lo) + 4
+    return h * 60.0
+
+
+def _hue_gap(a: float | None, b: float | None) -> float:
+    if a is None or b is None:
+        return 180.0
+    d = abs(a - b) % 360.0
+    return min(d, 360.0 - d)
+
+
+class _StagePixels:
+    """Reads the Live stage's rendered pixels for ``page`` (a blank page of the same browser context decodes them)."""
+
+    def __init__(self, context) -> None:
+        self.reader = context.new_page()
+        self.reader.goto("about:blank")
+
+    def measure(self, page, *, frame=None, clip_to=None, win: float = 1.0, beams: bool = True, shot: Path | None = None,
+                keep_png: bool = False):
+        """The stage's luminance, each traced beam's path (contrast and hue of its strongest pixel within ``win`` CSS
+        px), the schematic light's and the traced light's strongest pixels within 4 CSS px, the hardware's contrast,
+        the traced bundle's pixels (``bundle``: those within 3 CSS px of any beam's path that stand at 2:1 or more).
+        ``frame``: the Live page's frame when it is embedded (its pixels are read from a screenshot of ``clip_to``, the
+        iframe element's locator on ``page``)."""
+        target = frame or page
+        out = None
+        for attempt in range(3):
+            # a headless capture now and then holds a frame without the 3D stage's drawing (the backdrop, floor and
+            # bench all missing, the canvases over it drawn): a stage with no drawn pixel at any hardware point is
+            # captured again, two frames later
+            target.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            out = self._measure(page, target, clip_to, win, beams)
+            if any(h["c"] >= 1.1 for h in out["hardware"]) or not out["hardware"]:
+                break
+        out["captures"] = attempt + 1
+        if shot is not None:
+            shot.write_bytes(out["png"])
+        if not keep_png:
+            out.pop("png")
+        return out
+
+    def _measure(self, page, target, clip_to, win, beams):
+        import base64
+
+        rect = target.evaluate(_LIVE_STAGE_RECT_JS)
+        pts = target.evaluate(_LIVE_STAGE_POINTS_JS) if beams else None
+        png = clip_to.screenshot() if clip_to is not None else page.screenshot()
+        sets: dict[str, list] = {}
+        if pts:
+            for i, b in enumerate(pts["beams"]):
+                sets[f"path{i}"] = b["points"]
+                sets[f"near{i}"] = b["points"]
+            sets["schematic"] = pts["schematic"]
+        tight = self.reader.evaluate(_PIXELS_JS, {"png": base64.b64encode(png).decode(), "rect": rect,
+                                                  "sets": {k: v for k, v in sets.items() if k.startswith("path")},
+                                                  "win": win, "hw": pts["hardware"] if pts else [],
+                                                  "region": [q for b in pts["beams"] for q in b["points"]] if pts else []})
+        wide = self.reader.evaluate(_PIXELS_JS, {"png": base64.b64encode(png).decode(), "rect": rect,
+                                                 "sets": {k: v for k, v in sets.items() if not k.startswith("path")},
+                                                 "win": 4, "hw": []}) if sets else {"points": {}}
+        out = {"rect": rect, "stage": tight["stage"], "hardware": tight["hardware"], "bundle": tight["region"],
+               "beams": [], "png": png}
+        if pts:
+            for i, b in enumerate(pts["beams"]):
+                out["beams"].append({**{k: b[k] for k in ("nm", "rgb", "nest", "drawn")},
+                                     "path": tight["points"][f"path{i}"], "near": wide["points"][f"near{i}"],
+                                     "_points": b["points"], "_normals": b["normals"]})
+            out["schematic"] = wide["points"]["schematic"]
+        return out
+
+    def each_beam(self, page, *, frame=None, clip_to=None, shots: Path | None = None) -> list[dict]:
+        """Each traced beam drawn alone (the others' meshes hidden for the capture, then shown again), measured on its
+        own traced path within 1 CSS px: whether every wavelength reads in its colour where the scene puts it."""
+        target = frame or page
+        n = target.evaluate("() => window.__live.stage.model.tracedGroups.length")
+        import base64
+
+        out = []
+        try:
+            for i in range(n):
+                target.evaluate(_LIVE_SOLO_JS, i)
+                shot = shots.with_name(f"{shots.stem}-beam{i}.png") if shots is not None else None
+                m = self.measure(page, frame=frame, clip_to=clip_to, shot=shot, keep_png=True)
+                b = m["beams"][i]
+                b["offsets"] = self.reader.evaluate(_CENTRE_JS, {
+                    "png": base64.b64encode(m["png"]).decode(), "rect": m["rect"], "points": b["_points"],
+                    "normals": b["_normals"], "ref": m["stage"]["median"], "r": 8})
+                out.append({**b, "stage": m["stage"]})
+        finally:
+            target.evaluate(_LIVE_SOLO_JS, -1)
+        return out
+
+    def texts(self, page, selector: str) -> list[dict]:
+        """Each shown text matching ``selector`` as read: its colour (its alpha and the opacity it is drawn at) over
+        what is drawn around it in a screenshot (the median pixel of a ring around its box), the contrast that makes, and the contrast
+        it must reach (4.5, or 3 for large text)."""
+        import base64
+
+        items = page.evaluate(_LIVE_TEXTS_JS, selector)
+        rect = page.evaluate(_LIVE_STAGE_RECT_JS)
+        png = page.screenshot()
+        got = self.reader.evaluate(_PIXELS_JS, {"png": base64.b64encode(png).decode(), "rect": rect, "sets": {},
+                                                "win": 1, "hw": [], "region": [], "boxes": [t["box"] for t in items]})
+        out = []
+        for t, back in zip(items, got["backs"]):
+            if back is None:
+                continue
+            r, g, b, a = _rgba(t["color"])
+            seen = _over((r, g, b), a * t["opacity"], tuple(back))
+            large = t["size"] >= 24 or (t["size"] >= 18.66 and t["weight"] >= 700)
+            out.append({**t, "back": back, "contrast": _contrast(f"rgb({seen[0]}, {seen[1]}, {seen[2]})", tuple(back)),
+                        "needs": 3.0 if large else 4.5})
+        return out
+
+    def close(self) -> None:
+        self.reader.close()
+
+
+#: per point on a beam's traced path (CSS px, with the path's screen normal), where the drawn stroke's centre is: the
+#: centroid, across the path within +-r CSS px, of each pixel's contrast against the stage above 1 (CSS px along the
+#: normal; null where nothing is drawn or a panel covers it). A sample's luminance is read where the sample is, between
+#: the four pixels around it (a pixel's value stands at its centre, i + 0.5): the pixel a sample rounds to lies up to a
+#: pixel further along +x and +y, which put the centre found 0.5 (nx + ny) px to one side on average
+_CENTRE_JS = """async ({png, rect, points, normals, ref, r}) => {
+  const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+  const bmp = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
+  const cv = new OffscreenCanvas(bmp.width, bmp.height), g = cv.getContext('2d', {willReadFrequently: true});
+  g.drawImage(bmp, 0, 0);
+  const W = bmp.width, H = bmp.height, d = g.getImageData(0, 0, W, H).data, k = W / rect.w;
+  const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const inCover = (x, y) => rect.covers.some(c => x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1);
+  const lum = (px, py) => {
+    const i = (py * W + px) * 4;
+    return 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
+  };
+  return points.map(([x, y], j) => {
+    const [nx, ny] = normals[j];
+    if (!nx && !ny) return null;
+    let sw = 0, sx = 0;
+    for (let t = -r; t <= r; t += 1 / k) {
+      const X = x + nx * t, Y = y + ny * t;
+      if (inCover(X, Y)) return null;
+      const u = X * k - 0.5, v = Y * k - 0.5, px = Math.floor(u), py = Math.floor(v), fu = u - px, fv = v - py;
+      if (px < 0 || py < 0 || px + 1 >= W || py + 1 >= H) return null;
+      const l = (1 - fv) * ((1 - fu) * lum(px, py) + fu * lum(px + 1, py))
+        + fv * ((1 - fu) * lum(px, py + 1) + fu * lum(px + 1, py + 1));
+      const w = Math.max(0, (Math.max(l, ref) + 0.05) / (Math.min(l, ref) + 0.05) - 1.15);
+      sw += w; sx += w * t;
+    }
+    return sw > 1 ? sx / sw : null;
+  });
+}"""
+
+
+#: show only the traced beam ``i`` (all of them for -1): the other beams' meshes are hidden, nothing else changes
+_LIVE_SOLO_JS = """(i) => { (window.__live.stage.model.tracedGroups || []).forEach((g, j) =>
+  g.meshes.forEach(x => { x.visible = i < 0 || i === j; })); }"""
+
+
+#: the shown texts matching a selector: text, colour, the opacity they are drawn at (theirs and their ancestors'),
+#: size, weight, box (CSS px)
+_LIVE_TEXTS_JS = """(sel) => {
+  const out = [];
+  document.querySelectorAll(sel).forEach(e => {
+    const text = (e.textContent || '').trim(), cs = getComputedStyle(e), b = e.getBoundingClientRect();
+    if (!text || cs.visibility === 'hidden' || cs.display === 'none' || b.width < 2 || b.height < 2) return;
+    if (b.right <= 0 || b.bottom <= 0 || b.left >= innerWidth || b.top >= innerHeight) return;
+    let op = 1;
+    for (let p = e; p && p !== document.documentElement; p = p.parentElement) op *= +getComputedStyle(p).opacity;
+    if (op < 0.05) return;
+    out.push({sel: e.id ? '#' + e.id : e.className, text: text.slice(0, 48), color: cs.color, opacity: op,
+      size: parseFloat(cs.fontSize), weight: +cs.fontWeight, box: {x0: b.left, y0: b.top, x1: b.right, y1: b.bottom}});
+  });
+  return out;
+}"""
+
+#: the Live page's texts that change while it runs: the command log's current rows (its four newest: the older ones
+#: recede on purpose, the log's history), the panels' headers and figures, the stage's note and its caption, the
+#: no-WebGL note
+_LIVE_DYNAMIC_TEXTS = ("#cmdlog .lr:not(.old):nth-child(-n+4) > span, .dp-h span, .dp-h em, #rate-v b, #rate-n, "
+                       "#nums .num b, #nums .num span, #note, #tag-k, #tag-v, #tag-n, #gl-note")
+
+
+def _assert_texts_read(texts: list[dict], where: str, *, min_count: int = 1) -> None:
+    """Every text reaches its contrast (4.5, 3 for large text) against what is drawn behind it."""
+    assert len(texts) >= min_count, (where, texts)
+    low = [(t["sel"], t["text"], t["color"], t["opacity"], t["back"], round(t["contrast"], 2)) for t in texts
+           if t["contrast"] < t["needs"]]
+    assert not low, (where, low)
+
+
+def _median(values: list[float]) -> float:
+    values = sorted(values)
+    return values[len(values) // 2] if values else 0.0
+
+
+def _assert_stage_theme(m: dict, theme: str, where: str) -> None:
+    """The open stage as drawn: paper in the light theme, dark in the dark one."""
+    st = m["stage"]
+    assert st["n"] > 500, (where, st)
+    if theme == "light":
+        assert st["median"] >= 0.6 and st["dark"] <= 0.05, (where, st)
+    else:
+        assert st["median"] <= 0.05 and st["light"] <= 0.05, (where, st)
+
+
+def _assert_on_path(b: dict, where: str) -> None:
+    """A beam drawn alone reads on its own traced path (within 1 CSS px) in the Engine's wavelength colour (NIR/UV false
+    colours included) at its hue within 15 degrees and at 3:1 or more against the stage: three in four of its points."""
+    want = _hue(b["rgb"])
+    good = [s for s in b["path"] if s["c"] >= 3.0 and _hue_gap(_hue(s["rgb"]), want) <= 15.0]
+    assert len(good) >= 0.75 * len(b["path"]), (where, b["nm"], b["rgb"], want, len(good), len(b["path"]),
+                                                 [(round(s["c"], 2), s["rgb"], _hue(s["rgb"])) for s in b["path"][:12]])
+
+
+def _assert_centred(b: dict, where: str) -> None:
+    """A beam drawn alone is centred on its traced path: across the path (the normal's side kept), its stroke's centre
+    (_CENTRE_JS) is within 0.75 CSS px of the path at the median of its points. A ray's neighbours in the same beam pull
+    single points either way; a stroke moved aside for display moves all of them to one side and fails."""
+    off = [o for o in b["offsets"] if o is not None]
+    assert off and len(off) >= 0.5 * len(b["offsets"]), (where, b["nm"], b["offsets"][:12])
+    assert abs(_median(off)) <= 0.75, (where, b["nm"], round(_median(off), 2), [round(o, 2) for o in off[:16]])
+
+
+def _assert_traced_light(m: dict, theme: str, where: str, *, min_points: int = 6) -> None:
+    """Every traced beam reads in its own colour (_assert_on_path). A lone beam is checked along its path. Where beams
+    share a bundle they are drawn on their own paths one over another, the lower ones with wider strokes (normal
+    blending on paper, the cores covering on the dark stage), so each one's hue is looked for in the bundle's pixels:
+    at least 1% of them (and 12 pixels) each; each_beam() then checks every beam on its own path."""
+    assert m["beams"], (where, m)
+    hues = [_hue(b["rgb"]) for b in m["beams"]]
+    for b in m["beams"]:
+        assert len(b["path"]) >= min_points, (where, b["nm"], len(b["path"]))
+    if len(m["beams"]) == 1:
+        _assert_on_path(m["beams"][0], where)
+        return
+    bundle = m["bundle"]
+    strong = [(_hue(p[1:]), p) for p in bundle["pixels"] if p[0] >= 3.0]
+    for b, want in zip(m["beams"], hues):
+        own = [p for h, p in strong if _hue_gap(h, want) <= 15.0]
+        assert len(own) >= max(12, 0.01 * bundle["n"]), (where, theme, b["nm"], b["rgb"], want, len(own), bundle["n"])
+
+
+def _assert_hardware(m: dict, theme: str, where: str) -> None:
+    """The bench's hardware (the rail's top face where it is drawn) stands out from the stage: 3:1 or more."""
+    hw = m["hardware"]
+    assert len(hw) >= 2, (where, hw)
+    assert _median([h["c"] for h in hw]) >= 3.0, (where, theme, hw)
+
+
 def _assert_live_dark(st: dict) -> None:
     """The dark theme is the page's original look, token for token."""
     assert (st["theme"], st["scheme"], st["canvas"]) == ("dark", "dark", "lighter"), st
@@ -3805,42 +4203,63 @@ def _assert_live_dark(st: dict) -> None:
     assert st["featLabel"] == "rgb(240, 247, 252)", st
 
 
-def _assert_live_light(st: dict) -> None:
-    """Light instruments around the dark stage, every key text at a contrast of 4.5 or more on its panel."""
+def _assert_live_light(st: dict, texts: list[dict]) -> None:
+    """Light instruments around a light stage, every key text at a contrast of 4.5 or more on what is behind it. The
+    seats and the results float on the stage as in the dark theme (no panel behind either column), so their texts
+    (``texts``: _StagePixels.texts / _frame_texts of _LIVE_SEAT_TEXTS) are read against the stage as drawn."""
     assert (st["theme"], st["scheme"], st["canvas"]) == ("light", "light", "source-over"), st
-    assert st["body"] == "rgb(2, 3, 6)", st   # the stage stays dark
+    (body,) = _colors(st["body"])
+    assert _luminance(body) > 0.85, st   # the stage's backdrop: paper
     deck, top = _colors(st["deck"]), _colors(st["top"])
-    (card,) = _colors(st["card"])
-    (results_card,) = _colors(st["resultsCard"])
     assert deck and all(_luminance(c) > 0.85 for c in deck), st
-    assert _luminance(card) > 0.85 and st["cardContent"] != "none", st
-    assert _luminance(results_card) > 0.85, st
     assert top and all(_luminance(c) > 0.85 for c in top), st
+    # the seats float on the stage, and so do the results: neither column's ::before draws a panel
+    assert st["cardContent"] == "none" and st["resultsCardContent"] == "none", st
     assert st["seatName"] and st["featLabel"] and st["tabOn"], st
     tab_bg = _colors(st["tabOn"]["bg"])
     assert tab_bg, st
-    pairs = [("deck header", st["deckText"], deck), ("seat name", st["seatName"], [card]),
-             ("result title", st["featLabel"], [results_card]), ("tab on air", st["tabOn"]["color"], tab_bg)]
+    pairs = [("deck header", st["deckText"], deck), ("tab on air", st["tabOn"]["color"], tab_bg)]
     for name, fg, bgs in pairs:
         for bg in bgs:
             assert _contrast(fg, bg) >= 4.5, (name, fg, bg, _contrast(fg, bg))
-    # a seat's colour as text (the agent on its seat, on the featured result): deepened for the light panel, read as
-    # drawn (its colour's alpha and the opacity it is drawn at, over its panel)
-    texts = st["seatText"]
-    assert any(t["cls"] == "seat-who" for t in texts) and any(t["cls"] == "f-seat" for t in texts), st
-    for t in texts:
-        bg = card if t["panel"] == "seats" else results_card
-        r, g, b, a = _rgba(t["color"])
-        seen = _over((r, g, b), a * t["opacity"], bg)
-        ratio = _contrast(f"rgb({seen[0]}, {seen[1]}, {seen[2]})", bg)
-        assert ratio >= 4.5, (t, bg, ratio)
+    # the seat's name, the agent on it or its action's value (a seat's colour as text, deepened for the light stage),
+    # the result's title and its seat, each read as drawn (its colour's alpha and the opacity it is drawn at) over the
+    # stage around it
+    for classes in (("seat-name",), ("seat-who", "v"), ("f-label",), ("f-seat",)):
+        assert any(set(classes) & set(t["sel"].split()) for t in texts), (classes, texts)
+    low = [(t["sel"], t["text"], t["color"], t["opacity"], t["back"], round(t["contrast"], 2)) for t in texts
+           if t["contrast"] < 4.5]
+    assert not low, low
+
+
+#: what a theme switch must leave as it was on the Live page: the bench on the stage (the same object), the 3D stage's
+#: compiled programs, the camera, the attempt on air, the selection mode, the held case, the running attempt
+_LIVE_KEEP_JS = """() => {
+  const L = window.__live, m = L.show.model, gl = L.stage.renderer.info.programs;
+  if (m && !m.__keep) m.__keep = 1 + Math.random();
+  const run = Object.keys(L.live.atts).filter(k => L.live.atts[k].status === 'running').sort();
+  return {model: m ? m.__keep : null, owner: m ? m.owner : null, programs: gl.map(p => p.id).sort((a, b) => a - b),
+    cam: L.stage.camera.position.toArray(), attempt: L.show.attempt, auto: L.selector.auto, running: run};
+}"""
+
+
+def _assert_kept(before: dict, after: dict, where: str) -> None:
+    """A theme switch went in place: the same bench object, no program compiled or dropped, the camera where it was
+    (within a thousandth of its distance: the director may breathe), the same attempt, selection and running work."""
+    for key in ("model", "owner", "programs", "attempt", "auto", "running"):
+        assert after[key] == before[key], (where, key, before[key], after[key])
+    dist = sum(c * c for c in before["cam"]) ** 0.5 or 1.0
+    moved = sum((a - b) ** 2 for a, b in zip(after["cam"], before["cam"])) ** 0.5
+    assert moved <= 1e-3 * dist, (where, before["cam"], after["cam"])
 
 
 def test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the_classic_page(tmp_path):
     """#145: standalone, the Live page follows the system's light or dark scheme (live, while it watches), keeps a
     picked Light or Dark across a reload and on the linked classic page (the same stored choice), and System hands it
-    back to the system. Dark is the page's original look; light puts light panels with readable text around the dark
-    stage. Screenshots in English and Chinese, light and dark, with a real result on air."""
+    back to the system. Dark is the page's original look; light puts light panels with readable text around a light
+    stage: paper, the bench in grey, the traced light inked in its wavelength's hue (read from the rendered pixels).
+    The switch is in place: the same bench, no shader compiled, the camera, the attempt on air, the selection and the
+    running attempt as they were. Screenshots in English and Chinese, light and dark, with a real result on air."""
     browser_path = _live_browser_path()
     from playwright.sync_api import sync_playwright
 
@@ -3875,7 +4294,11 @@ def test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the
                     st = page.evaluate(_LIVE_THEME_JS)
                     assert (st["sel"], st["selShown"], st["stored"], st["hostPrefs"]) == ("system", True, None, None), st
                     _assert_live_dark(st)
-                    page.screenshot(path=str(shots / "live-standalone-en-dark.png"))
+                    px = _StagePixels(ctx)
+                    m = px.measure(page, shot=shots / "live-standalone-en-dark.png")
+                    _assert_stage_theme(m, "dark", "standalone dark")
+                    _assert_traced_light(m, "dark", "standalone dark", min_points=3)   # one ray, one segment
+                    _assert_hardware(m, "dark", "standalone dark")
                     page.click("#langbtn")
                     page.wait_for_function("() => document.documentElement.lang === 'zh-CN'", timeout=5000)
                     page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
@@ -3885,6 +4308,7 @@ def test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the
                     # light theme's colours (the spot plots and the activity lanes)
                     page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
                     before = page.evaluate(_LIVE_CANVASES_JS)
+                    kept = page.evaluate(_LIVE_KEEP_JS)
                     page.evaluate("() => { window.__marker = 1; }")
                     page.emulate_media(color_scheme="light")
                     page.wait_for_function(theme + " === 'light'", timeout=5000)
@@ -3894,9 +4318,13 @@ def test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the
                     page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
                     st = page.evaluate(_LIVE_THEME_JS)
                     assert st["sel"] == "system" and st["stored"] is None, st
-                    _assert_live_light(st)
+                    _assert_live_light(st, px.texts(page, _LIVE_SEAT_TEXTS))
                     assert page.evaluate("() => window.__marker") == 1
-                    page.screenshot(path=str(shots / "live-standalone-zh-light.png"))
+                    _assert_kept(kept, page.evaluate(_LIVE_KEEP_JS), "system dark -> light")
+                    m = px.measure(page, shot=shots / "live-standalone-zh-light.png")
+                    _assert_stage_theme(m, "light", "standalone light")
+                    _assert_traced_light(m, "light", "standalone light", min_points=3)   # one ray, one segment
+                    _assert_hardware(m, "light", "standalone light")
                     page.click("#langbtn")
                     page.wait_for_function("() => document.documentElement.lang === 'en'", timeout=5000)
                     page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
@@ -3966,9 +4394,28 @@ def test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the
         gamma.stop()
 
 
+#: framed, per frame of the page: whether it waits for the host's first theme (data-host-pending) and whether the Live
+#: page shows (until the wait ends; at most 600 frames)
+_HOST_PENDING_LOG_JS = """(() => {
+  if (window === window.top) return;
+  const log = window.__pendingLog = [];
+  const tick = () => {
+    const root = document.documentElement, app = document.getElementById('live-app');
+    if (app) log.push({pending: root.getAttribute('data-host-pending') === '1',
+                       shown: getComputedStyle(app).visibility !== 'hidden'});
+    if (log.length < 600 && (!app || root.hasAttribute('data-host-pending'))) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})();"""
+
+
 def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path):
     """#145: framed by the workbench (view --live --embed), the Live page takes the host's theme over the system's,
-    applies a change in place, never stores it and hides its own appearance control. Screenshots, light and dark."""
+    applies a change in place, never stores it and hides its own appearance control. Until the host's first theme
+    arrives (or prefs.js's short wait ends) the page is held, never shown in a theme the host may not have; then the
+    stage follows the host's theme as drawn (paper or dark, the traced light and the bench legible: the frame's
+    pixels). Screenshots, light and dark. The host shows it as the presentation (os-optics.layout): these are the
+    presentation's tokens; the embedded default, the workspace, is checked in test_live_workspace_browser.py."""
     browser_path = _live_browser_path()
     from playwright.sync_api import sync_playwright
 
@@ -3992,6 +4439,8 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
             browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
             try:
                 ctx = browser.new_context(viewport={"width": 1300, "height": 820}, locale="en-US", color_scheme="dark")
+                ctx.add_init_script(_HOST_PENDING_LOG_JS)
+                px = _StagePixels(ctx)
                 errors: list[str] = []
                 # first a standalone choice on the Viewer's own origin: Light, stored by the page's control
                 standalone = ctx.new_page()
@@ -4017,9 +4466,19 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
                 # not the standalone choice stored on its origin
                 st = frame.evaluate(_LIVE_THEME_JS)
                 assert (st["theme"], st["selShown"], st["stored"]) == ("dark", False, "light"), st
+                # held from its first frame while it waited (the host speaks below, after the wait), shown after it
+                frame.wait_for_function("() => !document.documentElement.hasAttribute('data-host-pending')",
+                                        timeout=10000)
+                log = frame.evaluate("() => window.__pendingLog")
+                assert log and log[0]["pending"] and not log[-1]["pending"], log
+                assert not [e for e in log if e["pending"] and e["shown"]], log
+                assert log[-1]["shown"], log
                 page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), instance_id))
                 page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
                                        timeout=10000)
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": "presentation"})
+                frame.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-layout') "
+                                        "=== 'presentation'", timeout=5000)
                 frame.wait_for_function("() => window.__live.live.atts['alpha/1'] "
                                         "&& window.__live.isCurrent(window.__live.live.atts['alpha/1'])", timeout=30000)
                 frame.evaluate("() => window.__live.hold('alpha')")
@@ -4032,9 +4491,13 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
                 frame.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
                 st = frame.evaluate(_LIVE_THEME_JS)
                 assert (st["hostPrefs"], st["selShown"], st["stored"]) == ("1", False, "light"), st
-                _assert_live_light(st)
+                _assert_live_light(st, _frame_texts(px, frame, page.locator("#viewer"), _LIVE_SEAT_TEXTS))
                 assert frame.evaluate("() => window.OSOPrefs.theme.hostValue()") == "light"
-                page.locator("#viewer").screenshot(path=str(shots / "live-embedded-en-light.png"))
+                m = px.measure(page, frame=frame, clip_to=page.locator("#viewer"),
+                               shot=shots / "live-embedded-en-light.png")
+                _assert_stage_theme(m, "light", "embedded light")
+                _assert_traced_light(m, "light", "embedded light", min_points=3)
+                _assert_hardware(m, "light", "embedded light")
 
                 # and its dark, in place: the original look, and the stored standalone Light stays as it was
                 page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "dark"})
@@ -4044,7 +4507,11 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
                 st = frame.evaluate(_LIVE_THEME_JS)
                 assert (st["theme"], st["stored"]) == ("dark", "light"), st
                 _assert_live_dark(st)
-                page.locator("#viewer").screenshot(path=str(shots / "live-embedded-en-dark.png"))
+                m = px.measure(page, frame=frame, clip_to=page.locator("#viewer"),
+                               shot=shots / "live-embedded-en-dark.png")
+                _assert_stage_theme(m, "dark", "embedded dark")
+                _assert_traced_light(m, "dark", "embedded dark", min_points=3)
+                _assert_hardware(m, "dark", "embedded dark")
                 # the system turning light does not move a host-decided theme
                 page.emulate_media(color_scheme="light")
                 page.wait_for_timeout(500)
@@ -4061,6 +4528,180 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
                 assert not errors, errors
             finally:
                 browser.close()
+
+
+#: real benches for the stage's pixels: a lens system traced at F, d and C (three wavelengths sharing one bundle), a
+#: beam expander in the near infrared (780 nm: a false colour) and a light-sheet at 488 nm (a blue that needs its value
+#: changed to read on both stages)
+_REAL_BENCHES = ("achromatic-imaging", "beam-expander", "cylindrical-light-sheet")
+#: a bench is on the stage, its traced light revealed, the spot plots in
+_REVEALED_JS = """(c) => { const m = window.__live.show.model; return !!(m && m.owner === c && m.hasTraced()
+  && m.state.traced > 0.98 && m.state.head >= 1 && m.state.spot > 0.95); }"""
+#: the bench on the stage shows its schematic light only (an attempt still computing)
+_SCHEMATIC_JS = """(c) => { const m = window.__live.show.model; return !!(m && m.owner === c && m.schematicLines
+  && m.schematicLines.length && m.state.schem > 0.95); }"""
+
+
+def test_live_stage_draws_real_benches_legibly_in_both_themes(tmp_path):
+    """D1 (light = ink on paper, dark = the broadcast look, both legible): real benches on the Live stage, read from
+    its rendered pixels in each theme. The stage is paper in light and dark in dark; every traced wavelength reads at
+    3:1 or more in its own hue (the Engine's colour, the NIR false colour included), each of F, d and C findable in
+    their shared bundle and, drawn alone, on its own traced path (no beam is moved aside to show it; their strokes
+    nest, the longest wavelength widest and lowest); the bench's hardware stands at 3:1; the schematic light of an attempt still computing stays
+    weaker than the traced light of the same system. Screenshots per bench and theme."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _screenshot_dir(tmp_path) / "live-stage"
+    shots.mkdir(parents=True, exist_ok=True)
+    channel = tmp_path / "channel"
+    for name in _REAL_BENCHES:
+        dst = tmp_path / "w" / name / "project.json"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "cases" / name / "project.json", dst)
+        _live_run(channel, dst, tmp_path / f"run-{name}", case=name, case_title=name, agent="agent-a")
+    sketch_project = tmp_path / "w" / "sketch" / "project.json"
+    sketch_project.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "cases" / "achromatic-imaging" / "project.json", sketch_project)
+    sketch = _LiveAttempt(channel, "sketch", sketch_project, title="Sketch", agent="agent-b",
+                          wavelengths=(486.1327, 587.5618, 656.2725))
+    try:
+        with _live_server(channel) as server, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                for theme in ("light", "dark"):
+                    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="en-US",
+                                              color_scheme=theme)
+                    px = _StagePixels(ctx)
+                    page = ctx.new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+                    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                    _wait_atts(page, " && ".join(f"A['{c}/1'] && L.isCurrent(A['{c}/1'])" for c in _REAL_BENCHES)
+                               + " && A['sketch/1']")
+                    traced: dict[str, dict] = {}
+                    for name in _REAL_BENCHES:
+                        page.evaluate("c => window.__live.hold(c)", name)
+                        page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=60000, polling=100)
+                        page.wait_for_function(_REVEALED_JS, arg=name, timeout=60000, polling=100)
+                        m = px.measure(page, shot=shots / f"{name}-{theme}.png")
+                        where = f"{name} {theme}"
+                        _assert_stage_theme(m, theme, where)
+                        _assert_traced_light(m, theme, where)
+                        _assert_hardware(m, theme, where)
+                        alone = px.each_beam(page, shots=shots / f"{name}-{theme}.png")
+                        for b in alone:
+                            _assert_on_path(b, f"{where} {round(b['nm'])} nm alone")
+                            _assert_centred(b, f"{where} {round(b['nm'])} nm alone")
+                        if len(alone) > 1:   # nested strokes: the longest wavelength widest, the top one as drawn alone
+                            by_nm = sorted(alone, key=lambda b: -b["nm"])
+                            assert [b["nest"] for b in by_nm] == sorted((b["nest"] for b in alone), reverse=True), by_nm
+                            assert len({b["nest"] for b in alone}) == len(alone), by_nm
+                        traced[name] = m
+                    nms = sorted(round(b["nm"]) for b in traced["achromatic-imaging"]["beams"])
+                    assert nms == [486, 588, 656], nms
+                    page.evaluate("() => window.__live.hold('sketch')")
+                    page.wait_for_function(_SCHEMATIC_JS, arg="sketch", timeout=60000, polling=100)
+                    m = px.measure(page, shot=shots / f"sketch-{theme}.png")
+                    _assert_stage_theme(m, theme, f"sketch {theme}")
+                    schematic = _median([p["c"] for p in m["schematic"]])
+                    observed = _median([p["c"] for b in traced["achromatic-imaging"]["beams"] for p in b["near"]])
+                    assert len(m["schematic"]) >= 6 and schematic > 1.5, (theme, m["schematic"])
+                    assert observed >= 1.5 * schematic, (theme, observed, schematic)
+                    ctx.close()
+                    assert not errors, errors
+            finally:
+                browser.close()
+    finally:
+        sketch.stop()
+
+
+def test_live_stage_without_webgl_takes_the_theme_and_says_why_it_is_empty(tmp_path):
+    """A browser without WebGL: the Live page still runs; the empty stage takes the theme (paper in light, dark in
+    dark: its pixels) and its note says why, readable at 4.5:1 in English and Chinese."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _screenshot_dir(tmp_path) / "live-stage"
+    shots.mkdir(parents=True, exist_ok=True)
+    channel = tmp_path / "channel"
+    _live_run(channel, _live_project(tmp_path / "w1" / "alpha.json", 0.001), tmp_path / "run-a1",
+              case="alpha", case_title="Alpha lens", agent="agent-a")
+    with _live_server(channel) as server, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True,
+                                             args=["--disable-webgl", "--disable-webgl2", "--disable-3d-apis"])
+        try:
+            ctx = browser.new_context(viewport={"width": 1366, "height": 820}, locale="en-US")
+            px = _StagePixels(ctx)
+            page = ctx.new_page()
+            errors: list[str] = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+            page.wait_for_function("() => window.__live && window.__live.stage.noGL "
+                                   "&& !document.getElementById('gl-note').hidden", timeout=30000)
+            _wait_atts(page, "A['alpha/1'] && L.isCurrent(A['alpha/1'])")
+            for lang, theme in _COMPACT_SHOT_COMBOS:
+                page.evaluate("([l, t]) => { window.OSOPrefs.locale.set(l); window.OSOPrefs.theme.set(t); }",
+                              [lang, theme])
+                page.wait_for_function("([l, t]) => document.documentElement.lang === l && document"
+                                       ".documentElement.getAttribute('data-os-optics-theme') === t",
+                                       arg=[lang, theme], timeout=5000)
+                page.evaluate(_TWO_FRAMES_JS)
+                where = f"no WebGL {lang} {theme}"
+                m = px.measure(page, beams=False, shot=shots / f"no-webgl-{lang.split('-')[0]}-{theme}.png")
+                _assert_stage_theme(m, theme, where)
+                notes = px.texts(page, "#gl-note")
+                _assert_texts_read(notes, where)
+                assert ("WebGL" in notes[0]["text"]), notes
+            ctx.close()
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+def test_live_stage_theme_holds_at_device_scale_and_css_zoom(tmp_path):
+    """The theme as drawn at a device scale factor of 2 and under CSS zoom on the page (125 %). This is Chromium's
+    simulation of a high-density display and of a zoomed page, not a test on native displays or OS scaling: the stage
+    is paper in light and dark in dark, the traced light and the bench stand at 3:1, the dynamic texts at 4.5:1."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _screenshot_dir(tmp_path) / "live-stage"
+    shots.mkdir(parents=True, exist_ok=True)
+    channel = tmp_path / "channel"
+    _live_run(channel, _live_project(tmp_path / "w1" / "alpha.json", 0.001), tmp_path / "run-a1",
+              case="alpha", case_title="Alpha lens", agent="agent-a")
+    with _live_server(channel) as server, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for scale, zoom in ((2, None), (1, "1.25")):
+                for theme in ("light", "dark"):
+                    ctx = browser.new_context(viewport={"width": 1280, "height": 800}, locale="en-US",
+                                              color_scheme=theme, device_scale_factor=scale)
+                    px = _StagePixels(ctx)
+                    page = ctx.new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+                    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                    _wait_atts(page, "A['alpha/1'] && L.isCurrent(A['alpha/1'])")
+                    if zoom:
+                        page.evaluate("z => { document.documentElement.style.zoom = z; "
+                                      "window.dispatchEvent(new Event('resize')); }", zoom)
+                    page.evaluate("() => window.__live.hold('alpha')")
+                    page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
+                    page.wait_for_function(_REVEALED_JS, arg="alpha", timeout=30000, polling=100)
+                    where = f"scale {scale} zoom {zoom} {theme}"
+                    m = px.measure(page, shot=shots / f"alpha-x{scale}-zoom{zoom or 1}-{theme}.png")
+                    _assert_stage_theme(m, theme, where)
+                    _assert_traced_light(m, theme, where, min_points=3)
+                    _assert_hardware(m, theme, where)
+                    _assert_texts_read(px.texts(page, _LIVE_DYNAMIC_TEXTS), where, min_count=6)
+                    ctx.close()
+                    assert not errors, errors
+        finally:
+            browser.close()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -4254,8 +4895,8 @@ def test_live_compact_settings_menu_switches_in_place_persists_and_closes_with_e
     """v1.0 UX: at 375 px the gear opens the compact settings menu from the keyboard (Enter: the first item; arrows
     move; Enter chooses and the menu stays open). Choosing Dark and 简体中文 applies both in place (no reload: a window
     marker survives; the case on air, the selection mode, the camera, the selected design-tree node and the running
-    attempt stay), stores them, relabels the menu and the gear's tooltip in Chinese, and keeps the 3D stage dark; the
-    page's D shortcut belongs to the menu while it has focus. Escape closes the menu and returns focus to the gear; a
+    attempt stay; the same bench and no shader compiled), stores them, relabels the menu and the gear's tooltip in
+    Chinese, and turns the 3D stage from paper to dark (its pixels); the page's D shortcut belongs to the menu while it has focus. Escape closes the menu and returns focus to the gear; a
     press outside closes it. Both choices hold after a reload and on the classic page."""
     browser_path = _live_browser_path()
     from playwright.sync_api import sync_playwright
@@ -4292,7 +4933,10 @@ def test_live_compact_settings_menu_switches_in_place_persists_and_closes_with_e
                         "en", "light", None, None), before
                     assert before["running"] and before["caseKey"] == "alpha" and before["selected"] == m02, before
                     assert (before["title"], before["label"]) == ("Settings: appearance and language",) * 2, before
-                    assert before["stage"] == "rgb(2, 3, 6)", before
+                    assert _luminance(_colors(before["stage"])[0]) > 0.85, before   # the stage's backdrop: paper
+                    px = _StagePixels(ctx)
+                    _assert_stage_theme(px.measure(page, beams=False), "light", "375 light")
+                    kept = page.evaluate(_LIVE_KEEP_JS)
 
                     # from the keyboard: Enter opens on the first item (System, checked)
                     page.focus("#prefsbtn")
@@ -4325,6 +4969,8 @@ def test_live_compact_settings_menu_switches_in_place_persists_and_closes_with_e
                     assert st["marker"] == 7 and st["stage"] == "rgb(2, 3, 6)", st
                     for key in ("caseKey", "auto", "camera", "selected", "running"):
                         assert st[key] == before[key], (key, st, before)
+                    _assert_kept(kept, page.evaluate(_LIVE_KEEP_JS), "menu light -> dark")
+                    _assert_stage_theme(px.measure(page, beams=False), "dark", "375 dark")
 
                     # Escape closes it and gives the focus back to the gear
                     page.keyboard.press("Escape")
@@ -4428,9 +5074,12 @@ _COMPACT_SHOT_COMBOS = (("en", "light"), ("en", "dark"), ("zh-CN", "light"), ("z
 
 
 def test_live_page_preference_controls_screenshots_narrow_and_wide(tmp_path):
-    """Review screenshots of the Live page at 375 px (the compact settings menu, and once with it open) and at
-    1366 px (the full controls), in English and Chinese, light and dark, with a result on air and the design tree on
-    (OS_OPTICS_KIT_SCREENSHOT_DIR/compact-prefs/live-<width>-<lang>-<theme>.png). The 3D stage stays dark in light."""
+    """Review screenshots of the Live page from 375 px (the compact settings menu, and once with it open) to 1920 px
+    (the full controls), in English and Chinese, light and dark, with a result on air, an attempt running and the
+    design tree on (OS_OPTICS_KIT_SCREENSHOT_DIR/compact-prefs/live-<width>-<lang>-<theme>.png). At each one the theme
+    reaches the stage as drawn (paper in light, dark in dark: its pixels) and the texts that change as it runs (the
+    command log's rows, the panels' figures, the stage's note) read at 4.5:1 (3:1 large) against what is drawn behind
+    them."""
     browser_path = _live_browser_path()
     from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
@@ -4468,7 +5117,8 @@ def test_live_page_preference_controls_screenshots_narrow_and_wide(tmp_path):
                         except PlaywrightTimeout:
                             page.wait_for_timeout(800)   # a review picture: taken as it stands
 
-                    for width in (375, 1366):
+                    px = _StagePixels(ctx)
+                    for width in (375, 768, 1366, 1920):
                         page.set_viewport_size({"width": width, "height": _prefs_height(width)})
                         for lang, theme in _COMPACT_SHOT_COMBOS:
                             page.evaluate("([l, t]) => { window.OSOPrefs.locale.set(l); window.OSOPrefs.theme.set(t); }",
@@ -4479,9 +5129,11 @@ def test_live_page_preference_controls_screenshots_narrow_and_wide(tmp_path):
                             settle()
                             st = page.evaluate(_LIVE_PREFS_LAYOUT_JS)
                             _assert_live_prefs_reachable(st, width)
-                            assert page.evaluate("() => getComputedStyle(document.body).backgroundColor") == \
-                                "rgb(2, 3, 6)"   # the stage stays dark
-                            page.screenshot(path=str(shots / f"live-{width}-{lang.split('-')[0]}-{theme}.png"))
+                            where = f"{width} {lang} {theme}"
+                            m = px.measure(page, beams=False,
+                                           shot=shots / f"live-{width}-{lang.split('-')[0]}-{theme}.png")
+                            _assert_stage_theme(m, theme, where)
+                            _assert_texts_read(px.texts(page, _LIVE_DYNAMIC_TEXTS), where, min_count=8)
                     # the compact menu open (Chinese, dark)
                     page.set_viewport_size({"width": 375, "height": _prefs_height(375)})
                     settle()
@@ -4496,3 +5148,242 @@ def test_live_page_preference_controls_screenshots_narrow_and_wide(tmp_path):
                     browser.close()
     finally:
         gamma.stop()
+
+
+# ------------------------------------------------------------------------------------ a bundled example (See an example)
+def _tree_state(root: Path) -> dict[str, str]:
+    """Every file and folder under ``root``: relative path -> content hash ('dir' for a folder)."""
+    import hashlib
+
+    out: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        out[rel] = "dir" if path.is_dir() else hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
+
+
+def _frame_texts(px: _StagePixels, frame, clip, selector: str) -> list[dict]:
+    """_StagePixels.texts for a framed page: each shown text matching ``selector`` in ``frame`` against what is drawn
+    around it in a screenshot of the iframe element ``clip``."""
+    import base64
+
+    items = frame.evaluate(_LIVE_TEXTS_JS, selector)
+    rect = frame.evaluate(_LIVE_STAGE_RECT_JS)
+    png = clip.screenshot()
+    got = px.reader.evaluate(_PIXELS_JS, {"png": base64.b64encode(png).decode(), "rect": rect, "sets": {}, "win": 1,
+                                          "hw": [], "region": [], "boxes": [t["box"] for t in items]})
+    out = []
+    for t, back in zip(items, got["backs"]):
+        if back is None:
+            continue
+        r, g, b, a = _rgba(t["color"])
+        seen = _over((r, g, b), a * t["opacity"], tuple(back))
+        large = t["size"] >= 24 or (t["size"] >= 18.66 and t["weight"] >= 700)
+        out.append({**t, "back": back, "contrast": _contrast(f"rgb({seen[0]}, {seen[1]}, {seen[2]})", tuple(back)),
+                    "needs": 3.0 if large else 4.5})
+    return out
+
+
+_EXAMPLE_STATE_JS = "() => window.__live.example.state()"
+#: the example bar's texts on the bar itself (read against the bar as drawn); its badge and Back button are chips of
+#: their own solid colour (_assert_example_chips)
+_EXAMPLE_TEXTS = ".example-bar .ex-text span"
+_EXAMPLE_CHIPS_JS = """() => Array.from(document.querySelectorAll('.example-bar .ex-badge, .example-bar .ex-back')).map(e => {
+  const cs = getComputedStyle(e); return {cls: e.className, color: cs.color, bg: cs.backgroundColor, text: e.textContent};
+})"""
+
+
+def _assert_example_chips(frame, where: str) -> None:
+    """The example badge and the Back button: their text at 4.5:1 or more on their own solid fill."""
+    chips = frame.evaluate(_EXAMPLE_CHIPS_JS)
+    assert len(chips) == 2, (where, chips)
+    for c in chips:
+        r, g, b, a = _rgba(c["bg"])
+        assert a == 1.0, (where, c)
+        assert _contrast(c["color"], (r, g, b)) >= 4.5, (where, c, round(_contrast(c["color"], (r, g, b)), 2))
+#: the example holds the stage, its light whole, the theme applied to the stage, the curtain up
+_EXAMPLE_SHOWN_JS = """() => {
+  const L = window.__live, s = L && L.example.state(), m = L && L.stage.model, c = document.getElementById('curtain');
+  return !!(s && s.state === 'shown' && s.onStage && m && m.owner === '~example' && m.hasTraced() && m.state.traced > 0.97
+    && !c.classList.contains('down') && !c.classList.contains('hold') && window.LiveTheme
+    && window.LiveTheme.get().name === document.documentElement.getAttribute('data-os-optics-theme'));
+}"""
+_EXAMPLE_BAR_JS = """() => {
+  const bar = document.getElementById('example-bar'), q = s => bar && bar.querySelector(s);
+  const vis = s => { const e = document.querySelector(s); return e ? getComputedStyle(e).visibility : null; };
+  return {shown: !!bar && !bar.hidden && getComputedStyle(bar).display !== 'none',
+    badge: q('.ex-badge') && q('.ex-badge').textContent, title: q('.ex-title') && q('.ex-title').textContent,
+    sub: q('.ex-sub') && q('.ex-sub').textContent, res: q('.ex-res') && q('.ex-res').textContent,
+    back: q('.ex-back') && q('.ex-back').textContent, label: bar && bar.getAttribute('aria-label'),
+    seats: vis('#seats'), results: vis('#results'), deck: vis('#status')};
+}"""
+
+
+def test_live_page_embedded_shows_a_bundled_example_only_after_the_proof_and_returns_to_the_project(tmp_path):
+    """The workbench's "See an example" (os-optics.example.show, announced by the capability "examples" in ready):
+    the Live page ignores it before the host's proof, from another window and when malformed; after the proof it
+    shows a bundled, catalog-free case (the Viewer's default, computed by the Viewer server) on the stage, read-only,
+    labelled as an example in English and Chinese with a way back, as real geometry and traced light in Light and in
+    Dark (the frame's pixels); nothing is written into the workspace; Back (and a selection of the project's own)
+    returns the stage and the panels to the project. Screenshots, light and dark, English and Chinese."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.viewer import embed, endpoint
+
+    shots = _screenshot_dir(tmp_path)
+    ws = tmp_path / "ws"
+    channel = ws / "channel"
+    project = _live_project(ws / "alpha.json", 0.001)
+    _live_run(channel, project, ws / "run-a1", case="alpha", case_title="Alpha lens", agent="agent-a")
+    instance_id, secret = endpoint.new_identity()
+    config = embed.EmbedConfig(instance_id=instance_id, workspace=str(ws), secret=secret,
+                               parent_origins=_LOOPBACK_PARENTS)
+    temp_root = Path(tempfile.gettempdir())
+    temp_before = {p.name for p in temp_root.glob("os-optics-kit-example-*")}
+    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0, live_channel=channel,
+                               embed=config) as server, \
+                _workbench_pages(server.url + "?camera=wide", lambda port: f"http://localhost:{port}/sibling.html",
+                                 frame=(1280, 800)) as port, \
+                sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 1300, "height": 820}, locale="en-US", color_scheme="light")
+                px = _StagePixels(ctx)
+                errors: list[str] = []
+                page = ctx.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(f"http://127.0.0.1:{port}/parent.html", wait_until="load")
+                page.wait_for_function("() => window.__viewerLoaded", timeout=30000)
+                frame = _viewer_frame(page, server.url.rstrip("/"))
+                assert frame is not None
+                sibling = next(f for f in page.frames if f.url.endswith("/sibling.html"))
+                frame.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                frame.wait_for_function("() => window.__osOpticsEmbed && window.__osOpticsEmbed.instanceId()",
+                                        timeout=10000)
+                frame.wait_for_function("() => window.__live.live.atts['alpha/1'] "
+                                        "&& window.__live.isCurrent(window.__live.live.atts['alpha/1'])", timeout=30000)
+                workspace_before = _tree_state(ws)
+                show = {"type": "os-optics.example.show", "v": 1}
+
+                # before the proof: ignored, nothing on its way
+                page.evaluate("m => window.toViewer(m)", show)
+                page.wait_for_timeout(1200)
+                assert frame.evaluate(_EXAMPLE_STATE_JS)["state"] == "off"
+
+                # the proof: ready announces the capability
+                page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), instance_id))
+                page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
+                                       timeout=10000)
+                ready = page.evaluate("() => window.__msgs.find(m => m.fromViewer "
+                                      "&& m.data.type === 'os-optics.ready').data")
+                assert ready["page"] == "live" and "examples" in ready.get("capabilities", []), ready
+
+                # after the proof: another window (a sibling on an approved origin pattern), a malformed message and
+                # one for another instance are ignored
+                sibling.evaluate("m => parent.frames[0].postMessage(m, '*')", show)
+                for bad in ({**show, "case": 7}, {**show, "case": "../ideal-lens-focus"}, {**show, "case": "Ideal Lens"},
+                            {**show, "case": "x" * 65}, {**show, "v": 2}, {"type": "os-optics.example.show"},
+                            {**show, "instance_id": "0" * 32}):
+                    page.evaluate("m => window.toViewer(m)", bad)
+                page.wait_for_timeout(1200)
+                assert frame.evaluate(_EXAMPLE_STATE_JS)["state"] == "off"
+                assert frame.evaluate(_EXAMPLE_BAR_JS)["shown"] is False
+
+                # the host's light theme, then its example: the default bundled case on the stage, labelled
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "light"})
+                frame.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-theme') "
+                                        "=== 'light'", timeout=5000)
+                page.evaluate("m => window.toViewer(m)", show)
+                frame.wait_for_function(_EXAMPLE_SHOWN_JS, timeout=60000, polling=100)
+                state = frame.evaluate(_EXAMPLE_STATE_JS)
+                assert (state["name"], state["title"]) == ("ideal-lens-focus", "Gaussian focus of an ideal thin lens"), state
+                bar = frame.evaluate(_EXAMPLE_BAR_JS)
+                assert bar["shown"] and bar["badge"] == "EXAMPLE" and bar["label"] == "Example", bar
+                assert bar["title"] == "Gaussian focus of an ideal thin lens", bar
+                assert "not part of your project" in bar["sub"] and "read-only" in bar["sub"], bar
+                assert bar["res"].startswith("1 of 1 targets met"), bar
+                assert bar["back"] == "← Back to your project", bar
+                # the project's panels step aside while the example holds the stage
+                assert (bar["seats"], bar["results"], bar["deck"]) == ("hidden", "hidden", "hidden"), bar
+                clip = page.locator("#viewer")
+                m = px.measure(page, frame=frame, clip_to=clip, shot=shots / "live-example-en-light.png")
+                _assert_stage_theme(m, "light", "example light")
+                _assert_traced_light(m, "light", "example light", min_points=3)
+                _assert_hardware(m, "light", "example light")
+                _assert_texts_read(_frame_texts(px, frame, clip, _EXAMPLE_TEXTS), "example bar light", min_count=3)
+                _assert_example_chips(frame, "example bar light")
+
+                # Dark, in place
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "dark"})
+                frame.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-theme') "
+                                        "=== 'dark'", timeout=5000)
+                frame.wait_for_function(_EXAMPLE_SHOWN_JS, timeout=30000, polling=100)
+                m = px.measure(page, frame=frame, clip_to=clip, shot=shots / "live-example-en-dark.png")
+                _assert_stage_theme(m, "dark", "example dark")
+                _assert_traced_light(m, "dark", "example dark", min_points=3)
+                _assert_hardware(m, "dark", "example dark")
+                _assert_texts_read(_frame_texts(px, frame, clip, _EXAMPLE_TEXTS), "example bar dark", min_count=3)
+                _assert_example_chips(frame, "example bar dark")
+
+                # Chinese, in place (the case's own Chinese title)
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "zh-CN"})
+                frame.wait_for_function("() => document.documentElement.lang === 'zh-CN'", timeout=5000)
+                bar = frame.evaluate(_EXAMPLE_BAR_JS)
+                assert (bar["badge"], bar["label"], bar["back"]) == ("示例", "示例", "← 返回你的项目"), bar
+                assert bar["title"] == "理想薄透镜的高斯聚焦" and "不属于你的项目" in bar["sub"], bar
+                assert bar["res"].startswith("1 个目标中 1 个达标"), bar
+                for theme in ("dark", "light"):
+                    page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": theme})
+                    frame.wait_for_function(f"() => document.documentElement.getAttribute('data-os-optics-theme') "
+                                            f"=== '{theme}'", timeout=5000)
+                    frame.wait_for_function(_EXAMPLE_SHOWN_JS, timeout=30000, polling=100)
+                    m = px.measure(page, frame=frame, clip_to=clip, shot=shots / f"live-example-zh-{theme}.png")
+                    _assert_stage_theme(m, theme, f"example zh {theme}")
+                    _assert_traced_light(m, theme, f"example zh {theme}", min_points=3)
+                    _assert_texts_read(_frame_texts(px, frame, clip, _EXAMPLE_TEXTS), f"example bar zh {theme}",
+                                       min_count=3)
+                    _assert_example_chips(frame, f"example bar zh {theme}")
+
+                # Back: the project's bench and panels return
+                frame.click("#example-bar .ex-back")
+                frame.wait_for_function("() => window.__live.example.state().state === 'off' "
+                                        "&& window.__live.stage.model && window.__live.stage.model.owner !== '~example'",
+                                        timeout=10000)
+                frame.evaluate("() => window.__live.hold('alpha')")
+                frame.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
+                assert frame.evaluate("() => window.__live.stage.model.owner") == "alpha"
+                bar = frame.evaluate(_EXAMPLE_BAR_JS)
+                assert not bar["shown"] and (bar["seats"], bar["results"], bar["deck"]) == ("visible",) * 3, bar
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "en"})
+                m = px.measure(page, frame=frame, clip_to=clip, shot=shots / "live-example-back-en-light.png")
+                _assert_stage_theme(m, "light", "back to the project")
+                _assert_hardware(m, "light", "back to the project")
+
+                # a well-formed name that is no example: a notice with the way back, the project's bench kept
+                page.evaluate("m => window.toViewer(m)", {**show, "case": "no-such-example"})
+                frame.wait_for_function("() => window.__live.example.state().state === 'failed'", timeout=30000)
+                bar = frame.evaluate(_EXAMPLE_BAR_JS)
+                assert bar["shown"] and bar["sub"] == "The example could not be shown." and bar["back"], bar
+                assert frame.evaluate("() => window.__live.stage.model.owner") == "alpha"
+                frame.locator("#example-bar .ex-back").press("Escape")   # Escape also goes back
+                frame.wait_for_function("() => window.__live.example.state().state === 'off'", timeout=10000)
+
+                # shown again, a selection of the project's own (the host picks its attempt) also returns to it
+                page.evaluate("m => window.toViewer(m)", {**show, "case": "ideal-lens-focus"})
+                frame.wait_for_function(_EXAMPLE_SHOWN_JS, timeout=30000, polling=100)
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.select", "v": 1, "attempt": "alpha/1"})
+                frame.wait_for_function("() => window.__live.example.state().state === 'off'", timeout=10000)
+                frame.wait_for_function("() => window.__live.stage.model && window.__live.stage.model.owner === 'alpha'",
+                                        timeout=30000)
+
+                # nothing was written into the workspace, and the example's private evaluation folder is gone
+                assert _tree_state(ws) == workspace_before
+                assert {p.name for p in temp_root.glob("os-optics-kit-example-*")} == temp_before
+                ctx.close()
+                assert not errors, errors
+            finally:
+                browser.close()

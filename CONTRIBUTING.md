@@ -97,6 +97,11 @@ CI Engine jobs) does so for the font alone. These catalog-free tests check actua
 pixels, camera matrices, labels and capture errors. They skip when optional dependencies are missing;
 the CI job "Browser, viewer and presentation" runs them with those dependencies installed.
 
+For changes to the Viewer's pages: a theme covers everything the page draws, its 3D and canvas content included, so
+test the rendered pixels (a screenshot the test reads, as `tests/test_viewer_browser.py` does) in both Light and Dark;
+art direction asked for one presentation use, such as the Live page's broadcast look, stays scoped to the theme it was
+asked for.
+
 ## Choose the checks
 
 Run the checks that read what you changed and the checks of the code that uses it (`rg -l FILE tests tools scripts`

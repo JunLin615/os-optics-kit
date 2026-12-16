@@ -75,10 +75,14 @@ TEST_GROUPS: tuple[tuple[str, ...], ...] = (
         "tests/test_tree_stress.py",
     ),
 )
-# The browser job runs these with Chrome, the MP4 encoder and the CJK font required; no test group runs them.
+# The browser job runs these with Chrome, the MP4 encoder and the CJK font required; no test group runs them (there they
+# would only skip). Every tests/*_browser.py file belongs here, and the job's pytest steps name each of them.
 BROWSER_TESTS = frozenset({
     "tests/test_render_browser.py",
     "tests/test_viewer_browser.py",
+    "tests/test_viewer_classic_theme_browser.py",
+    "tests/test_live_workspace_browser.py",
+    "tests/test_viewer_inspect_browser.py",
     "tests/test_present.py",
     "tests/test_present_gallery.py",
     "tests/test_present_compose.py",

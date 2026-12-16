@@ -44,6 +44,25 @@ detailed 3D bench, directed automatically. On the left is one seat per design ca
 run it, on the right the results, and along the bottom an instrument deck. Each design case gets a browser-style tab,
 and each tab opens the case's version history. It is opt-in; nothing else changes.
 
+**Two layouts.** In a browser tab of its own the Live page is this broadcast, the *presentation*. Framed by the OS
+Optics workbench it opens as an engineering *workspace* instead:
+
+- one toolbar with the design cases' tabs (each name whole; the tabs wrap to further rows rather than being cut) and
+  the camera, design-tree, **Diagnostics** and AUTO controls, drawn in the workbench's own type, surfaces and rules;
+- the design cases (left) and the result (right) as docked columns beside the bench, never over it, each folding to
+  a rail; in a narrow frame (a chat docked beside it) the cases start as a rail (their tabs name them) and the result
+  becomes a strip under the bench;
+- the design tree docked as a column (a strip in a narrow frame) that stays open while you orbit the bench or pick a
+  tab, until TREE or `Esc` closes it;
+- the instrument deck (commands, activity lanes, rate, counts) and the strands of light only on demand:
+  **Diagnostics** opens them as a drawer under the bench;
+- no brand corner and no link that leaves the workbench; the parts of the frame the workbench's floating chat covers
+  are kept clear.
+
+What you fold or open stays for that Viewer page's session. The workbench may switch the layout to the presentation
+and back ([embedding](viewer-embedding.md)); its choice is the workbench's. The bullets below describe the page
+itself; the brand corner, the deck and the strands are the presentation's (in the workspace: the Diagnostics drawer).
+
 ```bash
 # One command: five lens cases of the kit, worked on at once by three seats
 os-optics-kit live demo
@@ -96,10 +115,22 @@ runs have ended (exit status 0). Refused input exits with status 4. The same com
 `live run` is `os-optics project run --progress json` with its progress records copied to a live channel, a folder
 outside the run directory:
 
-- **Channel location:** by default one per Project folder under your own cache folder:
-  `%LOCALAPPDATA%\os-optics-kit\live` on Windows, `~/.cache/os-optics-kit/live` elsewhere. The
+- **Channel location:** a Project in a workspace (the nearest folder from the Project's folder up that holds a design
+  tree, `.os-optics/VERSION`; the [design tree](design-tree.md) and the OS Optics Agent's workspace have one) uses the
+  workspace's channel `.os-optics/live`, shared by every Project of the workspace and by its Viewer. A run that may
+  write only inside its workspace, such as a command an agent runs in its sandboxed shell, can publish there, and the
+  running Viewer shows it without a restart. The folder is created private to you (mode 0700 on macOS and Linux;
+  on Windows it has the workspace's access). Keep it out of version control (`.os-optics/live/` in `.gitignore`).
+  A Project outside a workspace keeps one channel per Project folder under your own cache folder:
+  `%LOCALAPPDATA%\os-optics-kit\live` on Windows, `~/.cache/os-optics-kit/live` elsewhere. A folder keeps that
+  cache channel after a workspace is created around it (for example `view P.json --live`, `live run`, then the first
+  `node commit`), so the running Viewer still shows the later runs and each case's versions go on in one place;
+  `live case list --project P.json` prints the channel a Project uses. The
   `OS_OPTICS_KIT_LIVE_CHANNEL` environment variable replaces that default for `live run`, `live case` and
   `view --live`; `--channel DIR` overrides both.
+- **Channels of earlier kits:** kits before this one used the cache folder for every Project. What they published
+  there stays there: `live case list --project P.json` names it in `earlier_channel` when it exists, and
+  `view P.json --live --channel DIR` or `live case list --channel DIR` reads it.
 - **Behaviour:** its output, run directory and exit code are those of `os-optics project run`, and a signal stops it
   as it stops that command. A channel that cannot be written never fails the run: a warning goes to stderr and the
   run continues without a broadcast.
@@ -284,10 +315,11 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
 - **Flows:** each agent's commands shoot to their work, streams of light carry the Engine's progress from a seat to
   every attempt it runs (parallel branches fan out), and a result flies from the bench to the results and back to
   its seat.
-- **Brand corner:** the upper left shows OS Optics with links to opensci-optics.com and GitHub; they open in a new
-  tab, so the broadcast keeps running. In a close-up it fades to one line at the left end of the tab row, OS Optics ·
+- **Brand corner (presentation):** the upper left shows OS Optics with links to opensci-optics.com and GitHub; they
+  open in a new tab, so the broadcast keeps running (embedded, the corner keeps the name only, and the workspace has
+  none). In a close-up it fades to one line at the left end of the tab row, OS Optics ·
   opensci-optics.com (still a link); the tabs stay in place. The wide shot brings back the panel and its GitHub link.
-- **Deck:** the recent commands, an activity lane per seat (Engine progress over the last two minutes, with its
+- **Deck (presentation; the workspace's Diagnostics drawer):** the recent commands, an activity lane per seat (Engine progress over the last two minutes, with its
   commands and results marked), the interaction rate in events per second with its last five minutes, and the run
   counts. An event is one interaction seen live: a dispatched run or edit, an Engine progress record, or a run's end
   (its result, a failure or a stop). Commands keep their own list, marks and total (`Σ … cmd`).
@@ -298,7 +330,9 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   the bench or the window changes. It is independent of holding a run; `?camera=wide` opens the page with it. The
   choice is kept for the browser tab, including a trip to the audit page.
 - **Keys:** `A` opens the audit page of the attempt on air (the page described above, at `/audit?stream=CASE/N`, for
-  example `/audit?stream=doublet/3`); `Esc` returns. `D` toggles the fixed wide camera. `F` toggles full screen.
+  example `/audit?stream=doublet/3`) inside the Live page, over the broadcast, with a **← Back to Live** control;
+  that control or `Esc` returns to the broadcast exactly as it was (the camera, the case or attempt held, AUTO and
+  any open tree stay; the page never reloads). `D` toggles the fixed wide camera. `F` toggles full screen.
 
 `OS_OPTICS_KIT_LIVE_LOST_S` (seconds, at least 5) shortens the time after which `view --live` calls a silent run
 lost; it exists for tests.
@@ -321,7 +355,9 @@ os-optics-kit view designs/lens.json --live --tree          # the command center
   selection is kept for the tab. The panel under the tree says how the node would be shown and links the linked live
   attempts; **Inspect ↗** (and the ↗ of every row, and the ◆ beside an attempt that names a node in the version tree)
   opens `/audit?node=<id>`. The command center's 3D stage does not yet draw the selected tree node; **Inspect ↗**
-  opens the node itself in `/audit?node=<id>`.
+  opens the node itself in `/audit?node=<id>`. In a browser tab of its own these links open a new tab; embedded in
+  the OS Optics workbench (which opens no windows) they open the audit page inside the Live page, with **← Back to
+  Live** and `Esc` leading back to the tree as it was ([embedding](viewer-embedding.md#inspect-inside-the-live-page)).
 - **`/audit?node=<id>`** is the classic page for that node: its scene, rays, ledger and targets, pinned to the node.
 - **Read only.** Selecting a node, old or new, never writes the store and never moves a branch or `HEAD`; a preview
   is built in a private temporary folder. Every endpoint is GET/HEAD only.

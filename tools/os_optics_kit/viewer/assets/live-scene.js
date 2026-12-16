@@ -1,14 +1,22 @@
 /* Live broadcast: the 3D stage (os-optics-kit view --live). Builds one Engine scene document into a lit optical bench:
    glass, hardware, schematic light (before a result), traced light (a current result only), spot and ambient motion.
    No optical calculation happens here: geometry and rays come from the scene document; the schematic envelope is
-   decoration drawn from the clear apertures. Exposes window.LiveScene. */
+   decoration drawn from the clear apertures.
+   Themes (live-theme.js, from live.css): on the dark stage light is added to what is behind it (the broadcast look);
+   on the light stage (uPaper 1) it is ink on paper: the same programs output a premultiplied colour, with alpha 0 (an
+   addition) on the dark stage and the ink's coverage on paper, under one blend state, so a theme switch only sets
+   uniforms (no program is compiled again, the camera and the bench stay). Every light keeps its colour's hue
+   (LiveTheme.ink). Exposes window.LiveScene. */
 (function () {
   'use strict';
   var T = window.OPENSCI_THREE;
-  var ADD = 2;          // THREE.AdditiveBlending (not exported by the bundle)
+  var NORMAL = 1;       // THREE.NormalBlending (not exported by the bundle): with premultipliedAlpha, ONE / ONE_MINUS_SRC_ALPHA
   var MAX_PULSES = 8;
   var MAX_SPOTS = 8;
   var DYNAMIC_DRAW = 35048;   // THREE.DynamicDrawUsage (not exported by the bundle)
+  var RIM = 0.5;              // traced beams drawn over one another: each beam below the top one shows a rim this wide
+  var RIM_ALL = 1.0;          //   (in stroke half-widths; its stroke only, never its path), all rims together at most,
+  var RIM_TOP = 0.2;          //   and the top one's core this much wider than a beam alone (it is the narrowest)
 
   // base64 -> bytes: the browser's own decoder where it has one (several times faster than atob and a loop)
   var NATIVE_B64 = typeof Uint8Array.fromBase64 === 'function';
@@ -57,15 +65,27 @@
 
   // ------------------------------------------------------------------------------------------------ shaders
   var COMMON = [
-    'uniform float uTime, uActivity, uSweep, uSweepW, uFocus, uFocusR, uFade, uFogD;',
-    'uniform vec3 uAxis, uFocusP, uCenter, uHorizon, uLift, uSideV;',
+    'uniform float uTime, uActivity, uSweep, uSweepW, uFocus, uFocusR, uFade, uFogD, uPaper;',
+    'uniform vec3 uAxis, uFocusP, uCenter, uHorizon, uZenith, uLift, uSideV;',
+    'uniform vec3 uFloorCol, uMetalRim, uEdgeCol, uGlassTint, uGlassRim, uSensorCol, uSensorFrame;',
     'float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }',
     'float fogK(vec3 w) { vec3 d = w - uCenter; return exp(-dot(d, d) / (uFogD * uFogD)); }',
     // the backdrop's colour along a view direction (the floor and hardware fade into exactly this)
     'vec3 bgCol(vec3 d) {',
     '  float h = dot(d, uLift);',
-    '  vec3 col = mix(uHorizon, vec3(0.004, 0.006, 0.011), smoothstep(-0.02, 0.55, h));',
-    '  return mix(col, uHorizon * 0.55, smoothstep(0.0, -0.4, h));',
+    '  vec3 col = mix(uHorizon, uZenith, smoothstep(-0.02, 0.55, h));',
+    '  return mix(col, uHorizon * mix(0.55, 0.94, uPaper), smoothstep(0.0, -0.4, h));',
+    '}',
+    // a colour c put on a surface with weight w: added on the dark stage, laid on as ink (mixed in) on paper
+    'vec3 put(vec3 col, vec3 c, float w) { return uPaper < 0.5 ? col + c * w : mix(col, c, clamp(w, 0.0, 1.0)); }',
+    // the stage fading out: to black on the dark stage, to paper on the light one
+    'vec3 faded(vec3 c) { return uPaper < 0.5 ? c * uFade : mix(uZenith, c, uFade); }',
+    // a light drawn over the scene (premultiplied blending): its energy added on the dark stage (alpha 0), its ink at
+    // coverage a on paper
+    'vec4 lightOut(vec3 energy, vec3 ink, float a) {',
+    '  if (uPaper < 0.5) return vec4(energy, 0.0);',
+    '  a = clamp(a, 0.0, 1.0);',
+    '  return vec4(ink * a, a);',
     '}'
   ].join('\n');
 
@@ -89,10 +109,12 @@
     '  float az = atan(dot(d, uSide), dot(d, uAxis));',
     '  float cols = pow(max(0.0, sin(az * 9.0 + 0.7)), 60.0) * smoothstep(0.32, 0.02, abs(h - 0.05));',
     '  float cols2 = pow(max(0.0, sin(az * 23.0 + 2.1)), 140.0) * smoothstep(0.18, 0.0, abs(h - 0.02));',
-    '  col += vec3(0.05, 0.12, 0.16) * cols * (0.35 + 0.15 * uActivity) + vec3(0.08, 0.10, 0.12) * cols2 * 0.25;',
-    '  col += uGlowCol * 0.05 * exp(-h * h * 60.0) * (0.4 + 0.6 * uActivity);',
+    // (on paper: faint pencil lines)
+    '  col += mix(vec3(0.05, 0.12, 0.16), vec3(-0.035, -0.030, -0.022), uPaper) * cols * (0.35 + 0.15 * uActivity)',
+    '    + mix(vec3(0.08, 0.10, 0.12), vec3(-0.03, -0.028, -0.024), uPaper) * cols2 * 0.25;',
+    '  col = put(col, uGlowCol, 0.05 * exp(-h * h * 60.0) * (0.4 + 0.6 * uActivity));',
     '  col += (hash(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) / 255.0;',
-    '  gl_FragColor = vec4(col * uFade, 1.0);',
+    '  gl_FragColor = vec4(faded(col), 1.0);',
     '}'].join('\n');
 
   var WORLD_V = [
@@ -117,17 +139,20 @@
     '  float hole = 1.0 - smoothstep(holeR - fw, holeR + fw, r);',
     '  float rim = (1.0 - smoothstep(0.0, fw * 1.5, abs(r - holeR - fw))) * 0.6;',
     '  float vis = 1.0 - smoothstep(0.15, 0.9, fw / holeR);',
-    '  vec3 base = vec3(0.020, 0.024, 0.030) + (hash(floor(vec2(u, v) * 0.5)) - 0.5) * 0.004;',
-    '  vec3 col = base * (1.0 - 0.45 * hole * vis) + vec3(0.05, 0.065, 0.08) * rim * vis * 0.3;',
+    '  vec3 base = uFloorCol + (hash(floor(vec2(u, v) * 0.5)) - 0.5) * 0.004 * (1.0 + 2.0 * uPaper);',
+    // the tapped holes: darker than the table, each with a lit rim (on the dark stage the table's pattern reads by
+    // its rims: a visible platform, not a void)
+    '  vec3 col = put(base * (1.0 - mix(0.5, 0.14, uPaper) * hole * vis), mix(vec3(0.16, 0.19, 0.22), vec3(0.42, 0.47, 0.54), uPaper),',
+    '    rim * vis * mix(0.45, 0.45, uPaper));',
     // the light's reflection on the table under the beam
     '  float along = smoothstep(uAxStart - uBeamW, uAxStart + uBeamW, dot(vW, uAxis)) * (1.0 - smoothstep(uAxEnd - uBeamW * 0.2, uAxEnd + uBeamW * 1.5, dot(vW, uAxis)));',
     '  float pool = exp(-v * v / (uBeamW * uBeamW * 1.6)) * along;',
-    '  col += uLightCol * pool * (0.05 + 0.10 * uActivity) * uLight;',
+    '  col = put(col, uLightCol, pool * (0.05 + 0.10 * uActivity) * uLight * mix(1.0, 1.4, uPaper));',
     '  vec3 e = normalize(cameraPosition - vW);',
     '  float graze = pow(1.0 - abs(dot(e, vN)), 4.0);',
-    '  col += vec3(0.04, 0.06, 0.08) * graze * 0.6;',
+    '  col = put(col, mix(vec3(0.04, 0.06, 0.08), vec3(0.74, 0.77, 0.81), uPaper), graze * mix(0.6, 0.3, uPaper));',
     '  float k = fogK(vW);',
-    '  gl_FragColor = vec4(mix(bgCol(-e), col, k) * uFade, 1.0);',
+    '  gl_FragColor = vec4(faded(mix(bgCol(-e), col, k)), 1.0);',
     '}'].join('\n');
 
   var METAL_F = [COMMON,
@@ -140,17 +165,23 @@
     '  float fres = pow(1.0 - max(dot(n, e), 0.0), 3.0);',
     '  vec3 h = normalize(uKey + e);',
     '  float spec = pow(max(dot(n, h), 0.0), 40.0);',
-    '  vec3 col = uColor * (0.35 + 0.9 * lam) + vec3(0.22, 0.30, 0.38) * fres * 0.55 + vec3(0.5, 0.55, 0.6) * spec * 0.35;',
+    // lit by a key light; on the dark stage a face turned up (the rail's top) is lit at least as by a light
+    // overhead, so it stays legible however the key falls on it; its silhouette catches a rim (lit on the dark
+    // stage, inked on paper) and a highlight
+    '  float sky = max(dot(n, uLift), 0.0) * (1.0 - uPaper);',
+    '  vec3 col = uColor * (0.30 + max(1.05 * lam, 0.9 * sky));',
+    '  col = put(col, uMetalRim, fres * 0.55);',
+    '  col = put(col, mix(vec3(0.5, 0.55, 0.6), vec3(1.0), uPaper), spec * 0.35);',
     '  float ax = dot(vW, uAxis);',
-    '  col += vec3(0.25, 0.4, 0.5) * exp(-pow((ax - uSweep) / (uSweepW * 1.4), 2.0)) * fres * 0.35;',
-    '  gl_FragColor = vec4(mix(bgCol(-e), col, fogK(vW)) * uFade, 1.0);',
+    '  col = put(col, mix(vec3(0.25, 0.4, 0.5), vec3(0.85, 0.92, 1.0), uPaper), exp(-pow((ax - uSweep) / (uSweepW * 1.4), 2.0)) * fres * 0.35);',
+    '  gl_FragColor = vec4(faded(mix(bgCol(-e), col, fogK(vW))), 1.0);',
     '}'].join('\n');
 
   // a lens face: almost clear body; what reads is reflection. A studio of lights (a soft key, a long strip light
   // over the bench, a cool kicker from behind) mirrored in the curved face bends into arcs that show the curvature;
   // an AR-coating tint on the reflection; a glint sweeping diagonally across each face as the sweep runs down the bench
   var GLASS_F = [COMMON,
-    'uniform vec3 uTint, uRim, uKey, uUp; uniform float uBody, uEdge, uLevel;',
+    'uniform vec3 uKey, uUp; uniform float uBody, uEdge, uLevel;',
     'varying vec3 vW; varying vec3 vN;',
     'void main() {',
     '  vec3 n = normalize(vN); vec3 e = normalize(cameraPosition - vW);',
@@ -173,16 +204,27 @@
     '  float sweep = exp(-pow((sd - uSweep) / (uSweepW * 0.55), 2.0));',
     '  vec3 fp = vW - uFocusP;',
     '  float focus = uFocus * exp(-dot(fp, fp) / (uFocusR * uFocusR));',
-    '  vec3 col = uTint * uBody + coat * env * (0.25 + fres * 2.0) + refl * (0.35 + 0.65 * fres) * mix(vec3(1.0), coat, 0.25);',
-    '  col += vec3(0.85, 0.95, 1.0) * sweep * (0.22 + 0.7 * soft) * (0.55 + 0.45 * uActivity);',
-    '  col += uRim * soft * 0.32 + coat * soft * soft * 0.25;',
-    '  col += vec3(1.0, 0.82, 0.48) * focus * (0.18 + 0.9 * soft);',
     '  float lum = dot(refl, vec3(0.3, 0.5, 0.2));',
+    '  if (uPaper > 0.5) {',
+    // on paper glass reads by a pale tinted body that deepens toward its silhouette, and the studio's lights as
+    // white arcs on it; the edit's warmth is an amber tint
+    '    vec3 c = mix(uGlassTint, uGlassRim, clamp(soft * 1.1 + fres * 0.6, 0.0, 1.0));',
+    '    c = mix(c, vec3(1.0), clamp(lum * 0.55 + sweep * (0.25 + 0.5 * soft) * (0.55 + 0.45 * uActivity), 0.0, 0.75));',
+    '    c = mix(c, vec3(0.72, 0.42, 0.08), clamp(focus * (0.25 + 0.9 * soft), 0.0, 0.8));',
+    '    float al = clamp(0.16 + soft * 0.42 + fres * 0.35 + lum * 0.2 + sweep * 0.15 + focus * 0.25, 0.0, 0.85) * uLevel;',
+    '    gl_FragColor = vec4(c, al);',
+    '    return;',
+    '  }',
+    '  vec3 col = uGlassTint * uBody + coat * env * (0.25 + fres * 2.0) + refl * (0.35 + 0.65 * fres) * mix(vec3(1.0), coat, 0.25);',
+    '  col += vec3(0.85, 0.95, 1.0) * sweep * (0.22 + 0.7 * soft) * (0.55 + 0.45 * uActivity);',
+    '  col += uGlassRim * soft * 0.32 + coat * soft * soft * 0.25;',
+    '  col += vec3(1.0, 0.82, 0.48) * focus * (0.18 + 0.9 * soft);',
     '  float a = clamp(uBody * 0.6 + fres * 0.55 + soft * 0.22 + lum * 0.55 + sweep * 0.30 + focus * 0.25, 0.0, 0.9) * uLevel;',
     '  gl_FragColor = vec4(col * uFade, a);',
     '}'].join('\n');
 
-  // a lens edge (ground side wall, flat annulus): dark and quiet so the faces, not the barrels, read
+  // a lens edge (ground side wall, flat annulus): quiet so the faces, not the barrels, read (dark on the dark stage,
+  // a grey band on paper)
   var EDGE_F = [COMMON,
     'uniform vec3 uRim; uniform float uLevel;',
     'varying vec3 vW; varying vec3 vN;',
@@ -192,8 +234,9 @@
     '  float fres = pow(1.0 - nv, 4.0);',
     '  float sd = dot(vW, uAxis) + dot(vW - uCenter, normalize(uLift - uSideV)) * 1.1;',
     '  float sweep = exp(-pow((sd - uSweep) / (uSweepW * 0.55), 2.0));',
-    '  vec3 col = vec3(0.020, 0.026, 0.034) + uRim * (fres * 0.05 + sweep * 0.05);',
-    '  gl_FragColor = vec4(col * uFade, (0.10 + fres * 0.06 + sweep * 0.04) * uLevel);',
+    '  vec3 col = uEdgeCol + uRim * (fres * 0.05 + sweep * 0.05) * (1.0 - uPaper);',
+    '  float a = mix(0.10 + fres * 0.06 + sweep * 0.04, 0.30 + fres * 0.20 + sweep * 0.08, uPaper);',
+    '  gl_FragColor = vec4(col, a * uLevel);',
     '}'].join('\n');
 
   var LINE_V = [
@@ -212,11 +255,15 @@
     '  float sweep = exp(-pow((sd - uSweep) / (uSweepW * 0.55), 2.0));',
     '  vec3 fp = vW - uFocusP;',
     '  float focus = uFocus * exp(-dot(fp, fp) / (uFocusR * uFocusR));',
-    '  vec3 col = uColor * (uAlpha * (mix(1.0, 0.07 + 1.8 * glint, uGlint) + 1.8 * sweep)) + vec3(1.0, 0.8, 0.45) * focus * 0.9;',
-    '  gl_FragColor = vec4(col * fogK(vW) * uFade, 1.0);',
+    // (on paper a rim is an ink line that the glint only strengthens: an outline, not a sparkle)
+    '  float k = uAlpha * (mix(1.0, mix(0.07 + 1.8 * glint, 0.55 + 0.7 * glint, uPaper), uGlint) + 1.8 * sweep);',
+    '  vec3 col = uColor * k + vec3(1.0, 0.8, 0.45) * focus * 0.9;',
+    '  float f = fogK(vW) * uFade;',
+    '  gl_FragColor = lightOut(col * f, mix(uColor, vec3(0.66, 0.36, 0.04), clamp(focus * 1.5, 0.0, 1.0)), (k * 1.6 + focus * 0.9) * f);',
     '}'].join('\n');
 
-  // a source: the emitting face (toward the bench) burns hot, the rest of the body is dark hardware
+  // a source: the emitting face (toward the bench) burns hot (on paper: in its light's ink), the rest of the body is
+  // hardware
   var EMIT_F = [COMMON,
     'uniform vec3 uColor; uniform float uLevel;',
     'varying vec3 vW; varying vec3 vN;',
@@ -225,10 +272,13 @@
     '  vec3 n = normalize(vN);',
     '  float nv = abs(dot(n, e));',
     '  float front = smoothstep(0.55, 0.9, dot(n, uAxis));',
-    '  vec3 hot = mix(uColor * 0.75, vec3(1.0, 0.97, 0.9), pow(nv, 2.0)) * (0.8 + 0.5 * uLevel + 0.25 * uActivity);',
+    '  vec3 hot = uPaper < 0.5 ? mix(uColor * 0.75, vec3(1.0, 0.97, 0.9), pow(nv, 2.0)) * (0.8 + 0.5 * uLevel + 0.25 * uActivity)',
+    '    : mix(uColor, mix(uColor, vec3(1.0), 0.4), pow(nv, 2.0) * (0.3 + 0.4 * uLevel));',
     '  float fres = pow(1.0 - nv, 3.0);',
-    '  vec3 body = vec3(0.045, 0.05, 0.06) * (0.5 + 0.5 * abs(n.z)) + vec3(0.25, 0.32, 0.4) * fres * 0.5 + uColor * 0.12 * uLevel * (1.0 - nv);',
-    '  gl_FragColor = vec4(mix(body, hot, front) * uFade, 1.0);',
+    '  vec3 body = mix(vec3(0.045, 0.05, 0.06), vec3(0.42, 0.45, 0.49), uPaper) * (0.5 + 0.5 * abs(n.z));',
+    '  body = put(body, mix(vec3(0.25, 0.32, 0.4), uMetalRim, uPaper), fres * 0.5);',
+    '  body += uColor * 0.12 * uLevel * (1.0 - nv) * (1.0 - uPaper);',
+    '  gl_FragColor = vec4(faded(mix(body, hot, front)), 1.0);',
     '}'].join('\n');
 
   var SENSOR_F = [COMMON,
@@ -246,27 +296,29 @@
     '  float grid = (1.0 - smoothstep(0.0, fw * 5.0 / uHalfU * 2.0, min(gp.x, gp.y))) * 0.5;',
     '  vec3 e = normalize(cameraPosition - vW);',
     '  float fres = pow(1.0 - abs(dot(normalize(vN), e)), 2.0);',
-    '  vec3 col = vec3(0.012, 0.018, 0.028) + vec3(0.05, 0.09, 0.12) * fres;',
-    '  col += vec3(0.08, 0.16, 0.2) * grid * 0.2;',
-    '  col += vec3(0.25, 0.55, 0.7) * (1.0 - smoothstep(0.0, fw * 3.0, edge)) * 0.8;',
+    '  vec3 col = put(uSensorCol, mix(vec3(0.05, 0.09, 0.12), uSensorFrame, uPaper), fres * mix(1.0, 0.15, uPaper));',
+    '  col = put(col, mix(vec3(0.08, 0.16, 0.2), uSensorFrame, uPaper), grid * mix(0.2, 0.14, uPaper));',
+    '  col = put(col, uSensorFrame, (1.0 - smoothstep(0.0, fw * 3.0, edge)) * mix(0.8, 0.9, uPaper));',
     '  vec3 fp = vW - uFocusP;',
     // an edited image plane: its face warms and its frame lights up while the attempt computes
     '  float fk = uFocus * exp(-dot(fp, fp) / (uFocusR * uFocusR));',
-    '  col += vec3(1.0, 0.82, 0.48) * fk * (0.10 + grid * 0.25) + vec3(1.0, 0.85, 0.55) * fk * (1.0 - smoothstep(0.0, fw * 6.0, edge)) * 0.9;',
+    '  vec3 warm = mix(vec3(1.0, 0.82, 0.48), vec3(0.72, 0.42, 0.08), uPaper);',
+    '  col = put(col, warm, fk * (0.10 + grid * 0.25));',
+    '  col = put(col, mix(vec3(1.0, 0.85, 0.55), vec3(0.66, 0.36, 0.04), uPaper), fk * (1.0 - smoothstep(0.0, fw * 6.0, edge)) * 0.9);',
     '  float hr = length(vW - uHintP);',
-    '  col += uHintCol * uHint * (exp(-hr * hr / (uHalfU * uHalfU * 0.03)) * 0.35 + exp(-hr * hr / (uHalfU * uHalfU * 0.003)) * 0.25) * (0.7 + 0.3 * sin(uTime * 1.7));',
+    '  col = put(col, uHintCol, uHint * (exp(-hr * hr / (uHalfU * uHalfU * 0.03)) * 0.35 + exp(-hr * hr / (uHalfU * uHalfU * 0.003)) * 0.25) * (0.7 + 0.3 * sin(uTime * 1.7)));',
     '  for (int i = 0; i < ' + MAX_SPOTS + '; i++) {',
     '    if (float(i) >= uSpotN) break;',
     '    float r2 = dot(vW - uSpot[i], vW - uSpot[i]);',
-    '    col += uSpotCol[i] * uSpotLevel * (exp(-r2 / (uHalfU * uHalfU * 0.0004)) * 1.6 + exp(-r2 / (uHalfU * uHalfU * 0.006)) * 0.35);',
+    '    col = put(col, uSpotCol[i], uSpotLevel * (exp(-r2 / (uHalfU * uHalfU * 0.0004)) * 1.6 + exp(-r2 / (uHalfU * uHalfU * 0.006)) * 0.35));',
     '  }',
-    '  gl_FragColor = vec4(col * uFade, 1.0);',
+    '  gl_FragColor = vec4(faded(col), 1.0);',
     '}'].join('\n');
 
   // camera-facing ribbon: one quad per polyline segment
   var RIBBON_V = [
     'attribute vec3 aDir; attribute float aSide; attribute float aS; attribute float aW; attribute float aSeed; attribute float aSrc;',
-    'uniform float uWidth, uNCol; uniform vec3 uCols[4];',
+    'uniform float uWidth, uNCol, uNest; uniform vec3 uCols[4];',
     'varying float vSide; varying float vS; varying float vSeed; varying vec3 vW; varying vec3 vCol;',
     'void main() {',
     '  vec4 w = modelMatrix * vec4(position, 1.0);',
@@ -275,18 +327,20 @@
     '  float l = length(off);',
     '  off = l > 1e-4 ? off / l : vec3(0.0, 0.0, 1.0);',
     '  float dist = length(cameraPosition - w.xyz);',
+    // uNest: a flat band of the stroke's full colour (in half-widths) added around the ray's own path, so a beam below
+    // another shows as a rim around it; the path itself never moves
     '  float width = max(uWidth * aW, dist * 0.0018);',
-    '  w.xyz += off * aSide * width;',
-    '  vSide = aSide; vS = aS; vSeed = aSeed; vW = w.xyz;',
+    '  w.xyz += off * aSide * width * (1.0 + uNest);',
+    '  vSide = aSide * (1.0 + uNest); vS = aS; vSeed = aSeed; vW = w.xyz;',
     '  vCol = uNCol > 0.5 ? uCols[int(mod(aSrc + 0.5, uNCol))] : vec3(1.0);',
     '  gl_Position = projectionMatrix * viewMatrix * w;',
     '}'].join('\n');
   var RIBBON_F = [COMMON,
-    'uniform vec3 uColor; uniform float uLevel, uHead, uCore, uHalo, uPulse[' + MAX_PULSES + '], uFlow, uSoft;',
+    'uniform vec3 uColor; uniform float uLevel, uHead, uCore, uHalo, uPulse[' + MAX_PULSES + '], uFlow, uSoft, uInkK, uInkMax, uOcc, uNest, uWhite;',
     'varying float vSide; varying float vS; varying float vSeed; varying vec3 vW; varying vec3 vCol;',
     'void main() {',
     '  if (vS > uHead + 0.002) discard;',
-    '  float x = vSide;',
+    '  float x = max(abs(vSide) - uNest, 0.0);',
     '  float prof = exp(-x * x * 18.0) * uCore + exp(-x * x * 2.5) * uHalo;',
     '  float pulse = 0.0;',
     '  for (int i = 0; i < ' + MAX_PULSES + '; i++) { float d = (vS - uPulse[i]) / 0.035; pulse += exp(-d * d); }',
@@ -294,8 +348,18 @@
     '  float head = exp(-pow((vS - uHead) / 0.02, 2.0)) * step(uHead, 1.2) * 2.5;',
     '  float drift = mix(1.0, 0.65 + 0.35 * flow, uSoft);',
     '  float k = prof * uLevel * (drift + pulse * (0.9 + 0.8 * uActivity) + head);',
-    '  vec3 col = uColor * vCol * k + mix(vec3(1.0), vCol, 0.5) * exp(-x * x * 40.0) * (pulse * 0.25 + head * 0.4) * uLevel * uCore;',
-    '  gl_FragColor = vec4(col * fogK(vW) * uFade, 1.0);',
+    // a white-hot core on the dark stage only (on paper the ink keeps its hue), and only on a beam alone (uWhite: in a
+    // nest of wavelengths every stroke keeps its colour)
+    '  vec3 col = uColor * vCol * k + mix(vec3(1.0), vCol, 0.5) * exp(-x * x * 40.0) * (pulse * 0.25 + head * 0.4) * uLevel * uCore * uWhite;',
+    '  float f = fogK(vW) * uFade;',
+    '  if (uPaper < 0.5 && uOcc > 0.0) {',
+    // a traced ray on the dark stage: its core also covers what is behind it (uOcc), so rays that overlap keep their
+    // own colour instead of adding up to white, and its brightness is limited with its hue kept; the halo still adds
+    // (the glow)
+    '    vec3 e = col * f;',
+    '    e /= max(1.0, max(e.r, max(e.g, e.b)));',
+    '    gl_FragColor = vec4(e, clamp(exp(-x * x * 18.0) * uCore * uLevel * 1.4, 0.0, 1.0) * uOcc * f);',
+    '  } else gl_FragColor = lightOut(col * f, uColor * vCol, min(k * uInkK, uInkMax) * f);',
     '}'].join('\n');
 
   // the schematic light envelope: a soft tube of revolution, bright at its silhouette
@@ -309,7 +373,7 @@
     '  gl_Position = projectionMatrix * viewMatrix * w;',
     '}'].join('\n');
   var ENV_F = [COMMON,
-    'uniform vec3 uColor; uniform float uLevel, uPulse[' + MAX_PULSES + '], uGlassA, uGlassB;',
+    'uniform vec3 uColor; uniform float uLevel, uPulse[' + MAX_PULSES + '], uGlassA, uGlassB, uInkK, uInkMax;',
     'varying vec3 vW; varying vec3 vN; varying float vS; varying vec3 vCol;',
     'void main() {',
     '  vec3 e = normalize(cameraPosition - vW);',
@@ -322,7 +386,8 @@
     '  float ends = smoothstep(0.0, 0.05, vS) * (1.0 - smoothstep(0.985, 1.0, vS));',
     '  float endOn = 1.0 - 0.85 * pow(abs(dot(e, uAxis)), 3.0);',
     '  float k = ((0.03 + rim * 0.35) * drift * (1.0 - 0.5 * inGlass) + pulse * (0.06 + rim * 0.4) * (0.5 + 0.7 * uActivity)) * endOn;',
-    '  gl_FragColor = vec4(uColor * vCol * k * ends * uLevel * fogK(vW) * uFade, 1.0);',
+    '  float kk = k * ends * uLevel * fogK(vW) * uFade;',
+    '  gl_FragColor = lightOut(uColor * vCol * kk, uColor * vCol, min(kk * uInkK, uInkMax));',
     '}'].join('\n');
 
   // billboards: glows, dust, comets, reticles
@@ -357,7 +422,7 @@
     '  gl_Position = projectionMatrix * mv;',
     '}'].join('\n');
   var BILL_F = [COMMON,
-    'uniform vec3 uColor; uniform float uLevel, uMode;',
+    'uniform vec3 uColor; uniform float uLevel, uMode, uInkK, uInkMax;',
     'varying vec2 vC; varying float vA; varying vec4 vSeed; varying vec3 vW;',
     'void main() {',
     '  float r = length(vC);',
@@ -379,7 +444,8 @@
     '    vec3 d = vW - uCenter; float lat = length(d - uAxis * dot(d, uAxis));',
     '    near = 0.18 + 1.4 * exp(-lat * lat / (uFocusR * uFocusR * 0.35)) * (0.5 + 0.8 * uActivity);',
     '  }',
-    '  gl_FragColor = vec4(uColor * k * vA * uLevel * near * fogK(vW) * uFade, 1.0);',
+    '  float kk = k * vA * uLevel * near * fogK(vW) * uFade;',
+    '  gl_FragColor = lightOut(uColor * kk, uColor, min(kk * uInkK, uInkMax));',
     '}'].join('\n');
 
   // ------------------------------------------------------------------------------------------------ helpers
@@ -391,7 +457,8 @@
       depthTest: opts.depthTest !== undefined ? opts.depthTest : true,
       side: opts.side !== undefined ? opts.side : T.DoubleSide
     });
-    if (opts.additive) { m.blending = ADD; m.transparent = true; m.depthWrite = false; }
+    // a light: premultiplied "over", which adds (alpha 0) on the dark stage and lays ink (alpha = coverage) on paper
+    if (opts.light) { m.blending = NORMAL; m.premultipliedAlpha = true; m.transparent = true; m.depthWrite = false; }
     m.toneMapped = false;
     return m;
   }
@@ -402,6 +469,11 @@
     return u;
   }
   function color(rgb) { return new T.Vector3(rgb[0], rgb[1], rgb[2]); }
+  // a light's colour on the stage in the theme now applied (live-theme.js): its hue kept, its value as the stage needs
+  function themeInk(rgb) { return window.LiveTheme ? window.LiveTheme.ink(rgb) : rgb.slice(); }
+  function hexOf(rgb) {
+    return (Math.round(clamp(rgb[0], 0, 1) * 255) << 16) | (Math.round(clamp(rgb[1], 0, 1) * 255) << 8) | Math.round(clamp(rgb[2], 0, 1) * 255);
+  }
 
   // an axis-aligned (in the bench frame) box as a BufferGeometry with flat normals
   function boxGeometry(center, a, s, l, ha, hs, hl) {
@@ -533,7 +605,7 @@
     }
     r.outputColorSpace = T.SRGBColorSpace;
     r.toneMapping = T.NoToneMapping;
-    r.setClearColor(0x020306, 1);
+    r.setClearColor(0x020306, 1);   // (the theme's backdrop once applied, below)
     r.domElement.className = 'stage-canvas';
     container.appendChild(r.domElement);
     this.renderer = r;
@@ -546,16 +618,54 @@
       uFocus: { value: 0 }, uFocusR: { value: 20 }, uFade: { value: 1 }, uFogD: { value: 600 },
       uAxis: { value: new T.Vector3(1, 0, 0) }, uFocusP: { value: new T.Vector3() },
       uCenter: { value: new T.Vector3() }, uHorizon: { value: new T.Vector3(0.028, 0.040, 0.056) },
-      uLift: { value: new T.Vector3(0, 0, 1) }, uSideV: { value: new T.Vector3(0, -1, 0) }
+      uLift: { value: new T.Vector3(0, 0, 1) }, uSideV: { value: new T.Vector3(0, -1, 0) },
+      // the theme (applyTheme): every material of every bench shares these uniform objects, so one assignment
+      // re-colours them all
+      uPaper: { value: 0 }, uZenith: { value: new T.Vector3() }, uFloorCol: { value: new T.Vector3() },
+      uMetalRim: { value: new T.Vector3() }, uEdgeCol: { value: new T.Vector3() }, uGlassTint: { value: new T.Vector3() },
+      uGlassRim: { value: new T.Vector3() }, uSensorCol: { value: new T.Vector3() }, uSensorFrame: { value: new T.Vector3() }
+    };
+    // theme colours a material takes as its own colour (uColor), shared the same way
+    this.TH = {
+      metal: { value: new T.Vector3() }, metalDark: { value: new T.Vector3() }, metalAccent: { value: new T.Vector3() },
+      line: { value: new T.Vector3() }, lineFaint: { value: new T.Vector3() }, lineBarrel: { value: new T.Vector3() },
+      reticle: { value: new T.Vector3() }, dust: { value: new T.Vector3() }
     };
     this.pulses = [];   // axial parameters 0..1 (beyond: inactive)
     this.pulseU = { value: new Float32Array(MAX_PULSES).fill(-9) };
     this.model = null;
+    this.models = [];   // every bench built and not yet disposed (the page keeps several ready): each takes a theme
     this.buildBackground();
+    this.applyTheme(window.LiveTheme ? window.LiveTheme.get() : null);
     this.resize();
     var self = this;
     window.addEventListener('resize', function () { self.resize(); });
   }
+
+  // the theme, in place: uniforms only (no program is compiled again; the camera, the bench on stage, the benches kept
+  // ready and their state stay). th: LiveTheme.get() (its colours come from live.css, the single source)
+  Stage.prototype.applyTheme = function (th) {
+    if (!th || !th.stage) return;
+    var st = th.stage, U = this.U, TH = this.TH;
+    this.theme = th;
+    function set(u, rgb) { u.value.set(rgb[0], rgb[1], rgb[2]); }
+    U.uPaper.value = st.paper ? 1 : 0;
+    set(U.uZenith, st.zenith); set(U.uHorizon, st.horizon); set(U.uFloorCol, st.floor); set(U.uMetalRim, st.metalRim);
+    set(U.uEdgeCol, st.edge); set(U.uGlassTint, st.glass); set(U.uGlassRim, st.glassRim); set(U.uSensorCol, st.sensor);
+    set(U.uSensorFrame, st.sensorFrame);
+    set(TH.metal, st.metal); set(TH.metalDark, st.metalDark); set(TH.metalAccent, st.metalAccent);
+    set(TH.reticle, st.reticle); set(TH.dust, st.dust);
+    // the outlines: the faint ones (and the barrels') a little cooler and dimmer than a face's rim
+    var ln = st.line;
+    set(TH.line, ln);
+    set(TH.lineFaint, [ln[0] * 0.887, ln[1] * 0.930, ln[2]]);
+    set(TH.lineBarrel, [ln[0] * 0.806, ln[1] * 0.814, ln[2] * 0.9]);
+    if (this.bgU) set(this.bgU.uGlowCol, st.glow);
+    this.renderer.setClearColor(hexOf(st.zenith), 1);
+    var self = this;
+    this.models.forEach(function (m) { m.retheme(self); });
+  };
+  Stage.prototype.paper = function () { return this.U.uPaper.value > 0.5; };
 
   Stage.prototype.setQuality = function (q) {
     this.quality = q;
@@ -674,7 +784,10 @@
     this.lightN = { value: 1 };
     this.lightGain = 1;
     this.lightKey = '';
+    this.lightRGBs = null;
     this.focus = null;      // {point, radius} of the edit on air (the director sets it), for anchors()
+    this.tints = [];        // catalogue parts' colours: [{u, rgb}] (their shade depends on the theme)
+    if (stage && stage.models) stage.models.push(this);
     if (deferred) return;
     for (var i = 0; i < BUILD_STEPS.length; i++) this[BUILD_STEPS[i]]();
   }
@@ -702,6 +815,8 @@
   // the program stays compiled for the next bench (disposing a program's last user deletes it, and the next bench
   // that needs it would compile it again, mid-show); every other material is disposed, so the renderer forgets it
   Model.prototype.dispose = function () {
+    var self = this;
+    if (this.stage && this.stage.models) this.stage.models = this.stage.models.filter(function (m) { return m !== self; });
     var keep = this.stage && (this.stage.keepers || (this.stage.keepers = new Map()));
     this.disposables.forEach(function (d) {
       if (!d || typeof d.dispose !== 'function') return;
@@ -714,11 +829,31 @@
     });
     this.disposables = [];
   };
-  // what makes three.js compile a separate program for a material (a superset: a few more keepers, never fewer)
+  // what makes three.js compile a separate program for a material (a superset: a few more keepers, never fewer). A
+  // theme never changes any of it (it sets uniforms only)
   function programKey(m) {
-    return [m.type, m.vertexShader || '', m.fragmentShader || '', m.side, m.blending, m.transparent, m.depthWrite,
-      m.depthTest, m.vertexColors, JSON.stringify(m.defines || null), m.wireframe].join('|');
+    return [m.type, m.vertexShader || '', m.fragmentShader || '', m.side, m.blending, m.premultipliedAlpha, m.transparent,
+      m.depthWrite, m.depthTest, m.vertexColors, JSON.stringify(m.defines || null), m.wireframe].join('|');
   }
+  // the theme on this bench's own colours (the stage's shared uniforms carry the rest): the catalogue parts, the
+  // traced light, the spots and the light colours (set again on the next setLight)
+  var PART_SHADE = [0.45, 0.85];   // a catalogue part's class colour, darkened on the dark stage, near whole on paper
+  function tracedColor(rgb, paper) {
+    // pure spectral colours stay luminous on the dark stage (each channel's floor lifted a little); either way the
+    // stage's contrast is reached with the hue kept
+    return themeInk(paper ? rgb : rgb.map(function (c) { return c * 0.8 + 0.16; }));
+  }
+  Model.prototype.retheme = function (stage) {
+    var paper = stage.paper();
+    this.tints.forEach(function (t) {
+      var k = PART_SHADE[paper ? 1 : 0];
+      t.u.value.set(t.rgb[0] * k, t.rgb[1] * k, t.rgb[2] * k);
+    });
+    (this.tracedGroups || []).forEach(function (g) { var c = tracedColor(g.rgb, paper); g.color.set(c[0], c[1], c[2]); });
+    this.spotColors();
+    this.lightKey = '';
+    this.setLight(this.lightRGBs);
+  };
   Model.prototype.add = function (mesh, order) {
     if (order !== undefined) mesh.renderOrder = order;
     this.track(mesh);
@@ -813,12 +948,13 @@
       shader(this.floorU, WORLD_V, FLOOR_F, { side: T.DoubleSide }));
     this.add(floor, -50);
     // rail along the axis, carriers and posts under each element
-    var metal = function (rgb) {
-      return shader(merge(U, { uColor: { value: color(rgb) }, uKey: { value: new T.Vector3(-0.35, -0.45, 0.82).normalize() } }), WORLD_V, METAL_F);
+    var TH = this.stage.TH;
+    var metal = function (u) {
+      return shader(merge(U, { uColor: u, uKey: { value: new T.Vector3(-0.35, -0.45, 0.82).normalize() } }), WORLD_V, METAL_F);
     };
-    this.metalMat = metal([0.050, 0.056, 0.066]);
-    this.darkMat = metal([0.025, 0.028, 0.034]);
-    this.accentMat = metal([0.10, 0.11, 0.125]);
+    this.metalMat = metal(TH.metal);
+    this.darkMat = metal(TH.metalDark);
+    this.accentMat = metal(TH.metalAccent);
     this.disposables.push(this.metalMat, this.darkMat, this.accentMat);
     var railH = R * 0.22, railW = R * 0.38;
     var railTop = f.floor + R * 0.32;
@@ -826,6 +962,10 @@
     var railC = this.onAxis((railA + railB) / 2).addScaledVector(l, railTop - railH / 2 - f.center.dot(l));
     var rail = new T.Mesh(boxGeometry(railC, a, s, l, (railB - railA) / 2, railW / 2, railH / 2), this.metalMat);
     this.group.add(rail); this.disposables.push(rail.geometry);
+    // points on the hardware as drawn (the rail's top face, between its grooves): what a legibility check samples
+    this.benchMarks = [0.2, 0.35, 0.5, 0.65, 0.8].map(function (u) {
+      return self.onAxis(railA + (railB - railA) * u).addScaledVector(l, railTop - f.center.dot(l));
+    });
     // the rail's dovetail groove highlight: two thin strips
     [-1, 1].forEach(function (k) {
       var c = railC.clone().addScaledVector(s, k * railW * 0.32).addScaledVector(l, railH / 2 + 0.05);
@@ -914,19 +1054,20 @@
   Model.prototype.buildParts = function () {
     var self = this, U = this.stage.U, f = this.frame;
     var key = new T.Vector3().addScaledVector(f.lift, 0.8).addScaledVector(f.side, 0.45).addScaledVector(f.axis, -0.4).normalize();
-    var glassU = merge(U, { uTint: { value: new T.Vector3(0.10, 0.17, 0.24) }, uRim: { value: new T.Vector3(0.55, 0.82, 1.0) },
-      uKey: { value: key }, uUp: { value: f.lift.clone() }, uBody: { value: 0.07 }, uEdge: { value: 0.0 }, uLevel: { value: 1 } });
+    var glassU = merge(U, { uKey: { value: key }, uUp: { value: f.lift.clone() }, uBody: { value: 0.07 }, uEdge: { value: 0.0 },
+      uLevel: { value: 1 } });
     var edgeU = merge(U, { uRim: { value: new T.Vector3(0.45, 0.62, 0.78) }, uLevel: { value: 1 } });
     var glassMat = shader(glassU, WORLD_V, GLASS_F, { transparent: true, depthWrite: false });
     var edgeMat = shader(edgeU, WORLD_V, EDGE_F, { transparent: true, depthWrite: false });
     this.disposables.push(glassMat, edgeMat);
     // face rims (where a face meets its edge) glint; the barrel's own outline (no surface) stays a whisper
-    this.lineU = merge(U, { uColor: { value: new T.Vector3(0.62, 0.86, 1.0) }, uAlpha: { value: 0.5 }, uGlint: { value: 1 } });
-    var lineMat = shader(this.lineU, LINE_V, LINE_F, { additive: true });
-    this.faintLineU = merge(U, { uColor: { value: new T.Vector3(0.55, 0.80, 1.0) }, uAlpha: { value: 0.16 }, uGlint: { value: 1 } });
-    var faintMat = shader(this.faintLineU, LINE_V, LINE_F, { additive: true });
-    this.barrelLineU = merge(U, { uColor: { value: new T.Vector3(0.50, 0.70, 0.90) }, uAlpha: { value: 0.07 }, uGlint: { value: 1 } });
-    var barrelMat = shader(this.barrelLineU, LINE_V, LINE_F, { additive: true });
+    var TH = this.stage.TH;
+    this.lineU = merge(U, { uColor: TH.line, uAlpha: { value: 0.5 }, uGlint: { value: 1 } });
+    var lineMat = shader(this.lineU, LINE_V, LINE_F, { light: true });
+    this.faintLineU = merge(U, { uColor: TH.lineFaint, uAlpha: { value: 0.16 }, uGlint: { value: 1 } });
+    var faintMat = shader(this.faintLineU, LINE_V, LINE_F, { light: true });
+    this.barrelLineU = merge(U, { uColor: TH.lineBarrel, uAlpha: { value: 0.07 }, uGlint: { value: 1 } });
+    var barrelMat = shader(this.barrelLineU, LINE_V, LINE_F, { light: true });
     this.disposables.push(lineMat, faintMat, barrelMat);
     this.srcU = merge(U, { uColor: { value: new T.Vector3(1.0, 0.75, 0.4) }, uLevel: { value: 0.5 } });
     var emitMat = shader(this.srcU, WORLD_V, EMIT_F);
@@ -955,8 +1096,10 @@
           order = 1;
         } else if (/^footprint_/.test(m.material)) { geo.dispose(); return; }
         else {
-          var tint = m.rgb || [0.3, 0.3, 0.3];
-          mat = shader(merge(U, { uColor: { value: color(tint.map(function (c) { return c * 0.25; })) }, uKey: { value: key } }), WORLD_V, METAL_F,
+          var tint = m.rgb || [0.3, 0.3, 0.3], tk = PART_SHADE[self.stage.paper() ? 1 : 0];
+          var tu = { value: color(tint.map(function (c) { return c * tk; })) };
+          self.tints.push({ u: tu, rgb: tint });
+          mat = shader(merge(U, { uColor: tu, uKey: { value: key } }), WORLD_V, METAL_F,
             { transparent: m.alpha < 1, depthWrite: m.alpha >= 1 });
           self.disposables.push(mat);
         }
@@ -1081,15 +1224,18 @@
     g.setAttribute('aS', new T.Float32BufferAttribute(geoS, 1));
     g.setAttribute('aSrc', new T.Float32BufferAttribute(geoSrc, 1));
     g.setIndex(idx);
+    // (on paper the schematic light is a translucent band: its ink never covers more than uInkMax, well below the
+    // traced light's full ink)
     this.envU = merge(U, { uColor: { value: new T.Vector3(1.0, 1.0, 1.0) }, uLevel: { value: 0 }, uPulse: this.stage.pulseU,
-      uGlassA: { value: this.glassS[0] }, uGlassB: { value: this.glassS[1] }, uCols: this.lightCols, uNCol: this.lightN });
-    var env = new T.Mesh(g, shader(this.envU, ENV_V, ENV_F, { additive: true }));
+      uGlassA: { value: this.glassS[0] }, uGlassB: { value: this.glassS[1] }, uCols: this.lightCols, uNCol: this.lightN,
+      uInkK: { value: 1.5 }, uInkMax: { value: 0.2 } });
+    var env = new T.Mesh(g, shader(this.envU, ENV_V, ENV_F, { light: true }));
     this.add(env, 20);
     this.schemU = merge(U, { uColor: { value: new T.Vector3(1.0, 1.0, 1.0) }, uLevel: { value: 0 }, uHead: { value: 2 },
       uCore: { value: 0.22 }, uHalo: { value: 0.16 }, uPulse: this.stage.pulseU, uFlow: { value: 1 }, uWidth: { value: 1 }, uSoft: { value: 0.45 },
-      uCols: this.lightCols, uNCol: this.lightN });
+      uCols: this.lightCols, uNCol: this.lightN, uNest: { value: 0 }, uWhite: { value: 1 }, uInkK: { value: 1.8 }, uInkMax: { value: 0.35 }, uOcc: { value: 0 } });
     var rays = new T.Mesh(ribbonGeometry(this.schematicLines, function (p) { return self.sOf(p); }),
-      shader(this.schemU, RIBBON_V, RIBBON_F, { additive: true }));
+      shader(this.schemU, RIBBON_V, RIBBON_F, { light: true }));
     rays.frustumCulled = false;
     this.add(rays, 21);
     if (this.sensorU && this.envMarks.length) {
@@ -1108,7 +1254,27 @@
     if (!beams.length) return;
     var imgX = this.image ? this.image.center.dot(f.axis) : null;
     var tol = f.radius * 0.02;
+    var paper = this.stage.paper();
+    // beams that travel together (an achromat's F, d and C) are drawn on their own paths, one over another: each one's
+    // stroke is nested in the one below it, longest wavelength widest and lowest, so every wavelength shows as a rim
+    // around the next and all of them meet at their spots. Only the stroke's width differs, never a ray's position; a
+    // beam alone keeps the plain stroke.
+    var drawn = beams.filter(function (b) {
+      return (b.runs || []).some(function (r) {
+        var role = r.role || 'PRIMARY';
+        return r.points && r.points.length >= 2 && (role === 'PRIMARY' || role === 'PUPIL' || role === 'DESIGN_AXIS');
+      });
+    });
+    var nm = function (b) { return typeof b.wavelength_nm === 'number' ? b.wavelength_nm : -Infinity; };
+    var order = drawn.map(function (b, i) { return { b: b, i: i }; }).sort(function (a, c) {
+      return nm(c.b) - nm(a.b) || a.i - c.i;
+    }).map(function (e) { return e.b; });
+    var step = order.length > 1 ? Math.min(RIM, RIM_ALL / (order.length - 1)) : 0;
     beams.forEach(function (b) {
+      var rank = Math.max(0, order.indexOf(b)), nest = order.length > 1 ? RIM_TOP + step * (order.length - 1 - rank) : 0;
+      var layer = rank * 0.01;   // draw order among the traced beams: the widest first
+      var over = rank > 0 ? 0.35 : 1;   // a beam over another keeps a faint halo, so the rims below keep their hue
+      var white = order.length > 1 ? 0 : 1;
       var primary = [], pupil = [];
       var ends = [];
       (b.runs || []).forEach(function (r) {
@@ -1122,23 +1288,24 @@
         if (imgX !== null && Math.abs(end.dot(f.axis) - imgX) < tol) ends.push({ p: end, primary: role !== 'PUPIL' });
       });
       var rgb = b.rgb || [1, 1, 1];
-      var col = new T.Vector3(rgb[0], rgb[1], rgb[2]);
-      // keep pure spectral colours luminous: lift the floor of each channel a little
-      col = col.clone().multiplyScalar(0.8).addScalar(0.16);
-      var uP = merge(U, { uColor: { value: col }, uLevel: { value: 0 }, uHead: { value: 0 }, uCore: { value: 1.1 }, uHalo: { value: 0.32 },
-        uPulse: self.stage.pulseU, uFlow: { value: 0.5 }, uWidth: { value: 1 }, uSoft: { value: 0.35 }, uCols: self.lightCols, uNCol: { value: 0 } });
-      var uQ = merge(U, { uColor: { value: col }, uLevel: { value: 0 }, uHead: { value: 0 }, uCore: { value: 0.7 }, uHalo: { value: 0.12 },
-        uPulse: self.stage.pulseU, uFlow: { value: 0.5 }, uWidth: { value: 1 }, uSoft: { value: 0.5 }, uCols: self.lightCols, uNCol: { value: 0 } });
+      var col = color(tracedColor(rgb, paper));
+      var uP = merge(U, { uColor: { value: col }, uLevel: { value: 0 }, uHead: { value: 0 }, uCore: { value: 1.1 }, uHalo: { value: 0.32 * over },
+        uPulse: self.stage.pulseU, uFlow: { value: 0.5 }, uWidth: { value: 1 }, uSoft: { value: 0.35 }, uCols: self.lightCols, uNCol: { value: 0 },
+        uNest: { value: nest }, uWhite: { value: white }, uInkK: { value: 1 }, uInkMax: { value: 1 }, uOcc: { value: 0.9 } });
+      var uQ = merge(U, { uColor: { value: col }, uLevel: { value: 0 }, uHead: { value: 0 }, uCore: { value: 0.7 }, uHalo: { value: 0.12 * over },
+        uPulse: self.stage.pulseU, uFlow: { value: 0.5 }, uWidth: { value: 1 }, uSoft: { value: 0.5 }, uCols: self.lightCols, uNCol: { value: 0 },
+        uNest: { value: nest }, uWhite: { value: white }, uInkK: { value: 1 }, uInkMax: { value: 0.9 }, uOcc: { value: 0.6 } });
       var sOf = function (p) { return self.sOf(p); };
+      var meshes = [];
       if (primary.length) {
-        var mp = new T.Mesh(ribbonGeometry(primary, sOf), shader(uP, RIBBON_V, RIBBON_F, { additive: true }));
-        mp.frustumCulled = false; self.add(mp, 23);
+        var mp = new T.Mesh(ribbonGeometry(primary, sOf), shader(uP, RIBBON_V, RIBBON_F, { light: true }));
+        mp.frustumCulled = false; self.add(mp, 23 + layer); meshes.push(mp);
       }
       if (pupil.length) {
-        var mq = new T.Mesh(ribbonGeometry(pupil, sOf), shader(uQ, RIBBON_V, RIBBON_F, { additive: true }));
-        mq.frustumCulled = false; self.add(mq, 22);
+        var mq = new T.Mesh(ribbonGeometry(pupil, sOf), shader(uQ, RIBBON_V, RIBBON_F, { light: true }));
+        mq.frustumCulled = false; self.add(mq, 22 + layer); meshes.push(mq);
       }
-      self.tracedGroups.push({ beam: b, uP: uP, uQ: uQ, color: col });
+      self.tracedGroups.push({ beam: b, uP: uP, uQ: uQ, color: col, rgb: rgb, nest: nest, meshes: meshes });
       if (ends.length) {
         var pr = ends.filter(function (e) { return e.primary; });
         var c = new T.Vector3();
@@ -1148,30 +1315,38 @@
           points: ends.map(function (e) { return e.p; }), wavelength: b.wavelength_nm });
       }
     });
+    this.spotColors();
     if (this.sensorU) {
       var su = this.sensorU;
-      this.spots.slice(0, MAX_SPOTS).forEach(function (sp, i) { su.uSpot.value[i].copy(sp.center); su.uSpotCol.value[i].copy(sp.color); });
+      this.spots.slice(0, MAX_SPOTS).forEach(function (sp, i) { su.uSpot.value[i].copy(sp.center); });
       su.uSpotN.value = Math.min(this.spots.length, MAX_SPOTS);
     }
     // reticles and star glows at the spots
     if (this.spots.length) {
       var n = this.spots.length;
       this.spotU = merge(U, { uColor: { value: this.spots[0].color.clone() }, uLevel: { value: 0 }, uSize: { value: f.radius * 0.08 },
-        uSpread: { value: 1 }, uMode: { value: 2 }, uBox: { value: new T.Vector3() } });
+        uSpread: { value: 1 }, uMode: { value: 2 }, uBox: { value: new T.Vector3() }, uInkK: { value: 0.8 }, uInkMax: { value: 0.85 } });
       var gl = billboardGeometry(n, function (i) { var c = self.spots[i].center.clone().addScaledVector(f.axis, -0.2); return [c.x, c.y, c.z]; });
-      var glow = new T.Mesh(gl, shader(this.spotU, BILL_V, BILL_F, { additive: true }));
+      var glow = new T.Mesh(gl, shader(this.spotU, BILL_V, BILL_F, { light: true }));
       glow.frustumCulled = false; this.add(glow, 30);
-      this.retU = merge(U, { uColor: { value: new T.Vector3(0.75, 0.9, 1.0) }, uLevel: { value: 0 }, uSize: { value: f.radius * 0.11 },
-        uSpread: { value: 1 }, uMode: { value: 4 }, uBox: { value: new T.Vector3() } });
+      this.retU = merge(U, { uColor: this.stage.TH.reticle, uLevel: { value: 0 }, uSize: { value: f.radius * 0.11 },
+        uSpread: { value: 1 }, uMode: { value: 4 }, uBox: { value: new T.Vector3() }, uInkK: { value: 1 }, uInkMax: { value: 0.9 } });
       var rg = billboardGeometry(n, function (i) { var c = self.spots[i].center.clone().addScaledVector(f.axis, -0.3); return [c.x, c.y, c.z]; });
-      var ret = new T.Mesh(rg, shader(this.retU, BILL_V, BILL_F, { additive: true }));
+      var ret = new T.Mesh(rg, shader(this.retU, BILL_V, BILL_F, { light: true }));
       ret.frustumCulled = false; this.add(ret, 31);
     }
   };
   Model.prototype.hasTraced = function () { return this.tracedGroups.length > 0; };
+  // the spots' colours on the image plane and in their glow: their beam's colour as the theme draws it
+  Model.prototype.spotColors = function () {
+    var su = this.sensorU;
+    if (su) (this.spots || []).slice(0, MAX_SPOTS).forEach(function (sp, i) { su.uSpotCol.value[i].copy(sp.color); });
+    if (this.spotU && this.spots.length) this.spotU.uColor.value.copy(this.spots[0].color);
+  };
 
   // the featured stream's light colours: display colours of its wavelengths ([[r, g, b]...], the Engine's beam mapping)
-  // or none (a neutral warm white). Schematic light is a softer, less saturated version, levelled for brightness.
+  // or none (a neutral warm white). Schematic light is a softer, less saturated version on the dark stage, levelled for
+  // brightness; on paper it is the wavelength's own ink (drawn translucent: see buildSchematic).
   var NEUTRAL = [1.0, 0.86, 0.62];
   function softLight(rgb) { return rgb.map(function (c) { return c * 0.74 + 0.26; }); }
   function lum(c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
@@ -1179,19 +1354,25 @@
     var key = JSON.stringify(rgbs || null);
     if (key === this.lightKey) return;
     this.lightKey = key;
-    var soft = rgbs && rgbs.length ? rgbs.slice(0, 4).map(softLight) : [NEUTRAL];
+    this.lightRGBs = rgbs || null;
+    var paper = this.stage.paper();
+    var raw = rgbs && rgbs.length ? rgbs.slice(0, 4) : [NEUTRAL];
+    var soft = raw.map(paper ? themeInk : softLight);
     var self = this;
     soft.forEach(function (c, i) { self.lightCols.value[i].set(c[0], c[1], c[2]); });
     this.lightN.value = soft.length;
     var mean = [0, 0, 0];
     soft.forEach(function (c) { mean[0] += c[0] / soft.length; mean[1] += c[1] / soft.length; mean[2] += c[2] / soft.length; });
-    this.lightGain = clamp(0.85 / Math.max(lum(mean), 0.05), 0.85, 1.7);
+    this.lightGain = paper ? 1 : clamp(0.85 / Math.max(lum(mean), 0.05), 0.85, 1.7);
     var hot = new T.Vector3(mean[0], mean[1], mean[2]);
     if (this.srcU) this.srcU.uColor.value.copy(hot);
     if (this.srcGlowU) this.srcGlowU.uColor.value.copy(hot);
     if (this.floorU) this.floorU.uLightCol.value.copy(hot);
     if (this.sensorU) this.sensorU.uHintCol.value.copy(hot);
-    if (this.cometU) this.cometU.uColor.value.set(mean[0] * 0.6 + 0.4, mean[1] * 0.6 + 0.4, mean[2] * 0.6 + 0.4);
+    if (this.cometU) {
+      if (paper) this.cometU.uColor.value.copy(hot);
+      else this.cometU.uColor.value.set(mean[0] * 0.6 + 0.4, mean[1] * 0.6 + 0.4, mean[2] * 0.6 + 0.4);
+    }
   };
 
   // ---------------------------------------------------------------- ambient: dust, source glows, comets
@@ -1205,19 +1386,19 @@
         .addScaledVector(f.side, (Math.random() - 0.5) * 2 * box.y).addScaledVector(f.lift, (Math.random() - 0.4) * 2 * box.z);
       return [p.x, p.y, p.z];
     });
-    this.dustU = merge(U, { uColor: { value: new T.Vector3(0.55, 0.7, 0.85) }, uLevel: { value: 0.28 }, uSize: { value: R * 0.018 },
-      uSpread: { value: 1 }, uMode: { value: 1 }, uBox: { value: box } });
-    var dm = new T.Mesh(dust, shader(this.dustU, BILL_V, BILL_F, { additive: true }));
+    this.dustU = merge(U, { uColor: this.stage.TH.dust, uLevel: { value: 0.28 }, uSize: { value: R * 0.018 },
+      uSpread: { value: 1 }, uMode: { value: 1 }, uBox: { value: box }, uInkK: { value: 1.5 }, uInkMax: { value: 0.35 } });
+    var dm = new T.Mesh(dust, shader(this.dustU, BILL_V, BILL_F, { light: true }));
     dm.frustumCulled = false;
     this.add(dm, 40);
     // source glows
     if (this.sources.length) {
       this.srcGlowU = merge(U, { uColor: { value: new T.Vector3(1.0, 0.8, 0.55) }, uLevel: { value: 0.6 }, uSize: { value: R * 0.22 },
-        uSpread: { value: 1 }, uMode: { value: 2 }, uBox: { value: new T.Vector3() } });
+        uSpread: { value: 1 }, uMode: { value: 2 }, uBox: { value: new T.Vector3() }, uInkK: { value: 0.8 }, uInkMax: { value: 0.45 } });
       var sg = billboardGeometry(this.sources.length, function (i) {
         var p = self.sources[i].pos.clone().addScaledVector(f.axis, R * 0.02); return [p.x, p.y, p.z];
       });
-      var sm = new T.Mesh(sg, shader(this.srcGlowU, BILL_V, BILL_F, { additive: true }));
+      var sm = new T.Mesh(sg, shader(this.srcGlowU, BILL_V, BILL_F, { light: true }));
       sm.frustumCulled = false; this.add(sm, 41);
     }
     // comets: CPU-driven sparks that run along the light (schematic or traced paths)
@@ -1225,8 +1406,8 @@
     this.comets = [];
     this.cometGeo = billboardGeometry(this.cometN, function () { return [0, 0, -1e6]; });
     this.cometU = merge(U, { uColor: { value: new T.Vector3(1.0, 0.9, 0.7) }, uLevel: { value: 0.9 }, uSize: { value: R * 0.03 },
-      uSpread: { value: 5 }, uMode: { value: 3 }, uBox: { value: new T.Vector3() } });
-    var cm = new T.Mesh(this.cometGeo, shader(this.cometU, BILL_V, BILL_F, { additive: true }));
+      uSpread: { value: 5 }, uMode: { value: 3 }, uBox: { value: new T.Vector3() }, uInkK: { value: 0.9 }, uInkMax: { value: 0.7 } });
+    var cm = new T.Mesh(this.cometGeo, shader(this.cometU, BILL_V, BILL_F, { light: true }));
     cm.frustumCulled = false;
     this.add(cm, 42);
   };
