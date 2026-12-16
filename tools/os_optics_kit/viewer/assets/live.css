@@ -6,7 +6,11 @@
    light drawn additively on a dark stage); the light set follows it (ink on paper: the bench, its light and the strands
    drawn with normal blending, each wavelength colour in its own hue, deepened only as far as needed to read on the
    paper). Triplets (r, g, b) take an alpha where used; the --cv-* ones are read by the canvases and the --gl-* ones
-   (0..1 display colours) by the 3D stage (live-theme.js). */
+   (0..1 display colours) by the 3D stage (live-theme.js).
+   Layouts (prefs.js sets data-os-optics-layout on <html>): this file is the presentation (the broadcast; standalone by
+   default). The engineering workspace (the default when the workbench embeds the page) is live-workspace.css, scoped
+   to data-os-optics-layout="workspace": its docks (.dock), headers (.dock-h), open stage cell (.stage-cell) and
+   diagnostics control (.diagbtn) take no part here. */
 :root {
   color-scheme: dark;
   /* the stage: its backdrop (also behind a page without WebGL), the curtain between benches, the vignette at its
@@ -29,10 +33,13 @@
   --gl-paper: 0;
   --gl-zenith: 0.004, 0.006, 0.011;
   --gl-horizon: 0.028, 0.040, 0.056;
-  --gl-floor: 0.020, 0.024, 0.030;
-  --gl-metal: 0.400, 0.430, 0.480;
-  --gl-metal-dark: 0.220, 0.240, 0.280;
-  --gl-metal-accent: 0.440, 0.470, 0.520;
+  /* the optical table: lighter than the backdrop below the horizon (horizon x 0.55), so the bench stands on a
+     visible table that fades into the dark with distance */
+  --gl-floor: 0.110, 0.122, 0.140;
+  /* the bench's metal lifted with the table, so the hardware still stands at 3:1 or more on it */
+  --gl-metal: 0.480, 0.516, 0.576;
+  --gl-metal-dark: 0.264, 0.288, 0.336;
+  --gl-metal-accent: 0.528, 0.564, 0.624;
   --gl-metal-rim: 0.30, 0.40, 0.50;
   --gl-glass: 0.10, 0.17, 0.24;
   --gl-glass-rim: 0.55, 0.82, 1.00;
@@ -251,6 +258,13 @@
 html, body { margin: 0; height: 100%; background: var(--stage-bg); overflow: hidden; }
 body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: antialiased; }
 #live-app { position: fixed; inset: 0; --k: 0; }
+/* the workspace's parts (live-workspace.css): in the presentation the docks are no boxes of their own (their seats
+   and results are placed as before), their headers, the open stage cell and the diagnostics control are not shown */
+.dock { display: contents; }
+.dock-h, .stage-cell { display: none; }
+:root:not([data-os-optics-layout="workspace"]) .diagbtn { display: none; }
+/* embedded in the workbench, nothing on the page leads out of it: the brand corner keeps the name only */
+:root[data-os-optics-embedded="1"] :is(.brand-gh, .brand-url, .brand-dot) { display: none; }
 .stage { position: absolute; inset: 0; }
 .stage-canvas { display: block; cursor: grab; }
 .stage-canvas:active { cursor: grabbing; }

@@ -683,6 +683,7 @@ jobs:
           OS_OPTICS_KIT_SCREENSHOT_DIR: ${{ github.workspace }}/live-theme-screenshots
         run: |
           run-alignment/.venv/bin/python -m pytest tests/test_viewer_browser.py tests/test_viewer_classic_theme_browser.py \
+            tests/test_viewer_inspect_browser.py tests/test_live_workspace_browser.py \
             --basetemp=run-alignment/viewer-proof --junitxml=run-alignment/viewer-tests.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

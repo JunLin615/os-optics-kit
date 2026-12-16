@@ -140,8 +140,10 @@
     '  float rim = (1.0 - smoothstep(0.0, fw * 1.5, abs(r - holeR - fw))) * 0.6;',
     '  float vis = 1.0 - smoothstep(0.15, 0.9, fw / holeR);',
     '  vec3 base = uFloorCol + (hash(floor(vec2(u, v) * 0.5)) - 0.5) * 0.004 * (1.0 + 2.0 * uPaper);',
-    '  vec3 col = put(base * (1.0 - mix(0.45, 0.14, uPaper) * hole * vis), mix(vec3(0.05, 0.065, 0.08), vec3(0.42, 0.47, 0.54), uPaper),',
-    '    rim * vis * mix(0.3, 0.45, uPaper));',
+    // the tapped holes: darker than the table, each with a lit rim (on the dark stage the table's pattern reads by
+    // its rims: a visible platform, not a void)
+    '  vec3 col = put(base * (1.0 - mix(0.5, 0.14, uPaper) * hole * vis), mix(vec3(0.16, 0.19, 0.22), vec3(0.42, 0.47, 0.54), uPaper),',
+    '    rim * vis * mix(0.45, 0.45, uPaper));',
     // the light's reflection on the table under the beam
     '  float along = smoothstep(uAxStart - uBeamW, uAxStart + uBeamW, dot(vW, uAxis)) * (1.0 - smoothstep(uAxEnd - uBeamW * 0.2, uAxEnd + uBeamW * 1.5, dot(vW, uAxis)));',
     '  float pool = exp(-v * v / (uBeamW * uBeamW * 1.6)) * along;',

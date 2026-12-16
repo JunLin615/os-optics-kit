@@ -30,8 +30,36 @@ that are not in a release yet come first, under "Unreleased".
   Embedded, the Live page stays hidden until the host's first theme arrives (at most a short wait), as the classic
   page does. The command log's timestamps and the panels' units are no longer faded below 4.5:1. Guide:
   `docs/en/viewer-embedding.md`.
+- `view --embed` now admits DSH Desktop's exact workbench origin `dsh-app://app` by default, instead of the whole
+  `dsh-app:` scheme (the 0.8.0 default). `--parent-origin` accepts the exact form `dsh-app://<host>` (one DNS label;
+  no port, path, user or wildcard; `DSH-APP://APP` is canonicalized to lowercase), so sibling origins of the scheme,
+  such as the update windows' `dsh-app://shell`, are refused. The scheme source `dsh-app:` is still accepted when
+  given explicitly, for launchers that pass it. Guide: `docs/en/viewer-embedding.md`.
+- Embedded, the Live page shows no links to other sites (the GitHub and website links of its brand corner): the
+  workbench frame cannot open them.
 
 ### Added
+
+- Inspect inside the Live page: the design tree's row and detail links, the detail's attempt links, the version
+  tree's attempt and node links and keyboard A open the audit page (`/audit?node=` or `?stream=`) in an overlay of
+  the Live page, a same-origin frame of the Viewer's own origin, with a "Back to Live" control (English and Chinese)
+  and Escape. The Live page is never unloaded, so its selection, camera, AUTO, open trees, example, event stream and
+  the host's authentication stay as they were; the overlay takes the page's theme and language and follows changes.
+  Embedded, the links carry no `target` and never ask for a new window (the workbench frame has no popups);
+  standalone they still open a new tab. The overlay frame is sandboxed (scripts, same origin and downloads, so the
+  3D view's Save PNG works; no popups, top navigation or forms). Guide: `docs/en/viewer-embedding.md`.
+- Embedded in the OS Optics workbench, the Live page opens as an engineering workspace: the design cases' tabs
+  (names whole, wrapping to further rows) and the camera, design-tree, Diagnostics and AUTO controls in one toolbar
+  drawn to the workbench's metrics; the design cases and the result as docked, collapsible columns beside the bench
+  (strips under it in a narrow frame); the design tree docked and left open while the bench is orbited; the
+  instrument deck and the strands of light in a Diagnostics drawer, closed until opened; no brand corner and no link
+  out; the host's insets kept clear. The first reveal waits briefly for the host's layout as it does for its theme.
+  Standalone, the page stays the broadcast (the presentation), which the workbench may also choose. In Dark the
+  optical table now stands clearly off the backdrop. Guide: `docs/en/viewer.md`.
+- The embedded Live page announces the `layout` capability (and its layout) in its `ready` and takes
+  `os-optics.layout {v: 1, layout: "workspace" | "presentation"}` from the authenticated workbench: it sets
+  `<html data-os-optics-layout>` and dispatches the window event `os-optics:layout` `{detail: {layout}}`; the classic
+  and audit pages ignore it. Guide: `docs/en/viewer-embedding.md`.
 
 - The embedded Live page can show a bundled example design without a model: it announces
   `capabilities: ["examples"]` in its `ready`, and on `os-optics.example.show {case?}` from the authenticated

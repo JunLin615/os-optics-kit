@@ -3160,7 +3160,8 @@ window.addEventListener('message', e => {{
 window.toViewer = msg => viewer.contentWindow.postMessage(msg, {viewer_origin!r});
 </script></body></html>"""
 _EMBED_SIBLING_HTML = "<!doctype html><html><head><title>sibling</title></head><body>sibling</body></html>"
-#: Approved parent origins of a test workbench on loopback, given explicitly: the default admits only dsh-app:.
+#: Approved parent origins of a test workbench on loopback, given explicitly: the default admits only DSH Desktop's
+#: dsh-app://app.
 _LOOPBACK_PARENTS = ("http://127.0.0.1:*", "http://localhost:*", "dsh-app:")
 
 
@@ -3257,7 +3258,7 @@ def _open_workbench(browser, workbench_origin: str, port: int, page_name: str = 
 
 
 def test_embedded_viewer_is_framed_only_by_approved_parents():
-    """#143: --embed admits only the approved workbench origins through frame-ancestors: by default only dsh-app:
+    """#143: --embed admits only the approved workbench origins through frame-ancestors: by default only dsh-app://app
     (no loopback page is implied), an exact http://127.0.0.1:<port> or an explicit :* port when given; a parent outside
     the list, and every parent of an ordinary viewer, is refused."""
     browser_path = _live_browser_path()
@@ -3266,7 +3267,7 @@ def test_embedded_viewer_is_framed_only_by_approved_parents():
     workbench_port = _free_port()
     exact = (f"http://127.0.0.1:{workbench_port}",)
     cases = [  # (viewer embedded?, approved origins, workbench origin, framed?)
-        (True, None, "http://127.0.0.1", False),  # the default: dsh-app: only
+        (True, None, "http://127.0.0.1", False),  # the default: dsh-app://app only
         (True, None, "http://localhost", False),
         (True, exact, "http://127.0.0.1", True),
         (True, exact, "http://localhost", False),
@@ -4410,7 +4411,8 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
     applies a change in place, never stores it and hides its own appearance control. Until the host's first theme
     arrives (or prefs.js's short wait ends) the page is held, never shown in a theme the host may not have; then the
     stage follows the host's theme as drawn (paper or dark, the traced light and the bench legible: the frame's
-    pixels). Screenshots, light and dark."""
+    pixels). Screenshots, light and dark. The host shows it as the presentation (os-optics.layout): these are the
+    presentation's tokens; the embedded default, the workspace, is checked in test_live_workspace_browser.py."""
     browser_path = _live_browser_path()
     from playwright.sync_api import sync_playwright
 
@@ -4471,6 +4473,9 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
                 page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), instance_id))
                 page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
                                        timeout=10000)
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": "presentation"})
+                frame.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-layout') "
+                                        "=== 'presentation'", timeout=5000)
                 frame.wait_for_function("() => window.__live.live.atts['alpha/1'] "
                                         "&& window.__live.isCurrent(window.__live.live.atts['alpha/1'])", timeout=30000)
                 frame.evaluate("() => window.__live.hold('alpha')")
@@ -5272,7 +5277,7 @@ def test_live_page_embedded_shows_a_bundled_example_only_after_the_proof_and_ret
                                        timeout=10000)
                 ready = page.evaluate("() => window.__msgs.find(m => m.fromViewer "
                                       "&& m.data.type === 'os-optics.ready').data")
-                assert (ready["page"], ready.get("capabilities")) == ("live", ["examples"]), ready
+                assert ready["page"] == "live" and "examples" in ready.get("capabilities", []), ready
 
                 # after the proof: another window (a sibling on an approved origin pattern), a malformed message and
                 # one for another instance are ignored

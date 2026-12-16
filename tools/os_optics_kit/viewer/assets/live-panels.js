@@ -472,8 +472,11 @@
     this.feat.drawnU = null;   // new canvases: drawn below whatever the same key drew before (a language switch rebuilds)
     if (fields.length) {
       // each field on its own nice scale (a common one would shrink the sharp fields to a dot); the ring is labelled
-      var gap = 6, inner = w - 28;
-      var size = Math.floor(clamp((inner - gap * (fields.length - 1)) / fields.length, 38, narrow ? 60 : 104));
+      // the largest a plot is drawn: the layout's (--spot-max on the results column: the workspace's result strip
+      // keeps its plots small), else by the column's width
+      var gap = 6, inner = w - 28, most = parseFloat(getComputedStyle(this.resultsEl).getPropertyValue('--spot-max'));
+      if (!(most > 0)) most = narrow ? 60 : 104;
+      var size = Math.floor(clamp((inner - gap * (fields.length - 1)) / fields.length, 38, Math.max(38, most)));
       var wrap = el('div', 'f-spots');
       fields.forEach(function (fd) {
         var cell = el('div', 'cell');
@@ -733,9 +736,15 @@
     var seats = this.ctx.seats();
     var now = Math.floor(t), frac = t - now;
     var n = TRACE_S, self = this;
-    var gut = w < 260 ? 38 : 54;                   // the lane's name and its rate now
+    // the workspace layout (live-workspace.css) names each lane whole on a line of its own across the lane, its rate
+    // at that line's end; the presentation keeps a gutter with the name's first letters and the rate under them
+    var whole = document.documentElement.getAttribute('data-os-optics-layout') === 'workspace';
+    var gut = whole ? 7 : w < 260 ? 38 : 54;       // the lane's name and its rate now
     var x0 = gut, cw = w - gut - 6, dx = cw / n;
     var L = Math.max(seats.length, 1), gapY = L > 4 ? 3 : 5, lh = (h - gapY * (L - 1)) / L;
+    var nameFont = whole ? (getComputedStyle(document.documentElement).getPropertyValue('--ws-font').trim() || 'sans-serif') : '';
+    var nameH = whole ? 14 : 0;                    // the name's line at the lane's top (the workspace)
+    this.traceNames = [];
     var series = seats.map(function (seat) {
       var v = new Array(n + 2);
       for (var i = 0; i <= n + 1; i++) { var b = self.bins[now - n + i]; v[i] = b ? (b[seat.key] || 0) : 0; }
@@ -752,7 +761,7 @@
     for (var m = 30; m < n; m += 30) g.fillRect(Math.round(x0 + cw - m * dx), 0, 1, h);
     series.forEach(function (sr, li) {
       var rgb = seatRGB(rgbOf(sr.seat.color));
-      var y0 = li * (lh + gapY), base = y0 + lh - 1.5, span = lh - (lh > 30 ? 8 : 4);
+      var y0 = li * (lh + gapY), base = y0 + lh - 1.5, span = Math.max(2, lh - nameH - (lh > 30 ? 8 : 4));
       // the band
       var band = g.createLinearGradient(x0, 0, x0 + cw, 0);
       band.addColorStop(0, rgba(rgb, 0.015)); band.addColorStop(1, rgba(rgb, 0.075));
@@ -762,12 +771,32 @@
       // name and rate
       var since = t - (self.seatHit[sr.seat.key] || -99);
       var hot = clamp(1 - since / 0.8, 0, 1);
-      g.font = '600 ' + font + 'px ' + 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       g.textBaseline = 'top';
+      if (whole) {
+        // the name whole (cut only when it is wider than the lane itself: recorded), the rate at the line's end
+        var rateTxt = sr.rate >= 9.95 ? sr.rate.toFixed(0) : sr.rate.toFixed(1);
+        g.font = '400 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        var rw = g.measureText(rateTxt).width;
+        g.textAlign = 'right';
+        g.fillStyle = rgba(th.ink, Number((0.55 + 0.45 * hot).toFixed(2)));
+        g.fillText(rateTxt, w - 6, y0 + 1);
+        g.textAlign = 'left';
+        g.font = '600 11px ' + nameFont;
+        g.fillStyle = rgba(seatTextRGB(rgbOf(sr.seat.color)), 0.95);
+        var room = w - 6 - rw - 8 - 7, nm2 = sr.seat.name, fits = g.measureText(nm2).width <= room;
+        if (!fits) {
+          while (nm2.length > 1 && g.measureText(nm2 + '…').width > room) nm2 = nm2.slice(0, -1);
+          nm2 += '…';
+        }
+        g.fillText(nm2, 7, y0 + 1);
+        self.traceNames.push({ name: sr.seat.name, whole: fits, room: Math.round(room) });
+      } else {
+      g.font = '600 ' + font + 'px ' + 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       g.fillStyle = rgba(seatTextRGB(rgbOf(sr.seat.color)), 0.95);
       var nm = sr.seat.name.length > 7 ? sr.seat.name.slice(0, 6) + '…' : sr.seat.name;
       g.fillText(nm, 7, y0 + (lh > 30 ? 3 : 1));
-      if (lh >= font * 2 + 4) {
+      }
+      if (!whole && lh >= font * 2 + 4) {
         g.textBaseline = 'bottom';
         g.fillStyle = rgba(th.ink, Number((0.55 + 0.45 * hot).toFixed(2)));
         g.font = '400 ' + (font + 2) + 'px ' + 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -815,10 +844,12 @@
     seats.forEach(function (seat, li) { laneOf[seat.key] = li; });
     this.ticks = this.ticks.filter(function (k) { return t - k.t < n + 2; });
     g.globalCompositeOperation = th.blend;
+    var lhAll = lh;
     this.ticks.forEach(function (k) {
       var li = laneOf[k.seat.key];
       if (li === undefined) return;
-      var y0 = li * (lh + gapY);
+      // (under the lane's name line, in the workspace)
+      var y0 = li * (lhAll + gapY) + nameH, lh = lhAll - nameH;
       var x = Math.round(x0 + cw - (t - k.t) * dx);
       if (x < x0) return;
       var rgb = seatRGB(rgbOf(k.seat.color));
@@ -1187,6 +1218,14 @@
     this.el.style.top = Math.round(r.bottom + 6) + 'px';
   };
   function cssq(s) { return String(s).replace(/["\\]/g, '\\$&'); }
+  // an audit or node link (live-inspect.js): embedded, it opens the audit page inside this page (no new window);
+  // standalone, in a new tab as before
+  function inspectLink(a, url) {
+    if (window.OSOpticsInspect) { window.OSOpticsInspect.link(a, url); return; }
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+  }
   VersionTree.prototype.items = function () {
     return Array.prototype.slice.call(this.tree.querySelectorAll('[role=treeitem]'));
   };
@@ -1342,9 +1381,7 @@
           if (x.air) b.setAttribute('aria-current', 'true');
           grp.appendChild(b);
           var u = el('a', 'vt-audit', '↗');
-          u.href = '/audit?stream=' + encodeURIComponent(x.key);
-          u.target = '_blank';
-          u.rel = 'noopener noreferrer';
+          inspectLink(u, '/audit?stream=' + encodeURIComponent(x.key));
           u.tabIndex = -1;
           u.title = LT('Audit {what}', { what: x.text.split(' ')[0] });
           u.setAttribute('aria-label', LT('Audit {what}', { what: (r.loose ? '' : r.id + ' ') + x.text.split(' ')[0] }));
@@ -1353,9 +1390,7 @@
           if (x.node) {
             // the design-tree node this attempt is for: opened in the inspection page (and selected in the tree)
             var nl = el('a', 'vt-audit vt-node', '◆');
-            nl.href = '/audit?node=' + encodeURIComponent(x.node);
-            nl.target = '_blank';
-            nl.rel = 'noopener noreferrer';
+            inspectLink(nl, '/audit?node=' + encodeURIComponent(x.node));
             nl.tabIndex = -1;
             nl.title = LT('Design-tree node {id}', { id: x.node.slice(0, 12) });
             nl.setAttribute('aria-label', LT('Design-tree node {id} of {what}', { id: x.node.slice(0, 12), what: x.text.split(' ')[0] }));
@@ -1407,7 +1442,7 @@
     var t = e.target;
     var b = t.closest && t.closest('button.vt-att');
     if (b) { this.focus(b); this.ctx.pick(b.getAttribute('data-a')); return; }
-    if (t.closest && t.closest('a.vt-audit')) return;   // an audit or node link: the browser opens it
+    if (t.closest && t.closest('a.vt-audit')) return;   // an audit or node link: live-inspect.js or the browser opens it
     var row = t.closest && t.closest('[role=treeitem]');
     if (row) { this.focus(row); this.pickVersion(row.getAttribute('data-v')); }
   };

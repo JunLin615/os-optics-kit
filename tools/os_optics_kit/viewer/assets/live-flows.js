@@ -83,6 +83,8 @@
     this.tints = [];         // colours of the seats at work (the page sets them): some motes take them
     this.bench = null;       // {a, b, r}: the featured bench on screen (a segment and a radius): the motes keep off it
     this.field = null;       // {x0, x1, y1}: the open stage between the panels, above the deck (the page sets it)
+    this.quiet = false;      // true: nothing is drawn (the workspace layout without its diagnostics); what the flows
+                             // carry still arrives on time (a result's flight lands it, a dispatch's bolt starts its light)
     this.stats = { links: 0, comets: 0, flights: 0, impulses: 0, sparks: 0, motes: 0 };
     this.resize();
     if (window.LiveTheme) this.retheme(window.LiveTheme.get());
@@ -251,6 +253,8 @@
 
   // ------------------------------------------------------------------------------------------ frame
   Flows.prototype.draw = function (t, dt, gain) {
+    if (this.quiet) return this.carry(t);
+    this.cleared = false;
     var g = this.ctx;
     this.gain = gain === undefined ? 1 : gain;
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -284,6 +288,28 @@
     this.frame++;
     this.stats = { links: nLinks, comets: nParts, flights: this.flights.length, impulses: this.impulses.length,
       sparks: this.sparks.length, motes: this.motes.length };
+  };
+
+  // quiet: the canvas is cleared once and nothing is drawn; flights still land and bolts still arrive at the end of
+  // their travel (their onArrive fires as when drawn), the rest (links, highlights, flares, sparks) is dropped
+  Flows.prototype.carry = function (t) {
+    if (!this.cleared) {
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.clearRect(0, 0, this.cv.width, this.cv.height);
+      this.cleared = true;
+    }
+    this.runFlights(t);
+    this.impulses = this.impulses.filter(function (B) {
+      if (t - B.t0 < B.travel) return true;
+      if (!B.arrived) { B.arrived = true; if (B.opt.onArrive) B.opt.onArrive(); }
+      return false;
+    });
+    this.links = Object.create(null);
+    this.flares = [];
+    this.sparks = [];
+    this.frame++;
+    this.stats = { links: 0, comets: 0, flights: this.flights.length, impulses: this.impulses.length, sparks: 0,
+      motes: this.motes.length };
   };
 
   // flights declare their links (a flight may start another on arrival: it joins the list after this pass)

@@ -1,0 +1,955 @@
+"""Real-browser checks of the Live page's two layouts: the engineering workspace (the default when the OS Optics
+workbench embeds the page) and the presentation (the broadcast look, the default standalone).
+
+Framed by a stand-in workbench (drawn to the host's documented toolbar metrics: its header, its sidebar and its docked
+chat beside the Viewer's frame, or the frame across the whole window under the header), at the frame sizes the
+workbench gives the Viewer at 1280 x 792 and 1400 x 860, at full window (1280 x 792, 1920 x 1080), at a narrow
+1024 x 768 window and at device scale 2, in Dark and Light, English and Chinese, with three design cases (one named as
+long as a case name may be) and with none at all:
+  - the page opens (first paint) as the workspace; the host may switch it to the presentation and back
+    (os-optics.layout, after its proof; the DOM event os-optics:layout), never stored;
+  - the toolbar, the design cases' column, the result's column, the docked design tree, the diagnostics drawer and the
+    stage's open cell never overlap and stay inside the frame and the host's insets;
+  - no key label is cut (tab names, case names and agents, column titles, the result's title and project, the toolbar's
+    controls, the open drawer's command rows and activity lanes), and every one reads at 4.5:1 on its surface;
+  - the toolbar has the host's header height and padding, its controls the host's control height, radius and type;
+  - the docked design tree stays open while the stage is orbited, a tab picked or a column folded;
+  - the first reveal waits for the host's layout as for its theme;
+  - the stage's open cell is the largest region, larger than the presentation's open stage at the same size, and the
+    camera frames the bench in it (the safe rect inside it, the bench's hardware on screen inside it);
+  - no brand, no GitHub link, no web address, no link that leaves the workbench;
+  - the diagnostics (commands, activity and rate, counts, the strands of light) are closed until asked for; the columns
+    fold to rails and open again;
+  - in Dark the optical table reads against its holes and against the page.
+Standalone, the page stays the presentation (brand and links, the instrument deck, the strands of light), and a layout
+event does not move it.
+
+Full-window screenshots of the workbench go to ``$OS_OPTICS_KIT_SCREENSHOT_DIR/workspace`` (else the test's own folder).
+Missing optional dependencies skip these checks locally unless ``OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1`` is set (as in
+CI).
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import threading
+from urllib.parse import urlsplit
+
+from tests import test_viewer_browser as vb
+
+ROOT = vb.ROOT
+
+# ------------------------------------------------------------------------------------------------ the stand-in workbench
+#: the host's toolbar metrics as the OS Optics workbench documents them (Harness dsh-plugin-os-optics
+#: src/client/styles.ts, "Metric" table): the stand-in workbench below is drawn to them, and the workspace's toolbar is
+#: compared with it (not with numbers of its own)
+_HOST = {"bar": 50, "bar_pad_block": 10, "bar_pad_inline": 20, "control": 28, "control_radius": 8, "control_font": 12}
+
+# the OS Optics workbench's frame of the Viewer: its header over a sidebar, the chat and the Viewer's frame (the chat
+# beside it), or over the frame alone (the chat floating or minimized); its surfaces and its compact controls in the
+# host's tokens
+_WORKBENCH_HTML = """<!doctype html><html class="{theme}"><head><meta charset="utf-8"><title>OS Optics workbench (test)</title>
+<style>
+:root {{ --bg: rgb(21,21,23); --l1: rgb(35,35,36); --fg: rgb(249,250,251); --bd: rgba(255,255,255,.16); }}
+:root.light {{ --bg: #fff; --l1: #fff; --fg: rgb(15,17,21); --bd: rgba(0,0,0,.12); }}
+html, body {{ margin: 0; height: 100%; }}
+body {{ display: grid; grid-template-rows: {bar}px minmax(0, 1fr); background: var(--bg); color: var(--fg);
+  font: 13px/20px -apple-system, "Segoe UI", "Noto Sans", sans-serif; }}
+header {{ display: flex; align-items: center; gap: 8px; box-sizing: border-box; padding: {bar_pad_block}px {bar_pad_inline}px;
+  border-bottom: 0.5px solid var(--bd); background: var(--l1); }}
+.hbtn {{ box-sizing: border-box; height: {control}px; padding: 0 10px; border: 0; border-radius: {control_radius}px;
+  box-shadow: inset 0 0 0 0.5px var(--bd); background: transparent; color: var(--fg); font: inherit;
+  font-size: {control_font}px; line-height: 18px; }}
+main {{ display: flex; min-height: 0; }}
+nav {{ flex: 0 0 240px; border-right: 1px solid var(--bd); }}
+#chat {{ flex: 1 1 auto; min-width: 0; border-right: 1px solid var(--bd); padding: 12px; }}
+#viewer {{ display: block; flex: 0 0 auto; border: 0; height: 100%; }}
+body.full nav, body.full #chat {{ display: none; }}
+body.full #viewer {{ flex: 1 1 auto; }}
+</style></head><body>
+<header><span>OS Optics</span><button class="hbtn" id="host-ctl">Presentation</button></header>
+<main><nav></nav><section id="chat">chat</section><iframe id="viewer" src="{viewer_url}"></iframe></main>
+<script>
+window.__msgs = []; window.__viewerLoaded = false;
+const viewer = document.getElementById('viewer');
+viewer.addEventListener('load', () => {{ window.__viewerLoaded = true; }});
+window.addEventListener('message', e => {{
+  window.__msgs.push({{data: e.data, origin: e.origin, fromViewer: e.source === viewer.contentWindow}});
+}});
+window.toViewer = msg => viewer.contentWindow.postMessage(msg, {viewer_origin!r});
+// the frame's width (CSS px) beside the chat, or 0: across the window
+window.setFrame = w => {{ document.body.classList.toggle('full', !w); viewer.style.width = w ? w + 'px' : ''; }};
+window.setTheme = t => {{ document.documentElement.className = t; }};
+</script></body></html>"""
+
+#: (name, window width, window height, the Viewer frame's width beside the chat or 0 across the window, device scale)
+_SIZES = (
+    ("docked-1280", 1280, 792, 555, 1),
+    ("docked-1400", 1400, 860, 675, 1),
+    ("narrow-1024", 1024, 768, 440, 1),
+    ("full-1280", 1280, 792, 0, 1),
+    ("full-1920", 1920, 1080, 0, 1),
+)
+_SCALED = ("scaled-1280", 1280, 792, 555, 2)
+_COMBOS = (("dark", "en"), ("light", "zh-CN"), ("light", "en"), ("dark", "zh-CN"))
+def _longest_name() -> str:
+    """A case name as long as ``live run --case-title`` takes (NAME_MAX characters), in words."""
+    from os_optics_kit.live.capture import NAME_MAX
+
+    words = "Achromatic doublet relay for 633 nm with a field stop and two baffles in the cell"
+    return words[:NAME_MAX].rstrip()
+
+
+#: the cases on air in the checks (a name at the longest a case name may be, a usual one) and one more case that only
+#: has its tab and seat (three tabs in a narrow frame)
+_STATES = (("lens", _longest_name(), "agent-lens-longname", "achromatic-imaging"),
+           ("beam", "Beam Expander 10x Galilean", "eui-agent", "beam-expander"))
+_EXTRA = (("lens2", "Second lens", "agent-c", "achromatic-imaging"),)
+
+
+@contextlib.contextmanager
+def _workbench(viewer_url: str):
+    """The stand-in workbench on its own loopback port (a light or dark page: /dark.html, /light.html)."""
+    parts = urlsplit(viewer_url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    pages = {f"/{t}.html": _WORKBENCH_HTML.format(theme=t, viewer_url=viewer_url, viewer_origin=origin, **_HOST).encode()
+             for t in ("dark", "light")}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:  # noqa: A002
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            body = pages.get(self.path.split("?")[0])
+            if body is None:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    httpd.daemon_threads = True
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield httpd.server_address[1]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+@contextlib.contextmanager
+def _viewer(channel: Path, *, tree: Path | None = None, home: Path | None = None):
+    """A real ``view --live --embed`` server over ``channel`` (its own page, loaded at the top, is the standalone
+    Viewer); yields the server and its embedding identity."""
+    from os_optics_kit.viewer import LocalViewerServer, ViewerSession, embed, endpoint, resolve_target
+
+    instance_id, secret = endpoint.new_identity()
+    config = embed.EmbedConfig(instance_id=instance_id, workspace=str(tree or channel.parent), secret=secret,
+                               parent_origins=vb._LOOPBACK_PARENTS)
+    project = home or ROOT / "cases" / "achromatic-imaging" / "project.json"
+    with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0, live_channel=channel,
+                               embed=config, tree=tree) as server:
+            yield server, instance_id
+
+
+def _cases_channel(tmp_path: Path) -> tuple[Path, Path]:
+    """A design-tree workspace with a lens, a beam expander and a second lens run into its Live channel (real Engine
+    results)."""
+    ws = vb._tree_workspace(tmp_path)
+    channel = ws / "channel"
+    for key, title, agent, case in _STATES + _EXTRA:
+        vb._live_run(channel, ROOT / "cases" / case / "project.json", tmp_path / f"run-{key}", case=key,
+                     case_title=title, agent=agent)
+    return ws, channel
+
+
+# ------------------------------------------------------------------------------------------------ what the page shows
+#: records the layout the page had at its first frame (before its first paint), for the frame and a top-level page
+_FIRST_PAINT_JS = """(() => {
+  requestAnimationFrame(() => {
+    window.__firstPaint = {layout: document.documentElement.getAttribute('data-os-optics-layout'),
+                           embedded: document.documentElement.getAttribute('data-os-optics-embedded')};
+  });
+})();"""
+
+#: the regions of the page (CSS px boxes, null when not shown), the host's insets, the safe rect (fractions), the
+#: workspace's state, the labels that must read whole (null: whole; else where they are cut), the links that are shown
+_WS_JS = """() => {
+  const q = s => document.querySelector(s), root = document.documentElement, L = window.__live;
+  const shown = e => {
+    if (!e) return false;
+    for (let n = e; n && n.nodeType === 1; n = n.parentElement) {
+      const c = getComputedStyle(n);
+      if (c.display === 'none' || c.visibility === 'hidden' || +c.opacity === 0) return false;
+    }
+    const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0;
+  };
+  const box = e => { const b = e.getBoundingClientRect(); return {x0: b.left, y0: b.top, x1: b.right, y1: b.bottom}; };
+  const regions = {};
+  for (const [k, s] of [['top', '#top'], ['seats', '#seats-dock'], ['results', '#results-dock'], ['tree', '#dtree'],
+                        ['drawer', '#status'], ['stage', '#stage-cell']]) {
+    const e = q(s); regions[k] = shown(e) ? box(e) : null;
+  }
+  // where a shown label is cut: by its own box (an ellipsis or a clip), by a clipping ancestor, or by the frame
+  const cut = e => {
+    const c = getComputedStyle(e), vertical = c.writingMode.indexOf('vertical') === 0;
+    if (c.display !== 'inline' && (c.overflowX !== 'visible' || c.textOverflow === 'ellipsis')) {
+      if (vertical ? e.scrollHeight > e.clientHeight + 1 : e.scrollWidth > e.clientWidth + 1) return 'own box';
+    }
+    const b = e.getBoundingClientRect();
+    for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
+      const pc = getComputedStyle(p);
+      if (pc.overflowX === 'visible' && pc.overflowY === 'visible') continue;
+      const r = p.getBoundingClientRect();
+      if (pc.overflowX !== 'visible' && (b.left < r.left - 1 || b.right > r.right + 1)) return 'x by ' + (p.id || p.className);
+      if (pc.overflowY === 'hidden' && (b.top < r.top - 1 || b.bottom > r.bottom + 1)) return 'y by ' + (p.id || p.className);
+    }
+    if (b.left < -1 || b.right > innerWidth + 1 || b.top < -1 || b.bottom > innerHeight + 1) return 'the frame';
+    return null;
+  };
+  const labels = [];
+  document.querySelectorAll('.tab .label, .tab .who, .seat-name, .seat-who, .dock-t, .f-label, .f-proj, .f-seat, '
+                            + '.top-end > *, .run .rl, .earlier').forEach(e => {
+    if (!shown(e) || !e.textContent.trim()) return;
+    labels.push({sel: e.id ? '#' + e.id : e.className, text: e.textContent.trim().slice(0, 60), cut: cut(e)});
+  });
+  // the diagnostics drawer, open: each command row the list shows whole (older rows leave at its bottom) reads whole
+  // and no two rows overlap; the activity lanes' names as drawn (live-panels.js records them)
+  const logRows = [];
+  if (shown(q('#status'))) {
+    const lb = q('#cmdlog').getBoundingClientRect();
+    document.querySelectorAll('#cmdlog .lr').forEach(r => {
+      const b = r.getBoundingClientRect();
+      if (b.top < lb.top - 1 || b.bottom > lb.bottom + 1) return;
+      logRows.push({y0: b.top, y1: b.bottom, h: b.height});
+      r.querySelectorAll(':scope > span').forEach(e => {
+        if (!shown(e) || !e.textContent.trim()) return;
+        labels.push({sel: 'lr ' + e.className, text: e.textContent.trim().slice(0, 60), cut: cut(e)});
+      });
+    });
+  }
+  const traceNames = shown(q('#status')) && L.panels.traceNames ? L.panels.traceNames.slice() : [];
+  // the toolbar's own metrics: its height and its controls' (height, corner radius, type size)
+  const ctl = [...document.querySelectorAll('.top-end > button')].filter(shown).map(e => {
+    const c = getComputedStyle(e), b = e.getBoundingClientRect();
+    return {id: e.id, h: b.height, radius: parseFloat(c.borderTopLeftRadius), font: parseFloat(c.fontSize)};
+  });
+  const topCs = q('#top') ? getComputedStyle(q('#top')) : null;
+  const toolbar = topCs ? {minH: parseFloat(topCs.minHeight), padBlock: parseFloat(topCs.paddingTop),
+                           padInline: parseFloat(topCs.paddingLeft), controls: ctl} : null;
+  // links shown on the page: none may leave it (another origin) while it is embedded
+  const links = [...document.querySelectorAll('a[href]')].filter(shown).map(a => ({href: a.href, text: a.textContent.trim()}));
+  const cs = getComputedStyle(root), ins = {};
+  ['top', 'right', 'bottom', 'left'].forEach(k => { ins[k] = parseFloat(cs.getPropertyValue('--os-optics-inset-' + k)) || 0; });
+  const W = innerWidth, H = innerHeight;
+  // the presentation's open stage: right of the seats, left of the results, under the bar, above the deck
+  const open = () => {
+    const r = s => { const e = q(s); return shown(e) ? box(e) : null; };
+    const seats = r('#seats'), results = r('#results'), top = r('#top'), deck = r('#status');
+    const x0 = seats ? seats.x1 : 0, x1 = results ? results.x0 : W, y0 = top ? top.y1 : 0, y1 = deck ? deck.y0 : H;
+    return {x0, y0, x1, y1};
+  };
+  return {layout: root.getAttribute('data-os-optics-layout'), theme: root.getAttribute('data-os-optics-theme'),
+    lang: root.lang, W, H, dpr: devicePixelRatio, regions, labels, links, insets: ins, logRows, traceNames, toolbar,
+    origin: location.origin,
+    safe: L.safeRect(), ws: L.workspace.state(), presentationOpen: open(),
+    brand: shown(q('#brand')), deck: shown(q('#status')), flows: shown(q('#flows')),
+    diagBtn: shown(q('#diagbtn')) ? {text: q('#diagbtn').textContent, expanded: q('#diagbtn').getAttribute('aria-expanded')} : null,
+    stored: Object.keys(localStorage).filter(k => /layout/i.test(k) || /layout/i.test(localStorage.getItem(k) || ''))};
+}"""
+
+#: the bench's hardware on screen (CSS px; visible or not), from the scene the stage drew (its bench marks)
+_HARDWARE_JS = """() => {
+  const L = window.__live, st = L.stage, m = st.model;
+  if (!m) return null;
+  return (m.benchMarks || []).map(v => { const s = st.toScreen(v); return [s.x, s.y, !!s.visible]; });
+}"""
+
+#: the texts on the workspace's surfaces with the colour they are drawn in (their alpha and the opacity they are drawn
+#: at) over the surface under them (every background up the tree composed over the page's body), and their size
+_TEXTS_JS = """() => {
+  const shown = e => { for (let n = e; n && n.nodeType === 1; n = n.parentElement) { const c = getComputedStyle(n);
+    if (c.display === 'none' || c.visibility === 'hidden') return false; } const b = e.getBoundingClientRect();
+    return b.width > 0 && b.height > 0; };
+  const rgba = s => { const m = s.match(/rgba?\\(([^)]+)\\)/); if (!m) return null;
+    const p = m[1].split(/[ ,\\/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
+  const under = e => {
+    const layers = [];
+    for (let n = e; n && n.nodeType === 1; n = n.parentElement) {
+      const c = rgba(getComputedStyle(n).backgroundColor); if (c && c[3] > 0) layers.push(c);
+    }
+    let bg = rgba(getComputedStyle(document.body).backgroundColor).slice(0, 3);
+    for (let i = layers.length - 1; i >= 0; i--) { const [r, g, b, a] = layers[i]; bg = [r * a + bg[0] * (1 - a), g * a + bg[1] * (1 - a), b * a + bg[2] * (1 - a)]; }
+    return bg;
+  };
+  const out = [];
+  document.querySelectorAll('.tab .label, .seat-name, .seat-who, .run .rl, .dock-t, .f-label, .f-proj, .f-seat, '
+                            + '.f-unit, .top-end > button, .dtree .vt-title, #status .dp-h span').forEach(e => {
+    if (!shown(e) || !e.textContent.trim()) return;
+    let opacity = 1;
+    for (let n = e; n && n.nodeType === 1; n = n.parentElement) opacity *= +getComputedStyle(n).opacity;
+    const c = getComputedStyle(e);
+    out.push({sel: e.className || e.id, text: e.textContent.trim().slice(0, 40), color: c.color, opacity,
+              under: under(e), size: parseFloat(c.fontSize), weight: +c.fontWeight});
+  });
+  return out;
+}"""
+
+#: the CIE L* quantiles of a screenshot's pixels inside a box (CSS px), decoded by the browser
+_LSTAR_JS = """async ({png, box, scale}) => {
+  const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+  const bmp = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
+  const cv = new OffscreenCanvas(bmp.width, bmp.height), g = cv.getContext('2d', {willReadFrequently: true});
+  g.drawImage(bmp, 0, 0);
+  const d = g.getImageData(0, 0, bmp.width, bmp.height).data, W = bmp.width;
+  const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const lstar = i => { const y = 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
+    return y > 0.008856 ? 116 * Math.cbrt(y) - 16 : 903.3 * y; };
+  const v = [];
+  for (let y = Math.ceil(box.y0 * scale); y < Math.floor(box.y1 * scale); y += 2)
+    for (let x = Math.ceil(box.x0 * scale); x < Math.floor(box.x1 * scale); x += 2) v.push(lstar((y * W + x) * 4));
+  v.sort((a, b) => a - b);
+  const q = f => v[Math.min(v.length - 1, Math.floor(f * v.length))];
+  return {n: v.length, p02: q(0.02), p10: q(0.1), p50: q(0.5), p90: q(0.9)};
+}"""
+
+_TWO_FRAMES_JS = vb._TWO_FRAMES_JS
+#: the camera at rest: it moved less than a thousandth of the HOME distance in 300 ms
+_CAMERA_STILL_JS = """() => new Promise(res => { const L = window.__live, c = L.stage.camera.position, e0 = c.clone();
+  setTimeout(() => res(c.distanceTo(e0) <= 1e-3 * (L.director.fitCur ? L.director.fitCur.D : 1)), 300); })"""
+
+
+#: L* steps a dark table keeps: its plate over the page's backdrop, its holes under its plate (a difference of a few
+#: L* units is plainly seen; the old dark floor sat within one or two of the backdrop)
+_PLATE_STEP = 6.0
+_HOLE_STEP = 4.0
+
+
+def _lstar(css: str) -> float:
+    """CIE L* of a computed CSS colour."""
+    (rgb,) = vb._colors(css)
+    y = vb._luminance(rgb)
+    return 116 * y ** (1 / 3) - 16 if y > 0.008856 else 903.3 * y
+
+
+def _area(b: dict | None) -> float:
+    return 0.0 if b is None else max(0.0, b["x1"] - b["x0"]) * max(0.0, b["y1"] - b["y0"])
+
+
+def _overlap(a: dict, b: dict) -> float:
+    w = min(a["x1"], b["x1"]) - max(a["x0"], b["x0"])
+    h = min(a["y1"], b["y1"]) - max(a["y0"], b["y0"])
+    return max(0.0, w) * max(0.0, h)
+
+
+def _assert_workspace(st: dict, where: str, *, stage_largest: bool = True) -> None:
+    """The workspace's geometry: its regions apart, inside the frame and the host's insets, no key label cut, no link
+    out, no brand, the stage's open cell the largest region and the safe rect in it."""
+    assert st["layout"] == "workspace", (where, st["layout"])
+    regions = {k: v for k, v in st["regions"].items() if v is not None}
+    assert "stage" in regions and "top" in regions, (where, st["regions"])
+    ins = st["insets"]
+    for name, b in regions.items():
+        assert b["x0"] >= ins["left"] - 1 and b["y0"] >= ins["top"] - 1, (where, name, b, ins)
+        assert b["x1"] <= st["W"] - ins["right"] + 1 and b["y1"] <= st["H"] - ins["bottom"] + 1, (where, name, b, ins)
+    names = sorted(regions)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            assert _overlap(regions[a], regions[b]) <= 1.0, (where, a, b, regions[a], regions[b])
+    cut = [lab for lab in st["labels"] if lab["cut"]]
+    assert not cut, (where, cut)
+    assert st["labels"], where
+    assert not st["brand"], where
+    outside = [lnk for lnk in st["links"] if _origin(lnk["href"]) != st["origin"]]
+    assert not outside, (where, outside)
+    # the drawer's command rows apart (a row grows rather than running into the next), its lanes named whole
+    rows = st["logRows"]
+    for r0, r1 in zip(rows, rows[1:]):
+        assert r1["y0"] >= r0["y1"] - 1, (where, "command rows overlap", r0, r1)
+    assert all(n["whole"] for n in st["traceNames"]), (where, st["traceNames"])
+    stage = regions["stage"]
+    if stage_largest:
+        for name, b in regions.items():
+            assert _area(stage) >= _area(b), (where, "stage smaller than", name, stage, b)
+    # the camera's safe rect lies in the open cell whenever the cell can hold the smallest shot (live.js widens a
+    # sliver to it)
+    s = st["safe"]
+    safe = {"x0": s["x0"] * st["W"], "x1": s["x1"] * st["W"], "y0": s["y0"] * st["H"], "y1": s["y1"] * st["H"]}
+    if stage["x1"] - stage["x0"] >= 0.3 * st["W"] + 16 and stage["y1"] - stage["y0"] >= 0.2 * st["H"] + 16:
+        for k in ("x0", "y0"):
+            assert safe[k] >= stage[k] - 1, (where, safe, stage)
+        for k in ("x1", "y1"):
+            assert safe[k] <= stage[k] + 1, (where, safe, stage)
+
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _assert_toolbar_is_the_hosts(st: dict, host: dict, where: str) -> None:
+    """The workspace's toolbar drawn to the host's metrics: as tall as the host's header at least (its rows wrap
+    further), the same block and inline padding, its controls as tall, as round and in the same type size as the host's
+    compact control (``host``: measured in the stand-in workbench)."""
+    tb = st["toolbar"]
+    assert tb and tb["controls"], (where, tb)
+    assert abs(tb["minH"] - host["bar"]) <= 0.5, (where, tb, host)
+    assert abs(tb["padBlock"] - host["padBlock"]) <= 0.5 and abs(tb["padInline"] - host["padInline"]) <= 0.5, (
+        where, tb, host)
+    for c in tb["controls"]:
+        assert abs(c["h"] - host["control"]["h"]) <= 0.5, (where, c, host)
+        assert abs(c["radius"] - host["control"]["radius"]) <= 0.5, (where, c, host)
+        assert abs(c["font"] - host["control"]["font"]) <= 0.5, (where, c, host)
+
+
+#: the stand-in workbench's header and compact control, measured (the host's metrics as drawn)
+_HOST_JS = """() => { const h = document.querySelector('header'), b = document.getElementById('host-ctl');
+  const hc = getComputedStyle(h), bc = getComputedStyle(b);
+  return {bar: h.getBoundingClientRect().height, padBlock: parseFloat(hc.paddingTop), padInline: parseFloat(hc.paddingLeft),
+          control: {h: b.getBoundingClientRect().height, radius: parseFloat(bc.borderTopLeftRadius),
+                    font: parseFloat(bc.fontSize)}}; }"""
+
+
+def _assert_texts_read(texts: list[dict], where: str) -> None:
+    """Every key text at 4.5:1 or more on its surface (3:1 for large text)."""
+    assert texts, where
+    for t in texts:
+        r, g, b, a = vb._rgba(t["color"])
+        seen = vb._over((r, g, b), a * t["opacity"], tuple(t["under"]))
+        ratio = vb._contrast(f"rgb({seen[0]}, {seen[1]}, {seen[2]})", tuple(t["under"]))
+        large = t["size"] >= 24 or (t["size"] >= 18.66 and t["weight"] >= 700)
+        assert ratio >= (3.0 if large else 4.5), (where, t, ratio)
+
+
+def _assert_bench_in_cell(frame, st: dict, where: str) -> None:
+    """The camera frames the bench in the open cell: its hardware's corners on screen, inside the cell (a little
+    tolerance for the corners of the bench's own footprint)."""
+    pts = frame.evaluate(_HARDWARE_JS)
+    assert pts, where
+    cell = st["regions"]["stage"]
+    pad = 0.04 * max(cell["x1"] - cell["x0"], cell["y1"] - cell["y0"])
+    inside = [p for p in pts if p[2] and cell["x0"] - pad <= p[0] <= cell["x1"] + pad
+              and cell["y0"] - pad <= p[1] <= cell["y1"] + pad]
+    assert len(inside) >= 0.9 * len(pts), (where, len(inside), len(pts), cell)
+
+
+def _press_outside_the_tree(s: "_Session") -> None:
+    """A drag across the stage's open cell (an orbit), a press on another case's tab, a fold and an unfold of the
+    result's column, as a user would (real pointer events in the workbench page)."""
+    off = s.page.evaluate("() => { const b = document.getElementById('viewer').getBoundingClientRect(); "
+                          "return [b.left, b.top]; }")
+    cell = s.state()["regions"]["stage"]
+    cx, cy = off[0] + (cell["x0"] + cell["x1"]) / 2, off[1] + (cell["y0"] + cell["y1"]) / 2
+    s.page.mouse.move(cx, cy)
+    s.page.mouse.down()
+    s.page.mouse.move(cx + 60, cy + 10, steps=6)
+    s.page.mouse.up()
+    s.frame.click(".tab:not(.on)")
+    s.frame.click("#results-fold")
+    s.frame.click("#results-fold")
+    s.frame.evaluate(_TWO_FRAMES_JS)
+
+
+class _Session:
+    """One workbench page with the Viewer framed in it, authenticated, in the host's theme and language."""
+
+    def __init__(self, browser, port: int, server, instance_id: str, *, size, theme: str, locale: str, shots: Path):
+        name, w, h, frame_w, dpr = size
+        self.ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=dpr, locale="en-US",
+                                       color_scheme=theme)
+        self.ctx.add_init_script(_FIRST_PAINT_JS)
+        self.reader = self.ctx.new_page()
+        self.reader.goto("about:blank")
+        self.page = self.ctx.new_page()
+        self.errors: list[str] = []
+        self.page.on("pageerror", lambda e: self.errors.append(str(e)))
+        self.page.goto(f"http://127.0.0.1:{port}/{theme}.html", wait_until="load")
+        self.page.wait_for_function("() => window.__viewerLoaded", timeout=30000)
+        self.page.evaluate("w => window.setFrame(w)", frame_w)
+        self.frame = vb._viewer_frame(self.page, server.url.rstrip("/"))
+        assert self.frame is not None
+        self.frame.wait_for_function(vb._LIVE_READY_JS, timeout=30000)
+        self.first_paint = self.frame.evaluate("() => window.__firstPaint")
+        self.page.evaluate("m => window.toViewer(m)", vb._challenge(vb._nonce(), instance_id))
+        self.page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
+                                    timeout=10000)
+        self.ready = self.page.evaluate("() => window.__msgs.find(m => m.fromViewer "
+                                        "&& m.data.type === 'os-optics.ready').data")
+        self.shots = shots
+        self.host(theme, locale)
+
+    def send(self, msg: dict) -> None:
+        self.page.evaluate("m => window.toViewer(m)", {"v": 1, **msg})
+
+    def host(self, theme: str, locale: str) -> None:
+        self.page.evaluate("t => window.setTheme(t)", theme)
+        self.send({"type": "os-optics.theme", "theme": theme})
+        self.send({"type": "os-optics.locale", "locale": locale})
+        self.frame.wait_for_function("([t, l]) => document.documentElement.getAttribute('data-os-optics-theme') === t "
+                                     "&& document.documentElement.lang === l", arg=[theme, locale], timeout=5000)
+
+    def resize(self, size) -> None:
+        name, w, h, frame_w, dpr = size
+        self.page.set_viewport_size({"width": w, "height": h})
+        self.page.evaluate("w => window.setFrame(w)", frame_w)
+        want = frame_w or w
+        self.frame.wait_for_function("w => window.innerWidth === w", arg=want, timeout=5000)
+
+    def settle(self, case: str | None) -> None:
+        """The case on air (its bench, its result drawn), the layout applied, the camera at rest."""
+        if case is not None:
+            self.frame.evaluate("c => window.__live.hold(c)", case)
+            self.frame.wait_for_function("c => window.__live.stage.model && window.__live.stage.model.owner === c",
+                                         arg=case, timeout=30000)
+            self.frame.wait_for_function(vb._LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
+        self.frame.evaluate(_TWO_FRAMES_JS)
+        for _ in range(40):
+            if self.frame.evaluate(_CAMERA_STILL_JS):
+                break
+        self.frame.evaluate(_TWO_FRAMES_JS)
+
+    def state(self) -> dict:
+        return self.frame.evaluate(_WS_JS)
+
+    def shot(self, name: str) -> bytes:
+        """A full-window screenshot of the workbench (kept as ``name``)."""
+        png = self.page.screenshot()
+        (self.shots / f"{name}.png").write_bytes(png)
+        return png
+
+    def lstar(self, png: bytes, box: dict) -> dict:
+        """L* quantiles of ``png`` (a full-window shot) inside ``box`` (CSS px of the frame)."""
+        off = self.page.evaluate("() => { const b = document.getElementById('viewer').getBoundingClientRect(); "
+                                 "return [b.left, b.top, devicePixelRatio]; }")
+        b = {"x0": box["x0"] + off[0], "x1": box["x1"] + off[0], "y0": box["y0"] + off[1], "y1": box["y1"] + off[1]}
+        return self.reader.evaluate(_LSTAR_JS, {"png": base64.b64encode(png).decode(), "box": b, "scale": off[2]})
+
+    def close(self) -> None:
+        self.ctx.close()
+
+
+def _shots(tmp_path: Path) -> Path:
+    out = vb._screenshot_dir(tmp_path) / "workspace"
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ the tests
+def test_workspace_is_the_embedded_default_and_fits_every_frame_theme_language_and_bench(tmp_path):
+    """Embedded, the Live page paints its first frame as the workspace and its ready names it; at every frame size
+    (beside the chat at 1280 and 1400, a narrow 1024 window, across the window at 1280 and 1920, device scale 2), in
+    Dark and Light, English and Chinese, with the lens and the beam expander on air: the regions apart and inside the
+    frame, no key label cut, every key text at 4.5:1, no brand and no link out, the open cell the largest region and
+    larger than the presentation's open stage at the same size, the bench framed in it. The diagnostics are closed and
+    the strands of light not drawn until asked for; the drawer, the folds and the docked design tree keep the regions
+    apart. Full-window screenshots of each."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    ws, channel = _cases_channel(tmp_path)
+    with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale in _COMBOS:
+                s = _Session(browser, port, server, instance_id, size=_SIZES[0], theme=theme, locale=locale,
+                             shots=shots)
+                assert s.first_paint == {"layout": "workspace", "embedded": "1"}, s.first_paint
+                assert s.ready.get("layout") == "workspace" and "layout" in s.ready.get("capabilities", []), s.ready
+                for size in _SIZES:
+                    s.resize(size)
+                    for key, *_ in _STATES:
+                        where = f"{size[0]} {key} {theme} {locale}"
+                        s.settle(key)
+                        st = s.state()
+                        assert (st["theme"], st["lang"]) == (theme, locale), (where, st["theme"], st["lang"])
+                        _assert_workspace(st, where)
+                        _assert_toolbar_is_the_hosts(st, s.page.evaluate(_HOST_JS), where)
+                        # on demand: the drawer, the deck and the strands are not shown; the control to open them is
+                        assert st["ws"]["diagnostics"] is False and st["ws"]["flows"] is False, (where, st["ws"])
+                        assert not st["deck"] and not st["flows"] and st["diagBtn"], (where, st)
+                        assert st["diagBtn"]["expanded"] == "false", (where, st["diagBtn"])
+                        # the results are open (a design case is on air); the cases fold to a rail in a narrow frame
+                        assert st["regions"]["results"] and not st["ws"]["resultsFolded"], (where, st["ws"])
+                        _assert_texts_read(s.frame.evaluate(_TEXTS_JS), where)
+                        _assert_bench_in_cell(s.frame, st, where)
+                        s.shot(f"{size[0]}-{key}-{locale}-{theme}")
+                    # the presentation's open stage at the same size (at its HOME shot: the panels beside the stage)
+                    # is smaller than the workspace's open cell; geometry alone, so in one theme and language
+                    if (theme, locale) == _COMBOS[0]:
+                        ws_share = _area(st["regions"]["stage"]) / (st["W"] * st["H"])
+                        s.send({"type": "os-optics.layout", "layout": "presentation"})
+                        s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'",
+                                                  timeout=5000)
+                        s.frame.evaluate("() => window.__live.setCamera('wide')")
+                        s.frame.wait_for_function("() => window.__live.layoutK() === 0", timeout=10000)
+                        s.settle(None)
+                        pr = s.state()
+                        pres_share = _area(pr["presentationOpen"]) / (pr["W"] * pr["H"])
+                        assert ws_share > pres_share, (size[0], theme, locale, ws_share, pres_share)
+                        s.shot(f"{size[0]}-presentation-{locale}-{theme}")
+                        s.send({"type": "os-optics.layout", "layout": "workspace"})
+                        s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'workspace'",
+                                                  timeout=5000)
+                # the drawer, the folds and the docked tree beside the chat (at 1280, at 1400 once) and narrow
+                tool_sizes = (_SIZES[0], _SIZES[2]) + ((_SIZES[1],) if (theme, locale) == _COMBOS[0] else ())
+                for size in tool_sizes:
+                    s.resize(size)
+                    s.settle(None)
+                    where = f"{size[0]} {theme} {locale}"
+                    s.frame.click("#diagbtn")
+                    s.settle(None)
+                    st = s.state()
+                    assert st["ws"]["diagnostics"] and st["ws"]["flows"] and st["deck"], (where, st["ws"])
+                    assert st["diagBtn"]["expanded"] == "true", where
+                    _assert_workspace(st, where + " diagnostics", stage_largest=False)
+                    _assert_texts_read(s.frame.evaluate(_TEXTS_JS), where + " diagnostics")
+                    s.shot(f"{size[0]}-diagnostics-{locale}-{theme}")
+                    s.frame.click("#diagbtn")
+                    folded = s.state()["ws"]
+                    s.frame.click("#results-fold")
+                    s.frame.click("#seats-fold")
+                    s.settle(None)
+                    st = s.state()
+                    assert not st["deck"] and not st["ws"]["diagnostics"] and not st["ws"]["flows"], (where, st["ws"])
+                    # each fold control turns its column: the result folds to a rail, the cases open or fold
+                    assert st["ws"]["resultsFolded"] and st["ws"]["seatsFolded"] != folded["seatsFolded"], (
+                        where, folded, st["ws"])
+                    _assert_workspace(st, where + " folded")
+                    s.shot(f"{size[0]}-folded-{locale}-{theme}")
+                    s.frame.click("#results-fold")
+                    s.frame.click("#seats-fold")
+                    s.frame.click("#treebtn")
+                    s.frame.wait_for_function("() => !document.getElementById('dtree').hidden", timeout=5000)
+                    s.settle(None)
+                    st = s.state()
+                    assert st["regions"]["tree"] and st["regions"]["results"], (where, st["regions"])
+                    assert st["ws"] == folded, (where, folded, st["ws"])
+                    _assert_workspace(st, where + " tree", stage_largest=False)
+                    _assert_texts_read(s.frame.evaluate(_TEXTS_JS), where + " tree")
+                    s.shot(f"{size[0]}-tree-{locale}-{theme}")
+                    # docked, it is not a popover: orbiting the stage, picking a tab and folding a column leave it open
+                    # (last, as the orbit is the user's own camera from then on: as a column and as a strip)
+                    if size is tool_sizes[-1]:
+                        _press_outside_the_tree(s)
+                        st = s.state()
+                        assert st["regions"]["tree"], (where, "the docked tree closed on a press outside it")
+                        _assert_workspace(st, where + " tree after presses", stage_largest=False)
+                    s.frame.click("#treebtn")
+                    s.frame.wait_for_function("() => document.getElementById('dtree').hidden", timeout=5000)
+                assert not s.errors, s.errors
+                s.close()
+            # device scale 2 (a scaled display) in both themes
+            for theme, locale in (("dark", "zh-CN"), ("light", "en")):
+                s = _Session(browser, port, server, instance_id, size=_SCALED, theme=theme, locale=locale, shots=shots)
+                for key, *_ in _STATES:
+                    where = f"{_SCALED[0]} {key} {theme} {locale}"
+                    s.settle(key)
+                    st = s.state()
+                    assert st["dpr"] == 2, where
+                    _assert_workspace(st, where)
+                    _assert_texts_read(s.frame.evaluate(_TEXTS_JS), where)
+                    _assert_bench_in_cell(s.frame, st, where)
+                    s.shot(f"{_SCALED[0]}-{key}-{locale}-{theme}")
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()
+
+
+def test_workspace_without_a_design_case_folds_its_columns_and_keeps_the_stage(tmp_path):
+    """An empty Live channel (no design case yet): the columns are rails with their titles whole, the stage's open cell
+    is the largest region, in every frame size, theme and language. Full-window screenshots."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    channel = tmp_path / "ws" / "channel"
+    channel.mkdir(parents=True)
+    with _viewer(channel) as (server, instance_id), _workbench(server.url) as port, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale in _COMBOS:
+                s = _Session(browser, port, server, instance_id, size=_SIZES[0], theme=theme, locale=locale,
+                             shots=shots)
+                for size in (*_SIZES, _SCALED) if theme == "dark" and locale == "en" else _SIZES:
+                    if size[4] != 1:
+                        s.close()
+                        s = _Session(browser, port, server, instance_id, size=size, theme=theme, locale=locale,
+                                     shots=shots)
+                    s.resize(size)
+                    s.settle(None)
+                    where = f"{size[0]} empty {theme} {locale}"
+                    st = s.state()
+                    assert st["ws"]["seatsFolded"] and st["ws"]["resultsFolded"], (where, st["ws"])
+                    _assert_workspace(st, where)
+                    titles = {lab["sel"] for lab in st["labels"]}
+                    assert {"#seats-title", "#results-title"} <= titles, (where, st["labels"])
+                    _assert_texts_read(s.frame.evaluate(_TEXTS_JS), where)
+                    s.shot(f"{size[0]}-empty-{locale}-{theme}")
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()
+
+
+def test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear(tmp_path):
+    """The layout is the host's, after its proof only: os-optics.layout before the proof is ignored; after it the
+    presentation (the instrument deck and the strands back, the brand corner without its links) and the workspace
+    again, in place, never stored; the DOM event os-optics:layout does the same. The host's insets (a floating chat
+    over the frame's right and bottom) shrink the grid and the camera's safe rect to the part it leaves clear."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    ws, channel = _cases_channel(tmp_path)
+    with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            size = ("full-1280", 1280, 792, 0, 1)
+            ctx = browser.new_context(viewport={"width": 1280, "height": 792}, locale="en-US")
+            page = ctx.new_page()
+            errors: list[str] = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(f"http://127.0.0.1:{port}/dark.html", wait_until="load")
+            page.wait_for_function("() => window.__viewerLoaded", timeout=30000)
+            page.evaluate("() => window.setFrame(0)")
+            frame = vb._viewer_frame(page, server.url.rstrip("/"))
+            frame.wait_for_function(vb._LIVE_READY_JS, timeout=30000)
+            # before the proof: the host's layout is ignored
+            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": "presentation"})
+            page.wait_for_timeout(800)
+            assert frame.evaluate("() => window.__live.workspace.state().layout") == "workspace"
+            ctx.close()
+
+            s = _Session(browser, port, server, instance_id, size=size, theme="dark", locale="en", shots=shots)
+            s.settle("lens")
+            base = s.state()
+            _assert_workspace(base, "before insets")
+            # an agent's action unfurling on its case's seat moves neither the columns nor the open cell nor the shot
+            s.frame.evaluate("() => { const L = window.__live, a = Object.values(L.live.atts).find(x => x.seat); "
+                             "L.panels.action(a, 'edit', 'L1 S1 radius 60 -> 58 mm, a long edit summary', 'edit'); }")
+            s.frame.wait_for_function("() => document.querySelector('#seats .seat-head.acting')", timeout=5000)
+            s.frame.evaluate(_TWO_FRAMES_JS)
+            acting = s.state()
+            assert acting["regions"]["stage"] == base["regions"]["stage"], (acting["regions"], base["regions"])
+            assert acting["safe"] == base["safe"], (acting["safe"], base["safe"])
+            _assert_workspace(acting, "an action unfurling")
+            # a malformed layout is ignored
+            s.send({"type": "os-optics.layout", "layout": "broadcast"})
+            s.frame.evaluate(_TWO_FRAMES_JS)
+            assert s.state()["layout"] == "workspace"
+            # the presentation: the deck and the strands back, no link out (the brand corner keeps only its name)
+            s.send({"type": "os-optics.layout", "layout": "presentation"})
+            s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'", timeout=5000)
+            s.settle("lens")
+            pr = s.state()
+            assert pr["deck"] and pr["flows"] and pr["ws"]["flows"] and not pr["diagBtn"], pr
+            assert not [lnk for lnk in pr["links"] if not lnk["href"].startswith("http://127.0.0.1")], pr["links"]
+            assert not pr["stored"], pr["stored"]
+            s.shot("host-presentation-en-dark")
+            # back to the workspace, by the DOM event the bridge dispatches
+            s.frame.evaluate("() => window.dispatchEvent(new CustomEvent('os-optics:layout', "
+                             "{detail: {layout: 'workspace'}}))")
+            s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'workspace'", timeout=5000)
+            s.settle("lens")
+            again = s.state()
+            _assert_workspace(again, "workspace again")
+            # the same grid as before (the columns are as wide as their content: a case's action unfurling may move
+            # the cases' column by a few pixels)
+            for name in ("top", "seats", "results", "stage"):
+                assert again["regions"][name] and abs(again["regions"][name]["y1"] - base["regions"][name]["y1"]) <= 1, (
+                    name, again["regions"], base["regions"])
+            assert _area(again["regions"]["stage"]) >= 0.9 * _area(base["regions"]["stage"]), (again, base)
+            assert not again["stored"], again["stored"]
+            # the host's floating chat covers the frame's right 420 px and bottom 120 px
+            s.send({"type": "os-optics.insets", "top": 0, "right": 420, "bottom": 120, "left": 0})
+            s.frame.wait_for_function("() => getComputedStyle(document.documentElement)"
+                                      ".getPropertyValue('--os-optics-inset-right').trim() === '420px'", timeout=5000)
+            s.settle(None)
+            inset = s.state()
+            _assert_workspace(inset, "insets")
+            cell, cell0 = inset["regions"]["stage"], base["regions"]["stage"]
+            assert cell["x1"] < cell0["x1"] and cell["y1"] < cell0["y1"], (cell, cell0)
+            assert inset["safe"]["x1"] < base["safe"]["x1"] and inset["safe"]["y1"] < base["safe"]["y1"], (
+                inset["safe"], base["safe"])
+            _assert_bench_in_cell(s.frame, inset, "insets")
+            s.shot("host-insets-en-dark")
+            s.send({"type": "os-optics.insets", "top": 0, "right": 0, "bottom": 0, "left": 0})
+            assert not s.errors and not errors, (s.errors, errors)
+            s.close()
+        finally:
+            browser.close()
+
+
+#: every frame of the Live page from its start: its layout, whether its app is shown, whether the host has spoken
+_FRAMES_JS = """(() => {
+  window.__frames = []; const t0 = performance.now();
+  const step = () => {
+    const root = document.documentElement, a = document.getElementById('live-app');
+    if (a) window.__frames.push({t: performance.now() - t0, layout: root.getAttribute('data-os-optics-layout'),
+      shown: getComputedStyle(a).visibility !== 'hidden', host: root.hasAttribute('data-host-prefs')});
+    if (performance.now() - t0 < 60000) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+})();"""
+
+
+def test_first_reveal_waits_for_the_hosts_layout(tmp_path):
+    """Embedded, the Live page stays hidden after the host's theme until the host's layout arrives too (a short grace
+    at most): a host that chose the presentation for this workspace never shows the workspace first; a host that sends
+    no layout (an older workbench) gets the workspace once the grace is over."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "ws" / "channel"
+    channel.mkdir(parents=True)
+    with _viewer(channel) as (server, instance_id), _workbench(server.url) as port, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for host_layout in ("presentation", None):
+                ctx = browser.new_context(viewport={"width": 1280, "height": 792}, locale="en-US")
+                ctx.add_init_script(_FRAMES_JS)
+                page = ctx.new_page()
+                page.goto(f"http://127.0.0.1:{port}/dark.html", wait_until="load")
+                page.wait_for_function("() => window.__viewerLoaded", timeout=30000)
+                page.evaluate("() => window.setFrame(0)")
+                frame = vb._viewer_frame(page, server.url.rstrip("/"))
+                frame.wait_for_function(vb._LIVE_READY_JS, timeout=30000)
+                page.evaluate("m => window.toViewer(m)", vb._challenge(vb._nonce(), instance_id))
+                page.wait_for_function("() => window.__msgs.some(m => m.fromViewer "
+                                       "&& m.data.type === 'os-optics.ready')", timeout=10000)
+                # the host's theme, and its layout a beat later (inside the grace), as the workbench sends them
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "dark"})
+                page.wait_for_timeout(80)
+                if host_layout:
+                    page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": host_layout})
+                frame.wait_for_function("() => !document.documentElement.hasAttribute('data-host-pending')",
+                                        timeout=5000)
+                frame.evaluate(_TWO_FRAMES_JS)
+                frames = frame.evaluate("() => window.__frames")
+                spoken = [f for f in frames if f["host"]]
+                assert spoken, frames[-3:]
+                if host_layout:
+                    shown = [f for f in spoken if f["shown"]]
+                    assert shown and all(f["layout"] == host_layout for f in shown), shown[:3]
+                else:
+                    # no layout from the host: the workspace once the grace is over (well under the theme's wait)
+                    shown = [f for f in spoken if f["shown"]]
+                    assert shown and shown[0]["layout"] == "workspace", shown[:3]
+                    assert shown[0]["t"] - spoken[0]["t"] < 1000, (spoken[0], shown[0])
+                ctx.close()
+        finally:
+            browser.close()
+
+
+def test_standalone_page_stays_the_presentation(tmp_path):
+    """Standalone (not framed), the Live page paints its first frame as the presentation and stays it: the brand corner
+    with its GitHub link and web address, the instrument deck, the strands of light, no diagnostics control; a layout
+    event (only a host may send one) does not move it."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    ws, channel = _cases_channel(tmp_path)
+    with _viewer(channel, tree=ws) as (server, _), sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="en-US", color_scheme="dark")
+            ctx.add_init_script(_FIRST_PAINT_JS)
+            page = ctx.new_page()
+            errors: list[str] = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+            page.wait_for_function(vb._LIVE_READY_JS, timeout=30000)
+            assert page.evaluate("() => window.__firstPaint") == {"layout": "presentation", "embedded": None}
+            page.evaluate("() => window.__live.hold('lens')")
+            page.wait_for_function(vb._LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
+            for event in ("workspace", "presentation", "workspace"):
+                page.evaluate("l => window.dispatchEvent(new CustomEvent('os-optics:layout', {detail: {layout: l}}))",
+                              event)
+                page.evaluate(_TWO_FRAMES_JS)
+                st = page.evaluate(_WS_JS)
+                assert st["layout"] == "presentation" and st["ws"]["layout"] == "presentation", st
+                assert st["brand"] and st["deck"] and st["flows"] and st["ws"]["flows"] and not st["diagBtn"], st
+                # its brand corner leads to other sites (the embedded page shows none: _assert_workspace)
+                others = {_origin(lnk["href"]) for lnk in st["links"]} - {st["origin"]}
+                assert len(others) >= 2, st["links"]
+            (shots / "standalone-presentation-en-dark.png").write_bytes(page.screenshot())
+            assert not errors, errors
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_dark_stage_shows_the_optical_table(tmp_path):
+    """In Dark the optical table reads: its plate stands off the page's backdrop and its holes stand off the plate
+    (CIE L* of the rendered pixels in the open stage), standalone (the presentation) and embedded (the workspace), as
+    the light theme's table does."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    ws, channel = _cases_channel(tmp_path)
+    with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            # standalone, the presentation: its open stage (between the panels) in a wide camera
+            ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="en-US", color_scheme="dark")
+            reader = ctx.new_page()
+            reader.goto("about:blank")
+            page = ctx.new_page()
+            page.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+            page.wait_for_function(vb._LIVE_READY_JS, timeout=30000)
+            page.evaluate("() => window.__live.hold('beam')")
+            page.wait_for_function(vb._LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
+            body = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
+            backdrop = _lstar(body)
+            rect = page.evaluate(vb._LIVE_STAGE_RECT_JS)
+            for _ in range(3):
+                # a headless capture now and then holds a frame without the 3D stage's drawing at all (every pixel
+                # the page's backdrop: vb._StagePixels): captured again, two frames later
+                page.evaluate(_TWO_FRAMES_JS)
+                png = page.screenshot()
+                standalone = reader.evaluate(_LSTAR_JS, {"png": base64.b64encode(png).decode(), "box": rect,
+                                                         "scale": 1})
+                if standalone["p90"] > backdrop + 1.5:
+                    break
+            (shots / "dark-table-standalone.png").write_bytes(png)
+            ctx.close()
+            # embedded, the workspace: its open cell; and Light for reference
+            got = {}
+            for theme in ("dark", "light"):
+                s = _Session(browser, port, server, instance_id, size=("full-1280", 1280, 792, 0, 1), theme=theme,
+                             locale="en", shots=shots)
+                s.settle("beam")
+                st = s.state()
+                for _ in range(3):
+                    s.frame.evaluate(_TWO_FRAMES_JS)
+                    got[theme] = s.lstar(s.shot(f"table-workspace-{theme}"), st["regions"]["stage"])
+                    if theme == "light" or got[theme]["p90"] > backdrop + 1.5:
+                        break
+                s.close()
+            # the plate (the stage's median pixel) stands off the page's backdrop, and its holes (the darkest pixels)
+            # off the plate, by steps of L* an eye reads at a glance; the light table keeps such steps too
+            for where, m in (("standalone", standalone), ("workspace", got["dark"]), ("light", got["light"])):
+                plate, holes = m["p50"], m["p02"]
+                assert m["n"] > 1000, (where, m)
+                assert plate - holes >= _HOLE_STEP, (where, m)
+                if where != "light":
+                    assert plate - backdrop >= _PLATE_STEP, (where, m, backdrop)
+        finally:
+            browser.close()
