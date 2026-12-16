@@ -16,7 +16,7 @@ from typing import Any, Iterable
 from .. import _frontmatter as fm
 from .. import design_mode
 from .. import workflow_common as wc
-from .store import TeamStore
+from .store import TeamStore, actor as host_actor
 
 # ------------------------------------------------------------------------------------------------- vocabulary
 
@@ -33,6 +33,11 @@ EVIDENCE_STRENGTHS = ("anecdotal", "observed", "paired", "controlled")
 ROUTE_STATUSES = ("active", "paused", "stopped")
 REVIEW_KINDS = ("optical", "mission")
 REVIEW_ROLE = {"optical": "optical-staff", "mission": "mission-staff"}
+#: Review protocol of reviews this kit starts: 2 = the stage-two read is journaled (``review-history``) and the final
+#: judgement needs it. Reviews without it (started by older kits) keep the old rules.
+REVIEW_SEQUENCE = 2
+#: What can keep a review from counting as independent; ``status`` reports them as facts, no review is refused for them.
+REVIEW_PROBLEMS = ("self-review", "inherited-context", "reviewer-changed", "history-not-read", "unattested")
 ROLES = ("lead", "optical-staff", "mission-staff", "tactical-commander", "secretary")
 MAX_TEXT = 4000
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
@@ -92,14 +97,17 @@ _NEEDS: dict[tuple[str, str | None], tuple[str, ...]] = {
     ("task", "handoff"): ("name", "note"), ("task", "instance"): ("name", "label", "phase"),
     ("task", "close"): ("name",),
     ("review", "start"): ("id", "kind", "dir"), ("review", "submit"): ("id", "stage", "file"),
+    ("review-history", None): ("id",),
 }
 
 
 def _check_fields(event: dict) -> None:
     kind = event.get("type")
-    if kind not in ("ledger", "route", "task", "review"):
+    # an event type this kit does not know is skipped (a newer kit's addition); new facts get new types, never new
+    # actions of a known type, so an older kit reading a newer journal skips them instead of refusing it
+    if kind not in ("ledger", "route", "task", "review", "review-history"):
         return
-    key = (kind, None if kind == "ledger" else event.get("action"))
+    key = (kind, None if kind in ("ledger", "review-history") else event.get("action"))
     if key not in _NEEDS:
         raise ValueError(f"unknown {kind} action {event.get('action')!r}")
     for field in _NEEDS[key]:
@@ -167,11 +175,24 @@ def _fold(events: list[dict], where: list[int]) -> dict:
                 state["reviews"][rid] = {"id": rid, "kind": event["kind"], "focus": event.get("focus"),
                                          "dir": event["dir"], "tree_seq": event.get("tree_seq", 0),
                                          "started_seq": event["seq"], "started_t": event["t"], "initial": None,
-                                         "final": None}
+                                         "final": None, "sequence": event.get("sequence"),
+                                         "started_by": _actor(event), "history": []}
             review = state["reviews"].get(rid)
             if review is not None and event["action"] == "submit":
-                review[event["stage"]] = {"seq": event["seq"], "file": event["file"]}
+                review[event["stage"]] = {"seq": event["seq"], "file": event["file"], "actor": _actor(event)}
+        elif kind == "review-history":
+            review = state["reviews"].get(event["id"])
+            if review is not None:
+                review["history"].append({"seq": event["seq"], "actor": _actor(event)})
     return state
+
+
+def _actor(event: dict) -> dict | None:
+    """The host-attested writer of ``event`` (``store.actor``), or None when unattested."""
+    actor = event.get("actor")
+    if isinstance(actor, dict) and isinstance(actor.get("session"), str) and actor["session"]:
+        return {k: v for k, v in actor.items() if isinstance(v, str)}
+    return None
 
 
 def _current(state: dict, kinds: Iterable[str]) -> list[dict]:
@@ -732,6 +753,18 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
     store = _store(workspace)
     with store.locked():
         state = fold(store.events())
+        # a retry (the caller crashed, or a restarted lead runs its plan again) gets the review it already opened, as
+        # long as nobody has submitted to it: one review per question, never a duplicate
+        for review in state["reviews"].values():
+            if (review["kind"] == kind and review.get("focus") == focus and review["initial"] is None
+                    and review["final"] is None):
+                path = store.workspace / review["dir"] / "brief-initial.md"
+                if path.is_file():
+                    text = path.read_text(encoding="utf-8")
+                    withheld = WITHHELD["mission-initial" if kind == "mission" else "optical-initial"]
+                    out = _brief_result(store, path, text, withheld, REVIEW_ROLE[kind])
+                    out.update(id=review["id"], kind=kind, seq=review["started_seq"], reused=True)
+                    return out
         rid = _next_id(state, "R")
         folder = store.root / "reviews" / rid
         text, withheld = _build(store, state, REVIEW_ROLE[kind], task=None, focus=focus, stage="initial")
@@ -740,13 +773,14 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
                      "your first judgement starts from the mission inputs alone.\n")
         text += ("\n## Submitting\n\nWrite your first independent judgement to a file and run `os-optics-kit team "
                  f"review submit {rid} --stage initial FILE`. Then run `os-optics-kit team review history {rid}` for "
-                 f"the team's records, compare, and submit `--stage final FILE`.\n")
+                 "the team's records (the final judgement is refused until you have read them), compare, and submit "
+                 "`--stage final FILE`. Do all three yourself: the record shows who submitted each stage.\n")
         wc.write_text_atomic(folder / "brief-initial.md", text)
         record = store.append({"type": "review", "action": "start", "id": rid, "kind": kind, "dir": store.rel(folder),
-                               "tree_seq": _tree(store.workspace)["seq"],
+                               "tree_seq": _tree(store.workspace)["seq"], "sequence": REVIEW_SEQUENCE,
                                **({"focus": _text(focus, "focus", limit=2000)} if focus else {})})
     out = _brief_result(store, folder / "brief-initial.md", text, withheld, REVIEW_ROLE[kind])
-    out.update(id=rid, kind=kind, seq=record["seq"])
+    out.update(id=rid, kind=kind, seq=record["seq"], reused=False)
     return out
 
 
@@ -767,6 +801,11 @@ def review_submit(rid: str, file: str | Path, *, stage: str, workspace=None) -> 
             raise wc.WorkflowError("REVIEW_STAGE_SUBMITTED", f"{rid} already has its {stage} judgement", id=rid)
         if stage == "final" and review["initial"] is None:
             raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement first", id=rid)
+        if stage == "final" and (review.get("sequence") or 0) >= 2 and not _history_read(review, _actor(
+                {"actor": host_actor()})):
+            raise wc.WorkflowError("HISTORY_NOT_READ", f"read the team's records first: run 'os-optics-kit team review "
+                                   f"history {rid}', compare them with your initial judgement, then submit the final "
+                                   "one", id=rid)
         target = store.workspace / review["dir"] / f"{stage}.md"
         wc.write_text_atomic(target, body + "\n")
         record = store.append({"type": "review", "action": "submit", "id": rid, "stage": stage,
@@ -777,17 +816,22 @@ def review_submit(rid: str, file: str | Path, *, stage: str, workspace=None) -> 
 def review_history(rid: str, *, workspace=None) -> dict:
     """The stage-two material of a review: every record the first stage withheld (refused before stage one)."""
     store = _store(workspace)
-    state = fold(store.events())
-    review = _review(state, rid)
-    if review["initial"] is None:
-        raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement before reading the "
-                               "team's records, so the first judgement stays independent", id=rid)
-    text, _ = _build(store, state, "lead", task=None, focus=None, stage="history")
-    text = text.replace(role_card("lead")[1].rstrip(), "# Stage two: the team's records", 1)
-    if review.get("focus"):
-        text += "\n## The lead's focus for this review\n\n" + review["focus"] + "\n"
-    path = store.workspace / review["dir"] / "brief-history.md"
-    wc.write_text_atomic(path, text)
+    with store.locked():
+        state = fold(store.events())
+        review = _review(state, rid)
+        if review["initial"] is None:
+            raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement before reading the "
+                                   "team's records, so the first judgement stays independent", id=rid)
+        text, _ = _build(store, state, "lead", task=None, focus=None, stage="history")
+        text = text.replace(role_card("lead")[1].rstrip(), "# Stage two: the team's records", 1)
+        if review.get("focus"):
+            text += "\n## The lead's focus for this review\n\n" + review["focus"] + "\n"
+        path = store.workspace / review["dir"] / "brief-history.md"
+        wc.write_text_atomic(path, text)
+        # the record shows that stage two followed the read (once per reader; a re-read adds nothing)
+        reader = _actor({"actor": host_actor()})
+        if not any(read["actor"] == reader for read in review["history"]):
+            store.append({"type": "review-history", "id": rid})
     return {"status": "COMPLETED", "id": rid, "path": store.rel(path), "tokens": fm.token_estimate(text)}
 
 
@@ -822,6 +866,7 @@ def status(*, workspace=None) -> dict:
                                                                           "constraint", "criterion")},
         "open_tasks": sorted(t["name"] for t in state["tasks"].values() if t["status"] == "open"),
         "ledger": {k: len(_current(state, (k,))) for k in KINDS if _current(state, (k,))},
+        "reviews": [_review_facts(review, since(review["tree_seq"])) for review in state["reviews"].values()],
     }
     notes = []
     if routes["stopped"]:
@@ -830,6 +875,58 @@ def status(*, workspace=None) -> dict:
     notes += mode["warnings"]
     return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "design_mode": mode["mode"],
             "observations": observations, "notes": notes}
+
+
+def _same(a: dict | None, b: dict | None) -> bool:
+    return a is not None and b is not None and a["session"] == b["session"]
+
+
+def _history_read(review: dict, reader: dict | None) -> bool:
+    """Whether ``reader`` (the stage-two writer; None when unattested) read the team's records for ``review``: its own
+    read when the host attests who it is, else any read."""
+    reads = review["history"]
+    return any(_same(r["actor"], reader) for r in reads) if reader is not None else bool(reads)
+
+
+def _is_starter(actor: dict | None, starter: dict | None) -> bool:
+    return actor is not None and starter is not None and actor["session"] in (starter["session"], starter.get("root"))
+
+
+def _who(actor: dict | None) -> dict | None:
+    return None if actor is None else {k: actor[k] for k in ("session", "preset", "context", "name") if k in actor}
+
+
+def _review_facts(review: dict, commits_since_start: int) -> dict:
+    """Who did each stage of a review, in which order, and what keeps it from counting as independent (facts only:
+    a review with problems was still accepted; the reader decides what it is worth)."""
+    starter = review.get("started_by")
+    # the lead may read a review's stage-two records too; only the reviewer's own reads belong to the review
+    reads = [r for r in review["history"] if not _is_starter(r["actor"], starter)]
+    events = [("initial", review["initial"]), *(("history", r) for r in reads), ("final", review["final"])]
+    events = sorted((e for e in events if e[1] is not None), key=lambda e: e[1]["seq"])
+    order = ["start", *dict.fromkeys(name for name, _ in events)]
+    writers = [e["actor"] for _, e in events]
+    problems = []
+    if any(_is_starter(w, starter) for w in writers):
+        problems.append("self-review")
+    if any(w is not None and w.get("context") == "fork" for w in writers):
+        problems.append("inherited-context")
+    if len({w["session"] for w in writers if w is not None}) > 1:
+        problems.append("reviewer-changed")
+    final = review["final"]
+    if final is not None and not _history_read({"history": [r for r in reads if r["seq"] < final["seq"]]},
+                                               final["actor"]):
+        problems.append("history-not-read")
+    unattested = starter is None or any(w is None for w in writers)
+    if unattested:
+        problems.append("unattested")
+    decisive = [p for p in problems if p != "unattested"]
+    independent = False if decisive else None if unattested else True
+    reviewer = (review["final"] or review["initial"] or {}).get("actor")
+    return {"id": review["id"], "kind": review["kind"],
+            "stage": "final" if review["final"] else "initial" if review["initial"] else "pending",
+            "started_by": _who(starter), "reviewer": _who(reviewer), "sequence": ">".join(order),
+            "independent": independent, "problems": problems, "commits_since_start": commits_since_start}
 
 
 # ------------------------------------------------------------------------------------------------- private skills

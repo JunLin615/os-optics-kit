@@ -54,6 +54,17 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- The team record shows who did what. Every `team` journal event records its writer as `actor` when the agent host
+  attests it in the command's environment (`DSH_SESSION_ID`, optional `DSH_OSO_ROOT_SESSION_ID`,
+  `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME`, `DSH_OSO_CONTEXT`; OS Optics Agent sets
+  them, any host may). `team status` gains `observations.reviews`: per review, who opened and submitted it, the
+  order of its steps, `independent` (true, false, or null when unattested) and the problems found (`self-review`,
+  `inherited-context`, `reviewer-changed`, `history-not-read`, `unattested`); `last_review` keeps its shape.
+  `team review history` journals the read (a new event type, `review-history`, which older kits skip), and the final
+  judgement of a review this kit starts is refused with `HISTORY_NOT_READ` until its writer has read the history.
+  `team review start` returns the pending review of the same kind and focus (`reused: true`) instead of opening a
+  duplicate on a retry. Skill pages `team` 0.2.0 (new subpage `tools/team/record.md`) and `design-team` 0.2.0.
+  Guide: `docs/en/design-team.md`.
 - Inspect inside the Live page: the design tree's row and detail links, the detail's attempt links, the version
   tree's attempt and node links and keyboard A open the audit page (`/audit?node=` or `?stream=`) in an overlay of
   the Live page, a same-origin frame of the Viewer's own origin, with a "Back to Live" control (English and Chinese)

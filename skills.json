@@ -95,7 +95,7 @@
       "name": "design-team",
       "kind": "workflow",
       "description": "Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, continued exploration and private learning, on any agent host.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "command": "os-optics-kit team",
       "requires": "none",
       "path": "workflows/design-team.md",
@@ -103,7 +103,7 @@
         "workflows/design-team/hosts.md"
       ],
       "tokens": 900,
-      "sha256": "a969516de7c3eb608813a27420aeb4b6b057a18b5e29caca1635ebe0015b0382"
+      "sha256": "e62a8032c322e1a496c86c582c558eac4a8567fcfef095c98dd78a12c77d4e49"
     },
     {
       "name": "design-tree",
@@ -499,13 +499,15 @@
       "name": "team",
       "kind": "tool",
       "description": "The design team record in .os-optics/team/: the user's requirement verbatim, a ledger that keeps user requirements, team criteria, facts, views and methods apart, routes, delegated tasks with handoffs, kit-written role briefs, two-stage independent reviews and private skills.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "command": "os-optics-kit team",
       "requires": "none",
       "path": "tools/team.md",
-      "pages": [],
+      "pages": [
+        "tools/team/record.md"
+      ],
       "tokens": 900,
-      "sha256": "ee9d4f7c0eeabeeeaa59b7414a7331580d14e209f8dfbd3394a9fbcdd67dad26"
+      "sha256": "138dda7d7b320d19dff0d04cfbed46b72c46a628b9343143129ac9a70e240146"
     },
     {
       "name": "tolerance",
@@ -799,8 +801,13 @@
     },
     {
       "path": "tools/team.md",
-      "sha256": "ee9d4f7c0eeabeeeaa59b7414a7331580d14e209f8dfbd3394a9fbcdd67dad26",
+      "sha256": "138dda7d7b320d19dff0d04cfbed46b72c46a628b9343143129ac9a70e240146",
       "tokens": 900
+    },
+    {
+      "path": "tools/team/record.md",
+      "sha256": "9a8c9b5549a9ad399a0caac8c205d208d37bc317cd126b06e51244277d5286e2",
+      "tokens": 448
     },
     {
       "path": "tools/tolerance.md",
@@ -824,13 +831,13 @@
     },
     {
       "path": "workflows/design-team.md",
-      "sha256": "a969516de7c3eb608813a27420aeb4b6b057a18b5e29caca1635ebe0015b0382",
+      "sha256": "e62a8032c322e1a496c86c582c558eac4a8567fcfef095c98dd78a12c77d4e49",
       "tokens": 900
     },
     {
       "path": "workflows/design-team/hosts.md",
-      "sha256": "3ed148c7d757a5fb43ff780a44dd4c80fa16ef5104e29f83eb2676f2eb67ea58",
-      "tokens": 625
+      "sha256": "d57c6c856e2f2ab28f065960585c957c3062cd277f8060b7b60b32192316b8cd",
+      "tokens": 796
     },
     {
       "path": "workflows/design-tree.md",

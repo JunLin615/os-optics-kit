@@ -80,7 +80,20 @@ Everything lives in `.os-optics/team/` beside the design tree, as an append-only
 `team brief ROLE [--task NAME]` and `team review start optical|mission` write the starting prompt for a fresh
 helper from the record and return one line, `prompt`, to give it. The lead never retells its own conclusions to a
 reviewer. A review's first-stage brief withholds the team's criteria, views and rankings (the `withheld` field says
-which), and `team review history ID` is refused until the first judgement is submitted.
+which), and `team review history ID` is refused until the first judgement is submitted. The read is journaled,
+and the final judgement is refused (`HISTORY_NOT_READ`) until its writer has read the history. Starting the same
+review again (same kind and focus, no judgement yet) returns it with `reused: true`, so a retry opens no duplicate.
+
+## Who did what
+
+When the agent host attests the writer in each command's environment (`DSH_SESSION_ID`, and optionally
+`DSH_OSO_ROOT_SESSION_ID`, `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME` and
+`DSH_OSO_CONTEXT` = `root`, `fresh` or `fork`), every journal event records it as `actor`. Any host may set these;
+OS Optics Agent does. `team status` then reports for each review (`observations.reviews`) who opened it, who
+submitted it, the order of its steps and whether it was independent, with the problems found: `self-review`,
+`inherited-context` (a helper that inherited the lead's conversation), `reviewer-changed`, `history-not-read`, or
+`unattested` (`independent: null`) on a host that attests nothing. These are facts for the lead and the
+deliverable, not a gate: a review with problems stays in the record, it just does not count as independent.
 
 ## A session
 
