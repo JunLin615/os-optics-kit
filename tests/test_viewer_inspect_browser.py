@@ -748,3 +748,177 @@ def test_the_bridge_and_the_server_match_parent_origins_alike():
     assert got == want, [(o, p, g, w) for (o, p), g, w in zip(_ORIGIN_TABLE, got, want) if g != w]
     exact = {o for o, p in _ORIGIN_TABLE if p == ("dsh-app://app",) and embed.origin_allowed(o, p)}
     assert exact == {"dsh-app://app"}, exact
+
+
+# ------------------------------------------------------------------------------------------------ at the workbench's size
+#: the Viewer's frame in the OS Optics workbench as measured in the desktop app (CSS px): beside the chat in a
+#: 1280 x 792 window, and in a 1024 x 700 window (whose header wraps to two rows)
+_PANES = ((554, 742), (298, 617))
+#: the overlay's audit page as laid out: its width and its widest content, the 3D view's frame (filling what the
+#: overlay leaves beside the scene's own header and footer) and the engine's canvas in it, its notices as read
+_AUDIT_FIT_JS = """() => {
+  const f = document.querySelector('#inspect iframe'), d = f.contentDocument, de = d.documentElement;
+  const box = e => { const r = e.getBoundingClientRect(); return {w: r.width, h: r.height}; };
+  const ef = d.querySelector('.engine-frame.active'), ed = ef && ef.contentDocument;
+  const c = ed && ed.querySelector('canvas'), pane = d.querySelector('.viewport-pane');
+  const wrap = d.querySelector('.viewport-frame-wrap');
+  return {W: de.clientWidth, H: f.clientHeight, scrollW: de.scrollWidth, canvas: c ? box(c) : null, wrap: box(wrap),
+          chrome: box(pane).h - box(wrap).h,
+          notices: Array.from(d.querySelectorAll('#banner-notices .banner')).map(b => ({code: b.getAttribute('data-code'),
+                                                                                       text: b.innerText}))}; }"""
+#: the workbench's messages from the Viewer of a type
+_MSGS_JS = "(t) => window.__msgs.filter(m => m.fromViewer && m.data.type === t).map(m => m.data)"
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9._ ()-]{1,120}$")
+
+
+def _engine_in(audit):
+    """The audit page's visible 3D view (an engine frame) once it shows a canvas, in any language."""
+    for _ in range(60):
+        for f in audit.child_frames:
+            if "/engine-view/" in f.url:
+                with contextlib.suppress(Exception):
+                    if f.evaluate("() => !!document.querySelector('canvas')"):
+                        return f
+        audit.page.wait_for_timeout(500)
+    raise AssertionError(("no 3D view", [f.url for f in audit.child_frames]))
+
+
+def _scene_fits(frame, audit) -> dict:
+    """The overlay's audit page (read from the Live ``frame``) once its 3D view shows a canvas and the layout holds
+    (two reads a quarter second apart agree)."""
+    _engine_in(audit)
+    last = None
+    for _ in range(40):
+        frame.wait_for_timeout(250)
+        got = frame.evaluate(_AUDIT_FIT_JS)
+        if got["canvas"] and got == last:
+            return got
+        last = got
+    raise AssertionError(("the audit page's scene never settled", last))
+
+
+def test_inspect_fits_the_workbench_pane_and_its_downloads_go_to_the_host(tmp_path):
+    """At the sizes the OS Optics workbench gives the Viewer (beside its chat at a 1280 x 792 window, and at a
+    1024 x 700 window), in a frame without downloads (sandbox ``allow-scripts allow-same-origin``):
+      - Inspect's audit page fits the overlay: nothing is wider than the overlay (its header and values wrap); the 3D
+        view's frame fills what the overlay leaves beside the scene's header and footer, and the engine's canvas in it
+        keeps at least a 16:9 picture of its width (never a strip); a geometry preview's notices read as words in the
+        page's language (English and Chinese), their codes not shown as text;
+      - the Live page's ready announces "download" and names the example os-optics.example.show opens (the Viewer's
+        default of /api/examples); the 3D view's Save PNG inside the overlay is not a download of the frame (the
+        workbench's frame has none) but os-optics.download to the workbench: a safe file name, image/png, the PNG's
+        bytes; a name or type the host does not take, or a file over the limit, is not sent (a Blob judged at once; a
+        blob: URL found not to be such a file after it is read falls back to the caller's own download).
+    Full-window screenshots of each size."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+    import base64
+    import urllib.request
+
+    fx = _fixture(tmp_path)
+    shots = vb._screenshot_dir(tmp_path)
+    wb_port = _workbench_port()
+    with _viewer(fx["channel"], fx["workspace"], parents=(f"http://127.0.0.1:{wb_port}",)) as (server, config), \
+            _workbench_at(server.url + "?camera=wide", wb_port, sandbox=True), sync_playwright() as playwright:
+        with urllib.request.urlopen(server.url + "api/examples", timeout=10) as answer:  # noqa: S310 - loopback
+            listing = json.loads(answer.read())
+        default = next(x for x in listing["examples"] if x["name"] == listing["default"])
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for (w, h), (theme, locale) in zip(_PANES, (("light", "en"), ("dark", "zh-CN"))):
+                where = f"{w}x{h} {theme} {locale}"
+                ctx = browser.new_context(viewport={"width": w, "height": h}, locale="en-US", accept_downloads=True)
+                downloads: list[str] = []
+                page, frame, errors = _open_embedded(ctx, server, config, wb_port)
+                page.on("download", lambda d: downloads.append(d.suggested_filename))
+                ready = page.evaluate("() => window.__msgs.find(m => m.data.type === 'os-optics.ready').data")
+                assert "download" in ready.get("capabilities", []), (where, ready)
+                assert ready.get("example") == default, (where, ready, default)
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": theme})
+                page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": locale})
+                frame.wait_for_function("([t, l]) => window.OSOPrefs.theme.hostValue() === t "
+                                        "&& window.OSOPrefs.locale.hostValue() === l", arg=[theme, locale], timeout=5000)
+                vb._wait_atts(frame, "L.isCurrent(A['alpha/1'])")
+
+                # the audit page of a design-tree node (a geometry preview) and of the attempt on air
+                for url in ("/audit?node=" + fx["m02"], "/audit?stream=alpha%2F1"):
+                    frame.evaluate("(u) => window.OSOpticsInspect.open(u)", url)
+                    _wait_overlay(frame, url.split("?")[1])
+                    inner = next(f for f in frame.child_frames if "/audit" in f.url)
+                    fit = _scene_fits(frame, inner)
+                    assert fit["scrollW"] <= fit["W"], (where, url, fit)
+                    assert fit["wrap"]["h"] >= fit["H"] - fit["chrome"] - 1, (where, url, fit)
+                    assert fit["canvas"]["h"] >= fit["canvas"]["w"] * 9 / 16 - 2, (where, url, fit)
+                    if "node=" in url:
+                        codes = {n["code"] for n in fit["notices"]}
+                        assert {"GEOMETRY_PREVIEW_ONLY", "TREE_GEOMETRY_PREVIEW"} <= codes, (where, fit["notices"])
+                        for n in fit["notices"]:
+                            assert n["code"] not in n["text"], (where, n)
+                            if locale == "zh-CN":
+                                assert re.search(r"[一-鿿]", n["text"]), (where, n)
+                        _shot(page, shots / f"inspect-pane-{w}x{h}-node-{locale}-{theme}.png")
+                    else:
+                        _shot(page, shots / f"inspect-pane-{w}x{h}-attempt-{locale}-{theme}.png")
+                    frame.evaluate("() => window.OSOpticsInspect.close()")
+
+                # Save PNG in the overlay's 3D view: to the host, not a download of the frame
+                frame.evaluate("(u) => window.OSOpticsInspect.open(u)", "/audit?node=" + fx["m02"])
+                _wait_overlay(frame, "node=")
+                inner = next(f for f in frame.child_frames if "/audit" in f.url)
+                _engine_in(inner).get_by_role("button", name=re.compile(r"PNG")).first.click()
+                page.wait_for_function("() => window.__msgs.some(m => m.fromViewer "
+                                       "&& m.data.type === 'os-optics.download')", timeout=10000)
+                (sent,) = page.evaluate(_MSGS_JS, "os-optics.download")
+                assert sent["v"] == 1 and sent["instance_id"] == config.instance_id, (where, sent["filename"])
+                assert _SAFE_NAME.match(sent["filename"]) and sent["filename"].endswith(".png"), sent["filename"]
+                assert sent["mime"] == "image/png", sent["mime"]
+                png = base64.b64decode(sent["data"], validate=True)
+                assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 1000, len(png)
+                frame.evaluate("() => window.OSOpticsInspect.close()")
+
+                # what the host is not sent: another name or type, a file over the limit; a plain text file is
+                E = "window.__osOpticsEmbed"
+                names = frame.evaluate(f"(ns) => ns.map(n => {E}.downloadName(n))",
+                                       ["../../x/report (v2).csv", "a<b>|c:d.json", "x.exe", "noext", "." + "y" * 300 + ".txt"])
+                for given, got in zip(("../../x/report (v2).csv", "a<b>|c:d.json"), names[:2]):
+                    assert got and _SAFE_NAME.match(got) and got.rsplit(".", 1)[1] == given.rsplit(".", 1)[1], (given, got)
+                assert names[0] == "report (v2).csv" and names[2] is None and names[3] is None, names
+                assert names[4] and len(names[4]) <= 120 and names[4].endswith(".txt"), names[4]
+                refused = frame.evaluate(f"""() => [
+                    {E}.download({{filename: 'x.png', url: 'data:text/plain;base64,QUJD'}}),
+                    {E}.download({{filename: 'x.exe', url: 'data:application/octet-stream;base64,QUJD'}}),
+                    {E}.download({{filename: 'big.txt', url: 'data:text/plain;base64,' + 'QUJD'.repeat(25 * 1024 * 1024 / 3 + 4)}}),
+                    {E}.download({{filename: 'x.txt', url: 'https://example.invalid/x.txt'}})]""")
+                assert refused == [False, False, False, False], refused
+                assert frame.evaluate(f"() => {E}.download({{filename: 'notes.txt', url: 'data:text/plain,a%20b'}})") is True
+                page.wait_for_function("() => window.__msgs.filter(m => m.fromViewer "
+                                       "&& m.data.type === 'os-optics.download').length === 2", timeout=10000)
+                text = page.evaluate(_MSGS_JS, "os-optics.download")[1]
+                assert (text["filename"], text["mime"], base64.b64decode(text["data"])) == ("notes.txt", "text/plain", b"a b")
+                # a Blob is judged at once (its type, its size); a blob: URL, read after the click, that is not a file
+                # the host takes calls the caller's fallback (its own download) instead of saving nothing in silence
+                blobs = frame.evaluate(f"""async () => {{
+                    const fell = [];
+                    const r = [
+                      {E}.download({{filename: 'x.png', blob: new Blob(['abc'], {{type: 'text/plain'}})}}),
+                      {E}.download({{filename: 'big.txt',
+                                     blob: new Blob([new Uint8Array(25 * 1024 * 1024 + 1)], {{type: 'text/plain'}})}}),
+                      {E}.download({{filename: 'shot.png', url: URL.createObjectURL(new Blob(['abc'], {{type: 'text/plain'}})),
+                                     fallback: () => fell.push('shot.png')}}),
+                      {E}.download({{filename: 'table.csv', blob: new Blob(['a,b\\n'], {{type: 'text/csv'}}),
+                                     fallback: () => fell.push('table.csv')}})];
+                    await new Promise(res => setTimeout(res, 800));
+                    return {{r, fell}};
+                }}""")
+                assert blobs["r"] == [False, False, True, True] and blobs["fell"] == ["shot.png"], blobs
+                page.wait_for_function("() => window.__msgs.filter(m => m.fromViewer "
+                                       "&& m.data.type === 'os-optics.download').length === 3", timeout=10000)
+                table = page.evaluate(_MSGS_JS, "os-optics.download")[2]
+                assert (table["filename"], table["mime"]) == ("table.csv", "text/csv"), table["filename"]
+                page.wait_for_timeout(500)
+                assert len(page.evaluate(_MSGS_JS, "os-optics.download")) == 3
+                assert downloads == [] and len(ctx.pages) == 1, downloads
+                assert not errors, errors
+                ctx.close()
+        finally:
+            browser.close()

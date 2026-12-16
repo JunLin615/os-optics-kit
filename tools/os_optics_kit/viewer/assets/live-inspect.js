@@ -22,7 +22,8 @@
  *
  * The frame is sandboxed like the workbench's own (scripts and same origin, no popups, no top navigation, no forms),
  * plus downloads, so the audit page's own downloads (the 3D view's Save PNG) work in it as they do in a tab of their
- * own (inside the workbench, its frame's sandbox still decides). It carries no secret (only the node id or attempt key
+ * own. Inside the workbench, whose frame has no downloads, the 3D view's Save PNG goes to this page's embed bridge
+ * instead (engine-save.js), which sends it to the host (os-optics.download). It carries no secret (only the node id or attempt key
  * in its query) and is removed on close (its event stream ends). Only same-origin /audit URLs open; anything else is
  * refused.
  *

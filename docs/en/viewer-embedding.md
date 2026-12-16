@@ -179,7 +179,7 @@ window with `postMessage`; every message has `type` and `v: 1`.
 | --- | --- | --- |
 | workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id` |
 | viewer to workbench | `os-optics.auth.proof` | `nonce`, `instance_id`, `proof` |
-| viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any, `layout` (Live page) (after the proof) |
+| viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any, `layout` and `example` (Live page) (after the proof) |
 | workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context` |
 | workbench to viewer | `os-optics.insets` | `top`, `right`, `bottom`, `left` in CSS pixels |
 | workbench to viewer | `os-optics.theme` | `theme`: `"light"` or `"dark"` |
@@ -187,6 +187,7 @@ window with `postMessage`; every message has `type` and `v: 1`.
 | workbench to viewer | `os-optics.example.show` | optional `case` (Live page, `capabilities: ["examples"]`) |
 | workbench to viewer | `os-optics.layout` | `layout`: `"workspace"` or `"presentation"` (Live page, `capabilities: ["layout"]`) |
 | viewer to workbench | `os-optics.selection` | `instance_id`, `page` and the current selection |
+| viewer to workbench | `os-optics.download` | `instance_id`, `filename`, `mime`, `data` (`capabilities: ["download"]`) |
 
 `proof` is the HMAC-SHA-256, keyed with the decoded secret, of the UTF-8 bytes of the compact JSON array
 `["os-optics.viewer-auth.v1", nonce, instance_id, viewer_origin]` (`viewer_origin` is the descriptor's `origin`),
@@ -254,19 +255,22 @@ engine's Save PNG never follows the theme. Both pages honour
 `prefers-reduced-motion` (the Live camera then starts fixed wide unless `?camera=` says otherwise). The DOM events
 `os-optics:theme` and `os-optics:locale` report each applied host value to page parts.
 
-**Bundled example.** The Live page lists `capabilities: ["examples"]` in its `ready`; the audit page omits the
-member. A workbench that sees it may send `os-optics.example.show`, with an optional `case` naming a bundled case
-(without it, the viewer's default example). The page then shows that case on its stage, read-only and labelled as an
+**Bundled example.** The Live page lists `capabilities: ["examples"]` in its `ready`; the audit page omits the member. A
+workbench that sees it may send `os-optics.example.show`, with an optional `case` naming a bundled case (without it, the
+viewer's default example). The Live page's `ready` names that default as `example`: `{"name", "title", "title_zh"}`, the
+entry of `/api/examples` named by its `default` (omitted when the Viewer has no example), so the workbench can describe
+the very example it offers instead of promising one of its own. The page reads the list for it (a short read that never
+computes an example) before it sends `ready`. The page then shows that case on its stage, read-only and labelled as an
 example in the page's language, with its traced light and its target results, in either theme. "Back to your project",
-Escape, or a selection of the project's own from the workbench (`select` with `node_id`, `case`, `attempt` or
-`auto`; the focus context alone keeps the example) returns to the project. While the example is shown, the project's
-panels step aside and its cases keep running underneath. The examples are the Kit's catalog-free cases: those whose
-`cases.json` entry has `"catalog": null` and a `project.json`. The viewer server computes one with the Engine on its
-first request, in a private temporary directory that it removes at once, and keeps only the scene and a short summary
-in memory (`/api/examples`, `/api/examples/<name>`, `/api/examples/<name>/scene`). No model is called, nothing is
-downloaded, and nothing is read from or written to the workspace. The message is accepted under the same rules as
-every application message: after the proof, and from the authenticated parent. A `case` that is not a case name, or an
-`instance_id` that names another instance, is ignored. A name that is not an example shows a notice with the way back.
+Escape, or a selection of the project's own from the workbench (`select` with `node_id`, `case`, `attempt` or `auto`;
+the focus context alone keeps the example) returns to the project. While the example is shown, the project's panels step
+aside and its cases keep running underneath. The examples are the Kit's catalog-free cases: those whose `cases.json`
+entry has `"catalog": null` and a `project.json`. The viewer server computes one with the Engine on its first request,
+in a private temporary directory that it removes at once, and keeps only the scene and a short summary in memory
+(`/api/examples`, `/api/examples/<name>`, `/api/examples/<name>/scene`). No model is called, nothing is downloaded, and
+nothing is read from or written to the workspace. The message is accepted under the same rules as every application
+message: after the proof, and from the authenticated parent. A `case` that is not a case name, or an `instance_id` that
+names another instance, is ignored. A name that is not an example shows a notice with the way back.
 
 **Layout.** The Live page also lists `"layout"` in its `capabilities`, and its `ready` names the layout in force
 (`layout`). After the proof, a workbench may send `os-optics.layout` with `layout` set to `"workspace"` (the embedded
@@ -274,6 +278,36 @@ engineering workspace, the default when framed) or `"presentation"` (the broadca
 page then sets `data-os-optics-layout` on its root element and dispatches the DOM event `os-optics:layout` with
 `{layout}` for its layout code. The choice is the host's: it is never stored. Any other value, a message before the
 proof, and the message on a page without the capability (the audit and classic pages) are ignored.
+Inside the workbench the presentation drops its own brand corner (the workbench's header names the product) and reads
+whole at the frame's size: tabs as wide as their names (a name wider than a narrow frame's strip takes a second line),
+the seats' names and agents, the result's rows and the deck's command rows wrapping instead of being cut, and the
+activity lanes naming each case whole, on further lines when one is too short, the traces under the names. In a frame
+under 640 px the seats are a narrow rail, each seat's colour and counts with its case's name wrapped under them, and the
+deck shows the commands and the activity lanes; under 400 px those two each take the deck's whole width, the deck
+scrolling from one to the other. The close-up's caption wraps. The workspace's toolbar wraps its controls to a further
+line rather than running past the frame, and its diagnostics drawer is at most two rows of instruments tall (it
+scrolls), leaving the stage at least as much.
+
+**Saving files through the workbench.** The workbench frames the viewer without `allow-downloads`, so a download the
+page starts itself would save nothing there. Every page of an embedded viewer therefore lists `"download"` in its
+`capabilities`, and after the proof it sends a download to the workbench instead of starting it: the 3D view's
+**Save PNG** on the audit page, framed directly or in the Live page's Inspect overlay (the overlay's page hands it to
+the Live page, which sends it). The message is `os-optics.download` with:
+
+- `filename`: the file's own name made safe: its last path part, every character outside `[A-Za-z0-9._ ()-]`
+  replaced by `_`, leading dots and spaces removed, at most 120 characters with the extension kept. Only the
+  extensions `.png`, `.csv`, `.json` and `.txt` are sent;
+- `mime`: the type for that extension (`image/png`, `text/csv`, `application/json`, `text/plain`). A file whose own
+  type is another (other than `application/octet-stream`) is not sent;
+- `data`: the file's bytes in standard base64, at most 25 MiB decoded.
+
+The workbench saves the file from its own page (its download or save flow); it accepts the message only from the
+authenticated frame at its exact origin, and checks the name, the type and the size again. A file the viewer does not
+send (another extension, a larger file, before the proof) is left to the page's own download, which the workbench's
+frame may refuse. A file given as a `Blob` is judged by its type and size at once; one given as a `blob:` URL can only
+be read after the click, so when it then turns out not to be such a file (or is gone), the page's own download is
+started for it then, as if it had not been sent. A standalone page (a browser tab of its own) downloads directly, as
+before.
 
 In Desktop, keep the viewer on an origin distinct from the workbench and let the iframe keep its actual origin (for
 example `sandbox="allow-scripts allow-same-origin"`), since a sandbox without `allow-same-origin` gives it the opaque
@@ -295,7 +329,8 @@ every tree row, the tree detail's attempt links, the version tree's ↗ and ◆ 
 (`/audit?node=<id>` or `/audit?stream=<case>/<n>`, from the viewer's own origin) is shown in an overlay over the Live
 page, as a same-origin `<iframe>` with `sandbox="allow-scripts allow-same-origin allow-downloads"` (the workbench
 frame's own flags plus downloads, so the audit page's 3D view can save its PNG where the surrounding frame allows
-downloads; still no popups, top navigation or forms):
+downloads; still no popups, top navigation or forms). Inside the workbench, whose frame has no downloads, the 3D view's
+**Save PNG** goes to the workbench as `os-optics.download` (see "Saving files through the workbench" above):
 
 - **The Live page is never left.** Its document is not unloaded and the workbench's frame does not reload, so it
   keeps its selection, camera, AUTO, open trees and bundled example. Its event stream and the workbench's
@@ -319,6 +354,10 @@ downloads; still no popups, top navigation or forms):
   focus context alone (branch, working directory) does not.
 - **Examples.** A bundled example shown by the workbench (`os-optics.example.show`) closes the overlay. The example's
   "Back to your project" is unchanged.
+- **At the workbench's size.** The audit page is one column in a frame 960 px wide or less: its header, badges and
+  figures wrap instead of widening the page, and the 3D view takes the overlay's height left beside the scene's own
+  header and footer (at least a 16:9 picture of its width; the page scrolls for the rest). A geometry preview's
+  notices read as sentences in the page's language; their codes stay in each notice's tooltip and `data-code`.
 
 A standalone Live page (a browser tab of its own) keeps its new-tab links; there, `A` opens the same overlay. The
 audit page opened on its own (a new tab or a direct URL) has no Back control, and its `Esc` still goes to the Live

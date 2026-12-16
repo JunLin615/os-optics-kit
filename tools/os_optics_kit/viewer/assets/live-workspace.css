@@ -5,16 +5,20 @@
    The presentation (live.css alone) is the broadcast: panels floating over a full-bleed stage, an instrument deck at
    the bottom, strands of light between them. The workspace puts the optical model and the design controls first:
      - one toolbar (the design cases' tabs, then the camera, design-tree, automatic-selection and diagnostics
-       controls): the controls go under the tabs only when both do not fit; the tabs wrap to further rows, each as
-       wide as its case's name (never cut), up to four rows (then they scroll);
+       controls): the controls go under the tabs only when both do not fit, and wrap among themselves when one row of
+       them is wider than the frame (every control stays inside it); the tabs wrap to further rows, each as wide as
+       its case's name (never cut), up to four rows (then they scroll); a tab's name keeps clear of its progress
+       underline;
      - the design cases (left) and the result (right) as docked columns beside the stage, never over it, each
        collapsible; a narrow frame (a docked chat beside it) puts the result in a strip under the stage and folds the
        cases to a rail;
      - the design tree docked as a column (a strip in a narrow frame), not a popover over the results;
      - the instrument deck (commands, activity, rate, the counts) and the strands of light on demand only: the
        Diagnostics control opens them as a drawer under the stage, its command rows and activity lanes naming the
-       cases whole (a row grows a line rather than cutting or overlapping); the stage's row keeps a few lines of type
-       (--ws-stage-min) and the drawer scrolls past one row of instruments;
+       cases whole (a row grows a line rather than cutting or overlapping). The drawer shows up to two rows of
+       instruments whole (then it scrolls); while it is open the stage's row keeps two rows of instruments' height
+       (--ws-stage-min-diag) and the drawer gives way first; a narrow frame's drawer takes the result strip's place
+       while it is open (the result comes back when it closes), so a short frame keeps a usable stage;
      - no brand corner (the workbench shows the product's name) and no link that leaves the workbench;
      - the host's insets (the parts of the frame its floating or minimized chat covers, --os-optics-inset-*) are kept
        clear: the whole grid sits inside them.
@@ -69,6 +73,10 @@
   --ws-gap: 8px;
   --ws-group-gap: 12px;
   --ws-stage-min: 8em;
+  /* one row of the drawer's instruments (five command rows and the instrument's header), and the stage's least
+     height while the drawer is open: two such rows */
+  --ws-deck-row: calc(var(--row) * 5 + 36px);
+  --ws-stage-min-diag: calc(2 * var(--ws-deck-row) + var(--ws-gap));
   --ws-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     "Helvetica Neue", Helvetica, Arial, "Noto Sans", "Noto Sans CJK SC", sans-serif;
   --ws-code: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC",
@@ -126,6 +134,8 @@
     var(--os-optics-inset-left, 0px);
   font-family: var(--ws-font);
 }
+/* the drawer open: the stage keeps two rows of instruments' height, the drawer gives way first */
+:root[data-os-optics-layout="workspace"] #live-app.ws-diag { --ws-stage-min: var(--ws-stage-min-diag); }
 :root[data-os-optics-layout="workspace"] .stage-cell { display: block; grid-area: stage; min-width: 0; min-height: 0; pointer-events: none; }
 /* the broadcast's dressing is not part of the workspace */
 :root[data-os-optics-layout="workspace"] :is(.vignette, .brand, .tag) { display: none; }
@@ -154,7 +164,9 @@
 }
 :root[data-os-optics-layout="workspace"] .tabw { flex: 0 1 auto; max-width: 100%; min-width: 0; align-items: stretch; }
 :root[data-os-optics-layout="workspace"] .tab {
-  flex: 0 1 auto; height: auto; min-height: var(--ws-row-h); min-width: 0; max-width: none; padding: 0 10px 0 9px; gap: 8px;
+  /* the name's line ends 2px above the 2px progress underline at the tab's foot (its descenders clear it); the two
+     lines (agent, name) and that room make the host's 30px row */
+  flex: 0 1 auto; height: auto; min-height: var(--ws-row-h); min-width: 0; max-width: none; padding: 0 10px 4px 9px; gap: 8px;
   border: 0; border-radius: var(--ws-radius-sm) 0 0 var(--ws-radius-sm);
   box-shadow: inset 0 0 0 var(--ws-rule) var(--ws-border);
   background: transparent; color: var(--ws-label-2); font: 500 12px/1.25 var(--ws-font); letter-spacing: 0;
@@ -163,14 +175,14 @@
 :root[data-os-optics-layout="workspace"] .tab.on { background: var(--ws-active); color: var(--ws-label); }
 :root[data-os-optics-layout="workspace"] .tab::before { left: 8px; right: 8px; top: auto; bottom: 0; height: 2px; }
 :root[data-os-optics-layout="workspace"] .tab.on::before { box-shadow: none; }
-:root[data-os-optics-layout="workspace"] .tab .txt { gap: 1px; }
+:root[data-os-optics-layout="workspace"] .tab .txt { gap: 0; }
 :root[data-os-optics-layout="workspace"] .tab .label {
   line-height: 14px; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
 }
 :root[data-os-optics-layout="workspace"] .tab .sub { flex-wrap: wrap; white-space: normal; gap: 0 6px; }
 :root[data-os-optics-layout="workspace"] .tab .sub,
 :root[data-os-optics-layout="workspace"] .tab .who,
-:root[data-os-optics-layout="workspace"] .tab .act { font-size: 11px; line-height: 13px; letter-spacing: 0; }
+:root[data-os-optics-layout="workspace"] .tab .act { font-size: 11px; line-height: 12px; letter-spacing: 0; }
 :root[data-os-optics-layout="workspace"] .tab .who { max-width: none; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 :root[data-os-optics-layout="workspace"] .tab .act { overflow-wrap: anywhere; }
 :root[data-os-optics-layout="workspace"] .tab .st { font: 600 11px/1 var(--ws-code); }
@@ -186,7 +198,8 @@
   border: 0; border-radius: var(--ws-radius-sm); box-shadow: inset 0 0 0 var(--ws-rule) var(--ws-border); color: var(--ws-label);
 }
 :root[data-os-optics-layout="workspace"] .top-end {
-  position: static; height: auto; margin-left: auto; padding: 0; gap: var(--ws-gap); flex: 0 0 auto;
+  position: static; height: auto; margin-left: auto; padding: 0; gap: 6px var(--ws-gap); flex: 0 1 auto;
+  min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end;
   border: 0; border-radius: 0; background: none; box-shadow: none;
 }
 /* the host's compact control (its Button .sm): 28px, 0 10px, radius 8px, an inset 0.5px rule, primary text */
@@ -355,12 +368,13 @@
   grid-area: deck; position: relative; inset: auto; left: auto; right: auto; bottom: auto; transform: none;
   height: auto; display: none; pointer-events: auto; z-index: 1;
   /* as many instruments per row as fit at their content's width (the commands and the activity lanes, which carry
-     the cases' names whole, two tracks each); each row as tall as five command rows */
+     the cases' names whole, two tracks each); each row as tall as five command rows. As tall as its rows: the grid's
+     stage row keeps its least height first, and the drawer scrolls in what is left */
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr));
-  grid-auto-rows: calc(var(--row) * 5 + 36px);
+  grid-auto-rows: var(--ws-deck-row);
   grid-auto-flow: row dense;
-  /* one row of instruments and a glimpse of the next (it scrolls): the stage keeps its share of a short frame */
-  max-height: calc(var(--row) * 8 + 36px + 2 * var(--ws-gap)); overflow-y: auto; scrollbar-width: thin;
+  /* two rows of instruments at most (the stage keeps as much at least), then it scrolls */
+  max-height: calc(2 * var(--ws-deck-row) + 3 * var(--ws-gap)); min-height: 0; overflow-y: auto; scrollbar-width: thin;
   gap: var(--ws-gap); padding: var(--ws-gap); background: var(--ws-base); border-top: var(--ws-rule) solid var(--ws-border);
 }
 :root[data-os-optics-layout="workspace"] #live-app.ws-diag .status { display: grid; }
@@ -381,7 +395,9 @@
 }
 :root[data-os-optics-layout="workspace"] .lr .lv { font: 600 10px/16px var(--ws-code); letter-spacing: 0.04em; flex: 0 0 auto; }
 :root[data-os-optics-layout="workspace"] .lr :is(.ls, .lx, .lp) {
-  max-width: none; min-width: 0; flex: 0 1 auto; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+  /* at least as wide as its longest word (a short "5/5 met" moves to the row's next line rather than breaking in a
+     word); a word wider than the row breaks */
+  max-width: 100%; min-width: auto; flex: 0 1 auto; overflow: visible; text-overflow: clip; overflow-wrap: break-word;
 }
 :root[data-os-optics-layout="workspace"] .lr .ls { font: 600 11px/16px var(--ws-code); }
 :root[data-os-optics-layout="workspace"] .lr :is(.lt, .la) { display: inline; font: 500 10px/16px var(--ws-code); }
@@ -433,6 +449,8 @@
       "deck  deck";
   }
   :root[data-os-optics-layout="workspace"] .dock-seats { max-width: 14em; min-width: 9em; }
+  /* the drawer open: it takes the result strip's place (the strip comes back when it closes) */
+  :root[data-os-optics-layout="workspace"] #live-app.ws-diag .dock-results { display: none; }
   :root[data-os-optics-layout="workspace"] .dock-results { width: auto; border-left: 0; border-top: var(--ws-rule) solid var(--ws-border); }
   :root[data-os-optics-layout="workspace"] .dtree {
     width: auto; max-width: none; max-height: calc(var(--row) * 8 + 64px);
@@ -458,5 +476,7 @@
 /* a drawer of one track: each instrument on its own row */
 @media (max-width: 400px) {
   :root[data-os-optics-layout="workspace"] :is(.dp-log, .dp-act) { grid-column: auto; }
+  /* the activity lanes two rows tall: a case's name takes a second line in a lane this narrow (live-panels.js) */
+  :root[data-os-optics-layout="workspace"] .dp-act { grid-row: span 2; }
 }
 /* reduced motion: the workspace has no motion of its own beyond the page's (live.css handles the rest) */

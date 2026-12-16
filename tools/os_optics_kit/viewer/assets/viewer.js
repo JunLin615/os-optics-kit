@@ -251,7 +251,8 @@
         EVALUATE_NOT_AUTORERUN: "The Project file changed after the initial --evaluate run. The viewer does not auto-rerun simulations on file edits.",
         RAY_DATA_SUMMARY_ONLY: "Summary ray data (--ray-data summary): drawable branches and power ledger are shown; the optional per-ray plane-crossing table is absent.",
         SCHEMATIC_GEOMETRY_USED: "Schematic placeholder geometry is used for parts without resolved catalog or nominal dimensions ({parts}).",
-        CONFIGURATION_NOT_IN_RUN: "Selected configuration is not recorded in the attached run; showing its uncomputed Project geometry preview only."
+        CONFIGURATION_NOT_IN_RUN: "Selected configuration is not recorded in the attached run; showing its uncomputed Project geometry preview only.",
+        TREE_GEOMETRY_PREVIEW: "Project geometry preview of design-tree node {node}: no matching run or archived evidence, so this is not a computed result."
       }
     },
     zh: {
@@ -428,7 +429,8 @@
         EVALUATE_NOT_AUTORERUN: "工程文件在初始 --evaluate 后已修改；为避免频繁重算，查看器不会在文件保存时自动重新运行仿真。",
         RAY_DATA_SUMMARY_ONLY: "当前运行保存为摘要光线模式（--ray-data summary）：3D 光线分支与功率账本完整可用，可选的逐光线平面交叉明细表未记录。",
         SCHEMATIC_GEOMETRY_USED: "部分未计算元件缺少目录或标称尺寸（{parts}），已按示意占位几何绘制并明确标注。",
-        CONFIGURATION_NOT_IN_RUN: "所选构型未包含在关联的运行目录中，当前仅展示该构型的未计算工程几何预览。"
+        CONFIGURATION_NOT_IN_RUN: "所选构型未包含在关联的运行目录中，当前仅展示该构型的未计算工程几何预览。",
+        TREE_GEOMETRY_PREVIEW: "设计树节点 {node} 的工程几何预览：没有匹配的运行结果或归档证据，因此这不是计算结果。"
       }
     }
   };
@@ -841,12 +843,20 @@
           reasons = ((snap.execution && snap.execution.budgets && snap.execution.budgets.exhausted) || []).join(", ") || "budget";
         }
         var parts = ((snap.scene && snap.scene.schematic_part_ids) || []).join(", ") || "—";
-        displayMsg = localized.replace("{reasons}", reasons).replace("{parts}", parts);
+        var node = (new URLSearchParams(window.location.search).get("node") || "").slice(0, 12) || "—";
+        displayMsg = localized.replace("{reasons}", reasons).replace("{parts}", parts).replace("{node}", node);
       }
       main.appendChild(h("span", "", displayMsg));
       row.appendChild(main);
       if (n.code) {
-        row.appendChild(h("span", "banner-code", n.code));
+        // a notice this page words in its language shows those words; its code stays on the row (its tooltip and
+        // data-code) for a report. One it does not know shows the server's words with the code beside them.
+        row.setAttribute("data-code", n.code);
+        if (localized) {
+          row.title = n.code;
+        } else {
+          row.appendChild(h("span", "banner-code", n.code));
+        }
       }
       box.appendChild(row);
     });
@@ -1712,6 +1722,7 @@
       stagingSnapshot = null;
       abandonedFrames = 0;
       commitSnapshotPanel(snap);
+      fitScene(false);
 
       if (queuedSnapshot !== null && queuedSnapshot.snapshot_id !== displayedSnapshotId) {
         pumpQueuedSnapshot();
@@ -2071,6 +2082,95 @@
         }
       }
     });
+  }
+
+  // The scene's height when the page is one column (a narrow window, or the Live page's Inspect overlay beside the
+  // workbench's chat; viewer.css): the 3D view's frame fills what the window leaves beside the scene's own header and
+  // footer (the top bar scrolls away above it, the inspector's cards follow below it), and is never so short that the
+  // engine's 3D canvas inside it gets less than a 16:9 picture of its width (the engine's own controls above the canvas
+  // wrap to more rows in a narrow frame). The canvas is measured in the engine's page (same origin) and the frame grown
+  // or shrunk by what it lacks or has to spare, a few frames in a row until it holds; a two-column page keeps its
+  // columns at the window's height. Every size is measured: never a share of the viewport.
+  var sceneWrap = document.querySelector(".viewport-frame-wrap");
+  var scenePane = sceneWrap ? sceneWrap.parentElement : null;
+  var oneColumn = window.matchMedia ? window.matchMedia("(max-width: 960px)") : null;
+  var SCENE_ASPECT = 9 / 16;
+  var sceneFitRaf = 0;
+  var sceneFitRounds = 0;
+  function sceneCanvas() {
+    try {
+      var doc = getActiveFrame().contentDocument;
+      var canvas = doc && doc.querySelector("canvas");
+      var box = canvas ? canvas.getBoundingClientRect() : null;
+      return box && box.width > 0 ? box : null;
+    } catch (_e) {
+      return null;
+    }
+  }
+  function fitSceneNow() {
+    sceneFitRaf = 0;
+    if (!sceneWrap || !scenePane) {
+      return;
+    }
+    if (!oneColumn || !oneColumn.matches) {
+      if (sceneWrap.style.height) {
+        sceneWrap.style.removeProperty("height");
+      }
+      return;
+    }
+    var current = sceneWrap.getBoundingClientRect().height;
+    var chrome = scenePane.getBoundingClientRect().height - current;
+    var target = Math.max(window.innerHeight - chrome, 0);
+    var canvas = sceneCanvas();
+    if (canvas) {
+      var need = canvas.width * SCENE_ASPECT;
+      if (canvas.height < need - 1) {
+        target = Math.max(target, current + (need - canvas.height));
+      } else if (current > target) {
+        target = Math.max(target, current - (canvas.height - need));
+      } else {
+        target = Math.max(target, current);
+      }
+    }
+    target = Math.round(target);
+    if (Math.abs(target - current) > 1) {
+      sceneWrap.style.height = target + "px";
+      // the engine's page lays its canvas out again: measured once more on a later frame (a few rounds at most)
+      if (sceneFitRounds++ < 8) {
+        fitScene(true);
+      }
+    } else {
+      sceneFitRounds = 0;
+    }
+  }
+  function fitScene(again) {
+    if (!again) {
+      sceneFitRounds = 0;
+    }
+    if (!sceneFitRaf) {
+      sceneFitRaf = window.requestAnimationFrame(fitSceneNow);
+    }
+  }
+  if (sceneWrap) {
+    window.addEventListener("resize", function () { fitScene(false); });
+    if (oneColumn && oneColumn.addEventListener) {
+      oneColumn.addEventListener("change", function () { fitScene(false); });
+    }
+    ["engine-frame-a", "engine-frame-b"].forEach(function (id) {
+      var frame = document.getElementById(id);
+      if (frame) {
+        frame.addEventListener("load", function () { fitScene(false); });
+      }
+    });
+    if (window.ResizeObserver && scenePane) {
+      var sceneObserver = new ResizeObserver(function () { fitScene(false); });
+      Array.prototype.forEach.call(scenePane.children, function (child) {
+        if (child !== sceneWrap) {
+          sceneObserver.observe(child);
+        }
+      });
+    }
+    fitScene(false);
   }
 
   applyStaticLabels();

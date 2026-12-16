@@ -44,10 +44,11 @@ ASSET_MEDIA_TYPES = {
     ".svg": "image/svg+xml",
 }
 KIT_ASSETS = (
-    "index.html", "viewer.css", "viewer.js", "engine-boot.js", "engine-theme.js", "engine-theme.css", "prefs.js",
+    "index.html", "viewer.css", "viewer.js", "engine-boot.js", "engine-save.js", "engine-theme.js", "engine-theme.css",
+    "prefs.js",
     "live.html", "live.css", "live.js", "live-scene.js", "live-director.js", "live-panels.js", "live-flows.js",
     "live-scene-worker.js", "live-tree.js", "live-i18n.js", "live-theme.js", "live-settings.js", "live-example.css",
-    "live-workspace.css", "live-inspect.js", "live-inspect.css",
+    "live-workspace.css", "live-embedded.css", "live-inspect.js", "live-inspect.css",
     embedding.BRIDGE_ASSET,
 )
 #: SSE queue of a live-mode connection: state events and live messages share it, the oldest dropped when full.
@@ -100,6 +101,8 @@ def _engine_index_html() -> bytes:
 
     ``/assets/engine-boot.js`` loads first and records a script or style that failed to load (or an error raised while
     the engine started), so the host page can tell a failed start from a slow scene and never waits on it forever.
+    ``/assets/engine-save.js`` hands the page's downloads (its Save PNG) to the host when the Viewer is embedded (the
+    workbench's frame has no downloads; embed-bridge.js sends them as ``os-optics.download``).
     ``/assets/engine-theme.js`` follows it, before any stylesheet: it puts the classic page's resolved theme on the
     frame's ``<html>`` (``data-os-optics-theme``) before the first paint. ``/assets/engine-theme.css`` comes after the
     engine's stylesheet and themes the engine's panels for an engine that does not theme itself. Both are served files:
@@ -109,6 +112,7 @@ def _engine_index_html() -> bytes:
     html = html.replace(
         "<!--STYLE-->",
         '<script src="/assets/engine-boot.js"></script>\n'
+        '<script src="/assets/engine-save.js"></script>\n'
         '<script src="/assets/engine-theme.js"></script>\n'
         f'<link rel="stylesheet" href="{ENGINE_ASSET_PREFIX}viewer.css">\n'
         '<link rel="stylesheet" href="/assets/engine-theme.css">',

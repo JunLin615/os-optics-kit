@@ -213,8 +213,24 @@ class EngineRequirementTests(unittest.TestCase):
         self.assertIsNone(_engine.dependency_error(ValueError("x")))
 
 
+#: a reference to the case collection by its former name: a path segment "examples/" or a top-level "examples." module
+#: or file. Not the Viewer's HTTP route "/api/examples/..." (viewer/examples.py serves bundled cases there, located
+#: through the cases module), nor this package's own module "examples.py" or an alias such as "bundled_examples."
+_EXAMPLES_REFERENCE = re.compile(r"(?<!\w)(?<!/api/)examples/|(?<![\w.])examples\.(?!py\b)")
+
+
 class NoCasePathsTests(unittest.TestCase):
     """Tools never import from or locate files in the case collection."""
+
+    def test_the_examples_pattern_finds_case_paths_and_leaves_the_viewer_route(self):
+        for text in ('Path("examples/lens/project.json")', "ROOT/examples/x", "from examples.lens import run",
+                     "import examples.zoom", 'open("examples.json")', "../examples/zoom"):
+            with self.subTest(text=text):
+                self.assertRegex(text, _EXAMPLES_REFERENCE)
+        for text in ("``/api/examples/<name>/scene``", "bundled_examples.EXAMPLES_ROUTE", "the module (examples.py)",
+                     "viewer.examples.ExampleLibrary", 'EXAMPLES_ROUTE = "/api/examples"'):
+            with self.subTest(text=text):
+                self.assertNotRegex(text, _EXAMPLES_REFERENCE)
 
     def test_tool_sources_do_not_reference_cases(self):
         package = ROOT / "tools" / "os_optics_kit"
@@ -228,7 +244,7 @@ class NoCasePathsTests(unittest.TestCase):
             scanned.append(relative.as_posix())
             text = path.read_text(encoding="utf-8")
             with self.subTest(module=relative.as_posix()):
-                self.assertNotRegex(text, r"examples[/.]")
+                self.assertNotRegex(text, _EXAMPLES_REFERENCE)
                 self.assertNotRegex(text, r"cases/|cases_dir|\"cases\"\s*/")
         self.assertIn("study/execute.py", scanned)
 

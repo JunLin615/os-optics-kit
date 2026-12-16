@@ -953,3 +953,180 @@ def test_dark_stage_shows_the_optical_table(tmp_path):
                     assert plate - backdrop >= _PLATE_STEP, (where, m, backdrop)
         finally:
             browser.close()
+
+
+# ------------------------------------------------------------------------------------------------ at the workbench's panes
+#: the Viewer's frame as measured in the OS Optics desktop app (window; frame width beside the chat; the stand-in
+#: workbench's 50 px header makes the frame's height): 554 x 742 at a 1280 x 792 window, 674 x 810 at 1400 x 860,
+#: 298 x 617 at 1024 x 700 (the app's header wraps there), 1194 x 1030 at 1920 x 1080
+_PANES = (
+    ("pane-1280x792", 1280, 792, 554, 1),
+    ("pane-1400x860", 1400, 860, 674, 1),
+    ("pane-1024x700", 1024, 667, 298, 1),
+    ("pane-1920x1080", 1920, 1080, 1194, 1),
+)
+#: the toolbar's controls, the tabs' text against their underline, the drawer's instruments, the stage's cell
+_PANE_JS = """() => {
+  const q = s => document.querySelector(s);
+  const shown = e => { for (let n = e; n && n.nodeType === 1; n = n.parentElement) { const c = getComputedStyle(n);
+    if (c.display === 'none' || c.visibility === 'hidden') return false; } const b = e.getBoundingClientRect();
+    return b.width > 0 && b.height > 0; };
+  const box = e => { const b = e.getBoundingClientRect(); return {x0: b.left, y0: b.top, x1: b.right, y1: b.bottom}; };
+  const controls = [...document.querySelectorAll('.top-end > *')].filter(shown).map(e => ({id: e.id || e.className, ...box(e)}));
+  const tabs = [...document.querySelectorAll('.tab')].filter(shown).map(t => {
+    const line = getComputedStyle(t, '::before'), b = t.getBoundingClientRect();
+    const text = [...t.querySelectorAll('.label, .sub, .who, .act')].filter(shown).map(e => e.getBoundingClientRect().bottom);
+    return {label: (t.querySelector('.label') || t).textContent.trim().slice(0, 30), textBottom: Math.max(...text),
+            lineTop: b.bottom - parseFloat(line.bottom) - parseFloat(line.height), lineShown: line.display !== 'none'};
+  });
+  const drawer = shown(q('#status')) ? box(q('#status')) : null;
+  const instruments = drawer ? [...document.querySelectorAll('#status .dp')].filter(shown).map(d => {
+    const b = d.getBoundingClientRect();
+    return {cls: d.className, h: b.height, visible: Math.max(0, Math.min(b.bottom, drawer.y1) - Math.max(b.top, drawer.y0))};
+  }) : [];
+  // a command row's word drawn across two lines (broken inside the word)
+  const split = [];
+  document.querySelectorAll('.lr > span').forEach(e => {
+    if (!shown(e)) return;
+    const t = e.firstChild; if (!t || t.nodeType !== 3) return;
+    for (const m of t.data.matchAll(/\\S+/g)) {
+      const r = document.createRange(); r.setStart(t, m.index); r.setEnd(t, m.index + m[0].length);
+      const tops = new Set([...r.getClientRects()].filter(x => x.width > 0).map(x => Math.round(x.top)));
+      if (tops.size > 1) split.push(m[0]);
+    }
+  });
+  return {W: innerWidth, H: innerHeight, controls, tabs, drawer, instruments, stage: box(q('#stage-cell')), split};
+}"""
+#: the presentation's labels in the workbench: cut by their own box or not, the brand corner, the case on air's tab
+_PRES_JS = """() => {
+  const q = s => document.querySelector(s);
+  const shown = e => { for (let n = e; n && n.nodeType === 1; n = n.parentElement) { const c = getComputedStyle(n);
+    if (c.display === 'none' || c.visibility === 'hidden' || +c.opacity === 0) return false; }
+    const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+  const own = e => { const c = getComputedStyle(e);
+    return (c.overflowX !== 'visible' || c.textOverflow === 'ellipsis') && e.scrollWidth > e.clientWidth + 1; };
+  const labels = [];
+  document.querySelectorAll('.tab .label, .tab .who, .seat-name, .seat-who, .f-label, .f-proj, .f-seat, '
+                            + '.rrow .rp, .rrow .rl, .run .rl, .lr > span').forEach(e => {
+    if (!shown(e) || !e.textContent.trim()) return;
+    labels.push({sel: e.className, text: e.textContent.trim().slice(0, 50), cut: own(e)});
+  });
+  const on = [...document.querySelectorAll('.tab')].find(t => t.classList.contains('on'));
+  const strip = q('.tabs');
+  const ob = on && on.getBoundingClientRect(), sb = strip && strip.getBoundingClientRect();
+  // a command row's word drawn across two lines (broken inside the word)
+  const split = [];
+  document.querySelectorAll('.lr > span').forEach(e => {
+    if (!shown(e)) return;
+    const t = e.firstChild; if (!t || t.nodeType !== 3) return;
+    for (const m of t.data.matchAll(/\\S+/g)) {
+      const r = document.createRange(); r.setStart(t, m.index); r.setEnd(t, m.index + m[0].length);
+      const tops = new Set([...r.getClientRects()].filter(x => x.width > 0).map(x => Math.round(x.top)));
+      if (tops.size > 1) split.push(m[0]);
+    }
+  });
+  // a seat's case name: a word that fits the seat's line drawn across two lines
+  const seatSplit = [], g = document.createElement('canvas').getContext('2d');
+  document.querySelectorAll('.seat-name').forEach(e => {
+    if (!shown(e)) return;
+    const t = e.firstChild; if (!t || t.nodeType !== 3) return;
+    const c = getComputedStyle(e); g.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
+    for (const m of t.data.matchAll(/\\S+/g)) {
+      const r = document.createRange(); r.setStart(t, m.index); r.setEnd(t, m.index + m[0].length);
+      const tops = new Set([...r.getClientRects()].filter(x => x.width > 0).map(x => Math.round(x.top)));
+      if (tops.size > 1 && g.measureText(m[0]).width <= e.clientWidth) seatSplit.push(m[0]);
+    }
+  });
+  const seats = document.querySelectorAll('.seat').length;
+  return {brand: !!(q('#brand') && shown(q('#brand'))), labels, W: innerWidth, split, seatSplit, seats,
+          onTab: ob ? {x0: ob.left, x1: ob.right, s0: sb.left, s1: sb.right} : null,
+          traceNames: window.__live.panels.traceNames ? window.__live.panels.traceNames.slice() : []};
+}"""
+
+
+def test_workspace_and_presentation_read_at_the_workbench_panes(tmp_path):
+    """At the frame sizes the OS Optics workbench gives the Viewer (554 x 742, 674 x 810, 298 x 617, 1194 x 1030), in
+    Light English and Dark Chinese, with the long-named lens on air:
+      - the workspace's regions apart and inside the frame, no key label cut (the stage the largest region where the
+        frame is 400 px or wider; in the 298 px frame the stacked tabs may take more);
+      - the workspace's toolbar keeps every control (its camera controls, AUTO, LIVE) inside the frame (it wraps to a
+        further line rather than running off the frame), and no tab's text reaches its underline;
+      - the diagnostics drawer open leaves the stage at least as tall as two of the drawer's instruments and shows at
+        least one instrument whole (the drawer scrolls the rest); its command rows and activity lanes read whole, no word of a command row broken across two lines;
+      - the presentation (the host's layout control) shows no brand corner of its own (the workbench's header names
+        the product), no tab, seat, result, row or command label cut by its own box, the case on air's tab whole in
+        its strip, no word of a command row broken across two lines, every seat naming its case (in the narrow rail
+        too: no word that fits the rail broken across lines), the activity lanes' names whole and never drawn into
+        their rate (in the 298 px frame the instruments take the deck's width in turn).
+    Full-window screenshots of each."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    ws, channel = _cases_channel(tmp_path)
+    with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale in (("light", "en"), ("dark", "zh-CN")):
+                s = _Session(browser, port, server, instance_id, size=_PANES[0], theme=theme, locale=locale, shots=shots)
+                for size in _PANES:
+                    where = f"{size[0]} {theme} {locale}"
+                    s.resize(size)
+                    s.settle("lens")
+                    st, pane = s.state(), s.frame.evaluate(_PANE_JS)
+                    # under 400 px the tabs stack (each case's name whole) and may outgrow the stage: the stage then
+                    # keeps the drawer's floor below rather than being the largest region
+                    _assert_workspace(st, where, stage_largest=size[3] >= 400)
+                    for c in pane["controls"]:
+                        assert c["x0"] >= -1 and c["x1"] <= pane["W"] + 1 and c["y1"] <= st["regions"]["top"]["y1"] + 1, (
+                            where, c, pane["W"])
+                    assert pane["tabs"], where
+                    for t in pane["tabs"]:
+                        assert t["lineShown"] and t["textBottom"] <= t["lineTop"] + 0.5, (where, t)
+                    s.shot(f"{size[0]}-{locale}-{theme}")
+                    # the diagnostics drawer
+                    s.frame.click("#diagbtn")
+                    s.settle(None)
+                    st, pane = s.state(), s.frame.evaluate(_PANE_JS)
+                    _assert_workspace(st, where + " diagnostics", stage_largest=False)
+                    inst = pane["instruments"]
+                    assert inst and pane["drawer"], (where, pane)
+                    unit = min(i["h"] for i in inst)
+                    stage_h = pane["stage"]["y1"] - pane["stage"]["y0"]
+                    assert stage_h >= 2 * unit - 1, (where, "stage", stage_h, "instrument", unit)
+                    assert any(i["visible"] >= i["h"] - 1 for i in inst), (where, inst)
+                    for c in pane["controls"]:
+                        assert c["x0"] >= -1 and c["x1"] <= pane["W"] + 1, (where, "diagnostics", c)
+                    assert not pane["split"], (where, "words broken across lines", pane["split"])
+                    s.shot(f"{size[0]}-diagnostics-{locale}-{theme}")
+                    s.frame.click("#diagbtn")
+                    # the presentation, as the host's layout control switches it
+                    s.send({"type": "os-optics.layout", "layout": "presentation"})
+                    s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'",
+                                              timeout=5000)
+                    s.settle("lens")
+                    s.page.wait_for_timeout(600)
+                    pr = s.frame.evaluate(_PRES_JS)
+                    assert not pr["brand"], (where, "brand corner shown")
+                    cut = [lab for lab in pr["labels"] if lab["cut"]]
+                    assert not cut, (where, cut)
+                    assert pr["labels"], where
+                    o = pr["onTab"]
+                    assert o and o["x0"] >= o["s0"] - 1 and o["x1"] <= o["s1"] + 1, (where, o)
+                    assert not pr["split"], (where, "words broken across lines", pr["split"])
+                    # every seat names its case (the rail of a narrow frame too), its words whole where they fit
+                    seat_names = [lab for lab in pr["labels"] if "seat-name" in lab["sel"]]
+                    assert pr["seats"] and len(seat_names) == pr["seats"], (where, pr["seats"], seat_names)
+                    assert not pr["seatSplit"], (where, "seat words broken across lines", pr["seatSplit"])
+                    # the activity lanes' names whole, never run into their rate
+                    assert pr["traceNames"] and all(n["within"] and n["whole"] for n in pr["traceNames"]), (
+                        where, pr["traceNames"])
+                    s.shot(f"{size[0]}-presentation-{locale}-{theme}")
+                    s.send({"type": "os-optics.layout", "layout": "workspace"})
+                    s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'workspace'",
+                                              timeout=5000)
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()

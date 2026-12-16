@@ -37,6 +37,20 @@ that are not in a release yet come first, under "Unreleased".
   given explicitly, for launchers that pass it. Guide: `docs/en/viewer-embedding.md`.
 - Embedded, the Live page shows no links to other sites (the GitHub and website links of its brand corner): the
   workbench frame cannot open them.
+- Embedded, the Live page reads at the sizes the OS Optics workbench gives it (measured in the desktop app: 554 x 742
+  beside the chat at a 1280 x 792 window, 298 x 617 at 1024 x 700): the workspace's toolbar wraps its controls
+  (AUTO, LIVE) to a further line instead of running past the frame; the tabs' text clears their underline; the
+  Diagnostics drawer is at most two rows of instruments (it scrolls) and, in a narrow frame, takes the result strip's
+  place, so the stage keeps at least as much height (at 298 x 617: 260 px, was 104). The presentation inside the
+  workbench shows no brand corner of its own and reads whole: tab, seat, result and command labels wrap instead of
+  being cut, the activity lanes name each case whole (on further lines, the traces under the names), a command
+  row's word is never broken across lines, the close-up's caption wraps, under 640 px the seats are a rail with each
+  case's name wrapped under its colour and counts and the deck shows the commands and the activity lanes, and under
+  400 px those two each take the deck's width (the deck scrolls). Inspect's audit page is one column at 960 px or less: its header and
+  figures wrap (no horizontal scroll at 298 px, was 408 px wide) and its 3D view takes the overlay's height (at
+  least a 16:9 picture; 554 x 311 at 554 px, was a 38-69 px strip). A geometry preview's notices
+  (`GEOMETRY_PREVIEW_ONLY`, `TREE_GEOMETRY_PREVIEW`) read as sentences in English and Chinese, the code kept in the
+  tooltip. Guide: `docs/en/viewer-embedding.md`.
 
 ### Added
 
@@ -68,6 +82,14 @@ that are not in a release yet come first, under "Unreleased".
   results, in Light and Dark, until "Back to your project", Escape or a selection of the project's own returns to the
   project. The Viewer server computes the example in a private temporary directory it removes at once
   (`/api/examples`); nothing is read from or written to the workspace. Guide: `docs/en/viewer-embedding.md`.
+- Embedded, a download the Viewer starts (the 3D view's Save PNG, on the audit page or in the Live page's Inspect
+  overlay) goes to the workbench, whose frame has no downloads: every embedded page lists `"download"` in its
+  `capabilities`, and after the proof sends `os-optics.download {v: 1, instance_id, filename, mime, data}`, the file
+  name made safe (`[A-Za-z0-9._ ()-]`, at most 120 characters, `.png`, `.csv`, `.json` or `.txt`), its type and its
+  bytes in base64 (at most 25 MiB). A `blob:` file found, once read, not to be one the workbench takes falls back to
+  the page's own download. Standalone pages download directly as before. Guide: `docs/en/viewer-embedding.md`.
+- The Live page's `ready` names the example `os-optics.example.show` without a `case` opens:
+  `example: {name, title, title_zh}` (the `default` of `/api/examples`), so the workbench describes that example.
 
 ## 0.8.0
 

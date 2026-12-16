@@ -233,6 +233,7 @@
     head.appendChild(el('i', 'seat-dot'));
     var name = el('span', 'seat-name', seat.name);
     name.title = seat.name;
+    head.title = seat.name;   // where the name itself is not shown (the presentation's narrow rail in the workbench)
     head.appendChild(name);
     var who = el('span', 'seat-who');
     head.appendChild(who);
@@ -326,7 +327,7 @@
     var nTxt = running ? String(running) : '';
     if (S.n.textContent !== nTxt) S.n.textContent = nTxt;
     S.root.classList.toggle('busy', running > 0);
-    if (S.name.textContent !== S.seat.name) { S.name.textContent = S.seat.name; S.name.title = S.seat.name; }
+    if (S.name.textContent !== S.seat.name) { S.name.textContent = S.seat.name; S.name.title = S.head.title = S.seat.name; }
     // the agents at work on the case (else its latest), newest first; all of them in the tooltip
     var C = this.ctx.live.cases[S.seat.key], agents = [];
     runs.forEach(function (a) { if (a.agent !== null && self.ctx.isRunning(a) && agents.indexOf(String(a.agent)) < 0) agents.push(String(a.agent)); });
@@ -736,15 +737,46 @@
     var seats = this.ctx.seats();
     var now = Math.floor(t), frac = t - now;
     var n = TRACE_S, self = this;
-    // the workspace layout (live-workspace.css) names each lane whole on a line of its own across the lane, its rate
-    // at that line's end; the presentation keeps a gutter with the name's first letters and the rate under them
-    var whole = document.documentElement.getAttribute('data-os-optics-layout') === 'workspace';
+    // the workspace layout (live-workspace.css) and the presentation inside the workbench (live-embedded.css) name
+    // each lane whole across the lane (a second line when one is too short), its rate at the first line's end; the
+    // presentation of a page of its own keeps a gutter with the name's first letters and the rate under them
+    var root = document.documentElement;
+    var whole = root.getAttribute('data-os-optics-layout') === 'workspace' || root.getAttribute('data-os-optics-embedded') === '1';
     var gut = whole ? 7 : w < 260 ? 38 : 54;       // the lane's name and its rate now
     var x0 = gut, cw = w - gut - 6, dx = cw / n;
     var L = Math.max(seats.length, 1), gapY = L > 4 ? 3 : 5, lh = (h - gapY * (L - 1)) / L;
     var nameFont = whole ? (getComputedStyle(document.documentElement).getPropertyValue('--ws-font').trim() || 'sans-serif') : '';
-    var nameH = whole ? 14 : 0;                    // the name's line at the lane's top (the workspace)
+    var nameH = whole ? 14 : 0;                    // the name's line(s) at the lane's top (named whole)
     this.traceNames = [];
+    // a lane's name in lines: the first at most `room` px (beside the rate), the further ones `rest` px (the lane's
+    // width); words kept whole where they fit, at most `most` lines (as many as the lane holds above a trace): {lines,
+    // whole}
+    function nameLines(name, room, rest, most) {
+      if (g.measureText(name).width <= room) return { lines: [name], whole: true };
+      var width = function (i) { return i ? rest : room; };
+      var words = String(name).split(/(\s+)/), lines = [], line = '';
+      for (var wi = 0; wi < words.length; wi++) {
+        var next = line + words[wi];
+        if (!line || g.measureText(next).width <= width(lines.length)) { line = next; continue; }
+        lines.push(line.replace(/\s+$/, ''));
+        line = words[wi].replace(/^\s+/, '');
+      }
+      if (line) lines.push(line);
+      // a word wider than its line is broken where it reaches the line's end (never drawn over the rate)
+      for (var li2 = 0; li2 < lines.length; li2++) {
+        var l2 = lines[li2], cut = l2.length;
+        while (cut > 1 && g.measureText(l2.slice(0, cut)).width > width(li2)) cut--;
+        if (cut < l2.length) lines.splice(li2, 1, l2.slice(0, cut), l2.slice(cut).replace(/^\s+/, ''));
+      }
+      var fits = lines.length <= most && lines.every(function (l, i) { return g.measureText(l).width <= width(i); });
+      if (fits) return { lines: lines, whole: true };
+      lines = lines.slice(0, most);
+      var last = lines.slice(most - 1).join(' ');
+      while (last.length > 1 && g.measureText(last + '…').width > width(most - 1)) last = last.slice(0, -1);
+      lines[lines.length - 1] = last + '…';
+      return { lines: lines, whole: false };
+    }
+    var nameHs = [];                               // each lane's name lines' height (the ticks start under them)
     var series = seats.map(function (seat) {
       var v = new Array(n + 2);
       for (var i = 0; i <= n + 1; i++) { var b = self.bins[now - n + i]; v[i] = b ? (b[seat.key] || 0) : 0; }
@@ -783,13 +815,15 @@
         g.textAlign = 'left';
         g.font = '600 11px ' + nameFont;
         g.fillStyle = rgba(seatTextRGB(rgbOf(sr.seat.color)), 0.95);
-        var room = w - 6 - rw - 8 - 7, nm2 = sr.seat.name, fits = g.measureText(nm2).width <= room;
-        if (!fits) {
-          while (nm2.length > 1 && g.measureText(nm2 + '…').width > room) nm2 = nm2.slice(0, -1);
-          nm2 += '…';
-        }
-        g.fillText(nm2, 7, y0 + 1);
-        self.traceNames.push({ name: sr.seat.name, whole: fits, room: Math.round(room) });
+        // the lines the lane holds above a trace of at least 6 px
+        var room = w - 6 - rw - 8 - 7, rest = w - 6 - 7, most = Math.max(1, Math.floor((lh - 1 - 4 - 6) / 13));
+        var named = nameLines(sr.seat.name, room, rest, most);
+        named.lines.forEach(function (l, i) { g.fillText(l, 7, y0 + 1 + i * 13); });
+        nameHs[li] = named.lines.length * 13 + 1;
+        span = Math.max(2, lh - nameHs[li] - (lh > 30 ? 8 : 4));   // the trace stays under the name
+        self.traceNames.push({ name: sr.seat.name, whole: named.whole, room: Math.round(room), lines: named.lines.length,
+                               within: named.lines.every(function (l, i) {
+                                 return g.measureText(l).width <= (i ? rest : room) + 0.5; }) });
       } else {
       g.font = '600 ' + font + 'px ' + 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       g.fillStyle = rgba(seatTextRGB(rgbOf(sr.seat.color)), 0.95);
@@ -848,8 +882,8 @@
     this.ticks.forEach(function (k) {
       var li = laneOf[k.seat.key];
       if (li === undefined) return;
-      // (under the lane's name line, in the workspace)
-      var y0 = li * (lhAll + gapY) + nameH, lh = lhAll - nameH;
+      // (under the lane's name lines, where the lanes are named whole)
+      var nh = whole ? (nameHs[li] || nameH) : 0, y0 = li * (lhAll + gapY) + nh, lh = lhAll - nh;
       var x = Math.round(x0 + cw - (t - k.t) * dx);
       if (x < x0) return;
       var rgb = seatRGB(rgbOf(k.seat.color));
