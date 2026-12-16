@@ -4061,7 +4061,9 @@ class _StagePixels:
 
 #: per point on a beam's traced path (CSS px, with the path's screen normal), where the drawn stroke's centre is: the
 #: centroid, across the path within +-r CSS px, of each pixel's contrast against the stage above 1 (CSS px along the
-#: normal; null where nothing is drawn or a panel covers it)
+#: normal; null where nothing is drawn or a panel covers it). A sample's luminance is read where the sample is, between
+#: the four pixels around it (a pixel's value stands at its centre, i + 0.5): the pixel a sample rounds to lies up to a
+#: pixel further along +x and +y, which put the centre found 0.5 (nx + ny) px to one side on average
 _CENTRE_JS = """async ({png, rect, points, normals, ref, r}) => {
   const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
   const bmp = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
@@ -4070,6 +4072,10 @@ _CENTRE_JS = """async ({png, rect, points, normals, ref, r}) => {
   const W = bmp.width, H = bmp.height, d = g.getImageData(0, 0, W, H).data, k = W / rect.w;
   const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
   const inCover = (x, y) => rect.covers.some(c => x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1);
+  const lum = (px, py) => {
+    const i = (py * W + px) * 4;
+    return 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
+  };
   return points.map(([x, y], j) => {
     const [nx, ny] = normals[j];
     if (!nx && !ny) return null;
@@ -4077,9 +4083,10 @@ _CENTRE_JS = """async ({png, rect, points, normals, ref, r}) => {
     for (let t = -r; t <= r; t += 1 / k) {
       const X = x + nx * t, Y = y + ny * t;
       if (inCover(X, Y)) return null;
-      const px = Math.round(X * k), py = Math.round(Y * k);
-      if (px < 0 || py < 0 || px >= W || py >= H) return null;
-      const i = (py * W + px) * 4, l = 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
+      const u = X * k - 0.5, v = Y * k - 0.5, px = Math.floor(u), py = Math.floor(v), fu = u - px, fv = v - py;
+      if (px < 0 || py < 0 || px + 1 >= W || py + 1 >= H) return null;
+      const l = (1 - fv) * ((1 - fu) * lum(px, py) + fu * lum(px + 1, py))
+        + fv * ((1 - fu) * lum(px, py + 1) + fu * lum(px + 1, py + 1));
       const w = Math.max(0, (Math.max(l, ref) + 0.05) / (Math.min(l, ref) + 0.05) - 1.15);
       sw += w; sx += w * t;
     }

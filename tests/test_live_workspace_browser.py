@@ -1156,6 +1156,31 @@ _SIDE_SIZES = (_PANES[0], ("full-1600x1000", 1600, 1000, 0, 1))
 _HOME_JS = "() => +(document.getElementById('live-app').style.getPropertyValue('--k') || 0) < 0.01"
 
 
+def _stage_shot(s: "_Session", name: str | None = None) -> bytes:
+    """A full-window screenshot that holds the 3D stage's drawing. A headless capture now and then holds a frame
+    without it (the backdrop, floor and bench all missing, the canvases over it drawn: vb._StagePixels.measure); a
+    capture where none of the bench's hardware points stands at 1.1:1 against the stage is taken again, two frames
+    later (kept as ``name``)."""
+    ox, oy, vw = s.page.evaluate("() => { const b = document.getElementById('viewer').getBoundingClientRect(); "
+                                 "return [b.left, b.top, innerWidth]; }")
+
+    def at(b):
+        return {**b, "x0": b["x0"] + ox, "x1": b["x1"] + ox, "y0": b["y0"] + oy, "y1": b["y1"] + oy}
+
+    png = b""
+    for _ in range(3):
+        s.frame.evaluate(_TWO_FRAMES_JS)
+        png = s.shot(name) if name else s.page.screenshot()
+        rect, pts = s.frame.evaluate(vb._LIVE_STAGE_RECT_JS), s.frame.evaluate(vb._LIVE_STAGE_POINTS_JS)
+        hw = [[x + ox, y + oy] for x, y in (pts or {}).get("hardware", [])]
+        got = s.reader.evaluate(vb._PIXELS_JS, {"png": base64.b64encode(png).decode(), "sets": {}, "win": 1,
+                                                "rect": {**at(rect), "covers": [at(c) for c in rect["covers"]], "w": vw},
+                                                "hw": hw, "region": []})
+        if not got["hardware"] or any(h["c"] >= 1.1 for h in got["hardware"]):
+            break
+    return png
+
+
 def test_light_presentation_floats_its_seats_and_results_on_the_stage(tmp_path):
     """The presentation (the host's layout control) in Light, as in Dark: the seats (left) and the results (right) float
     on the stage, with no panel behind either column. In the workbench's 554 x 742 pane and across a 1600 x 1000
@@ -1189,13 +1214,12 @@ def test_light_presentation_floats_its_seats_and_results_on_the_stage(tmp_path):
                     s.settle("lens")
                     s.frame.wait_for_function(_HOME_JS, timeout=10000)
                     s.page.wait_for_timeout(600)
-                    shown = s.shot(f"presentation-sides-{size[0]}-{theme}")
+                    shown = _stage_shot(s, f"presentation-sides-{size[0]}-{theme}")
                     sides = s.frame.evaluate(_SIDES_JS)
                     # the column with its entries hidden: what the stage draws there on its own
                     s.frame.evaluate("() => ['seats', 'results'].forEach(k => "
                                      "document.getElementById(k).style.visibility = 'hidden')")
-                    s.frame.evaluate(_TWO_FRAMES_JS)
-                    bare = s.page.screenshot()
+                    bare = _stage_shot(s)
                     s.frame.evaluate("() => ['seats', 'results'].forEach(k => "
                                      "document.getElementById(k).style.visibility = '')")
                     s.frame.evaluate(_TWO_FRAMES_JS)
