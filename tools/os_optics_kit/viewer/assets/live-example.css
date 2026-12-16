@@ -40,3 +40,68 @@
   .example-bar { flex-wrap: wrap; gap: 8px; }
   .example-bar .ex-text { flex: 1 1 60%; }
 }
+
+/* ---------------------------------------------------------------- scope: this conversation's design (live.js "scope")
+   Embedded for one conversation, the page says so wherever a result is not that design's: a waiting card while the
+   conversation has published nothing (the stage stays empty), a reference banner while the user holds another
+   conversation's case, and a tag on every tab, seat, featured card and version that is not its own. */
+.scope-card {
+  position: absolute; z-index: 24; left: 50%; top: 46%; transform: translate(-50%, -50%);
+  max-width: min(520px, calc(100vw - 48px - var(--os-optics-inset-left, 0px) - var(--os-optics-inset-right, 0px)));
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: center;
+  padding: 14px 18px; border-radius: 8px; border: 1px solid var(--acc-line);
+  background: var(--pop-bg); box-shadow: var(--pop-shadow); color: var(--ink); font: 500 12px/1.45 var(--sans);
+  pointer-events: none;
+}
+.scope-card[hidden] { display: none; }
+.scope-card .sc-beat {
+  grid-row: 1 / span 2; width: 10px; height: 10px; border-radius: 50%; background: var(--acc);
+  box-shadow: 0 0 10px var(--acc-glow); animation: scope-wait 1.6s ease-in-out infinite;
+}
+.scope-card .sc-title { color: var(--ink-hi); font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.scope-card .sc-sub { color: var(--ink); overflow-wrap: anywhere; }
+@keyframes scope-wait { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+.scope-bar {
+  position: absolute; z-index: 25;
+  top: calc(var(--top-h) + 12px);
+  left: calc(50% + (var(--os-optics-inset-left, 0px) - var(--os-optics-inset-right, 0px)) / 2);
+  transform: translateX(-50%);
+  max-width: min(760px, calc(100vw - 32px - var(--os-optics-inset-left, 0px) - var(--os-optics-inset-right, 0px)));
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 10px 8px 12px; border-radius: 8px; border: 1px solid var(--acc-line);
+  background: var(--pop-bg); box-shadow: var(--pop-shadow); color: var(--ink); font: 500 12px/1.4 var(--sans);
+}
+.scope-bar[hidden] { display: none; }
+.scope-bar .sb-badge {
+  flex: none; font: 700 10px/1 var(--mono); letter-spacing: 0.16em; padding: 5px 8px; border-radius: 4px;
+  color: var(--ink-hi); border: 1px solid var(--ink); background: transparent;
+}
+.scope-bar .sb-text { display: flex; flex-direction: column; min-width: 0; }
+.scope-bar .sb-title { color: var(--ink-hi); font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.scope-bar .sb-sub { color: var(--ink); overflow-wrap: anywhere; }
+.scope-bar .sb-back {
+  flex: none; cursor: pointer; font: 600 12px/1 var(--sans); padding: 8px 12px; border-radius: 6px;
+  color: var(--on-acc); background: var(--acc); border: 1px solid var(--acc);
+}
+.scope-bar .sb-back:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+#live-app.example-on .scope-card, #live-app.example-on .scope-bar { display: none; }
+/* the stage note's place is the banner's while it is shown */
+#live-app[data-scope="reference"] .stage-note { visibility: hidden; }
+/* tags: another conversation's tab, seat, featured result and version */
+.tab .org, .seat-org, .f-org, .vt-org {
+  flex: 0 0 auto; font: 600 9.5px/1 var(--sans); letter-spacing: 0.02em; color: var(--ink);
+  border: 1px solid var(--ink-2, var(--ink)); border-radius: 3px; padding: 1px 4px; white-space: nowrap;
+}
+.tab .org:empty, .seat-org:empty, .f-org:empty, .vt-org:empty { display: none; }
+.tab.foreign:not(.on) { opacity: 0.72; }
+.seat.foreign { opacity: 0.6; }
+.f-org { margin-left: 6px; }
+:root[data-os-optics-layout="workspace"] .scope-card {
+  left: calc(var(--ws-stage-l) + var(--ws-stage-w) / 2); top: calc(var(--ws-stage-t) + var(--ws-stage-h) / 2);
+  max-width: min(520px, calc(var(--ws-stage-w) - 32px)); border-radius: var(--ws-radius-sm); font-family: var(--ws-font);
+}
+:root[data-os-optics-layout="workspace"] .scope-bar {
+  top: calc(var(--ws-stage-t) + 10px); left: calc(var(--ws-stage-l) + var(--ws-stage-w) / 2);
+  max-width: min(760px, calc(var(--ws-stage-w) - 24px)); border-radius: var(--ws-radius-sm); font-family: var(--ws-font);
+}
+:root[data-os-optics-layout="workspace"] :is(.tab .org, .seat-org, .f-org, .vt-org) { font: 600 11px/1.2 var(--ws-font); letter-spacing: 0; }

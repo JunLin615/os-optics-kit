@@ -35,6 +35,18 @@
     'it recorded no result': '它没有记录结果',
     '{n} branches running': '{n} 个分支运行中',
     'agent: {who}': '智能体：{who}', 'agents: {who}': '智能体：{who}',
+    // scope: the conversation the workbench shows (live.js "scope")
+    "Waiting for this design's first visualization": '正在等待本设计的首次可视化',
+    'It appears here as soon as this conversation publishes a run. Results of other conversations in this workspace stay under their tabs, marked as such.':
+      '本对话发布运行后，结果会立即显示在这里。此工作区中其他对话的结果仍在各自的标签下，并已标明来源。',
+    'From another conversation': '来自其他对话', 'Not linked to a conversation': '未关联到对话',
+    'earlier conversation': '早先的对话',
+    'later conversation': '之后的对话',
+    'Reference result, not this design': '参考结果，并非本设计', 'REFERENCE': '参考',
+    'Published by another conversation in this workspace. It is not evidence for this design.':
+      '由此工作区中的其他对话发布，不能作为本设计的证据。',
+    'Published outside any conversation. It is not evidence for this design.': '在任何对话之外发布，不能作为本设计的证据。',
+    'Back to this design': '返回本设计',
     // the stage note
     'no longer in the channel': '已不在频道中', 'its Project cannot be shown': '其工程无法显示', 'no view yet': '尚无视图',
     "showing {v}'s bench": '显示 {v} 的光学平台', "showing its case's bench": '显示该案例的光学平台',
