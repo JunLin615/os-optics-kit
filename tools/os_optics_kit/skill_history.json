@@ -306,7 +306,8 @@
       "c52fa6abc41a66fc92ea809dfede3d9f496d9e623a33fcbf48ac866bfb24e5bf"
     ],
     "guides/context-budget.md": [
-      "223e881f72894c616ecd8e6c9b52d1d54c40ae17708761141c86c1e0ec953391"
+      "223e881f72894c616ecd8e6c9b52d1d54c40ae17708761141c86c1e0ec953391",
+      "f60cdba4564b000a6f6f17058dc52194cd0d1dcc272e4e69e2b275365af99e59"
     ],
     "guides/knowledge.md": [
       "a54be2a406d6d8a3cc9196dd8534258c105bf6c7fdbd0f4fd56fccdcfabfbeea",
@@ -487,6 +488,7 @@
       "b79884108fd06a8727aecda98c8772c50d3adcdce70436788980a015883b97de"
     ],
     "tools/optimize/interpret.md": [
+      "6ead52a9bfea5e7ab591982a27b0ebc5c1ab2e57a36dd2ebfac2556d85ff09c6",
       "c3fe85a02482d13872163f7c89aa9a0a7c393a8f880e2a159a514d32f73796f1",
       "e4b82a4b8890b1a1c526d059929c891765d854e8ccd1b09c2a31ba3e69025624"
     ],
@@ -616,7 +618,8 @@
     ],
     "workflows/design-tree.md": [
       "23e2bc2ca8d7e2723abb290acb8984e5278969547a15ff76097b789177839b4a",
-      "4ed3b0c748000121f65111051b3e8d6abc12925caca2b964323bbad09b0eabd9"
+      "4ed3b0c748000121f65111051b3e8d6abc12925caca2b964323bbad09b0eabd9",
+      "7ecd9b3c7696c480cede539c521f3530154781473be4d6ab1aab0a4449de21dd"
     ],
     "workflows/lens-starting-point.md": [
       "0a2f9b5765480f1204cfcdda46e014e736192e941a341e997c250e2bb162ccfb",

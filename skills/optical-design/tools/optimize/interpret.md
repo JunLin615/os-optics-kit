@@ -14,9 +14,9 @@
    - `NO_FEASIBLE` (exit 1): no candidate met every constraint. `infeasible_reasons` counts why
      (`CONSTRAINT_VIOLATED`, `RAYS_LOST`, an invalid candidate's reason code such as
      `QUANTITY_UNAVAILABLE`); `closest` is the candidate nearest to feasible with its margins. A
-     margin that stays negative everywhere means the requirement is out of reach for this layout:
-     relax it, free another variable, or change the layout. Every candidate's margins are in
-     `history.jsonl`.
+     margin that stays negative everywhere means the bound is out of reach for this layout: free
+     another variable or change the layout; relax it only when it is your working choice, never a
+     user requirement. Every candidate's margins are in `history.jsonl`.
 2. `best`: `candidate`, `objective`, `constraints` (value, margin, `active` when |margin| <=
    `active_margin`), `active_constraints` (the limits that hold the design back), `worst_residual`
    with its `conditions` (target, plane, source, wavelength: the worst field), `ray_loss`.
@@ -36,6 +36,10 @@ Composing:
 - After: `os-optics-kit edit best-project.json ...` for a manual change, `os-optics project run
   best-project.json --out-dir run` for a full run, `os-optics-kit compare` between runs of the
   start and the best, and `sensitivity` at the optimum (`NEAR_EXTREMUM` confirms a minimum).
+- Goals and bounds you chose are working choices, reported as assumptions, never as the user's
+  targets. A Project target added only to serve as an objective or constraint `source`
+  (`{"target": ID}`) gets an id starting `assumed_` and stays out of the delivered Project
+  (`workflows/design-tree.md`).
 - A fixed assembly: give only the parameters the brief allows to change as variables; every other
   element stays as in the base Project.
 - Alternative assemblies (another element, another glass): build each as its own base Project,

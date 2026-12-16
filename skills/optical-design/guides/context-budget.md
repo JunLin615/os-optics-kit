@@ -16,12 +16,14 @@ kind: guide
 
 ## When not to use
 
-- The user asks for a raw file itself: write it to the workspace and give its path instead of printing it.
+- The user asks for a raw file itself: write it to the workspace and give its path; show its content only as far as
+  they ask, in bounded parts.
 - Reading one target: `tools/summary.md` and `os-optics results targets RUN` answer directly.
 
 ## Inputs
 
-Rules, not a command:
+Rules, not a command. They keep the context small; an explicit user decision (a method, a stage, a file to show)
+wins over them:
 
 1. **Never print** `ray_data.json`, `simulation_result.json`, `optical_scene.*`, `.glb`, exported files, CSVs,
    `summary --details` ledgers or base64. Read them through `os-optics-kit summary RUN`,
