@@ -340,8 +340,6 @@
   overflow-wrap: anywhere;
 }
 :root[data-os-optics-layout="workspace"] .rrow b { font: 600 12px/1 var(--ws-code); }
-/* the light theme's floating cards (live.css) are the presentation's: the docks are the panels here */
-:root[data-os-optics-layout="workspace"] :is(.seats, .results)::before { content: none; }
 
 /* ---------------------------------------------------------------- the design tree, docked */
 :root[data-os-optics-layout="workspace"] .dtree {

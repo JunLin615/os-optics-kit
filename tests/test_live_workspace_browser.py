@@ -1130,3 +1130,96 @@ def test_workspace_and_presentation_read_at_the_workbench_panes(tmp_path):
                 s.close()
         finally:
             browser.close()
+
+
+#: the presentation's two side columns (frame CSS px): each column's box, the bottom of its entries (the seats; the
+#: results' featured result and rows) and what its ::before pseudo-element draws (a panel behind the column, or none)
+_SIDES_JS = """() => {
+  const out = {};
+  for (const [k, entries] of [['seats', '.seat'], ['results', '.feat, .rrow']]) {
+    const col = document.getElementById(k), b = col.getBoundingClientRect(), pc = getComputedStyle(col, '::before');
+    let bottom = b.top, n = 0;
+    col.querySelectorAll(entries).forEach(e => { const r = e.getBoundingClientRect();
+      if (r.width && r.height) { bottom = Math.max(bottom, r.bottom); n++; } });
+    const bg = pc.backgroundColor.match(/[\\d.]+/g) || [];
+    const paints = !['none', 'normal'].includes(pc.content) && pc.display !== 'none' && ((bg.length > 3 ? +bg[3] : bg.length ? 1 : 0) > 0
+      || parseFloat(pc.borderTopWidth) > 0 || pc.boxShadow !== 'none' || pc.backgroundImage !== 'none');
+    out[k] = {x0: b.left, x1: b.right, y0: b.top, y1: b.bottom, entries: bottom, n, before: {content: pc.content, paints}};
+  }
+  return out;
+}"""
+#: the side columns' texts (their contrast is read against what is drawn around them)
+_SIDE_TEXTS = (".seat-name, .seat-who, .seat-n, .run .rp, .run .rl, .run .ra, .run .rs, .f-seat, .f-proj, .f-label, .f-att, "
+               ".f-unit, .f-phase, .f-spots .rms, .rrow .rp, .rrow .rl, .rrow b")
+_SIDE_SIZES = (_PANES[0], ("full-1600x1000", 1600, 1000, 0, 1))
+#: the page's layout at HOME (the director's close-up recedes the side columns to slim edges)
+_HOME_JS = "() => +(document.getElementById('live-app').style.getPropertyValue('--k') || 0) < 0.01"
+
+
+def test_light_presentation_floats_its_seats_and_results_on_the_stage(tmp_path):
+    """The presentation (the host's layout control) in Light, as in Dark: the seats (left) and the results (right) float
+    on the stage, with no panel behind either column. In the workbench's 554 x 742 pane and across a 1600 x 1000
+    window, with three cases on air: neither column's ::before draws a panel, the column below its entries is drawn
+    as the stage (its L* the same with the column hidden), and in Light the seats' names, agents and runs and the
+    results' labels read at 4.5:1 (3:1 large) against what is drawn around them. Full-window screenshots of each
+    (``presentation-sides-<size>-<theme>``)."""
+    import types
+
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    ws, channel = _cases_channel(tmp_path)
+    problems: list = []   # every size and theme is drawn (and shot) before the findings are asserted
+    with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme in ("light", "dark"):
+                s = _Session(browser, port, server, instance_id, size=_SIDE_SIZES[0], theme=theme, locale="en",
+                             shots=shots)
+                s.send({"type": "os-optics.layout", "layout": "presentation"})
+                s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'",
+                                          timeout=5000)
+                # the wide camera: the HOME shot, the seats and the results beside the stage (a close-up recedes them)
+                s.frame.evaluate("() => window.__live.setCamera('wide')")
+                for size in _SIDE_SIZES:
+                    where = f"{size[0]} {theme}"
+                    s.resize(size)
+                    s.settle("lens")
+                    s.frame.wait_for_function(_HOME_JS, timeout=10000)
+                    s.page.wait_for_timeout(600)
+                    shown = s.shot(f"presentation-sides-{size[0]}-{theme}")
+                    sides = s.frame.evaluate(_SIDES_JS)
+                    # the column with its entries hidden: what the stage draws there on its own
+                    s.frame.evaluate("() => ['seats', 'results'].forEach(k => "
+                                     "document.getElementById(k).style.visibility = 'hidden')")
+                    s.frame.evaluate(_TWO_FRAMES_JS)
+                    bare = s.page.screenshot()
+                    s.frame.evaluate("() => ['seats', 'results'].forEach(k => "
+                                     "document.getElementById(k).style.visibility = '')")
+                    s.frame.evaluate(_TWO_FRAMES_JS)
+                    for k, col in sides.items():
+                        assert col["n"] >= 2, (where, k, col)
+                        if col["before"]["paints"]:
+                            problems.append((where, k, "a panel behind the column", col["before"]))
+                        below = {"x0": col["x0"] + 2, "x1": col["x1"] - 2, "y0": col["entries"] + 16, "y1": col["y1"] - 4}
+                        assert below["y1"] - below["y0"] >= 40, (where, k, col)
+                        a, b = s.lstar(shown, below), s.lstar(bare, below)
+                        print(where, k, "below the entries: L* shown", a, "bare", b)
+                        if any(abs(a[q] - b[q]) > 1.5 for q in ("p10", "p50", "p90")):
+                            problems.append((where, k, "the column is drawn over the stage", a, b))
+                    texts = vb._frame_texts(types.SimpleNamespace(reader=s.reader), s.frame, s.page.locator("#viewer"),
+                                            _SIDE_TEXTS)
+                    for t in texts:
+                        print(where, t["sel"], repr(t["text"][:24]), t["color"], t["back"], round(t["contrast"], 2))
+                    names = [t for t in texts if "seat-name" in t["sel"]]
+                    assert len(names) >= 2, (where, names)
+                    if theme == "light":
+                        problems += [(where, t["sel"], t["text"], t["color"], t["back"], round(t["contrast"], 2))
+                                     for t in texts if t["contrast"] < t["needs"]]
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()
+    assert not problems, problems

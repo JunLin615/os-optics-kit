@@ -236,10 +236,8 @@
   --note-bg: rgba(255, 255, 255, 0.96);
   --gl-bg: rgba(255, 255, 255, 0.97);
   --spot-bg: radial-gradient(circle, rgba(212, 222, 232, 0.95), rgba(236, 241, 246, 0) 70%);
-  /* the seats' and results' panels (light only: in the dark theme they float on the stage) */
+  /* the appearance menu's options */
   --card-bg: #f5f7fa;
-  --card-line: rgba(30, 60, 90, 0.12);
-  --card-shadow: 0 8px 28px rgba(20, 40, 60, 0.14);
   --cv-blend: source-over;
   --cv-grid: 40, 70, 100;
   --cv-ink: 14, 26, 38;
@@ -914,32 +912,38 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 @media (max-width: 900px) { .camdir { letter-spacing: 0.06em; padding: 5px 6px; } }
 
 /* ---------------------------------------------------------------- the light theme's panels */
-/* the tab bar is a solid strip; the seats and the results stand on panels (in the dark theme they float on the stage),
-   which recede with them into a close-up; the deck's instruments and the brand corner are light cards */
+/* the tab bar is a solid strip; the seats and the results float on the stage, as in the dark theme (no panel behind
+   either column: a column-high card stood mostly empty behind a few entries); the deck's instruments and the brand
+   corner are light cards */
 :root[data-os-optics-theme="light"] .top { box-shadow: inset 0 -1px 0 rgba(30, 60, 90, 0.16), 0 2px 14px rgba(20, 40, 60, 0.14); }
-:root[data-os-optics-theme="light"] .seats::before,
-:root[data-os-optics-theme="light"] .results::before {
-  content: ""; position: absolute; z-index: -1; top: -12px; bottom: -12px; pointer-events: none;
-  background: var(--card-bg); border: 1px solid var(--card-line); border-radius: 4px; box-shadow: var(--card-shadow);
-  opacity: calc(1 - var(--k) * 1.15);
-}
-:root[data-os-optics-theme="light"] .seats::before { left: -12px; right: -4px; }
-:root[data-os-optics-theme="light"] .results::before { left: -8px; right: -12px; }
 /* on the light stage the cards stand on paper: soft shadows (the dark theme's heavy ones lift them off the black) */
 :root[data-os-optics-theme="light"] .dp { box-shadow: 0 6px 22px rgba(20, 40, 60, 0.13); }
 :root[data-os-optics-theme="light"] .brand { box-shadow: 0 6px 20px rgba(20, 40, 60, calc(0.14 * var(--frame))); }
 :root[data-os-optics-theme="light"] .stage-note { box-shadow: 0 4px 16px rgba(20, 40, 60, 0.14); }
 /* the close-up caption's beat is a seat's colour on the stage: deepened on paper, as the seats' texts are */
 :root[data-os-optics-theme="light"] .beat i { background: color-mix(in srgb, var(--accent, #5fd4ff) 50%, #0a1622); }
-/* glows are for light on the dark; on the light panels the numbers and names stand plain */
+/* glows are for light on the dark; on the light theme the numbers and names stand plain */
 :root[data-os-optics-theme="light"] :is(.f-score b, .num.n-met b, .rate-v b, .brand-name, .vt-row.air > .vt-line .vt-id,
   .dt-row.sel > .vt-line .vt-id) { text-shadow: none; }
 :root[data-os-optics-theme="light"] .tab.on::before { box-shadow: none; }
-/* a seat's colour is a light's colour: as text on a light panel it is deepened, so it reads (every seat colour at
-   4.5:1 or more on the panels and the tab strip), and drawn whole, not faded */
+/* a seat's colour is a light's colour: as text on a light surface it is deepened, so it reads (every seat colour at
+   4.5:1 or more on the cards and the tab strip), and drawn whole, not faded */
 :root[data-os-optics-theme="light"] :is(.seat-who, .seat-n, .seat-act .v, .f-seat, .lr .ls, .vt-row.air > .vt-line .vt-id,
   .dt-row.sel > .vt-line .vt-id) { color: color-mix(in srgb, var(--seat) 40%, #0a1622); }
 :root[data-os-optics-theme="light"] .seat-who { opacity: 1; }
+/* the presentation's seats and results stand on the stage itself, darker than a card: their texts take the stage's
+   soft halo (the close-up caption's), their dim and status texts deeper inks, and a seat's colour as text is deepened
+   further, so each reads at 4.5:1 or more on the stage around it (every seat colour included); a finished run
+   recedes by its ink, not by fading (faded ink on paper falls far under 4.5:1) */
+:root[data-os-optics-theme="light"]:not([data-os-optics-layout="workspace"]) :is(.seats, .results) {
+  --dim: #42556a; --met: #065f45; --unmet: #7f3e00; --bad: #9c1c2d; --edit: #7d4708; text-shadow: var(--stage-glow);
+}
+:root[data-os-optics-theme="light"]:not([data-os-optics-layout="workspace"]) .seats .run:not(.running) { opacity: 1; }
+:root[data-os-optics-theme="light"]:not([data-os-optics-layout="workspace"]) .seats .run:not(.running):not(.air) .rp {
+  color: var(--dim);
+}
+:root[data-os-optics-theme="light"]:not([data-os-optics-layout="workspace"]) :is(.seats, .results)
+  :is(.seat-who, .seat-n, .seat-act .v, .f-seat) { color: color-mix(in srgb, var(--seat) 32%, #0a1622); }
 :root[data-os-optics-theme="light"] .tab .who { color: color-mix(in srgb, var(--accent) 40%, #0a1622); }
 
 /* ---------------------------------------------------------------- language, appearance, WebGL and motion */
