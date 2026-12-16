@@ -3683,7 +3683,8 @@ def test_classic_viewer_theme_follows_system_persists_a_choice_and_relabels_in_c
 
 # ------------------------------------------------------------------------------------------- Live page themes (#145)
 #: what the Live page shows of its theme: the resolved theme, the control, the stored choice and the colours of the
-#: places the tests compare (computed styles; the seats' light panel is their ::before)
+#: places the tests compare (computed styles); the seats' and the results' ::before, which would draw a panel behind
+#: either column (none in either theme: they float on the stage)
 _LIVE_THEME_JS = """() => {
   const q = s => document.querySelector(s), cs = e => e ? getComputedStyle(e) : null;
   const sel = q('#themesel'), seats = q('#seats'), tab = q('.tab.on');
@@ -3701,15 +3702,14 @@ _LIVE_THEME_JS = """() => {
     tabOn: tab ? {color: cs(tab).color, bg: cs(tab).backgroundImage} : null,
     canvas: window.LiveTheme ? window.LiveTheme.get().blend : null,
     resultsCard: getComputedStyle(q('#results'), '::before').backgroundColor,
-    // the seat-coloured texts on the seats' and the results' panels, with the opacity they are drawn at (their own
-    // and their ancestors' up to the panel)
-    seatText: [...document.querySelectorAll('#seats .seat-who, #results .f-seat')].map(e => {
-      let opacity = 1;
-      for (let n = e; n && n.id !== 'seats' && n.id !== 'results'; n = n.parentElement) opacity *= +cs(n).opacity;
-      return {cls: e.className, color: cs(e).color, opacity, panel: e.closest('#seats') ? 'seats' : 'results'};
-    }),
+    resultsCardContent: getComputedStyle(q('#results'), '::before').content,
   };
 }"""
+
+#: the seats' and the results' texts the light theme must keep legible on the stage behind them: the seat's name, the
+#: agent on it or, while the seat is acting, its action's value (in its place: a seat's colour as text), the featured
+#: result's title and its seat (read as drawn: _StagePixels.texts)
+_LIVE_SEAT_TEXTS = "#seats .seat-name, #seats .seat-who, #seats .seat-act .v, #results .f-label, #results .f-seat"
 
 #: the Live page settled with a result on air: the tab, a seat and the featured result shown, the spot plots drawn
 #: whole (none left blank) in the theme now applied, the stage's curtain up on the case's own bench, and no finite
@@ -4203,37 +4203,33 @@ def _assert_live_dark(st: dict) -> None:
     assert st["featLabel"] == "rgb(240, 247, 252)", st
 
 
-def _assert_live_light(st: dict) -> None:
-    """Light instruments around a light stage, every key text at a contrast of 4.5 or more on its panel (the stage as
-    drawn: _StagePixels)."""
+def _assert_live_light(st: dict, texts: list[dict]) -> None:
+    """Light instruments around a light stage, every key text at a contrast of 4.5 or more on what is behind it. The
+    seats and the results float on the stage as in the dark theme (no panel behind either column), so their texts
+    (``texts``: _StagePixels.texts / _frame_texts of _LIVE_SEAT_TEXTS) are read against the stage as drawn."""
     assert (st["theme"], st["scheme"], st["canvas"]) == ("light", "light", "source-over"), st
     (body,) = _colors(st["body"])
     assert _luminance(body) > 0.85, st   # the stage's backdrop: paper
     deck, top = _colors(st["deck"]), _colors(st["top"])
-    (card,) = _colors(st["card"])
-    (results_card,) = _colors(st["resultsCard"])
     assert deck and all(_luminance(c) > 0.85 for c in deck), st
-    assert _luminance(card) > 0.85 and st["cardContent"] != "none", st
-    assert _luminance(results_card) > 0.85, st
     assert top and all(_luminance(c) > 0.85 for c in top), st
+    # the seats float on the stage, and so do the results: neither column's ::before draws a panel
+    assert st["cardContent"] == "none" and st["resultsCardContent"] == "none", st
     assert st["seatName"] and st["featLabel"] and st["tabOn"], st
     tab_bg = _colors(st["tabOn"]["bg"])
     assert tab_bg, st
-    pairs = [("deck header", st["deckText"], deck), ("seat name", st["seatName"], [card]),
-             ("result title", st["featLabel"], [results_card]), ("tab on air", st["tabOn"]["color"], tab_bg)]
+    pairs = [("deck header", st["deckText"], deck), ("tab on air", st["tabOn"]["color"], tab_bg)]
     for name, fg, bgs in pairs:
         for bg in bgs:
             assert _contrast(fg, bg) >= 4.5, (name, fg, bg, _contrast(fg, bg))
-    # a seat's colour as text (the agent on its seat, on the featured result): deepened for the light panel, read as
-    # drawn (its colour's alpha and the opacity it is drawn at, over its panel)
-    texts = st["seatText"]
-    assert any(t["cls"] == "seat-who" for t in texts) and any(t["cls"] == "f-seat" for t in texts), st
-    for t in texts:
-        bg = card if t["panel"] == "seats" else results_card
-        r, g, b, a = _rgba(t["color"])
-        seen = _over((r, g, b), a * t["opacity"], bg)
-        ratio = _contrast(f"rgb({seen[0]}, {seen[1]}, {seen[2]})", bg)
-        assert ratio >= 4.5, (t, bg, ratio)
+    # the seat's name, the agent on it or its action's value (a seat's colour as text, deepened for the light stage),
+    # the result's title and its seat, each read as drawn (its colour's alpha and the opacity it is drawn at) over the
+    # stage around it
+    for classes in (("seat-name",), ("seat-who", "v"), ("f-label",), ("f-seat",)):
+        assert any(set(classes) & set(t["sel"].split()) for t in texts), (classes, texts)
+    low = [(t["sel"], t["text"], t["color"], t["opacity"], t["back"], round(t["contrast"], 2)) for t in texts
+           if t["contrast"] < 4.5]
+    assert not low, low
 
 
 #: what a theme switch must leave as it was on the Live page: the bench on the stage (the same object), the 3D stage's
@@ -4322,7 +4318,7 @@ def test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the
                     page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
                     st = page.evaluate(_LIVE_THEME_JS)
                     assert st["sel"] == "system" and st["stored"] is None, st
-                    _assert_live_light(st)
+                    _assert_live_light(st, px.texts(page, _LIVE_SEAT_TEXTS))
                     assert page.evaluate("() => window.__marker") == 1
                     _assert_kept(kept, page.evaluate(_LIVE_KEEP_JS), "system dark -> light")
                     m = px.measure(page, shot=shots / "live-standalone-zh-light.png")
@@ -4495,7 +4491,7 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
                 frame.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
                 st = frame.evaluate(_LIVE_THEME_JS)
                 assert (st["hostPrefs"], st["selShown"], st["stored"]) == ("1", False, "light"), st
-                _assert_live_light(st)
+                _assert_live_light(st, _frame_texts(px, frame, page.locator("#viewer"), _LIVE_SEAT_TEXTS))
                 assert frame.evaluate("() => window.OSOPrefs.theme.hostValue()") == "light"
                 m = px.measure(page, frame=frame, clip_to=page.locator("#viewer"),
                                shot=shots / "live-embedded-en-light.png")
