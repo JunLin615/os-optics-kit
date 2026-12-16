@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -39,7 +40,8 @@ def _nonce() -> str:
     return embed_auth.b64u_encode(secrets.token_bytes(32))
 
 
-#: Parent origins a test workbench on loopback uses (given explicitly: the default admits only dsh-app:).
+#: Parent origins a test workbench on loopback uses (given explicitly: the default admits only DSH Desktop's
+#: dsh-app://app; the dsh-app: scheme source is what older launchers still pass).
 LOOPBACK_PARENTS = ("http://127.0.0.1:*", "http://localhost:*", "dsh-app:")
 
 
@@ -157,6 +159,9 @@ class FramePolicyTests(unittest.TestCase):
     def test_parent_origins_are_validated_and_ipv6_literals_refused(self):
         ok = {"http://127.0.0.1:*": "http://127.0.0.1:*", "http://LOCALHOST:5173": "http://localhost:5173",
               "dsh-app:": "dsh-app:", "https://workbench.example:443": "https://workbench.example",
+              # DSH Desktop's exact origin, as browsers serialize it (lowercase), and another single-label host
+              "dsh-app://app": "dsh-app://app", "DSH-APP://APP": "dsh-app://app", " dsh-app://app ": "dsh-app://app",
+              "dsh-app://shell": "dsh-app://shell",
               "http://127.0.0.1:80": "http://127.0.0.1",
               # canonical decimal ports, as a browser serializes event.origin
               "http://127.0.0.1:05173": "http://127.0.0.1:5173", "http://localhost:00080": "http://localhost",
@@ -167,13 +172,24 @@ class FramePolicyTests(unittest.TestCase):
         for bad in ("http://[::1]:*", "http://[::1]:8080", "*", "'self'", "null", "http:", "https:", "data:",
                     "http://*.example", "http://host/path", "http://user@host", "http://host:0", "http://host:99999",
                     "ftp://host", "", "chrome-extension:", "moz-extension:", "ws:", "wss:", "file:",
-                    "vscode-webview:", "app:", "dsh-app-evil:"):
+                    "vscode-webview:", "app:", "dsh-app-evil:",
+                    # a custom-scheme origin is one exact scheme://label: no dot, port, path, user, wildcard or other
+                    # scheme
+                    "dsh-app://app.evil", "dsh-app://app:1234", "dsh-app://app/path", "dsh-app://app/",
+                    "dsh-app://user@app", "dsh-app://*", "dsh-app://", "dsh-app://-app", "dsh-app://app?x",
+                    "dsh-app://app#x", "dsh-other://app", "dsh-app-evil://app", "file://", "file:///", "app://app",
+                    "chrome-extension://app"):
             with self.subTest(bad=bad), self.assertRaises(SnapshotError) as caught:
                 embed.validate_parent_origin(bad)
             self.assertEqual(caught.exception.code, "EMBED_ORIGIN_INVALID")
         self.assertEqual(embed.parent_origins(None), embed.DEFAULT_PARENT_ORIGINS)
-        self.assertEqual(embed.DEFAULT_PARENT_ORIGINS, ("dsh-app:",))  # no http(s) parent is ever implied
+        # the default is DSH Desktop's exact workbench origin, in its canonical spelling: no scheme source, and no
+        # http(s) parent is ever implied
+        self.assertEqual(embed.DEFAULT_PARENT_ORIGINS, (embed.DESKTOP_PARENT_ORIGIN,))
+        self.assertEqual(embed.parent_origins(embed.DEFAULT_PARENT_ORIGINS), embed.DEFAULT_PARENT_ORIGINS)
+        self.assertFalse(any(o.endswith(":") or o.startswith("http") for o in embed.DEFAULT_PARENT_ORIGINS))
         self.assertEqual(embed.parent_origins(["dsh-app:", "DSH-APP:"]), ("dsh-app:",))
+        self.assertEqual(embed.parent_origins(["dsh-app://app", "DSH-APP://APP"]), ("dsh-app://app",))
         self.assertEqual(embed.parent_origins(["http://127.0.0.1:5173", "dsh-app:"]),
                          ("http://127.0.0.1:5173", "dsh-app:"))
         self.assertNotIn("[::1]", " ".join(embed.DEFAULT_PARENT_ORIGINS))
@@ -182,15 +198,37 @@ class FramePolicyTests(unittest.TestCase):
         with self.assertRaises(SnapshotError):
             embed.validate_parent_origin("http://host:00000")
 
-    def test_the_default_admits_only_the_desktop_scheme(self):
-        for origin in ("dsh-app://main", "dsh-app://workbench"):
-            with self.subTest(origin=origin):
-                self.assertTrue(embed.origin_allowed(origin, embed.DEFAULT_PARENT_ORIGINS))
-        # any local page (another port, another loopback name) and an opaque origin: refused by default
+    def test_the_default_admits_only_the_desktop_workbench_origin(self):
+        self.assertTrue(embed.origin_allowed(embed.DESKTOP_PARENT_ORIGIN, embed.DEFAULT_PARENT_ORIGINS))
+        # any local page (another port, another loopback name), an opaque origin and the desktop scheme's other hosts:
+        # refused by default
         for origin in ("http://127.0.0.1:5173", "http://localhost:3000", "https://127.0.0.1", "null", "",
-                       "chrome-extension://abcdef", "dsh-app:"):
+                       "chrome-extension://abcdef", "dsh-app:", "dsh-app://main", "dsh-app://workbench",
+                       "dsh-app://shell"):
             with self.subTest(origin=origin):
                 self.assertFalse(embed.origin_allowed(origin, embed.DEFAULT_PARENT_ORIGINS))
+
+    def test_a_viewer_started_for_the_exact_desktop_origin_refuses_every_sibling(self):
+        """C2: a Viewer started with ``--parent-origin dsh-app://app`` admits that origin only: the update windows'
+        ``dsh-app://shell``, any other host, port, path, user or wildcard, another scheme, a lookalike scheme, an
+        http(s) page named app, an opaque or a file origin are refused; its frame-ancestors names exactly that origin.
+        The older scheme source still admits the desktop scheme's every host (what older launchers asked for)."""
+        exact = embed.parent_origins(["dsh-app://app"])
+        self.assertTrue(embed.origin_allowed("dsh-app://app", exact))
+        siblings = ("dsh-app://shell", "dsh-app://main", "dsh-app://appx", "dsh-app://app.evil", "dsh-app://app:1234",
+                    "dsh-app://app/path", "dsh-app://user@app", "dsh-app://*", "dsh-other://app", "dsh-app-evil://app",
+                    "http://app", "https://app", "null", "file://", "", "dsh-app:", "DSH-APP://APP")
+        for origin in siblings:
+            with self.subTest(origin=origin):
+                self.assertFalse(embed.origin_allowed(origin, exact))
+        headers = dict(embed.security_headers(server_module.COMMON_SECURITY_HEADERS, server_module.APP_CSP,
+                                              _config(origins=exact)))
+        self.assertTrue(headers["Content-Security-Policy"].endswith("frame-ancestors 'self' dsh-app://app"),
+                        headers["Content-Security-Policy"])
+        legacy = embed.parent_origins(["dsh-app:"])
+        for origin in ("dsh-app://app", "dsh-app://shell", "dsh-app://main"):
+            with self.subTest(legacy=origin):
+                self.assertTrue(embed.origin_allowed(origin, legacy))
 
     def test_origin_matching(self):
         patterns = LOOPBACK_PARENTS  # an explicit :* port admits every port of that host
@@ -543,15 +581,15 @@ class EmbeddedServerTests(unittest.TestCase):
         config = _config()
         server = self._server(config)
         self.assertEqual(server._httpd.socket.family, socket.AF_INET)
-        self.assertEqual(config.parent_origins, ("dsh-app:",))
+        self.assertEqual(config.parent_origins, embed.DEFAULT_PARENT_ORIGINS)
         self.assertEqual(server._httpd.socket.getsockname()[:2], ("127.0.0.1", server.port))
         self.assertEqual(server.url, f"http://127.0.0.1:{server.port}/")
         self.assertEqual(server._httpd.instance_id, config.instance_id)
         status, headers, _ = _get(server.port, "/assets/live.css")
         self.assertEqual(status, 200)
         self.assertNotIn("x-frame-options", headers)
-        self.assertTrue(headers["content-security-policy"].endswith("frame-ancestors 'self' dsh-app:"),
-                        headers["content-security-policy"])
+        self.assertTrue(headers["content-security-policy"].endswith(
+            "frame-ancestors 'self' " + " ".join(embed.DEFAULT_PARENT_ORIGINS)), headers["content-security-policy"])
         self.assertNotIn("[::1]", headers["content-security-policy"])
         status, headers, body = _get(server.port, "/assets/embed-bridge.js")
         self.assertEqual((status, headers["content-type"]), (200, "text/javascript; charset=utf-8"))
@@ -569,7 +607,8 @@ class EmbeddedServerTests(unittest.TestCase):
         self.assertTrue(headers["content-type"].startswith("text/html"), headers["content-type"])
         self.assertIn(b"embed-bridge.js", body)
         self.assertEqual(headers["cross-origin-resource-policy"], "cross-origin")
-        self.assertTrue(headers["content-security-policy"].endswith("frame-ancestors 'self' dsh-app:"))
+        self.assertTrue(headers["content-security-policy"].endswith(
+            "frame-ancestors 'self' " + " ".join(embed.DEFAULT_PARENT_ORIGINS)))
         self.assertEqual(_head(server.port, "/")["cross-origin-resource-policy"], "cross-origin")
         for path in ("/assets/live.css", "/assets/embed-bridge.js", "/assets/live.html", "/api/embed/nope"):
             with self.subTest(path=path):
@@ -589,6 +628,34 @@ class EmbeddedServerTests(unittest.TestCase):
         self.assertEqual(_get(server.port, "/api/embed/config")[0], 404)
         self.assertEqual(_get(server.port, f"/api/embed/proof?nonce={_nonce()}&instance_id=x")[0], 404)
         self.assertNotIn(b"embed-bridge", embed.page_bytes(server_module._kit_asset_bytes("index.html"), None))
+
+    def test_the_live_page_serves_its_inspect_overlay_as_its_own_files(self):
+        """Inspect inside the Live page (live-inspect.js, live-inspect.css) is served from the Viewer's own origin
+        under the page's CSP (scripts and styles 'self' only, nothing inline; frames 'self' only), and the Live page
+        loads it before its main script, so every link the page draws can use it."""
+        server = self._server(_config())
+        for name, kind in (("live-inspect.js", "text/javascript"), ("live-inspect.css", "text/css")):
+            with self.subTest(name=name):
+                status, headers, body = _get(server.port, "/assets/" + name)
+                self.assertEqual((status, headers["content-type"].split(";")[0]), (200, kind))
+                self.assertTrue(body)
+                # the page's policy, read as directives: scripts, styles and frames from this origin only, no inline
+                # exception anywhere
+                csp = {}
+                for directive in headers["content-security-policy"].split(";"):
+                    words = directive.split()
+                    if words:
+                        csp[words[0]] = set(words[1:])
+                for name_ in ("script-src", "style-src", "frame-src"):
+                    self.assertEqual(csp.get(name_), {"'self'"}, (name_, csp))
+                self.assertFalse(any("unsafe" in source for sources in csp.values() for source in sources), csp)
+        # the Live page loads it before the scripts that draw Inspect links (the trees, the page itself)
+        live = server_module._kit_asset_bytes("live.html").decode("utf-8")
+        scripts = re.findall(r'<script src="/assets/([^"]+)"></script>', live)
+        self.assertIn("live-inspect.js", scripts)
+        for user in ("live-panels.js", "live-tree.js", "live.js"):
+            with self.subTest(user=user):
+                self.assertLess(scripts.index("live-inspect.js"), scripts.index(user))
 
     def test_pages_carry_the_bridge_first_only_in_embedded_mode(self):
         for name in ("index.html", "live.html"):
@@ -911,6 +978,7 @@ class EmbedCLIRefusalTests(unittest.TestCase):
                 ("--embed", "--host", "::1"): "EMBED_HOST_INCOMPATIBLE",
                 ("--embed", "--host", "0.0.0.0"): "EMBED_HOST_INCOMPATIBLE",
                 ("--embed", "--parent-origin", "http://[::1]:*"): "EMBED_ORIGIN_INVALID",
+                ("--embed", "--parent-origin", "dsh-app://app/path"): "EMBED_ORIGIN_INVALID",
                 ("--embed", "--once"): "USAGE",
                 ("--ensure",): "USAGE",
                 ("--endpoint-file", "x.json"): "USAGE",

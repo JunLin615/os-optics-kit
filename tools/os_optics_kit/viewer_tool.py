@@ -38,8 +38,8 @@ folder holding ``.os-optics/VERSION`` from PATH's folder, else from the current 
 moves a ref or HEAD. Write ``--tree`` after PATH (or ``--tree=DIR``). The startup record then holds "tree".
 ``--embed`` serves the Viewer for an OS Optics workbench iframe (docs/en/viewer-embedding.md): it binds an explicit
 IPv4 socket at 127.0.0.1 (port 0 unless --port), sends ``frame-ancestors`` for the approved parent origins
-(``--parent-origin``, repeatable; default only dsh-app:, so a Web workbench passes its exact origin such as
-http://127.0.0.1:5173) instead of X-Frame-Options, answers the parent's postMessage identity challenge, and publishes
+(``--parent-origin``, repeatable; default only DSH Desktop's exact dsh-app://app, so a Web workbench passes its
+exact origin such as http://127.0.0.1:5173; the scheme source dsh-app: is still accepted for older launchers) instead of X-Frame-Options, answers the parent's postMessage identity challenge, and publishes
 an owner-only endpoint descriptor (``--endpoint-file``, default .os-optics/run/viewer.json in the workspace: that of
 --tree when given, else that of PATH) with a per-instance secret once it is ready; a ``:*`` parent origin prints a
 JSON warning line on stderr. It never opens a browser (--embed implies --no-open). Any --host but
@@ -106,7 +106,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--parent-origin", action="append", default=None, metavar="ORIGIN",
                         help="with --embed: an approved parent origin, the exact http://127.0.0.1:PORT or "
                              "http://localhost:PORT of a Web workbench (a :* port admits every port of that host), "
-                             "another http(s)://HOST[:PORT], or dsh-app: (repeatable; replaces the default dsh-app:)")
+                             "another http(s)://HOST[:PORT], the exact dsh-app://app, or the legacy dsh-app: "
+                             "(repeatable; replaces the default dsh-app://app)")
     parser.add_argument("--endpoint-file", type=Path, default=None, metavar="FILE",
                         help="with --embed: the endpoint descriptor (default: .os-optics/run/viewer.json in the "
                              "workspace of --tree, else of PATH)")

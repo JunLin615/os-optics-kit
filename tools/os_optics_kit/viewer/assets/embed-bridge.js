@@ -12,6 +12,7 @@
  *   parent -> viewer  os-optics.select | os-optics.insets | os-optics.theme        only once authenticated
  *   parent -> viewer  os-optics.locale         {v: 1, instance_id, locale}         only once authenticated
  *   parent -> viewer  os-optics.example.show   {v: 1, case?}                       only once authenticated
+ *   parent -> viewer  os-optics.layout         {v: 1, layout}                      only once authenticated
  *   viewer -> parent  os-optics.selection      {v: 1, instance_id, page, ...}      only once authenticated
  *
  * Capabilities: the Live page announces `capabilities: ["examples"]` in its ready (sent once the page's scripts have
@@ -20,6 +21,18 @@
  * Viewer server without a model and without writing to the workspace (examples.py). A page without it (the audit
  * and classic pages) omits the key. A message whose `case` is not a case name, or whose `instance_id` (optional)
  * names another instance, is ignored.
+ * The Live page also announces "layout": it then takes os-optics.layout {layout: "workspace" | "presentation"} (the
+ * host's choice between the embedded engineering workspace and the presentation look; never stored), sets
+ * <html data-os-optics-layout> and dispatches the window event "os-optics:layout" {detail: {layout}} for the page's
+ * layout code (prefs.js, live.js). Its ready names the layout in force (`layout`). Another value is ignored, and so is
+ * the message on a page without the capability.
+ *
+ * Origins: an approved parent origin is a scheme source (`dsh-app:`, every page of that scheme: kept for older
+ * launchers), an exact origin (`dsh-app://app`, `http://127.0.0.1:5173`: equal strings only, as browsers serialize
+ * event.origin in lowercase) or an http(s) host with a `:*` port. embed.py validates them and applies the same rule.
+ *
+ * Inside the Live page's own Inspect overlay (live-inspect.js: a same-origin frame of /audit) the bridge stays inert:
+ * that frame's parent is the Live page, not the workbench, and the workbench never addresses it.
  *
  * The proof is computed by the Viewer server (/api/embed/proof, same-origin only): the per-instance secret never
  * reaches this page, a URL or a message. A new challenge withdraws the earlier authentication until it is answered;
@@ -31,6 +44,8 @@
 (function () {
   'use strict';
   if (window.parent === window || window.__osOpticsEmbed) return;
+  // a frame of the Viewer's own page (the Live page's Inspect overlay): not the workbench's, nothing to answer
+  try { if (window.parent.location.origin === location.origin) return; } catch (e) { /* cross-origin: the workbench */ }
   var V = 1, NONCE = /^[A-Za-z0-9_-]{43,342}$/, MAX_QUEUE = 16, SELECTION_POLL_MS = 400, CONFIG_POLL_MS = 1000, CONFIG_TIMEOUT_MS = 10000;
   var cfg = null, queue = [], parentOrigin = null, authed = false, challengeSeq = 0, lastSelection = '';
   var outbox = Promise.resolve();
@@ -83,7 +98,16 @@
   var EXAMPLE_CASE = /^[a-z0-9][a-z0-9-]{0,63}$/;
   function exampleApi() { var L = window.__live; return L && L.example && typeof L.example.show === 'function' ? L.example : null; }
   // what this page can do beyond protocol v1 (asked when ready is sent: after the page's own scripts have run)
-  function capabilities() { return exampleApi() ? ['examples'] : []; }
+  function capabilities() {
+    var caps = exampleApi() ? ['examples'] : [];
+    if (window.__live) caps.push('layout');
+    return caps;
+  }
+  var LAYOUTS = ['workspace', 'presentation'];
+  function currentLayout() {
+    var v = document.documentElement.getAttribute('data-os-optics-layout');
+    return LAYOUTS.indexOf(v) >= 0 ? v : null;
+  }
   function whenLoaded(fn) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, {once: true});
     else fn();
@@ -107,6 +131,7 @@
           if (seq !== challengeSeq) return;
           var caps = capabilities(), ready = {page: pageKind()};
           if (caps.length) ready.capabilities = caps;
+          if (caps.indexOf('layout') >= 0 && currentLayout()) ready.layout = currentLayout();
           post('os-optics.ready', ready);
           emit('os-optics:authenticated', {origin: origin});
           pollSelection();
@@ -160,6 +185,13 @@
     if (d.instance_id !== undefined && d.instance_id !== cfg.instance_id) return;
     if (api.show(name || null)) emit('os-optics:example', {case: name || null});
   }
+  // the host's layout for the Live page: the page's layout code hears the event (prefs.js keeps it as the host's)
+  function onLayout(d) {
+    if (capabilities().indexOf('layout') < 0 || LAYOUTS.indexOf(d.layout) < 0) return;
+    if (d.instance_id !== undefined && d.instance_id !== cfg.instance_id) return;
+    emit('os-optics:layout', {layout: d.layout});
+    document.documentElement.setAttribute('data-os-optics-layout', d.layout);
+  }
   function onLocale(d) {
     if (d.locale !== 'en' && d.locale !== 'zh-CN') return;
     if (window.OSOPrefs) window.OSOPrefs.locale.host(d.locale);
@@ -205,6 +237,7 @@
     else if (d.type === 'os-optics.theme') onTheme(d);
     else if (d.type === 'os-optics.locale') onLocale(d);
     else if (d.type === 'os-optics.example.show') onExample(d);
+    else if (d.type === 'os-optics.layout') onLayout(d);
   }
   window.addEventListener('message', function (e) {
     if (cfg) handle(e);
@@ -252,6 +285,8 @@
   window.__osOpticsEmbed = {
     authenticated: function () { return authed; },
     parentOrigin: function () { return parentOrigin; },
-    instanceId: function () { return cfg ? cfg.instance_id : null; }
+    instanceId: function () { return cfg ? cfg.instance_id : null; },
+    // the parent-origin rule (embed.py's origin_allowed, the same rule): does the serialized origin match a pattern?
+    matches: function (origin, pattern) { return typeof origin === 'string' && typeof pattern === 'string' && matches(origin, pattern); }
   };
 })();

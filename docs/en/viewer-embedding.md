@@ -8,8 +8,8 @@ found, which pages may frame it, and how the workbench verifies that the framed 
 before it reveals the frame or sends it workspace data.
 
 ```bash
-# as the launcher runs it: the Desktop workbench (dsh-app:, the default parent origin)
-os-optics-kit view project.json --live --embed --ensure
+# as the launcher runs it: the Desktop workbench (dsh-app://app, also the default parent origin)
+os-optics-kit view project.json --live --embed --ensure --parent-origin dsh-app://app
 # a Web workbench names its exact origin
 os-optics-kit view project.json --live --embed --ensure --parent-origin http://127.0.0.1:5173
 ```
@@ -42,15 +42,35 @@ name, including `localhost`, gets `403 FORBIDDEN_HOST`.
 Every response of an embedded viewer omits `X-Frame-Options` and sends
 `Content-Security-Policy: ... frame-ancestors 'self' <parent origins>`. The parent origins belong to this viewer
 instance and are configured independently of its listener address, with `--parent-origin ORIGIN` (repeatable; it
-replaces the default). The default is only `dsh-app:`, the Desktop workbench's scheme. No `http(s)` parent is ever
+replaces the default). The default is only `dsh-app://app`, the origin DSH Desktop serves its workbench from. No
+`http(s)` parent is ever
 implied: a Web workbench passes its own origin explicitly, normally the exact `http://127.0.0.1:<port>` or
 `http://localhost:<port>` it is served from, since every page on an approved origin can frame the viewer and, once it
 has proved itself, receive its selection messages. Ports are compared in canonical decimal, as a browser serializes
 an origin: `http://127.0.0.1:05173` is stored as `http://127.0.0.1:5173`, and a scheme's default port is dropped.
 
-An origin is `http://HOST[:PORT|:*]` or `https://...` with a DNS name or an IPv4 literal, or the scheme `dsh-app:`
-(the only scheme-only source accepted; `chrome-extension:`, `moz-extension:`, `ws:`, `file:` and every other scheme
-are refused, since a scheme source admits every page of that scheme). A `:*` port (for example
+An origin is one of:
+
+- `http://HOST[:PORT|:*]` or `https://...` with a DNS name or an IPv4 literal;
+- the exact desktop origin `dsh-app://HOST`: the `dsh-app` scheme and one DNS label as the host, with no port, path,
+  user or wildcard. It is lowercased, as browsers serialize it, so `DSH-APP://APP` is stored as `dsh-app://app`. It
+  admits that one origin only. For a viewer started with `--parent-origin dsh-app://app`, these are all refused:
+  - the update windows' `dsh-app://shell` and any other host (`dsh-app://main`, `dsh-app://appx`,
+    `dsh-app://app.evil`);
+  - `dsh-app://app:1234`, `dsh-app://app/path`, `dsh-app://user@app` and `dsh-app://*`;
+  - `dsh-other://app` and `dsh-app-evil://app`;
+  - `http://app`, an opaque `null` and `file://`;
+- the scheme source `dsh-app:`, which admits every `dsh-app://<host>`. It is still accepted when given explicitly, for
+  launchers that predate the exact form. It is the only scheme-only source accepted: `chrome-extension:`,
+  `moz-extension:`, `ws:`, `file:` and every other scheme are refused, since a scheme source admits every page of
+  that scheme.
+
+The OS Optics launcher passes the exact `dsh-app://app`. Why the default is the exact origin too: the default serves a
+start without `--parent-origin`, and the only workbench that frames an embedded viewer from `dsh-app` is the one DSH
+Desktop serves from `dsh-app://app`. Other `dsh-app` hosts (`shell` for update windows) are not the workbench and must
+not frame it. A launcher that still passes `dsh-app:` keeps working, because it names the value explicitly.
+
+A `:*` port (for example
 `http://127.0.0.1:*`) is accepted when given explicitly but is much broader: it admits **any page served on that
 loopback host at any port, including a server run by another operating-system user on the same machine**, which can
 then frame the viewer and receive its selection messages once it has proved itself. Prefer the exact port; when a
@@ -60,11 +80,16 @@ stderr. Chromium rejects the source expression `http://[::1]:*` in
 serve it from `127.0.0.1` or `localhost`.
 
 **DSH Desktop requirement.** Chromium and Electron serialize the origin of a page on an unregistered custom scheme
-as the opaque `"null"`, which the viewer treats as unauthenticated and `frame-ancestors dsh-app:` does not match.
-DSH Desktop must register `dsh-app` as a standard, secure scheme (in Electron,
+as the opaque `"null"`. The viewer treats that origin as unauthenticated, and `frame-ancestors dsh-app://app` does
+not match it. DSH Desktop must register `dsh-app` as a standard, secure scheme (in Electron,
 `protocol.registerSchemesAsPrivileged([{scheme: "dsh-app", privileges: {standard: true, secure: true}}])`), so its
-pages have the origin `dsh-app://<host>`. The automated browser tests cover `http` parents and the refusal of an
-opaque parent; the `dsh-app:` origin itself must be checked in the Desktop runtime.
+pages have the origin `dsh-app://<host>`. The automated browser tests cover:
+
+- `http` parents;
+- the refusal of an opaque parent;
+- the agreement between the bridge's origin rule and the server's.
+
+Whether Electron accepts `frame-ancestors dsh-app://app` must be checked in the Desktop runtime itself.
 
 An ordinary viewer keeps `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'`.
 
@@ -154,12 +179,13 @@ window with `postMessage`; every message has `type` and `v: 1`.
 | --- | --- | --- |
 | workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id` |
 | viewer to workbench | `os-optics.auth.proof` | `nonce`, `instance_id`, `proof` |
-| viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any (after the proof) |
+| viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any, `layout` (Live page) (after the proof) |
 | workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context` |
 | workbench to viewer | `os-optics.insets` | `top`, `right`, `bottom`, `left` in CSS pixels |
 | workbench to viewer | `os-optics.theme` | `theme`: `"light"` or `"dark"` |
 | workbench to viewer | `os-optics.locale` | `locale`: `"en"` or `"zh-CN"` |
 | workbench to viewer | `os-optics.example.show` | optional `case` (Live page, `capabilities: ["examples"]`) |
+| workbench to viewer | `os-optics.layout` | `layout`: `"workspace"` or `"presentation"` (Live page, `capabilities: ["layout"]`) |
 | viewer to workbench | `os-optics.selection` | `instance_id`, `page` and the current selection |
 
 `proof` is the HMAC-SHA-256, keyed with the decoded secret, of the UTF-8 bytes of the compact JSON array
@@ -242,6 +268,13 @@ downloaded, and nothing is read from or written to the workspace. The message is
 every application message: after the proof, and from the authenticated parent. A `case` that is not a case name, or an
 `instance_id` that names another instance, is ignored. A name that is not an example shows a notice with the way back.
 
+**Layout.** The Live page also lists `"layout"` in its `capabilities`, and its `ready` names the layout in force
+(`layout`). After the proof, a workbench may send `os-optics.layout` with `layout` set to `"workspace"` (the embedded
+engineering workspace, the default when framed) or `"presentation"` (the broadcast look, the default standalone). The
+page then sets `data-os-optics-layout` on its root element and dispatches the DOM event `os-optics:layout` with
+`{layout}` for its layout code. The choice is the host's: it is never stored. Any other value, a message before the
+proof, and the message on a page without the capability (the audit and classic pages) are ignored.
+
 In Desktop, keep the viewer on an origin distinct from the workbench and let the iframe keep its actual origin (for
 example `sandbox="allow-scripts allow-same-origin"`), since a sandbox without `allow-same-origin` gives it the opaque
 origin. A workbench document that is itself sandboxed (an opaque `"null"` origin) is refused: no proof is ever sent to it. The workbench enforces the published destination through redirects for both its liveness probe and the iframe
@@ -253,3 +286,43 @@ routes and assets keep `same-origin`, and `frame-ancestors` still decides who ma
 
 The v1 proof protects a workbench against a stale descriptor whose port another process (without the secret) now
 holds. Hostile code with the same file privileges and general relay resistance are outside the v1 threat model.
+
+## Inspect inside the Live page
+
+The workbench frames the viewer without popups, so a link that opens a new tab would open nothing there. Embedded,
+the Live page therefore opens the audit page inside itself. This covers the design tree's **Inspect ↗**, the ↗ of
+every tree row, the tree detail's attempt links, the version tree's ↗ and ◆ links, and the `A` key. The audit page
+(`/audit?node=<id>` or `/audit?stream=<case>/<n>`, from the viewer's own origin) is shown in an overlay over the Live
+page, as a same-origin `<iframe>` with `sandbox="allow-scripts allow-same-origin allow-downloads"` (the workbench
+frame's own flags plus downloads, so the audit page's 3D view can save its PNG where the surrounding frame allows
+downloads; still no popups, top navigation or forms):
+
+- **The Live page is never left.** Its document is not unloaded and the workbench's frame does not reload, so it
+  keeps its selection, camera, AUTO, open trees and bundled example. Its event stream and the workbench's
+  authentication of the page stay as well: the workbench sees no new `load` and needs no new challenge.
+- **Back.** The audit page shows **← Back to Live** (localized; `← 返回实时视图` in Chinese) at the start of its
+  top bar, and `Esc` does the same. Both close the overlay by a same-origin call into the Live page, and focus returns
+  to the link that opened it. Until the audit page has started (or if it cannot start), the overlay shows its own bar
+  with the same Back control, and `Esc` works there too. `Esc` closes the overlay wherever the keyboard is: on the
+  Live page, on the audit page, in its 3D view and on an error answer shown in the overlay.
+- **Theme and language.** The overlay takes the Live page's theme and language before its first paint (it is a
+  framed page, so `prefs.js` makes it host-controlled; the Live page is its host). It follows them in place when the
+  workbench changes them.
+- **Insets.** The overlay stays inside the workbench's insets (`--os-optics-inset-*`).
+- **Nothing outside the page.** No popup, no `allow-popups`, no system browser and no secret in a URL: the overlay's
+  URL carries only the node id or attempt key. Only same-origin `/audit` URLs open. Inspect links carry no `target`
+  when embedded, and a click of any kind never asks for a new window. Links to other sites (the GitHub and website
+  links of the brand corner) are not shown when embedded.
+- **The page bridge stays inert inside the overlay.** The overlay's parent is the Live page, not the workbench, so
+  the bridge does not run there and the workbench never addresses that frame.
+- **The workbench navigates.** A `select` that names a node, an attempt, a case or AUTO closes the overlay; the
+  focus context alone (branch, working directory) does not.
+- **Examples.** A bundled example shown by the workbench (`os-optics.example.show`) closes the overlay. The example's
+  "Back to your project" is unchanged.
+
+A standalone Live page (a browser tab of its own) keeps its new-tab links; there, `A` opens the same overlay. The
+audit page opened on its own (a new tab or a direct URL) has no Back control, and its `Esc` still goes to the Live
+page (`/`).
+
+The script and its styles are served files (`/assets/live-inspect.js`, `/assets/live-inspect.css`). The page CSP
+(`script-src 'self'; style-src 'self'; frame-src 'self'`) has no inline exception.

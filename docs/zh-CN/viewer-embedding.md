@@ -5,8 +5,8 @@
 `os-optics-kit view --embed` 为 OS Optics 工作台（Web 或 Desktop）提供可放入 iframe 的[本地查看器](viewer.md)。本页是 Kit 与工作台之间的约定：查看器如何绑定和被找到、哪些页面可以嵌入它，以及工作台在显示 iframe、发送工作区数据之前如何确认嵌入的是它期望的那个查看器实例。
 
 ```bash
-# 按启动器的方式运行：Desktop 工作台（dsh-app:，默认父页面来源）
-os-optics-kit view project.json --live --embed --ensure
+# 按启动器的方式运行：Desktop 工作台（dsh-app://app，也是默认父页面来源）
+os-optics-kit view project.json --live --embed --ensure --parent-origin dsh-app://app
 # Web 工作台须显式给出其确切来源
 os-optics-kit view project.json --live --embed --ensure --parent-origin http://127.0.0.1:5173
 ```
@@ -31,11 +31,29 @@ v1 工作台在 Windows、Linux x86_64 和 macOS 上都需要 IPv4 回环地址�
 
 ## 嵌入策略
 
-嵌入模式下的每个响应都不带 `X-Frame-Options`，并发送 `Content-Security-Policy: ... frame-ancestors 'self' <父页面来源>`。父页面来源属于该查看器实例，与其监听地址分开配置，用 `--parent-origin ORIGIN` 指定（可重复，指定后替换默认值）。默认值只有 Desktop 工作台的协议 `dsh-app:`。任何 `http(s)` 父页面来源都不会被默认允许：Web 工作台须显式给出自己的来源，通常是提供它的确切 `http://127.0.0.1:<port>` 或 `http://localhost:<port>`，因为允许来源上的任何页面都能嵌入查看器，并在通过校验后接收其选择消息。端口按浏览器序列化来源的方式以规范十进制比较：`http://127.0.0.1:05173` 记为 `http://127.0.0.1:5173`，协议的默认端口会被省略。
+嵌入模式下的每个响应都不带 `X-Frame-Options`，并发送 `Content-Security-Policy: ... frame-ancestors 'self' <父页面来源>`。父页面来源属于该查看器实例，与其监听地址分开配置，用 `--parent-origin ORIGIN` 指定（可重复，指定后替换默认值）。默认值只有 `dsh-app://app`，即 DSH Desktop 提供工作台页面的来源。任何 `http(s)` 父页面来源都不会被默认允许：Web 工作台须显式给出自己的来源，通常是提供它的确切 `http://127.0.0.1:<port>` 或 `http://localhost:<port>`，因为允许来源上的任何页面都能嵌入查看器，并在通过校验后接收其选择消息。端口按浏览器序列化来源的方式以规范十进制比较：`http://127.0.0.1:05173` 记为 `http://127.0.0.1:5173`，协议的默认端口会被省略。
 
-来源可以是 `http://HOST[:PORT|:*]` 或 `https://...`（DNS 名称或 IPv4 字面量），或协议 `dsh-app:`（唯一接受的仅协议来源；`chrome-extension:`、`moz-extension:`、`ws:`、`file:` 等其他协议都会被拒绝，因为仅协议来源会允许该协议下的所有页面）。显式给出的 `:*` 端口（如 `http://127.0.0.1:*`）可以接受，但范围宽得多：它允许**该回环主机上任意端口提供的任何页面，包括同一台机器上其他操作系统用户运行的服务器**，这些页面可以嵌入查看器并在通过校验后接收其选择消息。应优先使用确切端口；使用 `:*` 来源时，`view` 会在 stderr 输出一行 JSON `{"warning": {"code": "EMBED_PARENT_ORIGIN_WILDCARD", ...}}`。Chromium 在 `frame-ancestors` 中拒绝 `http://[::1]:*`，因此 IPv6 字面量来源会被拒绝：**v1 不支持从 `[::1]` 提供的工作台**，请从 `127.0.0.1` 或 `localhost` 提供。
+来源可以是以下几种：
 
-**DSH Desktop 的要求。** Chromium 和 Electron 会把未注册自定义协议页面的来源序列化为不透明的 `"null"`，查看器将其视为未认证，`frame-ancestors dsh-app:` 也不匹配。DSH Desktop 必须把 `dsh-app` 注册为标准、安全协议（Electron 中为 `protocol.registerSchemesAsPrivileged([{scheme: "dsh-app", privileges: {standard: true, secure: true}}])`），使其页面来源为 `dsh-app://<host>`。自动化浏览器测试覆盖 `http` 父页面和对不透明父页面的拒绝；`dsh-app:` 来源本身须在 Desktop 运行环境中验证。
+- `http://HOST[:PORT|:*]` 或 `https://...`（DNS 名称或 IPv4 字面量）；
+- Desktop 的确切来源 `dsh-app://HOST`：`dsh-app` 协议，主机为单个 DNS 标签，不带端口、路径、用户信息或通配符。它会按浏览器序列化来源的方式转为小写，`DSH-APP://APP` 记为 `dsh-app://app`。它只允许这一个来源。以 `--parent-origin dsh-app://app` 启动的查看器拒绝以下所有来源：
+  - 更新窗口所用的 `dsh-app://shell` 及其他任何主机（`dsh-app://main`、`dsh-app://appx`、`dsh-app://app.evil`）；
+  - `dsh-app://app:1234`、`dsh-app://app/path`、`dsh-app://user@app` 和 `dsh-app://*`；
+  - `dsh-other://app` 和 `dsh-app-evil://app`；
+  - `http://app`、不透明的 `null` 和 `file://`；
+- 仅协议来源 `dsh-app:`，它允许所有 `dsh-app://<host>`。显式给出时仍被接受，以兼容尚不支持确切来源的旧版启动器。这是唯一接受的仅协议来源：`chrome-extension:`、`moz-extension:`、`ws:`、`file:` 等其他协议都会被拒绝，因为仅协议来源会允许该协议下的所有页面。
+
+OS Optics 启动器传入确切的 `dsh-app://app`。默认值也采用确切来源，原因如下：默认值只用于未给出 `--parent-origin` 的启动，而在 `dsh-app` 协议下嵌入查看器的工作台只有 DSH Desktop 从 `dsh-app://app` 提供的那一个。其他 `dsh-app` 主机（如更新窗口所用的 `shell`）不是工作台，不得嵌入查看器。仍传入 `dsh-app:` 的旧版启动器照常工作，因为它显式给出了该值。
+
+显式给出的 `:*` 端口（如 `http://127.0.0.1:*`）可以接受，但范围宽得多：它允许**该回环主机上任意端口提供的任何页面，包括同一台机器上其他操作系统用户运行的服务器**，这些页面可以嵌入查看器并在通过校验后接收其选择消息。应优先使用确切端口；使用 `:*` 来源时，`view` 会在 stderr 输出一行 JSON `{"warning": {"code": "EMBED_PARENT_ORIGIN_WILDCARD", ...}}`。Chromium 在 `frame-ancestors` 中拒绝 `http://[::1]:*`，因此 IPv6 字面量来源会被拒绝：**v1 不支持从 `[::1]` 提供的工作台**，请从 `127.0.0.1` 或 `localhost` 提供。
+
+**DSH Desktop 的要求。** Chromium 和 Electron 会把未注册自定义协议页面的来源序列化为不透明的 `"null"`。查看器将这种来源视为未认证，`frame-ancestors dsh-app://app` 也不匹配它。DSH Desktop 必须把 `dsh-app` 注册为标准、安全协议（Electron 中为 `protocol.registerSchemesAsPrivileged([{scheme: "dsh-app", privileges: {standard: true, secure: true}}])`），使其页面来源为 `dsh-app://<host>`。自动化浏览器测试覆盖：
+
+- `http` 父页面；
+- 对不透明父页面的拒绝；
+- 桥接脚本与服务器的来源规则一致。
+
+Electron 是否接受 `frame-ancestors dsh-app://app`，须在 Desktop 运行环境中验证。
 
 普通查看器保持 `X-Frame-Options: SAMEORIGIN` 和 `frame-ancestors 'self'`。
 
@@ -62,9 +80,10 @@ v1 工作台在 Windows、Linux x86_64 和 macOS 上都需要 IPv4 回环地址�
 嵌入模式下，查看器自身的页面（`/`、`/audit`）载入 `/assets/embed-bridge.js`，通过 `postMessage` 与父窗口通信；每条消息都含 `type` 和 `v: 1`：
 
 - 工作台 → 查看器 `os-optics.auth.challenge`：`nonce`（至少 32 字节随机数，无填充 base64url）、`instance_id`；
-- 查看器 → 工作台 `os-optics.auth.proof`：`nonce`、`instance_id`、`proof`；随后发送 `os-optics.ready`；
+- 查看器 → 工作台 `os-optics.auth.proof`：`nonce`、`instance_id`、`proof`；随后发送 `os-optics.ready`（实时页面另带 `layout`）；
 - 工作台 → 查看器 `os-optics.select`、`os-optics.insets`、`os-optics.theme`（`theme`：`"light"` 或 `"dark"`）、`os-optics.locale`（`locale`：`"en"` 或 `"zh-CN"`）；查看器 → 工作台 `os-optics.selection`；
-- 工作台 → 查看器 `os-optics.example.show`（可选 `case`；仅当实时页面的 `ready` 带有 `capabilities: ["examples"]` 时，见下文“自带示例”）。
+- 工作台 → 查看器 `os-optics.example.show`（可选 `case`；仅当实时页面的 `ready` 带有 `capabilities: ["examples"]` 时，见下文“自带示例”）；
+- 工作台 → 查看器 `os-optics.layout`（`layout`：`"workspace"` 或 `"presentation"`；仅当实时页面的 `ready` 带有 `capabilities: ["layout"]` 时，见下文“布局”）。
 
 **外观与语言。** 嵌入模式下由工作台决定主题和语言：在 `ready` 之后、工作台设置或其所跟随的系统值变化时、以及重新连接后，发送已解析的 `theme`（绝不发送 `"system"`，由工作台自行解析）和 `locale`。任何中文区域设置都映射为 `"zh-CN"`，其余映射为 `"en"`；查看器忽略其他取值。查看器应用宿主的值但不保存，收到第一个宿主值后隐藏自身的主题和语言控件（根元素带 `data-host-prefs="1"`），嵌入时从不保存选择，若 1.5 秒内未收到宿主的主题则跟随系统。独立运行时，查看器在 `localStorage` 中保存用户自己的选择（`os-optics.viewer.theme`：`system`、`light` 或 `dark`；`os-optics.viewer.locale`：`system`、`en` 或 `zh-CN`），由 `/assets/prefs.js` 在首次绘制前应用；`?lang=en|zh` 查询参数优先于已保存的语言，直到用户在页面上重新选择。两个页面都提供跟随系统、浅色和深色三种外观：独立运行时，经典页面的“外观”控件与实时页面语言按钮旁的紧凑控件设置同一个已保存的选择，因此重新加载后以及在两个页面之间切换时都保持不变。窗口宽度不超过 900 px 时，实时页面用一个齿轮按钮（“设置”）代替主题控件和语言按钮，它打开一个包含两者的小菜单（跟随系统、浅色、深色；English、简体中文），原地设置同一组已保存的选择；嵌入模式下两种形式都不显示。每种主题都覆盖整个实时页面，包括 3D 舞台。浅色主题把舞台绘制为“纸上的墨迹”：浅色背景和地面、灰色的光学平台，光线以常规混合绘制，每个波长的颜色保持其色相（近红外和紫外保持各自的伪彩色），仅在需要时加深，直到与纸面的对比度达到 3:1；席位与平台之间的光流、标签栏、席位、结果、仪表盘、弹出层和控件随之切换。深色主题即直播风格：光线叠加在深色舞台上，平台和每个波长同样提升到 3:1。追迹光线始终比结果出现前绘制的示意光线更醒目。两种主题下每条光线都画在其追迹路径上；多个波长的光束同路传播时（如消色差透镜的 F、d、C 光），后画的光束线宽更窄（波长最长者最宽），每种颜色在下一种外侧露出一圈边缘，且全部终止于各自的光斑：区分它们的只是线宽，光线位置从不移动。两个页面都原地切换语言和主题（镜头、光学平台、正在直播的案例、选中项、正在运行的尝试和已打开的面板保持不变；舞台只改变颜色，不重建场景）。嵌入模式下，两个页面在收到宿主的第一个主题之前都保持隐藏（最多 1.5 秒，期间显示工作台的背景），因此宿主主题与系统主题不同时不会闪现另一种主题。经典（审计）页面会把自己的主题原地传给引擎的光学仿真视图：从首次绘制开始，每次切换时，以及经由实时页面的 `A` 键和设计树的 Inspect ↗ 打开时都是如此。视图的工具栏、图例、标签和页脚始终跟随主题；当引擎支持场景主题时，3D 场景也随之切换；使用 os-optics 0.17 及更早版本时，3D 场景在两种主题下都保留深色背景，后续引擎版本发布后无需更新 Kit 即可获得随主题切换的场景。切换主题时镜头、选中项和场景保持不变，引擎的“保存 PNG”从不跟随界面主题。两个页面都遵循 `prefers-reduced-motion`（此时实时页面的镜头默认固定为全景，除非 `?camera=` 另行指定）。DOM 事件 `os-optics:theme` 和 `os-optics:locale` 向页面各部分报告每次应用的宿主值。
 
@@ -78,6 +97,25 @@ v1 工作台在 Windows、Linux x86_64 和 macOS 上都需要 IPv4 回环地址�
 
 **自带示例。** 实时页面在 `ready` 中带有 `capabilities: ["examples"]`；审计页面不带此成员。工作台看到它后，可以发送 `os-optics.example.show`，其中可选的 `case` 指定一个随 Kit 提供的案例（不指定时使用查看器的默认示例）。页面随即在舞台上以只读方式显示该案例，并用页面当前语言标明这是示例，同时显示其追迹光线和目标结果，两种主题下都是如此。点击“返回你的项目”、按 Esc，或工作台选中项目自身的内容（带 `node_id`、`case`、`attempt` 或 `auto` 的 `select`；仅有焦点上下文时示例保持显示）都会回到项目。示例显示期间，项目的面板暂时隐藏，项目中的案例仍在后台继续运行。示例来自 Kit 中无需目录的案例：即 `cases.json` 条目中 `"catalog": null` 且带有 `project.json` 的案例。查看器服务器在首次请求时用引擎计算该示例，计算在私有临时目录中进行，完成后立即删除该目录，内存中只保留场景和简短摘要（`/api/examples`、`/api/examples/<name>`、`/api/examples/<name>/scene`）。整个过程不调用模型，不下载任何内容，也不读写工作区。该消息与其他应用消息遵循相同的接受规则：只在校验通过后、且只接受来自已认证父页面的消息。`case` 不是合法案例名，或 `instance_id` 指向其他实例时，消息会被忽略；名称合法但不是示例时，页面显示提示并提供返回入口。
 
+**布局。** 实时页面的 `capabilities` 中还带有 `"layout"`，其 `ready` 写明当前布局（`layout`）。通过校验后，工作台可以发送 `os-optics.layout`，`layout` 为 `"workspace"`（嵌入时的工程工作区，嵌入时的默认值）或 `"presentation"`（直播式展示外观，独立打开时的默认值）。页面随即在根元素上设置 `data-os-optics-layout`，并派发 DOM 事件 `os-optics:layout`（`{layout}`），供页面的布局代码使用。该选择属于宿主，从不保存。其他取值、通过校验之前的消息，以及发给不具备该能力的页面（审计页面和经典页面）的消息都会被忽略。
+
 在 Desktop 中，请让查看器位于与工作台不同的来源，并让 iframe 保留其实际来源（例如 `sandbox="allow-scripts allow-same-origin"`）。本身处于沙箱中的工作台文档（不透明的 `"null"` 来源）会被拒绝：查看器从不向它发送证明。工作台需在存活探测和 iframe 导航中都确保经重定向后仍停留在发布的目标地址。嵌入模式下，查看器的页面与重定向响应带有 `Cross-Origin-Resource-Policy: cross-origin`，使工作台对发布地址发起的无凭据 `no-cors` 存活探测不会被浏览器拒绝；JSON 接口与静态资源仍为 `same-origin`，能否嵌入页面仍由 `frame-ancestors` 决定。
 
 v1 证明用于防止工作台读取到过期描述文件、而该端口已被另一个（没有密钥的）进程占用的情况。具有相同文件权限的恶意代码和通用的中继攻击不在 v1 威胁模型之内。
+
+## 在实时页面内检查
+
+工作台嵌入查看器时不允许弹出窗口，因此在新标签页打开的链接在那里什么也打不开。嵌入时，实时页面因此在自身之内打开审计页面。这涵盖设计树的 **Inspect ↗**、每一行的 ↗、树详情中的尝试链接、版本树中的 ↗ 和 ◆ 链接，以及 `A` 键。审计页面（`/audit?node=<id>` 或 `/audit?stream=<case>/<n>`，来自查看器自身的来源）显示在实时页面之上的覆盖层中，是一个带 `sandbox="allow-scripts allow-same-origin allow-downloads"` 的同源 `<iframe>`（即工作台 iframe 自身的权限再加上下载，使审计页面的 3D 视图在外层 iframe 允许下载时能够保存 PNG；仍然不允许弹出窗口、顶层导航和表单）：
+
+- **实时页面从不离开。** 它的文档不会卸载，工作台的 iframe 也不会重新加载，因此选择、镜头、自动选择、已打开的树和自带示例都保持不变。它的事件流和工作台对页面的认证也都保持：工作台不会看到新的 `load`，也不需要重新质询。
+- **返回。** 审计页面在其顶栏开头显示 **← 返回实时视图**（英文为 `← Back to Live`），`Esc` 的作用相同。两者都通过同源调用关闭覆盖层，焦点回到打开它的链接。在审计页面启动之前（或无法启动时），覆盖层显示自己的顶栏，带有同样的返回按钮，`Esc` 在那里同样有效。无论键盘焦点在哪里，`Esc` 都会关闭覆盖层：实时页面、审计页面、其 3D 视图，以及覆盖层中显示的错误响应。
+- **主题和语言。** 覆盖层在首次绘制之前就采用实时页面的主题和语言（它是被嵌入的页面，`prefs.js` 把它交给宿主控制，而它的宿主就是实时页面）。工作台更改主题或语言时，覆盖层就地跟随。
+- **边距。** 覆盖层保持在工作台的边距之内（`--os-optics-inset-*`）。
+- **不离开页面。** 不弹出窗口，不使用 `allow-popups`，不打开系统浏览器，URL 中也没有任何密钥：覆盖层的 URL 只含节点 ID 或尝试编号。只打开同源的 `/audit` URL。嵌入时 Inspect 链接不带 `target`，任何方式的点击都不会请求新窗口。指向其他网站的链接（品牌角的 GitHub 和网站链接）在嵌入时不显示。
+- **桥接脚本在覆盖层内不工作。** 覆盖层的父页面是实时页面而不是工作台，因此桥接脚本不在那里运行，工作台也从不与该 iframe 通信。
+- **工作台切换选择。** 指定节点、尝试、案例或自动选择的 `select` 消息会关闭覆盖层；仅带焦点上下文（分支、工作目录）的消息不会。
+- **示例。** 工作台显示的自带示例（`os-optics.example.show`）会关闭覆盖层。示例的“返回你的项目”保持不变。
+
+独立打开的实时页面（单独的浏览器标签页）保留在新标签页打开的链接；在那里按 `A` 会打开同样的覆盖层。单独打开的审计页面（新标签页或直接访问 URL）没有返回按钮，其 `Esc` 仍回到实时页面（`/`）。
+
+脚本及其样式都是服务器提供的文件（`/assets/live-inspect.js`、`/assets/live-inspect.css`）。页面 CSP（`script-src 'self'; style-src 'self'; frame-src 'self'`）没有内联例外。

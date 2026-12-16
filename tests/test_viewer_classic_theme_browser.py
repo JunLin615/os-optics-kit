@@ -539,7 +539,8 @@ def test_classic_embedded_takes_the_authenticated_host_theme_without_a_flash(run
 
 def test_live_to_classic_link_and_a_reload_paint_the_engine_frame_in_the_chosen_theme_first(runs, tmp_path):
     """The standalone Live page's Dark (picked on a light system) is the classic (audit) page's theme from its first
-    paint after the Live page's A key: the Kit page and every engine frame start dark and never show light. A reload
+    paint after the Live page's A key, which opens it inside the Live page (live-inspect.js): the Kit page and every
+    engine frame start dark and never show light. The audit page on its own then starts in the stored Dark, a reload
     with System on a dark system starts dark too, and a stored Light on a dark system starts light."""
     browser_path, _run_dirs = runs
     from playwright.sync_api import sync_playwright
@@ -567,19 +568,32 @@ def test_live_to_classic_link_and_a_reload_paint_the_engine_frame_in_the_chosen_
             page.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-theme') === 'dark'",
                                    timeout=5000)
             page.evaluate("() => document.activeElement && document.activeElement.blur()")
-            with page.expect_navigation(timeout=15000):
-                page.keyboard.press("a")
-            assert "/audit" in page.url, page.url
+            page.keyboard.press("a")
+            page.wait_for_function("() => { const s = window.OSOpticsInspect.state(); return s.open && s.attached; }",
+                                   timeout=15000)
+            audit = next(f for f in page.main_frame.child_frames if "/audit" in f.url)
+            _wait_scene(audit)
+            _wait_frame_theme(audit, "dark")
+            # a framed page: held (data-host-pending) from its first frame until the Live page passes its theme on, and
+            # never shown in another; its engine frames start dark
+            kit_log = audit.evaluate("() => window.__kcThemeLog")
+            assert kit_log and kit_log[0]["pending"] == "1", kit_log
+            assert all(e["theme"] == "dark" for e in kit_log if e["pending"] is None), kit_log
+            logs = audit.evaluate(first_js)[1:]
+            assert len(logs) >= 1, logs
+            assert all(log and set(log) == {"dark"} for log in logs), logs
+            _settle(page)
+            st = audit.evaluate(_STATE_JS)
+            png = page.screenshot()   # the overlay covers the window: the audit page's boxes are the window's
+            (shots / "live-to-audit-dark.png").write_bytes(png)
+            _assert_chrome(_pixels(png), st, "dark", "audit after the Live page")
+
+            # the audit page on its own: the stored Dark from its first paint
+            page.goto(server.url + "audit", wait_until="domcontentloaded")
             _wait_scene(page)
             _wait_frame_theme(page, "dark")
             logs = page.evaluate(first_js)
-            assert len(logs) >= 2, logs
             assert all(log and set(log) == {"dark"} for log in logs), logs
-            _settle(page)
-            st = page.evaluate(_STATE_JS)
-            png = page.screenshot()
-            (shots / "live-to-audit-dark.png").write_bytes(png)
-            _assert_chrome(_pixels(png), st, "dark", "audit after the Live page")
 
             # System on a dark system, then a stored Light on it: each from the first paint
             for choice, system, expected in (("system", "dark", "dark"), ("light", "dark", "light")):

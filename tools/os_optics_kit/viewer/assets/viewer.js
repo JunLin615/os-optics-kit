@@ -1,6 +1,26 @@
 (function () {
   "use strict";
 
+  // Shown inside the Live page's Inspect overlay (live-inspect.js: this page in a same-origin frame of the Live page),
+  // the page takes the Live page's theme and language as its host's before its first labels, shows a "Back to Live"
+  // control and makes Escape close the overlay (the Live page underneath was never left). Elsewhere: null.
+  var inspectHost = (function () {
+    try {
+      var host = window.parent !== window ? window.parent.OSOpticsInspect : null;
+      if (!host || window.parent.location.origin !== window.location.origin || !host.owns(window.frameElement)) {
+        return null;
+      }
+      var prefs = host.prefs();
+      if (window.OSOPrefs) {
+        window.OSOPrefs.theme.host(prefs.theme);
+        window.OSOPrefs.locale.host(prefs.locale);
+      }
+      return host;
+    } catch (_e) {
+      return null;   // another origin's frame, or no Live page around this one
+    }
+  })();
+
   var displayedSnapshot = null;
   var displayedSnapshotId = null;
   var stagingSnapshot = null;
@@ -59,6 +79,8 @@
   var STRINGS = {
     en: {
       appTitle: "OS Optics Local Viewer",
+      backToLive: "Back to Live",
+      backToLiveTitle: "Back to Live (Esc)",
       themeLabel: "Appearance",
       themeSystem: "System",
       themeLight: "Light",
@@ -234,6 +256,8 @@
     },
     zh: {
       appTitle: "OS Optics 本地查看器",
+      backToLive: "返回实时视图",
+      backToLiveTitle: "返回实时视图（Esc）",
       themeLabel: "外观",
       themeSystem: "跟随系统",
       themeLight: "浅色",
@@ -724,6 +748,11 @@
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
     el("app-title").textContent = t("appTitle");
     document.title = t("appTitle");
+    var backLive = document.getElementById("btn-back-live");
+    if (backLive) {
+      backLive.textContent = "\u2190 " + t("backToLive");
+      backLive.title = t("backToLiveTitle");
+    }
     var themeSel = document.getElementById("theme-select");
     if (themeSel) {
       themeSel.setAttribute("aria-label", t("themeLabel"));
@@ -2000,10 +2029,46 @@
   }
 
   // The audit page of a live broadcast: Esc goes back to the broadcast (outside full screen, where Esc leaves it).
+  // Inside the Live page's Inspect overlay that is closing the overlay (a call into the Live page, same origin), with
+  // a visible Back control at the start of the top bar; the Live page was never left, so nothing reloads.
+  if (inspectHost) {
+    (function () {
+      var css = document.createElement("link");
+      css.rel = "stylesheet";
+      css.href = "/assets/live-inspect.css";
+      document.head.appendChild(css);
+      var back = document.createElement("button");
+      back.type = "button";
+      back.id = "btn-back-live";
+      back.className = "oso-back-live";
+      back.addEventListener("click", function () { inspectHost.close(); });
+      var left = document.querySelector(".topbar-left");
+      if (left) {
+        left.insertBefore(back, left.firstChild);
+      } else {
+        document.body.insertBefore(back, document.body.firstChild);
+      }
+      inspectHost.attached(document);
+      // Escape in the 3D view (the engine frames: documents of their own) closes the overlay too
+      ["engine-frame-a", "engine-frame-b"].forEach(function (id) {
+        var frame = document.getElementById(id);
+        if (!frame || typeof inspectHost.escapeIn !== "function") {
+          return;
+        }
+        frame.addEventListener("load", function () { inspectHost.escapeIn(frame.contentWindow); });
+        inspectHost.escapeIn(frame.contentWindow);
+      });
+    })();
+  }
   if (window.location.pathname === "/audit") {
     document.addEventListener("keydown", function (event) {
       if (event.key === "Escape" && !document.fullscreenElement && !event.defaultPrevented) {
-        window.location.assign("/");
+        if (inspectHost) {
+          event.preventDefault();
+          inspectHost.close();
+        } else {
+          window.location.assign("/");
+        }
       }
     });
   }
