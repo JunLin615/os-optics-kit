@@ -8,6 +8,9 @@ the commands it runs in the environment (``DSH_*`` names, the only ones a DSH sh
     DSH_OSO_DESIGN_VARIANT    the working copy (a branch of the design's tree) this agent writes; unset: the design's
     DSH_OSO_DESIGN_BASE       the node the variant started from (a node id), informative
     DSH_OSO_DESIGN_SOURCE     ``<design_id>[@<node_id>]`` a derived design was made from (provenance only, never a target)
+    DSH_OSO_DESIGN_DIR        the absolute working folder of the working copy (``<workspace>/designs/<folder>/main`` or
+                              ``.../variants/<variant>``): where its project files, runs, pending records and deliverable
+                              go by default (``data_root``); unset: the workspace itself, as before bindings
 
 Layout of a bound design (the same layout as the workspace-wide stores, one level down; the live channel stays the
 workspace's own ``.os-optics/live``, its records name the design):
@@ -39,8 +42,9 @@ WORKSPACE_ENV = "DSH_OSO_DESIGN_WORKSPACE"
 VARIANT_ENV = "DSH_OSO_DESIGN_VARIANT"
 BASE_ENV = "DSH_OSO_DESIGN_BASE"
 SOURCE_ENV = "DSH_OSO_DESIGN_SOURCE"
+DIR_ENV = "DSH_OSO_DESIGN_DIR"
 #: Every variable of a binding (a host clears them all for an unbound call).
-BINDING_ENVS = (DESIGN_ENV, WORKSPACE_ENV, VARIANT_ENV, BASE_ENV, SOURCE_ENV)
+BINDING_ENVS = (DESIGN_ENV, WORKSPACE_ENV, VARIANT_ENV, BASE_ENV, SOURCE_ENV, DIR_ENV)
 
 STORE_DIR = ".os-optics"
 DESIGNS_DIR = "designs"
@@ -61,6 +65,8 @@ class Binding:
     base: str | None = None
     source_design: str | None = None
     source_node: str | None = None
+    #: The working copy's own folder (``DIR_ENV``), absolute; None on a host that predates working folders.
+    dir: Path | None = None
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"design": self.design}
@@ -72,6 +78,8 @@ class Binding:
             out["base"] = self.base
         if self.source_design:
             out["source"] = {"design": self.source_design, **({"node": self.source_node} if self.source_node else {})}
+        if self.dir is not None:
+            out["dir"] = self.dir.as_posix()
         return out
 
 
@@ -105,8 +113,32 @@ def current(environ: Mapping[str, str] | None = None) -> Binding | None:
             raise WorkflowError("DESIGN_ID_INVALID", f"{SOURCE_ENV}={source!r} is not <design>[@<node>]",
                                 variable=SOURCE_ENV)
         source_design, source_node = match.group(1), match.group(2)
+    folder = _value(env, DIR_ENV)
+    if folder is not None:
+        if not Path(folder).is_absolute():
+            raise WorkflowError("DESIGN_ID_INVALID", f"{DIR_ENV} must be an absolute folder", variable=DIR_ENV)
+        if workspace is not None and not _inside(Path(folder), Path(workspace)):
+            raise WorkflowError("DESIGN_ID_INVALID", f"{DIR_ENV} must be a folder inside {WORKSPACE_ENV}",
+                                variable=DIR_ENV)
     return Binding(design=design, workspace=Path(workspace) if workspace else None, variant=variant,
-                   base=_value(env, BASE_ENV), source_design=source_design, source_node=source_node)
+                   base=_value(env, BASE_ENV), source_design=source_design, source_node=source_node,
+                   dir=Path(folder) if folder else None)
+
+
+def _inside(child: Path, parent: Path) -> bool:
+    """Whether ``child`` is ``parent`` or below it (lexically, case-insensitive where the platform is)."""
+    a = os.path.normcase(os.path.abspath(child))
+    b = os.path.normcase(os.path.abspath(parent))
+    return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
+
+
+def data_root(binding: Binding | None, fallback: str | os.PathLike) -> Path:
+    """Where a command's default outputs go (project files, ``results/``, pending records, ``deliverable/``): the
+    binding's working folder (``DIR_ENV``) when the host gave one, else ``fallback`` (the workspace: unbound, or a
+    host that predates working folders)."""
+    if binding is not None and binding.dir is not None:
+        return binding.dir
+    return Path(fallback)
 
 
 def _same_folder(a: Path, b: Path) -> bool:
