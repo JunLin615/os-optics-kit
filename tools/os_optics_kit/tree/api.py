@@ -721,7 +721,10 @@ def layout(chat_mode: str, *, reason: str | None = None, workspace: PathLike | N
            lock_wait_s: float | None = None) -> dict:
     """Journal a ``ui.layout`` event: a hint that a workbench showing this workspace's conversation should switch to
     ``chat_mode`` (``docked``, ``floating`` or ``minimized``), e.g. ``floating`` before a long study and ``docked``
-    after it. It changes no ref; a workbench may ignore it and the user's own choice wins. Creates the store."""
+    after it. It changes no ref; a workbench may ignore it and the user's own choice wins. Creates the store. A bound
+    process (design mode) journals it in its design's tree, ``.os-optics/designs/<id>/events.jsonl``, never in the
+    workspace-wide ``.os-optics/events.jsonl``: a workbench follows the journal of the design its conversation is bound
+    to."""
     if chat_mode not in st.CHAT_MODES:
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"chat mode {chat_mode!r}: one of {', '.join(st.CHAT_MODES)}",
                                chat_mode=chat_mode, chat_modes=list(st.CHAT_MODES))

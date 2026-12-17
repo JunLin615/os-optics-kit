@@ -5,6 +5,7 @@ process bound to a variant writes its own branch, never the design's baseline or
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 from pathlib import Path
 import unittest
@@ -128,6 +129,32 @@ class PlacementTests(DesignTreeCase):
         self.assertFalse((self.ws / ".os-optics" / "events.jsonl").exists())
         with self.bound(B):
             self.refused("TREE_NOT_FOUND", tree.log, all=True)
+
+    def test_a_bound_layout_hint_lands_in_the_design_journal(self):
+        """``node layout`` of a bound process journals ``ui.layout`` in ``.os-optics/designs/<id>/events.jsonl``
+        (the design's tree journal), never in the workspace-wide ``.os-optics/events.jsonl``: a workbench tails the
+        bound design's journal (the workspace one only when unbound)."""
+        with self.bound(A):
+            code, out, err = invoke(node_tool.main, ["layout", "floating", "--reason", "long study"])
+            self.assertEqual(code, 0, err)
+            self.assertEqual(tree.read_events()[-1]["type"], "ui.layout")
+        journal = ds.design_dir(self.ws, A) / "events.jsonl"
+        lines = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(e["type"], e["chat_mode"], e["seq"]) for e in lines], [("ui.layout", "floating", 1)])
+        self.assertEqual(out["seq"], 1)
+        self.assertFalse((self.ws / ".os-optics" / "events.jsonl").exists())
+        self.assertFalse((self.ws / ".os-optics" / "VERSION").exists())
+        # next to a workspace-wide tree: its journal is untouched, and an unbound hint still lands there
+        tf.Synthetic(self.ws)
+        workspace_journal = self.ws / ".os-optics" / "events.jsonl"
+        before = workspace_journal.read_bytes() if workspace_journal.exists() else b""
+        with self.bound(A):
+            tree.layout("docked")
+        self.assertEqual(workspace_journal.read_bytes() if workspace_journal.exists() else b"", before)
+        self.assertEqual(len(journal.read_text(encoding="utf-8").splitlines()), 2)
+        with self.bound(None):
+            tree.layout("minimized", workspace=self.ws)
+        self.assertEqual(json.loads(workspace_journal.read_bytes().splitlines()[-1])["chat_mode"], "minimized")
 
 
 class VariantTests(DesignTreeCase):
