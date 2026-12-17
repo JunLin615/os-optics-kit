@@ -53,7 +53,14 @@
       var params = new URLSearchParams(window.location.search);
       var node = params.get("node");
       if (node) {
-        return "?node=" + encodeURIComponent(node);
+        // A scoped Inspect link (scope, design, session, lineage) keeps its scope for the page's own reads.
+        var query = "?node=" + encodeURIComponent(node);
+        ["scope", "design", "session", "lineage"].forEach(function (key) {
+          params.getAll(key).forEach(function (value) {
+            query += "&" + key + "=" + encodeURIComponent(value);
+          });
+        });
+        return query;
       }
       var id = params.get("stream");
       return id ? "?stream=" + encodeURIComponent(id) : "";
