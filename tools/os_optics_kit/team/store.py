@@ -9,6 +9,10 @@ Layout (inside the workspace's ``.os-optics/``)::
     team/reviews/RN/     one folder per review: its briefs and the judgements submitted to it
     team/skills/NAME/    task-scope private skills (no agent host reads them; ``team skill show`` does)
 
+A process a host bound to a design (``design_scope``: ``DSH_OSO_DESIGN_ID``) uses that design's own team store,
+``.os-optics/designs/<id>/team/`` (the same layout), in the binding's workspace; the workspace-wide
+``.os-optics/team`` is then unscoped history it never reads or writes as its own.
+
 A writer holds LOCK, reads the journal, checks its request against the folded state and appends one complete line.
 A reader skips a final line without its newline (a writer was interrupted); the next writer cuts it. No event is
 ever rewritten: a correction is a new event (``supersedes``), so every earlier record stays readable for tracing.
@@ -29,6 +33,7 @@ from pathlib import Path
 import time
 from typing import Iterator
 
+from .. import design_scope
 from .. import workflow_common as wc
 from .._filelock import sharing_retry, try_lock, unlock
 
@@ -42,7 +47,8 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 #: host attestation of the writing agent: actor field -> environment variable (any agent host may set them; OS Optics
 #: Agent does for every shell call). ``session`` is required for an actor; the others are recorded when present.
 ACTOR_ENV = {"session": "DSH_SESSION_ID", "root": "DSH_OSO_ROOT_SESSION_ID", "parent": "DSH_OSO_PARENT_SESSION_ID",
-             "preset": "DSH_OSO_PRESET", "name": "DSH_OSO_AGENT_NAME", "context": "DSH_OSO_CONTEXT"}
+             "preset": "DSH_OSO_PRESET", "name": "DSH_OSO_AGENT_NAME", "context": "DSH_OSO_CONTEXT",
+             "design": design_scope.DESIGN_ENV, "variant": design_scope.VARIANT_ENV}
 _ACTOR_MAX = 200
 
 
@@ -66,7 +72,11 @@ def actor(environ=None) -> dict | None:
 
 def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
     """``workspace`` as given, else the nearest of the current directory and its ancestors holding ``.os-optics/team``
-    or a design tree (``.os-optics/VERSION``), else the current directory."""
+    or a design tree (``.os-optics/VERSION``), else the current directory. A process bound to a design uses the
+    binding's workspace instead, never the ancestor walk (``design_scope.bound_workspace``)."""
+    binding = design_scope.current()
+    if binding is not None:
+        return design_scope.bound_workspace(binding, workspace)
     if workspace is not None:
         return Path(workspace)
     here = Path.cwd()
@@ -78,11 +88,15 @@ def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
 
 
 class TeamStore:
-    """The ``.os-optics/team`` folder of one workspace."""
+    """The ``.os-optics/team`` folder of one workspace, or ``.os-optics/designs/<id>/team`` of the design the process
+    is bound to (``design``; None: the workspace-wide store)."""
 
     def __init__(self, workspace: str | os.PathLike | None = None):
+        binding = design_scope.current()
         self.workspace = find_workspace(workspace).resolve()
-        self.root = self.workspace / STORE_DIR / TEAM_DIR
+        self.design = binding.design if binding is not None else None
+        self.root = (design_scope.design_dir(self.workspace, self.design) / TEAM_DIR if self.design
+                     else self.workspace / STORE_DIR / TEAM_DIR)
         self.journal = self.root / JOURNAL
         self.lock_path = self.root / "LOCK"
 
@@ -98,12 +112,19 @@ class TeamStore:
     def exists(self) -> bool:
         return self.journal.is_file()
 
+    def unscoped_exists(self) -> bool:
+        """Whether the workspace holds the workspace-wide (unscoped) journal: earlier kits' record, history for a
+        bound design (a fact only; nothing of it is read)."""
+        return (self.workspace / STORE_DIR / TEAM_DIR / JOURNAL).is_file()
+
     def require(self) -> None:
         if not self.exists():
+            where = f"design {self.design}" if self.design else self.workspace.as_posix()
             raise wc.WorkflowError(
-                "TEAM_NOT_FOUND", f"no team journal in {self.workspace.as_posix()}: start one with "
+                "TEAM_NOT_FOUND", f"no team journal in {where}: start one with "
                 "'os-optics-kit team init --brief FILE' (the user's original request), or pass --workspace DIR",
-                workspace=self.workspace.as_posix())
+                workspace=self.workspace.as_posix(),
+                **({"design": self.design, "unscoped": {"exists": self.unscoped_exists()}} if self.design else {}))
 
     # ------------------------------------------------------------------------------------------------- lock
 

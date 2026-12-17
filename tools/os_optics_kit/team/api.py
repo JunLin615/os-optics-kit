@@ -16,7 +16,7 @@ from typing import Any, Iterable
 from .. import _frontmatter as fm
 from .. import design_mode
 from .. import workflow_common as wc
-from .store import TeamStore, actor as host_actor
+from .store import ACTOR_ENV, _ACTOR_MAX as ACTOR_MAX, TeamStore, actor as host_actor
 
 # ------------------------------------------------------------------------------------------------- vocabulary
 
@@ -209,6 +209,24 @@ def _current(state: dict, kinds: Iterable[str]) -> list[dict]:
             if state["ledger"][i]["kind"] in kinds and state["ledger"][i]["superseded_by"] is None]
 
 
+def _refuse_foreign(store: TeamStore, state: dict) -> None:
+    """Standalone (no design binding): a brief built from a requirement another conversation recorded would hand
+    this conversation that conversation's request and ledger. When the requirement's writer attested a conversation
+    (``actor.root``) and the calling process attests a different one, refuse (``REQUIREMENT_FOREIGN``); the same
+    conversation, or a record or caller without one, is unchanged. A bound design is its own store: no guard."""
+    requirement = state["requirement"]
+    if store.design is not None or requirement is None:
+        return
+    owner = _conversation(_actor(requirement))
+    here = (os.environ.get(ACTOR_ENV["root"]) or "").strip()[:ACTOR_MAX]  # as recorded (``store.actor``)
+    if owner and here and owner != here:
+        raise wc.WorkflowError(
+            "REQUIREMENT_FOREIGN", f"the requirement {requirement['id']} of the team record in "
+            f"{store.workspace.as_posix()} was recorded by another conversation: its brief would carry that "
+            "conversation's request and records. Work in a folder of your own (--workspace DIR), or let the host bind "
+            "this conversation to a design", id=requirement["id"], workspace=store.workspace.as_posix())
+
+
 def _store(workspace, *, require: bool = True) -> TeamStore:
     store = TeamStore(workspace)
     if require:
@@ -233,13 +251,13 @@ def _read_text(text: str | None, file: str | Path | None, what: str, *, limit: i
 
 # ------------------------------------------------------------------------------------------------- tree (read-only)
 
-def _tree(workspace: Path) -> dict:
-    """``{branches: {name: {node_id, message, metrics}}, commits, seq}`` of the workspace's design tree, read through
-    its store without verification; empty when there is no tree."""
+def _tree(team: TeamStore) -> dict:
+    """``{branches: {name: {node_id, message, metrics}}, commits, seq}`` of the team's design tree (the bound design's
+    own tree, else the workspace's), read through its store without verification; empty when there is no tree."""
     out: dict = {"branches": {}, "commits": 0, "seq": 0}
     try:
         from ..tree import store as tree_store
-        store = tree_store.TreeStore(workspace)
+        store = tree_store.TreeStore(team.workspace, design=team.design)
         if not store.version_path.is_file():
             return out
         events = store.read_events(0)
@@ -386,7 +404,7 @@ def route_open(name: str, *, intent: str, branch: str | None = None, by: str | N
                                    "its status with 'team route set'", route=name)
         record = store.append({"type": "route", "action": "open", "name": name, "branch": branch,
                                "intent": _text(intent, "intent", limit=1000),
-                               "tree_seq": _tree(store.workspace)["seq"],
+                               "tree_seq": _tree(store)["seq"],
                                **({"by": _text(by, "author", limit=80)} if by else {})})
     return {"status": "COMPLETED", "route": name, "branch": branch, "seq": record["seq"]}
 
@@ -644,6 +662,18 @@ INSPECT_MISSION = ("Raw material you may read yourself: the Project files and ru
                    "stage two.")
 NO_TEAM_FILES = ("\n\nForm your own judgement first: do not read `.os-optics/team/` beyond this brief until it is "
                  "written down.")
+
+
+def _no_team_files(store: TeamStore) -> str:
+    """``NO_TEAM_FILES`` for ``store``: a bound design's reviewer is pointed at its design's folder, and told that the
+    workspace-wide record and the other designs are other work."""
+    if store.design is None:
+        return NO_TEAM_FILES
+    return (NO_TEAM_FILES.replace("`.os-optics/team/`", f"`{store.rel(store.root)}/`") +
+            " The workspace's `.os-optics/team/` and the other folders in `.os-optics/designs/` hold other designs' "
+            "records: they are not this design's, do not read them.")
+
+
 INSPECT = ("Raw material you may read yourself: `os-optics-kit node log --all`, `os-optics-kit node show NODE` (a node's "
            "Project, edit and metrics), the Project files and run folders in the workspace, and the optical-design "
            "skill pages (`os-optics-kit skills show optical-design`).")
@@ -652,7 +682,7 @@ INSPECT = ("Raw material you may read yourself: `os-optics-kit node log --all`, 
 def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus: str | None,
            stage: str | None) -> tuple[str, dict]:
     _, card = role_card(role)
-    tree = _tree(store.workspace)
+    tree = _tree(store)
     parts = [card.rstrip(), _mission_inputs(store, state).rstrip()]
     withheld: dict = {}
     if focus and not (role == "mission-staff" and stage == "initial"):
@@ -661,7 +691,7 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
         withheld = WITHHELD["mission-initial"]
         parts.append("## Design state (raw)\n\nBranch heads, without the team's metrics, rankings or commit "
                      "messages:\n\n" + _bullets(_branch_lines(tree, metrics=False, messages=False)) + "\n\n" +
-                     INSPECT_MISSION + NO_TEAM_FILES)
+                     INSPECT_MISSION + _no_team_files(store))
     elif role == "optical-staff" and stage == "initial":
         withheld = WITHHELD["optical-initial"]
         parts.append("## Design state\n\nRoutes (status and intent only; intents and commit messages are the team's "
@@ -669,7 +699,7 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
                      _bullets(_route_lines(state, notes=False)) + "\n\nBranch heads with their metrics:\n\n" +
                      _bullets(_branch_lines(tree, metrics=True)) + "\n\nFacts on record:\n\n" +
                      _bullets([_entry_line(e) for e in _current(state, ("fact",))]) + "\n\n" + INSPECT +
-                     NO_TEAM_FILES)
+                     _no_team_files(store))
     elif role == "tactical-commander" or (task is not None and role != "lead"):
         if task is None:
             raise wc.WorkflowError("ARGUMENTS_INVALID", "a tactical-commander brief needs --task NAME "
@@ -729,6 +759,7 @@ def brief(role: str, *, task: str | None = None, focus: str | None = None, out: 
     store = _store(workspace)
     with store.locked():
         state = fold(store.events())
+        _refuse_foreign(store, state)
         # optical staff outside a review get the same independent first-stage view, with --focus as their question
         text, withheld = _build(store, state, role, task=task, focus=focus,
                                 stage="initial" if role == "optical-staff" else None)
@@ -761,6 +792,7 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
     store = _store(workspace)
     with store.locked():
         state = fold(store.events())
+        _refuse_foreign(store, state)
         # a retry (the caller crashed, or a restarted lead runs its plan again) gets the review it already opened, as
         # long as nobody has submitted to it: one review per question, never a duplicate. Only within one
         # conversation: a review another conversation opened is that conversation's, and its delivery record does
@@ -788,7 +820,7 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
                  "`--stage final FILE`. Do all three yourself: the record shows who submitted each stage.\n")
         wc.write_text_atomic(folder / "brief-initial.md", text)
         record = store.append({"type": "review", "action": "start", "id": rid, "kind": kind, "dir": store.rel(folder),
-                               "tree_seq": _tree(store.workspace)["seq"], "sequence": REVIEW_SEQUENCE,
+                               "tree_seq": _tree(store)["seq"], "sequence": REVIEW_SEQUENCE,
                                **({"focus": _text(focus, "focus", limit=2000)} if focus else {})})
     out = _brief_result(store, folder / "brief-initial.md", text, withheld, REVIEW_ROLE[kind])
     out.update(id=rid, kind=kind, seq=record["seq"], reused=False)
@@ -807,7 +839,9 @@ def review_submit(rid: str, file: str | Path, *, stage: str, workspace=None) -> 
     body = _read_text(None, file, f"{stage} judgement", limit=60_000)
     store = _store(workspace)
     with store.locked():
-        review = _review(fold(store.events()), rid)
+        state = fold(store.events())
+        _refuse_foreign(store, state)  # a review id is no way into another conversation's record
+        review = _review(state, rid)
         if review[stage] is not None:
             raise wc.WorkflowError("REVIEW_STAGE_SUBMITTED", f"{rid} already has its {stage} judgement", id=rid)
         if stage == "final" and review["initial"] is None:
@@ -829,6 +863,7 @@ def review_history(rid: str, *, workspace=None) -> dict:
     store = _store(workspace)
     with store.locked():
         state = fold(store.events())
+        _refuse_foreign(store, state)  # the stage-two material is the whole requirement and ledger
         review = _review(state, rid)
         if review["initial"] is None:
             raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement before reading the "
@@ -849,11 +884,14 @@ def review_history(rid: str, *, workspace=None) -> dict:
 # ------------------------------------------------------------------------------------------------- status
 
 def status(*, workspace=None) -> dict:
-    """Observations for the lead: what changed since the last reviews, the route set, open tasks. No thresholds."""
+    """Observations for the lead: what changed since the last reviews, the route set, open tasks. No thresholds.
+
+    ``design``: the design the process is bound to (its own store and tree), else null; ``unscoped.exists``: the
+    workspace holds a workspace-wide journal (earlier kits' record; history, never this design's)."""
     store = _store(workspace)
     events = store.events()
     state = fold(events)
-    tree = _tree(store.workspace)
+    tree = _tree(store)
     commits = tree.get("commit_seqs", [])
 
     def since(seq: int) -> int:
@@ -888,7 +926,8 @@ def status(*, workspace=None) -> dict:
         notes.append("stopped routes record decisions to stop investing, not proofs of infeasibility")
     mode = design_mode.resolve()
     notes += mode["warnings"]
-    return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "design_mode": mode["mode"],
+    return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "design": store.design,
+            "unscoped": {"exists": store.unscoped_exists()}, "design_mode": mode["mode"],
             "observations": observations, "notes": notes}
 
 
@@ -934,8 +973,8 @@ def _is_starter(actor: dict | None, starter: dict | None) -> bool:
 def _who(actor: dict | None) -> dict | None:
     """The attested facts of an actor that status reports; ``root`` (its conversation) only when the host attested
     it, so a reader can tell which conversation opened a review and never has to guess it from the session."""
-    return None if actor is None else {k: actor[k] for k in ("session", "root", "preset", "context", "name")
-                                       if k in actor}
+    return None if actor is None else {k: actor[k] for k in ("session", "root", "preset", "context", "name",
+                                                             "design", "variant") if k in actor}
 
 
 def _conversation(actor: dict | None) -> str | None:

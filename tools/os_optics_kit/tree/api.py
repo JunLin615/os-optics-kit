@@ -93,6 +93,16 @@ def _changed(branch: str, expected: str | None, actual: str | None) -> wc.Workfl
                             expected=expected, actual=actual)
 
 
+def _protect(store: st.TreeStore, branch: str, old: str | None) -> None:
+    """A variant-bound process (``store.variant``) writes its own branch: moving another existing branch of the design
+    (the baseline others work from) is refused. Called under the lock with the branch's current head ``old``."""
+    if store.variant is not None and branch != store.variant and old is not None:
+        raise wc.WorkflowError("VARIANT_BASELINE_PROTECTED", f"this agent works on variant {store.variant!r} of "
+                               f"design {store.design}: branch {branch!r} is another working copy's or the design's "
+                               f"baseline; commit to {store.variant!r} (the default) instead", branch=branch,
+                               variant=store.variant, design=store.design)
+
+
 def _with_recovered(result: dict, recovered: dict) -> dict:
     if recovered:
         result["recovered"] = recovered
@@ -125,7 +135,9 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
            lock_wait_s: float | None = None) -> dict:
     """Record the Project file ``project`` as a node and move a branch to it (one transaction).
 
-    ``branch``: the target (default the branch HEAD names; a detached HEAD refuses with ``HEAD_DETACHED``).
+    ``branch``: the target (default the variant a host bound the process to, else the branch HEAD names; a detached
+    HEAD refuses with ``HEAD_DETACHED``); a variant-bound process cannot move another existing branch
+    (``VARIANT_BASELINE_PROTECTED``).
     ``parents``: None -> the branch's head, else HEAD's node, else a root; ``[]`` (or ``["none"]``) -> a root; else
     refs. ``metrics`` (a metrics file) and ``run`` (a saved run CURRENT for the Project) are exclusive.
     ``artifacts``: ``"ROLE=FILE"`` strings or ``(role, path)`` pairs. ``expect_head``: the branch head the caller
@@ -158,7 +170,7 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
 
     store = st.open_store(workspace, create=True)
     head_branch, head_node = store.head()
-    target = branch or head_branch
+    target = branch or store.variant or head_branch
     if target is None:
         raise wc.WorkflowError("HEAD_DETACHED", "HEAD is detached (it names a node, not a branch): give --branch",
                                head=head_node)
@@ -251,6 +263,7 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
             raise _changed(target, expected, old)
         seq = None
         if old != node_id:
+            _protect(store, target, old)
             under_lock = True  # a concurrent gc may have removed what was published before the lock
             publish_artifacts()
             if not store.object_path(loaded.project_hash).is_file():
@@ -276,7 +289,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
 def set_ref(branch: str, node: str, *, expect: str | None = None, workspace: PathLike | None = None,
             lock_wait_s: float | None = None) -> dict:
     """Point ``branch`` at ``node`` (a ref). ``expect``: the head the caller expects (a ref, or ``"none"``: the
-    branch must not exist), else ``REF_CHANGED``."""
+    branch must not exist), else ``REF_CHANGED``. A variant-bound process moves only its variant's branch
+    (``VARIANT_BASELINE_PROTECTED``)."""
     st.check_branch(branch)
     store = st.open_store(workspace)
     node_id = _resolve(store, node)
@@ -287,6 +301,7 @@ def set_ref(branch: str, node: str, *, expect: str | None = None, workspace: Pat
             raise _changed(branch, expected, old)
         seq = None
         if old != node_id:
+            _protect(store, branch, old)
             store.require_closure(node_id)  # a concurrent gc may have removed it since it was resolved
             seq = store.transaction(f"refs/heads/{branch}", old, node_id, {
                 "type": "ref", "branch": branch, "old": old, "new": node_id, "node_id": node_id})
@@ -589,7 +604,8 @@ def checkout(ref: str, out: PathLike, *, overwrite: bool = False, move_head: boo
              workspace: PathLike | None = None, lock_wait_s: float | None = None) -> dict:
     """Write the node's Project to ``out`` and its resources beside it, after verifying the node, its object and
     every artifact (evidence included); then (``move_head``) point HEAD at it: symbolic when ``ref`` is a branch
-    (or HEAD), else detached. Never needs the original run directory."""
+    (or HEAD), else detached. Never needs the original run directory. A variant-bound process leaves HEAD alone (the
+    design's HEAD is the baseline others commit to; the variant's own commits go to its branch anyway)."""
     store = st.open_store(workspace)
     node_id = _resolve(store, ref)
     node = store.read_node(node_id)
@@ -646,7 +662,7 @@ def checkout(ref: str, out: PathLike, *, overwrite: bool = False, move_head: boo
     result: dict = {"status": "COMPLETED", "node_id": node_id, "project_hash": identity["project"]["hash"],
                     "out": out.as_posix(), "resources": [{"path": r["path"], "sha256": r["sha256"]} for r in resources],
                     "evidence": {"verified": verified}}
-    if move_head:
+    if move_head and store.variant is None:
         base, steps = _split(ref)
         current = store.read_head()
         if steps == 0 and base == "HEAD" and current is not None and current.startswith("ref: "):
@@ -705,7 +721,10 @@ def layout(chat_mode: str, *, reason: str | None = None, workspace: PathLike | N
            lock_wait_s: float | None = None) -> dict:
     """Journal a ``ui.layout`` event: a hint that a workbench showing this workspace's conversation should switch to
     ``chat_mode`` (``docked``, ``floating`` or ``minimized``), e.g. ``floating`` before a long study and ``docked``
-    after it. It changes no ref; a workbench may ignore it and the user's own choice wins. Creates the store."""
+    after it. It changes no ref; a workbench may ignore it and the user's own choice wins. Creates the store. A bound
+    process (design mode) journals it in its design's tree, ``.os-optics/designs/<id>/events.jsonl``, never in the
+    workspace-wide ``.os-optics/events.jsonl``: a workbench follows the journal of the design its conversation is bound
+    to."""
     if chat_mode not in st.CHAT_MODES:
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"chat mode {chat_mode!r}: one of {', '.join(st.CHAT_MODES)}",
                                chat_mode=chat_mode, chat_modes=list(st.CHAT_MODES))
