@@ -15,6 +15,7 @@ from typing import Any, Iterable
 
 from .. import _frontmatter as fm
 from .. import design_mode
+from .. import design_scope
 from .. import workflow_common as wc
 from .store import ACTOR_ENV, _ACTOR_MAX as ACTOR_MAX, TeamStore, actor as host_actor
 
@@ -184,6 +185,7 @@ def _fold(events: list[dict], where: list[int]) -> dict:
                                          "dir": event["dir"], "tree_seq": event.get("tree_seq", 0),
                                          "started_seq": event["seq"], "started_t": event["t"], "initial": None,
                                          "final": None, "sequence": event.get("sequence"),
+                                         "basis": event["basis"] if isinstance(event.get("basis"), dict) else None,
                                          "started_by": _actor(event), "history": []}
             review = state["reviews"].get(rid)
             if review is not None and event["action"] == "submit":
@@ -266,6 +268,12 @@ def _tree(team: TeamStore) -> dict:
     out["seq"] = max((e.get("seq", 0) for e in events), default=0)
     out["commit_seqs"] = [e["seq"] for e in events if e.get("type") == "commit"]
     out["commits"] = len(out["commit_seqs"])
+    #: ``(seq, branch)`` of every commit, and HEAD's branch (the baseline a review basis without a branch names)
+    out["commit_branches"] = [(e["seq"], e.get("branch")) for e in events if e.get("type") == "commit"]
+    try:
+        out["head_branch"] = store.head()[0]
+    except (wc.WorkflowError, OSError, ValueError):
+        out["head_branch"] = None
     for branch, node_id in store.branches().items():
         info: dict = {"node_id": node_id}
         try:
@@ -278,6 +286,41 @@ def _tree(team: TeamStore) -> dict:
             info["unreadable"] = True
         out["branches"][branch] = info
     return out
+
+
+def _basis(team: TeamStore) -> dict:
+    """What a review starts from (``basis``): the working copy's branch (the bound variant; null: the baseline, which
+    is the tree HEAD's branch, also for an unbound workspace), that branch's head node when the review starts (null:
+    no tree, or the branch has no commit yet) and that node's Project hash (osc1; null when unknown). Read through
+    the tree store without verification, like ``_tree``."""
+    binding = design_scope.current()
+    branch = binding.variant if binding is not None else None
+    node = project_hash = None
+    try:
+        from ..tree import store as tree_store
+        store = tree_store.TreeStore(team.workspace, design=team.design)
+        if store.version_path.is_file():
+            node = store.read_ref(branch) if branch else store.head()[1]
+            if node is not None:
+                value = store.read_node(node)["identity"]["project"]["hash"]
+                project_hash = value if isinstance(value, str) else None
+    except (wc.WorkflowError, OSError, ValueError, KeyError, TypeError):
+        pass
+    return {"branch": branch, "node": node, "project_hash": project_hash}
+
+
+def _basis_branch(review: dict, tree: dict) -> Any:
+    """The branch whose commits count against ``review`` (``ANY_BRANCH``: every commit, a review recorded before review
+    bases, or a baseline basis while the tree's HEAD is detached)."""
+    basis = review.get("basis")
+    if not isinstance(basis, dict):
+        return ANY_BRANCH
+    branch = basis.get("branch") or tree.get("head_branch")
+    return branch if isinstance(branch, str) else ANY_BRANCH
+
+
+#: ``_basis_branch``: no branch scope (count every commit of the tree)
+ANY_BRANCH = object()
 
 
 # ------------------------------------------------------------------------------------------------- init and ledger
@@ -797,16 +840,19 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
         # long as nobody has submitted to it: one review per question, never a duplicate. Only within one
         # conversation: a review another conversation opened is that conversation's, and its delivery record does
         # not count it for this one, so the same question from here opens a review of its own
+        # A review of another working copy or project version (``basis``) is another question: never reused.
         here = _conversation(host_actor())
+        basis = _basis(store)
         for review in state["reviews"].values():
             if (review["kind"] == kind and review.get("focus") == focus and review["initial"] is None
-                    and review["final"] is None and _conversation(review.get("started_by")) == here):
+                    and review["final"] is None and _conversation(review.get("started_by")) == here
+                    and review.get("basis") == basis):
                 path = store.workspace / review["dir"] / "brief-initial.md"
                 if path.is_file():
                     text = path.read_text(encoding="utf-8")
                     withheld = WITHHELD["mission-initial" if kind == "mission" else "optical-initial"]
                     out = _brief_result(store, path, text, withheld, REVIEW_ROLE[kind])
-                    out.update(id=review["id"], kind=kind, seq=review["started_seq"], reused=True)
+                    out.update(id=review["id"], kind=kind, seq=review["started_seq"], reused=True, basis=basis)
                     return out
         rid = _next_id(state, "R")
         folder = store.root / "reviews" / rid
@@ -820,10 +866,10 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
                  "`--stage final FILE`. Do all three yourself: the record shows who submitted each stage.\n")
         wc.write_text_atomic(folder / "brief-initial.md", text)
         record = store.append({"type": "review", "action": "start", "id": rid, "kind": kind, "dir": store.rel(folder),
-                               "tree_seq": _tree(store)["seq"], "sequence": REVIEW_SEQUENCE,
+                               "tree_seq": _tree(store)["seq"], "sequence": REVIEW_SEQUENCE, "basis": basis,
                                **({"focus": _text(focus, "focus", limit=2000)} if focus else {})})
     out = _brief_result(store, folder / "brief-initial.md", text, withheld, REVIEW_ROLE[kind])
-    out.update(id=rid, kind=kind, seq=record["seq"], reused=False)
+    out.update(id=rid, kind=kind, seq=record["seq"], reused=False, basis=basis)
     return out
 
 
@@ -893,9 +939,12 @@ def status(*, workspace=None) -> dict:
     state = fold(events)
     tree = _tree(store)
     commits = tree.get("commit_seqs", [])
+    commit_branches = tree.get("commit_branches", [])
 
-    def since(seq: int) -> int:
-        return sum(1 for s in commits if s > seq)
+    def since(seq: int, branch: Any = ANY_BRANCH) -> int:
+        if branch is ANY_BRANCH:
+            return sum(1 for s in commits if s > seq)
+        return sum(1 for s, b in commit_branches if s > seq and b == branch)
 
     last = {kind: None for kind in REVIEW_KINDS}
     for review in state["reviews"].values():
@@ -917,7 +966,7 @@ def status(*, workspace=None) -> dict:
                                                                           "constraint", "criterion")},
         "open_tasks": sorted(t["name"] for t in state["tasks"].values() if t["status"] == "open"),
         "ledger": {k: len(_current(state, (k,))) for k in KINDS if _current(state, (k,))},
-        "reviews": [_review_facts(review, since(review["tree_seq"]), written=written,
+        "reviews": [_review_facts(review, since(review["tree_seq"], _basis_branch(review, tree)), written=written,
                                   mandate_changes=_mandate_changes(state, review["started_seq"]))
                     for review in state["reviews"].values()],
     }
@@ -1056,7 +1105,8 @@ def _review_facts(review: dict, commits_since_start: int, *, written: dict[str, 
     return {"id": review["id"], "kind": review["kind"],
             "stage": "final" if review["final"] else "initial" if review["initial"] else "pending",
             "started_by": _who(starter), "reviewer": _who(reviewer), "sequence": ">".join(order),
-            "independent": independent, "problems": problems, "commits_since_start": commits_since_start,
+            "independent": independent, "problems": problems, "basis": review.get("basis"),
+            "commits_since_start": commits_since_start,
             "mandate_changes_since_start": len(mandate_changes), "mandate_changes": mandate_changes}
 
 
