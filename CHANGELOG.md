@@ -70,8 +70,14 @@ that are not in a release yet come first, under "Unreleased".
   attests it in the command's environment (`DSH_SESSION_ID`, optional `DSH_OSO_ROOT_SESSION_ID`,
   `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME`, `DSH_OSO_CONTEXT`; OS Optics Agent sets
   them, any host may). `team status` gains `observations.reviews`: per review, who opened and submitted it, the
-  order of its steps, `independent` (true, false, or null when unattested) and the problems found (`self-review`,
-  `inherited-context`, `reviewer-changed`, `history-not-read`, `unattested`); `last_review` keeps its shape.
+  order of its steps, `independent` (true, false, or null when the record lacks the evidence) and the problems
+  found (`self-review`, `inherited-context`, `reviewer-changed`, `history-not-read`, `not-staff-reviewer`,
+  `other-conversation`, `context-not-fresh`, `reviewer-not-fresh`, `unattested`, `attestation-incomplete`), plus
+  `commits_since_start` and `mandate_changes_since_start` (ids in `mandate_changes`: requirements, user changes,
+  constraints and criteria recorded or superseded after the review opened); `last_review` keeps its shape. A review
+  is independent only when one fresh `os-optics-staff` helper of the opener's conversation, with no other work in
+  the record, wrote all its steps: another root conversation, a commander, or the reviewer of an earlier review is
+  not; a host that attests the session alone never makes a review independent.
   `team review history` journals the read (a new event type, `review-history`, which older kits skip), and the final
   judgement of a review this kit starts is refused with `HISTORY_NOT_READ` until its writer has read the history.
   `team review start` returns the pending review of the same kind and focus (`reused: true`) instead of opening a

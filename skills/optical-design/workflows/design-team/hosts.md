@@ -33,7 +33,8 @@ The kit records each event's writer (`tools/team/record.md`) when the host sets,
 `DSH_SESSION_ID` (the agent's own session; required) and optionally `DSH_OSO_ROOT_SESSION_ID` (its top-level
 conversation), `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME` and `DSH_OSO_CONTEXT`
 (`root`, `fresh` or `fork`). Any host may set them; OS Optics Agent does. Without them reviews are unattested: say
-so instead of calling them independent.
+so instead of calling them independent. With them, a review counts as independent only when a fresh
+`os-optics-staff` helper of the opener's conversation, which did nothing else in the record, wrote all its steps.
 
 ## Long work across sessions
 

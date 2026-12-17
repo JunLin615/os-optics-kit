@@ -806,8 +806,8 @@
     },
     {
       "path": "tools/team/record.md",
-      "sha256": "9a8c9b5549a9ad399a0caac8c205d208d37bc317cd126b06e51244277d5286e2",
-      "tokens": 448
+      "sha256": "800dae3be3413be25868fbeb332a3018effc9f3ee99695e577b62ab96dec62d1",
+      "tokens": 738
     },
     {
       "path": "tools/tolerance.md",
@@ -836,8 +836,8 @@
     },
     {
       "path": "workflows/design-team/hosts.md",
-      "sha256": "d57c6c856e2f2ab28f065960585c957c3062cd277f8060b7b60b32192316b8cd",
-      "tokens": 796
+      "sha256": "9172d8d0a180b8a546a5ed1f9c32a1fd0e90987f3e28da6f04162874b3c76363",
+      "tokens": 840
     },
     {
       "path": "workflows/design-tree.md",

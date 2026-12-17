@@ -91,9 +91,15 @@ When the agent host attests the writer in each command's environment (`DSH_SESSI
 `DSH_OSO_CONTEXT` = `root`, `fresh` or `fork`), every journal event records it as `actor`. Any host may set these;
 OS Optics Agent does. `team status` then reports for each review (`observations.reviews`) who opened it, who
 submitted it, the order of its steps and whether it was independent, with the problems found: `self-review`,
-`inherited-context` (a helper that inherited the lead's conversation), `reviewer-changed`, `history-not-read`, or
-`unattested` (`independent: null`) on a host that attests nothing. These are facts for the lead and the
-deliverable, not a gate: a review with problems stays in the record, it just does not count as independent.
+`inherited-context` (a helper that inherited the lead's conversation), `reviewer-changed`, `history-not-read`,
+`not-staff-reviewer` (the writer's preset is not `os-optics-staff`), `other-conversation` (the writer is not a
+helper of the opener's conversation), `context-not-fresh`, `reviewer-not-fresh` (the writer did other work in the
+record before or during the review, such as another review), or, with `independent: null`, `unattested` on a host
+that attests nothing and `attestation-incomplete` when the preset, context or conversation is missing. Each review
+also reports `commits_since_start` and `mandate_changes_since_start` (with the ledger ids in `mandate_changes`): a
+requirement, user change, constraint or criterion recorded or superseded after the review opened means the review
+no longer covers the current goal. These are facts for the lead and the deliverable, not a gate: a review with
+problems stays in the record, it just does not count as independent.
 
 ## A session
 

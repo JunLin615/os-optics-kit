@@ -24,8 +24,13 @@ One entry per review, facts only:
 | `stage` | `pending`, `initial` or `final` |
 | `started_by`, `reviewer` | `{session, preset, context, name}` of who opened it and who submitted its judgement, or null |
 | `sequence` | the steps in the order they happened, `start>initial>history>final` for a complete review |
-| `independent` | true, false, or null when unattested |
-| `problems` | `self-review` (the opener or its conversation submitted), `inherited-context` (a `fork` helper), `reviewer-changed`, `history-not-read`, `unattested` |
+| `independent` | true, false, or null when the record lacks the evidence (no judgement yet, or a problem below marked *unknown*) |
+| `problems` | `self-review` (the opener or its conversation submitted), `inherited-context` (a `fork` helper), `reviewer-changed`, `history-not-read`, `not-staff-reviewer` (preset is not `os-optics-staff`), `other-conversation` (not a helper of the opener's conversation), `context-not-fresh` (not a freshly started helper), `reviewer-not-fresh` (it wrote anything other than this review's steps before or during it: other work, another review, history it read for another review), `unattested` and `attestation-incomplete` (*unknown*: no actor, or one without its preset, context or conversation) |
 | `commits_since_start` | design-tree commits after the review opened |
+| `mandate_changes_since_start`, `mandate_changes` | how many, and which, ledger entries since the review opened changed what the design must achieve: a requirement, user change, constraint or criterion, added or superseded |
 
-A review with problems stays in the record; it is not an independent review. `last_review` keeps its shape.
+A review is independent only when one fresh `os-optics-staff` helper, started by the host in the opener's
+conversation, wrote all its steps, read the history itself and did nothing else in the record before. A review with
+problems stays in the record; it is not an independent review. Independence says who reviewed; a review covers the
+current design only while `commits_since_start` and `mandate_changes_since_start` are 0: after a new requirement
+start a new review, even with no new design commit. `last_review` keeps its shape.

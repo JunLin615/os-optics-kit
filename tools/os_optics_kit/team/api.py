@@ -37,7 +37,15 @@ REVIEW_ROLE = {"optical": "optical-staff", "mission": "mission-staff"}
 #: judgement needs it. Reviews without it (started by older kits) keep the old rules.
 REVIEW_SEQUENCE = 2
 #: What can keep a review from counting as independent; ``status`` reports them as facts, no review is refused for them.
-REVIEW_PROBLEMS = ("self-review", "inherited-context", "reviewer-changed", "history-not-read", "unattested")
+#: The first eight show it is not independent; the last two that the record lacks the evidence to say (``null``).
+REVIEW_PROBLEMS = ("self-review", "inherited-context", "reviewer-changed", "history-not-read", "not-staff-reviewer",
+                   "other-conversation", "context-not-fresh", "reviewer-not-fresh", "unattested",
+                   "attestation-incomplete")
+#: The preset an independent reviewer runs under (the agent host attests it as ``actor.preset``).
+REVIEWER_PRESET = "os-optics-staff"
+#: Ledger kinds that define what the design must achieve: one added (or one superseded) after a review started makes
+#: that review stale for the current mandate, however few design commits followed.
+MANDATE_KINDS = ("requirement", "user-change", "constraint", "criterion")
 ROLES = ("lead", "optical-staff", "mission-staff", "tactical-commander", "secretary")
 MAX_TEXT = 4000
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
@@ -840,7 +848,8 @@ def review_history(rid: str, *, workspace=None) -> dict:
 def status(*, workspace=None) -> dict:
     """Observations for the lead: what changed since the last reviews, the route set, open tasks. No thresholds."""
     store = _store(workspace)
-    state = fold(store.events())
+    events = store.events()
+    state = fold(events)
     tree = _tree(store.workspace)
     commits = tree.get("commit_seqs", [])
 
@@ -853,6 +862,7 @@ def status(*, workspace=None) -> dict:
     routes = {s: sorted(r["name"] for r in state["routes"].values() if r["status"] == s) for s in ROUTE_STATUSES}
     newest_route = max(state["routes"].values(), key=lambda r: r["opened_seq"], default=None)
     branch_routes = {r["branch"] for r in state["routes"].values()}
+    written = _written_by(events)
     observations = {
         "requirement_recorded": state["requirement"] is not None,
         "design_commits": len(commits),
@@ -866,7 +876,9 @@ def status(*, workspace=None) -> dict:
                                                                           "constraint", "criterion")},
         "open_tasks": sorted(t["name"] for t in state["tasks"].values() if t["status"] == "open"),
         "ledger": {k: len(_current(state, (k,))) for k in KINDS if _current(state, (k,))},
-        "reviews": [_review_facts(review, since(review["tree_seq"])) for review in state["reviews"].values()],
+        "reviews": [_review_facts(review, since(review["tree_seq"]), written=written,
+                                  mandate_changes=_mandate_changes(state, review["started_seq"]))
+                    for review in state["reviews"].values()],
     }
     notes = []
     if routes["stopped"]:
@@ -875,6 +887,30 @@ def status(*, workspace=None) -> dict:
     notes += mode["warnings"]
     return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "design_mode": mode["mode"],
             "observations": observations, "notes": notes}
+
+
+def _mandate_changes(state: dict, after_seq: int) -> list[str]:
+    """Ids of the ledger entries after ``after_seq`` that change what the design must achieve (``MANDATE_KINDS``):
+    a new requirement, user change, constraint or criterion, or any entry that supersedes one."""
+    out = []
+    for eid in state["order"]:
+        entry = state["ledger"][eid]
+        if entry["seq"] <= after_seq:
+            continue
+        old = state["ledger"].get(entry.get("supersedes") or "")
+        if entry["kind"] in MANDATE_KINDS or (old is not None and old["kind"] in MANDATE_KINDS):
+            out.append(eid)
+    return out
+
+
+def _written_by(events: list[dict]) -> dict[str, list[dict]]:
+    """Every journal event by attested session, in ``seq`` order (unattested events belong to nobody)."""
+    out: dict[str, list[dict]] = {}
+    for event in events:
+        who = _actor(event)
+        if who is not None:
+            out.setdefault(who["session"], []).append(event)
+    return out
 
 
 def _same(a: dict | None, b: dict | None) -> bool:
@@ -896,12 +932,52 @@ def _who(actor: dict | None) -> dict | None:
     return None if actor is None else {k: actor[k] for k in ("session", "preset", "context", "name") if k in actor}
 
 
-def _review_facts(review: dict, commits_since_start: int) -> dict:
+def _of_review(event: dict, rid: str) -> bool:
+    """Whether a journal event is one of review ``rid``'s own steps (a judgement or a stage-two read)."""
+    return event.get("id") == rid and (event.get("type") == "review-history" or
+                                       (event.get("type") == "review" and event.get("action") == "submit"))
+
+
+def _reviewer_problems(writer: dict, starter: dict | None, rid: str, until_seq: int,
+                       written: dict[str, list[dict]]) -> list[str]:
+    """What keeps one attested stage writer of review ``rid`` from being an independent reviewer: a staff agent the
+    host started fresh in the opener's conversation, whose journal, up to the review's last step, is this review alone
+    (it read no other review's records, did no task work, wrote no ledger entry before or during it)."""
+    found = []
+    if not all(writer.get(k) for k in ("preset", "context", "root")):
+        found.append("attestation-incomplete")
+    if writer.get("preset") and writer["preset"] != REVIEWER_PRESET:
+        found.append("not-staff-reviewer")
+    if writer.get("context") == "fork":
+        found.append("inherited-context")
+    elif writer.get("context") and writer["context"] != "fresh":
+        found.append("context-not-fresh")
+    if starter is not None and writer.get("root") and writer["root"] != (starter.get("root") or starter["session"]):
+        found.append("other-conversation")
+    own = [e for e in written.get(writer["session"], ()) if e["seq"] <= until_seq]
+    if any(not _of_review(e, rid) for e in own):
+        found.append("reviewer-not-fresh")
+    return found
+
+
+def _review_facts(review: dict, commits_since_start: int, *, written: dict[str, list[dict]] | None = None,
+                  mandate_changes: list[str] | None = None) -> dict:
     """Who did each stage of a review, in which order, and what keeps it from counting as independent (facts only:
-    a review with problems was still accepted; the reader decides what it is worth)."""
+    a review with problems was still accepted; the reader decides what it is worth).
+
+    ``independent`` is true only when every step after the start was written by one attested staff agent that the
+    host started fresh in the opener's conversation, that is not the opener, read the history itself before its
+    final judgement, and whose journal up to its last step holds nothing but this review (``_reviewer_problems``).
+    It is null when the record lacks the evidence (no judgement yet, an unattested writer, a writer attested without
+    its preset, context or conversation) and false when the record shows a problem."""
     starter = review.get("started_by")
-    # the lead may read a review's stage-two records too; only the reviewer's own reads belong to the review
-    reads = [r for r in review["history"] if not _is_starter(r["actor"], starter)]
+    stages = [s for s in (review["initial"], review["final"]) if s is not None]
+    sessions = {s["actor"]["session"] for s in stages if s["actor"] is not None}
+    unattested_stage = any(s["actor"] is None for s in stages)
+    # only the reviewer's own reads belong to the review: the lead, a later lead or another helper reading a
+    # review's stage-two records afterwards does not change who reviewed it
+    reads = [r for r in review["history"] if not _is_starter(r["actor"], starter) and
+             (r["actor"]["session"] in sessions if r["actor"] is not None else unattested_stage)]
     events = [("initial", review["initial"]), *(("history", r) for r in reads), ("final", review["final"])]
     events = sorted((e for e in events if e[1] is not None), key=lambda e: e[1]["seq"])
     order = ["start", *dict.fromkeys(name for name, _ in events)]
@@ -909,24 +985,29 @@ def _review_facts(review: dict, commits_since_start: int) -> dict:
     problems = []
     if any(_is_starter(w, starter) for w in writers):
         problems.append("self-review")
-    if any(w is not None and w.get("context") == "fork" for w in writers):
-        problems.append("inherited-context")
     if len({w["session"] for w in writers if w is not None}) > 1:
         problems.append("reviewer-changed")
     final = review["final"]
     if final is not None and not _history_read({"history": [r for r in reads if r["seq"] < final["seq"]]},
                                                final["actor"]):
         problems.append("history-not-read")
-    unattested = starter is None or any(w is None for w in writers)
-    if unattested:
+    until = max((e["seq"] for _, e in events), default=0)
+    for session in dict.fromkeys(w["session"] for w in writers if w is not None):
+        writer = next(w for w in writers if w is not None and w["session"] == session)
+        problems += [p for p in _reviewer_problems(writer, starter, review["id"], until, written or {})
+                     if p not in problems]
+    if starter is None or any(w is None for w in writers):
         problems.append("unattested")
-    decisive = [p for p in problems if p != "unattested"]
-    independent = False if decisive else None if unattested else True
+    problems = [p for p in REVIEW_PROBLEMS if p in problems]
+    decisive = [p for p in problems if p not in ("unattested", "attestation-incomplete")]
+    independent = (False if decisive else None if problems or review["initial"] is None else True)
     reviewer = (review["final"] or review["initial"] or {}).get("actor")
+    mandate_changes = list(mandate_changes or [])
     return {"id": review["id"], "kind": review["kind"],
             "stage": "final" if review["final"] else "initial" if review["initial"] else "pending",
             "started_by": _who(starter), "reviewer": _who(reviewer), "sequence": ">".join(order),
-            "independent": independent, "problems": problems, "commits_since_start": commits_since_start}
+            "independent": independent, "problems": problems, "commits_since_start": commits_since_start,
+            "mandate_changes_since_start": len(mandate_changes), "mandate_changes": mandate_changes}
 
 
 # ------------------------------------------------------------------------------------------------- private skills
