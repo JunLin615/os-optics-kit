@@ -55,7 +55,11 @@ os-optics-kit mode clear                # 恢复默认
 
 ## 启动简报
 
-`team brief ROLE [--task NAME]` 和 `team review start optical|mission` 根据记录为新实例写好启动提示，并返回一行 `prompt` 交给它。主导者不必向评审者复述自己的结论。评审第一阶段的简报不包含团队的评价标准、观点和排名（`withheld` 字段列出了哪些），提交第一阶段判断之前 `team review history ID` 会被拒绝。
+`team brief ROLE [--task NAME]` 和 `team review start optical|mission` 根据记录为新实例写好启动提示，并返回一行 `prompt` 交给它。主导者不必向评审者复述自己的结论。评审第一阶段的简报不包含团队的评价标准、观点和排名（`withheld` 字段列出了哪些），提交第一阶段判断之前 `team review history ID` 会被拒绝。读取历史会记入日志；提交者本人读取历史之前，最终判断会被拒绝（`HISTORY_NOT_READ`）。再次启动同一评审（类型和关注点相同、尚无判断）会返回原评审并标明 `reused: true`，重试不会产生重复评审。
+
+## 谁做了什么
+
+当智能体宿主在每条命令的环境中证明写入者身份（`DSH_SESSION_ID`，以及可选的 `DSH_OSO_ROOT_SESSION_ID`、`DSH_OSO_PARENT_SESSION_ID`、`DSH_OSO_PRESET`、`DSH_OSO_AGENT_NAME` 和 `DSH_OSO_CONTEXT` = `root`、`fresh` 或 `fork`）时，每条日志事件都会记录为 `actor`。任何宿主都可以设置这些变量；OS Optics Agent 会设置。`team status` 随后在 `observations.reviews` 中逐条报告评审由谁启动、由谁提交、各步骤的顺序以及是否独立，并列出发现的问题：`self-review`（自我评审）、`inherited-context`（继承了主导者对话的子智能体）、`reviewer-changed`（中途更换评审者）、`history-not-read`（未读历史），或在宿主未提供身份时为 `unattested`（`independent: null`）。这些是供主导者和交付物使用的事实，而不是关卡：有问题的评审仍保留在记录中，只是不算独立评审。
 
 ## 一次会话
 

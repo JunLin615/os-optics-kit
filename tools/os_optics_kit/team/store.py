@@ -12,6 +12,11 @@ Layout (inside the workspace's ``.os-optics/``)::
 A writer holds LOCK, reads the journal, checks its request against the folded state and appends one complete line.
 A reader skips a final line without its newline (a writer was interrupted); the next writer cuts it. No event is
 ever rewritten: a correction is a new event (``supersedes``), so every earlier record stays readable for tracing.
+
+Each event carries ``actor``, who wrote it, when the agent host attests it in the environment of the command
+(``ACTOR_ENV``: the session id is required, the rest optional). A host that sets none writes events without
+``actor``; readers then report the writer as unattested. The values are the host's word, not a proof: a guard
+against honest mistakes (a lead submitting its own "independent" review), not a security boundary.
 """
 
 from __future__ import annotations
@@ -34,6 +39,11 @@ SCHEMA = "os-optics-kit.team.event"
 SCHEMA_VERSION = 1
 LOCK_WAIT_S = 30.0
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+#: host attestation of the writing agent: actor field -> environment variable (any agent host may set them; OS Optics
+#: Agent does for every shell call). ``session`` is required for an actor; the others are recorded when present.
+ACTOR_ENV = {"session": "DSH_SESSION_ID", "root": "DSH_OSO_ROOT_SESSION_ID", "parent": "DSH_OSO_PARENT_SESSION_ID",
+             "preset": "DSH_OSO_PRESET", "name": "DSH_OSO_AGENT_NAME", "context": "DSH_OSO_CONTEXT"}
+_ACTOR_MAX = 200
 
 
 def timestamp() -> str:
@@ -41,6 +51,17 @@ def timestamp() -> str:
     epoch = os.environ.get("SOURCE_DATE_EPOCH")
     seconds = float(epoch) if epoch and epoch.strip().isdigit() else time.time()
     return time.strftime(TIME_FORMAT, time.gmtime(seconds))
+
+
+def actor(environ=None) -> dict | None:
+    """The host-attested writer of an event (``ACTOR_ENV``), or None when the host attests no session."""
+    env = os.environ if environ is None else environ
+    out: dict = {}
+    for field, variable in ACTOR_ENV.items():
+        value = env.get(variable)
+        if isinstance(value, str) and value.strip():
+            out[field] = value.strip()[:_ACTOR_MAX]
+    return out if "session" in out else None
 
 
 def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
@@ -142,10 +163,14 @@ class TeamStore:
         return out
 
     def append(self, event: dict) -> dict:
-        """Append ``event`` (caller holds the lock and passed its checks); returns it with ``seq`` and ``t``."""
+        """Append ``event`` (caller holds the lock and passed its checks); returns it with ``seq``, ``t`` and the
+        host-attested ``actor`` when there is one."""
         previous = self.events()
         record = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION, "seq": len(previous) + 1, "t": timestamp(),
                   **event}
+        writer = actor()
+        if writer is not None and "actor" not in record:
+            record["actor"] = writer
         line = json.dumps(wc.json_safe(record), ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n"
         self.root.mkdir(parents=True, exist_ok=True)
         if self.journal.is_file():

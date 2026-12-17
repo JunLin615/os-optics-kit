@@ -25,12 +25,22 @@ criteria and views for stage one; an inherited context would undo that.
 - The kit cannot enforce any of this. OS Optics Agent applies it through presets (not a security sandbox: staff
   keep the shell): run the session with the OS Optics lead preset, start each helper with the `subagent` tool's
   `agent_preset` set to `os-optics-staff` (no file editing, no delegation), `os-optics-commander` or
-  `os-optics-secretary`, and give it the `prompt`. Helpers may start their own, three levels deep.
+  `os-optics-secretary`, and give it the `prompt`. Helpers may start their own, as deep as the host allows.
+
+## Who did what
+
+The kit records each event's writer (`tools/team/record.md`) when the host sets, in every command's environment,
+`DSH_SESSION_ID` (the agent's own session; required) and optionally `DSH_OSO_ROOT_SESSION_ID` (its top-level
+conversation), `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME` and `DSH_OSO_CONTEXT`
+(`root`, `fresh` or `fork`). Any host may set them; OS Optics Agent does. Without them reviews are unattested: say
+so instead of calling them independent.
 
 ## Long work across sessions
 
 - A new lead instance starts with `team brief lead` (the requirement, routes, open tasks, reviews).
 - A commander that runs out of room writes `team task handoff NAME FILE`; its successor's brief includes it.
+- After a restart, message a helper that still holds its task before starting another; record an instance's end
+  (`team task instance NAME LABEL --end`) before replacing it.
 
 ## Where private skills live
 

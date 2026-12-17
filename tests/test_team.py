@@ -22,7 +22,7 @@ from tests.workflow_fixtures import TempDir, invoke, requires_engine
 from os_optics_kit import _frontmatter as fm, cli, skills, team_tool
 from os_optics_kit import workflow_common as wc
 from os_optics_kit.team import api
-from os_optics_kit.team.store import TeamStore
+from os_optics_kit.team.store import ACTOR_ENV, TeamStore
 
 REQUEST = "Design a 4x beam expander for 633 nm, 1 mm input beam, RMS wavefront error under 0.05 waves.\n"
 
@@ -32,12 +32,15 @@ class TeamCase(unittest.TestCase):
         self._tmp = TempDir()
         self.ws = self._tmp.__enter__()
         self.addCleanup(self._tmp.__exit__, None, None, None)
-        for key in ("OS_OPTICS_USER_SKILLS", "SOURCE_DATE_EPOCH", "OS_OPTICS_USER_SETTINGS", "OS_OPTICS_DESIGN_MODE"):
+        for key in ("OS_OPTICS_USER_SKILLS", "SOURCE_DATE_EPOCH", "OS_OPTICS_USER_SETTINGS", "OS_OPTICS_DESIGN_MODE",
+                    *ACTOR_ENV.values()):
             self.addCleanup(os.environ.pop, key, None) if key not in os.environ else \
                 self.addCleanup(os.environ.__setitem__, key, os.environ[key])
         os.environ["OS_OPTICS_USER_SKILLS"] = str(self.ws / "user-skills")
         os.environ["OS_OPTICS_USER_SETTINGS"] = str(self.ws / "user-settings.json")
         os.environ.pop("OS_OPTICS_DESIGN_MODE", None)
+        for variable in ACTOR_ENV.values():  # the host's attestation is per test (``as_agent``), never inherited
+            os.environ.pop(variable, None)
 
     def write(self, name: str, text: str) -> Path:
         path = self.ws / name
@@ -55,6 +58,25 @@ class TeamCase(unittest.TestCase):
 
     def cli(self, *argv):
         return invoke(team_tool.main, [*argv, "--workspace", str(self.ws)])
+
+    @contextlib.contextmanager
+    def as_agent(self, session: str | None, **facts: str):
+        """Run as the agent the host attests (``DSH_SESSION_ID`` and ``DSH_OSO_*``); None: a host that attests none."""
+        saved = {v: os.environ.get(v) for v in ACTOR_ENV.values()}
+        for variable in ACTOR_ENV.values():
+            os.environ.pop(variable, None)
+        if session is not None:
+            os.environ[ACTOR_ENV["session"]] = session
+            for field, value in facts.items():
+                os.environ[ACTOR_ENV[field]] = value
+        try:
+            yield
+        finally:
+            for variable, value in saved.items():
+                if value is None:
+                    os.environ.pop(variable, None)
+                else:
+                    os.environ[variable] = value
 
 
 class RequirementAndLedgerTests(TeamCase):
@@ -295,6 +317,176 @@ class ReviewTests(TeamCase):
         code, _, err = self.cli("review", "history", out["id"])
         self.assertEqual(code, 4)
         self.assertEqual(json.loads(err)["error"]["code"], "INITIAL_JUDGEMENT_MISSING")
+
+
+LEAD = {"root": "lead-1", "preset": "os-optics-lead", "context": "root"}
+
+
+def staff(name: str, context: str = "fresh") -> dict:
+    return {"root": "lead-1", "parent": "lead-1", "preset": "os-optics-staff", "name": name, "context": context}
+
+
+class ReviewIdentityTests(TeamCase):
+    """Who did a task or a review is the host's attestation on every journal event; status reports, without
+    thresholds, whether each review was independent (os-optics-agent#12 principles 1, 13 and 15)."""
+
+    def setUp(self):
+        super().setUp()
+        with self.as_agent("lead-1", **LEAD):
+            self.init()
+
+    def review(self, rid: str) -> dict:
+        reviews = api.status(workspace=self.ws)["observations"]["reviews"]
+        return next(r for r in reviews if r["id"] == rid)
+
+    def run_review(self, kind: str, *, starter=("lead-1", LEAD), initial=("st-1", staff("st-1")), reader=None,
+                   final=None) -> str:
+        with self.as_agent(starter[0], **starter[1]):
+            rid = api.review_start(kind, workspace=self.ws)["id"]
+        with self.as_agent(initial[0], **initial[1]):
+            api.review_submit(rid, self.write(f"{rid}-i.md", "first"), stage="initial", workspace=self.ws)
+        reader, final = reader or initial, final or initial
+        with self.as_agent(reader[0], **reader[1]):
+            api.review_history(rid, workspace=self.ws)
+        with self.as_agent(final[0], **final[1]):
+            api.review_submit(rid, self.write(f"{rid}-f.md", "second"), stage="final", workspace=self.ws)
+        return rid
+
+    def test_every_event_carries_the_attested_actor_and_only_then(self):
+        with self.as_agent("cmd-1", root="lead-1", parent="lead-1", preset="os-optics-commander", name="kep",
+                           context="fresh"):
+            api.route_open("kep", intent="two positive groups", workspace=self.ws)
+        with self.as_agent(None):
+            api.ledger_add("assumption", "BK7 only", workspace=self.ws)
+        events = TeamStore(self.ws).events()
+        self.assertEqual(events[0]["actor"], {"session": "lead-1", **LEAD})
+        self.assertEqual(events[1]["actor"], {"session": "cmd-1", "root": "lead-1", "parent": "lead-1",
+                                              "preset": "os-optics-commander", "name": "kep", "context": "fresh"})
+        self.assertNotIn("actor", events[2])
+        # an empty session id attests nothing
+        with self.as_agent("  ", preset="os-optics-staff"):
+            api.ledger_add("assumption", "N-SF11 allowed", workspace=self.ws)
+        self.assertNotIn("actor", TeamStore(self.ws).events()[-1])
+
+    def test_a_fresh_staff_review_is_independent(self):
+        rid = self.run_review("optical")
+        facts = self.review(rid)
+        self.assertEqual(facts["independent"], True, facts)
+        self.assertEqual(facts["problems"], [])
+        self.assertEqual(facts["sequence"], "start>initial>history>final")
+        self.assertEqual(facts["started_by"]["session"], "lead-1")
+        self.assertEqual(facts["reviewer"], {"session": "st-1", "preset": "os-optics-staff", "context": "fresh",
+                                             "name": "st-1"})
+        self.assertEqual(facts["stage"], "final")
+        self.assertEqual(facts["commits_since_start"], 0)
+        # the lead's own look at the stage-two records is not part of the review
+        with self.as_agent("lead-1", **LEAD):
+            api.review_history(rid, workspace=self.ws)
+        self.assertEqual(self.review(rid)["independent"], True)
+        # last_review keeps its shape
+        self.assertEqual(api.status(workspace=self.ws)["observations"]["last_review"]["optical"],
+                         {"id": rid, "stage": "final"})
+
+    def test_self_review_is_accepted_but_never_independent(self):
+        rid = self.run_review("mission", initial=("lead-1", LEAD))
+        facts = self.review(rid)
+        self.assertIs(facts["independent"], False)
+        self.assertIn("self-review", facts["problems"])
+
+    def test_a_forked_reviewer_inherits_the_leads_context(self):
+        rid = self.run_review("optical", initial=("fk-1", staff("fk-1", context="fork")))
+        facts = self.review(rid)
+        self.assertIs(facts["independent"], False)
+        self.assertEqual(facts["problems"], ["inherited-context"])
+
+    def test_a_changed_reviewer_is_reported(self):
+        rid = self.run_review("optical", reader=("st-2", staff("st-2")), final=("st-2", staff("st-2")))
+        facts = self.review(rid)
+        self.assertIs(facts["independent"], False)
+        self.assertEqual(facts["problems"], ["reviewer-changed"])
+
+    def test_the_final_judgement_waits_for_the_reviewers_own_history_read(self):
+        with self.as_agent("lead-1", **LEAD):
+            rid = api.review_start("mission", workspace=self.ws)["id"]
+        with self.as_agent("st-1", **staff("st-1")):
+            api.review_submit(rid, self.write("i.md", "first"), stage="initial", workspace=self.ws)
+            self.refused("HISTORY_NOT_READ", api.review_submit, rid, self.write("f.md", "final"), stage="final",
+                         workspace=self.ws)
+        with self.as_agent("lead-1", **LEAD):  # the lead reading the records is not the reviewer reading them
+            api.review_history(rid, workspace=self.ws)
+        with self.as_agent("st-1", **staff("st-1")):
+            self.refused("HISTORY_NOT_READ", api.review_submit, rid, self.ws / "f.md", stage="final",
+                         workspace=self.ws)
+            api.review_history(rid, workspace=self.ws)
+            api.review_history(rid, workspace=self.ws)  # a re-read journals nothing new
+            api.review_submit(rid, self.ws / "f.md", stage="final", workspace=self.ws)
+        reads = [e for e in TeamStore(self.ws).events() if e["type"] == "review-history"]
+        self.assertEqual([e["actor"]["session"] for e in reads], ["lead-1", "st-1"])
+        self.assertEqual(self.review(rid)["independent"], True)
+
+    def test_an_unattested_review_is_neither_independent_nor_dependent(self):
+        with self.as_agent(None):
+            rid = self.run_review("optical", starter=(None, {}), initial=(None, {}))
+        facts = self.review(rid)
+        self.assertIsNone(facts["independent"])
+        self.assertEqual(facts["problems"], ["unattested"])
+        self.assertIsNone(facts["reviewer"])
+
+    def test_a_review_started_by_an_older_kit_keeps_its_rules(self):
+        store = TeamStore(self.ws)
+        folder = store.root / "reviews" / "R1"
+        folder.mkdir(parents=True)
+        (folder / "brief-initial.md").write_text("brief\n", encoding="utf-8")
+        with store.locked():
+            store.append({"type": "review", "action": "start", "id": "R1", "kind": "optical",
+                          "dir": store.rel(folder), "tree_seq": 0})
+        with self.as_agent("st-1", **staff("st-1")):
+            api.review_submit("R1", self.write("i.md", "first"), stage="initial", workspace=self.ws)
+            api.review_submit("R1", self.write("f.md", "final"), stage="final", workspace=self.ws)
+        facts = self.review("R1")
+        self.assertIn("history-not-read", facts["problems"])
+        self.assertIs(facts["independent"], False)
+
+    def test_a_retried_review_start_reuses_the_pending_review(self):
+        first = api.review_start("optical", focus="is kep worth more?", workspace=self.ws)
+        lines = len(TeamStore(self.ws).events())
+        again = api.review_start("optical", focus="is kep worth more?", workspace=self.ws)
+        self.assertEqual((again["id"], again["path"], again["prompt"], again["reused"]),
+                         (first["id"], first["path"], first["prompt"], True))
+        self.assertFalse(first["reused"])
+        self.assertEqual(len(TeamStore(self.ws).events()), lines, "a reused review appends nothing")
+        # another question, another kind, or a review already under way: a new review
+        self.assertNotEqual(api.review_start("optical", workspace=self.ws)["id"], first["id"])
+        self.assertNotEqual(api.review_start("mission", focus="is kep worth more?", workspace=self.ws)["id"],
+                            first["id"])
+        api.review_submit(first["id"], self.write("i.md", "first"), stage="initial", workspace=self.ws)
+        self.assertNotEqual(api.review_start("optical", focus="is kep worth more?", workspace=self.ws)["id"],
+                            first["id"])
+
+    def test_the_new_event_type_is_skipped_by_older_readers(self):
+        """An older kit checks only the event types it knows (ledger, route, task, review) and skips the rest, so a
+        journal with review-history events stays readable there; a new action of a known type would not be."""
+        self.run_review("optical")
+        events = TeamStore(self.ws).events()
+        added = {e["type"] for e in events} - {"ledger", "route", "task", "review"}
+        self.assertEqual(added, {"review-history"})
+        review_actions = {e["action"] for e in events if e["type"] == "review"}
+        self.assertEqual(review_actions, {"start", "submit"})
+
+    def test_cli_review_flow_reports_reuse_and_history_refusal(self):
+        code, out, err = self.cli("review", "start", "optical")
+        self.assertEqual(code, 0, err)
+        self.assertIs(out["reused"], False)
+        code, again, err = self.cli("review", "start", "optical")
+        self.assertEqual((code, again["id"], again["reused"]), (0, out["id"], True), err)
+        code, _, err = self.cli("review", "submit", out["id"], "--stage", "initial", str(self.write("i.md", "x")))
+        self.assertEqual(code, 0, err)
+        code, _, err = self.cli("review", "submit", out["id"], "--stage", "final", str(self.write("f.md", "y")))
+        self.assertEqual(code, 4)
+        self.assertEqual(json.loads(err)["error"]["code"], "HISTORY_NOT_READ")
+        code, status, err = self.cli("status")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(status["observations"]["reviews"][0]["sequence"], "start>initial")
 
 
 class TreeStatusTests(TeamCase):
