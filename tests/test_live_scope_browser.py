@@ -24,7 +24,8 @@ import pytest
 from os_optics_kit.live.capture import SESSION_ENVS
 from tests import test_viewer_browser as vb
 
-#: what the page shows about its scope: state, cards, featured case, counts and the tabs' origin tags
+#: what the page shows about its scope: state, cards, featured case, counts, the tabs' origin tags and the stage (a bench
+#: in the 3D scene or the camera director, the curtain down)
 _SCOPE_JS = """() => { const L = window.__live, q = id => document.getElementById(id);
   const vis = e => !!e && !e.hidden && getComputedStyle(e).display !== 'none';
   const card = q('scope-card'), bar = q('scope-bar');
@@ -34,6 +35,8 @@ _SCOPE_JS = """() => { const L = window.__live, q = id => document.getElementByI
                      origin: bar.getAttribute('data-origin'), back: bar.querySelector('.sb-back').textContent} : null,
     featured: L.selector.featured, auto: L.selector.auto, attempt: L.show.attemptKey, model: !!L.show.model,
     nums: L.panels.debug().nums,
+    stage: {model: !!L.stage.model, director: !!L.director.model,
+            curtain: ['down', 'hold'].some(c => q('curtain').classList.contains(c))},
     tabs: Object.fromEntries(Array.from(document.querySelectorAll('#tabs-track .tabw')).map(w => {
       const t = w.querySelector('.tab');
       return [t.querySelector('.label').textContent, [t.querySelector('.org').textContent, t.getAttribute('data-origin')]];
@@ -50,6 +53,23 @@ def _no_session_env(monkeypatch):
     """Runs record only the session a test names (the host's variables of the machine running the tests are cleared)."""
     for name in SESSION_ENVS:
         monkeypatch.delenv(name, raising=False)
+
+
+#: switch the Live page to a scope and watch, from that call on, for a frame or curtain change where the switch's curtain
+#: has come down and is up again while a bench is on the stage or in the camera director (window.__staleWatch)
+_STALE_WATCH_JS = """s => { const L = window.__live, c = document.getElementById('curtain');
+  const covered = () => ['down', 'hold'].some(k => c.classList.contains(k));
+  const R = window.__staleWatch = {down: false, frames: 0, stale: [], stop: false};
+  const t0 = performance.now();
+  const check = why => {
+    if (covered()) { R.down = true; return }
+    if (R.down && (L.stage.model || L.director.model))
+      R.stale.push([why, Math.round(performance.now() - t0), !!L.stage.model, !!L.director.model]);
+  };
+  new MutationObserver(() => check('curtain')).observe(c, {attributes: true, attributeFilter: ['class']});
+  const frame = () => { R.frames++; check('frame'); if (!R.stop) requestAnimationFrame(frame) };
+  L.scopeTo(s); check('call'); requestAnimationFrame(frame);
+}"""
 
 
 def _scope(page_or_frame) -> dict:
@@ -136,7 +156,9 @@ def test_live_scope_follows_the_focused_conversation_in_the_workbench(tmp_path):
 
                 # conversation B, nothing published: waiting, A's result not presented as B's
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-b", "context": str(ws)})
-                b = _wait_scope(frame, "S.scope.state === 'waiting' && S.card && !S.model")
+                # (the deck's counts follow at their next refresh, four a second)
+                b = _wait_scope(frame, "S.scope.state === 'waiting' && S.card && !S.model && S.nums.met === '—' "
+                                       "&& S.nums.done === '0'")
                 assert b["card"] == "Waiting for this design's first visualization", b
                 assert b["featured"] is None and b["attempt"] is None and b["model"] is False and b["auto"] is True, b
                 assert b["nums"]["met"] == "—" and b["nums"]["done"] == "0", b
@@ -263,10 +285,31 @@ def test_live_scope_continuation_lineage_and_archived_case(tmp_path):
             assert o["tabs"]["Olden lens"] == ["", None] and o["scope"]["own"] == ["olden"], o
             assert o["tabs"]["Gamma relay"] == ["From another conversation", "other"], o
 
-            # a conversation with nothing: waiting, nothing featured
-            page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-z"})
-            z = _wait_scope(page, "S.scope.state === 'waiting' && S.card")
-            assert z["featured"] is None and z["model"] is False, z
+            # a conversation with nothing: waiting, nothing featured. The waiting card comes at once; the previous bench
+            # (Olden's, the conversation before) leaves the stage when the switch's curtain is down and the deck's counts
+            # follow at their next refresh (four a second), so those are waited for; then neither Olden's bench nor any
+            # attempt or count of another conversation comes back as this design's
+            # From the switch on, every frame and every curtain change is checked in the page: once the switch's curtain
+            # has come down, it never lifts while a bench is still on the stage or in the director (conversation-z has
+            # none of its own, so any bench there is Olden's), however long the bench takes to leave
+            page.evaluate(_STALE_WATCH_JS, {"session": "conversation-z"})
+            z = _wait_scope(page, "S.scope.state === 'waiting' && S.card && !S.model && !S.attempt && "
+                                  "!S.stage.model && !S.stage.director && !S.stage.curtain && "
+                                  "S.nums.met === '—' && S.nums.done === '0'")
+            for i in range(11):   # then over 2.5 s: several director ticks (0.5 s) and bench prewarms (1.5 s)
+                if i:
+                    page.wait_for_timeout(250)
+                    z = _scope(page)
+                assert z["scope"] == {"session": "conversation-z", "lineage": [], "own": [], "state": "waiting"}, z
+                assert z["card"] == "Waiting for this design's first visualization" and z["bar"] is None, z
+                assert z["featured"] is None and z["auto"] is True and z["attempt"] is None and z["model"] is False, z
+                assert z["stage"] == {"model": False, "director": False, "curtain": False}, z
+                assert z["nums"]["met"] == "—" and z["nums"]["done"] == "0", z
+                assert z["tabs"] == {"Gamma relay": ["From another conversation", "other"],
+                                     "Olden lens": ["From another conversation", "other"]}, z
+            watch = page.evaluate("() => { const R = window.__staleWatch; R.stop = true; return R }")
+            assert watch["down"] is True and watch["frames"] > 0, watch
+            assert watch["stale"] == [], watch   # [why, ms after the switch, bench on stage, bench in director]
             assert errors == [], errors
         finally:
             browser.close()
