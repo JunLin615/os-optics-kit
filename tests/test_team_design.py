@@ -346,6 +346,98 @@ class ContinuationTests(DesignCase):
             self.assertEqual(row["reviewer"]["design"], A)
 
 
+class ReviewBasisTests(DesignCase):
+    """Round 9 (Decision 2): ``team review start`` records what it reviews (``basis``: the working copy's branch, its
+    head node and that node's Project hash) and ``team status`` counts commits since the start on that branch only."""
+
+    def rows(self, design: str | None, actor: dict, **kwargs) -> dict:
+        with self.bound(design, actor, **kwargs):
+            return {r["id"]: r for r in api.status(**({} if design else {"workspace": self.ws}))["observations"][
+                "reviews"]}
+
+    @requires_engine
+    def test_baseline_and_variant_bases_and_branch_scoped_counts(self):
+        project = tf.write_json(self.tmp / "p.json", tf.radius_project())
+        wider = tf.write_json(self.tmp / "q.json", tf.radius_project(radius_mm=13.0))
+        with self.bound(A, lead("rA")):
+            api.init(text=A_TEXT)
+            base = tree.commit(str(project), message="A base")
+            baseline = api.review_start("optical")
+        self.assertEqual(baseline["basis"], {"branch": None, "node": base["node_id"],
+                                             "project_hash": base["project_hash"]})
+        self.assertTrue(base["project_hash"])
+        with self.bound(A, lead("rA2"), variant="aspheric"):
+            fresh = api.review_start("optical")  # the variant has no commit yet: nothing of its own to review
+            self.assertEqual(fresh["basis"], {"branch": "aspheric", "node": None, "project_hash": None})
+            self.assertFalse(fresh["reused"])
+            wide = tree.commit(str(wider), message="aspheric: wider")
+            self.assertEqual(wide["branch"], "aspheric")
+            variant = api.review_start("optical")
+        self.assertNotEqual(variant["id"], fresh["id"], "another basis is another review, never a reused one")
+        self.assertEqual(variant["basis"], {"branch": "aspheric", "node": wide["node_id"],
+                                            "project_hash": wide["project_hash"]})
+        rows = self.rows(A, lead("rA"))
+        self.assertEqual(rows[baseline["id"]]["basis"], baseline["basis"])
+        # the variant's commit is not on the baseline: the baseline review still covers its branch
+        self.assertEqual(rows[baseline["id"]]["commits_since_start"], 0)
+        self.assertEqual(rows[fresh["id"]]["commits_since_start"], 1)
+        self.assertEqual(rows[variant["id"]]["commits_since_start"], 0)
+        with self.bound(A, lead("rA")):
+            observations = api.status()["observations"]
+            self.assertEqual(observations["design_commits"], 2)
+            tree.commit(str(wider), message="baseline: wider too")
+        rows = self.rows(A, lead("rA"))
+        self.assertEqual([rows[r["id"]]["commits_since_start"] for r in (baseline, fresh, variant)], [1, 1, 0])
+
+    @requires_engine
+    def test_unbound_basis_is_the_workspace_head(self):
+        project = tf.write_json(self.tmp / "p.json", tf.radius_project())
+        with self.bound(None, lead("rU")):
+            api.init(text=LEGACY_TEXT, workspace=self.ws)
+            empty = api.review_start("mission", workspace=self.ws)
+            node = tree.commit(str(project), workspace=self.ws, message="first")
+            started = api.review_start("optical", workspace=self.ws)
+        self.assertEqual(empty["basis"], {"branch": None, "node": None, "project_hash": None})
+        self.assertEqual(started["basis"], {"branch": None, "node": node["node_id"],
+                                            "project_hash": node["project_hash"]})
+        rows = self.rows(None, lead("rU"))
+        self.assertEqual((rows[empty["id"]]["commits_since_start"], rows[started["id"]]["commits_since_start"]),
+                         (1, 0))
+
+    @requires_engine
+    def test_a_retry_reuses_its_review_only_on_the_same_basis(self):
+        project = tf.write_json(self.tmp / "p.json", tf.radius_project())
+        wider = tf.write_json(self.tmp / "q.json", tf.radius_project(radius_mm=13.0))
+        with self.bound(A, lead("rA")):
+            api.init(text=A_TEXT)
+            tree.commit(str(project), message="A base")
+            first = api.review_start("optical")
+            again = api.review_start("optical")
+            tree.commit(str(wider), message="A wider")
+            moved = api.review_start("optical")
+        self.assertEqual((again["id"], again["reused"]), (first["id"], True))
+        self.assertEqual(moved["reused"], False)
+        self.assertNotEqual(moved["basis"]["node"], first["basis"]["node"])
+
+    @requires_engine
+    def test_a_review_recorded_before_bases_counts_every_commit(self):
+        project = tf.write_json(self.tmp / "p.json", tf.radius_project())
+        with self.bound(A, lead("rA")):
+            api.init(text=A_TEXT)
+            rid = api.review_start("optical")["id"]
+        journal = self.journal_of(A)
+        lines = []
+        for line in journal.read_text(encoding="utf-8").splitlines():
+            event = json.loads(line)
+            event.pop("basis", None)
+            lines.append(json.dumps(event, sort_keys=True, separators=(",", ":")))
+        journal.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        with self.bound(A, lead("rA"), variant="other"):
+            tree.commit(str(project), message="on a variant")
+        row = self.rows(A, lead("rA"))[rid]
+        self.assertEqual((row["basis"], row["commits_since_start"]), (None, 1))
+
+
 class UnscopedTests(DesignCase):
     def test_the_workspace_wide_record_is_reported_never_written(self):
         before = self.legacy()

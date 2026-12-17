@@ -26,7 +26,7 @@ from os_optics_kit.live.channel import CHANNEL_ENV, file_identity
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "cases" / "detector-measurements" / "project.json"
 DESIGN_ENVS = ("DSH_OSO_DESIGN_ID", "DSH_OSO_DESIGN_WORKSPACE", "DSH_OSO_DESIGN_VARIANT", "DSH_OSO_DESIGN_BASE",
-               "DSH_OSO_DESIGN_SOURCE")
+               "DSH_OSO_DESIGN_SOURCE", "DSH_OSO_DESIGN_DIR")
 D_A = "d-0a0a0a0a0a0a"
 
 
@@ -196,6 +196,90 @@ def test_adopt_skips_every_run_that_is_not_a_current_result(tmp_path, finished):
     assert not channel.exists() and not (ws / ".os-optics" / "live").exists()   # nothing was published
     # and the run itself publishes
     assert adopt_run(run, project, environ=env)["status"] == "PUBLISHED"
+
+
+@pytest.fixture(scope="module")
+def unmet(tmp_path_factory):
+    """One finished run of the detector case with a target it misses (signal power 2 mW, the run gives 0.5 mW): the
+    Engine completes it and exits 1 under the requirements contract. ``(project, run_dir)``."""
+    pytest.importorskip("os_optics")
+    base = tmp_path_factory.mktemp("adopt-unmet")
+    project = base / "p.json"
+    doc = json.loads(PROJECT.read_text(encoding="utf-8"))
+    target = next(t for t in doc["targets"] if t["target_id"] == "signal_power")
+    target["target_value"] = 0.002
+    project.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    done = subprocess.run([sys.executable, "-m", "os_optics", "project", "run", str(project), "--out-dir",
+                           str(base / "run"), "--status-contract", "requirements"], capture_output=True, text=True,
+                          timeout=300)
+    assert done.returncode == 1, done.stderr[-2000:]
+    return project, base / "run"
+
+
+def test_adopt_publishes_a_completed_run_whose_target_is_not_met(tmp_path, unmet):
+    """Round 9 (gap 3b): a run that completed and missed a target (exit 1, manifest valid) is the run's result: it is
+    published, with the missed target's exit code on its end record; the same run directory failed or cancelled, or
+    without its manifest, or not of its Project, is not."""
+    ws, project, run = _workspace(tmp_path, unmet)
+    manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["status"]["validation_status"] == "FAIL"
+    assert json.loads((run / "simulation_result.json").read_text(encoding="utf-8"))["outcome"]["execution"][
+        "outcome"] == "COMPLETED"
+    env = _unbound(tmp_path)
+    channel = tmp_path / "channel"
+
+    def copy(name: str) -> Path:
+        return _workspace(tmp_path, unmet, name)[2]
+
+    failed = copy("failed")
+    _edit_json(failed / "simulation_result.json", lambda d: d["outcome"]["execution"].update(outcome="FAILED"))
+    cancelled = copy("cancelled")
+    _edit_json(cancelled / "simulation_result.json", lambda d: d["outcome"]["execution"].update(outcome="CANCELLED"))
+    unfinished = copy("unfinished")
+    (unfinished / "manifest.json").unlink()
+    torn = copy("torn")
+    _edit_json(torn / "project.json", lambda d: d.update(name="other"))
+    assert [adopt_run(r, project, environ=env).get("reason") for r in (failed, cancelled, unfinished, torn)] == \
+        ["failed", "cancelled", "no-manifest", "inconsistent"]
+    assert not channel.exists()
+    found = adopt_run(run, project, environ=env)
+    assert found["status"] == "PUBLISHED", found
+    end = registry.read_end(channel, found["case"], found["attempt"])
+    assert (end["exit_code"], end["execution_outcome"]) == (1, "COMPLETED"), end
+    assert end["run_manifest"] == file_identity(run / "manifest.json")
+    doc = registry.read_attempt(channel, found["case"], found["attempt"])
+    assert registry.result_state(end, end["run_dir"], doc) == "recorded"
+
+
+def test_adopt_in_a_working_folder_publishes_its_own_runs_only(tmp_path, finished):
+    """Round 9 (Decision 1): a working copy's runs live in its working folder (``DSH_OSO_DESIGN_DIR``); they publish
+    with the binding's design and variant into the workspace's channel, and nothing is created in the folder. A run of
+    another working copy's folder is foreign; a Project elsewhere in the workspace (a user input) is not."""
+    ws = tmp_path / "ws"
+    mine = ws / "designs" / "lens-a-0a0a" / "variants" / "wide"
+    other = ws / "designs" / "lens-b-0b0b" / "main"
+    for folder in (mine, other):
+        folder.mkdir(parents=True)
+    project = mine / "p.json"
+    shutil.copyfile(finished[0], project)
+    run = mine / "runs" / "r1"
+    shutil.copytree(finished[1], run)
+    theirs = other / "run"
+    shutil.copytree(finished[1], theirs)
+    inputs = ws / "inputs" / "p.json"
+    inputs.parent.mkdir()
+    shutil.copyfile(finished[0], inputs)
+    env = _bound(ws, DSH_OSO_DESIGN_VARIANT="wide", DSH_OSO_DESIGN_DIR=str(mine))
+    assert adopt_run(theirs, project, environ=env) == {"status": "SKIPPED", "reason": "foreign", "design": D_A}
+    found = adopt_run(run, project, environ=env)
+    assert found["status"] == "PUBLISHED" and found["design"] == D_A, found
+    doc = registry.read_attempt(ws / ".os-optics" / "live", found["case"], found["attempt"])
+    assert (doc["design"], doc["variant"], doc["run_dir"]) == (D_A, "wide", run.resolve().as_posix()), doc
+    again = mine / "runs" / "r2"
+    shutil.copytree(finished[1], again)
+    assert adopt_run(again, inputs, environ=env)["status"] == "PUBLISHED"
+    assert not any(part == ".os-optics" for p in mine.rglob("*") for part in p.relative_to(mine).parts)
+    assert not (other / ".os-optics").exists()
 
 
 def test_adopt_after_a_live_run_of_the_same_run_finds_it(tmp_path, finished):

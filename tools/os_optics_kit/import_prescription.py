@@ -138,8 +138,24 @@ def _save_project(output: Path, text: str, overwrite: bool) -> None:
         staged.unlink(missing_ok=True)
 
 
+def in_working_folder(default: Path) -> Path:
+    """A default output path beside a source, kept in the working folder of a process a host bound to a design
+    (``design_scope.data_root``: ``DSH_OSO_DESIGN_DIR``) when it would land outside it: a user's input elsewhere in the
+    workspace is read, its imported Project goes to the working copy (same name). Unbound, or a binding without a
+    working folder: ``default`` unchanged."""
+    from . import design_scope
+
+    binding = design_scope.current()
+    if binding is None or binding.dir is None:
+        return default
+    root = design_scope.data_root(binding, default.parent)
+    if design_scope._inside(default.resolve(), root.resolve()):
+        return default
+    return root / default.name
+
+
 def convert(source: Path, output: Path | None, *, catalog: Path | None = None, overwrite: bool = False) -> dict:
-    output = (output or source.with_suffix(".project.json")).absolute()
+    output = (output or in_working_folder(source.absolute().with_suffix(".project.json"))).absolute()
     for path in (source,) if catalog is None else (source, catalog):
         if not path.is_file():
             raise wc.WorkflowError("INPUT_NOT_FOUND", f"Input does not exist or is not a file: {path}")
@@ -332,12 +348,13 @@ def main(argv=None) -> int:
         parser.add_argument("source", type=Path, help="Source prescription (.zmx, .seq or .len), or a directory of them")
         parser.add_argument("--out", type=Path, help="Project JSON path (a file), or the output directory for a source "
                                                     "directory (default: <stem>.project.json beside the source, or "
-                                                    "<directory>-projects beside it)")
+                                                    "<directory>-projects beside it; bound to a design, in its "
+                                                    "working folder when the source lies outside it)")
         parser.add_argument("--catalog", type=Path, help="Public optical catalog JSON for material resolution (default: active catalog)")
         parser.add_argument("--overwrite", action="store_true", help="Replace an existing output after a successful import")
         args = parser.parse_args(argv)
         if args.source.is_dir():
-            out_dir = args.out or args.source.absolute().with_name(f"{args.source.name}-projects")
+            out_dir = args.out or in_working_folder(args.source.absolute().with_name(f"{args.source.name}-projects"))
             return convert_directory(args.source, out_dir, catalog=args.catalog, overwrite=args.overwrite)
         return convert(args.source, args.out, catalog=args.catalog, overwrite=args.overwrite)
 
