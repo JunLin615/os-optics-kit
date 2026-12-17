@@ -143,7 +143,14 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
     ``artifacts``: ``"ROLE=FILE"`` strings or ``(role, path)`` pairs. ``expect_head``: the branch head the caller
     expects (a ref, or ``"none"``: the branch must not exist), else ``REF_CHANGED``; by default (parents not
     given) the commit expects the branch where it read it, absent included. Repeating a commit of the same content on the
-    same branch returns the existing node (``created`` and ``ref_updated`` false)."""
+    same branch returns the existing node (``created`` and ``ref_updated`` false).
+
+    Every successful commit (a repeat included) records who made it in the store's ``provenance.jsonl`` under the
+    lock (``store`` module docstring): the host-attested actor, the branch and the ``run`` directory. With ``run``,
+    the live attempt that published exactly that run (its end names the run directory and its current manifest, of
+    this commit's design, or of no design when unbound) is linked to the node (``node_id`` on its end record, the
+    link the Viewer's tree source reads; never an attempt already linked to another node); ``linked_attempt`` names
+    it (``<case>/<n>``), None when no attempt matched."""
     if metrics is not None and run is not None:
         raise wc.WorkflowError("ARGUMENTS_INVALID", "--metrics and --run are exclusive: give one source of metrics")
     if branch is not None:
@@ -221,6 +228,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
             # the branch is read again under the lock (a writer may have moved it since it was read above).
             with store.locked(lock_wait_s) as recovered:
                 current = store.read_ref(target)
+                if current == observed:
+                    store.append_provenance(_provenance(store, observed, target, run))
             if current != observed:
                 raise _changed(target, observed, current)
             return _with_recovered({
@@ -228,7 +237,7 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
                 "parents": same["parents"], "changes": len(same["edit"]["changes"]),
                 "metrics": len(same["metrics"]["items"]) if same.get("metrics") else None,
                 "artifacts": len(same["artifacts"]), "resources": len(same["resources"]), "seq": None,
-                **summary_of}, recovered)
+                "linked_attempt": _link_attempt(store, run, evidence, observed, loaded.path), **summary_of}, recovered)
 
     def publish_artifacts() -> None:
         for blob in blobs:
@@ -277,11 +286,84 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
                 "type": "commit", "branch": target, "old": old, "new": node_id, "node_id": node_id,
                 "parents": parent_ids, "project_hash": loaded.project_hash,
                 "summary": text[0][:200] if text else None, "changes": len(edit["changes"])})
+        store.append_provenance(_provenance(store, node_id, target, run))
     result = {"status": "COMPLETED", "node_id": node_id, "created": created, "ref_updated": seq is not None,
               "old": old, "parents": parent_ids, "changes": len(edit["changes"]),
               "metrics": len(metric_doc["items"]) if metric_doc else None, "artifacts": len(identity["artifacts"]),
-              "resources": len(identity["resources"]), "seq": seq, **summary_of}
+              "resources": len(identity["resources"]), "seq": seq,
+              "linked_attempt": _link_attempt(store, run, evidence, node_id, loaded.path), **summary_of}
     return _with_recovered(result, recovered)
+
+
+# --------------------------------------------------------------------------------------------- provenance
+
+def _run_path(store: st.TreeStore, run: PathLike | None) -> str | None:
+    """The run directory as a provenance record names it: workspace-relative POSIX (absolute outside it)."""
+    if run is None:
+        return None
+    resolved = Path(run).resolve()
+    try:
+        return resolved.relative_to(store.workspace.resolve()).as_posix()
+    except ValueError:
+        return resolved.as_posix()
+
+
+def _provenance(store: st.TreeStore, node_id: str, branch: str | None, run: PathLike | None) -> dict:
+    return {"v": st.PROVENANCE_VERSION, "node": node_id, "branch": branch, "actor": st.provenance_actor(),
+            "run": _run_path(store, run), "at": st.timestamp()}
+
+
+def _link_attempt(store: st.TreeStore, run: PathLike | None, evidence: Sequence[nd.Blob], node_id: str,
+                  project: Path) -> str | None:
+    """Link the live attempt that published exactly the committed run to ``node_id`` (``commit``); its key, or None.
+    Never fails the commit: a channel that cannot be read or written links nothing."""
+    manifest = next((blob for blob in evidence if blob.role == "run.manifest"), None)
+    if run is None or manifest is None:
+        return None
+    try:
+        from ..live import registry
+        from ..live.channel import env_channel, file_identity, project_channel, workspace_channel
+
+        run_dir = Path(run).resolve()
+        identity = file_identity(run_dir / "manifest.json")
+        if identity is None or identity.get("sha256") != manifest.sha256:
+            return None  # the run directory holds another manifest now
+        channels = [env_channel(), workspace_channel(store.workspace) if store.design else None,
+                    project_channel(project), project_channel(run_dir / "project.json")]
+        for channel in dict.fromkeys(c.resolve() for c in channels if c is not None):
+            for case_id in registry.list_case_ids(channel):
+                for n in reversed(registry.attempt_numbers(channel, case_id)):
+                    end = registry.read_end(channel, case_id, n)
+                    if not isinstance(end, dict) or end.get("run_manifest") != identity:
+                        continue
+                    if not (isinstance(end.get("run_dir"), str) and Path(end["run_dir"]).resolve() == run_dir):
+                        continue
+                    start = registry.read_attempt(channel, case_id, n) or {}
+                    design = start.get("design") if registry.valid_design(start.get("design")) else None
+                    if design != store.design:
+                        continue  # another design's attempt (or an unbound one for a bound commit): not this tree's
+                    return _write_link(channel, case_id, n, node_id)
+    except (OSError, ValueError, wc.WorkflowError):  # registry.ChannelUnavailable is an OSError: the commit stands
+        return None
+    return None
+
+
+def _write_link(channel: Path, case_id: str, n: int, node_id: str) -> str | None:
+    """Add ``node_id`` to attempt ``n``'s end record (atomic replace, under the case's lock), unless it links a
+    node already (an attempt links one node: the first commit of its run)."""
+    from ..live import registry
+
+    with registry._case_lock(registry.case_dir(channel, case_id)):
+        end = registry.read_end(channel, case_id, n)
+        if not isinstance(end, dict):
+            return None
+        linked = end.get("node_id")
+        if linked is None:
+            wc.write_json_atomic(registry.case_dir(channel, case_id) / "attempts" / f"end-{n}.json",
+                                 {**end, "node_id": node_id})
+        elif linked != node_id:
+            return None
+    return f"{case_id}/{n}"
 
 
 # --------------------------------------------------------------------------------------------- refs / HEAD

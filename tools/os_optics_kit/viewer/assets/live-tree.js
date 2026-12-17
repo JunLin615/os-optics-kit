@@ -416,6 +416,15 @@
       info.setAttribute('data-source', render.source || '');
     }
     detailEl.appendChild(info);
+    if (d && !d.error) {   // who committed the node, by its recorded provenance (never by its name or content)
+      var roots = (d.provenance && d.provenance.conversations) || [], sc = T.scope;
+      var mine = sc && sc.session ? [sc.session].concat(sc.lineage || []) : [];
+      var who = el('div', 'dt-d-info', roots.length ? LT('Committed by {who}', { who: roots.map(function (r) {
+        return mine.indexOf(r) >= 0 ? LT('this conversation') : LT('another conversation') + ' ' + String(r).slice(0, 12);
+      }).join(', ') }) : LT('No recorded conversation'));
+      who.setAttribute('data-conversation', roots.length ? (roots.some(function (r) { return mine.indexOf(r) >= 0; }) ? 'own' : 'other') : 'none');
+      detailEl.appendChild(who);
+    }
     var acts = el('div', 'dt-d-acts');
     var a = el('a', 'dt-open', LT('Inspect') + ' ↗');
     inspectLink(a, auditHref(id, store));
