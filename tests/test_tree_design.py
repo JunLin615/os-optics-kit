@@ -209,5 +209,32 @@ class VariantTests(DesignTreeCase):
         self.assertEqual((self.ref(A, "main"), self.ref(A, "v-wide")), (root, second["node_id"]))
 
 
+    @requires_engine
+    def test_a_variants_first_commit_continues_the_node_it_started_from(self):
+        """The host seeds a variant's working folder from its base (DSH_OSO_DESIGN_BASE), which need not be HEAD: the
+        variant's first commit without --parent continues that node, not whatever HEAD shows now."""
+        with self.bound(A):
+            n1 = tree.commit(str(tf.write_json(self.tmp / "n1.json", tf.radius_project(radius_mm=10.0))),
+                             message="n1")["node_id"]
+            n2 = tree.commit(str(tf.write_json(self.tmp / "n2.json", tf.radius_project(radius_mm=30.0))),
+                             message="n2")["node_id"]
+        self.assertEqual(self.ref(A, "main"), n2)
+        edited = tf.write_json(self.tmp / "old.json", tf.radius_project(radius_mm=11.0))
+        with self.bound(A, variant="old"):
+            os.environ[ds.BASE_ENV] = n1
+            first = tree.commit(str(edited), message="from n1")
+            self.assertEqual((first["branch"], first["parents"]), ("old", [n1]))
+            self.assertEqual(tree.show(first["node_id"])["identity"]["edit"]["base"], n1)
+            # later commits continue the branch itself
+            second = tree.commit(str(tf.write_json(self.tmp / "old2.json", tf.radius_project(radius_mm=12.0))),
+                                 message="again")
+            self.assertEqual(second["parents"], [first["node_id"]])
+        with self.bound(A, variant="other"):
+            # a base this design's tree does not hold changes nothing (HEAD, as before)
+            os.environ[ds.BASE_ENV] = "abcdef123456"
+            third = tree.commit(str(edited), message="unknown base")
+            self.assertEqual(third["parents"], [n2])
+
+
 if __name__ == "__main__":
     unittest.main()

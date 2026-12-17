@@ -268,8 +268,10 @@ def _tree(team: TeamStore) -> dict:
     out["seq"] = max((e.get("seq", 0) for e in events), default=0)
     out["commit_seqs"] = [e["seq"] for e in events if e.get("type") == "commit"]
     out["commits"] = len(out["commit_seqs"])
-    #: ``(seq, branch)`` of every commit, and HEAD's branch (the baseline a review basis without a branch names)
-    out["commit_branches"] = [(e["seq"], e.get("branch")) for e in events if e.get("type") == "commit"]
+    #: ``(seq, branch)`` of every change of a branch's version: each commit, and each move of a branch to another node
+    #: (``node ref``: a roll-back or a fast-forward is another version under review too); and HEAD's branch (the
+    #: baseline a review basis without a branch names)
+    out["commit_branches"] = [(e["seq"], e.get("branch")) for e in events if e.get("type") in ("commit", "ref")]
     try:
         out["head_branch"] = store.head()[0]
     except (wc.WorkflowError, OSError, ValueError):

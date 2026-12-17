@@ -420,6 +420,22 @@ class ReviewBasisTests(DesignCase):
         self.assertNotEqual(moved["basis"]["node"], first["basis"]["node"])
 
     @requires_engine
+    def test_moving_the_branch_to_another_version_is_a_change_since_the_review(self):
+        """A roll-back or fast-forward (``node ref``) puts another version on the reviewed branch without a commit: the
+        review no longer covers the branch."""
+        project = tf.write_json(self.tmp / "p.json", tf.radius_project())
+        wider = tf.write_json(self.tmp / "q.json", tf.radius_project(radius_mm=13.0))
+        with self.bound(A, lead("rA")):
+            api.init(text=A_TEXT)
+            first = tree.commit(str(project), message="A base")["node_id"]
+            tree.commit(str(wider), message="A wider")
+            rid = api.review_start("optical")["id"]
+        self.assertEqual(self.rows(A, lead("rA"))[rid]["commits_since_start"], 0)
+        with self.bound(A, lead("rA")):
+            tree.set_ref("main", first)
+        self.assertEqual(self.rows(A, lead("rA"))[rid]["commits_since_start"], 1)
+
+    @requires_engine
     def test_a_review_recorded_before_bases_counts_every_commit(self):
         project = tf.write_json(self.tmp / "p.json", tf.radius_project())
         with self.bound(A, lead("rA")):

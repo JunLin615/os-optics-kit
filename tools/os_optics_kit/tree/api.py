@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 from typing import Any, Iterable, Sequence
 
+from .. import design_scope
 from .. import project_diff
 from .. import workflow_common as wc
 from . import nodes as nd
@@ -182,6 +183,12 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
         raise wc.WorkflowError("HEAD_DETACHED", "HEAD is detached (it names a node, not a branch): give --branch",
                                head=head_node)
     observed = store.read_ref(target)
+    if parent_refs is None and observed is None and target == store.variant and branch is None:
+        # a variant's first commit continues the node its working copy started from (the binding's base, which the
+        # host checked out into the working folder), not whatever HEAD shows now
+        base = _variant_base(store)
+        if base is not None:
+            parent_refs = [base]
     if parent_refs is None:
         parent_ids = [observed] if observed is not None else ([head_node] if head_node is not None else [])
     else:
@@ -680,6 +687,23 @@ def diff(a: str, b: str, *, metrics_only: bool = False, workspace: PathLike | No
                            "removed": [refs_a[key] for key in sorted(set(refs_a) - set(refs_b))]}
     result["workspace"] = store.workspace.as_posix()
     return result
+
+
+def _variant_base(store: st.TreeStore) -> str | None:
+    """The node a variant-bound process's working copy started from (``DSH_OSO_DESIGN_BASE``), when it names a node
+    of this store; None otherwise (no base, or one this design's tree does not hold: the caller keeps its default)."""
+    try:
+        binding = design_scope.current()
+    except wc.WorkflowError:
+        return None
+    if binding is None or not binding.base or binding.variant != store.variant:
+        return None
+    try:
+        node_id = _resolve(store, binding.base)
+        store.read_node(node_id)
+    except wc.WorkflowError:
+        return None
+    return node_id
 
 
 def checkout(ref: str, out: PathLike, *, overwrite: bool = False, move_head: bool = True,
