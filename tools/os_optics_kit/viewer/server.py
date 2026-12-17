@@ -591,6 +591,21 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         assert tree is not None and scoped is not None
         params = parse_qs(query, keep_blank_values=True)
         node_param = params.get("node", [None])[0]
+        node_ref = None
+        if node_param is not None and path in ("/audit", "/api/snapshot", "/api/events"):
+            try:
+                # <node_id>@<design>: a design's tree; with a scope key, refused outside that scope (as the tree
+                # routes are): the Inspect page of a node is never served under a scope that does not show it
+                node_ref = split_node_ref(node_param)
+                scope = Scope.from_query(params)
+                if scope is not None and not scoped.allowed(scope, node_ref[1], node_ref[0]):
+                    raise TreeSourceError("NOT_IN_SCOPE", "node not in this scope", 404)
+            except TreeSourceError as exc:
+                if path == "/audit" and exc.code == "NODE_NOT_FOUND":
+                    node_ref = None  # the audit page itself reports a node it cannot read, as before
+                else:
+                    self._send_json(HTTPStatus(exc.status), {"error": exc.as_dict()}, head=head)
+                    return True
         if path == "/audit" and self.server.live_hub is None:
             # as served everywhere else: embedded, with the bridge (the host's theme and language reach it)
             self._send_bytes(HTTPStatus.OK, self._page("index.html"), "text/html; charset=utf-8", head=head)
@@ -600,7 +615,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             return False
         try:
             if path == "/api/snapshot" or path == "/api/events":
-                node_id, store = split_node_ref(node_param)  # <node_id>@<design>: a design's tree
+                node_id, store = node_ref if node_ref is not None else split_node_ref(node_param)
                 source = scoped.source(store)
                 if source is None:
                     raise TreeSourceError("NODE_NOT_FOUND", f"no node {node_id} in the design tree", 404)

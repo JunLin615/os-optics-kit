@@ -106,7 +106,9 @@
   }
   function nodeQuery(store) { return '?store=' + encodeURIComponent(store) + '&' + scopeQuery(); }
   function auditHref(id, store) {
-    return '/audit?node=' + encodeURIComponent(id) + (store && store !== HISTORY ? '@' + encodeURIComponent(store) : '');
+    // with the scope key: the server answers the Inspect page of a node only under a scope that shows it
+    return '/audit?node=' + encodeURIComponent(id) + (store && store !== HISTORY ? '@' + encodeURIComponent(store) : '') +
+      (T.scope ? '&' + scopeQuery() : '');
   }
   function scopedResync() {
     if (T.resyncing) { T.again = true; return; }

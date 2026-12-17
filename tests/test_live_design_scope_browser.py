@@ -209,6 +209,10 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                 frame.click("#dtree .dt-open")
                 frame.wait_for_function("() => window.OSOpticsInspect.isOpen()", timeout=10000)
                 assert _node_of(frame.evaluate("() => window.OSOpticsInspect.url()")) == f"{m02}@{A}"
+                # the Inspect links and the overlay's page carry the scope key (the server refuses them outside it)
+                for href in (*t["links"], frame.evaluate("() => window.OSOpticsInspect.url()")):
+                    q = parse_qs(urlsplit(href).query)
+                    assert q.get("scope") == ["design"] and q.get("design") == [A], href
                 # the audit page inside the overlay reads A's node from A's tree
                 frame.wait_for_function("() => { const f = document.querySelector('iframe[src^=\"/audit\"]'); "
                                         "return f && f.contentDocument && f.contentDocument.getElementById('app') "
@@ -301,8 +305,20 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                     ? new Promise(r => setTimeout(r, 1500)).then(() => real(u, o)) : real(u, o); }""", A)
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-a", "design": A})
                 frame.wait_for_timeout(200)
+                # sampled every 50 ms from the switch on, so a stale answer shown even briefly (before the next probe
+                # replaces it) is caught, not only the state left at the end
+                frame.evaluate("""() => { window.__lateSamples = []; window.__lateTimer = setInterval(() => {
+                  const s = window.OSOpticsTree.state(), rows = Array.from(document.querySelectorAll(
+                    '#dtree [role=treeitem]')).map(r => r.getAttribute('data-store'));
+                  window.__lateSamples.push([s.design, s.nodes, s.groups.map(g => g.store), rows]); }, 50); }""")
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-b", "design": B})
                 frame.wait_for_timeout(3000)
+                samples = frame.evaluate("() => { clearInterval(window.__lateTimer); return window.__lateSamples; }")
+                assert len(samples) > 30, samples
+                after = [x for x in samples if x[0] == B]
+                assert after and samples[-1][0] == B, samples
+                stale = [x for x in after if x[1] > 1 or any(g != B for g in x[2]) or any(r != B for r in x[3])]
+                assert stale == [], stale[:5]
                 t = _tree(frame)
                 assert t["state"]["design"] == B and t["state"]["nodes"] == 1, t
                 assert all(r[1] == B for r in t["rows"]) and t["state"]["selected"] is None, t
@@ -430,6 +446,22 @@ def test_scoped_tree_routes_answer_only_their_scope(tmp_path):
         status, env = get(f"/api/snapshot?node={m02}@{A}")
         assert status == 200 and env["tree"]["node_id"] == m02, env.get("error")
         assert get(f"/api/snapshot?node={m02}@{B}")[0] == 404
+        # the Inspect page of a node and its reads are scoped too: refused under a scope that does not show the node
+        for path in (f"/api/snapshot?node={m02}@{A}&scope=design&design={B}",
+                     f"/api/events?node={m02}@{A}&scope=design&design={B}",
+                     f"/audit?node={m02}@{A}&scope=design&design={B}",
+                     f"/api/snapshot?node={m02}@{A}&scope=conversation&session=s-x",
+                     f"/audit?node={m02}@{A}&scope=conversation&session=s-x"):
+            status, refused = get(path)
+            assert status == 404 and refused["error"]["code"] == "NOT_IN_SCOPE", (path, refused)
+        assert get(f"/api/snapshot?node={m02}@{A}&scope=bogus")[0] == 400
+        status, env = get(f"/api/snapshot?node={m02}@{A}&scope=design&design={A}")
+        assert status == 200 and env["tree"]["node_id"] == m02, env.get("error")
+        status, env = get(f"/api/snapshot?node={m02}@{A}&scope=workspace")
+        assert status == 200 and env["tree"]["node_id"] == m02, env.get("error")
+        with urllib.request.urlopen(f"{server.url.rstrip('/')}/audit?node={m02}@{A}&scope=design&design={A}",
+                                    timeout=30) as r:
+            assert r.status == 200 and r.headers.get_content_type() == "text/html"
         status, state = get("/api/live/state")
         assert [d["id"] for d in state["designs"]] == [A, B]
     assert sorted(str(p.relative_to(ws)) for p in ws.rglob("*")) == before   # read-only (no live channel either)
