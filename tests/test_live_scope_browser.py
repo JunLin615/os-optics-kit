@@ -300,7 +300,8 @@ def test_live_scope_continuation_lineage_and_archived_case(tmp_path):
                 if i:
                     page.wait_for_timeout(250)
                     z = _scope(page)
-                assert z["scope"] == {"session": "conversation-z", "lineage": [], "own": [], "state": "waiting"}, z
+                assert z["scope"] == {"session": "conversation-z", "lineage": [], "own": [], "state": "waiting",
+                                      "design": None, "mode": "conversation"}, z
                 assert z["card"] == "Waiting for this design's first visualization" and z["bar"] is None, z
                 assert z["featured"] is None and z["auto"] is True and z["attempt"] is None and z["model"] is False, z
                 assert z["stage"] == {"model": False, "director": False, "curtain": False}, z
@@ -333,7 +334,8 @@ def test_live_page_without_a_conversation_is_unchanged(tmp_path):
             vb._wait_atts(page, "A['alpha/1'] && A['beta/1'] && L.isCurrent(A['beta/1'])")
             page.wait_for_timeout(1500)
             s = _scope(page)
-            assert s["scope"] == {"session": None, "lineage": [], "own": [], "state": "off"}, s
+            assert s["scope"] == {"session": None, "lineage": [], "own": [], "state": "off", "design": None,
+                                  "mode": "off"}, s
             assert s["featured"] in ("alpha", "beta") and s["model"] is True and s["nums"]["done"] == "2", s
             assert s["tabs"] == {"Alpha": ["", None], "Beta": ["", None]}, s
             assert page.locator("#scope-card, #scope-bar, .tab.foreign").count() == 0

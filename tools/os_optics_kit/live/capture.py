@@ -14,6 +14,10 @@ writes a run directory (a per-user lock; RUN_DIR_BUSY).
 The run records the conversation that published it (``session``, ``resolve_session``): ``--session``, else the
 generic OS_OPTICS_KIT_LIVE_SESSION, else what an agent host gives every shell call (DSH_OSO_ROOT_SESSION_ID: the
 top-level conversation, team helpers included; DSH_SESSION_ID: the calling agent's own session), else none.
+
+A process a host bound to a design (``design_scope``: DSH_OSO_DESIGN_ID, ...) records the design and its working copy
+(``design``, ``variant``) on the case, version and attempt, publishes into the bound workspace's own channel
+(``channel.design_channel``) and, naming no case, takes a case of that design's own (``design_stream_id``).
 """
 
 from __future__ import annotations
@@ -36,9 +40,11 @@ from typing import IO, Any, Sequence
 from .._engine import require_engine
 from ..study.store import _sharing_retry, _try_lock, _unlock, process_state
 from . import registry
-from .channel import (channels_root, default_channel, default_label, default_stream_id, file_identity,
-                      keep_folder_channel, make_channel, run_dirs_lock_roots)
-from .registry import AttemptWriter, LiveRunError, Registration, valid_id
+from .. import design_scope
+from ..workflow_common import WorkflowError
+from .channel import (channels_root, default_channel, default_label, default_stream_id, design_stream_id,
+                      file_identity, keep_folder_channel, make_channel, run_dirs_lock_roots)
+from .registry import AttemptWriter, LiveRunError, Registration, design_fields, valid_id
 
 __all__ = ["LiveRunError", "default_channel", "default_stream_id", "run_stream"]
 
@@ -260,6 +266,15 @@ def resolve_session(session: str | None,
     return None, None, None
 
 
+def resolve_design(environ: Any = None) -> design_scope.Binding | None:
+    """The design binding of the environment (``design_scope.current``), or None; a malformed one is refused
+    (DESIGN_ID_INVALID) as a LiveRunError."""
+    try:
+        return design_scope.current(environ)
+    except WorkflowError as exc:
+        raise LiveRunError(exc.code, str(exc), **getattr(exc, "details", {})) from None
+
+
 def clean_name(value: str | None, option: str) -> str | None:
     """A short display name: whitespace collapsed, 1 to NAME_MAX printable characters; None stays None."""
     if value is None:
@@ -350,18 +365,21 @@ def _alias(value: Any, alias: Any, option: str, alias_option: str) -> Any:
     return value if value is not None else alias
 
 
-def _undeclared_case(channel_dir: Path, project_path: Path, changes: dict[str, Any] | None) -> str:
+def _undeclared_case(channel_dir: Path, project_path: Path, changes: dict[str, Any] | None,
+                     design: str | None = None) -> str:
     """The case of a run that names none: the one case of the channel holding the version its edit record started
-    from, else the old per-Project-file id (the Project's name and a short hash of its path). Total."""
+    from, else the old per-Project-file id (the Project's name and a short hash of its path). Bound to a design
+    (``design``): only that design's cases are joined, and the per-file id is the design's own
+    (``design_stream_id``). Total."""
     base = (changes or {}).get("base_document_sha256")
     if isinstance(base, str):
         try:
-            found = registry.cases_with_digest(channel_dir, base)
+            found = registry.cases_with_digest(channel_dir, base, design=design)
         except Exception:  # noqa: BLE001 - a channel that cannot be read only loses the lineage
             found = []
         if len(found) == 1:
             return found[0]
-    return default_stream_id(project_path)
+    return design_stream_id(project_path, design) if design else default_stream_id(project_path)
 
 
 class _Beater:
@@ -436,6 +454,7 @@ def run_stream(
         raise LiveRunError("INPUT_NOT_FOUND", f"Project file not found: {project_path.as_posix()}",
                            path=project_path.as_posix())
     run_dir = Path(out_dir).resolve()
+    binding = resolve_design()
     channel_dir = Path(channel).resolve() if channel is not None else default_channel(project_path)
     if _inside(run_dir, channel_dir) or _inside(channel_dir, run_dir):
         raise LiveRunError("CHANNEL_IN_RUN", "the live channel is a sidecar: --out-dir and the channel must not "
@@ -468,14 +487,16 @@ def run_stream(
     try:
         budget, wavelengths = _project_facts(data)
         changes = _changes(project_path, project_sha256)
-        case_id = case if case is not None else _undeclared_case(channel_dir, project_path, changes)
+        design = binding.design if binding is not None else None
+        variant = binding.variant if binding is not None else None
+        case_id = case if case is not None else _undeclared_case(channel_dir, project_path, changes, design)
         registration: Registration | None = None
         try:
             registration = registry.register(
                 channel_dir, case_id, project_path, data, version=version, parent=parent,
                 parent_project=parent_project, root=root, keep_current=keep_current, title=case_title,
                 default_title=fitted_name(default_label(project_path)), label=label, agent=agent, changes=changes,
-                session=session)
+                session=session, design=design, variant=variant)
         except LiveRunError:
             raise  # a refusal: nothing has started
         except Exception as exc:  # noqa: BLE001 - a channel that cannot be written or locked never stops a run
@@ -501,7 +522,8 @@ def run_stream(
         return _run_engine(
             project, out_dir, run_dir, channel_dir, case_id, registration, data, project_sha256, copy, pairs,
             engine_project, budget=budget, wavelengths=wavelengths, changes=changes, label=label, agent=agent,
-            session=session, engine_args=engine_args, stdout=stdout, stderr=stderr)
+            session=session, engine_args=engine_args, stdout=stdout, stderr=stderr,
+            design=design_fields(design, variant))
     finally:
         if copy is not None:
             with contextlib.suppress(OSError):
@@ -513,7 +535,8 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
                 registration: Registration | None, data: bytes, project_sha256: str, copy: str | None,
                 pairs: list[tuple[bytes, bytes]], engine_project: Path, *, budget: Any, wavelengths: list[float],
                 changes: dict[str, Any] | None, label: str | None, agent: str | None, engine_args: Sequence[str],
-                stdout: IO[str], stderr: IO[str], session: str | None = None) -> int:
+                stdout: IO[str], stderr: IO[str], session: str | None = None,
+                design: dict[str, Any] | None = None) -> int:
     """Start the Engine on ``copy`` (else the Project as given), feed the attempt and end it (``run_stream``)."""
     project_path = Path(project).resolve()
     manifest = run_dir / "manifest.json"
@@ -560,6 +583,7 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
                 "wavelengths_nm": wavelengths,
                 "changes": changes,
                 "engine_args": list(engine_args),
+                **(design or {}),
             })
             if writer.error is not None:
                 _warn(stderr, "LIVE_CHANNEL_UNWRITABLE", writer.error, channel=channel_dir.as_posix())
@@ -569,7 +593,7 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
                     "parent": registration.parent, "parent_basis": registration.parent_basis,
                     "attempt": writer.attempt, "created": registration.created,
                     "registered_bases": registration.registered_bases, "session": session,
-                    "channel": channel_dir.as_posix()}}), file=stderr, flush=True)
+                    "channel": channel_dir.as_posix(), **(design or {})}}), file=stderr, flush=True)
             except (OSError, ValueError):
                 pass
             if writer.attempt is not None:  # claimed: it beats even when its events file could not be opened

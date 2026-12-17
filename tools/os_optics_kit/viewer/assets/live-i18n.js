@@ -47,6 +47,16 @@
       '由此工作区中的其他对话发布，不能作为本设计的证据。',
     'Published outside any conversation. It is not evidence for this design.': '在任何对话之外发布，不能作为本设计的证据。',
     'Back to this design': '返回本设计',
+    // scope: the design the workbench shows (design-scope) and the design tree's scopes
+    'Current design': '当前设计', 'This conversation': '当前会话', 'Whole workspace': '整个工作区',
+    'History (read-only)': '历史记录（只读）', 'read-only': '只读', 'Untitled design': '未命名设计',
+    'From another design': '来自其他设计', 'Not linked to a design': '未关联到设计', 'another design': '其他设计',
+    'It appears here as soon as this design publishes a run. Results of other designs in this workspace stay under their tabs, marked as such.':
+      '本设计发布运行后，结果会立即显示在这里。此工作区中其他设计的结果仍在各自的标签下，并已标明来源。',
+    'Published by another design in this workspace. It is not evidence for this design.':
+      '由此工作区中的其他设计发布，不能作为本设计的证据。',
+    'Published outside any design (workspace history). It is not evidence for this design.':
+      '在任何设计之外发布（工作区历史记录），不能作为本设计的证据。',
     // the stage note
     'no longer in the channel': '已不在频道中', 'its Project cannot be shown': '其工程无法显示', 'no view yet': '尚无视图',
     "showing {v}'s bench": '显示 {v} 的光学平台', "showing its case's bench": '显示该案例的光学平台',

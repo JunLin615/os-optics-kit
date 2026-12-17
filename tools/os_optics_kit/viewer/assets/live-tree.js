@@ -12,16 +12,39 @@
    a from_seq other than the page's tree_seq (dropped messages), {kind: "resync"} (a journal rotation, a seq gap, a
    ref or HEAD move that made earlier nodes reachable again, a reset or an unreadable read), a hello naming another
    tree_seq, or a reconnect (window.OSOpticsTree.connected) re-reads the authoritative state (/api/tree/state and every
-   page of /api/tree/nodes): nodes are kept by node id, so a re-read never duplicates an entry. */
+   page of /api/tree/nodes): nodes are kept by node id, so a re-read never duplicates an entry.
+
+   Scoped (window.OSOpticsTree.scope({mode, design, session, lineage}), from live.js scopeTo: the host named a design
+   or a conversation): the tree is the scope's own, read from /api/tree/scope (tree_source.ScopedTrees) in groups:
+   'design' the design's tree (".os-optics/designs/<id>"), its whole history; 'conversation' the nodes the
+   conversation's attempts link; 'workspace' every design's tree under its title, then the workspace's own tree as
+   "History (read-only)". Every node request names its group's store and the scope, and Inspect opens
+   /audit?node=<id>@<design> for a design's node. A change of scope key starts over: nodes, refs, HEAD, selection, the
+   open popover, the detail and its links all go, the remembered node is the new key's (sessionStorage per key), and an
+   answer to a request made under the previous key is dropped (T.gen). The scope's tree is re-read when a cheap probe
+   (?probe=1: its fingerprint) changes, on any tree event and every PROBE_MS. */
 (function () {
   'use strict';
 
-  var STORE_KEY = 'os_optics_tree_node';
+  var STORE_KEY = 'os_optics_tree_node', HISTORY = '~', PROBE_MS = 2000, SCOPES = ['design', 'conversation', 'workspace'];
   var T = {
     enabled: null, seq: null, nodes: Object.create(null), refs: {}, head: null, resyncing: false, again: false,
-    buffer: [], selected: null, opened: false, detail: null, detailFor: null, key: ''
+    buffer: [], selected: null, opened: false, detail: null, detailFor: null, key: '',
+    // scoped: scope {mode, design, session, lineage} (null: the workspace's own tree, as before), its key, the groups
+    // read for it ([{store, design, title, historical, listed, refs, head, nodes}]), their fingerprint, the selected
+    // node's group, and the generation every answer is checked against
+    scope: null, scopeKey: '', groups: null, fingerprint: null, store: null, gen: 0, probing: false
   };
-  try { T.selected = window.sessionStorage.getItem(STORE_KEY) || null; } catch (e) { T.selected = null; }
+  function storeKey() { return T.scope ? STORE_KEY + ':' + T.scopeKey : STORE_KEY; }
+  function remembered() {
+    try {
+      var v = window.sessionStorage.getItem(storeKey()) || null;
+      if (!T.scope) return { id: v, store: null };
+      var at = v ? v.indexOf('@') : -1;   // node@store
+      return at > 0 ? { id: v.slice(0, at), store: v.slice(at + 1) } : { id: null, store: null };
+    } catch (e) { return { id: null, store: null }; }
+  }
+  T.selected = remembered().id;
 
   // the Live page's strings (live-i18n.js); English when it is absent
   var LT = window.LT || (function () {
@@ -68,12 +91,76 @@
   function merge(list) {
     (list || []).forEach(function (n) { if (n && typeof n.node_id === 'string') T.nodes[n.node_id] = n; });
   }
-  function resync() {
+  // the scope key as request parameters
+  function scopeQuery() {
+    var S = T.scope, q = 'scope=' + encodeURIComponent(S.mode);
+    if (S.design) q += '&design=' + encodeURIComponent(S.design);
+    if (S.session) q += '&session=' + encodeURIComponent(S.session);
+    (S.lineage || []).forEach(function (l) { q += '&lineage=' + encodeURIComponent(l); });
+    return q;
+  }
+  function groupOf(store) {
+    if (!T.groups) return null;
+    for (var i = 0; i < T.groups.length; i++) if (T.groups[i].store === store) return T.groups[i];
+    return null;
+  }
+  function nodeQuery(store) { return '?store=' + encodeURIComponent(store) + '&' + scopeQuery(); }
+  function auditHref(id, store) {
+    // with the scope key: the server answers the Inspect page of a node only under a scope that shows it
+    return '/audit?node=' + encodeURIComponent(id) + (store && store !== HISTORY ? '@' + encodeURIComponent(store) : '') +
+      (T.scope ? '&' + scopeQuery() : '');
+  }
+  function scopedResync() {
     if (T.resyncing) { T.again = true; return; }
     T.resyncing = true;
     T.again = false;
+    var gen = T.gen;
+    fetchJSON('/api/tree/scope?' + scopeQuery()).then(function (doc) {
+      if (gen !== T.gen) return;   // asked for under another scope key
+      T.resyncing = false;
+      T.enabled = true;
+      T.fingerprint = doc.fingerprint || null;
+      T.groups = (doc.groups || []).map(function (g) {
+        var nodes = Object.create(null);
+        (g.nodes || []).forEach(function (n) { if (n && typeof n.node_id === 'string') nodes[n.node_id] = n; });
+        return { store: g.store, design: g.design || null, title: g.title || null, historical: !!g.historical,
+                 listed: !!g.listed, refs: g.refs || {}, head: g.head || null, seq: g.tree_seq, nodes: nodes };
+      });
+      T.nodes = Object.create(null);
+      T.groups.forEach(function (g) { for (var id in g.nodes) T.nodes[id] = g.nodes[id]; });
+      T.seq = T.groups.reduce(function (n, g) { return n + (g.seq || 0); }, 0);
+      if (T.selected && !(groupOf(T.store) && groupOf(T.store).nodes[T.selected])) {
+        T.selected = null; T.store = null; T.detail = null; T.detailFor = null;   // gone from the scope
+      }
+      if (T.again) scopedResync();
+      changed();
+    }).catch(function (e) {
+      if (gen !== T.gen) return;
+      T.resyncing = false;
+      if (e && e.status === 404) { T.enabled = false; changed(); return; }   // no --tree: no browser
+      setTimeout(function () { if (gen === T.gen) scopedResync(); }, 2000);
+    });
+  }
+  // a cheap look at the scope's fingerprint: a re-read only when it moved
+  function probe() {
+    if (!T.scope || T.probing || T.resyncing || T.enabled !== true || document.hidden) return;
+    T.probing = true;
+    var gen = T.gen;
+    fetchJSON('/api/tree/scope?' + scopeQuery() + '&probe=1').then(function (doc) {
+      T.probing = false;
+      if (gen === T.gen && doc && doc.fingerprint !== T.fingerprint) scopedResync();
+    }, function () { T.probing = false; });
+  }
+  setInterval(probe, PROBE_MS);
+  function resync() {
+    if (T.scope) { scopedResync(); return; }
+    if (T.resyncing) { T.again = true; return; }
+    T.resyncing = true;
+    T.again = false;
+    var gen = T.gen;
     fetchJSON('/api/tree/state').then(function (st) {
       return loadNodes(0, []).then(function (got) {
+        if (gen !== T.gen) return;   // scoped meanwhile: this is the workspace tree's answer
         T.enabled = true;
         T.nodes = Object.create(null);
         merge(got.nodes);
@@ -88,13 +175,15 @@
         changed();
       });
     }).catch(function (e) {
+      if (gen !== T.gen) return;
       T.resyncing = false;
       if (e && e.status === 404) { T.enabled = false; changed(); return; }   // no --tree: no browser
-      setTimeout(resync, 2000);
+      setTimeout(function () { if (gen === T.gen) resync(); }, 2000);
     });
   }
   function message(m) {
     if (!m || typeof m !== 'object') return;
+    if (T.scope) { if (T.groups === null) scopedResync(); else probe(); return; }   // the scope's tree has its own read
     if (T.resyncing || T.seq === null) { T.buffer.push(m); if (T.seq === null && !T.resyncing) resync(); return; }
     if (m.kind === 'hello') { if (m.tree_seq !== T.seq) resync(); return; }
     if (m.kind === 'resync') { resync(); return; }
@@ -104,42 +193,48 @@
     T.seq = m.tree_seq;
     if (m.refs) T.refs = m.refs;
     if (m.head) T.head = m.head;
-    var from = m.from_seq;
+    var from = m.from_seq, gen = T.gen;
     fetchJSON('/api/tree/nodes?limit=1000&after_seq=' + from).then(function (page) {
+      if (gen !== T.gen) return;
       merge(page.nodes);
       if (page.more) resync();
       changed();
-    }).catch(function () { resync(); });
+    }).catch(function () { if (gen === T.gen) resync(); });
     changed();
   }
 
-  // nodes reachable from the branches and HEAD, with the refs naming each
-  function visible() {
+  // a group of the tree: the workspace's own tree unscoped, else one group of the scope
+  function groups() {
+    return T.scope ? (T.groups || []) : [{ store: null, nodes: T.nodes, refs: T.refs, head: T.head, listed: false }];
+  }
+  // nodes reachable from the branches and HEAD, with the refs naming each (a listed group: every node it lists)
+  function visible(G) {
     var on = Object.create(null), labels = Object.create(null);
-    var tips = Object.keys(T.refs).sort().map(function (b) { return [b, T.refs[b]]; });
-    if (T.head && T.head.node_id) tips.push(['HEAD', T.head.node_id]);
+    if (G.listed) { Object.keys(G.nodes).forEach(function (id) { on[id] = true; }); return { on: on, labels: labels }; }
+    var tips = Object.keys(G.refs).sort().map(function (b) { return [b, G.refs[b]]; });
+    if (G.head && G.head.node_id) tips.push(['HEAD', G.head.node_id]);
     tips.forEach(function (tip) {
       (labels[tip[1]] || (labels[tip[1]] = [])).push(tip[0]);
       var stack = [tip[1]];
       while (stack.length) {
         var id = stack.pop();
-        if (on[id] || !T.nodes[id]) continue;
+        if (on[id] || !G.nodes[id]) continue;
         on[id] = true;
-        (T.nodes[id].parents || []).forEach(function (p) { stack.push(p); });
+        (G.nodes[id].parents || []).forEach(function (p) { stack.push(p); });
       }
     });
     return { on: on, labels: labels };
   }
   // tree order: roots first, children by commit seq (then time); a merge appears under its first parent
-  function order(on) {
+  function order(on, G) {
     var ids = Object.keys(on), kids = Object.create(null), roots = [];
-    var key = function (id) { var n = T.nodes[id]; return [typeof n.seq === 'number' ? n.seq : 0, n.t || '', id]; };
+    var key = function (id) { var n = G.nodes[id]; return [typeof n.seq === 'number' ? n.seq : 0, n.t || '', id]; };
     var cmp = function (a, b) {
       var x = key(a), y = key(b);
       return x[0] - y[0] || (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0) || (x[2] < y[2] ? -1 : 1);
     };
     ids.forEach(function (id) {
-      var p = (T.nodes[id].parents || [])[0];
+      var p = (G.nodes[id].parents || [])[0];
       if (p && on[p]) (kids[p] || (kids[p] = [])).push(id); else roots.push(id);
     });
     var out = [], seen = Object.create(null);
@@ -209,14 +304,30 @@
     row.tabIndex = 0;
     row.focus();
   }
+  // the scope's name in the tree's header ('' unscoped)
+  var SCOPE_LABEL = { design: 'Current design', conversation: 'This conversation', workspace: 'Whole workspace' };
+  function groupTitle(G) {
+    if (G.historical) return LT('History (read-only)');
+    return G.title || LT('Untitled design');
+  }
   function render() {
     if (!root || !T.opened) return;
-    var vis = visible(), rows = order(vis.on);
-    var branches = Object.keys(T.refs).length;
-    var meta = LT(branches === 1 ? '{n} branch' : '{n} branches', { n: branches }) + ' · ' +
-      LT(rows.length === 1 ? '{n} node' : '{n} nodes', { n: rows.length }) + ' · seq ' + (T.seq === null ? '–' : T.seq);
-    var key = JSON.stringify([meta, T.selected, rows.map(function (r) {
-      return [r.id, r.depth, r.last, r.guides, vis.labels[r.id] || []];
+    var gs = groups(), rows = [], heads = [];
+    var branches = 0;
+    gs.forEach(function (G) {
+      var vis = visible(G), list0 = order(vis.on, G);
+      branches += Object.keys(G.refs).length;
+      // a group's heading: every group of the workspace and conversation scopes (one design's tree has none)
+      if (T.scope && T.scope.mode !== 'design') heads.push(rows.length);
+      if (T.scope && T.scope.mode !== 'design') rows.push({ group: G });
+      list0.forEach(function (r) { r.G = G; r.labels = vis.labels[r.id] || []; rows.push(r); });
+    });
+    var count = rows.filter(function (r) { return !r.group; }).length;
+    var meta = (T.scope ? LT(SCOPE_LABEL[T.scope.mode]) + ' · ' : '') +
+      LT(branches === 1 ? '{n} branch' : '{n} branches', { n: branches }) + ' · ' +
+      LT(count === 1 ? '{n} node' : '{n} nodes', { n: count }) + (T.scope ? '' : ' · seq ' + (T.seq === null ? '–' : T.seq));
+    var key = JSON.stringify([meta, T.selected, T.store, LT.lang(), rows.map(function (r) {
+      return r.group ? ['g', r.group.store, r.group.title] : [r.G.store, r.id, r.depth, r.last, r.guides, r.labels];
     })]);
     if (key !== T.key) {
       T.key = key;
@@ -224,29 +335,42 @@
       var had = root.contains(document.activeElement) && document.activeElement.getAttribute
         ? document.activeElement.getAttribute('data-node') : null;
       list.innerHTML = '';
-      emptyEl.hidden = rows.length > 0;
+      emptyEl.hidden = count > 0;
       rows.forEach(function (r) {
-        var n = T.nodes[r.id];
-        var li = el('li', 'vt-row dt-row' + (r.id === T.selected ? ' sel' : ''));
+        if (r.group) {
+          var h = el('li', 'vt-row dt-group');
+          h.setAttribute('role', 'presentation');
+          h.setAttribute('data-store', r.group.store);
+          var hl = el('div', 'vt-line');
+          hl.appendChild(el('span', 'vt-note', groupTitle(r.group)));
+          if (r.group.historical) hl.appendChild(el('b', 'vt-b', LT('read-only')));
+          h.appendChild(hl);
+          list.appendChild(h);
+          return;
+        }
+        var n = r.G.nodes[r.id], store = r.G.store;
+        var sel = r.id === T.selected && (!T.scope || store === T.store);
+        var li = el('li', 'vt-row dt-row' + (sel ? ' sel' : ''));
         li.setAttribute('role', 'treeitem');
         li.setAttribute('aria-level', String(r.depth + 1));
-        li.setAttribute('aria-selected', r.id === T.selected ? 'true' : 'false');
+        li.setAttribute('aria-selected', sel ? 'true' : 'false');
         li.setAttribute('data-node', r.id);
+        if (store !== null) li.setAttribute('data-store', store);
         li.tabIndex = -1;
         var line = el('div', 'vt-line');
         var g = '';
         for (var j = 0; j < r.depth - 1; j++) g += r.guides[j] ? '│ ' : '  ';
         if (r.depth > 0) g += r.last ? '└─' : '├─';
-        if (g) { var gs = el('span', 'vt-g', g); gs.setAttribute('aria-hidden', 'true'); line.appendChild(gs); }
+        if (g) { var gsp = el('span', 'vt-g', g); gsp.setAttribute('aria-hidden', 'true'); line.appendChild(gsp); }
         line.appendChild(el('span', 'vt-id', short(r.id)));
-        (vis.labels[r.id] || []).forEach(function (name) {
+        r.labels.forEach(function (name) {
           line.appendChild(el('b', 'vt-b ' + (name === 'HEAD' ? 'air' : 'cur'), name));
         });
         var sc = score(n);
         if (sc.text) line.appendChild(el('span', 'vt-score ' + sc.cls, sc.text));
         if (n.message) { var nt = el('span', 'vt-note', n.message); nt.title = n.message; line.appendChild(nt); }
         var a = el('a', 'vt-audit', '↗');
-        inspectLink(a, '/audit?node=' + encodeURIComponent(r.id));
+        inspectLink(a, auditHref(r.id, store));
         a.tabIndex = -1;
         a.title = LT('Inspect node {id}', { id: short(r.id) });
         a.setAttribute('aria-label', LT('Inspect node {id}', { id: short(r.id) }));
@@ -263,15 +387,18 @@
   }
   function renderDetail() {
     if (!detailEl) return;
-    var id = T.selected, n = id ? T.nodes[id] : null;
+    var id = T.selected, G = T.scope ? groupOf(T.store) : groups()[0];
+    var n = id && G ? G.nodes[id] : null;
     detailEl.hidden = !n;
     if (!n) return;
-    if (T.detailFor !== id) {
-      T.detailFor = id;
+    var store = G.store, want = (store || '') + '|' + id;
+    if (T.detailFor !== want) {
+      T.detailFor = want;
       T.detail = null;
-      fetchJSON('/api/tree/node/' + encodeURIComponent(id)).then(function (doc) {
-        if (T.detailFor === id) { T.detail = doc; renderDetail(); }
-      }).catch(function () { if (T.detailFor === id) { T.detail = { error: true }; renderDetail(); } });
+      var gen = T.gen;
+      fetchJSON('/api/tree/node/' + encodeURIComponent(id) + (T.scope ? nodeQuery(store) : '')).then(function (doc) {
+        if (gen === T.gen && T.detailFor === want) { T.detail = doc; renderDetail(); }
+      }).catch(function () { if (gen === T.gen && T.detailFor === want) { T.detail = { error: true }; renderDetail(); } });
     }
     detailEl.innerHTML = '';
     var top = el('div', 'dt-d-h');
@@ -291,7 +418,7 @@
     detailEl.appendChild(info);
     var acts = el('div', 'dt-d-acts');
     var a = el('a', 'dt-open', LT('Inspect') + ' ↗');
-    inspectLink(a, '/audit?node=' + encodeURIComponent(id));
+    inspectLink(a, auditHref(id, store));
     acts.appendChild(a);
     ((d && d.run_status && d.run_status.attempts) || []).forEach(function (x) {
       if (!x.attempt_key) return;
@@ -302,10 +429,17 @@
     });
     detailEl.appendChild(acts);
   }
-  function select(id) {
-    if (!id || !T.nodes[id]) return;
+  // select node `id` (of group `store` when scoped: else the first group holding it)
+  function select(id, store) {
+    if (!id) return;
+    if (T.scope) {
+      var G = store !== undefined && store !== null ? groupOf(store) : null;
+      if (!G) G = (T.groups || []).filter(function (g) { return !!g.nodes[id]; })[0] || null;
+      if (!G || !G.nodes[id]) return;
+      T.store = G.store;
+    } else if (!T.nodes[id]) return;
     T.selected = id;
-    try { window.sessionStorage.setItem(STORE_KEY, id); } catch (e) { /* private mode */ }
+    try { window.sessionStorage.setItem(storeKey(), T.scope ? id + '@' + T.store : id); } catch (e) { /* private mode */ }
     T.detailFor = null;
     render();
   }
@@ -315,7 +449,8 @@
     root.hidden = false;
     T.key = '';
     changed();
-    var target = (T.selected && list.querySelector('[data-node="' + cssq(T.selected) + '"]')) || items()[items().length - 1];
+    var target = list.querySelector('.dt-row.sel') ||
+      (T.selected && list.querySelector('[data-node="' + cssq(T.selected) + '"]')) || items()[items().length - 1];
     if (target) focusRow(target); else root.focus();
   }
   function close(returnFocus) {
@@ -331,7 +466,7 @@
       var t = e.target;
       if (t.closest && t.closest('a')) return;
       var row = t.closest && t.closest('[role=treeitem]');
-      if (row) { focusRow(row); select(row.getAttribute('data-node')); }
+      if (row) { focusRow(row); select(row.getAttribute('data-node'), row.getAttribute('data-store')); }
     });
     root.addEventListener('keydown', function (e) {
       var key = e.key, rows = items();
@@ -343,7 +478,7 @@
       else if (key === 'ArrowUp') focusRow(rows[Math.max(i - 1, 0)]);
       else if (key === 'Home') focusRow(rows[0]);
       else if (key === 'End') focusRow(rows[rows.length - 1]);
-      else if ((key === 'Enter' || key === ' ') && e.target === row) select(row.getAttribute('data-node'));
+      else if ((key === 'Enter' || key === ' ') && e.target === row) select(row.getAttribute('data-node'), row.getAttribute('data-store'));
       else handled = false;
       if (handled) { e.preventDefault(); e.stopPropagation(); }
     });
@@ -367,16 +502,44 @@
     render();
     renderDetail();
   });
+  // a new scope key ({mode, design, session, lineage}; null: the workspace's own tree): everything of the previous
+  // one goes at once, then the new scope's tree is read
+  function scope(info) {
+    var next = info && SCOPES.indexOf(info.mode) >= 0
+      ? { mode: info.mode, design: typeof info.design === 'string' ? info.design : null,
+          session: typeof info.session === 'string' ? info.session : null,
+          lineage: Array.isArray(info.lineage) ? info.lineage.filter(function (x) { return typeof x === 'string'; }) : [] }
+      : null;
+    var key = next ? JSON.stringify([next.mode, next.design, next.session, next.lineage]) : '';
+    if (key === T.scopeKey && !!next === !!T.scope) return;
+    T.gen++;
+    T.scope = next;
+    T.scopeKey = key;
+    T.nodes = Object.create(null); T.refs = {}; T.head = null; T.seq = null; T.groups = null; T.fingerprint = null;
+    T.buffer = []; T.resyncing = false; T.again = false; T.probing = false;
+    T.detail = null; T.detailFor = null; T.key = '';
+    var was = remembered();
+    T.selected = was.id; T.store = was.store;
+    if (detailEl) { detailEl.innerHTML = ''; detailEl.hidden = true; }
+    if (list) list.innerHTML = '';
+    if (T.opened) close(false);
+    changed();
+    if (T.enabled !== false) resync();
+  }
   var api = window.OSOpticsTree = {
     onEnabled: null,
     enabled: function () { return T.enabled === true; },
     message: message,
     connected: function () { resync(); },
-    select: function (id) { if (!T.opened) open(); select(id); },
+    select: function (id, store) { if (!T.opened) open(); select(id, store); },
     open: open,
     close: close,
+    scope: scope,
     state: function () {
-      return { enabled: T.enabled, seq: T.seq, nodes: Object.keys(T.nodes).length, refs: T.refs, selected: T.selected };
+      return { enabled: T.enabled, seq: T.seq, nodes: Object.keys(T.nodes).length, refs: T.refs, selected: T.selected,
+               store: T.store, scope: T.scope ? T.scope.mode : null, design: T.scope ? T.scope.design : null,
+               groups: (T.groups || []).map(function (g) { return { store: g.store, title: g.title, historical: g.historical,
+                                                                     nodes: Object.keys(g.nodes).length }; }) };
     }
   };
 })();

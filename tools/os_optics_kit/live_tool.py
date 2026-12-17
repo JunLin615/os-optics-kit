@@ -42,6 +42,8 @@ warns when its current version came from another conversation).
 ``--stream-id`` and ``--project-name`` are kept as older names of ``--case`` and ``--case-title``. A run that names no
 case joins the case its edit record's base belongs to, else a case named after the Project file and a hash of its path
 (one per Project file, as before).
+A process an OS Optics host bound to a design (DSH_OSO_DESIGN_ID, DSH_OSO_DESIGN_WORKSPACE, DSH_OSO_DESIGN_VARIANT)
+records the design on its case, version and attempt and publishes into that workspace's channel (.os-optics/live).
 
 Examples (the stderr "live" line shows the version and attempt each run got):
   serial revisions with new file names, one case:
@@ -162,16 +164,19 @@ def _demo(argv: list[str]) -> int:
 
 def _case_channel(args: argparse.Namespace) -> Path:
     """``--channel``, else the channel ``live run`` uses for ``--project`` (the environment's when it is set, else
-    the Project folder's), else $OS_OPTICS_KIT_LIVE_CHANNEL; USAGE when nothing names one."""
-    from .live.channel import default_channel, env_channel
+    the Project folder's), else $OS_OPTICS_KIT_LIVE_CHANNEL, else the bound design's workspace channel; USAGE when
+    nothing names one."""
+    from .live.capture import resolve_design
+    from .live.channel import default_channel, design_channel, env_channel
 
     if args.channel is not None and args.project is not None:
         raise LiveRunError("USAGE", "give --channel or --project, not both")
     if args.channel is not None:
         return args.channel.resolve()
+    resolve_design()  # DESIGN_ID_INVALID as a refusal
     if args.project is not None:
         return default_channel(args.project)
-    configured = env_channel()
+    configured = env_channel() or design_channel()
     if configured is None:
         raise LiveRunError("USAGE", "name the channel: --channel DIR, --project P.json or the "
                            "OS_OPTICS_KIT_LIVE_CHANNEL environment variable")

@@ -32,8 +32,10 @@ LASER_PROJECT = ROOT / "cases" / "ideal-lens-focus" / "project.json"  # one 532 
 LATENCY_LIMIT_S = 1.0
 STATE_SCHEMA = "os-optics-kit.live.state"
 CASE_KEYS = {"case_key", "case_id", "legacy", "archived", "title", "created_at", "created_t", "order", "agents",
-             "sessions", "created_session", "current_version", "current_set_at", "versions", "attempts"}
-ATTEMPT_KEYS = {"attempt_key", "attempt", "version_id", "label", "agent", "session", "project", "run_dir", "started_at",
+             "sessions", "created_session", "current_version", "current_set_at", "versions", "attempts", "design",
+             "designs"}
+ATTEMPT_KEYS = {"attempt_key", "attempt", "version_id", "label", "agent", "session", "design", "variant", "project",
+                "run_dir", "started_at",
                 "started_t", "compute_budget", "wavelengths_nm", "changes", "engine_args", "status", "liveness",
                 "lost_reason", "superseded", "phase", "completed_phases", "last", "counters", "first_t", "last_t",
                 "beat_t", "end", "finished_t", "snapshot", "result_state", "node_id"}

@@ -108,7 +108,8 @@
   // Maps keyed by names from the channel have no prototype ('constructor' is a valid case id)
   var live = {
     home: null, cases: Object.create(null), caseOrder: [], atts: Object.create(null), liveSeq: null, resyncing: false,
-    buffer: [], es: null, connected: false, listeners: [], loaded: false, skew: null, serverTime: null
+    buffer: [], es: null, connected: false, listeners: [], loaded: false, skew: null, serverTime: null,
+    designs: Object.create(null)   // design id -> its title (the workspace's registered designs, /api/live/state)
   };
   function emit(kind, data) { live.listeners.forEach(function (f) { f(kind, data); }); }
   function flush(out) { out.forEach(function (e) { emit(e[0], e[1]); }); }
@@ -151,8 +152,10 @@
     var C = live.cases[key];
     if (!C) {
       C = live.cases[key] = { key: key, attList: [], versions: Object.create(null), order: -1, seat: null, color: null,
-        agents: [], sessions: [], createdSession: null, title: null, createdT: 0, current: null };
+        agents: [], sessions: [], createdSession: null, title: null, createdT: 0, current: null, design: null, designs: [] };
     }
+    if (doc.design !== undefined) C.design = typeof doc.design === 'string' && doc.design ? doc.design : null;
+    if (Array.isArray(doc.designs)) C.designs = doc.designs.filter(function (x) { return typeof x === 'string' && x; });
     if (doc.case_id !== undefined) C.id = doc.case_id;
     C.legacy = !!doc.legacy;
     C.archived = !!doc.archived;
@@ -176,7 +179,7 @@
   function newAtt(C, key, n) {
     return {
       id: key, caseKey: C.key, n: n, seat: C.seat, accent: C.color || NEUTRAL_ACCENT, wave: NEUTRAL_ACCENT, rgbs: null,
-      versionId: null, label: '', agent: null, session: null, status: 'running', liveness: null, superseded: false, phase: null,
+      versionId: null, label: '', agent: null, session: null, design: null, variant: null, status: 'running', liveness: null, superseded: false, phase: null,
       last: null, counters: { events: 0, gaps: 0, malformed: 0, last_seq: 0 }, recTimes: [], paths: 0, pend: 0,
       snapshot: null, end: null, endedAt: null, endedLive: false, finishedT: null, resultAt: null, landed: false, landedAt: 0,
       attemptSeenAt: null, startedAt: null, startedT: null, activeAt: null, changes: null, resultState: 'none'
@@ -233,6 +236,8 @@
     a.label = d.label ? String(d.label) : '';
     a.agent = d.agent === undefined || d.agent === '' ? null : d.agent;
     if (d.session !== undefined) a.session = typeof d.session === 'string' && d.session ? d.session : null;
+    if (d.design !== undefined) a.design = typeof d.design === 'string' && d.design ? d.design : null;
+    if (d.variant !== undefined) a.variant = typeof d.variant === 'string' && d.variant ? d.variant : null;
     a.changes = d.changes || null;
     if (created || d.wavelengths_nm !== undefined) streamColors(a, d.wavelengths_nm);
     if (d.started_at) a.startedAt = d.started_at;
@@ -340,6 +345,10 @@
       live.loaded = true;
       clockFrom(st.server_time);
       live.home = st.home || null;
+      if (Array.isArray(st.designs)) {
+        live.designs = Object.create(null);
+        st.designs.forEach(function (d) { if (d && typeof d.id === 'string') live.designs[d.id] = typeof d.title === 'string' ? d.title : ''; });
+      }
       var out = [];
       // new cases take their tabs in (created_t, case_key) order, after every case already shown
       st.cases.filter(function (d) { return d && typeof d.case_key === 'string'; }).sort(function (x, y) {
@@ -412,52 +421,84 @@
   //   - the first own attempt replaces the waiting card as it arrives (an `attempt` message), like any start.
   // A bundled example keeps its own EXAMPLE labelling. Ownership is the recorded session only: never inferred from
   // times, paths or names.
-  var scope = { session: null, lineage: [] };
-  var SCOPE_ID_MAX = 300, LINEAGE_MAX = 8;
-  function scoped() { return scope.session !== null; }
+  // A host that binds conversations to designs (capability "design-scope") also names the design and the scope mode:
+  // os-optics.select {design, scope: 'design' | 'conversation' | 'workspace'} (default 'design' when a design is named,
+  // else 'conversation'):
+  //   - 'design': own = the attempts whose recorded `design` is that design (any conversation of it); everything else is
+  //     "From another design", and records that name no design are the workspace's history ("Not linked to a design");
+  //   - 'conversation': own by the recorded session, as above;
+  //   - 'workspace': read-only browsing of every case, each tab tagged with its design's title (or "History
+  //     (read-only)"), nothing featured as one design's.
+  // Any change of the scope key (session, design, mode) resets everything the page showed for the previous one: AUTO,
+  // pins, the cases AUTO showed, the featured attempt's view, the recent benches, the cached benches, the version
+  // tree, the Earlier picker, the Inspect overlay and the design tree (live-tree.js: its own nodes, selection, detail and
+  // remembered node, per scope key); answers still on their way for the previous key are dropped (scopeGen).
+  var scope = { session: null, lineage: [], design: null, mode: 'off' };
+  var SCOPE_ID_MAX = 300, LINEAGE_MAX = 8, SCOPE_MODES = ['design', 'conversation', 'workspace'];
+  var DESIGN_ID = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+  var scopeGen = 0;   // increases with every change of the scope key
+  // own and foreign: in a conversation's or a design's scope (the workspace scope browses everything, as 'off' does)
+  function scoped() { return scope.mode === 'design' || scope.mode === 'conversation'; }
+  function byDesign() { return scope.mode === 'design'; }
   function ownSession(s) { return typeof s === 'string' && s !== '' && (s === scope.session || scope.lineage.indexOf(s) >= 0); }
+  // an attempt or a version of this scope: its recorded design (design scope), else its recorded conversation
+  function ownRecord(x) { return !!x && (byDesign() ? x.design === scope.design : ownSession(x.session)); }
   // a case of this conversation (any case when not scoped)
   function ownCase(C) {
     if (!scoped()) return true;
     if (!C) return false;
-    for (var i = 0; i < C.attList.length; i++) if (ownSession(C.attList[i].session)) return true;
+    for (var i = 0; i < C.attList.length; i++) if (ownRecord(C.attList[i])) return true;
     return false;
   }
   function ownArchived(C) { return scoped() && C.archived && ownCase(C); }
   // the attempts that speak for case C: in an own case this conversation's only; every attempt of another case
-  function counts(C, a) { return !scoped() || !ownCase(C) || ownSession(a.session); }
+  function counts(C, a) { return !scoped() || !ownCase(C) || ownRecord(a); }
   // an attempt of this design (everything when not scoped): its result may be revealed, flown and counted
-  function aired(a) { var C = caseOf(a); return !scoped() || (ownCase(C) && ownSession(a.session)); }
+  function aired(a) { var C = caseOf(a); return !scoped() || (ownCase(C) && ownRecord(a)); }
   // why an attempt is not this design's: '' (it is), 'earlier' / 'later' (another conversation's, in a case this one
   // continued: before or after this conversation's own attempts), 'other' (another conversation's case) or 'unlinked'
-  // (it names no conversation)
+  // (it names no conversation; in the design scope: no design)
   function originOf(a) {
-    if (!scoped() || !a || ownSession(a.session)) return '';
+    if (!scoped() || !a || ownRecord(a)) return '';
     var C = caseOf(a);
-    if (!ownCase(C)) return typeof a.session === 'string' ? 'other' : 'unlinked';
-    for (var i = 0; i < C.attList.length; i++) if (ownSession(C.attList[i].session) && C.attList[i].n > a.n) return 'earlier';
+    var owner = byDesign() ? a.design : a.session;
+    if (!ownCase(C)) return typeof owner === 'string' ? 'other' : 'unlinked';
+    for (var i = 0; i < C.attList.length; i++) if (ownRecord(C.attList[i]) && C.attList[i].n > a.n) return 'earlier';
     return 'later';
   }
   function caseOrigin(C) {
     if (!scoped() || ownCase(C)) return '';
-    for (var i = 0; i < C.attList.length; i++) if (typeof C.attList[i].session === 'string') return 'other';
+    var key = byDesign() ? 'design' : 'session';
+    for (var i = 0; i < C.attList.length; i++) if (typeof C.attList[i][key] === 'string') return 'other';
+    if (byDesign()) return C.design || C.designs.length ? 'other' : 'unlinked';
     return C.sessions && C.sessions.length ? 'other' : 'unlinked';
   }
   // a version's origin in the version tree: another conversation's version of a case this one continued ("earlier
   // conversation" when this conversation made a later version, else "later conversation")
   function versionOrigin(C, v) {
-    if (!scoped() || !v || !ownCase(C) || typeof v.session !== 'string' || ownSession(v.session)) return '';
+    var owner = v ? (byDesign() ? v.design : v.session) : null;
+    if (!scoped() || !v || !ownCase(C) || typeof owner !== 'string' || ownRecord(v)) return '';
+    if (byDesign()) return LT(DESIGN_ORIGIN_TEXT.earlier);
     var n = Number(v.number);
     for (var id in C.versions) {
       var u = C.versions[id];
-      if (u && ownSession(u.session) && Number(u.number) > n) return LT(ORIGIN_TEXT.earlier);
+      if (u && ownRecord(u) && Number(u.number) > n) return LT(ORIGIN_TEXT.earlier);
     }
     return LT(ORIGIN_TEXT.later);
   }
   var ORIGIN_TEXT = { earlier: 'earlier conversation', later: 'later conversation', other: 'From another conversation',
                       unlinked: 'Not linked to a conversation' };
-  function originText(o) { return o ? LT(ORIGIN_TEXT[o]) : ''; }
+  var DESIGN_ORIGIN_TEXT = { earlier: 'another design', later: 'another design', other: 'From another design',
+                             unlinked: 'Not linked to a design' };
+  function originText(o) { return o ? LT((byDesign() ? DESIGN_ORIGIN_TEXT : ORIGIN_TEXT)[o]) : ''; }
+  // the workspace scope's tag of a case: the title of the design that published it, else "History (read-only)"
+  function designTag(C) {
+    var d = C.design || C.designs[0] || null;
+    if (!d) return LT('History (read-only)');
+    return live.designs[d] || LT('Untitled design');
+  }
   function scopeState() {
+    if (scope.mode === 'workspace') return 'workspace';
     if (!scoped()) return 'off';
     var C = show.caseKey ? live.cases[show.caseKey] : null;
     if (C && !ownCase(C)) return 'reference';
@@ -469,26 +510,64 @@
     return Object.keys(live.cases).filter(function (k) { return ownCase(live.cases[k]); }).sort();
   }
   function scopeInfo() {
-    return { session: scope.session, lineage: scope.lineage.slice(), own: ownKeys(), state: scopeState() };
+    return { session: scope.session, lineage: scope.lineage.slice(), own: ownKeys(), state: scopeState(),
+             design: scope.design, mode: scope.mode };
   }
-  // the host's conversation (embed-bridge.js): {session, lineage?}; a new conversation starts on AUTO (a hold or pin
-  // made for another one is not carried over). A message without a session changes nothing
+  function scopeKeyOf(s) { return JSON.stringify([s.mode, s.design, s.session]); }
+  // everything the page showed for the previous scope key goes (the case strip itself stays: its tabs are relabelled)
+  function resetScoped() {
+    scopeGen++;
+    show.pinned = null;
+    show.wantAtt = Object.create(null);
+    show.autoAtt = Object.create(null);
+    show.view = null;
+    show.benches = [];
+    selector.resume();
+    if (vtree.isOpen()) vtree.close(false);
+    if (earlier.isOpen && earlier.isOpen()) earlier.close(false);
+    Object.keys(models).forEach(function (k) {
+      if (models[k].model === show.model) return;
+      models[k].model.dispose();
+      delete models[k];
+    });
+    Object.keys(loading).forEach(function (k) { delete loading[k]; });
+    Object.keys(failed).forEach(function (k) { delete failed[k]; });
+    if (window.OSOpticsInspect) window.OSOpticsInspect.close();
+  }
+  function treeScope() {
+    return scope.mode === 'off' ? null : { mode: scope.mode, design: scope.design, session: scope.session,
+                                            lineage: scope.lineage.slice() };
+  }
+  // the host's conversation (embed-bridge.js): {session, lineage?, design?, scope?}; a new scope key starts on AUTO (a
+  // hold or pin made for another one is not carried over). A message naming neither a session nor a design or scope
+  // changes nothing; a new session that names no design leaves the design scope (its binding is the conversation's)
   function scopeTo(info) {
     var str = function (x) { return typeof x === 'string' && x.length > 0 && x.length <= SCOPE_ID_MAX; };
-    if (!info || !str(info.session)) return scopeInfo();
-    var lineage = (Array.isArray(info.lineage) ? info.lineage : []).filter(function (x) { return str(x) && x !== info.session; });
-    lineage = lineage.filter(function (x, i) { return lineage.indexOf(x) === i; }).slice(0, LINEAGE_MAX);
-    var sessionChanged = info.session !== scope.session;
-    if (!sessionChanged && lineage.join('\n') === scope.lineage.join('\n')) return scopeInfo();
-    scope.session = info.session;
-    scope.lineage = lineage;
-    Object.keys(live.cases).forEach(function (k) { var C = live.cases[k]; if (C.order < 0 && ownArchived(C)) revealCase(C); });
-    if (sessionChanged) {
-      show.pinned = null;
-      show.wantAtt = Object.create(null);
-      selector.resume();
-      if (vtree.isOpen()) vtree.close(false);
+    if (!info) return scopeInfo();
+    var keyed = Object.prototype.hasOwnProperty.call(info, 'design') || Object.prototype.hasOwnProperty.call(info, 'scope');
+    if (!str(info.session) && !keyed) return scopeInfo();
+    var session = str(info.session) ? info.session : scope.session;
+    var lineage = scope.lineage;
+    if (str(info.session)) {
+      lineage = (Array.isArray(info.lineage) ? info.lineage : []).filter(function (x) { return str(x) && x !== info.session; });
+      lineage = lineage.filter(function (x, i) { return lineage.indexOf(x) === i; }).slice(0, LINEAGE_MAX);
     }
+    var design = keyed ? (typeof info.design === 'string' && DESIGN_ID.test(info.design) ? info.design : null)
+      : session === scope.session ? scope.design : null;
+    var mode = keyed && SCOPE_MODES.indexOf(info.scope) >= 0 ? info.scope
+      : !keyed && session === scope.session && scope.mode !== 'off' ? scope.mode : design ? 'design' : 'conversation';
+    if (mode === 'design' && !design) mode = 'conversation';
+    if (mode === 'conversation' && session === null) mode = 'off';
+    var next = { session: session, lineage: lineage, design: design, mode: mode };
+    var keyChanged = scopeKeyOf(next) !== scopeKeyOf(scope);
+    if (!keyChanged && lineage.join('\n') === scope.lineage.join('\n')) return scopeInfo();
+    scope.session = session;
+    scope.lineage = lineage;
+    scope.design = design;
+    scope.mode = mode;
+    Object.keys(live.cases).forEach(function (k) { var C = live.cases[k]; if (C.order < 0 && ownArchived(C)) revealCase(C); });
+    if (keyChanged) resetScoped();
+    if (window.OSOpticsTree && window.OSOpticsTree.scope) window.OSOpticsTree.scope(treeScope());
     // another conversation's results already in place: landed without a flight (nothing of theirs flies to this design)
     Object.keys(live.atts).forEach(function (k) {
       var a = live.atts[k];
@@ -649,7 +728,7 @@
   // a bench is ready when its scene is loaded, the model built step by step and its shader programs compiled: then it
   // goes on stage without stopping the frame loop. A bench belongs to its case (owner), attempt and version
   function loadModel(a, snap) {
-    var key = modelKey(a, snap);
+    var key = modelKey(a, snap), gen = scopeGen;
     loading[key] = true;
     return loadScene(sceneUrl(a, snap)).then(function (doc) {
       return LS.Model.build ? LS.Model.build(stage, doc) : new LS.Model(stage, doc);
@@ -658,11 +737,13 @@
       model.versionId = a ? a.versionId : null; model.snapshotId = snap.snapshot_id;
       return stage.precompile ? stage.precompile(model) : model;
     }).then(function (model) {
+      if (gen !== scopeGen) { model.dispose(); return; }   // asked for under another scope: dropped (asked again if wanted)
       delete loading[key];
       models[key] = { model: model, used: now() };
       evict();
       tick(true);
     }).catch(function (e) {
+      if (gen !== scopeGen) return;
       delete loading[key];
       failed[key] = now();
       if (e && e.status === 409) resync();   // superseded: the state names the newer snapshot
@@ -741,12 +822,15 @@
     if (!every || v.inflight || document.hidden || t - v.askedAt < every) return;
     v.askedAt = t;
     v.inflight = true;
+    var gen = scopeGen;
     fetchJSON(attemptPath(a) + '/snapshot').then(function (env) {
       v.inflight = false;
+      if (gen !== scopeGen) return;   // the view of the previous scope's featured attempt
       var snap = env && (env.snapshot || env.last_valid_snapshot);
       v.gone = !snap && env && env.error ? 'error' : null;
     }, function (e) {
       v.inflight = false;
+      if (gen !== scopeGen) return;
       if (e && e.status === 404) v.gone = 'gone';   // else (503): still being prepared
     });
   }
@@ -1149,24 +1233,28 @@
     var st = scopeState(), exOn = example.state !== 'off';
     var C = st === 'reference' ? live.cases[show.caseKey] : null;
     var origin = C ? caseOrigin(C) : '';
-    var key = st + '|' + exOn + '|' + origin + '|' + LT.lang();
+    var key = st + '|' + exOn + '|' + origin + '|' + scope.mode + '|' + LT.lang();
     if (key === scopeKey) return;
     scopeKey = key;
     var app = $('live-app');
     if (app.getAttribute('data-scope') !== st) app.setAttribute('data-scope', st);
-    if (st === 'off' && !scopeUI) return;
+    if ((st === 'off' || st === 'workspace') && !scopeUI) return;
     var U = scopeElements();
     U.card.hidden = st !== 'waiting' || exOn;
     U.bar.hidden = st !== 'reference' || exOn;
     U.ct.textContent = LT("Waiting for this design's first visualization");
-    U.cs.textContent = LT('It appears here as soon as this conversation publishes a run. Results of other conversations in this workspace stay under their tabs, marked as such.');
+    U.cs.textContent = LT(byDesign()
+      ? 'It appears here as soon as this design publishes a run. Results of other designs in this workspace stay under their tabs, marked as such.'
+      : 'It appears here as soon as this conversation publishes a run. Results of other conversations in this workspace stay under their tabs, marked as such.');
     U.bar.setAttribute('aria-label', LT('Reference result, not this design'));
     U.bar.setAttribute('data-origin', origin);
     U.badge.textContent = LT('REFERENCE');
     U.bt.textContent = LT('Reference result, not this design');
-    U.bs.textContent = LT(origin === 'unlinked'
-      ? 'Published outside any conversation. It is not evidence for this design.'
-      : 'Published by another conversation in this workspace. It is not evidence for this design.');
+    U.bs.textContent = LT(byDesign()
+      ? (origin === 'unlinked' ? 'Published outside any design (workspace history). It is not evidence for this design.'
+        : 'Published by another design in this workspace. It is not evidence for this design.')
+      : origin === 'unlinked' ? 'Published outside any conversation. It is not evidence for this design.'
+        : 'Published by another conversation in this workspace. It is not evidence for this design.');
     U.back.textContent = '← ' + LT('Back to this design');
   }
 
@@ -1300,11 +1388,13 @@
       if (on) E.tab.setAttribute('aria-current', 'true'); else E.tab.removeAttribute('aria-current');
       var agent = newestAgent(C);
       var agents = C.agents.length ? C.agents.join(', ') : (agent || LT('local'));
-      var orgText = originText(origin);
+      var orgText = scope.mode === 'workspace' ? designTag(C) : originText(origin);
       var title = C.title + (orgText ? ' · ' + orgText : '') + ' · ' + LT(C.agents.length > 1 ? 'agents: {who}' : 'agent: {who}', { who: agents }) +
         (line.why ? ' · ' + line.txt + ': ' + line.why : '');
       if (E.org.textContent !== orgText) E.org.textContent = orgText;
       if (origin) E.tab.setAttribute('data-origin', origin); else E.tab.removeAttribute('data-origin');
+      var group = scope.mode === 'workspace' ? (C.design || C.designs[0] || '~') : null;
+      if (group) E.tab.setAttribute('data-design', group); else E.tab.removeAttribute('data-design');
       if (E.tab.title !== title) E.tab.title = title;
       if (E.label.textContent !== C.title) E.label.textContent = C.title;
       var who = agent || '';
