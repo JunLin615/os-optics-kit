@@ -60,6 +60,7 @@ import time
 from typing import Any, Callable, Iterator
 import uuid
 
+from .. import design_scope
 from .. import workflow_common as wc
 from .._filelock import sharing_retry, try_lock, unlock
 from .._version import __version__
@@ -238,25 +239,46 @@ def ref_value_problem(text: str, head: bool) -> bool:
 
 def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
     """``workspace`` as given, else the nearest of the current directory and its ancestors holding
-    ``.os-optics/VERSION``, else the current directory."""
-    if workspace is not None:
-        return Path(workspace)
-    here = Path.cwd()
-    for folder in (here, *here.parents):
-        if (folder / STORE_DIR / "VERSION").is_file():
-            return folder
-    return here
+    ``.os-optics/VERSION``, else the current directory. A process a host bound to a design (``design_scope``) uses
+    the binding's workspace instead, never the ancestor walk (``design_scope.bound_workspace``)."""
+    binding = design_scope.current()
+    if binding is not None:
+        return design_scope.bound_workspace(binding, workspace)
+    return Path(workspace) if workspace is not None else _ancestor_walk()
 
 
-def open_store(workspace: str | os.PathLike | None = None, *, create: bool = False) -> "TreeStore":
+_FROM_ENV: Any = object()
+
+
+def open_store(workspace: str | os.PathLike | None = None, *, create: bool = False,
+               design: str | None = _FROM_ENV) -> "TreeStore":
     """The store of a workspace (``find_workspace``). A missing store is created only with ``create`` (commit),
-    else refused with ``TREE_NOT_FOUND``; its VERSION is validated."""
-    store = TreeStore(find_workspace(workspace))
+    else refused with ``TREE_NOT_FOUND``; its VERSION is validated.
+
+    The store is the tree of the design the process is bound to (``design_scope.current``: ``<workspace>/.os-optics/
+    designs/<id>``, its ``variant`` set from the binding), else the workspace-wide tree. ``design`` names the tree
+    explicitly instead (an id, or None for the workspace-wide tree) and ignores the binding: a read-only reader such
+    as a viewer that browses several designs; ``workspace`` is then taken as given (None: the ancestor walk for the
+    workspace-wide tree, the current directory for a design)."""
+    variant = None
+    binding = design_scope.current() if design is _FROM_ENV else None
+    if binding is not None:
+        folder, design, variant = design_scope.bound_workspace(binding, workspace), binding.design, binding.variant
+        if variant is not None and branch_problem(variant) is not None:
+            raise wc.WorkflowError("DESIGN_ID_INVALID", f"{design_scope.VARIANT_ENV}={variant!r} is not a branch "
+                                   f"name: {branch_problem(variant)}", variable=design_scope.VARIANT_ENV)
+    else:
+        design = None if design is _FROM_ENV else design
+        folder = Path(workspace) if workspace is not None else Path.cwd() if design else _ancestor_walk()
+    store = TreeStore(folder, design=design)
+    store.variant = variant
     if not store.version_path.is_file():
         if not create:
-            raise wc.WorkflowError("TREE_NOT_FOUND", f"no design tree in {store.workspace.as_posix()} (no "
-                                   f"{STORE_DIR}/VERSION); 'os-optics-kit node commit' creates one, or pass "
-                                   "--workspace DIR", workspace=store.workspace.as_posix())
+            where = f"design {design}" if design else store.workspace.as_posix()
+            raise wc.WorkflowError("TREE_NOT_FOUND", f"no design tree in {where} (no "
+                                   f"{store.rel(store.version_path)}); 'os-optics-kit node commit' creates one, or "
+                                   "pass --workspace DIR", workspace=store.workspace.as_posix(),
+                                   **({"design": design} if design else {}))
         store.init()
     else:
         store.check_version()
@@ -265,15 +287,24 @@ def open_store(workspace: str | os.PathLike | None = None, *, create: bool = Fal
     return store
 
 
+def _ancestor_walk() -> Path:
+    here = Path.cwd()
+    return next((folder for folder in (here, *here.parents) if (folder / STORE_DIR / "VERSION").is_file()), here)
+
+
 # --------------------------------------------------------------------------------------------- store
 
 class TreeStore:
     """One workspace's ``.os-optics`` store (module docstring). Methods that change refs or the journal must be
     called inside ``locked()``."""
 
-    def __init__(self, workspace: str | os.PathLike):
+    def __init__(self, workspace: str | os.PathLike, *, design: str | None = None):
         self.workspace = Path(workspace)
-        self.root = self.workspace / STORE_DIR
+        #: the design whose tree this is (``<workspace>/.os-optics/designs/<design>``), None: the workspace-wide tree
+        self.design = design
+        #: the branch a variant-bound process writes (``open_store`` sets it from the binding; None: no variant)
+        self.variant: str | None = None
+        self.root = design_scope.design_dir(self.workspace, design) if design else self.workspace / STORE_DIR
         self.version_path = self.root / "VERSION"
         self.lock_path = self.root / "lock"
         self.objects = self.root / "objects"
