@@ -405,6 +405,24 @@ class ForeignRequirementTests(DesignCase):
             with self.subTest(actor=actor), self.bound(None, actor):
                 self.assertEqual(api.brief("lead", workspace=self.ws)["status"], "COMPLETED")
 
+    def test_another_conversation_cannot_reach_the_history_through_a_review_id(self):
+        """A review id from ``team status`` is no way in: submitting to it and its stage-two history (the whole
+        requirement and ledger) are refused to another conversation, and nothing is recorded."""
+        journal = self.legacy(root="rA")
+        judgement = self.write("initial.md", "B's initial judgement")
+        with self.bound(None, lead("rB")):
+            rid = api.status(workspace=self.ws)["observations"]["reviews"][0]["id"]
+            self.refused("REQUIREMENT_FOREIGN", api.review_submit, rid, judgement, stage="initial", workspace=self.ws)
+            self.refused("REQUIREMENT_FOREIGN", api.review_history, rid, workspace=self.ws)
+            code, _out, err = invoke(team_tool.main, ["review", "history", rid, "--workspace", str(self.ws)])
+            self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "REQUIREMENT_FOREIGN"))
+        self.assertEqual((self.ws / ".os-optics" / "team" / "journal.jsonl").read_bytes(), journal)
+        self.assertFalse(list((self.ws / ".os-optics" / "team").rglob("brief-history.md")))
+        self.assertFalse(list((self.ws / ".os-optics" / "team").rglob("initial.md")))
+        with self.bound(None, staff("st-1", "rA")):  # the owning conversation's reviewer is unchanged
+            api.review_submit(rid, judgement, stage="initial", workspace=self.ws)
+            self.assertIn(LEGACY_TEXT, self.text(api.review_history(rid, workspace=self.ws)))
+
     def test_a_requirement_without_a_conversation_is_unchanged(self):
         with self.bound(None, {"session": "s-old"}):
             api.init(text=LEGACY_TEXT, workspace=self.ws)

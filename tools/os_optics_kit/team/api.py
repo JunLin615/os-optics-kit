@@ -839,7 +839,9 @@ def review_submit(rid: str, file: str | Path, *, stage: str, workspace=None) -> 
     body = _read_text(None, file, f"{stage} judgement", limit=60_000)
     store = _store(workspace)
     with store.locked():
-        review = _review(fold(store.events()), rid)
+        state = fold(store.events())
+        _refuse_foreign(store, state)  # a review id is no way into another conversation's record
+        review = _review(state, rid)
         if review[stage] is not None:
             raise wc.WorkflowError("REVIEW_STAGE_SUBMITTED", f"{rid} already has its {stage} judgement", id=rid)
         if stage == "final" and review["initial"] is None:
@@ -861,6 +863,7 @@ def review_history(rid: str, *, workspace=None) -> dict:
     store = _store(workspace)
     with store.locked():
         state = fold(store.events())
+        _refuse_foreign(store, state)  # the stage-two material is the whole requirement and ledger
         review = _review(state, rid)
         if review["initial"] is None:
             raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement before reading the "

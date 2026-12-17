@@ -519,16 +519,28 @@ class ReviewProvenanceTests(ReviewCase):
             self.assertIn("not-staff-reviewer", facts["problems"])
 
     def test_another_conversation_is_not_an_independent_reviewer(self):
-        """Counterexample 1: another root lead (lead-2) wrote both reviews of lead-1's design."""
-        optical, mission = self.both(initial=("lead-2", {**LEAD, "root": "lead-2"}))
-        for facts in (optical, mission):
-            self.assertIs(facts["independent"], False, facts)
-            for problem in ("not-staff-reviewer", "other-conversation", "context-not-fresh"):
-                self.assertIn(problem, facts["problems"])
-        self.assertIn("reviewer-not-fresh", mission["problems"])
-        # a staff agent of another conversation is not either, even when fresh there
-        facts = self.review(self.run_review("optical", initial=("st-x", {**staff("st-x"), "root": "lead-2"})))
-        self.assertEqual((facts["independent"], facts["problems"]), (False, ["other-conversation"]))
+        """Counterexample 1: another root lead (lead-2) wrote both reviews of lead-1's design. Standalone it cannot
+        submit to lead-1's review at all (#193: REQUIREMENT_FOREIGN); two conversations bound to one design share its
+        record, and there it is never an independent reviewer."""
+        with self.as_agent("lead-1", **LEAD):
+            rid = api.review_start("optical", workspace=self.ws)["id"]
+        with self.as_agent("lead-2", **{**LEAD, "root": "lead-2"}):
+            self.refused("REQUIREMENT_FOREIGN", api.review_submit, rid, self.write("x.md", "first"), stage="initial",
+                         workspace=self.ws)
+        bound = {"design": "d-cccccccccccc"}
+        lead_1 = ("lead-1", {**LEAD, **bound})
+        with self.as_agent(lead_1[0], **lead_1[1]):
+            self.init()
+            optical, mission = self.both(starter=lead_1, initial=("lead-2", {**LEAD, "root": "lead-2", **bound}))
+            for facts in (optical, mission):
+                self.assertIs(facts["independent"], False, facts)
+                for problem in ("not-staff-reviewer", "other-conversation", "context-not-fresh"):
+                    self.assertIn(problem, facts["problems"])
+            self.assertIn("reviewer-not-fresh", mission["problems"])
+            # a staff agent of another conversation is not either, even when fresh there
+            facts = self.review(self.run_review("optical", starter=lead_1,
+                                                initial=("st-x", {**staff("st-x"), "root": "lead-2", **bound})))
+            self.assertEqual((facts["independent"], facts["problems"]), (False, ["other-conversation"]))
 
     def test_a_commander_is_not_an_independent_reviewer(self):
         """Counterexample 2: an executor (a tactical commander) wrote both reviews."""
@@ -631,19 +643,24 @@ class ReviewProvenanceTests(ReviewCase):
         self.assertEqual((self.review(rid)["independent"], self.review(rid)["problems"]), (True, []))
 
     def test_a_continuing_lead_keeps_the_reviews_of_the_same_design(self):
-        """A rewound or resumed lead (its own conversation id) that continues the same design, with no design commit
-        and no mandate change, keeps the reviews: its own work and reads do not touch who reviewed."""
-        rids = [self.run_review("optical", initial=("st-1", staff("st-1"))),
-                self.run_review("mission", initial=("st-2", staff("st-2")))]
-        with self.as_agent("lead-1r", **{**LEAD, "root": "lead-1r"}):
+        """A rewound or resumed lead (its own conversation id) that continues the same design (bound to it: standalone
+        another conversation id gets REQUIREMENT_FOREIGN), with no design commit and no mandate change, keeps the
+        reviews: its own work and reads do not touch who reviewed."""
+        bound = {"design": "d-cccccccccccc"}
+        lead_1 = ("lead-1", {**LEAD, **bound})
+        with self.as_agent(lead_1[0], **lead_1[1]):
+            self.init()
+            rids = [self.run_review("optical", starter=lead_1, initial=("st-1", {**staff("st-1"), **bound})),
+                    self.run_review("mission", starter=lead_1, initial=("st-2", {**staff("st-2"), **bound}))]
+        with self.as_agent("lead-1r", **{**LEAD, "root": "lead-1r", **bound}):
             api.ledger_add("assumption", "N-BK7 only", workspace=self.ws)
             api.route_open("kep", intent="two positive groups", workspace=self.ws)
             for rid in rids:
                 api.review_history(rid, workspace=self.ws)
-        for rid in rids:
-            facts = self.review(rid)
-            self.assertEqual((facts["independent"], facts["problems"], facts["mandate_changes_since_start"]),
-                             (True, [], 0))
+            for rid in rids:
+                facts = self.review(rid)
+                self.assertEqual((facts["independent"], facts["problems"], facts["mandate_changes_since_start"]),
+                                 (True, [], 0))
 
     def test_an_older_journal_without_the_needed_facts_never_claims_independence(self):
         """Events from a host that attested only the session (or an older Kit's journal) lack the preset, context and
