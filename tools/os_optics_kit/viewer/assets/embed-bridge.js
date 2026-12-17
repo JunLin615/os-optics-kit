@@ -10,6 +10,8 @@
  *   viewer -> parent  os-optics.auth.proof     {v: 1, nonce, instance_id, proof}   to that exact origin
  *   viewer -> parent  os-optics.ready          {v: 1, instance_id, page, capabilities?}   after the proof
  *   parent -> viewer  os-optics.select | os-optics.insets | os-optics.theme        only once authenticated
+ *                     (select: {node_id?, branch?, context?, case?, attempt?, auto?, session?, lineage?, design?,
+ *                      scope?})
  *   parent -> viewer  os-optics.locale         {v: 1, instance_id, locale}         only once authenticated
  *   parent -> viewer  os-optics.example.show   {v: 1, case?}                       only once authenticated
  *   parent -> viewer  os-optics.layout         {v: 1, layout}                      only once authenticated
@@ -28,6 +30,20 @@
  * layout code (prefs.js, live.js). Its ready names the layout in force (`layout`). Another value is ignored, and so is
  * the message on a page without the capability.
  *
+ * The Live page also announces "scope": os-optics.select may then name the focused conversation, `session` (a string of
+ * at most 300 characters) with `lineage` (at most 8 such strings: the conversations it was rewound from). The page then
+ * shows that conversation's design: its own cases (the runs that recorded one of those sessions, live.js "scope"),
+ * a waiting card while it has none, and every other conversation's result labelled as a reference; a select without
+ * `session` leaves the page as it is (an older host: every case of the workspace, as before). Its selection echoes the
+ * state as `scope`: "off" (no conversation named), "waiting", "own" or "reference". A context-only select (branch,
+ * working directory, session) does not end an example.
+ * The Live page also announces "design-scope": os-optics.select may then also name the conversation's design, `design`
+ * (a design id [a-z0-9][a-z0-9._-]{0,62}, or null: none), and the scope mode, `scope`: "design" (that design's results,
+ * whatever conversation of it published them, and its own design tree), "conversation" (the conversation's own, as
+ * above) or "workspace" (read-only browsing of every design's results and trees, plus the workspace's unscoped
+ * history); default "design" when a design is named, else "conversation". Any change of session, design or scope
+ * resets the page's scoped state (live.js scopeTo, live-tree.js scope); its selection echoes "workspace" as the state
+ * of the workspace scope. A select naming none of `session`, `design` and `scope` leaves the scope as it is.
  * The Live page's ready also names the example os-optics.example.show without a `case` opens:
  * `example: {name, title, title_zh}` (the Viewer's default of /api/examples; omitted when it has none), so the host can
  * describe the very example it offers.
@@ -110,11 +126,13 @@
   }
   function str(x) { return typeof x === 'string' && x.length > 0 && x.length <= 300 ? x : null; }
   var EXAMPLE_CASE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+  var DESIGN_ID = /^[a-z0-9][a-z0-9._-]{0,62}$/, SCOPES = ['design', 'conversation', 'workspace'];
   function exampleApi() { var L = window.__live; return L && L.example && typeof L.example.show === 'function' ? L.example : null; }
   // what this page can do beyond protocol v1 (asked when ready is sent: after the page's own scripts have run)
   function capabilities() {
     var caps = exampleApi() ? ['examples'] : [];
     if (window.__live) caps.push('layout');
+    if (window.__live && typeof window.__live.scopeTo === 'function') caps.push('scope', 'design-scope');
     caps.push('download');
     return caps;
   }
@@ -183,9 +201,24 @@
 
   // ------------------------------------------------------------------------------------------- application messages
   function onSelect(d) {
+    var lineage = [];
+    if (Array.isArray(d.lineage)) {
+      for (var i = 0; i < d.lineage.length && lineage.length < 8; i++) if (str(d.lineage[i])) lineage.push(d.lineage[i]);
+    }
     var detail = {node_id: str(d.node_id), branch: str(d.branch), case: str(d['case']), attempt: str(d.attempt),
-                  auto: d.auto === true, context: str(d.context)};
+                  auto: d.auto === true, context: str(d.context), session: str(d.session), lineage: lineage};
+    // the design-scope keys, only when the message names them (an older host's select leaves the design as it is)
+    var has = function (k) { return Object.prototype.hasOwnProperty.call(d, k); };
+    if (has('design')) detail.design = typeof d.design === 'string' && DESIGN_ID.test(d.design) ? d.design : null;
+    if (has('scope')) detail.scope = SCOPES.indexOf(d.scope) >= 0 ? d.scope : null;
     var L = window.__live;
+    // the focused conversation first, so a case or attempt the same message names is judged in it
+    if (L && (detail.session || has('design') || has('scope')) && typeof L.scopeTo === 'function') {
+      var info = {session: detail.session, lineage: lineage};
+      if (has('design')) info.design = detail.design;
+      if (has('scope') && detail.scope) info.scope = detail.scope;
+      L.scopeTo(info);
+    }
     // a selection of the project's own (a node, an attempt, a case or AUTO) ends an example on show; the focus context
     // alone (branch, working directory) does not
     if (exampleApi() && (detail.node_id || detail.attempt || detail['case'] || detail.auto)) exampleApi().back();
@@ -244,8 +277,10 @@
   function currentSelection() {
     var L = window.__live;
     if (L && L.selector && L.show) {
-      return {page: 'live', auto: !!L.selector.auto, case: L.selector.featured || null,
-              attempt: L.show.attemptKey || null};
+      var sel = {page: 'live', auto: !!L.selector.auto, case: L.selector.featured || null,
+                 attempt: L.show.attemptKey || null};
+      if (typeof L.scope === 'function') sel.scope = L.scope().state;
+      return sel;
     }
     var m = /[?&]stream=([^&]*)/.exec(location.search), n = /[?&]node=([^&]*)/.exec(location.search);
     return {page: pageKind(), stream: m ? decodeURIComponent(m[1]) : null, node_id: n ? decodeURIComponent(n[1]) : null};

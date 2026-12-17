@@ -37,7 +37,11 @@ Private skills: task scope in .os-optics/team/skills, project scope in .os-optic
 $OS_OPTICS_USER_SKILLS (default ~/.os-optics/skills). Nothing here publishes a skill.
 
 The workspace is --workspace DIR, else the nearest of the current directory and its ancestors holding .os-optics/team
-or a design tree, else the current directory. Output: one compact JSON document on stdout (exit 0). A refusal prints
+or a design tree, else the current directory. When the agent host binds the conversation to a design
+(DSH_OSO_DESIGN_ID), the record is that design's own, .os-optics/designs/ID/team in the host's workspace, and the
+workspace-wide .os-optics/team is history this command never writes ('status' reports whether it exists). Without
+a binding, a brief or review built from a requirement another conversation recorded is refused (REQUIREMENT_FOREIGN).
+Output: one compact JSON document on stdout (exit 0). A refusal prints
 {"error": {"code", "message", ...}} on stderr and exits 4.
 """
 

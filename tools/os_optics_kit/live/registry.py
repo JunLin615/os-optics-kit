@@ -22,6 +22,16 @@ The readers here are total: a file that is missing, half-written or not the docu
 so the CLI and the viewer can read a channel while any number of writers work in it. Earlier kits wrote
 ``CHANNEL/streams/<id>/`` (one stream per Project file); the ``legacy_*`` readers present such a stream as the case
 ``~<id>`` without versions. Nothing writes ``streams/`` any more.
+
+Who published: a run started in a conversation of a host (``live run --session``, else the host's environment;
+``capture.py``) records that conversation's id as ``session`` on its attempt start document and on the version it
+creates, and as ``created_session`` on a case it creates; an older record, or a run outside any conversation, has
+none. It is a recorded fact, never inferred from times or paths. A viewer embedded for one conversation tells that
+conversation's results from the others' with it.
+
+Which design: a run of a process a host bound to a design (``design_scope.current``) records the design's id as
+``design`` (and its working copy as ``variant``) on its attempt start document, on the version it creates and on a case
+it creates. Records without them (earlier kits, unbound runs) belong to no design: the workspace's unscoped history.
 """
 
 from __future__ import annotations
@@ -42,17 +52,21 @@ import uuid
 from typing import Any, BinaryIO, Iterator
 
 from .. import workflow_common as wc
+from ..design_scope import DESIGN_ID
 from ..study.store import _sharing_retry, _try_lock, _unlock, process_state
 from .channel import (END_SCHEMA, STREAM_SCHEMA, _read_json_file, file_identity, make_channel, valid_stream_id)
 
 __all__ = [
-    "ATTEMPT_SCHEMA", "BEAT_S", "CASE_SCHEMA", "CURRENT_SCHEMA", "LATE_S", "LOST_S", "RETENTION_S", "VERSION_SCHEMA",
+    "ATTEMPT_SCHEMA", "BEAT_S", "CASE_SCHEMA", "CURRENT_SCHEMA", "LATE_S", "LOST_S", "RETENTION_S", "SESSION_GRAMMAR",
+    "VERSION_SCHEMA",
     "AttemptWriter", "ChannelUnavailable", "LiveRunError", "Registration", "attempt_numbers", "attempt_status",
-    "case_dir", "case_folders", "case_list", "case_tree", "cases_with_digest", "document_digest", "edit_record",
+    "case_dir", "case_folders", "case_list", "case_tree", "cases_with_digest", "design_fields", "document_digest",
+    "edit_record",
     "legacy_attempt", "legacy_attempt_numbers", "legacy_end", "legacy_stream", "legacy_stream_ids", "list_case_ids",
     "bound_digests", "manifest_project_sha256", "newest_mtime", "process_namespace", "read_attempt", "read_beat",
     "read_case", "read_current", "read_end", "read_versions", "register", "resolve_version", "result_state",
-    "run_binding", "same_input", "set_current", "valid_id", "valid_version_id", "version_id_error",
+    "run_binding", "same_input", "set_current", "valid_design", "valid_id", "valid_session", "valid_version_id",
+    "version_id_error",
 ]
 
 CASE_SCHEMA = "os-optics-kit.live.case"
@@ -80,6 +94,10 @@ _VERSION_FILE = re.compile(r"([a-z0-9][a-z0-9._-]{0,63})\.json")
 #: ``versions/<id>.project.json`` is a version's Project copy, so no version id ends in this.
 _COPY_SUFFIX = ".project"
 _VERSION_GRAMMAR = "[a-z0-9][a-z0-9._-]{0,63}, not ending in .project"
+#: A conversation (session) id as hosts give it: an opaque token, never shown as a name.
+_SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+SESSION_GRAMMAR = "[A-Za-z0-9][A-Za-z0-9._:-]{0,127}"
+_DESIGN = DESIGN_ID
 
 
 class LiveRunError(ValueError):
@@ -107,6 +125,22 @@ def valid_version_id(value: object) -> bool:
     """A version id: ``valid_id`` and not ending in ``.project`` (its record would be another version's Project
     copy, ``versions/<id>.project.json``)."""
     return valid_id(value) and isinstance(value, str) and not value.endswith(_COPY_SUFFIX)
+
+
+def valid_design(value: object) -> bool:
+    """A design id or variant name as a record holds it (``design_scope.DESIGN_ID``)."""
+    return isinstance(value, str) and _DESIGN.fullmatch(value) is not None
+
+
+def valid_session(value: object) -> bool:
+    """A conversation id a run records as its publisher (``SESSION_GRAMMAR``)."""
+    return isinstance(value, str) and _SESSION.fullmatch(value) is not None
+
+
+def _session_of(doc: dict[str, Any] | None, key: str = "session") -> str | None:
+    """The conversation a record names, when it names a valid one (older records name none)."""
+    value = (doc or {}).get(key)
+    return value if valid_session(value) else None
 
 
 def version_id_error(option: str, value: Any) -> LiveRunError | None:
@@ -331,10 +365,23 @@ def read_beat(channel: str | Path, case_id: str, n: int) -> dict[str, Any] | Non
     return doc if isinstance(doc, dict) and _number(doc.get("t")) is not None else None
 
 
-def cases_with_digest(channel: str | Path, digest: str) -> list[str]:
-    """The cases holding a version of this document digest (how a run that names no case finds its edit's case)."""
+def cases_with_digest(channel: str | Path, digest: str, *, design: str | None = None) -> list[str]:
+    """The cases holding a version of this document digest (how a run that names no case finds its edit's case); with
+    ``design``, only the cases that design created (``design`` of their ``case.json``)."""
     return [case_id for case_id in list_case_ids(channel)
-            if any(v["document_sha256"] == digest for v in read_versions(channel, case_id).values())]
+            if (design is None or (read_case(channel, case_id) or {}).get("design") == design)
+            and any(v["document_sha256"] == digest for v in read_versions(channel, case_id).values())]
+
+
+def design_fields(design: str | None, variant: str | None = None) -> dict[str, Any]:
+    """``{"design", "variant"}`` of a record written in design mode (only the members that are set: an unbound run's
+    records stay as earlier kits wrote them)."""
+    out: dict[str, Any] = {}
+    if design:
+        out["design"] = design
+        if variant:
+            out["variant"] = variant
+    return out
 
 
 # ------------------------------------------------------------------------------------------- legacy streams/
@@ -756,7 +803,8 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
              version: str | None = None, parent: str | None = None, parent_project: str | Path | None = None,
              root: bool = False, keep_current: bool = False, title: str | None = None,
              default_title: str | None = None, label: str | None = None, agent: str | None = None,
-             changes: dict[str, Any] | None = None, now: float | None = None) -> Registration:
+             changes: dict[str, Any] | None = None, session: str | None = None,
+             now: float | None = None, design: str | None = None, variant: str | None = None) -> Registration:
     """Register a run of ``project_bytes`` in case ``case_id``: find or create its version, move the current
     pointer (unless ``keep_current``). Idempotent: a retry of the same content registers nothing new.
 
@@ -768,7 +816,15 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
     names the version (it must hold this content when it exists). Refusals (``LiveRunError``: CASE_ID_INVALID,
     VERSION_ID_INVALID, USAGE, PARENT_NOT_FOUND, PARENT_IS_SELF, VERSION_CONFLICT, BASE_NOT_REGISTERED) change
     nothing; a channel that cannot be written or locked raises ``ChannelUnavailable``. ``title`` replaces the case
-    title when it differs; ``default_title`` names a new case when no title is given."""
+    title when it differs; ``default_title`` names a new case when no title is given. ``session`` is the conversation
+    that publishes the run (``valid_session``; None: none known): recorded on a new version and a new case. A new
+    version whose parent is the case's current version (no parent declared, no edit record) when that version was
+    published by another conversation is registered as asked, with a CURRENT_FROM_OTHER_SESSION warning: continuing
+    another conversation's design is legitimate, but it should be meant (a new design takes its own ``--case``).
+    ``design`` / ``variant``: the design (and working copy) the publishing process is bound to, recorded on a new
+    version and a new case (``design_fields``)."""
+    if session is not None and not valid_session(session):
+        raise LiveRunError("SESSION_INVALID", f"--session must match {SESSION_GRAMMAR}", session=str(session)[:80])
     if not valid_id(case_id):
         raise LiveRunError("CASE_ID_INVALID", "--case must match [a-z0-9][a-z0-9._-]{0,63}", case_id=case_id)
     for option, value in (("--version", version), ("--parent", parent)):
@@ -848,6 +904,13 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
         bases: list[_Base] = []
         if existing is None and not declared and not root:
             parent_id, basis, bases = _derived_parent(versions, current, changes, digest, case_id, project_path)
+            earlier = _session_of(versions.get(parent_id or "")) if basis == "current" else None
+            if session is not None and earlier is not None and earlier != session:
+                warnings.append({"code": "CURRENT_FROM_OTHER_SESSION", "message": (
+                    f"the new version's parent is case {case_id!r}'s current version {parent_id!r}, which another "
+                    "conversation published: this run continues that design. A different design takes its own --case; "
+                    "to continue on purpose, declare the parent (--parent)"), "case_id": case_id, "parent": parent_id,
+                    "parent_session": earlier})
         stamp_at, stamp_t = _stamp(now)
         numbers = [record["number"] for record in versions.values()]
         numbers += [int(m.group(1)) for m in map(_NUMBERED.fullmatch, taken) if m]
@@ -904,20 +967,20 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
                 wc.write_json_atomic(folder / "case.json", {
                     "schema": CASE_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": case_id,
                     "title": title or default_title or case_id, "created_at": stamp_at, "created_t": stamp_t,
-                    "created_by": agent})
+                    "created_by": agent, "created_session": session, **design_fields(design, variant)})
             elif title is not None and title != case_doc.get("title"):
                 wc.write_json_atomic(folder / "case.json", {**case_doc, "title": title})
             # 5. new versions, oldest first: each its Project copy first, then the record that makes it exist
             for base, base_id, base_number, base_parent in planned:
                 write_version(base_id, base_number, base.data, {
                     "parent": base_parent, "parent_basis": base.basis, "document_sha256": base.digest,
-                    "project": base.path.as_posix(), "label": None, "agent": agent, "changes": base.changes,
-                    "registered_as": "base"})
+                    "project": base.path.as_posix(), "label": None, "agent": agent, "session": session,
+                    "changes": base.changes, "registered_as": "base", **design_fields(design, variant)})
             if registration.created:
                 write_version(registration.version_id, registration.number, project_bytes, {
                     "parent": parent_id, "parent_basis": basis, "document_sha256": digest,
                     "project": Path(project_path).resolve().as_posix(), "label": label, "agent": agent,
-                    "changes": changes})
+                    "session": session, "changes": changes, **design_fields(design, variant)})
             # 6. the current pointer follows the run unless asked to stay (a base never moves it)
             if not keep_current and (current is None or current.get("version_id") != registration.version_id):
                 _write_current(folder, case_id, registration.version_id, agent, "run", stamp_at, stamp_t)
@@ -1060,18 +1123,19 @@ class AttemptWriter:
 
     def end(self, *, exit_code: int, run_dir: str, execution_outcome: str | None,
             run_manifest: dict[str, Any] | None = None, run_project_sha256: str | None = None,
-            input_binding: str | None = None) -> None:
+            input_binding: str | None = None, finished_t: float | None = None) -> None:
         """Record the attempt's end. ``run_manifest`` is the identity of the run's manifest when this attempt wrote
         one (None when it left the run directory as it was): only that manifest is this attempt's result.
         ``run_project_sha256``: the sha256 of the ``project.json`` that run holds; ``input_binding``: "exact" when it
-        is the Engine's form of the registered bytes, "changed" when not (both None without a new manifest)."""
+        is the Engine's form of the registered bytes, "changed" when not (both None without a new manifest).
+        ``finished_t``: when the run ended (default now; ``adopt`` gives the time its manifest was written)."""
         if self._handle is not None:
             with contextlib.suppress(OSError):
                 self._handle.close()
             self._handle = None
         if self.attempt is None:
             return
-        at, t = _stamp()
+        at, t = _stamp(finished_t)
         doc = {"schema": END_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": self.case_id,
                "version_id": self.version_id, "attempt": self.attempt, "exit_code": exit_code, "finished_at": at,
                "finished_t": t, "run_dir": run_dir, "execution_outcome": execution_outcome,
@@ -1094,13 +1158,23 @@ def _attempt_entry(case_key: str, n: int, doc: dict[str, Any] | None, end: dict[
     started_t = _number(doc.get("started_t"))
     return {"attempt": n, "attempt_key": f"{case_key}/{n}", **status, "superseded": False,
             "version_id": doc.get("version_id") or end_doc.get("version_id"), "agent": doc.get("agent"),
-            "label": doc.get("label"), "started_at": doc.get("started_at"),
+            "session": _session_of(doc), "label": doc.get("label"), "started_at": doc.get("started_at"),
             "started_t": started_t if started_t is not None else _iso_t(doc.get("started_at")),
             "finished_at": end_doc.get("finished_at"),
             "finished_t": finished_t if finished_t is not None else _iso_t(end_doc.get("finished_at")),
             "beat_t": _number((beat or {}).get("t")), "exit_code": end_doc.get("exit_code"),
             "execution_outcome": end_doc.get("execution_outcome"), "run_dir": run_dir,
-            "run_manifest": end_doc.get("run_manifest"), "result": result_state(end, run_dir, doc)}
+            "run_manifest": end_doc.get("run_manifest"), "result": result_state(end, run_dir, doc),
+            **_design_of(doc)}
+
+
+def _design_of(doc: dict[str, Any] | None) -> dict[str, Any]:
+    """The ``design``/``variant`` a record names, when it names a valid design (``design_fields``)."""
+    doc = doc or {}
+    design, variant = doc.get("design"), doc.get("variant")
+    if not valid_design(design):
+        return {}
+    return design_fields(design, variant if valid_design(variant) else None)
 
 
 def _mark_superseded(entries: list[dict[str, Any]]) -> None:
@@ -1162,13 +1236,14 @@ def _case_meta(channel: str | Path, case_key: str) -> dict[str, Any] | None:
                 created_t = (Path(channel) / LEGACY / stream_id).stat().st_mtime
         return {"case_key": case_key, "case_id": stream_id, "legacy": True,
                 "title": stream.get("project_name") or stream.get("label") or stream_id, "created_at": created_at,
-                "created_t": created_t, "created_by": stream.get("agent")}
+                "created_t": created_t, "created_by": stream.get("agent"), "created_session": None}
     doc = read_case(channel, case_key)
     if doc is None:
         return None
     return {"case_key": case_key, "case_id": case_key, "legacy": False, "title": doc.get("title"),
             "created_at": doc.get("created_at"), "created_t": _number(doc.get("created_t")),
-            "created_by": doc.get("created_by")}
+            "created_by": doc.get("created_by"), "created_session": _session_of(doc, "created_session"),
+            **_design_of(doc)}
 
 
 def _agents(entries: list[dict[str, Any]]) -> list[str]:
@@ -1176,6 +1251,15 @@ def _agents(entries: list[dict[str, Any]]) -> list[str]:
     for entry in reversed(entries):
         if isinstance(entry["agent"], str) and entry["agent"] not in found:
             found.append(entry["agent"])
+    return found
+
+
+def _sessions(entries: list[dict[str, Any]]) -> list[str]:
+    """The conversations that published a case's attempts, newest first (as ``_agents``)."""
+    found: list[str] = []
+    for entry in reversed(entries):
+        if entry["session"] is not None and entry["session"] not in found:
+            found.append(entry["session"])
     return found
 
 
@@ -1290,6 +1374,7 @@ def case_list(channel: str | Path, now: float | None = None) -> dict[str, Any]:
                                   if current_id in versions else None),
                       "versions": len(versions), "attempts": len(entries),
                       "running": sum(entry["status"] == "running" for entry in entries), "agents": _agents(entries),
+                      "sessions": _sessions(entries),
                       "latest": None if latest is None else {
                           key: latest[key] for key in ("attempt", "version_id", "status", "started_at",
                                                        "finished_at", "result")}})

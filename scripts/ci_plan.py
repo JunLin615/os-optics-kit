@@ -82,6 +82,8 @@ BROWSER_TESTS = frozenset({
     "tests/test_viewer_browser.py",
     "tests/test_viewer_classic_theme_browser.py",
     "tests/test_live_workspace_browser.py",
+    "tests/test_live_scope_browser.py",
+    "tests/test_live_design_scope_browser.py",
     "tests/test_viewer_inspect_browser.py",
     "tests/test_present.py",
     "tests/test_present_gallery.py",

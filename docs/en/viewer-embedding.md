@@ -180,7 +180,7 @@ window with `postMessage`; every message has `type` and `v: 1`.
 | workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id` |
 | viewer to workbench | `os-optics.auth.proof` | `nonce`, `instance_id`, `proof` |
 | viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any, `layout` and `example` (Live page) (after the proof) |
-| workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context` |
+| workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context`, `session` with optional `lineage` (Live page, `capabilities: ["scope"]`) |
 | workbench to viewer | `os-optics.insets` | `top`, `right`, `bottom`, `left` in CSS pixels |
 | workbench to viewer | `os-optics.theme` | `theme`: `"light"` or `"dark"` |
 | workbench to viewer | `os-optics.locale` | `locale`: `"en"` or `"zh-CN"` |
@@ -271,6 +271,18 @@ in a private temporary directory that it removes at once, and keeps only the sce
 nothing is read from or written to the workspace. The message is accepted under the same rules as every application
 message: after the proof, and from the authenticated parent. A `case` that is not a case name, or an `instance_id` that
 names another instance, is ignored. A name that is not an example shows a notice with the way back.
+
+**Conversation scope.** The Live page also lists `"scope"` in its `capabilities`. After the proof, a workbench names
+the conversation in focus with `os-optics.select` `session` (a string of at most 300 characters) and optional
+`lineage` (at most 8 such strings: the conversations it was rewound from, newest first), whenever the focus changes and
+after a reconnect. The page then shows that conversation's design only: its own cases are those with an attempt that
+recorded one of those ids (`live run --session`, by default the workbench's `DSH_OSO_ROOT_SESSION_ID`); while it has
+none, the stage is empty under "Waiting for this design's first visualization"; other conversations' cases keep their
+tabs, marked, and one the user holds is shown under a "Reference result, not this design" banner (see the viewer
+guide, "In the workbench"). The `selection` message names the state as `scope`: `"off"` (no conversation named: every
+case, as without the capability), `"waiting"`, `"own"` or `"reference"`. A `select` without `session` leaves the scope
+as it is, and a `case` or `attempt` in the same message is judged in the named conversation. A workbench that sees no
+`"scope"` capability is talking to an earlier Live page that shows every design of the workspace, and should say so.
 
 **Layout.** The Live page also lists `"layout"` in its `capabilities`, and its `ready` names the layout in force
 (`layout`). After the proof, a workbench may send `os-optics.layout` with `layout` set to `"workspace"` (the embedded

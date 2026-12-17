@@ -96,7 +96,8 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 - **行为：** 它的输出、运行目录与退出码与 `os-optics project run` 完全相同，收到信号时也与该命令一样停止。通道无法写入时绝不会让运行失败：stderr 上给出一条警告，运行照常继续，只是不再直播。
 - **输入：** `live run` 只读取一次 Project，并把这些字节登记为版本。引擎得到的是同一字节在 Project 所在文件夹中的一份私有副本（对 `NAME.json` 为 `.NAME.live-*.json`），运行结束时删除（被强行终止的 `live run` 留下的副本，由之后在同一文件夹运行的 `live run` 删除）。因此即使文件在此期间被编辑，运行计算的也正是所登记的版本，图案文件也仍从 Project 所在文件夹解析。引擎输出中出现该副本路径的地方，`live run` 改为输出你给出的路径。副本无法写出时（例如文件夹只读），引擎直接读取原文件，stderr 上给出 `LIVE_INPUT_UNPINNED` 警告：此时引擎启动前的编辑要到运行之后才能发现。引擎所计算的 Project（`RUN/project.json`）不是所登记的版本时，`live run` 给出 `LIVE_INPUT_CHANGED` 警告（注明版本与两个摘要），退出码仍是引擎的，该次尝试对其版本没有结果（`other-input`）。
 - **运行目录：** 每个运行目录同一时间只有一个实况运行。若另一个实况运行仍在写某个运行目录，向它发起的 `live run` 会在写出任何内容之前以退出码 4 拒绝（`RUN_DIR_BUSY`）；请另给一个 `--out-dir`。之后再向同一目录运行没有问题：较晚的运行取代较早的运行，后者的结果变为 `replaced`。
-- **设计：** `--case ID` 指明这次运行所做的设计：页面上的一个标签页和一个席位。同一设计的每次修订都使用同一个 `--case`，不论 Project 文件叫什么名字。`--case-title` 是它的显示名称（默认在首次运行时取 Project 的名称）。
+- **设计：** `--case ID` 指明这次运行所做的设计：页面上的一个标签页和一个席位。同一设计的每次修订都使用同一个 `--case`，不论 Project 文件叫什么名字。每个新设计使用自己的 `--case`；只有继续同一设计时才沿用已有的设计。`--case-title` 是它的显示名称（默认在首次运行时取 Project 的名称）。
+- **对话：** `--session ID` 指明发布这次运行的对话。默认依次取环境变量 `OS_OPTICS_KIT_LIVE_SESSION`、OS Optics 工作台的 `DSH_OSO_ROOT_SESSION_ID`（团队助手所服务的对话）、工作台的 `DSH_SESSION_ID`；都没有时，运行不指明对话。它记录在尝试和新版本上（`session`）、新设计上（`created_session`）以及 `live case` 中，工作台据此让每个对话只看到自己的设计（见下文“在工作台中”）。id 为 1 到 128 个由字母、数字、`.`、`_`、`:`、`-` 组成的字符，以字母或数字开头：`--session` 给出其他值会被拒绝（`SESSION_INVALID`，退出码 4）；环境变量中不合规的值会被忽略，并给出 `LIVE_SESSION_IGNORED` 警告。若一次运行的父版本是另一个对话的当前版本（没有 `--parent` 或编辑记录指明它），会给出 `CURRENT_FROM_OTHER_SESSION` 警告并注明那个对话：请指明父版本，或为新设计使用新的 `--case`。
 - **席位：** `--agent NAME` 指明发起运行的是谁，默认取环境变量 `OS_OPTICS_KIT_LIVE_AGENT`，调度程序可为每个工作进程设置一次。
 - **备注：** `--label` 是对本次运行所属版本的简短备注，显示在版本历史中。
 - **名称：** `--agent`、`--case-title` 与 `--label` 取 1 到 48 个可打印字符，其他值会被拒绝；默认名称会截短以适应长度。设计与版本的 id 为 1 到 64 个由 `a-z`、`0-9`、`.`、`_`、`-` 组成的字符，以字母或数字开头。版本 id 不能以 `.project` 结尾（这是版本的 Project 副本所用的文件名），否则会被拒绝（`VERSION_ID_INVALID`）。
@@ -124,10 +125,10 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 登记之后，`live run` 在 stderr 写出一行，Agent 可从中读到它得到的版本与尝试：
 
 ```json
-{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL"}}
+{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL","session":null}}
 ```
 
-`parent_basis` 说明父版本是如何确定的（`root`、`explicit`、`edit-record`、`current` 或 `unknown`）；重试时 `created` 为 false；`registered_bases` 按从旧到新列出为本次运行登记的基础版本；`channel` 是通道文件夹。stdout 仍是引擎的输出。
+`parent_basis` 说明父版本是如何确定的（`root`、`explicit`、`edit-record`、`current` 或 `unknown`）；重试时 `created` 为 false；`registered_bases` 按从旧到新列出为本次运行登记的基础版本；`channel` 是通道文件夹；`session` 是所记录的对话（`null`：没有）。stdout 仍是引擎的输出。
 
 同一设计的连续修订，每次使用新的文件名：
 
@@ -205,6 +206,18 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 - **结果：** 结果显示该运行的指标与点列图，即该运行自己的光瞳光线在像面上的落点；其各级父版本的结果保留在旁边，其他每个设计显示各自最新的结果。
 - **固定全景：** 按 `D` 或点击 **DIRECT**，在导播镜头与固定全景之间切换。固定全景下镜头不会自行移动：结果在平台上原地点亮，并照常飞向结果栏；只有平台或窗口变化时才重新取景。它与锁定运行互不影响；`?camera=wide` 打开页面即为固定全景。该选择在当前浏览器标签页内保留（包括往返审计页面）。
 - **按键：** 按 `A` 在实时页面之内、直播画面之上打开正在播出的尝试的审计页面（即下文介绍的页面，地址 `/audit?stream=CASE/N`，例如 `/audit?stream=doublet/3`），页面带有 **← 返回实时视图** 按钮；点击它或按 `Esc` 即回到原样的直播画面（镜头、锁定的设计或尝试、自动选择和已打开的树都保持不变，页面不会重新加载）；按 `D` 切换固定全景；按 `F` 切换全屏。
+
+### 在工作台中：一个对话的设计
+
+嵌入 OS Optics 工作台时，实时页面显示当前焦点对话的设计。工作台在完成证明后告知该对话（以及它所回退自的对话）；页面随后只把记录了这些对话之一（`--session`）的尝试视为本设计的尝试，绝不依据时间、路径或名称推测：
+
+- **等待中：** 该对话尚未发布任何内容时，平台为空，上面显示 **正在等待本设计的首次可视化**。其他对话的内容不会被播出，查看器自身的 Project 也不会被当作本设计显示，仪表面板的 **指标达成** 显示 `—`。该对话的第一次运行开始时即取代这张卡片。
+- **其他对话：** 它们的设计保留各自的标签页，标为 **来自其他对话**（未指明对话的运行标为 **未关联到对话**），且不计入统计。点击其中一个，会在持续显示的 **参考结果，并非本设计** 横幅下显示它；**← 返回本设计** 即可返回。
+- **继续一个设计：** 一个对话在另一个对话的设计中发布运行后，该设计即成为它自己的设计：自动选择与结果显示它的尝试，早先对话的版本仍留在版本树中，标为 **早先的对话**（早先的对话回来时，仍看到它自己的尝试，较新的版本标为 **之后的对话**）。
+- **已归档的设计** 对发布它的对话会重新获得标签页，因此一天后恢复的对话仍能找到自己的结果。
+- **切换** 到另一个对话时，显示该对话原来的设计。锁定与固定不会从一个对话带到另一个对话。
+
+独立打开（在浏览器中 `view --live`）以及在不告知对话的工作台中，页面按上文所述显示通道中的所有设计。
 
 `OS_OPTICS_KIT_LIVE_LOST_S`（秒，至少 5）缩短 `view --live` 判定无声运行失联的时间；它仅供测试使用。
 

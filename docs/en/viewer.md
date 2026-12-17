@@ -148,8 +148,19 @@ outside the run directory:
   `--out-dir`. Running into the same directory again later is fine: the later run replaces the earlier one, whose
   result becomes `replaced`.
 - **Design case:** `--case ID` names the design the run works on: one tab and one seat on the page. Keep the same
-  `--case` for every revision of a design, whatever the Project file is called. `--case-title` is its display name
-  (the default is the Project's name, on the first run).
+  `--case` for every revision of a design, whatever the Project file is called. Give each new design its own
+  `--case`; reuse a case only to continue that design. `--case-title` is its display name (the default is the
+  Project's name, on the first run).
+- **Conversation:** `--session ID` names the conversation that publishes the run. The default is the
+  `OS_OPTICS_KIT_LIVE_SESSION` environment variable, else the OS Optics workbench's `DSH_OSO_ROOT_SESSION_ID` (the
+  conversation a team helper works for), else its `DSH_SESSION_ID`; with none of them, the run names no conversation.
+  It is recorded on the attempt and on a new version (`session`), on a new case (`created_session`), and in `live
+  case`, and the workbench uses it to show each conversation its own design (see "In the workbench" below). An id is 1
+  to 128 characters of letters, digits, `.`, `_`, `:` and `-`, starting with a letter or digit: `--session` with
+  another value is refused (`SESSION_INVALID`, exit status 4); an environment value that is not one is ignored with
+  the warning `LIVE_SESSION_IGNORED`. A run whose parent is the case's current version from another conversation
+  (no `--parent` or edit record named it) warns `CURRENT_FROM_OTHER_SESSION` with that conversation: name the parent,
+  or use a new `--case` for a new design.
 - **Seat:** `--agent NAME` names who started the run. The default is the `OS_OPTICS_KIT_LIVE_AGENT` environment
   variable, which an orchestrator can set once per worker.
 - **Note:** `--label` is a short note on this run's version, shown in the version history.
@@ -204,12 +215,12 @@ run with `live run`:
 After registration, `live run` writes one line to stderr, so an agent can read which version and attempt it got:
 
 ```json
-{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL"}}
+{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL","session":null}}
 ```
 
 `parent_basis` says how the parent was found (`root`, `explicit`, `edit-record`, `current` or `unknown`); `created`
 is false for a retry; `registered_bases` lists the base versions registered for this run, oldest first; `channel` is
-the channel folder. Stdout stays the Engine's.
+the channel folder; `session` is the conversation recorded (`null`: none). Stdout stays the Engine's.
 
 Serial revisions with new file names, one design case:
 
@@ -333,6 +344,29 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   example `/audit?stream=doublet/3`) inside the Live page, over the broadcast, with a **← Back to Live** control;
   that control or `Esc` returns to the broadcast exactly as it was (the camera, the case or attempt held, AUTO and
   any open tree stay; the page never reloads). `D` toggles the fixed wide camera. `F` toggles full screen.
+
+### In the workbench: one conversation's design
+
+Embedded in the OS Optics workbench, the Live page shows the design of the conversation in focus. The workbench names
+that conversation (and the ones it was rewound from) after its proof; the page then takes as this design's only the
+attempts that recorded one of those conversations (`--session`), never a guess from times, paths or names:
+
+- **Waiting:** while the conversation has published nothing, the stage is empty under **Waiting for this design's
+  first visualization**. Nothing of another conversation is put on air, the Viewer's own Project is not shown as this
+  design, and the deck's **targets met** reads `—`. The conversation's first run replaces the card as it starts.
+- **Other conversations:** their cases keep their tabs, marked **From another conversation** (or **Not linked to a
+  conversation** for runs that named none), and are not counted. Clicking one shows it under a persistent
+  **Reference result, not this design** banner; **← Back to this design** returns.
+- **Continuing a design:** a conversation that publishes in another conversation's case makes it its own: AUTO and the
+  results show its attempts, and the earlier conversation's versions stay in the version tree marked **earlier
+  conversation** (the earlier conversation, when it returns, still sees its own attempts, and the newer ones marked
+  **later conversation**).
+- **Archived cases** of the conversation get their tab back, so a conversation resumed a day later finds its result.
+- **Returning** to another conversation shows its design as it was. Holds and pins are not carried from one
+  conversation to another.
+
+Standalone (`view --live` in a browser), and in a workbench that names no conversation, the page shows every case of
+the channel as described above.
 
 `OS_OPTICS_KIT_LIVE_LOST_S` (seconds, at least 5) shortens the time after which `view --live` calls a silent run
 lost; it exists for tests.

@@ -15,8 +15,9 @@ from typing import Any, Iterable
 
 from .. import _frontmatter as fm
 from .. import design_mode
+from .. import design_scope
 from .. import workflow_common as wc
-from .store import TeamStore
+from .store import ACTOR_ENV, _ACTOR_MAX as ACTOR_MAX, TeamStore, actor as host_actor
 
 # ------------------------------------------------------------------------------------------------- vocabulary
 
@@ -33,6 +34,19 @@ EVIDENCE_STRENGTHS = ("anecdotal", "observed", "paired", "controlled")
 ROUTE_STATUSES = ("active", "paused", "stopped")
 REVIEW_KINDS = ("optical", "mission")
 REVIEW_ROLE = {"optical": "optical-staff", "mission": "mission-staff"}
+#: Review protocol of reviews this kit starts: 2 = the stage-two read is journaled (``review-history``) and the final
+#: judgement needs it. Reviews without it (started by older kits) keep the old rules.
+REVIEW_SEQUENCE = 2
+#: What can keep a review from counting as independent; ``status`` reports them as facts, no review is refused for them.
+#: The first eight show it is not independent; the last two that the record lacks the evidence to say (``null``).
+REVIEW_PROBLEMS = ("self-review", "inherited-context", "reviewer-changed", "history-not-read", "not-staff-reviewer",
+                   "other-conversation", "context-not-fresh", "reviewer-not-fresh", "unattested",
+                   "attestation-incomplete")
+#: The preset an independent reviewer runs under (the agent host attests it as ``actor.preset``).
+REVIEWER_PRESET = "os-optics-staff"
+#: Ledger kinds that define what the design must achieve: one added (or one superseded) after a review started makes
+#: that review stale for the current mandate, however few design commits followed.
+MANDATE_KINDS = ("requirement", "user-change", "constraint", "criterion")
 ROLES = ("lead", "optical-staff", "mission-staff", "tactical-commander", "secretary")
 MAX_TEXT = 4000
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
@@ -92,14 +106,17 @@ _NEEDS: dict[tuple[str, str | None], tuple[str, ...]] = {
     ("task", "handoff"): ("name", "note"), ("task", "instance"): ("name", "label", "phase"),
     ("task", "close"): ("name",),
     ("review", "start"): ("id", "kind", "dir"), ("review", "submit"): ("id", "stage", "file"),
+    ("review-history", None): ("id",),
 }
 
 
 def _check_fields(event: dict) -> None:
     kind = event.get("type")
-    if kind not in ("ledger", "route", "task", "review"):
+    # an event type this kit does not know is skipped (a newer kit's addition); new facts get new types, never new
+    # actions of a known type, so an older kit reading a newer journal skips them instead of refusing it
+    if kind not in ("ledger", "route", "task", "review", "review-history"):
         return
-    key = (kind, None if kind == "ledger" else event.get("action"))
+    key = (kind, None if kind in ("ledger", "review-history") else event.get("action"))
     if key not in _NEEDS:
         raise ValueError(f"unknown {kind} action {event.get('action')!r}")
     for field in _NEEDS[key]:
@@ -167,17 +184,49 @@ def _fold(events: list[dict], where: list[int]) -> dict:
                 state["reviews"][rid] = {"id": rid, "kind": event["kind"], "focus": event.get("focus"),
                                          "dir": event["dir"], "tree_seq": event.get("tree_seq", 0),
                                          "started_seq": event["seq"], "started_t": event["t"], "initial": None,
-                                         "final": None}
+                                         "final": None, "sequence": event.get("sequence"),
+                                         "basis": event["basis"] if isinstance(event.get("basis"), dict) else None,
+                                         "started_by": _actor(event), "history": []}
             review = state["reviews"].get(rid)
             if review is not None and event["action"] == "submit":
-                review[event["stage"]] = {"seq": event["seq"], "file": event["file"]}
+                review[event["stage"]] = {"seq": event["seq"], "file": event["file"], "actor": _actor(event)}
+        elif kind == "review-history":
+            review = state["reviews"].get(event["id"])
+            if review is not None:
+                review["history"].append({"seq": event["seq"], "actor": _actor(event)})
     return state
+
+
+def _actor(event: dict) -> dict | None:
+    """The host-attested writer of ``event`` (``store.actor``), or None when unattested."""
+    actor = event.get("actor")
+    if isinstance(actor, dict) and isinstance(actor.get("session"), str) and actor["session"]:
+        return {k: v for k, v in actor.items() if isinstance(v, str)}
+    return None
 
 
 def _current(state: dict, kinds: Iterable[str]) -> list[dict]:
     kinds = tuple(kinds)
     return [state["ledger"][i] for i in state["order"]
             if state["ledger"][i]["kind"] in kinds and state["ledger"][i]["superseded_by"] is None]
+
+
+def _refuse_foreign(store: TeamStore, state: dict) -> None:
+    """Standalone (no design binding): a brief built from a requirement another conversation recorded would hand
+    this conversation that conversation's request and ledger. When the requirement's writer attested a conversation
+    (``actor.root``) and the calling process attests a different one, refuse (``REQUIREMENT_FOREIGN``); the same
+    conversation, or a record or caller without one, is unchanged. A bound design is its own store: no guard."""
+    requirement = state["requirement"]
+    if store.design is not None or requirement is None:
+        return
+    owner = _conversation(_actor(requirement))
+    here = (os.environ.get(ACTOR_ENV["root"]) or "").strip()[:ACTOR_MAX]  # as recorded (``store.actor``)
+    if owner and here and owner != here:
+        raise wc.WorkflowError(
+            "REQUIREMENT_FOREIGN", f"the requirement {requirement['id']} of the team record in "
+            f"{store.workspace.as_posix()} was recorded by another conversation: its brief would carry that "
+            "conversation's request and records. Work in a folder of your own (--workspace DIR), or let the host bind "
+            "this conversation to a design", id=requirement["id"], workspace=store.workspace.as_posix())
 
 
 def _store(workspace, *, require: bool = True) -> TeamStore:
@@ -204,13 +253,13 @@ def _read_text(text: str | None, file: str | Path | None, what: str, *, limit: i
 
 # ------------------------------------------------------------------------------------------------- tree (read-only)
 
-def _tree(workspace: Path) -> dict:
-    """``{branches: {name: {node_id, message, metrics}}, commits, seq}`` of the workspace's design tree, read through
-    its store without verification; empty when there is no tree."""
+def _tree(team: TeamStore) -> dict:
+    """``{branches: {name: {node_id, message, metrics}}, commits, seq}`` of the team's design tree (the bound design's
+    own tree, else the workspace's), read through its store without verification; empty when there is no tree."""
     out: dict = {"branches": {}, "commits": 0, "seq": 0}
     try:
         from ..tree import store as tree_store
-        store = tree_store.TreeStore(workspace)
+        store = tree_store.TreeStore(team.workspace, design=team.design)
         if not store.version_path.is_file():
             return out
         events = store.read_events(0)
@@ -219,6 +268,14 @@ def _tree(workspace: Path) -> dict:
     out["seq"] = max((e.get("seq", 0) for e in events), default=0)
     out["commit_seqs"] = [e["seq"] for e in events if e.get("type") == "commit"]
     out["commits"] = len(out["commit_seqs"])
+    #: ``(seq, branch)`` of every change of a branch's version: each commit, and each move of a branch to another node
+    #: (``node ref``: a roll-back or a fast-forward is another version under review too); and HEAD's branch (the
+    #: baseline a review basis without a branch names)
+    out["commit_branches"] = [(e["seq"], e.get("branch")) for e in events if e.get("type") in ("commit", "ref")]
+    try:
+        out["head_branch"] = store.head()[0]
+    except (wc.WorkflowError, OSError, ValueError):
+        out["head_branch"] = None
     for branch, node_id in store.branches().items():
         info: dict = {"node_id": node_id}
         try:
@@ -231,6 +288,41 @@ def _tree(workspace: Path) -> dict:
             info["unreadable"] = True
         out["branches"][branch] = info
     return out
+
+
+def _basis(team: TeamStore) -> dict:
+    """What a review starts from (``basis``): the working copy's branch (the bound variant; null: the baseline, which
+    is the tree HEAD's branch, also for an unbound workspace), that branch's head node when the review starts (null:
+    no tree, or the branch has no commit yet) and that node's Project hash (osc1; null when unknown). Read through
+    the tree store without verification, like ``_tree``."""
+    binding = design_scope.current()
+    branch = binding.variant if binding is not None else None
+    node = project_hash = None
+    try:
+        from ..tree import store as tree_store
+        store = tree_store.TreeStore(team.workspace, design=team.design)
+        if store.version_path.is_file():
+            node = store.read_ref(branch) if branch else store.head()[1]
+            if node is not None:
+                value = store.read_node(node)["identity"]["project"]["hash"]
+                project_hash = value if isinstance(value, str) else None
+    except (wc.WorkflowError, OSError, ValueError, KeyError, TypeError):
+        pass
+    return {"branch": branch, "node": node, "project_hash": project_hash}
+
+
+def _basis_branch(review: dict, tree: dict) -> Any:
+    """The branch whose commits count against ``review`` (``ANY_BRANCH``: every commit, a review recorded before review
+    bases, or a baseline basis while the tree's HEAD is detached)."""
+    basis = review.get("basis")
+    if not isinstance(basis, dict):
+        return ANY_BRANCH
+    branch = basis.get("branch") or tree.get("head_branch")
+    return branch if isinstance(branch, str) else ANY_BRANCH
+
+
+#: ``_basis_branch``: no branch scope (count every commit of the tree)
+ANY_BRANCH = object()
 
 
 # ------------------------------------------------------------------------------------------------- init and ledger
@@ -357,7 +449,7 @@ def route_open(name: str, *, intent: str, branch: str | None = None, by: str | N
                                    "its status with 'team route set'", route=name)
         record = store.append({"type": "route", "action": "open", "name": name, "branch": branch,
                                "intent": _text(intent, "intent", limit=1000),
-                               "tree_seq": _tree(store.workspace)["seq"],
+                               "tree_seq": _tree(store)["seq"],
                                **({"by": _text(by, "author", limit=80)} if by else {})})
     return {"status": "COMPLETED", "route": name, "branch": branch, "seq": record["seq"]}
 
@@ -615,6 +707,18 @@ INSPECT_MISSION = ("Raw material you may read yourself: the Project files and ru
                    "stage two.")
 NO_TEAM_FILES = ("\n\nForm your own judgement first: do not read `.os-optics/team/` beyond this brief until it is "
                  "written down.")
+
+
+def _no_team_files(store: TeamStore) -> str:
+    """``NO_TEAM_FILES`` for ``store``: a bound design's reviewer is pointed at its design's folder, and told that the
+    workspace-wide record and the other designs are other work."""
+    if store.design is None:
+        return NO_TEAM_FILES
+    return (NO_TEAM_FILES.replace("`.os-optics/team/`", f"`{store.rel(store.root)}/`") +
+            " The workspace's `.os-optics/team/` and the other folders in `.os-optics/designs/` hold other designs' "
+            "records: they are not this design's, do not read them.")
+
+
 INSPECT = ("Raw material you may read yourself: `os-optics-kit node log --all`, `os-optics-kit node show NODE` (a node's "
            "Project, edit and metrics), the Project files and run folders in the workspace, and the optical-design "
            "skill pages (`os-optics-kit skills show optical-design`).")
@@ -623,7 +727,7 @@ INSPECT = ("Raw material you may read yourself: `os-optics-kit node log --all`, 
 def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus: str | None,
            stage: str | None) -> tuple[str, dict]:
     _, card = role_card(role)
-    tree = _tree(store.workspace)
+    tree = _tree(store)
     parts = [card.rstrip(), _mission_inputs(store, state).rstrip()]
     withheld: dict = {}
     if focus and not (role == "mission-staff" and stage == "initial"):
@@ -632,7 +736,7 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
         withheld = WITHHELD["mission-initial"]
         parts.append("## Design state (raw)\n\nBranch heads, without the team's metrics, rankings or commit "
                      "messages:\n\n" + _bullets(_branch_lines(tree, metrics=False, messages=False)) + "\n\n" +
-                     INSPECT_MISSION + NO_TEAM_FILES)
+                     INSPECT_MISSION + _no_team_files(store))
     elif role == "optical-staff" and stage == "initial":
         withheld = WITHHELD["optical-initial"]
         parts.append("## Design state\n\nRoutes (status and intent only; intents and commit messages are the team's "
@@ -640,7 +744,7 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
                      _bullets(_route_lines(state, notes=False)) + "\n\nBranch heads with their metrics:\n\n" +
                      _bullets(_branch_lines(tree, metrics=True)) + "\n\nFacts on record:\n\n" +
                      _bullets([_entry_line(e) for e in _current(state, ("fact",))]) + "\n\n" + INSPECT +
-                     NO_TEAM_FILES)
+                     _no_team_files(store))
     elif role == "tactical-commander" or (task is not None and role != "lead"):
         if task is None:
             raise wc.WorkflowError("ARGUMENTS_INVALID", "a tactical-commander brief needs --task NAME "
@@ -700,6 +804,7 @@ def brief(role: str, *, task: str | None = None, focus: str | None = None, out: 
     store = _store(workspace)
     with store.locked():
         state = fold(store.events())
+        _refuse_foreign(store, state)
         # optical staff outside a review get the same independent first-stage view, with --focus as their question
         text, withheld = _build(store, state, role, task=task, focus=focus,
                                 stage="initial" if role == "optical-staff" else None)
@@ -732,6 +837,25 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
     store = _store(workspace)
     with store.locked():
         state = fold(store.events())
+        _refuse_foreign(store, state)
+        # a retry (the caller crashed, or a restarted lead runs its plan again) gets the review it already opened, as
+        # long as nobody has submitted to it: one review per question, never a duplicate. Only within one
+        # conversation: a review another conversation opened is that conversation's, and its delivery record does
+        # not count it for this one, so the same question from here opens a review of its own
+        # A review of another working copy or project version (``basis``) is another question: never reused.
+        here = _conversation(host_actor())
+        basis = _basis(store)
+        for review in state["reviews"].values():
+            if (review["kind"] == kind and review.get("focus") == focus and review["initial"] is None
+                    and review["final"] is None and _conversation(review.get("started_by")) == here
+                    and review.get("basis") == basis):
+                path = store.workspace / review["dir"] / "brief-initial.md"
+                if path.is_file():
+                    text = path.read_text(encoding="utf-8")
+                    withheld = WITHHELD["mission-initial" if kind == "mission" else "optical-initial"]
+                    out = _brief_result(store, path, text, withheld, REVIEW_ROLE[kind])
+                    out.update(id=review["id"], kind=kind, seq=review["started_seq"], reused=True, basis=basis)
+                    return out
         rid = _next_id(state, "R")
         folder = store.root / "reviews" / rid
         text, withheld = _build(store, state, REVIEW_ROLE[kind], task=None, focus=focus, stage="initial")
@@ -740,13 +864,14 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
                      "your first judgement starts from the mission inputs alone.\n")
         text += ("\n## Submitting\n\nWrite your first independent judgement to a file and run `os-optics-kit team "
                  f"review submit {rid} --stage initial FILE`. Then run `os-optics-kit team review history {rid}` for "
-                 f"the team's records, compare, and submit `--stage final FILE`.\n")
+                 "the team's records (the final judgement is refused until you have read them), compare, and submit "
+                 "`--stage final FILE`. Do all three yourself: the record shows who submitted each stage.\n")
         wc.write_text_atomic(folder / "brief-initial.md", text)
         record = store.append({"type": "review", "action": "start", "id": rid, "kind": kind, "dir": store.rel(folder),
-                               "tree_seq": _tree(store.workspace)["seq"],
+                               "tree_seq": _tree(store)["seq"], "sequence": REVIEW_SEQUENCE, "basis": basis,
                                **({"focus": _text(focus, "focus", limit=2000)} if focus else {})})
     out = _brief_result(store, folder / "brief-initial.md", text, withheld, REVIEW_ROLE[kind])
-    out.update(id=rid, kind=kind, seq=record["seq"])
+    out.update(id=rid, kind=kind, seq=record["seq"], reused=False, basis=basis)
     return out
 
 
@@ -762,11 +887,18 @@ def review_submit(rid: str, file: str | Path, *, stage: str, workspace=None) -> 
     body = _read_text(None, file, f"{stage} judgement", limit=60_000)
     store = _store(workspace)
     with store.locked():
-        review = _review(fold(store.events()), rid)
+        state = fold(store.events())
+        _refuse_foreign(store, state)  # a review id is no way into another conversation's record
+        review = _review(state, rid)
         if review[stage] is not None:
             raise wc.WorkflowError("REVIEW_STAGE_SUBMITTED", f"{rid} already has its {stage} judgement", id=rid)
         if stage == "final" and review["initial"] is None:
             raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement first", id=rid)
+        if stage == "final" and (review.get("sequence") or 0) >= 2 and not _history_read(review, _actor(
+                {"actor": host_actor()})):
+            raise wc.WorkflowError("HISTORY_NOT_READ", f"read the team's records first: run 'os-optics-kit team review "
+                                   f"history {rid}', compare them with your initial judgement, then submit the final "
+                                   "one", id=rid)
         target = store.workspace / review["dir"] / f"{stage}.md"
         wc.write_text_atomic(target, body + "\n")
         record = store.append({"type": "review", "action": "submit", "id": rid, "stage": stage,
@@ -777,31 +909,44 @@ def review_submit(rid: str, file: str | Path, *, stage: str, workspace=None) -> 
 def review_history(rid: str, *, workspace=None) -> dict:
     """The stage-two material of a review: every record the first stage withheld (refused before stage one)."""
     store = _store(workspace)
-    state = fold(store.events())
-    review = _review(state, rid)
-    if review["initial"] is None:
-        raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement before reading the "
-                               "team's records, so the first judgement stays independent", id=rid)
-    text, _ = _build(store, state, "lead", task=None, focus=None, stage="history")
-    text = text.replace(role_card("lead")[1].rstrip(), "# Stage two: the team's records", 1)
-    if review.get("focus"):
-        text += "\n## The lead's focus for this review\n\n" + review["focus"] + "\n"
-    path = store.workspace / review["dir"] / "brief-history.md"
-    wc.write_text_atomic(path, text)
+    with store.locked():
+        state = fold(store.events())
+        _refuse_foreign(store, state)  # the stage-two material is the whole requirement and ledger
+        review = _review(state, rid)
+        if review["initial"] is None:
+            raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement before reading the "
+                                   "team's records, so the first judgement stays independent", id=rid)
+        text, _ = _build(store, state, "lead", task=None, focus=None, stage="history")
+        text = text.replace(role_card("lead")[1].rstrip(), "# Stage two: the team's records", 1)
+        if review.get("focus"):
+            text += "\n## The lead's focus for this review\n\n" + review["focus"] + "\n"
+        path = store.workspace / review["dir"] / "brief-history.md"
+        wc.write_text_atomic(path, text)
+        # the record shows that stage two followed the read (once per reader; a re-read adds nothing)
+        reader = _actor({"actor": host_actor()})
+        if not any(read["actor"] == reader for read in review["history"]):
+            store.append({"type": "review-history", "id": rid})
     return {"status": "COMPLETED", "id": rid, "path": store.rel(path), "tokens": fm.token_estimate(text)}
 
 
 # ------------------------------------------------------------------------------------------------- status
 
 def status(*, workspace=None) -> dict:
-    """Observations for the lead: what changed since the last reviews, the route set, open tasks. No thresholds."""
-    store = _store(workspace)
-    state = fold(store.events())
-    tree = _tree(store.workspace)
-    commits = tree.get("commit_seqs", [])
+    """Observations for the lead: what changed since the last reviews, the route set, open tasks. No thresholds.
 
-    def since(seq: int) -> int:
-        return sum(1 for s in commits if s > seq)
+    ``design``: the design the process is bound to (its own store and tree), else null; ``unscoped.exists``: the
+    workspace holds a workspace-wide journal (earlier kits' record; history, never this design's)."""
+    store = _store(workspace)
+    events = store.events()
+    state = fold(events)
+    tree = _tree(store)
+    commits = tree.get("commit_seqs", [])
+    commit_branches = tree.get("commit_branches", [])
+
+    def since(seq: int, branch: Any = ANY_BRANCH) -> int:
+        if branch is ANY_BRANCH:
+            return sum(1 for s in commits if s > seq)
+        return sum(1 for s, b in commit_branches if s > seq and b == branch)
 
     last = {kind: None for kind in REVIEW_KINDS}
     for review in state["reviews"].values():
@@ -809,6 +954,7 @@ def status(*, workspace=None) -> dict:
     routes = {s: sorted(r["name"] for r in state["routes"].values() if r["status"] == s) for s in ROUTE_STATUSES}
     newest_route = max(state["routes"].values(), key=lambda r: r["opened_seq"], default=None)
     branch_routes = {r["branch"] for r in state["routes"].values()}
+    written = _written_by(events)
     observations = {
         "requirement_recorded": state["requirement"] is not None,
         "design_commits": len(commits),
@@ -822,14 +968,148 @@ def status(*, workspace=None) -> dict:
                                                                           "constraint", "criterion")},
         "open_tasks": sorted(t["name"] for t in state["tasks"].values() if t["status"] == "open"),
         "ledger": {k: len(_current(state, (k,))) for k in KINDS if _current(state, (k,))},
+        "reviews": [_review_facts(review, since(review["tree_seq"], _basis_branch(review, tree)), written=written,
+                                  mandate_changes=_mandate_changes(state, review["started_seq"]))
+                    for review in state["reviews"].values()],
     }
     notes = []
     if routes["stopped"]:
         notes.append("stopped routes record decisions to stop investing, not proofs of infeasibility")
     mode = design_mode.resolve()
     notes += mode["warnings"]
-    return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "design_mode": mode["mode"],
+    return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "design": store.design,
+            "unscoped": {"exists": store.unscoped_exists()}, "design_mode": mode["mode"],
             "observations": observations, "notes": notes}
+
+
+def _mandate_changes(state: dict, after_seq: int) -> list[str]:
+    """Ids of the ledger entries after ``after_seq`` that change what the design must achieve (``MANDATE_KINDS``):
+    a new requirement, user change, constraint or criterion, or any entry that supersedes one."""
+    out = []
+    for eid in state["order"]:
+        entry = state["ledger"][eid]
+        if entry["seq"] <= after_seq:
+            continue
+        old = state["ledger"].get(entry.get("supersedes") or "")
+        if entry["kind"] in MANDATE_KINDS or (old is not None and old["kind"] in MANDATE_KINDS):
+            out.append(eid)
+    return out
+
+
+def _written_by(events: list[dict]) -> dict[str, list[dict]]:
+    """Every journal event by attested session, in ``seq`` order (unattested events belong to nobody)."""
+    out: dict[str, list[dict]] = {}
+    for event in events:
+        who = _actor(event)
+        if who is not None:
+            out.setdefault(who["session"], []).append(event)
+    return out
+
+
+def _same(a: dict | None, b: dict | None) -> bool:
+    return a is not None and b is not None and a["session"] == b["session"]
+
+
+def _history_read(review: dict, reader: dict | None) -> bool:
+    """Whether ``reader`` (the stage-two writer; None when unattested) read the team's records for ``review``: its own
+    read when the host attests who it is, else any read."""
+    reads = review["history"]
+    return any(_same(r["actor"], reader) for r in reads) if reader is not None else bool(reads)
+
+
+def _is_starter(actor: dict | None, starter: dict | None) -> bool:
+    return actor is not None and starter is not None and actor["session"] in (starter["session"], starter.get("root"))
+
+
+def _who(actor: dict | None) -> dict | None:
+    """The attested facts of an actor that status reports; ``root`` (its conversation) only when the host attested
+    it, so a reader can tell which conversation opened a review and never has to guess it from the session."""
+    return None if actor is None else {k: actor[k] for k in ("session", "root", "preset", "context", "name",
+                                                             "design", "variant") if k in actor}
+
+
+def _conversation(actor: dict | None) -> str | None:
+    """The attested conversation (root) of an actor; None when unattested or attested without one."""
+    return None if actor is None else actor.get("root")
+
+
+def _of_review(event: dict, rid: str) -> bool:
+    """Whether a journal event is one of review ``rid``'s own steps (a judgement or a stage-two read)."""
+    return event.get("id") == rid and (event.get("type") == "review-history" or
+                                       (event.get("type") == "review" and event.get("action") == "submit"))
+
+
+def _reviewer_problems(writer: dict, starter: dict | None, rid: str, until_seq: int,
+                       written: dict[str, list[dict]]) -> list[str]:
+    """What keeps one attested stage writer of review ``rid`` from being an independent reviewer: a staff agent the
+    host started fresh in the opener's conversation, whose journal, up to the review's last step, is this review alone
+    (it read no other review's records, did no task work, wrote no ledger entry before or during it)."""
+    found = []
+    if not all(writer.get(k) for k in ("preset", "context", "root")):
+        found.append("attestation-incomplete")
+    if writer.get("preset") and writer["preset"] != REVIEWER_PRESET:
+        found.append("not-staff-reviewer")
+    if writer.get("context") == "fork":
+        found.append("inherited-context")
+    elif writer.get("context") and writer["context"] != "fresh":
+        found.append("context-not-fresh")
+    if starter is not None and writer.get("root") and writer["root"] != (starter.get("root") or starter["session"]):
+        found.append("other-conversation")
+    own = [e for e in written.get(writer["session"], ()) if e["seq"] <= until_seq]
+    if any(not _of_review(e, rid) for e in own):
+        found.append("reviewer-not-fresh")
+    return found
+
+
+def _review_facts(review: dict, commits_since_start: int, *, written: dict[str, list[dict]] | None = None,
+                  mandate_changes: list[str] | None = None) -> dict:
+    """Who did each stage of a review, in which order, and what keeps it from counting as independent (facts only:
+    a review with problems was still accepted; the reader decides what it is worth).
+
+    ``independent`` is true only when every step after the start was written by one attested staff agent that the
+    host started fresh in the opener's conversation, that is not the opener, read the history itself before its
+    final judgement, and whose journal up to its last step holds nothing but this review (``_reviewer_problems``).
+    It is null when the record lacks the evidence (no judgement yet, an unattested writer, a writer attested without
+    its preset, context or conversation) and false when the record shows a problem."""
+    starter = review.get("started_by")
+    stages = [s for s in (review["initial"], review["final"]) if s is not None]
+    sessions = {s["actor"]["session"] for s in stages if s["actor"] is not None}
+    unattested_stage = any(s["actor"] is None for s in stages)
+    # only the reviewer's own reads belong to the review: the lead, a later lead or another helper reading a
+    # review's stage-two records afterwards does not change who reviewed it
+    reads = [r for r in review["history"] if not _is_starter(r["actor"], starter) and
+             (r["actor"]["session"] in sessions if r["actor"] is not None else unattested_stage)]
+    events = [("initial", review["initial"]), *(("history", r) for r in reads), ("final", review["final"])]
+    events = sorted((e for e in events if e[1] is not None), key=lambda e: e[1]["seq"])
+    order = ["start", *dict.fromkeys(name for name, _ in events)]
+    writers = [e["actor"] for _, e in events]
+    problems = []
+    if any(_is_starter(w, starter) for w in writers):
+        problems.append("self-review")
+    if len({w["session"] for w in writers if w is not None}) > 1:
+        problems.append("reviewer-changed")
+    final = review["final"]
+    if final is not None and not _history_read({"history": [r for r in reads if r["seq"] < final["seq"]]},
+                                               final["actor"]):
+        problems.append("history-not-read")
+    until = max((e["seq"] for _, e in events), default=0)
+    for session in dict.fromkeys(w["session"] for w in writers if w is not None):
+        writer = next(w for w in writers if w is not None and w["session"] == session)
+        problems += [p for p in _reviewer_problems(writer, starter, review["id"], until, written or {})
+                     if p not in problems]
+    if starter is None or any(w is None for w in writers):
+        problems.append("unattested")
+    problems = [p for p in REVIEW_PROBLEMS if p in problems]
+    decisive = [p for p in problems if p not in ("unattested", "attestation-incomplete")]
+    independent = (False if decisive else None if problems or review["initial"] is None else True)
+    reviewer = (review["final"] or review["initial"] or {}).get("actor")
+    mandate_changes = list(mandate_changes or [])
+    return {"id": review["id"], "kind": review["kind"],
+            "stage": "final" if review["final"] else "initial" if review["initial"] else "pending",
+            "started_by": _who(starter), "reviewer": _who(reviewer), "sequence": ">".join(order),
+            "independent": independent, "problems": problems, "basis": review.get("basis"),
+            "commits_since_start": commits_since_start,
+            "mandate_changes_since_start": len(mandate_changes), "mandate_changes": mandate_changes}
 
 
 # ------------------------------------------------------------------------------------------------- private skills

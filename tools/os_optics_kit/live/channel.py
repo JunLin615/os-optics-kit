@@ -60,6 +60,14 @@ def default_stream_id(project_path: str | Path) -> str:
     return f"{name}-{hashlib.sha1(str(resolved).encode('utf-8')).hexdigest()[:6]}"
 
 
+def design_stream_id(project_path: str | Path, design: str) -> str:
+    """``default_stream_id`` of a run bound to ``design``: the sanitized Project name + ``-`` + 8 hex of the design and
+    the resolved path, so two designs running one Project file keep apart cases (and never join an unbound run's)."""
+    resolved = Path(project_path).resolve()
+    name = re.sub(r"[^a-z0-9._-]+", "-", _project_name(resolved).lower()).strip("-._")[:55] or "project"
+    return f"{name}-{hashlib.sha1(f'{design}/{resolved}'.encode('utf-8')).hexdigest()[:8]}"
+
+
 def channels_root() -> Path:
     """The user's own folder of the channels of Projects outside a workspace: never a shared temporary folder another
     user could plant files in.
@@ -83,10 +91,24 @@ FOLDER_MARK = "folder.json"
 FOLDER_SCHEMA = "os-optics-kit.live.folder-channel"
 
 
-def default_channel(project_path: str | Path) -> Path:
-    """The channel a Project's runs use without ``--channel``: ``$OS_OPTICS_KIT_LIVE_CHANNEL`` when it is set, else
-    the channel of the Project's workspace (``project_channel``)."""
-    return env_channel() or project_channel(project_path)
+def default_channel(project_path: str | Path, environ: Any = None) -> Path:
+    """The channel a Project's runs use without ``--channel``: ``$OS_OPTICS_KIT_LIVE_CHANNEL`` when it is set, else in
+    design mode the bound workspace's (``design_channel``), else the channel of the Project's workspace
+    (``project_channel``)."""
+    return env_channel() or design_channel(environ) or project_channel(project_path)
+
+
+def design_channel(environ: Any = None) -> Path | None:
+    """The channel of a process a host bound to a design (``design_scope.current``): its workspace's own
+    (``<DSH_OSO_DESIGN_WORKSPACE>/.os-optics/live``, created by the first write), never a cache channel, whether or
+    not the workspace has a workspace-wide tree; None when unbound. A malformed binding is refused
+    (``DESIGN_ID_INVALID``, a ``WorkflowError``)."""
+    from ..design_scope import bound_workspace, current
+
+    binding = current(environ)
+    if binding is None:
+        return None
+    return workspace_channel(bound_workspace(binding)).resolve()
 
 
 def env_channel() -> Path | None:

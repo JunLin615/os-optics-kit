@@ -155,7 +155,9 @@
   // ------------------------------------------------------------------------------------------------ Panels
   function Panels(ctx) {
     this.ctx = ctx;           // {live, seats(), isCurrent(a), isRunning(a), featuredId(), pinned(), caseOf(a), vtag(a),
-                              //  prior(a), trail(a), newestResult(case), newestAgent(case), U: helpers}
+                              //  prior(a), trail(a), newestResult(case), newestAgent(case), U: helpers; optional,
+                              //  the page's scope (live.js): mine(a), mineCase(case), counts(case, a), origin(a),
+                              //  caseOrigin(case) -> the label of another conversation's attempt or case, or ''}
     this.U = ctx.U;
     this.seatsEl = document.getElementById('seats');
     this.resultsEl = document.getElementById('results');
@@ -193,6 +195,13 @@
     this.buildResults();
     this.buildNums();
   }
+
+  // the page's scope (live.js "scope"); without it every attempt and case is this design's
+  Panels.prototype.mine = function (a) { return this.ctx.mine ? this.ctx.mine(a) : true; };
+  Panels.prototype.mineCase = function (C) { return this.ctx.mineCase ? this.ctx.mineCase(C) : true; };
+  Panels.prototype.counts = function (C, a) { return this.ctx.counts ? this.ctx.counts(C, a) : true; };
+  Panels.prototype.origin = function (a) { return this.ctx.origin ? this.ctx.origin(a) : ''; };
+  Panels.prototype.caseOrigin = function (C) { return this.ctx.caseOrigin ? this.ctx.caseOrigin(C) : ''; };
 
   Panels.prototype.buildResults = function () {
     var r = this.resultsEl;
@@ -235,6 +244,8 @@
     name.title = seat.name;
     head.title = seat.name;   // where the name itself is not shown (the presentation's narrow rail in the workbench)
     head.appendChild(name);
+    var org = el('span', 'seat-org');
+    head.appendChild(org);
     var who = el('span', 'seat-who');
     head.appendChild(who);
     // the action unfurls on the seat's own line, right of its name
@@ -250,7 +261,7 @@
     var port = el('i', 'port');
     root.appendChild(port);
     this.seatsEl.appendChild(root);
-    S = this.seatEls[seat.key] = { seat: seat, root: root, head: head, name: name, who: who, n: n, act: act, av: av, at: at,
+    S = this.seatEls[seat.key] = { seat: seat, root: root, head: head, name: name, org: org, who: who, n: n, act: act, av: av, at: at,
       runs: runs, rows: Object.create(null), port: port, queue: [], showing: null, order: [] };
     this.place();
     return S;
@@ -328,6 +339,9 @@
     if (S.n.textContent !== nTxt) S.n.textContent = nTxt;
     S.root.classList.toggle('busy', running > 0);
     if (S.name.textContent !== S.seat.name) { S.name.textContent = S.seat.name; S.name.title = S.head.title = S.seat.name; }
+    // another conversation's case (scoped): its seat says so
+    var org = this.ctx.live.cases[S.seat.key] ? this.caseOrigin(this.ctx.live.cases[S.seat.key]) : '';
+    if (S.org.textContent !== org) { S.org.textContent = org; S.root.classList.toggle('foreign', !!org); }
     // the agents at work on the case (else its latest), newest first; all of them in the tooltip
     var C = this.ctx.live.cases[S.seat.key], agents = [];
     runs.forEach(function (a) { if (a.agent !== null && self.ctx.isRunning(a) && agents.indexOf(String(a.agent)) < 0) agents.push(String(a.agent)); });
@@ -409,7 +423,9 @@
     var narrow = w < 200;
     var pinned = !!s && ctx.pinned() === s.id;
     var word = resultWord(s, ctx.isCurrent);
-    var key = (s ? s.id + '|' + s.status + '|' + word + '|' + (s.phase || '') + '|' + pinned + '|' + (s.seat ? s.seat.name : '') : '') + '|' +
+    // whose result it is (scoped): the shown one's origin (an earlier result may be another conversation's)
+    var org = st.att ? this.origin(st.att) : s ? this.origin(s) : '';
+    var key = (s ? s.id + '|' + s.status + '|' + word + '|' + (s.phase || '') + '|' + pinned + '|' + (s.seat ? s.seat.name : '') : '') + '|' + org + '|' +
       st.mode + '|' + (st.sid || '') + '|' + (st.spots ? st.spots.length : 0) + '|' +
       hist.map(function (x) { return x.id; }).join(',') + '|' + w;
     if (key === this.feat.key) return;
@@ -427,7 +443,9 @@
     who.appendChild(el('i', 'seat-dot'));
     who.appendChild(el('span', 'f-seat', s.agent !== null ? String(s.agent) : LT('local')));
     who.appendChild(el('span', 'f-proj', seat.name));
+    if (org) who.appendChild(el('span', 'f-org', org));
     f.appendChild(who);
+    f.classList.toggle('foreign', !!org);
     var title = el('div', 'f-title');
     title.appendChild(el('span', 'f-label', (s.versionId || 'a' + s.n) + (s.label ? ' · ' + s.label : '')));
     // an earlier result is titled with its own version and attempt (and the one now running)
@@ -551,7 +569,9 @@
     live.caseOrder.forEach(function (ck) {
       if (fa && fa.caseKey === ck) return;
       var C = live.cases[ck], best = null;
+      if (!self.mineCase(C)) return;   // scoped: another conversation's results stay under its tab
       C.attList.forEach(function (a) {
+        if (!self.counts(C, a)) return;
         if (ctx.isCurrent(a) && a.landed && (!best || (a.finishedT || 0) > (best.finishedT || 0) ||
             ((a.finishedT || 0) === (best.finishedT || 0) && a.n > best.n))) best = a;
       });
@@ -993,13 +1013,16 @@
     g.textAlign = 'right'; g.textBaseline = 'top';
     g.fillText(evFmt(top), w, base - ph - 4);
   };
-  // running: running attempts; runs done: ended attempts; targets met: each case's newest verified result
+  // running: running attempts; runs done: ended attempts; targets met: each case's newest verified result (scoped:
+  // this design's cases and attempts only, so a conversation with none reads —)
   Panels.prototype.renderNums = function () {
-    var live = this.ctx.live, ctx = this.ctx;
+    var live = this.ctx.live, ctx = this.ctx, self = this;
     var running = 0, done = 0, met = 0, total = 0;
     live.caseOrder.forEach(function (ck) {
       var C = live.cases[ck];
+      if (!self.mineCase(C)) return;
       C.attList.forEach(function (a) {
+        if (!self.mine(a)) return;
         if (ctx.isRunning(a)) running++;
         if (a.end) done++;
       });
@@ -1164,7 +1187,9 @@
   // parent (or back from the attempts), Enter/Space select (a version: its newest verified attempt, else its newest
   // running one, else its newest), Escape closes and returns focus to the toggle; a click outside closes.
   // ctx: {live, isCurrent(a), isRunning(a), editSummary(changes), onAir() -> attempt key, pinned() -> attempt key,
-  //       anchor(case key) -> tab element, toggle(case key) -> toggle button, pick(attempt key), changed()}
+  //       anchor(case key) -> tab element, toggle(case key) -> toggle button, pick(attempt key), changed(),
+  //       versionOrigin(case, version record) -> "earlier conversation" or "later conversation" for another conversation's version of a case
+  //       this conversation continued (the page's scope), else ''}
   function VersionTree(ctx) {
     var self = this;
     this.ctx = ctx;
@@ -1346,6 +1371,7 @@
       return { id: o.id, depth: o.depth, last: o.last, guides: o.guides, current: C.current === o.id, running: running,
         air: list.some(function (a) { return a.id === air; }), score: sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : (failed ? LT.word(failed) : ''),
         scoreCls: sc ? (sc.all ? 'met' : 'unmet') : failed ? 'bad' : '', agent: v.agent || '', note: note,
+        origin: ctx.versionOrigin ? ctx.versionOrigin(C, v) : '',
         parent: typeof v.parent === 'string' && C.versions[v.parent] ? v.parent : null,
         open: !self.collapsed[C.key + '\n' + o.id], atts: list.map(att) };
     });
@@ -1399,6 +1425,7 @@
       if (r.air) line.appendChild(el('b', 'vt-b air', LT('ON AIR')));
       if (r.score) line.appendChild(el('span', 'vt-score ' + r.scoreCls, r.score));
       if (r.agent) line.appendChild(el('span', 'vt-agent', r.agent));
+      if (r.origin) line.appendChild(el('span', 'vt-org', r.origin));
       if (r.note) { var nt = el('span', 'vt-note', r.note); nt.title = r.note; line.appendChild(nt); }
       li.appendChild(line);
       if (r.atts.length) {

@@ -32,6 +32,18 @@ the stretch added, so ``nodes?after_seq=`` would miss them); alone, ``reset`` (t
 
 Node documents are checked for the fields used here (hashes, extensions, types) before any path is built from them; a
 node that breaks them is ``TREE_OBJECT_CORRUPT`` (422) and left out of ``nodes``.
+
+Scopes (``ScopedTrees``, the routes' ``scope``/``design``/``session``/``lineage``/``store`` query): a workspace holds
+the trees of its designs (``.os-optics/designs/<id>/``, ``design_scope``) beside its own workspace-wide tree, which is
+unscoped history (store ``~``). ``design``: that design's tree, its whole history; ``conversation``: the nodes the
+conversation (and its lineage) committed, by the provenance each commit recorded (``provenance.jsonl`` of each tree,
+``tree.store``: a record whose host-attested ``actor.root`` is one of the scope's sessions; helpers share their lead's
+root), from every design's tree and the history, never inferred from a Project's name or hash: a node without such a
+record is unowned and in no conversation's scope; ``workspace``: every registered design's tree, then the history,
+grouped and read-only. A node's summary names the conversations that committed it (``conversations``) and its
+document and Inspect envelope carry its recorded commits (``provenance``: ``{"conversations", "records"}``; no
+conversation: "no recorded conversation"). A node of a design's tree is named
+``<node_id>@<design>`` where one parameter carries it (``/audit?node=``, ``/api/snapshot?node=``).
 """
 
 from __future__ import annotations
@@ -51,6 +63,7 @@ import time
 from typing import Any, Callable
 import zlib
 
+from .. import design_scope
 from .. import workflow_common as wc
 from ..interop import json_safe
 from ..tree import store as st
@@ -77,6 +90,8 @@ POLL_S = 0.2
 #: Run views are checked against their directory at most this often by the poller.
 CHECK_S = 1.0
 _CHUNK = 1024 * 1024
+#: Provenance records of a node a document carries (the newest).
+PROVENANCE_RECORDS = 20
 #: An artifact's stored extension (the #137 store's rule).
 _EXT = re.compile(r"[a-z0-9]{1,16}")
 #: One archived decode at a time (each may hold up to MAX_DECODED_BYTES).
@@ -284,6 +299,16 @@ def _stat(path: Path) -> tuple[int, int] | None:
     return info.st_mtime_ns, info.st_size
 
 
+def conversations_of(records: list[dict]) -> list[str]:
+    """The conversations (host-attested ``actor.root``) of provenance records, in the order they first appear."""
+    out: dict[str, None] = {}
+    for record in records:
+        root = (record.get("actor") or {}).get("root") if isinstance(record, dict) else None
+        if isinstance(root, str) and root:
+            out[root] = None
+    return list(out)
+
+
 def metrics_summary(identity: dict) -> dict | None:
     metrics = identity.get("metrics")
     if not isinstance(metrics, dict):
@@ -365,15 +390,41 @@ def _project_label(source: str) -> str:
             "preview": "Project geometry preview (not a computed result)"}[source]
 
 
+def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike) -> st.TreeStore:
+    """The store whose store folder (``VERSION``, ``refs``, ``nodes``, ...) is ``root`` itself, read as the #137
+    reader reads ``<workspace>/.os-optics``: a design's tree (``design_scope.design_dir``). Never creates anything:
+    ``TREE_NOT_FOUND`` without a VERSION, ``TREE_VERSION_UNSUPPORTED`` for another one."""
+    store = st.TreeStore(workspace)
+    root, old = Path(root), store.root
+    for name, value in list(vars(store).items()):
+        if isinstance(value, Path) and value != store.workspace:
+            try:
+                setattr(store, name, root / value.relative_to(old))
+            except ValueError:
+                continue
+    store.root = root
+    if not store.version_path.is_file():
+        raise wc.WorkflowError("TREE_NOT_FOUND", f"no design tree in {root.as_posix()}", workspace=root.as_posix())
+    store.check_version()
+    return store
+
+
 class TreeSource:
     """One workspace's design tree, read-only, for the viewer's ``/api/tree/*`` routes and SSE stream.
 
-    ``attempts``: a callable giving the live attempts that link a node (``LiveHub.node_attempts``), or None."""
+    ``attempts``: a callable giving the live attempts that link a node (``LiveHub.node_attempts``), or None.
+    ``store_root``: read the store in that folder instead of the workspace's own (the tree of design ``design``, whose
+    nodes the links it gives then name ``<node_id>@<design>`` and ``?store=<design>``)."""
 
     def __init__(self, workspace: str | os.PathLike, *, poll_interval: float = POLL_S,
-                 attempts: Callable[[str], list[dict]] | None = None, node_views: int = NODE_VIEWS) -> None:
-        self.store = st.open_store(workspace)  # TREE_NOT_FOUND / TREE_VERSION_UNSUPPORTED; never creates a store
+                 attempts: Callable[[str], list[dict]] | None = None, node_views: int = NODE_VIEWS,
+                 store_root: str | os.PathLike | None = None, design: str | None = None) -> None:
+        # TREE_NOT_FOUND / TREE_VERSION_UNSUPPORTED; never creates a store
+        self.store = st.open_store(workspace) if store_root is None else open_store_at(store_root, workspace)
         self.workspace = self.store.workspace.resolve()
+        self.design = design
+        self.node_suffix = f"@{design}" if design else ""
+        self.node_query = f"?store={design}" if design else ""
         self.poll_interval = float(poll_interval)
         self.attempts = attempts
         self.node_views = max(1, int(node_views))
@@ -396,6 +447,8 @@ class TreeSource:
         self._thread: threading.Thread | None = None
         self._checked = 0.0
         self._closed = False
+        self._provenance: dict[str, list[dict]] = {}
+        self._provenance_stat: tuple[int, int] | None = None
         self._reload()
 
     # -- lifecycle ------------------------------------------------------------------------------------------------
@@ -657,6 +710,23 @@ class TreeSource:
         with self._lock:
             return json_safe({"tree_seq": self._seq, "head": dict(self._head), "refs": dict(self._refs)})
 
+    def provenance(self) -> dict[str, list[dict]]:
+        """The tree's provenance records by node (``store.read_provenance_file``), read again when the file changed."""
+        stat = _stat(self.store.provenance_path)
+        with self._lock:
+            if stat == self._provenance_stat:
+                return self._provenance
+        found = st.read_provenance_file(self.store.provenance_path) if stat is not None else {}
+        with self._lock:
+            self._provenance, self._provenance_stat = found, stat
+        return found
+
+    def recorded(self, node_id: str) -> dict:
+        """``{"conversations": [root, ...], "records": [...]}``: who committed the node by its provenance (the
+        conversations in the order they first did; empty: no recorded conversation) and the newest records."""
+        records = self.provenance().get(node_id) or []
+        return json_safe({"conversations": conversations_of(records), "records": records[-PROVENANCE_RECORDS:]})
+
     def summary(self, node_id: str, node: dict | None = None) -> dict:
         node = node or self._node(node_id)
         identity = node["identity"]
@@ -672,7 +742,9 @@ class TreeSource:
             "commit_branch": branch, "changes": len((identity.get("edit") or {}).get("changes") or []),
             "metrics": metrics_summary(identity), "artifact_roles": sorted(set(r for r in roles if r)),
             "archived_view": SCENE_ROLE in roles and SNAPSHOT_ROLE in roles,
-            "links": {"audit": f"/audit?node={node_id}", "node": f"/api/tree/node/{node_id}"}})
+            "conversations": conversations_of(self.provenance().get(node_id) or []),
+            "links": {"audit": f"/audit?node={node_id}{self.node_suffix}",
+                      "node": f"/api/tree/node/{node_id}{self.node_query}"}})
 
     def nodes(self, *, after_seq: int = 0, branch: str | None = None, limit: int | None = None,
               offset: int = 0) -> dict:
@@ -757,9 +829,10 @@ class TreeSource:
         return json_safe({"schema": TREE_NODE_SCHEMA, "schema_version": TREE_SCHEMA_VERSION, "node_id": node_id,
                           "tree_seq": self.tree_seq, "node": node, "summary": self.summary(node_id, node),
                           "render": view.render(), "run_status": self.run_status(node_id),
-                          "links": {"audit": f"/audit?node={node_id}",
-                                    "scene": f"/api/tree/node/{node_id}/scene",
-                                    "snapshot": f"/api/tree/node/{node_id}/snapshot"}})
+                          "provenance": self.recorded(node_id),
+                          "links": {"audit": f"/audit?node={node_id}{self.node_suffix}",
+                                    "scene": f"/api/tree/node/{node_id}/scene{self.node_query}",
+                                    "snapshot": f"/api/tree/node/{node_id}/snapshot{self.node_query}"}})
 
     # -- live attempts --------------------------------------------------------------------------------------------
 
@@ -1062,7 +1135,8 @@ class TreeSource:
                                    "run or archived evidence; not a computed result."}]
                     envelope[key] = snap
         envelope["tree"] = {"node_id": view.node_id, "workspace": self.workspace.as_posix(),
-                            "tree_seq": self.tree_seq, "render": view.render()}
+                            "tree_seq": self.tree_seq, "render": view.render(),
+                            "provenance": self.recorded(view.node_id)}
         return json_safe(envelope)
 
     def _artifact_index(self) -> dict[str, dict]:
@@ -1104,3 +1178,246 @@ class TreeSource:
                                       sha256=sha256) from None
             raise
         return data, ref
+
+
+# ------------------------------------------------------------------------------------------------- scopes
+
+#: The store of the workspace's own tree (unscoped history) in ``store`` parameters and group keys.
+HISTORY = "~"
+SCOPES = ("design", "conversation", "workspace")
+TREE_SCOPE_SCHEMA = "os-optics-kit.viewer.tree.scope"
+#: Design trees kept open at once (least recently used closed first).
+DESIGN_SOURCES = 8
+#: Nodes listed per group of a scope document (``truncated`` beyond).
+MAX_SCOPE_NODES = 2000
+#: A design tree is read again (its journal's last seq) at most this often.
+DESIGN_POLL_S = 0.25
+_SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+LINEAGE_MAX = 32
+
+
+def split_node_ref(value: Any) -> tuple[str, str]:
+    """``(node_id, store)`` of a node reference ``<node_id>`` (the workspace's tree: ``HISTORY``) or
+    ``<node_id>@<design>``; ``NODE_NOT_FOUND`` for anything else."""
+    text = str(value or "")
+    node_id, sep, design = text.partition("@")
+    if not valid_node_id(node_id) or (sep and not design_scope.DESIGN_ID.fullmatch(design)):
+        raise TreeSourceError("NODE_NOT_FOUND", f"not a node reference: {text[:80]!r}", 404)
+    return node_id, design if sep else HISTORY
+
+
+class Scope:
+    """A page's scope key: ``scope`` (design | conversation | workspace), ``design`` and the conversation
+    (``sessions``: the session and its lineage). ``from_query`` reads it from a request's parameters (None when the
+    request names no scope)."""
+
+    def __init__(self, scope: str, design: str | None, sessions: tuple[str, ...]) -> None:
+        self.scope, self.design, self.sessions = scope, design, sessions
+
+    @classmethod
+    def from_query(cls, params: dict[str, list[str]]) -> "Scope | None":
+        scope = (params.get("scope") or [None])[0]
+        if scope is None:
+            return None
+        design = (params.get("design") or [None])[0] or None
+        if scope not in SCOPES:
+            raise TreeSourceError("SCOPE_INVALID", f"scope must be one of {', '.join(SCOPES)}", 400)
+        if design is not None and not design_scope.DESIGN_ID.fullmatch(design):
+            raise TreeSourceError("SCOPE_INVALID", "design is not a design id", 400)
+        if scope == "design" and design is None:
+            raise TreeSourceError("SCOPE_INVALID", "the design scope names a design", 400)
+        sessions = [v for v in [*(params.get("session") or [])[:1], *(params.get("lineage") or [])[:LINEAGE_MAX]]
+                    if _SESSION.fullmatch(v)]
+        return cls(scope, design, tuple(dict.fromkeys(sessions)))
+
+
+class ScopedTrees:
+    """The design trees of the viewer's workspace by store: ``HISTORY`` (the workspace's own tree, ``base``) and each
+    design's (``.os-optics/designs/<id>/``, opened read-only on first use, never created). ``links``: a callable
+    giving every live attempt's ``{"session", "design", "node_id"}`` (``LiveHub.links``), or None; the conversation
+    scope does not use it (a node is a conversation's by its commit provenance alone)."""
+
+    def __init__(self, base: TreeSource, *, links: Callable[[], list[dict]] | None = None,
+                 sources: int = DESIGN_SOURCES) -> None:
+        self.base = base
+        self.workspace = base.workspace
+        self.links = links
+        self.max_sources = max(1, int(sources))
+        self._lock = threading.Lock()
+        self._sources: dict[str, TreeSource] = {}  # least recently used first
+        self._polled: dict[str, float] = {}
+        self._closed = False
+        self._provenance: dict[str, tuple[tuple[int, int] | None, dict[str, list[dict]]]] = {}
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            sources = list(self._sources.values())
+            self._sources.clear()
+        for source in sources:
+            source.close()
+
+    def _design_attempts(self, design: str) -> Callable[[str], list[dict]]:
+        def attempts(node_id: str) -> list[dict]:
+            found = self.base.attempts(node_id) if self.base.attempts is not None else []
+            return [a for a in found if isinstance(a, dict) and a.get("design") == design]
+        return attempts
+
+    def source(self, store: str) -> TreeSource | None:
+        """The tree of ``store`` (``HISTORY`` or a design id), read up to now; None while that design has no tree."""
+        if store == HISTORY:
+            return self.base
+        if not isinstance(store, str) or not design_scope.DESIGN_ID.fullmatch(store):
+            raise TreeSourceError("STORE_NOT_FOUND", f"not a design id: {str(store)[:80]!r}", 404)
+        evicted: list[TreeSource] = []
+        with self._lock:
+            if self._closed:
+                raise TreeSourceError("VIEWER_CLOSING", "the viewer is stopping", 503)
+            source = self._sources.pop(store, None)
+            if source is None:
+                root = design_scope.design_dir(self.workspace, store)
+                if not (root / "VERSION").is_file():
+                    return None
+                try:
+                    source = TreeSource(self.workspace, store_root=root, design=store,
+                                        attempts=self._design_attempts(store))
+                except wc.WorkflowError:
+                    return None
+                self._polled[store] = time.monotonic()
+            self._sources[store] = source
+            while len(self._sources) > self.max_sources:
+                old = next(iter(self._sources))
+                evicted.append(self._sources.pop(old))
+                self._polled.pop(old, None)
+            due = time.monotonic() - self._polled.get(store, 0.0) >= DESIGN_POLL_S
+            if due:
+                self._polled[store] = time.monotonic()
+        for old_source in evicted:
+            old_source.close()
+        if due:
+            source.poll_once()  # nobody polls a design tree in the background: it is read when asked
+        return source
+
+    def sources(self) -> list[TreeSource]:
+        with self._lock:
+            return [self.base, *self._sources.values()]
+
+    def find_cached(self, snapshot_id: str) -> BuiltSnapshot | None:
+        for source in self.sources()[1:]:
+            built = source.find_cached(snapshot_id)
+            if built is not None:
+                return built
+        return None
+
+    # -- what a scope holds ----------------------------------------------------------------------------------------
+
+    def _store_root(self, store: str) -> Path:
+        return self.base.store.root if store == HISTORY else design_scope.design_dir(self.workspace, store)
+
+    def _stores(self) -> list[str]:
+        """Every tree of the workspace: ``HISTORY`` and each design folder holding a tree (registered or not)."""
+        folder = self.workspace / design_scope.STORE_DIR / design_scope.DESIGNS_DIR
+        try:
+            names = sorted(name for name in os.listdir(folder) if design_scope.DESIGN_ID.fullmatch(name))
+        except OSError:
+            names = []
+        return [HISTORY, *(name for name in names if (folder / name / "VERSION").is_file())]
+
+    def provenance(self, store: str) -> dict[str, list[dict]]:
+        """The provenance records of a store's tree by node, read again when its file changed."""
+        path = self._store_root(store) / st.PROVENANCE_FILE
+        stat = _stat(path)
+        with self._lock:
+            cached = self._provenance.get(store)
+        if cached is not None and cached[0] == stat:
+            return cached[1]
+        found = st.read_provenance_file(path) if stat is not None else {}
+        with self._lock:
+            self._provenance[store] = (stat, found)
+        return found
+
+    def _own_links(self, scope: Scope) -> dict[str, set[str]]:
+        """store -> the node ids the conversation committed (``conversation`` scope): a provenance record of the node
+        whose ``actor.root`` is one of the scope's sessions. Nothing else makes a node a conversation's."""
+        out: dict[str, set[str]] = {}
+        if not scope.sessions:
+            return out
+        wanted = set(scope.sessions)
+        for store in self._stores():
+            for node_id, records in self.provenance(store).items():
+                if wanted.intersection(conversations_of(records)):
+                    out.setdefault(store, set()).add(node_id)
+        return out
+
+    def plan(self, scope: Scope) -> list[dict]:
+        """The groups of a scope, in display order: ``{"store", "design", "title", "historical", "only"}`` (``only``:
+        the node ids listed, None for the store's whole tree)."""
+        if scope.scope == "design":
+            doc = design_scope.read_design(self.workspace, scope.design or "") or {}
+            return [{"store": scope.design, "design": scope.design, "title": doc.get("title"), "historical": False,
+                     "only": None}]
+        if scope.scope == "workspace":
+            groups = [{"store": doc["id"], "design": doc["id"], "title": doc.get("title"), "historical": False,
+                       "only": None} for doc in design_scope.list_designs(self.workspace)]
+            return groups + [{"store": HISTORY, "design": None, "title": None, "historical": True, "only": None}]
+        own = self._own_links(scope)
+        groups = []
+        for store in sorted(own, key=lambda k: (k == HISTORY, k)):
+            doc = design_scope.read_design(self.workspace, store) if store != HISTORY else None
+            groups.append({"store": store, "design": None if store == HISTORY else store,
+                           "title": (doc or {}).get("title"), "historical": store == HISTORY, "only": own[store]})
+        return groups
+
+    def allowed(self, scope: Scope, store: str, node_id: str | None = None) -> bool:
+        """Whether a scope shows ``store`` (and the node ``node_id`` of it)."""
+        for group in self.plan(scope):
+            if group["store"] == store:
+                return node_id is None or group["only"] is None or node_id in group["only"]
+        return False
+
+    def _group(self, plan: dict, *, nodes: bool) -> dict:
+        source = self.source(plan["store"])
+        out = {key: plan[key] for key in ("store", "design", "title", "historical")}
+        out.update({"read_only": True, "listed": plan["only"] is not None, "exists": source is not None,
+                    "tree_seq": 0, "refs": {}, "head": None, "truncated": False})
+        if source is None:
+            if nodes:
+                out["nodes"] = []
+            return out
+        refs = source.refs()
+        out["tree_seq"] = refs["tree_seq"]
+        if plan["only"] is None:
+            out["refs"], out["head"] = refs["refs"], refs["head"]
+        else:
+            out["only"] = sorted(plan["only"])
+        if nodes:
+            entries: list[dict] = []
+            if plan["only"] is not None:
+                for node_id in sorted(plan["only"]):
+                    try:
+                        entries.append(source.summary(node_id))
+                    except wc.WorkflowError:
+                        continue
+            else:
+                after, offset = 0, 0
+                while len(entries) < MAX_SCOPE_NODES:
+                    page = source.nodes(after_seq=after, limit=MAX_LIMIT, offset=offset)
+                    entries.extend(page["nodes"])
+                    if not page["more"]:
+                        break
+                    after, offset = page["next_after_seq"], page["next_offset"]
+            out["truncated"] = len(entries) > MAX_SCOPE_NODES
+            out["nodes"] = entries[:MAX_SCOPE_NODES]
+        return out
+
+    def document(self, scope: Scope, *, nodes: bool = True) -> dict:
+        """The scope's tree: ``{"scope", "design", "sessions", "groups", "fingerprint"}``, each group with its refs,
+        HEAD and (``nodes``) node summaries; ``fingerprint`` changes whenever what the scope shows may have."""
+        groups = [self._group(plan, nodes=nodes) for plan in self.plan(scope)]
+        # a provenance record (a repeat commit by another conversation moves no ref) changes what a group shows too
+        basis = [[g["store"], g["title"], g["exists"], g["tree_seq"], g["refs"], g["head"], g.get("only"),
+                  _stat(self._store_root(g["store"]) / st.PROVENANCE_FILE)] for g in groups]
+        fingerprint = hashlib.sha256(json.dumps(json_safe(basis), sort_keys=True).encode("utf-8")).hexdigest()[:32]
+        return json_safe({"schema": TREE_SCOPE_SCHEMA, "schema_version": TREE_SCHEMA_VERSION, "read_only": True,
+                          "scope": scope.scope, "design": scope.design, "sessions": list(scope.sessions),
+                          "fingerprint": fingerprint, "groups": groups})

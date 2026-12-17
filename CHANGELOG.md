@@ -9,6 +9,18 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Changed
 
+- The Live page in the OS Optics workbench shows the design of the conversation in focus, not the newest result of
+  the workspace. A new conversation that had published nothing saw another conversation's finished case (its targets
+  met, its bench) as if it were its own; it now sees "Waiting for this design's first visualization" until its own
+  first run arrives. `live run` records the publishing conversation (`--session`, by default
+  `$OS_OPTICS_KIT_LIVE_SESSION`, then the workbench's `DSH_OSO_ROOT_SESSION_ID` and `DSH_SESSION_ID`) on the attempt,
+  the version and a new case, and `live case` and the hub report it; the workbench names its conversation in
+  `os-optics.select` (`session`, `lineage`; capability `scope`). Other conversations' cases keep their tabs, marked
+  "From another conversation" or "Not linked to a conversation"; holding one shows a "Reference result, not this
+  design" banner. A conversation that continues another's case makes it its own, the other's versions marked
+  "earlier conversation". An archived case returns for the conversation that published it. A run whose parent is
+  another conversation's current version warns `CURRENT_FROM_OTHER_SESSION`. Standalone, and with a workbench that
+  names no conversation, the page is unchanged. Guides: `docs/en/viewer.md`, `docs/en/viewer-embedding.md`.
 - `live run`, `live case` and `view --live` default to the workspace's own channel, `.os-optics/live`, for a
   Project in a workspace with a design tree (the OS Optics Agent's workspace has one), instead of a folder in the
   user's cache. An agent's `live run` in its sandboxed shell (allowed to write only its workspace) failed to publish
@@ -54,6 +66,25 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- The team record shows who did what. Every `team` journal event records its writer as `actor` when the agent host
+  attests it in the command's environment (`DSH_SESSION_ID`, optional `DSH_OSO_ROOT_SESSION_ID`,
+  `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME`, `DSH_OSO_CONTEXT`; OS Optics Agent sets
+  them, any host may). `team status` gains `observations.reviews`: per review, who opened and submitted it
+  (`started_by`, `reviewer`: session, conversation `root` when attested, preset, context, name), the order of its
+  steps, `independent` (true, false, or null when the record lacks the evidence) and the problems
+  found (`self-review`, `inherited-context`, `reviewer-changed`, `history-not-read`, `not-staff-reviewer`,
+  `other-conversation`, `context-not-fresh`, `reviewer-not-fresh`, `unattested`, `attestation-incomplete`), plus
+  `commits_since_start` and `mandate_changes_since_start` (ids in `mandate_changes`: requirements, user changes,
+  constraints and criteria recorded or superseded after the review opened); `last_review` keeps its shape. A review
+  is independent only when one fresh `os-optics-staff` helper of the opener's conversation, with no other work in
+  the record, wrote all its steps: another root conversation, a commander, or the reviewer of an earlier review is
+  not; a host that attests the session alone never makes a review independent.
+  `team review history` journals the read (a new event type, `review-history`, which older kits skip), and the final
+  judgement of a review this kit starts is refused with `HISTORY_NOT_READ` until its writer has read the history.
+  `team review start` returns the pending review of the same kind and focus that the same conversation opened
+  (`reused: true`) instead of opening a duplicate on a retry. Skill pages `team` 0.2.0 (new subpage
+  `tools/team/record.md`) and `design-team` 0.2.0.
+  Guide: `docs/en/design-team.md`.
 - Inspect inside the Live page: the design tree's row and detail links, the detail's attempt links, the version
   tree's attempt and node links and keyboard A open the audit page (`/audit?node=` or `?stream=`) in an overlay of
   the Live page, a same-origin frame of the Viewer's own origin, with a "Back to Live" control (English and Chinese)
@@ -90,6 +121,13 @@ that are not in a release yet come first, under "Unreleased".
   the page's own download. Standalone pages download directly as before. Guide: `docs/en/viewer-embedding.md`.
 - The Live page's `ready` names the example `os-optics.example.show` without a `case` opens:
   `example: {name, title, title_zh}` (the `default` of `/api/examples`), so the workbench describes that example.
+
+### Fixed
+
+- `render` (and the presentation views drawn through it) keeps the document's own look with an Engine whose
+  interactive page follows a light or dark theme: an Optical Simulation View's figure has its dark gradient backdrop
+  and the document's beam colours again, instead of the light stage of the capturing browser's theme (a flat
+  `#f6f8fa` in headless Chrome), as the Engine's own Save PNG does.
 
 ## 0.8.0
 

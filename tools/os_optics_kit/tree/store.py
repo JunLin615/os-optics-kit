@@ -10,6 +10,7 @@ Layout (``STORE_DIR`` in the workspace)::
     refs/heads/<branch>             "<node_id>\\n";  refs/HEAD: "ref: refs/heads/<branch>\\n" or "<node_id>\\n"
     artifacts/cd/<sha256>.<ext>     caller-supplied bytes (run evidence, metrics files, resources, ...)
     events.jsonl                    current event segment;  events/<first_seq:020d>.jsonl: rotated segments
+    provenance.jsonl                who committed each node (``append_provenance``): one line per commit
     tmp/                            staging; tmp/intent.json: the pending ref transaction
 
 Writers and readers:
@@ -43,6 +44,14 @@ each file's mtime right before removing it). Writers publish before they take th
 file is freshened, and a commit re-checks its whole closure under the lock and republishes what is missing, so even
 a zero grace period never leaves a ref to a missing node, object or artifact.
 
+Provenance: every ``node commit`` (a repeat of the same content included) appends one line to ``provenance.jsonl``
+under the lock, after its ref transaction: ``{"v": 1, "node", "branch", "actor", "run", "at"}`` with ``actor`` the
+host-attested writer (``team.store.actor``: session, root, preset, name, design, variant; null when unattested) and
+``run`` the ``--run`` directory (workspace-relative POSIX, absolute when outside the workspace; null without one). It
+is a separate file, not the event journal (a workbench tails that one), and no part of the tree schema: a reader
+skips a line it cannot use, and a node without a record has no recorded conversation (it is unowned). A crash between
+the ref write and the provenance line leaves the node unowned, never attributed to anyone else.
+
 Testing aid: ``OS_OPTICS_KIT_TREE_CRASH_AT=<name>`` (``CRASH_POINTS``) ends the process with exit code 86 at that
 point, to test recovery.
 """
@@ -60,6 +69,7 @@ import time
 from typing import Any, Callable, Iterator
 import uuid
 
+from .. import design_scope
 from .. import workflow_common as wc
 from .._filelock import sharing_retry, try_lock, unlock
 from .._version import __version__
@@ -89,6 +99,12 @@ DEFAULT_BRANCH = "main"
 HEAD_REF = "refs/HEAD"
 INTENT_FILE = "intent.json"
 EVENTS_FILE = "events.jsonl"
+PROVENANCE_FILE = "provenance.jsonl"
+PROVENANCE_VERSION = 1
+#: The host-attested actor fields a provenance record keeps (``team.store.ACTOR_ENV``).
+PROVENANCE_ACTOR = ("session", "root", "preset", "name", "design", "variant")
+#: Largest provenance file a reader reads (a larger one reads as no records: every node unowned).
+MAX_PROVENANCE_BYTES = 64 * 1024 * 1024
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -238,25 +254,46 @@ def ref_value_problem(text: str, head: bool) -> bool:
 
 def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
     """``workspace`` as given, else the nearest of the current directory and its ancestors holding
-    ``.os-optics/VERSION``, else the current directory."""
-    if workspace is not None:
-        return Path(workspace)
-    here = Path.cwd()
-    for folder in (here, *here.parents):
-        if (folder / STORE_DIR / "VERSION").is_file():
-            return folder
-    return here
+    ``.os-optics/VERSION``, else the current directory. A process a host bound to a design (``design_scope``) uses
+    the binding's workspace instead, never the ancestor walk (``design_scope.bound_workspace``)."""
+    binding = design_scope.current()
+    if binding is not None:
+        return design_scope.bound_workspace(binding, workspace)
+    return Path(workspace) if workspace is not None else _ancestor_walk()
 
 
-def open_store(workspace: str | os.PathLike | None = None, *, create: bool = False) -> "TreeStore":
+_FROM_ENV: Any = object()
+
+
+def open_store(workspace: str | os.PathLike | None = None, *, create: bool = False,
+               design: str | None = _FROM_ENV) -> "TreeStore":
     """The store of a workspace (``find_workspace``). A missing store is created only with ``create`` (commit),
-    else refused with ``TREE_NOT_FOUND``; its VERSION is validated."""
-    store = TreeStore(find_workspace(workspace))
+    else refused with ``TREE_NOT_FOUND``; its VERSION is validated.
+
+    The store is the tree of the design the process is bound to (``design_scope.current``: ``<workspace>/.os-optics/
+    designs/<id>``, its ``variant`` set from the binding), else the workspace-wide tree. ``design`` names the tree
+    explicitly instead (an id, or None for the workspace-wide tree) and ignores the binding: a read-only reader such
+    as a viewer that browses several designs; ``workspace`` is then taken as given (None: the ancestor walk for the
+    workspace-wide tree, the current directory for a design)."""
+    variant = None
+    binding = design_scope.current() if design is _FROM_ENV else None
+    if binding is not None:
+        folder, design, variant = design_scope.bound_workspace(binding, workspace), binding.design, binding.variant
+        if variant is not None and branch_problem(variant) is not None:
+            raise wc.WorkflowError("DESIGN_ID_INVALID", f"{design_scope.VARIANT_ENV}={variant!r} is not a branch "
+                                   f"name: {branch_problem(variant)}", variable=design_scope.VARIANT_ENV)
+    else:
+        design = None if design is _FROM_ENV else design
+        folder = Path(workspace) if workspace is not None else Path.cwd() if design else _ancestor_walk()
+    store = TreeStore(folder, design=design)
+    store.variant = variant
     if not store.version_path.is_file():
         if not create:
-            raise wc.WorkflowError("TREE_NOT_FOUND", f"no design tree in {store.workspace.as_posix()} (no "
-                                   f"{STORE_DIR}/VERSION); 'os-optics-kit node commit' creates one, or pass "
-                                   "--workspace DIR", workspace=store.workspace.as_posix())
+            where = f"design {design}" if design else store.workspace.as_posix()
+            raise wc.WorkflowError("TREE_NOT_FOUND", f"no design tree in {where} (no "
+                                   f"{store.rel(store.version_path)}); 'os-optics-kit node commit' creates one, or "
+                                   "pass --workspace DIR", workspace=store.workspace.as_posix(),
+                                   **({"design": design} if design else {}))
         store.init()
     else:
         store.check_version()
@@ -265,15 +302,90 @@ def open_store(workspace: str | os.PathLike | None = None, *, create: bool = Fal
     return store
 
 
+def _ancestor_walk() -> Path:
+    here = Path.cwd()
+    return next((folder for folder in (here, *here.parents) if (folder / STORE_DIR / "VERSION").is_file()), here)
+
+
+def _last_newline(handle: Any, size: int) -> int:
+    """The offset just past the last newline of an open file (0 when it holds none)."""
+    end = size
+    while end > 0:
+        start = max(0, end - _READ_CHUNK)
+        handle.seek(start)
+        chunk = handle.read(end - start)
+        cut = chunk.rfind(b"\n")
+        if cut >= 0:
+            return start + cut + 1
+        end = start
+    return 0
+
+
+def provenance_actor(environ: Any = None) -> dict | None:
+    """The host-attested writer of a commit (``team.store.actor``) with the fields a provenance record keeps, or None
+    when the host attests no session."""
+    from ..team import store as team_store
+
+    found = team_store.actor(environ)
+    return {key: found[key] for key in PROVENANCE_ACTOR if key in found} if found else None
+
+
+def provenance_problem(record: Any) -> str | None:
+    """The first field of a provenance record that breaks its shape (None when it holds)."""
+    if not isinstance(record, dict) or record.get("v") != PROVENANCE_VERSION:
+        return "v"
+    if not (isinstance(record.get("node"), str) and HEX64.fullmatch(record["node"])):
+        return "node"
+    if record.get("branch") is not None and branch_problem(record["branch"]) is not None:
+        return "branch"
+    actor = record.get("actor")
+    if actor is not None and not (isinstance(actor, dict) and isinstance(actor.get("session"), str)
+                                  and all(isinstance(actor.get(k), str) for k in actor if k in PROVENANCE_ACTOR)):
+        return "actor"
+    if record.get("run") is not None and not isinstance(record["run"], str):
+        return "run"
+    if not isinstance(record.get("at"), str):
+        return "at"
+    return None
+
+
+def read_provenance_file(path: str | os.PathLike) -> dict[str, list[dict]]:
+    """``{node_id: [record, ...]}`` of a provenance file (``TreeStore.read_provenance``), bounded by
+    ``MAX_PROVENANCE_BYTES``; never raises for a missing or unreadable file."""
+    try:
+        with sharing_retry(lambda: open(path, "rb")) as handle:
+            if os.fstat(handle.fileno()).st_size > MAX_PROVENANCE_BYTES:
+                return {}
+            data = handle.read(MAX_PROVENANCE_BYTES + 1)
+    except OSError:
+        return {}
+    out: dict[str, list[dict]] = {}
+    for raw in data.split(b"\n")[:-1]:  # the part after the last newline is unfinished
+        try:
+            record = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        if provenance_problem(record) is None:
+            keep = {key: record.get(key) for key in ("v", "node", "branch", "run", "at")}
+            actor = record.get("actor")
+            keep["actor"] = {k: actor[k] for k in PROVENANCE_ACTOR if k in actor} if actor else None
+            out.setdefault(record["node"], []).append(keep)
+    return out
+
+
 # --------------------------------------------------------------------------------------------- store
 
 class TreeStore:
     """One workspace's ``.os-optics`` store (module docstring). Methods that change refs or the journal must be
     called inside ``locked()``."""
 
-    def __init__(self, workspace: str | os.PathLike):
+    def __init__(self, workspace: str | os.PathLike, *, design: str | None = None):
         self.workspace = Path(workspace)
-        self.root = self.workspace / STORE_DIR
+        #: the design whose tree this is (``<workspace>/.os-optics/designs/<design>``), None: the workspace-wide tree
+        self.design = design
+        #: the branch a variant-bound process writes (``open_store`` sets it from the binding; None: no variant)
+        self.variant: str | None = None
+        self.root = design_scope.design_dir(self.workspace, design) if design else self.workspace / STORE_DIR
         self.version_path = self.root / "VERSION"
         self.lock_path = self.root / "lock"
         self.objects = self.root / "objects"
@@ -283,6 +395,7 @@ class TreeStore:
         self.head_path = self.refs / "HEAD"
         self.artifacts = self.root / "artifacts"
         self.events_path = self.root / EVENTS_FILE
+        self.provenance_path = self.root / PROVENANCE_FILE
         self.segments = self.root / "events"
         self.tmp = self.root / "tmp"
         self.intent_path = self.tmp / INTENT_FILE
@@ -679,6 +792,30 @@ class TreeStore:
         seq = self.last_seq() + 1
         self._append(self.event(seq, body))
         return seq
+
+    def append_provenance(self, record: dict) -> None:
+        """Append one provenance record (module docstring) as one complete line; under the lock. An unfinished last
+        line (an append cut short) is cut first, so the new line never joins it."""
+        line = (wc.canonical_json(record) + "\n").encode("utf-8")
+        path = self.provenance_path
+        created = not path.exists()
+        with sharing_retry(lambda: open(path, "ab+")) as handle:
+            size = handle.seek(0, os.SEEK_END)
+            if size:
+                handle.seek(size - 1)
+                if handle.read(1) != b"\n":
+                    handle.truncate(_last_newline(handle, size))
+                handle.seek(0, os.SEEK_END)
+            handle.write(line)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if created:
+            wc.sync_directory(self.root)
+
+    def read_provenance(self) -> dict[str, list[dict]]:
+        """``{node_id: [record, ...]}`` in file order: the provenance records that hold the documented fields (others,
+        and an unfinished last line, are skipped). No file: ``{}``."""
+        return read_provenance_file(self.provenance_path)
 
     def transaction(self, ref: str, old: str | None, new: str | None, body: dict) -> int:
         """Change ``ref`` (``refs/HEAD`` or ``refs/heads/<branch>``) from ``old`` to ``new`` and journal ``body``;

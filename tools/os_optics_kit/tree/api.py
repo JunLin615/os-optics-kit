@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 from typing import Any, Iterable, Sequence
 
+from .. import design_scope
 from .. import project_diff
 from .. import workflow_common as wc
 from . import nodes as nd
@@ -93,6 +94,16 @@ def _changed(branch: str, expected: str | None, actual: str | None) -> wc.Workfl
                             expected=expected, actual=actual)
 
 
+def _protect(store: st.TreeStore, branch: str, old: str | None) -> None:
+    """A variant-bound process (``store.variant``) writes its own branch: moving another existing branch of the design
+    (the baseline others work from) is refused. Called under the lock with the branch's current head ``old``."""
+    if store.variant is not None and branch != store.variant and old is not None:
+        raise wc.WorkflowError("VARIANT_BASELINE_PROTECTED", f"this agent works on variant {store.variant!r} of "
+                               f"design {store.design}: branch {branch!r} is another working copy's or the design's "
+                               f"baseline; commit to {store.variant!r} (the default) instead", branch=branch,
+                               variant=store.variant, design=store.design)
+
+
 def _with_recovered(result: dict, recovered: dict) -> dict:
     if recovered:
         result["recovered"] = recovered
@@ -125,13 +136,22 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
            lock_wait_s: float | None = None) -> dict:
     """Record the Project file ``project`` as a node and move a branch to it (one transaction).
 
-    ``branch``: the target (default the branch HEAD names; a detached HEAD refuses with ``HEAD_DETACHED``).
+    ``branch``: the target (default the variant a host bound the process to, else the branch HEAD names; a detached
+    HEAD refuses with ``HEAD_DETACHED``); a variant-bound process cannot move another existing branch
+    (``VARIANT_BASELINE_PROTECTED``).
     ``parents``: None -> the branch's head, else HEAD's node, else a root; ``[]`` (or ``["none"]``) -> a root; else
     refs. ``metrics`` (a metrics file) and ``run`` (a saved run CURRENT for the Project) are exclusive.
     ``artifacts``: ``"ROLE=FILE"`` strings or ``(role, path)`` pairs. ``expect_head``: the branch head the caller
     expects (a ref, or ``"none"``: the branch must not exist), else ``REF_CHANGED``; by default (parents not
     given) the commit expects the branch where it read it, absent included. Repeating a commit of the same content on the
-    same branch returns the existing node (``created`` and ``ref_updated`` false)."""
+    same branch returns the existing node (``created`` and ``ref_updated`` false).
+
+    Every successful commit (a repeat included) records who made it in the store's ``provenance.jsonl`` under the
+    lock (``store`` module docstring): the host-attested actor, the branch and the ``run`` directory. With ``run``,
+    the live attempt that published exactly that run (its end names the run directory and its current manifest, of
+    this commit's design, or of no design when unbound) is linked to the node (``node_id`` on its end record, the
+    link the Viewer's tree source reads; never an attempt already linked to another node); ``linked_attempt`` names
+    it (``<case>/<n>``), None when no attempt matched."""
     if metrics is not None and run is not None:
         raise wc.WorkflowError("ARGUMENTS_INVALID", "--metrics and --run are exclusive: give one source of metrics")
     if branch is not None:
@@ -158,11 +178,17 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
 
     store = st.open_store(workspace, create=True)
     head_branch, head_node = store.head()
-    target = branch or head_branch
+    target = branch or store.variant or head_branch
     if target is None:
         raise wc.WorkflowError("HEAD_DETACHED", "HEAD is detached (it names a node, not a branch): give --branch",
                                head=head_node)
     observed = store.read_ref(target)
+    if parent_refs is None and observed is None and target == store.variant and branch is None:
+        # a variant's first commit continues the node its working copy started from (the binding's base, which the
+        # host checked out into the working folder), not whatever HEAD shows now
+        base = _variant_base(store)
+        if base is not None:
+            parent_refs = [base]
     if parent_refs is None:
         parent_ids = [observed] if observed is not None else ([head_node] if head_node is not None else [])
     else:
@@ -209,6 +235,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
             # the branch is read again under the lock (a writer may have moved it since it was read above).
             with store.locked(lock_wait_s) as recovered:
                 current = store.read_ref(target)
+                if current == observed:
+                    store.append_provenance(_provenance(store, observed, target, run))
             if current != observed:
                 raise _changed(target, observed, current)
             return _with_recovered({
@@ -216,7 +244,7 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
                 "parents": same["parents"], "changes": len(same["edit"]["changes"]),
                 "metrics": len(same["metrics"]["items"]) if same.get("metrics") else None,
                 "artifacts": len(same["artifacts"]), "resources": len(same["resources"]), "seq": None,
-                **summary_of}, recovered)
+                "linked_attempt": _link_attempt(store, run, evidence, observed, loaded.path), **summary_of}, recovered)
 
     def publish_artifacts() -> None:
         for blob in blobs:
@@ -251,6 +279,7 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
             raise _changed(target, expected, old)
         seq = None
         if old != node_id:
+            _protect(store, target, old)
             under_lock = True  # a concurrent gc may have removed what was published before the lock
             publish_artifacts()
             if not store.object_path(loaded.project_hash).is_file():
@@ -264,11 +293,84 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
                 "type": "commit", "branch": target, "old": old, "new": node_id, "node_id": node_id,
                 "parents": parent_ids, "project_hash": loaded.project_hash,
                 "summary": text[0][:200] if text else None, "changes": len(edit["changes"])})
+        store.append_provenance(_provenance(store, node_id, target, run))
     result = {"status": "COMPLETED", "node_id": node_id, "created": created, "ref_updated": seq is not None,
               "old": old, "parents": parent_ids, "changes": len(edit["changes"]),
               "metrics": len(metric_doc["items"]) if metric_doc else None, "artifacts": len(identity["artifacts"]),
-              "resources": len(identity["resources"]), "seq": seq, **summary_of}
+              "resources": len(identity["resources"]), "seq": seq,
+              "linked_attempt": _link_attempt(store, run, evidence, node_id, loaded.path), **summary_of}
     return _with_recovered(result, recovered)
+
+
+# --------------------------------------------------------------------------------------------- provenance
+
+def _run_path(store: st.TreeStore, run: PathLike | None) -> str | None:
+    """The run directory as a provenance record names it: workspace-relative POSIX (absolute outside it)."""
+    if run is None:
+        return None
+    resolved = Path(run).resolve()
+    try:
+        return resolved.relative_to(store.workspace.resolve()).as_posix()
+    except ValueError:
+        return resolved.as_posix()
+
+
+def _provenance(store: st.TreeStore, node_id: str, branch: str | None, run: PathLike | None) -> dict:
+    return {"v": st.PROVENANCE_VERSION, "node": node_id, "branch": branch, "actor": st.provenance_actor(),
+            "run": _run_path(store, run), "at": st.timestamp()}
+
+
+def _link_attempt(store: st.TreeStore, run: PathLike | None, evidence: Sequence[nd.Blob], node_id: str,
+                  project: Path) -> str | None:
+    """Link the live attempt that published exactly the committed run to ``node_id`` (``commit``); its key, or None.
+    Never fails the commit: a channel that cannot be read or written links nothing."""
+    manifest = next((blob for blob in evidence if blob.role == "run.manifest"), None)
+    if run is None or manifest is None:
+        return None
+    try:
+        from ..live import registry
+        from ..live.channel import env_channel, file_identity, project_channel, workspace_channel
+
+        run_dir = Path(run).resolve()
+        identity = file_identity(run_dir / "manifest.json")
+        if identity is None or identity.get("sha256") != manifest.sha256:
+            return None  # the run directory holds another manifest now
+        channels = [env_channel(), workspace_channel(store.workspace) if store.design else None,
+                    project_channel(project), project_channel(run_dir / "project.json")]
+        for channel in dict.fromkeys(c.resolve() for c in channels if c is not None):
+            for case_id in registry.list_case_ids(channel):
+                for n in reversed(registry.attempt_numbers(channel, case_id)):
+                    end = registry.read_end(channel, case_id, n)
+                    if not isinstance(end, dict) or end.get("run_manifest") != identity:
+                        continue
+                    if not (isinstance(end.get("run_dir"), str) and Path(end["run_dir"]).resolve() == run_dir):
+                        continue
+                    start = registry.read_attempt(channel, case_id, n) or {}
+                    design = start.get("design") if registry.valid_design(start.get("design")) else None
+                    if design != store.design:
+                        continue  # another design's attempt (or an unbound one for a bound commit): not this tree's
+                    return _write_link(channel, case_id, n, node_id)
+    except (OSError, ValueError, wc.WorkflowError):  # registry.ChannelUnavailable is an OSError: the commit stands
+        return None
+    return None
+
+
+def _write_link(channel: Path, case_id: str, n: int, node_id: str) -> str | None:
+    """Add ``node_id`` to attempt ``n``'s end record (atomic replace, under the case's lock), unless it links a
+    node already (an attempt links one node: the first commit of its run)."""
+    from ..live import registry
+
+    with registry._case_lock(registry.case_dir(channel, case_id)):
+        end = registry.read_end(channel, case_id, n)
+        if not isinstance(end, dict):
+            return None
+        linked = end.get("node_id")
+        if linked is None:
+            wc.write_json_atomic(registry.case_dir(channel, case_id) / "attempts" / f"end-{n}.json",
+                                 {**end, "node_id": node_id})
+        elif linked != node_id:
+            return None
+    return f"{case_id}/{n}"
 
 
 # --------------------------------------------------------------------------------------------- refs / HEAD
@@ -276,7 +378,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
 def set_ref(branch: str, node: str, *, expect: str | None = None, workspace: PathLike | None = None,
             lock_wait_s: float | None = None) -> dict:
     """Point ``branch`` at ``node`` (a ref). ``expect``: the head the caller expects (a ref, or ``"none"``: the
-    branch must not exist), else ``REF_CHANGED``."""
+    branch must not exist), else ``REF_CHANGED``. A variant-bound process moves only its variant's branch
+    (``VARIANT_BASELINE_PROTECTED``)."""
     st.check_branch(branch)
     store = st.open_store(workspace)
     node_id = _resolve(store, node)
@@ -287,6 +390,7 @@ def set_ref(branch: str, node: str, *, expect: str | None = None, workspace: Pat
             raise _changed(branch, expected, old)
         seq = None
         if old != node_id:
+            _protect(store, branch, old)
             store.require_closure(node_id)  # a concurrent gc may have removed it since it was resolved
             seq = store.transaction(f"refs/heads/{branch}", old, node_id, {
                 "type": "ref", "branch": branch, "old": old, "new": node_id, "node_id": node_id})
@@ -585,11 +689,29 @@ def diff(a: str, b: str, *, metrics_only: bool = False, workspace: PathLike | No
     return result
 
 
+def _variant_base(store: st.TreeStore) -> str | None:
+    """The node a variant-bound process's working copy started from (``DSH_OSO_DESIGN_BASE``), when it names a node
+    of this store; None otherwise (no base, or one this design's tree does not hold: the caller keeps its default)."""
+    try:
+        binding = design_scope.current()
+    except wc.WorkflowError:
+        return None
+    if binding is None or not binding.base or binding.variant != store.variant:
+        return None
+    try:
+        node_id = _resolve(store, binding.base)
+        store.read_node(node_id)
+    except wc.WorkflowError:
+        return None
+    return node_id
+
+
 def checkout(ref: str, out: PathLike, *, overwrite: bool = False, move_head: bool = True,
              workspace: PathLike | None = None, lock_wait_s: float | None = None) -> dict:
     """Write the node's Project to ``out`` and its resources beside it, after verifying the node, its object and
     every artifact (evidence included); then (``move_head``) point HEAD at it: symbolic when ``ref`` is a branch
-    (or HEAD), else detached. Never needs the original run directory."""
+    (or HEAD), else detached. Never needs the original run directory. A variant-bound process leaves HEAD alone (the
+    design's HEAD is the baseline others commit to; the variant's own commits go to its branch anyway)."""
     store = st.open_store(workspace)
     node_id = _resolve(store, ref)
     node = store.read_node(node_id)
@@ -646,7 +768,7 @@ def checkout(ref: str, out: PathLike, *, overwrite: bool = False, move_head: boo
     result: dict = {"status": "COMPLETED", "node_id": node_id, "project_hash": identity["project"]["hash"],
                     "out": out.as_posix(), "resources": [{"path": r["path"], "sha256": r["sha256"]} for r in resources],
                     "evidence": {"verified": verified}}
-    if move_head:
+    if move_head and store.variant is None:
         base, steps = _split(ref)
         current = store.read_head()
         if steps == 0 and base == "HEAD" and current is not None and current.startswith("ref: "):
@@ -705,7 +827,10 @@ def layout(chat_mode: str, *, reason: str | None = None, workspace: PathLike | N
            lock_wait_s: float | None = None) -> dict:
     """Journal a ``ui.layout`` event: a hint that a workbench showing this workspace's conversation should switch to
     ``chat_mode`` (``docked``, ``floating`` or ``minimized``), e.g. ``floating`` before a long study and ``docked``
-    after it. It changes no ref; a workbench may ignore it and the user's own choice wins. Creates the store."""
+    after it. It changes no ref; a workbench may ignore it and the user's own choice wins. Creates the store. A bound
+    process (design mode) journals it in its design's tree, ``.os-optics/designs/<id>/events.jsonl``, never in the
+    workspace-wide ``.os-optics/events.jsonl``: a workbench follows the journal of the design its conversation is bound
+    to."""
     if chat_mode not in st.CHAT_MODES:
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"chat mode {chat_mode!r}: one of {', '.join(st.CHAT_MODES)}",
                                chat_mode=chat_mode, chat_modes=list(st.CHAT_MODES))
