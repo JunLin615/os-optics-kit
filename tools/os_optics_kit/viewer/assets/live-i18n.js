@@ -76,6 +76,8 @@
     'Design-tree nodes': '设计树节点', 'No nodes yet': '尚无节点', 'Inspect node {id}': '检查节点 {id}',
     'Resolving render source…': '正在解析渲染来源…', 'This node cannot be read now.': '此节点暂时无法读取。',
     'Shown as {what}': '显示为 {what}',
+    'Committed by {who}': '提交者：{who}', 'this conversation': '本对话', 'another conversation': '其他对话',
+    'No recorded conversation': '无记录的对话',
     // the render sources the tree reports (tree_source.py _project_label)
     'computed run': '计算运行', 'archived evidence': '存档证据',
     'Project geometry preview (not a computed result)': '项目几何预览（非计算结果）',
