@@ -379,8 +379,8 @@ class ReviewIdentityTests(ReviewCase):
         self.assertEqual(facts["problems"], [])
         self.assertEqual(facts["sequence"], "start>initial>history>final")
         self.assertEqual(facts["started_by"]["session"], "lead-1")
-        self.assertEqual(facts["reviewer"], {"session": "st-1", "preset": "os-optics-staff", "context": "fresh",
-                                             "name": "st-1"})
+        self.assertEqual(facts["reviewer"], {"session": "st-1", "root": "lead-1", "preset": "os-optics-staff",
+                                             "context": "fresh", "name": "st-1"})
         self.assertEqual(facts["stage"], "final")
         self.assertEqual(facts["commits_since_start"], 0)
         # the lead's own look at the stage-two records is not part of the review
@@ -663,6 +663,34 @@ class ReviewProvenanceTests(ReviewCase):
                           "dir": ".os-optics/team/reviews/R2", "tree_seq": 0, "sequence": 2,
                           "actor": {"session": 7}})
         self.assertIsNone(self.review("R2")["independent"])
+
+    def test_status_names_the_conversation_that_opened_a_review(self):
+        """A delivery record decides which conversation a review belongs to: status reports the attested root of the
+        opener and the reviewer, and invents none for an actor attested without it."""
+        facts = self.review(self.run_review("optical", initial=("st-1", staff("st-1"))))
+        self.assertEqual(facts["started_by"], {"session": "lead-1", **LEAD})
+        self.assertEqual(facts["reviewer"], {"session": "st-1", "root": "lead-1", "preset": "os-optics-staff",
+                                             "context": "fresh", "name": "st-1"})
+        with self.as_agent("lead-1"):
+            rid = api.review_start("mission", workspace=self.ws)["id"]
+        self.assertEqual(self.review(rid)["started_by"], {"session": "lead-1"})
+
+    def test_a_retry_reuses_only_its_own_conversations_pending_review(self):
+        """The same question from another conversation (a shared workspace, the host's verbatim focus) opens a review
+        of that conversation; a restarted lead or a helper of the same conversation still gets the pending one."""
+        focus = "Conversation lead-2 asks for an independent assessment of a new 12x system at a different wavelength."
+        with self.as_agent("lead-1", **LEAD):
+            first = api.review_start("optical", focus=focus, workspace=self.ws)
+        with self.as_agent("cmd-1", root="lead-1", parent="lead-1", preset="os-optics-commander", context="fresh"):
+            self.assertEqual(api.review_start("optical", focus=focus, workspace=self.ws)["id"], first["id"])
+        with self.as_agent("lead-2", **{**LEAD, "root": "lead-2"}):
+            other = api.review_start("optical", focus=focus, workspace=self.ws)
+            self.assertNotEqual(other["id"], first["id"])
+            self.assertFalse(other["reused"])
+            self.assertEqual(api.review_start("optical", focus=focus, workspace=self.ws)["id"], other["id"])
+        with self.as_agent("lead-1", **LEAD):
+            self.assertEqual(api.review_start("optical", focus=focus, workspace=self.ws)["id"], first["id"])
+        self.assertEqual(self.review(other["id"])["started_by"]["root"], "lead-2")
 
     def test_a_pending_review_claims_nothing(self):
         with self.as_agent("lead-1", **LEAD):

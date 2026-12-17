@@ -762,10 +762,13 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
     with store.locked():
         state = fold(store.events())
         # a retry (the caller crashed, or a restarted lead runs its plan again) gets the review it already opened, as
-        # long as nobody has submitted to it: one review per question, never a duplicate
+        # long as nobody has submitted to it: one review per question, never a duplicate. Only within one
+        # conversation: a review another conversation opened is that conversation's, and its delivery record does
+        # not count it for this one, so the same question from here opens a review of its own
+        here = _conversation(host_actor())
         for review in state["reviews"].values():
             if (review["kind"] == kind and review.get("focus") == focus and review["initial"] is None
-                    and review["final"] is None):
+                    and review["final"] is None and _conversation(review.get("started_by")) == here):
                 path = store.workspace / review["dir"] / "brief-initial.md"
                 if path.is_file():
                     text = path.read_text(encoding="utf-8")
@@ -929,7 +932,15 @@ def _is_starter(actor: dict | None, starter: dict | None) -> bool:
 
 
 def _who(actor: dict | None) -> dict | None:
-    return None if actor is None else {k: actor[k] for k in ("session", "preset", "context", "name") if k in actor}
+    """The attested facts of an actor that status reports; ``root`` (its conversation) only when the host attested
+    it, so a reader can tell which conversation opened a review and never has to guess it from the session."""
+    return None if actor is None else {k: actor[k] for k in ("session", "root", "preset", "context", "name")
+                                       if k in actor}
+
+
+def _conversation(actor: dict | None) -> str | None:
+    """The attested conversation (root) of an actor; None when unattested or attested without one."""
+    return None if actor is None else actor.get("root")
 
 
 def _of_review(event: dict, rid: str) -> bool:

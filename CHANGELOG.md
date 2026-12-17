@@ -69,8 +69,9 @@ that are not in a release yet come first, under "Unreleased".
 - The team record shows who did what. Every `team` journal event records its writer as `actor` when the agent host
   attests it in the command's environment (`DSH_SESSION_ID`, optional `DSH_OSO_ROOT_SESSION_ID`,
   `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME`, `DSH_OSO_CONTEXT`; OS Optics Agent sets
-  them, any host may). `team status` gains `observations.reviews`: per review, who opened and submitted it, the
-  order of its steps, `independent` (true, false, or null when the record lacks the evidence) and the problems
+  them, any host may). `team status` gains `observations.reviews`: per review, who opened and submitted it
+  (`started_by`, `reviewer`: session, conversation `root` when attested, preset, context, name), the order of its
+  steps, `independent` (true, false, or null when the record lacks the evidence) and the problems
   found (`self-review`, `inherited-context`, `reviewer-changed`, `history-not-read`, `not-staff-reviewer`,
   `other-conversation`, `context-not-fresh`, `reviewer-not-fresh`, `unattested`, `attestation-incomplete`), plus
   `commits_since_start` and `mandate_changes_since_start` (ids in `mandate_changes`: requirements, user changes,
@@ -80,8 +81,9 @@ that are not in a release yet come first, under "Unreleased".
   not; a host that attests the session alone never makes a review independent.
   `team review history` journals the read (a new event type, `review-history`, which older kits skip), and the final
   judgement of a review this kit starts is refused with `HISTORY_NOT_READ` until its writer has read the history.
-  `team review start` returns the pending review of the same kind and focus (`reused: true`) instead of opening a
-  duplicate on a retry. Skill pages `team` 0.2.0 (new subpage `tools/team/record.md`) and `design-team` 0.2.0.
+  `team review start` returns the pending review of the same kind and focus that the same conversation opened
+  (`reused: true`) instead of opening a duplicate on a retry. Skill pages `team` 0.2.0 (new subpage
+  `tools/team/record.md`) and `design-team` 0.2.0.
   Guide: `docs/en/design-team.md`.
 - Inspect inside the Live page: the design tree's row and detail links, the detail's attempt links, the version
   tree's attempt and node links and keyboard A open the audit page (`/audit?node=` or `?stream=`) in an overlay of

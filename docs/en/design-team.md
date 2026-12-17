@@ -82,7 +82,8 @@ helper from the record and return one line, `prompt`, to give it. The lead never
 reviewer. A review's first-stage brief withholds the team's criteria, views and rankings (the `withheld` field says
 which), and `team review history ID` is refused until the first judgement is submitted. The read is journaled,
 and the final judgement is refused (`HISTORY_NOT_READ`) until its writer has read the history. Starting the same
-review again (same kind and focus, no judgement yet) returns it with `reused: true`, so a retry opens no duplicate.
+review again (same kind and focus, same conversation, no judgement yet) returns it with `reused: true`, so a retry
+opens no duplicate.
 
 ## Who did what
 
