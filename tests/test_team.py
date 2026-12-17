@@ -676,21 +676,20 @@ class ReviewProvenanceTests(ReviewCase):
         self.assertEqual(self.review(rid)["started_by"], {"session": "lead-1"})
 
     def test_a_retry_reuses_only_its_own_conversations_pending_review(self):
-        """The same question from another conversation (a shared workspace, the host's verbatim focus) opens a review
-        of that conversation; a restarted lead or a helper of the same conversation still gets the pending one."""
+        """A restarted lead or a helper of the same conversation gets the pending review. Another conversation in the
+        shared workspace (the host's verbatim focus) gets no review of this requirement at all (#193: it would read
+        lead-1's request as its own); two conversations of one bound design each open their own
+        (test_team_design)."""
         focus = "Conversation lead-2 asks for an independent assessment of a new 12x system at a different wavelength."
         with self.as_agent("lead-1", **LEAD):
             first = api.review_start("optical", focus=focus, workspace=self.ws)
         with self.as_agent("cmd-1", root="lead-1", parent="lead-1", preset="os-optics-commander", context="fresh"):
             self.assertEqual(api.review_start("optical", focus=focus, workspace=self.ws)["id"], first["id"])
         with self.as_agent("lead-2", **{**LEAD, "root": "lead-2"}):
-            other = api.review_start("optical", focus=focus, workspace=self.ws)
-            self.assertNotEqual(other["id"], first["id"])
-            self.assertFalse(other["reused"])
-            self.assertEqual(api.review_start("optical", focus=focus, workspace=self.ws)["id"], other["id"])
+            self.refused("REQUIREMENT_FOREIGN", api.review_start, "optical", focus=focus, workspace=self.ws)
         with self.as_agent("lead-1", **LEAD):
             self.assertEqual(api.review_start("optical", focus=focus, workspace=self.ws)["id"], first["id"])
-        self.assertEqual(self.review(other["id"])["started_by"]["root"], "lead-2")
+        self.assertEqual([r["id"] for r in api.status(workspace=self.ws)["observations"]["reviews"]], [first["id"]])
 
     def test_a_pending_review_claims_nothing(self):
         with self.as_agent("lead-1", **LEAD):
