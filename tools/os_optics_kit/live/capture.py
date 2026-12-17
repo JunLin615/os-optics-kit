@@ -10,6 +10,10 @@ The Engine runs the bytes that were registered: a private copy of them in the Pr
 files resolve as they do for the Project), whose name is mapped back to the Project's in what the Engine prints. The
 end record states whether the run directory holds a run of those bytes (``input_binding``). One live run at a time
 writes a run directory (a per-user lock; RUN_DIR_BUSY).
+
+The run records the conversation that published it (``session``, ``resolve_session``): ``--session``, else the
+generic OS_OPTICS_KIT_LIVE_SESSION, else what an agent host gives every shell call (DSH_OSO_ROOT_SESSION_ID: the
+top-level conversation, team helpers included; DSH_SESSION_ID: the calling agent's own session), else none.
 """
 
 from __future__ import annotations
@@ -42,6 +46,11 @@ __all__ = ["LiveRunError", "default_channel", "default_stream_id", "run_stream"]
 _NM_PER_UNIT = {"nm": 1.0, "um": 1e3, "mm": 1e6, "m": 1e9}
 #: The seat (agent or worker) a run belongs to when ``--agent`` is not given: an orchestrator sets it once per worker.
 AGENT_ENV = "OS_OPTICS_KIT_LIVE_AGENT"
+#: Where the publishing conversation comes from when ``--session`` is not given, first set first: the kit's own
+#: variable (any host or orchestrator), then the OS Optics host's top-level conversation (subagents roll up to it),
+#: then the DeepSeek Harness's calling session.
+SESSION_ENV = "OS_OPTICS_KIT_LIVE_SESSION"
+SESSION_ENVS = (SESSION_ENV, "DSH_OSO_ROOT_SESSION_ID", "DSH_SESSION_ID")
 NAME_MAX = 48
 #: The ``os-optics-kit edit`` record beside a Project, when it describes exactly these bytes (``registry.edit_record``).
 _changes = registry.edit_record
@@ -228,6 +237,29 @@ def _read_project_facts(data: bytes) -> tuple[Any, list[float]]:
     return document.get("compute_budget"), wavelengths
 
 
+def resolve_session(session: str | None,
+                    environ: Any = None) -> tuple[str | None, str | None, dict[str, Any] | None]:
+    """The conversation that publishes a run: ``(id, where it came from, warning)``. ``--session`` (refused when it is
+    not an id: SESSION_INVALID), else the first of SESSION_ENVS that is set; a set value that is not an id is not
+    recorded (a LIVE_SESSION_IGNORED warning) and none is; nothing set: none."""
+    if session is not None:
+        if not registry.valid_session(session):
+            raise LiveRunError("SESSION_INVALID", f"--session must match {registry.SESSION_GRAMMAR}",
+                               session=str(session)[:80])
+        return session, "--session", None
+    env = os.environ if environ is None else environ
+    for name in SESSION_ENVS:
+        value = (env.get(name) or "").strip()
+        if not value:
+            continue
+        if registry.valid_session(value):
+            return value, name, None
+        return None, None, {"code": "LIVE_SESSION_IGNORED", "message": (
+            f"${name} is not a conversation id ({registry.SESSION_GRAMMAR}); the run records no conversation"),
+            "variable": name}
+    return None, None, None
+
+
 def clean_name(value: str | None, option: str) -> str | None:
     """A short display name: whitespace collapsed, 1 to NAME_MAX printable characters; None stays None."""
     if value is None:
@@ -369,6 +401,7 @@ def run_stream(
     keep_current: bool = False,
     label: str | None = None,
     agent: str | None = None,
+    session: str | None = None,
     stream_id: str | None = None,
     project_name: str | None = None,
     engine_args: Sequence[str] = (),
@@ -384,7 +417,8 @@ def run_stream(
     ``parent_project`` / ``root`` declare its parent (default: the edit record's base, else the case's current
     version); it becomes the case's current version unless ``keep_current``. ``label`` is a short note of the
     run/version; ``agent`` the seat that started it (default: the ``OS_OPTICS_KIT_LIVE_AGENT`` environment variable,
-    else none).
+    else none); ``session`` the conversation that publishes it (default: ``resolve_session`` from the environment),
+    recorded on the attempt, a new version and a new case.
 
     The Engine runs a private copy of the bytes registered (``_private_copy``; LIVE_INPUT_UNPINNED when the
     Project's folder takes none, and the original file is run); the end record's ``input_binding`` says whether the
@@ -425,6 +459,7 @@ def run_stream(
     elif (os.environ.get(AGENT_ENV) or "").strip():
         agent = fitted_name(os.environ[AGENT_ENV])
     case_title = clean_name(case_title, "--case-title")
+    session, _session_from, session_warning = resolve_session(session)
     require_engine()  # after the input checks, as the other commands do
     data = project_path.read_bytes()
     project_sha256 = hashlib.sha256(data).hexdigest()
@@ -439,7 +474,8 @@ def run_stream(
             registration = registry.register(
                 channel_dir, case_id, project_path, data, version=version, parent=parent,
                 parent_project=parent_project, root=root, keep_current=keep_current, title=case_title,
-                default_title=fitted_name(default_label(project_path)), label=label, agent=agent, changes=changes)
+                default_title=fitted_name(default_label(project_path)), label=label, agent=agent, changes=changes,
+                session=session)
         except LiveRunError:
             raise  # a refusal: nothing has started
         except Exception as exc:  # noqa: BLE001 - a channel that cannot be written or locked never stops a run
@@ -449,6 +485,8 @@ def run_stream(
             # workspace is created around the folder later (the first `node commit`), as for the Viewer following it.
             with contextlib.suppress(OSError):
                 keep_folder_channel(channel_dir, project_path)
+        if session_warning is not None:
+            _warn(stderr, **session_warning)
         for warning in registration.warnings if registration is not None else ():
             _warn(stderr, **warning)
         # The Engine runs the registered bytes: a private copy beside the Project, removed when the Engine exits.
@@ -463,7 +501,7 @@ def run_stream(
         return _run_engine(
             project, out_dir, run_dir, channel_dir, case_id, registration, data, project_sha256, copy, pairs,
             engine_project, budget=budget, wavelengths=wavelengths, changes=changes, label=label, agent=agent,
-            engine_args=engine_args, stdout=stdout, stderr=stderr)
+            session=session, engine_args=engine_args, stdout=stdout, stderr=stderr)
     finally:
         if copy is not None:
             with contextlib.suppress(OSError):
@@ -475,7 +513,7 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
                 registration: Registration | None, data: bytes, project_sha256: str, copy: str | None,
                 pairs: list[tuple[bytes, bytes]], engine_project: Path, *, budget: Any, wavelengths: list[float],
                 changes: dict[str, Any] | None, label: str | None, agent: str | None, engine_args: Sequence[str],
-                stdout: IO[str], stderr: IO[str]) -> int:
+                stdout: IO[str], stderr: IO[str], session: str | None = None) -> int:
     """Start the Engine on ``copy`` (else the Project as given), feed the attempt and end it (``run_stream``)."""
     project_path = Path(project).resolve()
     manifest = run_dir / "manifest.json"
@@ -505,6 +543,7 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
             writer.begin({
                 "label": label,
                 "agent": agent,
+                "session": session,
                 "project": project_path.as_posix(),
                 "project_sha256": project_sha256,
                 "document_sha256": registration.document_sha256,
@@ -529,7 +568,7 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
                     "case": case_id, "version": registration.version_id, "number": registration.number,
                     "parent": registration.parent, "parent_basis": registration.parent_basis,
                     "attempt": writer.attempt, "created": registration.created,
-                    "registered_bases": registration.registered_bases,
+                    "registered_bases": registration.registered_bases, "session": session,
                     "channel": channel_dir.as_posix()}}), file=stderr, flush=True)
             except (OSError, ValueError):
                 pass

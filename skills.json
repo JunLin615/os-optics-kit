@@ -256,13 +256,13 @@
       "name": "live",
       "kind": "tool",
       "description": "Run a Project as a version of a design case with a live feed for a person watching `view --live`, or start a demo broadcast of real lens runs.",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "command": "os-optics-kit live",
       "requires": "os-optics>=0.17,<0.18",
       "path": "tools/live.md",
       "pages": [],
-      "tokens": 890,
-      "sha256": "1c3bbf196cd11b55b83d83244e29d520da9a1d8c38b55f04d8a696f73dc51b50"
+      "tokens": 900,
+      "sha256": "42d7857c87ff4cc6d9fa32abcf9640f545bf4161a44980348b7e3d9815395b8c"
     },
     {
       "name": "measurements",
@@ -674,8 +674,8 @@
     },
     {
       "path": "tools/live.md",
-      "sha256": "1c3bbf196cd11b55b83d83244e29d520da9a1d8c38b55f04d8a696f73dc51b50",
-      "tokens": 890
+      "sha256": "42d7857c87ff4cc6d9fa32abcf9640f545bf4161a44980348b7e3d9815395b8c",
+      "tokens": 900
     },
     {
       "path": "tools/measurements.md",

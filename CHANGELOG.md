@@ -9,6 +9,18 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Changed
 
+- The Live page in the OS Optics workbench shows the design of the conversation in focus, not the newest result of
+  the workspace. A new conversation that had published nothing saw another conversation's finished case (its targets
+  met, its bench) as if it were its own; it now sees "Waiting for this design's first visualization" until its own
+  first run arrives. `live run` records the publishing conversation (`--session`, by default
+  `$OS_OPTICS_KIT_LIVE_SESSION`, then the workbench's `DSH_OSO_ROOT_SESSION_ID` and `DSH_SESSION_ID`) on the attempt,
+  the version and a new case, and `live case` and the hub report it; the workbench names its conversation in
+  `os-optics.select` (`session`, `lineage`; capability `scope`). Other conversations' cases keep their tabs, marked
+  "From another conversation" or "Not linked to a conversation"; holding one shows a "Reference result, not this
+  design" banner. A conversation that continues another's case makes it its own, the other's versions marked
+  "earlier conversation". An archived case returns for the conversation that published it. A run whose parent is
+  another conversation's current version warns `CURRENT_FROM_OTHER_SESSION`. Standalone, and with a workbench that
+  names no conversation, the page is unchanged. Guides: `docs/en/viewer.md`, `docs/en/viewer-embedding.md`.
 - `live run`, `live case` and `view --live` default to the workspace's own channel, `.os-optics/live`, for a
   Project in a workspace with a design tree (the OS Optics Agent's workspace has one), instead of a folder in the
   user's cache. An agent's `live run` in its sandboxed shell (allowed to write only its workspace) failed to publish

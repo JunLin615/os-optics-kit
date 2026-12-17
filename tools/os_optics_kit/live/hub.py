@@ -17,6 +17,10 @@ Viewer sessions (``ViewerSession``) are per attempt and built on worker threads,
   restart without keeping a session per result open;
 - at most ``IDLE_SESSIONS`` other run sessions stay open (least recently used closed first), closed off the hub thread.
 
+Each attempt, version and case carries the conversation that published it (``session``, ``sessions``,
+``created_session``; None for older records and runs outside a conversation): the Live page embedded for one
+conversation features that conversation's own cases and labels the others (live.js "scope").
+
 Liveness (heartbeat age, the wrapper's process) is re-evaluated about every second. A slow subscriber loses its oldest
 messages (it sees the ``live_seq`` jump and re-reads the state); the channel, the hub and the run never wait on it.
 """
@@ -43,7 +47,7 @@ from ..viewer.watcher import ViewerSession
 from .channel import file_identity
 from .follow import (CANCELLED_EXIT_CODE, FINISHED_EXIT_CODES, LOST_S, AttemptTail, CaseTail, ChannelFollower,
                      attempt_liveness, end_status, epoch, valid_case_key, valid_id)
-from .registry import RETENTION_S, process_namespace, run_binding, same_input, valid_version_id
+from .registry import RETENTION_S, process_namespace, run_binding, same_input, valid_session, valid_version_id
 from .results import spot_diagrams, thinned
 
 __all__ = ["CANCELLED_EXIT_CODE", "FINISHED_EXIT_CODES", "LiveHub", "compact_summary", "offer", "owns_run",
@@ -306,6 +310,7 @@ class _Attempt:
             "version_id": self.version_id,
             "label": doc.get("label"),
             "agent": doc.get("agent"),
+            "session": _conversation(doc.get("session")),
             "project": doc.get("project"),
             "run_dir": self.run_dir,
             "started_at": doc.get("started_at") or _iso(self.started_t),
@@ -353,10 +358,14 @@ class _Case:
         meta = tail.meta
         attempts = [self.attempts[n] for n in sorted(self.attempts)]
         agents: list[str] = []
+        sessions: list[str] = []
         for att in sorted(attempts, key=lambda a: (a.started_t or 0.0, a.n), reverse=True):
             agent = att.doc.get("agent")
             if isinstance(agent, str) and agent not in agents:
                 agents.append(agent)
+            session = _conversation(att.doc.get("session"))
+            if session is not None and session not in sessions:
+                sessions.append(session)
         if tail.legacy:
             title = meta.get("project_name") or meta.get("label") or tail.case_id
             created_at = _iso(tail.created_t)
@@ -379,7 +388,8 @@ class _Case:
             versions.append({
                 "version_id": vid, "number": record.get("number"), "parent": record.get("parent"),
                 "parent_basis": record.get("parent_basis"), "label": record.get("label"),
-                "agent": record.get("agent"), "created_at": record.get("created_at"),
+                "agent": record.get("agent"), "session": _conversation(record.get("session")),
+                "created_at": record.get("created_at"),
                 "created_t": record.get("created_t"), "project": record.get("project"),
                 "document_sha256": record.get("document_sha256"),
                 "children": [c for _n, c in sorted(children.get(vid, []))], "changes": record.get("changes"),
@@ -395,6 +405,8 @@ class _Case:
             "created_t": tail.created_t,
             "order": tail.order,
             "agents": agents,
+            "sessions": sessions,
+            "created_session": None if tail.legacy else _conversation(meta.get("created_session")),
             "current_version": current.get("version_id"),
             "current_set_at": current.get("set_at"),
             "versions": versions,
@@ -402,6 +414,11 @@ class _Case:
         if with_attempts:
             out["attempts"] = [att.as_dict() for att in attempts]
         return out
+
+
+def _conversation(value: Any) -> str | None:
+    """A recorded conversation id, else None (older records name none)."""
+    return value if valid_session(value) else None
 
 
 def _newest(attempts: list[_Attempt], key: Any) -> _Attempt | None:
