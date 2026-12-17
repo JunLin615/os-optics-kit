@@ -19,7 +19,10 @@ Viewer sessions (``ViewerSession``) are per attempt and built on worker threads,
 
 Each attempt, version and case carries the conversation that published it (``session``, ``sessions``,
 ``created_session``; None for older records and runs outside a conversation): the Live page embedded for one
-conversation features that conversation's own cases and labels the others (live.js "scope").
+conversation features that conversation's own cases and labels the others (live.js "scope"). Likewise the design a
+host bound the publishing process to (``design``, ``variant`` of attempts and versions; ``design`` of a case: the one
+that created it, ``designs``: those its attempts name; None for unscoped history): a page scoped to a design shows
+that design's results as its own.
 
 Liveness (heartbeat age, the wrapper's process) is re-evaluated about every second. A slow subscriber loses its oldest
 messages (it sees the ``live_seq`` jump and re-reads the state); the channel, the hub and the run never wait on it.
@@ -47,7 +50,8 @@ from ..viewer.watcher import ViewerSession
 from .channel import file_identity
 from .follow import (CANCELLED_EXIT_CODE, FINISHED_EXIT_CODES, LOST_S, AttemptTail, CaseTail, ChannelFollower,
                      attempt_liveness, end_status, epoch, valid_case_key, valid_id)
-from .registry import RETENTION_S, process_namespace, run_binding, same_input, valid_session, valid_version_id
+from .registry import (RETENTION_S, process_namespace, run_binding, same_input, valid_design, valid_session,
+                       valid_version_id)
 from .results import spot_diagrams, thinned
 
 __all__ = ["CANCELLED_EXIT_CODE", "FINISHED_EXIT_CODES", "LiveHub", "compact_summary", "offer", "owns_run",
@@ -292,6 +296,11 @@ class _Attempt:
         return None
 
     @property
+    def design(self) -> str | None:
+        """The design the publishing process was bound to (None: unscoped)."""
+        return _design(self.doc.get("design"))
+
+    @property
     def running(self) -> bool:
         return self.end is None and self.status == "running"
 
@@ -311,6 +320,8 @@ class _Attempt:
             "label": doc.get("label"),
             "agent": doc.get("agent"),
             "session": _conversation(doc.get("session")),
+            "design": self.design,
+            "variant": _design(doc.get("variant")) if self.design else None,
             "project": doc.get("project"),
             "run_dir": self.run_dir,
             "started_at": doc.get("started_at") or _iso(self.started_t),
@@ -359,7 +370,10 @@ class _Case:
         attempts = [self.attempts[n] for n in sorted(self.attempts)]
         agents: list[str] = []
         sessions: list[str] = []
+        designs: list[str] = []
         for att in sorted(attempts, key=lambda a: (a.started_t or 0.0, a.n), reverse=True):
+            if att.design is not None and att.design not in designs:
+                designs.append(att.design)
             agent = att.doc.get("agent")
             if isinstance(agent, str) and agent not in agents:
                 agents.append(agent)
@@ -389,6 +403,8 @@ class _Case:
                 "version_id": vid, "number": record.get("number"), "parent": record.get("parent"),
                 "parent_basis": record.get("parent_basis"), "label": record.get("label"),
                 "agent": record.get("agent"), "session": _conversation(record.get("session")),
+                "design": _design(record.get("design")),
+                "variant": _design(record.get("variant")) if _design(record.get("design")) else None,
                 "created_at": record.get("created_at"),
                 "created_t": record.get("created_t"), "project": record.get("project"),
                 "document_sha256": record.get("document_sha256"),
@@ -407,6 +423,8 @@ class _Case:
             "agents": agents,
             "sessions": sessions,
             "created_session": None if tail.legacy else _conversation(meta.get("created_session")),
+            "design": None if tail.legacy else _design(meta.get("design")),
+            "designs": designs,
             "current_version": current.get("version_id"),
             "current_set_at": current.get("set_at"),
             "versions": versions,
@@ -419,6 +437,11 @@ class _Case:
 def _conversation(value: Any) -> str | None:
     """A recorded conversation id, else None (older records name none)."""
     return value if valid_session(value) else None
+
+
+def _design(value: Any) -> str | None:
+    """A recorded design id (or variant name), else None (unscoped records name none)."""
+    return value if valid_design(value) else None
 
 
 def _newest(attempts: list[_Attempt], key: Any) -> _Attempt | None:
@@ -606,10 +629,17 @@ class LiveHub:
         directories to match), with what ``run_binding`` needs."""
         with self._lock:
             return [{"attempt_key": att.key, "case_key": att.case_key, "attempt": att.n, "status": att.status,
-                     "result_state": att.result_state, "run_dir": att.run_dir, "end": att.end,
+                     "design": att.design, "result_state": att.result_state, "run_dir": att.run_dir, "end": att.end,
                      "finished_t": att.finished_t, "bound_sha256": att.bound_sha256,
                      "bound_document": att.bound_document}
                     for case in self._cases.values() for att in case.attempts.values() if att.node_id == node_id]
+
+    def links(self) -> list[dict[str, Any]]:
+        """Every attempt's owner and design-tree link: ``{"attempt_key", "session", "design", "node_id"}`` (the tree
+        source's conversation scope: the nodes a conversation's attempts link)."""
+        with self._lock:
+            return [{"attempt_key": att.key, "session": _conversation(att.doc.get("session")), "design": att.design,
+                     "node_id": att.node_id} for case in self._cases.values() for att in case.attempts.values()]
 
     def sessions(self) -> list[ViewerSession]:
         with self._lock:
