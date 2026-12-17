@@ -7,7 +7,12 @@ embedded Live page shows it as the conversation's (and design's) result.
 
 prints one JSON line ``{"status": "PUBLISHED" | "ALREADY" | "SKIPPED", "reason"?, "case"?, "attempt"?, "design"?}``
 and exits 0 for all three (2 for a usage error only). ``adopt_run`` returns the same document and never raises: a host
-calls it after every successful run, and a publication can never fail that run.
+calls it after every run that finished, and a publication can never fail that run.
+
+A run that completed but missed a target (``os-optics project run`` exit 1, or 2 for an undetermined target, under the
+requirements status contract) is a result like any other: it is published, and its end record carries the exit code
+of its manifest's ``validation_status`` (FAIL: 1, UNKNOWN: 2), so the missed target shows. Whether a run's exit code
+makes it a candidate is the caller's choice; eligibility here is the run directory's own evidence (below).
 
 Only an eligible run is published; every other one is SKIPPED with its reason:
 
@@ -18,7 +23,8 @@ Only an eligible run is published; every other one is SKIPPED with its reason:
                        that is not COMPLETED or PARTIAL: its name in lower case)
     no-outcome         the run states no execution outcome
     stale              the run is not of the Project's current content (``--project`` changed since the run)
-    foreign            bound to a design: RUN_DIR (or the Project) lies outside the bound workspace
+    foreign            bound to a design: RUN_DIR (or the Project) lies outside the bound workspace, or RUN_DIR lies
+                       outside the binding's working folder (``DSH_OSO_DESIGN_DIR``: another working copy's run)
     scratch            RUN_DIR lies inside a ``.os-optics`` store folder (the Kit's own working files)
     busy               another publication or ``live run`` holds RUN_DIR for longer than BUSY_WAIT_S
     channel            the live channel cannot be written
@@ -159,6 +165,9 @@ def _adopt(run_dir: Path, project: Path | None, env: Mapping[str, str]) -> dict[
     if binding is not None:
         workspace = design_scope.bound_workspace(binding).resolve()
         if not _inside(run_dir, workspace) or (project is not None and not _inside(project_path, workspace)):
+            return _skipped("foreign", design=binding.design)
+        # a working copy publishes its own runs only (its Project may be any file of the workspace: a user input)
+        if binding.dir is not None and not _inside(run_dir, binding.dir.resolve()):
             return _skipped("foreign", design=binding.design)
         design, variant = binding.design, binding.variant
     tagged = {"design": design} if design else {}
