@@ -40,7 +40,13 @@
   --rt-font: var(--ws-font);
   --rt-code: var(--ws-code);
   --rt-radius: var(--ws-radius-xs);
-  /* docked: the column keeps its own width (live-workspace.css, whose rule wins over the popover's above) */
+  /* docked: a column of one steady width (the widest live-workspace.css gives it). Its rows wrap, so "as wide as
+     its content" would move the column, and with it the stage beside it, with every text and language */
+  width: 26em; max-width: 26em;
+}
+@media (max-width: 760px) {
+  /* a narrow frame docks the tree as a strip under the stage: as wide as the frame (live-workspace.css) */
+  :root[data-os-optics-layout="workspace"] .dtree { width: auto; max-width: none; }
 }
 :root[data-os-optics-layout="workspace"][data-os-optics-theme="light"] .dtree {
   --rt-link: rgb(38, 84, 190);

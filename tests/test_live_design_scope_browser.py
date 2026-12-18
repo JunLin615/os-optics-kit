@@ -595,8 +595,10 @@ def test_tree_panel_shows_the_requirement_its_solutions_and_milestones_first(tmp
     made = vf.two_solutions(ws, A)
     ids = made["ids"]
     vf.register(ws, B, title="Fiber collimator for 1550 nm", spec="collimate a 1550 nm fiber output to 2 mm")
+    # the workspace's own tree: one committed node, on top of a node no commit names (nothing says whose it is)
     history = vf.HandTree(ws / ".os-optics", head="main")
-    old_node = history.commit("main", "an earlier design", record=False)
+    stray = history.node("stray", [], message="brought in by hand", metrics=None)
+    old_node = history.commit("main", "an earlier design", parent=stray, record=False)
     history.write()
     runs = [{"attempt_key": f"case/{n}", "status": "running", "end": None, "design": A, "solution": "asphere-short"}
             for n in (1, 2)]
@@ -792,6 +794,14 @@ def test_tree_panel_shows_the_requirement_its_solutions_and_milestones_first(tmp
                 w = _panel(frame, "S.roots[2].open === 'true' && S.sols.length === 4")
                 assert w["rows"][-1]["id"] == old_node and w["rows"][-1]["label"] == "main·1", w["rows"][-1]
                 assert w["roots"][2]["statement"], w["roots"][2]
+                # a node no solution holds: one folded group at the end of its tree, named plainly
+                loose = "F:Not part of a solution: 1 node" if en else "F:未归入方案：1 个节点"
+                assert w["order"][-3:] == ["S:main", "N:main·1", loose], w["order"][-4:]
+                frame.click("#dtree .rt-loose .rt-foldbtn")
+                w = _panel(frame, f"S.rows.length && S.rows[S.rows.length - 1].id === '{stray}'")
+                assert (w["rows"][-1]["label"], w["rows"][-1]["note"]) == (None, "brought in by hand"), w["rows"][-1]
+                frame.click("#dtree .rt-loose .rt-foldbtn")
+                _panel(frame, f"S.rows[S.rows.length - 1].id === '{old_node}'")
                 frame.click(f"#dtree .rt-root[data-store='{B}'] > .rt-head")
                 w = _panel(frame, "S.roots[1].open === 'true'")
                 assert w["roots"][1]["statement"] == "collimate a 1550 nm fiber output to 2 mm", w["roots"][1]
