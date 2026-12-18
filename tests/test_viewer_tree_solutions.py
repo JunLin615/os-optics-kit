@@ -1,0 +1,490 @@
+"""The Viewer's tree documents as the summary-first tree panel reads them (``viewer/tree_source.py``): a node's
+``solution``, ``ordinal``, ``label``, ``milestone``, ``marks`` and ``auto``; a tree's and a scope group's
+``requirement`` and ``solutions`` (status, reason, title, start, counts, milestones, metrics, conversations, the runs in
+progress).
+
+With records (a requirement's registration, solution records, marks, automatic commits: ``viewer_tree_fixtures``) and
+without (the committed fixture of an earlier kit, ``docs/design-tree/fixture``: its solutions are derived); marks, an
+abandoned and a chosen solution; attempts in progress from a callable, from a stand-in hub and from a real live hub;
+the fingerprint moving with a mark, a solution record, the registration and a run; damaged records; a tree larger than
+a document holds. Nothing here writes a store.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import time
+import unittest
+from unittest import mock
+
+from os_optics_kit.tree import store as st
+from os_optics_kit.viewer import LocalViewerServer, ViewerSession, resolve_target
+from os_optics_kit.viewer import tree_source as ts
+from tests import viewer_tree_fixtures as vf
+from tests.test_live_viewer import _Case
+from tests.test_viewer import _http_get_status_json
+from tests.workflow_fixtures import ROOT, TempDir, quiet_environment, requires_engine
+
+FIXTURE = ROOT / "docs" / "design-tree" / "fixture"
+INDEX = json.loads((ROOT / "docs" / "design-tree" / "fixture-index.json").read_text(encoding="utf-8"))
+HOME_PROJECT = ROOT / "cases" / "ideal-lens-focus" / "project.json"
+A, B = "d-aaaaaaaaaaaa", "d-bbbbbbbbbbbb"
+LABEL_KEYS = ("solution", "ordinal", "label", "milestone", "marks", "auto")
+
+
+def _digest(folder: Path) -> dict[str, str]:
+    return {path.relative_to(folder).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(folder.rglob("*")) if path.is_file()}
+
+
+def _attempt(key: str, design: str | None, **fields) -> dict:
+    """An attempt as the live hub lists it: started, not finished."""
+    return {"attempt_key": key, "status": "running", "end": None, "design": design, "superseded": False, **fields}
+
+
+class _Workspace(unittest.TestCase):
+    """A workspace with its own (empty) tree, as the launcher leaves it, and the sources over it."""
+
+    def setUp(self) -> None:
+        tmp = TempDir()
+        self.tmp = tmp.__enter__()
+        self.addCleanup(tmp.__exit__, None, None, None)
+        self.ws = self.tmp / "ws"
+        self.ws.mkdir()
+        st.open_store(self.ws, create=True, design=None)
+        patch = mock.patch.object(ts, "RUNNING_TTL_S", 0.0)  # every read asks for the attempts again
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def scoped(self, **options) -> ts.ScopedTrees:
+        base = ts.TreeSource(self.ws, poll_interval=60)
+        scoped = ts.ScopedTrees(base, **options)
+        self.addCleanup(base.close)
+        self.addCleanup(scoped.close)
+        return scoped
+
+    @staticmethod
+    def group(scoped: ts.ScopedTrees, design: str = A, *, nodes: bool = True, sessions: tuple[str, ...] = ()) -> dict:
+        return scoped.document(ts.Scope("design", design, sessions), nodes=nodes)["groups"][0]
+
+
+class WithoutRecordsTests(unittest.TestCase):
+    """The committed fixture: a tree of an earlier kit (no solution record, no mark, no provenance)."""
+
+    def test_the_fixture_reads_as_history_with_derived_solutions(self) -> None:
+        before = _digest(FIXTURE)
+        source = ts.TreeSource(FIXTURE, poll_interval=60)
+        scoped = ts.ScopedTrees(source)
+        try:
+            state = source.state()
+            self.assertIsNone(state["requirement"])
+            got = {s["name"]: s for s in state["solutions"]}
+            self.assertEqual(list(got), ["main", "cand-a", "cand-b"])  # oldest first
+            self.assertEqual([(s["status"], s["title"], s["reason"], s["registered"]) for s in got.values()],
+                             [("active", None, None, False)] * 3)
+            self.assertIsNone(got["main"]["from"])
+            m03 = INDEX["nodes"]["m03"]["node_id"]
+            for name in ("cand-a", "cand-b"):
+                self.assertEqual(got[name]["from"], {"node": m03, "solution": "main"})
+            # every node an earlier kit committed was committed on purpose: a milestone
+            self.assertEqual({name: (s["nodes"], s["milestone_count"]) for name, s in got.items()},
+                             {"main": (8, 8), "cand-a": (6, 6), "cand-b": (6, 6)})
+            self.assertEqual(got["main"]["last"]["label"], "main\u00b78")
+            self.assertEqual([i["id"] for i in got["main"]["metrics"]["items"]],
+                             ["pupil_radius", "spot_radius", "waist_offset"])
+            self.assertTrue(all(s["running"] == [] and s["conversations"] == [] for s in got.values()))
+            self.assertEqual((state["chosen"], state["unassigned"], state["running"]), (None, {"nodes": 0}, 0))
+            self.assertEqual(state["counts"], {"nodes": 20, "solutions": 3, "milestones": 20})
+
+            nodes = {n["node_id"]: n for n in source.nodes()["nodes"]}
+            labels = {key: {k: nodes[entry["node_id"]][k] for k in LABEL_KEYS} for key, entry in INDEX["nodes"].items()}
+            self.assertEqual(labels["m01"], {"solution": "main", "ordinal": 1, "label": "main\u00b71",
+                                             "milestone": True, "marks": ["milestone"], "auto": False})
+            self.assertEqual((labels["m08"]["label"], labels["a01"]["label"], labels["b06"]["label"]),
+                             ("main\u00b78", "cand-a\u00b71", "cand-b\u00b76"))
+            self.assertTrue(all(entry["milestone"] and not entry["auto"] for entry in labels.values()))
+
+            # the same tree as the whole-workspace scope lists it: one group, the history
+            doc = scoped.document(ts.Scope("workspace", None, ()))
+            self.assertEqual([(g["store"], g["historical"], g["requirement"]) for g in doc["groups"]],
+                             [(ts.HISTORY, True, None)])
+            group = doc["groups"][0]
+            self.assertEqual([s["name"] for s in group["solutions"]], ["main", "cand-a", "cand-b"])
+            self.assertEqual((group["node_count"], len(group["nodes"]), group["truncated"]), (20, 20, False))
+            self.assertNotIn("basis", group)
+        finally:
+            scoped.close()
+            source.close()
+        self.assertEqual(_digest(FIXTURE), before)
+
+
+class WithRecordsTests(_Workspace):
+    """A requirement with a statement, three solutions (one abandoned, one chosen, one hanging from the chosen one),
+    automatic nodes and a delivery mark."""
+
+    def test_requirement_solutions_and_node_labels(self) -> None:
+        made = vf.two_solutions(self.ws, A)
+        before = _digest(self.ws)
+        ids = made["ids"]
+        group = self.group(self.scoped())
+        self.assertEqual(group["requirement"], {"id": A, "name": "780 nm 2x beam expander", "statement": vf.STATEMENT})
+        self.assertEqual((group["title"], group["historical"], group["exists"]),
+                         ("780 nm 2x beam expander", False, True))
+        got = {s["name"]: s for s in group["solutions"]}
+        self.assertEqual(list(got), ["galilean", "asphere", "asphere-short"])
+        self.assertEqual([(s["title"], s["status"], s["reason"]) for s in got.values()],
+                         [("Catalog Galilean", "abandoned", "No catalog pair gets under 120 mm"),
+                          ("Custom asphere", "chosen", None), (None, "active", None)])
+        self.assertEqual(group["chosen"], "asphere")
+        self.assertEqual((got["galilean"]["from"], got["asphere"]["from"], got["asphere-short"]["from"]),
+                         (None, {"node": ids["galilean"][0], "solution": "galilean"},
+                          {"node": ids["asphere"][7], "solution": "asphere"}))
+        self.assertEqual({name: (s["nodes"], s["milestone_count"]) for name, s in got.items()},
+                         {"galilean": (6, 2), "asphere": (12, 3), "asphere-short": (3, 1)})
+        # a solution's milestones, newest first; the delivered node carries both marks
+        self.assertEqual([(m["label"], m["marks"], m["message"]) for m in got["asphere"]["milestones"]],
+                         [("asphere\u00b712", ["milestone", "delivery"], "tolerance budget closed"),
+                          ("asphere\u00b78", ["milestone"], "conic and spacing re-optimized"),
+                          ("asphere\u00b71", ["milestone"], "asphere on the first lens")])
+        self.assertEqual(got["asphere"]["last"]["label"], "asphere\u00b712")
+        self.assertEqual([(i["id"], i["value"], i["status"]) for i in got["asphere"]["metrics"]["items"]],
+                         [("length", 108.6, "PASS"), ("wavefront", 0.019, "PASS"), ("yield", 0.97, "PASS")])
+        self.assertEqual([(i["id"], i["status"]) for i in got["galilean"]["metrics"]["items"]],
+                         [("length", "FAIL"), ("wavefront", "PASS")])
+        self.assertEqual((got["galilean"]["conversations"], got["asphere"]["conversations"]),
+                         (["conversation-b"], ["conversation-a"]))
+        self.assertEqual(group["counts"], {"nodes": 21, "solutions": 3, "milestones": 6})
+        self.assertEqual((group["unassigned"], group["running"], group["node_count"]), ({"nodes": 0}, 0, 21))
+
+        nodes = {n["node_id"]: n for n in group["nodes"]}
+        self.assertEqual(len(nodes), 21)
+
+        def label(node_id: str) -> dict:
+            return {key: nodes[node_id][key] for key in LABEL_KEYS}
+
+        self.assertEqual(label(ids["galilean"][0]), {"solution": "galilean", "ordinal": 1,
+                                                     "label": "galilean\u00b71", "milestone": True,
+                                                     "marks": ["milestone"], "auto": False})
+        # a node the Kit committed for a finished run: no milestone, no mark
+        self.assertEqual(label(ids["asphere"][3]), {"solution": "asphere", "ordinal": 4, "label": "asphere\u00b74",
+                                                    "milestone": False, "marks": [], "auto": True})
+        self.assertEqual(label(ids["asphere"][11])["marks"], ["milestone", "delivery"])
+        self.assertEqual(nodes[ids["asphere-short"][2]]["conversations"], ["conversation-b"])
+        self.assertEqual(nodes[ids["asphere-short"][0]]["parents"], [ids["asphere"][7]])
+        self.assertEqual(sum(1 for n in nodes.values() if n["milestone"]), 6)
+        self.assertEqual(_digest(self.ws), before)  # read-only
+
+    def test_a_registration_written_before_names_and_a_requirement_without_a_tree(self) -> None:
+        vf.register(self.ws, B, title="Fiber collimator", spec="collimate a 1550 nm fiber output")
+        scoped = self.scoped()
+        group = self.group(scoped, B)
+        self.assertEqual(group["requirement"], {"id": B, "name": "Fiber collimator",
+                                                "statement": "collimate a 1550 nm fiber output"})
+        self.assertEqual((group["exists"], group["nodes"], group["solutions"], group["node_count"]),
+                         (False, [], [], 0))
+        self.assertEqual((group["chosen"], group["unassigned"], group["running"]), (None, {"nodes": 0}, 0))
+        # a requirement nobody registered: named by its id alone
+        unknown = self.group(scoped, "d-cccccccccccc")
+        self.assertEqual(unknown["requirement"], {"id": "d-cccccccccccc", "name": None, "statement": None})
+        self.assertIsNone(unknown["title"])
+        # the whole workspace: each requirement, then the workspace's own tree, which has no requirement
+        doc = scoped.document(ts.Scope("workspace", None, ()))
+        self.assertEqual([(g["store"], (g["requirement"] or {}).get("name")) for g in doc["groups"]],
+                         [(B, "Fiber collimator"), (ts.HISTORY, None)])
+        self.assertIsNone(doc["groups"][-1]["requirement"])
+
+    def test_the_conversation_scope_lists_its_nodes_with_the_tree_s_solutions(self) -> None:
+        made = vf.two_solutions(self.ws, A)
+        scoped = self.scoped()
+        doc = scoped.document(ts.Scope("conversation", None, ("conversation-b",)))
+        self.assertEqual([g["store"] for g in doc["groups"]], [A])
+        group = doc["groups"][0]
+        self.assertTrue(group["listed"])
+        theirs = [*made["ids"]["galilean"], *made["ids"]["asphere-short"]]
+        self.assertEqual(sorted(n["node_id"] for n in group["nodes"]), sorted(theirs))
+        self.assertEqual(group["node_count"], len(theirs))
+        self.assertEqual({n["solution"] for n in group["nodes"]}, {"galilean", "asphere-short"})
+        self.assertEqual([s["name"] for s in group["solutions"]], ["galilean", "asphere", "asphere-short"])
+        self.assertEqual(group["requirement"]["name"], "780 nm 2x beam expander")
+
+    def test_marks_records_and_the_registration_move_the_fingerprint(self) -> None:
+        made = vf.two_solutions(self.ws, A)
+        tree, ids = made["tree"], made["ids"]
+        scoped = self.scoped()
+        scope = ts.Scope("design", A, ())
+
+        def read() -> tuple[str, dict]:
+            doc = scoped.document(scope)
+            probe = scoped.document(scope, nodes=False)
+            self.assertEqual(probe["fingerprint"], doc["fingerprint"])
+            self.assertNotIn("nodes", probe["groups"][0])
+            self.assertEqual(probe["groups"][0]["solutions"], doc["groups"][0]["solutions"])
+            return doc["fingerprint"], doc["groups"][0]
+
+        seen = [read()[0]]
+        self.assertEqual(read()[0], seen[0])  # nothing changed: the same fingerprint
+
+        def changed() -> dict:
+            fingerprint, group = read()
+            self.assertNotIn(fingerprint, seen)
+            seen.append(fingerprint)
+            return group
+
+        # a milestone withdrawn, another node marked: marks only (no ref moves, no commit)
+        tree.mark(ids["asphere"][7], "milestone", on=False)
+        tree.mark(ids["asphere"][3], "milestone", message="worth a look")
+        tree.write_marks()
+        group = changed()
+        nodes = {n["node_id"]: n for n in group["nodes"]}
+        self.assertEqual((nodes[ids["asphere"][7]]["milestone"], nodes[ids["asphere"][7]]["marks"]), (False, []))
+        self.assertEqual((nodes[ids["asphere"][3]]["milestone"], nodes[ids["asphere"][3]]["marks"]),
+                         (True, ["milestone"]))
+        asphere = next(s for s in group["solutions"] if s["name"] == "asphere")
+        self.assertEqual([(m["label"], m["message"]) for m in asphere["milestones"]],
+                         [("asphere\u00b712", "tolerance budget closed"), ("asphere\u00b74", "worth a look"),
+                          ("asphere\u00b71", "asphere on the first lens")])
+        # a status and a title: the chosen solution is given up, the third one chosen and named
+        tree.status("asphere", "abandoned", "too costly to make")
+        tree.status("asphere-short", "chosen")
+        tree.title("asphere-short", "Short asphere")
+        tree.write_marks()
+        group = changed()
+        self.assertEqual([(s["name"], s["title"], s["status"], s["reason"]) for s in group["solutions"]][1:],
+                         [("asphere", "Custom asphere", "abandoned", "too costly to make"),
+                          ("asphere-short", "Short asphere", "chosen", None)])
+        self.assertEqual(group["chosen"], "asphere-short")
+        # a solution record alone (a solution started, no node yet)
+        tree.solution("mirror", title="Off-axis mirrors", start=ids["galilean"][0])
+        group = changed()
+        mirror = group["solutions"][-1]
+        self.assertEqual((mirror["name"], mirror["title"], mirror["nodes"], mirror["registered"]),
+                         ("mirror", "Off-axis mirrors", 0, True))
+        self.assertEqual(mirror["from"], {"node": ids["galilean"][0], "solution": "galilean"})
+        # the requirement renamed and restated
+        vf.register(self.ws, A, name="780 nm 2x expander, under 110 mm", statement="2x at 780 nm in 110 mm")
+        group = changed()
+        self.assertEqual(group["requirement"], {"id": A, "name": "780 nm 2x expander, under 110 mm",
+                                                "statement": "2x at 780 nm in 110 mm"})
+
+    def test_damaged_records_never_take_the_tree_away(self) -> None:
+        made = vf.two_solutions(self.ws, A)
+        root = made["root"]
+        with open(root / "marks.jsonl", "ab") as handle:
+            handle.write(b'{"v": 1, "kind": "node.mark", "node": "nope"}\nnot json at all\n{"v":1,"kind":"solution.st')
+        (root / "solutions" / "asphere.json").write_bytes(b"{ broken")
+        (root / "solutions" / "notes.txt").write_bytes(b"not a record")
+        with open(root / "provenance.jsonl", "ab") as handle:
+            handle.write(b'{"v": 1, "node": 7}\n{"v":1,"node":"')
+        (root / "design.json").write_bytes(b"\xff\xfe not a registration")
+        group = self.group(self.scoped())
+        self.assertEqual(len(group["nodes"]), 21)
+        got = {s["name"]: s for s in group["solutions"]}
+        # the marks before the damage still hold; the solution whose record is unreadable is derived from its commits
+        self.assertEqual((got["galilean"]["status"], got["asphere"]["status"]), ("abandoned", "chosen"))
+        self.assertEqual((got["asphere"]["registered"], got["asphere"]["title"], got["asphere"]["nodes"]),
+                         (False, None, 12))
+        self.assertEqual(got["asphere"]["from"], {"node": made["ids"]["galilean"][0], "solution": "galilean"})
+        self.assertEqual(group["requirement"], {"id": A, "name": None, "statement": None})
+        self.assertEqual({n["label"] for n in group["nodes"] if n["solution"] == "asphere-short"},
+                         {f"asphere-short\u00b7{i}" for i in (1, 2, 3)})
+
+    def test_records_that_cannot_be_read_at_all_leave_the_nodes(self) -> None:
+        vf.two_solutions(self.ws, A)
+        scoped = self.scoped()
+        with mock.patch.object(ts.sol, "node_labels", side_effect=RuntimeError("boom")):
+            group = self.group(scoped)
+        self.assertEqual(len(group["nodes"]), 21)
+        self.assertEqual({key: group["nodes"][0][key] for key in LABEL_KEYS}, ts.NO_LABEL)
+        self.assertEqual((group["solutions"], group["chosen"]), ([], None))
+
+
+class RunsInProgressTests(_Workspace):
+    """Attempts that are started and not finished show on the solution they name."""
+
+    def test_attempts_are_placed_by_solution_variant_and_default(self) -> None:
+        vf.two_solutions(self.ws, A)
+        vf.register(self.ws, B, name="Fiber collimator", statement="collimate")
+        attempts = [
+            _attempt("c1/1", A, solution="asphere-short", session="conversation-b", label="shorter",
+                     started_at="2026-12-18T04:00:00Z", activity=None, liveness="alive"),
+            _attempt("c1/2", A, variant="asphere-short"),          # an earlier record: the variant names it
+            _attempt("c1/3", A, solution="asphere", variant="x"),  # the solution wins over the variant
+            _attempt("c2/1", A),                                   # neither: the branch HEAD names (galilean)
+            _attempt("c3/1", A, solution="mirror"),                # a solution the tree does not hold yet
+            _attempt("c4/1", B, solution="s1"),                    # another requirement's, without a tree yet
+            _attempt("c5/1", None),                                # no requirement: the workspace's own
+            {**_attempt("c6/1", A, solution="asphere"), "end": {"exit_code": 0}, "status": "finished"},
+            {**_attempt("c6/2", A, solution="asphere"), "status": "lost"},
+            {**_attempt("c6/3", A, solution="asphere"), "superseded": True},
+            "not an attempt",
+        ]
+        scoped = self.scoped(running=lambda: attempts)
+        group = self.group(scoped)
+        got = {s["name"]: [r["attempt_key"] for r in s["running"]] for s in group["solutions"]}
+        self.assertEqual(got, {"galilean": ["c2/1"], "asphere": ["c1/3"], "asphere-short": ["c1/1", "c1/2"],
+                               "mirror": ["c3/1"]})
+        short = next(s for s in group["solutions"] if s["name"] == "asphere-short")
+        self.assertEqual(short["running"][0], {"attempt_key": "c1/1", "label": "shorter", "session": "conversation-b",
+                                               "started_at": "2026-12-18T04:00:00Z", "activity": None,
+                                               "liveness": "alive"})
+        mirror = group["solutions"][-1]
+        self.assertEqual((mirror["provisional"], mirror["nodes"], mirror["status"], mirror["registered"]),
+                         (True, 0, "active", False))
+        self.assertEqual(group["running"], 0)
+        # a requirement that has no tree yet shows its first run on the solution it names
+        other = self.group(scoped, B)
+        self.assertEqual((other["exists"], [(s["name"], len(s["running"])) for s in other["solutions"]]),
+                         (False, [("s1", 1)]))
+        # the workspace's own tree: a run that names no requirement is nobody's solution
+        history = scoped.document(ts.Scope("workspace", None, ()))["groups"][-1]
+        self.assertEqual((history["store"], history["running"], history["solutions"]), (ts.HISTORY, 1, []))
+        self.assertEqual(scoped.base.state()["running"], 1)
+
+    def test_a_run_that_starts_or_ends_moves_the_fingerprint(self) -> None:
+        vf.two_solutions(self.ws, A)
+        attempts: list[dict] = []
+        scoped = self.scoped(running=lambda: list(attempts))
+        scope = ts.Scope("design", A, ())
+
+        def probe() -> str:
+            return scoped.document(scope, nodes=False)["fingerprint"]
+
+        idle = probe()
+        attempts.append(_attempt("c1/1", A, solution="asphere"))
+        one = probe()
+        attempts.append(_attempt("c1/2", A, solution="asphere"))
+        two = probe()
+        self.assertEqual(len({idle, one, two}), 3)
+        attempts[0] = {**attempts[0], "status": "finished", "end": {"exit_code": 0}}
+        self.assertNotIn(probe(), (idle, one, two))
+        attempts.clear()
+        self.assertEqual(probe(), idle)
+
+    def test_the_hub_behind_links_is_asked_and_a_failing_one_is_nothing_in_progress(self) -> None:
+        vf.two_solutions(self.ws, A)
+
+        class Hub:
+            """What the server gives ``ScopedTrees.links``: a bound method of the live hub."""
+
+            fail = False
+
+            def links(self) -> list[dict]:
+                return []
+
+            def state(self) -> dict:
+                if self.fail:
+                    raise RuntimeError("closing")
+                return {"cases": [{"case_key": "c1", "attempts": [_attempt("c1/1", A, variant="asphere"),
+                                                                 _attempt("c1/2", "d-other", variant="asphere")]},
+                                  {"case_key": "c2"}, "junk"]}
+
+        hub = Hub()
+        scoped = self.scoped(links=hub.links)
+        running = {s["name"]: [r["attempt_key"] for r in s["running"]] for s in self.group(scoped)["solutions"]}
+        self.assertEqual(running, {"galilean": [], "asphere": ["c1/1"], "asphere-short": []})
+        hub.fail = True
+        self.assertTrue(all(s["running"] == [] for s in self.group(scoped)["solutions"]))
+        # without a hub (``view --tree`` alone) nothing is in progress
+        self.assertTrue(all(s["running"] == [] for s in self.group(self.scoped())["solutions"]))
+
+    def test_the_attempts_are_read_at_most_once_in_a_while(self) -> None:
+        vf.two_solutions(self.ws, A)
+        calls = []
+        scoped = self.scoped(running=lambda: calls.append(1) or [])
+        with mock.patch.object(ts, "RUNNING_TTL_S", 60.0):
+            for _ in range(5):
+                scoped.document(ts.Scope("workspace", None, ()), nodes=False)
+        self.assertEqual(len(calls), 1)
+
+
+class LargeTreeTests(_Workspace):
+    """A tree larger than a scope document holds: the newest nodes, every solution with its exact counts."""
+
+    def test_a_large_tree_sends_its_newest_nodes_and_every_solution(self) -> None:
+        root = vf.register(self.ws, A, name="Large", statement="many nodes")
+        vf.large(root, solutions=6, nodes=600, every=40)
+        scoped = self.scoped()
+        with mock.patch.object(ts, "MAX_SCOPE_NODES", 200):
+            started = time.perf_counter()
+            group = self.group(scoped)
+            probe = scoped.document(ts.Scope("design", A, ()), nodes=False)
+            elapsed = time.perf_counter() - started
+        self.assertEqual((group["truncated"], group["node_count"], len(group["nodes"])), (True, 600, 200))
+        self.assertEqual(sorted(n["seq"] for n in group["nodes"]), list(range(401, 601)))  # the newest 200
+        self.assertEqual([(s["name"], s["nodes"], s["milestone_count"]) for s in group["solutions"]],
+                         [(f"s{i}", 100, 3) for i in range(1, 7)])
+        first = next(n for n in sorted(group["nodes"], key=lambda n: n["seq"]) if n["solution"] == "s2")
+        self.assertEqual((first["ordinal"], first["label"], first["milestone"], first["auto"]),
+                         (68, "s2\u00b768", False, True))
+        # a milestone outside the nodes sent is still in its solution's own list
+        sent = {n["node_id"] for n in group["nodes"]}
+        s1 = group["solutions"][0]
+        self.assertEqual([m["label"] for m in s1["milestones"]], ["s1\u00b781", "s1\u00b741", "s1\u00b71"])
+        self.assertEqual([m["node_id"] in sent for m in s1["milestones"]], [True, False, False])
+        self.assertEqual(group["counts"], {"nodes": 600, "solutions": 6, "milestones": 18})
+        self.assertNotIn("nodes", probe["groups"][0])
+        self.assertLess(len(json.dumps(probe)), 40_000)  # the summary: bounded whatever the tree holds
+        self.assertLess(elapsed, 30.0)
+        # a tree a document holds whole is sent whole, as before
+        whole = self.group(scoped)
+        self.assertEqual((whole["truncated"], len(whole["nodes"]), whole["node_count"]), (False, 600, 600))
+
+
+@requires_engine
+class LiveHubTests(unittest.TestCase):
+    """A real Viewer over a live channel: an attempt in progress that names a requirement and a solution shows on
+    that solution in ``/api/tree/scope``, and leaves it when it ends."""
+
+    def test_an_attempt_in_progress_shows_on_its_solution_until_it_ends(self) -> None:
+        quiet_environment()
+        with TempDir() as tmp, mock.patch.object(ts, "RUNNING_TTL_S", 0.0):
+            ws = tmp / "ws"
+            ws.mkdir()
+            st.open_store(ws, create=True, design=None)
+            vf.two_solutions(ws, A)
+            channel = ws / ".os-optics" / "live"
+            project = tmp / "p" / "project.json"
+            project.parent.mkdir()
+            shutil.copyfile(HOME_PROJECT, project)
+            case = _Case(channel, "case-one", title="Short asphere")
+            case.version("v1", 1, project.read_bytes())
+            case.attempt(1, "v1", project=project, run_dir=tmp / "run1")
+            start = channel / "designs" / "case-one" / "attempts" / "1.json"
+            record = json.loads(start.read_text(encoding="utf-8"))
+            record.update({"design": A, "variant": "asphere-short", "session": "conversation-b"})
+            start.write_text(json.dumps(record), encoding="utf-8")
+            case.beat(1)
+            with ViewerSession(resolve_target(HOME_PROJECT), poll_interval=0.2) as session:
+                session.load_initial()
+                with LocalViewerServer(session, host="127.0.0.1", port=0, live_channel=channel, tree=ws,
+                                       live_poll_interval=0.05) as server:
+                    url = f"{server.url}api/tree/scope?scope=design&design={A}"
+
+                    def running() -> tuple[dict, str]:
+                        status, doc, _headers = _http_get_status_json(url)
+                        self.assertEqual(status, 200)
+                        return ({s["name"]: [r["attempt_key"] for r in s["running"]]
+                                 for s in doc["groups"][0]["solutions"]}, doc["fingerprint"])
+
+                    deadline = time.monotonic() + 20
+                    found, during = running()
+                    while not found["asphere-short"] and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                        found, during = running()
+                    self.assertEqual(found, {"galilean": [], "asphere": [], "asphere-short": ["case-one/1"]})
+                    status, state, _headers = _http_get_status_json(f"{server.url}api/tree/state")
+                    self.assertEqual((status, state["requirement"], state["solutions"]), (200, None, []))
+                    case.end(1, "v1", tmp / "run1", exit_code=1)
+                    found, after = running()
+                    while found["asphere-short"] and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                        found, after = running()
+                    self.assertEqual(found["asphere-short"], [])
+                    self.assertNotEqual(after, during)
+
+
+if __name__ == "__main__":
+    unittest.main()
