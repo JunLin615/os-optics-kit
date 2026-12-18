@@ -432,6 +432,7 @@ class LargeTreeTests(_Workspace):
         self.assertEqual([m["node_id"] in sent for m in s1["milestones"]], [True, False, False])
         self.assertEqual(group["counts"], {"nodes": 600, "solutions": 6, "milestones": 18})
         self.assertNotIn("nodes", probe["groups"][0])
+        self.assertEqual((probe["groups"][0]["truncated"], probe["groups"][0]["node_count"]), (True, 600))
         self.assertLess(len(json.dumps(probe)), 40_000)  # the summary: bounded whatever the tree holds
         self.assertLess(elapsed, 30.0)
         # a tree a document holds whole is sent whole, as before

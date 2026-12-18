@@ -1623,6 +1623,7 @@ class ScopedTrees:
             out["only"] = sorted(plan["only"])
         window, total = source.newest(MAX_SCOPE_NODES)
         out["node_count"] = len(plan["only"]) if plan["only"] is not None else total
+        out["truncated"] = plan["only"] is None and total > MAX_SCOPE_NODES  # with or without the nodes themselves
         if nodes:
             entries: list[dict] = []
             if plan["only"] is not None or total > MAX_SCOPE_NODES:
@@ -1642,7 +1643,7 @@ class ScopedTrees:
                     if not page["more"]:
                         break
                     after, offset = page["next_after_seq"], page["next_offset"]
-            out["truncated"] = len(entries) > MAX_SCOPE_NODES or (plan["only"] is None and total > MAX_SCOPE_NODES)
+            out["truncated"] = out["truncated"] or len(entries) > MAX_SCOPE_NODES
             out["nodes"] = entries[:MAX_SCOPE_NODES]
         return out
 
