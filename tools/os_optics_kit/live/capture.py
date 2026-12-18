@@ -425,6 +425,7 @@ def run_stream(
     engine_args: Sequence[str] = (),
     stdout: IO[str] | None = None,
     stderr: IO[str] | None = None,
+    notices: IO[str] | None = None,
 ) -> int:
     """Run the Project with a progress feed into the live channel; return the Engine's exit code.
 
@@ -446,9 +447,14 @@ def run_stream(
     a parent or version the case refuses, an edit record whose base is gone: BASE_NOT_REGISTERED, another live run
     writing the run directory: RUN_DIR_BUSY) before anything starts, and the kit's dependency error when the Engine
     is not installed. A channel that cannot be written never fails the run: a ``LIVE_CHANNEL_UNWRITABLE`` warning on
-    stderr, and the run goes on without a broadcast."""
+    stderr, and the run goes on without a broadcast.
+
+    ``notices`` takes the wrapper's own lines (the ``{"live": ...}`` identity and the ``{"warning": ...}`` records)
+    instead of ``stderr``, which then carries the Engine's stderr only (``live.auto``: the output of a plain
+    ``os-optics project run``)."""
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
+    notices = notices if notices is not None else stderr
     project_path = Path(project).resolve()
     if not project_path.is_file():
         raise LiveRunError("INPUT_NOT_FOUND", f"Project file not found: {project_path.as_posix()}",
@@ -500,21 +506,21 @@ def run_stream(
         except LiveRunError:
             raise  # a refusal: nothing has started
         except Exception as exc:  # noqa: BLE001 - a channel that cannot be written or locked never stops a run
-            _warn(stderr, "LIVE_CHANNEL_UNWRITABLE", f"{type(exc).__name__}: {exc}", channel=channel_dir.as_posix())
+            _warn(notices, "LIVE_CHANNEL_UNWRITABLE", f"{type(exc).__name__}: {exc}", channel=channel_dir.as_posix())
         if registration is not None and channel is None:
             # Outside a workspace the default is the folder's cache channel: it stays the folder's channel when a
             # workspace is created around the folder later (the first `node commit`), as for the Viewer following it.
             with contextlib.suppress(OSError):
                 keep_folder_channel(channel_dir, project_path)
         if session_warning is not None:
-            _warn(stderr, **session_warning)
+            _warn(notices, **session_warning)
         for warning in registration.warnings if registration is not None else ():
-            _warn(stderr, **warning)
+            _warn(notices, **warning)
         # The Engine runs the registered bytes: a private copy beside the Project, removed when the Engine exits.
         try:
             copy = _private_copy(str(project), data)
         except OSError as exc:
-            _warn(stderr, "LIVE_INPUT_UNPINNED", "the Project's folder takes no private copy, so the Engine reads the "
+            _warn(notices, "LIVE_INPUT_UNPINNED", "the Project's folder takes no private copy, so the Engine reads the "
                   "file as it is when it starts; an edit before then is detected after the run",
                   project=project_path.as_posix(), reason=f"{type(exc).__name__}: {exc}")
         pairs = _path_map(copy, str(project)) if copy is not None else []
@@ -522,7 +528,7 @@ def run_stream(
         return _run_engine(
             project, out_dir, run_dir, channel_dir, case_id, registration, data, project_sha256, copy, pairs,
             engine_project, budget=budget, wavelengths=wavelengths, changes=changes, label=label, agent=agent,
-            session=session, engine_args=engine_args, stdout=stdout, stderr=stderr,
+            session=session, engine_args=engine_args, stdout=stdout, stderr=stderr, notices=notices,
             design=design_fields(design, variant))
     finally:
         if copy is not None:
@@ -536,8 +542,9 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
                 pairs: list[tuple[bytes, bytes]], engine_project: Path, *, budget: Any, wavelengths: list[float],
                 changes: dict[str, Any] | None, label: str | None, agent: str | None, engine_args: Sequence[str],
                 stdout: IO[str], stderr: IO[str], session: str | None = None,
-                design: dict[str, Any] | None = None) -> int:
+                design: dict[str, Any] | None = None, notices: IO[str] | None = None) -> int:
     """Start the Engine on ``copy`` (else the Project as given), feed the attempt and end it (``run_stream``)."""
+    notices = notices if notices is not None else stderr
     project_path = Path(project).resolve()
     manifest = run_dir / "manifest.json"
     manifest_before = file_identity(manifest)
@@ -586,14 +593,14 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
                 **(design or {}),
             })
             if writer.error is not None:
-                _warn(stderr, "LIVE_CHANNEL_UNWRITABLE", writer.error, channel=channel_dir.as_posix())
+                _warn(notices, "LIVE_CHANNEL_UNWRITABLE", writer.error, channel=channel_dir.as_posix())
             try:
                 print(json.dumps({"live": {
                     "case": case_id, "version": registration.version_id, "number": registration.number,
                     "parent": registration.parent, "parent_basis": registration.parent_basis,
                     "attempt": writer.attempt, "created": registration.created,
                     "registered_bases": registration.registered_bases, "session": session,
-                    "channel": channel_dir.as_posix(), **(design or {})}}), file=stderr, flush=True)
+                    "channel": channel_dir.as_posix(), **(design or {})}}), file=notices, flush=True)
             except (OSError, ValueError):
                 pass
             if writer.attempt is not None:  # claimed: it beats even when its events file could not be opened
@@ -637,7 +644,7 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
                    execution_outcome=_execution_outcome(output), run_manifest=run_manifest,
                    run_project_sha256=run_project_sha256, input_binding=binding)
     if binding == "changed":
-        _warn(stderr, "LIVE_INPUT_CHANGED", "the run directory holds a run of other Project content than the version "
+        _warn(notices, "LIVE_INPUT_CHANGED", "the run directory holds a run of other Project content than the version "
               "this attempt registered (the file changed before the Engine read it, or another run wrote there); "
               "that result is not the version's", case_id=case_id, version=registration.version_id if registration else None,
               attempt=writer.attempt, project_sha256=project_sha256, run_project_sha256=run_project_sha256)

@@ -7,6 +7,19 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+### Added
+
+- `python -m os_optics_kit.live.auto ARGS`: the Engine's command line for a product's `os-optics` command, with a
+  live feed for its ordinary runs. While `OS_OPTICS_KIT_LIVE_AUTO` is set, `project run PROJECT --out-dir DIR` goes
+  through the same capture as `os-optics-kit live run`: the run is an attempt from its first second and its progress
+  records reach the Live page while it runs (Activity, Rate, the stage), where a host's publication of the finished
+  run (`live.adopt`) showed only its result. The caller reads what `os-optics project run` prints: the Engine's
+  stdout, its stderr without the progress records, its exit code. Every other command, a `project run` with
+  `--progress`, `-o` or an option the module does not know, and a run the feed refuses before it starts are the
+  Engine's own, unchanged. A later adoption of such a run finds it published (ALREADY).
+- `capture.run_stream(..., notices=STREAM)` sends the wrapper's own lines (`{"live": ...}`, `{"warning": ...}`) to
+  another stream than the Engine's stderr.
+
 ### Changed
 
 - The Live page in the OS Optics workbench shows the design of the conversation in focus, not the newest result of
