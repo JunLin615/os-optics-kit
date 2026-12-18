@@ -7,32 +7,6 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
-### Added
-
-- `python -m os_optics_kit.live.auto ARGS`: the Engine's command line for a product's `os-optics` command, with a
-  live feed for its ordinary runs. While `OS_OPTICS_KIT_LIVE_AUTO` is set, `project run PROJECT --out-dir DIR` goes
-  through the same capture as `os-optics-kit live run`: the run is an attempt from its first second and its progress
-  records reach the Live page while it runs (Activity, Rate, the stage), where a host's publication of the finished
-  run (`live.adopt`) showed only its result. The caller reads what `os-optics project run` prints: the Engine's
-  stdout, its stderr without the progress records, its exit code. Every other command, a `project run` with
-  `--progress`, `-o` or an option the module does not know, and a run the feed refuses before it starts are the
-  Engine's own, unchanged. A later adoption of such a run finds it published (ALREADY).
-- `capture.run_stream(..., notices=STREAM)` sends the wrapper's own lines (`{"live": ...}`, `{"warning": ...}`) to
-  another stream than the Engine's stderr.
-- Under the same request, `field-points`, `optimize`, `tolerance`, `sensitivity` and `sweep` show on the Live page
-  while they run (`live.activity`): the command is an attempt of its Project's version that names the command
-  (`activity`), carries the Engine's progress records of the evaluations made in the command's process (at most
-  eight a second) and ends without a run. The page lists it as an analysis ("analysis done"), and the case keeps its
-  verified result and its current version. Evaluations in worker processes (`--workers` above 1) are not reported.
-- The Live page folds its idle seats away. Every design case has a seat, and a workspace soon holds a dozen: the
-  seats column ran past its foot, and the Activity panel left each trace two pixels of height. Both now show the
-  most active seats: a seat with a running attempt first, then the seat of the attempt on the stage, then the seats
-  by their newest attempt's start or end. The seats column draws eight (fewer where it is too short for their
-  slots) and stands for the rest with one line at its foot, "+N idle", which names them in its title and unfolds
-  them on a click. The Activity panel draws up to eight lanes, as many as it holds legibly, and notes the rest; a
-  burst of records leaves a short afterglow, so a run of one second can be seen. The ticks along a lane's base and
-  the rate at its name stay the counted records. Up to four seats, nothing changes.
-
 ### Changed
 
 - The Live page in the OS Optics workbench shows the design of the conversation in focus, not the newest result of
@@ -92,6 +66,29 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- `python -m os_optics_kit.live.auto ARGS`: the Engine's command line for a product's `os-optics` command, with a
+  live feed for its ordinary runs. While `OS_OPTICS_KIT_LIVE_AUTO` is set, `project run PROJECT --out-dir DIR` goes
+  through the same capture as `os-optics-kit live run`: the run is an attempt from its first second and its progress
+  records reach the Live page while it runs (Activity, Rate, the stage), where a host's publication of the finished
+  run (`live.adopt`) showed only its result. The caller reads what `os-optics project run` prints: the Engine's
+  stdout, its stderr without the progress records, its exit code. Every other command, a `project run` with
+  `--progress`, `-o` or an option the module does not know, and a run the feed refuses before it starts are the
+  Engine's own, unchanged. A later adoption of such a run finds it published (ALREADY).
+- `capture.run_stream(..., notices=STREAM)` sends the wrapper's own lines (`{"live": ...}`, `{"warning": ...}`) to
+  another stream than the Engine's stderr.
+- Under the same request, `field-points`, `optimize`, `tolerance`, `sensitivity` and `sweep` show on the Live page
+  while they run (`live.activity`): the command is an attempt of its Project's version that names the command
+  (`activity`), carries the Engine's progress records of the evaluations made in the command's process (at most
+  eight a second) and ends without a run. The page lists it as an analysis ("analysis done"), and the case keeps its
+  verified result and its current version. Evaluations in worker processes (`--workers` above 1) are not reported.
+- The Live page folds its idle seats away. Every design case has a seat, and a workspace soon holds a dozen: the
+  seats column ran past its foot, and the Activity panel left each trace two pixels of height. Both now show the
+  most active seats: a seat with a running attempt first, then the seat of the attempt on the stage, then the seats
+  by their newest attempt's start or end. The seats column draws eight (fewer where it is too short for their
+  slots) and stands for the rest with one line at its foot, "+N idle", which names them in its title and unfolds
+  them on a click. The Activity panel draws up to eight lanes, as many as it holds legibly, and notes the rest; a
+  burst of records leaves a short afterglow, so a run of one second can be seen. The ticks along a lane's base and
+  the rate at its name stay the counted records. Up to four seats, nothing changes.
 - The team record shows who did what. Every `team` journal event records its writer as `actor` when the agent host
   attests it in the command's environment (`DSH_SESSION_ID`, optional `DSH_OSO_ROOT_SESSION_ID`,
   `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME`, `DSH_OSO_CONTEXT`; OS Optics Agent sets
