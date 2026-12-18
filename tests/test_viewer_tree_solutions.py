@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import time
 import unittest
@@ -484,6 +485,39 @@ class LiveHubTests(unittest.TestCase):
                         found, after = running()
                     self.assertEqual(found["asphere-short"], [])
                     self.assertNotEqual(after, during)
+
+
+class PanelWordsTests(unittest.TestCase):
+    """The tree panel's words (live-tree.js) are the page's: each has its Chinese entry (live-i18n.js), and the
+    panel's own style sheet is a file the page can load."""
+
+    def test_every_text_of_the_tree_panel_has_a_chinese_entry(self) -> None:
+        assets = Path(ts.__file__).resolve().parent / "assets"
+        js = (assets / "live-tree.js").read_text(encoding="utf-8")
+        i18n = (assets / "live-i18n.js").read_text(encoding="utf-8")
+        quoted = r"'((?:[^'\\]|\\.)*)'"
+        words = set(re.findall(r"\bLT\(" + quoted, js))
+        for pair in re.findall(r"\bplural\([^,()]+,\s*" + quoted + r",\s*" + quoted + r"\)", js):
+            words.update(pair)
+        for name in ("EMPTY_WHY", "SCOPE_LABEL", "STATUS_TEXT", "MARK_TEXT"):
+            block = re.search(r"\b" + name + r" = \{(.*?)\};", js, re.S)
+            self.assertIsNotNone(block, name)
+            words.update(re.findall(r":\s*" + quoted, block.group(1)))
+        words.update(re.findall(r"\bNARROW_WHY = " + quoted, js))
+        self.assertGreater(len(words), 50)
+        for expected in ("History", "Current requirement", "In progress", "Abandoned", "Chosen", "{n} solutions",
+                         "{n} milestones", "This conversation only", "from {label}", "In progress · {n} runs"):
+            self.assertIn(expected, words)
+        missing = sorted(word for word in words if f"'{word}':" not in i18n)
+        self.assertEqual(missing, [])
+        # the container is a requirement everywhere a person reads it
+        self.assertEqual(sorted(word for word in words if "design" in word.lower() and "design tree" not in word.lower()
+                                and "design-tree" not in word.lower() and "designs saved" not in word.lower()), [])
+
+    def test_the_panel_loads_its_own_style_sheet(self) -> None:
+        assets = Path(ts.__file__).resolve().parent / "assets"
+        self.assertTrue((assets / "live-tree.css").is_file())
+        self.assertIn("'/assets/live-tree.css'", (assets / "live-tree.js").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

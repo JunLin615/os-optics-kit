@@ -109,6 +109,32 @@
     'lower': '编译', 'trace': '光线追迹', 'evaluate': '评估', 'load': '加载', 'write': '写入', 'save': '保存',
     'optimize': '优化', 'analyze': '分析', 'completed': '已完成', 'complete': '完成', 'succeeded': '成功',
     'partial': '部分完成', 'timeout': '超时',
+    // ---- the design tree, summary first (live-tree.js): requirement, solutions, milestones. One block, kept together.
+    'History': '历史记录', 'Designs saved in this workspace before requirements were recorded.': '此工作区在记录需求之前保存的设计。',
+    'Current requirement': '当前需求', 'Untitled requirement': '未命名需求',
+    '{n} solution': '{n} 个方案', '{n} solutions': '{n} 个方案', '{n} milestone': '{n} 个里程碑', '{n} milestones': '{n} 个里程碑',
+    'Chosen: {name}': '已选定：{name}', 'In progress': '进行中', 'Abandoned': '已放弃', 'Chosen': '已选定',
+    'In progress · {n} run': '进行中 · {n} 次运行', 'In progress · {n} runs': '进行中 · {n} 次运行',
+    'from {label}': '从 {label} 分出', 'Last activity {when}': '最近活动：{when}', 'Reason: {reason}': '原因：{reason}',
+    'target met': '目标达标', 'target not met': '目标未达标', '+{n} more': '另 {n} 项',
+    'Not part of a solution: {n} node': '未归入方案：{n} 个节点', 'Not part of a solution: {n} nodes': '未归入方案：{n} 个节点',
+    'Show {n} earlier node': '显示更早的 {n} 个节点', 'Show {n} earlier nodes': '显示更早的 {n} 个节点',
+    '{n} earlier node is not listed here': '更早的 {n} 个节点未在此列出',
+    '{n} earlier nodes are not listed here': '更早的 {n} 个节点未在此列出',
+    'Milestone': '里程碑', 'Delivered': '已交付', 'automatic record': '自动记录',
+    'this conversation and {n} more': '本对话及另外 {n} 个对话', '{n} conversation': '{n} 个对话', '{n} conversations': '{n} 个对话',
+    'This conversation only': '只看本对话', 'Show every conversation': '显示全部对话',
+    'This conversation has written no node here yet. The other conversations of this requirement have.':
+      '本对话还没有在这里写入节点，此需求的其他对话写入过。',
+    'This requirement has no node yet. A node appears when a run finishes with a result, or when the assistant saves a milestone.':
+      '此需求还没有节点。运行得到结果后，或助手保存里程碑时，会出现节点。',
+    'This conversation has written no node yet. A node appears when a run finishes with a result, or when the assistant saves a milestone.':
+      '本对话还没有写入节点。运行得到结果后，或助手保存里程碑时，会出现节点。',
+    'No requirement of this workspace has a node yet.': '此工作区的需求都还没有节点。',
+    'Show all': '显示全部', 'Show less': '收起',
+    'Solution: {name}': '方案：{name}', 'Not part of a solution': '未归入方案',
+    'Recorded automatically when a run finished': '运行完成时自动记录', 'Saved on purpose': '主动保存', 'Full id': '完整编号',
+    // ---- end of the design tree's block
     // a bundled example on show (live.js "example")
     'Example': '示例', 'EXAMPLE': '示例', 'Back to your project': '返回你的项目',
     'Loading the example…': '正在加载示例…', 'The example could not be shown.': '无法显示此示例。',
