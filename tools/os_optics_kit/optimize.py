@@ -732,8 +732,11 @@ def commit_best(result: dict[str, Any], out_dir: str | Path, *, branch: str | No
             return {"error": {"code": "ENGINE_RUN_FAILED", "message": f"os-optics project run of best-project.json "
                               f"exited {code}", "stderr": stderr or None, "problems": problems}}
         text = message or f"optimize: best candidate ({result.get('status')})"
+        # the node of this study: the run of its best Project, with the study's result (also under the role every
+        # study's result has on its node)
         done = tree.commit(project, workspace=workspace, branch=branch, message=text, run=run_dir,
-                           artifacts=[("optimize-result", out / "result.json")])
+                           artifacts=[("optimize-result", out / "result.json"),
+                                      ("study.result", out / "result.json")])
     except (wc.WorkflowError, cases.CaseError) as exc:
         details = exc.as_dict() if isinstance(exc, wc.WorkflowError) else {"code": exc.code, "message": str(exc)}
         return {"error": details}
@@ -781,6 +784,11 @@ def main(argv: list[str] | None = None) -> int:
             if "error" in document["commit"]:  # the optimization's exit stands; say on stderr that no node was made
                 print(json.dumps({"warning": {"code": "COMMIT_BEST_FAILED", **document["commit"]["error"]}},
                                  separators=(",", ":"), default=str), file=sys.stderr)
+        if not args.commit_best or "node_id" not in document["commit"]:
+            from .study import node as study_node
+
+            # a finished study is one design-tree node (--commit-best made it, when it committed)
+            study_node.record_optimize(args.out, result, document)
         return document
 
     return wc.emit(workflow, EXIT_CODES)

@@ -334,7 +334,9 @@ def main(argv=None):
             return opts.cancelled_summary(args.study_dir, kind, result)
         keep.after_execution(args.study_dir, args.keep_runs, best=best, limits=execution["limits"])
         _summary, compact = aggregate_study(args.study_dir)
-        return compact
+        from .study import node as study_node
+
+        return study_node.record_planned(args.study_dir, compact)  # a finished study is one design-tree node
 
     return wc.emit(workflow, EXIT_CODES)
 
