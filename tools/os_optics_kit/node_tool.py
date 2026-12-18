@@ -12,6 +12,7 @@ and mark solutions, compare, verify and check out nodes.
   os-optics-kit node mark REF milestone|delivery [-m MSG]
   os-optics-kit node unmark REF milestone|delivery
   os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]
+  os-optics-kit node reproduce REF [--keep DIR]
   os-optics-kit node log [REF] [--all] [--graph]
   os-optics-kit node show REF [--project]
   os-optics-kit node diff A B [--metrics-only]
@@ -51,7 +52,11 @@ solution is abandoned (with the reason) or chosen. Marks are appended beside the
 
 'status' is the state of the whole requirement in one bounded document: its solutions with status, newest node,
 milestones and metrics. 'verify' checks a node, a solution or the whole tree (every Project and artifact against its
-hash, every parent, every solution record and mark) and exits 1 when something is wrong.
+hash, every parent, every solution record and mark) and exits 1 when something is wrong. 'reproduce' runs a node's
+design again in a private folder (removed afterwards; --keep DIR keeps it) and compares the new result with the
+metrics the node records: "status" is REPRODUCED, DIFFERENT (exit 1; "items" lists each metric: recorded, got,
+difference) or NOT_COMPARABLE (the node has no metrics, they come from another Engine build or catalog release, or
+a file of the node is missing; "reason" says what to do). It writes nothing to the tree.
 
 Output: one compact JSON document on stdout (exit 0); 'show --project' prints the Project and 'schema' the JSON
 Schema (compact, sorted keys). A refusal prints {"error": {"code", "message", ...}} on stderr and exits 4.
@@ -74,6 +79,8 @@ _DURATION = re.compile(r"([0-9]+(?:\.[0-9]*)?|\.[0-9]+)([smhd]?)")
 _UNIT_S = {"": 1.0, "s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}
 #: Exit code of ``verify`` when it found something wrong (the document is still printed on stdout).
 VERIFY_FAILED_EXIT = 1
+#: Exit codes of ``reproduce`` by its answer (the document is printed on stdout for all three).
+REPRODUCE_EXIT_CODES = {"REPRODUCED": 0, "NOT_COMPARABLE": 0, "DIFFERENT": 1}
 NODE_MARKS = ("milestone", "delivery")
 SOLUTION_STATUSES = ("active", "abandoned", "chosen")
 
@@ -99,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
                                formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(
         dest="command", required=True,
-        metavar="{commit,status,solution,mark,unmark,verify,log,show,diff,checkout,ref,gc,layout,schema}")
+        metavar="{commit,status,solution,mark,unmark,verify,reproduce,log,show,diff,checkout,ref,gc,layout,schema}")
 
     def sub(name: str, help_text: str) -> argparse.ArgumentParser:
         return _shared(commands.add_parser(name, help=help_text, description=help_text))
@@ -168,6 +175,13 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--all-nodes", action="store_true", help="list every verified node, not only those with a "
                         "problem")
 
+    reproduce = sub("reproduce", "run a node's design again and compare the result with the metrics it records; "
+                    "exit 1 when they differ")
+    reproduce.add_argument("ref", metavar="REF")
+    reproduce.add_argument("--keep", type=Path, metavar="DIR", help="keep the checked-out Project (DIR/project.json) "
+                           "and the new run (DIR/run) in this new or empty folder (default: a temporary folder, "
+                           "removed afterwards)")
+
     log = sub("log", "nodes reachable from a ref, children before parents")
     log.add_argument("ref", nargs="?", default="HEAD", metavar="REF")
     log.add_argument("--all", action="store_true", help="from every branch and HEAD")
@@ -234,6 +248,8 @@ def _dispatch(args: argparse.Namespace) -> Any:
     if args.command == "verify":
         return tree.verify(args.ref, solution=args.solution, engine=not args.no_engine,
                            failures_only=not args.all_nodes, **where)
+    if args.command == "reproduce":
+        return api.reproduce(args.ref, keep=args.keep, **where)
     if args.command == "log":
         return tree.log(args.ref, all=args.all, graph=args.graph, **where)
     if args.command == "show":
@@ -291,6 +307,8 @@ def main(argv: list[str] | None = None) -> int:
 
         code = wc.emit(verify)
         return VERIFY_FAILED_EXIT if code == 0 and found.get("ok") is False else code
+    if args.command == "reproduce":
+        return wc.emit(lambda: _dispatch(args), REPRODUCE_EXIT_CODES)
     return wc.emit(lambda: _dispatch(args))
 
 

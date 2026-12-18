@@ -13,9 +13,14 @@ from __future__ import annotations
 
 import heapq
 import json
+import math
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from typing import Any, Iterable, Sequence
 
 from .. import design_scope
@@ -1396,19 +1401,246 @@ def status(*, solution: str | None = None, workspace: PathLike | None = None, re
     """The state of a requirement's tree in one bounded document (``solutions.overview``): the requirement, its
     solutions with status, newest node, milestones and metrics, and the runs in progress of each (``running``).
     ``solution``: only that solution under ``solutions`` (the counts stay the whole tree's). A worker reads this
-    instead of walking the log."""
+    instead of walking the log.
+
+    ``running`` of a solution: its runs in progress, newest first (``running_attempts``): ``[{"case", "attempt",
+    "started_at", "conversation", "activity"}]`` (``conversation`` and ``activity`` only when known), at most
+    ``RUNNING_MAX``; ``running_count`` is the exact number. Runs in progress that name the requirement and no
+    solution of this document are under ``unassigned`` (``running``, ``running_count``; each with the ``solution``
+    it names, when it names one)."""
     store = _open(workspace, requirement)
     document = sol.overview(store)
+    known = {entry["name"] for entry in document["solutions"]}
     if solution is not None:
         st.check_branch(solution)
         entries = [entry for entry in document["solutions"] if entry["name"] == solution]
         if not entries:
             raise solution_not_found(store, solution)
         document["solutions"] = entries
+    running = running_attempts(store)
     for entry in document["solutions"]:
-        entry["running"] = []  # the runs in progress of the solution (filled from the live channel)
+        found = [item for item in running if item["solution"] == entry["name"]]
+        entry["running"] = [_running_entry(item) for item in found[:RUNNING_MAX]]
+        entry["running_count"] = len(found)
+    stray = [item for item in running if item["solution"] not in known]
+    document["unassigned"]["running"] = [
+        {**_running_entry(item), **({"solution": item["solution"]} if item["solution"] else {})}
+        for item in stray[:RUNNING_MAX]]
+    document["unassigned"]["running_count"] = len(stray)
     document["current"] = store.variant or store.solution
     return document
+
+
+#: Runs in progress ``status`` lists for one solution (the newest; ``running_count`` is exact).
+RUNNING_MAX = 20
+
+
+def _running_entry(item: dict) -> dict:
+    entry = {"case": item["case"], "attempt": item["attempt"], "started_at": item["started_at"]}
+    for key in ("conversation", "activity"):
+        if item.get(key):
+            entry[key] = item[key]
+    return entry
+
+
+def running_attempts(store: st.TreeStore) -> list[dict]:
+    """The runs in progress of the tree's requirement, newest first: the attempts of the workspace's live channel
+    that started, have not ended and still live (``live.registry.running_attempts``), and name this requirement.
+    Each: ``{"case", "attempt", "started_at", "started_t", "solution", "conversation", "activity"}`` (``solution``
+    None: the attempt names none; ``activity``: the analysis command, None for a run). The channels read: the
+    workspace's own (``.os-optics/live``), the one the environment names, and the cache channel of the workspace
+    folder when this kit keeps it. Lock-free; a channel that is missing or damaged gives no attempt, never an error.
+    The workspace-wide tree (no requirement) has none."""
+    if not store.design:
+        return []
+    try:
+        from ..live import registry
+        from ..live.channel import FOLDER_MARK, env_channel, folder_channel, workspace_channel
+
+        channels = [env_channel(), workspace_channel(store.workspace)]
+        kept = folder_channel(store.workspace / "project.json")
+        if (kept / FOLDER_MARK).is_file():
+            channels.append(kept)
+        found: dict[tuple[str, str, int], dict] = {}
+        for channel in dict.fromkeys(c.resolve() for c in channels if c is not None):
+            for item in registry.running_attempts(channel, store.design):
+                found.setdefault((channel.as_posix(), item["case"], item["attempt"]), item)
+    except Exception:  # noqa: BLE001 - the live channel never fails a read of the tree
+        return []
+    return sorted(found.values(), key=lambda item: (item.get("started_t") or 0.0, item["case"], item["attempt"]),
+                  reverse=True)
+
+
+# --------------------------------------------------------------------------------------------- reproduce
+
+#: What ``reproduce`` answers.
+REPRODUCED, DIFFERENT, NOT_COMPARABLE = "REPRODUCED", "DIFFERENT", "NOT_COMPARABLE"
+#: A reproduced value that is not EXACT (``workflow_common.target_value_use``) may differ by this much, relative to
+#: the larger of the two values, or absolutely; an EXACT value must be equal.
+REPRODUCE_REL_TOL = 1e-9
+REPRODUCE_ABS_TOL = 1e-12
+#: Metrics ``reproduce`` lists.
+REPRODUCE_ITEMS = 200
+
+
+def _private_folder(keep: PathLike | None) -> tuple[Path, bool]:
+    """``(folder, temporary)``: ``keep`` (a new or empty folder, created) or a new temporary folder."""
+    if keep is None:
+        return Path(tempfile.mkdtemp(prefix="os-optics-reproduce-")), True
+    folder = Path(keep)
+    if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+        raise wc.WorkflowError("ARGUMENTS_INVALID", f"--keep {folder.as_posix()} is not empty: name a new or an "
+                               "empty folder (the node's Project and its new run are written there)",
+                               path=folder.as_posix())
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder, False
+
+
+def _compared(recorded: dict | None, got: dict | None, exact_build: bool) -> dict:
+    """One metric of a node and of its new run, compared (``reproduce``)."""
+    old: dict = recorded or {}
+    new: dict = got or {}
+    a: Any = old.get("value")
+    b: Any = new.get("value")
+    kinds = old.get("value_kind"), new.get("value_kind")
+    item: dict = {"id": old.get("id", new.get("id")), "metric": old.get("metric", new.get("metric")),
+                  "unit": old.get("unit", new.get("unit")), "recorded": a, "got": b, "difference": None,
+                  "relative_difference": None, "value_kind": kinds[0], "status": old.get("status"),
+                  "got_status": new.get("status")}
+    if not old or not new:
+        item.update(rule="present", same=False)
+    elif old.get("unit") != new.get("unit"):
+        item.update(rule="unit", same=False, got_unit=new.get("unit"))
+    elif not _number(a) or not _number(b):
+        item.update(rule="value", same=a is None and b is None)
+    else:
+        item["difference"] = b - a
+        scale = max(abs(a), abs(b))
+        item["relative_difference"] = abs(b - a) / scale if scale > 0 else 0.0
+        if exact_build and kinds == ("EXACT", "EXACT"):
+            item.update(rule="exact", same=a == b)
+        else:
+            item.update(rule="tolerance", same=math.isclose(a, b, rel_tol=REPRODUCE_REL_TOL,
+                                                             abs_tol=REPRODUCE_ABS_TOL))
+    return item
+
+
+def reproduce(ref: str, *, keep: PathLike | None = None, workspace: PathLike | None = None,
+              requirement: Any = _UNSET) -> dict:
+    """Run a node's design again and compare the result with the metrics the node records (for a reviewer).
+
+    The node is checked out, verified, to a private folder (a temporary one, removed afterwards; ``keep``: a new or
+    empty folder that stays, with the Project as ``project.json`` and the new run in ``run``), the Engine runs it
+    there (``os-optics project run project.json --out-dir run``, the run ``node commit --run`` records), and every
+    recorded metric is compared with the new run's target of the same id: an EXACT value must be equal, any other
+    value may differ by ``REPRODUCE_REL_TOL`` relative (``tolerance`` in the result). Nothing is written to the tree
+    or to the live channel.
+
+    ``status``: ``REPRODUCED`` (every compared metric is the same), ``DIFFERENT`` (``items`` says which: ``recorded``,
+    ``got``, ``difference``, ``relative_difference``, ``same``; also when the Engine does not finish the run this
+    time) or ``NOT_COMPARABLE`` with a ``reason`` that says what to do: the node records no metrics, its metrics come
+    from another Engine build or from other Engine input (another catalog release), it cannot be checked out (a
+    resource or an object is missing), or none of its metrics is a target of the design."""
+    store = _open(workspace, requirement)
+    node_id = _resolve(store, ref)
+    node = store.read_node(node_id)
+    identity = node["identity"]
+    try:
+        label = sol.lines(store).label(node_id)
+    except (wc.WorkflowError, OSError, ValueError, KeyError, TypeError):
+        label = None
+    metrics = identity.get("metrics") or {}
+    provenance = metrics.get("provenance") or {}
+    recorded_items = {item["id"]: item for item in metrics.get("items") or () if isinstance(item, dict)
+                      and isinstance(item.get("id"), str)}
+    current_build = nd.engine_block()["build_id"]
+    recorded_build = _metric_build(node)
+    result: dict = {"status": NOT_COMPARABLE, "node_id": node_id, "label": label, "reason": None, "compared": 0,
+                    "different": 0, "items": [],
+                    "engine": {"build_id": current_build, "recorded_build_id": recorded_build},
+                    "tolerance": {"relative": REPRODUCE_REL_TOL, "absolute": REPRODUCE_ABS_TOL,
+                                  "applies_to": "values that are not EXACT; an EXACT value must be equal"},
+                    "run": None, "kept": None, "requirement": store.design or None,
+                    "workspace": store.workspace.as_posix()}
+
+    def answer(status: str, reason: str | None) -> dict:
+        result["status"], result["reason"] = status, reason
+        return result
+
+    short = node_id[:12]
+    if not recorded_items:
+        return answer(NOT_COMPARABLE, "this node records no metrics (it was committed without a run), so there is "
+                      f"nothing to compare a new run with. To give the design metrics: 'os-optics-kit node checkout "
+                      f"{short} --out P.json', 'os-optics project run P.json --out-dir RUN', then 'os-optics-kit "
+                      "node commit P.json --run RUN'")
+    if recorded_build != current_build:
+        return answer(NOT_COMPARABLE, f"the node's metrics were computed by Engine build {recorded_build}; the "
+                      f"installed Engine is build {current_build}, and values of two builds are not compared. "
+                      "Install that build to reproduce the node, or run the design with this build and commit the "
+                      "run as a new node")
+    folder, temporary = _private_folder(keep)
+    try:
+        project, run_dir = folder / "project.json", folder / "run"
+        try:
+            checkout(node_id, project, move_head=False, workspace=workspace, requirement=requirement)
+        except wc.WorkflowError as exc:
+            if exc.code not in ("RESOURCE_MISSING", "TREE_OBJECT_MISSING", "TREE_OBJECT_CORRUPT"):
+                raise
+            return answer(NOT_COMPARABLE, f"the node cannot be checked out ({exc.code}: {exc}). 'os-optics-kit node "
+                          f"verify {short}' lists what is missing or damaged; a node whose files are gone cannot be "
+                          "reproduced")
+        environment = {key: value for key, value in os.environ.items() if key != "OS_OPTICS_KIT_LIVE_AUTO"}
+        done = subprocess.run([sys.executable, "-m", "os_optics", "project", "run", str(project), "--out-dir",
+                               str(run_dir)], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              stdin=subprocess.DEVNULL, env=environment)
+        result["run"] = {"exit_code": done.returncode}
+        if done.returncode not in (0, 1, 2, 3):
+            result["run"]["stderr"] = done.stderr.strip()[-800:] or None
+            return answer(DIFFERENT, f"the Engine did not finish a run of the node's design this time (exit code "
+                          f"{done.returncode}), although the node records the result of one by the same build")
+        try:
+            got, _evidence = nd.run_metrics(nd.load_project_file(project), run_dir)
+        except wc.WorkflowError as exc:
+            return answer(NOT_COMPARABLE, f"the new run cannot be read as the run of this design ({exc.code}: "
+                          f"{exc})")
+        new = got["provenance"]
+        result["run"].update({"result_hash": new.get("result_hash"),
+                              "recorded_result_hash": provenance.get("result_hash"),
+                              "engine_input_hash": new.get("engine_input_hash"),
+                              "recorded_engine_input_hash": provenance.get("engine_input_hash"),
+                              "catalog_version": new.get("catalog_version"),
+                              "recorded_catalog_version": _metric_catalog(node)})
+        stated = provenance.get("engine_input_hash")
+        if stated is not None and new.get("engine_input_hash") != stated:
+            return answer(NOT_COMPARABLE, "the Engine's input for this design is not what it was when the node was "
+                          f"recorded (catalog release then: {_metric_catalog(node)}, now: "
+                          f"{new.get('catalog_version')}), so the values are not compared. Install the catalog "
+                          "release the node names, or run the design now and commit the run as a new node")
+        got_items = {item["id"]: item for item in got["items"] if isinstance(item.get("id"), str)}
+        from_run = provenance.get("source") == "run"
+        items = []
+        for metric_id in sorted(recorded_items):
+            if metric_id not in got_items and not from_run:
+                continue  # a metric of a metrics file that is no target of the design: the Engine does not compute it
+            items.append(_compared(recorded_items[metric_id], got_items.get(metric_id), True))
+        if from_run:  # a target the recorded run did not have (it cannot differ for one Project; reported if it does)
+            items += [_compared(None, got_items[metric_id], True) for metric_id in sorted(got_items)
+                      if metric_id not in recorded_items]
+        result["compared"] = len(items)
+        result["different"] = sum(1 for item in items if not item["same"])
+        ordered = sorted(items, key=lambda item: item["same"])  # the different ones first
+        result["items"] = ordered[:REPRODUCE_ITEMS]
+        if not items:
+            return answer(NOT_COMPARABLE, "none of the metrics this node records (from a metrics file) is a target "
+                          "of its design, so the Engine computes nothing to compare them with")
+        if result["different"]:
+            return answer(DIFFERENT, f"{result['different']} of {len(items)} metrics differ from the recorded ones")
+        return answer(REPRODUCED, None)
+    finally:
+        if temporary:
+            shutil.rmtree(folder, ignore_errors=True)
+        else:
+            result["kept"] = folder.as_posix()
 
 
 def gc(*, dry_run: bool = False, grace_s: float = 3600.0, workspace: PathLike | None = None,
