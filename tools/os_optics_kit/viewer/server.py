@@ -658,7 +658,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                     raise TreeSourceError("NOT_IN_SCOPE", f"{'node' if node_id else 'store'} not in this scope", 404)
                 found = scoped.source(store)
                 if found is None:
-                    raise TreeSourceError("TREE_NOT_FOUND", f"design {store} has no design tree yet", 404,
+                    raise TreeSourceError("TREE_NOT_FOUND", f"requirement {store} has no node yet", 404,
                                           store=store)
                 tree = found
             if parts == ["state"]:

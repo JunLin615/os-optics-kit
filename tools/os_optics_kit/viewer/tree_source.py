@@ -1186,11 +1186,11 @@ class TreeSource:
         is 0, from the ``offset``-th on. ``limit`` caps the page, unsequenced nodes included: ``more``,
         ``next_after_seq`` and ``next_offset`` continue it."""
         if branch is not None and st.branch_problem(branch) is not None:
-            raise TreeSourceError("BRANCH_NOT_FOUND", f"no branch {branch[:80]!r}", 404, branch=branch[:80])
+            raise TreeSourceError("BRANCH_NOT_FOUND", f"no solution {branch[:80]!r} (branch)", 404, branch=branch[:80])
         limit = DEFAULT_LIMIT if limit is None else max(1, min(int(limit), MAX_LIMIT))
         with self._lock:
             if branch is not None and branch not in self._refs:
-                raise TreeSourceError("BRANCH_NOT_FOUND", f"no branch {branch!r}", 404, branch=branch)
+                raise TreeSourceError("BRANCH_NOT_FOUND", f"no solution {branch!r} (branch)", 404, branch=branch)
             members = [node_id for node_id, names in self._reachable.items() if branch is None or branch in names]
             first = dict(self._first)
             tree_seq = self._seq
@@ -1657,9 +1657,9 @@ class Scope:
         if scope not in SCOPES:
             raise TreeSourceError("SCOPE_INVALID", f"scope must be one of {', '.join(SCOPES)}", 400)
         if design is not None and not design_scope.DESIGN_ID.fullmatch(design):
-            raise TreeSourceError("SCOPE_INVALID", "design is not a design id", 400)
+            raise TreeSourceError("SCOPE_INVALID", "design= is not a requirement id", 400)
         if scope == "design" and design is None:
-            raise TreeSourceError("SCOPE_INVALID", "the design scope names a design", 400)
+            raise TreeSourceError("SCOPE_INVALID", "scope=design names its requirement: add design=<requirement id>", 400)
         sessions = [v for v in [*(params.get("session") or [])[:1], *(params.get("lineage") or [])[:LINEAGE_MAX]]
                     if _SESSION.fullmatch(v)]
         return cls(scope, design, tuple(dict.fromkeys(sessions)))
@@ -1741,7 +1741,7 @@ class ScopedTrees:
         if store == HISTORY:
             return self.base
         if not isinstance(store, str) or not design_scope.DESIGN_ID.fullmatch(store):
-            raise TreeSourceError("STORE_NOT_FOUND", f"not a design id: {str(store)[:80]!r}", 404)
+            raise TreeSourceError("STORE_NOT_FOUND", f"not a requirement id: {str(store)[:80]!r}", 404)
         evicted: list[TreeSource] = []
         with self._lock:
             if self._closed:
