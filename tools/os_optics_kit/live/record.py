@@ -1,0 +1,179 @@
+"""Which requirement and solution a run belongs to, and the node a finished run or study becomes.
+
+A run belongs to a requirement in one of two ways (``resolve_scope``):
+
+* a host bound the process (``design_scope.current``: ``DSH_OSO_DESIGN_*``): the bound requirement, in the bound
+  workspace; its solution is the bound working copy (``DSH_OSO_DESIGN_VARIANT``), else the solution the requirement's
+  tree offers (the branch its HEAD names, else its only solution, else none yet);
+* no binding: the Project lies in a workspace (the nearest folder from its own upward that holds a workspace's
+  records, ``design_scope.is_workspace``) whose ``.os-optics/current.json`` names a registered requirement: that
+  requirement, and its current solution (else what its tree offers). The Project's own place decides, not the
+  directory the command was started in: the run's records then lie in that workspace's live channel, beside the
+  tree they name.
+
+Any other run belongs to no requirement: its records name none, and nothing is committed for it. A requirement is
+never created here (``tree.commit`` would start one in a fresh workspace: only a commit somebody asks for does that).
+
+A finished run with a current result is committed to its solution by itself (``run_node``): the node's parent is the
+solution's newest node, the run's evidence is archived, its provenance says ``auto`` / ``kind: run``, and no mark is
+set, so the node is no milestone until somebody marks it. The same content again is the same node. A finished study is
+one node (``study_node``): the study's Project with the study's result summary as an artifact (role
+``study.result``), provenance ``auto`` / ``kind: study``; its samples are never nodes. Neither ever fails what it
+records: every function here returns what happened and raises nothing.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+from typing import IO, Any, Mapping
+
+from .. import design_scope
+from .registry import design_fields
+
+__all__ = ["AUTO_LOCK_WAIT_S", "NODE_KEYS", "NOT_RECORDED", "STUDY_RESULT_ROLE", "Scope", "node_line",
+           "resolve_scope", "run_node", "study_node", "warning_of"]
+
+#: Seconds an automatic commit waits for the tree's lock (a commit holds it for a moment; the run is over, and its
+#: caller is waiting for the command to return).
+AUTO_LOCK_WAIT_S = 15.0
+#: The members of the ``{"node": {...}}`` line a run prints for the node it became.
+NODE_KEYS = ("node_id", "label", "solution", "requirement", "created")
+#: The artifact role of a study's result summary on its node.
+STUDY_RESULT_ROLE = "study.result"
+#: The code of the warning for a finished run or study that could not be recorded.
+NOT_RECORDED = "NODE_NOT_RECORDED"
+
+
+@dataclass(frozen=True)
+class Scope:
+    """The requirement a run belongs to (``resolve_scope``); ``design`` None: none."""
+
+    design: str | None = None
+    #: the working copy a host bound the process to (only under a binding)
+    variant: str | None = None
+    solution: str | None = None
+    workspace: Path | None = None
+    #: a host binding (the environment carries it); False: the workspace's current requirement
+    bound: bool = False
+
+    def fields(self) -> dict[str, Any]:
+        """``{"design", "variant", "solution"}``: the members a live record carries (``registry.design_fields``)."""
+        return design_fields(self.design, self.variant, self.solution)
+
+
+def _tree_solution(workspace: Path, design: str) -> str | None:
+    """The solution the requirement's tree offers when none is named: the branch its HEAD names, else its only
+    solution, else None (no tree yet, several solutions and no HEAD, or a tree that cannot be read)."""
+    try:
+        from ..tree import api
+        from ..tree import store as st
+
+        return api.default_solution(st.TreeStore(workspace, design=design))
+    except Exception:  # noqa: BLE001 - a tree that cannot be read names no solution; the run goes on
+        return None
+
+
+def resolve_scope(project: str | os.PathLike | None, environ: Mapping[str, str] | None = None) -> Scope:
+    """The requirement and solution a run of ``project`` belongs to (module docstring). A malformed host binding is
+    refused (``design_scope.current``: ``DESIGN_ID_INVALID``, a ``WorkflowError``); everything else is total."""
+    binding = design_scope.current(environ)
+    if binding is not None:
+        workspace = design_scope.bound_workspace(binding)
+        solution = binding.variant or _tree_solution(workspace, binding.design)
+        return Scope(binding.design, binding.variant, solution, workspace, True)
+    if project is None:
+        return Scope()
+    try:
+        from .channel import folder_workspace
+
+        path = Path(project).resolve()
+        if any(part == design_scope.STORE_DIR for part in path.parts):
+            return Scope()  # a file inside a store folder is the Kit's own working file
+        workspace_found = folder_workspace(path.parent)
+        chosen = design_scope.read_current(workspace_found) if workspace_found is not None else None
+    except (OSError, ValueError, RuntimeError):
+        return Scope()
+    if workspace_found is None or chosen is None:
+        return Scope()
+    design = chosen["requirement"]
+    return Scope(design, None, chosen["solution"] or _tree_solution(workspace_found, design), workspace_found, False)
+
+
+def _commit(project: Path, scope: Scope, **arguments: Any) -> dict[str, Any]:
+    """``tree.commit`` of ``project`` into the scope's requirement and solution, automatically (never creating a
+    requirement: an unbound commit names the requirement it resolved). A bound scope is the one of this process's
+    own environment (``tree.commit`` reads the binding there)."""
+    from .. import tree
+
+    where: dict[str, Any] = {}
+    if not scope.bound:
+        where = {"workspace": scope.workspace, "requirement": scope.design}
+    # a bound working copy commits to its own branch by default (and continues the node it started from); any other
+    # run commits to the solution it was registered under, wherever the current one moved meanwhile
+    if scope.solution and not scope.variant:
+        where["branch"] = scope.solution
+    return tree.commit(project, auto=True, lock_wait_s=AUTO_LOCK_WAIT_S, **where, **arguments)
+
+
+def _node(result: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: result.get(key) for key in NODE_KEYS}
+
+
+#: How to record by hand what was not recorded automatically.
+RUN_HINT = "os-optics-kit node commit PROJECT.json --run RUN_DIR"
+STUDY_HINT = "os-optics-kit node commit PROJECT.json --artifact study.result=SUMMARY.json"
+
+
+def warning_of(exc: BaseException, what: str, hint: str = RUN_HINT) -> dict[str, Any]:
+    """The warning for a finished run or study (``what``) that was not recorded: what happened, and what to do
+    (``hint``: the command that records it by hand)."""
+    code = getattr(exc, "code", None)
+    reason = (str(exc) or type(exc).__name__).rstrip(". ")
+    return {"code": NOT_RECORDED,
+            "message": f"{what} finished, but it was not recorded in the design tree: {reason}. Its result is not "
+                       f"affected; to record it, run '{hint}'",
+            "reason": code if isinstance(code, str) else type(exc).__name__}
+
+
+def run_node(project: str | os.PathLike, run_dir: str | os.PathLike, scope: Scope, *,
+             label: str | None = None) -> dict[str, Any]:
+    """Commit a finished run to its solution (module docstring). ``project``: the Project file that ran (its
+    pattern files beside it); ``run_dir``: the run, CURRENT for it. Returns ``{"node": {"node_id", "label",
+    "solution", "requirement", "created"}, "linked_attempt"}``; ``{"warning": {...}}`` when the commit was refused
+    or failed; ``{}`` when the run belongs to no requirement. Never raises."""
+    if not scope.design:
+        return {}
+    try:
+        result = _commit(Path(project), scope, run=Path(run_dir), kind="run", message=label)
+    except Exception as exc:  # noqa: BLE001 - recording a run never fails the run
+        return {"warning": warning_of(exc, "the run")}
+    return {"node": _node(result), "linked_attempt": result.get("linked_attempt")}
+
+
+def study_node(project: str | os.PathLike, result_file: str | os.PathLike, *, kind: str,
+               message: str | None = None) -> dict[str, Any]:
+    """Commit a finished study as one node of its Project's solution: ``project`` (the Project the study is about)
+    with ``result_file`` (the study's result summary) as an artifact of role ``study.result``. ``kind``: the study
+    (``sweep``, ``tolerance``, ...), for the message when none is given. Returns as ``run_node``; never raises."""
+    try:
+        scope = resolve_scope(project)
+        if not scope.design:
+            return {}
+        result = _commit(Path(project), scope, kind="study", message=message or f"{kind} study",
+                         artifacts=[(STUDY_RESULT_ROLE, Path(result_file))])
+    except Exception as exc:  # noqa: BLE001 - recording a study never fails the study
+        return {"warning": warning_of(exc, f"the {kind} study", STUDY_HINT)}
+    return {"node": _node(result)}
+
+
+def node_line(node: Mapping[str, Any], stream: IO[str] | None) -> None:
+    """Print ``{"node": {...}}`` as one line on ``stream``; a closed or missing stream prints nothing."""
+    if stream is None:
+        return
+    try:
+        print(json.dumps({"node": dict(node)}), file=stream, flush=True)
+    except (OSError, ValueError):
+        pass

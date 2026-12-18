@@ -33,8 +33,9 @@ LATENCY_LIMIT_S = 1.0
 STATE_SCHEMA = "os-optics-kit.live.state"
 CASE_KEYS = {"case_key", "case_id", "legacy", "archived", "title", "created_at", "created_t", "order", "agents",
              "sessions", "created_session", "current_version", "current_set_at", "versions", "attempts", "design",
-             "designs"}
-ATTEMPT_KEYS = {"attempt_key", "attempt", "version_id", "label", "agent", "session", "design", "variant", "project",
+             "designs", "solution", "solutions"}
+ATTEMPT_KEYS = {"attempt_key", "attempt", "version_id", "label", "agent", "session", "design", "variant", "solution",
+                "project",
                 "run_dir", "started_at",
                 "started_t", "compute_budget", "wavelengths_nm", "changes", "engine_args", "activity", "status",
                 "liveness",

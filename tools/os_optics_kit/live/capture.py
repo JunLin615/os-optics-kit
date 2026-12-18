@@ -18,6 +18,14 @@ top-level conversation, team helpers included; DSH_SESSION_ID: the calling agent
 A process a host bound to a design (``design_scope``: DSH_OSO_DESIGN_ID, ...) records the design and its working copy
 (``design``, ``variant``) on the case, version and attempt, publishes into the bound workspace's own channel
 (``channel.design_channel``) and, naming no case, takes a case of that design's own (``design_stream_id``).
+
+Every run of a requirement also records its solution (``solution``, ``record.resolve_scope``); outside a host the
+requirement is the current one of the workspace the Project lies in. When such a run finishes with a current result
+of the bytes it registered (exit code 0-3, execution outcome COMPLETED or PARTIAL), it becomes a node of that
+solution by itself (``record.run_node``): the attempt's end record gets the node's id, and one ``{"node": {"node_id",
+"label", "solution", "requirement", "created"}}`` line names it, after the run's summary on stdout. A failed,
+cancelled or stale run is not committed. A commit that is refused or fails never changes the run: one
+NODE_NOT_RECORDED warning (also kept on the attempt's end record as ``node_warning``), the same exit code.
 """
 
 from __future__ import annotations
@@ -44,7 +52,8 @@ from .. import design_scope
 from ..workflow_common import WorkflowError
 from .channel import (channels_root, default_channel, default_label, default_stream_id, design_stream_id,
                       file_identity, keep_folder_channel, make_channel, run_dirs_lock_roots)
-from .registry import AttemptWriter, LiveRunError, Registration, design_fields, valid_id
+from .record import Scope, node_line, resolve_scope, run_node
+from .registry import AttemptWriter, LiveRunError, Registration, valid_id
 
 __all__ = ["LiveRunError", "default_channel", "default_stream_id", "run_stream"]
 
@@ -58,6 +67,10 @@ AGENT_ENV = "OS_OPTICS_KIT_LIVE_AGENT"
 SESSION_ENV = "OS_OPTICS_KIT_LIVE_SESSION"
 SESSION_ENVS = (SESSION_ENV, "DSH_OSO_ROOT_SESSION_ID", "DSH_SESSION_ID")
 NAME_MAX = 48
+#: What a run that has a result to record ended with: the Engine's exit codes of a finished run and its execution
+#: outcomes with a result (as ``adopt`` publishes them).
+RESULT_EXIT_CODES = (0, 1, 2, 3)
+RESULT_OUTCOMES = ("COMPLETED", "PARTIAL")
 #: The ``os-optics-kit edit`` record beside a Project, when it describes exactly these bytes (``registry.edit_record``).
 _changes = registry.edit_record
 
@@ -275,6 +288,15 @@ def resolve_design(environ: Any = None) -> design_scope.Binding | None:
         raise LiveRunError(exc.code, str(exc), **getattr(exc, "details", {})) from None
 
 
+def run_scope(project: str | Path | None, environ: Any = None) -> Scope:
+    """The requirement and solution a run of ``project`` belongs to (``record.resolve_scope``); a malformed host
+    binding is refused (DESIGN_ID_INVALID) as a LiveRunError."""
+    try:
+        return resolve_scope(project, environ)
+    except WorkflowError as exc:
+        raise LiveRunError(exc.code, str(exc), **getattr(exc, "details", {})) from None
+
+
 def clean_name(value: str | None, option: str) -> str | None:
     """A short display name: whitespace collapsed, 1 to NAME_MAX printable characters; None stays None."""
     if value is None:
@@ -426,6 +448,7 @@ def run_stream(
     stdout: IO[str] | None = None,
     stderr: IO[str] | None = None,
     notices: IO[str] | None = None,
+    node_out: IO[str] | None = None,
 ) -> int:
     """Run the Project with a progress feed into the live channel; return the Engine's exit code.
 
@@ -451,16 +474,20 @@ def run_stream(
 
     ``notices`` takes the wrapper's own lines (the ``{"live": ...}`` identity and the ``{"warning": ...}`` records)
     instead of ``stderr``, which then carries the Engine's stderr only (``live.auto``: the output of a plain
-    ``os-optics project run``)."""
+    ``os-optics project run``).
+
+    A finished run of a requirement becomes a node of its solution (module docstring); ``node_out`` takes the
+    ``{"node": ...}`` line that names it (default: ``stdout``, after the run's summary)."""
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
     notices = notices if notices is not None else stderr
+    node_out = node_out if node_out is not None else stdout
     project_path = Path(project).resolve()
     if not project_path.is_file():
         raise LiveRunError("INPUT_NOT_FOUND", f"Project file not found: {project_path.as_posix()}",
                            path=project_path.as_posix())
     run_dir = Path(out_dir).resolve()
-    binding = resolve_design()
+    scope = run_scope(project_path)
     channel_dir = Path(channel).resolve() if channel is not None else default_channel(project_path)
     if _inside(run_dir, channel_dir) or _inside(channel_dir, run_dir):
         raise LiveRunError("CHANNEL_IN_RUN", "the live channel is a sidecar: --out-dir and the channel must not "
@@ -493,8 +520,7 @@ def run_stream(
     try:
         budget, wavelengths = _project_facts(data)
         changes = _changes(project_path, project_sha256)
-        design = binding.design if binding is not None else None
-        variant = binding.variant if binding is not None else None
+        design, variant = scope.design, scope.variant
         case_id = case if case is not None else _undeclared_case(channel_dir, project_path, changes, design)
         registration: Registration | None = None
         try:
@@ -502,7 +528,7 @@ def run_stream(
                 channel_dir, case_id, project_path, data, version=version, parent=parent,
                 parent_project=parent_project, root=root, keep_current=keep_current, title=case_title,
                 default_title=fitted_name(default_label(project_path)), label=label, agent=agent, changes=changes,
-                session=session, design=design, variant=variant)
+                session=session, design=design, variant=variant, solution=scope.solution)
         except LiveRunError:
             raise  # a refusal: nothing has started
         except Exception as exc:  # noqa: BLE001 - a channel that cannot be written or locked never stops a run
@@ -529,7 +555,7 @@ def run_stream(
             project, out_dir, run_dir, channel_dir, case_id, registration, data, project_sha256, copy, pairs,
             engine_project, budget=budget, wavelengths=wavelengths, changes=changes, label=label, agent=agent,
             session=session, engine_args=engine_args, stdout=stdout, stderr=stderr, notices=notices,
-            design=design_fields(design, variant))
+            design=scope.fields(), scope=scope, node_out=node_out)
     finally:
         if copy is not None:
             with contextlib.suppress(OSError):
@@ -542,8 +568,12 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
                 pairs: list[tuple[bytes, bytes]], engine_project: Path, *, budget: Any, wavelengths: list[float],
                 changes: dict[str, Any] | None, label: str | None, agent: str | None, engine_args: Sequence[str],
                 stdout: IO[str], stderr: IO[str], session: str | None = None,
-                design: dict[str, Any] | None = None, notices: IO[str] | None = None) -> int:
-    """Start the Engine on ``copy`` (else the Project as given), feed the attempt and end it (``run_stream``)."""
+                design: dict[str, Any] | None = None, notices: IO[str] | None = None, scope: Scope | None = None,
+                node_out: IO[str] | None = None) -> int:
+    """Start the Engine on ``copy`` (else the Project as given), feed the attempt and end it, then record the run as
+    a node of its solution when it has a result to record (``run_stream``). The private copy stays until
+    ``run_stream`` removes it: the node is committed from it (the bytes that ran, with the Project's pattern files
+    beside them), whatever the Project file holds by then."""
     notices = notices if notices is not None else stderr
     project_path = Path(project).resolve()
     manifest = run_dir / "manifest.json"
@@ -630,9 +660,6 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
             drain.join(timeout=5)
         if beater is not None:
             beater.stop()
-        if copy is not None:
-            with contextlib.suppress(OSError):
-                os.remove(copy)  # the Engine has exited (run_stream removes it too when the Engine never started)
         # The attempt's result is the manifest it moved into place; an attempt that stopped early leaves the run
         # directory as it found it, and an earlier run there is not this attempt's result. That run must also be
         # of the registered bytes (the Engine's own copy in RUN/project.json): else it belongs to other content.
@@ -648,8 +675,36 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
               "this attempt registered (the file changed before the Engine read it, or another run wrote there); "
               "that result is not the version's", case_id=case_id, version=registration.version_id if registration else None,
               attempt=writer.attempt, project_sha256=project_sha256, run_project_sha256=run_project_sha256)
-    _write_bytes(stdout, _mapped(output, pairs))
-    return _exit_code(returncode)
+    printed = _mapped(output, pairs)
+    _write_bytes(stdout, printed)
+    code = _exit_code(returncode)
+    if (scope is not None and scope.design and binding == "exact" and code in RESULT_EXIT_CODES
+            and _execution_outcome(output) in RESULT_OUTCOMES):
+        found = run_node(copy if copy is not None else project_path, run_dir, scope, label=label)
+        attempt = writer.attempt if registration is not None else None
+        node = found.get("node")
+        if node is not None:
+            if attempt is not None and found.get("linked_attempt") is None:
+                _link_node(channel_dir, case_id, attempt, node["node_id"])  # a channel the commit did not look in
+            if node_out is stdout and printed and not printed.endswith(b"\n"):
+                _write_bytes(stdout, b"\n")  # the line starts on a line of its own, after the summary
+            node_line(node, node_out)
+        elif found.get("warning") is not None:
+            if attempt is not None:
+                with contextlib.suppress(Exception):
+                    registry.amend_end(channel_dir, case_id, attempt, {"node_warning": found["warning"]})
+            _warn(notices, **found["warning"])
+    return code
+
+
+def _link_node(channel_dir: Path, case_id: str, attempt: int, node_id: str) -> None:
+    """Write the node's id on the attempt's end record (the link ``tree.commit`` makes for the channels it knows)."""
+    try:
+        from ..tree.api import _write_link
+
+        _write_link(channel_dir, case_id, attempt, node_id)
+    except Exception:  # noqa: BLE001 - a link that cannot be written never fails the run
+        pass
 
 
 def _interrupt(proc: subprocess.Popen[bytes]) -> None:

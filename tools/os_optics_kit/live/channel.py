@@ -119,16 +119,19 @@ def env_channel() -> Path | None:
 
 def store_workspace(path: str | Path) -> Path | None:
     """The workspace the file ``path`` lies in: the nearest of its folder and that folder's ancestors holding a
-    design-tree store (``.os-optics/VERSION``, the rule of ``node`` and ``view --tree``), or None."""
+    workspace's records (``folder_workspace``), or None."""
     return folder_workspace(Path(path).resolve().parent)
 
 
 def folder_workspace(folder: str | Path) -> Path | None:
-    """The nearest of ``folder`` and its ancestors holding a design-tree store, or None."""
-    from ..tree.store import STORE_DIR
+    """The nearest of ``folder`` and its ancestors holding a workspace's records, or None: the rule of ``node``
+    (``design_scope.is_workspace``): ``.os-optics/current.json``, ``.os-optics/VERSION`` (the workspace-wide tree of
+    earlier kits) or ``.os-optics/designs/`` (requirements). So a workspace that only has requirements, and no
+    workspace-wide tree, has its own channel like any other."""
+    from ..design_scope import is_workspace
 
     start = Path(folder).resolve()
-    return next((each for each in (start, *start.parents) if (each / STORE_DIR / "VERSION").is_file()), None)
+    return next((each for each in (start, *start.parents) if is_workspace(each)), None)
 
 
 def workspace_channel(workspace: str | Path) -> Path:
