@@ -2026,7 +2026,7 @@
       host.mode, visit ? requirementName(scope.design) : '', LT.lang()].join('|');
     if (key === scopeSelKey) return;
     scopeSelKey = key;
-    relayout();   // the strip of controls may take another row
+    stripSoon();   // the strip of controls may take another row
     scopeSel.hidden = choices.length < 2;
     // (live.css: a phone-wide window gives the strip of controls a second row while the scope's controls are in it)
     $('live-app').classList.toggle('scope-ctl', host.mode !== 'off' && (choices.length >= 2 || scope.session !== null));
@@ -2799,6 +2799,17 @@
     if (!stripEl) return;
     var b = Math.round(stripEl.getBoundingClientRect().bottom) + 'px';
     if (b !== stripB) $('live-app').style.setProperty('--strip-b', stripB = b);
+  }
+  // (after a change of the strip's controls: measured at the next frame; the stage's frame follows only if it moved)
+  var stripAt = 0;
+  function stripSoon() {
+    if (stripAt) return;
+    stripAt = requestAnimationFrame(function () {
+      stripAt = 0;
+      var was = stripB;
+      measureStrip();
+      if (stripB !== was) pushSafeRect(false);
+    });
   }
   var relayoutAt = 0;
   function relayout() {
