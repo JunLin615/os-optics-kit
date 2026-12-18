@@ -624,7 +624,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 return True
             parts = [unquote(part) for part in path[len(TREE_ROUTE) + 1:].split("/")]
             scope = Scope.from_query(params)
-            store = params.get("store", [None])[0]
+            # (store and node_id were bound as str for the node routes above; here each may be absent)
+            store = params.get("store", [None])[0]  # type: ignore[assignment]
             if parts == ["scope"]:
                 if scope is None:
                     raise TreeSourceError("SCOPE_INVALID", "name the scope: scope=design|conversation|workspace", 400)
@@ -634,8 +635,9 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             if store is not None or scope is not None:
                 # a scoped request: the store it names (default: the scope's design, else the workspace's), refused
                 # outside the scope; a design without a tree yet reads as an empty one
-                store = store or (scope.design if scope is not None and scope.scope == "design" else HISTORY)
-                node_id = parts[1] if len(parts) >= 2 and parts[0] == "node" else None
+                store = store or (scope.design if scope is not None and scope.scope == "design"  # type: ignore[assignment]
+                                  else HISTORY)
+                node_id = parts[1] if len(parts) >= 2 and parts[0] == "node" else None  # type: ignore[assignment]
                 if scope is not None and not scoped.allowed(scope, store, node_id):
                     raise TreeSourceError("NOT_IN_SCOPE", f"{'node' if node_id else 'store'} not in this scope", 404)
                 found = scoped.source(store)

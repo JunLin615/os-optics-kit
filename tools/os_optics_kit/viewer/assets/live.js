@@ -239,6 +239,7 @@
     if (d.design !== undefined) a.design = typeof d.design === 'string' && d.design ? d.design : null;
     if (d.variant !== undefined) a.variant = typeof d.variant === 'string' && d.variant ? d.variant : null;
     a.changes = d.changes || null;
+    a.activity = typeof d.activity === 'string' && d.activity ? d.activity : null;   // an analysis, not a run
     if (created || d.wavelengths_nm !== undefined) streamColors(a, d.wavelengths_nm);
     if (d.started_at) a.startedAt = d.started_at;
     if (num(d.started_t) !== null) a.startedT = d.started_t;
@@ -416,8 +417,9 @@
   //     result);
   //   - with no own case the stage is empty under a waiting card (state 'waiting'): no AUTO featuring of another
   //     conversation's result, no home bench presented as this design, "targets met" reads —;
-  //   - the other cases keep their tabs, tagged "From another conversation" (or "Not linked to a conversation" when
-  //     their runs name none); holding or pinning one shows it under a persistent reference banner ('reference');
+  //   - the other cases are tagged "From another conversation" (or "Not linked to a conversation" when their runs
+  //     name none) and put away (see "What is listed" below); holding or pinning one (the host's select) shows it
+  //     under a persistent reference banner ('reference');
   //   - the first own attempt replaces the waiting card as it arrives (an `attempt` message), like any start.
   // A bundled example keeps its own EXAMPLE labelling. Ownership is the recorded session only: never inferred from
   // times, paths or names.
@@ -429,11 +431,19 @@
   //   - 'conversation': own by the recorded session, as above;
   //   - 'workspace': read-only browsing of every case, each tab tagged with its design's title (or "History
   //     (read-only)"), nothing featured as one design's.
+  // What is listed: in the design and the conversation scope the page lists the scope's own cases only (listed): the
+  // tabs, seats, lanes and flows of the other cases are put away (their tabs stay in the strip, hidden, `away`), except
+  // the case on the stage (a reference the host or the viewer holds). The workspace scope lists every case.
+  // The viewer's own choice (chooseScope, the scope control #scopesel): any of the three modes the host's message
+  // allows (the design scope needs a design, the conversation scope a conversation). It lasts until the host names
+  // another conversation, design or mode than it did before: then the host's message decides again.
   // Any change of the scope key (session, design, mode) resets everything the page showed for the previous one: AUTO,
   // pins, the cases AUTO showed, the featured attempt's view, the recent benches, the cached benches, the version
   // tree, the Earlier picker, the Inspect overlay and the design tree (live-tree.js: its own nodes, selection, detail and
   // remembered node, per scope key); answers still on their way for the previous key are dropped (scopeGen).
   var scope = { session: null, lineage: [], design: null, mode: 'off' };
+  // the mode the host's messages ask for ('off': none yet) and the viewer's own choice of mode (null: the host's)
+  var hostMode = 'off', chosenMode = null;
   var SCOPE_ID_MAX = 300, LINEAGE_MAX = 8, SCOPE_MODES = ['design', 'conversation', 'workspace'];
   var DESIGN_ID = /^[a-z0-9][a-z0-9._-]{0,62}$/;
   var scopeGen = 0;   // increases with every change of the scope key
@@ -451,6 +461,13 @@
     return false;
   }
   function ownArchived(C) { return scoped() && C.archived && ownCase(C); }
+  // a case the page lists (tab, seat, lane, flows): every case when not scoped; scoped, the scope's own and the one on
+  // the stage or held
+  function listed(C) {
+    if (!scoped() || ownCase(C)) return true;
+    return !!C && (C.key === show.caseKey || (!selector.auto && C.key === selector.featured));
+  }
+  function awayCases() { return visibleCases().filter(function (C) { return !listed(C); }); }
   // the attempts that speak for case C: in an own case this conversation's only; every attempt of another case
   function counts(C, a) { return !scoped() || !ownCase(C) || ownRecord(a); }
   // an attempt of this design (everything when not scoped): its result may be revealed, flown and counted
@@ -513,6 +530,19 @@
     return { session: scope.session, lineage: scope.lineage.slice(), own: ownKeys(), state: scopeState(),
              design: scope.design, mode: scope.mode };
   }
+  // what the page lists: the mode on show, the host's, the viewer's own choice (null: the host's), the modes the
+  // viewer may choose and the cases the scope puts away
+  function listingInfo() {
+    return { mode: scope.mode, host: hostMode, chosen: chosenMode, choices: scopeChoices(),
+             away: scoped() ? awayCases().map(function (C) { return C.key; }).sort() : [] };
+  }
+  // the modes the viewer may choose: none before the host named a conversation or a design
+  function scopeChoices() {
+    if (hostMode === 'off') return [];
+    return SCOPE_MODES.filter(function (m) {
+      return m === 'workspace' || (m === 'design' ? scope.design !== null : scope.session !== null);
+    });
+  }
   function scopeKeyOf(s) { return JSON.stringify([s.mode, s.design, s.session]); }
   // everything the page showed for the previous scope key goes (the case strip itself stays: its tabs are relabelled)
   function resetScoped() {
@@ -555,18 +585,32 @@
     var design = keyed ? (typeof info.design === 'string' && DESIGN_ID.test(info.design) ? info.design : null)
       : session === scope.session ? scope.design : null;
     var mode = keyed && SCOPE_MODES.indexOf(info.scope) >= 0 ? info.scope
-      : !keyed && session === scope.session && scope.mode !== 'off' ? scope.mode : design ? 'design' : 'conversation';
+      : !keyed && session === scope.session && hostMode !== 'off' ? hostMode : design ? 'design' : 'conversation';
     if (mode === 'design' && !design) mode = 'conversation';
     if (mode === 'conversation' && session === null) mode = 'off';
-    var next = { session: session, lineage: lineage, design: design, mode: mode };
+    // the viewer's own choice stays while the host asks for what it asked before
+    var hostSame = mode === hostMode && design === scope.design && session === scope.session;
+    hostMode = mode;
+    if (!hostSame) chosenMode = null;
+    return applyScope({ session: session, lineage: lineage, design: design, mode: chosenMode || mode });
+  }
+  // the viewer's own choice of mode (the scope control); null or the host's mode: back to the host's
+  function chooseScope(mode) {
+    if (mode !== null && scopeChoices().indexOf(mode) < 0) return scopeInfo();
+    chosenMode = mode === hostMode ? null : mode;
+    return applyScope({ session: scope.session, lineage: scope.lineage, design: scope.design, mode: chosenMode || hostMode });
+  }
+  function applyScope(next) {
     var keyChanged = scopeKeyOf(next) !== scopeKeyOf(scope);
-    if (!keyChanged && lineage.join('\n') === scope.lineage.join('\n')) return scopeInfo();
-    scope.session = session;
-    scope.lineage = lineage;
-    scope.design = design;
-    scope.mode = mode;
+    if (!keyChanged && next.lineage.join('\n') === scope.lineage.join('\n')) { renderScopeSel(); return scopeInfo(); }
+    scope.session = next.session;
+    scope.lineage = next.lineage;
+    scope.design = next.design;
+    scope.mode = next.mode;
     Object.keys(live.cases).forEach(function (k) { var C = live.cases[k]; if (C.order < 0 && ownArchived(C)) revealCase(C); });
     if (keyChanged) resetScoped();
+    if (window.OSOpticsTree) window.OSOpticsTree.widen = scopeChoices().indexOf('workspace') >= 0 && scope.mode !== 'workspace'
+      ? function () { chooseScope('workspace'); } : null;
     if (window.OSOpticsTree && window.OSOpticsTree.scope) window.OSOpticsTree.scope(treeScope());
     // another conversation's results already in place: landed without a flight (nothing of theirs flies to this design)
     Object.keys(live.atts).forEach(function (k) {
@@ -1244,8 +1288,8 @@
     U.bar.hidden = st !== 'reference' || exOn;
     U.ct.textContent = LT("Waiting for this design's first visualization");
     U.cs.textContent = LT(byDesign()
-      ? 'It appears here as soon as this design publishes a run. Results of other designs in this workspace stay under their tabs, marked as such.'
-      : 'It appears here as soon as this conversation publishes a run. Results of other conversations in this workspace stay under their tabs, marked as such.');
+      ? 'It appears here as soon as this design publishes a run. Results of other designs in this workspace are put away: choose "Whole workspace" to see them.'
+      : 'It appears here as soon as this conversation publishes a run. Results of other conversations in this workspace are put away: choose "Whole workspace" to see them.');
     U.bar.setAttribute('aria-label', LT('Reference result, not this design'));
     U.bar.setAttribute('data-origin', origin);
     U.badge.textContent = LT('REFERENCE');
@@ -1385,6 +1429,9 @@
       if (on && !selector.auto) cls += ' held';
       if (on && show.pinned && live.atts[show.pinned] && live.atts[show.pinned].caseKey === ck) cls += ' hist';
       if (E.tab.className !== cls) E.tab.className = cls;
+      // a case the scope does not list: its tab is put away (the scope control says how many are)
+      var away = !listed(C);
+      if (E._away !== away) { E._away = away; E.wrap.classList.toggle('away', away); E.wrap.hidden = away; }
       if (on) E.tab.setAttribute('aria-current', 'true'); else E.tab.removeAttribute('aria-current');
       var agent = newestAgent(C);
       var agents = C.agents.length ? C.agents.join(', ') : (agent || LT('local'));
@@ -1412,8 +1459,39 @@
     earlier.button.classList.toggle('on', !!onAir && onAir.order < 0);
     earlier.render();
     vtree.render();
+    renderScopeSel();
     show.tabsDirty = true;
   }
+  // the scope control: what the page lists, by the Viewer's own scopes. Shown once a host named a conversation or a
+  // design (standalone there is nothing to choose between); its title counts the cases the scope puts away
+  var scopeSel = $('scopesel'), scopeSelKey = '';
+  var SCOPE_NAME = { design: 'Current design', conversation: 'This conversation', workspace: 'Whole workspace' };
+  var SCOPE_HINT = {
+    design: 'Only the cases of the design this conversation works on',
+    conversation: 'Only the cases this conversation published',
+    workspace: 'Every design of this workspace, read-only'
+  };
+  function renderScopeSel() {
+    if (!scopeSel) return;
+    var choices = scopeChoices(), away = scoped() ? awayCases().length : 0;
+    var key = choices.join(',') + '|' + scope.mode + '|' + away + '|' + LT.lang();
+    if (key === scopeSelKey) return;
+    scopeSelKey = key;
+    scopeSel.hidden = choices.length < 2;
+    scopeSel.innerHTML = '';
+    choices.forEach(function (m) {
+      var o = el('option', null, LT(SCOPE_NAME[m]));
+      o.value = m;
+      o.title = LT(SCOPE_HINT[m]);
+      scopeSel.appendChild(o);
+    });
+    scopeSel.value = scope.mode;
+    scopeSel.setAttribute('aria-label', LT('What the page shows'));
+    scopeSel.setAttribute('data-away', String(away));
+    scopeSel.title = LT('What the page shows') + ': ' + LT(SCOPE_HINT[scope.mode] || '') +
+      (away ? ' · ' + LT(away === 1 ? '{n} case of other designs is put away' : '{n} cases of other designs are put away', { n: away }) : '');
+  }
+  if (scopeSel) scopeSel.addEventListener('change', function () { chooseScope(scopeSel.value); scopeSel.blur(); });
   autoEl.addEventListener('click', resumeAuto);
 
   // the version tree of one case: a popover under its tab (LivePanels.VersionTree draws it and handles its keys)
@@ -1534,7 +1612,7 @@
 
   // ================================================================================================ panels + flows
   var panels = new LP.Panels({
-    live: live, seats: function () { return visibleCases().map(function (C) { return C.seat; }); },
+    live: live, seats: function () { return visibleCases().filter(listed).map(function (C) { return C.seat; }); },
     isCurrent: isCurrent, isRunning: isRunning, featuredId: function () { return show.attemptKey; },
     pinned: function () { return show.pinned; }, caseOf: caseOf, vtag: vtag, prior: priorResult, trail: trailOf,
     newestResult: newestResult, newestAgent: newestAgent, U: { fmtValue: fmtValue, words: words, wavelengthRGB: wavelengthRGB },
@@ -1773,7 +1851,8 @@
       else if (a.status === 'finished') {
         var rw = LP.resultWord(a, isCurrent);
         v = !rw ? (a.snapshot.execution_outcome ? LT.word(words(a.snapshot.execution_outcome).toLowerCase()) : LT('done'))
-          : rw === 'pending' ? LT('finishing') : rw === 'no result' || rw === 'other input' ? LT(rw)
+          : rw === 'pending' ? LT('finishing')
+          : rw === 'no result' || rw === 'other input' || rw === 'analysis done' ? LT(rw)
           : LT('result {w}', { w: LT(rw) });
       }
       else if (a.superseded) v = LT('superseded');
@@ -1818,7 +1897,7 @@
       }
       var txt = verb === 'edit' ? editText(a0.changes, beforeModel(a0)) : '';
       a0.editTxt = txt;
-      panels.action(a0, verb, txt || shortName(a0), verb);
+      panels.action(a0, a0.activity || verb, txt || shortName(a0), verb);
       panels.tick(a0, 'dispatch', t);
       // an event of the rate only when seen live (a start the page reads from the state on a resync was not)
       if (!live.resyncing) panels.event(a0, 'dispatch', t);
@@ -1912,7 +1991,7 @@
     var fid = show.attemptKey, S = flows.S, fdt = clamp(t - flowsAt, 0, 0.1);
     flowsAt = t;
     var total = 0, tints = [];
-    visibleCases().forEach(function (C) {
+    visibleCases().filter(listed).forEach(function (C) {
       var n = 0, rate = 0;
       var act = C.attList.filter(function (a) { return a.status === 'running' || a.id === fid; });
       act.forEach(function (a) { if (isRunning(a)) { var r = recentRate(a, t); n++; rate += r; total += r; } });
@@ -2318,6 +2397,9 @@
     // the conversation the page shows (embed-bridge.js's os-optics.select {session, lineage}): scope() ->
     // {session, lineage, own: [case keys], state: 'off' | 'waiting' | 'own' | 'reference'}; scopeTo({session, lineage})
     scope: scopeInfo, scopeTo: scopeTo,
+    // the viewer's own choice of scope (the scope control): chooseScope(mode | null) and listing() -> {mode, host,
+    // chosen, choices, away: [case keys the scope puts away]}
+    chooseScope: chooseScope, listing: listingInfo,
     autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; },
     // a bundled example (embed-bridge.js's os-optics.example.show): show(name or null), back(), state()
     example: {

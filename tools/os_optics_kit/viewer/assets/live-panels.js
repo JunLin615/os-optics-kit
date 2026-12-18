@@ -37,6 +37,18 @@
   function seatTextRGB(rgb) { return window.LiveTheme ? window.LiveTheme.seatText(rgb) : rgb; }
   var NICE = [0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
   var TRACE_S = 120;          // the activity lanes' window (s)
+  // Every design case has a seat, and a workspace soon holds a dozen. The seats column and the activity lanes show
+  // the most active ones (rankSeats, pickSeats) and fold the rest away:
+  var SEATS_SHOWN = 8;        // seats drawn in the column (fewer where the column is too short for their slots)
+  var SEAT_MIN_H = 64;        // a seat's least slot (px)
+  var SEAT_OPEN_H = 40;       // and its least slot while the folded seats are unfolded
+  var IDLE_H = 22;            // the line that stands for the folded seats (px)
+  var TRACE_LANES = 8;        // activity lanes at most; fewer where the panel is too short (TRACE_LANE_MIN each)
+  var TRACE_LANE_MIN = 26;    // a lane's least height (px): its name's line and a trace one can read
+  // A burst's afterglow: each second keeps this share of the trace's height from the second before, so a run of one
+  // second (a few pixels wide in the window) leaves a slope the eye finds. The ticks along the lane's base and the
+  // rate at its name stay the counted records.
+  var TRACE_HOLD = 0.72;
   var RATE_BIN = 10, RATE_N = 30; // the rate history: 10 s bins over five minutes
   var EV_WIN = 10;            // the rate now: events per second over the last 10 s
   var LOG_MAX = 40;           // command rows kept (the deck shows what fits)
@@ -61,14 +73,15 @@
     if (!a || a.status !== 'finished' || isCurrent(a)) return null;
     var rs = a.resultState;
     return rs === 'replaced' ? 'replaced' : rs === 'not-current' ? 'not current' : rs === 'other-input' ? 'other input'
-      : rs === 'none' ? 'no result' : 'pending';
+      : rs === 'none' ? (a.activity ? 'analysis done' : 'no result') : 'pending';
   }
   // what a result word means, for the titles of the dimmed places that show it
   var RESULT_WHY = {
     'replaced': 'another run is in its run directory now',
     'not current': 'its run failed the integrity or freshness check',
     'other input': 'the run directory holds a run of other Project content',
-    'no result': 'it recorded no result'
+    'no result': 'it recorded no result',
+    'analysis done': 'an analysis of this version: it wrote no run to show'
   };
   function resultWhy(word) { return RESULT_WHY[word] || ''; }
   function shortProject(name) {
@@ -267,17 +280,57 @@
     return S;
   };
   // seats keep their slots: a fixed slot height from the column height and the number of seats (min 3)
+  // Beyond SEATS_SHOWN seats (or as many as the column holds at SEAT_MIN_H each) only the most active ones are drawn
+  // (pickSeats); the others are folded into one line at the column's foot, "+N idle", which names them in its title
+  // and unfolds them on a click (and folds them again on the next).
   Panels.prototype.place = function () {
-    var keys = this.ctx.seats().map(function (s) { return s.key; });
+    var every = this.ctx.seats();
     var h = this.seatsEl.clientHeight || 600;
-    var slot = clamp(h / Math.max(keys.length, 3), 64, 172);
+    var most = Math.min(SEATS_SHOWN, Math.max(3, Math.floor((h - IDLE_H) / SEAT_MIN_H)));
+    var folding = every.length > most;
+    var shown = folding && !this.seatsOpen ? this.pickSeats(every, most) : every;
+    var keys = shown.map(function (s) { return s.key; });
+    var colRoom = folding ? h - IDLE_H : h;        // the column without the line at its foot
+    // unfolded, the seats share the column in slimmer slots (a head and a run), so the line at its foot stays free
+    var slot = clamp(colRoom / Math.max(keys.length, 3), folding && this.seatsOpen ? SEAT_OPEN_H : SEAT_MIN_H, 172);
     this.slotH = slot;
+    this.placedKey = keys.join('|') + (this.seatsOpen ? '|open' : '');
+    this.placedAll = every.map(function (s) { return s.key; }).join('|');
     var self = this;
+    // the command log follows: rows of a seat the page does not list are put away with it
+    this.listedSeats = Object.create(null);
+    every.forEach(function (s) { self.listedSeats[s.key] = true; });
+    Array.prototype.forEach.call(this.logIn ? this.logIn.children : [], function (row) {
+      var k = row.getAttribute('data-seat');
+      row.style.display = k === null || self.listedSeats[k] ? '' : 'none';
+    });
+    // every seat box drawn so far: one the page no longer lists (its scope) is put away like a folded one
+    Object.keys(this.seatEls).forEach(function (k) {
+      var S = self.seatEls[k];
+      var hide = keys.indexOf(k) < 0;
+      if (S.hidden !== hide) { S.hidden = hide; S.root.style.display = hide ? 'none' : ''; }
+    });
+    var idle = this.idleEl;
+    if (!idle) {
+      idle = this.idleEl = el('button', 'seat-idle');
+      idle.type = 'button';
+      idle.addEventListener('click', function () { self.seatsOpen = !self.seatsOpen; self.place(); });
+      this.seatsEl.appendChild(idle);
+    }
+    var folded = every.filter(function (seat) { return keys.indexOf(seat.key) < 0; });
+    idle.style.display = folding ? '' : 'none';
+    if (folding) {
+      var text = this.seatsOpen ? LT('fold idle') : LT('+{n} idle', { n: folded.length });
+      if (idle.textContent !== text) idle.textContent = text;
+      idle.title = this.seatsOpen ? LT('Show the most active seats only')
+        : folded.map(function (seat) { return seat.name; }).join('\n');
+      idle.style.top = Math.round(Math.min(h - IDLE_H, keys.length * slot)) + 'px';
+    }
     keys.forEach(function (k, i) {
       var S = self.seatEls[k];
       if (!S) return;
       // the last seat may use the rest of the column (one agent with many runs)
-      var room = i === keys.length - 1 ? Math.max(slot, h - i * slot) : slot;
+      var room = i === keys.length - 1 ? Math.max(slot, colRoom - i * slot) : slot;
       S.root.style.top = Math.round(i * slot) + 'px';
       S.root.style.height = Math.round(room - 12) + 'px';
       var row = S.runs.firstChild, rowH = row ? row.offsetHeight + 2 : 21;
@@ -668,6 +721,8 @@
   Panels.prototype.logRow = function (r, fresh) {
     var n = el('div', 'lr ' + r.cls + (fresh ? ' new' : ' old'));
     n.style.setProperty('--seat', r.seat.color);
+    n.setAttribute('data-seat', r.seat.key);
+    if (this.listedSeats && !this.listedSeats[r.seat.key]) n.style.display = 'none';
     n.appendChild(el('span', 'lt', clock(r.ms)));
     n.appendChild(el('span', 'ls', r.seat.name));
     var lv = el('span', 'lv', LT.word(r.verb));
@@ -754,7 +809,12 @@
     }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    var seats = this.ctx.seats();
+    var every = this.ctx.seats();
+    // up to four seats each have a lane, as ever; beyond that as many as the panel holds legibly, eight at most
+    var gapFit = 3;
+    var fit = every.length <= 4 ? every.length
+      : clamp(Math.floor((h + gapFit) / (TRACE_LANE_MIN + gapFit)), 4, TRACE_LANES);
+    var seats = this.pickSeats(every, fit);
     var now = Math.floor(t), frac = t - now;
     var n = TRACE_S, self = this;
     // the workspace layout (live-workspace.css) and the presentation inside the workbench (live-embedded.css) name
@@ -800,7 +860,9 @@
     var series = seats.map(function (seat) {
       var v = new Array(n + 2);
       for (var i = 0; i <= n + 1; i++) { var b = self.bins[now - n + i]; v[i] = b ? (b[seat.key] || 0) : 0; }
-      var sm = v.map(function (x, i) { return (v[i - 1] || 0) * 0.25 + x * 0.5 + (v[i + 1] || 0) * 0.25; });
+      var held = new Array(n + 2), carry = 0;       // the afterglow (TRACE_HOLD)
+      for (var hi = 0; hi <= n + 1; hi++) { carry = Math.max(v[hi], carry * TRACE_HOLD); held[hi] = carry; }
+      var sm = held.map(function (x, i) { return (held[i - 1] || 0) * 0.25 + x * 0.5 + (held[i + 1] || 0) * 0.25; });
       var r = 0; for (var k2 = n - 4; k2 <= n; k2++) r += v[k2] || 0;   // the last five seconds
       return { seat: seat, v: sm, rate: r / (4 + frac) };
     });
@@ -893,6 +955,9 @@
     g.textBaseline = 'bottom';
     g.fillStyle = rgba(th.grid, 0.45);
     for (var m2 = 30; m2 < n; m2 += 30) g.fillText('-' + m2 + 's', Math.round(x0 + cw - m2 * dx) + 3, h - 4);
+    // the seats without a lane (idle longer than the ones drawn)
+    this.traceHidden = every.length - seats.length;
+    if (this.traceHidden > 0) g.fillText(LT('+{n} idle', { n: this.traceHidden }), x0 + 3, h - 4);   // (the window's oldest end)
     // ticks: a command rises through its seat's lane; a result is a diamond at the lane's top (filled: all met)
     var laneOf = Object.create(null);
     seats.forEach(function (seat, li) { laneOf[seat.key] = li; });
@@ -927,6 +992,40 @@
       this.binsPruned = t;
       Object.keys(this.bins).forEach(function (k) { if (+k < now - n - 4) delete self.bins[k]; });
     }
+  };
+
+  // How active each seat is, for the places that show only some of them (the seats column, the activity lanes):
+  // {running, featured, at} per seat key. A seat with a running attempt comes first, then the seat of the attempt on
+  // the stage, then the seats by the durable time of their newest attempt's start or end (so a page that was just
+  // opened ranks them as one that watched). Refreshed a few times a second (update).
+  Panels.prototype.rankSeats = function (fid) {
+    var live = this.ctx.live, ctx = this.ctx, rank = Object.create(null);
+    live.caseOrder.forEach(function (ck) {
+      var C = live.cases[ck];
+      if (!C || !C.seat) return;
+      var r = rank[C.seat.key] || (rank[C.seat.key] = { running: 0, featured: 0, at: -Infinity });
+      (C.attList || []).forEach(function (a) {
+        if (ctx.isRunning(a)) r.running = 1;
+        if (fid && a.id === fid) r.featured = 1;
+        [a.startedT, a.finishedT].forEach(function (v) { if (typeof v === 'number' && isFinite(v) && v > r.at) r.at = v; });
+      });
+    });
+    this.seatRank = rank;
+  };
+  // At most `limit` of the seats `every`, the most active ones (rankSeats; among equals the newer case), in the
+  // seats' own order. A seat keeps its place until another one is more active, so the choice changes only when
+  // something happens.
+  Panels.prototype.pickSeats = function (every, limit) {
+    if (every.length <= limit) return every;
+    var rank = this.seatRank || Object.create(null);
+    var ranked = every.map(function (seat, i) {
+      var r = rank[seat.key] || {};
+      return { seat: seat, i: i, running: r.running || 0, featured: r.featured || 0, at: typeof r.at === 'number' ? r.at : -Infinity };
+    });
+    ranked.sort(function (p, q) {
+      return (q.running - p.running) || (q.featured - p.featured) || (q.at > p.at ? 1 : q.at < p.at ? -1 : 0) || (q.i - p.i);
+    });
+    return ranked.slice(0, limit).sort(function (p, q) { return p.i - q.i; }).map(function (p) { return p.seat; });
   };
 
   // ---- 03 rate: events per second now, and per 10 s over five minutes (stacked by seat), with each command marked
@@ -1044,12 +1143,22 @@
     var seats = this.ctx.seats();
     seats.forEach(function (seat) { self.seatBox(seat); });
     var colH = Math.round(this.box(this.seatsEl).height);
-    if (seats.length !== this.placedN || colH !== this.placedH) {
+    if (seats.length !== this.placedN || colH !== this.placedH ||
+        seats.map(function (s) { return s.key; }).join('|') !== this.placedAll) {
       this.placedN = seats.length; this.placedH = colH;
       this.place();
     }
     this.slowFrame = t - this.lastSlow > 0.25;
-    seats.forEach(function (seat) { self.renderSeat(self.seatEls[seat.key], t, fid); });
+    if (this.slowFrame) {
+      // who is active may have changed: the seats column follows (the lanes read the ranking each time they draw)
+      this.rankSeats(fid);
+      var most = Math.min(SEATS_SHOWN, Math.max(3, Math.floor((colH - IDLE_H) / SEAT_MIN_H)));
+      if (seats.length > most && !this.seatsOpen) {
+        var key = this.pickSeats(seats, most).map(function (s) { return s.key; }).join('|');
+        if (key !== this.placedKey) this.place();
+      }
+    }
+    seats.forEach(function (seat) { var S = self.seatEls[seat.key]; if (!S.hidden) self.renderSeat(S, t, fid); });
     var f = fid ? this.ctx.live.atts[fid] || null : null;
     this.renderFeat(f, t);
     if (this.feat.paths && f) {
@@ -1109,13 +1218,19 @@
     if (!S) return null;
     var R = S.rows[s.id];
     var col = this.box(this.seatsEl);
+    if (S.hidden) return this.idleAnchor(col);
     var box = R ? this.box(R.root) : this.box(S.head);
     if (!box.height) box = this.box(S.head);
     return { x: col.right + 2, y: box.top + box.height / 2 };
   };
+  // a folded seat's place: the line that stands for the folded seats (else the column's foot)
+  Panels.prototype.idleAnchor = function (col) {
+    var box = this.idleEl ? this.box(this.idleEl) : null;
+    return { x: col.right + 2, y: box && box.height ? box.top + box.height / 2 : col.bottom - IDLE_H / 2 };
+  };
   // an attempt's own row on its seat (null when it has none)
   Panels.prototype.rowAnchor = function (s) {
-    var S = s.seat ? this.seatEls[s.seat.key] : null, R = S ? S.rows[s.id] : null;
+    var S = s.seat ? this.seatEls[s.seat.key] : null, R = S && !S.hidden ? S.rows[s.id] : null;
     if (!R) return null;
     var col = this.box(this.seatsEl), box = this.box(R.root);
     return box.height ? { x: col.right + 2, y: box.top + box.height / 2 } : null;
@@ -1123,7 +1238,9 @@
   Panels.prototype.seatAnchor = function (seat) {
     var S = this.seatEls[seat.key];
     if (!S) return null;
-    var col = this.box(this.seatsEl), box = this.box(S.head);
+    var col = this.box(this.seatsEl);
+    if (S.hidden) return this.idleAnchor(col);
+    var box = this.box(S.head);
     return { x: col.right + 2, y: box.top + box.height / 2 };
   };
   // where an attempt's result lands: the featured card's plots, else its case's row in the recent list, else the

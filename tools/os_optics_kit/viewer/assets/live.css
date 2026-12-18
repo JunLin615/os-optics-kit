@@ -561,6 +561,13 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   position: absolute; left: 0; right: 0; padding: 0 14px 0 0;
 }
 .seat > :not(.port) { opacity: calc(1 - var(--k) * 1.15); }
+/* the seats folded away (live-panels.js place): one line at the column's foot, a click unfolds them */
+.seat-idle {
+  position: absolute; left: 0; height: 18px; padding: 0 8px 0 13px; margin: 0; border: 0; border-left: 2px solid var(--line);
+  background: none; color: inherit; font: 600 10px/18px var(--mono); letter-spacing: 0.04em; text-transform: uppercase;
+  opacity: calc(0.62 - var(--k) * 0.7); pointer-events: auto; cursor: pointer; white-space: nowrap; z-index: 3;
+}
+.seat-idle:hover, .seat-idle:focus-visible { opacity: 1; outline: none; text-decoration: underline; }
 .seat-head { display: flex; align-items: center; gap: 9px; height: 22px; border-bottom: 1px solid var(--line); position: relative; }
 .seat-head::after {
   content: ""; position: absolute; left: 0; bottom: -1px; width: 38px; height: 1px; background: var(--seat);
@@ -960,6 +967,22 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
    small menu with both (live-settings.js): the same stored choices, set in place */
 @media (max-width: 900px) { .langbtn, .themesel { display: none; } }
 .themesel[hidden] { display: none; }
+/* the scope control (live.js renderScopeSel): what the page lists, one of the Viewer's scopes; shown in a host too */
+.scopesel {
+  -webkit-appearance: none; appearance: none; margin: 0; padding-right: 20px; max-width: 12em; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 10px top 50%, right 6px top 50%; background-size: 4px 4px; background-repeat: no-repeat;
+}
+.scopesel:hover { color: var(--ink-hi); }
+.scopesel option { text-transform: none; letter-spacing: 0; font-family: var(--sans); color: var(--ink); background: var(--card-bg, #0a111a); }
+.scopesel[hidden] { display: none; }
+/* a case the scope does not list keeps its place in the strip's order, unseen */
+.tabw.away { display: none; }
+/* the design tree's empty state: why, and the way to the other designs */
+.vt-empty .dt-why { display: block; margin-top: 4px; line-height: 1.45; white-space: normal; }
+.dt-all { margin-top: 8px; font: 600 10px/1 var(--mono); letter-spacing: 0.06em; color: var(--on-acc); background: var(--acc); border: 0; border-radius: 3px; padding: 5px 8px; cursor: pointer; }
+.dt-all:focus-visible { outline: 1px solid var(--acc); outline-offset: 2px; }
+.dt-all[hidden] { display: none; }
 .prefsbtn { display: none; align-items: center; justify-content: center; padding: 4px 7px; letter-spacing: 0; }
 .prefsbtn svg { display: block; width: 12px; height: 12px; }
 .prefsbtn:hover, .prefsbtn[aria-expanded="true"] { color: var(--ink-hi); border-color: var(--tl-hi); }

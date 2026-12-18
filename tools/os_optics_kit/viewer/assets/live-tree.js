@@ -252,7 +252,21 @@
 
   // ------------------------------------------------------------------------------------------------ view
   var btn = $('treebtn'), root = $('dtree');
-  var head, titleEl, metaEl, list, detailEl, emptyEl;
+  var head, titleEl, metaEl, list, detailEl, emptyEl, emptyText, emptyWhy, widenBtn;
+  // why a scope's tree is empty: nodes are the milestones the assistant commits, not its runs
+  var EMPTY_WHY = {
+    design: 'This design has no saved milestone yet. A node appears when the assistant commits one (a baseline, an accepted change, the delivered design); runs and analyses show under the tabs without one.',
+    conversation: 'This conversation has committed no milestone yet. A node appears when the assistant commits one (a baseline, an accepted change, the delivered design); runs and analyses show under the tabs without one.',
+    workspace: 'No design of this workspace has a saved milestone yet.'
+  };
+  function renderEmpty() {
+    if (!emptyEl) return;
+    emptyText.textContent = LT('No nodes yet');
+    var mode = T.scope ? T.scope.mode : null;
+    emptyWhy.textContent = mode && EMPTY_WHY[mode] ? LT(EMPTY_WHY[mode]) : '';
+    widenBtn.textContent = LT('Show the whole workspace');
+    widenBtn.hidden = !(api.widen && mode && mode !== 'workspace');
+  }
   if (root) {
     root.innerHTML = '';
     root.tabIndex = -1;
@@ -266,8 +280,17 @@
     list = el('ul', 'vt-tree dt-tree');
     list.setAttribute('role', 'tree');
     list.setAttribute('aria-label', LT('Design-tree nodes'));
-    emptyEl = el('p', 'vt-empty', LT('No nodes yet'));
+    emptyEl = el('p', 'vt-empty');
     emptyEl.hidden = true;
+    emptyText = el('span', null, LT('No nodes yet'));
+    emptyWhy = el('span', 'dt-why');
+    widenBtn = el('button', 'dt-all');
+    widenBtn.type = 'button';
+    // the whole workspace, with the tree open on it (a change of scope closes the popover)
+    widenBtn.addEventListener('click', function () { if (api.widen) { api.widen(); if (!T.opened) open(); } });
+    emptyEl.appendChild(emptyText);
+    emptyEl.appendChild(emptyWhy);
+    emptyEl.appendChild(widenBtn);
     detailEl = el('div', 'dt-detail');
     detailEl.setAttribute('role', 'status');
     detailEl.hidden = true;
@@ -336,6 +359,7 @@
         ? document.activeElement.getAttribute('data-node') : null;
       list.innerHTML = '';
       emptyEl.hidden = count > 0;
+      renderEmpty();
       rows.forEach(function (r) {
         if (r.group) {
           var h = el('li', 'vt-row dt-group');
@@ -506,7 +530,7 @@
     root.setAttribute('aria-label', LT('Design tree'));
     titleEl.textContent = LT('Design tree');
     list.setAttribute('aria-label', LT('Design-tree nodes'));
-    emptyEl.textContent = LT('No nodes yet');
+    renderEmpty();
     T.key = '';
     render();
     renderDetail();
@@ -537,6 +561,7 @@
   }
   var api = window.OSOpticsTree = {
     onEnabled: null,
+    widen: null,   // live.js: shows the whole workspace (the empty state offers it), null where it cannot
     enabled: function () { return T.enabled === true; },
     message: message,
     connected: function () { resync(); },

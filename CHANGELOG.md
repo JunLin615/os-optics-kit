@@ -66,6 +66,42 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- `python -m os_optics_kit.live.auto ARGS`: the Engine's command line for a product's `os-optics` command, with a
+  live feed for its ordinary runs. While `OS_OPTICS_KIT_LIVE_AUTO` is set, `project run PROJECT --out-dir DIR` goes
+  through the same capture as `os-optics-kit live run`: the run is an attempt from its first second and its progress
+  records reach the Live page while it runs (Activity, Rate, the stage), where a host's publication of the finished
+  run (`live.adopt`) showed only its result. The caller reads what `os-optics project run` prints: the Engine's
+  stdout, its stderr without the progress records, its exit code. Every other command, a `project run` with
+  `--progress`, `-o` or an option the module does not know, and a run the feed refuses before it starts are the
+  Engine's own, unchanged. A later adoption of such a run finds it published (ALREADY).
+- `capture.run_stream(..., notices=STREAM)` sends the wrapper's own lines (`{"live": ...}`, `{"warning": ...}`) to
+  another stream than the Engine's stderr.
+- Under the same request, `field-points`, `optimize`, `tolerance`, `sensitivity` and `sweep` show on the Live page
+  while they run (`live.activity`): the command is an attempt of its Project's version that names the command
+  (`activity`), carries the Engine's progress records of the evaluations made in the command's process (at most
+  eight a second) and ends without a run. The page lists it as an analysis ("analysis done"), and the case keeps its
+  verified result and its current version. Evaluations in worker processes (`--workers` above 1) are not reported.
+- The Live page folds its idle seats away. Every design case has a seat, and a workspace soon holds a dozen: the
+  seats column ran past its foot, and the Activity panel left each trace two pixels of height. Both now show the
+  most active seats: a seat with a running attempt first, then the seat of the attempt on the stage, then the seats
+  by their newest attempt's start or end. The seats column draws eight (fewer where it is too short for their
+  slots) and stands for the rest with one line at its foot, "+N idle", which names them in its title and unfolds
+  them on a click. The Activity panel draws up to eight lanes, as many as it holds legibly, and notes the rest; a
+  burst of records leaves a short afterglow, so a run of one second can be seen. The ticks along a lane's base and
+  the rate at its name stay the counted records. Up to four seats, nothing changes.
+- The Live page lists the scope's own cases, and the viewer may choose the scope. In a design's or a conversation's
+  scope the cases of the workspace's other designs kept their tabs, seats, lanes and command rows, tagged "From
+  another design": a workspace with four designs showed fourteen of them to a conversation that owned one. They are
+  now put away (a case the host or the viewer holds as a reference stays listed while it is held), and a control in
+  the page's top bar, shown once a host named a conversation or a design, chooses what the page lists by the
+  Viewer's existing scopes: "Current design" (the default with a design), "This conversation" or "Whole workspace"
+  (every design, read-only, as the host's "Browse all designs"); its title counts the cases put away. The viewer's
+  choice lasts until the host names another conversation, design or scope than it did before. `window.__live`
+  gains `chooseScope(mode)` and `listing()`; `scope()` and the selection echoed to the host are unchanged.
+- The design tree says why it is empty. A design whose assistant ran and analysed but committed no node showed
+  "No nodes yet" and nothing else, which read as a broken panel. The empty tree now says that a node is a committed
+  milestone (a baseline, an accepted change, the delivered design) and that runs show under the tabs without one,
+  and offers "Show the whole workspace", which opens the tree on every design of the workspace.
 - The team record shows who did what. Every `team` journal event records its writer as `actor` when the agent host
   attests it in the command's environment (`DSH_SESSION_ID`, optional `DSH_OSO_ROOT_SESSION_ID`,
   `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME`, `DSH_OSO_CONTEXT`; OS Optics Agent sets

@@ -17,7 +17,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from tests.workflow_fixtures import TempDir, invoke
+from tests.workflow_fixtures import TempDir, invoke, requires_engine
 
 from os_optics_kit import cli, design_scope as ds, import_prescription as tool
 from os_optics_kit.viewer import endpoint
@@ -105,6 +105,7 @@ class ImportDefaultTests(BoundCase):
         self.assertTrue((self.folder / "singlet.project.json").is_file())
         self.assertEqual(sorted(p.name for p in inputs.iterdir()), ["singlet.seq"], "the input folder is untouched")
 
+    @requires_engine  # a folder of sources is read through the Engine's importers (ENGINE_NOT_INSTALLED without it)
     def test_a_source_directory_outside_the_folder(self):
         sources = self.ws / "inputs" / "lenses"
         sources.mkdir(parents=True)
