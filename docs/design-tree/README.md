@@ -1,8 +1,13 @@
 # Design tree: schemas and shared fixture
 
-The published contract of the workspace design tree that `os-optics-kit node` writes under `.os-optics/`, for
-programs that read a tree without importing the kit (viewers, chat front ends, other languages). The user guide is
+The published contract of the design tree that `os-optics-kit node` writes, for programs that read a tree without
+importing the kit (viewers, chat front ends, other languages). The user guide is
 [docs/en/design-tree.md](../en/design-tree.md) ([简体中文](../zh-CN/design-tree.md)).
+
+A tree belongs to a requirement: its root is `<workspace>/.os-optics/designs/<id>/`, beside the requirement's
+registration `design.json`. The workspace-wide tree of earlier kits has the same layout with `<workspace>/.os-optics/`
+itself as its root; the kit keeps reading and writing it where it holds nodes (`node ... --requirement none` names
+it), and the fixture here is one. Everything below is relative to a tree root.
 
 | Path | Content |
 | --- | --- |
@@ -10,7 +15,7 @@ programs that read a tree without importing the kit (viewers, chat front ends, o
 | `schemas/node.schema.json` | a node document (`os-optics-kit.tree.node`, version 1) |
 | `schemas/event.schema.json` | one line of `events.jsonl` (`os-optics-kit.tree.event`, version 1) |
 | `schemas/artifact.schema.json` | one artifact reference of a node, and where its bytes are stored |
-| `fixture/.os-optics/` | a tree generated with the kit CLI: three branches, 20 nodes |
+| `fixture/.os-optics/` | a workspace-wide tree generated with the kit CLI (kit 0.7.0): three branches, 20 nodes |
 | `fixture-index.json` | the fixture's node labels, node IDs, branches, counts and the Engine and catalog it used |
 
 The schema files are exactly what `os-optics-kit node schema tree|node|event|artifact` prints (JSON Schema draft
@@ -22,8 +27,9 @@ Everything a reader needs is in files; open them read-only and never write into 
 lock through the kit's CLI or Python API).
 
 1. `VERSION`: JSON with `schema == "os-optics-kit.tree"` and `schema_version == 1`. Stop on anything else.
-2. `refs/heads/<branch>`: a node ID (64 lowercase hex digits) and a newline. `refs/HEAD`: `ref: refs/heads/<branch>`
-   and a newline (symbolic; the branch may not exist yet), or a node ID and a newline (detached).
+2. `refs/heads/<branch>`: a node ID (64 lowercase hex digits) and a newline. A branch is a solution's newest node.
+   `refs/HEAD`: `ref: refs/heads/<branch>` and a newline (symbolic), or a node ID and a newline (detached). A tree
+   has no `refs/HEAD` until its first node; in a tree of an earlier kit it may name a branch that does not exist yet.
 3. `nodes/<node_id>.json`: the node (`schema`, `schema_version`, `node_id`, `identity`, `recorded`). `node_id` equals
    the file stem; it is the SHA-256 of `identity` as Python's `json.dumps(identity, sort_keys=True,
    separators=(",", ":"), ensure_ascii=True)` writes it. A reader whose JSON writer formats numbers differently
@@ -39,7 +45,21 @@ lock through the kit's CLI or Python API).
 6. Events: read the rotated segments `events/*.jsonl` in name order, then `events.jsonl`. Each complete line (ending
    in a newline) is one event; hold an unfinished last line (no newline yet) until it is complete; order by `seq`
    (gap-free from 1); skip a `type` you do not know. Known types: `commit`, `ref`, `head`, `gc`.
-7. Ignore `lock` and `tmp/`.
+7. `provenance.jsonl` (optional): one line per commit, `{"v": 1, "node", "branch", "actor", "run", "at"}`, and
+   `"auto": true` with `"kind": "run" | "study"` on a commit the kit made by itself for a finished run or study.
+   Skip a line you cannot use and an unfinished last line.
+8. `solutions/<name>.json` (optional): one immutable record per solution, `{"schema":
+   "os-optics-kit.tree.solution", "v": 1, "name", "title", "from": {"node"} | null, "created_by", "created_at",
+   "origin": "start" | "commit"}`; `from` null: it starts from the requirement. A tree without records (the fixture)
+   has the solutions its branches and `commit` events name: a node belongs to the branch of its first `commit`
+   event (else of its first provenance line), and a solution starts from the first parent of its first node when
+   that parent belongs to another solution.
+9. `marks.jsonl` (optional), folded in file order, the newest line winning: `{"v": 1, "kind": "solution.status",
+   "solution", "status": "active" | "abandoned" | "chosen", "reason", "actor", "at"}` (none: `active`; one solution
+   is `chosen`), `{"kind": "solution.title", "solution", "title", ...}` and `{"kind": "node.mark", "node", "mark":
+   "milestone" | "delivery", "on": true | false, "message", ...}`. A node without a `milestone` line is a milestone
+   unless every provenance line of it is automatic. Skip a line you cannot use.
+10. Ignore `lock` and `tmp/`.
 
 A minimal reader with the standard library:
 
@@ -80,7 +100,9 @@ Every node except `m07` has metrics: from an Engine run, with the run's evidence
 metrics file (archived as its evidence). All nodes share one Engine build and one catalog identity, so every pair of
 nodes with metrics compares (`node diff A B --metrics-only` gives deltas). The events are `commit` events, one `ref` event (the creation of `cand-b`) and two `head` events
 (`node checkout cand-b`, then `node checkout main`; `HEAD` ends on `main`). Timestamps are synthetic: one minute
-apart from 2026-01-01T00:00:00Z; `recorded.host` and `pid` are null.
+apart from 2026-01-01T00:00:00Z; `recorded.host` and `pid` are null. The committed fixture is a tree as kit 0.7.0
+left it: it has no `provenance.jsonl`, `solutions/` or `marks.jsonl`, so it also shows how such a tree reads
+(`node solution list` and `node status` derive its three solutions; every node is a milestone).
 
 To run kit commands on the fixture, copy it first: commands that write (`checkout` moves `HEAD`, `commit`, `ref`,
 `gc`) change the tree. Git keeps no empty directory, so a fresh copy has no `tmp/`; the kit creates it when needed.
@@ -102,7 +124,8 @@ python scripts/design_tree_fixture.py --check
 directory and compares the bytes with the committed files (exit 1, listing every difference; exit 0 when
 identical); `--out DIR` writes them elsewhere. The script builds the source Projects and their runs in a temporary
 directory, writes the tree only through `os-optics-kit node commit`, `node ref` and `node checkout` in child
-processes, and deletes the inputs and runs before it verifies every node with `node show`. It sets
+processes (with `--requirement none`: the workspace-wide tree), and deletes the inputs and runs before it verifies
+every node with `node show`. A tree generated now also holds `provenance.jsonl` and `solutions/`. It sets
 `SOURCE_DATE_EPOCH` for each child, an empty catalog store and an unreachable catalog URL (no network).
 
 The bytes are deterministic for a given Engine build, catalog identity and kit version:
