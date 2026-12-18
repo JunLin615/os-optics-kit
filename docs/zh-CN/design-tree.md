@@ -239,7 +239,8 @@ os-optics-kit node unmark 3f9a2c milestone
 "created"}}`。`os-optics-kit live run` 把它打印在 stdout 上，位于 `{"live": ...}` 一行之后；把运行送到实时页面的
 产品，其 `os-optics` 命令把它打印在 stderr 上，stdout 保持不变。如果该方案最新的节点已经记录了同样的内容，运行
 返回的就是那个节点（`created` 为 false）。失败、取消和已过期的运行不会被提交。提交失败不会让运行失败，只留下一条
-`{"warning": ...}` 记录。
+`{"warning": ...}` 记录。在这类产品之外直接用引擎自己的 `os-optics` 命令启动的运行并不知道设计树：用
+`node commit P.json --run RUN_DIR` 把它记下来。
 
 一项研究（`sweep`、`sensitivity`、`tolerance`、`zoom`、`optimize`）完成时记为一个节点：研究的 Project，加上归档
 的研究结果摘要（角色 `study.result`），来源记录为 `"kind": "study"`。样本从不成为节点，它们的记录就是研究的文件夹。

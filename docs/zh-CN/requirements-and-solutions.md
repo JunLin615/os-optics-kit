@@ -101,6 +101,8 @@ os-optics-kit requirement set --statement "780 nm, 3 mm input, 2x, under 60 mm l
 - `new` 新建一个需求并设为当前需求；`use` 切换到另一个；`set` 修改当前需求的名称或说明。
 - 不必先新建需求。在还没有任何记录的工作目录里，第一次 `os-optics-kit node commit` 会自己建一个需求，用
   Project 的名字给它命名，建立第一个方案 `s1`，并在输出里说明。
+- 经过套件的运行才会自动记录：在 OS Optics 应用里，以及用 `os-optics-kit live run` 启动的运行。在自己的命令行里
+  直接执行 `os-optics project run`，它并不知道设计树；用 `os-optics-kit node commit P.json --run RUN` 把结果记下来。
 - `os-optics-kit node status` 用一份文档给出当前需求的状态：需求说明，每个方案的状态、最新节点、里程碑和指标，
   以及还没跑完的运行。
 

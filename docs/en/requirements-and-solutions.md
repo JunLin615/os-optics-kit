@@ -120,6 +120,9 @@ os-optics-kit requirement set --statement "780 nm, 3 mm input, 2x, under 60 mm l
 - You do not have to start a requirement first. In a workspace with no record yet, the first
   `os-optics-kit node commit` starts one, names it after the Project, starts its first solution `s1` and says so in
   its output.
+- Runs are recorded by themselves when they go through the Kit: in the OS Optics app, and with
+  `os-optics-kit live run`. A plain `os-optics project run` in your own shell knows nothing of the tree; record its
+  result with `os-optics-kit node commit P.json --run RUN`.
 - `os-optics-kit node status` prints the state of the current requirement in one document: the statement, each
   solution with its status, newest node, milestones and metrics, and the runs in progress.
 

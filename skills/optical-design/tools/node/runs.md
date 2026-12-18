@@ -18,8 +18,9 @@ matters.
 ## When there is no node
 
 - The run failed, was cancelled, or its result is stale: fix and run again.
-- The workspace has no requirement yet (no `{"node":...}` line): `node commit P.json --run RUN -m MSG` records
-  the run and starts the requirement.
+- No `{"node":...}` line at all: the workspace has no requirement yet, or this `os-optics` is the plain Engine
+  without the kit's feed. `node commit P.json --run RUN -m MSG` records the run, and starts the requirement when
+  there is none.
 - A `{"warning":...}` line in place of the node line: recording failed, the run did not. Commit it yourself.
 
 ## What to do with the node

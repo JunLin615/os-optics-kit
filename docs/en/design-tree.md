@@ -264,7 +264,8 @@ node, the run's evidence is archived, and no milestone mark is set. The provenan
 line, and the `os-optics` command of a product that feeds its runs to the Live page prints it on stderr and
 leaves stdout untouched. A run of content that the solution's newest node already records returns that node
 (`created` false). Failed, cancelled and stale runs are not committed. A commit that fails never fails the run: it
-leaves one `{"warning": ...}` record.
+leaves one `{"warning": ...}` record. A run started with the Engine's own `os-optics` command outside such a
+product knows nothing of the tree: record it with `node commit P.json --run RUN_DIR`.
 
 A study (`sweep`, `sensitivity`, `tolerance`, `zoom`, `optimize`) is one node when it finishes: the study's
 Project with the study's result summary archived (role `study.result`), `"kind": "study"`. Its samples are never
