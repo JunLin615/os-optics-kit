@@ -91,6 +91,19 @@ that are not in a release yet come first, under "Unreleased".
 - The Live page's `ready` names the example `os-optics.example.show` without a `case` opens:
   `example: {name, title, title_zh}` (the `default` of `/api/examples`), so the workbench describes that example.
 
+### Fixed
+
+- `--workers N` (N > 1) in `optimize`, `tolerance` and the study tools works in a sandboxed agent shell on Windows.
+  A process with a restricted token may create a named pipe but not open it, so `multiprocessing.Pipe()` failed and
+  every run with worker processes ended in `PermissionError: [WinError 5] Access is denied` before its first
+  sample; agents fell back to `--workers 1`. The process scheduler now gives such workers a loopback address and a
+  one-time token instead: each worker connects back to `127.0.0.1` and the same messages travel over that
+  connection. Everywhere else the pipe is used as before.
+- `render` (and the presentation views drawn through it) keeps the document's own look with an Engine whose
+  interactive page follows a light or dark theme: an Optical Simulation View's figure has its dark gradient backdrop
+  and the document's beam colours again, instead of the light stage of the capturing browser's theme (a flat
+  `#f6f8fa` in headless Chrome), as the Engine's own Save PNG does.
+
 ## 0.8.0
 
 Kit requires `os-optics>=0.17,<0.18`, verified with os-optics 0.17.0 and catalog release 2026-10-28.1. A Kit release

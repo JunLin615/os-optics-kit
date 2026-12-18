@@ -23,6 +23,12 @@ a worker prints goes to stderr. A worker that dies fails only the job it was run
 checkpoint; a worker that does not return in that time is terminated.
 
 A script that uses ``ProcessScheduler`` must guard its entry point with ``if __name__ == "__main__":``.
+
+The channel to a worker is a ``multiprocessing`` pipe. On Windows that is a named pipe, and a process with a
+restricted token (an agent host's sandboxed shell) may create one but not open it: ``Pipe()`` then fails with
+``PermissionError`` (WinError 5), and so does every other ``multiprocessing`` channel built on it (queues, pools, the
+handle sharer). Such a pool gives each worker a loopback address and a one-time token instead: the worker connects
+back to ``127.0.0.1``, proves it holds the token, and the same messages travel over that connection.
 """
 
 from __future__ import annotations
@@ -30,7 +36,9 @@ from __future__ import annotations
 import importlib
 import multiprocessing
 import multiprocessing.connection
+import hmac
 import os
+import socket
 import sys
 import threading
 import time
@@ -45,6 +53,10 @@ DEFAULT_GRACE_S = 10.0
 START_METHOD = "spawn"
 #: Connections per ``multiprocessing.connection.wait`` call (Windows waits on at most 63 handles before Python 3.13).
 WAIT_SLICE = 60
+#: Seconds a worker has to connect back over the loopback channel (it does so before it imports anything).
+CONNECT_TIMEOUT_S = 60.0
+#: Bytes of the one-time token a worker presents on the loopback channel.
+TOKEN_BYTES = 32
 
 
 def _has_message(worker):
@@ -114,14 +126,98 @@ def worker_environment(blas_threads):
     return env
 
 
+def _loopback_listener():
+    """A listening socket on an unused loopback port and the token its one caller must present."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+    except OSError:
+        listener.close()
+        raise
+    return listener, os.urandom(TOKEN_BYTES)
+
+
+def _accept_worker(listener, token, process, timeout_s=None):
+    """The calling process's end of a loopback channel: the connection of the caller that presents ``token``.
+    None when ``process`` ended, or nobody presented the token within ``timeout_s`` (CONNECT_TIMEOUT_S)."""
+    deadline = time.monotonic() + (CONNECT_TIMEOUT_S if timeout_s is None else timeout_s)
+    listener.settimeout(0.1)
+    while time.monotonic() < deadline:
+        try:
+            peer, _address = listener.accept()
+        except TimeoutError:
+            if not process.is_alive():
+                return None
+            continue
+        except OSError:
+            return None
+        try:
+            peer.settimeout(max(0.1, min(5.0, deadline - time.monotonic())))
+            presented = b""
+            while len(presented) < TOKEN_BYTES:
+                chunk = peer.recv(TOKEN_BYTES - len(presented))
+                if not chunk:
+                    break
+                presented += chunk
+            if not hmac.compare_digest(presented, token):  # another local process: keep waiting for the worker
+                peer.close()
+                continue
+            peer.settimeout(None)
+        except OSError:
+            peer.close()
+            continue
+        return multiprocessing.connection.Connection(peer.detach())
+    return None
+
+
+def _connect_back(endpoint):
+    """A worker's end of its channel: the pipe it was handed, or its connection to the loopback ``(address, token)``
+    it was given instead."""
+    if not isinstance(endpoint, tuple):
+        return endpoint
+    address, token = endpoint
+    peer = socket.create_connection(address, timeout=CONNECT_TIMEOUT_S)
+    try:
+        peer.sendall(token)
+        peer.settimeout(None)
+    except OSError:
+        peer.close()
+        raise
+    return multiprocessing.connection.Connection(peer.detach())
+
+
+class _NoConnection:
+    """What the pool holds for a worker that never connected back: a job can be handed to it, and reading its answer
+    finds the end, so the worker is reported like any worker that ended before it was ready (WORKER_LOST)."""
+
+    def send(self, message):
+        pass
+
+    def poll(self, timeout=0.0):
+        return True
+
+    def recv(self):
+        raise EOFError
+
+    def close(self):
+        pass
+
+
 def _worker_main(conn, environment, cancel_event, warm):
-    """Entry point of a worker process: warm up, then run jobs sent over ``conn`` until it closes."""
+    """Entry point of a worker process: warm up, then run jobs sent over ``conn`` until it closes. ``conn`` is the
+    worker's end of a pipe, or the loopback ``(address, token)`` to connect back to (module docstring)."""
     import signal
 
     try:
         signal.signal(signal.SIGINT, signal.SIG_IGN)  # the parent decides how an interrupted study stops
     except (ValueError, OSError):
         pass
+    try:
+        conn = _connect_back(conn)
+    except OSError as exc:  # the calling process is gone, or its loopback port cannot be reached
+        print(f"os-optics-kit: this study worker could not reach the calling process: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
     sys.stdout = sys.stderr  # stdout carries only the calling tool's JSON document
     os.environ.update(environment)
     evaluators.set_cancel_event(cancel_event)
@@ -184,25 +280,47 @@ class ProcessScheduler:
         self._event = self._context.Event()
         self._pool = []
         self._spawned = 0
+        #: "pipe", or "loopback" once this process turned out not to be allowed its own pipes (module docstring)
+        self.channel = "pipe"
 
     # ---------------------------------------------------------------------------------------- pool
+    def _channel(self):
+        """A new worker's channel: (the calling process's end or None, what the worker is given, the loopback
+        listener or None)."""
+        if self.channel == "pipe":
+            try:
+                parent_conn, child_conn = self._context.Pipe()
+            except PermissionError:  # Windows with a restricted token: its own named pipe is refused
+                self.channel = "loopback"
+            else:
+                return parent_conn, child_conn, None
+        listener, token = _loopback_listener()
+        return None, (listener.getsockname(), token), listener
+
     def _spawn(self):
-        parent_conn, child_conn = self._context.Pipe()
+        parent_conn, endpoint, listener = self._channel()
         environment = worker_environment(self.blas_threads)
         self._spawned += 1
         process = self._context.Process(target=_worker_main, name=f"os-optics-kit-study-{self._spawned}",
-                                        args=(child_conn, environment, self._event, self.warm), daemon=True)
+                                        args=(endpoint, environment, self._event, self.warm), daemon=True)
         saved = {name: os.environ.get(name) for name in environment}
         os.environ.update(environment)  # inherited by the child from its first instruction
         try:
-            process.start()
+            try:
+                process.start()
+            finally:
+                for name, value in saved.items():
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
+            if listener is None:
+                endpoint.close()
+            else:
+                parent_conn = _accept_worker(listener, endpoint[1], process) or _NoConnection()
         finally:
-            for name, value in saved.items():
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
-        child_conn.close()
+            if listener is not None:
+                listener.close()
         worker = _Worker(self._spawned, process, parent_conn)
         self._pool.append(worker)
         return worker
@@ -274,14 +392,14 @@ class ProcessScheduler:
 
     def _collect(self, busy, on_result):
         """Take the answers of busy workers (waiting up to 0.25 s for one) and report workers that died."""
-        conns = {w.conn: w for w in busy}
+        conns = {w.conn: w for w in busy if not isinstance(w.conn, _NoConnection)}
         ready = []
         handles = list(conns)
         for start in range(0, len(handles), WAIT_SLICE):  # Windows waits on at most 63 handles per call
             ready += multiprocessing.connection.wait(handles[start:start + WAIT_SLICE],
                                                      timeout=0.25 if start == 0 else 0)
         seen = [conns[conn] for conn in ready]
-        seen += [w for w in busy if w not in seen and not w.process.is_alive()]
+        seen += [w for w in busy if w not in seen and (w.conn not in conns or not w.process.is_alive())]
         for worker in seen:
             while worker.job is not None:
                 try:
