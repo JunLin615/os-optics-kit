@@ -174,7 +174,8 @@
                               //  the page's scope (live.js): mine(a), mineCase(case), counts(case, a), origin(a),
                               //  caseOrigin(case) -> the label of another conversation's attempt or case, or '';
                               //  optional, the page's groups: seatCases(seat) -> the cases a seat stands for
-                              //  (default: the case of the seat's key), rowTag(a) -> an attempt's name on its seat}
+                              //  (default: the case of the seat's key), rowTag(a) -> an attempt's name on its seat;
+                              //  optional, the conversation as a label: seatNote(seat), attemptNote(a) -> text or ''}
     this.U = ctx.U;
     this.seatsEl = document.getElementById('seats');
     this.resultsEl = document.getElementById('results');
@@ -410,7 +411,10 @@
     // another conversation's case (scoped): its seat says so
     var cases = this.seatCases(S.seat), C = cases.length ? cases[cases.length - 1] : null;
     var org = C ? this.caseOrigin(C) : '';
-    if (S.org.textContent !== org) { S.org.textContent = org; S.root.classList.toggle('foreign', !!org); }
+    // (a seat of the scope whose runs are all another conversation's says that, without the look of a reference)
+    var orgText = org || (this.ctx.seatNote ? this.ctx.seatNote(S.seat) : '');
+    if (S.org.textContent !== orgText) { S.org.textContent = orgText; S.org.classList.toggle('note', !org && !!orgText); }
+    if (S.foreign !== !!org) { S.foreign = !!org; S.root.classList.toggle('foreign', !!org); }
     // the agents at work on the seat's cases (else their latest), newest first; all of them in the tooltip
     var agents = [], every = [];
     runs.forEach(function (a) { if (a.agent !== null && self.ctx.isRunning(a) && agents.indexOf(String(a.agent)) < 0) agents.push(String(a.agent)); });
@@ -439,8 +443,8 @@
       var word = resultWord(a, self.ctx.isCurrent), stale = !!word && word !== 'pending';
       var st = stat === 'running' ? '' : stat === 'finished' ? (sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : '') :
         stat === 'failed' ? '✕' : stat === 'cancelled' ? '–' : stat === 'lost' ? LT.word('lost') : stat === 'superseded' ? LT.word('sup') : '';
-      var tag = self.rowTag(a);
-      var key = tag + '|' + a.label + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness + '|' + word;
+      var tag = self.rowTag(a), note = self.ctx.attemptNote ? self.ctx.attemptNote(a) : '';
+      var key = tag + '|' + a.label + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness + '|' + word + '|' + note;
       if (key !== R.key) {
         R.key = key;
         R.p.textContent = tag;
@@ -450,7 +454,8 @@
         R.root.className = 'run ' + stat + (sc && !sc.all ? ' unmet' : '') + (a.liveness === 'late' ? ' late' : '') +
           (stale ? ' stale' : '');
         R.root.title = tag + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + LT.word(stat) +
-          (a.liveness && stat === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (stale ? ' · ' + LT.word(word) + ': ' + LT(resultWhy(word)) : '');
+          (a.liveness && stat === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (stale ? ' · ' + LT.word(word) + ': ' + LT(resultWhy(word)) : '') +
+          (note ? ' · ' + note : '');
       }
       R.root.classList.toggle('air', a.id === featuredId);
       // the pip flashes with every record of this attempt
@@ -1498,7 +1503,8 @@
           (resultWord(a, ctx.isCurrent) ? ' (' + LT('result') + ' ' + LT.word(resultWord(a, ctx.isCurrent)) +
             (resultWhy(resultWord(a, ctx.isCurrent)) ? ': ' + LT(resultWhy(resultWord(a, ctx.isCurrent))) : '') + ')' : '') +
           (a.liveness && a.status === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (a.agent !== null ? ' · ' + a.agent : '') +
-          (a.label ? ' · ' + a.label : '') + (a.startedAt ? ' · ' + a.startedAt : '') };
+          (a.label ? ' · ' + a.label : '') + (a.startedAt ? ' · ' + a.startedAt : '') +
+          (ctx.attemptNote && ctx.attemptNote(a) ? ' · ' + ctx.attemptNote(a) : '') };
     };
     var rows = this.order(C).map(function (o) {
       var v = C.versions[o.id], list = byV[o.id] || [];

@@ -283,6 +283,22 @@ def test_this_conversation_only_is_a_filter_beside_two_scopes_and_is_announced_f
                                         "choices": ["design", "workspace"], "away": ["gamma", "legacy"],
                                         "only": False, "browsing": None, "overview": False}, s
                 assert s["events"] == [{"on": False, "conversation": "conversation-a", "lineage": []}], s
+                # the conversation as a label: said on the tab and the seat of another conversation's runs, and in
+                # every run's title
+                page.wait_for_function("() => Array.from(document.querySelectorAll('#seats .seat')).filter(s => "
+                                       "s.style.display !== 'none' && s.querySelector('.run')).length === 2", timeout=10000)
+                labels = page.evaluate("""() => ({
+                  tabs: Array.from(document.querySelectorAll('#tabs-track .tabw:not(.away) .tab')).map(t =>
+                    [t.querySelector('.label').textContent, t.getAttribute('data-conversation'),
+                     t.querySelector('.conv').textContent, t.title.includes('this conversation')]),
+                  seats: Array.from(document.querySelectorAll('#seats .seat')).filter(s => s.style.display !== 'none')
+                    .map(s => [s.querySelector('.seat-org').textContent, s.classList.contains('foreign'),
+                               s.querySelector('.run').title])})""")
+                assert labels["tabs"] == [["Alpha", "own", "", True],
+                                          ["Beta", "other", "another conversation", False]], labels
+                assert [x[:2] for x in labels["seats"]] == [["", False], ["another conversation", False]], labels
+                assert labels["seats"][0][2].endswith(" · this conversation"), labels
+                assert " · another conversation " in labels["seats"][1][2], labels
 
                 # the viewer turns the filter on: this conversation's cases of the requirement, and it is announced
                 page.click("#convonly")

@@ -616,6 +616,31 @@
   var DESIGN_ORIGIN_TEXT = { earlier: 'another requirement', later: 'another requirement', other: 'From another requirement',
                              unlinked: 'Not linked to a requirement' };
   function originText(o) { return o ? LT((byDesign() ? DESIGN_ORIGIN_TEXT : ORIGIN_TEXT)[o]) : ''; }
+  // The conversation as a label (it decides nothing): whose a run is, in a requirement's scope where a conversation
+  // is known: 'own', 'other', 'none' (it recorded no conversation); '' elsewhere
+  function conversationOf(a) {
+    if (!byDesign() || scope.session === null || !a) return '';
+    if (typeof a.session !== 'string' || !a.session) return 'none';
+    return ownSession(a.session) ? 'own' : 'other';
+  }
+  function conversationText(a) {
+    var c = conversationOf(a);
+    return c === 'own' ? LT('this conversation') : c === 'other' ? LT('another conversation') + ' ' + a.session.slice(0, 12)
+      : c === 'none' ? LT('No recorded conversation') : '';
+  }
+  // of cases: 'own' when this conversation ran any of their attempts of the scope, else 'other', else 'none'
+  function conversationOfCases(cases) {
+    var seen = '';
+    for (var i = 0; i < cases.length; i++) {
+      var C = cases[i];
+      for (var j = 0; j < C.attList.length; j++) {
+        var c = ownRecord(C.attList[j]) ? conversationOf(C.attList[j]) : '';
+        if (c === 'own') return 'own';
+        if (c === 'other' || (c === 'none' && !seen)) seen = c;
+      }
+    }
+    return seen;
+  }
   // a requirement's name: the tree's record of it, else the workspace's list, else "Untitled requirement"
   function requirementName(id) {
     if (id === HISTORY || !id) return LT('History');
@@ -780,6 +805,7 @@
     if (C && scoped() && ownCase(C) && !inFilter(C)) { show.pinned = null; selector.resume(); }
     announceOnly(false);
     renderTabs();
+    renderOverview(true);
     tick(true);
     panels.refresh(now());
     scopeKey = '';
@@ -905,6 +931,7 @@
     Object.keys(live.groups).forEach(function (k) { nameGroup(live.groups[k]); });
     scopeSelKey = '';
     renderTabs();
+    renderOverview(true);
   }
   // the workspace has requirements (it stays so): its scope shows them as cards
   var reqsSeen = false;
@@ -1835,11 +1862,13 @@
   }
   // the words of a solution's status the page shows
   var SOLUTION_STATUS = { active: 'In progress', abandoned: 'Abandoned', chosen: 'Chosen' };
-  function focusTab(i) {
+  // the next tab on show from place `i` on, going `step` (the tabs a scope puts away are passed over)
+  function focusTab(i, step) {
     var n = live.groupOrder.length;
-    if (!n) return;
-    var k = live.groupOrder[(i + n) % n];
-    if (tabEls[k]) tabEls[k].tab.focus();
+    for (var tries = 0; tries < n; tries++, i += step) {
+      var E = tabEls[live.groupOrder[((i % n) + n) % n]];
+      if (E && !E._away) { E.tab.focus(); return; }
+    }
   }
   function holdGroup(gk) {
     var G = live.groups[gk], C = G ? leadCase(G) : null;
@@ -1848,13 +1877,13 @@
   function makeTab(gk) {
     var E = { wrap: el('span', 'tabw'), tab: el('div', 'tab'), glyph: el('span', 'glyph'), who: el('span', 'who'),
       act: el('span', 'act'), label: el('span', 'label'), st: el('span', 'st'), toggle: el('button', 'vt-toggle'),
-      org: el('span', 'org'), files: el('span', 'files') };
+      org: el('span', 'org'), files: el('span', 'files'), conv: el('span', 'conv') };
     // a selector, not a tab: there are no tab panels, and its version-tree toggle sits beside it in the group
     E.tab.setAttribute('role', 'button');
     E.tab.tabIndex = 0;
     E.tab.appendChild(E.glyph);
     var txt = el('span', 'txt'), sub = el('span', 'sub');
-    sub.appendChild(E.org); sub.appendChild(E.who); sub.appendChild(E.files); sub.appendChild(E.act);
+    sub.appendChild(E.org); sub.appendChild(E.conv); sub.appendChild(E.who); sub.appendChild(E.files); sub.appendChild(E.act);
     txt.appendChild(sub); txt.appendChild(E.label);
     E.tab.appendChild(txt);
     E.tab.appendChild(E.st);
@@ -1864,7 +1893,8 @@
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); holdGroup(gk); }
       else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
         e.preventDefault();
-        focusTab(live.groupOrder.indexOf(gk) + (e.key === 'ArrowRight' ? 1 : -1));
+        var step = e.key === 'ArrowRight' ? 1 : -1;
+        focusTab(live.groupOrder.indexOf(gk) + step, step);
       }
     });
     E.toggle.type = 'button';
@@ -1925,7 +1955,15 @@
       if (E._sol !== !!G.line) { E._sol = !!G.line; E.wrap.classList.toggle('sol', E._sol); }
       var orgText = scope.mode === 'workspace' ? designTag(C) : originText(origin) || (status ? LT(SOLUTION_STATUS[status]) : '');
       var others = G.line ? files.map(function (c) { return c.title; }).filter(function (t) { return t && t !== name; }) : [];
-      var title = name + (others.length ? ' · ' + others.join(', ') : '') + (orgText ? ' · ' + orgText : '') + ' · ' +
+      // whose runs they are: said on the tab when they are all another conversation's, in its title either way
+      var conv = origin ? '' : conversationOfCases(files);
+      var convText = conv === 'own' ? LT('this conversation') : conv === 'other' ? LT('another conversation')
+        : conv === 'none' ? LT('No recorded conversation') : '';
+      if (conv) E.tab.setAttribute('data-conversation', conv); else E.tab.removeAttribute('data-conversation');
+      var convShown = conv === 'other' ? convText : '';
+      if (E.conv.textContent !== convShown) E.conv.textContent = convShown;
+      var title = name + (others.length ? ' · ' + others.join(', ') : '') + (orgText ? ' · ' + orgText : '') +
+        (convText ? ' · ' + convText : '') + ' · ' +
         LT(all.length > 1 ? 'agents: {who}' : 'agent: {who}', { who: agents }) +
         (info && info.status === 'abandoned' && nameOf(info.reason) ? ' · ' + info.reason : '') +
         (line.why ? ' · ' + line.txt + ': ' + line.why : '');
@@ -1963,7 +2001,7 @@
     earlier.render();
     vtree.render();
     renderScopeSel();
-    renderOverview();
+    renderOverview(false);
     show.tabsDirty = true;
   }
   var stripWord = 'Design cases';
@@ -1989,6 +2027,8 @@
     if (key === scopeSelKey) return;
     scopeSelKey = key;
     scopeSel.hidden = choices.length < 2;
+    // (live.css: a phone-wide window gives the strip of controls a second row while the scope's controls are in it)
+    $('live-app').classList.toggle('scope-ctl', host.mode !== 'off' && (choices.length >= 2 || scope.session !== null));
     scopeSel.innerHTML = '';
     choices.forEach(function (m) {
       var o = el('option', null, LT(SCOPE_NAME[m]));
@@ -2042,7 +2082,7 @@
     pick: pinAttempt, changed: function () { renderTabs(); }, versionOrigin: versionOrigin,
     // the files of the case's solution (its group), where it has more than one: the tree's file row
     files: function (ck) { var G = groupOfKey(ck); return G && G.line ? groupCases(G) : []; },
-    pickFile: holdCase, caseLine: caseLine,
+    pickFile: holdCase, caseLine: caseLine, attemptNote: conversationText,
     treeOn: function () { return !!(window.OSOpticsTree && window.OSOpticsTree.enabled()); }
   });
   // the version tree's node links (◆) follow the design tree's availability
@@ -2166,21 +2206,30 @@
     newestResult: newestResult, newestAgent: newestAgent, U: { fmtValue: fmtValue, words: words, wavelengthRGB: wavelengthRGB },
     // scope: this design's cases and attempts (everything when not scoped), and why another one is not
     mine: aired, mineCase: ownCase, counts: counts, origin: function (a) { return originText(originOf(a)); },
-    caseOrigin: function (C) { return originText(caseOrigin(C)); }
+    caseOrigin: function (C) { return originText(caseOrigin(C)); },
+    // the conversation as a label: on a seat whose runs are all another conversation's, and in every run's title
+    seatNote: function (seat) {
+      var G = live.groups[seat.key];
+      return G && conversationOfCases(G.cases.filter(listed)) === 'other' ? LT('another conversation') : '';
+    },
+    attemptNote: conversationText
   });
   var flows = new window.LiveFlows.Flows($('flows')), FS = window.LiveFlows.styles;
   // the workspace's cards (LivePanels.Requirements draws them; "requirements" above makes their content)
   var reqs = new LP.Requirements({ cards: requirementCards, open: openRequirement, ago: ago, status: SOLUTION_STATUS,
     only: onlyOn });
+  // drawn at once when they come on show and when the scope, the filter or the tree's records change (`atOnce`); the
+  // runs' own changes (a message each) reach them at the ticker's next turn
   var reqsOn = false;
-  function renderOverview() {
+  function renderOverview(atOnce) {
     var on = overviewOn();
     if (on !== reqsOn) {
       reqsOn = on;
       $('live-app').classList.toggle('reqs-on', on);
       relayout();
+      atOnce = true;
     }
-    reqs.show(on);
+    if (!on || atOnce) reqs.show(on);
   }
 
   // the director's layout: 0 = HOME (operations-wide), 1 = close. Until the director provides layoutK, it is read from
@@ -2804,7 +2853,7 @@
       tick(false);
       // the workspace's default folds follow whether there is a design case to show
       if ((live.caseOrder.length > 0) !== wsCases) { wsCases = live.caseOrder.length > 0; if (workspaceOn) applyLayout(); }
-      renderOverview();
+      renderOverview(true);
       if (performance.now() / 1000 - treeRead.at > TREE_POLL_S) readTreeInfo(false);
     }
     keepView(t);

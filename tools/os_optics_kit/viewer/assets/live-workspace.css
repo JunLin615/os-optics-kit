@@ -490,7 +490,7 @@
   font: 500 13px/18px var(--ws-font); color: var(--ws-label); white-space: normal; overflow: visible; text-overflow: clip;
   overflow-wrap: anywhere;
 }
-:root[data-os-optics-layout="workspace"] .tab .files { font-size: 11px; line-height: 12px; letter-spacing: 0; }
+:root[data-os-optics-layout="workspace"] .tab :is(.files, .conv) { font-size: 11px; line-height: 12px; letter-spacing: 0; }
 :root[data-os-optics-layout="workspace"] .vt-file { border-radius: var(--ws-radius-sm); border-color: var(--ws-border); font-family: var(--ws-font); }
 /* the cards take the stage's cell and the docked columns' places (the columns and the drawer step aside; the design
    tree stays docked beside them) */
