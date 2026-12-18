@@ -2,10 +2,11 @@
 conversation (os-optics.select {session, lineage}, after the host's proof; capability "scope").
 
   - before any conversation is named (standalone, or an older host) the page is unchanged: every case, AUTO over all;
-  - conversation B with nothing published yet: an empty stage under "Waiting for this design's first visualization",
+  - conversation B with nothing published yet: an empty stage under "Waiting for this conversation's first
+    visualization",
     no AUTO featuring of A's result, no home bench, "targets met" reads —, the other cases' tabs tagged "From another
     conversation" or "Not linked to a conversation"; the selection echoes scope "waiting";
-  - B holding A's case: a persistent "Reference result, not this design" banner, echoed as "reference"; Back returns to
+  - B holding A's case: a persistent "Reference result, not this conversation's" banner, echoed as "reference"; Back returns to
     the waiting card;
   - B publishes: B's run replaces the waiting card as it arrives ("own"), the counts are B's;
   - back to A: A's design as it was; to B again: B's;
@@ -159,7 +160,7 @@ def test_live_scope_follows_the_focused_conversation_in_the_workbench(tmp_path):
                 # (the deck's counts follow at their next refresh, four a second)
                 b = _wait_scope(frame, "S.scope.state === 'waiting' && S.card && !S.model && S.nums.met === '—' "
                                        "&& S.nums.done === '0'")
-                assert b["card"] == "Waiting for this design's first visualization", b
+                assert b["card"] == "Waiting for this conversation's first visualization", b
                 assert b["featured"] is None and b["attempt"] is None and b["model"] is False and b["auto"] is True, b
                 assert b["nums"]["met"] == "—" and b["nums"]["done"] == "0", b
                 assert b["tabs"] == {"Alpha expander": ["From another conversation", "other"],
@@ -171,7 +172,8 @@ def test_live_scope_follows_the_focused_conversation_in_the_workbench(tmp_path):
                 # B holds A's case: a reference, labelled as such until B goes back
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-b", "case": "alpha"})
                 r = _wait_scope(frame, "S.scope.state === 'reference' && S.bar && S.attempt === 'alpha/1'")
-                assert r["bar"]["title"] == "Reference result, not this design" and r["bar"]["origin"] == "other", r
+                assert r["bar"]["title"] == "Reference result, not this conversation's" and r["bar"]["origin"] == "other", r
+                assert r["bar"]["back"] == "← Back to this conversation", r
                 assert "another conversation" in r["bar"]["sub"] and r["card"] is None, r
                 page.wait_for_function("() => { const s = (" + _ECHO_JS + ")(); return s && s.scope === 'reference' "
                                        "&& s.case === 'alpha'; }", timeout=10000)
@@ -183,17 +185,17 @@ def test_live_scope_follows_the_focused_conversation_in_the_workbench(tmp_path):
 
                 # Chinese: the same states in the host's language
                 page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "zh-CN"})
-                zh = _wait_scope(frame, "S.card === '正在等待本设计的首次可视化'")
+                zh = _wait_scope(frame, "S.card === '正在等待本对话的首次可视化'")
                 assert zh["tabs"]["Alpha expander"][0] == "来自其他对话", zh
                 assert zh["tabs"]["Legacy relay"][0] == "未关联到对话", zh
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-b", "case": "legacy"})
                 zr = _wait_scope(frame, "S.scope.state === 'reference' && S.bar")
-                assert zr["bar"]["title"] == "参考结果，并非本设计" and zr["bar"]["origin"] == "unlinked", zr
-                assert zr["bar"]["sub"] == "在任何对话之外发布，不能作为本设计的证据。", zr
+                assert zr["bar"]["title"] == "参考结果，不属于本对话" and zr["bar"]["origin"] == "unlinked", zr
+                assert zr["bar"]["sub"] == "在任何对话之外发布，不能作为本对话工作的证据。", zr
                 frame.locator("#scope-bar .sb-back").click()
                 _wait_scope(frame, "S.scope.state === 'waiting'")
                 page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "en"})
-                _wait_scope(frame, "S.card === \"Waiting for this design's first visualization\"")
+                _wait_scope(frame, "S.card === \"Waiting for this conversation's first visualization\"")
 
                 # B publishes its own design: it replaces the waiting card as it arrives
                 beta = vb._live_project(ws / "beta.json", 0.003)
@@ -302,7 +304,7 @@ def test_live_scope_continuation_lineage_and_archived_case(tmp_path):
                     z = _scope(page)
                 assert z["scope"] == {"session": "conversation-z", "lineage": [], "own": [], "state": "waiting",
                                       "design": None, "mode": "conversation"}, z
-                assert z["card"] == "Waiting for this design's first visualization" and z["bar"] is None, z
+                assert z["card"] == "Waiting for this conversation's first visualization" and z["bar"] is None, z
                 assert z["featured"] is None and z["auto"] is True and z["attempt"] is None and z["model"] is False, z
                 assert z["stage"] == {"model": False, "director": False, "curtain": False}, z
                 assert z["nums"]["met"] == "—" and z["nums"]["done"] == "0", z
@@ -320,9 +322,12 @@ def test_live_scope_continuation_lineage_and_archived_case(tmp_path):
 _LISTING_JS = """() => { const L = window.__live, sel = document.getElementById('scopesel');
   const seen = e => getComputedStyle(e).display !== 'none' && !e.hidden;
   const names = q => Array.from(document.querySelectorAll(q)).filter(seen);
+  const only = document.getElementById('convonly');
   return {listing: L.listing(), state: L.scope().state,
     control: sel.hidden ? null : {value: sel.value, options: Array.from(sel.options).map(o => o.value),
                                   away: sel.getAttribute('data-away')},
+    names: sel.hidden ? null : Array.from(sel.options).map(o => o.textContent),
+    only: only.hidden ? null : [only.textContent, only.getAttribute('aria-pressed'), only.getAttribute('aria-disabled')],
     tabs: names('#tabs-track .tabw').map(w => w.querySelector('.label').textContent).sort(),
     seats: names('#seats .seat').map(s => s.querySelector('.seat-name').textContent).sort(),
     log: Array.from(new Set(names('#cmdlog-in .lr').map(r => r.querySelector('.ls').textContent))).sort()}; }"""
@@ -335,8 +340,10 @@ def _listing(page, want):
 
 def test_a_scope_lists_its_own_cases_and_the_viewer_may_choose_another(tmp_path):
     """A conversation's scope lists its own cases only: the other cases' tabs, seats and command rows are put away
-    and counted on the scope control, whose choice of the whole workspace brings them back. The viewer's choice stays
-    while the host repeats what it asked for, and goes when the host names another conversation."""
+    and counted on the scope control, whose choice of the whole workspace brings them back. The control has two
+    entries, "Current requirement" and "Whole workspace"; a conversation without a requirement shows its own runs, so
+    "This conversation only" is on and cannot be changed there. The viewer's choice stays while the host repeats what
+    it asked for, and goes when the host names another conversation."""
     browser_path = vb._live_browser_path()
     from playwright.sync_api import sync_playwright
 
@@ -352,22 +359,32 @@ def test_a_scope_lists_its_own_cases_and_the_viewer_may_choose_another(tmp_path)
             vb._wait_atts(page, "A['alpha/1'] && A['beta/1'] && L.isCurrent(A['beta/1'])")
             # no conversation named: everything listed, nothing to choose
             off = _listing(page, "S.tabs.length === 2 && S.seats.length === 2")
-            assert off["listing"] == {"mode": "off", "host": "off", "chosen": None, "choices": [], "away": []}, off
-            assert off["control"] is None and off["log"] == ["Alpha", "Beta"], off
+            assert off["listing"] == {"mode": "off", "host": "off", "chosen": None, "choices": [], "away": [],
+                                      "only": False, "browsing": None, "overview": False}, off
+            assert off["control"] is None and off["only"] is None and off["log"] == ["Alpha", "Beta"], off
 
             # conversation B: its own case only; A's is put away and counted
             page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-b"})
             b = _listing(page, "S.state === 'own' && S.tabs.length === 1 && S.seats.length === 1 && S.log.length === 1")
             assert b["tabs"] == ["Beta"] and b["seats"] == ["Beta"] and b["log"] == ["Beta"], b
             assert b["listing"] == {"mode": "conversation", "host": "conversation", "chosen": None,
-                                    "choices": ["conversation", "workspace"], "away": ["alpha"]}, b
+                                    "choices": ["conversation", "workspace"], "away": ["alpha"],
+                                    "only": True, "browsing": None, "overview": False}, b
             assert b["control"] == {"value": "conversation", "options": ["conversation", "workspace"], "away": "1"}, b
+            # two entries; the conversation has no requirement: the filter is on and says why it cannot be changed
+            assert b["names"] == ["Current requirement", "Whole workspace"], b
+            assert b["only"] == ["This conversation only", "true", "true"], b
+            assert "no requirement yet" in page.get_attribute("#convonly", "title")
+            page.click("#convonly", force=True)
+            assert page.evaluate(_LISTING_JS)["listing"]["only"] is True
 
             # the viewer chooses the whole workspace on the control: every case again
             page.select_option("#scopesel", "workspace")
             w = _listing(page, "S.state === 'workspace' && S.tabs.length === 2 && S.seats.length === 2 && S.log.length === 2")
             assert w["listing"]["chosen"] == "workspace" and w["listing"]["host"] == "conversation", w
             assert w["listing"]["away"] == [] and w["control"]["value"] == "workspace" and w["control"]["away"] == "0", w
+            # (a workspace without a requirement: its cases, not cards; the filter can be set here)
+            assert w["listing"]["overview"] is False and w["only"] == ["This conversation only", "false", None], w
 
             # the host repeats its message: the viewer's choice stays
             page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-b"})
