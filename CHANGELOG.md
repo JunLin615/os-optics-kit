@@ -13,7 +13,10 @@ that are not in a release yet come first, under "Unreleased".
   most tools) accepts what Windows PowerShell 5.1 writes: UTF-16 with a byte-order mark (`tool > file.json`) and
   UTF-8 with one (`-Encoding utf8`). Before, `os-optics project example > work/example.json` followed by
   `os-optics-kit edit work/example.json --describe`, the example of `tools/edit.md`, failed on Windows with
-  `UnicodeDecodeError`, and a BOM gave `JSONDecodeError: Unexpected UTF-8 BOM`.
+  `UnicodeDecodeError`, and a BOM gave `JSONDecodeError: Unexpected UTF-8 BOM`. The Viewer reads its Project the
+  same way: `view` on a Project in either encoding ended with `PROJECT_JSON_INVALID` (exit 4), so the desktop app
+  showed no Viewer for a project whose `deliverable/project.json` was written that way. `optimize` and `export`
+  now read a UTF-16 specification or Project too.
 
 ### Changed
 

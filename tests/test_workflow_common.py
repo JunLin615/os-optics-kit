@@ -135,3 +135,17 @@ class ReadJsonTests(unittest.TestCase):
                 path.write_bytes(data)
                 with self.subTest(data=data), self.assertRaises(ValueError):
                     wc.read_json(path)
+
+    def test_the_viewer_reads_a_project_in_each_of_them(self):
+        """The desktop app starts a project's Viewer on ``deliverable/project.json``: one that PowerShell wrote
+        must not keep the Viewer from starting (it ended with PROJECT_JSON_INVALID, exit 4)."""
+        from os_optics_kit.viewer import snapshot
+
+        project = {"schema": "opensci.project", "name": "\u5149\u5b66"}
+        text = json.dumps(project, ensure_ascii=False, indent=2)
+        with tempfile.TemporaryDirectory() as tmp:
+            for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+                path = Path(tmp) / f"{encoding}.json"
+                path.write_bytes(text.encode(encoding))
+                with self.subTest(encoding=encoding):
+                    self.assertEqual(snapshot._read_project_json(path)["name"], project["name"])
