@@ -729,6 +729,30 @@ class TreeStatusTests(TeamCase):
         text = (self.ws / api.review_start("optical", workspace=self.ws)["path"]).read_text(encoding="utf-8")
         self.assertIn("paraxial start", text)
 
+    def test_briefs_call_a_line_of_work_a_solution(self):
+        """What a reader of a brief works on is a solution; "branch" stays an option name (``route open --branch``)
+        and a record field, and no brief says it."""
+        synthetic = tf.Synthetic(self.ws)
+        tf.write_ref(self.ws, "main", synthetic.node("baseline", message="paraxial start"))
+        self.init()
+        api.route_open("kep", intent="two positive groups", branch="kep-a", workspace=self.ws)
+        api.task_open("drive", mandate="drive kep to the goal", workspace=self.ws)
+        results = {"mission": api.review_start("mission", workspace=self.ws),
+                   "optical": api.review_start("optical", workspace=self.ws),
+                   "lead": api.brief("lead", workspace=self.ws), "secretary": api.brief("secretary", workspace=self.ws),
+                   "commander": api.brief("tactical-commander", task="drive", workspace=self.ws)}
+        texts = {name: (self.ws / result["path"]).read_text(encoding="utf-8") for name, result in results.items()}
+        self.assertIn("The newest node of each solution, without the team's metrics, rankings or commit messages:\n\n"
+                      "- `main` at node", texts["mission"])
+        self.assertIn("The newest node of each solution, with its metrics:\n\n- `main` at node", texts["optical"])
+        for name in ("lead", "secretary", "commander"):
+            self.assertIn("The newest node of each solution:\n\n- `main` at node", texts[name], name)
+        for name in ("optical", "lead", "secretary"):
+            self.assertIn("`kep` (active, solution `kep-a`): two positive groups", texts[name], name)
+        for name, text in texts.items():
+            self.assertNotIn("Branch heads", text, name)
+            self.assertNotIn("branch `", text, name)
+
     @requires_engine
     def test_commits_since_review_and_newest_route(self):
         project = tf.write_json(self.ws / "p.json", tf.radius_project())

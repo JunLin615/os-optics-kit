@@ -288,8 +288,8 @@
       "requires": "none",
       "path": "workflows/mission-review.md",
       "pages": [],
-      "tokens": 799,
-      "sha256": "f09e4076e0e2acf801cb58132b0d0293bec4b7a76909349a2807ac44ae807ab5"
+      "tokens": 800,
+      "sha256": "23951777980efa43579b2860514f9ccbe1051ad81767ebe6ba76d057a52b256b"
     },
     {
       "name": "mode",
@@ -357,8 +357,8 @@
       "pages": [
         "workflows/optical-review/methods.md"
       ],
-      "tokens": 711,
-      "sha256": "d11b4a3b10629569231e5de73b6937dca98b573284ae416a4362aaf13c2d8b0f"
+      "tokens": 716,
+      "sha256": "497c87b7ab916df2d20254060cc0020e48ac7dc2d59ed0aba22b44daa845c1e7"
     },
     {
       "name": "optimize",
@@ -526,7 +526,7 @@
         "tools/team/record.md"
       ],
       "tokens": 900,
-      "sha256": "138dda7d7b320d19dff0d04cfbed46b72c46a628b9343143129ac9a70e240146"
+      "sha256": "ad15621d921e8f6f261d24b2d4eb753536120ccc3fb66e7bafe47b561f5bad06"
     },
     {
       "name": "tolerance",
@@ -840,7 +840,7 @@
     },
     {
       "path": "tools/team.md",
-      "sha256": "138dda7d7b320d19dff0d04cfbed46b72c46a628b9343143129ac9a70e240146",
+      "sha256": "ad15621d921e8f6f261d24b2d4eb753536120ccc3fb66e7bafe47b561f5bad06",
       "tokens": 900
     },
     {
@@ -920,13 +920,13 @@
     },
     {
       "path": "workflows/mission-review.md",
-      "sha256": "f09e4076e0e2acf801cb58132b0d0293bec4b7a76909349a2807ac44ae807ab5",
-      "tokens": 799
+      "sha256": "23951777980efa43579b2860514f9ccbe1051ad81767ebe6ba76d057a52b256b",
+      "tokens": 800
     },
     {
       "path": "workflows/optical-review.md",
-      "sha256": "d11b4a3b10629569231e5de73b6937dca98b573284ae416a4362aaf13c2d8b0f",
-      "tokens": 711
+      "sha256": "497c87b7ab916df2d20254060cc0020e48ac7dc2d59ed0aba22b44daa845c1e7",
+      "tokens": 716
     },
     {
       "path": "workflows/optical-review/methods.md",

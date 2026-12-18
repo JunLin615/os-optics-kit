@@ -589,7 +589,7 @@ def role_show(name: str) -> dict:
 WITHHELD = {
     "mission-initial": {"criterion": "the team's evaluation criteria", "assumption": "internal assumptions",
                         "strategy": "solution strategies", "view": "interpretations and attributions",
-                        "metrics": "branch metrics and rankings (inspect raw results yourself)",
+                        "metrics": "solution metrics and rankings (inspect raw results yourself)",
                         "routes": "route statuses and notes", "reviews": "earlier reviews",
                         "commit-messages": "the team's commit messages (they carry its views)",
                         "focus": "the lead's focus (shown at your second stage)"},
@@ -657,7 +657,7 @@ def _branch_lines(tree: dict, *, metrics: bool, messages: bool = True) -> list[s
 def _route_lines(state: dict, *, notes: bool, every: bool = False) -> list[str]:
     rows = []
     for route in state["routes"].values():
-        line = f"`{route['name']}` ({route['status']}, branch `{route['branch']}`): {route['intent']}"
+        line = f"`{route['name']}` ({route['status']}, solution `{route['branch']}`): {route['intent']}"
         if notes:
             extra = [(h.get("reason") or h.get("text")) + (f" (spent: {h['spent']})" if h.get("spent") else "")
                      for h in route["history"] if h.get("reason") or h.get("text")]
@@ -726,8 +726,8 @@ def _no_team_files(store: TeamStore) -> str:
     if store.design is None:
         return NO_TEAM_FILES
     return (NO_TEAM_FILES.replace("`.os-optics/team/`", f"`{store.rel(store.root)}/`") +
-            " The workspace's `.os-optics/team/` and the other folders in `.os-optics/designs/` hold other designs' "
-            "records: they are not this design's, do not read them.")
+            " The workspace's `.os-optics/team/` and the other folders in `.os-optics/designs/` hold other "
+            "requirements' records: they are not this requirement's, do not read them.")
 
 
 INSPECT = ("Raw material you may read yourself: `os-optics-kit node log --all`, `os-optics-kit node show NODE` (a node's "
@@ -745,14 +745,15 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
         parts.append("## Focus from the lead\n\n" + _text(focus, "focus", limit=2000))
     if role == "mission-staff" and stage == "initial":
         withheld = WITHHELD["mission-initial"]
-        parts.append("## Design state (raw)\n\nBranch heads, without the team's metrics, rankings or commit "
-                     "messages:\n\n" + _bullets(_branch_lines(tree, metrics=False, messages=False)) + "\n\n" +
+        parts.append("## Design state (raw)\n\nThe newest node of each solution, without the team's metrics, rankings "
+                     "or commit messages:\n\n" + _bullets(_branch_lines(tree, metrics=False, messages=False)) + "\n\n" +
                      INSPECT_MISSION + _no_team_files(store))
     elif role == "optical-staff" and stage == "initial":
         withheld = WITHHELD["optical-initial"]
         parts.append("## Design state\n\nRoutes (status and intent only; intents and commit messages are the team's "
                      "plans, shown so you can judge the routes: test them against the raw results):\n\n" +
-                     _bullets(_route_lines(state, notes=False)) + "\n\nBranch heads with their metrics:\n\n" +
+                     _bullets(_route_lines(state, notes=False)) +
+                     "\n\nThe newest node of each solution, with its metrics:\n\n" +
                      _bullets(_branch_lines(tree, metrics=True)) + "\n\nFacts on record:\n\n" +
                      _bullets([_entry_line(e) for e in _current(state, ("fact",))]) + "\n\n" + INSPECT +
                      _no_team_files(store))
@@ -766,7 +767,7 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
                      _bullets([m["text"] for m in record["mandates"]]) +
                      f"\n\nCurrent criteria and assumptions ({TEAM_VIEWS}):\n\n" +
                      _bullets([_entry_line(e) for e in _current(state, ("criterion", "assumption"))]) +
-                     "\n\nBranch heads:\n\n" + _bullets(_branch_lines(tree, metrics=True)))
+                     "\n\nThe newest node of each solution:\n\n" + _bullets(_branch_lines(tree, metrics=True)))
         if last is not None:
             parts.append(f"## Handoff from the previous instance\n\n{HANDOFF_LABEL}\n\n" +
                          store.read_archived(last["note"]).rstrip())
@@ -775,7 +776,7 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
         knowledge = _current(state, ("fact", "view", "method"))
         parts.append("## Team state\n\nRoutes:\n\n" + _bullets(_route_lines(state, notes=True, every=stage == "history")) +
                      f"\n\nCriteria, assumptions and strategies in force ({TEAM_VIEWS}):\n\n" +
-                     _bullets([_entry_line(e) for e in internal]) + "\n\nBranch heads:\n\n" +
+                     _bullets([_entry_line(e) for e in internal]) + "\n\nThe newest node of each solution:\n\n" +
                      _bullets(_branch_lines(tree, metrics=True)))
         tasks = [f"`{t['name']}` ({t['role']}): {t['mandates'][-1]['text']}"
                  + (f" (latest handoff `{t['handoffs'][-1]['note']['path']}`)" if t["handoffs"] else "")

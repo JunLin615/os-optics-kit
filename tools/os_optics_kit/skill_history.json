@@ -594,6 +594,7 @@
       "5a38c297476fa049f99a38fd539f6fa41d74102ab3662001cc202eb5175577db",
       "646f8d72094411f7919792ca2885b2828e9f24c87687d535c70db46d512def49",
       "7ea64ca3ebfd07613acbe14e4cf7d3e0cd12f264ef7bae069b8d03cb9ae03a58",
+      "ad15621d921e8f6f261d24b2d4eb753536120ccc3fb66e7bafe47b561f5bad06",
       "ee9d4f7c0eeabeeeaa59b7414a7331580d14e209f8dfbd3394a9fbcdd67dad26"
     ],
     "tools/team/record.md": [
@@ -693,12 +694,14 @@
     ],
     "workflows/mission-review.md": [
       "0667f4e806314beeeaaf19e11fa797cef0bb98fe2f838d37eb59fc805871ed2a",
+      "23951777980efa43579b2860514f9ccbe1051ad81767ebe6ba76d057a52b256b",
       "875c1bdc04d6c7a764767a592799717516e8cf3772bdbd18f84d3165a2ce056e",
       "b2f25fd76c5b3e61193838ca894f1a2eed60885a4d85c358c08f1414b4c6d828",
       "cc3cab0677b63349a478bc94715fafb7295a54f227f53f8fd9e6a2556a99a70f",
       "f09e4076e0e2acf801cb58132b0d0293bec4b7a76909349a2807ac44ae807ab5"
     ],
     "workflows/optical-review.md": [
+      "497c87b7ab916df2d20254060cc0020e48ac7dc2d59ed0aba22b44daa845c1e7",
       "d11b4a3b10629569231e5de73b6937dca98b573284ae416a4362aaf13c2d8b0f"
     ],
     "workflows/optical-review/methods.md": [
