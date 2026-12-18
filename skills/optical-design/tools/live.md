@@ -1,7 +1,7 @@
 ---
 name: live
 description: Run a Project as a version of a design case with a live feed for a person watching `view --live`, or start a demo broadcast of real lens runs.
-version: 0.4.0
+version: 0.5.0
 command: os-optics-kit live
 requires: os-optics>=0.17,<0.18
 kind: tool
@@ -17,7 +17,7 @@ kind: tool
 ## When not to use
 
 - No one watches: `os-optics project run`.
-- Reading a result: use `summary RUN`.
+- Reading a result: `summary RUN`.
 
 ## Inputs
 
@@ -39,7 +39,7 @@ conversation.
 ## Outputs
 
 `live run`: stdout, run directory and exit code of `os-optics project run` on a copy of the registered bytes
-(removed after). stderr: `{"live":{"case","version","number","parent",
+(removed after). A finished run also becomes a node: `tools/node/runs.md`. stderr: `{"live":{"case","version","number","parent",
 "parent_basis","attempt","created","registered_bases","channel","session"}}`. Exit 4 before the run: `PARENT_NOT_FOUND`,
 `VERSION_CONFLICT`, `PARENT_IS_SELF`, `VERSION_ID_INVALID`, `SESSION_INVALID`, `RUN_DIR_BUSY`,
 `BASE_NOT_REGISTERED` (the edit's base is no version: give `--parent`, `--parent-project` or
@@ -73,7 +73,5 @@ Coarse progress, never rays. A closed page never slows a run; an unwritable chan
 
 ## Version
 
-0.4.0: `--session`.
-0.3.0: design cases with version trees (`--case`, `--parent`, `live case`).
-0.2.0: seats (`--agent`) and `live demo`.
-0.1.0: first version, verified with os-optics 0.15.0.
+0.5.0: run nodes. 0.4.0: `--session`. 0.3.0: `--case`, `--parent`, `live case`.
+0.2.0: seats (`--agent`), `live demo`. 0.1.0: first version.

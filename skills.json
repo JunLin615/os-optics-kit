@@ -14,7 +14,7 @@
     "dir": "skills/optical-design",
     "path": "SKILL.md",
     "tokens": 900,
-    "sha256": "3bdd8408a6d132497651d2ec74162a287c686bfa1e835825e41809ec3bf8561b"
+    "sha256": "9486ead5d2a9ae3d81af170dbb7d2a5b0157faa19f6365f63f0dfa0f4f8d2f4b"
   },
   "references": [
     {
@@ -64,8 +64,8 @@
       "requires": "none",
       "path": "guides/context-budget.md",
       "pages": [],
-      "tokens": 678,
-      "sha256": "f60cdba4564b000a6f6f17058dc52194cd0d1dcc272e4e69e2b275365af99e59"
+      "tokens": 677,
+      "sha256": "5dedeeb2d9e99a1afbf19d992e47418cb6a1560e9d6c3a264f6b3b09114f0f79"
     },
     {
       "name": "contrib-case",
@@ -95,27 +95,30 @@
       "name": "design-team",
       "kind": "workflow",
       "description": "Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, continued exploration and private learning, on any agent host.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "command": "os-optics-kit team",
       "requires": "none",
       "path": "workflows/design-team.md",
       "pages": [
         "workflows/design-team/hosts.md"
       ],
-      "tokens": 900,
-      "sha256": "e62a8032c322e1a496c86c582c558eac4a8567fcfef095c98dd78a12c77d4e49"
+      "tokens": 898,
+      "sha256": "0d2ddd891559fc57002df0a24c68282f838c35a78327043945a68a08b6d91958"
     },
     {
       "name": "design-tree",
       "kind": "workflow",
-      "description": "Record a design session in the workspace design tree: when to commit a node, artifacts before the commit, citing node ids, branching candidates, rollback with checkout, optimize --commit-best, and layout hints during long studies.",
-      "version": "0.1.0",
+      "description": "Work on a requirement through its design tree - read its state first, finished runs become nodes, mark milestones, start a solution before an alternative, verify, reproduce, close solutions, mark the delivery.",
+      "version": "0.2.0",
       "command": "os-optics-kit node",
       "requires": "os-optics>=0.17,<0.18",
       "path": "workflows/design-tree.md",
-      "pages": [],
-      "tokens": 753,
-      "sha256": "7ecd9b3c7696c480cede539c521f3530154781473be4d6ab1aab0a4449de21dd"
+      "pages": [
+        "workflows/design-tree/parallel.md",
+        "workflows/design-tree/refusals.md"
+      ],
+      "tokens": 900,
+      "sha256": "3a656d7ed1e0a870013ed8ca2b3cb5954ee0245b030c38fc388f2c558930fbd2"
     },
     {
       "name": "dfx",
@@ -256,13 +259,13 @@
       "name": "live",
       "kind": "tool",
       "description": "Run a Project as a version of a design case with a live feed for a person watching `view --live`, or start a demo broadcast of real lens runs.",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "command": "os-optics-kit live",
       "requires": "os-optics>=0.17,<0.18",
       "path": "tools/live.md",
       "pages": [],
       "tokens": 900,
-      "sha256": "42d7857c87ff4cc6d9fa32abcf9640f545bf4161a44980348b7e3d9815395b8c"
+      "sha256": "b8ce370bad17d67fb7def0fb75bf827e5c5f0fd84d2aa38ccff45b74432486cd"
     },
     {
       "name": "measurements",
@@ -330,16 +333,18 @@
     {
       "name": "node",
       "kind": "tool",
-      "description": "Record designs as nodes of a requirement's design tree - commit a Project with run metrics and evidence on a solution, mark milestones, read the requirement's state in one document, verify, diff and check out nodes.",
+      "description": "The design tree of a requirement - record a Project with its run's metrics and evidence as a node of a solution, mark milestones and the delivery, read the requirement's state in one document, verify, reproduce, compare and check out nodes.",
       "version": "0.3.0",
       "command": "os-optics-kit node",
       "requires": "os-optics>=0.17,<0.18",
       "path": "tools/node.md",
       "pages": [
+        "tools/node/check.md",
+        "tools/node/runs.md",
         "tools/node/solutions.md"
       ],
-      "tokens": 898,
-      "sha256": "ff5a480dce0643884f4e484ba4c9d2c6f659692167df34b411757503d3042422"
+      "tokens": 894,
+      "sha256": "69a0666d25a614e49f8612a9658f50b03a6ef25a19bc04bd996c464f7a49b2bd"
     },
     {
       "name": "optical-review",
@@ -425,14 +430,14 @@
     {
       "name": "requirement",
       "kind": "tool",
-      "description": "The requirements of a workspace used outside an agent host - list them, start one with a name and a statement, choose the current one, edit name and statement; each requirement owns one design tree.",
+      "description": "The requirements of a workspace used outside an agent host - list them, start one with a name and a statement, choose the current one, edit its name and statement; each requirement owns one design tree.",
       "version": "0.1.0",
       "command": "os-optics-kit requirement",
       "requires": "none",
       "path": "tools/requirement.md",
       "pages": [],
-      "tokens": 634,
-      "sha256": "8ba03219e9ff92fe89afdad63c1cbdb101b184433d81361b763e5c623f5d18b4"
+      "tokens": 750,
+      "sha256": "faacd6a2c8e4cbf1ca918ce5e49e787fe470cfe1ec2478318d9452f877da8e8a"
     },
     {
       "name": "run-case",
@@ -565,13 +570,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "3bdd8408a6d132497651d2ec74162a287c686bfa1e835825e41809ec3bf8561b",
+      "sha256": "9486ead5d2a9ae3d81af170dbb7d2a5b0157faa19f6365f63f0dfa0f4f8d2f4b",
       "tokens": 900
     },
     {
       "path": "commands.md",
-      "sha256": "742c4443fbcd02d942be9f2815ad53fe90348766d7b480269973cbde614afc9b",
-      "tokens": 898
+      "sha256": "07d44128797d4fc20d9ef12b619e0f0cb9dbe20d8cf46dd045406e5a5763d79d",
+      "tokens": 900
     },
     {
       "path": "contrib/contrib-case.md",
@@ -590,8 +595,8 @@
     },
     {
       "path": "guides/context-budget.md",
-      "sha256": "f60cdba4564b000a6f6f17058dc52194cd0d1dcc272e4e69e2b275365af99e59",
-      "tokens": 678
+      "sha256": "5dedeeb2d9e99a1afbf19d992e47418cb6a1560e9d6c3a264f6b3b09114f0f79",
+      "tokens": 677
     },
     {
       "path": "guides/knowledge.md",
@@ -690,7 +695,7 @@
     },
     {
       "path": "tools/live.md",
-      "sha256": "42d7857c87ff4cc6d9fa32abcf9640f545bf4161a44980348b7e3d9815395b8c",
+      "sha256": "b8ce370bad17d67fb7def0fb75bf827e5c5f0fd84d2aa38ccff45b74432486cd",
       "tokens": 900
     },
     {
@@ -725,13 +730,23 @@
     },
     {
       "path": "tools/node.md",
-      "sha256": "ff5a480dce0643884f4e484ba4c9d2c6f659692167df34b411757503d3042422",
-      "tokens": 898
+      "sha256": "69a0666d25a614e49f8612a9658f50b03a6ef25a19bc04bd996c464f7a49b2bd",
+      "tokens": 894
+    },
+    {
+      "path": "tools/node/check.md",
+      "sha256": "5b2f4e8e6e1115efbe580eeaba620ec6ae84693a3cac113f628b6c248ba444eb",
+      "tokens": 666
+    },
+    {
+      "path": "tools/node/runs.md",
+      "sha256": "55224544303d5463227d865c4d31a78829781e7f294d430133125594e64e648b",
+      "tokens": 427
     },
     {
       "path": "tools/node/solutions.md",
-      "sha256": "41012013cd170ad1c5522453f723dde33ee60fb0ad8a7b53da1cbd9cb8c504c2",
-      "tokens": 729
+      "sha256": "4716917a31600350b9f35ab4b572fcaee2fd452015cebc2faccfe43239ef1bd8",
+      "tokens": 715
     },
     {
       "path": "tools/optimize.md",
@@ -785,8 +800,8 @@
     },
     {
       "path": "tools/requirement.md",
-      "sha256": "8ba03219e9ff92fe89afdad63c1cbdb101b184433d81361b763e5c623f5d18b4",
-      "tokens": 634
+      "sha256": "faacd6a2c8e4cbf1ca918ce5e49e787fe470cfe1ec2478318d9452f877da8e8a",
+      "tokens": 750
     },
     {
       "path": "tools/sensitivity.md",
@@ -855,18 +870,28 @@
     },
     {
       "path": "workflows/design-team.md",
-      "sha256": "e62a8032c322e1a496c86c582c558eac4a8567fcfef095c98dd78a12c77d4e49",
-      "tokens": 900
+      "sha256": "0d2ddd891559fc57002df0a24c68282f838c35a78327043945a68a08b6d91958",
+      "tokens": 898
     },
     {
       "path": "workflows/design-team/hosts.md",
-      "sha256": "9172d8d0a180b8a546a5ed1f9c32a1fd0e90987f3e28da6f04162874b3c76363",
-      "tokens": 840
+      "sha256": "96dea8b90745781c79406a325b4f968096c46511ddf4f37011b17ab09c7b9c1d",
+      "tokens": 899
     },
     {
       "path": "workflows/design-tree.md",
-      "sha256": "7ecd9b3c7696c480cede539c521f3530154781473be4d6ab1aab0a4449de21dd",
-      "tokens": 753
+      "sha256": "3a656d7ed1e0a870013ed8ca2b3cb5954ee0245b030c38fc388f2c558930fbd2",
+      "tokens": 900
+    },
+    {
+      "path": "workflows/design-tree/parallel.md",
+      "sha256": "1ca3e04d403fb580d213e1b2ffe5e9501c5ee4a04e2bb8db7240af94d65228f5",
+      "tokens": 631
+    },
+    {
+      "path": "workflows/design-tree/refusals.md",
+      "sha256": "1c94003ce0b74fab0d38dc4cab97630e10db94a691239756b971c39ad2e2419a",
+      "tokens": 887
     },
     {
       "path": "workflows/lens-starting-point.md",

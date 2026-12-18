@@ -13,6 +13,9 @@ In OS Optics Agent, the Design mode setting in the workbench header is the user'
 | only start helpers that inherit your conversation | for a review, prefer a new session; else tell it to disregard the conversation and say so in final.md |
 | not start helpers | start a new session or conversation with the `prompt` yourself if the host lets you; otherwise play the role yourself and mark the review not independent. In autonomous mode, never leave it to the user |
 
+A helper that records designs gets its own solution: `node solution start NAME`, then pass it the name the
+answer returns. One writer per solution (`workflows/design-tree/parallel.md`).
+
 A review's independence comes from the reviewer not seeing your reasoning. The brief already withholds the team's
 criteria and views for stage one; an inherited context would undo that.
 
@@ -38,14 +41,15 @@ so instead of calling them independent. With them, a review counts as independen
 
 ## Long work across sessions
 
-- A new lead instance starts with `team brief lead` (the requirement, routes, open tasks, reviews).
+- A new lead instance starts with `team brief lead` (the requirement, routes, open tasks, reviews) and
+  `node status` (solutions, milestones).
 - A commander that runs out of room writes `team task handoff NAME FILE`; its successor's brief includes it.
 - After a restart, message a helper that still holds its task before starting another; record an instance's end
   (`team task instance NAME LABEL --end`) before replacing it.
 
 ## Where private skills live
 
-- `task` scope: `.os-optics/team/skills/`, for this design only.
+- `task` scope: `.os-optics/team/skills/`, for this requirement only.
 - `project` scope: `.os-optics/skills/`, read by OS Optics Agent; elsewhere copy or link it into the host's project
   skills folder.
 - `user` scope: `$OS_OPTICS_USER_SKILLS` (default `~/.os-optics/skills`); point it at your host's user skills folder

@@ -1,6 +1,6 @@
 ---
 name: requirement
-description: The requirements of a workspace used outside an agent host - list them, start one with a name and a statement, choose the current one, edit name and statement; each requirement owns one design tree.
+description: The requirements of a workspace used outside an agent host - list them, start one with a name and a statement, choose the current one, edit its name and statement; each requirement owns one design tree.
 version: 0.1.0
 command: os-optics-kit requirement
 requires: none
@@ -9,36 +9,41 @@ kind: tool
 
 # requirement
 
+A requirement is what is to be designed. It owns one design tree; its solutions and nodes are in
+`tools/node.md`.
+
 ## When to use
 
-- No host binds your process to a requirement (a plain shell, a script) and the workspace needs one named, or
-  holds several: `requirement list`, `requirement new --name NAME`, `requirement use ID`.
-- Record what is to be designed: `requirement set --statement TEXT`.
+- Which requirements does this workspace hold, and which is current: `requirement list` (works everywhere).
+- No host binds your process (a plain shell, a script) and you want to name the requirement, record its
+  statement, start a second one or switch: `requirement new`, `set`, `use`.
 
 ## When not to use
 
-- Inside a host that binds the conversation (`DSH_OSO_DESIGN_ID` is set): `new`, `use` and `set` are refused with
-  `REQUIREMENT_HOST_OWNED`; use the host's requirement tool. `list` works everywhere.
-- Recording a design: `tools/node.md`. A first `node commit` starts a requirement by itself.
+- Inside a host that binds the conversation to a requirement: `new`, `use` and `set` answer
+  `REQUIREMENT_HOST_OWNED`. Use the host's requirement tool (`workflows/design-tree/parallel.md`).
+- Just to record a design: the first `node commit` of an empty workspace starts a requirement by itself.
 
 ## Inputs
 
-- `list`: every requirement of the workspace and the current one.
-- `new --name NAME [--statement TEXT | --statement-file F] [--solution S]`: registers one and makes it current;
-  `--solution` also starts its first solution.
-- `use ID [--solution S]`: makes it current (default solution: its tree's `HEAD`, else its only one).
-- `set [ID] [--name NAME] [--statement TEXT | --statement-file F]`: default the current one; a changed statement
+- `list`.
+- `new --name NAME [--statement TEXT | --statement-file F] [--solution S]`: starts a requirement and makes it
+  current. `--solution` also starts its first solution; without it the first commit starts `s1`.
+- `use ID [--solution S]`: makes it current. Default solution: the one last worked on, else its only one.
+- `set [ID] [--name NAME] [--statement TEXT | --statement-file F]`: default the current one. A new statement
   keeps the earlier one as a dated revision.
-- NAME: one line, at most 60 characters. Statement: at most 4000 characters. All take `--workspace DIR` (default:
-  the nearest folder upward holding `.os-optics/`).
+- NAME: one line, at most 60 characters. Statement: what is to be designed, in full, at most 4000 characters.
+- All take `--workspace DIR` (default: the nearest folder upward that holds `.os-optics/`).
 
 ## Outputs
 
-- `.os-optics/designs/<id>/design.json` (`name`, `requirement`, `revisions`; `title` and `spec` for older
-  readers) and `.os-optics/current.json` (`requirement`, `solution`): what `node` commands use by default.
-- `list`: `requirements[]` (`id`, `name`, `statement`, `solutions`, `nodes`, `current`), `current`, `history` (nodes
-  of the workspace-wide tree of earlier kits).
-- Exit 0; 4 refused: `REQUIREMENT_NOT_FOUND` (lists the ids), `REQUIREMENT_HOST_OWNED`, `ARGUMENTS_INVALID`.
+- `list`: `{"requirements":[{"id","name","statement","solutions","nodes","current"}],"current":{"requirement",
+  "solution","bound"},"history"}`. `bound` true: a host chose it. `history`: the nodes of the workspace-wide
+  tree an earlier kit wrote, if any (`node ... --requirement none` reads it).
+- `new`, `use`, `set`: `{"requirement":{"id","name","statement"},"solution","current"}`.
+- Files: `.os-optics/designs/<id>/design.json` and `.os-optics/current.json` (what `node` commands use).
+- Exit 0; 4 refused: `REQUIREMENT_NOT_FOUND` (the error lists the ids), `REQUIREMENT_HOST_OWNED`,
+  `ARGUMENTS_INVALID`. Next steps: `workflows/design-tree/refusals.md`.
 
 ## Minimal example
 
@@ -46,13 +51,14 @@ kind: tool
 os-optics-kit requirement new --name "2x beam expander" --statement "780 nm, 3 mm input, shortest length"
 os-optics-kit node commit P.json -m "baseline"
 os-optics-kit requirement list
+os-optics-kit requirement use d-66dcbdce1ad4 --solution s1
 ```
 
 ## Limits
 
 - One current requirement and solution per workspace: parallel workers name theirs
   (`node commit --requirement ID --branch S`).
-- Solutions and marks: `tools/node/solutions.md`.
+- A requirement that has no node yet has no tree: `node status` answers `TREE_NOT_FOUND` until the first commit.
 
 ## Version
 

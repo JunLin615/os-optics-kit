@@ -1,7 +1,6 @@
 # optical-design: commands
 
-Every reference: page — command — use. Kit commands start with `os-optics-kit`; `--help` lists
-options.
+Page — command — use. Kit commands start with `os-optics-kit`; `--help` lists options.
 
 ## Start a design
 
@@ -11,7 +10,7 @@ options.
 - `tools/export.md` — `export zmx|tolerance-report` — .zmx; tolerance budget.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts: exact optics, opaque mounts.
 - `tools/cad/export.md` — `cad export P.json --lens ID` — lens STEP solids, ISO 10110 drawings.
-- `tools/dfx.md` — `dfx check P.json` — manufacture, assembly, test screening; limits: `tools/dfx/profile.md`.
+- `tools/dfx.md` — `dfx check P.json` — manufacture, assembly, test screening.
 - `tools/candidates.md` — `candidates --category ...` — catalog parts passing filters.
 
 ## Edit and run
@@ -19,8 +18,9 @@ options.
 - `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — IDs, units, edits by ID.
 - `tools/summary.md` — `summary RUN` — execution, targets, power, integrity.
 - `tools/compare.md` — `compare RUN_A RUN_B` — what an edit changed.
-- `tools/node.md` — `node commit|diff|checkout|layout` — milestones with metrics, evidence.
-- `workflows/design-tree.md` — `node`, `optimize --commit-best` — record a session.
+- `workflows/design-tree.md` — `node` — requirement, solutions, nodes: the steps.
+- `tools/node.md` — `node status|commit|solution|mark` — the design tree.
+- `tools/requirement.md` — `requirement list|new|use|set` — outside a host.
 - `tools/mode.md` — `mode` — the user's design mode.
 - `workflows/design-team.md` — `team` — long design as a team; `workflows/optical-review.md`,
   `workflows/mission-review.md`, `guides/knowledge.md`, `tools/team.md`.
