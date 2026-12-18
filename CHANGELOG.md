@@ -91,6 +91,21 @@ that are not in a release yet come first, under "Unreleased".
 - The Live page's `ready` names the example `os-optics.example.show` without a `case` opens:
   `example: {name, title, title_zh}` (the `default` of `/api/examples`), so the workbench describes that example.
 
+### Fixed
+
+- The kit's JSON reader (`workflow_common.read_json`: Projects, edit documents, specifications and requests of
+  most tools) accepts what Windows PowerShell 5.1 writes: UTF-16 with a byte-order mark (`tool > file.json`) and
+  UTF-8 with one (`-Encoding utf8`). Before, `os-optics project example > work/example.json` followed by
+  `os-optics-kit edit work/example.json --describe`, the example of `tools/edit.md`, failed on Windows with
+  `UnicodeDecodeError`, and a BOM gave `JSONDecodeError: Unexpected UTF-8 BOM`. The Viewer reads its Project the
+  same way: `view` on a Project in either encoding ended with `PROJECT_JSON_INVALID` (exit 4), so the desktop app
+  showed no Viewer for a project whose `deliverable/project.json` was written that way. `optimize` and `export`
+  now read a UTF-16 specification or Project too.
+- `render` (and the presentation views drawn through it) keeps the document's own look with an Engine whose
+  interactive page follows a light or dark theme: an Optical Simulation View's figure has its dark gradient backdrop
+  and the document's beam colours again, instead of the light stage of the capturing browser's theme (a flat
+  `#f6f8fa` in headless Chrome), as the Engine's own Save PNG does.
+
 ## 0.8.0
 
 Kit requires `os-optics>=0.17,<0.18`, verified with os-optics 0.17.0 and catalog release 2026-10-28.1. A Kit release
