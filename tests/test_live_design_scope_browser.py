@@ -540,16 +540,6 @@ _DETAIL_JS = """() => { const d = document.querySelector('#dtree .dt-detail'), t
     how: t('.rt-d-auto'), hash: t('.rt-hash'), open: a('.dt-open', 'href')}; }"""
 
 
-def _tree_stylesheet(monkeypatch) -> None:
-    """The tree panel's own style sheet (live-tree.css) is one of the assets the Viewer serves; a checkout whose
-    server does not list it yet (viewer/server.py KIT_ASSETS) gets it listed here, so these tests read the panel as it
-    is meant to look either way."""
-    from os_optics_kit.viewer import server as server_module
-
-    if "live-tree.css" not in server_module.KIT_ASSETS:
-        monkeypatch.setattr(server_module, "KIT_ASSETS", (*server_module.KIT_ASSETS, "live-tree.css"))
-
-
 def _panel(frame, condition: str = "true", timeout: float = 15000) -> dict:
     return _wait(frame, _PANEL_JS, condition, timeout=timeout)
 
@@ -594,7 +584,6 @@ def test_tree_panel_shows_the_requirement_its_solutions_and_milestones_first(tmp
     from tests import test_live_workspace_browser as wsb
     from tests import viewer_tree_fixtures as vf
 
-    _tree_stylesheet(monkeypatch)
     shots = vb._screenshot_dir(tmp_path) / "tree"
     shots.mkdir(parents=True, exist_ok=True)
     ws = tmp_path / "ws"
@@ -849,7 +838,6 @@ def test_tree_panel_reads_an_earlier_kit_s_tree_and_a_large_tree(tmp_path, monke
 
     from tests import viewer_tree_fixtures as vf
 
-    _tree_stylesheet(monkeypatch)
     shots = vb._screenshot_dir(tmp_path) / "tree"
     shots.mkdir(parents=True, exist_ok=True)
     ws = tmp_path / "ws"

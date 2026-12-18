@@ -91,15 +91,6 @@
     if (text !== undefined && text !== null) e.textContent = text;
     return e;
   }
-  // the panel's own style sheet (live-tree.css), once
-  (function () {
-    if (document.querySelector('link[data-live-tree]')) return;
-    var link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = '/assets/live-tree.css';
-    link.setAttribute('data-live-tree', '1');
-    (document.head || document.documentElement).appendChild(link);
-  })();
   function fetchJSON(url) {
     return fetch(url, { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
       if (!r.ok) { var err = new Error('HTTP ' + r.status); err.status = r.status; throw err; }

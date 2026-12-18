@@ -421,8 +421,9 @@
         live.specs = Object.create(null);
         st.designs.forEach(function (d) {
           if (!d || typeof d.id !== 'string') return;
-          live.designs[d.id] = typeof d.title === 'string' ? d.title : '';
-          live.specs[d.id] = typeof d.spec === 'string' ? d.spec : '';
+          // its name and whole statement (the registration's own); an earlier server sends only title and spec
+          live.designs[d.id] = nameOf(d.name) || (typeof d.title === 'string' ? d.title : '');
+          live.specs[d.id] = nameOf(d.statement) || (typeof d.spec === 'string' ? d.spec : '');
         });
       }
       var out = [];

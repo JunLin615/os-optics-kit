@@ -1,4 +1,4 @@
-/* The design tree, summary first (live-tree.js loads this sheet): a requirement as the root, its solutions, their
+/* The design tree, summary first (live.html links this sheet): a requirement as the root, its solutions, their
    milestones, the other nodes folded. It styles the rows live-tree.js draws inside #dtree and nothing else; the
    popover itself, its header, a node's line (.vt-row, .vt-line, .vt-id, .vt-note, .vt-score, .vt-audit) and the node
    detail (.dt-detail) keep their rules in live.css and live-workspace.css.

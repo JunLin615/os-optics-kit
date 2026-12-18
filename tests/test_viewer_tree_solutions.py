@@ -469,6 +469,14 @@ class LiveHubTests(unittest.TestCase):
                 with LocalViewerServer(session, host="127.0.0.1", port=0, live_channel=channel, tree=ws,
                                        live_poll_interval=0.05) as server:
                     url = f"{server.url}api/tree/scope?scope=design&design={A}"
+                    # the server hands the tree the hub's own attempt documents (not the hub behind ``links``)
+                    self.assertIsNotNone(server.scoped_trees.running)
+                    self.assertEqual([a["attempt_key"] for a in server.scoped_trees.running()], ["case-one/1"])
+                    # and the page's list of requirements carries each one's name and whole statement
+                    status, live, _headers = _http_get_status_json(f"{server.url}api/live/state")
+                    self.assertEqual((status, live["designs"]), (200, [{
+                        "id": A, "title": "780 nm 2x beam expander", "spec": vf.STATEMENT[:300],
+                        "name": "780 nm 2x beam expander", "statement": vf.STATEMENT}]))
 
                     def running() -> tuple[dict, str]:
                         status, doc, _headers = _http_get_status_json(url)
@@ -520,10 +528,16 @@ class PanelWordsTests(unittest.TestCase):
         self.assertEqual(sorted(word for word in words if "design" in word.lower() and "design tree" not in word.lower()
                                 and "design-tree" not in word.lower() and "designs saved" not in word.lower()), [])
 
-    def test_the_panel_loads_its_own_style_sheet(self) -> None:
+    def test_the_page_links_the_panels_style_sheet_and_the_server_serves_it(self) -> None:
+        from os_optics_kit.viewer.server import KIT_ASSETS
+
         assets = Path(ts.__file__).resolve().parent / "assets"
         self.assertTrue((assets / "live-tree.css").is_file())
-        self.assertIn("'/assets/live-tree.css'", (assets / "live-tree.js").read_text(encoding="utf-8"))
+        self.assertIn("live-tree.css", KIT_ASSETS)
+        self.assertIn('<link rel="stylesheet" href="/assets/live-tree.css">',
+                      (assets / "live.html").read_text(encoding="utf-8"))
+        # the page links it: the panel no longer adds a <link> of its own
+        self.assertNotIn("live-tree.css'", (assets / "live-tree.js").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
