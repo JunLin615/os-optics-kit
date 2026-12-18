@@ -24,10 +24,14 @@ that are not in a release yet come first, under "Unreleased".
   (`activity`), carries the Engine's progress records of the evaluations made in the command's process (at most
   eight a second) and ends without a run. The page lists it as an analysis ("analysis done"), and the case keeps its
   verified result and its current version. Evaluations in worker processes (`--workers` above 1) are not reported.
-- The Live page's Activity panel draws the four seats that were active last instead of one lane per design case
-  (a workspace with a dozen cases left each trace two pixels of height) and notes how many are idle; a burst of
-  records leaves a short afterglow, so a run of one second can be seen. The ticks along a lane's base and the rate at
-  its name stay the counted records.
+- The Live page folds its idle seats away. Every design case has a seat, and a workspace soon holds a dozen: the
+  seats column ran past its foot, and the Activity panel left each trace two pixels of height. Both now show the
+  most active seats: a seat with a running attempt first, then the seat of the attempt on the stage, then the seats
+  by their newest attempt's start or end. The seats column draws eight (fewer where it is too short for their
+  slots) and stands for the rest with one line at its foot, "+N idle", which names them in its title and unfolds
+  them on a click. The Activity panel draws up to eight lanes, as many as it holds legibly, and notes the rest; a
+  burst of records leaves a short afterglow, so a run of one second can be seen. The ticks along a lane's base and
+  the rate at its name stay the counted records. Up to four seats, nothing changes.
 
 ### Changed
 
