@@ -156,19 +156,20 @@ that are not in a release yet come first, under "Unreleased".
   them on a click. The Activity panel draws up to eight lanes, as many as it holds legibly, and notes the rest; a
   burst of records leaves a short afterglow, so a run of one second can be seen. The ticks along a lane's base and
   the rate at its name stay the counted records. Up to four seats, nothing changes.
-- The Live page lists the scope's own cases, and the viewer may choose the scope. In a design's or a conversation's
-  scope the cases of the workspace's other designs kept their tabs, seats, lanes and command rows, tagged "From
-  another design": a workspace with four designs showed fourteen of them to a conversation that owned one. They are
-  now put away (a case the host or the viewer holds as a reference stays listed while it is held), and a control in
-  the page's top bar, shown once a host named a conversation or a design, chooses what the page lists by the
-  Viewer's existing scopes: "Current design" (the default with a design), "This conversation" or "Whole workspace"
-  (every design, read-only, as the host's "Browse all designs"); its title counts the cases put away. The viewer's
-  choice lasts until the host names another conversation, design or scope than it did before. `window.__live`
-  gains `chooseScope(mode)` and `listing()`; `scope()` and the selection echoed to the host are unchanged.
-- The design tree says why it is empty. A design whose assistant ran and analysed but committed no node showed
-  "No nodes yet" and nothing else, which read as a broken panel. The empty tree now says that a node is a committed
-  milestone (a baseline, an accepted change, the delivered design) and that runs show under the tabs without one,
-  and offers "Show the whole workspace", which opens the tree on every design of the workspace.
+- The Live page lists the scope's own cases, and the viewer may choose the scope. In a requirement's or a
+  conversation's scope the cases of the workspace's other requirements kept their tabs, seats, lanes and command
+  rows, tagged as another one's: a workspace with four requirements showed fourteen of them to a conversation that
+  owned one. They are now put away (a case the host or the viewer holds as a reference stays listed while it is
+  held), and a control in the page's top bar, shown once a host named a conversation or a requirement, chooses what
+  the page lists: "Current requirement" (the default with a requirement) or "Whole workspace" (every requirement,
+  read-only, as the host's browse-all view), with "This conversation only" as a filter on the list; its title
+  counts the cases put away. The viewer's choice lasts until the host names another conversation, requirement or
+  scope than it did before. `window.__live` gains `chooseScope(mode)` and `listing()`; `scope()` and the selection
+  echoed to the host are unchanged.
+- The design tree says why it is empty. A requirement whose assistant ran and analysed but committed no node showed
+  "No nodes yet" and nothing else, which read as a broken panel. The empty tree now says what makes a node and that
+  runs show under the tabs without one, and offers "Show the whole workspace", which opens the tree on every
+  requirement of the workspace.
 - The team record shows who did what. Every `team` journal event records its writer as `actor` when the agent host
   attests it in the command's environment (`DSH_SESSION_ID`, optional `DSH_OSO_ROOT_SESSION_ID`,
   `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME`, `DSH_OSO_CONTEXT`; OS Optics Agent sets
