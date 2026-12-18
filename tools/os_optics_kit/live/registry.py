@@ -32,6 +32,12 @@ conversation's results from the others' with it.
 Which design: a run of a process a host bound to a design (``design_scope.current``) records the design's id as
 ``design`` (and its working copy as ``variant``) on its attempt start document, on the version it creates and on a case
 it creates. Records without them (earlier kits, unbound runs) belong to no design: the workspace's unscoped history.
+
+Which solution: beside ``design`` a record carries ``solution``, the solution of that requirement the run belongs to
+(``capture.resolve_scope``: the bound working copy, else the solution the requirement's tree offers at registration).
+Outside a host, a run of a Project in a workspace that has a current requirement (``.os-optics/current.json``)
+records that requirement as ``design`` and its current solution as ``solution``. A record without ``solution`` (an
+earlier kit's, or a requirement that has no solution yet) names none.
 """
 
 from __future__ import annotations
@@ -59,13 +65,16 @@ from .channel import (END_SCHEMA, STREAM_SCHEMA, _read_json_file, file_identity,
 __all__ = [
     "ATTEMPT_SCHEMA", "BEAT_S", "CASE_SCHEMA", "CURRENT_SCHEMA", "LATE_S", "LOST_S", "RETENTION_S", "SESSION_GRAMMAR",
     "VERSION_SCHEMA",
-    "AttemptWriter", "ChannelUnavailable", "LiveRunError", "Registration", "attempt_numbers", "attempt_status",
+    "AttemptWriter", "ChannelUnavailable", "LiveRunError", "Registration", "amend_end", "attempt_numbers",
+    "attempt_status",
     "case_dir", "case_folders", "case_list", "case_tree", "cases_with_digest", "design_fields", "document_digest",
     "edit_record",
     "legacy_attempt", "legacy_attempt_numbers", "legacy_end", "legacy_stream", "legacy_stream_ids", "list_case_ids",
     "bound_digests", "manifest_project_sha256", "newest_mtime", "process_namespace", "read_attempt", "read_beat",
     "read_case", "read_current", "read_end", "read_versions", "register", "resolve_version", "result_state",
-    "run_binding", "same_input", "set_current", "valid_design", "valid_id", "valid_session", "valid_version_id",
+    "running_attempts",
+    "run_binding", "same_input", "set_current", "solution_of", "valid_design", "valid_id", "valid_session",
+    "valid_version_id",
     "version_id_error",
 ]
 
@@ -373,14 +382,53 @@ def cases_with_digest(channel: str | Path, digest: str, *, design: str | None = 
             and any(v["document_sha256"] == digest for v in read_versions(channel, case_id).values())]
 
 
-def design_fields(design: str | None, variant: str | None = None) -> dict[str, Any]:
-    """``{"design", "variant"}`` of a record written in design mode (only the members that are set: an unbound run's
-    records stay as earlier kits wrote them)."""
+_START_NAME = re.compile(r"([1-9][0-9]{0,8})\.json")
+
+
+def running_attempts(channel: str | Path, design: str, *, now: float | None = None) -> list[dict[str, Any]]:
+    """The attempts of the channel that name requirement ``design``, started, have no end record and still live
+    (``attempt_status`` "running": a live wrapper process and a recent heartbeat; a lost attempt is not listed):
+    ``[{"case", "attempt", "started_at", "started_t", "solution", "conversation", "activity"}]`` (``solution``:
+    ``solution_of``; ``conversation``: the publishing conversation; ``activity``: the analysis command of an analysis
+    attempt), in no particular order. Total, lock-free, and cheap: one listing of each case's attempts, then the
+    start document and heartbeat of the attempts without an end record only."""
+    now = time.time() if now is None else now
+    found: list[dict[str, Any]] = []
+    for case_id in _listdir(Path(channel) / DESIGNS):
+        if not valid_id(case_id):
+            continue
+        names = set(_listdir(_attempts_dir(channel, case_id)))
+        for name in names:
+            match = _START_NAME.fullmatch(name)
+            if match is None or f"end-{match.group(1)}.json" in names:
+                continue
+            n = int(match.group(1))
+            doc = read_attempt(channel, case_id, n)
+            if doc is None or doc.get("design") != design:
+                continue
+            if attempt_status(doc, None, read_beat(channel, case_id, n), now=now)["status"] != "running":
+                continue
+            if read_end(channel, case_id, n) is not None:
+                continue  # it ended while it was read
+            started_t = _number(doc.get("started_t"))
+            activity = doc.get("activity")
+            found.append({"case": case_id, "attempt": n, "started_at": doc.get("started_at"),
+                          "started_t": started_t if started_t is not None else _iso_t(doc.get("started_at")),
+                          "solution": solution_of(doc), "conversation": _session_of(doc),
+                          "activity": activity if isinstance(activity, str) else None})
+    return found
+
+
+def design_fields(design: str | None, variant: str | None = None, solution: str | None = None) -> dict[str, Any]:
+    """``{"design", "variant", "solution"}`` of a record written for a requirement (only the members that are set: a
+    run without a requirement keeps its records as earlier kits wrote them)."""
     out: dict[str, Any] = {}
     if design:
         out["design"] = design
         if variant:
             out["variant"] = variant
+        if solution:
+            out["solution"] = solution
     return out
 
 
@@ -804,7 +852,8 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
              root: bool = False, keep_current: bool = False, title: str | None = None,
              default_title: str | None = None, label: str | None = None, agent: str | None = None,
              changes: dict[str, Any] | None = None, session: str | None = None,
-             now: float | None = None, design: str | None = None, variant: str | None = None) -> Registration:
+             now: float | None = None, design: str | None = None, variant: str | None = None,
+             solution: str | None = None) -> Registration:
     """Register a run of ``project_bytes`` in case ``case_id``: find or create its version, move the current
     pointer (unless ``keep_current``). Idempotent: a retry of the same content registers nothing new.
 
@@ -821,8 +870,8 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
     version whose parent is the case's current version (no parent declared, no edit record) when that version was
     published by another conversation is registered as asked, with a CURRENT_FROM_OTHER_SESSION warning: continuing
     another conversation's design is legitimate, but it should be meant (a new design takes its own ``--case``).
-    ``design`` / ``variant``: the design (and working copy) the publishing process is bound to, recorded on a new
-    version and a new case (``design_fields``)."""
+    ``design`` / ``variant`` / ``solution``: the requirement (its working copy, its solution) the run belongs to,
+    recorded on a new version and a new case (``design_fields``)."""
     if session is not None and not valid_session(session):
         raise LiveRunError("SESSION_INVALID", f"--session must match {SESSION_GRAMMAR}", session=str(session)[:80])
     if not valid_id(case_id):
@@ -967,7 +1016,7 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
                 wc.write_json_atomic(folder / "case.json", {
                     "schema": CASE_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": case_id,
                     "title": title or default_title or case_id, "created_at": stamp_at, "created_t": stamp_t,
-                    "created_by": agent, "created_session": session, **design_fields(design, variant)})
+                    "created_by": agent, "created_session": session, **design_fields(design, variant, solution)})
             elif title is not None and title != case_doc.get("title"):
                 wc.write_json_atomic(folder / "case.json", {**case_doc, "title": title})
             # 5. new versions, oldest first: each its Project copy first, then the record that makes it exist
@@ -975,12 +1024,13 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
                 write_version(base_id, base_number, base.data, {
                     "parent": base_parent, "parent_basis": base.basis, "document_sha256": base.digest,
                     "project": base.path.as_posix(), "label": None, "agent": agent, "session": session,
-                    "changes": base.changes, "registered_as": "base", **design_fields(design, variant)})
+                    "changes": base.changes, "registered_as": "base",
+                    **design_fields(design, variant, solution)})
             if registration.created:
                 write_version(registration.version_id, registration.number, project_bytes, {
                     "parent": parent_id, "parent_basis": basis, "document_sha256": digest,
                     "project": Path(project_path).resolve().as_posix(), "label": label, "agent": agent,
-                    "session": session, "changes": changes, **design_fields(design, variant)})
+                    "session": session, "changes": changes, **design_fields(design, variant, solution)})
             # 6. the current pointer follows the run unless asked to stay (a base never moves it)
             if not keep_current and (current is None or current.get("version_id") != registration.version_id):
                 _write_current(folder, case_id, registration.version_id, agent, "run", stamp_at, stamp_t)
@@ -1147,6 +1197,21 @@ class AttemptWriter:
             self._fail(exc)
 
 
+def amend_end(channel: str | Path, case_id: str, n: int, fields: dict[str, Any]) -> bool:
+    """Add ``fields`` to attempt ``n``'s end record (atomic replace, under the case's lock); members the record
+    already holds are kept as they are. False when there is no end record. Raises ``ChannelUnavailable`` or OSError
+    when the channel cannot be locked or written."""
+    folder = case_dir(channel, case_id)
+    with _case_lock(folder):
+        end = read_end(channel, case_id, n)
+        if not isinstance(end, dict):
+            return False
+        added = {key: value for key, value in fields.items() if key not in end}
+        if added:
+            wc.write_json_atomic(folder / "attempts" / f"end-{n}.json", {**end, **added})
+    return True
+
+
 # --------------------------------------------------------------------------------------- the CLI documents
 
 def _attempt_entry(case_key: str, n: int, doc: dict[str, Any] | None, end: dict[str, Any] | None,
@@ -1169,12 +1234,24 @@ def _attempt_entry(case_key: str, n: int, doc: dict[str, Any] | None, end: dict[
 
 
 def _design_of(doc: dict[str, Any] | None) -> dict[str, Any]:
-    """The ``design``/``variant`` a record names, when it names a valid design (``design_fields``)."""
+    """The ``design``/``variant``/``solution`` a record names, when it names a valid design (``design_fields``)."""
     doc = doc or {}
     design, variant = doc.get("design"), doc.get("variant")
     if not valid_design(design):
         return {}
-    return design_fields(design, variant if valid_design(variant) else None)
+    return design_fields(design, variant if valid_design(variant) else None, solution_of(doc))
+
+
+def solution_of(doc: dict[str, Any] | None) -> str | None:
+    """The solution a record names: its ``solution``, else the ``variant`` of a record an earlier kit wrote for a
+    bound working copy (a variant is a solution); None for a record that names no requirement or no solution."""
+    doc = doc or {}
+    if not valid_design(doc.get("design")):
+        return None
+    for key in ("solution", "variant"):
+        if valid_design(doc.get(key)):
+            return str(doc[key])
+    return None
 
 
 def _mark_superseded(entries: list[dict[str, Any]]) -> None:

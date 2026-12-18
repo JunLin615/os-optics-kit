@@ -127,6 +127,8 @@ class AttemptTail:
     gaps: int = 0
     malformed: int = 0
     end: dict[str, Any] | None = None
+    end_stat: tuple[int, int] | None = None  # the end record's file as it was when read
+    end_watch_until: float | None = None  # monotonic time before which a changed end record is read again
     beat: dict[str, Any] | None = None
     beat_stat: tuple[int, int] | None = None
 
@@ -382,13 +384,46 @@ class ChannelFollower:
         if att.end is not None:
             return
         # The end record is written after the last event, so one seen before reading the events follows all of them.
+        stat = _stat_key(att.end_path)
         end = read_json(att.end_path)
         end = end if _valid_end(end, att.n) else None
         self._read_events(att, out)
         if end is not None:
-            att.end = end
+            att.end, att.end_stat = end, stat
             out.append({"kind": "end", "case_key": att.case_key, "attempt": att.n, "end": end,
                         "counters": att.counters()})
+
+    def refresh_ends(self, window_s: float) -> list[tuple[str, int, dict[str, Any]]]:
+        """``[(case_key, attempt, end record)]`` of the ended attempts whose end record changed on disk since it was
+        read: the commit of an attempt's run writes the node's id there (``node_id``), after the end. Only an end
+        record written less than ``window_s`` ago is looked at (one stat each), and only until it links a node, so
+        a channel's history costs nothing. The new record is the tail's from then on."""
+        now, wall = time.monotonic(), time.time()
+        found: list[tuple[str, int, dict[str, Any]]] = []
+        for tail in self.cases.values():
+            if tail.legacy:
+                continue
+            for att in tail.attempts.values():
+                if att.end is None or isinstance(att.end.get("node_id"), str):
+                    continue
+                if att.end_watch_until is None:  # first look: how long it stays watched, from when it was written
+                    written = att.end_stat[0] / 1e9 if att.end_stat is not None else wall
+                    att.end_watch_until = now + max(0.0, window_s - max(0.0, wall - written))
+                if now >= att.end_watch_until:
+                    continue
+                stat = _stat_key(att.end_path)
+                if stat is None or stat == att.end_stat:
+                    continue
+                end = read_json(att.end_path)
+                if not _valid_end(end, att.n):
+                    continue  # being replaced: read again next time
+                att.end_stat = stat
+                # a change of the file restarts the watch (a note was added; the node's link may still follow)
+                att.end_watch_until = now + window_s
+                if end != att.end:
+                    att.end = end
+                    found.append((att.case_key, att.n, end))
+        return found
 
     def reread_end(self, case_key: str, n: int) -> dict[str, Any] | None:
         """The attempt's end record as it is on disk now (read before publishing an attempt as lost); the next poll

@@ -1420,7 +1420,10 @@ def main(argv=None):
         trajectory = run_zoom(spec, args.out, base=wc.read_json(base_path), base_path=base_path,
                               overwrite=args.overwrite, study=args.study, workers=execution["workers"],
                               resume=execution["resume"], limits=execution["limits"], outputs=execution.get("outputs"))
-        return compact(trajectory)
+        from .study import node as study_node
+
+        # a finished study is one design-tree node: the Project it wrote, with its trajectory
+        return study_node.record_zoom(args.out, trajectory, compact(trajectory))
 
     return wc.emit(workflow, EXIT_CODES)
 

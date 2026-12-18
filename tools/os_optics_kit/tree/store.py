@@ -133,6 +133,8 @@ MAX_PROVENANCE_BYTES = 64 * 1024 * 1024
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 HEX64 = re.compile(r"[0-9a-f]{64}")
+#: ``TIME_FORMAT`` as ``timestamp`` writes it (zero-padded ASCII digits).
+_STAMP = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z")
 _BRANCH = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
 _ROLE = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
 _EXT = re.compile(r"[a-z0-9]{1,16}")
@@ -196,7 +198,16 @@ def timestamp() -> str:
 
 
 def parse_timestamp(text: Any) -> float:
-    """Seconds since the epoch of a ``timestamp`` text (0 for anything else)."""
+    """Seconds since the epoch of a ``timestamp`` text (0 for anything else).
+
+    Every reader of a tree's solutions parses the time of every journal event (``solutions.lines``, once a commit),
+    so the form ``timestamp`` writes is read directly; any other text takes ``time.strptime``, with the same answer."""
+    match = _STAMP.fullmatch(text) if isinstance(text, str) else None
+    if match is not None:
+        year, month, day, hour, minute, second = map(int, match.groups())
+        # the ranges time.strptime accepts without looking at the calendar; anything else is left to it
+        if year >= 1 and 1 <= month <= 12 and 1 <= day <= 28 and hour <= 23 and minute <= 59 and second <= 59:
+            return float(calendar.timegm((year, month, day, hour, minute, second, 0, 0, 0)))
     try:
         return float(calendar.timegm(time.strptime(text, TIME_FORMAT)))
     except (TypeError, ValueError):

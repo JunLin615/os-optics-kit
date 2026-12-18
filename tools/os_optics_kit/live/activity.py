@@ -6,7 +6,8 @@ the request, the command is an attempt of its Project's version for as long as i
 ``cli.main``):
 
 * the attempt's start document names the command (``activity``) beside what a ``live run`` records (conversation,
-  seat, design binding, the registered bytes); the Project's version does not become its case's current one;
+  seat, requirement and solution, the registered bytes); the Project's version does not become its case's current
+  one;
 * the Engine's own progress records of every evaluation the command makes in its process reach the attempt's events
   (``run_control.monitored``: the Engine's active monitor), thinned to ``MAX_RECORDS_S`` a second;
 * the attempt ends with the command (exit code 0, else 1; 130 for Ctrl-C) and names no run: the page shows the
@@ -125,9 +126,8 @@ def _open(command: str, project: Path, out_dir: Path | None) -> Feed | None:
 
     project_path = project.resolve()
     data = project_path.read_bytes()
-    binding = capture.resolve_design()
-    design = binding.design if binding is not None else None
-    variant = binding.variant if binding is not None else None
+    scope = capture.run_scope(project_path)
+    design, variant = scope.design, scope.variant
     channel_dir = default_channel(project_path)
     session, _from, _warning = capture.resolve_session(None)
     seat = (os.environ.get(capture.AGENT_ENV) or "").strip()
@@ -141,7 +141,7 @@ def _open(command: str, project: Path, out_dir: Path | None) -> Feed | None:
     registration = registry.register(
         channel_dir, case_id, project_path, data, keep_current=True,
         default_title=capture.fitted_name(capture.default_label(project_path)), agent=agent, changes=changes,
-        session=session, design=design, variant=variant)
+        session=session, design=design, variant=variant, solution=scope.solution)
     writer = registry.AttemptWriter(channel_dir, case_id, registration.version_id)
     run_dir = (out_dir.resolve() if out_dir is not None else project_path.parent).as_posix()
     started_at, started_t = registry._stamp()
@@ -154,7 +154,7 @@ def _open(command: str, project: Path, out_dir: Path | None) -> Feed | None:
         "pid": os.getpid(), "wrapper_pid": os.getpid(), "host": socket.gethostname(),
         "process_namespace": registry.process_namespace(), "process_started": token,
         "compute_budget": budget, "wavelengths_nm": wavelengths, "changes": changes, "engine_args": [],
-        **capture.design_fields(design, variant)})
+        **scope.fields()})
     if writer.attempt is None:
         return None
     beater = capture._Beater(writer, registry.BEAT_S)

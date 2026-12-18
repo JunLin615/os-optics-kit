@@ -1707,7 +1707,7 @@ def test_commit_best_runs_then_commits_and_never_raises(monkeypatch, tmp_path):
                     "workspace": "ws"}
     assert calls == [("run", "best-project.json", "best-run"),
                      ("commit", "best-project.json", "opt", "optimize: best candidate (CONVERGED)", "best-run",
-                      [("optimize-result", "result.json")])]
+                      [("optimize-result", "result.json"), ("study.result", "result.json")])]
     # a stale best-run/ is replaced, a refused run or commit is reported, not raised
     monkeypatch.setattr(cases, "run_project", lambda project, run_dir, env: (65, {"problems": ["bad"]}, "x"))
     refused = optimize.commit_best({"best": {}}, out)

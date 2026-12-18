@@ -5,9 +5,9 @@ embedded Live page shows it as the conversation's (and design's) result.
 
     python -m os_optics_kit.live.adopt RUN_DIR [--project P.json]
 
-prints one JSON line ``{"status": "PUBLISHED" | "ALREADY" | "SKIPPED", "reason"?, "case"?, "attempt"?, "design"?}``
-and exits 0 for all three (2 for a usage error only). ``adopt_run`` returns the same document and never raises: a host
-calls it after every run that finished, and a publication can never fail that run.
+prints one JSON line ``{"status": "PUBLISHED" | "ALREADY" | "SKIPPED", "reason"?, "case"?, "attempt"?, "design"?,
+"node"?, "node_warning"?}`` and exits 0 for all three (2 for a usage error only). ``adopt_run`` returns the same
+document and never raises: a host calls it after every run that finished, and a publication can never fail that run.
 
 A run that completed but missed a target (``os-optics project run`` exit 1, or 2 for an undetermined target, under the
 requirements status contract) is a result like any other: it is published, and its end record carries the exit code
@@ -39,6 +39,13 @@ and the design binding (``design_scope``: design, variant; the channel is then t
 ``live run`` would use (OS_OPTICS_KIT_LIVE_CHANNEL, else the bound workspace's, else the Project's), and the case the
 one ``live run`` of the same Project would join (``capture._undeclared_case``). Without ``--project`` the run's own
 ``project.json`` is registered as the Project.
+
+A published run of a requirement (``record.resolve_scope``: the binding, else the current requirement of the
+workspace the Project lies in) also becomes a node of its solution, as a ``live run`` of it does
+(``record.run_node``): ``node`` then names it (``{"node_id", "label", "solution", "requirement", "created"}``) and the
+attempt's end record links it; ``node_warning`` says why a run was not recorded (the publication stands). A run found
+published already is recorded only when its attempt links no node yet. The node is committed by the process whose own
+environment carries the requirement (the command line; ``adopt_run`` given another ``environ`` publishes only).
 """
 
 from __future__ import annotations
@@ -143,7 +150,7 @@ def adopt_run(run_dir: str | os.PathLike, project: str | os.PathLike | None = No
 def _adopt(run_dir: Path, project: Path | None, env: Mapping[str, str]) -> dict[str, Any]:
     from .. import design_scope
     from ..workflow_common import WorkflowError
-    from . import capture
+    from . import capture, record
 
     try:
         binding = design_scope.current(env)
@@ -161,7 +168,11 @@ def _adopt(run_dir: Path, project: Path | None, env: Mapping[str, str]) -> dict[
     if any(part == ".os-optics" for part in run_dir.parts):
         return _skipped("scratch")
     project_path = project.resolve() if project is not None else run_dir / "project.json"
-    design = variant = None
+    try:
+        scope = record.resolve_scope(project_path, env)
+    except WorkflowError as exc:
+        return _skipped(f"refused:{exc.code}")
+    design = scope.design
     if binding is not None:
         workspace = design_scope.bound_workspace(binding).resolve()
         if not _inside(run_dir, workspace) or (project is not None and not _inside(project_path, workspace)):
@@ -169,7 +180,6 @@ def _adopt(run_dir: Path, project: Path | None, env: Mapping[str, str]) -> dict[
         # a working copy publishes its own runs only (its Project may be any file of the workspace: a user input)
         if binding.dir is not None and not _inside(run_dir, binding.dir.resolve()):
             return _skipped("foreign", design=binding.design)
-        design, variant = binding.design, binding.variant
     tagged = {"design": design} if design else {}
     try:
         run_bytes = (run_dir / "project.json").read_bytes()
@@ -207,12 +217,41 @@ def _adopt(run_dir: Path, project: Path | None, env: Mapping[str, str]) -> dict[
             found = None
         if found is not None:
             case_id, n, doc = found
-            return {"status": "ALREADY", "case": case_id, "attempt": n,
-                    **({"design": doc["design"]} if registry.valid_design(doc.get("design")) else {})}
-        return _publish(channel, run_dir, project_path, data, project_sha256, run_sha, identity, manifest, outcome,
-                        env, design, variant)
+            recorded = doc.get("design") if registry.valid_design(doc.get("design")) else None
+            result = {"status": "ALREADY", "case": case_id, "attempt": n,
+                      **({"design": recorded} if recorded else {})}
+            end = registry.read_end(channel, case_id, n) or {}
+            if recorded == design and not isinstance(end.get("node_id"), str):
+                result.update(_record(channel, case_id, n, project_path, run_dir, scope, env))
+            return result
+        result = _publish(channel, run_dir, project_path, data, project_sha256, run_sha, identity, manifest, outcome,
+                          env, scope)
+        if result["status"] == "PUBLISHED":
+            result.update(_record(channel, result["case"], result["attempt"], project_path, run_dir, scope, env))
+        return result
     finally:
         capture._release(lock)
+
+
+def _record(channel: Path, case_id: str, n: int, project_path: Path, run_dir: Path, scope: Any,
+            env: Mapping[str, str]) -> dict[str, Any]:
+    """Record the published run as a node of its solution (module docstring): ``{"node": {...}}``,
+    ``{"node_warning": {...}}`` or ``{}``. Total."""
+    from . import capture, record
+
+    if not scope.design or env is not os.environ:
+        return {}
+    found = record.run_node(project_path, run_dir, scope)
+    node = found.get("node")
+    if node is not None:
+        if found.get("linked_attempt") is None:
+            capture._link_node(channel, case_id, n, node["node_id"])
+        return {"node": node}
+    if found.get("warning") is not None:
+        with contextlib.suppress(Exception):
+            registry.amend_end(channel, case_id, n, {"node_warning": found["warning"]})
+        return {"node_warning": found["warning"]}
+    return {}
 
 
 def _wait_lock(run_dir: Path) -> list[int] | None:
@@ -230,9 +269,10 @@ def _wait_lock(run_dir: Path) -> list[int] | None:
 
 def _publish(channel: Path, run_dir: Path, project_path: Path, data: bytes, project_sha256: str, run_sha: str,
              identity: dict[str, Any], manifest: dict[str, Any], outcome: str, env: Mapping[str, str],
-             design: str | None, variant: str | None) -> dict[str, Any]:
+             scope: Any) -> dict[str, Any]:
     from . import capture
 
+    design, variant = scope.design, scope.variant
     tagged = {"design": design} if design else {}
     session, _from, _warning = capture.resolve_session(None, env)
     agent_value = (env.get(capture.AGENT_ENV) or "").strip()
@@ -243,7 +283,8 @@ def _publish(channel: Path, run_dir: Path, project_path: Path, data: bytes, proj
     try:
         registration = registry.register(
             channel, case_id, project_path, data, default_title=capture.fitted_name(default_label(project_path)),
-            agent=agent, changes=changes, session=session, design=design, variant=variant)
+            agent=agent, changes=changes, session=session, design=design, variant=variant,
+            solution=scope.solution)
     except registry.LiveRunError as exc:
         return _skipped(f"refused:{exc.code}", **tagged)
     except (registry.ChannelUnavailable, OSError):
@@ -258,7 +299,7 @@ def _publish(channel: Path, run_dir: Path, project_path: Path, data: bytes, proj
         "project_sha256": project_sha256, "document_sha256": registration.document_sha256,
         "engine_project": project_path.as_posix(), "run_dir": run_dir.as_posix(), "started_at": started_at,
         "started_t": started_t, "compute_budget": budget, "wavelengths_nm": wavelengths, "changes": changes,
-        "engine_args": [], "adopted": True, **registry.design_fields(design, variant)})
+        "engine_args": [], "adopted": True, **scope.fields()})
     if n is None:
         return _skipped("channel", **tagged)
     writer.end(exit_code=_EXIT_CODES.get(str(status.get("validation_status")), 0), run_dir=run_dir.as_posix(),
