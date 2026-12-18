@@ -1983,7 +1983,7 @@ def test_live_page_keeps_one_tab_and_one_seat_per_design_case(tmp_path):
                                       ["agent-a", "agent-c"]],
                                      ["beta", ["beta/1", "beta/2"], ["v1", "v2"], "v2", ["agent-b"]]], cases
                     # beta runs two attempts (two versions) on one tab; the deck: two running, three done
-                    assert after["tabs"][1]["act"] == "2 branches running", after
+                    assert after["tabs"][1]["act"] == "2 runs in progress", after
                     assert (after["nums"]["running"], after["nums"]["done"]) == ("2", "3"), after
                     assert not errors, errors
                 finally:
@@ -1997,7 +1997,7 @@ def test_live_page_keeps_one_tab_and_one_seat_per_design_case(tmp_path):
 def test_live_version_tree_opens_and_moves_with_the_keyboard(tmp_path):
     """The version-tree disclosure beside a case's tab: Tab from the tab reaches its toggle, Enter opens the popover
     (a dialog holding a tree) with focus on the version on air. The tree shows the branch (v2 and v3 both from v1),
-    CURRENT on v3, RUNNING and ON AIR on v2 (a running attempt), each version's attempts (verified, running, lost) and
+    CURRENT on v3, IN PROGRESS and ON AIR on v2 (a running attempt), each version's attempts (verified, running, lost) and
     an audit link per attempt opening in a new page. Up/Down/Home/End move between versions, Left collapses then goes
     to the parent, Right enters the attempts and moves along them, Escape closes and puts focus back on the toggle
     without touching the selection."""
@@ -2041,7 +2041,7 @@ def test_live_version_tree_opens_and_moves_with_the_keyboard(tmp_path):
                     assert [r["v"] for r in tree["rows"]] == ["v1", "v2", "v3"], tree
                     assert [(r["level"], r["guide"]) for r in tree["rows"]] == [("1", ""), ("2", "├─"), ("2", "└─")], tree
                     assert rows["v3"]["badges"] == ["CURRENT"], rows
-                    assert rows["v2"]["badges"] == ["RUNNING", "ON AIR"] and rows["v2"]["selected"] == "true", rows
+                    assert rows["v2"]["badges"] == ["IN PROGRESS", "ON AIR"] and rows["v2"]["selected"] == "true", rows
                     assert rows["v1"]["badges"] == [] and rows["v1"]["selected"] == "false", rows
                     assert [a for a, _ in rows["v1"]["atts"]] == ["alpha/1", "alpha/5"], rows
                     assert [a for a, _ in rows["v2"]["atts"]] == ["alpha/2", "alpha/4"], rows
@@ -3610,7 +3610,7 @@ def test_live_page_switches_language_in_place_and_honours_reduced_motion(tmp_pat
                 page.wait_for_function(ready, timeout=30000)
                 st = page.evaluate(_LIVE_LANG_JS)
                 assert (st["lang"], st["title"], st["commands"], st["run"], st["btn"], st["btnHidden"]) == (
-                    "en", "OS Optics Live", "commands", "running", "中文", False), st
+                    "en", "OS Optics Live", "commands", "in progress", "中文", False), st
                 assert st["hostPrefs"] is None and st["theme"] in ("light", "dark"), st
                 cam = st["cam"]
                 page.evaluate("() => { window.__marker = 1; }")
@@ -3618,7 +3618,7 @@ def test_live_page_switches_language_in_place_and_honours_reduced_motion(tmp_pat
                 page.wait_for_function("() => document.documentElement.lang === 'zh-CN'", timeout=5000)
                 st = page.evaluate(_LIVE_LANG_JS)
                 assert (st["title"], st["commands"], st["run"], st["btn"], st["stored"]) == (
-                    "OS Optics 实时", "命令", "运行中", "EN", "zh-CN"), st
+                    "OS Optics 实时", "命令", "进行中", "EN", "zh-CN"), st
                 assert st["caseKey"] == "s1" and st["cam"] == cam, st
                 assert page.evaluate("() => window.__marker") == 1   # switched in place, not reloaded
                 page.click("#langbtn")
@@ -3633,7 +3633,7 @@ def test_live_page_switches_language_in_place_and_honours_reduced_motion(tmp_pat
                 page.goto(server.url + "?lang=zh", wait_until="domcontentloaded")
                 page.wait_for_function(ready, timeout=30000)
                 st = page.evaluate(_LIVE_LANG_JS)
-                assert (st["lang"], st["commands"], st["run"]) == ("zh-CN", "命令", "运行中"), st
+                assert (st["lang"], st["commands"], st["run"]) == ("zh-CN", "命令", "进行中"), st
                 assert st["cam"] == "wide", st   # reduced motion: the camera starts fixed wide
                 ctx.close()
                 assert not errors, errors

@@ -6,7 +6,8 @@ The #194 repro, embedded after the host's proof: the shared 20-node fixture is d
 selects node m02; the switch to an independent design B with nothing published leaves zero rows, no selection, no
 detail, no Inspect link and no Inspect overlay of A; B publishes Beta (a run and a commit of its own tree) and sees only
 B; back to A finds A as it was (its remembered node is A's own). Then the same design from a second conversation, the
-workspace scope (every design's tree under its title, the unscoped history read-only), the conversation scope, and
+workspace scope (one card per requirement in place of the tabs; every design's tree under its title, the unscoped
+history read-only), the conversation scope, and
 late answers of the previous scope dropped. Standalone: a page reload, two workspaces, and unrelated designs of the
 same spec. Runs are recorded with the design binding of ``live run`` (DSH_OSO_DESIGN_*); the Engine runs for real.
 """
@@ -46,6 +47,12 @@ _STAGE_JS = """() => { const L = window.__live;
       const t = w.querySelector('.tab');
       return [t.querySelector('.label').textContent, [t.querySelector('.org').textContent, t.getAttribute('data-origin'),
                                                       t.getAttribute('data-design')]]; }))}; }"""
+#: the workspace's cards as a viewer sees them, and how many tabs a viewer can see
+_CARDS_JS = """() => { const r = document.getElementById('reqs');
+  const seen = e => !e.hidden && getComputedStyle(e).display !== 'none';
+  return {on: !!r && seen(r), ids: Array.from(document.querySelectorAll('#reqs .rq-card')).map(e => e.getAttribute('data-id')),
+    names: Array.from(document.querySelectorAll('#reqs .rq-card .rq-name')).map(e => e.textContent),
+    tabs: Array.from(document.querySelectorAll('#tabs-track .tabw')).filter(seen).length}; }"""
 
 
 @pytest.fixture(autouse=True)
@@ -192,7 +199,7 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                 a = _wait(frame, _STAGE_JS, "S.scope.state === 'own' && S.scope.mode === 'design' && S.model "
                                             "&& S.attempt && S.attempt.endsWith('/1') && S.featured !== null")
                 assert a["scope"]["design"] == A and a["tabs"]["Alpha"][:2] == ["", None], a
-                assert a["tabs"]["Legacy relay"][:2] == ["Not linked to a design", "unlinked"], a
+                assert a["tabs"]["Legacy relay"][:2] == ["Not linked to a requirement", "unlinked"], a
                 frame.wait_for_function("() => window.OSOpticsTree.state().nodes === 20", timeout=20000)
                 _open_tree(frame)
                 t = _wait(frame, _TREE_JS, "S.rows.length === 20")
@@ -222,7 +229,7 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                 # independent design B, nothing published: the #194 repro. Nothing of A's stays
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-b", "design": B})
                 b = _wait(frame, _STAGE_JS, "S.scope.state === 'waiting' && !S.model && S.attempt === null")
-                assert b["tabs"]["Alpha"][:2] == ["From another design", "other"], b
+                assert b["tabs"]["Alpha"][:2] == ["From another requirement", "other"], b
                 t = _wait(frame, _TREE_JS, "S.state.nodes === 0 && S.state.enabled")
                 assert t["rows"] == [] and t["links"] == [] and t["state"]["selected"] is None, t
                 assert t["detail"] is False and t["inspect"] is False and t["opened"] is False, t
@@ -262,10 +269,11 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                 # the whole workspace: every design's tree under its title, then the history, read-only
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-a", "design": A,
                                                           "scope": "workspace"})
-                w = _wait(frame, _STAGE_JS, "S.scope.state === 'workspace' && S.scope.mode === 'workspace'")
-                assert w["tabs"]["Alpha"][0] == "Alpha 45 mm" and w["tabs"]["Beta"][0] == "Beta 50 mm", w
-                assert w["tabs"]["Legacy relay"][0] == "History (read-only)", w
-                assert w["tabs"]["Alpha"][2] == A and w["tabs"]["Legacy relay"][2] == "~", w
+                _wait(frame, _STAGE_JS, "S.scope.state === 'workspace' && S.scope.mode === 'workspace'")
+                # one card per requirement (then the history) in place of every tab of every requirement
+                cards = _wait(frame, _CARDS_JS, "S.on && S.ids.length === 3")
+                assert cards["names"] == ["Alpha 45 mm", "Beta 50 mm", "History"], cards
+                assert cards["ids"] == [A, B, "~"] and cards["tabs"] == 0, cards
                 frame.wait_for_function("() => window.OSOpticsTree.state().groups.length === 3", timeout=15000)
                 _open_tree(frame)
                 t = _wait(frame, _TREE_JS, "S.rows.length === 22")
@@ -290,11 +298,11 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                 _open_tree(frame)
                 z = _wait(frame, _TREE_JS, "S.rows.length === 22 && S.meta.indexOf('整个工作区') === 0")
                 assert z["groups"][-1] == "历史记录（只读）只读", z["groups"]
-                zs = _wait(frame, _STAGE_JS, "S.tabs['Legacy relay'][0] === '历史记录（只读）'")
-                assert zs["tabs"]["Alpha"][0] == "Alpha 45 mm"
+                zc = _wait(frame, _CARDS_JS, "S.on && S.names[2] === '历史记录'")
+                assert zc["names"][:2] == ["Alpha 45 mm", "Beta 50 mm"] and zc["tabs"] == 0, zc
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-b", "design": B})
-                zb = _wait(frame, _STAGE_JS, "S.scope.mode === 'design' && S.tabs.Alpha[0] === '来自其他设计'")
-                assert zb["tabs"]["Legacy relay"][0] == "未关联到设计", zb
+                zb = _wait(frame, _STAGE_JS, "S.scope.mode === 'design' && S.tabs.Alpha[0] === '来自其他需求'")
+                assert zb["tabs"]["Legacy relay"][0] == "未关联到需求", zb
                 _open_tree(frame)
                 _wait(frame, _TREE_JS, "S.meta.indexOf('当前设计') === 0 && S.rows.length === 1")
                 page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "en"})
@@ -359,7 +367,7 @@ def test_design_scope_standalone_reload_two_workspaces_and_same_spec_designs(tmp
             # D, the same title and spec as C, published nothing: C's run (of the very file D would run) is not D's
             page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-d", "design": D})
             d = _wait(page, _STAGE_JS, "S.scope.state === 'waiting' && !S.model")
-            assert d["tabs"]["Relay"][:2] == ["From another design", "other"], d
+            assert d["tabs"]["Relay"][:2] == ["From another requirement", "other"], d
             run_d = _bound_run(monkeypatch, ws, shared, ws / "relay" / "run-d", design=D, session="conversation-d",
                                title="Relay")
             assert run_d["case"] != run_c["case"]   # one Project file, two designs: two cases

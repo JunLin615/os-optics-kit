@@ -17,12 +17,13 @@
     'commands': '命令', 'activity': '活动', 'rate': '速率', 'rec/s': '记录/秒', 'ev/s': '事件/秒',
     'TREE': '设计树', 'AUTO': '自动', 'LIVE': '实时', 'DIRECT': '运镜',
     'Design tree': '设计树', 'Automatic selection (Escape)': '自动选择（Esc）', 'Camera direction (D)': '镜头运镜（D）',
-    'Design cases': '设计案例', 'Seats': '工位', 'Results': '结果',
+    'Design cases': '设计案例', 'Solutions': '方案', 'Seats': '工位', 'Results': '结果',
     'Earlier design cases': '早期设计案例', 'Earlier design cases: inactive, kept as history': '早期设计案例：已不活跃，保留为历史',
     'Earlier {n}': '早期 {n}',
     'Language': '语言', 'English': 'English', '中文': '中文',
     // counters
-    'running': '运行中', 'runs done': '已完成运行', 'targets met': '已达标目标', 'met': '达标', 'paths': '光路',
+    'running': '进行中', 'in progress': '进行中', 'runs done': '已完成运行', 'targets met': '已达标目标', 'met': '达标',
+    'paths': '光路',
     '{n} paths': '{n} 条光路',
     // statuses and result words
     'starting': '启动中', 'start': '启动', 'quiet': '静默', 'done': '完成', 'finishing': '收尾中', 'history': '历史',
@@ -35,43 +36,76 @@
     'the run directory holds a run of other Project content': '运行目录中的运行来自不同的工程内容',
     'it recorded no result': '它没有记录结果',
     'an analysis of this version: it wrote no run to show': '对该版本的一次分析：不产生可显示的运行',
-    '{n} branches running': '{n} 个分支运行中',
+    '{n} run in progress': '{n} 次运行进行中', '{n} runs in progress': '{n} 次运行进行中',
     'agent: {who}': '智能体：{who}', 'agents: {who}': '智能体：{who}',
-    // scope: the conversation the workbench shows (live.js "scope")
-    "Waiting for this design's first visualization": '正在等待本设计的首次可视化',
+    // scope: what the workbench shows (live.js "scope"): the current requirement or the whole workspace, and the
+    // filter "This conversation only"
+    "Waiting for this requirement's first visualization": '正在等待本需求的首次可视化',
+    "Waiting for this conversation's first visualization": '正在等待本对话的首次可视化',
+    'It appears here as soon as a run is published for this requirement. Results of other requirements in this workspace are put away: choose "Whole workspace" to see them.':
+      '有运行为本需求发布后，结果会立即显示在这里。此工作区中其他需求的结果已收起，选择“整个工作区”即可查看。',
     'It appears here as soon as this conversation publishes a run. Results of other conversations in this workspace are put away: choose "Whole workspace" to see them.':
       '本对话发布运行后，结果会立即显示在这里。此工作区中其他对话的结果已收起，选择“整个工作区”即可查看。',
-    // the scope control and what a scope puts away
+    'This conversation has not run anything for this requirement yet': '本对话还没有为本需求运行过任何内容',
+    'Other conversations have. Turn off "This conversation only" to see their results.':
+      '其他对话已有结果。关闭“只看本对话”即可查看。',
     'What the page shows': '显示范围',
-    'Only the cases of the design this conversation works on': '只显示当前对话所做设计的案例',
-    'Only the cases this conversation published': '只显示当前对话发布的案例',
-    'Every design of this workspace, read-only': '此工作区的全部设计（只读）',
-    '{n} case of other designs is put away': '已收起其他设计的 {n} 个案例',
-    '{n} cases of other designs are put away': '已收起其他设计的 {n} 个案例',
+    'Current requirement': '当前需求', 'Whole workspace': '整个工作区', 'This conversation only': '只看本对话',
+    'Only the runs of the requirement this conversation works on': '只显示当前对话所做需求的运行',
+    'This conversation has no requirement yet: only its own runs': '当前对话还没有需求：只显示它自己的运行',
+    'Every requirement of this workspace': '此工作区的全部需求',
+    '{n} case of other requirements is put away': '已收起其他需求的 {n} 个案例',
+    '{n} cases of other requirements are put away': '已收起其他需求的 {n} 个案例',
+    '{n} case of other conversations is put away': '已收起其他对话的 {n} 个案例',
+    '{n} cases of other conversations are put away': '已收起其他对话的 {n} 个案例',
+    'No conversation is open here, so there is nothing to narrow the list to': '这里没有打开的对话，无法只看某个对话',
+    'This conversation has no requirement yet, so the page already lists its own runs only':
+      '当前对话还没有需求，页面已经只列出它自己的运行',
+    'Listing only what this conversation ran. Press to list everything again': '当前只列出本对话运行的内容，再按一次可列出全部',
+    'List only what this conversation ran': '只列出本对话运行的内容',
+    'From another conversation': '来自其他对话', 'Not linked to a conversation': '未关联到对话',
+    'earlier conversation': '早先的对话',
+    'later conversation': '之后的对话',
+    'From another requirement': '来自其他需求', 'Not linked to a requirement': '未关联到需求', 'another requirement': '其他需求',
+    'History': '历史记录', 'History (read-only)': '历史记录（只读）', 'Untitled requirement': '未命名需求',
+    'REFERENCE': '参考',
+    'Reference result, not this requirement': '参考结果，不属于本需求',
+    "Reference result, not this conversation's": '参考结果，不属于本对话',
+    'Published for another requirement in this workspace. It is not evidence for this requirement.':
+      '为此工作区中的其他需求发布，不能作为本需求的证据。',
+    'Recorded without a requirement (the history of this workspace). It is not evidence for this requirement.':
+      '未归入任何需求（此工作区的历史记录），不能作为本需求的证据。',
+    "Published by another conversation in this workspace. It is not evidence for this conversation's work.":
+      '由此工作区中的其他对话发布，不能作为本对话工作的证据。',
+    "Published outside any conversation. It is not evidence for this conversation's work.":
+      '在任何对话之外发布，不能作为本对话工作的证据。',
+    'Back to this requirement': '返回本需求', 'Back to this conversation': '返回本对话',
+    // solutions: the tabs and seats (live.js "groups"), a solution's files in the version tree
+    'In progress': '进行中', 'Abandoned': '已放弃', 'Chosen': '已选定', 'IN PROGRESS': '进行中',
+    '{n} files': '{n} 个文件', 'Files and version history of {title}': '{title} 的文件与版本历史',
+    'Files of this solution': '此方案的文件',
+    // the whole workspace: one card per requirement (live.js "requirements", live-panels.js Requirements)
+    'Requirements of this workspace': '此工作区的需求', 'All requirements': '全部需求',
+    'Back to the requirements of this workspace': '返回此工作区的需求列表',
+    '{n} requirement': '{n} 个需求', '{n} requirements': '{n} 个需求',
+    '{n} solution': '{n} 个方案', '{n} solutions': '{n} 个方案',
+    '{n} milestone': '{n} 个里程碑', '{n} milestones': '{n} 个里程碑',
+    '{n} run': '{n} 次运行', '{n} runs': '{n} 次运行',
+    '+{n} more solution': '另有 {n} 个方案', '+{n} more solutions': '另有 {n} 个方案', 'No solution yet': '还没有方案',
+    'Last activity {when}': '最近活动：{when}', 'just now': '刚刚', '{n} min ago': '{n} 分钟前', '{n} h ago': '{n} 小时前',
+    '{n} d ago': '{n} 天前', 'Open': '打开',
+    'Runs and nodes recorded in this workspace without a requirement.': '此工作区中未归入任何需求的运行和节点。',
+    'This conversation has not worked on a requirement of this workspace yet. Turn off "This conversation only" to see them all.':
+      '本对话还没有在此工作区的任何需求上工作过。关闭“只看本对话”即可查看全部。',
+    'This workspace has no requirement yet.': '此工作区还没有需求。',
+    // the design tree's own words for its scopes and its empty states (live-tree.js)
     'Show the whole workspace': '查看整个工作区',
     'This design has no saved milestone yet. A node appears when the assistant commits one (a baseline, an accepted change, the delivered design); runs and analyses show under the tabs without one.':
       '本设计还没有保存的里程碑。助手提交里程碑（基线、采纳的修改、交付的设计）时才会出现节点；运行和分析不需要节点，仍显示在上方标签中。',
     'This conversation has committed no milestone yet. A node appears when the assistant commits one (a baseline, an accepted change, the delivered design); runs and analyses show under the tabs without one.':
       '本对话还没有提交里程碑。助手提交里程碑（基线、采纳的修改、交付的设计）时才会出现节点；运行和分析不需要节点，仍显示在上方标签中。',
     'No design of this workspace has a saved milestone yet.': '此工作区的设计都还没有保存的里程碑。',
-    'From another conversation': '来自其他对话', 'Not linked to a conversation': '未关联到对话',
-    'earlier conversation': '早先的对话',
-    'later conversation': '之后的对话',
-    'Reference result, not this design': '参考结果，并非本设计', 'REFERENCE': '参考',
-    'Published by another conversation in this workspace. It is not evidence for this design.':
-      '由此工作区中的其他对话发布，不能作为本设计的证据。',
-    'Published outside any conversation. It is not evidence for this design.': '在任何对话之外发布，不能作为本设计的证据。',
-    'Back to this design': '返回本设计',
-    // scope: the design the workbench shows (design-scope) and the design tree's scopes
-    'Current design': '当前设计', 'This conversation': '当前对话', 'Whole workspace': '整个工作区',
-    'History (read-only)': '历史记录（只读）', 'read-only': '只读', 'Untitled design': '未命名设计',
-    'From another design': '来自其他设计', 'Not linked to a design': '未关联到设计', 'another design': '其他设计',
-    'It appears here as soon as this design publishes a run. Results of other designs in this workspace are put away: choose "Whole workspace" to see them.':
-      '本设计发布运行后，结果会立即显示在这里。此工作区中其他设计的结果已收起，选择“整个工作区”即可查看。',
-    'Published by another design in this workspace. It is not evidence for this design.':
-      '由此工作区中的其他设计发布，不能作为本设计的证据。',
-    'Published outside any design (workspace history). It is not evidence for this design.':
-      '在任何设计之外发布（工作区历史记录），不能作为本设计的证据。',
+    'Current design': '当前设计', 'This conversation': '当前对话', 'read-only': '只读', 'Untitled design': '未命名设计',
     // the stage note
     'no longer in the channel': '已不在频道中', 'its Project cannot be shown': '其工程无法显示', 'no view yet': '尚无视图',
     "showing {v}'s bench": '显示 {v} 的光学平台', "showing its case's bench": '显示该案例的光学平台',
@@ -85,7 +119,7 @@
     'Version history of {title}': '{title} 的版本历史', 'Versions of {title}': '{title} 的版本',
     '{n} version': '{n} 个版本', '{n} versions': '{n} 个版本', 'current {v}': '当前 {v}', 'no version': '无版本',
     'No versions yet': '尚无版本', 'earlier kit: no versions': '旧版工具包：无版本', 'unversioned': '未建版本',
-    'CURRENT': '当前', 'RUNNING': '运行中', 'ON AIR': '直播中', 'earlier': '早期', 'Audit {what}': '审核 {what}',
+    'CURRENT': '当前', 'ON AIR': '直播中', 'earlier': '早期', 'Audit {what}': '审核 {what}',
     'Design-tree node {id}': '设计树节点 {id}', 'Design-tree node {id} of {what}': '{what} 的设计树节点 {id}',
     // design tree
     'Design-tree nodes': '设计树节点', 'No nodes yet': '尚无节点', 'Inspect node {id}': '检查节点 {id}',

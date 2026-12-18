@@ -967,9 +967,10 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
    small menu with both (live-settings.js): the same stored choices, set in place */
 @media (max-width: 900px) { .langbtn, .themesel { display: none; } }
 .themesel[hidden] { display: none; }
-/* the scope control (live.js renderScopeSel): what the page lists, one of the Viewer's scopes; shown in a host too */
+/* the scope control (live.js renderScopeSel): what the page lists, the current requirement or the whole workspace;
+   shown in a host too */
 .scopesel {
-  -webkit-appearance: none; appearance: none; margin: 0; padding-right: 20px; max-width: 12em; text-overflow: ellipsis;
+  -webkit-appearance: none; appearance: none; margin: 0; padding-right: 20px; max-width: 17em; text-overflow: ellipsis;
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
   background-position: right 10px top 50%, right 6px top 50%; background-size: 4px 4px; background-repeat: no-repeat;
 }
@@ -978,6 +979,104 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .scopesel[hidden] { display: none; }
 /* a case the scope does not list keeps its place in the strip's order, unseen */
 .tabw.away { display: none; }
+/* "This conversation only" (live.js setOnly): the filter beside the scope control, pressed while it is on. Where there
+   is no conversation to narrow to it cannot be set: it is dimmed and its title says why */
+.convonly { white-space: nowrap; }
+/* its mark: an empty box, a tick while the filter is on */
+.convonly::before {
+  content: ""; display: inline-block; box-sizing: border-box; width: 9px; height: 9px; margin: 0 6px 0 0; vertical-align: -1px;
+  border: 1.5px solid currentColor; border-radius: 2px;
+}
+.convonly.on::before {
+  width: 5px; height: 9px; margin: 0 8px 2px 2px; border-width: 0 2px 2px 0; border-radius: 0; transform: rotate(45deg);
+}
+.convonly[hidden], .reqcrumb[hidden] { display: none; }
+.convonly[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+/* a requirement opened from the workspace's cards: the way back and its name, before its tabs */
+.reqcrumb { display: flex; align-items: center; gap: 8px; height: 38px; flex: 0 1 auto; min-width: 0; max-width: 44%; }
+.reqback { flex: 0 0 auto; white-space: nowrap; }
+.reqname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12px/1.2 var(--sans); color: var(--ink-hi); }
+/* a solution's tab (live.js "groups"): how many files it holds; an abandoned solution's tab is dimmed until it is on
+   the stage, a chosen one's status reads in the colour of a met target */
+.tab .files { font: 500 9.5px/1 var(--sans); letter-spacing: 0.03em; color: var(--dim); flex: 0 0 auto; }
+.tab .files:empty { display: none; }
+.tabw.sol .tab { max-width: 300px; }   /* room for its status, its agent, its files and what runs */
+.tabw.abandoned .tab:not(.on) { opacity: 0.62; }
+.tabw.chosen .tab .org { color: var(--met); }
+/* a solution's files, above their version tree in its popover (live-panels.js VersionTree) */
+.vt-files { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 2px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.vt-files[hidden] { display: none; }
+.vt-file {
+  display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 4px 8px; text-align: left; cursor: pointer;
+  font: 500 11px/1.2 var(--sans); color: var(--ink); background: transparent;
+  border: 1px solid rgba(var(--hl), 0.22); border-radius: 4px;
+}
+.vt-file:hover { border-color: var(--tl-hi); }
+.vt-file.on { color: var(--ink-hi); border-color: var(--seat); box-shadow: inset 0 0 0 1px var(--seat); }
+.vt-file:focus-visible { outline: 1px solid var(--acc); outline-offset: 2px; }
+.vt-file .vf-name { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.vt-file .vf-line { flex: 0 0 auto; font: 500 10px/1.2 var(--mono); color: var(--dim); white-space: nowrap; }
+
+/* ---------------------------------------------------------------- the whole workspace: one card per requirement */
+/* live-panels.js Requirements. Under the tab bar, over the stage: the panels of one requirement's work (the seats,
+   the result, the deck, the strands, the stage and its notes) step aside while the cards are on show (the stage's
+   canvas too: nothing of a bench shows through the cards). As many cards per row as fit at 300 px each; one a row in
+   a narrow frame */
+:root { --reqs-bg: rgba(2, 3, 6, 0.99); --reqs-card: rgba(12, 19, 28, 0.99); }
+:root[data-os-optics-theme="light"] { --reqs-bg: rgba(238, 242, 246, 0.99); --reqs-card: rgba(255, 255, 255, 0.99); }
+.reqs {
+  position: absolute; left: 0; right: 0; top: var(--top-h); bottom: 0; overflow: auto; overscroll-behavior: contain;
+  padding: calc(var(--side-top) - var(--top-h) + 4px) 22px 28px;
+  background: var(--reqs-bg); color: var(--ink); font: 500 12px/1.45 var(--sans);
+  scrollbar-width: thin; scrollbar-color: rgba(var(--hl), 0.25) transparent;
+}
+.reqs[hidden] { display: none; }
+#live-app.reqs-on :is(.stage, .curtain, .seats, .results, .status, .flows, .tag, .stage-note, .vignette, .scope-card, .scope-bar) { visibility: hidden; }
+.rq-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0 0 10px; }
+.rq-title { margin: 0; font: 600 14px/1.3 var(--sans); color: var(--ink-hi); }
+.rq-count { font: 500 11px/1.3 var(--sans); color: var(--dim); }
+.rq-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; align-items: start; }
+.rq-card {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px 10px; cursor: pointer;
+  border: 1px solid rgba(var(--hl), 0.22); border-radius: 8px; background: var(--reqs-card);
+  transition: border-color 0.2s;
+}
+.rq-card:hover { border-color: var(--tl-hi); }
+.rq-card:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.rq-card.current { border-color: var(--acc-line); }
+.rq-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.rq-name { min-width: 0; font: 600 14px/1.3 var(--sans); color: var(--ink-hi); overflow-wrap: anywhere; }
+.rq-chip {
+  flex: 0 0 auto; padding: 3px 7px; border-radius: 9px; white-space: nowrap;
+  font: 600 10px/1 var(--sans); color: var(--acc); box-shadow: inset 0 0 0 1px var(--acc-line);
+}
+.rq-run, .rq-sol-run {
+  display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; white-space: nowrap;
+  font: 600 11px/1.2 var(--sans); color: var(--met);
+}
+.rq-run { margin-left: auto; }
+.rq-run i, .rq-sol-run i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: breathe 1.6s ease-in-out infinite; }
+.rq-st {
+  margin: 0; color: var(--ink); overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
+.rq-sols { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.rq-sol { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.rq-sol-name { min-width: 0; font-weight: 600; color: var(--ink-hi); overflow-wrap: anywhere; }
+.rq-sol-status {
+  flex: 0 0 auto; padding: 2px 6px; border-radius: 9px; white-space: nowrap;
+  font: 600 10px/1.1 var(--sans); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(var(--hl), 0.32);
+}
+.rq-sol.chosen .rq-sol-status { color: var(--on-acc); background: var(--acc); box-shadow: none; }
+.rq-sol.abandoned .rq-sol-name { font-weight: 500; color: var(--dim); }
+.rq-sol.abandoned .rq-sol-status { color: var(--dim); }
+.rq-sol-n { font-size: 11px; color: var(--dim); white-space: nowrap; }
+.rq-more { font-size: 11px; color: var(--dim); }
+.rq-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 11px; color: var(--dim); }
+.rq-facts { min-width: 0; }
+.rq-go { margin-left: auto; font-weight: 600; color: var(--acc); white-space: nowrap; }
+.rq-empty { margin: 14px 2px; color: var(--dim); }
+@media (max-width: 560px) { .reqs { padding-left: 10px; padding-right: 10px; } .reqcrumb { max-width: 60%; } }
 /* the design tree's empty state: why, and the way to the other designs */
 .vt-empty .dt-why { display: block; margin-top: 4px; line-height: 1.45; white-space: normal; }
 .dt-all { margin-top: 8px; font: 600 10px/1 var(--mono); letter-spacing: 0.06em; color: var(--on-acc); background: var(--acc); border: 0; border-radius: 3px; padding: 5px 8px; cursor: pointer; }
