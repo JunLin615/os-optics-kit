@@ -631,6 +631,20 @@ def test_whole_workspace_shows_one_card_per_requirement_and_a_card_opens_it(tmp_
                 assert s["listing"]["browsing"] is None and s["crumb"] is None and s["control"]["value"] == "design", s
                 assert s["tabs"] == ["Custom asphere"], s   # (alpha's solution, under its title)
 
+                # a bundled example holds the stage: the cards step aside, and are back when the viewer returns
+                page.select_option("#scopesel", "workspace")
+                _seen(page, "S.cards && S.cards.length === 3")
+                assert page.evaluate("() => getComputedStyle(document.getElementById('stage')).visibility") == "hidden"
+                assert page.evaluate("() => window.__live.example.show(null)") is True
+                page.wait_for_function("() => window.__live.example.state().onStage", timeout=60000)
+                assert page.evaluate("""() => [getComputedStyle(document.getElementById('reqs')).display,
+                  getComputedStyle(document.getElementById('stage')).visibility]""") == ["none", "visible"]
+                page.evaluate("() => window.__live.example.back()")
+                page.wait_for_function("() => window.__live.example.state().state === 'off'", timeout=10000)
+                _seen(page, "S.cards && S.cards.length === 3")
+                page.evaluate("() => window.__live.chooseScope('design')")
+                _seen(page, "S.scope.mode === 'design' && S.tabs.length === 1")
+
                 # "This conversation only" narrows the cards to the requirements the conversation worked on
                 page.select_option("#scopesel", "workspace")
                 _seen(page, "S.cards && S.cards.length === 3")

@@ -1034,7 +1034,9 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   scrollbar-width: thin; scrollbar-color: rgba(var(--hl), 0.25) transparent;
 }
 .reqs[hidden] { display: none; }
-#live-app.reqs-on :is(.stage, .curtain, .seats, .results, .status, .flows, .tag, .stage-note, .vignette, .scope-card, .scope-bar) { visibility: hidden; }
+#live-app.reqs-on:not(.example-on) :is(.stage, .curtain, .seats, .results, .status, .flows, .tag, .stage-note, .vignette, .scope-card, .scope-bar) { visibility: hidden; }
+/* a bundled example holds the stage: the cards step aside until the viewer goes back to the project */
+#live-app.example-on .reqs { display: none; }
 .rq-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0 0 10px; }
 .rq-title { margin: 0; font: 600 14px/1.3 var(--sans); color: var(--ink-hi); }
 .rq-count { font: 500 11px/1.3 var(--sans); color: var(--dim); }
@@ -1081,18 +1083,19 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .rq-empty { margin: 14px 2px; color: var(--dim); }
 /* narrower: the way back and the opened requirement's name keep most of the bar (its tabs scroll beside them) */
 @media (max-width: 900px) { .reqcrumb { max-width: 75%; } .reqname { min-width: 4em; } }
-/* a seat's note of whose runs it holds is left to its tab where the seats are a narrow rail */
-@media (max-width: 900px) { .seat-org.note { display: none; } }
+/* a seat's note of whose runs it holds is for the workspace's seats, whose heads wrap; the presentation's seat keeps
+   its one line for its name (its tab carries the note) */
+:root:not([data-os-optics-layout="workspace"]) .seat-org.note { display: none; }
 /* a phone-wide window: with the scope's controls the strip under the bar takes a second row when one is not enough
    (it wraps inside the window, its controls at the right), and the columns, the cards and the design tree start under
-   two rows */
+   the strip as it is drawn (--strip-b: its foot, measured by live.js) */
 @media (max-width: 560px) {
   .reqs { padding-left: 10px; padding-right: 10px; }
-  #live-app.scope-ctl { --side-top: 130px; }
+  #live-app.scope-ctl { --side-top: calc(var(--strip-b, 88px) + 14px); }
   #live-app.scope-ctl .top-end {
     left: 8px; height: auto; min-height: 30px; flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; padding: 4px 8px;
   }
-  #live-app.scope-ctl .dtree { top: 124px; }
+  #live-app.scope-ctl .dtree { top: calc(var(--strip-b, 88px) + 8px); }
 }
 /* the design tree's empty state: why, and the way to the other designs */
 .vt-empty .dt-why { display: block; margin-top: 4px; line-height: 1.45; white-space: normal; }

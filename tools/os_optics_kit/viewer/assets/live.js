@@ -2026,6 +2026,7 @@
       host.mode, visit ? requirementName(scope.design) : '', LT.lang()].join('|');
     if (key === scopeSelKey) return;
     scopeSelKey = key;
+    relayout();   // the strip of controls may take another row
     scopeSel.hidden = choices.length < 2;
     // (live.css: a phone-wide window gives the strip of controls a second row while the scope's controls are in it)
     $('live-app').classList.toggle('scope-ctl', host.mode !== 'off' && (choices.length >= 2 || scope.session !== null));
@@ -2330,7 +2331,12 @@
   }
   window.addEventListener('resize', function () {
     show.feat = null;
-    setTimeout(function () { pushSafeRect(true); if (vtree.isOpen()) vtree.place(); if (earlier.isOpen()) earlier.place(); }, 60);
+    setTimeout(function () {
+      measureStrip();
+      pushSafeRect(true);
+      if (vtree.isOpen()) vtree.place();
+      if (earlier.isOpen()) earlier.place();
+    }, 60);
   });
 
   // an attempt's result lands in the results column: a flight of its light from where it is (the image plane of the
@@ -2786,11 +2792,20 @@
     st.setProperty('--ws-stage-w', Math.round(r.width) + 'px');
     st.setProperty('--ws-stage-h', Math.round(r.height) + 'px');
   }
+  // a phone-wide presentation: where the strip of controls under the bar ends (live.css starts the columns under it
+  // while the scope's controls are in the strip, which may then take a second row)
+  var stripEl = document.querySelector('#top .top-end'), stripB = '';
+  function measureStrip() {
+    if (!stripEl) return;
+    var b = Math.round(stripEl.getBoundingClientRect().bottom) + 'px';
+    if (b !== stripB) $('live-app').style.setProperty('--strip-b', stripB = b);
+  }
   var relayoutAt = 0;
   function relayout() {
     if (relayoutAt) return;
     relayoutAt = requestAnimationFrame(function () {
       relayoutAt = 0;
+      measureStrip();
       measureStage();
       panels.place();
       pushSafeRect(true);
