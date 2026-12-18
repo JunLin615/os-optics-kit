@@ -966,8 +966,18 @@ def engine_command():
     return [sys.executable, "-m", "os_optics"]
 
 
+def run_command(environ=None):
+    """``engine_command`` for a ``project run``: through the Kit's live feed while the environment the run gets
+    (``environ``; default: this process's) asks for one (``live.auto``: the same output and exit code, and the run
+    shows on the Live page while it runs)."""
+    from .live import auto
+
+    return [*engine_command()[:-1], auto.engine_module(environ)]
+
+
 def _engine(argv, env, *, json_out=True, cwd=None):
-    done = subprocess.run(engine_command() + argv, capture_output=True, text=True, encoding="utf-8", env=env, cwd=cwd)
+    command = run_command(env) if argv[:2] == ["project", "run"] else engine_command()
+    done = subprocess.run(command + argv, capture_output=True, text=True, encoding="utf-8", env=env, cwd=cwd)
     document = None
     if json_out:
         try:

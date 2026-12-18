@@ -13,6 +13,9 @@ stdout, the Engine's stderr without its progress records, the Engine's exit code
 
 A host that publishes finished runs afterwards (``live.adopt``) finds such a run already published (ALREADY).
 
+The Kit's own ordinary runs take the same feed under the same request: ``edit --run`` (``fed_run``) and the runs its
+commands start as ``os-optics project run`` processes (``engine_module``: ``cases``, the run after ``optimize``).
+
 The feed never costs a run. Only a command line this module reads with certainty is wrapped: one Project, one
 ``--out-dir``, and options of ``project run`` it knows (``VALUE_OPTIONS``, ``FLAGS``). ``--progress``, ``-o``,
 ``-h``, an abbreviated or newer option, or a second positional leave the command to the Engine as given. So does a
@@ -26,7 +29,7 @@ from collections.abc import Mapping, Sequence
 import os
 import sys
 
-__all__ = ["AUTO_ENV", "main", "plan"]
+__all__ = ["AUTO_ENV", "enabled", "engine_module", "fed_run", "main", "plan"]
 
 #: Set by a product's environment to feed its ordinary runs into the live channel.
 AUTO_ENV = "OS_OPTICS_KIT_LIVE_AUTO"
@@ -94,9 +97,10 @@ def plan(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tuple
     return project, out_dir, engine_args
 
 
-def _live(project: str, out_dir: str, engine_args: list[str]) -> int | None:
+def _live(project: str, out_dir: str, engine_args: list[str], *, quiet: bool = False) -> int | None:
     """The Engine's exit code after a run with a live feed; None when the feed refused the run before anything started
-    (or cannot be loaded): the Engine then runs the command as given."""
+    (or cannot be loaded): the Engine then runs the command as given. ``quiet``: the Engine's output is not printed
+    either (a caller that reads the run directory)."""
     try:
         from .._engine import DependencyError
         from ..workflow_common import WorkflowError
@@ -104,10 +108,27 @@ def _live(project: str, out_dir: str, engine_args: list[str]) -> int | None:
         from .registry import LiveRunError
     except Exception:  # noqa: BLE001 - a Kit that cannot load its live modules still leaves a working os-optics
         return None
+    streams = {"stdout": _Discard(), "stderr": _Discard()} if quiet else {}
     try:
-        return run_stream(project, out_dir, engine_args=engine_args, notices=_Discard())
+        return run_stream(project, out_dir, engine_args=engine_args, notices=_Discard(), **streams)
     except (LiveRunError, DependencyError, WorkflowError):
         return None
+
+
+def fed_run(project: str | os.PathLike, out_dir: str | os.PathLike, engine_args: Sequence[str] = (),
+            environ: Mapping[str, str] | None = None) -> int | None:
+    """Run ``project`` into ``out_dir`` with a live feed, printing nothing, when the environment asks for one: the
+    Engine's exit code (0-3: the run directory holds the run). None when no feed is asked for or the feed refused the
+    run before anything started: the caller then runs the Engine its own way."""
+    if not enabled(environ):
+        return None
+    return _live(os.fspath(project), os.fspath(out_dir), list(engine_args), quiet=True)
+
+
+def engine_module(environ: Mapping[str, str] | None = None) -> str:
+    """The module a Kit command starts for ``os-optics`` (``python -m MODULE ARGS``): this one while the environment
+    asks for a feed, so that the ``project run`` it starts is fed; else the Engine's."""
+    return __name__ if enabled(environ) else "os_optics"
 
 
 def _engine(argv: list[str]) -> int:

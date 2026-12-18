@@ -574,6 +574,18 @@ def outcome_status(run):
     return outcome or run["status"]
 
 
+def _fed_run(project_path, run_dir):
+    """The run through the Kit's live feed, where the environment asks for one (``live.auto.fed_run``): the Engine's
+    exit code, 0 to 3 when the run directory now holds the run. Anything else (no feed asked for, a run the feed or
+    the Engine refused) leaves the run to ``run_edited``, whose own run reports a refusal with its problems."""
+    try:
+        from .live.auto import fed_run
+
+        return fed_run(project_path, run_dir)
+    except Exception:  # noqa: BLE001 - the feed is never a reason for an edit's run to fail
+        return None
+
+
 def run_edited(project_path, run_dir):
     """Run a saved Project into ``run_dir`` (or reuse a CURRENT run there); compact summary with the outcome."""
     from os_optics.local import LocalRunError, load_project, run_optical_project
@@ -583,7 +595,7 @@ def run_edited(project_path, run_dir):
     if (run_dir / "local_validation.json").exists() and \
             wc.freshness(project_path, run_dir)["freshness"] == "CURRENT":
         reused = True
-    else:
+    elif _fed_run(project_path, run_dir) not in (0, 1, 2, 3):  # no live feed, or no run through it
         try:
             run_optical_project(load_project(wc.read_json(project_path)), output_dir=run_dir)
         except LocalRunError as exc:

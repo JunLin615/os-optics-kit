@@ -169,3 +169,57 @@ def test_other_commands_pass_through_unchanged(tmp_path):
     assert version.stdout.startswith("os-optics ")
     bad = _module(["project", "run", str(tmp_path / "missing.json"), "--out-dir", str(tmp_path / "r")], tmp_path, env)
     assert bad.returncode not in (0, 1, 2, 3) and bad.stdout + bad.stderr  # the Engine's own refusal
+
+
+# ------------------------------------------------------------------------------------------- the Kit's own runs
+
+def test_the_kits_own_runs_take_the_feed_only_where_asked(monkeypatch):
+    from os_optics_kit import cases
+
+    monkeypatch.setattr(cases, "engine_command", lambda: ["python", "-m", "os_optics"])
+    assert auto.engine_module({}) == "os_optics" and auto.fed_run("p.json", "r", environ={}) is None
+    assert cases.run_command({}) == ["python", "-m", "os_optics"]
+    assert cases.run_command(ON) == ["python", "-m", "os_optics_kit.live.auto"]
+
+
+def test_edit_run_is_fed_live_and_reports_what_it_reported(tmp_path, monkeypatch):
+    """``os-optics-kit edit ... --run RUN``: the same result document with and without the request, and with it the
+    run is an attempt with progress records on the channel (it was not on the Live page at all)."""
+    pytest.importorskip("os_optics")
+    from os_optics_kit import edit_project
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    shutil.copyfile(PROJECT, ws / "p.json")
+    channel = tmp_path / "channel"
+    monkeypatch.setenv(CHANNEL_ENV, str(channel))
+    plain = edit_project.run_edited(ws / "p.json", ws / "runs" / "plain")
+    assert not channel.exists()
+    monkeypatch.setenv(auto.AUTO_ENV, "1")
+    fed = edit_project.run_edited(ws / "p.json", ws / "runs" / "fed")
+    assert {k: v for k, v in fed.items() if k not in ("run_dir", "identity")} == \
+        {k: v for k, v in plain.items() if k not in ("run_dir", "identity")}
+    assert fed["reused"] is False
+    end = json.loads(next(channel.rglob("end-*.json")).read_text(encoding="utf-8"))
+    assert end["events"] > 0 and end["input_binding"] == "exact", end
+    again = edit_project.run_edited(ws / "p.json", ws / "runs" / "fed")  # a current run is reused: no second attempt
+    assert again["reused"] is True and len(list(channel.rglob("end-*.json"))) == 1
+
+
+def test_a_refused_project_is_still_reported_by_edit_run(tmp_path, monkeypatch):
+    pytest.importorskip("os_optics")
+    from os_optics_kit import edit_project
+
+    bad = json.loads(PROJECT.read_text(encoding="utf-8"))
+    bad["components"] = "not a list"
+    (tmp_path / "bad.json").write_text(json.dumps(bad), encoding="utf-8")
+    monkeypatch.setenv(CHANNEL_ENV, str(tmp_path / "channel"))
+    monkeypatch.setenv(auto.AUTO_ENV, "1")
+    try:
+        result = edit_project.run_edited(tmp_path / "bad.json", tmp_path / "run")
+    except Exception as exc:  # noqa: BLE001 - whatever the run without a feed raises for this Project
+        monkeypatch.delenv(auto.AUTO_ENV)
+        with pytest.raises(type(exc)):
+            edit_project.run_edited(tmp_path / "bad.json", tmp_path / "run2")
+    else:
+        assert result["status"] == "RUN_REFUSED" and result["problems"], result
