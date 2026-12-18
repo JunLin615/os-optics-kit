@@ -2912,7 +2912,8 @@ def test_live_attempt_whose_run_holds_other_input_says_so_and_is_never_its_resul
 
 def test_live_design_tree_browses_selects_follows_commits_and_opens_audit(tmp_path):
     """``view --live --tree``: the TREE button opens the design tree (the shared fixture: 20 nodes on three branches,
-    branch and HEAD badges); clicking a node selects it (aria-selected) and shows its render source with an Inspect
+    each branch a solution of the tree, a node named by its solution and its place on it); clicking a node selects it
+    (aria-selected) and shows its render source with an Inspect
     link to ``/audit?node=<id>``; a commit made while the page is open appears without a reload; the audit page of a
     node loads that node's envelope; nothing the page does writes the store."""
     browser_path = _live_browser_path()
@@ -2936,11 +2937,14 @@ def test_live_design_tree_browses_selects_follows_commits_and_opens_audit(tmp_pa
                 page.click("#treebtn")
                 page.wait_for_function("() => !document.getElementById('dtree').hidden", timeout=5000)
                 rows = page.evaluate("""() => Array.from(document.querySelectorAll('#dtree [role=treeitem]')).map(r =>
-                  ({id: r.getAttribute('data-node'), badges: Array.from(r.querySelectorAll('.vt-b')).map(b => b.textContent),
+                  ({id: r.getAttribute('data-node'), label: r.querySelector('.rt-label').textContent,
                     link: r.querySelector('.vt-audit').getAttribute('href')}))""")
                 assert len(rows) == 20, rows
-                badges = {b for r in rows for b in r["badges"]}
-                assert {"main", "cand-a", "cand-b", "HEAD"} <= badges, badges
+                solutions = page.evaluate("() => Array.from(document.querySelectorAll('#dtree .rt-sol'))"
+                                          ".map(s => s.getAttribute('data-solution'))")
+                assert solutions == ["main", "cand-a", "cand-b"], solutions
+                assert {r["label"] for r in rows} == {f"{name}\u00b7{i}" for name, count in (
+                    ("main", 8), ("cand-a", 6), ("cand-b", 6)) for i in range(1, count + 1)}, rows
                 assert all(r["link"] == f"/audit?node={r['id']}" for r in rows), rows
                 page.click(f"#dtree [data-node='{m02}'] .vt-line")
                 page.wait_for_function(f"() => document.querySelector(\"#dtree [data-node='{m02}']\")"

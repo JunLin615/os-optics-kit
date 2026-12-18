@@ -1,0 +1,186 @@
+/* The design tree, summary first (live-tree.js loads this sheet): a requirement as the root, its solutions, their
+   milestones, the other nodes folded. It styles the rows live-tree.js draws inside #dtree and nothing else; the
+   popover itself, its header, a node's line (.vt-row, .vt-line, .vt-id, .vt-note, .vt-score, .vt-audit) and the node
+   detail (.dt-detail) keep their rules in live.css and live-workspace.css.
+
+   The pane is narrow (about 420 px in the desktop app, a 26 em column in the workspace layout): every row wraps or
+   cuts its own text, nothing sets a width in pixels, and the indent of a level is small and stops at eight levels.
+   Colours come from the page's own sets: the presentation's (live.css) by default, the workspace layout's
+   (live-workspace.css, the host's documented values) under data-os-optics-layout="workspace"; both have a light and a
+   dark set, so the names below are the only colours this sheet knows. */
+.dtree {
+  --rt-ink: var(--ink-hi2);
+  --rt-text: var(--ink);
+  --rt-dim: var(--dim);
+  --rt-rule: rgba(var(--hl), 0.18);
+  --rt-acc: var(--acc);
+  --rt-on-acc: var(--on-acc);
+  --rt-link: var(--acc);
+  --rt-hover: rgba(var(--hl), 0.07);
+  --rt-chip: rgba(var(--hl), 0.09);
+  --rt-wash: var(--sel-wash);
+  --rt-font: var(--sans);
+  --rt-code: var(--mono);
+  --rt-radius: 4px;
+  --rt-step: 10px;
+  /* the popover: one width, so a statement wraps instead of widening it */
+  width: 400px; min-width: 0; max-width: calc(100vw - 24px);
+}
+:root[data-os-optics-layout="workspace"] .dtree {
+  --rt-ink: var(--ws-label);
+  --rt-text: var(--ws-label-2);
+  --rt-dim: var(--ws-label-3);
+  --rt-rule: var(--ws-border);
+  --rt-acc: var(--ws-accent);
+  --rt-on-acc: #ffffff;
+  --rt-link: rgb(140, 176, 246);
+  --rt-hover: var(--ws-hover);
+  --rt-chip: var(--ws-hover);
+  --rt-wash: rgba(65, 118, 230, 0.14);
+  --rt-font: var(--ws-font);
+  --rt-code: var(--ws-code);
+  --rt-radius: var(--ws-radius-xs);
+  /* docked: a column of one steady width (the widest live-workspace.css gives it). Its rows wrap, so "as wide as
+     its content" would move the column, and with it the stage beside it, with every text and language */
+  width: 26em; max-width: 26em;
+}
+@media (max-width: 760px) {
+  /* a narrow frame docks the tree as a strip under the stage: as wide as the frame (live-workspace.css) */
+  :root[data-os-optics-layout="workspace"] .dtree { width: auto; max-width: none; }
+}
+:root[data-os-optics-layout="workspace"][data-os-optics-theme="light"] .dtree {
+  --rt-link: rgb(38, 84, 190);
+  --rt-wash: rgba(65, 118, 230, 0.09);
+}
+
+/* ---------------------------------------------------------------- the filter */
+.rt-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 6px; }
+.rt-tools[hidden] { display: none; }
+.rt-filter {
+  font: 500 11px/1.2 var(--rt-font); letter-spacing: 0; padding: 4px 9px; border: 0; border-radius: 11px;
+  background: none; color: var(--rt-text); box-shadow: inset 0 0 0 1px var(--rt-rule); cursor: pointer;
+}
+.rt-filter:hover { background: var(--rt-hover); color: var(--rt-ink); }
+.rt-filter.on { background: var(--rt-acc); color: var(--rt-on-acc); box-shadow: none; }
+.rt-filter.on::before { content: "\2713\00a0"; }
+
+/* ---------------------------------------------------------------- rows */
+.rt-tree { font-family: var(--rt-font); }
+.rt-tree > li { list-style: none; }
+.rt-tree > [data-d="2"] { margin-left: calc(var(--rt-step) * 1); }
+.rt-tree > [data-d="3"] { margin-left: calc(var(--rt-step) * 2); }
+.rt-tree > [data-d="4"] { margin-left: calc(var(--rt-step) * 3); }
+.rt-tree > [data-d="5"] { margin-left: calc(var(--rt-step) * 4); }
+.rt-tree > [data-d="6"] { margin-left: calc(var(--rt-step) * 5); }
+.rt-tree > [data-d="7"] { margin-left: calc(var(--rt-step) * 6); }
+.rt-tree > [data-d="8"] { margin-left: calc(var(--rt-step) * 7); }
+
+/* a row that opens: the whole line is the button */
+.rt-head, .rt-foldbtn, .rt-more {
+  margin: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: 0; text-align: left; cursor: pointer;
+}
+.rt-head {
+  display: flex; align-items: baseline; gap: 6px; width: 100%; min-width: 0; padding: 3px 4px 3px 2px;
+  border-radius: var(--rt-radius);
+}
+.rt-head:hover, .rt-foldbtn:hover { background: var(--rt-hover); }
+:is(.rt-head, .rt-foldbtn, .rt-more, .rt-filter):focus-visible { outline: 1px solid var(--rt-acc); outline-offset: 1px; }
+.rt-caret { flex: 0 0 10px; width: 10px; color: var(--rt-dim); font-size: 10px; line-height: 1; text-align: center; }
+.rt-name { min-width: 0; color: var(--rt-ink); font-weight: 600; overflow-wrap: anywhere; }
+.rt-code { flex: 0 0 auto; color: var(--rt-dim); font: 500 10px/1.2 var(--rt-code); }
+
+/* the requirement */
+.rt-root { padding: 4px 2px 8px; border-bottom: 1px solid var(--rt-rule); }
+.rt-tree > li + .rt-root { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--rt-rule); }
+.rt-root:last-child { border-bottom: 0; padding-bottom: 2px; }
+.rt-root .rt-name { font-size: 13px; line-height: 1.3; }
+.rt-statement {
+  margin: 3px 4px 0 18px; color: var(--rt-text); font-size: 12px; line-height: 1.45; white-space: pre-line;
+  overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+.rt-statement.rt-all { display: block; overflow: visible; -webkit-line-clamp: unset; line-clamp: unset; }
+@media (max-width: 760px) {
+  /* the workspace layout's strip under the stage is a few rows high: the statement takes two of them */
+  :root[data-os-optics-layout="workspace"] .rt-statement:not(.rt-all) { -webkit-line-clamp: 2; line-clamp: 2; }
+}
+/* one line under it: what the tree holds, and the way to the whole statement */
+.rt-foot { display: flex; align-items: baseline; gap: 10px; margin: 5px 4px 0 18px; }
+.rt-status { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 3px 8px; min-width: 0; color: var(--rt-dim); font-size: 11px; line-height: 1.3; }
+.rt-more { flex: 0 0 auto; padding: 1px 0; color: var(--rt-link); font-size: 11px; line-height: 1.3; text-decoration: underline; }
+
+/* a solution */
+.rt-sol {
+  margin-top: 6px; padding: 3px 2px 5px 4px; border-left: 2px solid var(--rt-rule);
+  border-radius: 0 var(--rt-radius) var(--rt-radius) 0;
+}
+.rt-sol .rt-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt-sol.rt-onpath { border-left-color: var(--rt-acc); }
+.rt-sol.rt-chosen { background: var(--rt-wash); }
+/* abandoned: there, but out of the way (its child solutions are rows of their own and keep their weight) */
+.rt-sol.rt-abandoned > * { opacity: 0.64; }
+.rt-meta, .rt-reason, .rt-metrics { margin: 2px 4px 0 18px; }
+.rt-meta { display: flex; flex-wrap: wrap; gap: 1px 10px; color: var(--rt-dim); font-size: 11px; line-height: 1.35; }
+.rt-from { color: var(--rt-text); }
+.rt-reason { color: var(--rt-text); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
+.rt-metrics { display: flex; flex-wrap: wrap; gap: 3px 4px; margin-top: 4px; }
+.rt-metric {
+  max-width: 100%; padding: 2px 5px; border-radius: 3px; background: var(--rt-chip); color: var(--rt-text);
+  font: 500 10.5px/1.25 var(--rt-code); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rt-metric.met { color: var(--met); }
+.rt-metric.bad { color: var(--bad); }
+.rt-metric.rt-rest { background: none; color: var(--rt-dim); }
+
+/* status and marks */
+.rt-badge {
+  flex: 0 0 auto; padding: 2px 6px; border-radius: 9px; font: 600 10px/1.2 var(--rt-font); letter-spacing: 0;
+  white-space: nowrap; color: var(--rt-text); box-shadow: inset 0 0 0 1px var(--rt-rule);
+}
+.rt-head > .rt-badge { margin-left: auto; }
+.rt-head > .rt-badge + .rt-badge { margin-left: 0; }
+.rt-badge.rt-b-chosen { color: var(--rt-on-acc); background: var(--rt-acc); box-shadow: none; }
+.rt-badge.rt-b-delivery { color: var(--met); box-shadow: inset 0 0 0 1px currentColor; }
+.rt-live { color: var(--rt-ink); }
+.rt-badge.rt-live { box-shadow: inset 0 0 0 1px var(--rt-acc); }
+.rt-live::before { content: "\25cf\00a0"; color: var(--rt-acc); font-size: 8px; vertical-align: 1px; }
+
+/* a node: its label and message, then who wrote it and when */
+.rt-node { margin-top: 1px; border-left: 2px solid transparent; }
+.rt-node.rt-onpath { border-left-color: var(--rt-acc); }
+.rt-node .rt-label { color: var(--rt-ink); }
+.rt-node.rt-ms .rt-label::before { content: "\25c6\00a0"; color: var(--rt-acc); font-size: 8px; vertical-align: 1px; }
+.rt-node:not(.rt-ms) .rt-label { font-weight: 500; color: var(--rt-text); }
+.rt-node .vt-note { color: var(--rt-text); }
+.rt-node .vt-note.rt-quiet { color: var(--rt-dim); }
+.rt-node .vt-audit { margin-left: auto; margin-right: 0; }
+.rt-sub {
+  display: flex; gap: 8px; min-width: 0; padding-bottom: 1px; color: var(--rt-dim); font-size: 10.5px; line-height: 1.3;
+  white-space: nowrap; overflow: hidden;
+}
+.rt-conv { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rt-conv.mine { color: var(--rt-link); }
+.rt-when { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+
+/* the nodes between two milestones, folded */
+.rt-fold { margin-top: 1px; padding-left: 2px; }
+.rt-foldbtn {
+  display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 3px 9px 3px 4px; border-radius: 10px;
+  color: var(--rt-dim); font-size: 11px; line-height: 1.3;
+}
+.rt-foldbtn:hover { color: var(--rt-ink); }
+.rt-fold.rt-onpath { box-shadow: inset 2px 0 0 var(--rt-acc); }
+.rt-loose { margin-top: 8px; }
+.rt-earlier { padding: 2px 6px; color: var(--rt-dim); font-size: 11px; line-height: 1.3; }
+
+/* the node detail: where the node stands, and its full id */
+.rt-d-line { color: var(--rt-dim); font-size: 11px; }
+.rt-d-place { color: var(--rt-text); }
+.rt-d-id { overflow-wrap: anywhere; }
+.rt-hash { font: 500 10.5px/1.35 var(--rt-code); color: var(--rt-text); overflow-wrap: anywhere; user-select: all; }
+
+:root[data-os-optics-layout="workspace"] .dtree :is(.rt-statement, .rt-name) { letter-spacing: 0; }
+:root[data-os-optics-layout="workspace"] .dtree .rt-root .rt-name { font: 600 13px/1.3 var(--ws-font); }
+:root[data-os-optics-layout="workspace"] .dtree :is(.rt-meta, .rt-status, .rt-reason, .rt-foldbtn, .rt-earlier, .rt-more, .rt-d-line) { font-size: 12px; }
+:root[data-os-optics-layout="workspace"] .dtree :is(.rt-sub, .rt-badge) { font-size: 11px; }
+:root[data-os-optics-layout="workspace"] .dtree .rt-metric { font-size: 11px; }
