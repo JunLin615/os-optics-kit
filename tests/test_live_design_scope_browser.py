@@ -10,6 +10,12 @@ workspace scope (one card per requirement in place of the tabs; every design's t
 history read-only), the conversation scope, and
 late answers of the previous scope dropped. Standalone: a page reload, two workspaces, and unrelated designs of the
 same spec. Runs are recorded with the design binding of ``live run`` (DSH_OSO_DESIGN_*); the Engine runs for real.
+
+A finished run of a requirement is a node of its tree (recorded by the run itself, not a milestone) and names its
+solution: a requirement that got a run holds one node more than the fixture's 20, folded under its solution, and the
+run's tab is its solution's (``main`` in the fixture's tree, whose HEAD names that branch). A first run of a
+requirement that has no tree yet names no solution when it starts (its tab is its file's) and its node lands on
+``s1``.
 """
 
 from __future__ import annotations
@@ -37,6 +43,7 @@ _TREE_JS = """() => { const t = window.OSOpticsTree.state(), q = s => Array.from
   return {state: t, opened: !document.getElementById('dtree').hidden,
     rows: q('#dtree [role=treeitem]').map(r => [r.getAttribute('data-node'), r.getAttribute('data-store'),
                                                r.getAttribute('aria-selected')]),
+    folds: q('#dtree .rt-fold .rt-foldbtn span:not(.rt-caret)').map(b => b.textContent),   // the folded groups of nodes
     links: q('#dtree a').map(a => a.getAttribute('href')),
     groups: q('#dtree .dt-group .rt-name').map(g => g.textContent),   // each requirement's root, by its name
     folded: q('#dtree .dt-group > .rt-head').map(b => b.getAttribute('aria-expanded') !== 'true'),
@@ -48,7 +55,7 @@ _STAGE_JS = """() => { const L = window.__live;
     tabs: Object.fromEntries(Array.from(document.querySelectorAll('#tabs-track .tabw')).map(w => {
       const t = w.querySelector('.tab');
       return [t.querySelector('.label').textContent, [t.querySelector('.org').textContent, t.getAttribute('data-origin'),
-                                                      t.getAttribute('data-design')]]; }))}; }"""
+                                                      t.getAttribute('data-design'), t.getAttribute('data-solution')]]; }))}; }"""
 #: the workspace's cards as a viewer sees them, and how many tabs a viewer can see
 _CARDS_JS = """() => { const r = document.getElementById('reqs');
   const seen = e => !e.hidden && getComputedStyle(e).display !== 'none';
@@ -108,10 +115,10 @@ def _bound_run(monkeypatch, ws: Path, project: Path, out_dir: Path, *, design: s
     if design is not None:
         monkeypatch.setenv("DSH_OSO_DESIGN_ID", design)
         monkeypatch.setenv("DSH_OSO_DESIGN_WORKSPACE", str(ws))
-    err = io.StringIO()
+    out, err = io.StringIO(), io.StringIO()
     try:
         code = run_stream(project, out_dir, channel=None if design else ws / ".os-optics" / "live",
-                          session=session, case_title=title, stdout=io.StringIO(), stderr=err)
+                          session=session, case_title=title, stdout=out, stderr=err)
     finally:
         for name in DESIGN_ENVS:
             monkeypatch.delenv(name, raising=False)
@@ -119,7 +126,15 @@ def _bound_run(monkeypatch, ws: Path, project: Path, out_dir: Path, *, design: s
     found = [json.loads(line)["live"] for line in err.getvalue().splitlines() if line.startswith('{"live"')]
     assert len(found) == 1 and found[0].get("design") == design, err.getvalue()
     assert Path(found[0]["channel"]) == (ws / ".os-optics" / "live").resolve()
-    return found[0]
+    # the node the finished run became (a run of a requirement only), whichever stream names it
+    nodes = [json.loads(line)["node"] for stream in (out, err) for line in stream.getvalue().splitlines()
+             if line.startswith('{"node"')]
+    assert len(nodes) == (1 if design else 0), (out.getvalue()[-400:], err.getvalue()[-400:])
+    return {**found[0], "node": nodes[0] if nodes else None}
+
+
+#: B's tab on the stage's reading ``S``: its file's while its first run named no solution, else its solution's
+_BETA_JS = "(S.tabs.Beta || S.tabs.s1)"
 
 
 def _tree(frame) -> dict:
@@ -146,6 +161,7 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
     browser_path = vb._live_browser_path()
     from playwright.sync_api import sync_playwright
 
+    from os_optics_kit import tree as design_tree
     from os_optics_kit.tree import store as st
     from os_optics_kit.viewer import embed, endpoint
 
@@ -160,7 +176,11 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
     folder_b = _register(ws, B, "Beta 50 mm", "a 50 mm telescope", "2026-12-17T02:00:00Z")
     channel = ws / ".os-optics" / "live"
     alpha = vb._live_project(ws / "alpha" / "project.json", 0.001)
-    _bound_run(monkeypatch, ws, alpha, ws / "alpha" / "run1", design=A, session="conversation-a", title="Alpha")
+    run_a = _bound_run(monkeypatch, ws, alpha, ws / "alpha" / "run1", design=A, session="conversation-a",
+                       title="Alpha")
+    # the run is a node of A's tree: the 21st, on the solution its HEAD names, recorded by the run itself
+    assert (run_a["node"]["solution"], run_a["node"]["label"], run_a["node"]["created"]) == ("main", "main\u00b79", True)
+    assert run_a["solution"] == "main", run_a
     legacy = vb._live_project(ws / "legacy" / "project.json", 0.002)
     _bound_run(monkeypatch, ws, legacy, ws / "legacy" / "run1", design=None, session="conversation-old",
                title="Legacy relay")
@@ -196,15 +216,17 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                 assert {"scope", "design-scope"} <= set(ready["capabilities"]), ready
                 select = {"type": "os-optics.select", "v": 1}
 
-                # design A: its own run on the stage, its own 20-node tree; m02 selected, its Inspect open
+                # design A: its own run on the stage (the tab of its solution), its own tree: the fixture's 20 nodes
+                # and the node the run recorded, folded under its solution; m02 selected, its Inspect open
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-a", "design": A})
                 a = _wait(frame, _STAGE_JS, "S.scope.state === 'own' && S.scope.mode === 'design' && S.model "
                                             "&& S.attempt && S.attempt.endsWith('/1') && S.featured !== null")
-                assert a["scope"]["design"] == A and a["tabs"]["Alpha"][:2] == ["", None], a
-                assert a["tabs"]["Legacy relay"][:2] == ["Not linked to a requirement", "unlinked"], a
-                frame.wait_for_function("() => window.OSOpticsTree.state().nodes === 20", timeout=20000)
+                assert a["scope"]["design"] == A and a["tabs"]["main"] == ["", None, None, "main"], a
+                assert a["tabs"]["Legacy relay"] == ["Not linked to a requirement", "unlinked", None, None], a
+                frame.wait_for_function("() => window.OSOpticsTree.state().nodes === 21", timeout=20000)
                 _open_tree(frame)
                 t = _wait(frame, _TREE_JS, "S.rows.length === 20")
+                assert t["folds"] == ["1 node"] and run_a["node"]["node_id"] not in [r[0] for r in t["rows"]], t
                 # the requirement is the tree's root; its solutions and their nodes hang from it
                 assert {r[1] for r in t["rows"]} == {A} and t["groups"] == ["Alpha 45 mm"], t
                 assert "Current requirement" in t["meta"], t["meta"]
@@ -232,7 +254,7 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                 # independent design B, nothing published: the #194 repro. Nothing of A's stays
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-b", "design": B})
                 b = _wait(frame, _STAGE_JS, "S.scope.state === 'waiting' && !S.model && S.attempt === null")
-                assert b["tabs"]["Alpha"][:2] == ["From another requirement", "other"], b
+                assert b["tabs"]["main"][:2] == ["From another requirement", "other"], b
                 t = _wait(frame, _TREE_JS, "S.state.nodes === 0 && S.state.enabled")
                 assert t["rows"] == [] and t["links"] == [] and t["state"]["selected"] is None, t
                 assert t["detail"] is False and t["inspect"] is False and t["opened"] is False, t
@@ -243,23 +265,30 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                 assert t["state"]["groups"] == [{"store": B, "title": "Beta 50 mm", "historical": False, "nodes": 0}]
                 assert frame.evaluate("() => document.querySelector('#dtree .vt-empty').hidden") is False
 
-                # B publishes: a run and a commit of its own tree; only B's on the stage and in the tree
+                # B publishes: a run (its tree's first node, on its first solution) and then a commit of the same
+                # Project, which makes that node a milestone; only B's on the stage and in the tree
                 beta = vb._live_project(ws / "beta" / "project.json", 0.003)
-                _bound_run(monkeypatch, ws, beta, ws / "beta" / "run1", design=B, session="conversation-b",
-                           title="Beta")
-                b_node = _commit_tree(folder_b, beta, tmp_path, "beta first")
-                pb = _wait(frame, _STAGE_JS, "S.scope.state === 'own' && S.model && S.tabs.Beta && S.tabs.Beta[0] === ''",
+                run_b = _bound_run(monkeypatch, ws, beta, ws / "beta" / "run1", design=B, session="conversation-b",
+                                   title="Beta")
+                assert (run_b["node"]["solution"], run_b["node"]["label"]) == ("s1", "s1\u00b71"), run_b
+                assert (folder_b / "VERSION").is_file()
+                pb = _wait(frame, _STAGE_JS, f"S.scope.state === 'own' && S.model && {_BETA_JS} && {_BETA_JS}[0] === ''",
                            timeout=60000)
                 assert pb["featured"] != a["featured"], pb
+                t = _wait(frame, _TREE_JS, "S.state.nodes === 1 && S.folds.length === 1", timeout=15000)
+                assert t["rows"] == [] and t["folds"] == ["1 node"], t   # recorded by the run: not a milestone yet
+                done = design_tree.commit(beta, workspace=ws, requirement=B, message="beta first")
+                b_node = done["node_id"]
+                assert b_node == run_b["node"]["node_id"] and done["solution"] == "s1", done
                 t = _wait(frame, _TREE_JS, "S.rows.length === 1", timeout=15000)
-                assert t["rows"] == [[b_node, B, "false"]] and t["state"]["selected"] is None, t
+                assert t["rows"] == [[b_node, B, "false"]] and t["state"]["selected"] is None and t["folds"] == [], t
                 assert [_node_of(h) for h in t["links"]] == [f"{b_node}@{B}"], t
                 assert server.scoped_trees is not None
 
                 # back to A: A's tree, and A's remembered node (never B's selection, which had none)
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-a", "design": A})
                 _wait(frame, _STAGE_JS, f"S.scope.state === 'own' && S.featured === {json.dumps(a['featured'])}")
-                t = _wait(frame, _TREE_JS, f"S.state.nodes === 20 && S.state.selected === '{m02}'")
+                t = _wait(frame, _TREE_JS, f"S.state.nodes === 21 && S.state.selected === '{m02}'")
                 assert t["state"]["store"] == A and t["inspect"] is False, t
 
                 # A from a second conversation of the same design: the same design
@@ -267,7 +296,7 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                 s2 = _wait(frame, _STAGE_JS, f"S.scope.session === 'conversation-a2' && S.scope.state === 'own' "
                                              f"&& S.featured === {json.dumps(a['featured'])}")
                 assert s2["scope"]["own"] == a["scope"]["own"], s2
-                _wait(frame, _TREE_JS, "S.state.nodes === 20")
+                _wait(frame, _TREE_JS, "S.state.nodes === 21")
 
                 # the whole workspace: every design's tree under its title, then the history, read-only
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-a", "design": A,
@@ -295,7 +324,7 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-b",
                                                           "scope": "conversation"})
                 c = _wait(frame, _STAGE_JS, "S.scope.mode === 'conversation' && S.scope.state === 'own'")
-                assert c["tabs"]["Alpha"][:2] == ["From another conversation", "other"], c
+                assert c["tabs"]["main"][:2] == ["From another conversation", "other"], c
                 t = _wait(frame, _TREE_JS, "S.state.scope === 'conversation' && S.state.enabled && S.state.nodes === 0")
                 assert t["rows"] == [] and t["state"]["groups"] == [], t
 
@@ -309,7 +338,7 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                 zc = _wait(frame, _CARDS_JS, "S.on && S.names[2] === '历史记录'")
                 assert zc["names"][:2] == ["Alpha 45 mm", "Beta 50 mm"] and zc["tabs"] == 0, zc
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-b", "design": B})
-                zb = _wait(frame, _STAGE_JS, "S.scope.mode === 'design' && S.tabs.Alpha[0] === '来自其他需求'")
+                zb = _wait(frame, _STAGE_JS, "S.scope.mode === 'design' && S.tabs.main[0] === '来自其他需求'")
                 assert zb["tabs"]["Legacy relay"][0] == "未关联到需求", zb
                 _open_tree(frame)
                 _wait(frame, _TREE_JS, "S.meta.indexOf('当前需求') === 0 && S.rows.length === 1")
@@ -375,7 +404,7 @@ def test_design_scope_standalone_reload_two_workspaces_and_same_spec_designs(tmp
             # D, the same title and spec as C, published nothing: C's run (of the very file D would run) is not D's
             page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-d", "design": D})
             d = _wait(page, _STAGE_JS, "S.scope.state === 'waiting' && !S.model")
-            assert d["tabs"]["Relay"][:2] == ["From another requirement", "other"], d
+            assert d["tabs"]["main"][:2] == ["From another requirement", "other"], d   # C's solution, C's run
             run_d = _bound_run(monkeypatch, ws, shared, ws / "relay" / "run-d", design=D, session="conversation-d",
                                title="Relay")
             assert run_d["case"] != run_c["case"]   # one Project file, two designs: two cases
@@ -383,23 +412,24 @@ def test_design_scope_standalone_reload_two_workspaces_and_same_spec_designs(tmp
                       timeout=60000)
             # select m05 in C, m02 in D; a reload keeps each scope's own node
             page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-c", "design": C})
-            page.wait_for_function("() => window.OSOpticsTree.state().nodes === 20 "
+            # each tree: the fixture's 20 nodes and the node its own run recorded
+            page.wait_for_function("() => window.OSOpticsTree.state().nodes === 21 "
                                    f"&& window.OSOpticsTree.state().design === '{C}'", timeout=20000)
             _open_tree(page)
             page.click(f"#dtree [data-node='{m05}'] .vt-line")
             page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-d", "design": D})
             page.wait_for_function(f"() => window.OSOpticsTree.state().design === '{D}' "
-                                   "&& window.OSOpticsTree.state().nodes === 20", timeout=20000)
+                                   "&& window.OSOpticsTree.state().nodes === 21", timeout=20000)
             assert page.evaluate("() => window.OSOpticsTree.state().selected") is None
             _open_tree(page)
             page.click(f"#dtree [data-node='{m02}'] .vt-line")
             page.reload(wait_until="domcontentloaded")
             page.wait_for_function(vb._LIVE_READY_JS, timeout=30000)
             page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-c", "design": C})
-            _wait(page, _TREE_JS, f"S.state.design === '{C}' && S.state.nodes === 20 && S.state.selected === '{m05}' "
+            _wait(page, _TREE_JS, f"S.state.design === '{C}' && S.state.nodes === 21 && S.state.selected === '{m05}' "
                                   f"&& S.state.store === '{C}'")
             page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-d", "design": D})
-            _wait(page, _TREE_JS, f"S.state.design === '{D}' && S.state.nodes === 20 && S.state.selected === '{m02}'")
+            _wait(page, _TREE_JS, f"S.state.design === '{D}' && S.state.nodes === 21 && S.state.selected === '{m02}'")
             # the same conversation without a design (its own conversation's scope): no design's tree, no node of one
             page.evaluate("s => window.__live.scopeTo(s)", {"design": None, "scope": "conversation"})
             conv = page.evaluate("() => window.__live.scope()")
@@ -524,8 +554,8 @@ _PANEL_JS = """() => { const d = document.getElementById('dtree'), q = (s, e) =>
              text: d.querySelector('.rt-filter').textContent,
              value: document.documentElement.getAttribute('data-conversation-only') || ''},
     empty: d.querySelector('.vt-empty').hidden ? null : d.querySelector('.vt-empty').textContent,
-    styled: !!(document.querySelector('link[data-live-tree]') && document.querySelector('link[data-live-tree]').sheet
-               && getComputedStyle(d.querySelector('.rt-tree')).fontFamily),
+    styled: Array.from(document.styleSheets).some(s => (s.href || '').endsWith('/assets/live-tree.css') && s.cssRules.length > 0)
+      && getComputedStyle(d).getPropertyValue('--rt-step').trim() === '10px',
     width: Math.round(box.width), fits: d.scrollWidth <= d.clientWidth + 1,
     out: q('.rt-tree > li, .rt-tree > li *').filter(e => { const b = e.getBoundingClientRect();
       return b.width > 0 && (b.right > box.right + 1 || b.left < box.left - 1); }).map(e => e.className).slice(0, 5),
@@ -750,24 +780,34 @@ def test_tree_panel_shows_the_requirement_its_solutions_and_milestones_first(tmp
                 frame.click("#dtree .rt-filter")
                 off = _panel(frame, "S.sols.length === 3")
                 assert off["filter"]["value"] == "" and off["filter"]["pressed"] == "false", off["filter"]
-                assert frame.evaluate("() => window.__announced.slice(-1)[0]") == {"on": False,
-                                                                                   "conversation": "conversation-a"}
+                assert frame.evaluate("() => window.__announced.slice(-1)[0]") == {
+                    "on": False, "conversation": "conversation-a", "lineage": []}
                 frame.click("#dtree .rt-filter")
                 on = _panel(frame, "S.sols.length === 1")
                 assert on["filter"]["value"] == "1", on["filter"]
-                assert frame.evaluate("() => window.__announced.slice(-1)[0]") == {"on": True,
-                                                                                   "conversation": "conversation-a"}
-                # another conversation of the requirement: its nodes; one that wrote nothing is told so
+                assert frame.evaluate("() => window.__announced.slice(-1)[0]") == {
+                    "on": True, "conversation": "conversation-a", "lineage": []}
+                # another conversation of the requirement: the host named it, so the filter is the host's again
+                # (off); turned on, the tree shows that conversation's nodes. One that wrote nothing is told so
                 s.send({"type": "os-optics.select", "session": "conversation-b", "design": A})
                 frame.wait_for_function("() => window.OSOpticsTree.state().nodes === 21 "
                                         "&& window.__live.scope().session === 'conversation-b'", timeout=20000)
                 _open_tree(frame)
+                b = _panel(frame, "S.sols.length === 3")
+                assert b["filter"] == {"shown": True, "pressed": "false", "value": "",
+                                       "text": "This conversation only" if en else "只看本对话"}, b["filter"]
+                frame.click("#dtree .rt-filter")
                 b = _panel(frame, "S.sols.length === 2")
+                assert frame.evaluate("() => window.__live.listing().only") is True   # the page's own filter moved
                 assert [x["name"] for x in b["sols"]] == ["galilean", "asphere-short"], b["sols"]
                 assert b["rows"] and all(r["mine"] for r in b["rows"]), b["rows"]
-                s.send({"type": "os-optics.select", "session": "conversation-z", "design": A})
+                # the host's own "conversation" scope of a conversation that has a requirement: that requirement with
+                # the filter on
+                s.send({"type": "os-optics.select", "session": "conversation-z", "design": A, "scope": "conversation"})
                 frame.wait_for_function("() => window.OSOpticsTree.state().nodes === 21 "
                                         "&& window.__live.scope().session === 'conversation-z'", timeout=20000)
+                assert frame.evaluate("() => [window.OSOpticsTree.state().scope, window.OSOpticsTree.state().filter]") \
+                    == ["design", True]
                 _open_tree(frame)
                 z = _panel(frame, "S.empty !== null && S.roots.length === 1")
                 assert z["sols"] == [] and z["rows"] == [], z
