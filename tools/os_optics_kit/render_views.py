@@ -314,6 +314,10 @@ SCRIPT = """
   function apply(viewer, SHOT) {
     var V = viewer.camera.position.constructor;
     var B = viewer.focusBox.constructor;
+    // A saved figure keeps the document's own look (its backdrop, beam colours and glass outlines) whatever the theme of
+    // the browser capturing it: an engine page that follows a light or dark theme draws its interactive stage otherwise,
+    // and its own Save PNG makes the same choice.
+    if (typeof viewer.applyLook === "function" && viewer.documentLook) viewer.applyLook(viewer.documentLook);
     (SHOT.hide_classes || []).forEach(function (name) { viewer.hiddenClasses[name] = true; });
     viewer.showEdges = !!SHOT.edges;
     viewer.labelMode = SHOT.labels ? "key" : "off";
