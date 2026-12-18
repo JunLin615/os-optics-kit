@@ -44,6 +44,9 @@
  * history); default "design" when a design is named, else "conversation". Any change of session, design or scope
  * resets the page's scoped state (live.js scopeTo, live-tree.js scope); its selection echoes "workspace" as the state
  * of the workspace scope. A select naming none of `session`, `design` and `scope` leaves the scope as it is.
+ * The viewer may choose another of the three scopes on the page itself (live.js chooseScope, the scope control): that
+ * choice stays while the host's selects name the conversation, design and scope they named before, and ends when one
+ * of them changes; the echoed `scope` state follows what the page shows ("workspace" for the workspace scope).
  * The Live page's ready also names the example os-optics.example.show without a `case` opens:
  * `example: {name, title, title_zh}` (the Viewer's default of /api/examples; omitted when it has none), so the host can
  * describe the very example it offers.

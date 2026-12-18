@@ -39,8 +39,21 @@
     'agent: {who}': '智能体：{who}', 'agents: {who}': '智能体：{who}',
     // scope: the conversation the workbench shows (live.js "scope")
     "Waiting for this design's first visualization": '正在等待本设计的首次可视化',
-    'It appears here as soon as this conversation publishes a run. Results of other conversations in this workspace stay under their tabs, marked as such.':
-      '本对话发布运行后，结果会立即显示在这里。此工作区中其他对话的结果仍在各自的标签下，并已标明来源。',
+    'It appears here as soon as this conversation publishes a run. Results of other conversations in this workspace are put away: choose "Whole workspace" to see them.':
+      '本对话发布运行后，结果会立即显示在这里。此工作区中其他对话的结果已收起，选择“整个工作区”即可查看。',
+    // the scope control and what a scope puts away
+    'What the page shows': '显示范围',
+    'Only the cases of the design this conversation works on': '只显示当前对话所做设计的案例',
+    'Only the cases this conversation published': '只显示当前对话发布的案例',
+    'Every design of this workspace, read-only': '此工作区的全部设计（只读）',
+    '{n} case of other designs is put away': '已收起其他设计的 {n} 个案例',
+    '{n} cases of other designs are put away': '已收起其他设计的 {n} 个案例',
+    'Show the whole workspace': '查看整个工作区',
+    'This design has no saved milestone yet. A node appears when the assistant commits one (a baseline, an accepted change, the delivered design); runs and analyses show under the tabs without one.':
+      '本设计还没有保存的里程碑。助手提交里程碑（基线、采纳的修改、交付的设计）时才会出现节点；运行和分析不需要节点，仍显示在上方标签中。',
+    'This conversation has committed no milestone yet. A node appears when the assistant commits one (a baseline, an accepted change, the delivered design); runs and analyses show under the tabs without one.':
+      '本对话还没有提交里程碑。助手提交里程碑（基线、采纳的修改、交付的设计）时才会出现节点；运行和分析不需要节点，仍显示在上方标签中。',
+    'No design of this workspace has a saved milestone yet.': '此工作区的设计都还没有保存的里程碑。',
     'From another conversation': '来自其他对话', 'Not linked to a conversation': '未关联到对话',
     'earlier conversation': '早先的对话',
     'later conversation': '之后的对话',
@@ -50,11 +63,11 @@
     'Published outside any conversation. It is not evidence for this design.': '在任何对话之外发布，不能作为本设计的证据。',
     'Back to this design': '返回本设计',
     // scope: the design the workbench shows (design-scope) and the design tree's scopes
-    'Current design': '当前设计', 'This conversation': '当前会话', 'Whole workspace': '整个工作区',
+    'Current design': '当前设计', 'This conversation': '当前对话', 'Whole workspace': '整个工作区',
     'History (read-only)': '历史记录（只读）', 'read-only': '只读', 'Untitled design': '未命名设计',
     'From another design': '来自其他设计', 'Not linked to a design': '未关联到设计', 'another design': '其他设计',
-    'It appears here as soon as this design publishes a run. Results of other designs in this workspace stay under their tabs, marked as such.':
-      '本设计发布运行后，结果会立即显示在这里。此工作区中其他设计的结果仍在各自的标签下，并已标明来源。',
+    'It appears here as soon as this design publishes a run. Results of other designs in this workspace are put away: choose "Whole workspace" to see them.':
+      '本设计发布运行后，结果会立即显示在这里。此工作区中其他设计的结果已收起，选择“整个工作区”即可查看。',
     'Published by another design in this workspace. It is not evidence for this design.':
       '由此工作区中的其他设计发布，不能作为本设计的证据。',
     'Published outside any design (workspace history). It is not evidence for this design.':

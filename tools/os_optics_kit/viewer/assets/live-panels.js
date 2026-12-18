@@ -295,11 +295,19 @@
     var slot = clamp(colRoom / Math.max(keys.length, 3), folding && this.seatsOpen ? SEAT_OPEN_H : SEAT_MIN_H, 172);
     this.slotH = slot;
     this.placedKey = keys.join('|') + (this.seatsOpen ? '|open' : '');
+    this.placedAll = every.map(function (s) { return s.key; }).join('|');
     var self = this;
-    every.forEach(function (seat) {
-      var S = self.seatEls[seat.key];
-      if (!S) return;
-      var hide = keys.indexOf(seat.key) < 0;
+    // the command log follows: rows of a seat the page does not list are put away with it
+    this.listedSeats = Object.create(null);
+    every.forEach(function (s) { self.listedSeats[s.key] = true; });
+    Array.prototype.forEach.call(this.logIn ? this.logIn.children : [], function (row) {
+      var k = row.getAttribute('data-seat');
+      row.style.display = k === null || self.listedSeats[k] ? '' : 'none';
+    });
+    // every seat box drawn so far: one the page no longer lists (its scope) is put away like a folded one
+    Object.keys(this.seatEls).forEach(function (k) {
+      var S = self.seatEls[k];
+      var hide = keys.indexOf(k) < 0;
       if (S.hidden !== hide) { S.hidden = hide; S.root.style.display = hide ? 'none' : ''; }
     });
     var idle = this.idleEl;
@@ -713,6 +721,8 @@
   Panels.prototype.logRow = function (r, fresh) {
     var n = el('div', 'lr ' + r.cls + (fresh ? ' new' : ' old'));
     n.style.setProperty('--seat', r.seat.color);
+    n.setAttribute('data-seat', r.seat.key);
+    if (this.listedSeats && !this.listedSeats[r.seat.key]) n.style.display = 'none';
     n.appendChild(el('span', 'lt', clock(r.ms)));
     n.appendChild(el('span', 'ls', r.seat.name));
     var lv = el('span', 'lv', LT.word(r.verb));
@@ -1133,7 +1143,8 @@
     var seats = this.ctx.seats();
     seats.forEach(function (seat) { self.seatBox(seat); });
     var colH = Math.round(this.box(this.seatsEl).height);
-    if (seats.length !== this.placedN || colH !== this.placedH) {
+    if (seats.length !== this.placedN || colH !== this.placedH ||
+        seats.map(function (s) { return s.key; }).join('|') !== this.placedAll) {
       this.placedN = seats.length; this.placedH = colH;
       this.place();
     }

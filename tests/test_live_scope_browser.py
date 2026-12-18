@@ -316,6 +316,85 @@ def test_live_scope_continuation_lineage_and_archived_case(tmp_path):
             browser.close()
 
 
+#: what the page lists: its listing, the scope control and the tabs, seats and command rows a viewer can see
+_LISTING_JS = """() => { const L = window.__live, sel = document.getElementById('scopesel');
+  const seen = e => getComputedStyle(e).display !== 'none' && !e.hidden;
+  const names = q => Array.from(document.querySelectorAll(q)).filter(seen);
+  return {listing: L.listing(), state: L.scope().state,
+    control: sel.hidden ? null : {value: sel.value, options: Array.from(sel.options).map(o => o.value),
+                                  away: sel.getAttribute('data-away')},
+    tabs: names('#tabs-track .tabw').map(w => w.querySelector('.label').textContent).sort(),
+    seats: names('#seats .seat').map(s => s.querySelector('.seat-name').textContent).sort(),
+    log: Array.from(new Set(names('#cmdlog-in .lr').map(r => r.querySelector('.ls').textContent))).sort()}; }"""
+
+
+def _listing(page, want):
+    page.wait_for_function("() => { const S = (" + _LISTING_JS + ")(); return " + want + "; }", timeout=20000)
+    return page.evaluate(_LISTING_JS)
+
+
+def test_a_scope_lists_its_own_cases_and_the_viewer_may_choose_another(tmp_path):
+    """A conversation's scope lists its own cases only: the other cases' tabs, seats and command rows are put away
+    and counted on the scope control, whose choice of the whole workspace brings them back. The viewer's choice stays
+    while the host repeats what it asked for, and goes when the host names another conversation."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    vb._live_run(channel, vb._live_project(tmp_path / "a.json", 0.001), tmp_path / "run-a", case="alpha",
+                 case_title="Alpha", session="conversation-a")
+    vb._live_run(channel, vb._live_project(tmp_path / "b.json", 0.002), tmp_path / "run-b", case="beta",
+                 case_title="Beta", session="conversation-b")
+    with vb._live_server(channel) as server, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            page, errors = vb._live_page(browser, server.url)
+            vb._wait_atts(page, "A['alpha/1'] && A['beta/1'] && L.isCurrent(A['beta/1'])")
+            # no conversation named: everything listed, nothing to choose
+            off = _listing(page, "S.tabs.length === 2 && S.seats.length === 2")
+            assert off["listing"] == {"mode": "off", "host": "off", "chosen": None, "choices": [], "away": []}, off
+            assert off["control"] is None and off["log"] == ["Alpha", "Beta"], off
+
+            # conversation B: its own case only; A's is put away and counted
+            page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-b"})
+            b = _listing(page, "S.state === 'own' && S.tabs.length === 1 && S.seats.length === 1 && S.log.length === 1")
+            assert b["tabs"] == ["Beta"] and b["seats"] == ["Beta"] and b["log"] == ["Beta"], b
+            assert b["listing"] == {"mode": "conversation", "host": "conversation", "chosen": None,
+                                    "choices": ["conversation", "workspace"], "away": ["alpha"]}, b
+            assert b["control"] == {"value": "conversation", "options": ["conversation", "workspace"], "away": "1"}, b
+
+            # the viewer chooses the whole workspace on the control: every case again
+            page.select_option("#scopesel", "workspace")
+            w = _listing(page, "S.state === 'workspace' && S.tabs.length === 2 && S.seats.length === 2 && S.log.length === 2")
+            assert w["listing"]["chosen"] == "workspace" and w["listing"]["host"] == "conversation", w
+            assert w["listing"]["away"] == [] and w["control"]["value"] == "workspace" and w["control"]["away"] == "0", w
+
+            # the host repeats its message: the viewer's choice stays
+            page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-b"})
+            page.wait_for_timeout(500)
+            assert page.evaluate(_LISTING_JS)["listing"]["mode"] == "workspace"
+
+            # the host names another conversation: its scope, the choice is gone
+            page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-a"})
+            a = _listing(page, "S.state === 'own' && S.tabs.length === 1 && S.seats.length === 1")
+            assert a["tabs"] == ["Alpha"] and a["seats"] == ["Alpha"] and a["listing"]["chosen"] is None, a
+            assert a["listing"]["away"] == ["beta"] and a["control"]["value"] == "conversation", a
+
+            # a case of another conversation that is held (the host's select, a reference) is listed while it is
+            page.evaluate("() => window.__live.hold('beta')")
+            r = _listing(page, "S.state === 'reference' && S.tabs.length === 2")
+            assert r["tabs"] == ["Alpha", "Beta"] and r["listing"]["away"] == [], r
+            page.evaluate("() => window.__live.auto()")
+            _listing(page, "S.state === 'own' && S.tabs.length === 1")
+
+            # a mode the scope does not allow is refused (no design named: no design scope)
+            page.evaluate("() => window.__live.chooseScope('design')")
+            assert page.evaluate(_LISTING_JS)["listing"]["mode"] == "conversation"
+            assert errors == [], errors
+        finally:
+            browser.close()
+
+
 def test_live_page_without_a_conversation_is_unchanged(tmp_path):
     """Runs that recorded sessions change nothing until a conversation is named: AUTO features the newest result of
     any case, nothing is tagged and no scope element is built."""
