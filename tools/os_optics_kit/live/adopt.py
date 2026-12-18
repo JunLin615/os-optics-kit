@@ -80,7 +80,7 @@ def _listed(manifest: dict[str, Any], role: str) -> list[dict[str, Any]]:
 
 def _outcome(run_dir: Path, manifest: dict[str, Any]) -> str | None:
     """The Engine's execution outcome of the run (``simulation_result.json``: ``outcome.execution.outcome``)."""
-    names = [f.get("name") for f in _listed(manifest, "simulation_result") if isinstance(f.get("name"), str)]
+    names = [name for f in _listed(manifest, "simulation_result") if isinstance(name := f.get("name"), str)]
     for name in names or ["simulation_result.json"]:
         if "/" in name or "\\" in name:
             continue
@@ -97,7 +97,7 @@ def _outcome(run_dir: Path, manifest: dict[str, Any]) -> str | None:
 
 
 def _has_scene(run_dir: Path, manifest: dict[str, Any]) -> bool:
-    names = [f.get("name") for f in _listed(manifest, "optical_scene") if isinstance(f.get("name"), str)]
+    names = [name for f in _listed(manifest, "optical_scene") if isinstance(name := f.get("name"), str)]
     return any("/" not in n and "\\" not in n and (run_dir / n).is_file() for n in names) or \
         (run_dir / "optical_scene.json").is_file()
 
@@ -251,7 +251,8 @@ def _publish(channel: Path, run_dir: Path, project_path: Path, data: bytes, proj
     writer = registry.AttemptWriter(channel, case_id, registration.version_id)
     started_t = _first_mtime(run_dir, manifest)
     started_at, started_t = registry._stamp(started_t)
-    status = manifest.get("status") if isinstance(manifest.get("status"), dict) else {}
+    recorded = manifest.get("status")
+    status: dict[str, Any] = recorded if isinstance(recorded, dict) else {}
     n = writer.begin({
         "label": None, "agent": agent, "session": session, "project": project_path.as_posix(),
         "project_sha256": project_sha256, "document_sha256": registration.document_sha256,
