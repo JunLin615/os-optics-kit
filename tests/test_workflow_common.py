@@ -1,5 +1,8 @@
 """Outcome classes of os_optics_kit.workflow_common.classify (no Engine run needed)."""
 
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from os_optics_kit import workflow_common as wc
@@ -108,3 +111,27 @@ class ClassifyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadJsonTests(unittest.TestCase):
+    """What Windows PowerShell 5.1 writes reads like plain UTF-8: ``tool > file.json`` is UTF-16 with a byte-order
+    mark there, and ``Out-File -Encoding utf8`` / ``Set-Content -Encoding utf8`` is UTF-8 with one."""
+
+    DOCUMENT = {"schema": "probe", "label": "\u5149\u5b66 \u00b5m", "values": [1, 2.5, None]}
+
+    def test_utf8_with_or_without_a_mark_and_utf16_read_alike(self):
+        text = json.dumps(self.DOCUMENT, ensure_ascii=False, indent=2).replace("\n", "\r\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            for encoding in ("utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be"):
+                path = Path(tmp) / f"{encoding}.json"
+                path.write_bytes(text.encode(encoding))
+                with self.subTest(encoding=encoding):
+                    self.assertEqual(wc.read_json(path), self.DOCUMENT)
+
+    def test_a_file_that_is_not_json_is_still_a_value_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad.json"
+            for data in (b"", b"\xff\xfe", b"not json", b"\xff\xff\xff"):
+                path.write_bytes(data)
+                with self.subTest(data=data), self.assertRaises(ValueError):
+                    wc.read_json(path)

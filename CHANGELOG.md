@@ -7,6 +7,14 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+### Fixed
+
+- The kit's JSON reader (`workflow_common.read_json`: Projects, edit documents, specifications and requests of
+  most tools) accepts what Windows PowerShell 5.1 writes: UTF-16 with a byte-order mark (`tool > file.json`) and
+  UTF-8 with one (`-Encoding utf8`). Before, `os-optics project example > work/example.json` followed by
+  `os-optics-kit edit work/example.json --describe`, the example of `tools/edit.md`, failed on Windows with
+  `UnicodeDecodeError`, and a BOM gave `JSONDecodeError: Unexpected UTF-8 BOM`.
+
 ### Changed
 
 - `live run`, `live case` and `view --live` default to the workspace's own channel, `.os-optics/live`, for a
