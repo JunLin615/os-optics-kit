@@ -23,8 +23,10 @@
 
    "This conversation only" narrows every tree to the nodes this conversation wrote and their ancestors on the same
    solution. The filter is the page's: document.documentElement.dataset.conversationOnly is "1" while it is on, and an
-   "oso:conversation-only" CustomEvent on document ({on, conversation}) announces a change. The tree reads both, and
-   its own small toggle (shown when the page named a conversation) sets the same value and fires the same event.
+   "oso:conversation-only" CustomEvent on document ({on, conversation, lineage}) announces a change. The tree reads
+   both, and its own small toggle (shown when the page named a conversation) sets the same value and fires the same
+   event. What is on is always read from the attribute after the event: a page that cannot do what the toggle asked
+   (live.js setOnly) answers with its own event and puts the attribute back, inside the toggle's own dispatch.
 
    Data. A tree without solution records or marks (every tree of an earlier kit) reads the same: the server derives
    its solutions and labels (tree_source.py), and a server that sends none of the new fields still draws (a node's
@@ -64,9 +66,9 @@
     // unscoped: what /api/tree/state says of the tree's requirement and solutions
     info: null, infoBusy: false, infoAgain: false,
     // what the viewer opened or closed (row key -> true | false; absent: the row's default), how many pages of an
-    // opened group are drawn, a node to bring on screen at the next draw, and the conversation an
-    // "oso:conversation-only" event named
-    open: Object.create(null), pages: Object.create(null), reveal: null, conv: null
+    // opened group are drawn, a node to bring on screen at the next draw, and the conversation (with the
+    // conversations it was rewound from) an "oso:conversation-only" event named
+    open: Object.create(null), pages: Object.create(null), reveal: null, conv: null, convLineage: []
   };
   function storeKey() { return T.scope ? STORE_KEY + ':' + T.scopeKey : STORE_KEY; }
   function remembered() {
@@ -343,22 +345,26 @@
   }
 
   // ------------------------------------------------------------------------------------------------ the filter
-  // the conversation of the page: the scope's (and the conversations it was rewound from), else the one the page
-  // announced with the filter
+  // the conversation of the page (and the conversations it was rewound from): the scope's, else the one the page
+  // announced with the filter (the workspace's own tree is shown unscoped: its conversation comes with the event)
   function mine() {
     if (T.scope && T.scope.session) return [T.scope.session].concat(T.scope.lineage || []);
-    return T.conv ? [T.conv] : [];
+    return T.conv ? [T.conv].concat(T.convLineage) : [];
   }
   function filterOn() { return document.documentElement.getAttribute('data-conversation-only') === '1'; }
   function setFilter(on) {
     if (on) document.documentElement.setAttribute('data-conversation-only', '1');
     else document.documentElement.removeAttribute('data-conversation-only');
-    var detail = { on: !!on, conversation: (T.scope && T.scope.session) || T.conv || null };
+    var own = mine();
+    var detail = { on: !!on, conversation: own[0] || null, lineage: own.slice(1) };
     document.dispatchEvent(new CustomEvent('oso:conversation-only', { detail: detail }));
   }
   document.addEventListener('oso:conversation-only', function (e) {
     var d = e && e.detail;
-    if (d && typeof d.conversation === 'string' && d.conversation) T.conv = d.conversation;
+    if (d && 'conversation' in d) {   // the page's word on whose conversation this is (null: none is open here)
+      T.conv = typeof d.conversation === 'string' && d.conversation ? d.conversation : null;
+      T.convLineage = T.conv && Array.isArray(d.lineage) ? d.lineage.filter(function (x) { return typeof x === 'string' && x && x !== T.conv; }) : [];
+    }
     T.key = '';
     render();
   });
@@ -631,7 +637,8 @@
     row.focus();
   }
   // the scope's name in the tree's header ('' unscoped)
-  var SCOPE_LABEL = { design: 'Current requirement', conversation: 'This conversation', workspace: 'Whole workspace' };
+  // (the conversation's own scope is what a conversation without a requirement gets: the page shows the filter on)
+  var SCOPE_LABEL = { design: 'Current requirement', conversation: 'This conversation only', workspace: 'Whole workspace' };
   var STATUS_TEXT = { active: 'In progress', abandoned: 'Abandoned', chosen: 'Chosen' };
   var MARK_TEXT = { milestone: 'Milestone', delivery: 'Delivered' };
   // who wrote a node: this conversation, another one, or several

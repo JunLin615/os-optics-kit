@@ -433,6 +433,12 @@ class LargeTreeTests(_Workspace):
         self.assertEqual(group["counts"], {"nodes": 600, "solutions": 6, "milestones": 18})
         self.assertNotIn("nodes", probe["groups"][0])
         self.assertEqual((probe["groups"][0]["truncated"], probe["groups"][0]["node_count"]), (True, 600))
+        # the probe is what the page's tabs and cards read: the requirement and every solution are in it too
+        self.assertEqual(probe["groups"][0]["requirement"], {"id": A, "name": "Large", "statement": "many nodes"})
+        self.assertEqual([(s["name"], s["status"], s["nodes"], s["milestone_count"], s["running"])
+                          for s in probe["groups"][0]["solutions"]],
+                         [(f"s{i}", "active", 100, 3, []) for i in range(1, 7)])
+        self.assertEqual(probe["groups"][0]["counts"], group["counts"])
         self.assertLess(len(json.dumps(probe)), 40_000)  # the summary: bounded whatever the tree holds
         self.assertLess(elapsed, 30.0)
         # a tree a document holds whole is sent whole, as before
@@ -527,6 +533,26 @@ class PanelWordsTests(unittest.TestCase):
         # the container is a requirement everywhere a person reads it
         self.assertEqual(sorted(word for word in words if "design" in word.lower() and "design tree" not in word.lower()
                                 and "design-tree" not in word.lower() and "designs saved" not in word.lower()), [])
+
+    def test_every_word_of_the_page_has_one_chinese_entry_and_none_of_the_earlier_container_words(self) -> None:
+        """The page (live.js, live-panels.js) and the tree panel share one table: a text has one entry, so the two
+        never say one thing in two ways; the words of the container before it was a requirement are gone."""
+        assets = Path(ts.__file__).resolve().parent / "assets"
+        i18n = (assets / "live-i18n.js").read_text(encoding="utf-8")
+        table = i18n[i18n.index("var ZH = {"):i18n.index("\n  };", i18n.index("var ZH = {"))]
+        table = re.sub(r"//[^\n]*", "", table)
+        text = r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*\""""
+        keys = [re.sub(r"\\(.)", r"\1", token[1:-1]) for token, colon in re.findall(rf"({text})\s*(:?)", table)
+                if colon]
+        self.assertGreater(len(keys), 200)
+        self.assertEqual(sorted(key for key in set(keys) if keys.count(key) > 1), [])
+        for gone in ("Current design", "Untitled design", "This conversation", "{n} branch", "{n} branches",
+                     "read-only"):
+            self.assertNotIn(gone, keys)
+        for kept in ("Current requirement", "Whole workspace", "This conversation only", "Untitled requirement",
+                     "Show the whole workspace", "History"):
+            self.assertIn(kept, keys)
+        self.assertNotIn("工作目录", i18n)   # the workspace is 工作区 everywhere the page speaks
 
     def test_the_page_links_the_panels_style_sheet_and_the_server_serves_it(self) -> None:
         from os_optics_kit.viewer.server import KIT_ASSETS

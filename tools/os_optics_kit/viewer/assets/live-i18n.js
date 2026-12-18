@@ -98,14 +98,6 @@
     'This conversation has not worked on a requirement of this workspace yet. Turn off "This conversation only" to see them all.':
       '本对话还没有在此工作区的任何需求上工作过。关闭“只看本对话”即可查看全部。',
     'This workspace has no requirement yet.': '此工作区还没有需求。',
-    // the design tree's own words for its scopes and its empty states (live-tree.js)
-    'Show the whole workspace': '查看整个工作区',
-    'This design has no saved milestone yet. A node appears when the assistant commits one (a baseline, an accepted change, the delivered design); runs and analyses show under the tabs without one.':
-      '本设计还没有保存的里程碑。助手提交里程碑（基线、采纳的修改、交付的设计）时才会出现节点；运行和分析不需要节点，仍显示在上方标签中。',
-    'This conversation has committed no milestone yet. A node appears when the assistant commits one (a baseline, an accepted change, the delivered design); runs and analyses show under the tabs without one.':
-      '本对话还没有提交里程碑。助手提交里程碑（基线、采纳的修改、交付的设计）时才会出现节点；运行和分析不需要节点，仍显示在上方标签中。',
-    'No design of this workspace has a saved milestone yet.': '此工作区的设计都还没有保存的里程碑。',
-    'Current design': '当前设计', 'This conversation': '当前对话', 'read-only': '只读', 'Untitled design': '未命名设计',
     // the stage note
     'no longer in the channel': '已不在频道中', 'its Project cannot be shown': '其工程无法显示', 'no view yet': '尚无视图',
     "showing {v}'s bench": '显示 {v} 的光学平台', "showing its case's bench": '显示该案例的光学平台',
@@ -131,7 +123,7 @@
     'computed run': '计算运行', 'archived evidence': '存档证据',
     'Project geometry preview (not a computed result)': '项目几何预览（非计算结果）',
     '{n} linked attempt': '{n} 次关联尝试', '{n} linked attempts': '{n} 次关联尝试',
-    'Inspect ↗': '检查 ↗', 'Inspect': '检查', '{n} branch': '{n} 个分支', '{n} branches': '{n} 个分支',
+    'Inspect ↗': '检查 ↗', 'Inspect': '检查',
     '{n} node': '{n} 个节点', '{n} nodes': '{n} 个节点', 'run {state}': '运行{state}', 'Audit attempt {key} ({status})': '审核尝试 {key}（{status}）',
     // command verbs and short marks
     'run': '运行', 'edit': '编辑', 'result': '结果', 'fail': '失败', 'stop': '停止', 'sup': '取代', 'late': '延迟',
@@ -144,12 +136,13 @@
     'optimize': '优化', 'analyze': '分析', 'completed': '已完成', 'complete': '完成', 'succeeded': '成功',
     'partial': '部分完成', 'timeout': '超时',
     // ---- the design tree, summary first (live-tree.js): requirement, solutions, milestones. One block, kept together.
-    'History': '历史记录', 'Designs saved in this workspace before requirements were recorded.': '此工作区在记录需求之前保存的设计。',
-    'Current requirement': '当前需求', 'Untitled requirement': '未命名需求',
-    '{n} solution': '{n} 个方案', '{n} solutions': '{n} 个方案', '{n} milestone': '{n} 个里程碑', '{n} milestones': '{n} 个里程碑',
-    'Chosen: {name}': '已选定：{name}', 'In progress': '进行中', 'Abandoned': '已放弃', 'Chosen': '已选定',
+    // The words it shares with the page have their one entry above: 'History', 'Current requirement', 'Whole workspace',
+    // 'Untitled requirement', 'This conversation only', 'In progress', 'Abandoned', 'Chosen', '{n} solution(s)',
+    // '{n} milestone(s)', 'Last activity {when}'.
+    'Designs saved in this workspace before requirements were recorded.': '此工作区在记录需求之前保存的设计。',
+    'Chosen: {name}': '已选定：{name}',
     'In progress · {n} run': '进行中 · {n} 次运行', 'In progress · {n} runs': '进行中 · {n} 次运行',
-    'from {label}': '从 {label} 分出', 'Last activity {when}': '最近活动：{when}', 'Reason: {reason}': '原因：{reason}',
+    'from {label}': '从 {label} 分出', 'Reason: {reason}': '原因：{reason}',
     'target met': '目标达标', 'target not met': '目标未达标', '+{n} more': '另 {n} 项',
     'Not part of a solution: {n} node': '未归入方案：{n} 个节点', 'Not part of a solution: {n} nodes': '未归入方案：{n} 个节点',
     'Show {n} earlier node': '显示更早的 {n} 个节点', 'Show {n} earlier nodes': '显示更早的 {n} 个节点',
@@ -157,7 +150,7 @@
     '{n} earlier nodes are not listed here': '更早的 {n} 个节点未在此列出',
     'Milestone': '里程碑', 'Delivered': '已交付', 'automatic record': '自动记录',
     'this conversation and {n} more': '本对话及另外 {n} 个对话', '{n} conversation': '{n} 个对话', '{n} conversations': '{n} 个对话',
-    'This conversation only': '只看本对话', 'Show every conversation': '显示全部对话',
+    'Show every conversation': '显示全部对话', 'Show the whole workspace': '查看整个工作区',
     'This conversation has written no node here yet. The other conversations of this requirement have.':
       '本对话还没有在这里写入节点，此需求的其他对话写入过。',
     'This requirement has no node yet. A node appears when a run finishes with a result, or when the assistant saves a milestone.':
