@@ -74,11 +74,12 @@ if __name__ == "__main__":
 class LayoutWithCommitsTests(LayoutTests):
     def test_layout_events_interleave_with_commits_gap_free(self):
         project = tf.write_json(self.tmp / "in" / "p.json", tf.radius_project(12.5))
-        tree.commit(str(project), workspace=self.ws, branch="main", message="baseline")
-        tree.layout("floating", reason="study", workspace=self.ws)
+        wide = tf.wide  # the workspace-wide tree, by name (tree_fixtures module docstring)
+        wide.commit(str(project), workspace=self.ws, branch="main", message="baseline")
+        wide.layout("floating", reason="study", workspace=self.ws)
         other = tf.write_json(self.tmp / "in" / "q.json", tf.radius_project(13.0))
-        tree.commit(str(other), workspace=self.ws, branch="main", message="radius")
-        tree.layout("docked", workspace=self.ws)
+        wide.commit(str(other), workspace=self.ws, branch="main", message="radius")
+        tree.layout("docked", workspace=self.ws)  # found by its nodes, as before requirements
         events = tf.check_consistent(self.ws)
         self.assertEqual([(e["seq"], e["type"]) for e in events],
                          [(1, "commit"), (2, "ui.layout"), (3, "commit"), (4, "ui.layout")])

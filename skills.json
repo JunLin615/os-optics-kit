@@ -330,14 +330,16 @@
     {
       "name": "node",
       "kind": "tool",
-      "description": "Record design milestones in the workspace design tree (.os-optics/): commit a Project with run metrics and evidence on a branch, list, show, diff and check out nodes from any process; compare-and-swap refs, gc, JSON Schemas.",
-      "version": "0.2.0",
+      "description": "Record designs as nodes of a requirement's design tree - commit a Project with run metrics and evidence on a solution, mark milestones, read the requirement's state in one document, verify, diff and check out nodes.",
+      "version": "0.3.0",
       "command": "os-optics-kit node",
       "requires": "os-optics>=0.17,<0.18",
       "path": "tools/node.md",
-      "pages": [],
-      "tokens": 874,
-      "sha256": "948007e9a3cba664a321d8c55b4c1b19e615646287ef37e858e7d53392dc79dc"
+      "pages": [
+        "tools/node/solutions.md"
+      ],
+      "tokens": 898,
+      "sha256": "ff5a480dce0643884f4e484ba4c9d2c6f659692167df34b411757503d3042422"
     },
     {
       "name": "optical-review",
@@ -419,6 +421,18 @@
       "pages": [],
       "tokens": 529,
       "sha256": "9f567b22c9bbed9a71eca6cb3630a731c9e38643f9916f6800b41335e98dcca2"
+    },
+    {
+      "name": "requirement",
+      "kind": "tool",
+      "description": "The requirements of a workspace used outside an agent host - list them, start one with a name and a statement, choose the current one, edit name and statement; each requirement owns one design tree.",
+      "version": "0.1.0",
+      "command": "os-optics-kit requirement",
+      "requires": "none",
+      "path": "tools/requirement.md",
+      "pages": [],
+      "tokens": 634,
+      "sha256": "8ba03219e9ff92fe89afdad63c1cbdb101b184433d81361b763e5c623f5d18b4"
     },
     {
       "name": "run-case",
@@ -711,8 +725,13 @@
     },
     {
       "path": "tools/node.md",
-      "sha256": "948007e9a3cba664a321d8c55b4c1b19e615646287ef37e858e7d53392dc79dc",
-      "tokens": 874
+      "sha256": "ff5a480dce0643884f4e484ba4c9d2c6f659692167df34b411757503d3042422",
+      "tokens": 898
+    },
+    {
+      "path": "tools/node/solutions.md",
+      "sha256": "41012013cd170ad1c5522453f723dde33ee60fb0ad8a7b53da1cbd9cb8c504c2",
+      "tokens": 729
     },
     {
       "path": "tools/optimize.md",
@@ -763,6 +782,11 @@
       "path": "tools/report.md",
       "sha256": "9f567b22c9bbed9a71eca6cb3630a731c9e38643f9916f6800b41335e98dcca2",
       "tokens": 529
+    },
+    {
+      "path": "tools/requirement.md",
+      "sha256": "8ba03219e9ff92fe89afdad63c1cbdb101b184433d81361b763e5c623f5d18b4",
+      "tokens": 634
     },
     {
       "path": "tools/sensitivity.md",

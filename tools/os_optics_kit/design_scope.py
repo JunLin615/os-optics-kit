@@ -28,14 +28,18 @@ Pure standard library.
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
-from typing import Any, Mapping
+import time
+from typing import Any, Iterator, Mapping
+import uuid
 
-from .workflow_common import WorkflowError
+from ._filelock import sharing_retry, try_lock, unlock
+from .workflow_common import WorkflowError, write_text_atomic
 
 DESIGN_ENV = "DSH_OSO_DESIGN_ID"
 WORKSPACE_ENV = "DSH_OSO_DESIGN_WORKSPACE"
@@ -190,3 +194,274 @@ def list_designs(workspace: str | os.PathLike) -> list[dict[str, Any]]:
         return []
     docs = [doc for doc in (read_design(workspace, name) for name in names) if doc is not None]
     return sorted(docs, key=lambda doc: (str(doc.get("created_at") or ""), str(doc["id"])))
+
+
+# --------------------------------------------------------------------------------------------- requirement record
+
+#: Bounds of a requirement's fields (``requirement_view``): the short name, the full statement, the ``spec`` an older
+#: reader shows, and the earlier statements kept.
+NAME_MAX = 60
+STATEMENT_MAX = 4000
+SPEC_MAX = 300
+REVISIONS_MAX = 20
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def requirement_name(record: Mapping[str, Any]) -> str:
+    """A requirement's short name: ``name``, else the ``title`` of a registration written before names."""
+    for key in ("name", "title"):
+        value = record.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def requirement_statement(record: Mapping[str, Any]) -> str:
+    """A requirement's full statement: ``requirement``, else the one-line ``spec`` of an earlier registration."""
+    for key in ("requirement", "spec"):
+        value = record.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
+def requirement_revisions(record: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The earlier statements of a requirement, oldest first (``[{"at", "requirement"}]``); entries of another shape
+    are skipped."""
+    found = record.get("revisions")
+    if not isinstance(found, list):
+        return []
+    return [{"at": entry["at"], "requirement": entry["requirement"]} for entry in found
+            if isinstance(entry, dict) and isinstance(entry.get("at"), str)
+            and isinstance(entry.get("requirement"), str)]
+
+
+def requirement_view(record: Mapping[str, Any]) -> dict[str, Any]:
+    """What a reader shows of a registration (``read_design``), whichever kit or host wrote it: ``{"id", "name",
+    "statement", "revisions", "created_at", "updated_at"}``. ``name`` falls back to ``title`` and ``statement`` to
+    ``spec``; ``updated_at`` to ``created_at``."""
+    created = record.get("created_at") if isinstance(record.get("created_at"), str) else None
+    updated = record.get("updated_at") if isinstance(record.get("updated_at"), str) else created
+    return {"id": record.get("id"), "name": requirement_name(record), "statement": requirement_statement(record),
+            "revisions": requirement_revisions(record), "created_at": created, "updated_at": updated}
+
+
+# --------------------------------------------------------------------------------------------- outside a host
+
+#: ``<workspace>/.os-optics/current.json``: the current requirement (and solution) of a workspace used outside a host.
+CURRENT_FILE = "current.json"
+CURRENT_SCHEMA = "os-optics-kit.current"
+CURRENT_VERSION = 1
+#: The byte lock every change of ``current.json`` holds (never removed).
+CURRENT_LOCK = "current.lock"
+CURRENT_LOCK_WAIT_S = 30.0
+#: What marks a folder as a workspace for a command without a host binding (inside ``.os-optics/``).
+WORKSPACE_MARKERS = (CURRENT_FILE, "VERSION", DESIGNS_DIR)
+_KIT_ACTOR = "kit"
+
+
+def timestamp() -> str:
+    """UTC time of a record: ``SOURCE_DATE_EPOCH`` when set (reproducible output), else now."""
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    seconds = float(epoch) if epoch and epoch.strip().lstrip("-").isdigit() else time.time()
+    return time.strftime(TIME_FORMAT, time.gmtime(seconds))
+
+
+def host_owned(what: str) -> WorkflowError:
+    """The refusal of a requirement change inside a host binding: the host keeps the registration and the binding."""
+    return WorkflowError(
+        "REQUIREMENT_HOST_OWNED", f"{what}: this process is bound to a requirement by its host "
+        f"({DESIGN_ENV} is set), which keeps the registration and the binding; use the host's `requirement` tool "
+        "(actions new, continue, solution, rename) instead of this command", variable=DESIGN_ENV)
+
+
+def is_workspace(folder: str | os.PathLike) -> bool:
+    """Whether ``folder`` holds a workspace's records: ``.os-optics/current.json``, ``.os-optics/VERSION`` or
+    ``.os-optics/designs/``."""
+    store = Path(folder) / STORE_DIR
+    return (store / CURRENT_FILE).is_file() or (store / "VERSION").is_file() or (store / DESIGNS_DIR).is_dir()
+
+
+def unbound_workspace(explicit: str | os.PathLike | None = None) -> Path:
+    """The workspace of a command without a host binding: ``explicit`` (``--workspace``), else the nearest of the
+    current directory and its ancestors that ``is_workspace``, else the current directory."""
+    if explicit is not None:
+        return Path(explicit)
+    here = Path.cwd()
+    return next((folder for folder in (here, *here.parents) if is_workspace(folder)), here)
+
+
+def current_path(workspace: str | os.PathLike) -> Path:
+    return Path(workspace) / STORE_DIR / CURRENT_FILE
+
+
+def read_current(workspace: str | os.PathLike) -> dict[str, Any] | None:
+    """``{"requirement", "solution", "updated_at"}`` of the workspace's ``current.json`` when it names a registered
+    requirement, else None (no file, an unreadable one, or one naming a requirement that is not registered: a stale
+    pointer chooses nothing)."""
+    try:
+        doc = json.loads(current_path(workspace).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("schema") != CURRENT_SCHEMA or doc.get("v") != CURRENT_VERSION:
+        return None
+    requirement, solution = doc.get("requirement"), doc.get("solution")
+    if not isinstance(requirement, str) or not DESIGN_ID.fullmatch(requirement):
+        return None
+    if solution is not None and not (isinstance(solution, str) and DESIGN_ID.fullmatch(solution)):
+        solution = None
+    if read_design(workspace, requirement) is None:
+        return None
+    return {"requirement": requirement, "solution": solution,
+            "updated_at": doc.get("updated_at") if isinstance(doc.get("updated_at"), str) else None}
+
+
+def write_current(workspace: str | os.PathLike, requirement: str, solution: str | None) -> dict[str, Any]:
+    """Replace ``current.json`` atomically; returns ``{"requirement", "solution"}``. Callers hold ``current_lock``
+    when the new value depends on the old one."""
+    if not DESIGN_ID.fullmatch(requirement) or (solution is not None and not DESIGN_ID.fullmatch(solution)):
+        raise WorkflowError("DESIGN_ID_INVALID", f"{requirement!r} / {solution!r} do not name a requirement and a "
+                            "solution")
+    doc = {"schema": CURRENT_SCHEMA, "v": CURRENT_VERSION, "requirement": requirement, "solution": solution,
+           "updated_at": timestamp()}
+    write_text_atomic(current_path(workspace), json.dumps(doc, sort_keys=True, separators=(",", ":")) + "\n")
+    return {"requirement": requirement, "solution": solution}
+
+
+@contextlib.contextmanager
+def current_lock(workspace: str | os.PathLike, wait_s: float | None = None) -> Iterator[None]:
+    """Hold the workspace's ``current.lock`` (an operating-system byte lock that ends with its process): one writer
+    at a time reads and replaces ``current.json`` or creates the workspace's first requirement."""
+    path = Path(workspace) / STORE_DIR / CURRENT_LOCK
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = sharing_retry(lambda: os.open(path, os.O_CREAT | os.O_RDWR, 0o644))
+    except OSError as exc:
+        raise WorkflowError("TREE_LOCK_UNAVAILABLE", f"{path.as_posix()} cannot be opened ({exc.strerror or exc}); "
+                            "use a workspace on a local disk", path=path.as_posix()) from None
+    try:
+        budget = CURRENT_LOCK_WAIT_S if wait_s is None else float(wait_s)
+        deadline = time.monotonic() + budget
+        while True:
+            try:
+                try_lock(fd)
+                break
+            except (BlockingIOError, PermissionError):
+                if time.monotonic() >= deadline:
+                    raise WorkflowError("TREE_LOCK_BUSY", f"another process held {path.as_posix()} for more than "
+                                        f"{budget:g} s; try again", wait_s=budget) from None
+                time.sleep(0.01)
+            except OSError as exc:
+                raise WorkflowError("TREE_LOCK_UNAVAILABLE", f"{path.as_posix()} cannot be locked "
+                                    f"({exc.strerror or exc}); use a workspace on a local disk",
+                                    path=path.as_posix()) from None
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                unlock(fd)
+    finally:
+        os.close(fd)
+
+
+def check_name(name: Any) -> str:
+    """A requirement's name: one line of 1 to ``NAME_MAX`` characters (``ARGUMENTS_INVALID`` otherwise)."""
+    text = name.strip() if isinstance(name, str) else ""
+    if not text or len(text) > NAME_MAX or "\n" in text or "\r" in text:
+        raise WorkflowError("ARGUMENTS_INVALID", f"a requirement's name is one line of 1 to {NAME_MAX} characters "
+                            f"(this one has {len(text)}); put the detail in the statement", chars=len(text),
+                            limit=NAME_MAX)
+    return text
+
+
+def check_statement(statement: Any) -> str:
+    """A requirement's statement: at most ``STATEMENT_MAX`` characters (``ARGUMENTS_INVALID`` otherwise)."""
+    text = statement.replace("\r\n", "\n").replace("\r", "\n").strip() if isinstance(statement, str) else ""
+    if len(text) > STATEMENT_MAX:
+        raise WorkflowError("ARGUMENTS_INVALID", f"a requirement's statement has at most {STATEMENT_MAX} characters "
+                            f"(this one has {len(text)}); shorten it, or keep the long text in a file of the "
+                            "workspace and name that file in the statement", chars=len(text), limit=STATEMENT_MAX)
+    return text
+
+
+def default_name(text: Any) -> str:
+    """A name made from any text (a Project's name, a file stem): its first line, cut to ``NAME_MAX`` characters."""
+    lines = text.strip().splitlines() if isinstance(text, str) else []
+    return (lines[0].strip()[:NAME_MAX].strip() if lines else "") or "Requirement"
+
+
+def _spec(statement: str) -> str:
+    return " ".join(statement.split())[:SPEC_MAX]
+
+
+def _write_design(workspace: str | os.PathLike, record: dict[str, Any]) -> None:
+    path = design_dir(workspace, record["id"]) / DESIGN_FILE
+    write_text_atomic(path, json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+
+def create_requirement(workspace: str | os.PathLike, *, name: str, statement: str = "",
+                       environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Register a new requirement in a workspace used outside a host and return its record. The id is ``d-`` and 12
+    hex characters; ``created_by`` is the session the environment attests, else ``kit``; ``title`` and ``spec`` repeat
+    the name and the start of the statement for a reader that predates ``name`` and ``requirement``. It is not made
+    current (``write_current``)."""
+    if current(environ) is not None:
+        raise host_owned("a new requirement")
+    name, statement = check_name(name), check_statement(statement)
+    env = os.environ if environ is None else environ
+    session = _value(env, "DSH_OSO_ROOT_SESSION_ID") or _value(env, "DSH_SESSION_ID") or _KIT_ACTOR
+    at = timestamp()
+    for _attempt in range(16):
+        design = f"d-{uuid.uuid4().hex[:12]}"
+        folder = design_dir(workspace, design)
+        try:
+            folder.mkdir(parents=True, exist_ok=False)  # a taken id (another writer's, this instant) is never reused
+        except FileExistsError:
+            continue
+        record = {"schema": DESIGN_SCHEMA, "v": 1, "id": design, "name": name, "requirement": statement,
+                  "revisions": [], "title": name, "spec": _spec(statement), "created_at": at, "updated_at": at,
+                  "created_by": {"root": session[:200]}, "source": None}
+        _write_design(workspace, record)
+        return record
+    raise WorkflowError("REQUIREMENT_NOT_CREATED", "no free requirement id was found in 16 tries; try again")
+
+
+def update_requirement(workspace: str | os.PathLike, design: str, *, name: str | None = None,
+                       statement: str | None = None, environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Change a requirement's name and/or statement (outside a host) and return ``(record, changed)``'s record. A
+    changed statement moves the earlier one to ``revisions`` (``{"at": <time of this change>, "requirement": <the
+    earlier text>}``, oldest first, the newest ``REVISIONS_MAX`` kept). Every other member of the registration is
+    kept as it is."""
+    if current(environ) is not None:
+        raise host_owned("a requirement's name and statement")
+    record = read_design(workspace, design)
+    if record is None:
+        raise requirement_not_found(workspace, design)
+    updated = dict(record)
+    at = timestamp()
+    if name is not None:
+        updated["name"] = updated["title"] = check_name(name)
+    elif "name" not in updated:
+        updated["name"] = requirement_name(record)
+    if statement is not None:
+        new, old = check_statement(statement), requirement_statement(record)
+        if new != old:
+            revisions = requirement_revisions(record)
+            if old:
+                revisions.append({"at": at, "requirement": old})
+            updated["revisions"] = revisions[-REVISIONS_MAX:]
+        updated["requirement"], updated["spec"] = new, _spec(new)
+    if updated != record:
+        updated["updated_at"] = at
+        _write_design(workspace, updated)
+    return updated
+
+
+def requirement_not_found(workspace: str | os.PathLike, design: Any) -> WorkflowError:
+    """``REQUIREMENT_NOT_FOUND`` naming the requirements the workspace does hold and the next step."""
+    known = [{"id": doc["id"], "name": requirement_name(doc)} for doc in list_designs(workspace)][:50]
+    step = ("choose one with 'os-optics-kit requirement use ID'" if known else
+            "start one with 'os-optics-kit requirement new --name NAME'")
+    return WorkflowError("REQUIREMENT_NOT_FOUND", f"no requirement {design!r} in {Path(workspace).as_posix()}; "
+                         f"{step} ('os-optics-kit requirement list' shows them)", requirement=design,
+                         requirements=known, workspace=Path(workspace).as_posix())

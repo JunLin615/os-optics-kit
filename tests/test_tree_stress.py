@@ -129,8 +129,10 @@ class StressTests(unittest.TestCase):
             inputs.mkdir()
             template = tf.radius_project(0.5)
             tf.write_json(inputs / "template.json", template)
+            # the workspace-wide tree, by name, its first solution called 'main' (tree_fixtures module docstring);
+            # the workers and the collector then find it by its nodes
             baseline = tree.commit(str(tf.write_json(inputs / "baseline.json", template)), message="baseline",
-                                   workspace=ws)["node_id"]
+                                   workspace=ws, requirement=None, branch="main")["node_id"]
             tree.set_ref("shared", baseline, expect="none", workspace=ws)
             setup_events = len(tf.ref_events(tf.raw_events(ws)))
             self.assertEqual(setup_events, 2)

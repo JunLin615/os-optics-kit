@@ -253,13 +253,25 @@ def _read_text(text: str | None, file: str | Path | None, what: str, *, limit: i
 
 # ------------------------------------------------------------------------------------------------- tree (read-only)
 
+def _tree_store(team: TeamStore):
+    """The store of the tree the team's commits go to: the bound design's own; outside a host the tree ``node``
+    commands use there (the workspace's current requirement, ``.os-optics/current.json``, else the workspace-wide
+    tree). Never creates or refuses anything: the caller checks ``version_path``."""
+    from ..tree import store as tree_store
+
+    design = team.design
+    if not design:
+        chosen = design_scope.read_current(team.workspace)
+        design = chosen["requirement"] if chosen is not None else None
+    return tree_store.TreeStore(team.workspace, design=design)
+
+
 def _tree(team: TeamStore) -> dict:
-    """``{branches: {name: {node_id, message, metrics}}, commits, seq}`` of the team's design tree (the bound design's
-    own tree, else the workspace's), read through its store without verification; empty when there is no tree."""
+    """``{branches: {name: {node_id, message, metrics}}, commits, seq}`` of the team's design tree (``_tree_store``),
+    read through its store without verification; empty when there is no tree."""
     out: dict = {"branches": {}, "commits": 0, "seq": 0}
     try:
-        from ..tree import store as tree_store
-        store = tree_store.TreeStore(team.workspace, design=team.design)
+        store = _tree_store(team)
         if not store.version_path.is_file():
             return out
         events = store.read_events(0)
@@ -299,8 +311,7 @@ def _basis(team: TeamStore) -> dict:
     branch = binding.variant if binding is not None else None
     node = project_hash = None
     try:
-        from ..tree import store as tree_store
-        store = tree_store.TreeStore(team.workspace, design=team.design)
+        store = _tree_store(team)
         if store.version_path.is_file():
             node = store.read_ref(branch) if branch else store.head()[1]
             if node is not None:

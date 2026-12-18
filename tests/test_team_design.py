@@ -432,7 +432,7 @@ class ReviewBasisTests(DesignCase):
             rid = api.review_start("optical")["id"]
         self.assertEqual(self.rows(A, lead("rA"))[rid]["commits_since_start"], 0)
         with self.bound(A, lead("rA")):
-            tree.set_ref("main", first)
+            tree.set_ref("s1", first)
         self.assertEqual(self.rows(A, lead("rA"))[rid]["commits_since_start"], 1)
 
     @requires_engine

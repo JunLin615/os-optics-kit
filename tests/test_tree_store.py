@@ -779,7 +779,32 @@ class ReviewRegressionTests(StoreCase):
         self.assertEqual([e["seq"] for e in self.events()], [1, 2, 3])
         self.assertFalse((self.syn.root / "tmp" / "intent.json").exists())
 
-    def test_a_missing_head_is_restored_when_the_store_is_opened_for_writing(self):
+    def test_a_missing_head_is_written_by_the_next_commit_not_by_opening(self):
+        """Opening a store for writing never invents a HEAD (it would name a branch that may not exist): a tree has
+        none until a solution gets a node, and the commit that moves a branch writes it (``settle_head``)."""
         (self.syn.root / "refs" / "HEAD").unlink()
-        tree_store.open_store(self.ws, create=True)
-        self.assertEqual(tf.read_head(self.ws), "ref: refs/heads/main\n")
+        store = tree_store.open_store(self.ws, create=True)
+        self.assertFalse(store.head_path.exists())
+        self.assertEqual(store.head(), (None, None))
+        self.assertEqual(tree.log(workspace=self.ws)["nodes"], [], "no HEAD reads as no node yet")
+        a, b = self.syn.chain(2)
+        tf.write_ref(self.ws, "side", a)
+        with store.locked():
+            self.assertIsNone(store.settle_head("side", a), "written without a journal event")
+        self.assertEqual(tf.read_head(self.ws), "ref: refs/heads/side\n")
+        self.assertEqual(self.events(), [])
+        # a HEAD naming a branch that does not exist moves to the committed solution, journaled; any other stays
+        (self.syn.root / "refs" / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+        with store.locked():
+            self.assertEqual(store.settle_head("side", a), 1)
+            self.assertIsNone(store.settle_head("side", a))
+        tf.write_ref(self.ws, "other", b)
+        with store.locked():
+            self.assertIsNone(store.settle_head("other", b), "HEAD names an existing solution: left alone")
+        self.assertEqual(tf.read_head(self.ws), "ref: refs/heads/side\n")
+        self.assertEqual([(e["type"], e["old"], e["new"], e["node_id"]) for e in self.events()],
+                         [("head", "ref: refs/heads/main", "ref: refs/heads/side", a)])
+        (self.syn.root / "refs" / "HEAD").write_bytes(f"{a}\n".encode())
+        with store.locked():
+            self.assertIsNone(store.settle_head("other", b), "a detached HEAD is the user's: left alone")
+        self.assertEqual(tf.read_head(self.ws), f"{a}\n")

@@ -478,7 +478,11 @@
       "948007e9a3cba664a321d8c55b4c1b19e615646287ef37e858e7d53392dc79dc",
       "e15d63e7336bad33e85eaafb48fec30844575807a6692a239ab6bd37fb888a62",
       "ea1fe9bb2a9d2af162fa5dd76c1203aa4b70b314eed5df3a21cfd8162fbf55e6",
-      "f7b9a3b3f4cb838124d9c8fe8e9b676830339dce33f76b80effaf9913e5befc8"
+      "f7b9a3b3f4cb838124d9c8fe8e9b676830339dce33f76b80effaf9913e5befc8",
+      "ff5a480dce0643884f4e484ba4c9d2c6f659692167df34b411757503d3042422"
+    ],
+    "tools/node/solutions.md": [
+      "41012013cd170ad1c5522453f723dde33ee60fb0ad8a7b53da1cbd9cb8c504c2"
     ],
     "tools/optimize.md": [
       "0fc58de32936d1b7752b8949eb53d9ecb2840ff9ff06712543bdead355682b9b",
@@ -526,6 +530,9 @@
       "1e5eb463bd37c0096d1b4d42e6a4503a0d21ac911ca0bfe7230a2ef940c3807e",
       "9f567b22c9bbed9a71eca6cb3630a731c9e38643f9916f6800b41335e98dcca2",
       "d7533ec71ea6efe5b24d355a459b0535bdce1bdc9f719f9be80aab9c6ee010d3"
+    ],
+    "tools/requirement.md": [
+      "8ba03219e9ff92fe89afdad63c1cbdb101b184433d81361b763e5c623f5d18b4"
     ],
     "tools/sensitivity.md": [
       "5cb78e94403d247a4e976c62dc30085de5decba47bfa020d654f0aff83b9ed1a",
