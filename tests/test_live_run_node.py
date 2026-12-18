@@ -136,6 +136,25 @@ def test_a_finished_run_becomes_a_node_of_its_solution(tmp_path):
     assert (kept["node_id"], kept.get("adopted"), kept["milestone"]) == (second["node_id"], True, True)
     assert len(store.node_ids()) == 2
 
+    # a Viewer's hub gives the tree the attempts that link each node, with the solution they belong to
+    from os_optics_kit.live.hub import LiveHub
+    from os_optics_kit.viewer import ViewerSession, resolve_target
+
+    home = ViewerSession(resolve_target(str(project)), poll_interval=60)
+    hub = LiveHub(channel, home, stream_poll_interval=60)
+    try:
+        hub._plan_locked = lambda: None  # no session builds: only what the hub reads
+        hub.poll_once()
+        linked = {item["attempt"]: item for item in hub.node_attempts(node["node_id"])}
+        assert sorted(linked) == [1, 2] and linked[2]["solution"] == "s1" and linked[1]["design"] == design
+        assert [item["attempt"] for item in hub.node_attempts(second["node_id"])] == [3]
+        shown = hub.case_doc(case)
+        assert (shown["solution"], shown["solutions"], shown["design"]) == ("s1", ["s1"], design)
+        assert [attempt["node_id"] for attempt in shown["attempts"]] == [node["node_id"]] * 2 + [second["node_id"]]
+    finally:
+        hub.close()
+        home.close()
+
 
 def test_the_command_prints_the_node_after_the_runs_summary(tmp_path):
     pytest.importorskip("os_optics")
@@ -166,6 +185,21 @@ def test_a_commit_that_fails_never_fails_the_run(tmp_path):
     end = registry.read_end(channel, case, 1)
     assert end["exit_code"] == code and end["node_warning"] == warning and "node_id" not in end
     assert not (ws / ".os-optics" / "designs" / design / "nodes").exists()
+
+
+def test_two_runs_of_one_solution_finishing_together_are_both_recorded(tmp_path):
+    """The second commit finds the solution moved by the first (REF_CHANGED): it is made again, after it."""
+    ws, design, project = _workspace(tmp_path)
+    scope = record.resolve_scope(project)
+    moved = WorkflowError("REF_CHANGED", "branch 's1' is at another node; read it again and retry")
+    answer = {"node_id": "ab" * 32, "label": "s1\u00b72", "solution": "s1", "requirement": design, "created": True,
+              "linked_attempt": None}
+    with mock.patch("os_optics_kit.tree.commit", side_effect=[moved, moved, answer]) as commit:
+        found = record.run_node(project, ws / "runs" / "r1", scope)
+    assert commit.call_count == 3 and found["node"]["label"] == "s1\u00b72"
+    with mock.patch("os_optics_kit.tree.commit", side_effect=moved) as commit:
+        found = record.run_node(project, ws / "runs" / "r1", scope)
+    assert commit.call_count == record.AUTO_TRIES and found["warning"]["reason"] == "REF_CHANGED"
 
 
 def test_a_run_of_no_requirement_is_not_committed_and_starts_none(tmp_path):

@@ -22,7 +22,8 @@ the live channel as before and is no node of the requirement.
 
 A finished run with a current result is committed to its solution by itself (``run_node``): the node's parent is the
 solution's newest node, the run's evidence is archived, its provenance says ``auto`` / ``kind: run``, and no mark is
-set, so the node is no milestone until somebody marks it. The same content again is the same node. A finished study is
+set, so the node is no milestone until somebody marks it. The same content again is the same node; two runs of one
+solution that finish at the same moment are both recorded, one after the other. A finished study is
 one node (``study_node``): the study's Project with the study's result summary as an artifact (role
 ``study.result``), provenance ``auto`` / ``kind: study``; its samples are never nodes. Neither ever fails what it
 records: every function here returns what happened and raises nothing.
@@ -37,6 +38,7 @@ from pathlib import Path
 from typing import IO, Any, Mapping
 
 from .. import design_scope
+from ..workflow_common import WorkflowError
 from .registry import design_fields
 
 __all__ = ["AUTO_LOCK_WAIT_S", "NODE_KEYS", "NOT_RECORDED", "STUDY_RESULT_ROLE", "Scope", "node_line", "own_work",
@@ -45,6 +47,8 @@ __all__ = ["AUTO_LOCK_WAIT_S", "NODE_KEYS", "NOT_RECORDED", "STUDY_RESULT_ROLE",
 #: Seconds an automatic commit waits for the tree's lock (a commit holds it for a moment; the run is over, and its
 #: caller is waiting for the command to return).
 AUTO_LOCK_WAIT_S = 15.0
+#: Times an automatic commit is made again when another writer moved the solution meanwhile (``REF_CHANGED``).
+AUTO_TRIES = 4
 #: The members of the ``{"node": {...}}`` line a run prints for the node it became.
 NODE_KEYS = ("node_id", "label", "solution", "requirement", "created")
 #: The artifact role of a study's result summary on its node.
@@ -147,7 +151,15 @@ def _commit(project: Path, scope: Scope, **arguments: Any) -> dict[str, Any]:
     # run commits to the solution it was registered under, wherever the current one moved meanwhile
     if scope.solution and not scope.variant:
         where["branch"] = scope.solution
-    return tree.commit(project, auto=True, lock_wait_s=AUTO_LOCK_WAIT_S, **where, **arguments)
+    for attempt in range(1, AUTO_TRIES + 1):
+        try:
+            return tree.commit(project, auto=True, lock_wait_s=AUTO_LOCK_WAIT_S, **where, **arguments)
+        except WorkflowError as exc:
+            # another run of the same solution was recorded between this commit's read of the solution's newest
+            # node and its turn: this one follows it (what a run records does not depend on its parent)
+            if exc.code != "REF_CHANGED" or attempt == AUTO_TRIES:
+                raise
+    raise AssertionError("unreachable")
 
 
 def _node(result: Mapping[str, Any]) -> dict[str, Any]:

@@ -6,8 +6,8 @@ embedded Live page shows it as the conversation's (and design's) result.
     python -m os_optics_kit.live.adopt RUN_DIR [--project P.json]
 
 prints one JSON line ``{"status": "PUBLISHED" | "ALREADY" | "SKIPPED", "reason"?, "case"?, "attempt"?, "design"?,
-"node"?, "node_warning"?}`` and exits 0 for all three (2 for a usage error only). ``adopt_run`` returns the same document and never raises: a host
-calls it after every run that finished, and a publication can never fail that run.
+"node"?, "node_warning"?}`` and exits 0 for all three (2 for a usage error only). ``adopt_run`` returns the same
+document and never raises: a host calls it after every run that finished, and a publication can never fail that run.
 
 A run that completed but missed a target (``os-optics project run`` exit 1, or 2 for an undetermined target, under the
 requirements status contract) is a result like any other: it is published, and its end record carries the exit code

@@ -1403,14 +1403,12 @@ def status(*, solution: str | None = None, workspace: PathLike | None = None, re
     ``solution``: only that solution under ``solutions`` (the counts stay the whole tree's). A worker reads this
     instead of walking the log.
 
-    ``running`` of a solution: its runs in progress, newest first (``running_attempts``): ``[{"case", "attempt",
-    "started_at", "conversation", "activity"}]`` (``conversation`` and ``activity`` only when known), at most
-    ``RUNNING_MAX``; ``running_count`` is the exact number. Runs in progress that name the requirement and no
-    solution of this document are under ``unassigned`` (``running``, ``running_count``; each with the ``solution``
-    it names, when it names one)."""
+    ``running`` of a solution: its runs in progress, newest first: ``[{"case", "attempt", "started_at",
+    "conversation", "activity"}]`` (``conversation``: the conversation that started it, ``activity``: the analysis
+    command of an analysis; each only when known), at most ``RUNNING_MAX``. ``running_attempts`` gives them all,
+    also those that name the requirement and no solution (a run started before the requirement had one)."""
     store = _open(workspace, requirement)
     document = sol.overview(store)
-    known = {entry["name"] for entry in document["solutions"]}
     if solution is not None:
         st.check_branch(solution)
         entries = [entry for entry in document["solutions"] if entry["name"] == solution]
@@ -1421,17 +1419,11 @@ def status(*, solution: str | None = None, workspace: PathLike | None = None, re
     for entry in document["solutions"]:
         found = [item for item in running if item["solution"] == entry["name"]]
         entry["running"] = [_running_entry(item) for item in found[:RUNNING_MAX]]
-        entry["running_count"] = len(found)
-    stray = [item for item in running if item["solution"] not in known]
-    document["unassigned"]["running"] = [
-        {**_running_entry(item), **({"solution": item["solution"]} if item["solution"] else {})}
-        for item in stray[:RUNNING_MAX]]
-    document["unassigned"]["running_count"] = len(stray)
     document["current"] = store.variant or store.solution
     return document
 
 
-#: Runs in progress ``status`` lists for one solution (the newest; ``running_count`` is exact).
+#: Runs in progress ``status`` lists for one solution (the newest).
 RUNNING_MAX = 20
 
 

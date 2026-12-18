@@ -99,14 +99,12 @@ def test_status_lists_the_runs_in_progress_of_each_solution(ws):
             "started_at"]},
         {"case": "expander", "attempt": first, "conversation": "conversation-a",
          "started_at": registry.read_attempt(channel, "expander", first)["started_at"]}]
-    assert found["a"]["running_count"] == 2
     [analysis] = found["b"]["running"]
     assert (analysis["case"], analysis["activity"]) == ("asphere", "tolerance") and "conversation" not in analysis
-    assert document["unassigned"]["running"] == [] and document["unassigned"]["running_count"] == 0
+    assert document["unassigned"] == {"nodes": 0}  # the document's shape is the tree core's: only "running" is filled
     # only one solution asked for: its own runs
     only = tree.status(solution="b", workspace=ws)
-    assert [entry["name"] for entry in only["solutions"]] == ["b"] and only["solutions"][0]["running_count"] == 1
-    assert only["unassigned"]["running_count"] == 0
+    assert [entry["name"] for entry in only["solutions"]] == ["b"] and len(only["solutions"][0]["running"]) == 1
 
 
 def test_finished_lost_and_foreign_attempts_are_not_running(ws):
@@ -119,32 +117,35 @@ def test_finished_lost_and_foreign_attempts_are_not_running(ws):
     _attempt(channel, "other", design=OTHER, solution="a")                             # another requirement's
     _attempt(channel, "unscoped", design=None)                                         # no requirement at all
     found = _solutions(tree.status(workspace=ws))
-    assert found["a"]["running"] == [] and found["a"]["running_count"] == 0
+    assert found["a"]["running"] == [] and found["b"]["running"] == []
     assert registry.running_attempts(channel, OTHER)[0]["case"] == "other"
     assert registry.running_attempts(channel, "d-ffffffffffff") == []
 
 
-def test_runs_that_name_no_solution_of_the_tree_are_listed_apart(ws):
+def test_runs_that_name_no_solution_of_the_tree_are_on_no_solution(ws):
+    """The status lists a run on the solution it names. ``running_attempts`` gives every run of the requirement, for
+    a reader that shows the others too."""
     design, channel = _design(ws), ws / ".os-optics" / "live"
     _attempt(channel, "early", design=design)                    # the requirement had no solution yet
     _attempt(channel, "new", design=design, solution="c")        # a solution the tree does not have (yet)
     _attempt(channel, "older", design=design, variant="b")       # an earlier kit's record: its working copy
     document = tree.status(workspace=ws)
     found = _solutions(document)
-    assert [item["case"] for item in found["b"]["running"]] == ["older"]
-    stray = {item["case"]: item for item in document["unassigned"]["running"]}
-    assert set(stray) == {"early", "new"} and document["unassigned"]["running_count"] == 2
-    assert stray["new"]["solution"] == "c" and "solution" not in stray["early"]
+    assert [item["case"] for item in found["b"]["running"]] == ["older"] and found["a"]["running"] == []
+    every = {item["case"]: item["solution"] for item in tree_api.running_attempts(
+        tree_api.st.open_store(ws, design=design))}
+    assert every == {"early": None, "new": "c", "older": "b"}
 
 
-def test_the_list_is_bounded_and_the_count_exact(ws):
+def test_the_list_is_bounded(ws):
     design, channel = _design(ws), ws / ".os-optics" / "live"
     now = time.time()
     for index in range(tree_api.RUNNING_MAX + 5):
         _attempt(channel, "many", design=design, solution="a", started_t=now - index)
     entry = _solutions(tree.status(workspace=ws))["a"]
-    assert len(entry["running"]) == tree_api.RUNNING_MAX and entry["running_count"] == tree_api.RUNNING_MAX + 5
+    assert len(entry["running"]) == tree_api.RUNNING_MAX
     assert [item["attempt"] for item in entry["running"]] == list(range(1, tree_api.RUNNING_MAX + 1))  # the newest
+    assert len(tree_api.running_attempts(tree_api.st.open_store(ws, design=design))) == tree_api.RUNNING_MAX + 5
 
 
 def test_a_missing_or_damaged_channel_never_fails_the_status(ws, monkeypatch):
@@ -163,10 +164,9 @@ def test_a_missing_or_damaged_channel_never_fails_the_status(ws, monkeypatch):
     # a channel that is a file, and one the registry cannot read at all
     monkeypatch.setenv(CHANNEL_ENV, str(ws / "p.json"))
     (ws / "p.json").write_text("{}", encoding="utf-8")
-    assert _solutions(tree.status(workspace=ws))["a"]["running_count"] == 1
+    assert len(_solutions(tree.status(workspace=ws))["a"]["running"]) == 1
     monkeypatch.setattr(registry, "running_attempts", lambda *a, **k: (_ for _ in ()).throw(OSError("unreadable")))
-    document = tree.status(workspace=ws)
-    assert _solutions(document)["a"]["running"] == [] and document["unassigned"]["running"] == []
+    assert _solutions(tree.status(workspace=ws))["a"]["running"] == []
 
 
 def test_the_channel_the_environment_names_is_read_too(ws, monkeypatch, tmp_path):
@@ -175,7 +175,7 @@ def test_the_channel_the_environment_names_is_read_too(ws, monkeypatch, tmp_path
     _attempt(elsewhere, "expander", design=design, solution="a")
     assert _solutions(tree.status(workspace=ws))["a"]["running"] == []
     monkeypatch.setenv(CHANNEL_ENV, str(elsewhere))
-    assert _solutions(tree.status(workspace=ws))["a"]["running_count"] == 1
+    assert len(_solutions(tree.status(workspace=ws))["a"]["running"]) == 1
 
 
 def test_the_workspace_wide_tree_has_no_runs_in_progress(tmp_path):
@@ -186,7 +186,6 @@ def test_the_workspace_wide_tree_has_no_runs_in_progress(tmp_path):
     _attempt(workspace / ".os-optics" / "live", "expander", design=None)
     document = tf.wide.status(workspace=workspace)
     assert [entry["running"] for entry in document["solutions"]] == [[]]
-    assert document["unassigned"]["running"] == []
 
 
 def test_node_status_prints_it_and_takes_no_lock(ws):
