@@ -23,10 +23,10 @@ the live channel as before and is no node of the requirement.
 A finished run with a current result is committed to its solution by itself (``run_node``): the node's parent is the
 solution's newest node, the run's evidence is archived, its provenance says ``auto`` / ``kind: run``, and no mark is
 set, so the node is no milestone until somebody marks it. The same content again is the same node; two runs of one
-solution that finish at the same moment are both recorded, one after the other. A finished study is
-one node (``study_node``): the study's Project with the study's result summary as an artifact (role
-``study.result``), provenance ``auto`` / ``kind: study``; its samples are never nodes. Neither ever fails what it
-records: every function here returns what happened and raises nothing.
+solution that finish at the same moment are both recorded, one after the other. A finished study is one node
+(``study_node``): the study's Project with the study's result summary as an artifact (role ``study.result``),
+provenance ``auto`` / ``kind: study``; its samples are never nodes. Neither ever fails what it records: ``run_node``
+and ``study_node`` return what happened and raise nothing.
 """
 
 from __future__ import annotations

@@ -13,6 +13,7 @@ import io
 import json
 import os
 from pathlib import Path
+import queue
 from unittest import mock
 
 import pytest
@@ -301,6 +302,36 @@ def test_a_node_linked_after_the_end_was_read_reaches_the_reader(tmp_path):
     amended = registry.read_end(channel, "lens", 2)
     assert amended["node_id"] == NODE and amended["node_warning"] == {"code": "X"}
     assert registry.amend_end(channel, "lens", 9, {"x": 1}) is False
+
+
+def test_the_hub_passes_a_late_link_on_as_an_attempt_message(tmp_path):
+    """A page that saw the attempt end learns the node it became: one ``attempt`` message carrying ``node_id``."""
+    channel = tmp_path / "channel"
+    _run(tmp_path, _project(tmp_path / "ws"), channel=channel, case="lens")
+    home = mock.Mock()
+    home.state.subscribe.return_value = queue.Queue()
+    home.state.envelope.return_value = {}
+    live = hub.LiveHub(channel, home)
+    try:
+        live._plan_locked = lambda: None  # no session builds: only what the hub reads
+        live.poll_once()
+        assert live.node_attempts(NODE) == [] and live.case_doc("lens")["attempts"][0]["node_id"] is None
+        page: queue.Queue = queue.Queue()
+        live.subscribe(page)
+        tree_api._write_link(channel, "lens", 1, NODE)
+        live._liveness_at = 0.0  # the next poll does its once-a-second part
+        live.poll_once()
+        messages = []
+        while not page.empty():
+            messages.append(page.get_nowait()[1])
+        [message] = [m for m in messages if m["kind"] == "attempt"]
+        assert (message["case_key"], message["attempt"], message["data"]["node_id"]) == ("lens", 1, NODE)
+        assert [item["attempt"] for item in live.node_attempts(NODE)] == [1]
+        live._liveness_at = 0.0
+        live.poll_once()
+        assert page.empty()  # said once
+    finally:
+        live.close()
 
 
 # ------------------------------------------------------------------------------------------- the channel's workspace
