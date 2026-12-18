@@ -15,8 +15,10 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import queue
 import re
 import shutil
+import threading
 import time
 import unittest
 from unittest import mock
@@ -444,6 +446,115 @@ class LargeTreeTests(_Workspace):
         # a tree a document holds whole is sent whole, as before
         whole = self.group(scoped)
         self.assertEqual((whole["truncated"], len(whole["nodes"]), whole["node_count"]), (False, 600, 600))
+
+
+class BigTreeTests(_Workspace):
+    """A tree too big to read whole when it is opened (more nodes than ``LAZY_NODES``): its first documents come from
+    its commit events, a background reader reads and checks every node file, and what the tree shows then is exactly
+    what a tree read whole shows: a damaged node file, a missing one and a commit event that names other parents than
+    its node file included. A node asked for by itself is read and checked at once."""
+
+    def _tree(self) -> dict:
+        root = vf.register(self.ws, A, name="Big", statement="many nodes")
+        tree = vf.large(root, solutions=3, nodes=240, every=40)
+        line: dict[str, list[str]] = {}
+        for event in tree.events:
+            line.setdefault(event["branch"], []).append(event["node_id"])
+        corrupt, gone, lied = line["s2"][9], line["s3"][19], line["s1"][29]
+        (root / "nodes" / f"{corrupt}.json").write_bytes(b"{not a node")
+        (root / "nodes" / f"{gone}.json").unlink()
+        # the commit event of s1's 30th node names s1's 5th as its parent; its file (the node) names the 29th
+        event = next(e for e in tree.events if e["node_id"] == lied)
+        event["parents"] = [line["s1"][4]]
+        tree.write()
+        return {"root": root, "tree": tree, "line": line, "corrupt": corrupt, "gone": gone, "lied": lied}
+
+    def test_the_first_documents_read_few_node_files_and_the_checked_tree_is_the_tree_read_whole(self) -> None:
+        made = self._tree()
+        line = made["line"]
+        gate = threading.Event()
+        real = ts.TreeSource._read_pending
+
+        def held(source: ts.TreeSource) -> None:  # the background reader waits until the test lets it go
+            gate.wait(60)
+            real(source)
+
+        node_reads: list[str] = []
+        read = st.TreeStore._read
+
+        def counted(path: Path) -> bytes | None:
+            if Path(path).parent.name == "nodes":
+                node_reads.append(Path(path).stem)
+            return read(path)
+
+        scope = ts.Scope("design", A, ())
+        with mock.patch.object(ts, "LAZY_NODES", 100), mock.patch.object(ts.TreeSource, "_read_pending", held), \
+                mock.patch.object(st.TreeStore, "_read", staticmethod(counted)):
+            scoped = self.scoped()
+            probe = scoped.document(scope, nodes=False)
+            first = scoped.document(scope)
+            # opening the tree and its first two documents read each solution's newest few nodes, nothing more
+            self.assertLessEqual(len(set(node_reads)), 3 * (ts.LAZY_TIP_DEPTH + 1), len(node_reads))
+            source = scoped.source(A)
+            assert source is not None
+            events: queue.Queue = queue.Queue()
+            source.subscribe(events)
+            group = first["groups"][0]
+            self.assertEqual(probe["groups"][0]["counts"], group["counts"])
+            self.assertGreater(source.state()["pending_nodes"], 100)
+            by_id = {n["node_id"]: n for n in group["nodes"]}
+            # a node not read yet: from its commit event, labelled, without metrics, and saying so
+            waiting = by_id[line["s2"][3]]
+            self.assertEqual((waiting["pending"], waiting["metrics"], waiting["label"], waiting["parents"]),
+                             (True, None, "s2\u00b74", [line["s2"][2]]))
+            self.assertIn(made["corrupt"], by_id)  # what its commit event says, until its file is read
+            # a node asked for by itself is read and checked now: the damaged one is refused before the reader came
+            with self.assertRaises(ts.TreeSourceError) as refused:
+                source.read_node(made["corrupt"])
+            self.assertEqual((refused.exception.code, refused.exception.status), ("TREE_OBJECT_CORRUPT", 422))
+            source.read_node(line["s1"][0])
+            self.assertEqual(source.summary(line["s1"][0])["pending"], False)
+            gate.set()
+            self.assertTrue(source.wait_read(60))
+            checked = scoped.document(scope)
+            told = []
+            while not events.empty():
+                item = events.get_nowait()
+                if item is not None:
+                    told.append(item[1])
+            self.assertIn(("resync", "checked"), [(m.get("kind"), m.get("reason")) for m in told])
+            self.assertNotEqual(checked["fingerprint"], first["fingerprint"])
+            state = source.state()
+            self.assertEqual(state["pending_nodes"], 0)
+            self.assertEqual([n["node_id"] for n in checked["groups"][0]["nodes"] if n["pending"]], [])
+            # the same tree read whole when it is opened (as every tree was before): the very same group and state
+            with mock.patch.object(ts, "LAZY_NODES", 10 ** 9):
+                eager = self.scoped()
+                whole = eager.document(scope)
+                whole_source = eager.source(A)
+                assert whole_source is not None
+                whole_state = whole_source.state()
+            self.assertEqual(checked["groups"][0], whole["groups"][0])
+            self.assertEqual((state["node_count"], state["problems"], state["branches"]),
+                             (whole_state["node_count"], whole_state["problems"], whole_state["branches"]))
+            self.assertEqual(state["problems"], sorted([f"TREE_OBJECT_CORRUPT: {made['corrupt']}",
+                                                        f"TREE_OBJECT_MISSING: {made['gone']}"]))
+            ids = {n["node_id"] for n in checked["groups"][0]["nodes"]}
+            # s1 follows its node files (its 6th to 29th nodes are there); s2 and s3 stop at the node that cannot be
+            # read
+            self.assertTrue(set(line["s1"]) <= ids)
+            self.assertEqual((set(line["s2"][:10]) & ids, set(line["s3"][:20]) & ids), (set(), set()))
+            self.assertTrue(set(line["s2"][10:]) <= ids and set(line["s3"][20:]) <= ids)
+            # nodes a commit adds to the checked tree are read at once: never shown half-read
+            tree = made["tree"]
+            added = [tree.commit("s2", None, auto=True, metrics=[vf.metric("length", 99.0, high=140.0)])
+                     for _ in range(3)]
+            tree.write()
+            source.poll_once()
+            after = {n["node_id"]: n for n in scoped.document(scope)["groups"][0]["nodes"]}
+            self.assertEqual([(after[n]["pending"], after[n]["metrics"] is not None) for n in added],
+                             [(False, True)] * 3)
+            self.assertEqual(source.state()["pending_nodes"], 0)
 
 
 @requires_engine
