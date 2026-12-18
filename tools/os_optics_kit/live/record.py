@@ -14,6 +14,12 @@ A run belongs to a requirement in one of two ways (``resolve_scope``):
 Any other run belongs to no requirement: its records name none, and nothing is committed for it. A requirement is
 never created here (``tree.commit`` would start one in a fresh workspace: only a commit somebody asks for does that).
 
+A bound working copy records its own work only (``own_work``, the rule ``adopt`` publishes by): a run whose run
+directory lies inside the bound workspace, and inside the working copy's folder when the host gave one
+(``DSH_OSO_DESIGN_DIR``); a study whose Project lies inside the bound workspace. A run or study of anything else a
+bound process makes (the Kit's own case verification in a temporary folder, a Project of another place) is shown on
+the live channel as before and is no node of the requirement.
+
 A finished run with a current result is committed to its solution by itself (``run_node``): the node's parent is the
 solution's newest node, the run's evidence is archived, its provenance says ``auto`` / ``kind: run``, and no mark is
 set, so the node is no milestone until somebody marks it. The same content again is the same node. A finished study is
@@ -33,7 +39,7 @@ from typing import IO, Any, Mapping
 from .. import design_scope
 from .registry import design_fields
 
-__all__ = ["AUTO_LOCK_WAIT_S", "NODE_KEYS", "NOT_RECORDED", "STUDY_RESULT_ROLE", "Scope", "node_line",
+__all__ = ["AUTO_LOCK_WAIT_S", "NODE_KEYS", "NOT_RECORDED", "STUDY_RESULT_ROLE", "Scope", "node_line", "own_work",
            "resolve_scope", "run_node", "study_node", "warning_of"]
 
 #: Seconds an automatic commit waits for the tree's lock (a commit holds it for a moment; the run is over, and its
@@ -58,6 +64,8 @@ class Scope:
     workspace: Path | None = None
     #: a host binding (the environment carries it); False: the workspace's current requirement
     bound: bool = False
+    #: the bound working copy's own folder (``DSH_OSO_DESIGN_DIR``), when the host gave one
+    dir: Path | None = None
 
     def fields(self) -> dict[str, Any]:
         """``{"design", "variant", "solution"}``: the members a live record carries (``registry.design_fields``)."""
@@ -83,7 +91,7 @@ def resolve_scope(project: str | os.PathLike | None, environ: Mapping[str, str] 
     if binding is not None:
         workspace = design_scope.bound_workspace(binding)
         solution = binding.variant or _tree_solution(workspace, binding.design)
-        return Scope(binding.design, binding.variant, solution, workspace, True)
+        return Scope(binding.design, binding.variant, solution, workspace, True, binding.dir)
     if project is None:
         return Scope()
     try:
@@ -100,6 +108,30 @@ def resolve_scope(project: str | os.PathLike | None, environ: Mapping[str, str] 
         return Scope()
     design = chosen["requirement"]
     return Scope(design, None, chosen["solution"] or _tree_solution(workspace_found, design), workspace_found, False)
+
+
+def _inside(path: str | os.PathLike, folder: Path) -> bool:
+    resolved, parent = Path(path).resolve(), folder.resolve()
+    return resolved == parent or parent in resolved.parents
+
+
+def own_work(scope: Scope, *, project: str | os.PathLike | None = None,
+             run_dir: str | os.PathLike | None = None) -> bool:
+    """Whether a run (``run_dir``) or a study's Project (``project``) is the scope's own work (module docstring).
+    Outside a host everything of the workspace's current requirement is."""
+    if not scope.bound or scope.workspace is None:
+        return True
+    try:
+        if project is not None and not _inside(project, scope.workspace):
+            return False
+        if run_dir is not None:
+            if not _inside(run_dir, scope.workspace):
+                return False
+            if scope.dir is not None and not _inside(run_dir, scope.dir):
+                return False
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return True
 
 
 def _commit(project: Path, scope: Scope, **arguments: Any) -> dict[str, Any]:
@@ -143,8 +175,9 @@ def run_node(project: str | os.PathLike, run_dir: str | os.PathLike, scope: Scop
     """Commit a finished run to its solution (module docstring). ``project``: the Project file that ran (its
     pattern files beside it); ``run_dir``: the run, CURRENT for it. Returns ``{"node": {"node_id", "label",
     "solution", "requirement", "created"}, "linked_attempt"}``; ``{"warning": {...}}`` when the commit was refused
-    or failed; ``{}`` when the run belongs to no requirement. Never raises."""
-    if not scope.design:
+    or failed; ``{}`` when the run belongs to no requirement or is not the bound working copy's own (``own_work``).
+    Never raises."""
+    if not scope.design or not own_work(scope, run_dir=run_dir):
         return {}
     try:
         result = _commit(Path(project), scope, run=Path(run_dir), kind="run", message=label)
@@ -160,7 +193,7 @@ def study_node(project: str | os.PathLike, result_file: str | os.PathLike, *, ki
     (``sweep``, ``tolerance``, ...), for the message when none is given. Returns as ``run_node``; never raises."""
     try:
         scope = resolve_scope(project)
-        if not scope.design:
+        if not scope.design or not own_work(scope, project=project):
             return {}
         result = _commit(Path(project), scope, kind="study", message=message or f"{kind} study",
                          artifacts=[(STUDY_RESULT_ROLE, Path(result_file))])

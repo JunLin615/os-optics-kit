@@ -354,3 +354,37 @@ def test_a_requirement_only_workspace_gets_its_live_feed(tmp_path):
     assert early.resolve() not in cache.parents
     _requirement(early, "s1")
     assert default_channel(first) == cache
+
+
+# ------------------------------------------------------------------------------------------- a working copy's own work
+
+def test_a_bound_working_copy_records_its_own_work_only(tmp_path, monkeypatch):
+    """What ``adopt`` publishes for a binding is what becomes a node of it: a run inside the bound workspace, and
+    inside the working copy's folder when the host gave one; a study of a Project of the workspace. The Kit's own
+    runs elsewhere (a case verification in a temporary folder) are no nodes of the requirement."""
+    ws = tmp_path / "ws"
+    folder = ws / "designs" / "expander" / "b2"
+    folder.mkdir(parents=True)
+    env = {**_bound(ws, DSH_OSO_DESIGN_VARIANT="b2"), "DSH_OSO_DESIGN_DIR": str(folder)}
+    scope = record.resolve_scope(None, env)
+    assert (scope.bound, scope.dir, scope.solution) == (True, folder, "b2")
+    assert record.own_work(scope, run_dir=folder / "runs" / "r1")
+    assert not record.own_work(scope, run_dir=ws / "designs" / "expander" / "main" / "runs" / "r1")
+    assert not record.own_work(scope, run_dir=tmp_path / "elsewhere" / "r1")
+    assert record.own_work(scope, project=ws / "inputs" / "p.json")
+    assert not record.own_work(scope, project=tmp_path / "elsewhere" / "p.json")
+    no_folder = record.resolve_scope(None, _bound(ws, DSH_OSO_DESIGN_VARIANT="b2"))  # a host without working folders
+    assert record.own_work(no_folder, run_dir=ws / "anywhere" / "r1")
+    assert not record.own_work(no_folder, run_dir=tmp_path / "elsewhere" / "r1")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    result = tmp_path / "elsewhere" / "summary.json"
+    result.parent.mkdir()
+    result.write_text("{}", encoding="utf-8")
+    with mock.patch("os_optics_kit.tree.commit") as commit:
+        assert record.run_node(folder / "p.json", tmp_path / "elsewhere" / "r1", scope) == {}
+        assert record.study_node(tmp_path / "elsewhere" / "p.json", result, kind="sweep") == {}
+    commit.assert_not_called()
+    # outside a host, every run of the workspace's current requirement is its own, wherever it was written
+    unbound = record.Scope("d-0c0c0c0c0c0c", None, "s1", ws, False)
+    assert record.own_work(unbound, run_dir=tmp_path / "elsewhere" / "r1", project=tmp_path / "elsewhere" / "p.json")
