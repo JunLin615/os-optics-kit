@@ -108,6 +108,9 @@ PROVENANCE_RECORDS = 20
 #: does not hold yet (a run of a solution before its first node).
 MAX_RUNNING = 50
 MAX_PROVISIONAL = 20
+#: The longest requirement name a document carries (a registration's own limit is shorter; a title of an earlier
+#: registration may not be).
+REQUIREMENT_NAME_MAX = 300
 #: The attempts in progress are read from the live hub at most this often.
 RUNNING_TTL_S = 1.0
 #: What a node reads as when the tree's records give it no label (a node nothing names is a milestone).
@@ -406,11 +409,14 @@ def solutions_document(overview: dict | None, running: list[dict], *, head_branc
 
 def requirement_summary(record: Any, design: str | None) -> dict | None:
     """``{"id", "name", "statement"}`` of a requirement's registration (``design_scope.requirement_view``; a name or a
-    statement it does not give is None), None for the workspace-wide tree."""
+    statement it does not give is None), None for the workspace-wide tree. A registration holding more than a
+    requirement may (``design_scope.STATEMENT_MAX``) is cut there: a document stays bounded whatever a file holds."""
     if design is None:
         return None
     view = design_scope.requirement_view(record) if isinstance(record, dict) else {}
-    return {"id": design, "name": view.get("name") or None, "statement": view.get("statement") or None}
+    name, statement = view.get("name"), view.get("statement")
+    return {"id": design, "name": name[:REQUIREMENT_NAME_MAX] if isinstance(name, str) and name else None,
+            "statement": statement[:design_scope.STATEMENT_MAX] if isinstance(statement, str) and statement else None}
 
 
 def metrics_summary(identity: dict) -> dict | None:

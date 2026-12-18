@@ -191,6 +191,11 @@ class WithRecordsTests(_Workspace):
         unknown = self.group(scoped, "d-cccccccccccc")
         self.assertEqual(unknown["requirement"], {"id": "d-cccccccccccc", "name": None, "statement": None})
         self.assertIsNone(unknown["title"])
+        # a registration holding more than a requirement may: the document carries the allowed length
+        vf.register(self.ws, "d-dddddddddddd", name="n" * 500, statement="s" * 9000)
+        long = self.group(scoped, "d-dddddddddddd")["requirement"]
+        self.assertEqual((len(long["name"]), len(long["statement"])), (ts.REQUIREMENT_NAME_MAX, 4000))
+        shutil.rmtree(self.ws / ".os-optics" / "designs" / "d-dddddddddddd")
         # the whole workspace: each requirement, then the workspace's own tree, which has no requirement
         doc = scoped.document(ts.Scope("workspace", None, ()))
         self.assertEqual([(g["store"], (g["requirement"] or {}).get("name")) for g in doc["groups"]],

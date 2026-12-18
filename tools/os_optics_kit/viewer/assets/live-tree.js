@@ -227,9 +227,11 @@
       setTimeout(function () { if (gen === T.gen) scopedResync(); }, 2000);
     });
   }
-  // a cheap look at the scope's fingerprint: a re-read only when it moved
+  // a cheap look at the scope's fingerprint: a re-read only when it moved. Unscoped, the nodes come with the stream;
+  // what the open panel says of its solutions (their status, the runs in progress) is read again instead
   function probe() {
-    if (!T.scope || T.probing || T.resyncing || T.enabled !== true || document.hidden) return;
+    if (!T.scope) { if (T.opened && T.enabled === true && T.seq !== null && !T.resyncing && !document.hidden) refreshInfo(); return; }
+    if (T.probing || T.resyncing || T.enabled !== true || document.hidden) return;
     T.probing = true;
     var gen = T.gen;
     fetchJSON('/api/tree/scope?' + scopeQuery() + '&probe=1').then(function (doc) {
