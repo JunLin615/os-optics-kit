@@ -1552,7 +1552,8 @@
     this.filesEl.hidden = !fileRows.length;
     this.filesEl.setAttribute('aria-label', LT('Files of this solution'));
     fileRows.forEach(function (f) {
-      var b = el('button', 'vt-file' + (f.on ? ' on' : '') + (f.status ? ' ' + f.status : ''));
+      var b = el('button', 'vt-file' + (f.on ? ' on' : ''));
+      if (f.status) b.setAttribute('data-status', f.status);
       b.type = 'button';
       b.setAttribute('data-case', f.key);
       b.setAttribute('aria-pressed', f.on ? 'true' : 'false');

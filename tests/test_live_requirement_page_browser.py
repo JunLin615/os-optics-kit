@@ -814,6 +814,12 @@ def test_scope_control_solution_tabs_and_cards_in_the_workbench_pane_and_wide(tm
                             assert 0 <= pop[0] and pop[1] <= pop[2], (where, pop)
                             viewer.screenshot(path=str(shots / f"solution-files-{where}.png"))
                             frame.press("#vtree", "Escape")
+                            # the host's "conversation" scope for a conversation with a requirement, over the bridge:
+                            # that requirement with the filter on
+                            page.evaluate("m => window.toViewer(m)", {**select, "design": A, "scope": "conversation"})
+                            s = _seen(frame, "S.listing.only && S.tabs.length === 1")
+                            assert s["scope"]["mode"] == "design" and s["scope"]["design"] == A, (where, s)
+                            assert s["only"]["pressed"] == "true" and s["flag"] == "1", (where, s)
 
                             # the whole workspace: the cards
                             page.evaluate("m => window.toViewer(m)", {**select, "design": A, "scope": "workspace"})
