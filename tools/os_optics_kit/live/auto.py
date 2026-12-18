@@ -30,6 +30,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import os
 import sys
+from typing import IO, cast
 
 __all__ = ["AUTO_ENV", "enabled", "engine_module", "fed_run", "main", "plan"]
 
@@ -115,9 +116,10 @@ def _live(project: str, out_dir: str, engine_args: list[str], *, quiet: bool = F
         from .registry import LiveRunError
     except Exception:  # noqa: BLE001 - a Kit that cannot load its live modules still leaves a working os-optics
         return None
-    streams = {"stdout": _Discard(), "stderr": _Discard()} if quiet else {}
+    silent = cast("IO[str]", _Discard())
+    printed = silent if quiet else None  # None: this process's own streams
     try:
-        return run_stream(project, out_dir, engine_args=engine_args, notices=_Discard(), **streams)
+        return run_stream(project, out_dir, engine_args=engine_args, notices=silent, stdout=printed, stderr=printed)
     except (LiveRunError, DependencyError, WorkflowError):
         return None
 

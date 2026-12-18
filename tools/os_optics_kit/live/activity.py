@@ -130,8 +130,8 @@ def _open(command: str, project: Path, out_dir: Path | None) -> Feed | None:
     variant = binding.variant if binding is not None else None
     channel_dir = default_channel(project_path)
     session, _from, _warning = capture.resolve_session(None)
-    agent = (os.environ.get(capture.AGENT_ENV) or "").strip()
-    agent = capture.fitted_name(agent) if agent else None
+    seat = (os.environ.get(capture.AGENT_ENV) or "").strip()
+    agent = capture.fitted_name(seat) if seat else None
     import hashlib
 
     project_sha256 = hashlib.sha256(data).hexdigest()
