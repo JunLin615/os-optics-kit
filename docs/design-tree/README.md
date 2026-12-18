@@ -2,12 +2,23 @@
 
 The published contract of the design tree that `os-optics-kit node` writes, for programs that read a tree without
 importing the kit (viewers, chat front ends, other languages). The user guide is
-[docs/en/design-tree.md](../en/design-tree.md) ([简体中文](../zh-CN/design-tree.md)).
+[docs/en/design-tree.md](../en/design-tree.md) ([简体中文](../zh-CN/design-tree.md));
+[how work is organised](../en/requirements-and-solutions.md)
+([简体中文](../zh-CN/requirements-and-solutions.md)) explains the words used here: requirement, solution, node,
+milestone.
 
 A tree belongs to a requirement: its root is `<workspace>/.os-optics/designs/<id>/`, beside the requirement's
 registration `design.json`. The workspace-wide tree of earlier kits has the same layout with `<workspace>/.os-optics/`
 itself as its root; the kit keeps reading and writing it where it holds nodes (`node ... --requirement none` names
 it), and the fixture here is one. Everything below is relative to a tree root.
+
+`design.json` (schema `os-optics.design`, `v` 1) registers the requirement: its `id`, a short `name`, the full
+statement `requirement`, and `revisions` (`[{"at", "requirement"}]`: the earlier statements, oldest first, each
+with the time it was replaced). A registration written before these fields has `title` and `spec` instead: read
+the name as `name`, else `title`, and the statement as `requirement`, else `spec`. Storage keeps the word "design"
+for what is now called a requirement (`designs/`, `design.json`, ids `d-...`). Outside a host,
+`<workspace>/.os-optics/current.json` (`{"schema": "os-optics-kit.current", "v": 1, "requirement", "solution",
+"updated_at"}`) names the requirement and solution the workspace's commands use.
 
 | Path | Content |
 | --- | --- |

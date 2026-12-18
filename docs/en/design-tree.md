@@ -2,12 +2,15 @@
 
 [os-optics-kit](../../README.md) · English · [简体中文](../zh-CN/design-tree.md)
 
-`os-optics-kit node` records design milestones in a tree that lives in the workspace, under `.os-optics/`. A node
-holds one Project, its parent nodes, what changed from the first parent, the metrics of a run of it with their
-provenance, the Engine and catalog it was evaluated with, and archived files such as the run evidence. Branches name
-lines of work (`main`, `cand-a`, ...). Every command is one process that reads and writes files: a coding agent,
-a script or a person can record a baseline, branch candidates, compare them and check one out later from a new
-process, with no viewer or server running.
+`os-optics-kit node` records designs in a design tree that lives in the workspace. Each requirement (what is to be
+designed) owns one tree, under `.os-optics/designs/<id>/`. A node holds one Project, its parent nodes, what changed
+from the first parent, the metrics of a run of it with their provenance, the Engine and catalog it was evaluated
+with, and archived files such as the run evidence. A solution is a named line of nodes (`s1`, `asphere`, ...): one
+way of answering the requirement. A milestone is a node marked as worth a person's attention.
+[How work is organised](requirements-and-solutions.md) introduces these words; this page is the reference of the
+command. Every command is one process that reads and writes files: a coding agent, a script or a person can record
+a baseline, start solutions, compare them and check one out later from a new process, with no viewer or server
+running.
 
 ## Install and entry points
 
@@ -15,20 +18,50 @@ process, with no viewer or server running.
 Engine `os-optics` (installed with the kit); `node --help` and the `--help` of every subcommand do not import it.
 
 ```text
-os-optics-kit node commit P.json [--branch BRANCH] [--parent REF|HEAD|none]... [-m MSG]
-    [--metrics M.json | --run RUN_DIR] [--artifact ROLE=FILE]... [--expect-head ID] [--workspace DIR]
-os-optics-kit node log [REF] [--all] [--graph] [--workspace DIR]
-os-optics-kit node show REF [--project] [--workspace DIR]
-os-optics-kit node diff A B [--metrics-only] [--workspace DIR]
-os-optics-kit node checkout REF --out P.json [--overwrite] [--workspace DIR]
-os-optics-kit node ref BRANCH NODE [--expect OLD] [--workspace DIR]
-os-optics-kit node gc [--dry-run] [--grace 1h] [--workspace DIR]
+os-optics-kit node commit P.json [--branch SOLUTION] [--parent REF|HEAD|none]... [-m MSG]
+    [--metrics M.json | --run RUN_DIR] [--artifact ROLE=FILE]... [--expect-head ID] [--no-mark] [--mark delivery]
+os-optics-kit node status [--solution NAME]
+os-optics-kit node solution start NAME [--from REF|requirement] [--title T]
+os-optics-kit node solution list [--workspace DIR]
+os-optics-kit node solution status NAME active|abandoned|chosen [--reason TEXT]
+os-optics-kit node solution title NAME TITLE [--workspace DIR]
+os-optics-kit node mark REF milestone|delivery [-m MSG]
+os-optics-kit node unmark REF milestone|delivery [--workspace DIR]
+os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]
+os-optics-kit node reproduce REF [--keep DIR]
+os-optics-kit node log [REF] [--all] [--graph]
+os-optics-kit node show REF [--project]
+os-optics-kit node diff A B [--metrics-only]
+os-optics-kit node checkout REF --out P.json [--overwrite]
+os-optics-kit node ref BRANCH NODE [--expect OLD]
+os-optics-kit node gc [--dry-run] [--grace 1h]
+os-optics-kit node layout docked|floating|minimized [--reason TEXT]
 os-optics-kit node schema tree|node|event|artifact [--workspace DIR]
 ```
 
+Every command takes `--workspace DIR` and `--requirement ID|none`. `--solution` is another spelling of `commit
+--branch`: a solution and its branch are one thing.
+
+### Which tree a command uses
+
 The workspace is the directory that holds `.os-optics/`. `--workspace DIR` names it; without it, the nearest of the
-current directory and its parents that holds `.os-optics/VERSION` is used, else the current directory. Only
-`commit` creates a missing tree; every other command except `schema` refuses with `TREE_NOT_FOUND`.
+current directory and its parents that holds `.os-optics/current.json`, `.os-optics/VERSION` or
+`.os-optics/designs/` is used, else the current directory. In that workspace a command uses, in this order:
+
+1. the requirement a host bound the process to (the OS Optics app binds every conversation to one), in the host's
+   workspace;
+2. `--requirement ID`, or with `--requirement none` the workspace-wide tree `.os-optics/` that kits before
+   requirements wrote;
+3. the workspace's current requirement, named in `.os-optics/current.json`
+   ([working outside the app](requirements-and-solutions.md#working-outside-the-app));
+4. the workspace-wide tree, when it holds at least one node: a workspace of an earlier kit keeps working as it
+   did, and nothing is moved.
+
+With none of these, `commit` and `solution start` start a requirement (named after the Project or the workspace
+folder, with an empty statement), make it current and report it as `requirement_created`; every other command
+except `schema` and `layout` refuses with `TREE_NOT_FOUND`. A workspace that has requirements but no current one
+answers `TREE_NOT_FOUND` too, with the list of its requirements: choose one with `os-optics-kit requirement use
+ID`. Inside a host, a `--requirement` other than the bound one is refused with `REQUIREMENT_HOST_OWNED`.
 
 Every command prints one compact JSON document on stdout (`"status": "COMPLETED"`) and exits 0; a refusal prints
 `{"error": {"code", "message", ...}}` on stderr and exits 4. `node show --project` prints the Project itself and
@@ -36,19 +69,33 @@ Every command prints one compact JSON document on stdout (`"status": "COMPLETED"
 
 ## Layout
 
+A tree root is `.os-optics/designs/<id>/` for a requirement and `.os-optics/` itself for the workspace-wide tree
+of earlier kits. Both have the same layout:
+
 ```text
-.os-optics/
+<tree root>/
+  design.json                     the requirement's registration: name, statement, earlier statements
+                                  (a requirement's tree only)
   VERSION                         {"schema":"os-optics-kit.tree","schema_version":1}
-  lock                            workspace byte-lock file (content irrelevant)
+  lock                            byte-lock file (content irrelevant)
   objects/ab/<project_hash>.json  canonical Project bytes; ab = the first two hex digits
   nodes/<node_id>.json            immutable node document
-  refs/heads/<branch>             node ID plus a newline
-  refs/HEAD                       "ref: refs/heads/<branch>" (symbolic) or a node ID (detached)
+  refs/heads/<solution>           node ID plus a newline: the solution's newest node
+  refs/HEAD                       "ref: refs/heads/<solution>" (symbolic) or a node ID (detached)
+  solutions/<name>.json           one immutable record per solution: title, where it starts, who started it
+  marks.jsonl                     appended marks: a solution's status and title, a node's milestone and delivery
+  provenance.jsonl                who committed each node, one line per commit
   artifacts/cd/<sha256>.<ext>     archived bytes (run evidence, resources, your own files)
   events.jsonl                    the current event segment
   events/<first_seq>.jsonl        rotated event segments (20-digit first sequence number)
   tmp/                            staging on the same volume; tmp/intent.json is a pending ref update
+
+.os-optics/current.json           the workspace's current requirement and solution, for use outside a host
 ```
+
+Folder and file names keep the word "design" (`designs/`, `design.json`, ids `d-...`), so existing workspaces need
+no conversion. A new tree has no `refs/HEAD` until its first solution gets its first node; from then on `HEAD`
+names an existing solution.
 
 Objects, nodes and artifacts are immutable and named by their content: the object by the Project's Engine hash
 (`osc1`, `ProjectDocumentV2.content_hash()`), an artifact by the SHA-256 of its bytes, a node by the SHA-256 of
@@ -63,38 +110,50 @@ A node (`os-optics-kit.tree.node`, version 1) has the members `schema`, `schema_
 `recorded` (time, host, process, kit version) is outside the hashed identity, so the same commit made twice, on
 any machine with the same Engine build and catalog, gives the same `node_id`.
 
-Branch names are lowercase so that two names never collide on a case-insensitive disk: `[a-z0-9][a-z0-9._-]*`, at
-most 63 characters, no `..`, not ending in `.`, `.lock` or `.tmp`, not a Windows device name (`con`, `nul`, `com1`,
-...), not `head` and not 64 hex digits. Anything else is refused with `BRANCH_NAME_INVALID`.
+A solution and its branch are one thing: the branch `refs/heads/<name>` points at the solution's newest node.
+Solution names are lowercase so that two names never collide on a case-insensitive disk: `[a-z0-9][a-z0-9._-]*`,
+at most 63 characters, no `..`, not ending in `.`, `.lock` or `.tmp`, not a Windows device name (`con`, `nul`,
+`com1`, ...), not `head` and not 64 hex digits. Anything else is refused with `BRANCH_NAME_INVALID`.
 
-## Worked example: a baseline and two siblings
+## Worked example: a baseline and two solutions
 
 Record a baseline with the metrics of its run and a note:
 
 ```bash
 os-optics project run baseline.json --out-dir run-baseline
-os-optics-kit node commit baseline.json --branch main -m "baseline" --run run-baseline --artifact note=notes.md
+os-optics-kit node commit baseline.json -m "baseline" --run run-baseline --artifact note=notes.md
 ```
 
 ```json
-{"status": "COMPLETED", "node_id": "5f0c...", "created": true, "ref_updated": true, "branch": "main",
- "old": null, "parents": [], "project_hash": "8a41...", "changes": 0, "metrics": 3, "artifacts": 4,
- "resources": 0, "seq": 1, "workspace": "..."}
+{"status": "COMPLETED", "node_id": "5f0c...", "created": true, "ref_updated": true, "branch": "s1",
+ "solution": "s1", "label": "s1·1", "milestone": true, "marks": ["milestone"], "old": null, "parents": [],
+ "project_hash": "8a41...", "changes": 0, "metrics": 3, "artifacts": 4, "resources": 0, "seq": 1,
+ "requirement": "d-66dcbdce1ad4",
+ "requirement_created": {"id": "d-66dcbdce1ad4", "name": "baseline", "created": true}, "workspace": "..."}
 ```
 
-The first commit creates the tree. `refs/HEAD` starts as `ref: refs/heads/main`. Without `--parent`, a commit's
-parent is the head of its branch (or, for a new branch, the node `HEAD` resolves to); `--parent none` makes a root.
+In a workspace with no record yet, the first commit starts a requirement and its first solution. The solution is
+named by `--branch`, else `s1`, and `refs/HEAD` names it. `label` is the node's solution and its position in it
+(`s1·1`: the first node of `s1`). A node committed with this command is a milestone. Without `--parent`, a commit's
+parent is the newest node of its solution; `--parent none` makes a root. Give the requirement its name and
+statement with `os-optics-kit requirement set --name NAME --statement TEXT`.
 
-Edit one radius in a copy, run it and commit it on `main`; then branch two candidates from that node:
+Edit one radius in a copy, run it and commit it on `s1`; then start two solutions from that node:
 
 ```bash
 os-optics project run radius.json --out-dir run-radius
-os-optics-kit node commit radius.json --branch main -m "L1 S1 radius 51.5 mm" --run run-radius
+os-optics-kit node commit radius.json --branch s1 -m "L1 S1 radius 51.5 mm" --run run-radius
+os-optics-kit node solution start cand-a --from s1 --title "Biconvex L1"
 os-optics project run cand-a.json --out-dir run-a
-os-optics-kit node commit cand-a.json --branch cand-a --parent main -m "biconvex L1" --run run-a
+os-optics-kit node commit cand-a.json --branch cand-a -m "biconvex L1" --run run-a
+os-optics-kit node solution start cand-b --from s1 --title "LCOS blaze"
 os-optics project run cand-b.json --out-dir run-b
-os-optics-kit node commit cand-b.json --branch cand-b --parent main -m "LCOS blaze" --run run-b
+os-optics-kit node commit cand-b.json --branch cand-b -m "LCOS blaze" --run run-b
 ```
+
+`solution start` registers the solution and says where it starts; its first commit continues from that node.
+Outside a host the started solution also becomes the workspace's current one, so a following commit without
+`--branch` writes it.
 
 A radius edit is one field: `changes` of the second node holds exactly one pointer, such as
 `/optical_models/0/model/surfaces/0/radius_mm`. Repeating a commit with the same Project, metrics, artifacts and
@@ -108,7 +167,7 @@ Inspect and compare:
 os-optics-kit node log --all --graph
 os-optics-kit node show cand-a
 os-optics-kit node diff cand-a cand-b
-os-optics-kit node diff main cand-a --metrics-only
+os-optics-kit node diff s1 cand-a --metrics-only
 ```
 
 `log` lists the nodes reachable from `REF` (default `HEAD`; `--all`: from every branch), children before parents,
@@ -121,9 +180,10 @@ and the provenance's Engine input and result hashes, and the archived manifest l
 by their SHA-256 (for a metrics file: the archived file states the node's Project). `diff A B` gives the Project changes with their values (`project.changes`:
 `pointer`, `path`, `before`, `after`), the metrics side by side and the artifacts added and removed.
 
-A reference (`REF`, `A`, `B`, `NODE`) is `HEAD`, a branch name, a node ID, or a unique prefix of at least 6 hex
-digits (`REF_AMBIGUOUS` lists the candidates), optionally followed by `~N` for the N-th first parent (`main~2`). A
-branch name wins over a prefix.
+A reference (`REF`, `A`, `B`, `NODE`) is `HEAD`, a solution name (its newest node), a node ID, or a unique prefix
+of at least 6 hex digits (`REF_AMBIGUOUS` lists the candidates), optionally followed by `~N` for the N-th first
+parent (`s1~2`). A solution name wins over a prefix. A solution that was started but has no node yet is not a
+reference (`REF_NOT_FOUND`).
 
 Check a candidate out from a new process, then run it:
 
@@ -133,17 +193,157 @@ os-optics project run picked/project.json --out-dir run-picked
 ```
 
 `checkout` verifies the node, its object (SHA-256 and Engine hash) and every archived artifact, writes the Project
-to `--out` and its resources beside it, and moves `HEAD`: to the branch when `REF` is a branch name (or `HEAD`),
-else to the node ID (detached). An existing `--out` with other bytes is refused (`OUTPUT_EXISTS`) unless
+to `--out` and its resources beside it, and moves `HEAD`: to the solution when `REF` is a solution name (or
+`HEAD`), else to the node ID (detached). Outside a host, checking out a solution also makes it the workspace's
+current solution. An existing `--out` with other bytes is refused (`OUTPUT_EXISTS`) unless
 `--overwrite`; identical bytes are fine. Checkout never needs the original run directory: the evidence is in the
 tree. Its output names `node_id`, `project_hash`, `out`, `resources` and how many evidence files it verified.
 
 `node ref BRANCH NODE` creates or moves a branch; `--expect OLD` makes it a compare-and-swap (`--expect none`: the
 branch must not exist yet). `commit --expect-head ID` does the same for the branch a commit moves. When another
 process moved the branch in between, the command refuses with `REF_CHANGED` (`expected`, `actual`) and writes
-nothing; read the new head and decide again. A commit without `--parent` expects the branch where it read it
-(absent included), so two processes that commit to one branch, or create the same new branch, never overwrite each
-other: one of them gets `REF_CHANGED`.
+nothing; read the new head and decide again. A commit without `--parent` expects the branch where it read it, so
+two processes that commit to one solution never overwrite each other: one of them gets `REF_CHANGED`. Two
+processes that each make the first commit of a new solution under one name both succeed: the second takes the
+next free name (`cand-a-2`, ...) and reports it as `solution`, with the name it asked for as `renamed_from`
+(a commit with `--expect-head` is refused instead).
+
+## Solutions
+
+A solution is a named line of nodes with a small record of its own, `solutions/<name>.json`: its title, the node
+it starts from (none: it starts from the requirement, so its first node is a root), who started it and when. The
+record is never rewritten.
+
+```bash
+os-optics-kit node solution start asphere --from s1 --title "Custom asphere"
+os-optics-kit node solution list
+os-optics-kit node solution status s1 abandoned --reason "length floor reached"
+os-optics-kit node solution status asphere chosen
+os-optics-kit node solution title asphere "Custom asphere, 2 elements"
+```
+
+- `solution start NAME [--from REF|requirement] [--title T]` registers the solution; its branch appears with its
+  first commit. The output is `{"solution", "requested", "renamed", "from", "title", "requirement", "current"}`.
+  A name that is taken gets a suffix (`asphere-2`, `asphere-3`, ...) instead of a refusal: `solution` is the name
+  to use and `renamed` is true. Two workers that start a solution under one name at the same moment each get their
+  own.
+- A commit to a name that has no record registers the solution by itself, so nobody is refused for skipping
+  `solution start`. Without `--parent` such a commit continues from the node `HEAD` names.
+- `solution status NAME active|abandoned|chosen` records the status. `abandoned` needs `--reason` and keeps every
+  node. At most one solution is chosen: choosing another returns the earlier one to `active`.
+- `solution title NAME TITLE` gives a solution a new title. `solution list` prints every solution, oldest first,
+  with `status`, `reason`, `from`, `head`, `nodes` and `registered`.
+
+A tree written by an earlier kit has no solution records. Its solutions are read from what it has: every branch,
+and every branch its commit events or provenance lines name, `main` included. A node belongs to the solution of
+its first commit. Nothing is written back until something commits to them.
+
+## Milestones and marks
+
+Marks are lines appended to `marks.jsonl` beside the tree. A node is never rewritten to carry one.
+
+```bash
+os-optics-kit node mark asphere delivery -m "delivered"
+os-optics-kit node mark 3f9a2c milestone -m "meets the spot target"
+os-optics-kit node unmark 3f9a2c milestone
+```
+
+- `milestone`: worth a person's attention. A node made by `node commit` is a milestone unless `--no-mark` is given.
+  A node the kit records by itself for a finished run or study is not one until it is marked. Every node of a tree
+  written by an earlier kit is a milestone.
+- `delivery`: what was delivered. `node commit --mark delivery` sets it with the commit.
+- `unmark` withdraws a mark. The earlier line stays in the file; the newest line of a mark wins.
+
+## Finished runs become nodes
+
+A run that finishes with a current result, in a process that has a requirement (one bound by a host, or the
+workspace's current one), is committed to its solution by the kit itself: its parent is the solution's newest
+node, the run's evidence is archived, and no milestone mark is set. The provenance line of such a commit carries
+`"auto": true` and `"kind": "run"`. The run names its node in one line, `{"node": {"node_id", "label",
+"solution", "requirement", "created"}}`: `os-optics-kit live run` prints it on stdout after its `{"live": ...}`
+line, and the `os-optics` command of a product that feeds its runs to the Live page prints it on stderr and
+leaves stdout untouched. A run of content that the solution's newest node already records returns that node
+(`created` false). Failed, cancelled and stale runs are not committed. A commit that fails never fails the run: it
+leaves one `{"warning": ...}` record. A run started with the Engine's own `os-optics` command outside such a
+product knows nothing of the tree: record it with `node commit P.json --run RUN_DIR`.
+
+A study (`sweep`, `sensitivity`, `tolerance`, `zoom`, `optimize`) is one node when it finishes: the study's
+Project with the study's result summary archived (role `study.result`), `"kind": "study"`. Its samples are never
+nodes; the study's folder is their record.
+
+When somebody then commits the same state on purpose, the commit takes over the node the run left instead of
+recording the state twice: it returns that node with `"adopted": true` and keeps its message on the node's
+milestone mark. A node that was committed on purpose is never taken over.
+
+## The state of a requirement: `node status`
+
+`node status [--solution NAME]` prints one document whose size is bounded however large the tree is. A worker
+reads it instead of walking the log.
+
+```json
+{"status": "COMPLETED",
+ "requirement": {"id": "d-66dcbdce1ad4", "name": "780 nm 2x beam expander", "statement": "...",
+                 "created_at": "...", "updated_at": "..."},
+ "solutions": [
+  {"name": "s1", "title": null, "status": "abandoned", "reason": "length floor reached", "from": null,
+   "head": "5a1e...", "nodes": 1, "registered": true, "milestone_count": 1,
+   "milestones": [{"node_id": "5a1e...", "label": "s1·1", "message": "baseline", "t": "...",
+                   "marks": ["milestone"]}],
+   "last": {"node_id": "5a1e...", "label": "s1·1", "t": "...", "message": "baseline"},
+   "metrics": {"node_id": "5a1e...", "label": "s1·1", "scanned": 1, "items": [
+     {"id": "expanded_waist", "metric": "waist_radius_x_mm", "unit": "mm", "value": 1.996, "value_kind": "EXACT",
+      "status": "PASS", "better": "margin", "margin": 0.0199,
+      "best": {"node_id": "5a1e...", "label": "s1·1", "value": 1.996, "margin": 0.0199}}]},
+   "conversations": [], "running": []},
+  {"name": "asphere", "title": "Custom asphere", "status": "chosen", "reason": null,
+   "from": {"node": "5a1e...", "solution": "s1"}, "head": "ed59...", "nodes": 1, "...": "..."}],
+ "chosen": "asphere", "current": "asphere", "unassigned": {"nodes": 0},
+ "counts": {"nodes": 2, "solutions": 2, "milestones": 2}, "truncated": false, "workspace": "..."}
+```
+
+- `requirement` is null for the workspace-wide tree. `current` is the solution a commit without `--branch`
+  writes.
+- Of each solution: where it starts (`from`), its newest node (`head`, `last`), its `nodes`, the exact
+  `milestone_count`, and the newest 20 `milestones` (nodes with a delivery mark included). `running` lists its runs
+  in progress. At most 200 solutions are listed; `truncated` says when something was left out.
+- `metrics.items` holds each target at the solution's newest node that has metrics. `best` names the node with the
+  best value, and is given only where the stored metric states which direction is better (`better`: `lower`,
+  `higher`) or carries a pass margin (`margin`). No direction is guessed.
+- `unassigned` counts nodes that belong to no solution, such as nodes left by a refused commit.
+
+## Verify and reproduce
+
+`node verify` checks the record against itself and changes nothing:
+
+```bash
+os-optics-kit node verify
+os-optics-kit node verify asphere~1 --no-engine
+os-optics-kit node verify --solution asphere
+```
+
+Without an argument it checks the whole tree: every stored node (its Project, every artifact and resource
+against their hashes, the binding of its metrics to its archived evidence, every parent present), every branch
+and `HEAD`, every solution record (valid, and the node it starts from stored) and every mark (naming a stored
+node or an existing solution). `REF` checks one node, `--solution NAME` one solution. `--no-engine` skips
+re-reading each Project with the Engine; `--all-nodes` lists every node checked, not only those with a problem.
+
+```json
+{"status": "COMPLETED", "ok": true, "scope": "tree", "checked": 12, "failed": 0, "nodes": [],
+ "refs": {"ok": true, "problems": []}, "solutions": {"ok": true, "problems": []},
+ "marks": {"ok": true, "problems": []}, "requirement": "d-66dcbdce1ad4", "workspace": "..."}
+```
+
+`verify` reports what it finds instead of refusing: with a problem, `ok` is false and the exit code is 1.
+`nodes` lists the nodes that failed; the problems of `refs`, `solutions` and `marks` carry a `code`:
+`TREE_OBJECT_MISSING`, `HEAD_DANGLING` (`HEAD` names a solution that has no node; the next commit settles it),
+`SOLUTION_RECORD_INVALID`, `SOLUTION_FROM_MISSING`, `MARK_NODE_MISSING`, `MARK_SOLUTION_MISSING`.
+
+`node reproduce REF [--keep DIR]` answers a different question: does the design still give the recorded numbers?
+It checks the node out to a private folder, runs the Engine on it and compares the target metrics of the new run
+with the recorded ones: exactly for values the Engine states as `EXACT` with the same Engine build, otherwise
+within a relative tolerance that it reports. It answers `REPRODUCED`, `DIFFERENT` (with the items that differ) or
+`NOT_COMPARABLE` (the node has no metrics, or it was recorded with another Engine build). `--keep DIR` keeps the
+checked-out Project and the new run in `DIR`.
 
 ## Metrics and provenance
 
@@ -257,13 +457,21 @@ they are older than the grace period (`--grace`, default `1h`; `90s`, `30m`, `2d
 what is eligible and removes nothing. Collection is safe next to writers: a writer publishes before it takes the
 lock, so its new files are recent and kept by the grace period; reusing an existing file refreshes its time; and a
 commit re-checks, under the lock, that its node, object and artifacts are present, republishing any that a
-collection removed. Even `--grace 0` never leaves a ref to a missing file.
+collection removed. Even `--grace 0` never leaves a ref to a missing file. `gc` never touches `solutions/`,
+`marks.jsonl` or `provenance.jsonl`, and it keeps the node a solution record starts from and every node that
+carries a mark.
 
 ## Refusal codes
 
 | Code | When |
 | --- | --- |
-| `TREE_NOT_FOUND` | no `.os-optics/` in the workspace (only `commit` creates one) |
+| `TREE_NOT_FOUND` | nothing is recorded in the workspace yet (`commit` and `solution start` begin a record), or the workspace has requirements and no current one (`requirements` lists them: `os-optics-kit requirement use ID`) |
+| `REQUIREMENT_NOT_FOUND` | `--requirement` names no requirement of the workspace (`requirements` lists the ones it has) |
+| `REQUIREMENT_HOST_OWNED` | inside a host, `--requirement` names another requirement than the bound one: leave it out, or switch with the host's requirement tool |
+| `SOLUTION_NOT_FOUND` | `solution status`, `solution title`, `status --solution` or `verify --solution` names no solution (`solutions` lists them) |
+| `SOLUTION_REQUIRED` | `commit` without `--branch` in a tree with several solutions and no current one |
+| `SOLUTION_NAME_TAKEN` | a new solution's name and all its suffixed names are taken |
+| `VARIANT_BASELINE_PROTECTED` | inside a host, a commit or ref update would move another solution than the one the process is bound to |
 | `TREE_VERSION_UNSUPPORTED` | `VERSION` names another schema version (`found`, `supported`) |
 | `TREE_OBJECT_CORRUPT` | a stored object, node, artifact, ref, event or `VERSION` does not validate (`kind`, `path`, `expected`, `actual`) |
 | `TREE_OBJECT_MISSING` | a file a node references is gone (`kind`, `path`) |
@@ -272,16 +480,17 @@ collection removed. Even `--grace 0` never leaves a ref to a missing file.
 | `REF_CHANGED` | a compare-and-swap found another head (`branch`, `expected`, `actual`) |
 | `REF_NOT_FOUND`, `REF_AMBIGUOUS` | a reference names nothing, or several nodes (`candidates`) |
 | `NODE_NOT_FOUND` | a node ID (a reference or a parent) is not in the tree, e.g. removed by `gc` meanwhile |
-| `HEAD_DETACHED` | `commit` without `--branch` while `HEAD` is a node ID |
-| `BRANCH_NAME_INVALID` | the branch name breaks the rule above |
+| `HEAD_DETACHED` | `commit` without `--branch` while `HEAD` is a node ID: give `--branch` |
+| `BRANCH_NAME_INVALID` | the solution name breaks the rule above |
 | `METRICS_STALE` | the run or metrics file is not of the committed Project |
 | `METRICS_INVALID`, `RUN_NOT_READABLE` | the metrics file or the run directory cannot be read |
 | `RESOURCE_MISSING`, `RESOURCE_HASH_MISMATCH`, `RESOURCE_UNSUPPORTED` | see Relative resources |
 | `ARTIFACT_ROLE_INVALID`, `INPUT_NOT_FOUND` | a bad role, a missing file |
-| `ARGUMENTS_INVALID` | `--run` with `--metrics`, `checkout --out` named like a resource, or another invalid combination |
+| `ARGUMENTS_INVALID` | `--run` with `--metrics`, `abandoned` without `--reason`, `--no-mark` with `--mark milestone`, `checkout --out` named like a resource, or another invalid combination |
 | `OUTPUT_EXISTS` | `checkout --out` (or a resource beside it) exists with other bytes |
 
-An invalid Project is refused with the Engine's own code (`PROJECT_INVALID`, ...).
+An invalid Project is refused with the Engine's own code (`PROJECT_INVALID`, ...). `os-optics-kit requirement`
+adds `REQUIREMENT_HOST_OWNED` for `new`, `use` and `set` inside a host, and `REQUIREMENT_NOT_FOUND`.
 
 ## Python API
 
@@ -290,20 +499,23 @@ The CLI calls the same functions:
 ```python
 from os_optics_kit import tree
 
-base = tree.commit("baseline.json", branch="main", message="baseline", run="run-baseline", workspace=".")
-cand = tree.commit("cand-a.json", branch="cand-a", parents=[base["node_id"]], run="run-a", workspace=".")
+base = tree.commit("baseline.json", message="baseline", run="run-baseline", workspace=".")
+started = tree.solution_start("cand-a", start=base["node_id"], title="Biconvex L1", workspace=".")
+cand = tree.commit("cand-a.json", branch=started["solution"], run="run-a", workspace=".")
 print(tree.resolve("cand-a~1", workspace=".") == base["node_id"])
-print(tree.diff("main", "cand-a", metrics_only=True, workspace=".")["metrics"]["comparable"])
+print(tree.diff(base["solution"], "cand-a", metrics_only=True, workspace=".")["metrics"]["comparable"])
+print([s["name"] for s in tree.status(workspace=".")["solutions"]])
 tree.checkout("cand-a", "picked/project.json", workspace=".")
 for event in tree.read_events(workspace=".", after_seq=0):
     print(event["seq"], event["type"])
 ```
 
 `tree` exports `commit`, `checkout`, `diff`, `log`, `show`, `resolve`, `set_ref`, `gc`, `layout`, `verify`,
-`read_events`,
-`schema`, `open_store` and `TreeStore`, and the constants `STORE_DIR` (`.os-optics`), `SCHEMA_VERSION` and
-`ROTATE_BYTES`. They raise `os_optics_kit.workflow_common.WorkflowError` with the codes above (`.code`,
-`.details`).
+`status`, `mark`, `solution_start`, `solution_list`, `solution_status`, `solution_title`, `read_events`, `schema`,
+`open_tree`, `open_store` and `TreeStore`, and the constants `STORE_DIR` (`.os-optics`), `SCHEMA_VERSION` and
+`ROTATE_BYTES`. Every function takes `workspace=` and `requirement=` (an id, or `None` for the workspace-wide
+tree; left out: the bound or current requirement). They raise `os_optics_kit.workflow_common.WorkflowError` with
+the codes above (`.code`, `.details`).
 
 ## Schemas and the shared fixture
 

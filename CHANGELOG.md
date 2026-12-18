@@ -9,6 +9,21 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Changed
 
+- A fresh workspace's first `node commit` starts a requirement and its first solution, `s1` (or the name `--branch`
+  gives), where earlier kits created a workspace-wide tree with a branch `main`. The requirement is named after the
+  Project, becomes the workspace's current one (`.os-optics/current.json`), and the commit says so in its result
+  (`requirement_created`). A new tree has no `main` and no `HEAD` until its first node; from then on `HEAD` names an
+  existing solution. Nothing that exists is moved or rewritten: a workspace whose workspace-wide tree holds nodes
+  keeps using it until a requirement is started (`--requirement none` names it afterwards, and the Viewer shows
+  it as "History (read-only)"); existing requirements keep their branches, `main` and variant names included, and
+  read them as solutions; every existing node reads as a milestone. Inside a host, the commit of a binding that
+  names no solution still goes to the branch `HEAD` names, else to the tree's only solution, else to `s1`. Guides:
+  `docs/en/requirements-and-solutions.md`, `docs/en/design-tree.md`.
+- What the Kit's skill pages and guides called a "design" in the sense of a container is now a requirement (需求),
+  and a branch or a variant is a solution (方案). "Design" stays the word for the optical design in a file or a
+  node, and for the design tree. Names in storage and on the wire are unchanged: `designs/`, `design.json`,
+  `d-...` ids, `DSH_OSO_DESIGN_*`, the scope values `design`, `conversation` and `workspace`, the record fields
+  `design` and `variant`, the option `--branch` (`--solution` is accepted in its place).
 - The Live page in the OS Optics workbench shows the design of the conversation in focus, not the newest result of
   the workspace. A new conversation that had published nothing saw another conversation's finished case (its targets
   met, its bench) as if it were its own; it now sees "Waiting for this design's first visualization" until its own
@@ -66,6 +81,58 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- Requirements, solutions and milestones in the design tree. A requirement (what is to be designed) owns one tree
+  and is its root; a solution is a named line of nodes answering it; a milestone is a mark on a node. Storage gains
+  three things beside the tree and changes no existing format: one immutable record per solution
+  (`solutions/<name>.json`), appended marks (`marks.jsonl`) and, in a requirement's registration, `name`,
+  `requirement` (the full statement) and dated `revisions`, with `title` and `spec` kept for older readers.
+  - `os-optics-kit requirement list|new|use|set` names and chooses the requirement of a workspace used outside a
+    host; the current requirement and solution are in `.os-optics/current.json`, and every `node` command takes
+    `--requirement ID|none`. Inside a host `new`, `use` and `set` are refused (`REQUIREMENT_HOST_OWNED`).
+  - `node solution start NAME [--from REF|requirement] [--title T]`, `solution list`, `solution status NAME
+    active|abandoned|chosen [--reason TEXT]` and `solution title`. A commit to a name without a record registers
+    the solution. A name that is taken gets a suffix (`NAME-2`, ...), in `solution start` and for the first commit
+    of a new solution that finds its name taken by another writer, so parallel workers are not refused.
+  - `node mark REF milestone|delivery [-m MSG]` and `node unmark`. A node committed on purpose is a milestone
+    (`node commit --no-mark`: it is not; `--mark delivery` also marks what was delivered). `node commit` results
+    gain `solution`, `requirement`, `label` (`s1·3`: the third node of `s1`), `milestone` and `marks`.
+  - `node status [--solution NAME]`: the state of a requirement in one document of bounded size: its statement,
+    each solution with status, newest node, milestones, metrics per target and runs in progress.
+  - `node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]` checks a node, a solution or the whole tree:
+    every Project and artifact against its hash, every parent, every solution record and every mark. It reports
+    what it finds and exits 1 when something is wrong.
+  - A tree written by an earlier kit reads without conversion: its branches are its solutions and its nodes are
+    milestones. `gc` keeps solution records, marks, the node a solution starts from and every marked node.
+  - Many worker processes writing one requirement at once, on different solutions and on the same one, are covered
+    by tests.
+- Every finished run is a node. A run that ends with a current result, in a process that has a requirement, is
+  committed to its solution by the Kit itself, after the solution's newest node, with its evidence archived and
+  without a milestone mark; a run of content the newest node already records adds nothing. The run names its node
+  in one line, `{"node": {"node_id", "label", "solution", "requirement", "created"}}`: on stdout of `live run`, on
+  stderr of the `os-optics` command that feeds its runs to the Live page. Failed, cancelled and stale runs are not
+  committed, and a commit that fails leaves a warning without failing the run. A study (sweep, sensitivity,
+  tolerance, zoom, optimize) is one node for its result, never one per sample. A live attempt records the
+  solution it belongs to. A commit made on purpose of a state a run already recorded takes that node over instead
+  of recording the state twice.
+- `os-optics-kit node reproduce REF [--keep DIR]` runs a node's design again in a private folder and compares the
+  target metrics with the recorded ones. It answers `REPRODUCED`, `DIFFERENT` (with the items that differ) or
+  `NOT_COMPARABLE` (no metrics, or another Engine build).
+- The design-tree panel shows the summary first: the requirement at the root with its name, statement and state;
+  under it its solutions with status, counts, last activity and newest metrics; under a solution its milestones.
+  The other nodes fold into one line, "N nodes", that opens in place. The chosen path is highlighted, abandoned
+  solutions are dimmed and folded, a solution started from another solution's node hangs under it, and runs in
+  progress show on their solution. A node is labelled with its solution and position (`b2·3`) and its message; the
+  node id is in the detail view.
+- The Live page follows solutions: its tabs, seats and activity lanes are per solution, and runs that name no
+  solution keep the grouping by design case. The scope control offers "Current requirement" and "Whole
+  workspace"; "This conversation only" is a filter on the list. The whole-workspace view shows one card per
+  requirement, with its solutions and their state, instead of every tab of every requirement. Runs, nodes and
+  solutions name the conversation that made them.
+- A guide to how work is organised, in English and Chinese: `docs/en/requirements-and-solutions.md` (requirement,
+  solution, node, milestone; what the tree panel shows; what happens to existing workspaces; working outside the
+  app; parallel work). `docs/en/design-tree.md` documents the new commands, and the skill's design-tree workflow
+  says what to do in which order, with the next step for every refusal (`workflows/design-tree.md` 0.2.0 with its
+  pages, `tools/node.md` 0.3.0 with its pages, `tools/requirement.md`).
 - `python -m os_optics_kit.live.auto ARGS`: the Engine's command line for a product's `os-optics` command, with a
   live feed for its ordinary runs. While `OS_OPTICS_KIT_LIVE_AUTO` is set, `project run PROJECT --out-dir DIR` goes
   through the same capture as `os-optics-kit live run`: the run is an attempt from its first second and its progress
@@ -89,19 +156,20 @@ that are not in a release yet come first, under "Unreleased".
   them on a click. The Activity panel draws up to eight lanes, as many as it holds legibly, and notes the rest; a
   burst of records leaves a short afterglow, so a run of one second can be seen. The ticks along a lane's base and
   the rate at its name stay the counted records. Up to four seats, nothing changes.
-- The Live page lists the scope's own cases, and the viewer may choose the scope. In a design's or a conversation's
-  scope the cases of the workspace's other designs kept their tabs, seats, lanes and command rows, tagged "From
-  another design": a workspace with four designs showed fourteen of them to a conversation that owned one. They are
-  now put away (a case the host or the viewer holds as a reference stays listed while it is held), and a control in
-  the page's top bar, shown once a host named a conversation or a design, chooses what the page lists by the
-  Viewer's existing scopes: "Current design" (the default with a design), "This conversation" or "Whole workspace"
-  (every design, read-only, as the host's "Browse all designs"); its title counts the cases put away. The viewer's
-  choice lasts until the host names another conversation, design or scope than it did before. `window.__live`
-  gains `chooseScope(mode)` and `listing()`; `scope()` and the selection echoed to the host are unchanged.
-- The design tree says why it is empty. A design whose assistant ran and analysed but committed no node showed
-  "No nodes yet" and nothing else, which read as a broken panel. The empty tree now says that a node is a committed
-  milestone (a baseline, an accepted change, the delivered design) and that runs show under the tabs without one,
-  and offers "Show the whole workspace", which opens the tree on every design of the workspace.
+- The Live page lists the scope's own cases, and the viewer may choose the scope. In a requirement's or a
+  conversation's scope the cases of the workspace's other requirements kept their tabs, seats, lanes and command
+  rows, tagged as another one's: a workspace with four requirements showed fourteen of them to a conversation that
+  owned one. They are now put away (a case the host or the viewer holds as a reference stays listed while it is
+  held), and a control in the page's top bar, shown once a host named a conversation or a requirement, chooses what
+  the page lists: "Current requirement" (the default with a requirement) or "Whole workspace" (every requirement,
+  read-only, as the host's browse-all view), with "This conversation only" as a filter on the list; its title
+  counts the cases put away. The viewer's choice lasts until the host names another conversation, requirement or
+  scope than it did before. `window.__live` gains `chooseScope(mode)` and `listing()`; `scope()` and the selection
+  echoed to the host are unchanged.
+- The design tree says why it is empty. A requirement whose assistant ran and analysed but committed no node showed
+  "No nodes yet" and nothing else, which read as a broken panel. The empty tree now says what makes a node and that
+  runs show under the tabs without one, and offers "Show the whole workspace", which opens the tree on every
+  requirement of the workspace.
 - The team record shows who did what. Every `team` journal event records its writer as `actor` when the agent host
   attests it in the command's environment (`DSH_SESSION_ID`, optional `DSH_OSO_ROOT_SESSION_ID`,
   `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME`, `DSH_OSO_CONTEXT`; OS Optics Agent sets

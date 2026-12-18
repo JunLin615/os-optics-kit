@@ -2,10 +2,12 @@
 
 [os-optics-kit](../../README.zh-CN.md) · [English](../en/design-tree.md) · 简体中文
 
-`os-optics-kit node` 把设计里程碑记录在工作区内的一棵树中，位于 `.os-optics/` 下。一个节点（node）保存一个
-Project、它的父节点、相对第一个父节点改了什么、该 Project 一次运行的指标及其来源（provenance）、评估所用的引擎和
-目录，以及归档的文件（例如运行证据）。分支为各条工作线命名（`main`、`cand-a` ……）。每条命令都是一个只读写文件的
-进程：编码 Agent、脚本或人都可以记录基线、分出候选、比较它们，之后再从新的进程检出其中一个，无需运行查看器或服务。
+`os-optics-kit node` 把设计记录在工作区内的设计树里。每个需求（要设计的东西）有一棵自己的树，位于
+`.os-optics/designs/<id>/`。一个节点（node）保存一个 Project、它的父节点、相对第一个父节点改了什么、该 Project
+一次运行的指标及其来源（provenance）、评估所用的引擎和目录，以及归档的文件（例如运行证据）。方案是一条有名字的
+节点线（`s1`、`asphere` ……），代表满足需求的一种做法。里程碑是标记为值得人看的节点。这些词的含义见
+[工作是怎样组织的](requirements-and-solutions.md)；本页是这条命令的参考。每条命令都是一个只读写文件的进程：编码
+Agent、脚本或人都可以记录基线、开始新的方案、比较它们，之后再从新的进程检出其中一个，无需运行查看器或服务。
 
 ## 安装与入口
 
@@ -13,20 +15,47 @@ Project、它的父节点、相对第一个父节点改了什么、该 Project �
 Project 并计算其哈希；`node --help` 以及每个子命令的 `--help` 不会导入引擎。
 
 ```text
-os-optics-kit node commit P.json [--branch BRANCH] [--parent REF|HEAD|none]... [-m MSG]
-    [--metrics M.json | --run RUN_DIR] [--artifact ROLE=FILE]... [--expect-head ID] [--workspace DIR]
-os-optics-kit node log [REF] [--all] [--graph] [--workspace DIR]
-os-optics-kit node show REF [--project] [--workspace DIR]
-os-optics-kit node diff A B [--metrics-only] [--workspace DIR]
-os-optics-kit node checkout REF --out P.json [--overwrite] [--workspace DIR]
-os-optics-kit node ref BRANCH NODE [--expect OLD] [--workspace DIR]
-os-optics-kit node gc [--dry-run] [--grace 1h] [--workspace DIR]
+os-optics-kit node commit P.json [--branch SOLUTION] [--parent REF|HEAD|none]... [-m MSG]
+    [--metrics M.json | --run RUN_DIR] [--artifact ROLE=FILE]... [--expect-head ID] [--no-mark] [--mark delivery]
+os-optics-kit node status [--solution NAME]
+os-optics-kit node solution start NAME [--from REF|requirement] [--title T]
+os-optics-kit node solution list [--workspace DIR]
+os-optics-kit node solution status NAME active|abandoned|chosen [--reason TEXT]
+os-optics-kit node solution title NAME TITLE [--workspace DIR]
+os-optics-kit node mark REF milestone|delivery [-m MSG]
+os-optics-kit node unmark REF milestone|delivery [--workspace DIR]
+os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]
+os-optics-kit node reproduce REF [--keep DIR]
+os-optics-kit node log [REF] [--all] [--graph]
+os-optics-kit node show REF [--project]
+os-optics-kit node diff A B [--metrics-only]
+os-optics-kit node checkout REF --out P.json [--overwrite]
+os-optics-kit node ref BRANCH NODE [--expect OLD]
+os-optics-kit node gc [--dry-run] [--grace 1h]
+os-optics-kit node layout docked|floating|minimized [--reason TEXT]
 os-optics-kit node schema tree|node|event|artifact [--workspace DIR]
 ```
 
+每条命令都接受 `--workspace DIR` 和 `--requirement ID|none`。`--solution` 是 `commit --branch` 的另一种写法：
+方案和它的分支是同一个东西。
+
+### 命令使用哪棵树
+
 工作区是包含 `.os-optics/` 的目录。`--workspace DIR` 指定它；不指定时，取当前目录及其各级父目录中最近的一个含有
-`.os-optics/VERSION` 的目录，都没有则取当前目录。只有 `commit` 会创建缺失的树；除 `schema` 外，其他命令都以
-`TREE_NOT_FOUND` 拒绝。
+`.os-optics/current.json`、`.os-optics/VERSION` 或 `.os-optics/designs/` 的目录，都没有则取当前目录。在这个
+工作区里，命令按下面的顺序决定用哪棵树：
+
+1. 宿主为进程绑定的需求（OS Optics 应用为每个对话绑定一个需求），工作区也取宿主给出的那个；
+2. `--requirement ID` 指定的需求；`--requirement none` 指整个工作区共用的那棵树 `.os-optics/`，它是引入需求之前
+   的套件写下的；
+3. 工作区的当前需求，记在 `.os-optics/current.json`
+   （见[在应用之外使用](requirements-and-solutions.md#在应用之外使用)）；
+4. 整个工作区共用的那棵树，只要它里面至少有一个节点：早先套件留下的工作区照原样可用，不移动任何文件。
+
+以上都没有时，`commit` 和 `solution start` 会新建一个需求（用 Project 或工作区文件夹的名字命名，说明为空），把它
+设为当前需求，并在结果的 `requirement_created` 中说明；除 `schema` 和 `layout` 外，其他命令都以 `TREE_NOT_FOUND`
+拒绝。工作区里有需求但没有当前需求时，同样以 `TREE_NOT_FOUND` 拒绝，并列出这些需求：用 `os-optics-kit
+requirement use ID` 选一个。在宿主内，`--requirement` 指向绑定需求之外的需求时以 `REQUIREMENT_HOST_OWNED` 拒绝。
 
 每条命令在 stdout 打印一个紧凑 JSON 文档（`"status": "COMPLETED"`）并以 0 退出；拒绝时在 stderr 打印
 `{"error": {"code", "message", ...}}` 并以 4 退出。`node show --project` 打印 Project 本身，`node schema X` 打印
@@ -34,19 +63,31 @@ JSON Schema。
 
 ## 目录布局
 
+需求的树根是 `.os-optics/designs/<id>/`；早先套件写下的、整个工作区共用的那棵树，树根就是 `.os-optics/` 本身。
+两者布局相同：
+
 ```text
-.os-optics/
+<树根>/
+  design.json                     需求的登记信息：名称、说明、以前的说明（只有需求的树才有）
   VERSION                         {"schema":"os-optics-kit.tree","schema_version":1}
-  lock                            工作区字节锁文件（内容无关紧要）
+  lock                            字节锁文件（内容无关紧要）
   objects/ab/<project_hash>.json  规范化的 Project 字节；ab = 前两位十六进制数字
   nodes/<node_id>.json            不可变的节点文档
-  refs/heads/<branch>             节点 ID 加换行
-  refs/HEAD                       "ref: refs/heads/<branch>"（符号引用）或一个节点 ID（分离状态）
+  refs/heads/<solution>           节点 ID 加换行：该方案最新的节点
+  refs/HEAD                       "ref: refs/heads/<solution>"（符号引用）或一个节点 ID（分离状态）
+  solutions/<name>.json           每个方案一份不可变的记录：标题、从哪里开始、由谁开始
+  marks.jsonl                     追加写入的标记：方案的状态和标题，节点的里程碑和交付标记
+  provenance.jsonl                每个节点由谁提交，每次提交一行
   artifacts/cd/<sha256>.<ext>     归档的字节（运行证据、资源文件、你自己的文件）
   events.jsonl                    当前事件段
   events/<first_seq>.jsonl        轮转出去的事件段（20 位的首个序号）
   tmp/                            同一卷上的暂存区；tmp/intent.json 是未完成的引用更新
+
+.os-optics/current.json           工作区的当前需求和方案，供在宿主之外使用
 ```
+
+文件夹和文件名里仍然用 “design” 这个词（`designs/`、`design.json`、形如 `d-...` 的标识），因此已有的工作区不需要
+转换。新建的树在第一个方案有了第一个节点之前没有 `refs/HEAD`；此后 `HEAD` 指向的总是一个存在的方案。
 
 对象、节点和附件都不可变，并以内容命名：对象以 Project 的引擎哈希（`osc1`，`ProjectDocumentV2.content_hash()`）
 命名，附件以其字节的 SHA-256 命名，节点以其 `identity` 块的 SHA-256 命名。对象就是运行写成 `RUN/project.json` 的
@@ -59,38 +100,48 @@ JSON Schema。
 `catalog`（`pinned_version`、`active_version`、`active_sha256`）、`artifacts` 和 `resources`。`recorded`（时间、
 主机、进程、套件版本）不在参与哈希的 identity 中，因此同一次提交做两次，只要引擎构建和目录相同，无论在哪台机器上，得到的 `node_id` 都相同。
 
-分支名只用小写字母，这样两个名字在不区分大小写的磁盘上也不会冲突：`[a-z0-9][a-z0-9._-]*`，最多 63 个字符，不含
+方案和它的分支是同一个东西：分支 `refs/heads/<name>` 指向该方案最新的节点。方案名只用小写字母，这样两个名字在
+不区分大小写的磁盘上也不会冲突：`[a-z0-9][a-z0-9._-]*`，最多 63 个字符，不含
 `..`，不以 `.`、`.lock` 或 `.tmp` 结尾，不是 Windows 设备名（`con`、`nul`、`com1` ……），不是 `head`，也不是 64 位
 十六进制数字。其他名字以 `BRANCH_NAME_INVALID` 拒绝。
 
-## 完整示例：一条基线和两个并列候选
+## 完整示例：一条基线和两个方案
 
 记录一条基线，附上其运行的指标和一份说明：
 
 ```bash
 os-optics project run baseline.json --out-dir run-baseline
-os-optics-kit node commit baseline.json --branch main -m "baseline" --run run-baseline --artifact note=notes.md
+os-optics-kit node commit baseline.json -m "baseline" --run run-baseline --artifact note=notes.md
 ```
 
 ```json
-{"status": "COMPLETED", "node_id": "5f0c...", "created": true, "ref_updated": true, "branch": "main",
- "old": null, "parents": [], "project_hash": "8a41...", "changes": 0, "metrics": 3, "artifacts": 4,
- "resources": 0, "seq": 1, "workspace": "..."}
+{"status": "COMPLETED", "node_id": "5f0c...", "created": true, "ref_updated": true, "branch": "s1",
+ "solution": "s1", "label": "s1·1", "milestone": true, "marks": ["milestone"], "old": null, "parents": [],
+ "project_hash": "8a41...", "changes": 0, "metrics": 3, "artifacts": 4, "resources": 0, "seq": 1,
+ "requirement": "d-66dcbdce1ad4",
+ "requirement_created": {"id": "d-66dcbdce1ad4", "name": "baseline", "created": true}, "workspace": "..."}
 ```
 
-第一次提交会创建这棵树。`refs/HEAD` 初始为 `ref: refs/heads/main`。不给 `--parent` 时，提交的父节点是其分支的
-头节点（新分支则取 `HEAD` 解析到的节点）；`--parent none` 产生一个根节点。
+在还没有任何记录的工作区里，第一次提交会新建一个需求和它的第一个方案。方案名取自 `--branch`，没有给出时叫
+`s1`，`refs/HEAD` 指向它。`label` 由节点所在的方案和它在方案里的序号组成（`s1·1` 是 `s1` 的第一个节点）。用这条
+命令提交的节点是里程碑。不给 `--parent` 时，提交的父节点是所在方案最新的节点；`--parent none` 产生一个根节点。
+需求的名称和说明用 `os-optics-kit requirement set --name NAME --statement TEXT` 填写。
 
-在副本中修改一个半径，运行并提交到 `main`；再从该节点分出两个候选：
+在副本中修改一个半径，运行并提交到 `s1`；再从该节点开始两个方案：
 
 ```bash
 os-optics project run radius.json --out-dir run-radius
-os-optics-kit node commit radius.json --branch main -m "L1 S1 radius 51.5 mm" --run run-radius
+os-optics-kit node commit radius.json --branch s1 -m "L1 S1 radius 51.5 mm" --run run-radius
+os-optics-kit node solution start cand-a --from s1 --title "Biconvex L1"
 os-optics project run cand-a.json --out-dir run-a
-os-optics-kit node commit cand-a.json --branch cand-a --parent main -m "biconvex L1" --run run-a
+os-optics-kit node commit cand-a.json --branch cand-a -m "biconvex L1" --run run-a
+os-optics-kit node solution start cand-b --from s1 --title "LCOS blaze"
 os-optics project run cand-b.json --out-dir run-b
-os-optics-kit node commit cand-b.json --branch cand-b --parent main -m "LCOS blaze" --run run-b
+os-optics-kit node commit cand-b.json --branch cand-b -m "LCOS blaze" --run run-b
 ```
+
+`solution start` 登记方案并说明它从哪里开始；它的第一次提交接在那个节点之后。在宿主之外，新开始的方案同时成为
+工作区的当前方案，所以随后不带 `--branch` 的提交会写到它上面。
 
 改一个半径就是改一个字段：第二个节点的 `changes` 恰好只有一个指针，例如
 `/optical_models/0/model/surfaces/0/radius_mm`。用相同的 Project、指标、附件和说明重复一次提交，会返回同一个
@@ -103,7 +154,7 @@ os-optics-kit node commit cand-b.json --branch cand-b --parent main -m "LCOS bla
 os-optics-kit node log --all --graph
 os-optics-kit node show cand-a
 os-optics-kit node diff cand-a cand-b
-os-optics-kit node diff main cand-a --metrics-only
+os-optics-kit node diff s1 cand-a --metrics-only
 ```
 
 `log` 列出从 `REF`（默认 `HEAD`；`--all` 时从每个分支）可达的节点，子节点在父节点之前，每个节点给出 `node_id`、
@@ -114,8 +165,9 @@ os-optics-kit node diff main cand-a --metrics-only
 清单按 SHA-256 列出归档的记录和结果（指标文件则须写明节点的 Project）。`diff A B` 给出 Project 的改动及其取值
 （`project.changes`：`pointer`、`path`、`before`、`after`）、并排的指标，以及增加和移除的附件。
 
-引用（`REF`、`A`、`B`、`NODE`）可以是 `HEAD`、分支名、节点 ID，或至少 6 位十六进制数字的唯一前缀
-（`REF_AMBIGUOUS` 会列出候选），后面可跟 `~N` 表示沿第一父节点回退 N 步（`main~2`）。分支名优先于前缀。
+引用（`REF`、`A`、`B`、`NODE`）可以是 `HEAD`、方案名（指它最新的节点）、节点 ID，或至少 6 位十六进制数字的唯一
+前缀（`REF_AMBIGUOUS` 会列出候选），后面可跟 `~N` 表示沿第一父节点回退 N 步（`s1~2`）。方案名优先于前缀。已经
+开始但还没有节点的方案不能当引用用（`REF_NOT_FOUND`）。
 
 从新的进程检出一个候选，再运行它：
 
@@ -125,15 +177,140 @@ os-optics project run picked/project.json --out-dir run-picked
 ```
 
 `checkout` 校验节点、其对象（SHA-256 和引擎哈希）以及每个归档附件，把 Project 写到 `--out`，把资源文件写在它旁边，
-并移动 `HEAD`：`REF` 是分支名（或 `HEAD`）时指向该分支，否则指向节点 ID（分离状态）。已存在且字节不同的 `--out`
+并移动 `HEAD`：`REF` 是方案名（或 `HEAD`）时指向该方案，否则指向节点 ID（分离状态）。在宿主之外，检出一个方案
+还会把它设为工作区的当前方案。已存在且字节不同的 `--out`
 会被拒绝（`OUTPUT_EXISTS`），除非给出 `--overwrite`；字节相同则没问题。检出从不需要原来的运行目录：证据就在树中。
 其输出给出 `node_id`、`project_hash`、`out`、`resources` 以及它校验过的证据文件数。
 
 `node ref BRANCH NODE` 创建或移动一个分支；`--expect OLD` 使其成为比较并交换（`--expect none`：该分支必须尚不
 存在）。`commit --expect-head ID` 对提交所移动的分支做同样的检查。如果其间有另一个进程移动了该分支，命令以
 `REF_CHANGED`（`expected`、`actual`）拒绝，且不写入任何内容；读取新的头节点后再做决定。不带 `--parent` 的提交
-期望分支仍在它读取时的位置（包括尚不存在），因此两个进程向同一分支提交、或创建同一个新分支时不会相互覆盖：
-其中一个得到 `REF_CHANGED`。
+期望分支仍在它读取时的位置，因此两个进程向同一个方案提交时不会相互覆盖：其中一个得到 `REF_CHANGED`。两个进程
+用同一个名字各自为一个新方案做第一次提交时，两边都会成功：后到的那个改用下一个空闲的名字（`cand-a-2` ……），在
+结果的 `solution` 中给出，原先要的名字写在 `renamed_from` 中（带 `--expect-head` 的提交则会被拒绝）。
+
+## 方案
+
+方案是一条有名字的节点线，自己有一份小记录 `solutions/<name>.json`：标题、从哪个节点开始（没有则从需求开始，它的
+第一个节点是根节点）、由谁在何时开始。这份记录不会被改写。
+
+```bash
+os-optics-kit node solution start asphere --from s1 --title "Custom asphere"
+os-optics-kit node solution list
+os-optics-kit node solution status s1 abandoned --reason "length floor reached"
+os-optics-kit node solution status asphere chosen
+os-optics-kit node solution title asphere "Custom asphere, 2 elements"
+```
+
+- `solution start NAME [--from REF|requirement] [--title T]` 登记方案；它的分支在第一次提交时出现。输出为
+  `{"solution", "requested", "renamed", "from", "title", "requirement", "current"}`。名字已被占用时不会拒绝，而是
+  加上后缀（`asphere-2`、`asphere-3` ……）：`solution` 是实际要用的名字，`renamed` 为 true。两个参与者在同一时刻
+  用同一个名字开始方案，各自得到自己的那一个。
+- 向一个还没有记录的名字提交，会自动登记这个方案，所以没有先执行 `solution start` 也不会被拒绝。这样的提交不给
+  `--parent` 时接在 `HEAD` 指向的节点之后。
+- `solution status NAME active|abandoned|chosen` 记录状态。`abandoned` 必须给 `--reason`，节点全部保留。选定的
+  方案最多一个：选定另一个时，原先选定的那个回到 `active`。
+- `solution title NAME TITLE` 给方案换一个标题。`solution list` 按从旧到新列出全部方案，给出 `status`、`reason`、
+  `from`、`head`、`nodes` 和 `registered`。
+
+早先套件写下的树没有方案记录。它的方案从已有内容读出：每个分支，以及提交事件或来源记录里提到的每个分支，
+`main` 也在内。节点属于它第一次被提交时所在的方案。在有新的提交写入之前，不会回写任何东西。
+
+## 里程碑与标记
+
+标记是追加到树旁边 `marks.jsonl` 里的一行行记录，节点本身不会为了带上标记而被改写。
+
+```bash
+os-optics-kit node mark asphere delivery -m "delivered"
+os-optics-kit node mark 3f9a2c milestone -m "meets the spot target"
+os-optics-kit node unmark 3f9a2c milestone
+```
+
+- `milestone`（里程碑）：值得人看。用 `node commit` 提交的节点就是里程碑，除非给出 `--no-mark`。套件为完成的运行
+  或研究自动记录的节点，在被标记之前不是里程碑。早先套件写下的树里，每个节点都是里程碑。
+- `delivery`（交付）：交出去的那个节点。`node commit --mark delivery` 在提交的同时加上它。
+- `unmark` 撤回标记。原来的那一行仍留在文件里；同一个标记以最新的一行为准。
+
+## 完成的运行自动成为节点
+
+运行结束并得到当前有效的结果时，只要所在进程有需求（宿主绑定的，或工作区的当前需求），套件就会自己把它提交到所在
+的方案：父节点是该方案最新的节点，运行证据一并归档，不加里程碑标记。这种提交的来源记录带有 `"auto": true` 和
+`"kind": "run"`。运行用一行输出说明它的节点：`{"node": {"node_id", "label", "solution", "requirement",
+"created"}}`。`os-optics-kit live run` 把它打印在 stdout 上，位于 `{"live": ...}` 一行之后；把运行送到实时页面的
+产品，其 `os-optics` 命令把它打印在 stderr 上，stdout 保持不变。如果该方案最新的节点已经记录了同样的内容，运行
+返回的就是那个节点（`created` 为 false）。失败、取消和已过期的运行不会被提交。提交失败不会让运行失败，只留下一条
+`{"warning": ...}` 记录。在这类产品之外直接用引擎自己的 `os-optics` 命令启动的运行并不知道设计树：用
+`node commit P.json --run RUN_DIR` 把它记下来。
+
+一项研究（`sweep`、`sensitivity`、`tolerance`、`zoom`、`optimize`）完成时记为一个节点：研究的 Project，加上归档
+的研究结果摘要（角色 `study.result`），来源记录为 `"kind": "study"`。样本从不成为节点，它们的记录就是研究的文件夹。
+
+之后如果有人特意提交同一个状态，这次提交会接管运行留下的那个节点，而不是把同一个状态记两遍：它返回那个节点并带
+`"adopted": true`，提交说明保留在该节点的里程碑标记上。特意提交的节点不会被接管。
+
+## 需求的状态：`node status`
+
+`node status [--solution NAME]` 打印一份文档，无论树有多大，它的大小都有上限。参与者读它就够了，不必逐条翻日志。
+
+```json
+{"status": "COMPLETED",
+ "requirement": {"id": "d-66dcbdce1ad4", "name": "780 nm 2x beam expander", "statement": "...",
+                 "created_at": "...", "updated_at": "..."},
+ "solutions": [
+  {"name": "s1", "title": null, "status": "abandoned", "reason": "length floor reached", "from": null,
+   "head": "5a1e...", "nodes": 1, "registered": true, "milestone_count": 1,
+   "milestones": [{"node_id": "5a1e...", "label": "s1·1", "message": "baseline", "t": "...",
+                   "marks": ["milestone"]}],
+   "last": {"node_id": "5a1e...", "label": "s1·1", "t": "...", "message": "baseline"},
+   "metrics": {"node_id": "5a1e...", "label": "s1·1", "scanned": 1, "items": [
+     {"id": "expanded_waist", "metric": "waist_radius_x_mm", "unit": "mm", "value": 1.996, "value_kind": "EXACT",
+      "status": "PASS", "better": "margin", "margin": 0.0199,
+      "best": {"node_id": "5a1e...", "label": "s1·1", "value": 1.996, "margin": 0.0199}}]},
+   "conversations": [], "running": []},
+  {"name": "asphere", "title": "Custom asphere", "status": "chosen", "reason": null,
+   "from": {"node": "5a1e...", "solution": "s1"}, "head": "ed59...", "nodes": 1, "...": "..."}],
+ "chosen": "asphere", "current": "asphere", "unassigned": {"nodes": 0},
+ "counts": {"nodes": 2, "solutions": 2, "milestones": 2}, "truncated": false, "workspace": "..."}
+```
+
+- 整个工作区共用的那棵树没有需求，`requirement` 为 null。`current` 是不带 `--branch` 的提交会写入的方案。
+- 每个方案给出：从哪里开始（`from`）、最新的节点（`head`、`last`）、节点数 `nodes`、准确的里程碑数
+  `milestone_count`，以及最新的 20 个里程碑 `milestones`（带交付标记的节点也在内）。`running` 列出它还没跑完的
+  运行。最多列出 200 个方案；有内容被省略时 `truncated` 为 true。
+- `metrics.items` 给出每个目标在该方案最新的、带指标的节点上的取值。`best` 指出取值最好的节点，只有在存储的指标
+  写明了哪个方向更好（`better`：`lower`、`higher`）或带有通过裕量（`margin`）时才给出。不会猜测方向。
+- `unassigned` 是不属于任何方案的节点数，例如被拒绝的提交留下的节点。
+
+## 核对与复现
+
+`node verify` 用记录自身来核对记录，不做任何改动：
+
+```bash
+os-optics-kit node verify
+os-optics-kit node verify asphere~1 --no-engine
+os-optics-kit node verify --solution asphere
+```
+
+不带参数时核对整棵树：每个存储的节点（它的 Project、每个附件和资源文件是否与哈希一致，指标是否与归档证据对应，
+每个父节点是否都在）、每个分支和 `HEAD`、每份方案记录（是否有效，它开始的那个节点是否还在），以及每个标记（指向的
+节点是否存在，指向的方案是否存在）。`REF` 只核对一个节点，`--solution NAME` 只核对一个方案。`--no-engine` 不再用
+引擎重新读取每个 Project；`--all-nodes` 列出核对过的每个节点，而不只是有问题的。
+
+```json
+{"status": "COMPLETED", "ok": true, "scope": "tree", "checked": 12, "failed": 0, "nodes": [],
+ "refs": {"ok": true, "problems": []}, "solutions": {"ok": true, "problems": []},
+ "marks": {"ok": true, "problems": []}, "requirement": "d-66dcbdce1ad4", "workspace": "..."}
+```
+
+`verify` 只报告发现的问题，不会拒绝执行：有问题时 `ok` 为 false，退出码为 1。`nodes` 列出没有通过的节点；
+`refs`、`solutions` 和 `marks` 里的问题各带一个 `code`：`TREE_OBJECT_MISSING`、`HEAD_DANGLING`（`HEAD` 指向一个
+还没有节点的方案，下一次提交会把它理顺）、`SOLUTION_RECORD_INVALID`、`SOLUTION_FROM_MISSING`、
+`MARK_NODE_MISSING`、`MARK_SOLUTION_MISSING`。
+
+`node reproduce REF [--keep DIR]` 回答的是另一个问题：这份设计现在算出来还是记录里的数吗？它把节点检出到一个私有
+文件夹，用引擎运行，再把新运行的目标指标与记录的指标比较：引擎标为 `EXACT` 且引擎构建相同的值按完全相等比较，
+其余的按相对容差比较，容差写在结果里。回答是 `REPRODUCED`、`DIFFERENT`（并列出不一致的项）或 `NOT_COMPARABLE`
+（节点没有指标，或者是用另一个引擎构建记录的）。`--keep DIR` 把检出的 Project 和新的运行保留在 `DIR` 里。
 
 ## 指标与来源
 
@@ -230,13 +407,20 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 `gc` 删除任何分支和 `HEAD` 都不可达的节点、对象和附件，以及 `tmp/` 中的遗留文件，前提是它们比宽限期更旧
 （`--grace`，默认 `1h`；也可写 `90s`、`30m`、`2d` 或秒数）。`--dry-run` 列出可删除的内容而不删除。回收与写入方
 并存时是安全的：写入方在取锁之前发布，因此其新文件较新、受宽限期保护；复用已存在的文件会刷新其时间；提交在锁下
-再次检查其节点、对象和附件都在，并重新发布被回收删掉的部分。即使 `--grace 0` 也绝不会让引用指向缺失的文件。
+再次检查其节点、对象和附件都在，并重新发布被回收删掉的部分。即使 `--grace 0` 也绝不会让引用指向缺失的文件。`gc` 从不触碰 `solutions/`、`marks.jsonl` 和
+`provenance.jsonl`，并保留方案记录所指的起始节点和每个带标记的节点。
 
 ## 拒绝代码
 
 | 代码 | 情形 |
 | --- | --- |
-| `TREE_NOT_FOUND` | 工作区中没有 `.os-optics/`（只有 `commit` 会创建） |
+| `TREE_NOT_FOUND` | 工作区里还没有任何记录（`commit` 和 `solution start` 会开始记录），或者工作区有需求但没有当前需求（`requirements` 列出它们：`os-optics-kit requirement use ID`） |
+| `REQUIREMENT_NOT_FOUND` | `--requirement` 指向的需求不在工作区里（`requirements` 列出已有的需求） |
+| `REQUIREMENT_HOST_OWNED` | 在宿主内，`--requirement` 指向绑定需求之外的需求：去掉它，或用宿主的需求工具切换 |
+| `SOLUTION_NOT_FOUND` | `solution status`、`solution title`、`status --solution` 或 `verify --solution` 指向的方案不存在（`solutions` 列出已有的方案） |
+| `SOLUTION_REQUIRED` | 树里有多个方案且没有当前方案时，执行不带 `--branch` 的 `commit` |
+| `SOLUTION_NAME_TAKEN` | 新方案的名字及其全部带后缀的名字都已被占用 |
+| `VARIANT_BASELINE_PROTECTED` | 在宿主内，提交或引用更新要移动的不是进程所绑定的那个方案 |
 | `TREE_VERSION_UNSUPPORTED` | `VERSION` 给出的是另一个模式版本（`found`、`supported`） |
 | `TREE_OBJECT_CORRUPT` | 存储的对象、节点、附件、引用、事件或 `VERSION` 校验失败（`kind`、`path`、`expected`、`actual`） |
 | `TREE_OBJECT_MISSING` | 节点引用的文件已不存在（`kind`、`path`） |
@@ -245,16 +429,17 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 | `REF_CHANGED` | 比较并交换发现了另一个头节点（`branch`、`expected`、`actual`） |
 | `REF_NOT_FOUND`、`REF_AMBIGUOUS` | 引用不指向任何节点，或指向多个节点（`candidates`） |
 | `NODE_NOT_FOUND` | 某个节点 ID（引用或父节点）不在树中，例如其间已被 `gc` 删除 |
-| `HEAD_DETACHED` | `HEAD` 是节点 ID 时执行不带 `--branch` 的 `commit` |
-| `BRANCH_NAME_INVALID` | 分支名违反上述规则 |
+| `HEAD_DETACHED` | `HEAD` 是节点 ID 时执行不带 `--branch` 的 `commit`：请给出 `--branch` |
+| `BRANCH_NAME_INVALID` | 方案名违反上述规则 |
 | `METRICS_STALE` | 运行或指标文件不属于所提交的 Project |
 | `METRICS_INVALID`、`RUN_NOT_READABLE` | 指标文件或运行目录无法读取 |
 | `RESOURCE_MISSING`、`RESOURCE_HASH_MISMATCH`、`RESOURCE_UNSUPPORTED` | 见“相对资源文件” |
 | `ARTIFACT_ROLE_INVALID`、`INPUT_NOT_FOUND` | 角色无效，文件不存在 |
-| `ARGUMENTS_INVALID` | `--run` 与 `--metrics` 同时给出、`checkout --out` 与资源文件同名，或其他无效组合 |
+| `ARGUMENTS_INVALID` | `--run` 与 `--metrics` 同时给出、`abandoned` 没有 `--reason`、`--no-mark` 与 `--mark milestone` 同时给出、`checkout --out` 与资源文件同名，或其他无效组合 |
 | `OUTPUT_EXISTS` | `checkout --out`（或其旁边的资源文件）已存在且字节不同 |
 
-无效的 Project 以引擎自己的代码拒绝（`PROJECT_INVALID` ……）。
+无效的 Project 以引擎自己的代码拒绝（`PROJECT_INVALID` ……）。`os-optics-kit requirement` 另有两个代码：在宿主内
+执行 `new`、`use`、`set` 时的 `REQUIREMENT_HOST_OWNED`，以及 `REQUIREMENT_NOT_FOUND`。
 
 ## Python API
 
@@ -263,18 +448,23 @@ CLI 调用的是同一组函数：
 ```python
 from os_optics_kit import tree
 
-base = tree.commit("baseline.json", branch="main", message="baseline", run="run-baseline", workspace=".")
-cand = tree.commit("cand-a.json", branch="cand-a", parents=[base["node_id"]], run="run-a", workspace=".")
+base = tree.commit("baseline.json", message="baseline", run="run-baseline", workspace=".")
+started = tree.solution_start("cand-a", start=base["node_id"], title="Biconvex L1", workspace=".")
+cand = tree.commit("cand-a.json", branch=started["solution"], run="run-a", workspace=".")
 print(tree.resolve("cand-a~1", workspace=".") == base["node_id"])
-print(tree.diff("main", "cand-a", metrics_only=True, workspace=".")["metrics"]["comparable"])
+print(tree.diff(base["solution"], "cand-a", metrics_only=True, workspace=".")["metrics"]["comparable"])
+print([s["name"] for s in tree.status(workspace=".")["solutions"]])
 tree.checkout("cand-a", "picked/project.json", workspace=".")
 for event in tree.read_events(workspace=".", after_seq=0):
     print(event["seq"], event["type"])
 ```
 
-`tree` 导出 `commit`、`checkout`、`diff`、`log`、`show`、`resolve`、`set_ref`、`gc`、`verify`、`read_events`、
-`schema`、`open_store` 和 `TreeStore`，以及常量 `STORE_DIR`（`.os-optics`）、`SCHEMA_VERSION` 和
-`ROTATE_BYTES`。它们以 `os_optics_kit.workflow_common.WorkflowError` 抛出上述代码（`.code`、`.details`）。
+`tree` 导出 `commit`、`checkout`、`diff`、`log`、`show`、`resolve`、`set_ref`、`gc`、`layout`、`verify`、
+`status`、`mark`、`solution_start`、`solution_list`、`solution_status`、`solution_title`、`read_events`、`schema`、
+`open_tree`、`open_store` 和 `TreeStore`，以及常量 `STORE_DIR`（`.os-optics`）、`SCHEMA_VERSION` 和
+`ROTATE_BYTES`。每个函数都接受 `workspace=` 和 `requirement=`（需求的标识；`None` 指整个工作区共用的那棵树；
+不给则用绑定的或当前的需求）。它们以 `os_optics_kit.workflow_common.WorkflowError` 抛出上述代码（`.code`、
+`.details`）。
 
 ## 模式与共享样例
 

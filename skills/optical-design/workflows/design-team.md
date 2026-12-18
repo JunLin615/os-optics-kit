@@ -1,7 +1,7 @@
 ---
 name: design-team
 description: Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, continued exploration and private learning, on any agent host.
-version: 0.2.0
+version: 0.3.0
 command: os-optics-kit team
 requires: none
 kind: workflow
@@ -11,13 +11,12 @@ kind: workflow
 
 ## When to use
 
-- The design will take many runs, several routes or more than one session, or the goal is hard to reach.
+- A design of many runs, several routes or sessions, or a hard goal.
 - Resuming one: `team status` and `team brief lead` rebuild the picture.
 
 ## When not to use
 
-- A short task (one case, one edit, one study): work directly, record milestones (`workflows/design-tree.md`)
-  using only as much of this page as it needs.
+- A short task (one case, one edit, one study): work directly with `workflows/design-tree.md`.
 - Design mode `user-directed` (`tools/mode.md`), unless the user asks or began it.
 
 ## Inputs
@@ -27,14 +26,15 @@ changes as `ledger add user-change TEXT --source WHERE`. Your criteria, assumpti
 revise (`ledger add criterion ... --supersedes ID`); the user's words are never rewritten.
 
 **Strategy is intelligence.** Decide the routes (`team route open`), why each exists, and when to pause or stop
-investing. While the goal is unmet and the user has not stopped or redirected the task, keep trying new starts
-and structures; vary the effort, never stop. A stopped route is not an infeasible one.
+investing. Each route works on its own solution (`node solution start NAME`). While the goal is unmet and the
+user has not stopped or redirected the task, keep trying new starts and structures; vary the effort, never
+stop. A stopped route is not an infeasible one.
 
 **Delegate by mandate.** For a block of execution, `team task open NAME --mandate TEXT` (goal, limits, authority),
 then `team brief tactical-commander --task NAME` and start a fresh helper with only the returned `prompt`. The
 commander chooses its own methods and helpers; do not script its steps. It leaves `team task handoff` notes.
 
-**Keep your own eyes.** Read raw results (`node log`, `node show`, runs); `team status` lists changes.
+**Keep your own eyes.** Read `node status` and raw results (`node show`, runs); `team status` lists changes.
 
 **Ask for independent judgement** at moments you judge useful (a plateau, a new route, before delivery):
 `team review start optical` (`workflows/optical-review.md`) or `team review start mission`
@@ -72,4 +72,4 @@ os-optics-kit team review start optical --focus "is galilean worth more effort?"
 
 ## Version
 
-0.2.0: decide again; independent review. 0.1.0: first version.
+0.3.0: solutions. 0.2.0: decide again; independent review. 0.1.0: first version.

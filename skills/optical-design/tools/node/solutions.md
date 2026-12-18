@@ -1,8 +1,7 @@
-# node: solutions, marks, status, verify
+# node: solutions, milestones, status
 
-A requirement owns one tree. A solution is a named line of nodes in it (a solution and its branch are one thing);
-it starts from the requirement or from any node. A milestone is a mark on a node. Marks and statuses are appended
-beside the tree (`marks.jsonl`); no node or record is rewritten.
+A requirement owns one tree. A solution is a named line of nodes in it, starting from the requirement or from
+any node. A milestone is a mark on a node. Statuses and marks are added beside the tree; no node is rewritten.
 
 ## Solutions
 
@@ -14,38 +13,39 @@ os-optics-kit node solution status asphere chosen
 os-optics-kit node solution title asphere "Custom asphere, 2 elements"
 ```
 
-- `start NAME [--from REF|requirement] [--title T]`: registers the solution (default: from the requirement, so its
-  first node is a root). Its first `commit --branch NAME` continues `--from`. A taken name gets a suffix: read
-  `solution` in the result (`{"solution", "requested", "renamed", "from"}`) and use that name. Outside a host it
-  becomes the current solution.
-- A `commit --branch NAME` to a name without a record registers it; without `--parent` it forks from `HEAD`'s node.
-- `status NAME active|abandoned|chosen [--reason TEXT]`: `abandoned` needs the reason and keeps every node; one
-  solution is `chosen` (choosing another makes the earlier one `active`).
-- A tree of an earlier kit has no records: its branches read as solutions, and each node as a milestone.
+- `start NAME [--from REF|requirement] [--title T]` answers
+  `{"solution":"asphere","requested":"asphere","renamed":false,"from":{"node":"..."}}`. A taken name gets a
+  suffix (`asphere-2`, `renamed` true): use the name in `solution`. Default `--from`: the requirement, so the
+  solution starts with no parent. Outside a host it becomes the current solution.
+- The solution has no node until its first `commit --branch NAME`, which continues from `--from`. Until then
+  its name is not a REF.
+- A `commit --branch NAME` to a name never started also starts that solution, from the current node.
+- `status NAME active|abandoned|chosen [--reason TEXT]`: `abandoned` needs the reason and keeps every node. Only
+  one solution is `chosen`: choosing another makes the earlier one `active` again.
+- A tree an earlier kit wrote: its branches read as solutions, every node as a milestone.
 
-## Marks
+## Milestones and the delivery
 
 ```sh
 os-optics-kit node mark asphere delivery -m "delivered"
+os-optics-kit node mark 3f9a2c milestone -m "meets the spot target"
 os-optics-kit node unmark 3f9a2c milestone
 ```
 
-- `milestone`: worth a person's attention (a baseline, an accepted change); `delivery`: what was delivered.
-- A node somebody committed is a milestone (`commit --no-mark`: not). A node the Kit committed for a finished run
-  is not, until marked. People see the milestones; the other nodes fold away.
+- `milestone`: worth a person's attention (a baseline, an accepted change). `delivery`: what was handed over.
+- A node from `node commit` is a milestone (`--no-mark`: it is not). A node a finished run recorded by itself
+  (`tools/node/runs.md`) is not one until you mark it. People see the milestones first; the other nodes fold away.
+- Answer: `{"node_id","label","mark","on","marks":["milestone","delivery"]}`.
 
 ## Status
 
-`node status [--solution NAME]`: one bounded JSON document, however large the tree: `requirement` (`id`, `name`,
-`statement`), `solutions[]` (`name`, `title`, `status`, `reason`, `from`, `head`, `nodes`, `milestone_count`,
-`milestones[]` newest 20 with `label` and `message`, `last`, `metrics`, `conversations`, `running`), `chosen`,
-`counts`, `unassigned`. `metrics.items[]`: each target at the newest node with metrics; `best` only where the
-stored metric states a bound (`better`: `lower`, `higher` or `margin`). Read this instead of walking `node log`.
+`node status [--solution NAME]`: one document of bounded size, however large the tree.
 
-## Verify
-
-`node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]`: a node, a solution or the whole tree: every
-Project and artifact against its hash, the metrics against their evidence, every parent, branch and `HEAD`, every
-solution record and mark. `ok` false and exit 1 when something is wrong; `nodes[]` lists the nodes with a problem,
-`refs`, `solutions` and `marks` their `problems[]` (`HEAD_DANGLING`, `SOLUTION_FROM_MISSING`,
-`MARK_NODE_MISSING`, ...).
+- `requirement`: `id`, `name`, `statement`. `current`: the solution your commits go to. `chosen`.
+- `solutions[]`: `name`, `title`, `status`, `reason`, `from` (`node`, `solution`), `head`, `nodes`,
+  `milestone_count`, `milestones[]` (the newest 20: `node_id`, `label`, `message`, `marks`), `last` (the newest
+  node), `metrics`, `running` (runs not finished yet).
+- `metrics.items[]`: each target at the solution's newest node with metrics: `id`, `value`, `unit`, `status`.
+  `best` (a node and its value) appears only where the target has a bound (`better`: `lower`, `higher` or
+  `margin`).
+- `counts`, `unassigned` (nodes of no solution), `truncated`.
