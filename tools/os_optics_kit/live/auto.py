@@ -17,8 +17,10 @@ The Kit's own ordinary runs take the same feed under the same request: ``edit --
 commands start as ``os-optics project run`` processes (``engine_module``: ``cases``, the run after ``optimize``).
 
 The feed never costs a run. Only a command line this module reads with certainty is wrapped: one Project, one
-``--out-dir``, and options of ``project run`` it knows (``VALUE_OPTIONS``, ``FLAGS``). ``--progress``, ``-o``,
-``-h``, an abbreviated or newer option, or a second positional leave the command to the Engine as given. So does a
+``--out-dir``, and options of ``project run`` it knows (``VALUE_OPTIONS``, ``FLAGS``). A caller that reads the
+progress itself (``--progress text`` or ``json``), ``-o``, ``-h``, an abbreviated or newer option, or a second
+positional leave the command to the Engine as given; ``--progress none`` and ``auto`` print no progress to a caller
+that is not a terminal, so such a run is fed all the same. So does a
 refusal of the feed before anything started (``LiveRunError``: a run directory another live run is writing, an edit
 record whose base is gone, a malformed design binding, ...) and a Kit that cannot find its Engine.
 """
@@ -39,6 +41,8 @@ VALUE_OPTIONS = ("--out-dir", "--pattern-dir", "--status-contract", "--pupil-ray
                  "--max-artifact-mib", "--catalog", "--model-kind", "--configuration")
 #: Its options without a value.
 FLAGS = ("--no-preflight",)
+#: ``--progress`` values with which the caller reads no progress records: the feed takes them instead.
+SILENT_PROGRESS = ("none", "auto")
 
 
 class _Discard:
@@ -71,9 +75,9 @@ def plan(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tuple
         token = tokens[index]
         index += 1
         name, equals, value = token.partition("=")
-        if token.startswith("--") and equals and name in VALUE_OPTIONS:
+        if token.startswith("--") and equals and name in (*VALUE_OPTIONS, "--progress"):
             pass  # --option=value
-        elif token in VALUE_OPTIONS:
+        elif token in (*VALUE_OPTIONS, "--progress"):
             if index >= len(tokens):
                 return None
             name, value = token, tokens[index]
@@ -86,7 +90,10 @@ def plan(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tuple
         else:
             project = token
             continue
-        if name != "--out-dir":
+        if name == "--progress":
+            if value not in SILENT_PROGRESS:
+                return None  # the caller reads the progress itself
+        elif name != "--out-dir":
             engine_args += [name, value]
         elif out_dir is not None:
             return None

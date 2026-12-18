@@ -44,6 +44,10 @@ def _isolated(monkeypatch, tmp_path):
      ("p.json", "r", ["--ray-data", "summary", "--no-preflight", "--configuration", "c1"])),
     (["project", "run", "--status-contract", "requirements", "a b/p.json", "--out-dir", "a b/run 1"],
      ("a b/p.json", "a b/run 1", ["--status-contract", "requirements"])),
+    # a caller that asked for no progress output is fed all the same: it reads none either way
+    (["project", "run", "p.json", "--out-dir", "r", "--progress", "none"], ("p.json", "r", [])),
+    (["project", "run", "p.json", "--progress=auto", "--out-dir", "r", "--no-preflight"],
+     ("p.json", "r", ["--no-preflight"])),
 ])
 def test_a_plain_run_with_a_run_directory_is_wrapped(argv, expected):
     assert auto.plan(argv, ON) == expected
@@ -52,6 +56,8 @@ def test_a_plain_run_with_a_run_directory_is_wrapped(argv, expected):
 @pytest.mark.parametrize("argv", [
     ["project", "run", "p.json"],                                        # no run directory: nothing to show
     ["project", "run", "p.json", "--out-dir", "r", "--progress", "json"],  # the caller reads the progress itself
+    ["project", "run", "p.json", "--out-dir", "r", "--progress=text"],
+    ["project", "run", "p.json", "--out-dir", "r", "--progress"],
     ["project", "run", "p.json", "--out-dir", "r", "-o", "summary.json"],
     ["project", "run", "p.json", "--out-dir", "r", "--help"],
     ["project", "run", "p.json", "--out", "r"],                          # an abbreviation: the Engine's to read
