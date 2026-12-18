@@ -407,6 +407,7 @@ def test_design_scope_standalone_reload_two_workspaces_and_same_spec_designs(tmp
 def test_scoped_tree_routes_answer_only_their_scope(tmp_path):
     """The routes behind the page: /api/tree/scope groups, a node request outside its scope refused, a design's node
     served from its own tree (``<node>@<design>``), and nothing written anywhere."""
+    pytest.importorskip("os_optics")  # the Viewer builds its first snapshot with the Engine
     import urllib.error
     import urllib.request
 
