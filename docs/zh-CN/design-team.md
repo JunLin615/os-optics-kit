@@ -2,7 +2,8 @@
 
 `os-optics-kit team` 让任何智能体都能像一个小型工程团队那样完成长期的光学设计：常驻的主导者（lead）掌握用户目标和战略，临时参谋（staff）给出独立判断，战术指挥官（tactical commander）执行授权任务，秘书（secretary）整理记录。Kit 提供共享记录、角色卡和启动简报；子智能体由宿主提供。只要智能体能运行命令行即可单独使用；OS Optics Agent 另外提供了对应的子智能体预设。
 
-简单任务不需要这些：直接设计，并在[设计树](design-tree.md)中记录里程碑即可。
+简单任务不需要这些：直接设计，并在[设计树](design-tree.md)中标记里程碑即可。团队记录所指向的需求、方案和节点，见
+[工作是怎样组织的](requirements-and-solutions.md)。
 
 ## 设计模式
 
@@ -32,13 +33,13 @@ os-optics-kit mode clear                # 恢复默认
 
 ## 记录
 
-所有内容以只追加日志的形式保存在设计树旁的 `.os-optics/team/` 中：
+所有内容以只追加日志的形式保存在 `.os-optics/team/` 中，就在团队所做需求的设计树旁边：
 
 | 部分 | 保存什么 |
 | --- | --- |
 | 原始需求 | 用户的原话（`team init --brief FILE`），永不改写 |
 | 台账 | 用户变更与外部约束（附来源）、团队的假设、评价标准和策略（可修订，保留每个版本）、事实（附证据）、观点（解释）和方法（附适用条件、证据强度和反例）。带指标的条目注明它是最终目标、代理指标还是诊断指标。 |
-| 路线 | 每条技术路线、设计意图和状态（active、paused、stopped）。停止一条路线只记录"停止投入"的决定，并不证明它不可行。 |
+| 路线 | 每条技术路线、设计意图和状态（active、paused、stopped）。每条路线在设计树里用自己的方案（默认是同名的方案），所以两条路线不会写到同一条节点线上。停止一条路线只记录"停止投入"的决定，并不证明它不可行。 |
 | 任务 | 委派的工作：授权、修订、实例之间的交接说明和结果。任务的生命周期独立于执行它的实例。 |
 | 评审 | 两阶段独立评审：`reviews/R1/brief-initial.md`、`initial.md`、`brief-history.md`、`final.md`。 |
 | Skills | 任务级私有 skill；项目级和用户级见下文。 |
@@ -67,10 +68,12 @@ os-optics-kit mode clear                # 恢复默认
 os-optics-kit team init --brief request.md
 os-optics-kit team ledger add criterion "633 nm 均方根波前误差" --layer final
 os-optics-kit team route open galilean --intent "负透镜在前，长度最短"
+os-optics-kit node solution start galilean --title "Galilean"   # 这条路线在设计树里的方案
 os-optics-kit team task open gal-opt --mandate "把 galilean 路线优化到波前目标；停滞时停止"
 os-optics-kit team brief tactical-commander --task gal-opt      # 把返回的 prompt 交给新的子智能体
 os-optics-kit team review start optical --focus "galilean 还值得继续投入吗？"
 os-optics-kit team status                                       # 只给观察，不设阈值
+os-optics-kit node status                                       # 方案、里程碑、指标
 ```
 
 ## 不同宿主

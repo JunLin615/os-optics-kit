@@ -21,7 +21,7 @@ Agent 技能 `optical-design`，任何编程 Agent 都可以加载：它的入�
 | [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | GitHub、PyPI | 已发表的镜头处方，作为镜头设计的初始结构（`python -m pip install os-optics-lens`）；见技能中的 `workflows/lens-starting-point.md` |
 | [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub, PyPI | 可选：LCOS 相位调制器的液晶盒物理（`python -m pip install os-optics-lc`），为 `os-optics-kit modulator` 计算响应表。一般的 SLM 任务不需要它，DMD 永远不用它。[选用哪个包](docs/zh-CN/modulator.md#选用哪个包) |
 
-**[Agent 指南（英文）](AGENT_GUIDE.md) · [本地查看器](docs/zh-CN/viewer.md) · [设计研究](docs/zh-CN/workflows.md) · [变焦研究](docs/zh-CN/zoom.md) · [CAD 导入与导出](docs/zh-CN/cad.md) · [DFX 筛查](docs/zh-CN/dfx.md) · [测量数据](docs/zh-CN/measurements.md) · [斜边 SFR](docs/zh-CN/sfr.md) · [演示材料](docs/zh-CN/presentation.md) · [外部工具](docs/zh-CN/interop.md) · [工作流程步骤（英文）](docs/workflow-recipes.md) · [参与贡献（英文）](CONTRIBUTING.md)**
+**[Agent 指南（英文）](AGENT_GUIDE.md) · [本地查看器](docs/zh-CN/viewer.md) · [需求、方案与节点](docs/zh-CN/requirements-and-solutions.md) · [设计研究](docs/zh-CN/workflows.md) · [变焦研究](docs/zh-CN/zoom.md) · [CAD 导入与导出](docs/zh-CN/cad.md) · [DFX 筛查](docs/zh-CN/dfx.md) · [测量数据](docs/zh-CN/measurements.md) · [斜边 SFR](docs/zh-CN/sfr.md) · [演示材料](docs/zh-CN/presentation.md) · [外部工具](docs/zh-CN/interop.md) · [工作流程步骤（英文）](docs/workflow-recipes.md) · [参与贡献（英文）](CONTRIBUTING.md)**
 
 ## 安装
 
@@ -177,7 +177,8 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `tools/edit.md` | `os-optics-kit edit` | 列出 Project 中的对象，按标识修改，由引擎检查并原子写入 |
 | `tools/sweep.md` | `os-optics-kit sweep` | 运行参数网格扫描，保存并统计每个样本 |
 | `tools/compare.md` | `os-optics-kit compare` | 按目标和平面标识比较已保存的运行或扫描样本，并给出时效 |
-| `tools/node.md` | `os-optics-kit node` | 在工作区设计树（`.os-optics/`）中记录设计里程碑：把 Project 连同其运行的指标和证据提交到某个分支，再从任意进程列出、比较和检出节点；附 JSON Schema 和共享样例。[使用指南](docs/zh-CN/design-tree.md) |
+| `tools/node.md` | `os-optics-kit node` | 在需求的设计树中记录设计：把 Project 连同其运行的指标和证据提交为某个方案的节点，开始、放弃和选定方案，标记里程碑和交付物，用一份文档读出需求的状态，核对和复现节点，再从任意进程比较和检出节点；附 JSON Schema 和共享样例。[使用指南](docs/zh-CN/design-tree.md) |
+| `tools/requirement.md` | `os-optics-kit requirement` | 在 OS Optics 应用之外使用时：列出工作目录里的需求，用名称和说明新建一个，选择当前需求并修改它。[工作是怎样组织的](docs/zh-CN/requirements-and-solutions.md) |
 | `tools/team.md` | `os-optics-kit team` | 在任何智能体宿主上以团队方式完成长期设计：原样保存用户需求；台账区分需求、标准、事实和观点；路线、委派任务、由 kit 为新实例写好的简报、两阶段独立评审和私有 skill。[使用指南](docs/zh-CN/design-team.md) |
 | `tools/plot.md` | `os-optics-kit plot` | 绘制扫描曲线、热图、功率分布、条形图和直方图 |
 | `tools/report.md` | `os-optics-kit report` | 生成 Markdown 和 JSON 报告，含计数、诊断信息和产物哈希 |

@@ -155,7 +155,7 @@ outside the run directory:
   `OS_OPTICS_KIT_LIVE_SESSION` environment variable, else the OS Optics workbench's `DSH_OSO_ROOT_SESSION_ID` (the
   conversation a team helper works for), else its `DSH_SESSION_ID`; with none of them, the run names no conversation.
   It is recorded on the attempt and on a new version (`session`), on a new case (`created_session`), and in `live
-  case`, and the workbench uses it to show each conversation its own design (see "In the workbench" below). An id is 1
+  case`, and the workbench uses it to show each conversation its own work (see "In the workbench" below). An id is 1
   to 128 characters of letters, digits, `.`, `_`, `:` and `-`, starting with a letter or digit: `--session` with
   another value is refused (`SESSION_INVALID`, exit status 4); an environment value that is not one is ignored with
   the warning `LIVE_SESSION_IGNORED`. A run whose parent is the case's current version from another conversation
@@ -345,24 +345,32 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   that control or `Esc` returns to the broadcast exactly as it was (the camera, the case or attempt held, AUTO and
   any open tree stay; the page never reloads). `D` toggles the fixed wide camera. `F` toggles full screen.
 
-### In the workbench: one conversation's design
+### In the workbench: the current requirement
 
-Embedded in the OS Optics workbench, the Live page shows the design of the conversation in focus. The workbench names
-that conversation (and the ones it was rewound from) after its proof; the page then takes as this design's only the
-attempts that recorded one of those conversations (`--session`), never a guess from times, paths or names:
+Embedded in the OS Optics workbench, the Live page shows the requirement of the conversation in focus
+([how work is organised](requirements-and-solutions.md) explains requirement, solution, node and milestone). The
+workbench names the conversation and its requirement after its proof. What belongs to a requirement is what its
+runs recorded when they were made, never a guess from times, paths or names.
 
-- **Waiting:** while the conversation has published nothing, the stage is empty under **Waiting for this design's
-  first visualization**. Nothing of another conversation is put on air, the Viewer's own Project is not shown as this
-  design, and the deck's **targets met** reads `—`. The conversation's first run replaces the card as it starts.
-- **Other conversations:** their cases keep their tabs, marked **From another conversation** (or **Not linked to a
-  conversation** for runs that named none), and are not counted. Clicking one shows it under a persistent
-  **Reference result, not this design** banner; **← Back to this design** returns.
-- **Continuing a design:** a conversation that publishes in another conversation's case makes it its own: AUTO and the
-  results show its attempts, and the earlier conversation's versions stay in the version tree marked **earlier
-  conversation** (the earlier conversation, when it returns, still sees its own attempts, and the newer ones marked
-  **later conversation**).
-- **Archived cases** of the conversation get their tab back, so a conversation resumed a day later finds its result.
-- **Returning** to another conversation shows its design as it was. Holds and pins are not carried from one
+- **Scope:** a control in the page's top bar chooses what is listed: **Current requirement** (the default) or
+  **Whole workspace**. **This conversation only** is a filter on the list, not a scope of its own. Cases of the
+  workspace's other requirements are put away, and the control's title counts them.
+- **Whole workspace:** one card per requirement, with its name, the start of its statement and its solutions with
+  their status and counts, instead of every tab of every requirement. Opening a card shows that requirement. This
+  view is read-only.
+- **Solutions:** the tabs, the seats and the activity lanes are per solution. Runs that name no solution, such as
+  those an earlier version recorded, keep the grouping by design case described above.
+- **Waiting:** while the requirement has published nothing, the stage is empty under a card that says so. Nothing
+  of another requirement is put on air, the Viewer's own Project is not shown as this requirement's, and the deck's
+  **targets met** reads `—`. The first run replaces the card as it starts.
+- **Reference results:** a result of another requirement or of another conversation that you open is shown under
+  a persistent banner that says it is a reference and not evidence for the current requirement; a control on the
+  banner leads back.
+- **Conversations as labels:** every run, node and solution names the conversation that made it. A conversation
+  that continues another's work adds to the same solutions; the earlier conversation's versions stay in the version
+  tree, marked as an earlier conversation's.
+- **Archived cases** of the requirement get their tab back, so work resumed a day later finds its result.
+- **Returning** to another conversation shows its requirement as it was. Holds and pins are not carried from one
   conversation to another.
 
 Standalone (`view --live` in a browser), and in a workbench that names no conversation, the page shows every case of
@@ -384,14 +392,21 @@ the nearest from the current directory upward, else the current directory itself
 os-optics-kit view designs/lens.json --live --tree          # the command center with its design tree
 ```
 
-- **In the command center** the TREE button opens the tree: every node reachable from a branch, children under their
-  parents, with branch and HEAD badges, the score and the commit message. Clicking a node (or Enter) selects it; the
-  selection is kept for the tab. The panel under the tree says how the node would be shown and links the linked live
-  attempts; **Inspect ↗** (and the ↗ of every row, and the ◆ beside an attempt that names a node in the version tree)
-  opens `/audit?node=<id>`. The command center's 3D stage does not yet draw the selected tree node; **Inspect ↗**
-  opens the node itself in `/audit?node=<id>`. In a browser tab of its own these links open a new tab; embedded in
-  the OS Optics workbench (which opens no windows) they open the audit page inside the Live page, with **← Back to
-  Live** and `Esc` leading back to the tree as it was ([embedding](viewer-embedding.md#inspect-inside-the-live-page)).
+- **In the command center** the TREE button opens the tree, summary first. The requirement is at the root, with
+  its name, its statement and its state. Under it are its solutions, each with its title or name, its status, its
+  node and milestone counts, when it was last worked on and its newest metrics. Under a solution are its
+  milestones; the other nodes are folded into one line, "N nodes", which opens in place. The chosen solution and
+  the path to it are highlighted, abandoned solutions are dimmed and folded, a solution that started from a node
+  of another solution hangs under that solution, and runs in progress show on their solution. A node is labelled
+  with its solution and its position in it (`b2·3`: the third node of `b2`) and its commit message; the node id is
+  in the detail view. A tree an earlier kit wrote shows its branches as solutions and every node as a milestone.
+  Clicking a node (or Enter) selects it; the selection is kept for the tab. The panel under the tree says how the
+  node would be shown and links the linked live attempts; **Inspect ↗** (and the ↗ of every row, and the ◆ beside
+  an attempt that names a node in the version tree) opens `/audit?node=<id>`. The command center's 3D stage does
+  not yet draw the selected tree node; **Inspect ↗** opens the node itself in `/audit?node=<id>`. In a browser
+  tab of its own these links open a new tab; embedded in the OS Optics workbench (which opens no windows) they
+  open the audit page inside the Live page, with **← Back to Live** and `Esc` leading back to the tree as it was
+  ([embedding](viewer-embedding.md#inspect-inside-the-live-page)).
 - **`/audit?node=<id>`** is the classic page for that node: its scene, rays, ledger and targets, pinned to the node.
 - **Read only.** Selecting a node, old or new, never writes the store and never moves a branch or `HEAD`; a preview
   is built in a private temporary folder. Every endpoint is GET/HEAD only.

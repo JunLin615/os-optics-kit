@@ -275,14 +275,14 @@ names another instance, is ignored. A name that is not an example shows a notice
 **Conversation scope.** The Live page also lists `"scope"` in its `capabilities`. After the proof, a workbench names
 the conversation in focus with `os-optics.select` `session` (a string of at most 300 characters) and optional
 `lineage` (at most 8 such strings: the conversations it was rewound from, newest first), whenever the focus changes and
-after a reconnect. The page then shows that conversation's design only: its own cases are those with an attempt that
+after a reconnect. The page then shows that conversation's work only: its own cases are those with an attempt that
 recorded one of those ids (`live run --session`, by default the workbench's `DSH_OSO_ROOT_SESSION_ID`); while it has
-none, the stage is empty under "Waiting for this design's first visualization"; other conversations' cases keep their
-tabs, marked, and one the user holds is shown under a "Reference result, not this design" banner (see the viewer
-guide, "In the workbench"). The `selection` message names the state as `scope`: `"off"` (no conversation named: every
+none, the stage is empty under a waiting card; a case of another conversation that the user holds is shown under a
+banner that marks it as a reference result (see the viewer guide, "In the workbench", which also describes the
+scope control and the requirement the page shows). The `selection` message names the state as `scope`: `"off"` (no conversation named: every
 case, as without the capability), `"waiting"`, `"own"` or `"reference"`. A `select` without `session` leaves the scope
 as it is, and a `case` or `attempt` in the same message is judged in the named conversation. A workbench that sees no
-`"scope"` capability is talking to an earlier Live page that shows every design of the workspace, and should say so.
+`"scope"` capability is talking to an earlier Live page that shows every case of the workspace, and should say so.
 
 **Layout.** The Live page also lists `"layout"` in its `capabilities`, and its `ready` names the layout in force
 (`layout`). After the proof, a workbench may send `os-optics.layout` with `layout` set to `"workspace"` (the embedded
