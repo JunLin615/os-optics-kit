@@ -1204,7 +1204,10 @@ class LiveViewerTests(unittest.TestCase):
                                                "-m", "baseline", "--run", "r0"],
                                               capture_output=True, text=True, env=env, cwd=work, timeout=300)
                         self.assertEqual(done.returncode, 0, done.stderr)
-                        self.assertTrue((work / ".os-optics" / "VERSION").is_file())
+                        # outside a host the first commit starts a requirement: its tree, and the workspace's pointer
+                        made = json.loads(done.stdout)["requirement"]
+                        self.assertTrue((work / ".os-optics" / "designs" / made / "VERSION").is_file())
+                        self.assertTrue((work / ".os-optics" / "current.json").is_file())
                         continue
                     run = subprocess.run([sys.executable, *KIT, "live", "run", "p.json", "--out-dir", before,
                                           "--case", "zoom"], capture_output=True, text=True, env=env, cwd=work,

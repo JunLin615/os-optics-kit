@@ -15,7 +15,8 @@ the commands it runs in the environment (``DSH_*`` names, the only ones a DSH sh
 Layout of a bound design (the same layout as the workspace-wide stores, one level down; the live channel stays the
 workspace's own ``.os-optics/live``, its records name the design):
 
-    <workspace>/.os-optics/designs/<id>/design.json   the host's registration (``DESIGN_SCHEMA``), read-only here
+    <workspace>/.os-optics/designs/<id>/design.json   the registration (``DESIGN_SCHEMA``): the host's, read-only for
+                                                      a bound process; the Kit's own outside a host (below)
     <workspace>/.os-optics/designs/<id>/VERSION ...    the design's tree (tree/store.py layout)
     <workspace>/.os-optics/designs/<id>/team/          the design's team store (team/store.py layout)
 
@@ -23,7 +24,23 @@ The workspace-wide ``.os-optics/VERSION`` tree and ``.os-optics/team`` of earlie
 command never writes them and never reads them as its own design's.
 
 The values are the host's word, like the team's actor: they keep honest agents apart, they are not a security boundary.
-Pure standard library.
+
+What is registered is a *requirement* (what is to be designed; "design" is its name in storage: ``designs/``,
+``design.json``, ``d-...`` ids, ``DSH_OSO_DESIGN_*``). Its registration (schema ``os-optics.design``, ``v`` 1) holds
+``name`` (short, at most ``NAME_MAX`` characters), ``requirement`` (the full statement, at most ``STATEMENT_MAX``) and
+``revisions`` (``[{"at", "requirement"}]``: the earlier statements, oldest first, ``at`` the time each was replaced;
+the newest ``REVISIONS_MAX`` kept). Writers keep ``title`` equal to the name and ``spec`` to the start of the
+statement, and a reader of a registration written before these fields takes ``title`` and ``spec`` in their place
+(``requirement_view``).
+
+Outside a host (no binding in the environment) the workspace names its own current requirement and solution in
+``<workspace>/.os-optics/current.json`` (``{"schema": "os-optics-kit.current", "v": 1, "requirement": "d-...",
+"solution": NAME | null, "updated_at"}``, replaced atomically under ``current.lock``), and the Kit registers
+requirements itself (``create_requirement``: id ``d-`` and 12 hex characters, ``created_by`` ``{"root": <the attested
+session, else "kit">}``, ``source`` null, no ``workdir``). Inside a host both belong to the host: the functions that
+write refuse with ``REQUIREMENT_HOST_OWNED``.
+
+Standard library and the Kit's own file helpers only.
 """
 
 from __future__ import annotations
@@ -428,10 +445,10 @@ def create_requirement(workspace: str | os.PathLike, *, name: str, statement: st
 
 def update_requirement(workspace: str | os.PathLike, design: str, *, name: str | None = None,
                        statement: str | None = None, environ: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """Change a requirement's name and/or statement (outside a host) and return ``(record, changed)``'s record. A
+    """Change a requirement's name and/or statement (outside a host) and return the registration as it is now. A
     changed statement moves the earlier one to ``revisions`` (``{"at": <time of this change>, "requirement": <the
     earlier text>}``, oldest first, the newest ``REVISIONS_MAX`` kept). Every other member of the registration is
-    kept as it is."""
+    kept as it is; nothing is written when nothing changes."""
     if current(environ) is not None:
         raise host_owned("a requirement's name and statement")
     record = read_design(workspace, design)

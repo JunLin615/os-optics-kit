@@ -74,12 +74,12 @@ def _fixture_tree(folder: Path) -> None:
 
 
 def _commit_tree(folder: Path, project: Path, tmp: Path, message: str) -> str:
-    """One commit of ``project`` made in a scratch workspace and its store moved in as ``folder``'s tree (a design's
-    tree, as the Kit's bound ``node commit`` writes it); returns the node id."""
+    """One commit of ``project`` made in a scratch workspace (its workspace-wide tree, by name) and that store moved
+    in as ``folder``'s tree (a design's tree, as the Kit's bound ``node commit`` writes it); returns the node id."""
     from os_optics_kit import tree as design_tree
 
     scratch = tmp / f"scratch-{folder.name}"
-    done = design_tree.commit(project, workspace=scratch, branch="main", message=message)
+    done = design_tree.commit(project, workspace=scratch, requirement=None, branch="main", message=message)
     for entry in (scratch / ".os-optics").iterdir():
         if entry.name in ("lock", "tmp"):
             continue

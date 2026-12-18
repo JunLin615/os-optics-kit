@@ -114,6 +114,8 @@ CRASH_EXIT = 86
 PUBLISH_ATTEMPTS = 8
 #: Seconds a writer waits for the workspace lock before ``TREE_LOCK_BUSY``.
 TREE_LOCK_WAIT_S = 30.0
+#: The branch the HEAD of a tree of an earlier kit names from its creation (a tree created now has no HEAD until its
+#: first node, and its first solution is the name given, else ``solutions.FIRST_SOLUTION``).
 DEFAULT_BRANCH = "main"
 HEAD_REF = "refs/HEAD"
 INTENT_FILE = "intent.json"
