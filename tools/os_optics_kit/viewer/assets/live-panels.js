@@ -37,6 +37,13 @@
   function seatTextRGB(rgb) { return window.LiveTheme ? window.LiveTheme.seatText(rgb) : rgb; }
   var NICE = [0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
   var TRACE_S = 120;          // the activity lanes' window (s)
+  // The lanes drawn at once. Every design case has a seat, and a workspace soon holds a dozen: one lane each left
+  // every trace two pixels of height. The panel shows the seats that were active last (traceSeats).
+  var TRACE_LANES = 4;
+  // A burst's afterglow: each second keeps this share of the trace's height from the second before, so a run of one
+  // second (a few pixels wide in the window) leaves a slope the eye finds. The ticks along the lane's base and the
+  // rate at its name stay the counted records.
+  var TRACE_HOLD = 0.72;
   var RATE_BIN = 10, RATE_N = 30; // the rate history: 10 s bins over five minutes
   var EV_WIN = 10;            // the rate now: events per second over the last 10 s
   var LOG_MAX = 40;           // command rows kept (the deck shows what fits)
@@ -61,14 +68,15 @@
     if (!a || a.status !== 'finished' || isCurrent(a)) return null;
     var rs = a.resultState;
     return rs === 'replaced' ? 'replaced' : rs === 'not-current' ? 'not current' : rs === 'other-input' ? 'other input'
-      : rs === 'none' ? 'no result' : 'pending';
+      : rs === 'none' ? (a.activity ? 'analysis done' : 'no result') : 'pending';
   }
   // what a result word means, for the titles of the dimmed places that show it
   var RESULT_WHY = {
     'replaced': 'another run is in its run directory now',
     'not current': 'its run failed the integrity or freshness check',
     'other input': 'the run directory holds a run of other Project content',
-    'no result': 'it recorded no result'
+    'no result': 'it recorded no result',
+    'analysis done': 'an analysis of this version: it wrote no run to show'
   };
   function resultWhy(word) { return RESULT_WHY[word] || ''; }
   function shortProject(name) {
@@ -754,7 +762,8 @@
     }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    var seats = this.ctx.seats();
+    var every = this.ctx.seats();
+    var seats = this.traceSeats(every);
     var now = Math.floor(t), frac = t - now;
     var n = TRACE_S, self = this;
     // the workspace layout (live-workspace.css) and the presentation inside the workbench (live-embedded.css) name
@@ -800,7 +809,9 @@
     var series = seats.map(function (seat) {
       var v = new Array(n + 2);
       for (var i = 0; i <= n + 1; i++) { var b = self.bins[now - n + i]; v[i] = b ? (b[seat.key] || 0) : 0; }
-      var sm = v.map(function (x, i) { return (v[i - 1] || 0) * 0.25 + x * 0.5 + (v[i + 1] || 0) * 0.25; });
+      var held = new Array(n + 2), carry = 0;       // the afterglow (TRACE_HOLD)
+      for (var hi = 0; hi <= n + 1; hi++) { carry = Math.max(v[hi], carry * TRACE_HOLD); held[hi] = carry; }
+      var sm = held.map(function (x, i) { return (held[i - 1] || 0) * 0.25 + x * 0.5 + (held[i + 1] || 0) * 0.25; });
       var r = 0; for (var k2 = n - 4; k2 <= n; k2++) r += v[k2] || 0;   // the last five seconds
       return { seat: seat, v: sm, rate: r / (4 + frac) };
     });
@@ -893,6 +904,9 @@
     g.textBaseline = 'bottom';
     g.fillStyle = rgba(th.grid, 0.45);
     for (var m2 = 30; m2 < n; m2 += 30) g.fillText('-' + m2 + 's', Math.round(x0 + cw - m2 * dx) + 3, h - 4);
+    // the seats without a lane (idle longer than the ones drawn)
+    this.traceHidden = every.length - seats.length;
+    if (this.traceHidden > 0) g.fillText(LT('+{n} idle', { n: this.traceHidden }), x0 + 3, h - 4);   // (the window's oldest end)
     // ticks: a command rises through its seat's lane; a result is a diamond at the lane's top (filled: all met)
     var laneOf = Object.create(null);
     seats.forEach(function (seat, li) { laneOf[seat.key] = li; });
@@ -927,6 +941,33 @@
       this.binsPruned = t;
       Object.keys(this.bins).forEach(function (k) { if (+k < now - n - 4) delete self.bins[k]; });
     }
+  };
+
+  // The seats that get a lane: all of them up to TRACE_LANES; beyond that the ones active last (a record, a command
+  // or a result; among seats never active here, the newest cases), in the seats' own order. A seat keeps its lane
+  // until another one is active after it, so lanes change only when something happens.
+  Panels.prototype.traceSeats = function (every) {
+    if (every.length <= TRACE_LANES) return every;
+    var self = this, last = Object.create(null);
+    every.forEach(function (seat) {
+      var hit = self.seatHit[seat.key];
+      last[seat.key] = hit === undefined ? -Infinity : hit;
+    });
+    this.ticks.forEach(function (k) {
+      if (k.seat && last[k.seat.key] !== undefined && k.t > last[k.seat.key]) last[k.seat.key] = k.t;
+    });
+    this.laneAt = this.laneAt || Object.create(null);   // (ticks leave the window: the time of each seat's last one stays)
+    every.forEach(function (seat) {
+      if (last[seat.key] > (self.laneAt[seat.key] === undefined ? -Infinity : self.laneAt[seat.key])) {
+        self.laneAt[seat.key] = last[seat.key];
+      }
+    });
+    var ranked = every.map(function (seat, i) {
+      var at = self.laneAt[seat.key];
+      return { seat: seat, i: i, at: at === undefined ? -Infinity : at };
+    });
+    ranked.sort(function (p, q) { return (q.at - p.at) || (q.i - p.i); });
+    return ranked.slice(0, TRACE_LANES).sort(function (p, q) { return p.i - q.i; }).map(function (p) { return p.seat; });
   };
 
   // ---- 03 rate: events per second now, and per 10 s over five minutes (stacked by seat), with each command marked

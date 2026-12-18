@@ -28,11 +28,12 @@
     'starting': '启动中', 'start': '启动', 'quiet': '静默', 'done': '完成', 'finishing': '收尾中', 'history': '历史',
     'failed': '失败', 'stopped': '已停止', 'cancelled': '已取消', 'lost': '已丢失', 'superseded': '已被取代',
     'finished': '已完成', 'pending': '待验证', 'replaced': '已被替换', 'not current': '非当前', 'other input': '输入不同',
-    'no result': '无结果', 'result {w}': '结果{w}', 'idle': '空闲', 'local': '本地',
+    'no result': '无结果', 'analysis done': '分析完成', 'result {w}': '结果{w}', 'idle': '空闲', '+{n} idle': '另 {n} 条空闲', 'local': '本地',
     'another run is in its run directory now': '其运行目录中现在是另一次运行',
     'its run failed the integrity or freshness check': '其运行未通过完整性或时效性检查',
     'the run directory holds a run of other Project content': '运行目录中的运行来自不同的工程内容',
     'it recorded no result': '它没有记录结果',
+    'an analysis of this version: it wrote no run to show': '对该版本的一次分析：不产生可显示的运行',
     '{n} branches running': '{n} 个分支运行中',
     'agent: {who}': '智能体：{who}', 'agents: {who}': '智能体：{who}',
     // scope: the conversation the workbench shows (live.js "scope")

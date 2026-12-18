@@ -36,7 +36,8 @@ CASE_KEYS = {"case_key", "case_id", "legacy", "archived", "title", "created_at",
              "designs"}
 ATTEMPT_KEYS = {"attempt_key", "attempt", "version_id", "label", "agent", "session", "design", "variant", "project",
                 "run_dir", "started_at",
-                "started_t", "compute_budget", "wavelengths_nm", "changes", "engine_args", "status", "liveness",
+                "started_t", "compute_budget", "wavelengths_nm", "changes", "engine_args", "activity", "status",
+                "liveness",
                 "lost_reason", "superseded", "phase", "completed_phases", "last", "counters", "first_t", "last_t",
                 "beat_t", "end", "finished_t", "snapshot", "result_state", "node_id"}
 

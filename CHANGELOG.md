@@ -19,6 +19,15 @@ that are not in a release yet come first, under "Unreleased".
   Engine's own, unchanged. A later adoption of such a run finds it published (ALREADY).
 - `capture.run_stream(..., notices=STREAM)` sends the wrapper's own lines (`{"live": ...}`, `{"warning": ...}`) to
   another stream than the Engine's stderr.
+- Under the same request, `field-points`, `optimize`, `tolerance`, `sensitivity` and `sweep` show on the Live page
+  while they run (`live.activity`): the command is an attempt of its Project's version that names the command
+  (`activity`), carries the Engine's progress records of the evaluations made in the command's process (at most
+  eight a second) and ends without a run. The page lists it as an analysis ("analysis done"), and the case keeps its
+  verified result and its current version. Evaluations in worker processes (`--workers` above 1) are not reported.
+- The Live page's Activity panel draws the four seats that were active last instead of one lane per design case
+  (a workspace with a dozen cases left each trace two pixels of height) and notes how many are idle; a burst of
+  records leaves a short afterglow, so a run of one second can be seen. The ticks along a lane's base and the rate at
+  its name stay the counted records.
 
 ### Changed
 

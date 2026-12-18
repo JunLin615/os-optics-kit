@@ -330,6 +330,8 @@ class _Attempt:
             "wavelengths_nm": doc.get("wavelengths_nm") or [],
             "changes": doc.get("changes"),
             "engine_args": doc.get("engine_args") or [],
+            # the Kit command an analysis attempt is (live.activity); None for a run
+            "activity": doc.get("activity") if isinstance(doc.get("activity"), str) else None,
             "status": self.status,
             "liveness": self.liveness,
             "lost_reason": self.lost_reason,

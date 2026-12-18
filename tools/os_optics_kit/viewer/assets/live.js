@@ -239,6 +239,7 @@
     if (d.design !== undefined) a.design = typeof d.design === 'string' && d.design ? d.design : null;
     if (d.variant !== undefined) a.variant = typeof d.variant === 'string' && d.variant ? d.variant : null;
     a.changes = d.changes || null;
+    a.activity = typeof d.activity === 'string' && d.activity ? d.activity : null;   // an analysis, not a run
     if (created || d.wavelengths_nm !== undefined) streamColors(a, d.wavelengths_nm);
     if (d.started_at) a.startedAt = d.started_at;
     if (num(d.started_t) !== null) a.startedT = d.started_t;
@@ -1773,7 +1774,8 @@
       else if (a.status === 'finished') {
         var rw = LP.resultWord(a, isCurrent);
         v = !rw ? (a.snapshot.execution_outcome ? LT.word(words(a.snapshot.execution_outcome).toLowerCase()) : LT('done'))
-          : rw === 'pending' ? LT('finishing') : rw === 'no result' || rw === 'other input' ? LT(rw)
+          : rw === 'pending' ? LT('finishing')
+          : rw === 'no result' || rw === 'other input' || rw === 'analysis done' ? LT(rw)
           : LT('result {w}', { w: LT(rw) });
       }
       else if (a.superseded) v = LT('superseded');
@@ -1818,7 +1820,7 @@
       }
       var txt = verb === 'edit' ? editText(a0.changes, beforeModel(a0)) : '';
       a0.editTxt = txt;
-      panels.action(a0, verb, txt || shortName(a0), verb);
+      panels.action(a0, a0.activity || verb, txt || shortName(a0), verb);
       panels.tick(a0, 'dispatch', t);
       // an event of the rate only when seen live (a start the page reads from the state on a resync was not)
       if (!live.resyncing) panels.event(a0, 'dispatch', t);

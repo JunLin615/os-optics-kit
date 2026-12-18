@@ -34,6 +34,26 @@ def _engine_refusal(exc: BaseException) -> dict | None:
                        f"Upgrade with: {upgrade}",
             "requirement": requirement, "installed": installed, "upgrade": upgrade}
 
+#: The analyses that show on the Live page while they run, where a product asks for it (``live.activity``).
+_FED = ("field-points", "optimize", "tolerance", "sensitivity", "sweep")
+
+
+def _live_feed(name: str, rest: list[str]):
+    """The live feed of an analysis command as a context manager (its value: the feed, or None); for every other
+    command, and whenever the feed cannot be made, a context that does nothing."""
+    import contextlib
+
+    if name in _FED:
+        try:
+            from .live import activity, auto
+
+            if auto.enabled():
+                return activity.command_feed(name, rest)
+        except Exception:  # noqa: BLE001 - the feed is never a reason for a command not to run
+            pass
+    return contextlib.nullcontext()
+
+
 # subcommand: (module, one-line summary). Keep in step with skills.json (each tool has a reference page
 # skills/optical-design/tools/<command>.md).
 COMMANDS: dict[str, tuple[str, str]] = {
@@ -127,7 +147,10 @@ def main(argv: list[str] | None = None) -> int:
     # argparse's default prog: a parser without an explicit prog shows "os-optics-kit NAME" in its usage
     sys.argv[:1] = [f"os-optics-kit {name}"]
     try:
-        result = module.main(rest)
+        with _live_feed(name, rest) as feed:
+            result = module.main(rest)
+            if feed is not None:  # the command's own verdict: 0 to 3 are results, anything else a failure
+                feed.close(0 if int(result or 0) in (0, 1, 2, 3) else 1)
     except SystemExit as exc:  # a subcommand's argparse --help / usage exit
         if exc.code is None:
             return 0
