@@ -148,7 +148,10 @@ def test_a_commit_that_fails_never_fails_the_study(tmp_path):
     [warning] = [json.loads(line)["warning"] for line in err.splitlines() if line.startswith('{"warning"')]
     assert (warning["code"], warning["reason"]) == (live_record.NOT_RECORDED, "TREE_LOCK_BUSY")
     assert "the sweep study finished, but it was not recorded" in warning["message"]
-    assert "--artifact study.result=SUMMARY.json" in warning["message"]
+    # the hint names the real files and records no milestone (second review)
+    summary = (ws / "sweep" / "summary.json").resolve().as_posix()
+    assert f"node commit {(ws / 'base.json').resolve().as_posix()} --artifact study.result={summary}" \
+        in warning["message"] and warning["message"].endswith("--no-mark'")
     assert (ws / "sweep" / "summary.json").is_file()
 
 

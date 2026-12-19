@@ -1254,7 +1254,9 @@ class TreeStore:
 
             def recent(path: Path) -> bool | None:
                 try:
-                    return path.stat().st_mtime > cutoff
+                    # no grace: nothing is recent (a file written a moment ago may carry an mtime a little ahead of
+                    # time.time() on Windows, where the two clocks differ)
+                    return path.stat().st_mtime > cutoff and grace_s > 0
                 except FileNotFoundError:
                     return None
 
