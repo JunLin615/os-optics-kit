@@ -368,22 +368,25 @@ class ReadOnlyFileTests(ReadOnlyCase):
 
 @unittest.skipIf(sys.platform == "win32", "a POSIX folder without write permission")
 class ReadOnlyFolderTests(ReadOnlyCase):
-    """The whole store a folder without write permission (POSIX mode 0555, as a read-only bind mount)."""
+    """The whole store without write permission (POSIX folders 0555 and files 0444, as a read-only bind mount)."""
 
     def setUp(self):
         super().setUp()
         if os.geteuid() == 0:
             self.skipTest("root writes a read-only folder")
         store = tf.store_dir(self.ws)
-        folders = [store, *(p for p in store.rglob("*") if p.is_dir())]
+        entries = [store, *store.rglob("*")]
+        folders, files = [p for p in entries if p.is_dir()], [p for p in entries if p.is_file()]
+        for path in files:
+            os.chmod(path, 0o444)
         for folder in reversed(folders):
             os.chmod(folder, 0o555)
-        self.addCleanup(lambda: [os.chmod(f, 0o755) for f in folders])
+        self.addCleanup(lambda: [os.chmod(p, 0o755 if p in folders else 0o644) for p in [*folders, *files]])
 
     def test_reads_answer_and_writes_are_refused(self):
         before = snapshot(self.ws)
         self.assert_reads_answer()
-        for argv in (("node", "mark", self.n1, "milestone"), ("node", "solution", "start", "x"),
+        for argv in (("node", "mark", self.n1, "delivery"), ("node", "solution", "start", "x"),
                      ("requirement", "use", self.b)):
             with self.subTest(" ".join(argv[:3])):
                 self.assert_write_refused(argv)
