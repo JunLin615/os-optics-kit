@@ -108,6 +108,7 @@
 .rt-foot { display: flex; align-items: baseline; gap: 10px; margin: 5px 4px 0 18px; }
 .rt-status { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 3px 8px; min-width: 0; color: var(--rt-dim); font-size: 11px; line-height: 1.3; }
 .rt-more { flex: 0 0 auto; padding: 1px 0; color: var(--rt-link); font-size: 11px; line-height: 1.3; text-decoration: underline; }
+.rt-more[hidden] { display: none; }
 
 /* a solution */
 .rt-sol {

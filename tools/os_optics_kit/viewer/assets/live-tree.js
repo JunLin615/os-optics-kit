@@ -697,11 +697,15 @@
         var st = el('p', 'rt-statement' + (r.all ? ' rt-all' : ''), text);
         st.title = text;
         li.appendChild(st);
-        if (text.length > STATEMENT_SHORT || text.indexOf('\n') >= 0) {
-          more = el('button', 'rt-more', r.all ? LT('Show less') : LT('Show all'));
-          more.type = 'button';
-          more.setAttribute('aria-expanded', r.all ? 'true' : 'false');
-          more.setAttribute('data-toggle', 't|' + (r.store === null ? '' : r.store));
+        // "Show all" whenever the clamp cuts the statement: a long or many-line one at once, any other once it is
+        // measured on screen (fitStatements: a Chinese statement fills three lines in a third of the characters)
+        more = el('button', 'rt-more', r.all ? LT('Show less') : LT('Show all'));
+        more.type = 'button';
+        more.setAttribute('aria-expanded', r.all ? 'true' : 'false');
+        more.setAttribute('data-toggle', 't|' + (r.store === null ? '' : r.store));
+        if (!r.all && text.length <= STATEMENT_SHORT && text.indexOf('\n') < 0) {
+          more.hidden = true;
+          more.setAttribute('data-fit', '1');
         }
       }
       var bits = [];
@@ -854,6 +858,7 @@
       rows.forEach(function (r) { frag.appendChild(draw(r)); });
       list.innerHTML = '';
       list.appendChild(frag);
+      fitStatements();
       emptyEl.hidden = count > 0;
       renderEmpty(narrow && count === 0 && all > 0);
       var stop = (had && list.querySelector('[data-key="' + cssq(had) + '"]')) ||
@@ -863,6 +868,15 @@
     }
     renderDetail();
   }
+  // a statement the clamp cuts offers "Show all", one that fits does not (measured: the panel is on screen)
+  function fitStatements() {
+    if (!list || !T.opened) return;
+    Array.prototype.forEach.call(list.querySelectorAll('.rt-more[data-fit]'), function (m) {
+      var li = m.closest('.rt-root'), st = li && li.querySelector('.rt-statement');
+      m.hidden = !(st && st.scrollHeight > st.clientHeight + 1);
+    });
+  }
+  window.addEventListener('resize', fitStatements);
   function renderDetail() {
     if (!detailEl) return;
     var id = T.selected, G = T.scope ? groupOf(T.store) : groups()[0];
