@@ -123,6 +123,11 @@ engine evaluations, and the engine version and build. `trajectory.csv` is the ta
 
 ## Look at the result
 
+A finished zoom study of a Project that belongs to a requirement is recorded in the design tree as one node, which
+holds `zoom/project.json` with `trajectory.json`: the command's output names it under `node`
+([finished runs become nodes](design-tree.md#finished-runs-become-nodes)). Runs of a Project with configurations
+are not recorded as nodes.
+
 ```bash
 os-optics-kit view zoom/project.json --configuration efl_087p50      # geometry of one configuration
 os-optics project run zoom/project.json --out-dir zoom/run          # every configuration, traced

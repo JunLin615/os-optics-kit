@@ -63,6 +63,13 @@ except `schema` and `layout` refuses with `TREE_NOT_FOUND`. A workspace that has
 answers `TREE_NOT_FOUND` too, with the list of its requirements: choose one with `os-optics-kit requirement use
 ID`. Inside a host, a `--requirement` other than the bound one is refused with `REQUIREMENT_HOST_OWNED`.
 
+A host binds a conversation to one solution as well as to one requirement. In such a process a commit without
+`--branch` writes that solution, and `HEAD`, the default reference of `node log`, `node show` and `node diff`, and
+`--parent HEAD` mean that solution's own line: its newest node, or, before its first node, the node it starts
+from. A solution that starts from the requirement and has no node yet has an empty log. Choosing another
+requirement or solution is done with the host's own tool, not with these commands (see
+[Conversations](requirements-and-solutions.md#conversations)).
+
 Every command prints one compact JSON document on stdout (`"status": "COMPLETED"`) and exits 0; a refusal prints
 `{"error": {"code", "message", ...}}` on stderr and exits 4. `node show --project` prints the Project itself and
 `node schema X` the JSON Schema.
@@ -153,7 +160,9 @@ os-optics-kit node commit cand-b.json --branch cand-b -m "LCOS blaze" --run run-
 
 `solution start` registers the solution and says where it starts; its first commit continues from that node.
 Outside a host the started solution also becomes the workspace's current one, so a following commit without
-`--branch` writes it.
+`--branch` writes it. Inside a host the conversation stays on the solution it is bound to: the answer says so
+and names the host's `requirement` tool (action `solution`), which starts a solution and moves the conversation
+to it.
 
 A radius edit is one field: `changes` of the second node holds exactly one pointer, such as
 `/optical_models/0/model/surfaces/0/radius_mm`. Repeating a commit with the same Project, metrics, artifacts and
@@ -183,7 +192,9 @@ by their SHA-256 (for a metrics file: the archived file states the node's Projec
 A reference (`REF`, `A`, `B`, `NODE`) is `HEAD`, a solution name (its newest node), a node ID, or a unique prefix
 of at least 6 hex digits (`REF_AMBIGUOUS` lists the candidates), optionally followed by `~N` for the N-th first
 parent (`s1~2`). A solution name wins over a prefix. A solution that was started but has no node yet is not a
-reference (`REF_NOT_FOUND`).
+reference (`REF_NOT_FOUND`), and neither is a label such as `s1·3`: a label is for people to read and to cite. In a
+command, give the node ID (`node status` and every commit print it beside the label), or count back from the
+solution's newest node with `~N`.
 
 Check a candidate out from a new process, then run it:
 
@@ -256,24 +267,58 @@ os-optics-kit node unmark 3f9a2c milestone
 
 ## Finished runs become nodes
 
-A run that finishes with a current result, in a process that has a requirement (one bound by a host, or the
-workspace's current one), is committed to its solution by the kit itself: its parent is the solution's newest
-node, the run's evidence is archived, and no milestone mark is set. The provenance line of such a commit carries
-`"auto": true` and `"kind": "run"`. The run names its node in one line, `{"node": {"node_id", "label",
-"solution", "requirement", "created"}}`: `os-optics-kit live run` prints it on stdout after its `{"live": ...}`
-line, and the `os-optics` command of a product that feeds its runs to the Live page prints it on stderr and
-leaves stdout untouched. A run of content that the solution's newest node already records returns that node
-(`created` false). Failed, cancelled and stale runs are not committed. A commit that fails never fails the run: it
-leaves one `{"warning": ...}` record. A run started with the Engine's own `os-optics` command outside such a
-product knows nothing of the tree: record it with `node commit P.json --run RUN_DIR`.
+A run that finishes with a result and belongs to a requirement is committed to its solution by the kit itself:
+its parent is the solution's newest node, the run's evidence is archived, and no milestone mark is set. The
+provenance line of such a commit carries `"auto": true` and `"kind": "run"`.
 
-A study (`sweep`, `sensitivity`, `tolerance`, `zoom`, `optimize`) is one node when it finishes: the study's
-Project with the study's result summary archived (role `study.result`), `"kind": "study"`. Its samples are never
-nodes; the study's folder is their record.
+- **Which runs.** Runs that go through the kit: `os-optics-kit live run`, the `os-optics` command of a product
+  that feeds its runs to the Live page (the OS Optics app does; `OS_OPTICS_KIT_LIVE_AUTO`), and, in such a product,
+  `edit --run` (it prints no node line: its node is the solution's `last` in `node status`). A
+  run started with the Engine's own `os-optics` command outside such a product knows nothing of the tree: record
+  it with `node commit P.json --run RUN_DIR`.
+- **Which requirement.** Inside a host: the requirement and solution the process is bound to, and only for a run
+  written inside the conversation's own working folder. Outside a host: the current requirement of the workspace
+  the Project file lies in (the nearest folder from the Project's own upward that holds `.os-optics/current.json`,
+  `.os-optics/VERSION` or `.os-optics/designs/`) and its current solution. The directory the command is started
+  in does not matter. A Project in no workspace, in a workspace with no current requirement, or in a workspace
+  that only has the workspace-wide tree of an earlier kit is not recorded by itself.
+- **Which results.** The run ended with exit status 0 to 3 and the execution outcome `COMPLETED` or `PARTIAL`, and
+  its run directory holds the run of the Project content it started with. Targets that are not met do not prevent
+  a node. A failed, cancelled or stale run is not committed. A run of a Project with configurations (a zoom
+  Project) is not recorded either: no node line, no warning, and one reason on the attempt's end record.
+- **The node line.** The run names its node in one line on stderr, after the run's own output:
+  `{"node": {"node_id", "label", "solution", "requirement", "created"}}`. `live run` and the product's `os-optics`
+  print the same line, and stdout stays exactly what the Engine printed. `created` is false when the solution's
+  newest node already records this content: the run returns that node and adds nothing.
+- **A commit that fails never fails the run.** The exit status stands. `live run` prints
+  `{"warning": {"code": "NODE_NOT_RECORDED", "message", "reason"}}` on stderr: `reason` is the refusal's code and
+  `message` names the command that records the run by hand. The attempt's end record keeps the same warning as
+  `node_warning`. The product's `os-optics` prints only what the Engine prints, so there the missing node line is
+  the sign: `node commit P.json --run RUN_DIR` records the run.
 
-When somebody then commits the same state on purpose, the commit takes over the node the run left instead of
-recording the state twice: it returns that node with `"adopted": true` and keeps its message on the node's
-milestone mark. A node that was committed on purpose is never taken over.
+A study (`sweep`, `sensitivity`, `tolerance`, `zoom`, `optimize`, `study run`) is one node when it finishes, under
+the same two rules for the requirement. The node holds the study's Project with the study's result summary
+archived under the role `study.result`, and its provenance line says `"kind": "study"`:
+
+| Study | Project of the node | Archived summary |
+| --- | --- | --- |
+| `sweep`, `sensitivity`, `tolerance`, `study run` | the base Project the study analysed | `STUDY_DIR/summary.json` |
+| `zoom` | the Project it wrote, `OUT/project.json` | `OUT/trajectory.json` |
+| `optimize` | the best Project, `OUT/best-project.json` (no feasible design: the base Project) | `OUT/result.json` |
+
+The command's JSON document on stdout gains `node`, with the five members of the node line. A study's node has no
+metrics of its own, because no single run stands behind it. Its samples are never nodes; the study's folder is
+their record. A summary larger than 2 MiB is archived without its long lists (`lists_left_out` gives their
+lengths). A planned, cancelled or interrupted study records nothing, and neither does a study of a Project that is
+no file. A study whose base Project was edited meanwhile records nothing and says so with the `NODE_NOT_RECORDED`
+warning, `reason` `BASE_PROJECT_CHANGED`. A commit that fails prints the `NODE_NOT_RECORDED` warning on stderr and leaves the study's
+result and exit status as they are. `optimize --commit-best` commits the run of the best Project on purpose; that
+node is the study's node, and no second one is made.
+
+When somebody commits on purpose a state that a run already recorded, and that node is still the solution's
+newest, the commit takes the node over instead of recording the state twice: it returns that node with
+`"adopted": true` and keeps its message on the node's milestone mark. When other nodes have followed it, the
+commit makes a new node on top of them. A node that was committed on purpose is never taken over.
 
 ## The state of a requirement: `node status`
 
@@ -304,8 +349,11 @@ reads it instead of walking the log.
 - `requirement` is null for the workspace-wide tree. `current` is the solution a commit without `--branch`
   writes.
 - Of each solution: where it starts (`from`), its newest node (`head`, `last`), its `nodes`, the exact
-  `milestone_count`, and the newest 20 `milestones` (nodes with a delivery mark included). `running` lists its runs
-  in progress. At most 200 solutions are listed; `truncated` says when something was left out.
+  `milestone_count`, and the newest 20 `milestones` (nodes with a delivery mark included). At most 200 solutions
+  are listed; `truncated` says when something was left out.
+- `running` lists the solution's runs in progress, newest first, at most 20: `{"case", "attempt",
+  "started_at"}` with `conversation` and `activity` (the command of an analysis) when they are known. A run
+  that has ended, or whose process is gone, is not listed.
 - `metrics.items` holds each target at the solution's newest node that has metrics. `best` names the node with the
   best value, and is given only where the stored metric states which direction is better (`better`: `lower`,
   `higher`) or carries a pass margin (`margin`). No direction is guessed.
@@ -339,11 +387,40 @@ re-reading each Project with the Engine; `--all-nodes` lists every node checked,
 `SOLUTION_RECORD_INVALID`, `SOLUTION_FROM_MISSING`, `MARK_NODE_MISSING`, `MARK_SOLUTION_MISSING`.
 
 `node reproduce REF [--keep DIR]` answers a different question: does the design still give the recorded numbers?
+
+```bash
+os-optics-kit node reproduce asphere
+os-optics-kit node reproduce 3f9a2c --keep check-3f9a2c
+```
+
 It checks the node out to a private folder, runs the Engine on it and compares the target metrics of the new run
-with the recorded ones: exactly for values the Engine states as `EXACT` with the same Engine build, otherwise
-within a relative tolerance that it reports. It answers `REPRODUCED`, `DIFFERENT` (with the items that differ) or
-`NOT_COMPARABLE` (the node has no metrics, or it was recorded with another Engine build). `--keep DIR` keeps the
-checked-out Project and the new run in `DIR`.
+with the recorded ones. It writes nothing to the tree. `--keep DIR` (a new or empty folder) keeps the checked-out
+Project as `DIR/project.json` and the new run as `DIR/run`.
+
+```json
+{"status": "REPRODUCED", "node_id": "062e...", "label": "s1·2", "reason": null, "compared": 1, "different": 0,
+ "items": [{"id": "spot_radius", "metric": "beam_radius_mm", "unit": "mm", "recorded": 0.0196306, "got": 0.0196306,
+            "difference": 0.0, "relative_difference": 0.0, "value_kind": "EXACT", "status": "PASS",
+            "got_status": "PASS", "rule": "exact", "same": true}],
+ "engine": {"build_id": "...", "recorded_build_id": "..."},
+ "tolerance": {"relative": 1e-09, "absolute": 1e-12, "applies_to": "..."},
+ "run": {"exit_code": 0, "result_hash": "...", "recorded_result_hash": "..."}, "kept": null,
+ "requirement": "d-66dcbdce1ad4", "workspace": "..."}
+```
+
+| `status` | Exit | It means |
+| --- | --- | --- |
+| `REPRODUCED` | 0 | every compared metric is the same |
+| `DIFFERENT` | 1 | at least one metric differs (`different` counts them, and their items have `same` false), or the Engine did not finish a run of the design this time (`run.exit_code`, `run.stderr`) |
+| `NOT_COMPARABLE` | 0 | nothing could be compared; `reason` says why and what to do |
+
+Each item gives the recorded value (`recorded`), the new one (`got`), their `difference` and
+`relative_difference`, and the `rule` that was applied. A value the Engine states as `EXACT`, recorded with the
+same Engine build, must be equal; any other value is compared within the `tolerance` the answer states (relative
+1e-9, absolute 1e-12). `NOT_COMPARABLE` is not a failure. Its reasons: the node records no metrics (a node
+committed without a run, a study's node), another Engine build recorded them, the Engine's input for the design
+is no longer what it was (another catalog, for example), the node cannot be checked out, or none of its metrics
+is a target of the design.
 
 ## Metrics and provenance
 
@@ -389,7 +466,8 @@ catalog (a run's own `catalog_version`, null for a catalog-free run; a metrics f
 (`ARTIFACT_ROLE_INVALID` otherwise); a missing file is refused with `INPUT_NOT_FOUND`. The bytes are stored once
 under `artifacts/<first two hex>/<sha256>.<ext>` (`ext` from the file suffix, else `bin`), and the node lists
 `{role, sha256, size, ext, name}`. Roles are open metadata: readers keep roles they do not know. The kit itself
-uses `run.manifest`, `run.record`, `run.result`, `metrics` and `resource`.
+uses `run.manifest`, `run.record`, `run.result`, `metrics`, `resource` and `study.result` (the result summary of
+a finished study).
 
 The viewer reads two more roles, `viewer_scene_json` and `viewer_snapshot_json` (either may be a `.gz` file), as a
 node's archived viewer evidence: `os-optics-kit view --tree` shows the tree in both pages, and a node at
@@ -467,11 +545,11 @@ carries a mark.
 | --- | --- |
 | `TREE_NOT_FOUND` | nothing is recorded in the workspace yet (`commit` and `solution start` begin a record), or the workspace has requirements and no current one (`requirements` lists them: `os-optics-kit requirement use ID`) |
 | `REQUIREMENT_NOT_FOUND` | `--requirement` names no requirement of the workspace (`requirements` lists the ones it has) |
-| `REQUIREMENT_HOST_OWNED` | inside a host, `--requirement` names another requirement than the bound one: leave it out, or switch with the host's requirement tool |
+| `REQUIREMENT_HOST_OWNED` | inside a host, `--requirement` names another requirement than the bound one: leave it out, or switch with the host's `requirement` tool (actions `continue`, `new`) |
 | `SOLUTION_NOT_FOUND` | `solution status`, `solution title`, `status --solution` or `verify --solution` names no solution (`solutions` lists them) |
 | `SOLUTION_REQUIRED` | `commit` without `--branch` in a tree with several solutions and no current one |
 | `SOLUTION_NAME_TAKEN` | a new solution's name and all its suffixed names are taken |
-| `VARIANT_BASELINE_PROTECTED` | inside a host, a commit or ref update would move another solution than the one the process is bound to |
+| `VARIANT_BASELINE_PROTECTED` | inside a host, a commit or ref update would move another solution than the one the process is bound to: commit without `--branch`, or change solution with the host's `requirement` tool (action `solution`) |
 | `TREE_VERSION_UNSUPPORTED` | `VERSION` names another schema version (`found`, `supported`) |
 | `TREE_OBJECT_CORRUPT` | a stored object, node, artifact, ref, event or `VERSION` does not validate (`kind`, `path`, `expected`, `actual`) |
 | `TREE_OBJECT_MISSING` | a file a node references is gone (`kind`, `path`) |
@@ -490,7 +568,8 @@ carries a mark.
 | `OUTPUT_EXISTS` | `checkout --out` (or a resource beside it) exists with other bytes |
 
 An invalid Project is refused with the Engine's own code (`PROJECT_INVALID`, ...). `os-optics-kit requirement`
-adds `REQUIREMENT_HOST_OWNED` for `new`, `use` and `set` inside a host, and `REQUIREMENT_NOT_FOUND`.
+adds `REQUIREMENT_HOST_OWNED` for `new`, `use` and `set` inside a host (the host's `requirement` tool does
+these: `new`, `continue`, `rename`), and `REQUIREMENT_NOT_FOUND`.
 
 ## Python API
 
@@ -513,8 +592,9 @@ for event in tree.read_events(workspace=".", after_seq=0):
 `tree` exports `commit`, `checkout`, `diff`, `log`, `show`, `resolve`, `set_ref`, `gc`, `layout`, `verify`,
 `status`, `mark`, `solution_start`, `solution_list`, `solution_status`, `solution_title`, `read_events`, `schema`,
 `open_tree`, `open_store` and `TreeStore`, and the constants `STORE_DIR` (`.os-optics`), `SCHEMA_VERSION` and
-`ROTATE_BYTES`. Every function takes `workspace=` and `requirement=` (an id, or `None` for the workspace-wide
-tree; left out: the bound or current requirement). They raise `os_optics_kit.workflow_common.WorkflowError` with
+`ROTATE_BYTES`. `node reproduce` is `os_optics_kit.tree.api.reproduce(ref, keep=None)`. Every function takes
+`workspace=` and `requirement=` (an id, or `None` for the workspace-wide tree; left out: the bound or current
+requirement). They raise `os_optics_kit.workflow_common.WorkflowError` with
 the codes above (`.code`, `.details`).
 
 ## Schemas and the shared fixture
