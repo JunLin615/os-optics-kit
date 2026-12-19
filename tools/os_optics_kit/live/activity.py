@@ -44,21 +44,37 @@ def _read(path: Path) -> Any:
     return json.loads(path.read_bytes())
 
 
+def _is_project(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    document = _read(path)
+    return isinstance(document, dict) and document.get("schema") == PROJECT_SCHEMA
+
+
 def project_of(argv: Sequence[str]) -> tuple[Path, Path | None] | None:
-    """``(project, out_dir)`` of an analysis command line: its first positional that is a JSON file holding a Project,
-    or a specification whose ``project`` names one (relative to the specification's folder, else to the current one);
-    ``out_dir`` from ``--out``. None when no Project can be told with certainty."""
+    """``(project, out_dir)`` of an analysis command line: ``--base`` when it names a Project (it overrides the
+    specification's, as for ``sweep``, ``sensitivity``, ``tolerance``); else its first positional that is a JSON file
+    holding a Project, or a specification whose ``project`` or ``base_project`` names one (a path, or an object with
+    ``file``; relative to the specification's folder, else to the current one); ``out_dir`` from ``--out``. None when
+    no Project can be told with certainty."""
     out_dir: Path | None = None
     first: Path | None = None
+    base: Path | None = None
     tokens = list(argv)
     for index, token in enumerate(tokens):
         if token == "--out" and index + 1 < len(tokens):
             out_dir = Path(tokens[index + 1])
         elif token.startswith("--out="):
             out_dir = Path(token.partition("=")[2])
+        elif token == "--base" and index + 1 < len(tokens):
+            base = Path(tokens[index + 1])
+        elif token.startswith("--base="):
+            base = Path(token.partition("=")[2])
         elif first is None and not token.startswith("-") and token.lower().endswith(".json") and \
                 (index == 0 or not tokens[index - 1].startswith("-")):
             first = Path(token)
+    if base is not None and _is_project(base):
+        return base, out_dir
     if first is None or not first.is_file():
         return None
     document = _read(first)
@@ -66,12 +82,13 @@ def project_of(argv: Sequence[str]) -> tuple[Path, Path | None] | None:
         return None
     if document.get("schema") == PROJECT_SCHEMA:
         return first, out_dir
-    named = document.get("project")
-    if isinstance(named, str) and named:
-        for candidate in (first.parent / named, Path(named)):
-            if candidate.is_file():
-                inner = _read(candidate)
-                if isinstance(inner, dict) and inner.get("schema") == PROJECT_SCHEMA:
+    for key in ("project", "base_project"):
+        named = document.get(key)
+        if isinstance(named, dict):
+            named = named.get("file")
+        if isinstance(named, str) and named:
+            for candidate in (first.parent / named, Path(named)):
+                if _is_project(candidate):
                     return candidate, out_dir
     return None
 
@@ -137,7 +154,7 @@ def _open(command: str, project: Path, out_dir: Path | None) -> Feed | None:
     project_sha256 = hashlib.sha256(data).hexdigest()
     budget, wavelengths = capture._project_facts(data)
     changes = capture._changes(project_path, project_sha256)
-    case_id = capture._undeclared_case(channel_dir, project_path, changes, design)
+    case_id = capture._undeclared_case(channel_dir, project_path, changes, design, scope.solution)
     registration = registry.register(
         channel_dir, case_id, project_path, data, keep_current=True,
         default_title=capture.fitted_name(capture.default_label(project_path)), agent=agent, changes=changes,
