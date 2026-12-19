@@ -1,0 +1,178 @@
+"""matplotlib gets a configuration and cache folder this process may write (``_mplconfig``), chosen before a command
+imports it.
+
+Failed before: with matplotlib's default folder missing and not creatable (a fresh user inside an agent host's
+sandbox, which lets a shell write only its workspace and temporary folder), every figure command printed
+matplotlib's "created a temporary cache directory" warning, built the font cache anew, and on Windows (Python
+3.12.4+) failed to remove its owner-only folder at exit with a ``PermissionError`` traceback."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from tests.workflow_fixtures import TempDir
+
+from os_optics_kit import _mplconfig, cli
+
+TOOLS = Path(__file__).resolve().parents[1] / "tools"
+HAS_MATPLOTLIB = importlib.util.find_spec("matplotlib") is not None
+
+
+class ChooseTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = TempDir()
+        self.tmp = self._tmp.__enter__()
+        self.addCleanup(self._tmp.__exit__, None, None, None)
+        self.blocked = self.tmp / "not-a-folder"
+        self.blocked.write_text("a file: no folder can be made under it", encoding="utf-8")
+        self.installed = mock.patch.object(_mplconfig.util, "find_spec", lambda name: object())
+        self.installed.start()
+        self.addCleanup(self.installed.stop)
+
+    def defaults(self, *folders):
+        return mock.patch.object(_mplconfig, "default_folders", lambda environ=None: list(folders))
+
+    def test_a_set_mplconfigdir_and_a_writable_default_are_left_alone(self):
+        env = {"MPLCONFIGDIR": str(self.blocked / "x")}
+        with self.defaults(self.blocked / "mpl"):
+            self.assertIsNone(_mplconfig.prepare(env))
+        self.assertEqual(env, {"MPLCONFIGDIR": str(self.blocked / "x")})
+        env = {}
+        with self.defaults(self.tmp / "home" / "mpl"):
+            self.assertIsNone(_mplconfig.prepare(env))
+        self.assertEqual(env, {})
+        self.assertTrue((self.tmp / "home" / "mpl").is_dir(), "made, as matplotlib makes it")
+        self.assertEqual(list((self.tmp / "home" / "mpl").iterdir()), [], "the probe file is removed")
+
+    def test_nothing_is_done_without_matplotlib(self):
+        env = {}
+        with self.defaults(self.blocked / "mpl"), mock.patch.object(_mplconfig.util, "find_spec", lambda name: None):
+            self.assertIsNone(_mplconfig.prepare(env))
+        self.assertEqual(env, {})
+
+    def test_a_bound_workspace_holds_the_folder(self):
+        ws = self.tmp / "ws"
+        ws.mkdir()
+        env = {"DSH_OSO_DESIGN_WORKSPACE": str(ws)}
+        with self.defaults(self.tmp / "home" / "config", self.blocked / "cache"):
+            folder = _mplconfig.prepare(env)
+        self.assertEqual(folder, ws / ".os-optics" / "cache" / "matplotlib")
+        self.assertEqual(env["MPLCONFIGDIR"], str(folder))
+        self.assertTrue(folder.is_dir())
+
+    def test_else_one_stable_folder_in_the_temporary_folder(self):
+        temp = self.tmp / "temp"
+        temp.mkdir()
+        for workspace in (None, str(self.blocked), "relative/ws"):  # none, not writable, not absolute
+            with self.subTest(workspace=workspace), self.defaults(self.blocked / "mpl"), \
+                    mock.patch.object(tempfile, "tempdir", str(temp)):
+                env = {} if workspace is None else {"DSH_OSO_DESIGN_WORKSPACE": workspace}
+                first = _mplconfig.prepare(env)
+                again = _mplconfig.prepare({k: v for k, v in env.items() if k != "MPLCONFIGDIR"})
+                self.assertIsNotNone(first)
+                self.assertEqual(first, again, "the same folder every time: the font cache is built once")
+                self.assertEqual(first.parent, temp)
+                self.assertTrue(first.name.startswith(_mplconfig.TEMP_PREFIX))
+                self.assertEqual(env["MPLCONFIGDIR"], str(first))
+
+    def test_no_writable_folder_sets_nothing(self):
+        env = {"DSH_OSO_DESIGN_WORKSPACE": str(self.blocked)}
+        with self.defaults(self.blocked / "mpl"), mock.patch.object(tempfile, "tempdir", str(self.blocked)):
+            self.assertIsNone(_mplconfig.prepare(env))
+        self.assertEqual(env, {"DSH_OSO_DESIGN_WORKSPACE": str(self.blocked)})
+
+    def test_read_only_the_workspaces_font_cache_is_still_read(self):
+        ws = self.tmp / "ws"
+        cache = ws / ".os-optics" / "cache" / "matplotlib"
+        cache.mkdir(parents=True)
+        env = {"DSH_OSO_DESIGN_WORKSPACE": str(ws)}
+        with self.defaults(self.blocked / "mpl"), mock.patch.object(tempfile, "tempdir", str(self.blocked)), \
+                mock.patch.object(_mplconfig, "writable", lambda folder: False):
+            self.assertIsNone(_mplconfig.prepare(dict(env)), "no font cache yet: nothing to read")
+            (cache / "fontlist-v390.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(_mplconfig.prepare(env), cache)
+
+    @unittest.skipIf(os.name == "nt", "POSIX owners")
+    def test_a_temporary_folder_others_may_write_is_not_used(self):
+        temp = self.tmp / "temp"
+        (temp / f"{_mplconfig.TEMP_PREFIX}{os.getuid()}").mkdir(parents=True, mode=0o777)
+        os.chmod(temp / f"{_mplconfig.TEMP_PREFIX}{os.getuid()}", 0o777)
+        with self.defaults(self.blocked / "mpl"), mock.patch.object(tempfile, "tempdir", str(temp)):
+            self.assertIsNone(_mplconfig.prepare({}))
+
+
+class DefaultFolderTests(unittest.TestCase):
+    def test_matplotlibs_own_defaults(self):
+        home = Path.home()
+        self.assertEqual(_mplconfig.default_folders({}, "linux"),
+                         [home / ".config" / "matplotlib", home / ".cache" / "matplotlib"])
+        self.assertEqual(_mplconfig.default_folders({"XDG_CONFIG_HOME": "/c", "XDG_CACHE_HOME": "/k"}, "linux"),
+                         [Path("/c", "matplotlib"), Path("/k", "matplotlib")])
+        self.assertEqual(_mplconfig.default_folders({}, "darwin"), [home / ".matplotlib"])
+        with mock.patch.object(Path, "is_dir", lambda self: False):
+            self.assertEqual(_mplconfig.default_folders({"LOCALAPPDATA": "L"}, "win32", (3, 11)),
+                             [Path("L", "matplotlib")])
+            self.assertEqual(_mplconfig.default_folders({"LOCALAPPDATA": "L"}, "win32", (3, 10)),
+                             [home / ".matplotlib"])
+        with mock.patch.object(Path, "is_dir", lambda self: True):  # an existing ~/.matplotlib is kept
+            self.assertEqual(_mplconfig.default_folders({"LOCALAPPDATA": "L"}, "win32", (3, 11)),
+                             [home / ".matplotlib"])
+
+
+class CliTests(unittest.TestCase):
+    def test_every_command_prepares_before_its_module_is_imported(self):
+        order = []
+        real = cli.importlib.import_module
+
+        def imported(name, package=None):
+            if package == "os_optics_kit":
+                order.append(name)
+            return real(name, package)
+
+        with mock.patch.object(_mplconfig, "prepare", lambda: order.append("prepare")), \
+                mock.patch.object(cli.importlib, "import_module", imported), mock.patch("sys.stdout"):
+            cli.main(["mode", "show"])
+        self.assertEqual(order[:2], ["prepare", ".mode_tool"])
+
+    @unittest.skipUnless(HAS_MATPLOTLIB, "needs matplotlib")
+    def test_a_fresh_user_whose_default_folder_cannot_be_made(self):
+        """A real process: the home folder is a file, so matplotlib's default folder cannot be made; a command runs,
+        then matplotlib is imported: no warning, the folder is the Kit's, and it is used again the next time."""
+        with TempDir() as tmp:
+            home = tmp / "home-is-a-file"
+            home.write_text("x", encoding="utf-8")
+            temp = tmp / "temp"
+            temp.mkdir()
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("MPLCONFIGDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DSH_OSO_DESIGN_WORKSPACE")}
+            env.update({"HOME": str(home), "USERPROFILE": str(home), "LOCALAPPDATA": str(home / "local"),
+                        "TMP": str(temp), "TEMP": str(temp), "TMPDIR": str(temp), "PYTHONPATH": str(TOOLS),
+                        "MPLBACKEND": "Agg", "OS_OPTICS_USER_SETTINGS": str(tmp / "settings.json")})
+            script = ("import contextlib, io, os\n"
+                      "from os_optics_kit import cli\n"
+                      "with contextlib.redirect_stdout(io.StringIO()):\n"
+                      "    cli.main(['mode', 'show'])\n"
+                      "import matplotlib, matplotlib.font_manager\n"
+                      "print(matplotlib.get_cachedir())\n")
+            runs = [subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True,
+                                   timeout=300) for _ in range(2)]
+            for run in runs:
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertNotIn("temporary cache directory", run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+                self.assertEqual(Path(run.stdout.strip()).parent, temp)
+            self.assertEqual(runs[0].stdout, runs[1].stdout)
+            self.assertTrue(list(Path(runs[0].stdout.strip()).glob("fontlist-*.json")), "the font cache is kept")
+            self.assertEqual([p.name for p in temp.iterdir()], [Path(runs[0].stdout.strip()).name],
+                             "no matplotlib-* folder is left behind")
+
+
+if __name__ == "__main__":
+    unittest.main()

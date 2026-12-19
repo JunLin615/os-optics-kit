@@ -332,6 +332,11 @@ that are not in a release yet come first, under "Unreleased".
   shell write the user settings file, the `mode set` / `mode clear` refusal names the settings file and says the
   person changes Design mode in the workbench header, instead of "a read-only sandbox"; the `mode` reference and
   the design-tree refusal table give that next step, the table's `WRITE_DENIED` row states its conditions first.
+- A fresh user's figure commands inside an agent host's sandbox (matplotlib's own folder missing and not
+  creatable) print no "created a temporary cache directory" warning or `PermissionError` traceback at exit any
+  more, and do not build the font cache anew on every run: before each command, when `MPLCONFIGDIR` is unset and
+  matplotlib's default folder cannot be written, the Kit sets it to `<workspace>/.os-optics/cache/matplotlib` in a
+  bound workspace, else to one stable folder in the temporary folder.
 
 ## 0.8.0
 

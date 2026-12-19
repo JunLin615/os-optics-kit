@@ -143,6 +143,9 @@ def main(argv: list[str] | None = None) -> int:
     if name not in COMMANDS:
         print(f"os-optics-kit: unknown command {name!r}\n\n{_usage()}", file=sys.stderr)
         return 4
+    from . import _mplconfig
+
+    _mplconfig.prepare()  # before any module imports matplotlib: a font cache folder this process may write
     module = importlib.import_module(f".{COMMANDS[name][0]}", __package__)
     program = sys.argv[0] if sys.argv else None
     # argparse's default prog: a parser without an explicit prog shows "os-optics-kit NAME" in its usage

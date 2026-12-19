@@ -254,7 +254,7 @@ queue.
     `scripts/check_alignment.py`, `scripts/engine_gate.py` and `scripts/requirements-alignment.txt` (they select the
     engine and build the step's environment and catalog store), and `__init__.py`, `__main__.py`, `_version.py`,
     `cli.py` (the command's entry point and exit code), `cases.py`, `case_taxonomy.py`, `_engine.py`,
-    `_frontmatter.py`, `_resources.py`, `result_summary.py`, `_filelock.py`, `_tempdir.py`, and
+    `_frontmatter.py`, `_resources.py`, `result_summary.py`, `_filelock.py`, `_tempdir.py`, `_mplconfig.py`, and
     `modulator_place.py`, `modulator.py`, `workflow_common.py` (they regenerate the modulator pattern files a case
     binds) under `tools/os_optics_kit/`. A push whose base commit is unknown, or whose diff cannot be listed,
     verifies every case.

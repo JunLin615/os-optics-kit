@@ -26,7 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # the command path `python -m os_optics_kit cases verify` takes to its exit code (__main__.py, __init__.py,
 # _version.py, cli.py) and the modules cases.py imports, directly or through another of them (modulator_place.py,
 # modulator.py and workflow_common.py regenerate the modulator pattern files a case binds; workflow_common.py imports
-# result_summary.py and _filelock.py; _tempdir.py makes the folders cases.py and modulator_place.py write in).
+# result_summary.py and _filelock.py; _tempdir.py makes the folders cases.py and modulator_place.py write in; cli.py
+# runs _mplconfig.py before every command).
 EVERY_CASE = frozenset({
     "baseline.json",
     "pyproject.toml",
@@ -53,6 +54,7 @@ EVERY_CASE = frozenset({
     "tools/os_optics_kit/result_summary.py",
     "tools/os_optics_kit/_filelock.py",
     "tools/os_optics_kit/_tempdir.py",
+    "tools/os_optics_kit/_mplconfig.py",
 })
 EVENTS = ("pull_request", "push")
 
