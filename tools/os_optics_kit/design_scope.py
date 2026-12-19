@@ -117,11 +117,11 @@ def current(environ: Mapping[str, str] | None = None) -> Binding | None:
     if design is None:
         return None
     if not DESIGN_ID.fullmatch(design):
-        raise WorkflowError("DESIGN_ID_INVALID", f"{DESIGN_ENV}={design!r} is not a design id "
+        raise WorkflowError("DESIGN_ID_INVALID", f"{DESIGN_ENV}={design!r} is not a requirement id "
                             "([a-z0-9][a-z0-9._-]{0,62})", variable=DESIGN_ENV)
     variant = _value(env, VARIANT_ENV)
     if variant is not None and not DESIGN_ID.fullmatch(variant):
-        raise WorkflowError("DESIGN_ID_INVALID", f"{VARIANT_ENV}={variant!r} is not a branch name",
+        raise WorkflowError("DESIGN_ID_INVALID", f"{VARIANT_ENV}={variant!r} is not a solution name",
                             variable=VARIANT_ENV)
     workspace = _value(env, WORKSPACE_ENV)
     if workspace is not None and not Path(workspace).is_absolute():
@@ -176,8 +176,9 @@ def bound_workspace(binding: Binding, explicit: str | os.PathLike | None = None)
     if explicit is not None:
         folder = Path(explicit)
         if binding.workspace is not None and not _same_folder(folder, binding.workspace):
-            raise WorkflowError("DESIGN_WORKSPACE_MISMATCH", f"design {binding.design} lives in "
-                                f"{binding.workspace.as_posix()}, not {folder.as_posix()}", design=binding.design,
+            raise WorkflowError("DESIGN_WORKSPACE_MISMATCH", f"requirement {binding.design} lives in "
+                                f"{binding.workspace.as_posix()}, not {folder.as_posix()}: leave --workspace out (this "
+                                "process is bound to that requirement by its host)", design=binding.design,
                                 workspace=binding.workspace.as_posix())
         return folder
     return binding.workspace if binding.workspace is not None else Path.cwd()

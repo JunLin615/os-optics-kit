@@ -109,7 +109,7 @@ def _base_node(store: st.TreeStore, base: str, ref: str) -> str:
         if len(candidates) > 1:
             raise wc.WorkflowError("REF_AMBIGUOUS", f"{base} is the prefix of {len(candidates)} nodes; give more "
                                    "characters", ref=ref, candidates=candidates[:20])
-    raise wc.WorkflowError("REF_NOT_FOUND", f"{ref!r} is no branch, node id or unique node-id prefix (6 or more hex "
+    raise wc.WorkflowError("REF_NOT_FOUND", f"{ref!r} is no solution, node id or unique node-id prefix (6 or more hex "
                            "characters)", ref=ref)
 
 
@@ -149,8 +149,9 @@ def _expected(store: st.TreeStore, expect: str) -> str | None:
 
 
 def _changed(branch: str, expected: str | None, actual: str | None) -> wc.WorkflowError:
-    return wc.WorkflowError("REF_CHANGED", f"branch {branch!r} is at {actual or 'nothing (absent)'}, not at the "
-                            f"expected {expected or 'nothing (absent)'}; read it again and retry", branch=branch,
+    return wc.WorkflowError("REF_CHANGED", f"solution {branch!r} is at {actual or 'nothing (no node yet)'}, not at "
+                            f"the expected {expected or 'nothing (no node yet)'}: another writer moved it; read it "
+                            "again and retry", branch=branch,
                             expected=expected, actual=actual)
 
 
@@ -245,7 +246,7 @@ def _commit_target(store: st.TreeStore, branch: str | None, head_branch: str | N
         return head_branch
     if detached:
         now = f" (the current solution is {store.solution!r})" if store.solution else ""
-        raise wc.WorkflowError("HEAD_DETACHED", "HEAD is detached (it names a node, not a branch): give --branch"
+        raise wc.WorkflowError("HEAD_DETACHED", "HEAD is detached (it names a node, not a solution): give --branch"
                                f"{now}", head=head_node)
     known = solution_names(store)
     if not known:
@@ -1503,7 +1504,7 @@ def verify(ref: str | None = None, *, solution: str | None = None, workspace: Pa
         except wc.WorkflowError as exc:
             ref_problems.append({"code": exc.code, "ref": "HEAD", **exc.details})
             raw_head = ""
-        symbolic = bool(raw_head) and raw_head.startswith("ref: refs/heads/")
+        symbolic = raw_head is not None and raw_head.startswith("ref: refs/heads/")
         head_branch = raw_head[len("ref: refs/heads/"):] if raw_head and symbolic else None
         head_node = raw_head if raw_head and not symbolic else None
         for name, node_id in [*refs.items(), *([("HEAD", head_node)] if head_node else [])]:
