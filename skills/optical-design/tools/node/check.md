@@ -48,4 +48,6 @@ new run's. `--keep DIR` (new or empty) keeps `DIR/project.json` and `DIR/run`. R
 
 - `items[]`, differing ones first: `id`, `recorded`, `got`, `difference`, `relative_difference`, `rule`, `same`.
 - A value the Engine states as `EXACT` must be equal; any other is compared within `tolerance` (in the answer).
+- It needs a folder it may write (the private one, or `--keep DIR`); where this process may not write, it
+  refuses with `WRITE_DENIED` (`workflows/design-tree/refusals.md`).
 - A reviewer reproduces the nodes a report cites; do it yourself for the node you deliver.

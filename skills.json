@@ -735,8 +735,8 @@
     },
     {
       "path": "tools/node/check.md",
-      "sha256": "d70fd3dabd88041d5adfd26e20926f42e189b0bc0e68eb5a54254ee136aee778",
-      "tokens": 800
+      "sha256": "181b57f03bfd39fbb945dd237f7fe7a5946e3eecaa7301c5da81df08da21a46c",
+      "tokens": 843
     },
     {
       "path": "tools/node/runs.md",
@@ -890,7 +890,7 @@
     },
     {
       "path": "workflows/design-tree/refusals.md",
-      "sha256": "b64c369f5e4adf626f900b401782db64fb695460e84a089a9a34af7f0d4995f8",
+      "sha256": "e06f1c768310f8b925b181c5f1456c4431a5ac5f8f02f182538b379f31ee915b",
       "tokens": 899
     },
     {
