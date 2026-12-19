@@ -49,12 +49,50 @@ def _split(ref: str) -> tuple[str, int]:
     return match.group(1), int(match.group(2) or 1)
 
 
+def _started_from(store: st.TreeStore, branch: str) -> str | None:
+    """The stored node the record of solution ``branch`` says it starts from, None when it starts from the
+    requirement or has no record."""
+    node_id = ((sol.read_solution(store, branch) or {}).get("from") or {}).get("node")
+    return node_id if isinstance(node_id, str) and store.has_node(node_id) else None
+
+
+def _head(store: st.TreeStore) -> tuple[str | None, str | None]:
+    """``(solution, node id)`` that ``HEAD`` means for this process: the line it works on, the one its next commit
+    without ``--branch`` continues (``_commit_target``).
+
+    A process a host bound to a solution (``store.variant``): that solution and its newest node, whatever the
+    tree's ``refs/HEAD`` names (that file stays on the solution that got the tree's first node, for every
+    conversation of the requirement). Outside a host, the workspace's current solution (``store.solution``) unless
+    HEAD is detached. Any other process: the solution ``refs/HEAD`` names and its newest node; a detached HEAD:
+    ``(None, node id)``; no HEAD: ``(None, None)``. A solution that has no node yet stands for the node it starts
+    from (a bound working copy's base, ``DSH_OSO_DESIGN_BASE``, else its record's ``from``), and for nothing (None)
+    when it starts from the requirement: never for another solution's history."""
+    own = store.variant
+    if own is None and store.solution is not None:
+        raw = store.read_head()
+        if raw is None or raw.startswith("ref: "):
+            own = store.solution
+    if own is not None:
+        node_id = store.read_ref(own)
+        if node_id is None:
+            node_id = (_variant_base(store) if own == store.variant else None) or _started_from(store, own)
+        return own, node_id
+    branch, node_id = store.head()
+    if branch is not None and node_id is None:
+        node_id = _started_from(store, branch)
+    return branch, node_id
+
+
 def _base_node(store: st.TreeStore, base: str, ref: str) -> str:
     if base == "HEAD":
-        branch, node_id = store.head()
+        branch, node_id = _head(store)
         if node_id is None:
-            raise wc.WorkflowError("REF_NOT_FOUND", f"HEAD has no node yet (branch {branch!r} has no commit)"
-                                   if branch else "HEAD does not exist", ref=ref)
+            first = "record its first node with 'os-optics-kit node commit FILE'"
+            raise wc.WorkflowError(
+                "REF_NOT_FOUND", f"HEAD names no node yet: solution {branch!r} has no node; {first} (then HEAD is "
+                "that node), or name a node of another solution ('os-optics-kit node status' lists the solutions "
+                "and their newest nodes)" if branch else f"HEAD names no node yet: this tree has no node; {first}",
+                ref=ref, **({"solution": branch} if branch else {}))
         return node_id
     if st.branch_problem(base) is None:
         node_id = store.read_ref(base)
@@ -71,7 +109,7 @@ def _base_node(store: st.TreeStore, base: str, ref: str) -> str:
         if len(candidates) > 1:
             raise wc.WorkflowError("REF_AMBIGUOUS", f"{base} is the prefix of {len(candidates)} nodes; give more "
                                    "characters", ref=ref, candidates=candidates[:20])
-    raise wc.WorkflowError("REF_NOT_FOUND", f"{ref!r} is no branch, node id or unique node-id prefix (6 or more hex "
+    raise wc.WorkflowError("REF_NOT_FOUND", f"{ref!r} is no solution, node id or unique node-id prefix (6 or more hex "
                            "characters)", ref=ref)
 
 
@@ -92,13 +130,17 @@ def _resolve(store: st.TreeStore, ref: Any) -> str:
 
 
 def _open(workspace: PathLike | None, requirement: Any, *, create: bool | str = False,
-          name: str | None = None) -> st.TreeStore:
-    return st.open_tree(workspace, create=create, requirement=requirement, name=name)
+          name: str | None = None, empty: bool = False) -> st.TreeStore:
+    """The tree a command uses (``store.open_tree``). ``empty``: a read that has an answer for a registered
+    requirement without a tree yet (nothing committed) gets its store as it is, nothing created."""
+    return st.open_tree(workspace, create=create, requirement=requirement, name=name, empty=empty)
 
 
 def resolve(ref: str, *, workspace: PathLike | None = None, requirement: Any = _UNSET) -> str:
     """The node id of ``ref``: ``HEAD``, a branch, a node id, a unique node-id prefix (>= 6 hex), each with an
-    optional ``~N`` (N first parents back). A branch name wins over a prefix."""
+    optional ``~N`` (N first parents back). A branch name wins over a prefix. ``HEAD`` is the newest node of the
+    solution this process works on (``_head``): the solution a host bound it to, else the one the tree's HEAD
+    names."""
     return _resolve(_open(workspace, requirement), ref)
 
 
@@ -107,19 +149,21 @@ def _expected(store: st.TreeStore, expect: str) -> str | None:
 
 
 def _changed(branch: str, expected: str | None, actual: str | None) -> wc.WorkflowError:
-    return wc.WorkflowError("REF_CHANGED", f"branch {branch!r} is at {actual or 'nothing (absent)'}, not at the "
-                            f"expected {expected or 'nothing (absent)'}; read it again and retry", branch=branch,
+    return wc.WorkflowError("REF_CHANGED", f"solution {branch!r} is at {actual or 'nothing (no node yet)'}, not at "
+                            f"the expected {expected or 'nothing (no node yet)'}: another writer moved it; read it "
+                            "again and retry", branch=branch,
                             expected=expected, actual=actual)
 
 
 def _protect(store: st.TreeStore, branch: str, old: str | None) -> None:
-    """A variant-bound process (``store.variant``) writes its own branch: moving another existing branch of the design
-    (the baseline others work from) is refused. Called under the lock with the branch's current head ``old``."""
+    """A process a host bound to a solution (``store.variant``) writes that solution: moving another existing
+    solution of the requirement is refused. Called under the lock with the branch's current head ``old``."""
     if store.variant is not None and branch != store.variant and old is not None:
-        raise wc.WorkflowError("VARIANT_BASELINE_PROTECTED", f"this agent works on variant {store.variant!r} of "
-                               f"design {store.design}: branch {branch!r} is another working copy's or the design's "
-                               f"baseline; commit to {store.variant!r} (the default) instead", branch=branch,
-                               variant=store.variant, design=store.design)
+        raise wc.WorkflowError(
+            "VARIANT_BASELINE_PROTECTED", f"you are bound to solution {store.variant!r} of requirement "
+            f"{store.design}; {branch!r} is another solution: commit without --branch, or change solution with the "
+            "host's `requirement` tool (action solution)", branch=branch, variant=store.variant,
+            design=store.design)
 
 
 def _with_recovered(result: dict, recovered: dict) -> dict:
@@ -160,8 +204,9 @@ def _project_name(loaded: nd.LoadedProject) -> str:
 
 
 def solution_names(store: st.TreeStore) -> list[str]:
-    """Every solution the tree's folders show: the stored records and the branches (sorted; no journal is read)."""
-    return sorted(set(sol.read_solutions(store)) | set(store.branches()))
+    """Every solution the tree's folders show: the stored records and the branches (sorted; no journal is read). A
+    branch file that cannot be read is no reason to refuse: it is left out (``verify`` reports it)."""
+    return sorted(set(sol.read_solutions(store)) | set(sol._branches(store)))
 
 
 def solution_not_found(store: st.TreeStore, name: Any, known: Sequence[str] | None = None) -> wc.WorkflowError:
@@ -201,7 +246,7 @@ def _commit_target(store: st.TreeStore, branch: str | None, head_branch: str | N
         return head_branch
     if detached:
         now = f" (the current solution is {store.solution!r})" if store.solution else ""
-        raise wc.WorkflowError("HEAD_DETACHED", "HEAD is detached (it names a node, not a branch): give --branch"
+        raise wc.WorkflowError("HEAD_DETACHED", "HEAD is detached (it names a node, not a solution): give --branch"
                                f"{now}", head=head_node)
     known = solution_names(store)
     if not known:
@@ -326,18 +371,109 @@ def _register_existing(store: st.TreeStore, name: str, found: sol.Lines, provena
         return
 
 
-def _placement(store: st.TreeStore, node_id: str, target: str, registered: bool) -> dict:
-    """``{"label", "milestone", "marks"}`` of a node just committed, read after the lock (lock-free), and the lazy
-    registration of an unregistered solution. Never fails the commit: what cannot be read is None."""
+def _placement(store: st.TreeStore, node_id: str, target: str, registered: bool,
+               forked: str | None = None) -> dict:
+    """``{"label", "milestone", "marks", "shared_with"}`` of a node just committed, read after the lock (lock-free),
+    and the lazy registration of an unregistered solution. ``shared_with``: the solution the node was first
+    committed on when that is another one than ``target`` (its label names that solution), else None. ``forked``:
+    the node a new solution forked from by default; ``forked_from`` then names it and its solution. Never fails the
+    commit: what cannot be read is None."""
     try:
         provenance = store.read_provenance()
         found = sol.lines(store, provenance=provenance)
         milestone, active = sol.node_marks(sol.read_marks(store), node_id, provenance.get(node_id))
         if not registered:
             _register_existing(store, target, found, provenance)
-        return {"label": found.label(node_id), "milestone": milestone, "marks": active}
+        owner = found.solution_of.get(node_id)
+        return {"label": found.label(node_id), "milestone": milestone, "marks": active,
+                "shared_with": owner if owner not in (None, target) else None,
+                **({"forked_from": {"node": forked, "solution": found.solution_of.get(forked)}} if forked else {})}
     except (wc.WorkflowError, OSError, ValueError, KeyError, TypeError):
         return {"label": None, "milestone": None, "marks": None}
+
+
+def _open_writer(workspace: PathLike | None, requirement: Any, *, name: str | None = None,
+                 named: Sequence[str] = ()) -> st.TreeStore:
+    """The tree a commit or a ``solution start`` writes, created when there is none yet (outside a host with its
+    requirement, which is then the workspace's current one). ``named``: the refs the call must resolve (``--parent``,
+    ``--expect-head``, ``--from``). A call that names a node cannot be the first write of a tree, so with any it
+    creates nothing: where there is no tree it is refused with ``REF_NOT_FOUND`` for the first of them (and a
+    workspace that has requirements but no current one with the ``TREE_NOT_FOUND`` that says how to choose)."""
+    if not named:
+        return _open(workspace, requirement, create="requirement", name=name)
+    try:
+        store = _open(workspace, requirement)
+    except wc.WorkflowError as exc:
+        if exc.code != "TREE_NOT_FOUND" or exc.details.get("requirements"):
+            raise
+        raise wc.WorkflowError(
+            "REF_NOT_FOUND", f"{named[0]!r} names no node: this tree has no node yet. Leave the option that names "
+            "it out (--parent, --expect-head, --from): the first commit of a tree has no parent", ref=named[0]) \
+            from None
+    store.init()  # idempotent: restores the folders an interrupted first init did not make
+    return store
+
+
+def _with_created(store: st.TreeStore, exc: wc.WorkflowError) -> wc.WorkflowError:
+    """``exc``, saying also that this call started the workspace's requirement when it did (``store.created``): a
+    refusal after that point would else leave a requirement nobody was told about."""
+    created = store.created
+    if not created or "requirement_created" in exc.details:
+        return exc
+    return wc.WorkflowError(
+        exc.code, f"{exc}. This call started requirement {created['id']} ({created['name']!r}) for the workspace "
+        "and made it the current one: the next commit continues there ('os-optics-kit requirement list' shows it)",
+        **{**exc.details, "requirement_created": created})
+
+
+def _bound_solutions(store: st.TreeStore, provenance: dict[str, list[dict]]) -> set[str]:
+    """The solutions a host bound a conversation to (``DSH_OSO_DESIGN_VARIANT``): a commit to the solution, or its
+    record, was made by a process bound to that very name."""
+    names = {record["branch"] for records in provenance.values() for record in records
+             if record.get("branch") and (record.get("actor") or {}).get("variant") == record["branch"]}
+    names |= {name for name, record in sol.read_solutions(store).items()
+              if (record.get("created_by") or {}).get("variant") == name}
+    return names
+
+
+def _refuse_anothers_solution(store: st.TreeStore, target: str) -> None:
+    """A process a host bound to a requirement without a solution of its own (an earlier host: no
+    ``DSH_OSO_DESIGN_VARIANT``) commits, by default, to the solution the tree's HEAD names or to its only solution.
+    When that is a solution the host bound another conversation to, continuing it would put two writers on one
+    solution with nobody told: refused, with the command that commits to a solution of this conversation's own."""
+    provenance = store.read_provenance()
+    bound = _bound_solutions(store, provenance)
+    if target not in bound:
+        return
+    own = next((record["branch"] for records in reversed(list(provenance.values())) for record in reversed(records)
+                if record.get("branch") and record["branch"] not in bound
+                and not (record.get("actor") or {}).get("variant")), None)
+    if own is None:
+        own = next(name for name in _suffixed(st.DEFAULT_BRANCH) if name not in bound)
+    raise wc.WorkflowError(
+        "VARIANT_BASELINE_PROTECTED", f"this conversation is bound to requirement {store.design} without a solution "
+        f"of its own, and the solution a commit would continue here, {target!r}, is the one the host bound another "
+        f"conversation to. Commit to your own solution: 'os-optics-kit node commit FILE --branch {own}' (give "
+        f"--branch {own} on every commit), or have the host bind this conversation to a solution (its "
+        "`requirement` tool, action solution)", branch=target, solution=target, suggested=own, design=store.design)
+
+
+def _refuse_lost_branch(store: st.TreeStore, target: str) -> None:
+    """A commit that finds no branch for ``target`` starts the solution. When the journal or the provenance names
+    stored nodes of that solution, its branch file was lost (damage, or a file removed by hand): starting again
+    would cut those nodes out of the line without a word. Refused with the command that restores the branch.
+    A tree that cannot be read for this check is not refused for it."""
+    try:
+        nodes = [node_id for node_id in sol.lines(store).nodes.get(target) or () if store.has_node(node_id)]
+    except (wc.WorkflowError, OSError, ValueError, KeyError, TypeError):
+        return
+    if nodes:
+        last = nodes[-1]
+        raise wc.WorkflowError(
+            "SOLUTION_BRANCH_MISSING", f"solution {target!r} has {len(nodes)} stored node(s) but its branch file is "
+            f"gone, so a commit would start it again and leave them behind. Restore the branch first: 'os-optics-kit "
+            f"node ref {target} {last[:12]}' (its newest node), then commit again; 'os-optics-kit node verify' checks "
+            "the rest of the tree", solution=target, branch=target, last=last, nodes=len(nodes))
 
 
 def _recorded_already(existing: dict, offered: dict) -> bool:
@@ -358,29 +494,39 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
            parents: Sequence[str] | None = None, message: str | None = None, metrics: PathLike | None = None,
            run: PathLike | None = None, artifacts: Iterable[Any] = (), expect_head: str | None = None,
            lock_wait_s: float | None = None, requirement: Any = _UNSET, auto: bool = False,
-           kind: str | None = None, mark: bool = True, marks: Iterable[str] = ()) -> dict:
+           kind: str | None = None, mark: bool = True, marks: Iterable[str] = (),
+           link_attempt: tuple[PathLike, str, int] | None = None) -> dict:
     """Record the Project file ``project`` as a node of a solution and move the solution's branch to it (one
     transaction).
 
-    ``branch``: the solution (a solution and its branch are one thing). Default: the variant a host bound the
+    ``branch``: the solution (a solution and its branch are one thing). Default: the solution a host bound the
     process to; else, outside a host, the workspace's current solution; else the branch HEAD names (a detached HEAD
     refuses with ``HEAD_DETACHED``); else the tree's only solution; else, in a tree that has none yet, ``s1``. A
-    variant-bound process cannot move another existing branch (``VARIANT_BASELINE_PROTECTED``). A solution without a
-    record is registered by the commit (``solutions/<name>.json``, origin ``commit``).
+    process bound to a solution cannot move another existing one (``VARIANT_BASELINE_PROTECTED``), and a process
+    bound to a requirement without a solution of its own (an earlier host) is refused the same way when its default
+    is the solution the host bound another conversation to (the refusal names the ``--branch`` to give). A solution
+    without a record is registered by the commit (``solutions/<name>.json``, origin ``commit``).
     ``parents``: None -> the solution's newest node; for a solution that has no node yet, the node its record says it
-    starts from (a root when it starts from the requirement), and without a record HEAD's node, else a root; ``[]``
-    (or ``["none"]``) -> a root; else refs. ``metrics`` (a metrics file) and ``run`` (a saved run CURRENT for the
+    starts from (a root when it starts from the requirement), and without a record the node ``HEAD`` means for this
+    process (``_head``; the result then names it: ``forked_from``), else a root; ``[]`` (or ``["none"]``) -> a
+    root; else refs. A call that names a node (a parent, ``expect_head``) never starts a tree: without one it is
+    refused with ``REF_NOT_FOUND`` and creates nothing. ``metrics`` (a metrics file) and ``run`` (a saved run CURRENT for the
     Project) are exclusive. ``artifacts``: ``"ROLE=FILE"`` strings or ``(role, path)`` pairs.
     ``expect_head``: the branch head the caller expects (a ref, or ``"none"``: the branch must not exist), else
     ``REF_CHANGED``; by default (parents not given) the commit expects the branch where it read it. Repeating a commit
     of the same content on the same branch returns the existing node (``created`` and ``ref_updated`` false).
 
-    The first commit of a new solution that finds its branch taken by another writer meanwhile is not refused (unless
-    ``expect_head`` was given, or the name is the variant the host bound the process to): it takes the next free
-    suffixed name (``NAME-2``, ...) and reports ``solution`` and ``renamed_from``.
+    The first commit of a new solution the caller named (``branch``) that finds its branch taken by another writer
+    meanwhile is not refused (unless ``expect_head`` was given, or the name is the solution the host bound the
+    process to): it takes the next free suffixed name (``NAME-2``, ...) and reports ``solution`` and
+    ``renamed_from``; it becomes the workspace's current solution only while none is current. A commit to the
+    default solution, and an automatic one, is never renamed: it gets ``REF_CHANGED`` and its retry continues the
+    solution. A solution whose branch file is gone while its nodes are stored is not started again
+    (``SOLUTION_BRANCH_MISSING``, with the ``node ref`` that restores it).
 
     A tree's HEAD names an existing solution: the commit that gives a tree its first node writes it, a HEAD naming a
-    branch that does not exist moves to the committed solution, and outside a host HEAD follows the workspace's
+    branch that does not exist moves to the committed solution (never by the commit of a process a host bound to a
+    solution of its own, and not while it names a started solution), and outside a host HEAD follows the workspace's
     current solution.
 
     ``auto``: the Kit makes this commit by itself for a finished run or study (``kind``: ``run`` or ``study``); its
@@ -396,13 +542,17 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
     Every successful commit (a repeat included) records who made it in the store's ``provenance.jsonl`` under the
     lock (``store`` module docstring): the host-attested actor, the branch and the ``run`` directory. With ``run``,
     the live attempt that published exactly that run (its end names the run directory and its current manifest, of
-    this commit's design, or of no design when unbound) is linked to the node (``node_id`` on its end record, the
+    this commit's requirement, or of none when the process has no host binding) is linked to the node (``node_id`` on its end record, the
     link the Viewer's tree source reads; never an attempt already linked to another node); ``linked_attempt`` names
-    it (``<case>/<n>``), None when no attempt matched.
+    it (``<case>/<n>``), None when no attempt matched. ``link_attempt``: ``(channel, case, n)``, the attempt the
+    caller knows published the run (a finished live run, a publication): that one is linked, when the run directory
+    still holds the run committed, and no channel is searched (the search reads every end record of a channel).
 
     The result names the node (``node_id``, ``label``: ``<solution>·<ordinal>``, ``milestone``, ``marks``), its
     ``solution`` (also as ``branch``) and ``requirement`` (the id; None for the workspace-wide tree), and
-    ``requirement_created`` (``{"id", "name", "created": True}``) when this commit started the requirement."""
+    ``requirement_created`` (``{"id", "name", "created": True}``) when this commit started the requirement (a
+    refusal after that point says so too, in its message and details). ``shared_with``: only when the node was first
+    committed on another solution (the same state committed to a second one: its label names the first)."""
     if metrics is not None and run is not None:
         raise wc.WorkflowError("ARGUMENTS_INVALID", "--metrics and --run are exclusive: give one source of metrics")
     if branch is not None:
@@ -440,13 +590,36 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
         evidence = [blob]
     engine, catalog = nd.engine_block(), nd.catalog_block(loaded.pinned_catalog)
 
-    store = _open(workspace, requirement, create="requirement", name=_project_name(loaded))
+    named = [*(parent_refs or ()), *([expect_head] if expect_head not in (None, "none") else [])]
+    store = _open_writer(workspace, requirement, name=_project_name(loaded), named=named)
+    try:
+        return _commit(store, loaded, found, metric_doc, evidence, engine, catalog, extra, branch=branch,
+                       parent_refs=parent_refs, message=message, run=run, expect_head=expect_head,
+                       lock_wait_s=lock_wait_s, auto=auto, kind=kind, mark=mark, extra_marks=extra_marks,
+                       link_attempt=link_attempt)
+    except wc.WorkflowError as exc:
+        raise _with_created(store, exc) from None
+
+
+def _commit(store: st.TreeStore, loaded: nd.LoadedProject, found: list, metric_doc: dict | None,
+            evidence: list[nd.Blob], engine: dict, catalog: dict, extra: list[nd.Blob], *, branch: str | None,
+            parent_refs: list[str] | None, message: str | None, run: PathLike | None, expect_head: str | None,
+            lock_wait_s: float | None, auto: bool, kind: str | None, mark: bool, extra_marks: list[str],
+            link_attempt: tuple[PathLike, str, int] | None = None) -> dict:
+    """``commit`` on the opened tree, its arguments checked and its Project and evidence loaded."""
+    # the tree's own HEAD (not the line ``_head`` reads for this process): a new solution nobody started, committed
+    # without a parent, forks from the node it names, as it always did
     head_branch, head_node = store.head()
     target = _commit_target(store, branch, head_branch, head_node)
+    if branch is None and store.variant is None and store.design and design_scope.current() is not None:
+        _refuse_anothers_solution(store, target)
     observed = store.read_ref(target)
     registered = sol.read_solution(store, target)
     defaulted = parent_refs is None  # the caller named no parent: the branch must still be where it is read here
     first_commit = observed is None
+    if first_commit:
+        _refuse_lost_branch(store, target)
+    forked: str | None = None
     if defaulted and first_commit:
         # a variant's first commit continues the node its working copy started from (the binding's base, which the
         # host checked out into the working folder); a started solution continues the node its record names (a root
@@ -459,6 +632,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
             parent_refs = [start] if start else []
     if parent_refs is None:
         parent_ids = [observed] if observed is not None else ([head_node] if head_node is not None else [])
+        if observed is None and head_node is not None:
+            forked = head_node  # a new solution nobody started, no parent named: it forks from the node HEAD means
     else:
         parent_ids = list(dict.fromkeys(_resolve(store, ref) for ref in parent_refs))
     base_payload = None
@@ -492,18 +667,25 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
         if renamed_from is not None:
             result["renamed_from"] = renamed_from
         result.update({"solution": solution, "requirement": store.design or None,
-                       **_placement(store, result["node_id"], solution, registered is not None or first_commit)})
+                       **_placement(store, result["node_id"], solution, registered is not None or first_commit,
+                                    forked if result["ref_updated"] else None)})
+        if result.get("shared_with") is None:
+            result.pop("shared_with", None)
         if store.created:
             result["requirement_created"] = store.created
         return _with_recovered(result, recovered)
 
     def settle(solution: str, node_id: str, renamed_from: str | None) -> None:
         """HEAD and the workspace's current solution after a commit; under the lock. Outside a host a commit to the
-        current solution (or to the name it was renamed from, or the first commit while no solution is current yet)
-        keeps ``current.json`` and HEAD on that solution: both are decided here, under the tree's lock, from the
-        ``current.json`` of this moment, so parallel first commits agree on one."""
-        store.settle_head(solution, node_id)
-        if store.current and store.variant is None and _set_current(store, solution, (None, renamed_from)):
+        current solution (or the first commit while no solution is current yet) keeps ``current.json`` and HEAD on
+        that solution: both are decided here, under the tree's lock, from the ``current.json`` of this moment, so
+        parallel first commits agree on one."""
+        # a process a host bound to a solution of its own never moves an existing HEAD: the tree's HEAD stays the
+        # line of the conversations that have no solution of their own (an earlier host's)
+        store.settle_head(solution, node_id, move=store.variant is None)
+        # a solution that got another name than asked for becomes current only while none is current: the solution
+        # that kept the contested name stays the workspace's current one
+        if store.current and store.variant is None and _set_current(store, solution, (None,)):
             value, wanted = store.read_head(), f"ref: refs/heads/{solution}"
             if value != wanted:
                 store.transaction(st.HEAD_REF, value, wanted, {"type": "head", "old": value, "new": wanted,
@@ -559,7 +741,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
                 "parents": same["parents"], "changes": len(same["edit"]["changes"]),
                 "metrics": len(same["metrics"]["items"]) if same.get("metrics") else None,
                 "artifacts": len(same["artifacts"]), "resources": len(same["resources"]), "seq": None,
-                "linked_attempt": _link_attempt(store, run, evidence, observed, loaded.path), "branch": target,
+                "linked_attempt": _link_attempt(store, run, evidence, observed, loaded.path,
+                                                 link_attempt), "branch": target,
                 **summary_of}, recovered)
 
     def publish_artifacts() -> None:
@@ -592,7 +775,11 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
     start_node = parent_ids[0] if parent_ids else None
     # a new solution whose name another writer took meanwhile gets its own name. A name the caller pinned
     # (--expect-head) or the host bound (the variant) is never exchanged for another
-    may_rename = first_commit and expect_head is None and target != store.variant
+    # a commit that named no solution (the default one), and one the Kit makes by itself for a finished run,
+    # never starts a solution nobody asked for: it is refused with REF_CHANGED like any commit whose solution
+    # moved, and its retry continues that solution (``live.record`` retries by itself)
+    may_rename = first_commit and expect_head is None and target != store.variant and branch is not None \
+        and not auto
     renamed_from: str | None = None
     with store.locked(lock_wait_s) as recovered:
         old = store.read_ref(target)
@@ -634,7 +821,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
               "old": old, "parents": parent_ids, "changes": len(edit["changes"]),
               "metrics": len(metric_doc["items"]) if metric_doc else None, "artifacts": len(identity["artifacts"]),
               "resources": len(identity["resources"]), "seq": seq,
-              "linked_attempt": _link_attempt(store, run, evidence, node_id, loaded.path), "branch": target,
+              "linked_attempt": _link_attempt(store, run, evidence, node_id, loaded.path,
+                                                link_attempt), "branch": target,
               **summary_of}
     return finish(result, recovered, renamed_from)
 
@@ -664,22 +852,30 @@ def _provenance(store: st.TreeStore, node_id: str, branch: str | None, run: Path
 
 
 def _link_attempt(store: st.TreeStore, run: PathLike | None, evidence: Sequence[nd.Blob], node_id: str,
-                  project: Path) -> str | None:
+                  project: Path, known: tuple[PathLike, str, int] | None = None) -> str | None:
     """Link the live attempt that published exactly the committed run to ``node_id`` (``commit``); its key, or None.
-    Never fails the commit: a channel that cannot be read or written links nothing."""
+    ``known``: ``(channel, case, n)``, the attempt the caller names (no search). Never fails the commit: a channel
+    that cannot be read or written links nothing."""
     manifest = next((blob for blob in evidence if blob.role == "run.manifest"), None)
     if run is None or manifest is None:
         return None
     try:
         from ..live import registry
-        from ..live.channel import env_channel, file_identity, project_channel, workspace_channel
+        from ..live.channel import env_channel, file_identity, folder_channel, project_channel, workspace_channel
 
         run_dir = Path(run).resolve()
         identity = file_identity(run_dir / "manifest.json")
         if identity is None or identity.get("sha256") != manifest.sha256:
             return None  # the run directory holds another manifest now
+        if known is not None:
+            channel_dir, case_id, n = known
+            return _write_link(Path(channel_dir), case_id, int(n), node_id)
+        unbound = design_scope.current() is None
+        # outside a host also the cache channel of the Project's folder: a run published before the workspace
+        # existed (this commit may be what created it) went there
         channels = [env_channel(), workspace_channel(store.workspace) if store.design else None,
-                    project_channel(project), project_channel(run_dir / "project.json")]
+                    project_channel(project), project_channel(run_dir / "project.json"),
+                    *((folder_channel(project), folder_channel(run_dir / "project.json")) if unbound else ())]
         for channel in dict.fromkeys(c.resolve() for c in channels if c is not None):
             for case_id in registry.list_case_ids(channel):
                 for n in reversed(registry.attempt_numbers(channel, case_id)):
@@ -690,8 +886,12 @@ def _link_attempt(store: st.TreeStore, run: PathLike | None, evidence: Sequence[
                         continue
                     start = registry.read_attempt(channel, case_id, n) or {}
                     design = start.get("design") if registry.valid_design(start.get("design")) else None
-                    if design != store.design:
-                        continue  # another design's attempt (or an unbound one for a bound commit): not this tree's
+                    # another requirement's attempt is not this tree's. An attempt that names none is, when this
+                    # process has no host binding: the run was published before the workspace had a requirement, or
+                    # outside one, and this commit is what gives it a tree (the run directory and its manifest are
+                    # the match; an attempt already linked to another node is never taken)
+                    if design != store.design and not (design is None and unbound):
+                        continue
                     return _write_link(channel, case_id, n, node_id)
     except (OSError, ValueError, wc.WorkflowError):  # registry.ChannelUnavailable is an OSError: the commit stands
         return None
@@ -759,7 +959,7 @@ def _refs_of(store: st.TreeStore) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for name, node_id in store.branches().items():
         out.setdefault(node_id, []).append(name)
-    _branch, head_node = store.head()
+    _branch, head_node = _head(store)
     if head_node is not None:
         out.setdefault(head_node, []).append("HEAD")
     return out
@@ -921,15 +1121,23 @@ def show(ref: str, *, project: bool = False, workspace: PathLike | None = None, 
             "verification": _verification(store, node), "workspace": store.workspace.as_posix()}
 
 
-def log(ref: str = "HEAD", *, all: bool = False, graph: bool = False,
+def log(ref: str = "HEAD", *, all: bool = False, graph: bool = False, limit: int | None = None,
         workspace: PathLike | None = None, requirement: Any = _UNSET) -> dict:
     """Nodes reachable from ``ref`` (every ref with ``all``) over every parent, children before parents (ties: newer
-    first, then node id). ``graph`` adds ``edges`` ([child, parent]), ``refs`` ({branch: node_id}) and ``head``."""
-    store = _open(workspace, requirement)
+    first, then node id). Each entry names the node (``label``: ``<solution>·<ordinal>``, None for a node of no
+    solution), whether it is a milestone (``milestone``, ``marks``) and whether only the Kit committed it by itself
+    (``auto``, ``kind``: ``run`` or ``study``; a finished run's node is one until somebody marks it). ``limit``: at
+    most that many entries, the newest first; ``truncated`` then says how many more there are. ``graph`` adds
+    ``edges`` ([child, parent]; with ``limit``, those between the entries listed), ``refs`` ({branch: node_id}) and
+    ``head``.
+    ``HEAD`` (the default) is the line this process works on (``_head``): the solution a host bound it to, else the
+    one the tree's HEAD names; a solution without a node yet lists the line it starts from, and nothing when it
+    starts from the requirement. A registered requirement that has no node yet lists nothing."""
+    store = _open(workspace, requirement, empty=True)
     if all:
         starts = store.tips()
-    elif ref == "HEAD" and store.head()[1] is None:
-        starts = []  # an unborn HEAD: nothing to list yet
+    elif ref == "HEAD" and _head(store)[1] is None:
+        starts = []  # no node on this line yet: nothing to list
     else:
         starts = [_resolve(store, ref)]
     found = {node_id: store.read_node(node_id) for node_id in store.ancestry(starts)}
@@ -951,18 +1159,34 @@ def log(ref: str = "HEAD", *, all: bool = False, graph: bool = False,
             children[parent] -= 1
             if children[parent] == 0:
                 heapq.heappush(ready, key(parent))
+    if limit is not None and limit < 1:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "--limit is a positive number of nodes")
+    truncated = max(0, len(order) - limit) if limit is not None else 0
+    if truncated:
+        order = order[:limit]
     refs = _refs_of(store)
+    provenance = store.read_provenance()
+    labels = sol.node_labels(store, provenance=provenance) if order else {}
     entries = []
     for node_id in order:
         identity = found[node_id]["identity"]
-        entries.append({"node_id": node_id, "parents": identity["parents"], "project_hash": identity["project"]["hash"],
-                        "message": identity["edit"].get("message"), "t": found[node_id]["recorded"].get("t"),
-                        "refs": refs.get(node_id, []),
+        named = labels.get(node_id) or {}
+        kinds = [record.get("kind") for record in provenance.get(node_id) or () if record.get("auto")]
+        entries.append({"node_id": node_id, "label": named.get("label"), "parents": identity["parents"],
+                        "project_hash": identity["project"]["hash"], "message": identity["edit"].get("message"),
+                        "t": found[node_id]["recorded"].get("t"), "refs": refs.get(node_id, []),
+                        "milestone": bool(named.get("milestone")), "marks": named.get("marks") or [],
+                        "auto": bool(named.get("auto")),
+                        "kind": next((kind for kind in kinds if kind), None) if named.get("auto") else None,
                         "metrics": len(identity["metrics"]["items"]) if identity.get("metrics") else None})
     result: dict = {"status": "COMPLETED", "nodes": entries}
+    if truncated:
+        result["truncated"] = truncated
     if graph:
-        head_branch, head_node = store.head()
-        result["edges"] = [[node_id, parent] for node_id in order for parent in found[node_id]["identity"]["parents"]]
+        head_branch, head_node = _head(store)
+        listed = set(order)
+        result["edges"] = [[node_id, parent] for node_id in order for parent in found[node_id]["identity"]["parents"]
+                           if parent in listed]
         result["refs"] = store.branches()
         result["head"] = {"branch": head_branch, "node_id": head_node}
     result["workspace"] = store.workspace.as_posix()
@@ -1055,10 +1279,10 @@ def checkout(ref: str, out: PathLike, *, overwrite: bool = False, move_head: boo
              requirement: Any = _UNSET) -> dict:
     """Write the node's Project to ``out`` and its resources beside it, after verifying the node, its object and
     every artifact (evidence included); then (``move_head``) point HEAD at it: symbolic when ``ref`` is a branch
-    (or HEAD), else detached. Never needs the original run directory. A variant-bound process leaves HEAD alone (the
-    design's HEAD is the baseline others commit to; the variant's own commits go to its branch anyway). Outside a
-    host, checking out a solution of the workspace's current requirement also makes it the current solution (the
-    next commit continues it)."""
+    (or HEAD), else detached. Never needs the original run directory. A process a host bound to a solution leaves
+    the tree's HEAD alone (its own commits go to its solution whatever HEAD names; HEAD is the line of the
+    conversations that have no solution of their own). Outside a host, checking out a solution of the workspace's
+    current requirement also makes it the current solution (the next commit continues it)."""
     store = _open(workspace, requirement)
     node_id = _resolve(store, ref)
     node = store.read_node(node_id)
@@ -1134,31 +1358,143 @@ def checkout(ref: str, out: PathLike, *, overwrite: bool = False, move_head: boo
     return result
 
 
+#: Failing nodes ``verify`` lists in its bounded form (``failures_only``); ``failed`` and ``failures`` stay exact.
+VERIFY_NODES = 50
+_UNREADABLE = ("TREE_OBJECT_CORRUPT", "TREE_OBJECT_MISSING")
+
+
+def _first_failure(item: dict) -> str:
+    """The code of the first check a verified node fails (``verify``'s ``failures`` counts by it)."""
+    if item.get("node") != "ok":
+        return str(item.get("node"))
+    if item.get("object") != "ok":
+        return str(item.get("object"))
+    for key in ("artifacts", "resources"):
+        for check in item.get(key) or ():
+            if not check.get("ok"):
+                return str(check.get("code"))
+    if not (item.get("metrics") or {}).get("ok", True):
+        return "METRICS_NOT_BOUND"
+    return "PARENT_MISSING"
+
+
+def _verify_target(store: st.TreeStore, ref: Any, results: list[dict], ref_problems: list[dict]) -> list[str]:
+    """The node ``verify REF`` checks, as a list (empty when what stands in the way was reported instead). A ref
+    that names nothing is refused as everywhere (``REF_NOT_FOUND``, ``NODE_NOT_FOUND``, ``REF_AMBIGUOUS``); a branch
+    file or HEAD that cannot be read, and a damaged or missing node on the ``~N`` walk, are findings: reported, not
+    raised."""
+    if not isinstance(ref, str) or not ref:
+        raise wc.WorkflowError("REF_NOT_FOUND", f"{ref!r} is not a ref", ref=ref)
+    base, steps = _split(ref)
+    try:
+        node_id = _base_node(store, base, ref)
+    except wc.WorkflowError as exc:
+        if exc.code != "TREE_OBJECT_CORRUPT" or exc.details.get("kind") != "ref":
+            raise
+        ref_problems.append({"code": exc.code, "ref": base, **exc.details})
+        return []
+    for step in range(steps):
+        try:
+            parents = store.read_node(node_id)["identity"]["parents"]
+        except wc.WorkflowError as exc:
+            if exc.code not in _UNREADABLE:
+                raise
+            results.append({"node_id": node_id, "ok": False, "node": exc.code})  # the walk ends at what it found
+            return []
+        if not parents:
+            raise wc.WorkflowError("REF_NOT_FOUND", f"{ref!r} walks past the root {node_id} ({step} of {steps} "
+                                   "first parents exist)", ref=ref)
+        node_id = parents[0]
+    return [node_id]
+
+
+def _readable_refs(store: st.TreeStore, problems: list[dict]) -> tuple[dict[str, str], set[str]]:
+    """``({branch: node id}, names of the branch files that cannot be read)``; each unreadable one is added to
+    ``problems`` and the others are still read."""
+    try:
+        names = sorted(os.listdir(store.heads))
+    except OSError:
+        return {}, set()
+    refs: dict[str, str] = {}
+    damaged: set[str] = set()
+    for name in names:
+        if st.branch_problem(name) is not None:
+            continue
+        try:
+            node_id = store.read_ref(name)
+        except wc.WorkflowError as exc:
+            problems.append({"code": exc.code, "ref": name, **exc.details})
+            damaged.add(name)
+            continue
+        except OSError as exc:
+            problems.append({"code": "TREE_OBJECT_CORRUPT", "ref": name, "kind": "ref", "actual": str(exc)})
+            damaged.add(name)
+            continue
+        if node_id is not None:
+            refs[name] = node_id
+    return refs, damaged
+
+
+def _lost_branches(known: dict[str, dict], stored: set[str], damaged: set[str], only: str | None) -> list[dict]:
+    """A solution that has stored nodes and no branch (``SOLUTION_BRANCH_MISSING``): its branch file was lost, and
+    a commit would start the solution again. A branch file that is there but damaged is reported as that."""
+    problems = []
+    for name, info in known.items():
+        if (only is not None and name != only) or info["head"] is not None or name in damaged:
+            continue
+        nodes = [node_id for node_id in info["node_ids"] if node_id in stored]
+        if nodes:
+            problems.append({"code": "SOLUTION_BRANCH_MISSING", "ref": name, "solution": name, "last": nodes[-1],
+                             "nodes": len(nodes), "message": f"solution {name!r} has {len(nodes)} stored node(s) "
+                             f"and no branch; 'os-optics-kit node ref {name} {nodes[-1][:12]}' restores it at its "
+                             "newest node"})
+    return problems
+
+
 def verify(ref: str | None = None, *, solution: str | None = None, workspace: PathLike | None = None,
            engine: bool = True, failures_only: bool = False, requirement: Any = _UNSET) -> dict:
     """Verify one node (``ref``), one solution (``solution``) or the whole tree; never raises for what it finds (it
-    reports it), and ``ok`` is false when anything is wrong.
+    reports it), and ``ok`` is false when anything is wrong. Only a ref or a solution name that names nothing is
+    refused.
 
     Of every node it checks: the node document, its Project and every artifact and resource against their hashes,
     the binding of its metrics to its archived evidence, and that every parent is stored (``parents``). ``engine``:
-    also re-read each object with the Engine (osc1), when the Engine is installed. Of a solution: its nodes, that
-    its branch names a stored node, and its record (valid, and the node it starts from stored). Of the whole tree:
-    every stored node, every branch and HEAD (``refs``; a HEAD naming a branch that does not exist is
-    ``HEAD_DANGLING`` once the tree has a branch), every solution record (``solutions``) and every mark (``marks``:
-    a mark set on a node that is not stored, a status or title of a solution the tree does not have).
+    also re-read each object with the Engine (osc1), when the Engine is installed. A node (or a node on the ``~N``
+    walk to it) that is damaged or missing is reported like any other (``"node": "TREE_OBJECT_CORRUPT"``).
 
-    ``failures_only``: list only the nodes that have a problem under ``nodes`` (``checked`` stays the number
-    verified): the bounded form ``os-optics-kit node verify`` prints."""
+    Of a solution: its nodes, its branch (a branch file that cannot be read, a branch naming a node that is not
+    stored, and ``SOLUTION_BRANCH_MISSING``: stored nodes and no branch file, with the ``node ref`` that restores
+    it) and its record (valid, and the node it starts from stored).
+
+    Of the whole tree: every stored node, every branch and HEAD (``refs``), every solution record (``solutions``)
+    and every mark (``marks``: a mark set on a node that is not stored, a status or title of a solution the tree
+    does not have). HEAD: a HEAD file that cannot be read; ``HEAD_MISSING`` (the tree has branches and no HEAD);
+    ``HEAD_DANGLING`` (HEAD names a branch that does not exist). A HEAD that names a started solution without a
+    node yet is sound, and so is the ``main`` an earlier kit wrote into HEAD when it made the tree and nobody ever
+    committed to: that one is listed under ``refs.notes`` (``HEAD_UNBORN``), not as a problem.
+
+    ``notes`` (under ``refs`` and ``solutions``, only when there are any) are facts worth knowing that are no damage
+    and leave ``ok`` alone: ``HEAD_UNBORN``, and ``SOLUTION_FROM_MISMATCH`` (a solution's record names another
+    start than its first node has: a first commit named another parent; the readers follow the node).
+
+    ``failures_only``: the bounded form ``os-optics-kit node verify`` prints: under ``nodes`` only nodes that have a
+    problem, and at most ``VERIFY_NODES`` of them (``nodes_truncated`` then). ``checked`` and ``failed`` stay exact,
+    and ``failures`` counts the failing nodes by the first check each fails, so a problem every node has (a lost
+    ``objects/`` folder) reads as one line whatever the size of the tree."""
     if ref is not None and solution is not None:
         raise wc.WorkflowError("ARGUMENTS_INVALID", "give a node (REF) or --solution NAME, not both")
-    store = _open(workspace, requirement)
+    store = _open(workspace, requirement, empty=True)
     scope = "node" if ref is not None else "solution" if solution is not None else "tree"
     stored = set(store.node_ids())
     ref_problems: list[dict] = []
+    ref_notes: list[dict] = []
     solution_problems: list[dict] = []
+    solution_notes: list[dict] = []
     mark_problems: list[dict] = []
+    results: list[dict] = []
+    found: sol.Lines | None = None
     if ref is not None:
-        ids = [_resolve(store, ref)]
+        ids = _verify_target(store, ref, results, ref_problems)
     elif solution is not None:
         st.check_branch(solution)
         found = sol.lines(store)
@@ -1166,14 +1502,20 @@ def verify(ref: str | None = None, *, solution: str | None = None, workspace: Pa
         if solution not in known:
             raise solution_not_found(store, solution, list(known))
         ids = [node_id for node_id in known[solution]["node_ids"] if node_id in stored]
-        head = known[solution]["head"]
+        damaged: set[str] = set()
+        try:
+            head = store.read_ref(solution)  # the branch itself: a damaged file is a finding, not "no node yet"
+        except wc.WorkflowError as exc:
+            ref_problems.append({"code": exc.code, "ref": solution, **exc.details})
+            head = None
+            damaged.add(solution)
         if head is not None and head not in stored:
             ref_problems.append({"code": "TREE_OBJECT_MISSING", "ref": solution, "node_id": head})
         elif head is not None and head not in ids:
             ids.append(head)  # a branch pointed at a node of another line (node ref): verify what it names
+        ref_problems += _lost_branches(known, stored, damaged, solution)
     else:
         ids = sorted(stored)
-    results = []
     for node_id in ids:
         try:
             node = store.read_node(node_id)
@@ -1186,28 +1528,42 @@ def verify(ref: str | None = None, *, solution: str | None = None, workspace: Pa
         checked["ok"] = checked["ok"] and not absent
         results.append({"node_id": node_id, "node": "ok", **checked})
     if scope == "tree":
+        found = sol.lines(store)
+        known = sol.solutions_of(store, found=found)
+        refs, damaged = _readable_refs(store, ref_problems)
         try:
-            refs = store.branches()
+            raw_head = store.read_head()
         except wc.WorkflowError as exc:
-            ref_problems.append({"code": exc.code, **exc.details})
-            refs = {}
-        try:
-            head_branch, head_node = store.head()
-        except wc.WorkflowError as exc:
-            ref_problems.append({"code": exc.code, **exc.details})
-            head_branch = head_node = None
+            ref_problems.append({"code": exc.code, "ref": "HEAD", **exc.details})
+            raw_head = ""
+        symbolic = raw_head is not None and raw_head.startswith("ref: refs/heads/")
+        head_branch = raw_head[len("ref: refs/heads/"):] if raw_head and symbolic else None
+        head_node = raw_head if raw_head and not symbolic else None
         for name, node_id in [*refs.items(), *([("HEAD", head_node)] if head_node else [])]:
             if node_id not in stored:
                 ref_problems.append({"code": "TREE_OBJECT_MISSING", "ref": name, "node_id": node_id})
-        if head_branch is not None and head_node is None and refs:
-            ref_problems.append({"code": "HEAD_DANGLING", "ref": "HEAD", "branch": head_branch, "message":
-                                 f"HEAD names {head_branch!r}, which has no node; the next commit moves HEAD to its "
-                                 "solution"})
+        if raw_head is None and refs:
+            ref_problems.append({"code": "HEAD_MISSING", "ref": "HEAD", "message": "the tree has branches and no "
+                                 "HEAD; the next commit writes it (it will name that commit's solution)"})
+        elif head_branch is not None and head_branch not in refs and head_branch not in damaged and refs \
+                and not store.started(head_branch):
+            if head_branch == st.DEFAULT_BRANCH and not found.nodes.get(head_branch):
+                # an earlier kit wrote HEAD -> main when it made the tree; every commit named another solution
+                ref_notes.append({"code": "HEAD_UNBORN", "ref": "HEAD", "branch": head_branch, "message":
+                                  f"HEAD names {head_branch!r}, which an earlier kit set when it made the tree and "
+                                  "nobody committed to; nothing is damaged (a commit of a process that has no "
+                                  f"solution of its own starts {head_branch!r}, any other commit leaves or moves "
+                                  "HEAD)"})
+            else:
+                ref_problems.append({"code": "HEAD_DANGLING", "ref": "HEAD", "branch": head_branch, "message":
+                                     f"HEAD names {head_branch!r}, which has no node; the next commit moves HEAD to "
+                                     "its solution"})
+        ref_problems += _lost_branches(known, stored, damaged, None)
     if scope != "node":
-        solution_problems = _solution_problems(store, stored, only=solution)
+        solution_problems, solution_notes = _solution_problems(store, stored, only=solution, found=found)
     if scope == "tree":
         marks = sol.read_marks(store)
-        names = set(solution_names(store)) | set(sol.lines(store).nodes)
+        names = set(sol.read_solutions(store)) | set(refs) | damaged | set(found.nodes if found else ())
         for node_id in marks.marked_nodes():
             if node_id not in stored:
                 mark_problems.append({"code": "MARK_NODE_MISSING", "node_id": node_id,
@@ -1216,24 +1572,34 @@ def verify(ref: str | None = None, *, solution: str | None = None, workspace: Pa
             if name not in names:
                 mark_problems.append({"code": "MARK_SOLUTION_MISSING", "solution": name})
     ok = (all(item["ok"] for item in results) and not ref_problems and not solution_problems and not mark_problems)
-    listed = [item for item in results if not item["ok"]] if failures_only else results
-    return {"status": "COMPLETED", "ok": ok, "scope": scope, "checked": len(results),
-            "failed": sum(1 for item in results if not item["ok"]), "nodes": listed,
-            "refs": {"ok": not ref_problems, "problems": ref_problems},
-            "solutions": {"ok": not solution_problems, "problems": solution_problems},
+    failing = [item for item in results if not item["ok"]]
+    failures: dict[str, int] = {}
+    for item in failing:
+        code = _first_failure(item)
+        failures[code] = failures.get(code, 0) + 1
+    listed = failing[:VERIFY_NODES] if failures_only else results
+    return {"status": "COMPLETED", "ok": ok, "scope": scope, "checked": len(results), "failed": len(failing),
+            "failures": failures, "nodes": listed, "nodes_truncated": failures_only and len(failing) > len(listed),
+            "refs": {"ok": not ref_problems, "problems": ref_problems, **({"notes": ref_notes} if ref_notes else {})},
+            "solutions": {"ok": not solution_problems, "problems": solution_problems,
+                          **({"notes": solution_notes} if solution_notes else {})},
             "marks": {"ok": not mark_problems, "problems": mark_problems},
             "requirement": store.design or None, "workspace": store.workspace.as_posix()}
 
 
-def _solution_problems(store: st.TreeStore, stored: set[str], *, only: str | None = None) -> list[dict]:
-    """What is wrong with the stored solution records (all, or the one of solution ``only``): a file that is no valid
-    record of its name (``SOLUTION_RECORD_INVALID``), a record starting from a node that is not stored
-    (``SOLUTION_FROM_MISSING``)."""
+def _solution_problems(store: st.TreeStore, stored: set[str], *, only: str | None = None,
+                       found: sol.Lines | None = None) -> tuple[list[dict], list[dict]]:
+    """``(problems, notes)`` of the stored solution records (all, or the one of solution ``only``). Problems: a file
+    that is no valid record of its name (``SOLUTION_RECORD_INVALID``), a record starting from a node that is not
+    stored (``SOLUTION_FROM_MISSING``). Notes (no damage): a record whose ``from`` is not the first parent of the
+    solution's first stored node (``SOLUTION_FROM_MISMATCH``: the first commit named another parent; a record is
+    never rewritten, and the readers follow the node)."""
     problems: list[dict] = []
+    notes: list[dict] = []
     try:
         names = sorted(os.listdir(store.solutions_dir))
     except OSError:
-        return problems
+        return problems, notes
     for file_name in names:
         name = file_name[:-5] if file_name.endswith(".json") else None
         if only is not None and name != only:
@@ -1253,7 +1619,20 @@ def _solution_problems(store: st.TreeStore, stored: set[str], *, only: str | Non
         start = (record.get("from") or {}).get("node")
         if start is not None and start not in stored:
             problems.append({"code": "SOLUTION_FROM_MISSING", "solution": name, "node_id": start})
-    return problems
+        first = next((node_id for node_id in (found.nodes.get(name) if found else None) or ()
+                      if node_id in stored), None)
+        if first is not None:
+            try:
+                parents = store.read_node(first)["identity"]["parents"]
+            except (wc.WorkflowError, KeyError, TypeError):
+                continue  # reported with the node
+            actual = parents[0] if parents else None
+            if actual != start and first == (found.nodes[name][0] if found else None):
+                notes.append({"code": "SOLUTION_FROM_MISMATCH", "solution": name, "record": start, "node": actual,
+                              "first_node": first, "message": f"the record of {name!r} says it starts from "
+                              f"{start or 'the requirement'}, its first node has parent "
+                              f"{actual or 'none (a root)'}; 'node status' and the Viewer follow the node"})
+    return problems, notes
 
 
 # --------------------------------------------------------------------------------------------- solutions / marks
@@ -1265,29 +1644,92 @@ def _one_line(text: Any, what: str, limit: int) -> str:
     return value
 
 
+def _default_target(store: st.TreeStore) -> str | None:
+    """The solution a commit without ``--branch`` writes in this tree now (``_commit_target``), None when it would
+    be refused for lack of one."""
+    try:
+        return _commit_target(store, None, *store.head())
+    except wc.WorkflowError:
+        return None
+
+
+def current_solution(store: st.TreeStore) -> str | None:
+    """The solution this process works on, when one is set: the one a host bound it to; else, outside a host, the
+    workspace's current solution; else the solution the tree's HEAD names (the workspace-wide tree of an earlier
+    kit has no other pointer), else the tree's only solution."""
+    return store.variant or store.solution or default_solution(store)
+
+
 def solution_start(name: str, *, start: str | None = None, title: str | None = None,
-                   workspace: PathLike | None = None, requirement: Any = _UNSET) -> dict:
+                   workspace: PathLike | None = None, requirement: Any = _UNSET,
+                   lock_wait_s: float | None = None) -> dict:
     """Start a solution: publish its record (``solutions`` module). ``start``: the node it starts from (a ref), or
     None / ``"requirement"``: the requirement itself (its first node has no parent). A name that is taken, by a
     record or a branch, or by another writer starting the same name at this moment, gets a suffix (``NAME-2``,
     ``NAME-3``, ...); nobody is refused. The solution's branch appears with its first commit, which continues
-    ``start``. Outside a host the new solution also becomes the workspace's current one (``current``), when its
-    requirement is the current one. Creates the tree, and outside a host the requirement, when there is none yet.
+    ``start``. Creates the tree, and outside a host the requirement, when there is none yet (never when ``start``
+    names a node: ``REF_NOT_FOUND``, nothing created).
+
+    Outside a host the started solution becomes the one the next commit without ``--branch`` writes (``current``
+    true): in the workspace's current requirement through ``current.json``; in the workspace-wide tree of an
+    earlier kit, which has no such pointer, by pointing the tree's HEAD at it (``TreeStore.point_head``). Where it
+    does not (``current`` false), ``next`` says where commits go and what to do: inside a host the conversation
+    stays on the solution it is bound to (``bound``), and the host's ``requirement`` tool (action ``solution``)
+    binds a conversation to the new one; a requirement that is not the workspace's current one is written by naming
+    it.
 
     Returns ``{"solution": ACTUAL, "requested": NAME, "renamed": bool, "from": {"node": ID} | None, "title",
-    "requirement": ID | None, "current": bool}``."""
+    "requirement": ID | None, "current": bool}``, with ``next`` (and ``bound``) when ``current`` is false."""
     st.check_branch(name)
     if title is not None:
         title = _one_line(title, "a solution's title", sol.TITLE_MAX)
-    store = _open(workspace, requirement, create="requirement")
-    node_id = None if start is None or start == "requirement" else _resolve(store, start)
-    actual = _claim(store, name, start=node_id, title=title, origin="start")
-    current = False
-    if store.current and store.variant is None:
-        current = _set_current(store, actual, (store.solution, None))
+    named = [] if start is None or start == "requirement" else [start]
+    store = _open_writer(workspace, requirement, named=named)
+    try:
+        node_id = _resolve(store, start) if named else None
+        actual = _claim(store, name, start=node_id, title=title, origin="start")
+        current, bound, step = False, None, None
+        commit_here = f"os-optics-kit node commit FILE --branch {actual}"
+        if design_scope.current() is not None:
+            bound = store.variant
+            if bound is not None:
+                step = (f"this conversation stays bound to solution {bound!r}: its commits keep going there, and a "
+                        f"commit here with --branch {actual} is refused once {actual!r} has a node. To work on "
+                        f"{actual!r}, use the host's `requirement` tool (action solution), which binds a "
+                        "conversation to it")
+            else:
+                default = _default_target(store)
+                step = (f"commits here still go to {repr(default) if default else 'the solution HEAD names'}: this "
+                        f"conversation has no solution of its own. Commit to {actual!r} with '{commit_here}' (on "
+                        "every commit), or bind the conversation to it with the host's `requirement` tool (action "
+                        "solution)")
+        elif store.current:
+            current = _set_current(store, actual, (store.solution, None))
+            if not current:
+                step = (f"another command changed the workspace's current solution meanwhile; commit to {actual!r} "
+                        f"with '{commit_here}'")
+        elif store.design:
+            step = (f"requirement {store.design} is not the workspace's current one, so a commit without options "
+                    f"goes elsewhere; commit to {actual!r} with '{commit_here} --requirement {store.design}', or "
+                    f"make it current first: 'os-optics-kit requirement use {store.design} --solution {actual}'")
+        else:
+            # the workspace-wide tree of an earlier kit: its HEAD is the only pointer a commit follows
+            with store.locked(lock_wait_s):
+                store.point_head(actual)
+            current = design_scope.read_current(store.workspace) is None and bool(store.node_ids())
+            if not current:
+                step = (f"HEAD of the workspace-wide tree names {actual!r} now, but a commit without options uses "
+                        f"the workspace's current requirement; commit to {actual!r} with '{commit_here} "
+                        "--requirement none'")
+    except wc.WorkflowError as exc:
+        raise _with_created(store, exc) from None
     result = {"status": "COMPLETED", "solution": actual, "requested": name, "renamed": actual != name,
               "from": {"node": node_id} if node_id else None, "title": title, "requirement": store.design or None,
               "current": current, "workspace": store.workspace.as_posix()}
+    if bound is not None:
+        result["bound"] = bound
+    if step is not None:
+        result["next"] = step
     if store.created:
         result["requirement_created"] = store.created
     return result
@@ -1297,9 +1739,10 @@ def solution_list(*, workspace: PathLike | None = None, requirement: Any = _UNSE
     """Every solution of the tree, oldest first (stored records and, for a tree of an earlier kit, the solutions its
     branches and commits show): ``{"solutions": [{"name", "title", "status", "reason", "from": {"node", "solution"}
     | None, "head", "nodes", "registered", "created_at"}], "chosen", "current", "requirement"}``. ``nodes``: its
-    stored nodes; ``current``: the solution a commit without ``--branch`` writes here, when one is set (the bound
-    variant, or the workspace's current solution)."""
-    store = _open(workspace, requirement)
+    stored nodes; ``current``: the solution this process works on, when one is set (``current_solution``: the bound
+    solution, the workspace's current one, else the one the tree's HEAD names). A registered requirement that has
+    no node yet lists none."""
+    store = _open(workspace, requirement, empty=True)
     known = sol.solutions_of(store)
     stored = set(store.node_ids())
     marks = sol.read_marks(store)
@@ -1308,7 +1751,7 @@ def solution_list(*, workspace: PathLike | None = None, requirement: Any = _UNSE
                 "nodes": sum(1 for node_id in info["node_ids"] if node_id in stored),
                 "registered": info["registered"], "created_at": info["created_at"]} for name, info in known.items()]
     return {"status": "COMPLETED", "solutions": entries, "chosen": marks.chosen if marks.chosen in known else None,
-            "current": store.variant or store.solution, "requirement": store.design or None,
+            "current": current_solution(store), "requirement": store.design or None,
             "workspace": store.workspace.as_posix()}
 
 
@@ -1400,26 +1843,27 @@ def mark(ref: str, name: str, *, on: bool = True, message: str | None = None, wo
 def status(*, solution: str | None = None, workspace: PathLike | None = None, requirement: Any = _UNSET) -> dict:
     """The state of a requirement's tree in one bounded document (``solutions.overview``): the requirement, its
     solutions with status, newest node, milestones and metrics, and the runs in progress of each (``running``).
-    ``solution``: only that solution under ``solutions`` (the counts stay the whole tree's). A worker reads this
-    instead of walking the log.
+    ``solution``: only that solution under ``solutions`` (the counts stay the whole tree's), read in full whatever
+    the document's bounds. A worker reads this instead of walking the log. A registered requirement that has no node
+    yet answers with the requirement and no solution. ``current``: the solution this process works on
+    (``current_solution``); a document cut to its bound of solutions still lists it.
 
     ``running`` of a solution: its runs in progress, newest first: ``[{"case", "attempt", "started_at",
     "conversation", "activity"}]`` (``conversation``: the conversation that started it, ``activity``: the analysis
     command of an analysis; each only when known), at most ``RUNNING_MAX``. ``running_attempts`` gives them all,
     also those that name the requirement and no solution (a run started before the requirement had one)."""
-    store = _open(workspace, requirement)
-    document = sol.overview(store)
+    store = _open(workspace, requirement, empty=True)
     if solution is not None:
         st.check_branch(solution)
-        entries = [entry for entry in document["solutions"] if entry["name"] == solution]
-        if not entries:
-            raise solution_not_found(store, solution)
-        document["solutions"] = entries
+    current = current_solution(store)
+    document = sol.overview(store, only=solution, keep=[current])
+    if solution is not None and not document["solutions"]:
+        raise solution_not_found(store, solution)
     running = running_attempts(store)
     for entry in document["solutions"]:
         found = [item for item in running if item["solution"] == entry["name"]]
         entry["running"] = [_running_entry(item) for item in found[:RUNNING_MAX]]
-    document["current"] = store.variant or store.solution
+    document["current"] = current
     return document
 
 

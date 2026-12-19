@@ -3,7 +3,7 @@ history that reproduces the search.
 
 Usage:
   os-optics-kit optimize SPEC.json --out DIR [--method trf|slsqp] [--max-evaluations N] [--workers N] [--overwrite]
-                         [--commit-best [--branch BRANCH] [-m MSG] [--workspace DIR]]
+                         [--commit-best [--branch SOLUTION] [-m MSG] [--workspace DIR]]
 
 SPEC.json (schema ``os-optics-kit.optimize-spec`` v1; every field but ``project``, ``variables`` and an objective or
 constraint is optional):
@@ -67,8 +67,8 @@ DIR (new or empty, else OUTPUT_EXISTS unless --overwrite):
   best-project.json  the best feasible Project (only when one exists)
   best-run/          with --commit-best: ``os-optics project run`` of best-project.json, the commit's evidence
 
---commit-best records best-project.json in the workspace design tree (``os-optics-kit node commit``) on BRANCH (default
-the branch HEAD names) with the metrics of best-run/ and result.json archived as the ``optimize-result`` artifact.
+--commit-best records best-project.json in the design tree (``os-optics-kit node commit``) as a node of SOLUTION
+(default: the bound or current solution, else the solution HEAD names) with the metrics of best-run/ and result.json archived as the ``optimize-result`` artifact.
 stdout then carries ``commit``: the commit's node_id, branch, created and seq, or ``{"error": {code, message}}`` when
 the run or the commit is refused (the optimization's own status and exit are unchanged; a COMMIT_BEST_FAILED warning
 line goes to stderr); with no feasible best, ``{"skipped": "NO_FEASIBLE"}``. An invalid --branch is refused before
@@ -726,7 +726,10 @@ def commit_best(result: dict[str, Any], out_dir: str | Path, *, branch: str | No
     try:
         if run_dir.exists():
             shutil.rmtree(run_dir)
-        code, document, stderr = cases.run_project(project, run_dir, os.environ.copy())
+        # without the live feed (as ``node reproduce`` runs): a run through it would be committed by itself as an
+        # automatic node, and the commit below, the study's node, would become a second node, its child
+        environment = {key: value for key, value in os.environ.items() if key != "OS_OPTICS_KIT_LIVE_AUTO"}
+        code, document, stderr = cases.run_project(project, run_dir, environment)
         if code not in (0, 1, 2, 3):
             problems = (document or {}).get("problems") if isinstance(document, dict) else None
             return {"error": {"code": "ENGINE_RUN_FAILED", "message": f"os-optics project run of best-project.json "
@@ -759,8 +762,8 @@ def main(argv: list[str] | None = None) -> int:
 
     parser.add_argument("--commit-best", action="store_true", help="record best-project.json in the workspace "
                         "design tree (node commit) with the metrics of a fresh run of it")
-    parser.add_argument("--branch", metavar="BRANCH", help="with --commit-best: the branch to move (default: the "
-                        "branch HEAD names)")
+    parser.add_argument("--branch", metavar="SOLUTION", help="with --commit-best: the solution to write (default: "
+                        "the bound or current solution, else the solution HEAD names)")
     parser.add_argument("-m", "--message", metavar="MSG", help="with --commit-best: the node's message")
     parser.add_argument("--workspace", type=Path, metavar="DIR", help="with --commit-best: the directory holding "
                         ".os-optics/ (default: the nearest of the current directory and its ancestors)")

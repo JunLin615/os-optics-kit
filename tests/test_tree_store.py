@@ -711,6 +711,15 @@ class GcTests(StoreCase):
         self.assertFalse(tf.node_path(self.ws, self.recent).exists())
         tf.check_consistent(self.ws)
 
+    def test_grace_zero_collects_data_whose_mtime_is_a_little_ahead_of_the_clock(self):
+        """On Windows a file written a moment ago may carry an mtime a little ahead of time.time() (the two clocks
+        differ): with no grace it is collected all the same (this test flaked when it was not)."""
+        real = time.time
+        with mock.patch("time.time", lambda: real() - 1.0):
+            tree.gc(grace_s=0, workspace=self.ws)
+        self.assertFalse(tf.node_path(self.ws, self.recent).exists())
+        tf.check_consistent(self.ws)
+
     def test_recent_unreachable_node_keeps_its_ancestors(self):
         """A recent node nothing references yet (a commit about to set its ref) keeps its old unreachable parent and
         the parent's data: gc must not leave it pointing at a removed parent."""

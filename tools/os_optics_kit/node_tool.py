@@ -34,8 +34,10 @@ nearest of the current directory and its ancestors holding .os-optics/current.js
 .os-optics/designs/, else the current directory.
 
 A REF is HEAD, a solution (branch), a node id or a unique node-id prefix (6+ hex), with an optional ~N (N first
-parents back). Solution names are lowercase. A commit without --branch writes the bound or current solution, else
-the branch HEAD names, else the tree's only solution; the first commit of a tree starts solution 's1'. A solution
+parents back). HEAD is the newest node of the solution this process works on: the one its host bound it to, else the
+workspace's current one, else the one the tree's HEAD names (before a solution's first node: the node it starts
+from). Solution names are lowercase. A commit without --branch writes the bound or current solution, else the
+solution HEAD names, else the tree's only solution; the first commit of a tree starts solution 's1'. A solution
 that has no record yet is registered by its first commit; 'solution start' registers one up front and says where
 it starts (--from REF, default the requirement: a root). A name that is taken gets a suffix (NAME-2, ...), in
 'solution start' and for the first commit of a new solution that finds its branch taken by another writer: nobody
@@ -111,10 +113,10 @@ def build_parser() -> argparse.ArgumentParser:
     def sub(name: str, help_text: str) -> argparse.ArgumentParser:
         return _shared(commands.add_parser(name, help=help_text, description=help_text))
 
-    commit = sub("commit", "record a Project as a node of a solution and move the solution's branch to it")
+    commit = sub("commit", "record a Project as the newest node of a solution")
     commit.add_argument("project", type=Path, metavar="P.json")
     commit.add_argument("--branch", "--solution", dest="branch", metavar="SOLUTION", help="the solution to write "
-                        "(default: the bound or current solution, else the branch HEAD names, else the tree's only "
+                        "(default: the bound or current solution, else the solution HEAD names, else the tree's only "
                         "solution; a tree's first commit starts 's1')")
     commit.add_argument("--parent", action="append", metavar="REF|HEAD|none", help="a parent (repeatable; default "
                         "the solution's newest node; for a new solution the node it was started from, else HEAD's "
@@ -127,8 +129,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "target metrics, with the run's files archived as evidence (not with --metrics)")
     commit.add_argument("--artifact", action="append", default=[], metavar="ROLE=FILE", help="archive FILE with "
                         "ROLE (a-z, 0-9, '_', '.', '-'); repeatable")
-    commit.add_argument("--expect-head", metavar="ID", help="refuse (REF_CHANGED) unless the branch head is this "
-                        "node ('none': the branch must not exist)")
+    commit.add_argument("--expect-head", metavar="ID", help="refuse (REF_CHANGED) unless the solution's newest node "
+                        "is this one ('none': the solution must have no node yet)")
     commit.add_argument("--no-mark", action="store_true", help="do not make the node a milestone")
     commit.add_argument("--mark", action="append", default=[], choices=NODE_MARKS, metavar="delivery",
                         help="also set this mark on the node (delivery: what was delivered); repeatable")
@@ -184,8 +186,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     log = sub("log", "nodes reachable from a ref, children before parents")
     log.add_argument("ref", nargs="?", default="HEAD", metavar="REF")
-    log.add_argument("--all", action="store_true", help="from every branch and HEAD")
+    log.add_argument("--all", action="store_true", help="from every solution and HEAD")
     log.add_argument("--graph", action="store_true", help="add edges, refs and head")
+    log.add_argument("--limit", type=int, metavar="N", help="at most N nodes, the newest first ('truncated' says how "
+                     "many more there are)")
 
     show = sub("show", "a node with its refs and the verification of everything it references")
     show.add_argument("ref", metavar="REF")
@@ -201,10 +205,10 @@ def build_parser() -> argparse.ArgumentParser:
     checkout.add_argument("--out", type=Path, required=True, metavar="P.json")
     checkout.add_argument("--overwrite", action="store_true", help="replace an existing file with other content")
 
-    ref = sub("ref", "point a branch at a node")
+    ref = sub("ref", "point a solution at a node (its newest node from then on)")
     ref.add_argument("branch", metavar="BRANCH")
     ref.add_argument("node", metavar="NODE")
-    ref.add_argument("--expect", metavar="OLD", help="refuse (REF_CHANGED) unless the branch is at OLD ('none': it "
+    ref.add_argument("--expect", metavar="OLD", help="refuse (REF_CHANGED) unless the solution is at OLD ('none': it "
                      "must not exist)")
 
     gc = sub("gc", "remove unreachable nodes, objects and artifacts older than the grace period")
@@ -251,7 +255,7 @@ def _dispatch(args: argparse.Namespace) -> Any:
     if args.command == "reproduce":
         return api.reproduce(args.ref, keep=args.keep, **where)
     if args.command == "log":
-        return tree.log(args.ref, all=args.all, graph=args.graph, **where)
+        return tree.log(args.ref, all=args.all, graph=args.graph, limit=args.limit, **where)
     if args.command == "show":
         return tree.show(args.ref, project=args.project, **where)
     if args.command == "diff":

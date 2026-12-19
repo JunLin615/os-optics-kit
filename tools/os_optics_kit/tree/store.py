@@ -24,7 +24,12 @@ node; the commit that creates that node writes HEAD (``ref: refs/heads/<solution
 transaction, without a journal event (as the first ``init`` of earlier kits did). A HEAD that names a branch which
 does not exist is moved to the solution of the next commit by a journaled ``head`` transaction, in the same lock
 hold. So a HEAD written from now on names an existing solution; a tree of an earlier kit keeps the HEAD it has
-(``main`` included) until a commit settles it. A reader treats an absent HEAD as "no node yet".
+(``main`` included) until a commit settles it. A reader treats an absent HEAD as "no node yet". Two exceptions keep
+HEAD where it is: the commit of a process a host bound to a solution of its own never moves an existing HEAD (it
+writes its own branch; the tree's HEAD is the line of the conversations that have no solution of their own), and a
+HEAD that names a started solution without a node yet is no dangling HEAD (``node solution start`` outside a host
+points the workspace-wide tree's HEAD at the solution it started, ``TreeStore.point_head``, so the next commit
+writes that solution).
 
 Writers and readers:
 
@@ -57,9 +62,12 @@ each file's mtime right before removing it). Writers publish before they take th
 file is freshened, and a commit re-checks its whole closure under the lock and republishes what is missing, so even
 a zero grace period never leaves a ref to a missing node, object or artifact. Reachable means: from a branch head,
 from HEAD, from the node a solution record starts from (``from``; so a solution started from a node keeps that node
-until its own first commit names it as a parent, and after it), and from a node that carries a mark set now (a
-milestone or a delivery somebody marked on purpose is never collected). ``gc`` never touches ``solutions/``,
-``marks.jsonl`` or ``provenance.jsonl``.
+until its own first commit names it as a parent, and after it), from a node that carries a mark set now (a
+milestone or a delivery), and from a node that is a milestone because somebody committed it on purpose (its
+provenance says so; such a node carries no mark record). So a milestone is never collected, also when its solution
+was moved back past it (``node commit --parent``, ``node ref``): ``node unmark REF milestone`` releases it. A node
+only automatic commits made (a finished run's), and one no provenance record names, is collected once nothing reaches
+it. ``gc`` never touches ``solutions/``, ``marks.jsonl`` or ``provenance.jsonl``.
 
 Provenance: every ``node commit`` (a repeat of the same content included) appends one line to ``provenance.jsonl``
 under the lock, after its ref transaction: ``{"v": 1, "node", "branch", "actor", "run", "at"}`` with ``actor`` the
@@ -149,11 +157,11 @@ def branch_problem(name: Any) -> str | None:
     """Why ``name`` cannot name a branch, or None (portable on case-sensitive and case-insensitive disks)."""
     if not isinstance(name, str) or not _BRANCH.fullmatch(name):
         return ("use 1-63 characters a-z, 0-9, '.', '_' or '-', starting with a letter or digit (lowercase only, so "
-                "two branch names never collide on a case-insensitive disk)")
+                "two solution names never collide on a case-insensitive disk)")
     if ".." in name or name.endswith((".", ".lock", ".tmp")):
-        return "a branch name has no '..' and does not end in '.', '.lock' or '.tmp'"
+        return "a solution name has no '..' and does not end in '.', '.lock' or '.tmp'"
     if name.split(".", 1)[0] in _DEVICES:
-        return "a branch name's stem cannot be a Windows device name (con, prn, aux, nul, com1-9, lpt1-9)"
+        return "a solution name's stem cannot be a Windows device name (con, prn, aux, nul, com1-9, lpt1-9)"
     if name == "head":
         return "'head' would clash with HEAD on a case-insensitive disk"
     if HEX64.fullmatch(name):
@@ -165,7 +173,7 @@ def check_branch(name: Any) -> str:
     """``name`` if it is a valid branch name, else ``BRANCH_NAME_INVALID``."""
     problem = branch_problem(name)
     if problem is not None:
-        raise wc.WorkflowError("BRANCH_NAME_INVALID", f"invalid branch name {name!r}: {problem}", branch=name)
+        raise wc.WorkflowError("BRANCH_NAME_INVALID", f"invalid solution name {name!r}: {problem}", branch=name)
     return name
 
 
@@ -301,10 +309,34 @@ def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
 _FROM_ENV: Any = object()
 
 
+def tree_not_found(store: "TreeStore") -> wc.WorkflowError:
+    """``TREE_NOT_FOUND`` for a tree that is not there, with the step that helps: a requirement has no node yet (its
+    first commit makes the tree); a workspace without the workspace-wide tree of earlier kits either holds
+    requirements (choose one) or nothing yet (the first commit starts a requirement)."""
+    workspace = store.workspace.as_posix()
+    if store.design:
+        return wc.WorkflowError(
+            "TREE_NOT_FOUND", f"requirement {store.design} has no node yet; 'os-optics-kit node commit FILE' records "
+            "the first one ('os-optics-kit node status' shows the requirement)", workspace=workspace,
+            design=store.design)
+    known = design_scope.list_designs(store.workspace)
+    if known:
+        return wc.WorkflowError(
+            "TREE_NOT_FOUND", f"{workspace} has no workspace-wide design tree (no {store.rel(store.version_path)}); "
+            f"it has {len(known)} requirement(s): 'os-optics-kit requirement list' shows them, 'os-optics-kit "
+            "requirement use ID' makes one current, or pass --requirement ID", workspace=workspace,
+            requirements=[{"id": doc["id"], "name": design_scope.requirement_name(doc)} for doc in known][:50])
+    return wc.WorkflowError(
+        "TREE_NOT_FOUND", f"no design tree in {workspace} (no {store.rel(store.version_path)}); 'os-optics-kit node "
+        "commit FILE' creates one, or pass --workspace DIR", workspace=workspace)
+
+
 def open_store(workspace: str | os.PathLike | None = None, *, create: bool = False,
-               design: str | None = _FROM_ENV) -> "TreeStore":
+               design: str | None = _FROM_ENV, empty: bool = False) -> "TreeStore":
     """The store of a workspace (``find_workspace``). A missing store is created only with ``create`` (commit),
-    else refused with ``TREE_NOT_FOUND``; its VERSION is validated.
+    else refused with ``TREE_NOT_FOUND``; its VERSION is validated. ``empty``: a registered requirement that has no
+    tree yet (no node was committed) is not refused: its store is returned as it is, with nothing created, and reads
+    as an empty tree (``node status`` of a requirement that was just registered).
 
     The store is the tree of the design the process is bound to (``design_scope.current``: ``<workspace>/.os-optics/
     designs/<id>``, its ``variant`` set from the binding), else the workspace-wide tree. ``design`` names the tree
@@ -316,7 +348,7 @@ def open_store(workspace: str | os.PathLike | None = None, *, create: bool = Fal
     if binding is not None:
         folder, design, variant = design_scope.bound_workspace(binding, workspace), binding.design, binding.variant
         if variant is not None and branch_problem(variant) is not None:
-            raise wc.WorkflowError("DESIGN_ID_INVALID", f"{design_scope.VARIANT_ENV}={variant!r} is not a branch "
+            raise wc.WorkflowError("DESIGN_ID_INVALID", f"{design_scope.VARIANT_ENV}={variant!r} is not a solution "
                                    f"name: {branch_problem(variant)}", variable=design_scope.VARIANT_ENV)
     else:
         design = None if design is _FROM_ENV else design
@@ -325,11 +357,9 @@ def open_store(workspace: str | os.PathLike | None = None, *, create: bool = Fal
     store.variant = variant
     if not store.version_path.is_file():
         if not create:
-            where = f"design {design}" if design else store.workspace.as_posix()
-            raise wc.WorkflowError("TREE_NOT_FOUND", f"no design tree in {where} (no "
-                                   f"{store.rel(store.version_path)}); 'os-optics-kit node commit' creates one, or "
-                                   "pass --workspace DIR", workspace=store.workspace.as_posix(),
-                                   **({"design": design} if design else {}))
+            if empty and design and design_scope.read_design(store.workspace, design) is not None:
+                return store
+            raise tree_not_found(store)
         store.init()
     else:
         store.check_version()
@@ -339,7 +369,7 @@ def open_store(workspace: str | os.PathLike | None = None, *, create: bool = Fal
 
 
 def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str = False,
-              requirement: Any = _FROM_ENV, name: str | None = None) -> "TreeStore":
+              requirement: Any = _FROM_ENV, name: str | None = None, empty: bool = False) -> "TreeStore":
     """The store of the tree a command uses.
 
     1. A host binding in the environment (``design_scope.current``) wins: the bound requirement's tree, in the
@@ -359,7 +389,8 @@ def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str 
        * otherwise the workspace-wide tree: ``TREE_NOT_FOUND`` when there is none (a read), created with ``create``
          true (``node layout``).
 
-    ``store.current``: the tree is the workspace's current requirement (no binding)."""
+    ``store.current``: the tree is the workspace's current requirement (no binding). ``empty``: a registered
+    requirement without a tree yet is returned as an empty store instead of ``TREE_NOT_FOUND`` (``open_store``)."""
     binding = design_scope.current()
     if binding is not None:
         if requirement is not _FROM_ENV and requirement != binding.design:
@@ -368,23 +399,30 @@ def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str 
                 f"{binding.design} by its host ({design_scope.DESIGN_ENV}); leave --requirement out, or switch with the "
                 "host's `requirement` tool (action continue)", requirement=binding.design,
                 variable=design_scope.DESIGN_ENV)
-        return open_store(workspace, create=bool(create))
+        return open_store(workspace, create=bool(create), empty=empty)
     folder = design_scope.unbound_workspace(workspace)
     chosen = design_scope.read_current(folder)
+    if chosen is None and design_scope.current_path(folder).is_file():
+        # the pointer is there and chose nothing: read it once more under the lock its writers hold, so a
+        # replacement going on at this moment is never taken for "no current requirement" (a stale pointer still
+        # chooses nothing)
+        with contextlib.suppress(wc.WorkflowError, OSError):
+            with design_scope.current_lock(folder, wait_s=5.0):
+                chosen = design_scope.read_current(folder)
     if requirement is not _FROM_ENV:
         if requirement is None:
-            return open_store(folder, create=bool(create), design=None)
+            return open_store(folder, create=bool(create), design=None, empty=empty)
         if not (isinstance(requirement, str) and design_scope.DESIGN_ID.fullmatch(requirement)
                 and design_scope.read_design(folder, requirement) is not None):
             raise design_scope.requirement_not_found(folder, requirement)
-        store = open_store(folder, create=bool(create), design=requirement)
+        store = open_store(folder, create=bool(create), design=requirement, empty=empty)
         if chosen is not None and chosen["requirement"] == requirement:
             store.solution, store.current = chosen["solution"], True
         return store
     if chosen is None:
         wide = TreeStore(folder)
         if wide.version_path.is_file() and wide.node_ids():
-            return open_store(folder, create=bool(create), design=None)
+            return open_store(folder, create=bool(create), design=None, empty=empty)
         if create != "requirement":
             if not create and not wide.version_path.is_file():
                 known = design_scope.list_designs(folder)
@@ -395,7 +433,7 @@ def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str 
                         "them), or pass --requirement ID", workspace=folder.as_posix(),
                         requirements=[{"id": doc["id"], "name": design_scope.requirement_name(doc)}
                                       for doc in known][:50])
-            return open_store(folder, create=bool(create), design=None)
+            return open_store(folder, create=bool(create), design=None, empty=empty)
         created = None
         with design_scope.current_lock(folder):
             chosen = design_scope.read_current(folder)  # another writer may have started one meanwhile
@@ -406,7 +444,7 @@ def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str 
         store = open_store(folder, create=True, design=chosen["requirement"])
         store.solution, store.current, store.created = chosen["solution"], True, created
         return store
-    store = open_store(folder, create=bool(create), design=chosen["requirement"])
+    store = open_store(folder, create=bool(create), design=chosen["requirement"], empty=empty)
     store.solution, store.current = chosen["solution"], True
     return store
 
@@ -576,22 +614,44 @@ class TreeStore:
             self.publish(self.version_path, version, lambda data: True)
         self.check_version()
 
-    def settle_head(self, branch: str, node_id: str) -> int | None:
+    def settle_head(self, branch: str, node_id: str, *, move: bool = True) -> int | None:
         """Make HEAD name an existing solution after a commit to ``branch`` (which exists now, at ``node_id``); under
         the lock. No HEAD: it is written, naming ``branch``, without a journal event. A HEAD naming a branch that
-        does not exist: moved to ``branch`` by a ``head`` transaction (its seq is returned). Any other HEAD (an
-        existing branch, or detached) is left alone."""
+        does not exist and that no solution record names: moved to ``branch`` by a ``head`` transaction (its seq is
+        returned), unless ``move`` is false (the commit of a process a host bound to its own solution: the tree's
+        HEAD is the line the conversations without a solution of their own commit to, and stays theirs). Any other
+        HEAD is left alone: an existing branch, a detached HEAD, and a started solution that has no node yet
+        (``point_head``)."""
         value = self.read_head()
         target = f"ref: refs/heads/{branch}"
         if value is None:
             self.publish(self.head_path, f"{target}\n".encode(), lambda data: not ref_value_problem(
                 data.decode("ascii", errors="replace"), head=True))
             return None
-        if value.startswith("ref: refs/heads/") and value != target and \
-                self.read_ref(value[len("ref: refs/heads/"):]) is None:
-            return self.transaction(HEAD_REF, value, target, {"type": "head", "old": value, "new": target,
-                                                              "node_id": node_id})
+        if move and value.startswith("ref: refs/heads/") and value != target:
+            named = value[len("ref: refs/heads/"):]
+            if self.read_ref(named) is None and not self.started(named):
+                return self.transaction(HEAD_REF, value, target, {"type": "head", "old": value, "new": target,
+                                                                  "node_id": node_id})
         return None
+
+    def started(self, branch: str) -> bool:
+        """Whether a valid solution record names ``branch`` (a solution exists from its start, before its first
+        node)."""
+        from . import solutions as sol
+
+        return sol.read_solution(self, branch) is not None
+
+    def point_head(self, branch: str) -> bool:
+        """Make HEAD name the started solution ``branch`` (``ref: refs/heads/<branch>``), which may have no node
+        yet; under the lock. Whether HEAD changed. Written durably and, like a tree's first HEAD, without a journal
+        event: a ``head`` event names the node HEAD moved to, and a solution that was only started has none. The
+        commit that gives the solution its first node finds HEAD on it already."""
+        value = f"ref: refs/heads/{check_branch(branch)}"
+        if self.read_head() == value:
+            return False
+        self._write_ref(HEAD_REF, value)
+        return True
 
     def check_version(self) -> None:
         path = self.rel(self.version_path)
@@ -1154,12 +1214,18 @@ class TreeStore:
 
     def pinned(self) -> list[str]:
         """The stored nodes gc keeps whatever the refs say (module docstring): the node each solution record starts
-        from, and every node that carries a mark set now. A record or a mark naming a node that is not stored pins
-        nothing (``verify`` reports it)."""
+        from, every node that carries a mark set now, and every node that is a milestone by its provenance (somebody
+        committed it on purpose and the milestone was not withdrawn: what ``node status`` and a commit's result
+        report as ``marks: ["milestone"]``). A node no provenance record names is not pinned by that rule (what a
+        refused or interrupted commit left stays collectable). A record or a mark naming a node that is not stored
+        pins nothing (``verify`` reports it)."""
         from . import solutions as sol
 
+        marks = sol.read_marks(self)
         named = [(record.get("from") or {}).get("node") for record in sol.read_solutions(self).values()]
-        named += sol.read_marks(self).marked_nodes()
+        named += marks.marked_nodes()
+        named += [node_id for node_id, records in self.read_provenance().items()
+                  if not sol.is_auto(records) and sol.node_marks(marks, node_id, records)[0]]
         return [node_id for node_id in dict.fromkeys(named) if isinstance(node_id, str) and self.has_node(node_id)]
 
     def _stray(self) -> list[Path]:
@@ -1188,7 +1254,9 @@ class TreeStore:
 
             def recent(path: Path) -> bool | None:
                 try:
-                    return path.stat().st_mtime > cutoff
+                    # no grace: nothing is recent (a file written a moment ago may carry an mtime a little ahead of
+                    # time.time() on Windows, where the two clocks differ)
+                    return path.stat().st_mtime > cutoff and grace_s > 0
                 except FileNotFoundError:
                     return None
 

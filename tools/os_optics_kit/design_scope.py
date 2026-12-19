@@ -117,11 +117,11 @@ def current(environ: Mapping[str, str] | None = None) -> Binding | None:
     if design is None:
         return None
     if not DESIGN_ID.fullmatch(design):
-        raise WorkflowError("DESIGN_ID_INVALID", f"{DESIGN_ENV}={design!r} is not a design id "
+        raise WorkflowError("DESIGN_ID_INVALID", f"{DESIGN_ENV}={design!r} is not a requirement id "
                             "([a-z0-9][a-z0-9._-]{0,62})", variable=DESIGN_ENV)
     variant = _value(env, VARIANT_ENV)
     if variant is not None and not DESIGN_ID.fullmatch(variant):
-        raise WorkflowError("DESIGN_ID_INVALID", f"{VARIANT_ENV}={variant!r} is not a branch name",
+        raise WorkflowError("DESIGN_ID_INVALID", f"{VARIANT_ENV}={variant!r} is not a solution name",
                             variable=VARIANT_ENV)
     workspace = _value(env, WORKSPACE_ENV)
     if workspace is not None and not Path(workspace).is_absolute():
@@ -176,11 +176,24 @@ def bound_workspace(binding: Binding, explicit: str | os.PathLike | None = None)
     if explicit is not None:
         folder = Path(explicit)
         if binding.workspace is not None and not _same_folder(folder, binding.workspace):
-            raise WorkflowError("DESIGN_WORKSPACE_MISMATCH", f"design {binding.design} lives in "
-                                f"{binding.workspace.as_posix()}, not {folder.as_posix()}", design=binding.design,
+            raise WorkflowError("DESIGN_WORKSPACE_MISMATCH", f"requirement {binding.design} lives in "
+                                f"{binding.workspace.as_posix()}, not {folder.as_posix()}: leave --workspace out (this "
+                                "process is bound to that requirement by its host)", design=binding.design,
                                 workspace=binding.workspace.as_posix())
         return folder
     return binding.workspace if binding.workspace is not None else Path.cwd()
+
+
+#: Seconds a read of ``design.json`` or ``current.json`` is retried while Windows refuses it (``_read_text``).
+READ_RETRY_S = 2.0
+
+
+def _read_text(path: Path) -> str:
+    """The UTF-8 text of a record another process replaces atomically (``design.json``, ``current.json``). On Windows
+    a read that coincides with the replacement is refused with ``PermissionError`` for a moment: it is retried for up
+    to ``READ_RETRY_S`` seconds, so a writer never makes a record read as absent (a command would then see "no current
+    requirement" and refuse, or use another tree). A file that is not there is not retried."""
+    return sharing_retry(lambda: path.read_text(encoding="utf-8"), READ_RETRY_S)
 
 
 def design_dir(workspace: str | os.PathLike, design: str) -> Path:
@@ -191,9 +204,10 @@ def design_dir(workspace: str | os.PathLike, design: str) -> Path:
 
 
 def read_design(workspace: str | os.PathLike, design: str) -> dict[str, Any] | None:
-    """The host's registration of a design (``design.json``), or None when absent or unreadable."""
+    """The host's registration of a design (``design.json``), or None when absent or unreadable. A read that meets
+    the file's replacement by another process is retried (``_read_text``), never taken for an absent record."""
     try:
-        doc = json.loads((design_dir(workspace, design) / DESIGN_FILE).read_text(encoding="utf-8"))
+        doc = json.loads(_read_text(design_dir(workspace, design) / DESIGN_FILE))
     except (OSError, ValueError, WorkflowError):
         return None
     if not isinstance(doc, dict) or doc.get("schema") != DESIGN_SCHEMA or doc.get("id") != design:
@@ -317,7 +331,7 @@ def read_current(workspace: str | os.PathLike) -> dict[str, Any] | None:
     requirement, else None (no file, an unreadable one, or one naming a requirement that is not registered: a stale
     pointer chooses nothing)."""
     try:
-        doc = json.loads(current_path(workspace).read_text(encoding="utf-8"))
+        doc = json.loads(_read_text(current_path(workspace)))
     except (OSError, ValueError):
         return None
     if not isinstance(doc, dict) or doc.get("schema") != CURRENT_SCHEMA or doc.get("v") != CURRENT_VERSION:

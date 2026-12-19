@@ -14,11 +14,12 @@ A run belongs to a requirement in one of two ways (``resolve_scope``):
 Any other run belongs to no requirement: its records name none, and nothing is committed for it. A requirement is
 never created here (``tree.commit`` would start one in a fresh workspace: only a commit somebody asks for does that).
 
-A bound working copy records its own work only (``own_work``, the rule ``adopt`` publishes by): a run whose run
-directory lies inside the bound workspace, and inside the working copy's folder when the host gave one
-(``DSH_OSO_DESIGN_DIR``); a study whose Project lies inside the bound workspace. A run or study of anything else a
-bound process makes (the Kit's own case verification in a temporary folder, a Project of another place) is shown on
-the live channel as before and is no node of the requirement.
+A bound working copy records its own work only (``own_work``, the rule ``adopt`` publishes by): a run of a Project
+inside the bound workspace whose run directory lies inside the bound workspace too, and inside the working copy's
+folder when the host gave one (``DSH_OSO_DESIGN_DIR``); a study whose Project lies inside the bound workspace. A run
+or study of anything else a bound process makes (the Kit's own case verification, of the library's Projects, also
+with ``--out`` inside the workspace; a Project of another place) is shown on the live channel as before and is no
+node of the requirement.
 
 A finished run with a current result is committed to its solution by itself (``run_node``): the node's parent is the
 solution's newest node, the run's evidence is archived, its provenance says ``auto`` / ``kind: run``, and no mark is
@@ -27,6 +28,12 @@ solution that finish at the same moment are both recorded, one after the other. 
 (``study_node``): the study's Project with the study's result summary as an artifact (role ``study.result``),
 provenance ``auto`` / ``kind: study``; its samples are never nodes. Neither ever fails what it records: ``run_node``
 and ``study_node`` return what happened and raise nothing.
+
+Some runs the design tree cannot record as a node, whatever happens around them (``unrecordable``): a run of a
+Project with configurations (one run directory per configuration: a zoom study's output Project is one), and a run of
+a Project that references files the tree cannot archive (only FILE modulator patterns are archived). Such a run is not
+committed and warns about nothing: ``run_node`` returns ``{"skipped": {"reason", "message"}}`` once, which the
+attempt's end record keeps as ``node_skipped``.
 """
 
 from __future__ import annotations
@@ -42,7 +49,7 @@ from ..workflow_common import WorkflowError
 from .registry import design_fields
 
 __all__ = ["AUTO_LOCK_WAIT_S", "NODE_KEYS", "NOT_RECORDED", "STUDY_RESULT_ROLE", "Scope", "node_line", "own_work",
-           "resolve_scope", "run_node", "study_node", "warning_of"]
+           "resolve_scope", "run_hint", "run_node", "study_hint", "study_node", "unrecordable", "warning_of"]
 
 #: Seconds an automatic commit waits for the tree's lock (a commit holds it for a moment; the run is over, and its
 #: caller is waiting for the command to return).
@@ -121,8 +128,8 @@ def _inside(path: str | os.PathLike, folder: Path) -> bool:
 
 def own_work(scope: Scope, *, project: str | os.PathLike | None = None,
              run_dir: str | os.PathLike | None = None) -> bool:
-    """Whether a run (``run_dir``) or a study's Project (``project``) is the scope's own work (module docstring).
-    Outside a host everything of the workspace's current requirement is."""
+    """Whether a run (its Project ``project`` and ``run_dir``) or a study's Project (``project``) is the scope's own
+    work (module docstring). Outside a host everything of the workspace's current requirement is."""
     if not scope.bound or scope.workspace is None:
         return True
     try:
@@ -147,9 +154,11 @@ def _commit(project: Path, scope: Scope, **arguments: Any) -> dict[str, Any]:
     where: dict[str, Any] = {}
     if not scope.bound:
         where = {"workspace": scope.workspace, "requirement": scope.design}
-    # a bound working copy commits to its own branch by default (and continues the node it started from); any other
-    # run commits to the solution it was registered under, wherever the current one moved meanwhile
-    if scope.solution and not scope.variant:
+    # a bound working copy commits to its own branch by default (and continues the node it started from), and a
+    # process bound without one to what the tree offers it (a commit refuses the solution another conversation was
+    # bound to); a run outside a host commits to the solution it was registered under, wherever the current one
+    # moved meanwhile
+    if scope.solution and not scope.bound:
         where["branch"] = scope.solution
     for attempt in range(1, AUTO_TRIES + 1):
         try:
@@ -166,14 +175,44 @@ def _node(result: Mapping[str, Any]) -> dict[str, Any]:
     return {key: result.get(key) for key in NODE_KEYS}
 
 
-#: How to record by hand what was not recorded automatically.
-RUN_HINT = "os-optics-kit node commit PROJECT.json --run RUN_DIR"
-STUDY_HINT = "os-optics-kit node commit PROJECT.json --artifact study.result=SUMMARY.json"
+#: How to record by hand what was not recorded automatically, when the paths are not known (``run_hint`` and
+#: ``study_hint`` name the real ones).
+RUN_HINT = "os-optics-kit node commit PROJECT.json --run RUN_DIR --no-mark"
+STUDY_HINT = "os-optics-kit node commit PROJECT.json --artifact study.result=SUMMARY.json --no-mark"
+
+
+def _argument(text: str) -> str:
+    """``text`` as one shell word: quoted when it holds a space or a shell character."""
+    plain = all(char.isalnum() or char in "-_./:=+@,\\" for char in text)
+    return text if plain and text else '"' + text.replace('"', '\\"') + '"'
+
+
+def _hint(scope: Scope | None, project: str | os.PathLike, evidence: list[str]) -> str:
+    """The ``node commit`` that records by hand what the automatic commit would have recorded: the same Project and
+    evidence, on the same solution (outside a host the workspace, requirement and solution are named; a bound
+    process commits to its own by default), and no milestone (``--no-mark``), as an automatic node is none."""
+    words = ["os-optics-kit", "node", "commit", _argument(Path(project).resolve().as_posix()), *evidence]
+    if scope is not None and not scope.bound and scope.workspace is not None and scope.design:
+        words += ["--workspace", _argument(Path(scope.workspace).resolve().as_posix()), "--requirement", scope.design]
+        if scope.solution:
+            words += ["--branch", scope.solution]
+    return " ".join([*words, "--no-mark"])
+
+
+def run_hint(scope: Scope | None, project: str | os.PathLike, run_dir: str | os.PathLike) -> str:
+    """How to record the run of ``project`` in ``run_dir`` by hand (``_hint``)."""
+    return _hint(scope, project, ["--run", _argument(Path(run_dir).resolve().as_posix())])
+
+
+def study_hint(scope: Scope | None, project: str | os.PathLike, result_file: str | os.PathLike) -> str:
+    """How to record the study of ``project`` with its result summary ``result_file`` by hand (``_hint``)."""
+    summary = Path(result_file).resolve().as_posix()
+    return _hint(scope, project, ["--artifact", _argument(f"{STUDY_RESULT_ROLE}={summary}")])
 
 
 def warning_of(exc: BaseException, what: str, hint: str = RUN_HINT) -> dict[str, Any]:
     """The warning for a finished run or study (``what``) that was not recorded: what happened, and what to do
-    (``hint``: the command that records it by hand)."""
+    (``hint``: the command that records it by hand, ``run_hint`` / ``study_hint``)."""
     code = getattr(exc, "code", None)
     reason = (str(exc) or type(exc).__name__).rstrip(". ")
     return {"code": NOT_RECORDED,
@@ -182,27 +221,64 @@ def warning_of(exc: BaseException, what: str, hint: str = RUN_HINT) -> dict[str,
             "reason": code if isinstance(code, str) else type(exc).__name__}
 
 
-def run_node(project: str | os.PathLike, run_dir: str | os.PathLike, scope: Scope, *,
-             label: str | None = None) -> dict[str, Any]:
-    """Commit a finished run to its solution (module docstring). ``project``: the Project file that ran (its
-    pattern files beside it); ``run_dir``: the run, CURRENT for it. Returns ``{"node": {"node_id", "label",
-    "solution", "requirement", "created"}, "linked_attempt"}``; ``{"warning": {...}}`` when the commit was refused
-    or failed; ``{}`` when the run belongs to no requirement or is not the bound working copy's own (``own_work``).
-    Never raises."""
-    if not scope.design or not own_work(scope, run_dir=run_dir):
-        return {}
+def unrecordable(project: str | os.PathLike, run_dir: str | os.PathLike) -> dict[str, str] | None:
+    """Why the design tree can never record this run as a node (module docstring), None when it can (or when that
+    cannot be told: the commit then says what is wrong). ``{"reason": "CONFIGURATIONS" | "RESOURCE_UNSUPPORTED",
+    "message"}``."""
     try:
-        result = _commit(Path(project), scope, run=Path(run_dir), kind="run", message=label)
+        manifest = json.loads((Path(run_dir) / "manifest.json").read_bytes())
+        from os_optics.local.configurations import is_configurations_manifest
+
+        if is_configurations_manifest(manifest):
+            return {"reason": "CONFIGURATIONS", "message": "a run of a Project with configurations (one run directory "
+                    "per configuration) is not recorded as a node; the design tree records ordinary runs"}
+    except Exception:  # noqa: BLE001 - not known to be unrecordable: the commit decides
+        pass
+    try:
+        from ..tree import nodes as nd
+
+        loaded = nd.load_project_file(project)
+        found = nd.resources(loaded.payload, loaded.path.parent)
+        nd.refuse_other_references(loaded.payload, {f"{entry['pointer']}/file_name" for entry, _blob in found})
+    except WorkflowError as exc:
+        if exc.code == "RESOURCE_UNSUPPORTED":
+            return {"reason": exc.code, "message": f"not recorded as a node: {str(exc).rstrip('. ')}"}
+    except Exception:  # noqa: BLE001 - the commit decides
+        pass
+    return None
+
+
+def run_node(project: str | os.PathLike, run_dir: str | os.PathLike, scope: Scope, *,
+             label: str | None = None, original: str | os.PathLike | None = None,
+             attempt: tuple[Path, str, int] | None = None) -> dict[str, Any]:
+    """Commit a finished run to its solution (module docstring). ``project``: the Project file that ran (its
+    pattern files beside it); ``run_dir``: the run, CURRENT for it; ``original``: the Project file the warning's
+    hint names (default ``project``; the live run's private copy is gone by then); ``attempt``: ``(channel, case,
+    n)``, the live attempt that published the run, which the node is linked to without a search of the channel
+    (``tree.commit`` ``link_attempt``). Returns ``{"node": {"node_id", "label", "solution", "requirement",
+    "created"}, "linked_attempt"}``; ``{"warning": {...}}`` when the commit was refused or failed; ``{"skipped":
+    {...}}`` for a run the tree cannot record (``unrecordable``); ``{}`` when the run belongs to no requirement or is
+    not the bound working copy's own (``own_work``: the Project and the run directory). Never raises."""
+    if not scope.design or not own_work(scope, project=project, run_dir=run_dir):
+        return {}
+    skipped = unrecordable(project, run_dir)
+    if skipped is not None:
+        return {"skipped": skipped}
+    try:
+        result = _commit(Path(project), scope, run=Path(run_dir), kind="run", message=label,
+                         **({"link_attempt": attempt} if attempt is not None else {}))
     except Exception as exc:  # noqa: BLE001 - recording a run never fails the run
-        return {"warning": warning_of(exc, "the run")}
+        return {"warning": warning_of(exc, "the run", run_hint(scope, original or project, run_dir))}
     return {"node": _node(result), "linked_attempt": result.get("linked_attempt")}
 
 
 def study_node(project: str | os.PathLike, result_file: str | os.PathLike, *, kind: str,
-               message: str | None = None) -> dict[str, Any]:
+               message: str | None = None, shown_result: str | os.PathLike | None = None) -> dict[str, Any]:
     """Commit a finished study as one node of its Project's solution: ``project`` (the Project the study is about)
     with ``result_file`` (the study's result summary) as an artifact of role ``study.result``. ``kind``: the study
-    (``sweep``, ``tolerance``, ...), for the message when none is given. Returns as ``run_node``; never raises."""
+    (``sweep``, ``tolerance``, ...), for the message when none is given; ``shown_result``: the summary the warning's
+    hint names (default ``result_file``). Returns as ``run_node``; never raises."""
+    scope: Scope | None = None
     try:
         scope = resolve_scope(project)
         if not scope.design or not own_work(scope, project=project):
@@ -210,7 +286,8 @@ def study_node(project: str | os.PathLike, result_file: str | os.PathLike, *, ki
         result = _commit(Path(project), scope, kind="study", message=message or f"{kind} study",
                          artifacts=[(STUDY_RESULT_ROLE, Path(result_file))])
     except Exception as exc:  # noqa: BLE001 - recording a study never fails the study
-        return {"warning": warning_of(exc, f"the {kind} study", STUDY_HINT)}
+        hint = study_hint(scope, project, shown_result or result_file)
+        return {"warning": warning_of(exc, f"the {kind} study", hint)}
     return {"node": _node(result)}
 
 

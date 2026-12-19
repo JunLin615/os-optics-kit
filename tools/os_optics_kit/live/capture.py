@@ -22,10 +22,14 @@ A process a host bound to a design (``design_scope``: DSH_OSO_DESIGN_ID, ...) re
 Every run of a requirement also records its solution (``solution``, ``record.resolve_scope``); outside a host the
 requirement is the current one of the workspace the Project lies in. When such a run finishes with a current result
 of the bytes it registered (exit code 0-3, execution outcome COMPLETED or PARTIAL), it becomes a node of that
-solution by itself (``record.run_node``): the attempt's end record gets the node's id, and one ``{"node": {"node_id",
-"label", "solution", "requirement", "created"}}`` line names it, after the run's summary on stdout. A failed,
-cancelled or stale run is not committed. A commit that is refused or fails never changes the run: one
-NODE_NOT_RECORDED warning (also kept on the attempt's end record as ``node_warning``), the same exit code.
+solution by itself (``record.run_node``): the attempt's end record gets the node's id (and the node's solution when
+the attempt started before its requirement had one), and one ``{"node": {"node_id", "label", "solution",
+"requirement", "created"}}`` line on stderr names it; stdout stays the Engine's summary, byte for byte as without a
+requirement. A failed, cancelled or stale run is not committed. A run the design tree cannot record (a Project with
+configurations, one that references files the tree cannot archive: ``record.unrecordable``) is not committed either,
+without a warning: its end record says why once (``node_skipped``). A commit that is refused or fails never changes
+the run: one NODE_NOT_RECORDED warning (also kept on the attempt's end record as ``node_warning``), the same exit
+code.
 """
 
 from __future__ import annotations
@@ -477,11 +481,11 @@ def run_stream(
     ``os-optics project run``).
 
     A finished run of a requirement becomes a node of its solution (module docstring); ``node_out`` takes the
-    ``{"node": ...}`` line that names it (default: ``stdout``, after the run's summary)."""
+    ``{"node": ...}`` line that names it (default: ``stderr``; stdout is the Engine's alone)."""
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
     notices = notices if notices is not None else stderr
-    node_out = node_out if node_out is not None else stdout
+    node_out = node_out if node_out is not None else stderr
     project_path = Path(project).resolve()
     if not project_path.is_file():
         raise LiveRunError("INPUT_NOT_FOUND", f"Project file not found: {project_path.as_posix()}",
@@ -680,12 +684,20 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
     code = _exit_code(returncode)
     if (scope is not None and scope.design and binding == "exact" and code in RESULT_EXIT_CODES
             and _execution_outcome(output) in RESULT_OUTCOMES):
-        found = run_node(copy if copy is not None else project_path, run_dir, scope, label=label)
         attempt = writer.attempt if registration is not None else None
+        # the node is linked to this attempt directly (no search of the channel's history), and an unrecorded run's
+        # hint names the Project file, not the private copy removed after the run
+        found = run_node(copy if copy is not None else project_path, run_dir, scope, label=label,
+                         original=project_path,
+                         attempt=(channel_dir, case_id, attempt) if attempt is not None else None)
         node = found.get("node")
         if node is not None:
             if attempt is not None and found.get("linked_attempt") is None:
                 _link_node(channel_dir, case_id, attempt, node["node_id"])  # a channel the commit did not look in
+            if attempt is not None and scope.solution is None and node.get("solution"):
+                # registered before its requirement had a solution: the end says which one the node went to
+                with contextlib.suppress(Exception):
+                    registry.amend_end(channel_dir, case_id, attempt, {"solution": node["solution"]})
             if node_out is stdout and printed and not printed.endswith(b"\n"):
                 _write_bytes(stdout, b"\n")  # the line starts on a line of its own, after the summary
             node_line(node, node_out)
@@ -694,6 +706,9 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
                 with contextlib.suppress(Exception):
                     registry.amend_end(channel_dir, case_id, attempt, {"node_warning": found["warning"]})
             _warn(notices, **found["warning"])
+        elif found.get("skipped") is not None and attempt is not None:
+            with contextlib.suppress(Exception):
+                registry.amend_end(channel_dir, case_id, attempt, {"node_skipped": found["skipped"]})
     return code
 
 

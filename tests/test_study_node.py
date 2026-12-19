@@ -148,7 +148,10 @@ def test_a_commit_that_fails_never_fails_the_study(tmp_path):
     [warning] = [json.loads(line)["warning"] for line in err.splitlines() if line.startswith('{"warning"')]
     assert (warning["code"], warning["reason"]) == (live_record.NOT_RECORDED, "TREE_LOCK_BUSY")
     assert "the sweep study finished, but it was not recorded" in warning["message"]
-    assert "--artifact study.result=SUMMARY.json" in warning["message"]
+    # the hint names the real files and records no milestone (second review)
+    summary = (ws / "sweep" / "summary.json").resolve().as_posix()
+    assert f"node commit {(ws / 'base.json').resolve().as_posix()} --artifact study.result={summary}" \
+        in warning["message"] and warning["message"].endswith("--no-mark'")
     assert (ws / "sweep" / "summary.json").is_file()
 
 
@@ -248,3 +251,60 @@ def test_optimize_commit_best_makes_the_studys_node_and_no_second_one(tmp_path, 
     assert code == 0 and recorded == [out]  # the commit was refused: the study is recorded by the command
     code, document, _err = invoke(optimize.main, [str(spec), "--out", str(out)])
     assert code == 0 and recorded == [out, out]
+
+
+# ------------------------------------------------------------------------------------------- the second review
+
+def test_commit_best_inside_the_app_makes_one_node(tmp_path, monkeypatch):
+    """Second review: with the live feed on (always inside the app) the run of the best Project was committed by
+    itself as an automatic node, and the commit on purpose made a second node, its child."""
+    ws, design = _workspace(tmp_path)
+    monkeypatch.chdir(ws)
+    monkeypatch.setenv("OS_OPTICS_KIT_LIVE_AUTO", "1")
+    out = ws / "opt"
+    tf.write_json(out / "best-project.json", tf.radius_project(12.7))
+    wc.write_json(out / "result.json", {"status": "CONVERGED", "best": {"candidate": 3}})
+    done = optimize.commit_best({"best": {"candidate": 3}, "status": "CONVERGED"}, out)
+    assert done.get("node_id") and done["created"] is True, done
+    store = st.open_store(ws, design=design)
+    assert store.node_ids() == [done["node_id"]]
+    identity = store.read_node(done["node_id"])["identity"]
+    assert identity["parents"] == [] and ROLE in {ref["role"] for ref in identity["artifacts"]}
+    assert sol.node_labels(store)[done["node_id"]]["milestone"] is True
+
+
+def test_a_planned_study_run_from_another_folder_is_recorded(tmp_path, monkeypatch):
+    """Second review: study.json names the base Project as given when the study was planned (relative to that
+    folder); `study run` started from another folder found nothing, or another file of that name, and recorded
+    nothing without a word. The base Project is found where the study was planned; when it is gone, a warning says
+    so and how to record the study."""
+    ws, design = _workspace(tmp_path)
+    monkeypatch.chdir(ws)
+    _spec(ws, "sweep", SWEEP)
+    for name in ("sw2", "sw3", "sw4"):
+        code, document, err = invoke(sp.main, ["sweep.spec.json", "--out", name, "--plan-only"])
+        assert code == 0 and document["status"] == "PLANNED", err
+    assert wc.read_json(ws / "sw2" / "study.json")["base_project"]["file"] == "base.json"
+    monkeypatch.chdir(tmp_path)
+    code, document, err = invoke(study_tool.main, ["run", "ws/sw2"])
+    assert code == 0 and document["status"] == "COMPLETED", err
+    first = document["node"]
+    identity, _made = _the_node(ws, design, first)
+    assert identity["project"]["hash"] == tf.project_facts(ws / "base.json")["hash"]
+    # another file of the same name in the folder the command runs in is not the study's base Project
+    tf.write_json(tmp_path / "base.json", tf.radius_project(30.0))
+    code, document, err = invoke(study_tool.main, ["run", "ws/sw3"])
+    assert code == 0 and '"warning"' not in err, err
+    identity, _made = _the_node(ws, design, document["node"])
+    assert identity["project"]["hash"] == tf.project_facts(ws / "base.json")["hash"]
+    recorded = len(st.open_store(ws, design=design).node_ids())
+    # the base Project is gone: not recorded, and the warning says why and how to record the study
+    (ws / "base.json").rename(ws / "renamed.json")
+    (tmp_path / "base.json").unlink()
+    code, document, err = invoke(study_tool.main, ["run", "ws/sw4"])
+    assert code == 0 and "node" not in document
+    [warning] = [json.loads(line)["warning"] for line in err.splitlines() if line.startswith('{"warning"')]
+    assert (warning["code"], warning["reason"]) == (live_record.NOT_RECORDED, "BASE_PROJECT_NOT_FOUND")
+    assert "'base.json'" in warning["message"] and "node commit" in warning["message"]
+    assert (ws / "sw4" / "summary.json").resolve().as_posix() in warning["message"]
+    assert len(st.open_store(ws, design=design).node_ids()) == recorded

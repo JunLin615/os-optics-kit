@@ -342,8 +342,9 @@ class CommitCrashTests(CrashCase):
 
     def test_gc_after_nodes_keeps_every_closure(self):
         side = tree.commit(str(self.edited), branch="side", workspace=self.ws)["node_id"]
+        # committed without a milestone (a milestone is never collected): gc takes it once nothing reaches it
         dropped = tree.commit(str(tf.write_json(self.tmp / "d.json", tf.radius_project(4.0))), branch="side",
-                              workspace=self.ws)
+                              workspace=self.ws, mark=False)
         tree.set_ref("side", side, workspace=self.ws)
         done = tf.run_node_raw("gc", "--grace", "0", workspace=self.ws, env={tf.CRASH_ENV: "gc-after-nodes"})
         self.crashed(done, "gc-after-nodes")

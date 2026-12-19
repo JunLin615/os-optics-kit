@@ -230,7 +230,9 @@ class Marks:
         elif kind == "solution.title":
             self._title[record["solution"]] = record
         else:
-            self._node.setdefault(record["node"], {})[record["mark"]] = record
+            found = self._node.setdefault(record["node"], {})
+            found.pop(record["mark"], None)  # re-inserted: the marks of a node stay in the order of their records
+            found[record["mark"]] = record
 
     @property
     def chosen(self) -> str | None:
@@ -259,7 +261,8 @@ class Marks:
         return None if record is None else record["title"]
 
     def marks(self, node_id: str) -> dict[str, dict]:
-        """``{mark: its newest record}`` of a node (``on`` true or false); a mark without a record is absent."""
+        """``{mark: its newest record}`` of a node (``on`` true or false), in the order of those records (the mark
+        recorded last comes last); a mark without a record is absent."""
         return dict(self._node.get(node_id) or {})
 
     def marked_nodes(self) -> list[str]:
@@ -451,15 +454,37 @@ def _branches(store: st.TreeStore) -> dict[str, str]:
     return out
 
 
-def _first_parent(store: st.TreeStore, found: Lines, node_id: str) -> str | None:
+def _parents(store: st.TreeStore, found: Lines, node_id: str) -> list[str] | None:
+    """The parents of a node: what its commit event says, else the stored node; None when neither can be read."""
     parents = (found.first.get(node_id) or {}).get("parents")
     if parents is None:
         node = _node(store, node_id)
         try:
-            parents = node["identity"]["parents"] if node is not None else []
+            parents = node["identity"]["parents"] if node is not None else None
         except (KeyError, TypeError):
-            parents = []
-    return parents[0] if parents and isinstance(parents[0], str) else None
+            parents = None
+    return [parent for parent in parents if isinstance(parent, str)] if isinstance(parents, list) else None
+
+
+def _first_parent(store: st.TreeStore, found: Lines, node_id: str) -> str | None:
+    parents = _parents(store, found, node_id)
+    return parents[0] if parents else None
+
+
+def line_of(store: st.TreeStore, found: Lines, head: str | None) -> set[str] | None:
+    """The nodes on the line of a branch at ``head``: ``head`` and its ancestors over every parent, from the commit
+    events (a stored node is read only where no event names its parents). None when the branch names no node."""
+    if not head:
+        return None
+    seen: set[str] = set()
+    stack = [head]
+    while stack:
+        node_id = stack.pop()
+        if node_id in seen:
+            continue
+        seen.add(node_id)
+        stack.extend(parent for parent in _parents(store, found, node_id) or () if parent not in seen)
+    return seen
 
 
 def solutions_of(store: st.TreeStore, *, provenance: dict[str, list[dict]] | None = None,
@@ -471,7 +496,8 @@ def solutions_of(store: st.TreeStore, *, provenance: dict[str, list[dict]] | Non
                 "origin", "created_at", "created_by", "node_ids": [oldest first, removed ones included]}}
 
     ``title``: the newest title mark, else the record's; ``head``: the branch's node (None: no node yet);
-    ``registered``: whether a record is stored (false: derived)."""
+    ``registered``: whether a record is stored (false: derived); ``from``: where the solution starts: the first
+    parent of its first node when that belongs to another line, and before its first node what its record says."""
     if found is None:
         found = lines(store, provenance=provenance, events=events)
     if marks is None:
@@ -484,7 +510,14 @@ def solutions_of(store: st.TreeStore, *, provenance: dict[str, list[dict]] | Non
         node_ids = found.nodes.get(name) or []
         head = refs.get(name)
         if record is not None:
+            # where a registered solution starts is what its first node says (its first parent, when that is no node
+            # of its own): a first commit may name another parent than the record planned (--parent, or the base of a
+            # host's working copy), and the record is never rewritten. Without a node yet, or with a first node whose
+            # parents cannot be read, the record's ``from`` stands
             start = (record.get("from") or {}).get("node")
+            parents = _parents(store, found, node_ids[0]) if node_ids else None
+            if parents is not None:
+                start = parents[0] if parents and found.solution_of.get(parents[0]) != name else None
             created_at, created_by, origin = record["created_at"], record.get("created_by"), record["origin"]
         else:
             start = _first_parent(store, found, node_ids[0]) if node_ids else head
@@ -558,10 +591,11 @@ def _limits(item: dict) -> tuple[float | None, float | None]:
     return (float(low) if _number(low) else None), (float(high) if _number(high) else None)
 
 
-def _margin(item: dict) -> float | None:
-    """How far inside its bounds a metric's value lies (negative: outside), None without a value or bounds."""
+def _margin(item: dict, limits: tuple[float | None, float | None] | None = None) -> float | None:
+    """How far inside its bounds a metric's value lies (negative: outside), None without a value or bounds.
+    ``limits``: the bounds to measure against instead of the item's own."""
     value: Any = item.get("value")
-    low, high = _limits(item)
+    low, high = _limits(item) if limits is None else limits
     if not _number(value):
         return None
     margins = [*([value - low] if low is not None else []), *([high - value] if high is not None else [])]
@@ -589,7 +623,9 @@ def solution_metrics(store: st.TreeStore, node_ids: list[str], label: Any, *, sc
 
     Each item is the metric at the newest node that has metrics. ``better`` and ``best`` are there only where the
     stored metric states a bound (``_better``): ``best`` is the scanned node whose exact value is best in that
-    direction. None when no scanned node has metrics."""
+    direction, measured against the bounds the newest node states (a target that was changed between two nodes
+    does not make an older value under the earlier, looser target the best one); ``best.margin`` is against those
+    bounds too. None when no scanned node has metrics."""
     scanned = 0
     newest: tuple[str, list[dict]] | None = None
     history: list[tuple[str, dict[str, dict]]] = []
@@ -615,6 +651,7 @@ def solution_metrics(store: st.TreeStore, node_ids: list[str], label: Any, *, sc
         entry: dict = {key: item.get(key) for key in ("id", "metric", "unit", "value", "value_kind", "status")}
         direction = _better(item)
         if direction is not None:
+            limits = _limits(item)
             entry["better"], entry["margin"] = direction, _margin(item)
             best: tuple[float, str, dict] | None = None
             for node_id, items_by_id in history:  # newest first: a tie keeps the newer node
@@ -622,7 +659,7 @@ def solution_metrics(store: st.TreeStore, node_ids: list[str], label: Any, *, sc
                 if other is None or not _comparable(other) or other.get("unit") != item.get("unit"):
                     continue
                 if direction == "margin":
-                    margin = _margin(other)
+                    margin = _margin(other, limits)
                     if margin is None:
                         continue
                     score = margin
@@ -632,7 +669,7 @@ def solution_metrics(store: st.TreeStore, node_ids: list[str], label: Any, *, sc
                     best = (score, node_id, other)
             if best is not None:
                 entry["best"] = {"node_id": best[1], "label": label(best[1]), "value": best[2].get("value"),
-                                 "margin": _margin(best[2])}
+                                 "margin": _margin(best[2], limits)}
         out.append(entry)
     return {"node_id": newest[0], "label": label(newest[0]), "items": out, "scanned": scanned}
 
@@ -650,7 +687,8 @@ def requirement_of(store: st.TreeStore) -> dict | None:
 
 
 def overview(store: st.TreeStore, *, provenance: dict[str, list[dict]] | None = None,
-             events: list[dict] | None = None, milestones: int = MILESTONES) -> dict:
+             events: list[dict] | None = None, milestones: int = MILESTONES, only: str | None = None,
+             keep: Iterable[str | None] = ()) -> dict:
     """The state of a requirement's tree in one bounded document (``os-optics-kit node status`` prints it, with the
     runs in progress added)::
 
@@ -663,12 +701,26 @@ def overview(store: st.TreeStore, *, provenance: dict[str, list[dict]] | None = 
          "truncated": bool, "workspace": "..."}
 
     ``nodes``: the stored nodes of the solution; ``milestones``: its newest ``milestones`` marked nodes (a milestone
-    or a delivery), newest first, ``milestone_count`` the exact number; ``metrics``: ``solution_metrics`` (its
-    ``scanned`` says how many of the newest nodes were read: at most ``METRIC_NODES`` a solution and ``METRIC_READS``
-    a document; None when none of them has metrics); ``unassigned``: stored nodes no solution holds (the nodes of an
-    earlier kit that no commit event names, and what a refused or interrupted commit left, until ``gc``);
-    ``conversations``: the conversations (host-attested ``actor.root``) that committed to it. At most
-    ``MAX_SOLUTIONS`` solutions are listed (the most recently active; ``truncated`` then, ``counts`` stays exact)."""
+    or a delivery), newest first, ``milestone_count`` the exact number; ``last``: the newest node on the solution's
+    line; ``metrics``: ``solution_metrics`` of that line (its ``scanned`` says how many of the newest nodes were
+    read: at most ``METRIC_NODES`` a solution and ``METRIC_READS`` a document, handed out to the most recently
+    active solutions first; None when none of them has metrics, and with ``"metrics_skipped": true`` on the entry
+    when the document's budget was used up before this solution: ask for it alone, ``only``); ``unassigned``: stored
+    nodes no solution holds (the nodes of an earlier kit that no commit event names, and what a refused or
+    interrupted commit left, until ``gc``); ``conversations``: the conversations (host-attested ``actor.root``) that
+    committed to it.
+
+    The line of a solution is its branch's node and that node's ancestors. A node first committed on the solution
+    that is not on its line any more (the branch was moved back past it with ``node ref`` or ``node commit
+    --parent``) is still counted in ``nodes`` and listed among the milestones with ``"off_line": true``, but it is
+    never ``last`` and its metrics are not the solution's; the entry then carries ``"off_line": <how many>``. A
+    solution whose line holds no node of its own and whose branch names a node of another solution (``node ref``,
+    or a first commit of a state another solution already recorded) has that node as ``last``, with
+    ``"shared_with": <that solution>``; ``nodes`` counts its own nodes only.
+
+    At most ``MAX_SOLUTIONS`` solutions are listed (the most recently active, and always those named in ``keep``:
+    the caller's current solution; ``truncated`` then, ``counts`` stays exact). ``only``: list that solution alone,
+    whatever the bound (the counts stay the whole tree's; an unknown name lists none)."""
     if provenance is None:
         provenance = store.read_provenance()
     found = lines(store, provenance=provenance, events=events)
@@ -692,7 +744,9 @@ def overview(store: st.TreeStore, *, provenance: dict[str, list[dict]] | None = 
             text = text.strip().splitlines()[0][:200] if isinstance(text, str) and text.strip() else None
         return text
 
-    entries, total_milestones, budget = [], 0, METRIC_READS
+    # what every solution holds (from the journal and the marks alone: no node is read here)
+    facts: dict[str, dict] = {}
+    total_milestones = 0
     for name, info in known.items():
         present = [node_id for node_id in info["node_ids"] if node_id in stored]
         marked = []
@@ -701,30 +755,63 @@ def overview(store: st.TreeStore, *, provenance: dict[str, list[dict]] | None = 
             if active:
                 marked.append((node_id, active))
         total_milestones += len(marked)
+        head = info["head"] if info["head"] in stored else None
+        on_line = line_of(store, found, head)
+        line = present if on_line is None else [node_id for node_id in present if node_id in on_line]
+        shared = None
+        if not line and head is not None and found.solution_of.get(head) not in (None, name):
+            line, shared = [head], found.solution_of[head]  # no node of its own on its line: the node it names
+        last = line[-1] if line else None
+        facts[name] = {"present": present, "marked": marked, "line": line, "last": last, "shared": shared,
+                       "off": set(present) - (on_line if on_line is not None else set(present)),
+                       "activity": str((when(last) if last else None) or info["created_at"] or "")}
+
+    listed = [name for name in known if only is None or name == only]
+    truncated = only is None and len(listed) > MAX_SOLUTIONS
+    if truncated:
+        kept = [name for name in dict.fromkeys(keep) if name in facts]
+        ranked = sorted(listed, key=lambda name: facts[name]["activity"], reverse=True)
+        chosen = set([*kept, *(name for name in ranked if name not in kept)][:MAX_SOLUTIONS])
+        listed = [name for name in listed if name in chosen]
+
+    # the document's metric reads go to the most recently active solutions first
+    budget = METRIC_READS
+    metrics_of: dict[str, dict | None] = {}
+    skipped: set[str] = set()
+    for name in sorted(listed, key=lambda name: facts[name]["activity"], reverse=True):
+        scan = min(METRIC_NODES, budget)
+        if scan <= 0:
+            skipped.add(name)
+            continue
+        metrics_of[name] = solution_metrics(store, facts[name]["line"], labels.get, scan=scan)
+        budget -= (metrics_of[name] or {}).get("scanned", min(scan, len(facts[name]["line"])))
+
+    entries = []
+    for name in listed:
+        info, fact = known[name], facts[name]
         shown = []
-        for node_id, active in reversed(marked[-milestones:] if milestones > 0 else []):
-            notes = [record.get("message") for mark, record in marks.marks(node_id).items()
+        for node_id, active in reversed(fact["marked"][-milestones:] if milestones > 0 else []):
+            notes = [record.get("message") for _mark, record in marks.marks(node_id).items()
                      if record["on"] and record.get("message")]
             shown.append({"node_id": node_id, "label": labels.get(node_id), "message": notes[-1] if notes
-                          else message(node_id), "t": when(node_id), "marks": active})
-        last = present[-1] if present else None
-        metrics = solution_metrics(store, present, labels.get, scan=min(METRIC_NODES, budget)) if budget > 0 else None
-        budget -= (metrics or {}).get("scanned", min(METRIC_NODES, budget, len(present)))
-        entries.append({
+                          else message(node_id), "t": when(node_id), "marks": active,
+                          **({"off_line": True} if node_id in fact["off"] else {})})
+        last = fact["last"]
+        entry = {
             "name": name, "title": info["title"], "status": info["status"], "reason": info["reason"],
-            "from": info["from"], "head": info["head"], "nodes": len(present), "registered": info["registered"],
-            "milestone_count": len(marked), "milestones": shown,
+            "from": info["from"], "head": info["head"], "nodes": len(fact["present"]),
+            "registered": info["registered"], "milestone_count": len(fact["marked"]), "milestones": shown,
             "last": {"node_id": last, "label": labels.get(last), "t": when(last), "message": message(last)}
             if last else None,
-            "metrics": metrics,
-            "conversations": list(found.conversations.get(name) or [])})
-    truncated = len(entries) > MAX_SOLUTIONS
-    if truncated:
-        def activity(entry: dict) -> str:
-            return str((entry["last"] or {}).get("t") or known[entry["name"]]["created_at"] or "")
-
-        keep = {entry["name"] for entry in sorted(entries, key=activity, reverse=True)[:MAX_SOLUTIONS]}
-        entries = [entry for entry in entries if entry["name"] in keep]
+            "metrics": metrics_of.get(name),
+            "conversations": list(found.conversations.get(name) or [])}
+        if name in skipped:
+            entry["metrics_skipped"] = True
+        if fact["off"]:
+            entry["off_line"] = len(fact["off"])
+        if fact["shared"]:
+            entry["shared_with"] = fact["shared"]
+        entries.append(entry)
     assigned = sum(1 for node_id in stored if node_id in found.solution_of)
     return {"status": "COMPLETED", "requirement": requirement_of(store), "solutions": entries,
             "chosen": marks.chosen if marks.chosen in known else None,
