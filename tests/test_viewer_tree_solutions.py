@@ -128,6 +128,22 @@ class WithRecordsTests(_Workspace):
     """A requirement with a statement, three solutions (one abandoned, one chosen, one hanging from the chosen one),
     automatic nodes and a delivery mark."""
 
+    def test_a_run_s_node_made_a_milestone_reads_by_what_was_said_when_it_was_marked(self) -> None:
+        """A commit of the Project a run recorded makes that node a milestone and keeps its words on the mark (the
+        node keeps the run's message, here none): the node's ``note`` is the newest such text, as ``node status``
+        lists the milestone; a mark without words leaves it; a node nobody marked has none."""
+        root = vf.register(self.ws, A, name="Notes", statement="marks and their words")
+        tree = vf.HandTree(root, head="s1")
+        run = tree.commit("s1", None, auto=True)
+        quiet = tree.commit("s1", None, auto=True)
+        tree.mark(run, "milestone", message="baseline: catalog pair")
+        tree.mark(run, "delivery")
+        tree.write()
+        by_id = {n["node_id"]: n for n in self.group(self.scoped())["nodes"]}
+        self.assertEqual((by_id[run]["message"], by_id[run]["note"], by_id[run]["marks"]),
+                         (None, "baseline: catalog pair", ["milestone", "delivery"]))
+        self.assertEqual((by_id[quiet]["note"], by_id[quiet]["milestone"]), (None, False))
+
     def test_requirement_solutions_and_node_labels(self) -> None:
         made = vf.two_solutions(self.ws, A)
         before = _digest(self.ws)
@@ -305,7 +321,7 @@ class WithRecordsTests(_Workspace):
         with mock.patch.object(ts.sol, "node_labels", side_effect=RuntimeError("boom")):
             group = self.group(scoped)
         self.assertEqual(len(group["nodes"]), 21)
-        self.assertEqual({key: group["nodes"][0][key] for key in LABEL_KEYS}, ts.NO_LABEL)
+        self.assertEqual({key: group["nodes"][0][key] for key in (*LABEL_KEYS, "note")}, ts.NO_LABEL)
         self.assertEqual((group["solutions"], group["chosen"]), ([], None))
 
 

@@ -608,6 +608,9 @@
     root.appendChild(detailEl);
   }
 
+  // what a node row says of the node: what was said when it was marked (a run's node a commit made a milestone keeps
+  // that commit's words on its mark), else its own message
+  function noteOf(n) { return typeof n.note === 'string' && n.note ? n.note : n.message || null; }
   function score(n) {
     var m = n.metrics;
     if (!m) return { text: '', cls: '' };
@@ -775,11 +778,12 @@
     line = el('div', 'vt-line');
     // the label; a node no solution holds has none: its message stands alone (its id is in its detail)
     if (n.label) line.appendChild(el('span', 'vt-id rt-label', n.label));
-    else if (!n.message) line.appendChild(el('span', 'vt-id rt-label', short(r.id)));
+    var said = noteOf(n);
+    if (!n.label && !said) line.appendChild(el('span', 'vt-id rt-label', short(r.id)));
     if ((n.marks || []).indexOf('delivery') >= 0) line.appendChild(el('b', 'rt-badge rt-b-delivery', LT('Delivered')));
     var sc = score(n);
     if (sc.text) line.appendChild(el('span', 'vt-score ' + sc.cls, sc.text));
-    if (n.message) { var nt = el('span', 'vt-note', n.message); nt.title = n.message; line.appendChild(nt); }
+    if (said) { var nt = el('span', 'vt-note', said); nt.title = said; line.appendChild(nt); }
     else if (n.auto === true) line.appendChild(el('span', 'vt-note rt-quiet', LT('automatic record')));   // a run's own node
     var a = el('a', 'vt-audit', '↗');
     var named = n.label || short(r.id);
@@ -802,7 +806,7 @@
   function sign(r) {
     if (r.k !== 'node') return r;
     var n = r.n;
-    return [r.key, r.depth, r.onpath, n.label, n.message, n.t, n.marks, n.milestone, n.metrics, n.conversations];
+    return [r.key, r.depth, r.onpath, n.label, noteOf(n), n.t, n.marks, n.milestone, n.metrics, n.conversations];
   }
   function render() {
     if (!root || !T.opened) return;
@@ -862,7 +866,7 @@
     var d = T.detail, full = d && !d.error && d.summary ? d.summary : n;   // the node's own summary once it is read
     var top = el('div', 'dt-d-h');
     top.appendChild(el('span', 'vt-id', full.label || n.label || short(id)));
-    top.appendChild(el('span', 'vt-note', n.message || ''));
+    top.appendChild(el('span', 'vt-note', noteOf(n) || ''));
     detailEl.appendChild(top);
     // its place in the tree: solution, marks, and whether a run recorded it or somebody saved it (lines of their own
     // class: the render source below stays the detail's first .dt-d-info)

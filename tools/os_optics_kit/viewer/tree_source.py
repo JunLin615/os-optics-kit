@@ -133,9 +133,10 @@ LAZY_EAGER = 64
 #: done: each solution's newest node and this many before it, and no more than this many nodes in all.
 LAZY_TIP_DEPTH = 3
 LAZY_TIP_NODES = 96
-#: What a node reads as when the tree's records give it no label (a node nothing names is a milestone).
+#: What a node reads as when the tree's records give it no label (a node nothing names is a milestone). ``note``: what
+#: was said when the node was marked (``mark_notes``).
 NO_LABEL: dict[str, Any] = {"solution": None, "ordinal": None, "label": None, "milestone": True,
-                            "marks": ["milestone"], "auto": False}
+                            "marks": ["milestone"], "auto": False, "note": None}
 #: An artifact's stored extension (the #137 store's rule).
 _EXT = re.compile(r"[a-z0-9]{1,16}")
 #: One archived decode at a time (each may hold up to MAX_DECODED_BYTES).
@@ -437,6 +438,19 @@ def requirement_summary(record: Any, design: str | None) -> dict | None:
     name, statement = view.get("name"), view.get("statement")
     return {"id": design, "name": name[:REQUIREMENT_NAME_MAX] if isinstance(name, str) and name else None,
             "statement": statement[:design_scope.STATEMENT_MAX] if isinstance(statement, str) and statement else None}
+
+
+def mark_notes(marks: sol.Marks) -> dict[str, str]:
+    """``{node_id: text}``: what was said when a node got a mark it carries now (the newest such mark's ``message``).
+    A run's node that a commit made a milestone keeps the run's message (often none) and this commit's message on its
+    mark; ``node status`` lists that milestone by the mark's text, and so does the tree panel."""
+    out: dict[str, str] = {}
+    for node_id in marks.marked_nodes():
+        said = [record for record in marks.marks(node_id).values()
+                if record.get("on") and isinstance(record.get("message"), str) and record["message"].strip()]
+        if said:
+            out[node_id] = max(said, key=lambda record: str(record.get("at") or ""))["message"]
+    return out
 
 
 def metrics_summary(identity: dict) -> dict | None:
@@ -1068,7 +1082,7 @@ class TreeSource:
         return _ReadSoFar.of(self.store, allowed)
 
     def tree_view(self) -> dict:
-        """``{"labels": {node_id: {"solution", "ordinal", "label", "milestone", "marks", "auto"}}, "overview":
+        """``{"labels": {node_id: {"solution", "ordinal", "label", "milestone", "marks", "auto", "note"}}, "overview":
         tree.solutions.overview | None}``: read once for a state of the tree (``view_basis``), lock-free (the store's
         files only, never its lock), and never raising: records that cannot be read give no labels and no overview."""
         basis = json.dumps(json_safe(self.view_basis()), sort_keys=True)
@@ -1080,8 +1094,12 @@ class TreeSource:
                 events = sol.read_journal(self.store)
                 marks = sol.read_marks(self.store)
                 found = sol.lines(self.store, provenance=provenance, events=events)
+                labels = sol.node_labels(self.store, provenance=provenance, marks=marks, found=found)
+                for node_id, note in mark_notes(marks).items():
+                    if node_id in labels:
+                        labels[node_id] = {**labels[node_id], "note": note}
                 built: dict[str, Any] = {
-                    "labels": sol.node_labels(self.store, provenance=provenance, marks=marks, found=found),
+                    "labels": labels,
                     "overview": sol.overview(self._overview_store(), provenance=provenance, events=events)}
             except Exception:  # noqa: BLE001 - a damaged record must not take the tree's nodes away
                 built = {"labels": {}, "overview": None}

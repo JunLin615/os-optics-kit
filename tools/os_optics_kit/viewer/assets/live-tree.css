@@ -115,6 +115,9 @@
   border-radius: 0 var(--rt-radius) var(--rt-radius) 0;
 }
 .rt-sol .rt-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* its badges go under the name when both do not fit on one line (a chosen solution with runs under way has two):
+   the name is what the row is read by, never cut for them */
+.rt-sol > .rt-head { flex-wrap: wrap; row-gap: 3px; }
 .rt-sol.rt-onpath { border-left-color: var(--rt-acc); }
 .rt-sol.rt-chosen { background: var(--rt-wash); }
 /* abandoned: there, but out of the way (its child solutions are rows of their own and keep their weight) */
