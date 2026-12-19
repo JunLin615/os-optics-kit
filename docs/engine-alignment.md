@@ -254,9 +254,10 @@ queue.
     `scripts/check_alignment.py`, `scripts/engine_gate.py` and `scripts/requirements-alignment.txt` (they select the
     engine and build the step's environment and catalog store), and `__init__.py`, `__main__.py`, `_version.py`,
     `cli.py` (the command's entry point and exit code), `cases.py`, `case_taxonomy.py`, `_engine.py`,
-    `_frontmatter.py`, `_resources.py`, `result_summary.py`, and `modulator_place.py`, `modulator.py`,
-    `workflow_common.py` (they regenerate the modulator pattern files a case binds) under `tools/os_optics_kit/`. A
-    push whose base commit is unknown, or whose diff cannot be listed, verifies every case.
+    `_frontmatter.py`, `_resources.py`, `result_summary.py`, `_filelock.py`, `_tempdir.py`, and
+    `modulator_place.py`, `modulator.py`, `workflow_common.py` (they regenerate the modulator pattern files a case
+    binds) under `tools/os_optics_kit/`. A push whose base commit is unknown, or whose diff cannot be listed,
+    verifies every case.
   - Once per tree (`scripts/verified_tree.py`), only when the Engine is the published release (a change to the Engine
     baseline and the push that merges it), not for a wheel built from Engine `main`: a run that verified every case
     with every case MATCH uploads the artifact `cases-verified-TREE` (TREE is `git rev-parse HEAD^{tree}` of the
