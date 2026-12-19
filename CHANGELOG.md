@@ -124,7 +124,7 @@ that are not in a release yet come first, under "Unreleased".
     where they apply, and `solution start` gives `next` (and `bound` inside a host) when the next commit does not
     go to the new solution; on the workspace-wide tree of an earlier kit it points `HEAD` at it.
   - A reference that names nothing says what to give instead: "a label such as s1·3 is not a reference: give the
-    node_id from 'node status', or SOLUTION~N".
+    node_id that 'node log SOLUTION' lists beside it (SOLUTION~N counts back from the solution's newest node)".
   - Many worker processes writing one requirement at once, on different solutions and on the same one, are covered
     by tests.
 - Every finished run is a node. A run that ends with a result (exit status 0 to 3, targets met or not) and belongs
@@ -146,14 +146,19 @@ that are not in a release yet come first, under "Unreleased".
     the warning as `node_warning`. A run registered before its requirement had a solution names the one its node
     went to on its end record (`solution`). The first commit that loses the race for its solution is renamed only
     when its caller named the solution; a default or automatic one gets `REF_CHANGED` and continues the solution.
-  - One case per solution on the Live page: a run that names no case joins only a case whose attempts name its
-    solution or none, and a file a second solution runs becomes a case of that solution, so each solution's tab
-    shows its own versions (the first solution keeps the file's case).
+  - One case per solution on the Live page: a case belongs to the solution whose run created it (decided under
+    the case's lock, so two first runs of two solutions never share it; a case written without one belongs to the
+    solution of its oldest attempt that names one). A run that names no case joins only a case of its solution or
+    of none, and a file a second solution runs becomes a case of that solution, so each solution's tab shows its
+    own versions (the first solution keeps the file's case). An edit of a version of another solution's case whose
+    base file has changed since registers a copy of that version as its base (`parent_basis` `other-case`,
+    `copied_from`) instead of being refused `BASE_NOT_REGISTERED`.
   - A study (`sweep`, `sensitivity`, `tolerance`, `zoom`, `optimize`, `study run`) is one node for its result,
     never one per sample: the study's Project with its result summary archived under the new artifact role
     `study.result`. The command's output names it under `node`. A sweep, sensitivity or tolerance study finds its
     base Project as given, beside the study or in up to 8 folders above it, by its digest; found nowhere, it
-    warns `NODE_NOT_RECORDED` with `reason` `BASE_PROJECT_NOT_FOUND`. `optimize --commit-best` makes one node.
+    warns `NODE_NOT_RECORDED` with `reason` `BASE_PROJECT_NOT_FOUND`, whose command records the study on its own
+    requirement from any folder. `optimize --commit-best` makes one node.
   - `node status` lists each solution's runs in progress under `running` (`case`, `attempt`, `started_at`, and
     `conversation` and `activity` when known).
   - A commit made on purpose of a state that a run recorded as the solution's newest node takes that node over

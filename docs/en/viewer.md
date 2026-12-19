@@ -209,9 +209,15 @@ run with `live run`:
   edit record is a root. When its record's base is neither a version of the case nor available, the base has no
   parent and `parent_basis` `unknown`: its ancestry is not known. The run's version then has the base as its parent
   (`edit-record`). A `BASE_REGISTERED` warning names the versions registered this way.
-- **The base file is gone or holds other content:** `live run` refuses with exit status 4 before anything is written
-  (`BASE_NOT_REGISTERED`, with the case, the base's digest and file, and the case's versions). Declare the parent
-  with `--parent VERSION` or `--parent-project FILE`, or start a new root with `--root`.
+- **The base file has changed, but another case of the requirement holds the content:** for example an edit of a
+  version of another solution's case, whose file was rewritten after the edit. `live run` registers a copy of that
+  version as the base, with no parent in this case, `parent_basis` `other-case` and `copied_from` naming the case
+  and version it copies. The run's version has it as its parent (`edit-record`), and the `BASE_REGISTERED` warning
+  names the copy.
+- **The base file is gone or holds other content, and no case holds it:** `live run` refuses with exit status 4
+  before anything is written (`BASE_NOT_REGISTERED`, with the case, the base's digest and file, and the case's
+  versions). Declare the parent with `--parent VERSION` or `--parent-project FILE`, or start a new root with
+  `--root`.
 
 After registration, `live run` writes one line to stderr, so an agent can read which version and attempt it got:
 
@@ -219,7 +225,8 @@ After registration, `live run` writes one line to stderr, so an agent can read w
 {"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL","session":null}}
 ```
 
-`parent_basis` says how the parent was found (`root`, `explicit`, `edit-record`, `current` or `unknown`); `created`
+`parent_basis` says how the parent was found (`root`, `explicit`, `edit-record`, `current`, `unknown` or, for a
+base copied from another case, `other-case`); `created`
 is false for a retry; `registered_bases` lists the base versions registered for this run, oldest first; `channel` is
 the channel folder; `session` is the conversation recorded (`null`: none). Stdout stays the Engine's.
 
@@ -302,9 +309,11 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   earlier viewer does not show runs of this kit: update the viewer too.
 - A `live run` without `--case` joins the one case whose versions its edit record names. Otherwise its case id is
   derived from the Project's name and path, one tab per Project file as before. A run of a requirement's solution
-  keeps one case per solution: it joins only a case whose attempts name its solution or none, and when another
-  solution already ran the same file, its runs of the file get a case of their own (the first solution keeps the
-  file's case), so each solution's tab shows its own versions. Agents should pass `--case`.
+  keeps one case per solution. A case belongs to the solution whose run created it (a case written without one: the
+  solution of its oldest attempt that names one). A run joins only a case of its own solution or of none. When
+  another solution created the file's case, its runs of the file get a case of their own (the first solution keeps
+  the file's case, even after another solution ran in it with `--case`), so each solution's tab shows its own
+  versions. Agents should pass `--case`.
 - `?stream=ID` (an audit link of an earlier kit) opens the design case `ID` when there is one, else the earlier
   kit's stream `~ID`; `?stream=CASE/N` names attempt N.
 
@@ -415,8 +424,12 @@ lost; it exists for tests.
 workspace `DIR` to both pages. Without `DIR`: inside a host the bound workspace; else the nearest folder from the
 viewed file's folder upward whose `.os-optics/` holds `current.json`, `VERSION` or `designs/`, else the nearest
 from the current directory upward, else the current directory itself. The tree the viewer opens is the current
-requirement's (`current.json`), else the workspace-wide tree of an earlier kit, else the newest requirement's that
-has a node; a workspace with requirement trees only is served like any other. A folder with no tree at all is
+requirement's (`current.json`) once it has a node, else the workspace-wide tree of an earlier kit, else the newest
+requirement's that has a node; a workspace with requirement trees only is served like any other. A standalone
+viewer keeps the tree it opened at start, and its page has no control to change it. So in an older workspace with
+a workspace-wide tree (History), a viewer started before the current requirement's first node (or before
+`requirement use` chose another requirement) shows History, not that requirement's runs, until it is restarted:
+start the viewer again after the requirement's first node. A folder with no tree at all is
 refused (`TREE_NOT_FOUND`, exit 4) with the step that makes the first node ("run its Project ('os-optics-kit live
 run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), then start the viewer again"),
 and `--tree` does not combine with `--once`. The ready record names the workspace and its `tree_seq`. A viewer started without `--tree` answers `/audit?node=…` and `/api/tree/…` with `404`

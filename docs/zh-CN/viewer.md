@@ -120,7 +120,8 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 编辑的起点可能还不是该设计的版本，例如对一个从未用 `live run` 运行过的文件所作的编辑：
 
 - **编辑前的文件仍保存该内容：** 若编辑所依据的文件（编辑记录中的 `base.file`）仍是该内容，`live run` 会先把它登记为一个独立的版本，标为 `"registered_as": "base"`。这样的版本没有尝试、没有备注，也不会成为当前版本。它的父版本按同一规则由它自己的编辑记录确定，最多向前追溯 16 层：该设计的某个版本，或以同样方式登记的另一个基础版本。没有编辑记录的基础版本是根版本。若其编辑记录所依据的内容既不是该设计的版本、也无从获得，该基础版本没有父版本，`parent_basis` 为 `unknown`：它的来历未知。随后本次运行的版本以该基础版本为父版本（`edit-record`）。`BASE_REGISTERED` 警告列出以这种方式登记的版本。
-- **编辑前的文件已不存在或内容已变：** `live run` 在写出任何内容之前以退出码 4 拒绝（`BASE_NOT_REGISTERED`，注明设计、基础内容的摘要与文件以及该设计的版本）。请用 `--parent VERSION` 或 `--parent-project FILE` 声明父版本，或用 `--root` 开始一个新的根版本。
+- **编辑前的文件内容已变，但该需求的另一个设计保存着该内容：** 例如对另一个方案的设计中某个版本的编辑，而该文件在编辑之后被改写了。`live run` 把那个版本的一份副本登记为基础版本：它在本设计中没有父版本，`parent_basis` 为 `other-case`，`copied_from` 注明它复制自哪个设计的哪个版本。本次运行的版本以它为父版本（`edit-record`），`BASE_REGISTERED` 警告会列出这份副本。
+- **编辑前的文件已不存在或内容已变，且没有设计保存该内容：** `live run` 在写出任何内容之前以退出码 4 拒绝（`BASE_NOT_REGISTERED`，注明设计、基础内容的摘要与文件以及该设计的版本）。请用 `--parent VERSION` 或 `--parent-project FILE` 声明父版本，或用 `--root` 开始一个新的根版本。
 
 登记之后，`live run` 在 stderr 写出一行，Agent 可从中读到它得到的版本与尝试：
 
@@ -128,7 +129,7 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 {"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL","session":null}}
 ```
 
-`parent_basis` 说明父版本是如何确定的（`root`、`explicit`、`edit-record`、`current` 或 `unknown`）；重试时 `created` 为 false；`registered_bases` 按从旧到新列出为本次运行登记的基础版本；`channel` 是通道文件夹；`session` 是所记录的对话（`null`：没有）。stdout 仍是引擎的输出。
+`parent_basis` 说明父版本是如何确定的（`root`、`explicit`、`edit-record`、`current`、`unknown`，或者对于从另一个设计复制来的基础版本为 `other-case`）；重试时 `created` 为 false；`registered_bases` 按从旧到新列出为本次运行登记的基础版本；`channel` 是通道文件夹；`session` 是所记录的对话（`null`：没有）。stdout 仍是引擎的输出。
 
 属于某个需求的运行也在这一行写明它：`design`（需求的 id）、`solution`（运行所属的方案，需求已有方案时给出），以及宿主把进程绑定到某个工作副本时的 `variant`。在宿主之外，需求是 Project 文件所在工作区的当前需求。这样的运行得到结果后成为所属方案的一个节点，并在运行自己的输出之后，在 stderr 上再用一行说明这个节点：
 
@@ -193,7 +194,7 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 ### 旧通道与未声明设计的运行
 
 - 早期版本写出的通道（其中的 `streams/` 文件夹）以只读方式显示：每个旧工作流是一个设计 `~ID`，带有它的尝试，没有版本，其结果仍可校验。现在不再有任何程序写入 `streams/`。早期版本的查看器看不到本版本的运行：请同时更新查看器。
-- 未给出 `--case` 的 `live run` 会加入其编辑记录所指版本所属的那一个设计；否则它的设计 id 由 Project 的名称与路径得出，与以前一样每个 Project 文件一个标签页。属于某个需求方案的运行按方案各自成为设计：它只加入尝试注明了它的方案或没有注明方案的设计；同一个文件已经被另一个方案运行过时，它对这个文件的运行另成一个设计（第一个方案保留该文件原来的设计），所以每个方案的标签页显示自己的版本。Agent 应当给出 `--case`。
+- 未给出 `--case` 的 `live run` 会加入其编辑记录所指版本所属的那一个设计；否则它的设计 id 由 Project 的名称与路径得出，与以前一样每个 Project 文件一个标签页。属于某个需求方案的运行按方案各自成为设计。设计属于创建它的那次运行所在的方案（没有记录方案的设计：属于它最早一个注明方案的尝试的方案）。运行只加入属于自己方案或不属于任何方案的设计；该文件的设计由另一个方案创建时，它对这个文件的运行另成一个设计（第一个方案保留该文件原来的设计，即使另一个方案曾用 `--case` 在其中运行过），所以每个方案的标签页显示自己的版本。Agent 应当给出 `--case`。
 - `?stream=ID`（早期版本的审计链接）在存在设计 `ID` 时打开该设计，否则打开早期版本的工作流 `~ID`；`?stream=CASE/N` 指第 N 次尝试。
 
 ### 页面上
@@ -235,7 +236,7 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 
 ## 设计树（`--tree`）
 
-`os-optics-kit view ... --tree [DIR]`（可与 `--live` 同用，也可单独使用）会把工作区 `DIR` 的[设计树](design-tree.md)加入两个页面。省略 `DIR` 时：在宿主内用所绑定的工作区；否则从所查看文件所在的文件夹向上寻找最近的、其 `.os-optics/` 含有 `current.json`、`VERSION` 或 `designs/` 的文件夹；找不到时再从当前目录向上寻找，仍找不到则使用当前目录本身。查看器打开的树是当前需求的树（`current.json`），没有时是早先套件那棵整个工作区共用的树，再没有时是最新的、已有节点的需求的树；只有需求树的工作区与其他工作区一样可以打开。一棵树都没有的文件夹会被拒绝（`TREE_NOT_FOUND`，退出码 4），并给出产生第一个节点的步骤（"run its Project ('os-optics-kit live run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), then start the viewer again"），`--tree` 也不能与 `--once` 同用。就绪记录会写明工作区及其 `tree_seq`。未使用 `--tree` 启动的查看器对 `/audit?node=…` 与 `/api/tree/…` 返回 `404`（`TREE_NOT_ENABLED`），也不会绘制 ◆ 节点链接。
+`os-optics-kit view ... --tree [DIR]`（可与 `--live` 同用，也可单独使用）会把工作区 `DIR` 的[设计树](design-tree.md)加入两个页面。省略 `DIR` 时：在宿主内用所绑定的工作区；否则从所查看文件所在的文件夹向上寻找最近的、其 `.os-optics/` 含有 `current.json`、`VERSION` 或 `designs/` 的文件夹；找不到时再从当前目录向上寻找，仍找不到则使用当前目录本身。查看器打开的树是当前需求的树（`current.json`，需已有节点），没有时是早先套件那棵整个工作区共用的树，再没有时是最新的、已有节点的需求的树；只有需求树的工作区与其他工作区一样可以打开。独立的查看器始终使用启动时打开的那棵树，页面上也没有切换它的控件。因此在含有整个工作区共用的树（历史）的旧工作区中，若查看器在当前需求的第一个节点之前（或在 `requirement use` 选定另一个需求之前）启动，它会一直显示历史，而不显示该需求的运行，直到重新启动：请在该需求有了第一个节点之后重新启动查看器。一棵树都没有的文件夹会被拒绝（`TREE_NOT_FOUND`，退出码 4），并给出产生第一个节点的步骤（"run its Project ('os-optics-kit live run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), then start the viewer again"），`--tree` 也不能与 `--once` 同用。就绪记录会写明工作区及其 `tree_seq`。未使用 `--tree` 启动的查看器对 `/audit?node=…` 与 `/api/tree/…` 返回 `404`（`TREE_NOT_ENABLED`），也不会绘制 ◆ 节点链接。
 
 ```bash
 os-optics-kit view designs/lens.json --live --tree          # 带设计树的指挥中心

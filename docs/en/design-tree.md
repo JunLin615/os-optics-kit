@@ -342,7 +342,8 @@ then in each of up to 8 folders above the study's, and takes the first that hold
 analysed (by its digest). A study whose base Project was edited meanwhile records nothing and says so with the
 `NODE_NOT_RECORDED` warning, `reason` `BASE_PROJECT_CHANGED`; one whose base Project is found nowhere warns with
 `reason` `BASE_PROJECT_NOT_FOUND` and the `node commit ... --artifact study.result=<summary> --no-mark` that
-records it. A commit that fails prints the `NODE_NOT_RECORDED` warning on stderr and leaves the study's result and
+records it on the study's requirement wherever it is run (outside a host it names the study's `--workspace`,
+`--requirement` and, when it has one, `--branch`). A commit that fails prints the `NODE_NOT_RECORDED` warning on stderr and leaves the study's result and
 exit status as they are. `optimize --commit-best` commits the run of the best Project on purpose; that
 node is the study's node, and no second one is made.
 
@@ -615,7 +616,7 @@ milestone` releases it. Its result counts them under `pinned`.
 | `TREE_LOCK_BUSY` | another writer held the lock for 30 s |
 | `TREE_LOCK_UNAVAILABLE` | the file system offers no byte locks |
 | `REF_CHANGED` | a compare-and-swap found another head (`branch`, `expected`, `actual`) |
-| `REF_NOT_FOUND`, `REF_AMBIGUOUS` | a reference names nothing ("'X' is no solution, node id or unique node-id prefix (6 or more hex characters); a label such as s1·3 is not a reference: give the node_id from 'node status', or SOLUTION~N"), or several nodes (`candidates`) |
+| `REF_NOT_FOUND`, `REF_AMBIGUOUS` | a reference names nothing ("'X' is no solution, node id or unique node-id prefix (6 or more hex characters); a label such as s1·3 is not a reference: give the node_id that 'node log SOLUTION' lists beside it (SOLUTION~N counts back from the solution's newest node)"), or several nodes (`candidates`) |
 | `NODE_NOT_FOUND` | a node ID (a reference or a parent) is not in the tree, e.g. removed by `gc` meanwhile |
 | `HEAD_DETACHED` | `commit` without `--branch` while `HEAD` is a node ID: give `--branch` |
 | `BRANCH_NAME_INVALID` | the solution name breaks the rule above |

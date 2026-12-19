@@ -304,7 +304,8 @@ os-optics-kit node unmark 3f9a2c milestone
 文件夹里找，取第一个确实保存着研究所分析的那份 Project 的文件（按摘要判断）。基础 Project 在研究期间被改过的研究
 不记录，并用 `NODE_NOT_RECORDED` 警告说明（`reason` 为 `BASE_PROJECT_CHANGED`）；哪里都找不到基础 Project 的研究
 以 `reason` 为 `BASE_PROJECT_NOT_FOUND` 警告，并给出记录它的 `node commit ... --artifact study.result=<summary>
---no-mark`。提交失败时在 stderr 上打印 `NODE_NOT_RECORDED` 警告，研究的结果和退出码保持不变。
+--no-mark`：无论在哪里执行，它都记录到研究所属的需求上（在宿主之外，它会写明研究的 `--workspace`、`--requirement`，有方案时还有
+`--branch`）。提交失败时在 stderr 上打印 `NODE_NOT_RECORDED` 警告，研究的结果和退出码保持不变。
 `optimize --commit-best` 特意提交最佳 Project 的运行；这个节点就是研究的节点，不会再多一个。
 
 如果有人特意提交一个运行已经记录过的状态，并且那个节点仍是该方案最新的节点，这次提交会接管那个节点，而不是把
@@ -544,7 +545,7 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 | `TREE_LOCK_BUSY` | 另一个写入方持锁达 30 秒 |
 | `TREE_LOCK_UNAVAILABLE` | 文件系统不提供字节锁 |
 | `REF_CHANGED` | 比较并交换发现了另一个头节点（`branch`、`expected`、`actual`） |
-| `REF_NOT_FOUND`、`REF_AMBIGUOUS` | 引用不指向任何节点（"'X' is no solution, node id or unique node-id prefix (6 or more hex characters); a label such as s1·3 is not a reference: give the node_id from 'node status', or SOLUTION~N"），或指向多个节点（`candidates`） |
+| `REF_NOT_FOUND`、`REF_AMBIGUOUS` | 引用不指向任何节点（"'X' is no solution, node id or unique node-id prefix (6 or more hex characters); a label such as s1·3 is not a reference: give the node_id that 'node log SOLUTION' lists beside it (SOLUTION~N counts back from the solution's newest node)"），或指向多个节点（`candidates`） |
 | `NODE_NOT_FOUND` | 某个节点 ID（引用或父节点）不在树中，例如其间已被 `gc` 删除 |
 | `HEAD_DETACHED` | `HEAD` 是节点 ID 时执行不带 `--branch` 的 `commit`：请给出 `--branch` |
 | `BRANCH_NAME_INVALID` | 方案名违反上述规则 |
