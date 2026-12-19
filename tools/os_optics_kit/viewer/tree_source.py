@@ -79,12 +79,12 @@ import queue
 import re
 import shutil
 import stat
-import tempfile
 import threading
 import time
 from typing import Any, Callable
 import zlib
 
+from .. import _tempdir
 from .. import design_scope
 from .. import workflow_common as wc
 from ..interop import json_safe
@@ -645,7 +645,7 @@ class TreeSource:
         self._problems: list[str] = []
         self._artifacts: dict[str, dict] = {}
         self._artifact_nodes: frozenset[str] | None = None  # the node ids the artifact index was built from
-        self._temp_root = Path(tempfile.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
+        self._temp_root = Path(_tempdir.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._checked = 0.0
@@ -1577,7 +1577,7 @@ class TreeSource:
 
     def _preview_view(self, node_id: str, node: dict, key: int, tried: list[dict]) -> NodeView:
         identity = node["identity"]
-        folder = Path(tempfile.mkdtemp(prefix=f"{node_id[:12]}-", dir=self._temp_root))
+        folder = Path(_tempdir.mkdtemp(prefix=f"{node_id[:12]}-", dir=self._temp_root))
         state: ViewerState
         session = None
         try:

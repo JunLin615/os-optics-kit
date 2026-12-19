@@ -60,10 +60,10 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 
 from . import _engine as _kit_engine
 from . import _frontmatter as fm
+from . import _tempdir
 from . import case_taxonomy as T
 from ._resources import ROOT_ENV, data_root
 
@@ -1149,7 +1149,7 @@ def verify(names, *, out=None, catalog=None, root=None, update_expected=False, o
     env = dict(os.environ)
     temporary = None
     if out is None:
-        temporary = tempfile.mkdtemp(prefix="os-optics-kit-cases-")
+        temporary = _tempdir.mkdtemp(prefix="os-optics-kit-cases-")
         out = temporary
     out = Path(out)
     try:
@@ -1396,7 +1396,7 @@ def render_case_images(name, *, run=None, snapshots=None, section=None, size=Non
                                         f"{T.IMAGE_MAX_COUNT} images per case")
     engine_command()
     env = dict(os.environ)
-    with tempfile.TemporaryDirectory(prefix="os-optics-kit-images-") as tmp:
+    with _tempdir.TemporaryDirectory(prefix="os-optics-kit-images-") as tmp:
         work = Path(tmp)
         if catalog is not None:
             _catalog_env(catalog, work / ".catalog-store", env)

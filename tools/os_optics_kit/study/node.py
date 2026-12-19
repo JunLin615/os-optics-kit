@@ -32,9 +32,9 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 from typing import Any, Iterator
 
+from .. import _tempdir
 from .. import workflow_common as wc
 
 __all__ = ["RESULT_MAX_BYTES", "UNFINISHED", "record", "record_optimize", "record_planned", "record_zoom"]
@@ -74,7 +74,7 @@ def _bounded(result_file: Path) -> Iterator[Path]:
         document["lists_left_out"] = left_out
         document["lists_left_out_note"] = ("this summary is the study's own without its long lists; the study's "
                                            "folder holds them")
-    with tempfile.TemporaryDirectory(prefix="os-optics-study-") as folder:
+    with _tempdir.TemporaryDirectory(prefix="os-optics-study-") as folder:
         reduced = Path(folder) / result_file.name
         wc.write_json(reduced, document)
         yield reduced

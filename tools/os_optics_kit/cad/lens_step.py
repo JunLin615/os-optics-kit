@@ -52,9 +52,9 @@ from functools import lru_cache
 import math
 from pathlib import Path
 import re
-import tempfile
 from typing import Any, Callable, Sequence
 
+from .. import _tempdir
 from . import lens_model as lm
 
 #: the largest distance (mm, along the axis) between an approximated surface and its exact sag, by default
@@ -805,7 +805,7 @@ def _write(shape: Any, part: lm.LensPart, product_name: str, file_name: str) -> 
         header.SetOriginatingSystem(text(f"os-optics-kit {__version__}"))
         header.SetAuthorisation(text(""))
         header.SetDescriptionValue(1, text("nominal lens part, millimetres"))
-        with tempfile.TemporaryDirectory(prefix="os-optics-kit-step-") as folder:
+        with _tempdir.TemporaryDirectory(prefix="os-optics-kit-step-") as folder:
             path = Path(folder) / "part.step"
             if writer.Write(str(path)) != IFSelect_RetDone:
                 raise StepUnsupported("STEP_WRITE_FAILED", "Open CASCADE could not write the STEP file")
@@ -829,7 +829,7 @@ def _read(data: bytes) -> Any:
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.STEPControl import STEPControl_Reader
 
-    with tempfile.TemporaryDirectory(prefix="os-optics-kit-step-") as folder:
+    with _tempdir.TemporaryDirectory(prefix="os-optics-kit-step-") as folder:
         path = Path(folder) / "part.step"
         path.write_bytes(data)
         reader = STEPControl_Reader()

@@ -8,10 +8,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 import queue
 import shutil
-import tempfile
 import threading
 from typing import Any
 
+from .. import _tempdir
 from ..interop import json_safe
 from .snapshot import (
     BuiltSnapshot,
@@ -261,7 +261,7 @@ class ViewerSession:
         self._closed = False
 
         if evaluate and spec.project_path is not None:
-            temp_dir = Path(tempfile.mkdtemp(prefix="os-optics-kit-view-eval-")).resolve()
+            temp_dir = Path(_tempdir.mkdtemp(prefix="os-optics-kit-view-eval-")).resolve()
             self._temp_eval_dir = temp_dir
             try:
                 eval_run_dir, project_hash = run_explicit_local_evaluation(spec.project_path, temp_dir)

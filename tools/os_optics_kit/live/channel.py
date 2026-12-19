@@ -25,6 +25,8 @@ import tempfile
 import time
 from typing import Any, BinaryIO
 
+from .. import _tempdir
+
 STREAM_SCHEMA = "os-optics-kit.live.stream"
 END_SCHEMA = "os-optics-kit.live.end"
 SCHEMA_VERSION = 1
@@ -198,10 +200,7 @@ def make_channel(channel: str | Path) -> None:
         return
     channel.parent.mkdir(parents=True, exist_ok=True)
     try:
-        if os.name == "nt":
-            channel.mkdir()
-        else:
-            channel.mkdir(mode=0o700)
+        _tempdir.private_mkdir(channel)
     except FileExistsError:
         pass
 
@@ -310,7 +309,7 @@ class ChannelWriter:
         ``fields`` are the stream document's other members. Returns the attempt, or None when the channel cannot be
         written."""
         try:
-            self.stream_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            _tempdir.private_mkdir(self.stream_dir, parents=True, exist_ok=True)  # owner-only on POSIX
             attempt = max(_attempts_in(self.stream_dir), default=0) + 1
             while True:
                 try:

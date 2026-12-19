@@ -319,6 +319,12 @@ that are not in a release yet come first, under "Unreleased".
   or a temporary file, also at once when `current.json` names a requirement that is gone (they waited 5 s);
   `node gc --dry-run` reports without the lock (`"read_only": true`); `node reproduce` without a writable temporary
   directory is refused with `WRITE_DENIED`. A momentary Windows sharing violation on a lock file is still retried.
+- On Windows with Python 3.12.4 or later, the folders the Kit makes for its own writes (`node reproduce` without
+  `--keep`, a study's node, the Viewer's evaluations and tree previews, STEP export, image simulation, case checks,
+  contributions, the live channel's streams) inherit the access of the folder they lie in. Python's `tempfile`
+  gave them an owner-only access list, so a process an agent host confines in its workspace-write mode could make
+  them but write nothing in them: `node reproduce` was refused with `WRITE_DENIED` there. On POSIX they stay 0700.
+  The `reproduce` refusal no longer offers `--keep` as a way out of a read-only sandbox, where no folder is writable.
 
 ## 0.8.0
 

@@ -262,12 +262,20 @@ class SandboxTests(ReadOnlyCase):
         self.assertEqual(caught.exception.code, "TREE_LOCK_BUSY")
 
     def test_reproduce_without_a_writable_temporary_directory(self):
-        with mock.patch.object(api.tempfile, "mkdtemp", side_effect=FileNotFoundError(
-                errno.ENOENT, "No usable temporary directory found in ['/tmp']")):
-            with self.assertRaises(wc.WorkflowError) as caught:
+        """No usable temporary directory (a read-only sandbox: tempfile finds none), or one whose new folder the
+        system refuses: WRITE_DENIED, and the --keep hint says a read-only sandbox has no folder to name."""
+        refusals = {"none usable": mock.patch("tempfile.gettempdir", side_effect=FileNotFoundError(
+                        errno.ENOENT, "No usable temporary directory found in ['/tmp']")),
+                    "refused": mock.patch.object(os, "mkdir", side_effect=PermissionError(
+                        errno.EACCES, "Permission denied", "os-optics-reproduce-x"))}
+        for name, refused in refusals.items():
+            with self.subTest(name), refused, self.assertRaises(wc.WorkflowError) as caught:
                 api._private_folder(None)
-        self.assertEqual(caught.exception.code, "WRITE_DENIED")
-        self.assertIn("permission denied", str(caught.exception), "a host recognises a blocked write by these words")
+            self.assertEqual(caught.exception.code, "WRITE_DENIED")
+            message = str(caught.exception)
+            self.assertIn("permission denied", message, "a host recognises a blocked write by these words")
+            self.assertIn("--keep DIR runs it in a folder this process may write; under a read-only sandbox there "
+                          "is none until the host grants write access", message)
 
 
 class OpenLockTests(unittest.TestCase):
