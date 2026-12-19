@@ -13,7 +13,11 @@ Usage:
 Engine's progress records to a live channel, a folder outside RUN that ``os-optics-kit view PROJECT.json --live``
 reads. Its stdout is the run's own summary JSON, its exit code the run's exit code; on stderr one line
 {"live": {"case", "version", "number", "parent", "parent_basis", "attempt", "created", "registered_bases",
-"session", "channel"}} names what the run was recorded as. Ctrl-C (or SIGTERM) stops the run as it stops ``os-optics project
+"session", "channel"}} names what the run was recorded as. A run of a requirement also records "design", "variant"
+and "solution" there, and when it finishes with a result it becomes a node of its solution: one more line on stderr,
+{"node": {"node_id", "label", "solution", "requirement", "created"}}, names it (stdout stays the run's summary, byte for
+byte as without a requirement). A run the design tree cannot record (a Project with configurations) is no node and
+warns about nothing; a commit that fails prints one NODE_NOT_RECORDED warning, the exit code unchanged. Ctrl-C (or SIGTERM) stops the run as it stops ``os-optics project
 run`` (exit 130). A run never waits on a viewer, and continues when the channel cannot be written.
 
 The Engine runs the bytes the version records: a private copy of them (.NAME.live-*.json beside the Project,
@@ -29,8 +33,9 @@ version of the case (v1, v2, ... or ``--version ID``, the same grammar but not e
 attempt of its version. A new version's parent is ``--parent VERSION`` (an id or vN), the version holding the content
 of ``--parent-project FILE``, none with ``--root``; else the version the ``os-optics-kit edit`` record beside the
 Project (NAME.changes.json) started from (its base file is registered as a version first when the case does not
-hold that content: BASE_REGISTERED; a base file that is gone refuses: BASE_NOT_REGISTERED, declare the parent), else
-the case's current version. Running a version makes it the case's
+hold that content: BASE_REGISTERED; a base file that is gone takes a copy of the version of another case of the
+requirement holding that content, parent_basis other-case; else it refuses: BASE_NOT_REGISTERED, declare the
+parent), else the case's current version. Running a version makes it the case's
 current version unless ``--keep-current``. ``--case-title`` names the case (default: the Project's folder for
 project.json, else its file name); ``--label`` notes this run's version; ``--agent`` names the seat that started the
 run (default: the OS_OPTICS_KIT_LIVE_AGENT environment variable). Names take 1 to 48 printable characters.
@@ -42,8 +47,10 @@ warns when its current version came from another conversation).
 ``--stream-id`` and ``--project-name`` are kept as older names of ``--case`` and ``--case-title``. A run that names no
 case joins the case its edit record's base belongs to, else a case named after the Project file and a hash of its path
 (one per Project file, as before).
-A process an OS Optics host bound to a design (DSH_OSO_DESIGN_ID, DSH_OSO_DESIGN_WORKSPACE, DSH_OSO_DESIGN_VARIANT)
-records the design on its case, version and attempt and publishes into that workspace's channel (.os-optics/live).
+A process an OS Optics host bound to a requirement (DSH_OSO_DESIGN_ID, DSH_OSO_DESIGN_WORKSPACE, DSH_OSO_DESIGN_VARIANT)
+records the requirement and its solution on its case, version and attempt and publishes into that workspace's channel
+(.os-optics/live). Outside a host, a run of a Project in a workspace that has a current requirement records that
+requirement and its current solution.
 
 Examples (the stderr "live" line shows the version and attempt each run got):
   serial revisions with new file names, one case:
@@ -64,7 +71,8 @@ Examples (the stderr "live" line shows the version and attempt each run got):
     os-optics-kit live case current sonnar v1 --project sonnar-1.json
 
 The channel: ``--channel DIR``; else the OS_OPTICS_KIT_LIVE_CHANNEL environment variable; else, for a Project in a
-workspace (the nearest folder from the Project's folder up holding a design tree, ``.os-optics/VERSION``), the
+workspace (the nearest folder from the Project's folder up holding a workspace's records: ``.os-optics/current.json``,
+``.os-optics/VERSION`` or ``.os-optics/designs/``), the
 workspace's channel ``.os-optics/live``, which a run allowed to write only in its workspace (an agent's sandboxed shell)
 can write; else the channel shared by every Project of one folder (a folder under your own cache folder named by a hash
 of the Project's folder), which a folder keeps when a workspace is created around it later. So ``live run DIR/a.json`` and ``view DIR/b.json --live`` meet without options, and so do

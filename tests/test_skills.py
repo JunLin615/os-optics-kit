@@ -790,7 +790,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.entry_files(), ["index.json"])
         result = self.install(force=True)
         self.assertEqual(result["overwritten"], ["optical-design/index.json"])
-        self.assertEqual(json.loads((self.dest / "optical-design" / "index.json").read_text())["schema"],
+        self.assertEqual(json.loads((self.dest / "optical-design" / "index.json").read_text(encoding="utf-8"))["schema"],
                          "os-optics-kit.skills")
 
     def test_dry_run_writes_nothing(self):

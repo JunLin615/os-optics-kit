@@ -453,8 +453,10 @@
   /* the drawer open: it takes the result strip's place (the strip comes back when it closes) */
   :root[data-os-optics-layout="workspace"] #live-app.ws-diag .dock-results { display: none; }
   :root[data-os-optics-layout="workspace"] .dock-results { width: auto; border-left: 0; border-top: var(--ws-rule) solid var(--ws-border); }
+  /* the tree's strip: tall enough for the requirement, its solutions and a few milestones (the summary a person
+     reads first), never more than about half the frame; the rest scrolls */
   :root[data-os-optics-layout="workspace"] .dtree {
-    width: auto; max-width: none; max-height: calc(var(--row) * 8 + 64px);
+    width: auto; max-width: none; max-height: min(45vh, 30em);
     border-left: 0; border-top: var(--ws-rule) solid var(--ws-border);
   }
   /* the result strip: the figures at the left, the spot plots at the right, no list of the other cases (their tabs
@@ -480,4 +482,41 @@
   /* the activity lanes two rows tall: a case's name takes a second line in a lane this narrow (live-panels.js) */
   :root[data-os-optics-layout="workspace"] .dp-act { grid-row: span 2; }
 }
+
+/* ---------------------------------------------------------------- the scope's controls and the workspace's cards */
+/* "This conversation only" is a compact control like the others (pressed while on); the way back from a requirement
+   opened from the cards and that requirement's name come before its tabs, the name whole (it wraps) */
+:root[data-os-optics-layout="workspace"] .convonly.on { background: var(--ws-active); }
+:root[data-os-optics-layout="workspace"] .reqcrumb { height: auto; min-height: var(--ws-row-h); max-width: 100%; gap: var(--ws-gap); flex: 0 1 auto; }
+:root[data-os-optics-layout="workspace"] .reqname {
+  font: 500 13px/18px var(--ws-font); color: var(--ws-label); white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+:root[data-os-optics-layout="workspace"] .tab :is(.files, .conv) { font-size: 11px; line-height: 12px; letter-spacing: 0; }
+:root[data-os-optics-layout="workspace"] .vt-file { border-radius: var(--ws-radius-sm); border-color: var(--ws-border); font-family: var(--ws-font); }
+/* the cards take the stage's cell and the docked columns' places (the columns and the drawer step aside; the design
+   tree stays docked beside them) */
+:root[data-os-optics-layout="workspace"] .reqs {
+  grid-area: stage; position: relative; inset: auto; z-index: 1; min-width: 0; min-height: 0;
+  padding: 12px var(--ws-bar-pad-i) 20px; background: var(--ws-base); color: var(--ws-label-2);
+  font: 400 13px/20px var(--ws-font);
+}
+:root[data-os-optics-layout="workspace"] #live-app.reqs-on:not(.example-on) :is(.dock, .status) { display: none; }
+:root[data-os-optics-layout="workspace"] .rq-title { font: 500 14px/20px var(--ws-font); color: var(--ws-label); }
+:root[data-os-optics-layout="workspace"] .rq-count { font: 400 12px/18px var(--ws-font); }
+:root[data-os-optics-layout="workspace"] .rq-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+:root[data-os-optics-layout="workspace"] .rq-card {
+  border: 0; border-radius: var(--ws-radius-md); background: var(--ws-surface); box-shadow: inset 0 0 0 var(--ws-rule) var(--ws-border);
+}
+:root[data-os-optics-layout="workspace"] .rq-card:hover { background: var(--ws-surface-2); box-shadow: inset 0 0 0 1px var(--ws-border); }
+:root[data-os-optics-layout="workspace"] .rq-card.current { box-shadow: inset 0 0 0 1px var(--ws-accent); }
+:root[data-os-optics-layout="workspace"] .rq-card:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 1px; }
+:root[data-os-optics-layout="workspace"] .rq-name { font: 500 14px/20px var(--ws-font); color: var(--ws-label); }
+:root[data-os-optics-layout="workspace"] .rq-chip { font: 500 11px/14px var(--ws-font); color: var(--ws-accent); box-shadow: inset 0 0 0 1px var(--ws-accent); }
+:root[data-os-optics-layout="workspace"] .rq-sol-name { font-weight: 500; color: var(--ws-label); }
+:root[data-os-optics-layout="workspace"] .rq-sol-status { font: 500 11px/14px var(--ws-font); box-shadow: inset 0 0 0 var(--ws-rule) var(--ws-border); color: var(--ws-label-2); }
+:root[data-os-optics-layout="workspace"] .rq-sol.chosen .rq-sol-status { color: #fff; background: var(--ws-accent); box-shadow: none; }
+:root[data-os-optics-layout="workspace"] :is(.rq-sol-n, .rq-more, .rq-foot) { font-size: 12px; line-height: 18px; }
+:root[data-os-optics-layout="workspace"] .rq-go { color: var(--ws-accent); font-weight: 500; }
+:root[data-os-optics-layout="workspace"] :is(.rq-run, .rq-sol-run) { font: 500 12px/18px var(--ws-font); }
 /* reduced motion: the workspace has no motion of its own beyond the page's (live.css handles the rest) */

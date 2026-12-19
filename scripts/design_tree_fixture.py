@@ -258,7 +258,9 @@ class Runner:
             raise GenerationError(f"os-optics-kit {' '.join(args[:2])}: stdout is not JSON ({exc})") from exc
 
     def node(self, args: list[str], workspace: Path, cwd: Path) -> dict:
-        return self.kit(["node", *args, "--workspace", str(workspace)], cwd)
+        """A ``node`` command on the workspace-wide tree ``<workspace>/.os-optics`` (``--requirement none``): the
+        fixture is that layout, not a requirement's ``.os-optics/designs/<id>``."""
+        return self.kit(["node", *args, "--workspace", str(workspace), "--requirement", "none"], cwd)
 
 
 # --------------------------------------------------------------------------------------------- generation

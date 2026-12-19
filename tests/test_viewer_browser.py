@@ -1983,7 +1983,7 @@ def test_live_page_keeps_one_tab_and_one_seat_per_design_case(tmp_path):
                                       ["agent-a", "agent-c"]],
                                      ["beta", ["beta/1", "beta/2"], ["v1", "v2"], "v2", ["agent-b"]]], cases
                     # beta runs two attempts (two versions) on one tab; the deck: two running, three done
-                    assert after["tabs"][1]["act"] == "2 branches running", after
+                    assert after["tabs"][1]["act"] == "2 runs in progress", after
                     assert (after["nums"]["running"], after["nums"]["done"]) == ("2", "3"), after
                     assert not errors, errors
                 finally:
@@ -1997,7 +1997,7 @@ def test_live_page_keeps_one_tab_and_one_seat_per_design_case(tmp_path):
 def test_live_version_tree_opens_and_moves_with_the_keyboard(tmp_path):
     """The version-tree disclosure beside a case's tab: Tab from the tab reaches its toggle, Enter opens the popover
     (a dialog holding a tree) with focus on the version on air. The tree shows the branch (v2 and v3 both from v1),
-    CURRENT on v3, RUNNING and ON AIR on v2 (a running attempt), each version's attempts (verified, running, lost) and
+    CURRENT on v3, IN PROGRESS and ON AIR on v2 (a running attempt), each version's attempts (verified, running, lost) and
     an audit link per attempt opening in a new page. Up/Down/Home/End move between versions, Left collapses then goes
     to the parent, Right enters the attempts and moves along them, Escape closes and puts focus back on the toggle
     without touching the selection."""
@@ -2041,7 +2041,7 @@ def test_live_version_tree_opens_and_moves_with_the_keyboard(tmp_path):
                     assert [r["v"] for r in tree["rows"]] == ["v1", "v2", "v3"], tree
                     assert [(r["level"], r["guide"]) for r in tree["rows"]] == [("1", ""), ("2", "├─"), ("2", "└─")], tree
                     assert rows["v3"]["badges"] == ["CURRENT"], rows
-                    assert rows["v2"]["badges"] == ["RUNNING", "ON AIR"] and rows["v2"]["selected"] == "true", rows
+                    assert rows["v2"]["badges"] == ["IN PROGRESS", "ON AIR"] and rows["v2"]["selected"] == "true", rows
                     assert rows["v1"]["badges"] == [] and rows["v1"]["selected"] == "false", rows
                     assert [a for a, _ in rows["v1"]["atts"]] == ["alpha/1", "alpha/5"], rows
                     assert [a for a, _ in rows["v2"]["atts"]] == ["alpha/2", "alpha/4"], rows
@@ -2525,7 +2525,8 @@ def test_live_finished_attempts_without_a_result_say_why_and_the_case_strip_is_n
                         0, "group", "Design cases", 0), aria
                     assert aria["roles"] == ["button"] * 4 and aria["current"] == [aria["onAir"]], aria
                     # Enter on a case button still holds it
-                    page.focus("#tabs-track .tabw:nth-child(4) .tab")
+                    # (Idle and Bare are found by the hub in either order: the button is found by its case)
+                    page.locator("#tabs-track .tabw").filter(has_text="Bare").locator(".tab").focus()
                     page.keyboard.press("Enter")
                     st = page.evaluate(_LIVE_TABS_JS)["show"]
                     assert (st["caseKey"], st["auto"]) == ("bare", False), st
@@ -2546,7 +2547,7 @@ def test_live_finished_attempts_without_a_result_say_why_and_the_case_strip_is_n
                     assert page.evaluate("() => document.activeElement.classList.contains('vt-toggle')")
                     assert page.evaluate(_LIVE_TABS_JS)["show"]["auto"] is True
                     # the bare case's tree has no row: focus is in the dialog, which Escape closes
-                    page.click("#tabs-track .tabw:nth-child(4) .vt-toggle")
+                    page.locator("#tabs-track .tabw").filter(has_text="Bare").locator(".vt-toggle").click()
                     page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
                     tree = page.evaluate(_LIVE_TREE_JS)
                     assert tree["rows"] == [] and tree["inside"] is True, tree
@@ -2912,7 +2913,8 @@ def test_live_attempt_whose_run_holds_other_input_says_so_and_is_never_its_resul
 
 def test_live_design_tree_browses_selects_follows_commits_and_opens_audit(tmp_path):
     """``view --live --tree``: the TREE button opens the design tree (the shared fixture: 20 nodes on three branches,
-    branch and HEAD badges); clicking a node selects it (aria-selected) and shows its render source with an Inspect
+    each branch a solution of the tree, a node named by its solution and its place on it); clicking a node selects it
+    (aria-selected) and shows its render source with an Inspect
     link to ``/audit?node=<id>``; a commit made while the page is open appears without a reload; the audit page of a
     node loads that node's envelope; nothing the page does writes the store."""
     browser_path = _live_browser_path()
@@ -2936,11 +2938,14 @@ def test_live_design_tree_browses_selects_follows_commits_and_opens_audit(tmp_pa
                 page.click("#treebtn")
                 page.wait_for_function("() => !document.getElementById('dtree').hidden", timeout=5000)
                 rows = page.evaluate("""() => Array.from(document.querySelectorAll('#dtree [role=treeitem]')).map(r =>
-                  ({id: r.getAttribute('data-node'), badges: Array.from(r.querySelectorAll('.vt-b')).map(b => b.textContent),
+                  ({id: r.getAttribute('data-node'), label: r.querySelector('.rt-label').textContent,
                     link: r.querySelector('.vt-audit').getAttribute('href')}))""")
                 assert len(rows) == 20, rows
-                badges = {b for r in rows for b in r["badges"]}
-                assert {"main", "cand-a", "cand-b", "HEAD"} <= badges, badges
+                solutions = page.evaluate("() => Array.from(document.querySelectorAll('#dtree .rt-sol'))"
+                                          ".map(s => s.getAttribute('data-solution'))")
+                assert solutions == ["main", "cand-a", "cand-b"], solutions
+                assert {r["label"] for r in rows} == {f"{name}\u00b7{i}" for name, count in (
+                    ("main", 8), ("cand-a", 6), ("cand-b", 6)) for i in range(1, count + 1)}, rows
                 assert all(r["link"] == f"/audit?node={r['id']}" for r in rows), rows
                 page.click(f"#dtree [data-node='{m02}'] .vt-line")
                 page.wait_for_function(f"() => document.querySelector(\"#dtree [data-node='{m02}']\")"
@@ -3610,7 +3615,7 @@ def test_live_page_switches_language_in_place_and_honours_reduced_motion(tmp_pat
                 page.wait_for_function(ready, timeout=30000)
                 st = page.evaluate(_LIVE_LANG_JS)
                 assert (st["lang"], st["title"], st["commands"], st["run"], st["btn"], st["btnHidden"]) == (
-                    "en", "OS Optics Live", "commands", "running", "中文", False), st
+                    "en", "OS Optics Live", "commands", "in progress", "中文", False), st
                 assert st["hostPrefs"] is None and st["theme"] in ("light", "dark"), st
                 cam = st["cam"]
                 page.evaluate("() => { window.__marker = 1; }")
@@ -3618,7 +3623,7 @@ def test_live_page_switches_language_in_place_and_honours_reduced_motion(tmp_pat
                 page.wait_for_function("() => document.documentElement.lang === 'zh-CN'", timeout=5000)
                 st = page.evaluate(_LIVE_LANG_JS)
                 assert (st["title"], st["commands"], st["run"], st["btn"], st["stored"]) == (
-                    "OS Optics 实时", "命令", "运行中", "EN", "zh-CN"), st
+                    "OS Optics 实时", "命令", "进行中", "EN", "zh-CN"), st
                 assert st["caseKey"] == "s1" and st["cam"] == cam, st
                 assert page.evaluate("() => window.__marker") == 1   # switched in place, not reloaded
                 page.click("#langbtn")
@@ -3633,7 +3638,7 @@ def test_live_page_switches_language_in_place_and_honours_reduced_motion(tmp_pat
                 page.goto(server.url + "?lang=zh", wait_until="domcontentloaded")
                 page.wait_for_function(ready, timeout=30000)
                 st = page.evaluate(_LIVE_LANG_JS)
-                assert (st["lang"], st["commands"], st["run"]) == ("zh-CN", "命令", "运行中"), st
+                assert (st["lang"], st["commands"], st["run"]) == ("zh-CN", "命令", "进行中"), st
                 assert st["cam"] == "wide", st   # reduced motion: the camera starts fixed wide
                 ctx.close()
                 assert not errors, errors

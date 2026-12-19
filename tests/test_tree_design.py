@@ -122,7 +122,8 @@ class PlacementTests(DesignTreeCase):
         with self.bound(A):
             made = tree.commit(str(project), message="A base")
             log = tree.log(all=True)
-        self.assertEqual((made["branch"], made["workspace"]), ("main", self.ws.as_posix()))
+        self.assertEqual((made["branch"], made["workspace"]), ("s1", self.ws.as_posix()),
+                         "a tree created now has no main: its first solution is s1 unless the host names one")
         self.assertTrue((ds.design_dir(self.ws, A) / "VERSION").is_file())
         self.assertFalse((self.ws / ".os-optics" / "VERSION").exists())
         self.assertEqual([n["node_id"] for n in log["nodes"]], [made["node_id"]])
@@ -200,13 +201,13 @@ class VariantTests(DesignTreeCase):
             again = tf.write_json(self.tmp / "again.json", tf.radius_project(radius_mm=14.0))
             second = tree.commit(str(again), message="wider still")
             self.assertEqual((second["branch"], second["parents"]), ("v-wide", [first["node_id"]]))
-            self.refused("VARIANT_BASELINE_PROTECTED", tree.commit, str(again), branch="main",
+            self.refused("VARIANT_BASELINE_PROTECTED", tree.commit, str(again), branch="s1",
                          message="onto the baseline")
             # checking out a node leaves the design's HEAD (the baseline the lead commits to) alone
             head = (ds.design_dir(self.ws, A) / "refs" / "HEAD").read_text(encoding="ascii")
             self.assertIsNone(tree.checkout("v-wide", self.tmp / "out.json")["head"])
             self.assertEqual((ds.design_dir(self.ws, A) / "refs" / "HEAD").read_text(encoding="ascii"), head)
-        self.assertEqual((self.ref(A, "main"), self.ref(A, "v-wide")), (root, second["node_id"]))
+        self.assertEqual((self.ref(A, "s1"), self.ref(A, "v-wide")), (root, second["node_id"]))
 
 
     @requires_engine
@@ -218,7 +219,7 @@ class VariantTests(DesignTreeCase):
                              message="n1")["node_id"]
             n2 = tree.commit(str(tf.write_json(self.tmp / "n2.json", tf.radius_project(radius_mm=30.0))),
                              message="n2")["node_id"]
-        self.assertEqual(self.ref(A, "main"), n2)
+        self.assertEqual(self.ref(A, "s1"), n2)
         edited = tf.write_json(self.tmp / "old.json", tf.radius_project(radius_mm=11.0))
         with self.bound(A, variant="old"):
             os.environ[ds.BASE_ENV] = n1

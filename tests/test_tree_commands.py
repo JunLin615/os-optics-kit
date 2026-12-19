@@ -20,9 +20,9 @@ import unittest
 from tests import tree_fixtures as tf
 from tests.workflow_fixtures import requires_engine
 
-from os_optics_kit import tree
-
 from os_optics_kit import workflow_common as wc
+
+tree = tf.wide  # the workspace-wide tree, by name (tree_fixtures module docstring)
 
 RUN_ROLES = ("run.manifest", "run.record", "run.result")
 
@@ -73,12 +73,12 @@ class HeadlessJourneyTests(TreeCase):
         root = out["node_id"]
         self.assertEqual({k: out[k] for k in ("status", "created", "ref_updated", "branch", "old", "parents",
                                               "changes", "metrics", "seq")},
-                         {"status": "COMPLETED", "created": True, "ref_updated": True, "branch": "main", "old": None,
+                         {"status": "COMPLETED", "created": True, "ref_updated": True, "branch": "s1", "old": None,
                           "parents": [], "changes": 0, "metrics": None, "seq": 1})
         self.assertEqual(out["project_hash"], tf.project_facts(base)["hash"])
         self.assertEqual((tf.store_dir(self.ws) / "VERSION").read_bytes(),
                          b'{"schema":"os-optics-kit.tree","schema_version":1}\n')
-        self.assertEqual(tf.read_head(self.ws), "ref: refs/heads/main\n")
+        self.assertEqual(tf.read_head(self.ws), "ref: refs/heads/s1\n")
         ids = {}
         for label, path in (("cand-a", cand_a), ("cand-b", cand_b)):
             code, out, err = tf.run_node("commit", path, "--branch", label, "--parent", root, "-m", label,
@@ -86,7 +86,7 @@ class HeadlessJourneyTests(TreeCase):
             self.assertEqual(code, 0, err)
             self.assertEqual((out["parents"], out["branch"], out["changes"]), ([root], label, 1))
             ids[label] = out["node_id"]
-        self.assertEqual(tf.read_ref(self.ws, "main"), root, "siblings on their own branches leave main")
+        self.assertEqual(tf.read_ref(self.ws, "s1"), root, "siblings on their own branches leave s1")
 
         code, out, err = tf.run_node("log", "--all", "--graph", workspace=self.ws)
         self.assertEqual(code, 0, err)
@@ -95,7 +95,7 @@ class HeadlessJourneyTests(TreeCase):
         self.assertEqual(sorted(order), sorted([root, *ids.values()]))
         self.assertEqual(order[-1], root, "children before parents")
         self.assertEqual(sorted(map(tuple, out["edges"])), sorted((i, root) for i in ids.values()))
-        self.assertEqual(out["refs"], {"main": root, **ids})
+        self.assertEqual(out["refs"], {"s1": root, **ids})
         entry = next(n for n in out["nodes"] if n["node_id"] == ids["cand-a"])
         self.assertEqual((entry["parents"], entry["message"]), ([root], "cand-a"))
         self.assertIn("cand-a", entry["refs"])
@@ -145,7 +145,7 @@ class HeadlessJourneyTests(TreeCase):
                                                           ids["cand-b"]])
         head_events = events[3:]
         self.assertEqual([(e["old"], e["new"]) for e in head_events],
-                         [("ref: refs/heads/main", "ref: refs/heads/cand-a"),
+                         [("ref: refs/heads/s1", "ref: refs/heads/cand-a"),
                           ("ref: refs/heads/cand-a", ids["cand-b"])])
         commit = events[1]
         self.assertEqual({k: commit[k] for k in ("branch", "old", "new", "parents", "project_hash", "summary",
@@ -190,7 +190,8 @@ class HeadlessJourneyTests(TreeCase):
 
     def test_concurrent_first_commits_initialise_one_store(self):
         procs = [subprocess.Popen([sys.executable, *tf.KIT, "node", "commit", str(self.project(f"p{i}", 5.0 + i)),
-                                   "--branch", f"b{i}", "--workspace", str(self.ws)],
+                                   "--branch", f"b{i}", "--parent", "none", "--workspace", str(self.ws),
+                                   "--requirement", tf.WIDE],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=tf.child_env(),
                                   stdin=subprocess.DEVNULL)
                  for i in range(4)]
@@ -200,7 +201,8 @@ class HeadlessJourneyTests(TreeCase):
         self.assertEqual(sorted(tf.branches(self.ws)), [f"b{i}" for i in range(4)])
         events = tf.check_consistent(self.ws)
         self.assertEqual([e["type"] for e in events], ["commit"] * 4)
-        self.assertEqual(tf.read_head(self.ws), "ref: refs/heads/main\n")
+        self.assertIn(tf.read_head(self.ws), [f"ref: refs/heads/b{i}\n" for i in range(4)],
+                      "HEAD names an existing solution: the one whose commit came first")
 
 
 # --------------------------------------------------------------------------------------------- commit semantics
@@ -634,12 +636,12 @@ class IntegrityTests(TreeCase):
         path.write_text(json.dumps(document), encoding="utf-8")
         for call in (lambda: tree.show(self.result["node_id"], workspace=self.ws),
                      lambda: tree.checkout(self.result["node_id"], self.tmp / "n.json", workspace=self.ws),
-                     lambda: tree.resolve("main", workspace=self.ws)):
+                     lambda: tree.resolve("s1", workspace=self.ws)):
             with self.assertRaises(wc.WorkflowError) as caught:
                 call()
             self.assertEqual(caught.exception.code, "TREE_OBJECT_CORRUPT")
             self.assertEqual(caught.exception.details.get("kind"), "node")
-        code, out, err = tf.run_node("show", "main", workspace=self.ws)
+        code, out, err = tf.run_node("show", "s1", workspace=self.ws)
         self.assertEqual((code, tf.error_of(err)["code"]), (4, "TREE_OBJECT_CORRUPT"))
 
     def test_verify_every_node(self):
@@ -669,10 +671,10 @@ class CompareAndSwapTests(TreeCase):
         self.assertIsNone(out)
         error = tf.error_of(err)
         self.assertEqual((error["code"], error["branch"], error["expected"], error["actual"]),
-                         ("REF_CHANGED", "main", root, head))
+                         ("REF_CHANGED", "s1", root, head))
         code, out, err = tf.run_node("commit", a, "--expect-head", "none", workspace=self.ws)
         self.assertEqual((code, tf.error_of(err)["code"]), (4, "REF_CHANGED"))
-        self.assertEqual((tf.read_ref(self.ws, "main"), self.events()), (head, before), "nothing written")
+        self.assertEqual((tf.read_ref(self.ws, "s1"), self.events()), (head, before), "nothing written")
         code, out, err = tf.run_node("commit", a, "--expect-head", head, workspace=self.ws)
         self.assertEqual(code, 0, err)
         self.assertEqual(out["old"], head)
@@ -695,7 +697,7 @@ class CompareAndSwapTests(TreeCase):
 
         def interleave(name):
             if name == "after-publish-node" and not moved:
-                moved.append(tree.set_ref("main", other, workspace=self.ws))
+                moved.append(tree.set_ref("s1", other, workspace=self.ws))
             return real(name)
 
         for module in (store, api):
@@ -706,11 +708,12 @@ class CompareAndSwapTests(TreeCase):
         error = self.refuse("REF_CHANGED", tree.commit, str(self.project("a", 10.0)))
         self.assertEqual(len(moved), 1, "the after-publish-node crash point was not reached")
         self.assertEqual((error.get("expected"), error.get("actual")), (root, other), error)
-        self.assertEqual(tf.read_ref(self.ws, "main"), other)
+        self.assertEqual(tf.read_ref(self.ws, "s1"), other)
 
-    def test_defaulted_parent_on_a_new_branch_expects_it_absent(self):
-        """Two first commits of one new branch: the one that loses the race is REF_CHANGED (expected absent), not a
-        silent overwrite of the other's head."""
+    def test_a_first_commit_that_loses_its_new_branch_takes_the_next_name(self):
+        """Two first commits of one new branch: the one that loses the race never overwrites the other's head. It is
+        not refused either: its solution takes the next free name (``new-2``). A caller that pinned the name
+        (``--expect-head none``) is refused with REF_CHANGED (expected absent) as before."""
         base = self.commit(self.project("base"))["node_id"]
         from unittest import mock
 
@@ -726,22 +729,36 @@ class CompareAndSwapTests(TreeCase):
         patch = mock.patch.object(store, "crash_point", interleave)
         patch.start()
         self.addCleanup(patch.stop)
-        error = self.refuse("REF_CHANGED", tree.commit, str(self.project("a", 10.0)), branch="new")
+        mine = self.commit(self.project("a", 10.0), branch="new")
+        self.assertEqual((mine["solution"], mine["renamed_from"], mine["old"], mine["ref_updated"]),
+                         ("new-2", "new", None, True))
+        self.assertEqual((tf.read_ref(self.ws, "new"), tf.read_ref(self.ws, "new-2")), (base, mine["node_id"]))
+        created.clear()
+
+        def interleave_pinned(name):
+            if name == "after-publish-node" and not created:
+                created.append(tree.set_ref("pinned", base, workspace=self.ws))
+            return real(name)
+
+        with mock.patch.object(store, "crash_point", interleave_pinned):
+            error = self.refuse("REF_CHANGED", tree.commit, str(self.project("b", 9.0)), branch="pinned",
+                                expect_head="none")
         self.assertEqual((error.get("expected"), error.get("actual")), (None, base), error)
-        self.assertEqual(tf.read_ref(self.ws, "new"), base)
+        self.assertEqual(tf.read_ref(self.ws, "pinned"), base)
+        self.assertIsNone(tf.read_ref(self.ws, "pinned-2"))
 
     def test_node_ref_expect(self):
         root = self.commit(self.project("base"))["node_id"]
         a = self.commit(self.project("a", 10.0))["node_id"]
-        code, out, err = tf.run_node("ref", "main", root, "--expect", root, workspace=self.ws)
+        code, out, err = tf.run_node("ref", "s1", root, "--expect", root, workspace=self.ws)
         self.assertEqual(code, 4)
         error = tf.error_of(err)
         self.assertEqual((error["code"], error["expected"], error["actual"]), ("REF_CHANGED", root, a))
-        code, out, err = tf.run_node("ref", "main", root, "--expect", a, workspace=self.ws)
+        code, out, err = tf.run_node("ref", "s1", root, "--expect", a, workspace=self.ws)
         self.assertEqual(code, 0, err)
-        self.assertEqual(tf.read_ref(self.ws, "main"), root)
+        self.assertEqual(tf.read_ref(self.ws, "s1"), root)
         self.assertEqual(self.events()[-1]["type"], "ref")
-        code, out, err = tf.run_node("ref", "keep", "main~0", "--expect", "none", workspace=self.ws)
+        code, out, err = tf.run_node("ref", "keep", "s1~0", "--expect", "none", workspace=self.ws)
         self.assertEqual(code, 0, err)
         code, out, err = tf.run_node("ref", "keep", a, "--expect", "none", workspace=self.ws)
         self.assertEqual((code, tf.error_of(err)["code"]), (4, "REF_CHANGED"))
@@ -765,16 +782,16 @@ class ReadSideTests(TreeCase):
         for child, parent in everything["edges"]:
             self.assertLess(position[child], position[parent])
         self.assertEqual(sorted(map(tuple, everything["edges"])), sorted([(a, root), (a2, a), (b, root)]))
-        self.assertEqual(everything["refs"], {"main": root, "cand-a": a2, "cand-b": b})
+        self.assertEqual(everything["refs"], {"s1": root, "cand-a": a2, "cand-b": b})
         self.assertIn("head", everything)
-        default = tree.log(workspace=self.ws)  # HEAD = main
+        default = tree.log(workspace=self.ws)  # HEAD = s1
         self.assertEqual([n["node_id"] for n in default["nodes"]], [root])
         entry = default["nodes"][0]
-        self.assertEqual(sorted(entry), sorted(["node_id", "parents", "project_hash", "message", "t", "refs",
-                                                "metrics"]))
-        self.assertEqual(sorted(entry["refs"]), ["HEAD", "main"])
+        self.assertEqual(sorted(entry), sorted(["node_id", "label", "parents", "project_hash", "message", "t", "refs",
+                                                "milestone", "marks", "auto", "kind", "metrics"]))
+        self.assertEqual(sorted(entry["refs"]), ["HEAD", "s1"])
         shown = tree.show("HEAD", workspace=self.ws)
-        self.assertEqual(sorted(shown["refs"]), ["HEAD", "main"])
+        self.assertEqual(sorted(shown["refs"]), ["HEAD", "s1"])
         payload = tree.show(a, project=True, workspace=self.ws)
         self.assertEqual(payload, json.loads(tf.project_facts(self.tmp / "in" / "a.json")["bytes"]))
 
@@ -782,7 +799,7 @@ class ReadSideTests(TreeCase):
         p1, p2 = self.project("one"), self.project("two", 10.0)
         run1, run2 = tf.run_project(p1, self.tmp / "run1"), tf.run_project(p2, self.tmp / "run2")
         c1 = self.commit(p1, run=str(run1), branch="x")
-        c2 = self.commit(p2, run=str(run2), branch="x")
+        c2 = self.commit(p2, run=str(run2), branch="x", mark=False)  # no milestone: collected once unreachable
         shutil.rmtree(run1)
         shutil.rmtree(run2)
         tree.set_ref("x", c1["node_id"], expect=c2["node_id"], workspace=self.ws)
@@ -879,8 +896,8 @@ class ConformanceTests(TreeCase):
         base = self.project("base")
         run = tf.run_project(base, self.tmp / "run")
         runs = self.commit(base, run=str(run), branch="runs")["node_id"]
-        self.commit(self.project("dropped", 3.0), branch="runs")
-        tree.set_ref("runs", runs, workspace=self.ws)  # the child becomes unreachable: gc removes it
+        self.commit(self.project("dropped", 3.0), branch="runs", mark=False)
+        tree.set_ref("runs", runs, workspace=self.ws)  # the child (no milestone) becomes unreachable: gc removes it
         tree.set_ref("copy", "runs", workspace=self.ws)
         tree.checkout("runs", self.tmp / "co.json", workspace=self.ws)
         tree.gc(grace_s=0, workspace=self.ws)
@@ -911,9 +928,10 @@ if __name__ == "__main__":
 @requires_engine
 class ReviewRegressionTests(TreeCase):
     def _unreachable(self, name, radius):
-        """A node committed on a side branch that then moves away (unreachable), its files aged past the grace."""
+        """A node committed on a side branch that then moves away (unreachable), its files aged past the grace. It is
+        committed without a milestone: a milestone is never collected."""
         base = self.commit(self.project("base"))["node_id"]
-        node = self.commit(self.project(name, radius), branch="side", parents=[base])["node_id"]
+        node = self.commit(self.project(name, radius), branch="side", parents=[base], mark=False)["node_id"]
         tree.set_ref("side", base, workspace=self.ws)
         tf.age_store(self.ws)
         return base, node
@@ -954,15 +972,19 @@ class ReviewRegressionTests(TreeCase):
             return hook
 
         with mock.patch.object(store, "crash_point", collect(3600.0)):
-            kept = self.commit(self.project("child", 8.0), branch="kept", parents=[parent])
+            # on the existing branch 'side': a new solution's record would name the parent as where it starts, and gc
+            # keeps such a node (tests/test_tree_solutions.py)
+            kept = self.commit(self.project("child", 8.0), branch="side", parents=[parent], mark=False)
         self.assertTrue(tf.node_path(self.ws, parent).is_file())
         tf.check_node_blobs(self.ws, kept["node_id"])
-        tree.set_ref("kept", _base, workspace=self.ws)  # parent and child unreachable again
+        tree.set_ref("side", _base, workspace=self.ws)  # parent and child unreachable again
         tf.age_store(self.ws)
         with mock.patch.object(store, "crash_point", collect(0.0)):
             self.refuse("NODE_NOT_FOUND", tree.commit, str(self.project("child2", 7.0)), branch="lost",
                         parents=[parent])
         self.assertIsNone(tf.read_ref(self.ws, "lost"))
+        self.assertFalse((tf.store_dir(self.ws) / "solutions" / "lost.json").exists(),
+                         "a refused first commit leaves no solution record naming the lost parent")
         tf.check_consistent(self.ws)
 
     def test_metrics_file_bounds_is_an_object(self):
@@ -1066,7 +1088,7 @@ class RunBindingTests(TreeCase):
             error = self.refuse("METRICS_STALE", tree.commit, str(self.a), run=str(run_b))
         self.assertEqual(error["project_hash"], self.facts_a["hash"], error)
         self.assertEqual(error["run_project_hash"], self.facts_b["hash"], error)
-        self.assertIsNone(tf.read_ref(self.ws, "main"))
+        self.assertIsNone(tf.read_ref(self.ws, "s1"))
 
     def test_project_replaced_after_load_keeps_the_loaded_projects_run(self):
         run_a = tf.run_project(self.a, self.tmp / "run-a")
@@ -1122,7 +1144,7 @@ class RunBindingTests(TreeCase):
             error = self.refuse("METRICS_STALE", tree.commit, str(self.a), run=str(run_a))
         self.assertEqual(swapped, [run_a / "manifest.json"])
         self.assertIn("RUN_UNVERIFIED", error["reasons"], error)
-        self.assertIsNone(tf.read_ref(self.ws, "main"))
+        self.assertIsNone(tf.read_ref(self.ws, "s1"))
 
     def test_verification_reports_metrics_of_another_project_or_run(self):
         """A node whose metrics name another Project, or whose archived record is another run's, fails ``show`` and

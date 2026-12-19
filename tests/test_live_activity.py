@@ -52,6 +52,28 @@ def test_the_project_is_the_first_json_positional_or_the_one_its_specification_n
     assert activity.project_of(["--help"]) is None
 
 
+def test_a_study_spec_names_its_project_by_base_project_and_base_overrides_it(tmp_path, monkeypatch):
+    """sweep, sensitivity and tolerance specs name their Project ``base_project`` (a path relative to the spec, or an
+    object with ``file``); ``--base`` overrides it, as those commands do. So an OS_OPTICS_KIT_LIVE_AUTO sweep shows as
+    running on its Project's case."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "base.json").write_text(json.dumps({"schema": "opensci.project"}), encoding="utf-8")
+    (tmp_path / "alt.json").write_text(json.dumps({"schema": "opensci.project"}), encoding="utf-8")
+    (tmp_path / "work" / "sweep.json").write_text(json.dumps({"base_project": "base.json", "parameters": []}),
+                                                  encoding="utf-8")
+    (tmp_path / "work" / "planned.json").write_text(json.dumps({"base_project": {"file": "base.json"}}),
+                                                    encoding="utf-8")
+    (tmp_path / "work" / "nobase.json").write_text(json.dumps({"base_project": "gone.json"}), encoding="utf-8")
+    base = Path("work/base.json")
+    assert activity.project_of(["work/sweep.json", "--out", "s"]) == (base, Path("s"))
+    assert activity.project_of(["work/planned.json"]) == (base, None)
+    assert activity.project_of(["work/sweep.json", "--base", "alt.json", "--out", "s"]) == (Path("alt.json"), Path("s"))
+    assert activity.project_of(["work/sweep.json", "--base=alt.json"]) == (Path("alt.json"), None)
+    assert activity.project_of(["work/nobase.json", "--out", "s"]) is None
+    assert activity.project_of(["work/nobase.json", "--base", "alt.json"]) == (Path("alt.json"), None)
+
+
 # ------------------------------------------------------------------------------------------- no feed, no difference
 
 def test_without_the_request_a_command_runs_as_before(tmp_path, monkeypatch):

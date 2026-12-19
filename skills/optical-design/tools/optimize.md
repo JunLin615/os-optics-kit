@@ -1,7 +1,7 @@
 ---
 name: optimize
 description: Bounded local optimization of a Project from a JSON spec (trf least squares or SLSQP): named variables, objectives and constraints with margins, a hard evaluation budget, a full history and the best feasible Project, re-checked in a fresh session. Use it to refine a fixed layout.
-version: 0.3.0
+version: 0.4.0
 command: os-optics-kit optimize
 requires: os-optics>=0.17,<0.18
 kind: tool
@@ -38,15 +38,15 @@ kind: tool
 - `verify`: `ops` (e.g. denser pupil sampling), `imaging`, reproduction `tolerances`.
 
 CLI: `--out DIR`, `--method`, `--max-evaluations`, `--workers N`, `--overwrite`; `--commit-best
-[--branch B] [-m MSG]` records the best Project in the design tree (`workflows/design-tree.md`). Python:
+[--branch SOLUTION] [-m MSG]` records the best Project in the design tree (`workflows/design-tree.md`). Python:
 `os_optics_kit.optimize.run`.
 
 ## Outputs
 
 `DIR/spec.json` (as run, Project inlined: reruns as is), `history.jsonl` (every evaluation,
 finite-difference probes included), `result.json`, `best-project.json` (only when feasible).
-Stdout: status, termination, counts, best candidate; with `--commit-best`, `commit` (`node_id`, `branch`,
-`seq`, or `error`) and `best-run/`.
+Stdout: status, termination, counts, best candidate, `node` (`tools/node/runs.md`); with `--commit-best`,
+`commit` (`node_id`, `branch`, `seq`, or `error`) and `best-run/`.
 Exit 0 `CONVERGED`, 1 `NO_FEASIBLE`, 2 `STOPPED` (budget, cap, or `trf` converged outside an active
 constraint), 4 refused spec, 130 interrupted. Reading `result.json`: `tools/optimize/interpret.md`.
 
@@ -69,6 +69,6 @@ L2 moves to a 200.0573 mm separation (the ABCD optimum): `CONVERGED`, exit 0.
 
 ## Version
 
-0.3.0: `--commit-best` records the best Project in the design tree.
+0.4.0: `node`. 0.3.0: `--commit-best`.
 0.2.0: `--workers N`; `solver.lagged`.
-0.1.0 (os-optics-kit 0.6.0): first version, verified with os-optics 0.14.0.
+0.1.0 (os-optics-kit 0.6.0): first version.

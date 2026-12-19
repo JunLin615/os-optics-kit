@@ -48,7 +48,7 @@ KIT_ASSETS = (
     "prefs.js",
     "live.html", "live.css", "live.js", "live-scene.js", "live-director.js", "live-panels.js", "live-flows.js",
     "live-scene-worker.js", "live-tree.js", "live-i18n.js", "live-theme.js", "live-settings.js", "live-example.css",
-    "live-workspace.css", "live-embedded.css", "live-inspect.js", "live-inspect.css",
+    "live-workspace.css", "live-embedded.css", "live-tree.css", "live-inspect.js", "live-inspect.css",
     embedding.BRIDGE_ASSET,
 )
 #: SSE queue of a live-mode connection: state events and live messages share it, the oldest dropped when full.
@@ -130,6 +130,15 @@ def _engine_index_html() -> bytes:
 
 def _json_bytes(payload: Any) -> bytes:
     return json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
+
+def _hub_attempts(hub: LiveHub) -> Callable[[], list[dict[str, Any]]]:
+    """A callable giving every attempt document of the live hub (``LiveHub.state``: the attempts of every case), as
+    ``tree_source.ScopedTrees.running`` reads them."""
+    def attempts() -> list[dict[str, Any]]:
+        cases = hub.state().get("cases") or []
+        return [attempt for case in cases if isinstance(case, dict) for attempt in case.get("attempts") or []]
+    return attempts
 
 
 def _url_host(host: str) -> str:
@@ -232,14 +241,21 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
         return built
 
     def designs(self) -> list[dict[str, Any]] | None:
-        """The designs registered in the viewer's workspace (``design_scope.list_designs``: id, title, spec), for a
-        page grouping its cases by design; None without a workspace (no ``--tree``)."""
+        """The requirements registered in the viewer's workspace (``design_scope.list_designs``), for a page grouping
+        its cases by requirement: ``id``, ``name`` and ``statement`` (``design_scope.requirement_view``: the record's
+        own, else its ``title`` and ``spec``; bounded as the tree documents bound them), and ``title`` and ``spec`` as
+        the record holds them (what an earlier page reads). None without a workspace (no ``--tree``)."""
         from ..design_scope import list_designs
+        from .tree_source import requirement_summary
 
         if self.tree_source is None:
             return None
-        return [{"id": doc.get("id"), "title": doc.get("title"), "spec": doc.get("spec")}
-                for doc in list_designs(self.tree_source.workspace)]
+        out = []
+        for doc in list_designs(self.tree_source.workspace):
+            view = requirement_summary(doc, doc.get("id")) or {}
+            out.append({"id": doc.get("id"), "title": doc.get("title"), "spec": doc.get("spec"),
+                        "name": view.get("name"), "statement": view.get("statement")})
+        return out
 
 
 class _ViewerHandler(BaseHTTPRequestHandler):
@@ -642,8 +658,9 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                     raise TreeSourceError("NOT_IN_SCOPE", f"{'node' if node_id else 'store'} not in this scope", 404)
                 found = scoped.source(store)
                 if found is None:
-                    raise TreeSourceError("TREE_NOT_FOUND", f"design {store} has no design tree yet", 404,
-                                          store=store)
+                    raise TreeSourceError("TREE_NOT_FOUND", "this workspace has no workspace-wide tree (History); "
+                                          "its requirements' trees are store=<requirement id>" if store == HISTORY
+                                          else f"requirement {store} has no node yet", 404, store=store)
                 tree = found
             if parts == ["state"]:
                 self._send_json(HTTPStatus.OK, tree.state(), head=head)
@@ -1055,10 +1072,11 @@ class LocalViewerServer:
         self.tree_source: TreeSource | None = None
         self.scoped_trees: ScopedTrees | None = None
         if tree is not None:
-            from .tree_source import ScopedTrees, TreeSource
+            from .tree_source import ScopedTrees, open_workspace_tree
 
             try:
-                self.tree_source = TreeSource(tree, poll_interval=tree_poll_interval)
+                # the current requirement's tree, else the workspace-wide one (tree_source.workspace_tree)
+                self.tree_source = open_workspace_tree(tree, poll_interval=tree_poll_interval)
             except Exception:
                 self._httpd.server_close()
                 raise
@@ -1076,6 +1094,8 @@ class LocalViewerServer:
                 self.tree_source.attempts = self.live_hub.node_attempts
             if self.scoped_trees is not None:
                 self.scoped_trees.links = self.live_hub.links
+                # the runs in progress the tree shows on their solutions: the hub's own attempt documents
+                self.scoped_trees.running = _hub_attempts(self.live_hub)
             self.live_hub.start()
         if self.tree_source is not None:
             self.tree_source.start()

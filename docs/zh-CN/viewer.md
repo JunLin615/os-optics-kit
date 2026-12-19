@@ -91,7 +91,7 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 
 `live run` 就是 `os-optics project run --progress json`，只是把进度记录复制到一个实况通道，即运行目录之外的一个文件夹：
 
-- **通道位置：** 位于工作区中的 Project（从 Project 所在文件夹向上，最近一个含有设计树 `.os-optics/VERSION` 的文件夹；[设计树](design-tree.md)与 OS Optics Agent 的工作区都有）使用工作区的通道 `.os-optics/live`，由该工作区的所有 Project 及其查看器共用。只允许在工作区内写入的运行（例如 Agent 在其沙箱 shell 中执行的命令）也能发布到这里，正在运行的查看器无需重启即可显示。该文件夹创建时仅你本人可访问（macOS 与 Linux 上权限为 0700；Windows 上沿用工作区的访问权限）。请勿将其纳入版本控制（在 `.gitignore` 中加入 `.os-optics/live/`）。不在工作区中的 Project 仍按 Project 所在文件夹，在你自己的缓存目录下各建一个通道：Windows 为 `%LOCALAPPDATA%\os-optics-kit\live`，其他系统为 `~/.cache/os-optics-kit/live`。某个文件夹之后被纳入新建的工作区时（例如先 `view P.json --live`、`live run`，再执行第一次 `node commit`），它保留原来的缓存通道，因此正在运行的查看器仍能显示之后的运行，各案例的版本也继续记录在同一处；`live case list --project P.json` 会给出某个 Project 所用的通道。环境变量 `OS_OPTICS_KIT_LIVE_CHANNEL` 为 `live run`、`live case` 与 `view --live` 替换这一默认位置；`--channel DIR` 优先于二者。
+- **通道位置：** 位于工作区中的 Project（从 Project 所在文件夹向上，最近一个含有工作区记录 `.os-optics/current.json`、`.os-optics/VERSION` 或 `.os-optics/designs/` 的文件夹；[设计树](design-tree.md)与 OS Optics Agent 的工作区都有）使用工作区的通道 `.os-optics/live`，由该工作区的所有 Project 及其查看器共用。只允许在工作区内写入的运行（例如 Agent 在其沙箱 shell 中执行的命令）也能发布到这里，正在运行的查看器无需重启即可显示。该文件夹创建时仅你本人可访问（macOS 与 Linux 上权限为 0700；Windows 上沿用工作区的访问权限）。请勿将其纳入版本控制（在 `.gitignore` 中加入 `.os-optics/live/`）。不在工作区中的 Project 仍按 Project 所在文件夹，在你自己的缓存目录下各建一个通道：Windows 为 `%LOCALAPPDATA%\os-optics-kit\live`，其他系统为 `~/.cache/os-optics-kit/live`。某个文件夹之后被纳入新建的工作区时（例如先 `view P.json --live`、`live run`，再执行第一次 `node commit`），它保留原来的缓存通道，因此正在运行的查看器仍能显示之后的运行，各案例的版本也继续记录在同一处；`live case list --project P.json` 会给出某个 Project 所用的通道。环境变量 `OS_OPTICS_KIT_LIVE_CHANNEL` 为 `live run`、`live case` 与 `view --live` 替换这一默认位置；`--channel DIR` 优先于二者。
 - **早期版本的通道：** 此前的版本对所有 Project 都使用缓存目录。它们发布的内容仍留在原处：若该通道存在，`live case list --project P.json` 会在 `earlier_channel` 中给出它，用 `view P.json --live --channel DIR` 或 `live case list --channel DIR` 即可读取。
 - **行为：** 它的输出、运行目录与退出码与 `os-optics project run` 完全相同，收到信号时也与该命令一样停止。通道无法写入时绝不会让运行失败：stderr 上给出一条警告，运行照常继续，只是不再直播。
 - **输入：** `live run` 只读取一次 Project，并把这些字节登记为版本。引擎得到的是同一字节在 Project 所在文件夹中的一份私有副本（对 `NAME.json` 为 `.NAME.live-*.json`），运行结束时删除（被强行终止的 `live run` 留下的副本，由之后在同一文件夹运行的 `live run` 删除）。因此即使文件在此期间被编辑，运行计算的也正是所登记的版本，图案文件也仍从 Project 所在文件夹解析。引擎输出中出现该副本路径的地方，`live run` 改为输出你给出的路径。副本无法写出时（例如文件夹只读），引擎直接读取原文件，stderr 上给出 `LIVE_INPUT_UNPINNED` 警告：此时引擎启动前的编辑要到运行之后才能发现。引擎所计算的 Project（`RUN/project.json`）不是所登记的版本时，`live run` 给出 `LIVE_INPUT_CHANGED` 警告（注明版本与两个摘要），退出码仍是引擎的，该次尝试对其版本没有结果（`other-input`）。
@@ -120,7 +120,8 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 编辑的起点可能还不是该设计的版本，例如对一个从未用 `live run` 运行过的文件所作的编辑：
 
 - **编辑前的文件仍保存该内容：** 若编辑所依据的文件（编辑记录中的 `base.file`）仍是该内容，`live run` 会先把它登记为一个独立的版本，标为 `"registered_as": "base"`。这样的版本没有尝试、没有备注，也不会成为当前版本。它的父版本按同一规则由它自己的编辑记录确定，最多向前追溯 16 层：该设计的某个版本，或以同样方式登记的另一个基础版本。没有编辑记录的基础版本是根版本。若其编辑记录所依据的内容既不是该设计的版本、也无从获得，该基础版本没有父版本，`parent_basis` 为 `unknown`：它的来历未知。随后本次运行的版本以该基础版本为父版本（`edit-record`）。`BASE_REGISTERED` 警告列出以这种方式登记的版本。
-- **编辑前的文件已不存在或内容已变：** `live run` 在写出任何内容之前以退出码 4 拒绝（`BASE_NOT_REGISTERED`，注明设计、基础内容的摘要与文件以及该设计的版本）。请用 `--parent VERSION` 或 `--parent-project FILE` 声明父版本，或用 `--root` 开始一个新的根版本。
+- **编辑前的文件内容已变，但该需求的另一个设计保存着该内容：** 例如对另一个方案的设计中某个版本的编辑，而该文件在编辑之后被改写了。`live run` 把那个版本的一份副本登记为基础版本：它在本设计中没有父版本，`parent_basis` 为 `other-case`，`copied_from` 注明它复制自哪个设计的哪个版本。本次运行的版本以它为父版本（`edit-record`），`BASE_REGISTERED` 警告会列出这份副本。
+- **编辑前的文件已不存在或内容已变，且没有设计保存该内容：** `live run` 在写出任何内容之前以退出码 4 拒绝（`BASE_NOT_REGISTERED`，注明设计、基础内容的摘要与文件以及该设计的版本）。请用 `--parent VERSION` 或 `--parent-project FILE` 声明父版本，或用 `--root` 开始一个新的根版本。
 
 登记之后，`live run` 在 stderr 写出一行，Agent 可从中读到它得到的版本与尝试：
 
@@ -128,7 +129,15 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 {"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL","session":null}}
 ```
 
-`parent_basis` 说明父版本是如何确定的（`root`、`explicit`、`edit-record`、`current` 或 `unknown`）；重试时 `created` 为 false；`registered_bases` 按从旧到新列出为本次运行登记的基础版本；`channel` 是通道文件夹；`session` 是所记录的对话（`null`：没有）。stdout 仍是引擎的输出。
+`parent_basis` 说明父版本是如何确定的（`root`、`explicit`、`edit-record`、`current`、`unknown`，或者对于从另一个设计复制来的基础版本为 `other-case`）；重试时 `created` 为 false；`registered_bases` 按从旧到新列出为本次运行登记的基础版本；`channel` 是通道文件夹；`session` 是所记录的对话（`null`：没有）。stdout 仍是引擎的输出。
+
+属于某个需求的运行也在这一行写明它：`design`（需求的 id）、`solution`（运行所属的方案，需求已有方案时给出），以及宿主把进程绑定到某个工作副本时的 `variant`。在宿主之外，需求是 Project 文件所在工作区的当前需求。这样的运行得到结果后成为所属方案的一个节点，并在运行自己的输出之后，在 stderr 上再用一行说明这个节点：
+
+```json
+{"node": {"node_id": "5a1e...", "label": "s1·4", "solution": "s1", "requirement": "d-66dcbdce1ad4", "created": true}}
+```
+
+有没有需求，stdout 都一样。无法记录的运行在 stderr 上给出 `NODE_NOT_RECORDED` 警告，退出码不变（见[完成的运行自动成为节点](design-tree.md#完成的运行自动成为节点)）。
 
 同一设计的连续修订，每次使用新的文件名：
 
@@ -185,12 +194,12 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 ### 旧通道与未声明设计的运行
 
 - 早期版本写出的通道（其中的 `streams/` 文件夹）以只读方式显示：每个旧工作流是一个设计 `~ID`，带有它的尝试，没有版本，其结果仍可校验。现在不再有任何程序写入 `streams/`。早期版本的查看器看不到本版本的运行：请同时更新查看器。
-- 未给出 `--case` 的 `live run` 会加入其编辑记录所指版本所属的那一个设计；否则它的设计 id 由 Project 的名称与路径得出，与以前一样每个 Project 文件一个标签页。Agent 应当给出 `--case`。
+- 未给出 `--case` 的 `live run` 会加入其编辑记录所指版本所属的那一个设计；否则它的设计 id 由 Project 的名称与路径得出，与以前一样每个 Project 文件一个标签页。属于某个需求方案的运行按方案各自成为设计。设计属于创建它的那次运行所在的方案（没有记录方案的设计：属于它最早一个注明方案的尝试的方案）。运行只加入属于自己方案或不属于任何方案的设计；该文件的设计由另一个方案创建时，它对这个文件的运行另成一个设计（第一个方案保留该文件原来的设计，即使另一个方案曾用 `--case` 在其中运行过），所以每个方案的标签页显示自己的版本。Agent 应当给出 `--case`。
 - `?stream=ID`（早期版本的审计链接）在存在设计 `ID` 时打开该设计，否则打开早期版本的工作流 `~ID`；`?stream=CASE/N` 指第 N 次尝试。
 
 ### 页面上
 
-- **标签页：** 每个设计一个，按设计首次出现的顺序排列。页面打开期间，标签页从不移动或消失。它显示设计的状态、标题、最近一次尝试的 Agent（提示框中列出全部 Agent），以及当前在做什么（`v3 · trace 41%`、`2 branches running`）或最近的结果（`v3 4/5`、`v3 failed`）。左右方向键在标签页之间移动，Enter 或空格键选中。
+- **标签页：** 每个设计一个，按设计首次出现的顺序排列。页面打开期间，标签页从不移动或消失。它显示设计的状态、标题、最近一次尝试的 Agent（提示框中列出全部 Agent），以及当前在做什么（`v3 · trace 41%`、`2 runs in progress`）或最近的结果（`v3 4/5`、`v3 failed`）。左右方向键在标签页之间移动，Enter 或空格键选中。
 - **较早的设计：** 在查看器启动前 12 小时内没有任何活动的设计会被归档（`live case list` 中它带有 `"archived": true`）。它没有标签页和席位，AUTO 也绝不会播出它，但仍可浏览：存在 N 个已归档设计时，标签栏末尾显示 **Earlier N**，列出它们的标题、Agent、最近活动时间与当前版本。按 Enter 或点击其中一项即打开它的版本树；在其中选中版本或尝试，即与其他设计一样作为历史锁定查看，AUTO 则回到正在进行的设计。已归档设计有新的尝试时，它重新获得标签页。
 - **版本历史：** 每个标签页后的小按钮打开该设计的版本树：每个版本一行，子版本位于父版本之下，并以徽标标出当前版本、正在运行的尝试、正在播出的内容、最近的结果、Agent 以及版本的备注或编辑。每个版本下列出它的尝试（`a1 ✕`、`a2 4/5`、`a3 ⟳`、`lost`、`superseded`），各带一个指向其审计页面的链接。若某次尝试的运行目录中保存的是由其他 Project 内容计算的运行，该尝试没有结果：它显示为暗色并标为 `other input`，与 `replaced`、`not current` 一样。上下方向键在行之间移动，右左方向键展开、收起一行或进入其尝试，Enter 或空格键选中，Esc 关闭。
 - **锁定与历史：** 点击标签页即可锁定该设计（镜头仍在运动）。在版本树中选中一个版本或尝试即可查看它：页面锁定该次尝试，标为 `v2 · a1 · history`，新的活动不会把它移走。点击 **AUTO** 交还导播选择。查看历史从不改变设计的当前版本。拖动可自由观察，停顿片刻后导播继续。
@@ -207,15 +216,19 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 - **固定全景：** 按 `D` 或点击 **DIRECT**，在导播镜头与固定全景之间切换。固定全景下镜头不会自行移动：结果在平台上原地点亮，并照常飞向结果栏；只有平台或窗口变化时才重新取景。它与锁定运行互不影响；`?camera=wide` 打开页面即为固定全景。该选择在当前浏览器标签页内保留（包括往返审计页面）。
 - **按键：** 按 `A` 在实时页面之内、直播画面之上打开正在播出的尝试的审计页面（即下文介绍的页面，地址 `/audit?stream=CASE/N`，例如 `/audit?stream=doublet/3`），页面带有 **← 返回实时视图** 按钮；点击它或按 `Esc` 即回到原样的直播画面（镜头、锁定的设计或尝试、自动选择和已打开的树都保持不变，页面不会重新加载）；按 `D` 切换固定全景；按 `F` 切换全屏。
 
-### 在工作台中：一个对话的设计
+### 在工作台中：当前需求
 
-嵌入 OS Optics 工作台时，实时页面显示当前焦点对话的设计。工作台在完成证明后告知该对话（以及它所回退自的对话）；页面随后只把记录了这些对话之一（`--session`）的尝试视为本设计的尝试，绝不依据时间、路径或名称推测：
+嵌入 OS Optics 工作台时，实时页面显示当前焦点对话所做的需求（需求、方案、节点和里程碑的含义见[工作是怎样组织的](requirements-and-solutions.md)）。工作台在完成证明后告知当前对话及其需求。一次运行属于哪个需求，以它运行时记下的为准，绝不依据时间、路径或名称推测。
 
-- **等待中：** 该对话尚未发布任何内容时，平台为空，上面显示 **正在等待本设计的首次可视化**。其他对话的内容不会被播出，查看器自身的 Project 也不会被当作本设计显示，仪表面板的 **指标达成** 显示 `—`。该对话的第一次运行开始时即取代这张卡片。
-- **其他对话：** 它们的设计保留各自的标签页，标为 **来自其他对话**（未指明对话的运行标为 **未关联到对话**），且不计入统计。点击其中一个，会在持续显示的 **参考结果，并非本设计** 横幅下显示它；**← 返回本设计** 即可返回。
-- **继续一个设计：** 一个对话在另一个对话的设计中发布运行后，该设计即成为它自己的设计：自动选择与结果显示它的尝试，早先对话的版本仍留在版本树中，标为 **早先的对话**（早先的对话回来时，仍看到它自己的尝试，较新的版本标为 **之后的对话**）。
-- **已归档的设计** 对发布它的对话会重新获得标签页，因此一天后恢复的对话仍能找到自己的结果。
-- **切换** 到另一个对话时，显示该对话原来的设计。锁定与固定不会从一个对话带到另一个对话。
+- **范围：** 页面顶栏的一个选项决定列出哪些内容：**当前需求**（默认）或 **整个工作区**。工作区里其他需求的设计案例会被收起，选项的提示里写明收起了多少个。
+- **只看本对话** 是范围选项旁的一个按钮：它筛选列出的内容，不是单独的一种范围。它把标签页、工位、泳道、命令行、设计树以及 AUTO 放上平台的内容，都收窄到焦点对话做过的部分。收窄后什么都没有时，一张卡片说明本对话还没有为本需求运行过任何内容。没有打开对话时，按钮不可用，并说明原因。没有需求的对话以打开筛选的状态显示。
+- **整个工作区：** 每个需求显示为一张卡片，列出名称、需求说明的开头、最多四个方案及其状态、里程碑数和节点数、进行中的运行，以及最近一次工作的时间；工作区里有不属于任何需求的记录（早先套件那棵整个工作区共用的树）时，再加一张 **历史记录** 卡片。点开卡片就进入那个需求，用 **← 全部需求** 返回。这个视图只读。
+- **方案：** 标签页、工位和活动泳道都按方案划分。方案的标签页显示它的标题或名称、它包含几个文件，以及它是已选定还是已放弃；它的版本历史列出这些文件。两个方案都运行过的文件，在每个方案下各是一个设计案例（见上文），所以它出现在两个标签页上，各有自己的版本。没有注明方案的运行（例如早先版本记录的）仍按上文所说的设计案例归组。`OS_OPTICS_KIT_LIVE_AUTO` 送来的分析（`sweep`、`sensitivity`、`tolerance`、`optimize`、`field-points`）运行时显示在其 Project 的设计案例上；研究说明用 `project` 或 `base_project` 指出这个 Project（`--base` 优先于它）。
+- **等待中：** 当前需求尚未发布任何内容时，平台为空，上面有一张卡片“正在等待本需求的首次可视化”。其他需求的内容不会被播出，查看器自身的 Project 也不会被当作当前需求的内容显示，仪表面板的 **指标达成** 显示 `—`。第一次运行开始时即取代这张卡片。
+- **参考结果：** 打开其他需求或其他对话的结果时，页面上方会一直显示一条横幅“参考结果，不属于本需求”（或“不属于本对话”）：它不能作为当前需求的证据。横幅上有返回的按钮。
+- **对话是标签：** 每次运行、每个节点、每个方案都标明是哪个对话做的。一个对话接着做另一个对话的工作时，内容进入同样的方案；早先对话的版本仍留在版本树中，并标明来自早先的对话。
+- **已归档的设计案例** 会为所属的需求重新获得标签页，因此一天后接着做时仍能找到自己的结果。
+- **切换** 到另一个对话时，显示该对话的需求原来的样子。锁定与固定不会从一个对话带到另一个对话。
 
 独立打开（在浏览器中 `view --live`）以及在不告知对话的工作台中，页面按上文所述显示通道中的所有设计。
 
@@ -223,15 +236,18 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 
 ## 设计树（`--tree`）
 
-`os-optics-kit view ... --tree [DIR]`（可与 `--live` 同用，也可单独使用）会把工作区 `DIR` 的[设计树](design-tree.md)加入两个页面；省略 `DIR` 时，从所查看文件所在的文件夹向上寻找最近的 `.os-optics/`；找不到时再从当前目录向上寻找，仍找不到则使用当前目录本身。没有设计树的文件夹会被拒绝（`TREE_NOT_FOUND`，退出码 4），`--tree` 也不能与 `--once` 同用。就绪记录会写明工作区及其 `tree_seq`。未使用 `--tree` 启动的查看器对 `/audit?node=…` 与 `/api/tree/…` 返回 `404`（`TREE_NOT_ENABLED`），也不会绘制 ◆ 节点链接。
+`os-optics-kit view ... --tree [DIR]`（可与 `--live` 同用，也可单独使用）会把工作区 `DIR` 的[设计树](design-tree.md)加入两个页面。省略 `DIR` 时：在宿主内用所绑定的工作区；否则从所查看文件所在的文件夹向上寻找最近的、其 `.os-optics/` 含有 `current.json`、`VERSION` 或 `designs/` 的文件夹；找不到时再从当前目录向上寻找，仍找不到则使用当前目录本身。查看器打开的树是当前需求的树（`current.json`，需已有节点），没有时是早先套件那棵整个工作区共用的树，再没有时是最新的、已有节点的需求的树；只有需求树的工作区与其他工作区一样可以打开。独立的查看器始终使用启动时打开的那棵树，页面上也没有切换它的控件。因此在含有整个工作区共用的树（历史）的旧工作区中，若查看器在当前需求的第一个节点之前（或在 `requirement use` 选定另一个需求之前）启动，它会一直显示历史，而不显示该需求的运行，直到重新启动：请在该需求有了第一个节点之后重新启动查看器。一棵树都没有的文件夹会被拒绝（`TREE_NOT_FOUND`，退出码 4），并给出产生第一个节点的步骤（"run its Project ('os-optics-kit live run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), then start the viewer again"），`--tree` 也不能与 `--once` 同用。就绪记录会写明工作区及其 `tree_seq`。未使用 `--tree` 启动的查看器对 `/audit?node=…` 与 `/api/tree/…` 返回 `404`（`TREE_NOT_ENABLED`），也不会绘制 ◆ 节点链接。
 
 ```bash
 os-optics-kit view designs/lens.json --live --tree          # 带设计树的指挥中心
 ```
 
-- **在指挥中心里**，TREE 按钮打开设计树：从任一分支可达的全部节点，子节点排在父节点之下，带分支与 HEAD 标记、评分和提交说明。点击节点（或按 Enter）即选中它；选中状态在该标签页内保留。树下方的面板说明该节点将如何展示，并链接到与之关联的实况尝试；**Inspect ↗**（以及每一行的 ↗，和版本树中指向节点的尝试旁的 ◆）会打开 `/audit?node=<id>`。指挥中心的 3D 舞台目前还不会绘制选中的设计树节点；**Inspect ↗** 会在 `/audit?node=<id>` 中打开该节点本身。在独立的浏览器标签页中，这些链接在新标签页打开；嵌入 OS Optics 工作台时（工作台不打开新窗口），它们在实时页面之内打开审计页面，**← 返回实时视图** 与 `Esc` 回到原样的设计树（见[嵌入](viewer-embedding.md#在实时页面内检查)）。
+- **在指挥中心里**，TREE 按钮打开设计树，先给出概要。树根是需求，显示名称、需求说明和当前状态。需求下面是各个方案，每个方案显示标题或名称、状态、节点数和里程碑数、最近一次工作的时间以及最新的指标。方案下面是它的里程碑；其余节点收成一行“N 个节点”，点开后就地展开。选定的方案和通向它的路径高亮显示，已放弃的方案变淡并折叠，从别的方案的某个节点开始的方案挂在那个方案下面，还没跑完的运行显示在所属的方案上。节点的标签由方案名和它在方案里的序号组成（`b2·3` 是 `b2` 的第三个节点），后面跟着提交说明；节点 ID 放在详情里。早先套件写下的树，分支显示为方案，每个节点都是里程碑。点击节点（或按 Enter）即选中它；选中状态在该标签页内保留。树下方的面板说明该节点将如何展示，并链接到与之关联的实况尝试；**Inspect ↗**（以及每一行的 ↗，和版本树中指向节点的尝试旁的 ◆）会打开 `/audit?node=<id>`，需求树里的节点为 `/audit?node=<id>@<requirement>`。点击 ◆ 同时在树中选中该节点；树里没有显示的节点在那里什么也不打开。指挥中心的 3D 舞台目前还不会绘制选中的设计树节点；**Inspect ↗** 会在 `/audit?node=<id>` 中打开该节点本身。在独立的浏览器标签页中，这些链接在新标签页打开；嵌入 OS Optics 工作台时（工作台不打开新窗口），它们在实时页面之内打开审计页面，**← 返回实时视图** 与 `Esc` 回到原样的设计树（见[嵌入](viewer-embedding.md#在实时页面内检查)）。
 - **`/audit?node=<id>`** 是该节点的经典页面：场景、光线、功率账本与指标评估，均固定在该节点上。
 - **只读。** 选择任何节点（无论新旧）都不会写入存储，也不会移动任何分支或 `HEAD`；预览在私有临时文件夹中构建。所有端点只接受 GET/HEAD。
+- **大树立即打开。** 日志中节点多于 400 个的树，不等每个节点文件都读完就显示：摘要先取自提交事件（这时节点摘要带 `"pending": true`，还没有指标和附件角色），后台读取器从新到旧检查每个节点文件，树的状态在 `pending_nodes` 中给出还剩多少。读完后页面再完整读取一次摘要（事件流的重新同步原因为 `checked`）。你打开的节点总是被完整读取和检查。核对每个 Project 和附件仍靠 `node verify`。
+- **关闭的面板不读取。** 设计树面板关闭期间，树有变化时它不读取范围文档；再次打开时读取一次。
+- **脚本接口。** 实时页面上的 `window.OSOpticsTree`：`select(id, store)` 打开面板并选中该节点，返回 `true`；对面板不显示的节点（另一个需求的、范围之外的）返回 `false`，什么也不打开。`state()` 给出的信息中有 `opened`（面板已打开）和 `stale`（面板关闭期间树有变化）。
 
 节点按以下三种来源中第一个成立的来源展示，信封会写明所用来源（`tree.render.source`），并在 `tree.render.tried` 中列出尝试过但未成立的来源及原因：
 
@@ -241,7 +257,8 @@ os-optics-kit view designs/lens.json --live --tree          # 带设计树的指
 
 | 端点 | |
 |---|---|
-| `GET /api/tree/state` | `tree_seq`、`head`、`refs`、各分支及其节点数、`node_count`、`rotated_segments`、`problems` |
+| `GET /api/tree/state` | `tree_seq`、`head`、`refs`、各分支及其节点数、`node_count`、`rotated_segments`、`problems`；`requirement` 和方案的各个成员（见下文） |
+| `GET /api/tree/scope?scope=S&design=ID&session=C&lineage=C&probe=1` | 一个范围所显示的各棵树，即 `groups`（见下文）；`probe=1` 不含节点摘要 |
 | `GET /api/tree/refs` | `refs` 与 `head` |
 | `GET /api/tree/nodes?after_seq=N&branch=B&limit=L&offset=O` | 在序号 `N` 之后提交的（`B` 分支上）可达节点，按时间先后排列，最多 `L` 个（默认 200，上限 1000）；`N` 为 0 时，没有提交事件记录的节点（引用被移到它们上面）排在最前，父节点在先，从第 `O` 个起；用 `more`、`next_after_seq`、`next_offset` 继续翻页 |
 | `GET /api/tree/node/<id>` | 节点、摘要、`render`、`run_status`（关联的尝试）与链接 |
@@ -250,9 +267,33 @@ os-optics-kit view designs/lens.json --live --tree          # 带设计树的指
 | `GET /api/tree/node/<id>/events` | 节点的事件流（也可用 `/api/events?node=<id>`） |
 | `GET /api/tree/artifact/<sha256>` | 已存节点所记的附件（或资源文件），经大小与哈希校验 |
 
+节点摘要（`nodes` 中的，以及 `/api/tree/node/<id>` 的）给出 `node_id`、`parents`、`message`、`t`、`project_hash`、`refs`、`branches`、`seq`、`commit_branch`、`changes`、`metrics`、`artifact_roles`、`archived_view`、`conversations`、`links`，以及树的方案和标记关于该节点的信息：
+
+| 成员 | |
+|---|---|
+| `solution` | 节点所属的方案（它第一次提交时的分支），或 null |
+| `ordinal`、`label` | 它在该方案上从 1 起的序号，以及 `<方案>·<序号>`（`b2·3`） |
+| `milestone` | 它是不是里程碑：带有标记，或者是特意提交且没有撤回标记的 |
+| `marks` | 它带有的标记：`milestone`、`delivery` |
+| `auto` | 只由套件为完成的运行和研究自动提交记录时为 true |
+| `note` | 它所带的、写了说明的标记中最新那条的说明（里程碑或交付的 `-m`），没有则为 null；面板按它显示里程碑 |
+| `pending` | 大树的节点文件还没读到时为 true：摘要取自它的提交事件（见上文） |
+
+`/api/tree/state` 还给出 `pending_nodes`，即大树还要读取的节点文件数（全部检查完为 0）。`/api/tree/state` 以及 `/api/tree/scope` 的每个分组都描述需求及其方案：
+
+| 成员 | |
+|---|---|
+| `requirement` | `{"id", "name", "statement"}`；整个工作区共用的那棵树为 null |
+| `solutions` | `node status` 打印的列表（name、title、status、reason、`from`、`head`、`nodes`、`milestone_count`、`milestones`、`last`、`metrics`、`conversations`），每个方案带 `running`：它进行中的运行（`attempt_key`、`label`、`session`、`started_at`、`activity`、`liveness`；最多 50 个） |
+| `chosen`、`unassigned`、`counts` | 与 `node status` 相同 |
+| `solutions_truncated` | 树的方案多于列表所能容纳的数量时为 true |
+| `running` | 不属于任何已列出方案的进行中的运行 |
+
+`/api/tree/scope` 的回答是 `{"scope", "design", "sessions", "fingerprint", "groups"}`。`scope` 为 `design`（一个需求，由 `design` 指定）、`workspace`（每个需求，工作区有整个工作区共用的那棵树时再加上它）或 `conversation`（对话 `session` 及其 `lineage` 提交的节点）。每个分组是一棵树：`store`、`design`、`title`、`historical`（整个工作区共用的那棵树）、`exists`、`listed`、`tree_seq`、`refs`、`head`、`node_count`、`truncated`、上面的各个成员，以及不带 `probe=1` 时的 `nodes`：不超过 2000 个节点的树给出每个节点摘要，否则给出最新的 2000 个（`truncated` 为 true）。所显示的内容可能有变化时，`fingerprint` 就会改变：一次提交、一个标记、一份方案记录、需求的登记信息、一次运行开始或结束。其他端点接受 `store=ID`（某个需求的树；`store=~` 为整个工作区共用的那棵树）和同样的范围参数；不在范围内的节点或树返回 `404`（`NOT_IN_SCOPE`）。拒绝消息使用需求和方案的说法：`STORE_NOT_FOUND` "not a requirement id"；`TREE_NOT_FOUND` "requirement ID has no node yet"，以及在只有需求树的工作区里请求 `store=~` 时的 "this workspace has no workspace-wide tree (History); its requirements' trees are store=<requirement id>"；`BRANCH_NOT_FOUND` "no solution 'B' (branch)"；`SCOPE_INVALID` "design= is not a requirement id" 和 "scope=design names its requirement: add design=<requirement id>"。
+
 未知节点与分支返回 `404`（`NODE_NOT_FOUND`、`BRANCH_NOT_FOUND`），错误的查询参数返回 `400`。已存节点中若有字段不符合设计树契约（哈希不是 64 位十六进制、附件扩展名不符合 `[a-z0-9]{1,16}`、附件角色不符合存储的规则 `[a-z][a-z0-9_.-]{0,63}`、字段类型错误），返回 `422`（`TREE_OBJECT_CORRUPT`），并从 `nodes` 中略去；查看器绝不会用这样的值拼接路径。不是普通文件的存储文件一律不读取（`ARTIFACT_UNREADABLE`）。
 
-**实时更新。** 页面自身的事件流（`/api/events`）在 `state` 与 `live` 之外还携带 `tree` 事件。第一个是 `{"kind": "hello", "tree_seq"}`。日志每新增一段，就发送 `{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}`：持有 `from_seq` 的客户端应用它，并用 `/api/tree/nodes?after_seq=from_seq` 读取新节点。`{"kind": "resync", "reason", "tree_seq"}`，以及与客户端所持序号不同的任何 `from_seq`，都表示客户端应重新读取 `/api/tree/state` 与全部节点分页；每次重新连接时也一样。原因包括：`rotation`（日志轮转了一个分段）、`gap`（读到的序号不恰好是 `from_seq + 1` 到 `tree_seq`；查看器不认识的事件类型也计入）、`refs`（引用或 `HEAD` 的移动使本段中没有任何提交新增的节点重新可达，按 `after_seq` 翻页会漏掉它们），这三种紧跟在该段的 `events` 之后发送；以及单独发送的 `reset`（日志回退，例如工作区被恢复）和 `unreadable`（日志无法读取）。`/api/live/state` 在 `tree` 下给出设计树的状态，若尝试的记录写明了节点，其中的尝试也会给出 `node_id`。
+**实时更新。** 页面自身的事件流（`/api/events`）在 `state` 与 `live` 之外还携带 `tree` 事件。第一个是 `{"kind": "hello", "tree_seq"}`。日志每新增一段，就发送 `{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}`：持有 `from_seq` 的客户端应用它，并用 `/api/tree/nodes?after_seq=from_seq` 读取新节点。`{"kind": "resync", "reason", "tree_seq"}`，以及与客户端所持序号不同的任何 `from_seq`，都表示客户端应重新读取 `/api/tree/state` 与全部节点分页；每次重新连接时也一样。原因包括：`rotation`（日志轮转了一个分段）、`gap`（读到的序号不恰好是 `from_seq + 1` 到 `tree_seq`；查看器不认识的事件类型也计入）、`refs`（引用或 `HEAD` 的移动使本段中没有任何提交新增的节点重新可达，按 `after_seq` 翻页会漏掉它们），这三种紧跟在该段的 `events` 之后发送；以及单独发送的 `reset`（日志回退，例如工作区被恢复）、`unreadable`（日志无法读取）和 `checked`（大树的后台读取器已读完每个节点文件，摘要已完整）。`/api/live/state` 在 `tree` 下给出设计树的状态，若尝试的记录写明了节点，其中的尝试也会给出 `node_id`。那里的设计案例、版本和尝试也写明所属的 `solution`（运行没有注明方案时为 null；早先套件只写了 `variant` 的记录，读作那个方案），设计案例还按从新到旧列出它的尝试所注明的各个 `solutions`。使用 `--tree` 时，`/api/live/state` 还在 `designs` 下列出工作区的需求：`id`、`name`、`statement`（以及登记信息中原有的 `title`、`spec`）。
 
 ## 页面展示内容
 

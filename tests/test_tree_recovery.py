@@ -23,7 +23,7 @@ import unittest
 from tests import tree_fixtures as tf
 from tests.workflow_fixtures import requires_engine
 
-from os_optics_kit import tree
+tree = tf.wide  # the workspace-wide tree, by name (tree_fixtures module docstring); the children find it by its nodes
 
 
 PUBLICATION_POINTS = ("after-publish-artifacts", "after-publish-object", "after-publish-node")
@@ -201,7 +201,7 @@ class CommitCrashTests(CrashCase):
     def setUp(self):
         super().setUp()
         base = tf.write_json(self.tmp / "base.json", tf.radius_project())
-        self.root = tree.commit(str(base), message="base", workspace=self.ws)["node_id"]
+        self.root = tree.commit(str(base), message="base", workspace=self.ws, branch="main")["node_id"]
         self.edited = tf.write_json(self.tmp / "edited.json", tf.radius_project(9.5))
         self.notes = self.tmp / "notes.txt"
         self.notes.write_bytes(b"candidate notes\n")
@@ -342,8 +342,9 @@ class CommitCrashTests(CrashCase):
 
     def test_gc_after_nodes_keeps_every_closure(self):
         side = tree.commit(str(self.edited), branch="side", workspace=self.ws)["node_id"]
+        # committed without a milestone (a milestone is never collected): gc takes it once nothing reaches it
         dropped = tree.commit(str(tf.write_json(self.tmp / "d.json", tf.radius_project(4.0))), branch="side",
-                              workspace=self.ws)
+                              workspace=self.ws, mark=False)
         tree.set_ref("side", side, workspace=self.ws)
         done = tf.run_node_raw("gc", "--grace", "0", workspace=self.ws, env={tf.CRASH_ENV: "gc-after-nodes"})
         self.crashed(done, "gc-after-nodes")
