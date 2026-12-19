@@ -91,11 +91,13 @@ def record(kind: str, project: str | os.PathLike | None, result_file: str | os.P
         from ..live import record as live_record
 
         with _bounded(Path(result_file)) as summary:
-            found = live_record.study_node(project, summary, kind=kind, message=message or _LABELS.get(kind))
+            found = live_record.study_node(project, summary, kind=kind, message=message or _LABELS.get(kind),
+                                           shown_result=result_file)
     except Exception as exc:  # noqa: BLE001 - recording a study never fails the study
-        from ..live.record import STUDY_HINT, warning_of
+        from ..live.record import study_hint, warning_of
 
-        found = {"warning": warning_of(exc, f"the {kind} study", STUDY_HINT)}
+        found = {"warning": warning_of(exc, f"the {kind} study", study_hint(None, project or "PROJECT.json",
+                                                                             result_file))}
     if found.get("node") is not None:
         document["node"] = found["node"]
     elif found.get("warning") is not None:
@@ -108,12 +110,40 @@ def _samples(summary: dict[str, Any]) -> str:
     return f": {requested} samples" if isinstance(requested, int) and not isinstance(requested, bool) else ""
 
 
+#: How many folders above a study's folder are searched for its base Project (``_base_candidates``).
+BASE_SEARCH_DEPTH = 8
+
+
+def _base_candidates(study_dir: Path, named: str) -> list[Path]:
+    """Where the base Project ``named`` (``study.json`` ``base_project.file``: the path as given when the study was
+    planned, usually relative to the folder the planning command ran in) may be: as given (from the current folder),
+    beside the study, and in the folders above the study's (the planning command's folder holds the study's folder
+    when ``--out`` was relative to it). In that order, each once."""
+    given = Path(named)
+    if given.is_absolute():
+        return [given]
+    places = [given, study_dir / given]
+    try:
+        above = list(study_dir.resolve().parents)[:BASE_SEARCH_DEPTH]
+    except (OSError, RuntimeError):
+        above = []
+    places += [folder / given for folder in above]
+    out: dict[str, Path] = {}
+    for place in places:
+        try:
+            out.setdefault(str(place.resolve()), place)
+        except (OSError, RuntimeError):
+            continue
+    return list(out.values())
+
+
 def record_planned(study_dir: str | os.PathLike, document: dict[str, Any]) -> dict[str, Any]:
     """Record the finished, aggregated study in ``study_dir`` (a sweep, sensitivity or tolerance study, also one that
-    ``study run`` executed): its base Project file (``study.json`` ``base_project.file``) with ``summary.json``.
-    ``document``: the command's own document (its ``status`` says whether the study finished), which is returned.
-    A base Project that is no file, or a file that no longer holds what the study analysed, records nothing (the
-    second with a warning). Total."""
+    ``study run`` executed): its base Project file (``study.json`` ``base_project.file``, ``_base_candidates``: the
+    first that still holds what the study analysed) with ``summary.json``. ``document``: the command's own document
+    (its ``status`` says whether the study finished), which is returned. A base Project that is no file, or a file
+    that no longer holds what the study analysed, records nothing; when the study belongs to a requirement a warning
+    says why (``BASE_PROJECT_CHANGED``, ``BASE_PROJECT_NOT_FOUND``). Total."""
     try:
         if not isinstance(document, dict) or document.get("status") in UNFINISHED:
             return document
@@ -124,18 +154,31 @@ def record_planned(study_dir: str | os.PathLike, document: dict[str, Any]) -> di
         named = base.get("file")
         if not isinstance(named, str) or not named:
             return document
-        project = next((path for path in (Path(named), study_dir / named) if path.is_file()), None)
-        if project is None:
-            return document
         stated = base.get("document_sha256")
-        if isinstance(stated, str) and wc.canonical_digest(wc.read_json(project)) != stated:
+        found = [path for path in _base_candidates(study_dir, named) if path.is_file()]
+        project = next((path for path in found if not isinstance(stated, str)
+                        or wc.canonical_digest(wc.read_json(path)) == stated), None)
+        if project is None:
             from ..live import record as live_record
 
-            if live_record.resolve_scope(project).design:  # only a study that would have been recorded warns
-                _warn({"code": live_record.NOT_RECORDED, "reason": "BASE_PROJECT_CHANGED",
-                       "message": f"the {kind} study finished, but it was not recorded in the design tree: "
-                                  f"{project.as_posix()} no longer holds the Project the study analysed (it was "
-                                  "edited meanwhile). The study's result is not affected"})
+            # only a study that would have been recorded warns: its base Project's, or its own folder's, requirement
+            ours = live_record.resolve_scope(study_dir / "study.json").design
+            if found:
+                if ours or live_record.resolve_scope(found[0]).design:
+                    _warn({"code": live_record.NOT_RECORDED, "reason": "BASE_PROJECT_CHANGED",
+                           "message": f"the {kind} study finished, but it was not recorded in the design tree: "
+                                      f"{found[0].as_posix()} no longer holds the Project the study analysed (it "
+                                      "was edited meanwhile). The study's result is not affected"})
+            elif ours:
+                summary_file = (study_dir / "summary.json").resolve().as_posix()
+                hint = live_record.STUDY_HINT.replace("study.result=SUMMARY.json", live_record._argument(
+                    f"{live_record.STUDY_RESULT_ROLE}={summary_file}"))
+                _warn({"code": live_record.NOT_RECORDED, "reason": "BASE_PROJECT_NOT_FOUND",
+                       "message": f"the {kind} study finished, but it was not recorded in the design tree: its base "
+                                  f"Project {named!r} (named as the study was planned) is found neither from "
+                                  f"{Path.cwd().as_posix()} nor beside the study or in a folder above it. The "
+                                  f"study's result is not affected; to record it, run '{hint}', PROJECT.json "
+                                  "replaced by the base Project file"})
             return document
         summary = wc.read_json(study_dir / "summary.json")
         message = f"{_LABELS[kind]}{_samples(summary if isinstance(summary, dict) else {})}"

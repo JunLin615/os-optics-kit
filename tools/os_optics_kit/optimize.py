@@ -726,7 +726,10 @@ def commit_best(result: dict[str, Any], out_dir: str | Path, *, branch: str | No
     try:
         if run_dir.exists():
             shutil.rmtree(run_dir)
-        code, document, stderr = cases.run_project(project, run_dir, os.environ.copy())
+        # without the live feed (as ``node reproduce`` runs): a run through it would be committed by itself as an
+        # automatic node, and the commit below, the study's node, would become a second node, its child
+        environment = {key: value for key, value in os.environ.items() if key != "OS_OPTICS_KIT_LIVE_AUTO"}
+        code, document, stderr = cases.run_project(project, run_dir, environment)
         if code not in (0, 1, 2, 3):
             problems = (document or {}).get("problems") if isinstance(document, dict) else None
             return {"error": {"code": "ENGINE_RUN_FAILED", "message": f"os-optics project run of best-project.json "
