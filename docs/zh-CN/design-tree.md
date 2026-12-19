@@ -57,6 +57,11 @@ os-optics-kit node schema tree|node|event|artifact [--workspace DIR]
 拒绝。工作区里有需求但没有当前需求时，同样以 `TREE_NOT_FOUND` 拒绝，并列出这些需求：用 `os-optics-kit
 requirement use ID` 选一个。在宿主内，`--requirement` 指向绑定需求之外的需求时以 `REQUIREMENT_HOST_OWNED` 拒绝。
 
+宿主为对话绑定一个需求的同时，也绑定其中的一个方案。在这样的进程里，不带 `--branch` 的提交写入这个方案；`HEAD`、
+`node log`、`node show` 和 `node diff` 的默认引用以及 `--parent HEAD` 都指这个方案自己的那条线：它最新的节点，
+在它还没有节点时，则是它开始的那个节点。从需求本身开始、还没有节点的方案，日志为空。换一个需求或方案要用宿主
+自己的工具，而不是这些命令（见[对话](requirements-and-solutions.md#对话)）。
+
 每条命令在 stdout 打印一个紧凑 JSON 文档（`"status": "COMPLETED"`）并以 0 退出；拒绝时在 stderr 打印
 `{"error": {"code", "message", ...}}` 并以 4 退出。`node show --project` 打印 Project 本身，`node schema X` 打印
 JSON Schema。
@@ -141,7 +146,8 @@ os-optics-kit node commit cand-b.json --branch cand-b -m "LCOS blaze" --run run-
 ```
 
 `solution start` 登记方案并说明它从哪里开始；它的第一次提交接在那个节点之后。在宿主之外，新开始的方案同时成为
-工作区的当前方案，所以随后不带 `--branch` 的提交会写到它上面。
+工作区的当前方案，所以随后不带 `--branch` 的提交会写到它上面。在宿主之内，对话仍留在它所绑定的方案上：输出会
+说明这一点，并指出宿主的 `requirement` 工具（操作 `solution`），用它开始一个方案并让对话转到这个方案上。
 
 改一个半径就是改一个字段：第二个节点的 `changes` 恰好只有一个指针，例如
 `/optical_models/0/model/surfaces/0/radius_mm`。用相同的 Project、指标、附件和说明重复一次提交，会返回同一个
@@ -167,7 +173,8 @@ os-optics-kit node diff s1 cand-a --metrics-only
 
 引用（`REF`、`A`、`B`、`NODE`）可以是 `HEAD`、方案名（指它最新的节点）、节点 ID，或至少 6 位十六进制数字的唯一
 前缀（`REF_AMBIGUOUS` 会列出候选），后面可跟 `~N` 表示沿第一父节点回退 N 步（`s1~2`）。方案名优先于前缀。已经
-开始但还没有节点的方案不能当引用用（`REF_NOT_FOUND`）。
+开始但还没有节点的方案不能当引用用（`REF_NOT_FOUND`），`s1·3` 这样的标签也不能：标签是给人读和引用的。在命令
+里请给出节点 ID（`node status` 和每次提交都在标签旁给出它），或者用 `~N` 从方案最新的节点往回数。
 
 从新的进程检出一个候选，再运行它：
 
@@ -233,20 +240,50 @@ os-optics-kit node unmark 3f9a2c milestone
 
 ## 完成的运行自动成为节点
 
-运行结束并得到当前有效的结果时，只要所在进程有需求（宿主绑定的，或工作区的当前需求），套件就会自己把它提交到所在
-的方案：父节点是该方案最新的节点，运行证据一并归档，不加里程碑标记。这种提交的来源记录带有 `"auto": true` 和
-`"kind": "run"`。运行用一行输出说明它的节点：`{"node": {"node_id", "label", "solution", "requirement",
-"created"}}`。`os-optics-kit live run` 把它打印在 stdout 上，位于 `{"live": ...}` 一行之后；把运行送到实时页面的
-产品，其 `os-optics` 命令把它打印在 stderr 上，stdout 保持不变。如果该方案最新的节点已经记录了同样的内容，运行
-返回的就是那个节点（`created` 为 false）。失败、取消和已过期的运行不会被提交。提交失败不会让运行失败，只留下一条
-`{"warning": ...}` 记录。在这类产品之外直接用引擎自己的 `os-optics` 命令启动的运行并不知道设计树：用
-`node commit P.json --run RUN_DIR` 把它记下来。
+运行结束并得到结果、且属于某个需求时，套件会自己把它提交到所在的方案：父节点是该方案最新的节点，运行证据一并
+归档，不加里程碑标记。这种提交的来源记录带有 `"auto": true` 和 `"kind": "run"`。
 
-一项研究（`sweep`、`sensitivity`、`tolerance`、`zoom`、`optimize`）完成时记为一个节点：研究的 Project，加上归档
-的研究结果摘要（角色 `study.result`），来源记录为 `"kind": "study"`。样本从不成为节点，它们的记录就是研究的文件夹。
+- **哪些运行。** 经过套件的运行：`os-optics-kit live run`，把运行送到实时页面的产品的 `os-optics` 命令（OS Optics
+  应用就是这样；`OS_OPTICS_KIT_LIVE_AUTO`），以及这类产品里的 `edit --run`（它不打印节点行：它的节点是
+  `node status` 里该方案的 `last`）。在这类产品之外直接用引擎自己的 `os-optics` 命令启动的运行并不知道设计树：用
+  `node commit P.json --run RUN_DIR` 把它记下来。
+- **哪个需求。** 在宿主内：进程所绑定的需求和方案，并且只记录写在对话自己工作文件夹里的运行。在宿主之外：Project
+  文件所在工作区（从 Project 所在文件夹往上，最近的一个含有 `.os-optics/current.json`、`.os-optics/VERSION` 或
+  `.os-optics/designs/` 的文件夹）的当前需求及其当前方案，与在哪个目录下启动命令无关。不在任何工作区里的
+  Project、所在工作区没有当前需求的 Project，以及所在工作区只有早先套件那棵整个工作区共用的树的 Project，都不会
+  自动记录。
+- **哪些结果。** 运行以 0 到 3 退出，执行结果为 `COMPLETED` 或 `PARTIAL`，并且运行目录里是它开始时那份 Project
+  内容的运行。目标没有达到并不妨碍成为节点。失败、取消和已过期的运行不会被提交。带配置的 Project（变焦研究写出的
+  Project）的运行也不记录：没有节点行，也没有警告，只在尝试的结束记录里留下一条原因。
+- **节点行。** 运行在自己的输出之后，用 stderr 上的一行说明它的节点：
+  `{"node": {"node_id", "label", "solution", "requirement", "created"}}`。`live run` 和产品的 `os-optics` 打印的是
+  同一行，stdout 保持引擎打印的原样。如果该方案最新的节点已经记录了同样的内容，`created` 为 false：运行返回那个
+  节点，不增加任何东西。
+- **提交失败不会让运行失败。** 退出码不变。`live run` 在 stderr 上打印
+  `{"warning": {"code": "NODE_NOT_RECORDED", "message", "reason"}}`：`reason` 是拒绝代码，`message` 给出手动记录
+  这次运行的命令。尝试的结束记录把同一条警告保存为 `node_warning`。产品的 `os-optics` 只打印引擎打印的内容，所以
+  在那里，缺少节点行就是信号：用 `node commit P.json --run RUN_DIR` 记下这次运行。
 
-之后如果有人特意提交同一个状态，这次提交会接管运行留下的那个节点，而不是把同一个状态记两遍：它返回那个节点并带
-`"adopted": true`，提交说明保留在该节点的里程碑标记上。特意提交的节点不会被接管。
+一项研究（`sweep`、`sensitivity`、`tolerance`、`zoom`、`optimize`、`study run`）完成时记为一个节点，所属需求按
+同样的两条规则确定。节点保存研究的 Project，加上以角色 `study.result` 归档的研究结果摘要，来源记录为
+`"kind": "study"`：
+
+| 研究 | 节点的 Project | 归档的摘要 |
+| --- | --- | --- |
+| `sweep`、`sensitivity`、`tolerance`、`study run` | 研究所分析的基础 Project | `STUDY_DIR/summary.json` |
+| `zoom` | 它写出的 Project，`OUT/project.json` | `OUT/trajectory.json` |
+| `optimize` | 最佳 Project，`OUT/best-project.json`（没有可行设计时为基础 Project） | `OUT/result.json` |
+
+命令在 stdout 上的 JSON 文档多出 `node`，含节点行的五个成员。研究的节点本身没有指标，因为它背后没有单独的一次
+运行。样本从不成为节点，它们的记录就是研究的文件夹。超过 2 MiB 的摘要归档时去掉其中的长列表（`lists_left_out`
+给出它们的长度）。只做了规划、被取消或被中断的研究不记录任何东西，Project 不是文件的研究也不记录。基础 Project
+在研究期间被改过的研究不记录，并用 `NODE_NOT_RECORDED` 警告说明（`reason` 为 `BASE_PROJECT_CHANGED`）。提交失败
+时在 stderr 上打印 `NODE_NOT_RECORDED` 警告，研究的结果和退出码保持不变。`optimize --commit-best` 特意提交最佳
+Project 的运行；这个节点就是研究的节点，不会再多一个。
+
+如果有人特意提交一个运行已经记录过的状态，并且那个节点仍是该方案最新的节点，这次提交会接管那个节点，而不是把
+同一个状态记两遍：它返回那个节点并带 `"adopted": true`，提交说明保留在该节点的里程碑标记上。如果它之后已经有了
+别的节点，提交会在它们之上记一个新节点。特意提交的节点不会被接管。
 
 ## 需求的状态：`node status`
 
@@ -275,8 +312,10 @@ os-optics-kit node unmark 3f9a2c milestone
 
 - 整个工作区共用的那棵树没有需求，`requirement` 为 null。`current` 是不带 `--branch` 的提交会写入的方案。
 - 每个方案给出：从哪里开始（`from`）、最新的节点（`head`、`last`）、节点数 `nodes`、准确的里程碑数
-  `milestone_count`，以及最新的 20 个里程碑 `milestones`（带交付标记的节点也在内）。`running` 列出它还没跑完的
-  运行。最多列出 200 个方案；有内容被省略时 `truncated` 为 true。
+  `milestone_count`，以及最新的 20 个里程碑 `milestones`（带交付标记的节点也在内）。最多列出 200 个方案；有内容
+  被省略时 `truncated` 为 true。
+- `running` 列出该方案还没跑完的运行，从新到旧，最多 20 个：`{"case", "attempt", "started_at"}`，已知时另有
+  `conversation` 和 `activity`（分析命令的名称）。已经结束或进程已不在的运行不会列出。
 - `metrics.items` 给出每个目标在该方案最新的、带指标的节点上的取值。`best` 指出取值最好的节点，只有在存储的指标
   写明了哪个方向更好（`better`：`lower`、`higher`）或带有通过裕量（`margin`）时才给出。不会猜测方向。
 - `unassigned` 是不属于任何方案的节点数，例如被拒绝的提交留下的节点。
@@ -307,10 +346,38 @@ os-optics-kit node verify --solution asphere
 还没有节点的方案，下一次提交会把它理顺）、`SOLUTION_RECORD_INVALID`、`SOLUTION_FROM_MISSING`、
 `MARK_NODE_MISSING`、`MARK_SOLUTION_MISSING`。
 
-`node reproduce REF [--keep DIR]` 回答的是另一个问题：这份设计现在算出来还是记录里的数吗？它把节点检出到一个私有
-文件夹，用引擎运行，再把新运行的目标指标与记录的指标比较：引擎标为 `EXACT` 且引擎构建相同的值按完全相等比较，
-其余的按相对容差比较，容差写在结果里。回答是 `REPRODUCED`、`DIFFERENT`（并列出不一致的项）或 `NOT_COMPARABLE`
-（节点没有指标，或者是用另一个引擎构建记录的）。`--keep DIR` 把检出的 Project 和新的运行保留在 `DIR` 里。
+`node reproduce REF [--keep DIR]` 回答的是另一个问题：这份设计现在算出来还是记录里的数吗？
+
+```bash
+os-optics-kit node reproduce asphere
+os-optics-kit node reproduce 3f9a2c --keep check-3f9a2c
+```
+
+它把节点检出到一个私有文件夹，用引擎运行，再把新运行的目标指标与记录的指标比较。它不向树写入任何东西。
+`--keep DIR`（新的或空的文件夹）把检出的 Project 保留为 `DIR/project.json`，把新的运行保留为 `DIR/run`。
+
+```json
+{"status": "REPRODUCED", "node_id": "062e...", "label": "s1·2", "reason": null, "compared": 1, "different": 0,
+ "items": [{"id": "spot_radius", "metric": "beam_radius_mm", "unit": "mm", "recorded": 0.0196306, "got": 0.0196306,
+            "difference": 0.0, "relative_difference": 0.0, "value_kind": "EXACT", "status": "PASS",
+            "got_status": "PASS", "rule": "exact", "same": true}],
+ "engine": {"build_id": "...", "recorded_build_id": "..."},
+ "tolerance": {"relative": 1e-09, "absolute": 1e-12, "applies_to": "..."},
+ "run": {"exit_code": 0, "result_hash": "...", "recorded_result_hash": "..."}, "kept": null,
+ "requirement": "d-66dcbdce1ad4", "workspace": "..."}
+```
+
+| `status` | 退出码 | 含义 |
+| --- | --- | --- |
+| `REPRODUCED` | 0 | 比较过的每个指标都相同 |
+| `DIFFERENT` | 1 | 至少有一个指标不同（`different` 给出个数，这些项的 `same` 为 false），或者这一次引擎没有跑完这份设计（`run.exit_code`、`run.stderr`） |
+| `NOT_COMPARABLE` | 0 | 没有可比较的东西；`reason` 说明原因和下一步 |
+
+每一项给出记录的值（`recorded`）、新的值（`got`）、两者的 `difference` 和 `relative_difference`，以及所用的规则
+`rule`。引擎标为 `EXACT`、且由同一个引擎构建记录的值必须完全相等；其余的值在结果给出的 `tolerance` 内比较（相对
+1e-9，绝对 1e-12）。`NOT_COMPARABLE` 不是失败，原因可能是：节点没有记录指标（不带运行提交的节点，研究的节点），
+指标由另一个引擎构建记录，这份设计的引擎输入已经不同（例如换了目录版本），节点无法检出，或者它的指标都不是设计的
+目标。
 
 ## 指标与来源
 
@@ -352,7 +419,7 @@ Project 的哈希时为 `METRICS_STALE`（原因 `PROJECT_CHANGED`）。单位�
 `ARTIFACT_ROLE_INVALID`）；文件不存在时以 `INPUT_NOT_FOUND` 拒绝。字节只存一份，位于
 `artifacts/<前两位十六进制>/<sha256>.<ext>`（`ext` 取自文件后缀，否则为 `bin`），节点列出
 `{role, sha256, size, ext, name}`。角色是开放的元数据：读取方保留它不认识的角色。套件自己使用 `run.manifest`、
-`run.record`、`run.result`、`metrics` 和 `resource`。
+`run.record`、`run.result`、`metrics`、`resource` 和 `study.result`（完成的研究的结果摘要）。
 
 查看器还读取另外两个角色 `viewer_scene_json` 与 `viewer_snapshot_json`（均可为 `.gz` 文件），作为节点归档的查看器证据：
 `os-optics-kit view --tree` 在两个页面中展示设计树，并在 `/audit?node=<id>` 展示单个节点（见[查看器指南](viewer.md#设计树--tree)）。
@@ -416,11 +483,11 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 | --- | --- |
 | `TREE_NOT_FOUND` | 工作区里还没有任何记录（`commit` 和 `solution start` 会开始记录），或者工作区有需求但没有当前需求（`requirements` 列出它们：`os-optics-kit requirement use ID`） |
 | `REQUIREMENT_NOT_FOUND` | `--requirement` 指向的需求不在工作区里（`requirements` 列出已有的需求） |
-| `REQUIREMENT_HOST_OWNED` | 在宿主内，`--requirement` 指向绑定需求之外的需求：去掉它，或用宿主的需求工具切换 |
+| `REQUIREMENT_HOST_OWNED` | 在宿主内，`--requirement` 指向绑定需求之外的需求：去掉它，或用宿主的 `requirement` 工具切换（操作 `continue`、`new`） |
 | `SOLUTION_NOT_FOUND` | `solution status`、`solution title`、`status --solution` 或 `verify --solution` 指向的方案不存在（`solutions` 列出已有的方案） |
 | `SOLUTION_REQUIRED` | 树里有多个方案且没有当前方案时，执行不带 `--branch` 的 `commit` |
 | `SOLUTION_NAME_TAKEN` | 新方案的名字及其全部带后缀的名字都已被占用 |
-| `VARIANT_BASELINE_PROTECTED` | 在宿主内，提交或引用更新要移动的不是进程所绑定的那个方案 |
+| `VARIANT_BASELINE_PROTECTED` | 在宿主内，提交或引用更新要移动的不是进程所绑定的那个方案：提交时不带 `--branch`，或用宿主的 `requirement` 工具（操作 `solution`）换方案 |
 | `TREE_VERSION_UNSUPPORTED` | `VERSION` 给出的是另一个模式版本（`found`、`supported`） |
 | `TREE_OBJECT_CORRUPT` | 存储的对象、节点、附件、引用、事件或 `VERSION` 校验失败（`kind`、`path`、`expected`、`actual`） |
 | `TREE_OBJECT_MISSING` | 节点引用的文件已不存在（`kind`、`path`） |
@@ -439,7 +506,8 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 | `OUTPUT_EXISTS` | `checkout --out`（或其旁边的资源文件）已存在且字节不同 |
 
 无效的 Project 以引擎自己的代码拒绝（`PROJECT_INVALID` ……）。`os-optics-kit requirement` 另有两个代码：在宿主内
-执行 `new`、`use`、`set` 时的 `REQUIREMENT_HOST_OWNED`，以及 `REQUIREMENT_NOT_FOUND`。
+执行 `new`、`use`、`set` 时的 `REQUIREMENT_HOST_OWNED`（这些由宿主的 `requirement` 工具来做：`new`、`continue`、
+`rename`），以及 `REQUIREMENT_NOT_FOUND`。
 
 ## Python API
 
@@ -462,9 +530,9 @@ for event in tree.read_events(workspace=".", after_seq=0):
 `tree` 导出 `commit`、`checkout`、`diff`、`log`、`show`、`resolve`、`set_ref`、`gc`、`layout`、`verify`、
 `status`、`mark`、`solution_start`、`solution_list`、`solution_status`、`solution_title`、`read_events`、`schema`、
 `open_tree`、`open_store` 和 `TreeStore`，以及常量 `STORE_DIR`（`.os-optics`）、`SCHEMA_VERSION` 和
-`ROTATE_BYTES`。每个函数都接受 `workspace=` 和 `requirement=`（需求的标识；`None` 指整个工作区共用的那棵树；
-不给则用绑定的或当前的需求）。它们以 `os_optics_kit.workflow_common.WorkflowError` 抛出上述代码（`.code`、
-`.details`）。
+`ROTATE_BYTES`。`node reproduce` 对应 `os_optics_kit.tree.api.reproduce(ref, keep=None)`。每个函数都接受
+`workspace=` 和 `requirement=`（需求的标识；`None` 指整个工作区共用的那棵树；不给则用绑定的或当前的需求）。
+它们以 `os_optics_kit.workflow_common.WorkflowError` 抛出上述代码（`.code`、`.details`）。
 
 ## 模式与共享样例
 

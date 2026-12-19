@@ -30,16 +30,20 @@ Verify when you take over a requirement somebody else worked on, and before deli
 
 ## Reproduce: does the design still give these numbers?
 
-`os-optics-kit node reproduce REF` checks the node out to a private folder, runs the Engine on it and compares
-the target metrics with the recorded ones. `--keep DIR` keeps that folder (the Project and the new run) for you
-to read. It answers one of:
+```sh
+os-optics-kit node reproduce asphere
+os-optics-kit node reproduce 3f9a2c --keep check-3f9a2c
+```
 
-| Answer | It means | Do next |
-| --- | --- | --- |
-| `REPRODUCED` | the new run gives the recorded values | cite the node |
-| `DIFFERENT` | a metric differs; the answer lists the items | do not cite the recorded values; report both and find the cause (`--keep DIR`) |
-| `NOT_COMPARABLE` | the node has no metrics, or another Engine build recorded it | not a failure: say it could not be compared; for current numbers, check the node out, run it and commit |
+It checks the node out to a private folder, runs the Engine on it and compares each recorded metric with the
+new run's. `--keep DIR` (new or empty) keeps `DIR/project.json` and `DIR/run`. Read `status` in the answer:
 
-Values the Engine states as exact are compared exactly within one Engine build; otherwise a relative tolerance
-is used, and the answer states it. A reviewer reproduces the nodes a report cites; do it yourself for the node
-you deliver.
+| `status` | Exit | It means | Do next |
+| --- | --- | --- | --- |
+| `REPRODUCED` | 0 | the new run gives the recorded values | cite the node |
+| `DIFFERENT` | 1 | `different` metrics differ, or the Engine did not finish this time | do not cite the recorded values; report `recorded` and `got`; find the cause with `--keep DIR` |
+| `NOT_COMPARABLE` | 0 | nothing to compare: `reason` says why (no metrics, as for a study's node; another Engine build or catalog; files gone) | not a failure. Do what `reason` says once; do not repeat `reproduce` |
+
+- `items[]`, differing ones first: `id`, `recorded`, `got`, `difference`, `relative_difference`, `rule`, `same`.
+- A value the Engine states as `EXACT` must be equal; any other is compared within `tolerance` (in the answer).
+- A reviewer reproduces the nodes a report cites; do it yourself for the node you deliver.

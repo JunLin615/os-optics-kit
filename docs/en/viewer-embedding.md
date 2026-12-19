@@ -180,7 +180,7 @@ window with `postMessage`; every message has `type` and `v: 1`.
 | workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id` |
 | viewer to workbench | `os-optics.auth.proof` | `nonce`, `instance_id`, `proof` |
 | viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any, `layout` and `example` (Live page) (after the proof) |
-| workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context`, `session` with optional `lineage` (Live page, `capabilities: ["scope"]`) |
+| workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context`, `session` with optional `lineage` (Live page, `capabilities: ["scope"]`), `design` and `scope` (Live page, `capabilities: ["design-scope"]`) |
 | workbench to viewer | `os-optics.insets` | `top`, `right`, `bottom`, `left` in CSS pixels |
 | workbench to viewer | `os-optics.theme` | `theme`: `"light"` or `"dark"` |
 | workbench to viewer | `os-optics.locale` | `locale`: `"en"` or `"zh-CN"` |
@@ -283,6 +283,25 @@ scope control and the requirement the page shows). The `selection` message names
 case, as without the capability), `"waiting"`, `"own"` or `"reference"`. A `select` without `session` leaves the scope
 as it is, and a `case` or `attempt` in the same message is judged in the named conversation. A workbench that sees no
 `"scope"` capability is talking to an earlier Live page that shows every case of the workspace, and should say so.
+
+**Requirement scope.** The Live page also lists `"design-scope"` in its `capabilities`. `os-optics.select` may then
+name the conversation's requirement, `design` (its id, `d-...`; `null`: none), and what the page lists, `scope`.
+The protocol keeps the earlier names: `design` is the requirement, and the values of `scope` are unchanged.
+
+| `scope` | The page shows |
+| --- | --- |
+| `"design"` | the requirement `design`: its results, whichever conversation published them, and its design tree. The viewer reads "Current requirement". This is the default when a `design` is named |
+| `"conversation"` with a `design` | the same requirement, with the filter "This conversation only" turned on |
+| `"conversation"` without a `design` | the conversation's own runs, as described under Conversation scope; the default when no `design` is named |
+| `"workspace"` | every requirement of the workspace as one card each, read-only, and the records made without a requirement as "History" (a workspace without requirements: every case, as before) |
+
+A change of `session`, `design` or `scope` resets what the page had scoped. A `select` that names none of the three
+leaves the scope as it is. The viewer may choose the other scope, switch the filter, and open a requirement from
+the workspace's cards on the page itself; those choices last until the workbench names another conversation,
+requirement or scope than it did before. The `selection` message echoes what the page shows as `scope`:
+`"workspace"` for the workspace scope, and also while a requirement that the viewer opened from the cards is on
+show, since the workbench asked for the workspace; otherwise `"waiting"`, `"own"` or `"reference"` as above. The
+filter is the page's own: it is not part of the protocol, and the echoed state does not change with it.
 
 **Layout.** The Live page also lists `"layout"` in its `capabilities`, and its `ready` names the layout in force
 (`layout`). After the proof, a workbench may send `os-optics.layout` with `layout` set to `"workspace"` (the embedded

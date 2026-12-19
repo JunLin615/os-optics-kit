@@ -51,8 +51,9 @@ lock through the kit's CLI or Python API).
 5. `artifacts/<sha256[:2]>/<sha256>.<ext>` for each `identity.artifacts[]` entry (`role`, `sha256`, `size`, `ext`,
    `name`): the archived bytes; check SHA-256 and size. Roles are open: keep the ones you do not know. The kit
    writes `run.manifest`, `run.record`, `run.result` (run evidence; their digests are
-   `identity.metrics.provenance.evidence`), `metrics` (a metrics file) and `resource` (a file the Project names,
-   listed in `identity.resources` with its relative `path`).
+   `identity.metrics.provenance.evidence`), `metrics` (a metrics file), `resource` (a file the Project names,
+   listed in `identity.resources` with its relative `path`) and `study.result` (the result summary of a finished
+   study, on the one node the kit records for it).
 6. Events: read the rotated segments `events/*.jsonl` in name order, then `events.jsonl`. Each complete line (ending
    in a newline) is one event; hold an unfinished last line (no newline yet) until it is complete; order by `seq`
    (gap-free from 1); skip a `type` you do not know. Known types: `commit`, `ref`, `head`, `gc`.

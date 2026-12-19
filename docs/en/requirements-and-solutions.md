@@ -11,7 +11,7 @@ way to check it. Both read the same record, the design tree. This page explains 
 
 | Word | 中文 | What it is |
 | --- | --- | --- |
-| Workspace | 工作目录 | One working folder. It can hold any number of requirements. |
+| Workspace | 工作区 | One working folder. It can hold any number of requirements. |
 | Requirement | 需求 | What is to be designed, with a short name and a full statement. It owns one design tree and is the root of that tree. |
 | Solution | 方案 | One way of answering the requirement: a named line of work. It starts from the requirement itself or from any node of another solution, and it is active, abandoned or chosen. |
 | Node | 节点 | One recorded state of a solution: the design file, its metrics, the evidence behind them, and the node it came from. Every finished run makes one. |
@@ -43,10 +43,11 @@ evidence.
 
 ## What is recorded, and when
 
-- **Every finished run is a node.** When a run finishes with a current result, it is recorded as a node of the
-  solution being worked on, after that solution's newest node. Nobody has to remember to save it. A failed or
-  stopped run is not a node; it stays visible as a run. A study (a sweep, a sensitivity or tolerance study, a zoom
-  study, an optimization) is one node for its result, not one node per sample.
+- **Every finished run is a node.** When a run finishes with a result, whether its targets are met or not, it is
+  recorded as a node of the solution being worked on, after that solution's newest node. Nobody has to remember
+  to save it. A failed or stopped run is not a node; it stays visible as a run. Running the same design again
+  adds nothing. A study (a sweep, a sensitivity or tolerance study, a zoom study, an optimization) is one node
+  for its result, not one node per sample.
 - **A milestone is a mark.** A node that was committed on purpose is a milestone. A node that a run left by itself
   becomes one when somebody marks it. A mark can be withdrawn.
 - **A solution has a status.** Active, abandoned (with the reason, and with every node kept), or chosen. At most
@@ -65,7 +66,7 @@ The tree panel of the Viewer shows the summary first.
   under that solution.
 - Under a solution, its milestones. The other nodes are folded into one line, "N nodes", which opens in place.
 - The chosen solution and the path to it are highlighted. Abandoned solutions are dimmed and folded.
-- A node is labelled with its solution and its position in it, such as `B2·3` for the third node of solution B2,
+- A node is labelled with its solution and its position in it, such as `b2·3` for the third node of solution `b2`,
   followed by its message. The long identifier is in the node's detail view.
 - Runs in progress show on the solution they belong to.
 
@@ -78,14 +79,30 @@ opening a card shows that requirement.
 
 ## Conversations
 
-A conversation is bound to one requirement and one solution at a time. In the OS Optics app:
+A conversation is bound to one requirement and one solution at a time. In the OS Optics app the assistant sets
+and changes that binding with the app's `requirement` tool. Its actions are `current`, `list` and `show` (which
+only read), `new`, `continue`, `solution`, `derive` and `rename`.
 
-- The first conversation in an empty workspace creates the requirement when it first writes something. The
-  assistant gives it a name and records the statement.
-- A new conversation in a workspace that already has requirements chooses before it writes: continue one of them,
-  or start a new one. Continuing lands in the same tree, on an existing solution or a new one.
-- When you raise a different thing to design, the assistant switches requirement. The switch is shown in the
-  conversation, and the Viewer follows it.
+- The first conversation in an empty workspace gets a new requirement when it first writes something. It is
+  named from your first message; the assistant can give it a better name and the full statement (`rename`).
+- A new conversation in a workspace that already has requirements chooses before it writes: it continues one of
+  them (`continue`) or starts a new one (`new`, with a name and a statement). Until it has chosen, the app
+  refuses its writes; reading is never refused, so the assistant can look at the requirements first. It decides
+  from your words and the record. Taking an existing requirement up again is the normal case, because a task
+  outlives the conversation that started it. When your message does not settle which one is meant, the assistant
+  asks you in User-Directed mode, and you can also choose in the workbench; in Autonomous mode it continues the
+  requirement you mean, or else starts a new one.
+- Continuing lands in the same tree. If another conversation is working on that requirement at the moment, this
+  conversation gets a solution of its own, started from the other's newest node, and the other conversation
+  keeps its solution: two conversations never write one solution.
+- To try an alternative, the assistant starts a solution (`solution`), from where it is, from the requirement or
+  from any node. A solution's name follows the Kit's rule for names (lowercase letters, digits, `.`, `_` and
+  `-`); a name the Kit would refuse is refused by the app too.
+- A helper that the assistant starts works on its lead's requirement. It cannot choose or rename the
+  requirement: if the lead has not chosen yet, the helper's writes are refused and it is told to tell its lead.
+  A helper can start a solution of its own.
+- When you raise a different thing to design, the assistant switches requirement first. The switch is shown in
+  the conversation, and the Viewer follows it.
 - Every node, run and solution shows which conversation made it.
 
 ## Existing workspaces
@@ -97,8 +114,9 @@ Nothing is moved and no file is rewritten.
   node in it counts as a milestone, because it was committed on purpose.
 - A requirement that was named after the first message of its conversation can be given a proper name and
   statement at any time. The earlier statement is kept as a dated revision.
-- The workspace-wide tree that versions before requirements wrote stays readable in the Viewer as "History
-  (read-only)". Outside the app, a workspace that has only this tree keeps using it until you start a requirement.
+- The workspace-wide tree that versions before requirements wrote stays readable in the Viewer as "History".
+  In the app it is read-only, and the assistant can adopt it as a new requirement (`derive`). Outside the app, a
+  workspace that has only this tree keeps using it until you start a requirement.
 - What changes is new work: the first solution of a new requirement is named by whoever starts it, or `s1`, where
   earlier versions created a `main`.
 
@@ -121,8 +139,11 @@ os-optics-kit requirement set --statement "780 nm, 3 mm input, 2x, under 60 mm l
   `os-optics-kit node commit` starts one, names it after the Project, starts its first solution `s1` and says so in
   its output.
 - Runs are recorded by themselves when they go through the Kit: in the OS Optics app, and with
-  `os-optics-kit live run`. A plain `os-optics project run` in your own shell knows nothing of the tree; record its
-  result with `os-optics-kit node commit P.json --run RUN`.
+  `os-optics-kit live run`. The run belongs to the current requirement of the workspace that holds the Project
+  file, whichever directory the command is started in, and it names its node in one line on stderr
+  (`{"node": {...}}`); what it prints on stdout does not change. A plain `os-optics project run` in your own
+  shell knows nothing of the tree, and neither does a run in a workspace that has no current requirement; record
+  such a result with `os-optics-kit node commit P.json --run RUN`.
 - `os-optics-kit node status` prints the state of the current requirement in one document: the statement, each
   solution with its status, newest node, milestones and metrics, and the runs in progress.
 
@@ -151,8 +172,9 @@ os-optics-kit node solution status asphere chosen
   file against its hash, every parent present, every mark pointing at an existing node. It exits 1 when something
   is wrong.
 - `os-optics-kit node reproduce REF` runs a node's design again and compares the result with the recorded
-  metrics. It answers `REPRODUCED`, `DIFFERENT` (with the items that differ) or `NOT_COMPARABLE` (the node has no
-  metrics, or it was recorded with another Engine build).
+  metrics. It answers `REPRODUCED`, `DIFFERENT` (with the recorded and the new value of each metric, and exit
+  status 1) or `NOT_COMPARABLE` (with the reason: the node has no metrics, for example, or it was recorded with
+  another Engine build).
 
 ## Where it is stored
 

@@ -179,6 +179,8 @@ class TwoDesignsTests(DesignCase):
         self.assertIn("design B head", text)
         self.assertIn(node[:12], text)
         self.assertNotIn("legacy workspace head", text)
+        # the reviewer of a bound requirement is told, in the words people read, whose the other records are
+        self.assertIn("hold other requirements' records: they are not this requirement's, do not read them.", text)
         self.assertEqual(observations["branches_without_route"], ["main"])
         self.assertEqual(observations["design_commits"], 0, "commit events of the design's tree only")
 

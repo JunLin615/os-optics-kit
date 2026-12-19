@@ -26,8 +26,8 @@ kind: workflow
 returned `prompt` (`workflows/design-team/hosts.md`). When final.md arrives, decide; requested experiments
 become tasks or are declined, with your reason in the ledger.
 
-**Reviewer, stage one.** Your brief has the user's requirement, the routes with their intent, branch heads with
-metrics and the facts on record; it leaves out the team's views and strategies. Read raw material as you need it
+**Reviewer, stage one.** Your brief has the user's requirement, the routes with their intent, each solution's newest
+node with its metrics and the facts on record; it leaves out the team's views and strategies. Read raw material as you need it
 (`node show REF`, `summary RUN`, `edit P.json --describe`) and judge: the physical limits of the problem, each
 route and its design intent, new starting points or structures, experiments that would settle open questions.
 Submit: `team review submit ID FILE --stage initial`.
