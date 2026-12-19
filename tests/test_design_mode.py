@@ -109,6 +109,18 @@ class DesignModeTest(unittest.TestCase):
                          (0, "autonomous", "env", "user-directed"))
         self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8"))["design_mode"], "user-directed")
 
+    def test_set_to_the_saved_mode_writes_nothing(self):
+        """Failed before: ``mode set MODE`` with MODE already saved rewrote the file (refused where it may not be
+        written, as in an agent host's sandbox)."""
+        self.settings.parent.mkdir(parents=True)
+        text = '{"design_mode": "用户主导", "other": 1}'
+        self.settings.write_text(text, encoding="utf-8")
+        for spelling in ("user-directed", "用户主导"):
+            code, report, _ = self.run_mode("set", spelling)
+            self.assertEqual((code, report["status"], report["mode"], report["source"], report["saved"]),
+                             (0, "COMPLETED", "user-directed", "user", "user-directed"), spelling)
+            self.assertEqual(self.settings.read_text(encoding="utf-8"), text, "not rewritten")
+
     def test_clear_without_a_setting_writes_nothing(self):
         code, report, _ = self.run_mode("clear")
         self.assertEqual((code, report["mode"]), (0, "autonomous"))

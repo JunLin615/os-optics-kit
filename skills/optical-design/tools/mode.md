@@ -12,21 +12,21 @@ kind: tool
 ## When to use
 
 - At each new user request, before organising the work: `os-optics-kit mode`.
-- The user asks to change how much you do on your own: `mode set autonomous|user-directed`.
+- The user asks to change how much you do on your own: `mode set autonomous|user-directed`; in OS Optics Agent,
+  point them to Design mode in the workbench header (its sandbox refuses `mode set` unless they chose Full access).
 
 ## When not to use
 
 - A helper working from a `team brief`: follow the brief; the mode is for the agent the user talks to.
-- The user has just told you how to work on this task: their words win in both modes.
+- The user just told you how to work on this task: their words win.
 
 ## Inputs
 
 - `mode` or `mode show`: the mode in force.
-- `mode set MODE`: save MODE, only when the user asks: `autonomous` or `user-directed` (also `自主设计`,
-  `用户主导`).
+- `mode set MODE`: save MODE (`autonomous`, `user-directed`, `自主设计`, `用户主导`), only when the user asks.
 - `mode clear`: remove the saved setting; autonomous applies.
 
-The mode in force: `OS_OPTICS_DESIGN_MODE` (a host's session override), else `design_mode` in
+The mode in force: `OS_OPTICS_DESIGN_MODE` (host session override), else `design_mode` in
 `$OS_OPTICS_USER_SETTINGS` (default `~/.os-optics/settings.json`), else `autonomous`. A non-mode value is ignored
 (a warning).
 
@@ -39,7 +39,7 @@ file), `guidance`, optional `note` and `warnings`; `set` adds `saved`.
 
 | Mode | What you do |
 | --- | --- |
-| `autonomous` (自主设计) | Lead and finish the design on your own, organising it per task: alone for a short task; for a long or hard one adopt the design team (`workflows/design-team.md`): record the requirement, delegate to helpers, commission independent reviews. |
+| `autonomous` (自主设计) | Lead and finish the design on your own, organising it per task: alone for a short task; for a long or hard one adopt the design team (`workflows/design-team.md`: requirement record, helpers, independent reviews). |
 | `user-directed` (用户主导) | Follow the user's direction. Do not start a team record, helpers or independent reviews on your own; suggest them when they would help; resume a team record the user started. Every tool, skill and `team` command stays available when the user asks. |
 
 ### Working unattended (autonomous)
@@ -66,9 +66,9 @@ os-optics-kit mode set user-directed
 ## Limits
 
 - The mode blocks no command. Refusals (exit 4, `{"error"}` on stderr): `ARGUMENTS_INVALID` (not a mode);
-  `SETTINGS_UNREADABLE` (unreadable, not a UTF-8 JSON object, or another schema; nothing written);
-  `WRITE_DENIED` (not writable here): in OS Optics Agent the person changes Design mode in the
-  workbench header (`workflows/design-team/hosts.md`), so tell them; elsewhere a settings file you may write.
+  `SETTINGS_UNREADABLE` (not a UTF-8 JSON object of this schema; nothing written); `WRITE_DENIED`: in
+  OS Optics Agent tell the person (workbench header, `workflows/design-team/hosts.md`); elsewhere a settings file
+  you may write.
 
 ## Version
 

@@ -328,10 +328,13 @@ that are not in a release yet come first, under "Unreleased".
 - In a folder the process may not write, `mode set` and `mode clear` (a bare `PermissionError`), the team lock
   (`TEAM_LOCK_UNAVAILABLE` after 5 s) and a study's `owner.lock` (a bare `PermissionError` after 5 s) are refused
   at once with `WRITE_DENIED`; the live channel's locks give up at once (the run goes on without them).
-  Inside an OS Optics host (`DSH_OSO_ROOT_SESSION_ID` or `DSH_OSO_DESIGN_ID` set), whose sandbox never lets a
-  shell write the user settings file, the `mode set` / `mode clear` refusal names the settings file and says the
-  person changes Design mode in the workbench header, instead of "a read-only sandbox"; the `mode` reference and
-  the design-tree refusal table give that next step, the table's `WRITE_DENIED` row states its conditions first.
+  Inside an OS Optics host (`DSH_OSO_ROOT_SESSION_ID` or `DSH_OSO_DESIGN_ID` set), whose sandbox does not let a
+  shell write the user settings file unless the person chose Full access, the `mode set` / `mode clear` refusal
+  names the settings file and says the person changes Design mode (设计模式) in the workbench header, instead of "a
+  read-only sandbox" (its `control` gives the labels in English and Chinese), or, while the host's
+  `OS_OPTICS_DESIGN_MODE` decides the mode, that the override decides; the `mode` reference sends the agent there
+  instead of `mode set`, and the design-tree refusal table's `WRITE_DENIED` row states its conditions first.
+  `mode set MODE` with MODE already saved writes nothing (no refusal where the file may not be written).
 - A fresh user's figure commands inside an agent host's sandbox (matplotlib's own folder missing and not
   creatable) print no "created a temporary cache directory" warning or `PermissionError` traceback at exit any
   more, and do not build the font cache anew on every run: before each command, when `MPLCONFIGDIR` is unset and

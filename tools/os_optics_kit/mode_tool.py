@@ -13,7 +13,9 @@ The mode in force is OS_OPTICS_DESIGN_MODE (a host's session override), else des
 $OS_OPTICS_USER_SETTINGS (default ~/.os-optics/settings.json), else autonomous. An agent reads it at the start of
 each new brief. Output: one compact JSON document on stdout (exit 0). A refusal prints {"error": {"code",
 "message", ...}} on stderr and exits 4: WRITE_DENIED when this process may not write the settings file (inside OS
-Optics Agent's sandbox it never may: the person changes the mode with Design mode in the workbench header).
+Optics Agent's sandbox it may not unless the person chose Full access: the person changes the mode with Design mode
+in the workbench header, or the host's OS_OPTICS_DESIGN_MODE decides it). set MODE with MODE already saved writes
+nothing.
 """
 
 from __future__ import annotations
@@ -48,8 +50,10 @@ def _dispatch(args) -> dict:
 #: What an OS Optics host gives every shell call of its agents (``DSH_OSO_ROOT_SESSION_ID``), and the binding of a
 #: conversation that has a requirement (``DSH_OSO_DESIGN_ID``).
 HOST_ENVS = ("DSH_OSO_ROOT_SESSION_ID", "DSH_OSO_DESIGN_ID")
-#: The person's own control for the mode in OS Optics Agent (the workbench header's select, 设计模式 in Chinese).
-HOST_CONTROL = "Design mode in the workbench header"
+#: The person's own control for the mode in OS Optics Agent: the workbench header's select, with the labels the
+#: app shows (as ``mode show`` gives ``label``).
+HOST_CONTROL: dict = {"en": "Design mode", "zh": "设计模式", "where": "workbench header",
+                      "choices": [design_mode.LABELS[mode] for mode in design_mode.MODES]}
 
 
 def _in_host() -> bool:
@@ -58,18 +62,27 @@ def _in_host() -> bool:
 
 def _write(args) -> dict:
     """``mode set`` / ``mode clear``: a settings file this process may not write is ``WRITE_DENIED``. In an OS Optics
-    host the file lies outside the folders its sandbox lets a shell write (read-only and workspace-write alike), and
-    the person changes the mode in the app instead: the refusal says so."""
+    host the file lies outside the folders its sandbox lets a shell write (read-only and workspace-write alike) unless
+    the person chose Full access, and the person changes the mode in the app instead: the refusal says so, or, while
+    the host's ``OS_OPTICS_DESIGN_MODE`` decides the mode (the app's control is locked then), says that."""
     try:
         return wc.refuse_denied_writes(lambda: _dispatch(args))
     except wc.WorkflowError as exc:
         if exc.code != "WRITE_DENIED" or not _in_host():
             raise
         where = design_mode.settings_path().as_posix()
+        state = design_mode.resolve()
+        cannot = f"cannot write {where}: the design mode is the person's setting and this process may not write it here"
+        if state["source"] == "env":
+            raise wc.WorkflowError(
+                "WRITE_DENIED", f"{cannot}; in this session the host's {design_mode.ENV_MODE} decides the mode "
+                f"({state['mode']}), whatever is saved. Tell the person; do not retry", path=where,
+                override=design_mode.ENV_MODE, mode=state["mode"]) from None
+        choices = " or ".join(f"{label['en']} ({label['zh']})" for label in HOST_CONTROL["choices"])
         raise wc.WorkflowError(
-            "WRITE_DENIED", f"cannot write {where}: the design mode is the person's setting and this process may not "
-            f"write it here; in OS Optics Agent the person changes it with {HOST_CONTROL} (Autonomous or "
-            f"User-Directed). Tell the person; do not retry", path=where, control=HOST_CONTROL) from None
+            "WRITE_DENIED", f"{cannot}; in OS Optics Agent the person changes it with {HOST_CONTROL['en']} "
+            f"({HOST_CONTROL['zh']}) in the {HOST_CONTROL['where']}: {choices}. Tell the person; do not retry",
+            path=where, control=HOST_CONTROL) from None
 
 
 def main(argv: list[str] | None = None) -> int:

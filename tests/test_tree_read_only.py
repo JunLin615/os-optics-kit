@@ -510,9 +510,42 @@ class OtherWritersTests(unittest.TestCase):
                     self.assertIn("Tell the person", error["message"])
                     self.assertNotIn("read-only sandbox", error["message"])
         with unwritable(self.tmp / "home"):  # no host: the generic text
-            code, out, err = invoke(mode_tool.main, ["set", "user-directed"])
+            code, out, err = invoke(mode_tool.main, ["set", "autonomous"])
         self.assertNotIn("workbench header", refusal(err)["message"])
         self.assertIn("read-only sandbox", refusal(err)["message"])
+
+    def test_in_an_os_optics_host_the_saved_mode_and_the_hosts_override(self):
+        """Failed before: ``mode set`` to the mode already saved was refused (the person was sent to a header that
+        already shows it), and under the host's ``OS_OPTICS_DESIGN_MODE`` the refusal sent them to the header's
+        Design mode, which is locked while the override decides. The control carries its Chinese labels."""
+        from os_optics_kit import mode_tool
+
+        settings = self.tmp / "home" / ".os-optics" / "settings.json"
+        os.environ["OS_OPTICS_USER_SETTINGS"] = str(settings)
+        self.assertEqual(invoke(mode_tool.main, ["set", "user-directed"])[0], 0)
+        before = settings.read_bytes()
+        host = {"DSH_OSO_ROOT_SESSION_ID": "s-root"}
+        with mock.patch.dict(os.environ, host), unwritable(self.tmp / "home"):
+            code, out, err = invoke(mode_tool.main, ["set", "用户主导"])
+            self.assertEqual((code, out["status"], out["mode"]), (0, "COMPLETED", "user-directed"), err)
+            code, out, err = invoke(mode_tool.main, ["set", "autonomous"])
+        self.assertEqual(refusal(err)["control"], {
+            "en": "Design mode", "zh": "设计模式", "where": "workbench header",
+            "choices": [{"en": "Autonomous", "zh": "自主设计"}, {"en": "User-Directed", "zh": "用户主导"}]})
+        self.assertIn("Design mode (设计模式) in the workbench header", refusal(err)["message"])
+        for argv in (["set", "autonomous"], ["clear"]):
+            with self.subTest(" ".join(argv)), mock.patch.dict(os.environ, dict(host, OS_OPTICS_DESIGN_MODE="自主设计")), \
+                    unwritable(self.tmp / "home"):
+                code, out, err = invoke(mode_tool.main, argv)
+                self.assertEqual((code, out), (wc.ERROR_EXIT, None), err)
+                error = refusal(err)
+                self.assertEqual((error["code"], error["override"]), ("WRITE_DENIED", "OS_OPTICS_DESIGN_MODE"), err)
+                self.assertIn("OS_OPTICS_DESIGN_MODE", error["message"])
+                self.assertIn("autonomous", error["message"])
+                self.assertIn("Tell the person", error["message"])
+                self.assertNotIn("workbench header", error["message"])
+                self.assertNotIn("control", error)
+        self.assertEqual(settings.read_bytes(), before)
 
     def test_the_skill_pages_give_the_next_step_of_write_denied(self):
         skill = Path(__file__).resolve().parents[1] / "skills" / "optical-design"
@@ -521,12 +554,19 @@ class OtherWritersTests(unittest.TestCase):
         self.assertIn("`WRITE_DENIED`", limits)
         self.assertIn("workbench header", limits)
         self.assertIn("`workflows/design-team/hosts.md`", limits)
+        when = " ".join(mode_page.split("## When to use", 1)[1].split("## When not to use", 1)[0].split())
+        self.assertIn("in OS Optics Agent, point them to Design mode in the workbench header", when)
+        self.assertIn("unless they chose Full access", when)
+        from os_optics_kit import mode_tool
+
+        self.assertIn("unless the person chose Full access", " ".join((mode_tool.__doc__ or "").split()))
         table = (skill / "workflows" / "design-tree" / "refusals.md").read_text(encoding="utf-8")
         row = next(line for line in table.splitlines() if line.startswith("| `WRITE_DENIED`"))
         steps = row.rsplit("|", 2)[1]
         self.assertTrue(steps.strip().startswith("the person chose Read Only: tell them"), row)
         self.assertLess(steps.index("Read Only"), steps.index("`REQUIREMENT_CHOICE`"), row)
-        self.assertIn("outside the working folder", steps)
+        self.assertIn("outside the workspace", steps)
+        self.assertNotIn("working folder", steps)
         self.assertIn("reproduce can be refused with `WRITE_DENIED`", table)
 
     def test_the_team_lock_is_refused_with_write_denied(self):
