@@ -17,7 +17,9 @@ that are not in a release yet come first, under "Unreleased".
   keeps using it until a requirement is started (`--requirement none` names it afterwards, and the Viewer shows
   it as "History"); existing requirements keep their branches, `main` and variant names included, and
   read them as solutions; every existing node reads as a milestone. Inside a host, the commit of a binding that
-  names no solution still goes to the branch `HEAD` names, else to the tree's only solution, else to `s1`. Guides:
+  names no solution still goes to the branch `HEAD` names, else to the tree's only solution, else to `s1`, unless
+  that is the solution the host bound another conversation to: then it is refused (`VARIANT_BASELINE_PROTECTED`)
+  with the `--branch` to give. The commit of a process bound to a solution never moves an existing `HEAD`. Guides:
   `docs/en/requirements-and-solutions.md`, `docs/en/design-tree.md`.
 - Inside a host that binds a conversation to a solution (`DSH_OSO_DESIGN_VARIANT`), `HEAD`, the default reference
   of `node log`, `node show` and `node diff`, and `--parent HEAD` mean that solution's own line: its newest node,
@@ -106,10 +108,23 @@ that are not in a release yet come first, under "Unreleased".
   - `node status [--solution NAME]`: the state of a requirement in one document of bounded size: its statement,
     each solution with status, newest node, milestones, metrics per target and runs in progress.
   - `node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]` checks a node, a solution or the whole tree:
-    every Project and artifact against its hash, every parent, every solution record and every mark. It reports
-    what it finds and exits 1 when something is wrong.
+    every Project and artifact against its hash, every parent, every branch and `HEAD` (`HEAD_MISSING`,
+    `SOLUTION_BRANCH_MISSING` with the `node ref` that restores a lost branch), every solution record and every
+    mark. It reports what it finds and exits 1 when something is wrong. Its document is bounded: at most 50
+    failing nodes (`nodes_truncated`), `failures` counting them by the first check each fails; facts that are no
+    damage are `notes` under `refs` and `solutions` (`HEAD_UNBORN`, `SOLUTION_FROM_MISMATCH`).
   - A tree written by an earlier kit reads without conversion: its branches are its solutions and its nodes are
-    milestones. `gc` keeps solution records, marks, the node a solution starts from and every marked node.
+    milestones. `gc` keeps solution records, marks, the node a solution starts from and every milestone (marked,
+    or committed on purpose and not unmarked), also one its solution was moved back past; `node unmark` releases
+    it.
+  - `node log` entries name the node's `label`, `milestone`, `marks`, `auto` and `kind`, and `--limit N` lists the
+    N newest (`truncated` counts the rest). `node status` marks a node no longer on its solution's line
+    (`off_line`), a solution whose line is another solution's node (`shared_with`) and one whose metrics the
+    document had no reads left for (`metrics_skipped`). A commit's result names `forked_from` and `shared_with`
+    where they apply, and `solution start` gives `next` (and `bound` inside a host) when the next commit does not
+    go to the new solution; on the workspace-wide tree of an earlier kit it points `HEAD` at it.
+  - A reference that names nothing says what to give instead: "a label such as s1·3 is not a reference: give the
+    node_id from 'node status', or SOLUTION~N".
   - Many worker processes writing one requirement at once, on different solutions and on the same one, are covered
     by tests.
 - Every finished run is a node. A run that ends with a result (exit status 0 to 3, targets met or not) and belongs
@@ -123,12 +138,22 @@ that are not in a release yet come first, under "Unreleased".
     "solution", "requirement", "created"}}`. Stdout of `live run` and of the product's `os-optics` is what it was
     before, byte for byte. The `{"live": ...}` line of a run of a requirement also names `design` and `solution`,
     and the hub publishes `solution` on a case, a version and an attempt, and `solutions` on a case.
-  - Failed, cancelled and stale runs are not committed, and neither is a run of a Project with configurations.
-    A commit that fails never fails the run: `live run` warns `NODE_NOT_RECORDED` on stderr, with the command
-    that records the run by hand, and the attempt's end record keeps the warning as `node_warning`.
+  - Failed, cancelled and stale runs are not committed, and neither is a run of a Project with configurations or
+    of one that names a file the tree cannot archive (no warning; the end record says why in `node_skipped`).
+    Inside a host a run of a Project outside the bound workspace is no node, also with its `--out` inside it. A
+    commit that fails never fails the run: `live run` warns `NODE_NOT_RECORDED` on stderr, ending with the `node
+    commit <Project> --run <run> ... --no-mark` that records the run by hand, and the attempt's end record keeps
+    the warning as `node_warning`. A run registered before its requirement had a solution names the one its node
+    went to on its end record (`solution`). The first commit that loses the race for its solution is renamed only
+    when its caller named the solution; a default or automatic one gets `REF_CHANGED` and continues the solution.
+  - One case per solution on the Live page: a run that names no case joins only a case whose attempts name its
+    solution or none, and a file a second solution runs becomes a case of that solution, so each solution's tab
+    shows its own versions (the first solution keeps the file's case).
   - A study (`sweep`, `sensitivity`, `tolerance`, `zoom`, `optimize`, `study run`) is one node for its result,
     never one per sample: the study's Project with its result summary archived under the new artifact role
-    `study.result`. The command's output names it under `node`.
+    `study.result`. The command's output names it under `node`. A sweep, sensitivity or tolerance study finds its
+    base Project as given, beside the study or in up to 8 folders above it, by its digest; found nowhere, it
+    warns `NODE_NOT_RECORDED` with `reason` `BASE_PROJECT_NOT_FOUND`. `optimize --commit-best` makes one node.
   - `node status` lists each solution's runs in progress under `running` (`case`, `attempt`, `started_at`, and
     `conversation` and `activity` when known).
   - A commit made on purpose of a state that a run recorded as the solution's newest node takes that node over
@@ -136,8 +161,8 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit node reproduce REF [--keep DIR]` runs a node's design again in a private folder and compares the
   recorded metrics with the new run's. Its `status` is `REPRODUCED` (exit 0), `DIFFERENT` (exit 1; each item
   gives `recorded`, `got`, `difference`, `relative_difference`, `rule` and `same`) or `NOT_COMPARABLE` (exit 0,
-  with the `reason`: no metrics, another Engine build or catalog, files that are gone). It writes nothing to the
-  tree.
+  with the `reason`: no metrics, as for a node committed without a run or a study's node, another Engine build or
+  catalog, files that are gone). It writes nothing to the tree.
 - The design-tree panel shows the summary first: the requirement at the root with its name, statement and state;
   under it its solutions with status, counts, last activity and newest metrics; under a solution its milestones.
   The other nodes fold into one line, "N nodes", that opens in place. The chosen path is highlighted, abandoned
@@ -146,8 +171,22 @@ that are not in a release yet come first, under "Unreleased".
   node id is in the detail view. "This conversation only" narrows the tree to the nodes the conversation in focus
   wrote. `/api/tree/state` and every group of `/api/tree/scope` carry `requirement` (`id`, `name`, `statement`)
   and `solutions` (the list `node status` prints, with the runs in progress), and a node summary carries
-  `solution`, `ordinal`, `label`, `milestone`, `marks` and `auto`. A tree of more than 2000 nodes sends its
-  newest 2000 (it sent the oldest). Guide: `docs/en/viewer.md`.
+  `solution`, `ordinal`, `label`, `milestone`, `marks`, `auto` and `note` (the words of its newest mark). A tree
+  of more than 2000 nodes sends its newest 2000 (it sent the oldest).
+  - A big tree opens at once: 0.40 s for 5000 nodes, where reading and checking every node file first took 26.5 s.
+    Its summaries come from the commit events until a background reader has checked every node file (`"pending":
+    true` on such a summary, `pending_nodes` in the tree's state, then one resync with reason `checked`); a node
+    that is opened is always read in full.
+  - `view --tree` opens the current requirement's tree, else the workspace-wide tree, else the newest
+    requirement's; a workspace with requirement trees only is served, not refused, and the whole-workspace scope
+    lists History only when that tree exists (`store=~` without it is refused with the requirements' stores).
+    Without `DIR` the default is the bound workspace inside a host, else the nearest workspace from the viewed
+    file. The tree routes' refusals speak of requirements and solutions.
+  - The version tree's node link names the node's requirement (`/audit?node=<id>@<requirement>`) and selects the
+    node in the tree; `window.OSOpticsTree.select` returns `true` or `false` (a node the panel does not show opens
+    nothing), and `state()` gains `opened` and `stale`. A closed tree panel no longer re-reads the scope on every
+    change; it reads it once when opened. `/api/live/state` `designs` entries carry `name` and `statement`.
+  Guide: `docs/en/viewer.md`.
 - The Live page follows solutions: its tabs, seats and activity lanes are per solution, and runs that name no
   solution keep the grouping by design case. The scope control offers "Current requirement" and "Whole
   workspace"; "This conversation only" is a button beside it that filters the list, the tree and what AUTO
@@ -180,6 +219,9 @@ that are not in a release yet come first, under "Unreleased".
   (`activity`), carries the Engine's progress records of the evaluations made in the command's process (at most
   eight a second) and ends without a run. The page lists it as an analysis ("analysis done"), and the case keeps its
   verified result and its current version. Evaluations in worker processes (`--workers` above 1) are not reported.
+  The Project is the command's own, or the one its specification names with `project` or `base_project` (as
+  `sweep`, `sensitivity` and `tolerance` specifications do; `--base` overrides it), so such a sweep shows as
+  running.
 - The Live page folds its idle seats away. Every design case has a seat, and a workspace soon holds a dozen: the
   seats column ran past its foot, and the Activity panel left each trace two pixels of height. Both now show the
   most active seats: a seat with a running attempt first, then the seat of the attempt on the stage, then the seats

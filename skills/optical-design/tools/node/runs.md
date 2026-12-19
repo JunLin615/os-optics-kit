@@ -9,8 +9,9 @@ matters.
   solution's newest node and its evidence is archived. It is not a milestone.
 - Which runs: `os-optics project run` and `edit --run` in the OS Optics app, and `os-optics-kit live run`
   anywhere. A plain `os-optics project run` in your own shell is not recorded: commit it.
-- Which requirement: the one the host bound you to, for runs written in your working folder. Outside a host:
-  the current requirement of the workspace that holds the Project file, wherever the command is started.
+- Which requirement: the one the host bound you to, for runs of a Project in its workspace written in your
+  working folder (a library case is no node, whatever its `--out`). Outside a host: the current requirement of
+  the workspace that holds the Project file, wherever the command is started.
 - The run names its node in one line on stderr, after its own output. Stdout is unchanged.
   `{"node":{"node_id":"5a1e...","label":"s1·4","solution":"s1","requirement":"d-66dc...","created":true}}`
 - `created` false: the solution's newest node already records this state, so the repeated run added nothing.
@@ -25,7 +26,7 @@ matters.
 | --- | --- | --- |
 | the run failed or was cancelled, or `LIVE_INPUT_CHANGED` | there is no result to record | fix it, run again |
 | a good run, no line | no requirement yet, a workspace with only an earlier kit's tree, the plain Engine, or a Project with configurations (zoom) | `node commit P.json --run RUN -m MSG`: it starts the requirement when there is none. With configurations: commit without `--run` |
-| `{"warning":{"code":"NODE_NOT_RECORDED","message","reason"}}` on stderr (`live run`, a study) | recording failed, the run did not | once, the command `message` names (`node commit P.json --run RUN`; a study: `--artifact study.result=SUMMARY.json`); if that is refused, follow its `code` |
+| `{"warning":{"code":"NODE_NOT_RECORDED","message","reason"}}` on stderr (`live run`, a study) | recording failed, the run did not | once, the command at the end of `message`, as it is (`node commit <Project> --run <run> ... --no-mark`; a study: `--artifact study.result=<summary>`; reason `BASE_PROJECT_NOT_FOUND`: put the base Project's path for `PROJECT.json`); if that is refused, follow its `code` |
 
 The app's `os-optics` prints no warning: there a missing line is the only sign.
 

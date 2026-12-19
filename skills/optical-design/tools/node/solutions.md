@@ -18,7 +18,8 @@ os-optics-kit node solution title asphere "Custom asphere, 2 elements"
   suffix (`asphere-2`, `renamed` true): use the name in `solution`. Default `--from`: the requirement, so the
   solution starts with no parent. Outside a host it becomes the current solution.
 - Bound by a host, start a solution with the host's `requirement` tool (action `solution`) instead:
-  `solution start` there leaves your commits on the bound solution (`workflows/design-tree/parallel.md`).
+  `solution start` there leaves your commits on the bound solution (`current` false; `next` says what to do;
+  `workflows/design-tree/parallel.md`).
 - The solution has no node until its first `commit --branch NAME`, which continues from `--from`. Until then
   its name is not a REF.
 - A `commit --branch NAME` to a name never started also starts that solution, from the current node.
@@ -52,4 +53,5 @@ os-optics-kit node unmark 3f9a2c milestone
 - `metrics.items[]`: each target at the solution's newest node with metrics: `id`, `value`, `unit`, `status`.
   `best` (a node and its value) appears only where the target has a bound (`better`: `lower`, `higher` or
   `margin`).
-- `counts`, `unassigned` (nodes of no solution), `truncated`.
+- `counts`, `unassigned` (nodes of no solution), `truncated`. A solution with `metrics_skipped` true: ask
+  `--solution NAME` for its metrics. `off_line`: a node left off the line by `node ref`; never `last`.

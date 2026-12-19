@@ -15,13 +15,15 @@ os-optics-kit node verify --solution asphere
 - It checks every Project and archived file against its hash, the metrics against their evidence, that every
   parent is stored, that every solution starts from a stored node, and that every mark names a stored node.
 - Intact: `{"ok":true,"scope":"tree","checked":12,"failed":0,"nodes":[],...}`, exit 0.
-- `ok` false, exit 1: a finding, not a refused command. `nodes[]` lists each damaged node; `refs`,
-  `solutions` and `marks` hold `problems[]`, each with a `code`:
+- `ok` false, exit 1: a finding, not a refused command. `nodes[]` lists damaged nodes (at most 50,
+  `nodes_truncated`); `failures` counts them by code. `refs`, `solutions` and `marks` hold `problems[]`, each
+  with a `code`; `notes[]` there (`HEAD_UNBORN`, `SOLUTION_FROM_MISMATCH`) are no damage:
 
 | Code | It means | Do next |
 | --- | --- | --- |
 | `TREE_OBJECT_MISSING`, `TREE_OBJECT_CORRUPT` | a stored file is gone or changed | do not build on that node; continue from an intact one; tell the user |
-| `HEAD_DANGLING` | the tree points at a solution with no node | nothing: the next commit repairs it |
+| `HEAD_DANGLING`, `HEAD_MISSING` | the tree points at a solution with no node, or has no HEAD | nothing: the next commit repairs it |
+| `SOLUTION_BRANCH_MISSING` | a solution's nodes are stored, its branch file is lost | once, the `node ref` its `message` names |
 | `SOLUTION_FROM_MISSING` | the node a solution started from is gone | its own nodes still read; say so |
 | `SOLUTION_RECORD_INVALID` | a solution's record cannot be read | report it; the solution still reads from its commits |
 | `MARK_NODE_MISSING`, `MARK_SOLUTION_MISSING` | a mark names a node or solution that is gone | report it |

@@ -344,7 +344,7 @@
         "tools/node/solutions.md"
       ],
       "tokens": 900,
-      "sha256": "c7d94a03e14501f5b3a4454d2fdcbc1d83c1d4217dbb5b86d6fe3b10ba89e83e"
+      "sha256": "b40ce2fbb38e743f75b6b702a77cd425e4e454b4851482c91526d66ae01785c2"
     },
     {
       "name": "optical-review",
@@ -730,23 +730,23 @@
     },
     {
       "path": "tools/node.md",
-      "sha256": "c7d94a03e14501f5b3a4454d2fdcbc1d83c1d4217dbb5b86d6fe3b10ba89e83e",
+      "sha256": "b40ce2fbb38e743f75b6b702a77cd425e4e454b4851482c91526d66ae01785c2",
       "tokens": 900
     },
     {
       "path": "tools/node/check.md",
-      "sha256": "acbf5e5d082e895a8eddc80c082d78d82a48a01649c1f842abd5bf1d72d5c9a7",
-      "tokens": 725
+      "sha256": "d70fd3dabd88041d5adfd26e20926f42e189b0bc0e68eb5a54254ee136aee778",
+      "tokens": 800
     },
     {
       "path": "tools/node/runs.md",
-      "sha256": "cf080803f7e59ccfaf022773199e0d0e3e9ddd4e23e770b2702f37327b7ada1c",
-      "tokens": 725
+      "sha256": "ca3c0c0ab5e545a6c8b126978ba5957cf2afc8f342d0215abf5ee1cb07e7510d",
+      "tokens": 774
     },
     {
       "path": "tools/node/solutions.md",
-      "sha256": "11daf3dd9651ac121f1ee1c169fa9740367c4acfdabc7334fd3b1b90ebf2879c",
-      "tokens": 808
+      "sha256": "1cc1dff25b7a2c04cf65563fba4e30b2d6cc9edbe66a7623082f318d4af2b6d7",
+      "tokens": 856
     },
     {
       "path": "tools/optimize.md",
@@ -890,8 +890,8 @@
     },
     {
       "path": "workflows/design-tree/refusals.md",
-      "sha256": "9a93260fb8fbe7910aa6a36bd9235a3c2662e53e51e8e42f68a9ce5e978650dc",
-      "tokens": 899
+      "sha256": "9eba5809493da94d05f7448be6396125cf32a64bbbc2b62d2fedb98920122d35",
+      "tokens": 897
     },
     {
       "path": "workflows/lens-starting-point.md",

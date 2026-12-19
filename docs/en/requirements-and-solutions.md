@@ -70,8 +70,9 @@ The tree panel of the Viewer shows the summary first.
   followed by its message. The long identifier is in the node's detail view.
 - Runs in progress show on the solution they belong to.
 
-The page's tabs follow the same structure: one per solution. A run that names no solution, such as one from an
-earlier version, is still grouped by its file.
+The page's tabs follow the same structure: one per solution. A file that two solutions run is shown on each
+solution's tab with that solution's own versions. A run that names no solution, such as one from an earlier
+version, is still grouped by its file.
 
 The scope control offers "Current requirement" and "Whole workspace". "This conversation only" is a filter on
 what is listed. The whole-workspace view shows one card per requirement, with its solutions and their state;

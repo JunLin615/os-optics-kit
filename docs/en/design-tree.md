@@ -29,7 +29,7 @@ os-optics-kit node mark REF milestone|delivery [-m MSG]
 os-optics-kit node unmark REF milestone|delivery [--workspace DIR]
 os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]
 os-optics-kit node reproduce REF [--keep DIR]
-os-optics-kit node log [REF] [--all] [--graph]
+os-optics-kit node log [REF] [--all] [--graph] [--limit N]
 os-optics-kit node show REF [--project]
 os-optics-kit node diff A B [--metrics-only]
 os-optics-kit node checkout REF --out P.json [--overwrite]
@@ -159,10 +159,13 @@ os-optics-kit node commit cand-b.json --branch cand-b -m "LCOS blaze" --run run-
 ```
 
 `solution start` registers the solution and says where it starts; its first commit continues from that node.
-Outside a host the started solution also becomes the workspace's current one, so a following commit without
-`--branch` writes it. Inside a host the conversation stays on the solution it is bound to: the answer says so
-and names the host's `requirement` tool (action `solution`), which starts a solution and moves the conversation
-to it.
+Outside a host the started solution also becomes the workspace's current one (`"current": true`), so a following
+commit without `--branch` writes it; in the workspace-wide tree of an earlier kit, which has no `current.json`,
+`HEAD` is pointed at it instead. Inside a host the conversation stays on the solution it is bound to: the answer
+has `"current": false`, `bound` (that solution) and `next`, which says so and names the host's `requirement` tool
+(action `solution`), which starts a solution and moves the conversation to it. `next` also appears outside a host
+when the started solution is not where the next commit goes (a requirement that is not the current one), with the
+`node commit ... --branch NAME` that writes it.
 
 A radius edit is one field: `changes` of the second node holds exactly one pointer, such as
 `/optical_models/0/model/surfaces/0/radius_mm`. Repeating a commit with the same Project, metrics, artifacts and
@@ -173,15 +176,18 @@ in `recovered`) before the repeat reports success.
 Inspect and compare:
 
 ```bash
-os-optics-kit node log --all --graph
+os-optics-kit node log --all --graph --limit 50
 os-optics-kit node show cand-a
 os-optics-kit node diff cand-a cand-b
 os-optics-kit node diff s1 cand-a --metrics-only
 ```
 
 `log` lists the nodes reachable from `REF` (default `HEAD`; `--all`: from every branch), children before parents,
-each with `node_id`, `parents`, `project_hash`, `message`, `t`, `refs` and its number of metrics; `--graph` adds
-`edges` (`[child, parent]`), the branch heads and `HEAD`. `show` prints the node, the refs that point at it and a
+each with `node_id`, `label`, `parents`, `project_hash`, `message`, `t`, `refs`, `milestone`, `marks`, `auto`
+(true when only the kit's own commits of finished runs and studies recorded it), `kind` (`run` or `study` for
+such a node, else null) and its number of metrics. `--limit N` lists at most the N newest; `truncated` then says
+how many more there are. Every finished run is a node, so give `--limit` on a tree that is used. `--graph` adds
+`edges` (`[child, parent]`; with `--limit`, those between the nodes listed), the branch heads and `HEAD`. `show` prints the node, the refs that point at it and a
 `verification` block: it re-hashes the object, every artifact and every resource and reports each, so a damaged
 blob is visible without a failure; its `metrics` entry (`ok`, `problems`) checks, without the Engine, that the
 metrics belong to the node: the provenance names the node's Project, the archived run record states that Project
@@ -215,9 +221,16 @@ branch must not exist yet). `commit --expect-head ID` does the same for the bran
 process moved the branch in between, the command refuses with `REF_CHANGED` (`expected`, `actual`) and writes
 nothing; read the new head and decide again. A commit without `--parent` expects the branch where it read it, so
 two processes that commit to one solution never overwrite each other: one of them gets `REF_CHANGED`. Two
-processes that each make the first commit of a new solution under one name both succeed: the second takes the
-next free name (`cand-a-2`, ...) and reports it as `solution`, with the name it asked for as `renamed_from`
-(a commit with `--expect-head` is refused instead).
+processes that each make the first commit of a new solution they name with `--branch` both succeed: the second
+takes the next free name (`cand-a-2`, ...) and reports it as `solution`, with the name it asked for as
+`renamed_from`. That is the only case of a rename. A commit with `--expect-head`, a commit to the solution a host
+bound the process to, a commit without `--branch` (to the default solution) and the kit's own commit of a finished
+run get `REF_CHANGED` instead and are not renamed: their retry continues the solution.
+
+Two members of a commit's result say where its node stands. `forked_from` (`{"node", "solution"}`) appears when
+the first commit of a solution that has no record and no `--parent` continued from the node `HEAD` names.
+`shared_with` appears when the node was first committed on another solution (the same state committed to a second
+one): the label then names that first solution.
 
 ## Solutions
 
@@ -263,7 +276,10 @@ os-optics-kit node unmark 3f9a2c milestone
   A node the kit records by itself for a finished run or study is not one until it is marked. Every node of a tree
   written by an earlier kit is a milestone.
 - `delivery`: what was delivered. `node commit --mark delivery` sets it with the commit.
-- `unmark` withdraws a mark. The earlier line stays in the file; the newest line of a mark wins.
+- `unmark` withdraws a mark. The earlier line stays in the file; the newest line of a mark wins. `gc` keeps every
+  milestone, also one whose solution was moved back past it; `node unmark REF milestone` releases it.
+- What a milestone says (its `message` in `node status`, its note in the tree panel) is the words of the newest
+  mark it carries that has words, by the mark's time, else the node's commit message.
 
 ## Finished runs become nodes
 
@@ -277,24 +293,33 @@ provenance line of such a commit carries `"auto": true` and `"kind": "run"`.
   run started with the Engine's own `os-optics` command outside such a product knows nothing of the tree: record
   it with `node commit P.json --run RUN_DIR`.
 - **Which requirement.** Inside a host: the requirement and solution the process is bound to, and only for a run
-  written inside the conversation's own working folder. Outside a host: the current requirement of the workspace
-  the Project file lies in (the nearest folder from the Project's own upward that holds `.os-optics/current.json`,
-  `.os-optics/VERSION` or `.os-optics/designs/`) and its current solution. The directory the command is started
-  in does not matter. A Project in no workspace, in a workspace with no current requirement, or in a workspace
+  of a Project inside the bound workspace, written inside the conversation's own working folder. A run of a
+  Project outside the bound workspace (one of the kit's library cases, a file of another place) is no node, also
+  when its `--out` lies inside the workspace; it is shown on the Live page as before. Outside a host: the current
+  requirement of the workspace the Project file lies in (the nearest folder from the Project's own upward that
+  holds `.os-optics/current.json`, `.os-optics/VERSION` or `.os-optics/designs/`) and its current solution. The
+  directory the command is started in does not matter. A Project in no workspace, in a workspace with no current requirement, or in a workspace
   that only has the workspace-wide tree of an earlier kit is not recorded by itself.
 - **Which results.** The run ended with exit status 0 to 3 and the execution outcome `COMPLETED` or `PARTIAL`, and
   its run directory holds the run of the Project content it started with. Targets that are not met do not prevent
   a node. A failed, cancelled or stale run is not committed. A run of a Project with configurations (a zoom
-  Project) is not recorded either: no node line, no warning, and one reason on the attempt's end record.
+  Project), and of a Project that names a file the tree cannot archive, is not recorded either: no node line, no
+  warning, and one reason on the attempt's end record, `node_skipped` (`{"reason": "CONFIGURATIONS" |
+  "RESOURCE_UNSUPPORTED", "message"}`). The end record of a run that became a node names it (`node_id`); for a
+  run started before its requirement had a solution it also names the `solution` the node went to, so the Live
+  page shows the run under it.
 - **The node line.** The run names its node in one line on stderr, after the run's own output:
   `{"node": {"node_id", "label", "solution", "requirement", "created"}}`. `live run` and the product's `os-optics`
   print the same line, and stdout stays exactly what the Engine printed. `created` is false when the solution's
   newest node already records this content: the run returns that node and adds nothing.
 - **A commit that fails never fails the run.** The exit status stands. `live run` prints
   `{"warning": {"code": "NODE_NOT_RECORDED", "message", "reason"}}` on stderr: `reason` is the refusal's code and
-  `message` names the command that records the run by hand. The attempt's end record keeps the same warning as
-  `node_warning`. The product's `os-optics` prints only what the Engine prints, so there the missing node line is
-  the sign: `node commit P.json --run RUN_DIR` records the run.
+  `message` ends with the command that records the run by hand, with its real paths: `os-optics-kit node commit
+  <Project> --run <run>` (for a study `--artifact study.result=<summary>`), outside a host `--workspace W
+  --requirement ID --branch S` naming where the run belonged, and `--no-mark`, since an automatic node is no
+  milestone. The attempt's end record keeps the same warning as `node_warning`. The product's `os-optics` prints
+  only what the Engine prints, so there the missing node line is the sign: `node commit P.json --run RUN_DIR
+  --no-mark` records the run.
 
 A study (`sweep`, `sensitivity`, `tolerance`, `zoom`, `optimize`, `study run`) is one node when it finishes, under
 the same two rules for the requirement. The node holds the study's Project with the study's result summary
@@ -310,9 +335,15 @@ The command's JSON document on stdout gains `node`, with the five members of the
 metrics of its own, because no single run stands behind it. Its samples are never nodes; the study's folder is
 their record. A summary larger than 2 MiB is archived without its long lists (`lists_left_out` gives their
 lengths). A planned, cancelled or interrupted study records nothing, and neither does a study of a Project that is
-no file. A study whose base Project was edited meanwhile records nothing and says so with the `NODE_NOT_RECORDED`
-warning, `reason` `BASE_PROJECT_CHANGED`. A commit that fails prints the `NODE_NOT_RECORDED` warning on stderr and leaves the study's
-result and exit status as they are. `optimize --commit-best` commits the run of the best Project on purpose; that
+no file. A `sweep`, `sensitivity` or `tolerance` study (also one `study run` executed) finds its base Project by
+the path its `study.json` names (`base_project.file`, as given when it was planned): as given from the current
+folder, then beside the study,
+then in each of up to 8 folders above the study's, and takes the first that holds the very Project the study
+analysed (by its digest). A study whose base Project was edited meanwhile records nothing and says so with the
+`NODE_NOT_RECORDED` warning, `reason` `BASE_PROJECT_CHANGED`; one whose base Project is found nowhere warns with
+`reason` `BASE_PROJECT_NOT_FOUND` and the `node commit ... --artifact study.result=<summary> --no-mark` that
+records it. A commit that fails prints the `NODE_NOT_RECORDED` warning on stderr and leaves the study's result and
+exit status as they are. `optimize --commit-best` commits the run of the best Project on purpose; that
 node is the study's node, and no second one is made.
 
 When somebody commits on purpose a state that a run already recorded, and that node is still the solution's
@@ -356,7 +387,16 @@ reads it instead of walking the log.
   that has ended, or whose process is gone, is not listed.
 - `metrics.items` holds each target at the solution's newest node that has metrics. `best` names the node with the
   best value, and is given only where the stored metric states which direction is better (`better`: `lower`,
-  `higher`) or carries a pass margin (`margin`). No direction is guessed.
+  `higher`) or carries a pass margin (`margin`). No direction is guessed. The document reads a bounded number of
+  nodes for metrics, the most recently active solutions first; a solution it had no reads left for carries
+  `"metrics_skipped": true`: `node status --solution NAME` gives its metrics.
+- The line of a solution is its branch's node and that node's ancestors. A node first committed on the solution
+  that is no longer on its line (the branch was moved back past it with `node ref` or `node commit --parent`) is
+  still counted in `nodes` and listed among the milestones with `"off_line": true`, but it is never `last` and its
+  metrics are not the solution's; the solution's entry then carries `"off_line": N`, how many there are. A
+  solution whose branch names a node of another solution and that has no node of its own on its line (after
+  `node ref`, or a first commit of a state another solution already recorded) has that node as `last` and carries
+  `"shared_with": <that solution>`.
 - `unassigned` counts nodes that belong to no solution, such as nodes left by a refused commit.
 
 ## Verify and reproduce
@@ -376,15 +416,31 @@ node or an existing solution). `REF` checks one node, `--solution NAME` one solu
 re-reading each Project with the Engine; `--all-nodes` lists every node checked, not only those with a problem.
 
 ```json
-{"status": "COMPLETED", "ok": true, "scope": "tree", "checked": 12, "failed": 0, "nodes": [],
- "refs": {"ok": true, "problems": []}, "solutions": {"ok": true, "problems": []},
+{"status": "COMPLETED", "ok": true, "scope": "tree", "checked": 12, "failed": 0, "failures": {}, "nodes": [],
+ "nodes_truncated": false, "refs": {"ok": true, "problems": []}, "solutions": {"ok": true, "problems": []},
  "marks": {"ok": true, "problems": []}, "requirement": "d-66dcbdce1ad4", "workspace": "..."}
 ```
 
-`verify` reports what it finds instead of refusing: with a problem, `ok` is false and the exit code is 1.
-`nodes` lists the nodes that failed; the problems of `refs`, `solutions` and `marks` carry a `code`:
-`TREE_OBJECT_MISSING`, `HEAD_DANGLING` (`HEAD` names a solution that has no node; the next commit settles it),
-`SOLUTION_RECORD_INVALID`, `SOLUTION_FROM_MISSING`, `MARK_NODE_MISSING`, `MARK_SOLUTION_MISSING`.
+`verify` reports what it finds instead of refusing: with a problem, `ok` is false and the exit code is 1. Its
+size is bounded: `nodes` lists only the nodes that failed, at most 50 (`nodes_truncated` true when there are
+more; `--all-nodes` lists every node checked). `checked` and `failed` stay exact, and `failures` counts the
+failing nodes by the first check each fails (`{"TREE_OBJECT_MISSING": 1200}`), so a problem every node has reads as
+one line. The problems of `refs`, `solutions` and `marks` carry a `code`:
+
+| Code | Where | It means |
+| --- | --- | --- |
+| `TREE_OBJECT_MISSING` | `refs` | a branch or `HEAD` names a node that is not stored |
+| `HEAD_DANGLING` | `refs` | `HEAD` names a solution that has no node; the next commit settles it |
+| `HEAD_MISSING` | `refs` | the tree has branches and no `HEAD`; the next commit writes it |
+| `SOLUTION_BRANCH_MISSING` | `refs` | a solution has stored nodes and no branch file; the `message` names the `node ref NAME NODE` that restores it at its newest node (until then a commit to it is refused with the same code) |
+| `SOLUTION_RECORD_INVALID` | `solutions` | a solution record cannot be read; the solution still reads from its commits |
+| `SOLUTION_FROM_MISSING` | `solutions` | the node a solution record starts from is not stored |
+| `MARK_NODE_MISSING`, `MARK_SOLUTION_MISSING` | `marks` | a mark names a node or a solution the tree does not have |
+
+`refs` and `solutions` may also carry `notes`: facts that are no damage and leave `ok` alone. `HEAD_UNBORN`: `HEAD`
+names the `main` an earlier kit wrote when it made the tree and nobody committed to. `SOLUTION_FROM_MISMATCH`: a
+solution's record starts from another node than its first node's parent (its first commit named another
+`--parent`); `node status` and the Viewer follow the node.
 
 `node reproduce REF [--keep DIR]` answers a different question: does the design still give the recorded numbers?
 
@@ -536,8 +592,10 @@ what is eligible and removes nothing. Collection is safe next to writers: a writ
 lock, so its new files are recent and kept by the grace period; reusing an existing file refreshes its time; and a
 commit re-checks, under the lock, that its node, object and artifacts are present, republishing any that a
 collection removed. Even `--grace 0` never leaves a ref to a missing file. `gc` never touches `solutions/`,
-`marks.jsonl` or `provenance.jsonl`, and it keeps the node a solution record starts from and every node that
-carries a mark.
+`marks.jsonl` or `provenance.jsonl`, and whatever the refs say it keeps (with their ancestors) the node a solution
+record starts from and every milestone: a node that carries a mark, and a node somebody committed on purpose
+whose milestone was not withdrawn. So a milestone a solution was moved back past stays; `node unmark REF
+milestone` releases it. Its result counts them under `pinned`.
 
 ## Refusal codes
 
@@ -549,14 +607,15 @@ carries a mark.
 | `SOLUTION_NOT_FOUND` | `solution status`, `solution title`, `status --solution` or `verify --solution` names no solution (`solutions` lists them) |
 | `SOLUTION_REQUIRED` | `commit` without `--branch` in a tree with several solutions and no current one |
 | `SOLUTION_NAME_TAKEN` | a new solution's name and all its suffixed names are taken |
-| `VARIANT_BASELINE_PROTECTED` | inside a host, a commit or ref update would move another solution than the one the process is bound to: commit without `--branch`, or change solution with the host's `requirement` tool (action `solution`) |
+| `VARIANT_BASELINE_PROTECTED` | inside a host, a commit or ref update would move another solution than the one the process is bound to ("you are bound to solution X of requirement Y; B is another solution: commit without --branch, or change solution with the host's `requirement` tool (action solution)"); or a process bound to a requirement without a solution of its own (an earlier host) would continue the solution the host bound another conversation to: the message names the `node commit FILE --branch NAME` to give on every commit, or the host's `requirement` tool |
+| `SOLUTION_BRANCH_MISSING` | a commit to a solution whose stored nodes have lost their branch file: restore it with the `node ref NAME NODE` the message names |
 | `TREE_VERSION_UNSUPPORTED` | `VERSION` names another schema version (`found`, `supported`) |
 | `TREE_OBJECT_CORRUPT` | a stored object, node, artifact, ref, event or `VERSION` does not validate (`kind`, `path`, `expected`, `actual`) |
 | `TREE_OBJECT_MISSING` | a file a node references is gone (`kind`, `path`) |
 | `TREE_LOCK_BUSY` | another writer held the lock for 30 s |
 | `TREE_LOCK_UNAVAILABLE` | the file system offers no byte locks |
 | `REF_CHANGED` | a compare-and-swap found another head (`branch`, `expected`, `actual`) |
-| `REF_NOT_FOUND`, `REF_AMBIGUOUS` | a reference names nothing, or several nodes (`candidates`) |
+| `REF_NOT_FOUND`, `REF_AMBIGUOUS` | a reference names nothing ("'X' is no solution, node id or unique node-id prefix (6 or more hex characters); a label such as s1·3 is not a reference: give the node_id from 'node status', or SOLUTION~N"), or several nodes (`candidates`) |
 | `NODE_NOT_FOUND` | a node ID (a reference or a parent) is not in the tree, e.g. removed by `gc` meanwhile |
 | `HEAD_DETACHED` | `commit` without `--branch` while `HEAD` is a node ID: give `--branch` |
 | `BRANCH_NAME_INVALID` | the solution name breaks the rule above |

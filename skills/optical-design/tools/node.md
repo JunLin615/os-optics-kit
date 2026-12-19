@@ -25,12 +25,12 @@ kind: tool
 ## Inputs
 
 - `commit P.json [--branch S] [--parent REF|none]... [-m MSG] [--run RUN | --metrics M.json]
-  [--artifact ROLE=FILE]... [--expect-head ID] [--no-mark] [--mark delivery]`. S is the solution (`--solution`
-  is the same option); default: the current one; a new tree's first is `s1`. Parent: the solution's newest
+  [--artifact ROLE=FILE]... [--expect-head ID] [--no-mark] [--mark delivery]`. S is the solution (alias
+  `--solution`); default: the current one; a new tree's first is `s1`. Parent: the solution's newest
   node. The run must be current for P. M.json: `{"project_hash", "metrics": [{id, value, unit, bounds}]}`. A
   FILE modulator pattern is read beside P and archived.
 - REF: a solution (its newest node), a node id or 6+ hex of it, `HEAD`; `~N`: N parents back. Not a label.
-- `log [REF] [--all] [--graph]`, `show REF [--project]`, `diff A B [--metrics-only]`,
+- `log [REF] [--all] [--graph] [--limit N]`, `show REF [--project]`, `diff A B [--metrics-only]`,
   `checkout REF --out P.json [--overwrite]`, `ref BRANCH NODE [--expect OLD|none]`, `gc [--dry-run] [--grace 1h]`,
   `layout docked|floating|minimized [--reason TEXT]`, `schema tree|node|event|artifact`.
 - All take `--workspace DIR` and `--requirement ID|none`. The tree used: the requirement the host bound the

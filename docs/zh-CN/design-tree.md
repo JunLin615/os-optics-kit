@@ -26,7 +26,7 @@ os-optics-kit node mark REF milestone|delivery [-m MSG]
 os-optics-kit node unmark REF milestone|delivery [--workspace DIR]
 os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]
 os-optics-kit node reproduce REF [--keep DIR]
-os-optics-kit node log [REF] [--all] [--graph]
+os-optics-kit node log [REF] [--all] [--graph] [--limit N]
 os-optics-kit node show REF [--project]
 os-optics-kit node diff A B [--metrics-only]
 os-optics-kit node checkout REF --out P.json [--overwrite]
@@ -146,8 +146,11 @@ os-optics-kit node commit cand-b.json --branch cand-b -m "LCOS blaze" --run run-
 ```
 
 `solution start` 登记方案并说明它从哪里开始；它的第一次提交接在那个节点之后。在宿主之外，新开始的方案同时成为
-工作区的当前方案，所以随后不带 `--branch` 的提交会写到它上面。在宿主之内，对话仍留在它所绑定的方案上：输出会
-说明这一点，并指出宿主的 `requirement` 工具（操作 `solution`），用它开始一个方案并让对话转到这个方案上。
+工作区的当前方案（`"current": true`），所以随后不带 `--branch` 的提交会写到它上面；早先套件那棵整个工作区共用的
+树没有 `current.json`，这时改为让 `HEAD` 指向它。在宿主之内，对话仍留在它所绑定的方案上：输出为
+`"current": false`，另有 `bound`（所绑定的方案）和 `next`，`next` 说明这一点，并指出宿主的 `requirement` 工具
+（操作 `solution`），用它开始一个方案并让对话转到这个方案上。在宿主之外，如果新方案不是下一次提交的去处（所在需求
+不是当前需求），也会给出 `next`，其中写明写入它的 `node commit ... --branch NAME`。
 
 改一个半径就是改一个字段：第二个节点的 `changes` 恰好只有一个指针，例如
 `/optical_models/0/model/surfaces/0/radius_mm`。用相同的 Project、指标、附件和说明重复一次提交，会返回同一个
@@ -157,17 +160,19 @@ os-optics-kit node commit cand-b.json --branch cand-b -m "LCOS blaze" --run run-
 查看和比较：
 
 ```bash
-os-optics-kit node log --all --graph
+os-optics-kit node log --all --graph --limit 50
 os-optics-kit node show cand-a
 os-optics-kit node diff cand-a cand-b
 os-optics-kit node diff s1 cand-a --metrics-only
 ```
 
 `log` 列出从 `REF`（默认 `HEAD`；`--all` 时从每个分支）可达的节点，子节点在父节点之前，每个节点给出 `node_id`、
-`parents`、`project_hash`、`message`、`t`、`refs` 及其指标数量；`--graph` 另给出 `edges`（`[child, parent]`）、
-各分支头和 `HEAD`。`show` 打印节点、指向它的引用和一个 `verification` 块：它重新计算对象、每个附件和每个资源文件
-的哈希并逐项报告，因此损坏的数据块不会导致失败，而是直接可见；其中 `metrics` 项（`ok`、`problems`）不借助引擎检查
-指标确属该节点：来源块指向节点的 Project，归档的运行记录写明该 Project 以及来源块中的引擎输入和结果哈希，归档的
+`label`、`parents`、`project_hash`、`message`、`t`、`refs`、`milestone`、`marks`、`auto`（只由套件为完成的运行和
+研究自动提交时为 true）、`kind`（这类节点为 `run` 或 `study`，否则为 null）及其指标数量。`--limit N` 最多列出最新的
+N 个，`truncated` 给出还剩多少个。每次完成的运行都是一个节点，所以在用过一段时间的树上请给出 `--limit`。
+`--graph` 另给出 `edges`（`[child, parent]`；带 `--limit` 时只含列出的节点之间的边）、各分支头和 `HEAD`。
+`show` 打印节点、指向它的引用和一个 `verification` 块：它重新计算对象、每个附件和每个资源文件的哈希并逐项报告，
+因此损坏的数据块不会导致失败，而是直接可见；其中 `metrics` 项（`ok`、`problems`）不借助引擎检查指标确属该节点：来源块指向节点的 Project，归档的运行记录写明该 Project 以及来源块中的引擎输入和结果哈希，归档的
 清单按 SHA-256 列出归档的记录和结果（指标文件则须写明节点的 Project）。`diff A B` 给出 Project 的改动及其取值
 （`project.changes`：`pointer`、`path`、`before`、`after`）、并排的指标，以及增加和移除的附件。
 
@@ -193,8 +198,14 @@ os-optics project run picked/project.json --out-dir run-picked
 存在）。`commit --expect-head ID` 对提交所移动的分支做同样的检查。如果其间有另一个进程移动了该分支，命令以
 `REF_CHANGED`（`expected`、`actual`）拒绝，且不写入任何内容；读取新的头节点后再做决定。不带 `--parent` 的提交
 期望分支仍在它读取时的位置，因此两个进程向同一个方案提交时不会相互覆盖：其中一个得到 `REF_CHANGED`。两个进程
-用同一个名字各自为一个新方案做第一次提交时，两边都会成功：后到的那个改用下一个空闲的名字（`cand-a-2` ……），在
-结果的 `solution` 中给出，原先要的名字写在 `renamed_from` 中（带 `--expect-head` 的提交则会被拒绝）。
+用 `--branch` 给出同一个名字，各自为一个新方案做第一次提交时，两边都会成功：后到的那个改用下一个空闲的名字
+（`cand-a-2` ……），在结果的 `solution` 中给出，原先要的名字写在 `renamed_from` 中。只有这种情况会改名。带
+`--expect-head` 的提交、向宿主所绑定方案的提交、不带 `--branch` 的提交（写默认方案）以及套件为完成的运行自动做的
+提交，都得到 `REF_CHANGED`，不会改名：重试时接着写这个方案。
+
+提交结果里有两个成员说明节点所处的位置。`forked_from`（`{"node", "solution"}`）：一个既没有记录也没给 `--parent`
+的方案，第一次提交接在了 `HEAD` 所指的节点之后。`shared_with`：节点最早是在另一个方案上提交的（同一个状态又提交
+到第二个方案），这时标签用的是那个最早的方案。
 
 ## 方案
 
@@ -236,7 +247,10 @@ os-optics-kit node unmark 3f9a2c milestone
 - `milestone`（里程碑）：值得人看。用 `node commit` 提交的节点就是里程碑，除非给出 `--no-mark`。套件为完成的运行
   或研究自动记录的节点，在被标记之前不是里程碑。早先套件写下的树里，每个节点都是里程碑。
 - `delivery`（交付）：交出去的那个节点。`node commit --mark delivery` 在提交的同时加上它。
-- `unmark` 撤回标记。原来的那一行仍留在文件里；同一个标记以最新的一行为准。
+- `unmark` 撤回标记。原来的那一行仍留在文件里；同一个标记以最新的一行为准。`gc` 保留每个里程碑，方案被退回到
+  它之前时也一样；`node unmark REF milestone` 解除这种保留。
+- 里程碑的说明（`node status` 里的 `message`，树面板里的注记）取它所带的、写了说明的标记中时间最新的那一条，
+  没有就用节点的提交说明。
 
 ## 完成的运行自动成为节点
 
@@ -247,22 +261,30 @@ os-optics-kit node unmark 3f9a2c milestone
   应用就是这样；`OS_OPTICS_KIT_LIVE_AUTO`），以及这类产品里的 `edit --run`（它不打印节点行：它的节点是
   `node status` 里该方案的 `last`）。在这类产品之外直接用引擎自己的 `os-optics` 命令启动的运行并不知道设计树：用
   `node commit P.json --run RUN_DIR` 把它记下来。
-- **哪个需求。** 在宿主内：进程所绑定的需求和方案，并且只记录写在对话自己工作文件夹里的运行。在宿主之外：Project
+- **哪个需求。** 在宿主内：进程所绑定的需求和方案，并且只记录 Project 位于所绑定工作区之内、写在对话自己工作
+  文件夹里的运行。Project 在所绑定工作区之外的运行（套件自带的案例，别处的文件）不成为节点，即使它的 `--out` 在
+  工作区之内也一样；它照旧显示在实时页面上。在宿主之外：Project
   文件所在工作区（从 Project 所在文件夹往上，最近的一个含有 `.os-optics/current.json`、`.os-optics/VERSION` 或
   `.os-optics/designs/` 的文件夹）的当前需求及其当前方案，与在哪个目录下启动命令无关。不在任何工作区里的
   Project、所在工作区没有当前需求的 Project，以及所在工作区只有早先套件那棵整个工作区共用的树的 Project，都不会
   自动记录。
 - **哪些结果。** 运行以 0 到 3 退出，执行结果为 `COMPLETED` 或 `PARTIAL`，并且运行目录里是它开始时那份 Project
   内容的运行。目标没有达到并不妨碍成为节点。失败、取消和已过期的运行不会被提交。带配置的 Project（变焦研究写出的
-  Project）的运行也不记录：没有节点行，也没有警告，只在尝试的结束记录里留下一条原因。
+  Project）的运行，以及引用了树无法归档的文件的 Project 的运行，也不记录：没有节点行，也没有警告，只在尝试的
+  结束记录里留下一条原因 `node_skipped`（`{"reason": "CONFIGURATIONS" | "RESOURCE_UNSUPPORTED", "message"}`）。
+  成为节点的运行，其结束记录写明节点（`node_id`）；在需求还没有方案时就开始的运行，结束记录还写明节点去了哪个
+  方案（`solution`），实时页面据此把这次运行显示在该方案下。
 - **节点行。** 运行在自己的输出之后，用 stderr 上的一行说明它的节点：
   `{"node": {"node_id", "label", "solution", "requirement", "created"}}`。`live run` 和产品的 `os-optics` 打印的是
   同一行，stdout 保持引擎打印的原样。如果该方案最新的节点已经记录了同样的内容，`created` 为 false：运行返回那个
   节点，不增加任何东西。
 - **提交失败不会让运行失败。** 退出码不变。`live run` 在 stderr 上打印
-  `{"warning": {"code": "NODE_NOT_RECORDED", "message", "reason"}}`：`reason` 是拒绝代码，`message` 给出手动记录
-  这次运行的命令。尝试的结束记录把同一条警告保存为 `node_warning`。产品的 `os-optics` 只打印引擎打印的内容，所以
-  在那里，缺少节点行就是信号：用 `node commit P.json --run RUN_DIR` 记下这次运行。
+  `{"warning": {"code": "NODE_NOT_RECORDED", "message", "reason"}}`：`reason` 是拒绝代码，`message` 的结尾是手动
+  记录这次运行的命令，带有真实路径：`os-optics-kit node commit <Project> --run <run>`（研究则为
+  `--artifact study.result=<summary>`），在宿主之外还有写明运行所属位置的 `--workspace W --requirement ID --branch
+  S`，以及 `--no-mark`，因为自动记录的节点不是里程碑。尝试的结束记录把同一条警告保存为 `node_warning`。产品的
+  `os-optics` 只打印引擎打印的内容，所以在那里，缺少节点行就是信号：用 `node commit P.json --run RUN_DIR
+  --no-mark` 记下这次运行。
 
 一项研究（`sweep`、`sensitivity`、`tolerance`、`zoom`、`optimize`、`study run`）完成时记为一个节点，所属需求按
 同样的两条规则确定。节点保存研究的 Project，加上以角色 `study.result` 归档的研究结果摘要，来源记录为
@@ -276,10 +298,14 @@ os-optics-kit node unmark 3f9a2c milestone
 
 命令在 stdout 上的 JSON 文档多出 `node`，含节点行的五个成员。研究的节点本身没有指标，因为它背后没有单独的一次
 运行。样本从不成为节点，它们的记录就是研究的文件夹。超过 2 MiB 的摘要归档时去掉其中的长列表（`lists_left_out`
-给出它们的长度）。只做了规划、被取消或被中断的研究不记录任何东西，Project 不是文件的研究也不记录。基础 Project
-在研究期间被改过的研究不记录，并用 `NODE_NOT_RECORDED` 警告说明（`reason` 为 `BASE_PROJECT_CHANGED`）。提交失败
-时在 stderr 上打印 `NODE_NOT_RECORDED` 警告，研究的结果和退出码保持不变。`optimize --commit-best` 特意提交最佳
-Project 的运行；这个节点就是研究的节点，不会再多一个。
+给出它们的长度）。只做了规划、被取消或被中断的研究不记录任何东西，Project 不是文件的研究也不记录。`sweep`、
+`sensitivity` 或 `tolerance` 研究（包括由 `study run` 执行的）按其 `study.json` 写明的路径（`base_project.file`，
+规划时给出的原样）寻找基础 Project：先从当前文件夹按原样找，再到研究旁边找，再到研究文件夹之上最多 8 层的每个
+文件夹里找，取第一个确实保存着研究所分析的那份 Project 的文件（按摘要判断）。基础 Project 在研究期间被改过的研究
+不记录，并用 `NODE_NOT_RECORDED` 警告说明（`reason` 为 `BASE_PROJECT_CHANGED`）；哪里都找不到基础 Project 的研究
+以 `reason` 为 `BASE_PROJECT_NOT_FOUND` 警告，并给出记录它的 `node commit ... --artifact study.result=<summary>
+--no-mark`。提交失败时在 stderr 上打印 `NODE_NOT_RECORDED` 警告，研究的结果和退出码保持不变。
+`optimize --commit-best` 特意提交最佳 Project 的运行；这个节点就是研究的节点，不会再多一个。
 
 如果有人特意提交一个运行已经记录过的状态，并且那个节点仍是该方案最新的节点，这次提交会接管那个节点，而不是把
 同一个状态记两遍：它返回那个节点并带 `"adopted": true`，提交说明保留在该节点的里程碑标记上。如果它之后已经有了
@@ -317,7 +343,14 @@ Project 的运行；这个节点就是研究的节点，不会再多一个。
 - `running` 列出该方案还没跑完的运行，从新到旧，最多 20 个：`{"case", "attempt", "started_at"}`，已知时另有
   `conversation` 和 `activity`（分析命令的名称）。已经结束或进程已不在的运行不会列出。
 - `metrics.items` 给出每个目标在该方案最新的、带指标的节点上的取值。`best` 指出取值最好的节点，只有在存储的指标
-  写明了哪个方向更好（`better`：`lower`、`higher`）或带有通过裕量（`margin`）时才给出。不会猜测方向。
+  写明了哪个方向更好（`better`：`lower`、`higher`）或带有通过裕量（`margin`）时才给出。不会猜测方向。这份文档
+  为读取指标而读的节点数有上限，最近活动的方案优先；轮到时已没有读取额度的方案带 `"metrics_skipped": true`：
+  `node status --solution NAME` 给出它的指标。
+- 方案的线是它分支所指的节点及其祖先。最早在该方案上提交、但已不在这条线上的节点（分支被 `node ref` 或
+  `node commit --parent` 退回到它之前），仍计入 `nodes`，并以 `"off_line": true` 列在里程碑中，但它从不是 `last`，
+  它的指标也不算该方案的；这时方案条目带 `"off_line": N`，即这类节点的个数。分支指向另一个方案的节点、而自己的
+  线上没有自己节点的方案（`node ref` 之后，或者第一次提交的状态另一个方案已经记录过），以那个节点为 `last`，并带
+  `"shared_with": <那个方案>`。
 - `unassigned` 是不属于任何方案的节点数，例如被拒绝的提交留下的节点。
 
 ## 核对与复现
@@ -336,15 +369,29 @@ os-optics-kit node verify --solution asphere
 引擎重新读取每个 Project；`--all-nodes` 列出核对过的每个节点，而不只是有问题的。
 
 ```json
-{"status": "COMPLETED", "ok": true, "scope": "tree", "checked": 12, "failed": 0, "nodes": [],
- "refs": {"ok": true, "problems": []}, "solutions": {"ok": true, "problems": []},
+{"status": "COMPLETED", "ok": true, "scope": "tree", "checked": 12, "failed": 0, "failures": {}, "nodes": [],
+ "nodes_truncated": false, "refs": {"ok": true, "problems": []}, "solutions": {"ok": true, "problems": []},
  "marks": {"ok": true, "problems": []}, "requirement": "d-66dcbdce1ad4", "workspace": "..."}
 ```
 
-`verify` 只报告发现的问题，不会拒绝执行：有问题时 `ok` 为 false，退出码为 1。`nodes` 列出没有通过的节点；
-`refs`、`solutions` 和 `marks` 里的问题各带一个 `code`：`TREE_OBJECT_MISSING`、`HEAD_DANGLING`（`HEAD` 指向一个
-还没有节点的方案，下一次提交会把它理顺）、`SOLUTION_RECORD_INVALID`、`SOLUTION_FROM_MISSING`、
-`MARK_NODE_MISSING`、`MARK_SOLUTION_MISSING`。
+`verify` 只报告发现的问题，不会拒绝执行：有问题时 `ok` 为 false，退出码为 1。它的输出大小有上限：`nodes` 只列出
+没有通过的节点，最多 50 个（更多时 `nodes_truncated` 为 true；`--all-nodes` 列出核对过的每个节点）。`checked` 和
+`failed` 始终是准确的，`failures` 按每个失败节点最先没通过的那项检查计数（`{"TREE_OBJECT_MISSING": 1200}`），所以
+每个节点都有的问题只占一行。`refs`、`solutions` 和 `marks` 里的问题各带一个 `code`：
+
+| 代码 | 位置 | 含义 |
+| --- | --- | --- |
+| `TREE_OBJECT_MISSING` | `refs` | 分支或 `HEAD` 指向一个没有存储的节点 |
+| `HEAD_DANGLING` | `refs` | `HEAD` 指向一个还没有节点的方案，下一次提交会把它理顺 |
+| `HEAD_MISSING` | `refs` | 树有分支却没有 `HEAD`，下一次提交会写入它 |
+| `SOLUTION_BRANCH_MISSING` | `refs` | 方案有存储的节点，分支文件却没了；`message` 写明把它恢复到最新节点的 `node ref NAME NODE`（恢复之前，向它的提交以同一个代码被拒绝） |
+| `SOLUTION_RECORD_INVALID` | `solutions` | 方案记录无法读取；方案仍可从它的提交中读出 |
+| `SOLUTION_FROM_MISSING` | `solutions` | 方案记录所指的起始节点没有存储 |
+| `MARK_NODE_MISSING`、`MARK_SOLUTION_MISSING` | `marks` | 标记指向树里没有的节点或方案 |
+
+`refs` 和 `solutions` 还可能带 `notes`：值得知道但不算损坏的事实，不影响 `ok`。`HEAD_UNBORN`：`HEAD` 指向早先套件
+建树时写下、却从没有人提交过的 `main`。`SOLUTION_FROM_MISMATCH`：方案记录写的起始节点与它第一个节点的父节点不同
+（第一次提交给了另一个 `--parent`）；`node status` 和查看器以节点为准。
 
 `node reproduce REF [--keep DIR]` 回答的是另一个问题：这份设计现在算出来还是记录里的数吗？
 
@@ -475,7 +522,9 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 （`--grace`，默认 `1h`；也可写 `90s`、`30m`、`2d` 或秒数）。`--dry-run` 列出可删除的内容而不删除。回收与写入方
 并存时是安全的：写入方在取锁之前发布，因此其新文件较新、受宽限期保护；复用已存在的文件会刷新其时间；提交在锁下
 再次检查其节点、对象和附件都在，并重新发布被回收删掉的部分。即使 `--grace 0` 也绝不会让引用指向缺失的文件。`gc` 从不触碰 `solutions/`、`marks.jsonl` 和
-`provenance.jsonl`，并保留方案记录所指的起始节点和每个带标记的节点。
+`provenance.jsonl`；不论引用怎样，它都保留（连同其祖先）方案记录所指的起始节点和每个里程碑：带标记的节点，以及
+有人特意提交、里程碑又没有撤回的节点。所以方案被退回到它之前的里程碑仍会保留；`node unmark REF milestone` 解除
+这种保留。结果在 `pinned` 下给出它们的个数。
 
 ## 拒绝代码
 
@@ -487,14 +536,15 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 | `SOLUTION_NOT_FOUND` | `solution status`、`solution title`、`status --solution` 或 `verify --solution` 指向的方案不存在（`solutions` 列出已有的方案） |
 | `SOLUTION_REQUIRED` | 树里有多个方案且没有当前方案时，执行不带 `--branch` 的 `commit` |
 | `SOLUTION_NAME_TAKEN` | 新方案的名字及其全部带后缀的名字都已被占用 |
-| `VARIANT_BASELINE_PROTECTED` | 在宿主内，提交或引用更新要移动的不是进程所绑定的那个方案：提交时不带 `--branch`，或用宿主的 `requirement` 工具（操作 `solution`）换方案 |
+| `VARIANT_BASELINE_PROTECTED` | 在宿主内，提交或引用更新要移动的不是进程所绑定的那个方案（"you are bound to solution X of requirement Y; B is another solution: commit without --branch, or change solution with the host's `requirement` tool (action solution)"）；或者，绑定到需求而没有自己方案的进程（早先的宿主）要接着写宿主绑定给另一个对话的方案：消息写明每次提交都要给的 `node commit FILE --branch NAME`，或宿主的 `requirement` 工具 |
+| `SOLUTION_BRANCH_MISSING` | 向一个存储了节点、分支文件却已丢失的方案提交：用消息写明的 `node ref NAME NODE` 恢复它 |
 | `TREE_VERSION_UNSUPPORTED` | `VERSION` 给出的是另一个模式版本（`found`、`supported`） |
 | `TREE_OBJECT_CORRUPT` | 存储的对象、节点、附件、引用、事件或 `VERSION` 校验失败（`kind`、`path`、`expected`、`actual`） |
 | `TREE_OBJECT_MISSING` | 节点引用的文件已不存在（`kind`、`path`） |
 | `TREE_LOCK_BUSY` | 另一个写入方持锁达 30 秒 |
 | `TREE_LOCK_UNAVAILABLE` | 文件系统不提供字节锁 |
 | `REF_CHANGED` | 比较并交换发现了另一个头节点（`branch`、`expected`、`actual`） |
-| `REF_NOT_FOUND`、`REF_AMBIGUOUS` | 引用不指向任何节点，或指向多个节点（`candidates`） |
+| `REF_NOT_FOUND`、`REF_AMBIGUOUS` | 引用不指向任何节点（"'X' is no solution, node id or unique node-id prefix (6 or more hex characters); a label such as s1·3 is not a reference: give the node_id from 'node status', or SOLUTION~N"），或指向多个节点（`candidates`） |
 | `NODE_NOT_FOUND` | 某个节点 ID（引用或父节点）不在树中，例如其间已被 `gc` 删除 |
 | `HEAD_DETACHED` | `HEAD` 是节点 ID 时执行不带 `--branch` 的 `commit`：请给出 `--branch` |
 | `BRANCH_NAME_INVALID` | 方案名违反上述规则 |

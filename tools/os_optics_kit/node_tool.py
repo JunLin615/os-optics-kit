@@ -13,7 +13,7 @@ and mark solutions, compare, verify and check out nodes.
   os-optics-kit node unmark REF milestone|delivery
   os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]
   os-optics-kit node reproduce REF [--keep DIR]
-  os-optics-kit node log [REF] [--all] [--graph]
+  os-optics-kit node log [REF] [--all] [--graph] [--limit N]
   os-optics-kit node show REF [--project]
   os-optics-kit node diff A B [--metrics-only]
   os-optics-kit node checkout REF --out P.json [--overwrite]
