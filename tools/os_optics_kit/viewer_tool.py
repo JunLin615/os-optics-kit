@@ -166,8 +166,13 @@ def _wait_until_stopped(stop_event: threading.Event) -> None:
 
 
 def _tree_workspace(value: str, spec: Any) -> Path:
-    """The workspace of ``--tree``: DIR, else the nearest folder holding ``.os-optics/VERSION`` from PATH's folder,
-    else from the current directory (validated now: ``TREE_NOT_FOUND``, ``TREE_VERSION_UNSUPPORTED``)."""
+    """The workspace of ``--tree``: DIR, else the nearest folder holding a workspace's records from PATH's folder
+    (``design_scope.is_workspace``: ``.os-optics/current.json``, the workspace-wide tree ``.os-optics/VERSION`` or
+    requirements ``.os-optics/designs/``; a workspace whose first ``node commit`` started a requirement has only
+    those), else from the current directory. Validated now, creating nothing: the workspace-wide tree when there is
+    one (``TREE_VERSION_UNSUPPORTED``), and a folder that holds neither that tree nor a requirement is refused with
+    ``TREE_NOT_FOUND`` (its first ``node commit`` starts one)."""
+    from . import design_scope
     from .tree import store as tree_store
 
     if value:
@@ -175,10 +180,11 @@ def _tree_workspace(value: str, spec: Any) -> Path:
     else:
         start = Path(spec.project_path or spec.input_path).resolve()
         start = start if start.is_dir() else start.parent
-        workspace = next((folder for folder in (start, *start.parents)
-                          if (folder / tree_store.STORE_DIR / "VERSION").is_file()), None) or \
-            tree_store.find_workspace(None).resolve()
-    tree_store.open_store(workspace)  # refuses a folder without a readable v1 store; creates nothing
+        workspace = next((folder for folder in (start, *start.parents) if design_scope.is_workspace(folder)),
+                         None) or tree_store.find_workspace(None).resolve()
+    if design_scope.current() is not None or (workspace / tree_store.STORE_DIR / "VERSION").is_file() or \
+            not design_scope.list_designs(workspace):
+        tree_store.open_store(workspace)  # refuses a folder without a readable v1 store; creates nothing
     return workspace
 
 

@@ -229,8 +229,14 @@ class FixtureTests(SolutionCase):
                           for label in ids})
         self.assertEqual(by_name["main"]["last"]["label"], f"main{DOT}8")
         spot = next(i for i in by_name["cand-a"]["metrics"]["items"] if i["id"] == "spot_radius")
-        self.assertIn(spot["better"], ("lower", "margin"))
-        self.assertIn(spot["best"]["node_id"], [ids[f"a0{n}"] for n in range(1, 7)])
+        values = {}
+        for n in range(1, 7):
+            items = {i["id"]: i for i in (tf.read_node(self.ws, ids[f"a0{n}"])["identity"].get("metrics") or {})
+                     .get("items") or ()}
+            if items.get("spot_radius", {}).get("value_kind") in (None, "EXACT") and "spot_radius" in items:
+                values[ids[f"a0{n}"]] = items["spot_radius"]["value"]
+        self.assertEqual((spot["better"], spot["best"]["node_id"]), ("lower", min(values, key=values.__getitem__)),
+                         "an upper bound only: the smallest exact spot of cand-a is the best")
         verified = tree.verify(workspace=self.ws, engine=False)
         self.assertEqual((verified["ok"], verified["checked"]), (True, 20), verified)
         self.assertEqual(files_of(self.ws), before, "no file of an existing tree is rewritten or added by a read")
@@ -390,7 +396,10 @@ class SolutionStartTests(SolutionCase):
         self.assertEqual({key: out[key] for key in ("solution", "requested", "renamed", "from", "title",
                                                     "requirement", "current")},
                          {"solution": "b", "requested": "b", "renamed": False, "from": {"node": ids["c2"]},
-                          "title": "Custom asphere", "requirement": None, "current": False})
+                          "title": "Custom asphere", "requirement": None, "current": True})
+        self.assertEqual(tf.read_head(self.ws), "ref: refs/heads/b\n",
+                         "the workspace-wide tree has no current.json: its HEAD names the started solution, so the "
+                         "next commit writes it")
         stored = json.loads((self.root / "solutions" / "b.json").read_bytes())
         self.assertEqual(stored, {"schema": "os-optics-kit.tree.solution", "v": 1, "name": "b",
                                   "title": "Custom asphere", "from": {"node": ids["c2"]},
@@ -492,9 +501,16 @@ class StatusTests(SolutionCase):
         full = {s["name"]: s["metrics"] for s in sol.overview(store)["solutions"]}
         self.assertEqual({name: m["scanned"] for name, m in full.items()}, {"a": 4, "b": 4, "c": 4})
         with mock.patch.object(sol, "METRIC_READS", 6), mock.patch.object(sol, "METRIC_NODES", 4):
-            bounded = {s["name"]: s["metrics"] for s in sol.overview(store)["solutions"]}
-        self.assertEqual((bounded["a"]["scanned"], bounded["b"], bounded["c"]), (4, None, None),
-                         "'b' gets the two reads left (its metrics are older than that), 'c' none")
+            entries = {s["name"]: s for s in sol.overview(store)["solutions"]}
+            alone = sol.overview(store, only="a")["solutions"]
+        bounded = {name: entry["metrics"] for name, entry in entries.items()}
+        self.assertEqual((bounded["c"]["scanned"], bounded["b"], bounded["a"]), (4, None, None),
+                         "the most recently active solution first: 'b' gets the two reads left (its metrics are "
+                         "older than that), 'a' none")
+        self.assertEqual({name: entry.get("metrics_skipped") for name, entry in entries.items()},
+                         {"a": True, "b": None, "c": None}, "a solution the budget did not reach says so")
+        self.assertEqual(([s["name"] for s in alone], alone[0]["metrics"]["scanned"]), (["a"], 4),
+                         "asked for alone, a solution gets its own scan")
 
     def test_automatic_nodes_are_counted_but_are_no_milestones(self):
         hand = Hand(self.ws)
@@ -653,9 +669,9 @@ class GcTests(SolutionCase):
                 "marks.jsonl": (self.root / "marks.jsonl").read_bytes(),
                 "provenance.jsonl": (self.root / "provenance.jsonl").read_bytes()}
         report = tree.gc(grace_s=0, workspace=self.ws)
-        self.assertEqual((report["removed"]["nodes"], report["pinned"]), (1, 3),
-                         "only the stray node goes: 'b' starts from c2, c1 and m3 carry a mark, and m2 is their "
-                         "ancestor")
+        self.assertEqual((report["removed"]["nodes"], report["pinned"]), (1, 4),
+                         "only the stray node goes: 'b' starts from c2, c1 and m3 carry a mark, and every node "
+                         "committed on purpose is a milestone by its provenance (pinned: the four no ref reaches)")
         self.assertEqual(sorted(tf.node_path(self.ws, ids[k]).is_file() for k in ("m1", "m2", "m3", "c1", "c2")),
                          [True] * 5)
         self.assertFalse(tf.node_path(self.ws, ids["stray"]).exists())
@@ -664,14 +680,14 @@ class GcTests(SolutionCase):
         self.assertIs(tree.verify(workspace=self.ws, engine=False)["ok"], True)
         for node_id in (ids["c2"], ids["m3"]):
             tf.check_node_blobs(self.ws, node_id)
-        # a withdrawn mark pins nothing: m3 goes with the next gc, its parent m2 too
+        # a withdrawn mark pins nothing: m3 goes with the next gc (its parent m2 stays a milestone)
         api.mark(ids["m3"], "delivery", on=False, workspace=self.ws)
         api.mark(ids["m3"], "milestone", on=False, workspace=self.ws)
         tf.age_store(self.ws)
         report = tree.gc(grace_s=0, workspace=self.ws)
-        self.assertEqual((report["removed"]["nodes"], report["pinned"]), (1, 2))
+        self.assertEqual((report["removed"]["nodes"], report["pinned"]), (1, 3))
         self.assertFalse(tf.node_path(self.ws, ids["m3"]).exists())
-        self.assertTrue(tf.node_path(self.ws, ids["m2"]).is_file(), "c1's parent, kept through the mark on c1")
+        self.assertTrue(tf.node_path(self.ws, ids["m2"]).is_file(), "a milestone, and c1's parent")
         self.assertIs(tree.verify(workspace=self.ws, engine=False)["ok"], True)
         self.assertEqual(hand.heads["main"], ids["m3"])
 
@@ -683,7 +699,8 @@ class GcTests(SolutionCase):
         tf.node_path(self.ws, ids["c2"]).unlink()
         tf.age_store(self.ws)
         report = tree.gc(grace_s=0, workspace=self.ws)
-        self.assertEqual(report["pinned"], 0)
+        self.assertEqual(report["pinned"], 1, "c1, a milestone no ref reaches; the record and the mark naming the "
+                         "removed c2 pin nothing")
         self.assertEqual(report["status"], "COMPLETED")
 
 
@@ -802,16 +819,33 @@ class CommitSolutionTests(SolutionCase):
         self.assertEqual((again["node_id"], again["solution"], again["ref_updated"]), (race.nodes[0], "d", False))
         self.assertNotIn("renamed_from", again)
 
-    def test_the_current_solution_follows_a_rename(self):
+    def test_a_default_commit_that_loses_its_solution_continues_it(self):
+        """A commit that named no solution never starts one nobody asked for (KREVIEW store-4): losing the first
+        commit of the current solution is REF_CHANGED, and the retry continues that solution. A solution the caller
+        named that is renamed does not take the current solution away."""
         base = self.commit("base", 12.5)
         tree.solution_start("next", start="s1", workspace=self.ws)
         rival = self.project("rival", 7.0)
-        with self.rival(lambda: tree.commit(str(rival), workspace=self.ws, branch="next", message="rival")):
-            mine = self.commit("mine", 8.0)
-        self.assertEqual((mine["solution"], mine["renamed_from"], mine["parents"]),
-                         ("next-2", "next", [base["node_id"]]))
-        self.assertEqual(ds.read_current(self.ws)["solution"], "next-2")
-        self.assertEqual(self.commit("mine2", 8.5)["solution"], "next-2")
+        race = self.rival(lambda: tree.commit(str(rival), workspace=self.ws, branch="next",
+                                              message="rival")["node_id"])
+        with race:
+            error = self.refused("REF_CHANGED", tree.commit, str(self.project("mine", 8.0)), message="mine")
+        self.assertIn("retry", str(error))
+        mine = self.commit("mine", 8.0)
+        self.assertEqual((mine["solution"], mine["parents"], mine.get("renamed_from")), ("next", race.nodes, None))
+        self.assertEqual(ds.read_current(self.ws)["solution"], "next")
+        self.assertFalse((self.tree_root() / "solutions" / "next-2.json").exists())
+        # an automatic commit that loses is refused the same way (the live recorder retries it)
+        with self.rival(lambda: tree.commit(str(self.project("rival2", 6.0)), workspace=self.ws, branch="auto",
+                                            parents=[base["node_id"]], message="rival")):
+            self.refused("REF_CHANGED", tree.commit, str(self.project("run", 5.5)), branch="auto",
+                         parents=None, auto=True, kind="run")
+        # a solution the caller named and lost is renamed, and the current solution stays where it is
+        with self.rival(lambda: tree.commit(str(self.project("rival3", 5.0)), workspace=self.ws, branch="z",
+                                            parents=[base["node_id"]], message="rival")):
+            named = self.commit("named", 4.5, branch="z", parents=[base["node_id"]])
+        self.assertEqual((named["solution"], named["renamed_from"]), ("z-2", "z"))
+        self.assertEqual(ds.read_current(self.ws)["solution"], "next")
 
     def test_a_bound_variant_is_never_renamed(self):
         design = "d-aaaaaaaaaaaa"

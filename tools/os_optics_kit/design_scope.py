@@ -183,6 +183,18 @@ def bound_workspace(binding: Binding, explicit: str | os.PathLike | None = None)
     return binding.workspace if binding.workspace is not None else Path.cwd()
 
 
+#: Seconds a read of ``design.json`` or ``current.json`` is retried while Windows refuses it (``_read_text``).
+READ_RETRY_S = 2.0
+
+
+def _read_text(path: Path) -> str:
+    """The UTF-8 text of a record another process replaces atomically (``design.json``, ``current.json``). On Windows
+    a read that coincides with the replacement is refused with ``PermissionError`` for a moment: it is retried for up
+    to ``READ_RETRY_S`` seconds, so a writer never makes a record read as absent (a command would then see "no current
+    requirement" and refuse, or use another tree). A file that is not there is not retried."""
+    return sharing_retry(lambda: path.read_text(encoding="utf-8"), READ_RETRY_S)
+
+
 def design_dir(workspace: str | os.PathLike, design: str) -> Path:
     """``<workspace>/.os-optics/designs/<design>``: the design's tree root and the parent of its team store."""
     if not DESIGN_ID.fullmatch(design):
@@ -191,9 +203,10 @@ def design_dir(workspace: str | os.PathLike, design: str) -> Path:
 
 
 def read_design(workspace: str | os.PathLike, design: str) -> dict[str, Any] | None:
-    """The host's registration of a design (``design.json``), or None when absent or unreadable."""
+    """The host's registration of a design (``design.json``), or None when absent or unreadable. A read that meets
+    the file's replacement by another process is retried (``_read_text``), never taken for an absent record."""
     try:
-        doc = json.loads((design_dir(workspace, design) / DESIGN_FILE).read_text(encoding="utf-8"))
+        doc = json.loads(_read_text(design_dir(workspace, design) / DESIGN_FILE))
     except (OSError, ValueError, WorkflowError):
         return None
     if not isinstance(doc, dict) or doc.get("schema") != DESIGN_SCHEMA or doc.get("id") != design:
@@ -317,7 +330,7 @@ def read_current(workspace: str | os.PathLike) -> dict[str, Any] | None:
     requirement, else None (no file, an unreadable one, or one naming a requirement that is not registered: a stale
     pointer chooses nothing)."""
     try:
-        doc = json.loads(current_path(workspace).read_text(encoding="utf-8"))
+        doc = json.loads(_read_text(current_path(workspace)))
     except (OSError, ValueError):
         return None
     if not isinstance(doc, dict) or doc.get("schema") != CURRENT_SCHEMA or doc.get("v") != CURRENT_VERSION:

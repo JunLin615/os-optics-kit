@@ -72,8 +72,10 @@ def actor(environ=None) -> dict | None:
 
 def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
     """``workspace`` as given, else the nearest of the current directory and its ancestors holding ``.os-optics/team``
-    or a design tree (``.os-optics/VERSION``), else the current directory. A process bound to a design uses the
-    binding's workspace instead, never the ancestor walk (``design_scope.bound_workspace``)."""
+    or a workspace's records (``design_scope.is_workspace``: ``.os-optics/current.json``, the workspace-wide tree
+    ``.os-optics/VERSION`` or requirements ``.os-optics/designs/``; a workspace whose first commit started a
+    requirement has only those), else the current directory. A process bound to a requirement uses the binding's
+    workspace instead, never the ancestor walk (``design_scope.bound_workspace``)."""
     binding = design_scope.current()
     if binding is not None:
         return design_scope.bound_workspace(binding, workspace)
@@ -81,8 +83,7 @@ def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
         return Path(workspace)
     here = Path.cwd()
     for folder in (here, *here.parents):
-        store = folder / STORE_DIR
-        if (store / TEAM_DIR).is_dir() or (store / "VERSION").is_file():
+        if (folder / STORE_DIR / TEAM_DIR).is_dir() or design_scope.is_workspace(folder):
             return folder
     return here
 

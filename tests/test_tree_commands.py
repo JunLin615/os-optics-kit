@@ -799,7 +799,7 @@ class ReadSideTests(TreeCase):
         p1, p2 = self.project("one"), self.project("two", 10.0)
         run1, run2 = tf.run_project(p1, self.tmp / "run1"), tf.run_project(p2, self.tmp / "run2")
         c1 = self.commit(p1, run=str(run1), branch="x")
-        c2 = self.commit(p2, run=str(run2), branch="x")
+        c2 = self.commit(p2, run=str(run2), branch="x", mark=False)  # no milestone: collected once unreachable
         shutil.rmtree(run1)
         shutil.rmtree(run2)
         tree.set_ref("x", c1["node_id"], expect=c2["node_id"], workspace=self.ws)
@@ -896,8 +896,8 @@ class ConformanceTests(TreeCase):
         base = self.project("base")
         run = tf.run_project(base, self.tmp / "run")
         runs = self.commit(base, run=str(run), branch="runs")["node_id"]
-        self.commit(self.project("dropped", 3.0), branch="runs")
-        tree.set_ref("runs", runs, workspace=self.ws)  # the child becomes unreachable: gc removes it
+        self.commit(self.project("dropped", 3.0), branch="runs", mark=False)
+        tree.set_ref("runs", runs, workspace=self.ws)  # the child (no milestone) becomes unreachable: gc removes it
         tree.set_ref("copy", "runs", workspace=self.ws)
         tree.checkout("runs", self.tmp / "co.json", workspace=self.ws)
         tree.gc(grace_s=0, workspace=self.ws)
@@ -928,9 +928,10 @@ if __name__ == "__main__":
 @requires_engine
 class ReviewRegressionTests(TreeCase):
     def _unreachable(self, name, radius):
-        """A node committed on a side branch that then moves away (unreachable), its files aged past the grace."""
+        """A node committed on a side branch that then moves away (unreachable), its files aged past the grace. It is
+        committed without a milestone: a milestone is never collected."""
         base = self.commit(self.project("base"))["node_id"]
-        node = self.commit(self.project(name, radius), branch="side", parents=[base])["node_id"]
+        node = self.commit(self.project(name, radius), branch="side", parents=[base], mark=False)["node_id"]
         tree.set_ref("side", base, workspace=self.ws)
         tf.age_store(self.ws)
         return base, node
@@ -973,7 +974,7 @@ class ReviewRegressionTests(TreeCase):
         with mock.patch.object(store, "crash_point", collect(3600.0)):
             # on the existing branch 'side': a new solution's record would name the parent as where it starts, and gc
             # keeps such a node (tests/test_tree_solutions.py)
-            kept = self.commit(self.project("child", 8.0), branch="side", parents=[parent])
+            kept = self.commit(self.project("child", 8.0), branch="side", parents=[parent], mark=False)
         self.assertTrue(tf.node_path(self.ws, parent).is_file())
         tf.check_node_blobs(self.ws, kept["node_id"])
         tree.set_ref("side", _base, workspace=self.ws)  # parent and child unreachable again
