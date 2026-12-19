@@ -360,8 +360,8 @@ class VerifyDamageTests(ReviewCase):
         self.refused("REF_NOT_FOUND", tree.verify, "nope", workspace=self.ws, engine=False)
         # a label is no reference: the refusal says what to give instead
         error = self.refused("REF_NOT_FOUND", tree.show, f"s1{DOT}3", workspace=self.ws)
-        self.assertIn(f"a label such as s1{DOT}3 is not a reference: give the node_id from 'node status', or "
-                      "SOLUTION~N", str(error))
+        self.assertIn(f"a label such as s1{DOT}3 is not a reference: give the node_id that 'node log SOLUTION' "
+                      "lists beside it (SOLUTION~N counts back from the solution's newest node)", str(error))
         # requirement use names the solutions it can read, whatever one damaged ref holds
         record = ds.create_requirement(self.ws, name="R")
         staged = self.tmp / "staged"

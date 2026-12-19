@@ -740,8 +740,8 @@
     },
     {
       "path": "tools/node/runs.md",
-      "sha256": "ca3c0c0ab5e545a6c8b126978ba5957cf2afc8f342d0215abf5ee1cb07e7510d",
-      "tokens": 774
+      "sha256": "1caa8f7ea4fca6007f3319d57a865d4f67b5e66cdb73b85e68be24ff11286dbc",
+      "tokens": 793
     },
     {
       "path": "tools/node/solutions.md",
@@ -890,8 +890,8 @@
     },
     {
       "path": "workflows/design-tree/refusals.md",
-      "sha256": "9eba5809493da94d05f7448be6396125cf32a64bbbc2b62d2fedb98920122d35",
-      "tokens": 897
+      "sha256": "b64c369f5e4adf626f900b401782db64fb695460e84a089a9a34af7f0d4995f8",
+      "tokens": 899
     },
     {
       "path": "workflows/lens-starting-point.md",

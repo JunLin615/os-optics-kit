@@ -32,8 +32,8 @@ The app's `os-optics` prints no warning: there a missing line is the only sign.
 
 ## What to do with the node
 
-- Cite it: its `label` or 12 hex of its `node_id`. In a command give the `node_id` (6 or more hex) or
-  `SOLUTION~N`: a label is not a REF.
+- Cite it: its `label` or 12 hex of its `node_id`. In a command give the `node_id` (6 or more hex; `node log
+  SOLUTION` lists it beside each label) or `SOLUTION~N` (N back from the newest): a label is not a REF.
 - It matters to a person (a baseline, an accepted change): `node mark REF milestone -m "why"`.
   `node commit P.json --run RUN -m "why"` does the same and reuses the node while it is the solution's newest
   (`adopted` true); after later nodes it makes a new one.
