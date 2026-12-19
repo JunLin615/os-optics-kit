@@ -187,11 +187,13 @@ def _argument(text: str) -> str:
     return text if plain and text else '"' + text.replace('"', '\\"') + '"'
 
 
-def _hint(scope: Scope | None, project: str | os.PathLike, evidence: list[str]) -> str:
+def _hint(scope: Scope | None, project: str | os.PathLike, evidence: list[str], *, placeholder: bool = False) -> str:
     """The ``node commit`` that records by hand what the automatic commit would have recorded: the same Project and
     evidence, on the same solution (outside a host the workspace, requirement and solution are named; a bound
-    process commits to its own by default), and no milestone (``--no-mark``), as an automatic node is none."""
-    words = ["os-optics-kit", "node", "commit", _argument(Path(project).resolve().as_posix()), *evidence]
+    process commits to its own by default), and no milestone (``--no-mark``), as an automatic node is none.
+    ``placeholder``: ``project`` is a word for the reader to replace (``PROJECT.json``), given as it is."""
+    named = str(project) if placeholder else _argument(Path(project).resolve().as_posix())
+    words = ["os-optics-kit", "node", "commit", named, *evidence]
     if scope is not None and not scope.bound and scope.workspace is not None and scope.design:
         words += ["--workspace", _argument(Path(scope.workspace).resolve().as_posix()), "--requirement", scope.design]
         if scope.solution:
@@ -204,10 +206,12 @@ def run_hint(scope: Scope | None, project: str | os.PathLike, run_dir: str | os.
     return _hint(scope, project, ["--run", _argument(Path(run_dir).resolve().as_posix())])
 
 
-def study_hint(scope: Scope | None, project: str | os.PathLike, result_file: str | os.PathLike) -> str:
+def study_hint(scope: Scope | None, project: str | os.PathLike, result_file: str | os.PathLike, *,
+               placeholder: bool = False) -> str:
     """How to record the study of ``project`` with its result summary ``result_file`` by hand (``_hint``)."""
     summary = Path(result_file).resolve().as_posix()
-    return _hint(scope, project, ["--artifact", _argument(f"{STUDY_RESULT_ROLE}={summary}")])
+    return _hint(scope, project, ["--artifact", _argument(f"{STUDY_RESULT_ROLE}={summary}")],
+                 placeholder=placeholder)
 
 
 def warning_of(exc: BaseException, what: str, hint: str = RUN_HINT) -> dict[str, Any]:

@@ -162,7 +162,8 @@ def record_planned(study_dir: str | os.PathLike, document: dict[str, Any]) -> di
             from ..live import record as live_record
 
             # only a study that would have been recorded warns: its base Project's, or its own folder's, requirement
-            ours = live_record.resolve_scope(study_dir / "study.json").design
+            scope = live_record.resolve_scope(study_dir / "study.json")
+            ours = scope.design
             if found:
                 if ours or live_record.resolve_scope(found[0]).design:
                     _warn({"code": live_record.NOT_RECORDED, "reason": "BASE_PROJECT_CHANGED",
@@ -170,9 +171,8 @@ def record_planned(study_dir: str | os.PathLike, document: dict[str, Any]) -> di
                                       f"{found[0].as_posix()} no longer holds the Project the study analysed (it "
                                       "was edited meanwhile). The study's result is not affected"})
             elif ours:
-                summary_file = (study_dir / "summary.json").resolve().as_posix()
-                hint = live_record.STUDY_HINT.replace("study.result=SUMMARY.json", live_record._argument(
-                    f"{live_record.STUDY_RESULT_ROLE}={summary_file}"))
+                # the study's own scope: the command records it on the study's requirement wherever it is run
+                hint = live_record.study_hint(scope, "PROJECT.json", study_dir / "summary.json", placeholder=True)
                 _warn({"code": live_record.NOT_RECORDED, "reason": "BASE_PROJECT_NOT_FOUND",
                        "message": f"the {kind} study finished, but it was not recorded in the design tree: its base "
                                   f"Project {named!r} (named as the study was planned) is found neither from "

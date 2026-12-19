@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
+import shlex
 from unittest import mock
 
 import pytest
@@ -308,3 +310,13 @@ def test_a_planned_study_run_from_another_folder_is_recorded(tmp_path, monkeypat
     assert "'base.json'" in warning["message"] and "node commit" in warning["message"]
     assert (ws / "sw4" / "summary.json").resolve().as_posix() in warning["message"]
     assert len(st.open_store(ws, design=design).node_ids()) == recorded
+    # the command, followed as printed from the folder `study run` ran in, records the study on its requirement
+    hint = re.search(r"run '([^']*)'", warning["message"]).group(1)
+    words = shlex.split(hint.replace("PROJECT.json", (ws / "renamed.json").resolve().as_posix()))
+    assert words[:3] == ["os-optics-kit", "node", "commit"], hint
+    from os_optics_kit import cli
+
+    code, document, err = invoke(cli.main, words[1:])
+    assert code == 0, err
+    assert len(st.open_store(ws, design=design).node_ids()) == recorded + 1
+    assert not (tmp_path / ".os-optics").exists()  # no stray requirement where the command ran
