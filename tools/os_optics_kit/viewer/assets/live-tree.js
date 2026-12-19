@@ -62,7 +62,7 @@
     // scoped: scope {mode, design, session, lineage} (null: the workspace's own tree, as before), its key, the groups
     // read for it ([{store, design, title, historical, listed, refs, head, nodes, requirement, solutions, ...}]),
     // their fingerprint, the selected node's group, and the generation every answer is checked against
-    scope: null, scopeKey: '', groups: null, fingerprint: null, store: null, gen: 0, probing: false,
+    scope: null, scopeKey: '', groups: null, fingerprint: null, store: null, gen: 0, probing: false, stale: false,
     // unscoped: what /api/tree/state says of the tree's requirement and solutions
     info: null, infoBusy: false, infoAgain: false,
     // what the viewer opened or closed (row key -> true | false; absent: the row's default), how many pages of an
@@ -237,10 +237,13 @@
     });
   }
   // a cheap look at the scope's fingerprint: a re-read only when it moved. Unscoped, the nodes come with the stream;
-  // what the open panel says of its solutions (their status, the runs in progress) is read again instead
+  // what the open panel says of its solutions (their status, the runs in progress) is read again instead. A closed
+  // panel draws nothing: it reads nothing either (every run start and end would re-read the whole scope), and reads
+  // the scope again when it opens
   function probe() {
     if (!T.scope) { if (T.opened && T.enabled === true && T.seq !== null && !T.resyncing && !document.hidden) refreshInfo(); return; }
     if (T.probing || T.resyncing || T.enabled !== true || document.hidden) return;
+    if (!T.opened) { T.stale = true; return; }
     T.probing = true;
     var gen = T.gen;
     fetchJSON('/api/tree/scope?' + scopeQuery() + '&probe=1').then(function (doc) {
@@ -968,6 +971,7 @@
   function open() {
     if (!root || T.enabled !== true) return;
     T.opened = true;
+    if (T.scope && T.stale) { T.stale = false; scopedResync(); }   // what changed while it was closed
     root.hidden = false;
     T.key = '';
     if (T.selected) T.reveal = { id: T.selected, store: T.scope ? T.store : null };   // the remembered node, on screen
@@ -1050,6 +1054,7 @@
     T.scopeKey = key;
     T.nodes = Object.create(null); T.refs = {}; T.head = null; T.seq = null; T.groups = null; T.fingerprint = null;
     T.buffer = []; T.resyncing = false; T.again = false; T.probing = false; T.info = null; T.infoBusy = false; T.infoAgain = false;
+    T.stale = false;
     T.detail = null; T.detailFor = null; T.key = ''; T.open = Object.create(null); T.pages = Object.create(null); T.reveal = null;
     var was = remembered();
     T.selected = was.id; T.store = was.store;
