@@ -1922,7 +1922,12 @@ class ScopedTrees:
         nodes, else its newest ones (``truncated``). ``fingerprint`` changes whenever what the scope shows may have:
         a commit, a ref, a provenance record, a mark, a solution record, the requirement's registration, a run that
         starts or ends."""
-        groups = [self._group(plan, nodes=nodes) for plan in self.plan(scope)]
+        plans = self.plan(scope)
+        with self._lock:
+            # one document never closes a tree it still has to read: a workspace of more requirements than
+            # DESIGN_SOURCES would otherwise reopen every tree on every whole-workspace read
+            self.max_sources = max(self.max_sources, sum(plan["store"] != HISTORY for plan in plans))
+        groups = [self._group(plan, nodes=nodes) for plan in plans]
         # a provenance record (a repeat commit by another conversation moves no ref) changes what a group shows too;
         # so do a mark, a solution record, the requirement's registration and a run that starts or ends
         basis = [[g["store"], g["title"], g["exists"], g["tree_seq"], g["refs"], g["head"], g.get("only"),

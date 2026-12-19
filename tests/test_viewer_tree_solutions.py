@@ -464,6 +464,37 @@ class LargeTreeTests(_Workspace):
         self.assertEqual((whole["truncated"], len(whole["nodes"]), whole["node_count"]), (False, 600, 600))
 
 
+class ManyRequirementsTests(_Workspace):
+    """A workspace of more requirements than ``DESIGN_SOURCES`` trees kept open: a whole-workspace read opens each
+    tree once, and the next reads open none again (none is closed while the same document still needs it)."""
+
+    def test_repeated_whole_workspace_reads_reopen_no_tree(self) -> None:
+        count = ts.DESIGN_SOURCES + 1
+        for index in range(count):
+            design = f"d-{index:012x}"
+            tree = vf.HandTree(vf.register(self.ws, design, name=f"Requirement {index}"), head="s1")
+            tree.commit("s1", "first")
+            tree.commit("s1", None, auto=True)
+            tree.write()
+        opened: list[str] = []
+        real = ts.TreeSource
+
+        def counting(*args, **kwargs):
+            opened.append(kwargs.get("design") or "~")
+            return real(*args, **kwargs)
+
+        scoped = self.scoped()
+        with mock.patch.object(ts, "TreeSource", side_effect=counting):
+            per_read = []
+            for probe in (True, True, False):
+                before = len(opened)
+                doc = scoped.document(ts.Scope("workspace", None, ()), nodes=not probe)
+                per_read.append(len(opened) - before)
+                self.assertEqual(len(doc["groups"]), count + 1)
+                self.assertTrue(all(g["exists"] for g in doc["groups"]))
+        self.assertEqual(per_read, [count, 0, 0])
+
+
 class BigTreeTests(_Workspace):
     """A tree too big to read whole when it is opened (more nodes than ``LAZY_NODES``): its first documents come from
     its commit events, a background reader reads and checks every node file, and what the tree shows then is exactly
