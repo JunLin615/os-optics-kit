@@ -1,7 +1,7 @@
 # design-team: on your host
 
 The kit writes the briefs and keeps the record; the host decides how a helper starts and what it may touch. Use the
-strongest option your host offers and say in the report which one you used.
+strongest option your host offers and report which one.
 
 In OS Optics Agent, the Design mode setting in the workbench header is the user's `os-optics-kit mode`.
 
@@ -13,8 +13,9 @@ In OS Optics Agent, the Design mode setting in the workbench header is the user'
 | only start helpers that inherit your conversation | for a review, prefer a new session; else tell it to disregard the conversation and say so in final.md |
 | not start helpers | start a new session or conversation with the `prompt` yourself if the host lets you; otherwise play the role yourself and mark the review not independent. In autonomous mode, never leave it to the user |
 
-A helper that records designs gets its own solution: `node solution start NAME`, then pass it the name the
-answer returns. One writer per solution (`workflows/design-tree/parallel.md`).
+A helper that records designs gets its own solution (`workflows/design-tree/parallel.md`): in OS Optics Agent
+it calls the `requirement` tool, action `solution`; elsewhere `node solution start NAME`, and pass it the name
+returned.
 
 A review's independence comes from the reviewer not seeing your reasoning. The brief already withholds the team's
 criteria and views for stage one; an inherited context would undo that.
@@ -33,9 +34,9 @@ criteria and views for stage one; an inherited context would undo that.
 ## Who did what
 
 The kit records each event's writer (`tools/team/record.md`) when the host sets, in every command's environment,
-`DSH_SESSION_ID` (the agent's own session; required) and optionally `DSH_OSO_ROOT_SESSION_ID` (its top-level
+`DSH_SESSION_ID` (the agent's session; required) and optionally `DSH_OSO_ROOT_SESSION_ID` (its top-level
 conversation), `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME` and `DSH_OSO_CONTEXT`
-(`root`, `fresh` or `fork`). Any host may set them; OS Optics Agent does. Without them reviews are unattested: say
+(`root`, `fresh` or `fork`). OS Optics Agent sets them. Without them reviews are unattested: say
 so instead of calling them independent. With them, a review counts as independent only when a fresh
 `os-optics-staff` helper of the opener's conversation, which did nothing else in the record, wrote all its steps.
 

@@ -28,24 +28,24 @@ In this order:
 
 1. **Read the state.** `os-optics-kit node status`: one document with the `requirement`, each
    solution's `status`, newest node (`last`), `milestones`, `metrics`, and the `current` solution. Read it
-   first when you pick work up, not `node log`. `TREE_NOT_FOUND`: nothing is recorded yet, go to step 2 (if it
-   lists `requirements`, choose one: `tools/requirement.md`).
+   first, not `node log`. `TREE_NOT_FOUND`: nothing is recorded yet, go to step 2 (if it lists `requirements`,
+   choose one: `tools/requirement.md`).
 2. **Run.** `os-optics project run P.json --out-dir RUN`. A finished run with a current result becomes a node
    of the current solution by itself; stderr names it:
    `{"node":{"node_id","label":"s1·4","solution","requirement","created"}}`. A failed or stopped run makes
-   none. No such line: nothing was recorded, so commit (step 3).
+   none. No such line: nothing was recorded (`tools/node/runs.md`), so commit (step 3).
 3. **Mark a milestone**: the baseline, an accepted change, an optimization or tolerance result. Write figures
    first, then `node commit P.json --run RUN --artifact ROLE=FILE -m "what changed, why"`. It answers
-   `{"node_id","label","solution","milestone":true}` and reuses the run's node. In `-m`, call your own
-   thresholds, rankings and shortlists `assumed`; a target added only to steer a search gets an id starting
-   `assumed_` and stays out of the delivered Project.
-4. **Try an alternative**: start a solution first. Bound by a host: with its requirement tool. Else
-   `node solution start NAME --from REF --title TEXT`; read `solution` in the answer (a taken name comes back
-   as `NAME-2`) and commit with `--branch` set to it. More: `workflows/design-tree/parallel.md`.
+   `{"node_id","label","solution","milestone":true}` and reuses the run's node while it is the newest. In `-m`,
+   call your own thresholds, rankings and shortlists `assumed`; a target added only to steer a search gets an id
+   starting `assumed_` and stays out of the delivered Project.
+4. **Try an alternative**: start a solution first. Bound by a host: its `requirement` tool, action `solution`.
+   Else `node solution start NAME --from REF --title TEXT`; read `solution` in the answer (a taken name comes
+   back as `NAME-2`) and commit with `--branch` set to it. More: `workflows/design-tree/parallel.md`.
 5. **Compare, go back.** `node diff A B --metrics-only`; `node checkout REF --out P.json`, edit, run.
 6. **Close a solution.** `node solution status NAME abandoned --reason TEXT` (its nodes stay), or `chosen`.
-7. **Check.** `node verify` (`ok` false: the record is damaged); `node reproduce REF` runs a node's design
-   again and compares: `tools/node/check.md`.
+7. **Check.** `node verify` (`ok` false: the record is damaged); `node reproduce REF` reruns a node and
+   compares: `tools/node/check.md`.
 8. **Deliver.** `node mark REF delivery -m TEXT`. Cite the `label` or 12 hex of the `node_id` beside every
    metric you quote.
 
@@ -69,8 +69,8 @@ os-optics-kit node mark asphere delivery
 
 ## Limits
 
-- A node keeps its run's metrics; `reproduce` recomputes them. Keep the workspace on a local disk.
+- A node keeps its run's metrics; `reproduce` recomputes them.
 
 ## Version
 
-0.2.0: requirements, solutions, automatic nodes, verify, reproduce. 0.1.0: first version.
+0.2.0: requirements, solutions, run nodes, verify, reproduce. 0.1.0: first version.

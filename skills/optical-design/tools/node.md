@@ -13,7 +13,8 @@ kind: tool
 
 - The state of a requirement in one call: `node status`.
 - Record a design with the metrics of its run: `node commit P.json --run RUN -m MSG`.
-- Solutions, milestones, the delivery: `tools/node/solutions.md`. Checks: `tools/node/check.md`.
+- Solutions, milestones: `tools/node/solutions.md`. Checks: `tools/node/check.md`. Run nodes:
+  `tools/node/runs.md`.
 - Compare or go back: `node diff A B`, `node checkout REF --out P.json`.
 
 ## When not to use
@@ -28,7 +29,7 @@ kind: tool
   is the same option); default: the current one; a new tree's first is `s1`. Parent: the solution's newest
   node. The run must be current for P. M.json: `{"project_hash", "metrics": [{id, value, unit, bounds}]}`. A
   FILE modulator pattern is read beside P and archived.
-- REF: a solution (its newest node), a node id or 6+ hex of it, `HEAD`; `~N`: N parents back.
+- REF: a solution (its newest node), a node id or 6+ hex of it, `HEAD`; `~N`: N parents back. Not a label.
 - `log [REF] [--all] [--graph]`, `show REF [--project]`, `diff A B [--metrics-only]`,
   `checkout REF --out P.json [--overwrite]`, `ref BRANCH NODE [--expect OLD|none]`, `gc [--dry-run] [--grace 1h]`,
   `layout docked|floating|minimized [--reason TEXT]`, `schema tree|node|event|artifact`.
@@ -40,8 +41,8 @@ kind: tool
 ## Outputs
 
 - One JSON document on stdout, exit 0. Refused: `{"error":{"code","message"}}` on stderr, exit 4, nothing
-  written; every code with its next step: `workflows/design-tree/refusals.md`.
-- commit: `node_id`, `label` (`s1·3`: the third node of `s1`), `solution`, `requirement`, `created`, `parents`,
+  written; every code's next step: `workflows/design-tree/refusals.md`.
+- commit: `node_id`, `label` (`s1·3`: third node of `s1`), `solution`, `requirement`, `created`, `parents`,
   `changes`, `metrics`, `milestone`, `marks`. The same commit again returns the same node (`created` false).
   `adopted`: it took over the node a finished run had recorded. `renamed_from`: another writer took the new
   solution's name; yours is `solution`.

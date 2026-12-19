@@ -17,6 +17,8 @@ os-optics-kit node solution title asphere "Custom asphere, 2 elements"
   `{"solution":"asphere","requested":"asphere","renamed":false,"from":{"node":"..."}}`. A taken name gets a
   suffix (`asphere-2`, `renamed` true): use the name in `solution`. Default `--from`: the requirement, so the
   solution starts with no parent. Outside a host it becomes the current solution.
+- Bound by a host, start a solution with the host's `requirement` tool (action `solution`) instead:
+  `solution start` there leaves your commits on the bound solution (`workflows/design-tree/parallel.md`).
 - The solution has no node until its first `commit --branch NAME`, which continues from `--from`. Until then
   its name is not a REF.
 - A `commit --branch NAME` to a name never started also starts that solution, from the current node.
@@ -44,7 +46,9 @@ os-optics-kit node unmark 3f9a2c milestone
 - `requirement`: `id`, `name`, `statement`. `current`: the solution your commits go to. `chosen`.
 - `solutions[]`: `name`, `title`, `status`, `reason`, `from` (`node`, `solution`), `head`, `nodes`,
   `milestone_count`, `milestones[]` (the newest 20: `node_id`, `label`, `message`, `marks`), `last` (the newest
-  node), `metrics`, `running` (runs not finished yet).
+  node), `metrics`.
+- `solutions[].running`: the runs not finished yet, newest first, at most 20: `case`, `attempt`, `started_at`,
+  and when known `conversation` and `activity`. Wait for them, or work on another solution.
 - `metrics.items[]`: each target at the solution's newest node with metrics: `id`, `value`, `unit`, `status`.
   `best` (a node and its value) appears only where the target has a bound (`better`: `lower`, `higher` or
   `margin`).

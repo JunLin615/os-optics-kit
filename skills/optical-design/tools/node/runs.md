@@ -3,30 +3,38 @@
 Every finished run is recorded. You do not commit to keep a result; you commit or mark to say that a result
 matters.
 
-## What happens
+## What is recorded
 
-- A finished run with a current result becomes a node of the current solution. Its parent is the solution's
-  newest node and its evidence is archived. It is not a milestone.
-- The run's output names the node in one line:
-  `{"node":{"node_id":"5a1e...","label":"s1·4","solution":"s1","requirement":"d-66dc...","created":true}}`.
-  `os-optics project run` prints it on stderr (its stdout stays the result); `os-optics-kit live run` prints it
-  on stdout.
-- `created` false: the solution's newest node already records this state, so a repeated run adds nothing.
-- A finished study (sweep, sensitivity, tolerance, zoom, optimize) is one node: the study's Project with its
-  result summary attached. Its samples are never nodes.
+- A run that finishes with a result, targets met or not, becomes a node of its solution. Its parent is the
+  solution's newest node and its evidence is archived. It is not a milestone.
+- Which runs: `os-optics project run` and `edit --run` in the OS Optics app, and `os-optics-kit live run`
+  anywhere. A plain `os-optics project run` in your own shell is not recorded: commit it.
+- Which requirement: the one the host bound you to, for runs written in your working folder. Outside a host:
+  the current requirement of the workspace that holds the Project file, wherever the command is started.
+- The run names its node in one line on stderr, after its own output. Stdout is unchanged.
+  `{"node":{"node_id":"5a1e...","label":"s1·4","solution":"s1","requirement":"d-66dc...","created":true}}`
+- `created` false: the solution's newest node already records this state, so the repeated run added nothing.
+- `edit --run` prints no such line: its node is `last` of your solution in `node status`.
+- A finished study (`sweep`, `sensitivity`, `tolerance`, `zoom`, `optimize`, `study run`) is one node: its
+  Project with the result summary attached (role `study.result`). The command's stdout document names it as
+  `node`. The node has no metrics of its own, and the samples are never nodes.
 
-## When there is no node
+## When there is no node line
 
-- The run failed, was cancelled, or its result is stale: fix and run again.
-- No `{"node":...}` line at all: the workspace has no requirement yet, or this `os-optics` is the plain Engine
-  without the kit's feed. `node commit P.json --run RUN -m MSG` records the run, and starts the requirement when
-  there is none.
-- A `{"warning":...}` line in place of the node line: recording failed, the run did not. Commit it yourself.
+| You see | It means | Do next |
+| --- | --- | --- |
+| the run failed or was cancelled, or `LIVE_INPUT_CHANGED` | there is no result to record | fix it, run again |
+| a good run, no line | no requirement yet, a workspace with only an earlier kit's tree, the plain Engine, or a Project with configurations (zoom) | `node commit P.json --run RUN -m MSG`: it starts the requirement when there is none. With configurations: commit without `--run` |
+| `{"warning":{"code":"NODE_NOT_RECORDED","message","reason"}}` on stderr (`live run`, a study) | recording failed, the run did not | once, the command `message` names (`node commit P.json --run RUN`; a study: `--artifact study.result=SUMMARY.json`); if that is refused, follow its `code` |
+
+The app's `os-optics` prints no warning: there a missing line is the only sign.
 
 ## What to do with the node
 
-- Cite it: its `label` or 12 hex of its `node_id`.
-- It matters to a person (a baseline, an accepted change): `node mark REF milestone -m "why"`, or
-  `node commit P.json --run RUN -m "why"`, which reuses the same node (`adopted` true) and attaches your message.
+- Cite it: its `label` or 12 hex of its `node_id`. In a command give the `node_id` (6 or more hex) or
+  `SOLUTION~N`: a label is not a REF.
+- It matters to a person (a baseline, an accepted change): `node mark REF milestone -m "why"`.
+  `node commit P.json --run RUN -m "why"` does the same and reuses the node while it is the solution's newest
+  (`adopted` true); after later nodes it makes a new one.
 - It was a dead end: nothing to do. Nodes that are not milestones stay folded away for people and remain
   available to you (`node status`, `node show REF`).
