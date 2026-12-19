@@ -312,8 +312,13 @@ class _Attempt:
 
     @property
     def solution(self) -> str | None:
-        """The solution of its requirement the attempt belongs to (None: unknown, or no requirement)."""
-        return solution_of(self.doc)
+        """The solution of its requirement the attempt belongs to (None: unknown, or no requirement): the one its
+        start record names, else, for a run registered before its requirement had a solution, the one its node went
+        to (``solution`` of its end record)."""
+        found = solution_of(self.doc)
+        if found is None and self.end is not None and self.design is not None:
+            found = solution_of({"design": self.design, "solution": self.end.get("solution")})
+        return found
 
     @property
     def running(self) -> bool:

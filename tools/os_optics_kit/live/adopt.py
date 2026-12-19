@@ -246,11 +246,18 @@ def _record(channel: Path, case_id: str, n: int, project_path: Path, run_dir: Pa
     if node is not None:
         if found.get("linked_attempt") is None:
             capture._link_node(channel, case_id, n, node["node_id"])
+        if scope.solution is None and node.get("solution"):
+            # published before its requirement had a solution: the end says which one the node went to
+            with contextlib.suppress(Exception):
+                registry.amend_end(channel, case_id, n, {"solution": node["solution"]})
         return {"node": node}
     if found.get("warning") is not None:
         with contextlib.suppress(Exception):
             registry.amend_end(channel, case_id, n, {"node_warning": found["warning"]})
         return {"node_warning": found["warning"]}
+    if found.get("skipped") is not None:
+        with contextlib.suppress(Exception):
+            registry.amend_end(channel, case_id, n, {"node_skipped": found["skipped"]})
     return {}
 
 

@@ -62,6 +62,14 @@ def _run(project: Path, out: str, **options) -> tuple[int, str, list[dict]]:
                                      if line.startswith("{")]
 
 
+def _node_of(out: str, lines: list[dict]) -> tuple[dict, str]:
+    """``(the node the run's stderr names, stdout)``: stdout is the Engine's summary alone (decision D-a)."""
+    [document] = [line for line in lines if "node" in line]
+    assert set(document) == {"node"} and set(document["node"]) == NODE_KEYS, document
+    assert '"node"' not in out
+    return document["node"], out
+
+
 def _node_line(text: str) -> tuple[dict, str]:
     """``(the node of the last line, the text before it)``."""
     body, _newline, last = text.rstrip("\n").rpartition("\n")
@@ -86,7 +94,7 @@ def test_a_finished_run_becomes_a_node_of_its_solution(tmp_path):
     ws, design, project = _workspace(tmp_path)
     code, out, lines = _run(project, "r1")
     assert code in (0, 1, 2, 3)
-    node, summary = _node_line(out)
+    node, summary = _node_of(out, lines)
     assert json.loads(summary)["status"]  # the run's own summary comes first, whole
     assert (node["label"], node["solution"], node["requirement"], node["created"]) == ("s1\u00b71", "s1", design, True)
     assert not [line for line in lines if "warning" in line]
@@ -103,26 +111,28 @@ def test_a_finished_run_becomes_a_node_of_its_solution(tmp_path):
     assert (label["milestone"], label["auto"], label["marks"]) == (False, True, [])
     assert not store.marks_path.exists()
     assert design_scope.read_current(ws)["solution"] == "s1"
-    # the attempt links the node; it started before the requirement had a solution, so it names none
+    # the attempt links the node; it started before the requirement had a solution, so its start names none and its
+    # end the solution the node went to
     channel = ws / ".os-optics" / "live"
     [case] = registry.list_case_ids(channel)
     start, end = registry.read_attempt(channel, case, 1), registry.read_end(channel, case, 1)
     assert start["design"] == design and "solution" not in start
-    assert end["node_id"] == node["node_id"] and "node_warning" not in end
+    assert end["node_id"] == node["node_id"] and "node_warning" not in end and end["solution"] == "s1"
     assert sorted(path.name for path in ws.iterdir()) == [".os-optics", "p.json", "runs"]  # the private copy is gone
 
     # the same content again: the same node, nothing new in the tree
-    code, out, _lines = _run(project, "r2")
-    again, _summary = _node_line(out)
+    code, out, lines = _run(project, "r2")
+    again, _summary = _node_of(out, lines)
     assert again == {**node, "created": False}
     assert store.node_ids() == [node["node_id"]]
     assert registry.read_attempt(channel, case, 2)["solution"] == "s1"
     assert registry.read_end(channel, case, 2)["node_id"] == node["node_id"]
+    assert "solution" not in registry.read_end(channel, case, 2), "its start names it already"
 
     # a changed design: the next node of the solution, its parent the newest one
     tf.write_json(project, tf.radius_project(10.0))
-    code, out, _lines = _run(project, "r3", label="smaller aperture")
-    second, _summary = _node_line(out)
+    code, out, lines = _run(project, "r3", label="smaller aperture")
+    second, _summary = _node_of(out, lines)
     assert (second["label"], second["created"]) == ("s1\u00b72", True)
     shown = tree.show(second["node_id"], workspace=ws)
     assert shown["identity"]["parents"] == [node["node_id"]]
@@ -147,6 +157,7 @@ def test_a_finished_run_becomes_a_node_of_its_solution(tmp_path):
         hub.poll_once()
         linked = {item["attempt"]: item for item in hub.node_attempts(node["node_id"])}
         assert sorted(linked) == [1, 2] and linked[2]["solution"] == "s1" and linked[1]["design"] == design
+        assert linked[1]["solution"] == "s1", "the first attempt is grouped by the solution its node went to"
         assert [item["attempt"] for item in hub.node_attempts(second["node_id"])] == [3]
         shown = hub.case_doc(case)
         assert (shown["solution"], shown["solutions"], shown["design"]) == ("s1", ["s1"], design)
@@ -156,16 +167,18 @@ def test_a_finished_run_becomes_a_node_of_its_solution(tmp_path):
         home.close()
 
 
-def test_the_command_prints_the_node_after_the_runs_summary(tmp_path):
+def test_the_command_prints_the_node_on_stderr(tmp_path):
+    """D-a: `live run` names the node on stderr; its stdout is the Engine's summary, one JSON document."""
     pytest.importorskip("os_optics")
     ws, design, _project = _workspace(tmp_path)
     done = subprocess.run([sys.executable, *KIT, "live", "run", "p.json", "--out-dir", "runs/cli"], cwd=ws,
                           capture_output=True, text=True, encoding="utf-8", timeout=600, env=_child_env(),
                           stdin=subprocess.DEVNULL)
     assert done.returncode in (0, 1, 2, 3), done.stderr[-2000:]
-    node, summary = _node_line(done.stdout)
-    assert json.loads(summary)["status"] and node["requirement"] == design and node["created"] is True
-    assert '"live"' in done.stderr and '"node"' not in done.stderr
+    assert json.loads(done.stdout)["status"] and '"node"' not in done.stdout
+    node, _before = _node_line(done.stderr)
+    assert node["requirement"] == design and node["created"] is True
+    assert '"live"' in done.stderr
     code, status, err = tf.run_node("status", workspace=ws, requirement=None)
     assert code == 0 and status["solutions"][0]["last"]["node_id"] == node["node_id"], err
 
@@ -236,7 +249,7 @@ def test_a_bound_working_copy_commits_to_its_own_solution(tmp_path, monkeypatch)
                         "DSH_SESSION_ID": "conversation-a"}.items():
         monkeypatch.setenv(name, value)
     code, out, lines = _run(project, "r1")
-    node, _summary = _node_line(out)
+    node, _summary = _node_of(out, lines)
     assert (node["label"], node["solution"], node["requirement"]) == ("b2\u00b71", "b2", D_A)
     store = _store(ws, D_A)
     assert store.read_ref("b2") == node["node_id"] and store.head() == ("b2", node["node_id"])
@@ -349,3 +362,62 @@ def test_the_wrapper_leaves_stdout_byte_for_byte_untouched(tmp_path):
     assert with_lines[:-1] == outputs["without"].stderr.decode("utf-8").splitlines()
     assert json.loads(with_lines[-1])["node"]["node_id"] == "ab" * 32
     assert b'"node"' not in outputs["without"].stderr and b'"live"' not in outputs["with"].stderr
+
+
+#: ``os-optics-kit live run`` in a child with the stand-in Engine and the commit of a finished run replaced by a fixed
+#: answer (as ``WRAPPER``).
+LIVE_RUN = textwrap.dedent('''
+    import sys
+    from unittest import mock
+    from os_optics_kit import live_tool
+    node = {"node_id": "ab" * 32, "label": "s1\\u00b71", "solution": "s1", "requirement": "d-0a0a0a0a0a0a",
+            "created": True}
+    with mock.patch("os_optics_kit.live.capture.require_engine"), \\
+            mock.patch("os_optics_kit.live.capture.run_node", return_value={"node": node, "linked_attempt": None}):
+        raise SystemExit(live_tool.main(sys.argv[1:]))
+''')
+
+
+def test_live_run_stdout_is_the_same_with_and_without_a_requirement(tmp_path):
+    """D-a: the node line of `live run` goes to stderr, so stdout of a run of a requirement is byte for byte what it
+    is without one."""
+    argv = ["run", "bench/project.json", "--out-dir", "runs/r1"]
+    outputs = {}
+    for name in ("with", "without"):
+        ws = tmp_path / name
+        stand_in_project(ws)
+        if name == "with":
+            design_scope.write_current(ws, design_scope.create_requirement(ws, name="Beam expander")["id"], "s1")
+        outputs[name] = subprocess.run([sys.executable, "-c", LIVE_RUN, *argv], cwd=ws, capture_output=True,
+                                       timeout=300, env=fake_env(tmp_path, "ok"), stdin=subprocess.DEVNULL)
+        assert outputs[name].returncode == 1, outputs[name].stderr[-2000:]
+    assert outputs["with"].stdout == outputs["without"].stdout and outputs["with"].stdout
+    assert b'"node"' not in outputs["with"].stdout
+    node_lines = [line for line in outputs["with"].stderr.decode("utf-8").splitlines() if line.startswith('{"node"')]
+    assert [json.loads(line)["node"]["node_id"] for line in node_lines] == ["ab" * 32]
+    assert b'"node"' not in outputs["without"].stderr
+
+
+def test_a_run_the_tree_cannot_record_is_skipped_quietly(tmp_path):
+    """A run of a Project with configurations (a zoom output) is no node: no warning on any run, one reason on the
+    attempt's end record."""
+    ws, design, project = _workspace(tmp_path)
+    run_dir = ws / "runs" / "zoom"
+    run_dir.mkdir(parents=True)
+    from os_optics.local.configurations import CONFIGURATIONS_RUN_SCHEMA
+
+    (run_dir / "manifest.json").write_text(json.dumps({"schema": CONFIGURATIONS_RUN_SCHEMA}), encoding="utf-8")
+    with mock.patch("os_optics_kit.tree.commit") as commit:
+        found = record.run_node(project, run_dir, record.resolve_scope(project))
+    commit.assert_not_called()
+    assert found["skipped"]["reason"] == "CONFIGURATIONS" and "warning" not in found
+    skipped = {"reason": "CONFIGURATIONS", "message": "a run of a Project with configurations is not recorded"}
+    with mock.patch("os_optics_kit.live.capture.run_node", return_value={"skipped": skipped}):
+        code, out, lines = _run(project, "r1")
+    assert code in (0, 1, 2, 3) and json.loads(out)["status"]
+    assert not [line for line in lines if "warning" in line or "node" in line]
+    channel = ws / ".os-optics" / "live"
+    [case] = registry.list_case_ids(channel)
+    end = registry.read_end(channel, case, 1)
+    assert end["node_skipped"] == skipped and "node_warning" not in end and "node_id" not in end
+    assert not (ws / ".os-optics" / "designs" / design / "nodes").exists()

@@ -27,6 +27,12 @@ solution that finish at the same moment are both recorded, one after the other. 
 (``study_node``): the study's Project with the study's result summary as an artifact (role ``study.result``),
 provenance ``auto`` / ``kind: study``; its samples are never nodes. Neither ever fails what it records: ``run_node``
 and ``study_node`` return what happened and raise nothing.
+
+Some runs the design tree cannot record as a node, whatever happens around them (``unrecordable``): a run of a
+Project with configurations (one run directory per configuration: a zoom study's output Project is one), and a run of
+a Project that references files the tree cannot archive (only FILE modulator patterns are archived). Such a run is not
+committed and warns about nothing: ``run_node`` returns ``{"skipped": {"reason", "message"}}`` once, which the
+attempt's end record keeps as ``node_skipped``.
 """
 
 from __future__ import annotations
@@ -42,7 +48,7 @@ from ..workflow_common import WorkflowError
 from .registry import design_fields
 
 __all__ = ["AUTO_LOCK_WAIT_S", "NODE_KEYS", "NOT_RECORDED", "STUDY_RESULT_ROLE", "Scope", "node_line", "own_work",
-           "resolve_scope", "run_node", "study_node", "warning_of"]
+           "resolve_scope", "run_node", "study_node", "unrecordable", "warning_of"]
 
 #: Seconds an automatic commit waits for the tree's lock (a commit holds it for a moment; the run is over, and its
 #: caller is waiting for the command to return).
@@ -147,9 +153,11 @@ def _commit(project: Path, scope: Scope, **arguments: Any) -> dict[str, Any]:
     where: dict[str, Any] = {}
     if not scope.bound:
         where = {"workspace": scope.workspace, "requirement": scope.design}
-    # a bound working copy commits to its own branch by default (and continues the node it started from); any other
-    # run commits to the solution it was registered under, wherever the current one moved meanwhile
-    if scope.solution and not scope.variant:
+    # a bound working copy commits to its own branch by default (and continues the node it started from), and a
+    # process bound without one to what the tree offers it (a commit refuses the solution another conversation was
+    # bound to); a run outside a host commits to the solution it was registered under, wherever the current one
+    # moved meanwhile
+    if scope.solution and not scope.bound:
         where["branch"] = scope.solution
     for attempt in range(1, AUTO_TRIES + 1):
         try:
@@ -182,15 +190,45 @@ def warning_of(exc: BaseException, what: str, hint: str = RUN_HINT) -> dict[str,
             "reason": code if isinstance(code, str) else type(exc).__name__}
 
 
+def unrecordable(project: str | os.PathLike, run_dir: str | os.PathLike) -> dict[str, str] | None:
+    """Why the design tree can never record this run as a node (module docstring), None when it can (or when that
+    cannot be told: the commit then says what is wrong). ``{"reason": "CONFIGURATIONS" | "RESOURCE_UNSUPPORTED",
+    "message"}``."""
+    try:
+        manifest = json.loads((Path(run_dir) / "manifest.json").read_bytes())
+        from os_optics.local.configurations import is_configurations_manifest
+
+        if is_configurations_manifest(manifest):
+            return {"reason": "CONFIGURATIONS", "message": "a run of a Project with configurations (one run directory "
+                    "per configuration) is not recorded as a node; the design tree records ordinary runs"}
+    except Exception:  # noqa: BLE001 - not known to be unrecordable: the commit decides
+        pass
+    try:
+        from ..tree import nodes as nd
+
+        loaded = nd.load_project_file(project)
+        found = nd.resources(loaded.payload, loaded.path.parent)
+        nd.refuse_other_references(loaded.payload, {f"{entry['pointer']}/file_name" for entry, _blob in found})
+    except WorkflowError as exc:
+        if exc.code == "RESOURCE_UNSUPPORTED":
+            return {"reason": exc.code, "message": f"not recorded as a node: {str(exc).rstrip('. ')}"}
+    except Exception:  # noqa: BLE001 - the commit decides
+        pass
+    return None
+
+
 def run_node(project: str | os.PathLike, run_dir: str | os.PathLike, scope: Scope, *,
              label: str | None = None) -> dict[str, Any]:
     """Commit a finished run to its solution (module docstring). ``project``: the Project file that ran (its
     pattern files beside it); ``run_dir``: the run, CURRENT for it. Returns ``{"node": {"node_id", "label",
     "solution", "requirement", "created"}, "linked_attempt"}``; ``{"warning": {...}}`` when the commit was refused
-    or failed; ``{}`` when the run belongs to no requirement or is not the bound working copy's own (``own_work``).
-    Never raises."""
+    or failed; ``{"skipped": {...}}`` for a run the tree cannot record (``unrecordable``); ``{}`` when the run belongs
+    to no requirement or is not the bound working copy's own (``own_work``). Never raises."""
     if not scope.design or not own_work(scope, run_dir=run_dir):
         return {}
+    skipped = unrecordable(project, run_dir)
+    if skipped is not None:
+        return {"skipped": skipped}
     try:
         result = _commit(Path(project), scope, run=Path(run_dir), kind="run", message=label)
     except Exception as exc:  # noqa: BLE001 - recording a run never fails the run
