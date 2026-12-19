@@ -12,10 +12,11 @@ conversation only", tabs, seats and lanes grouped per solution, and the whole-wo
     solutions with status and counts, last activity, runs in progress), then "History"; a card opens its requirement
     with a way back; a document without the new members still gives a card per requirement.
 
-Runs here are attempts written the way ``live run`` writes them, bound to a requirement (the records' ``design``), with
-no Engine behind them. The hub of this lane does not publish ``solution`` yet and the tree's scope document does not
-carry ``requirement`` and ``solutions`` yet (other lanes add both): the tests add those members to the Viewer's own
-answers in the browser, which is the contract the page is written against.
+Most runs here are attempts written the way ``live run`` writes them, bound to a requirement (the records' ``design``),
+with no Engine behind them, and most tests set the hub's ``solution`` and the tree document's ``requirement`` and
+``solutions`` in the browser (the contract the page is written against), so a test can name exact statuses and counts.
+The last test uses none of that: a requirement recorded by real runs, commits, marks and solution records, read through
+the real hub and tree documents.
 """
 
 from __future__ import annotations
@@ -76,11 +77,12 @@ def _workspace(tmp_path: Path) -> tuple[Path, Path]:
 class _Run:
     """One running attempt written the way ``live run`` writes its start (registration, the attempt's claim, a
     heartbeat every second), bound like a host's shell binds it: ``design`` (the requirement), ``variant``,
-    ``session``. No Engine behind it."""
+    ``session``; ``solution``: the solution its start record names, as this kit's ``live run`` writes it (None: only
+    the variant, as an earlier kit wrote). No Engine behind it."""
 
     def __init__(self, channel: Path, case: str, folder: Path, *, title: str, session: str | None = None,
                  design: str | None = None, variant: str | None = None, agent: str | None = None,
-                 power_w: float = 0.001) -> None:
+                 power_w: float = 0.001, solution: str | None = None) -> None:
         from datetime import datetime, timezone
 
         from os_optics_kit.live import registry
@@ -97,7 +99,7 @@ class _Run:
             "started_t": now, "pid": pid, "wrapper_pid": pid, "host": socket.gethostname(),
             "process_started": process_state(pid)[1], "compute_budget": None, "wavelengths_nm": [550.0],
             "changes": None, "engine_args": [], **({"session": session} if session else {}),
-            **registry.design_fields(design, variant)})
+            **registry.design_fields(design, variant, solution)})
         assert n is not None, self.writer.error
         self.key = f"{case}/{n}"
         self._stop = threading.Event()
@@ -229,9 +231,15 @@ _RECORD_JS = """() => { window.__only = [];
 
 
 def _seen(page, want: str, timeout: float = 20000) -> dict:
-    """Waits until ``want`` (JS over ``S``, the page as _PAGE_JS reads it) holds; returns that reading."""
-    page.wait_for_function("() => { const S = (" + _PAGE_JS + ")(); try { return !!(" + want + "); } "
-                           "catch (e) { return false; } }", timeout=timeout)
+    """Waits until ``want`` (JS over ``S``, the page as _PAGE_JS reads it) holds; returns that reading. A wait that
+    times out says what the page showed instead."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    try:
+        page.wait_for_function("() => { const S = (" + _PAGE_JS + ")(); try { return !!(" + want + "); } "
+                               "catch (e) { return false; } }", timeout=timeout)
+    except PlaywrightTimeout:
+        raise AssertionError(f"waited {timeout / 1000:g} s for {want}; the page shows {page.evaluate(_PAGE_JS)}") from None
     return page.evaluate(_PAGE_JS)
 
 
@@ -492,7 +500,7 @@ def test_tabs_seats_and_lanes_are_per_solution_and_per_file_where_a_case_names_n
                 # in the requirement's scope with the filter: a solution is listed with the files this conversation ran
                 page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-b", "design": A,
                                                                 "scope": "conversation"})
-                g = _grouped(page, "S.tabs.length === 2")
+                g = _grouped(page, "S.tabs.length === 2 && S.seats.length === 2")   # the seats follow a frame later
                 assert [t["label"] for t in g["tabs"]] == ["galilean", "Keplerian draft"] and g["seats"] == [
                     "galilean", "Keplerian draft"], g
                 page.evaluate("() => window.__live.chooseScope('workspace')")   # (cards: nothing listed under them)
@@ -857,3 +865,341 @@ def test_scope_control_solution_tabs_and_cards_in_the_workbench_pane_and_wide(tm
         f"{name}-{w}-{t}.png" for name in ("scope-and-solution-tabs", "this-conversation-only", "solution-files",
                                             "requirement-cards", "requirement-opened")
         for w in (420, 1280) for t in ("dark", "light")}
+
+
+# ------------------------------------------------------------------------------------------------ on real data
+#: the requirement of the real-data check, and the host's environment of a conversation bound to it
+REAL_NAME = "Relay for the 30 mm cage"
+HOST_ENVS = (*DESIGN_ENVS, "DSH_SESSION_ID", "DSH_OSO_ROOT_SESSION_ID")
+
+
+def _host(monkeypatch, ws: Path, requirement: str | None, conversation: str | None = None,
+          solution: str | None = None) -> None:
+    """The process environment a host's shell gives a conversation bound to ``requirement`` and its solution (the
+    host sends the solution for every binding); ``requirement`` None: no host at all."""
+    for name in HOST_ENVS:
+        monkeypatch.delenv(name, raising=False)
+    if requirement is None:
+        return
+    for name, value in (("DSH_OSO_DESIGN_ID", requirement), ("DSH_OSO_DESIGN_WORKSPACE", str(ws)),
+                        ("DSH_OSO_DESIGN_VARIANT", solution), ("DSH_SESSION_ID", conversation),
+                        ("DSH_OSO_ROOT_SESSION_ID", conversation)):
+        if value:
+            monkeypatch.setenv(name, value)
+
+
+def _real_run(project: Path, out_dir: Path, title: str) -> dict:
+    """``live run`` of ``project`` in the process's binding (the Engine for real); the node its result became."""
+    out, err = io.StringIO(), io.StringIO()
+    code = run_stream(project, out_dir, channel=None, case_title=title, stdout=out, stderr=err)
+    assert code in (0, 1, 2, 3), err.getvalue()
+    nodes = [json.loads(line)["node"] for stream in (out, err) for line in stream.getvalue().splitlines()
+             if line.startswith('{"node"')]
+    assert len(nodes) == 1, (out.getvalue()[-400:], err.getvalue()[-400:])
+    return nodes[0]
+
+
+def test_a_requirement_recorded_by_real_runs_reads_on_its_tabs_its_tree_and_its_card(tmp_path, monkeypatch):
+    """Real data, nothing stubbed: a requirement registered by the Kit, its runs made by ``live run`` with the Engine
+    in a host's binding (so each finished run is a node, recorded by the run itself), two milestones committed, a
+    second solution started from the first one's milestone, its node marked delivered and the solution chosen, and a
+    run in progress on it (its start written by the live channel's writer, as ``live run`` writes it while the Engine
+    works). In the workbench at 420 px and 1280 px, Dark English and Light Chinese:
+      - a tab per solution, titled by the solution; the chosen one holds its two files;
+      - the tree: the requirement as the root, a row per solution with its status, where it starts and its run in
+        progress, the milestones by label, the node a run recorded folded (it is no milestone) until opened;
+      - "This conversation only" narrows the tabs and the tree to the conversation's solution;
+      - the whole workspace: one card per requirement, the current one with its solutions and its run in progress.
+    Screenshots of each (``real/``)."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit import design_scope
+    from os_optics_kit import tree as design_tree
+    from os_optics_kit.tree import store as st
+    from tests import test_live_design_scope_browser as ds
+    from tests import test_live_workspace_browser as wsb
+
+    shots = vb._screenshot_dir(tmp_path) / "real"
+    shots.mkdir(parents=True, exist_ok=True)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    st.open_store(ws, create=True, design=None)
+    _host(monkeypatch, ws, None)
+    req = design_scope.create_requirement(ws, name=REAL_NAME, statement=STATEMENT_A)["id"]
+    other = design_scope.create_requirement(ws, name="Fiber collimator for 1550 nm",
+                                            statement="Collimate a 1550 nm fiber output to a 2 mm beam.")["id"]
+    channel = ws / ".os-optics" / "live"
+
+    # the first solution: two runs of one Project file (its first result made the baseline milestone)
+    relay = vb._live_project(ws / "relay" / "project.json", 0.001)
+    _host(monkeypatch, ws, req, "conversation-a", "s1")
+    first = _real_run(relay, ws / "relay" / "run1", "Catalog relay")
+    assert (first["label"], first["solution"], first["requirement"]) == ("s1\u00b71", "s1", req), first
+    baseline = design_tree.commit(relay, message="baseline: catalog pair")
+    assert baseline["node_id"] == first["node_id"], baseline   # the run's node, now a milestone
+    vb._live_project(relay, 0.0015)
+    second = _real_run(relay, ws / "relay" / "run2", "Catalog relay")
+    assert second["label"] == "s1\u00b72", second
+    # the second solution, started from the first one's milestone by another conversation
+    _host(monkeypatch, ws, None)
+    design_tree.solution_title("s1", "Catalog pair", workspace=ws, requirement=req)
+    started = design_tree.solution_start("s2", start=first["node_id"], title="Shorter relay", workspace=ws,
+                                         requirement=req)
+    assert started["solution"] == "s2", started
+    short = vb._live_project(ws / "short" / "project.json", 0.002)
+    _host(monkeypatch, ws, req, "conversation-b", "s2")
+    third = _real_run(short, ws / "short" / "run1", "Short relay")
+    assert (third["label"], third["solution"]) == ("s2\u00b71", "s2"), third
+    assert design_tree.commit(short, message="shorter relay, delivered")["node_id"] == third["node_id"]
+    _host(monkeypatch, ws, None)
+    design_tree.mark(third["node_id"], "delivery", workspace=ws, requirement=req)
+    design_tree.solution_status("s2", "chosen", workspace=ws, requirement=req)
+    status = design_tree.status(workspace=ws, requirement=req)
+    assert [(s["name"], s["nodes"], s["milestone_count"]) for s in status["solutions"]] == [("s1", 2, 1),
+                                                                                             ("s2", 1, 1)], status
+
+    sizes = (("pane-420", 1100, 900, 420, 1), ("full-1280", 1280, 860, 0, 1))
+    with _runs() as runs:
+        runs.append(_Run(channel, "short-thin", ws, title="Short relay, thinner", session="conversation-b",
+                         design=req, variant="s2", solution="s2", power_w=0.0025))
+        with wsb._viewer(channel, tree=ws) as (server, instance_id), wsb._workbench(server.url) as port, \
+                sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                for size in sizes:
+                    for theme, locale in (("dark", "en"), ("light", "zh-CN")):
+                        en = locale == "en"
+                        where = f"{size[0]}-{theme}"
+                        s = wsb._Session(browser, port, server, instance_id, size=size, theme=theme, locale=locale,
+                                         shots=shots)
+                        frame = s.frame
+                        s.send({"type": "os-optics.select", "session": "conversation-a", "design": req})
+
+                        # a tab per solution, titled by the solution; the chosen one holds its two files
+                        p = _seen(frame, "S.scope.mode === 'design' && S.tabs.join('|') === 'Catalog pair|Shorter relay'",
+                                  timeout=40000)
+                        groups = frame.evaluate("() => window.__live.groups()")
+                        assert [(g["solution"], g["design"], len(g["cases"])) for g in groups] == [
+                            ("s1", req, 1), ("s2", req, 2)], (where, groups)
+                        files = frame.evaluate("() => Array.from(document.querySelectorAll('#tabs-track .tabw .tab'))"
+                                               ".map(t => [t.getAttribute('data-solution'), t.querySelector('.files').textContent])")
+                        assert files == [["s1", ""], ["s2", "2 files" if en else "2 个文件"]], (where, files)
+                        assert p["control"]["value"] == "design" and p["only"]["pressed"] == "false", (where, p)
+
+                        # the tree: three nodes, the root, both solutions, the milestones; the run's node folded
+                        frame.wait_for_function("() => window.OSOpticsTree.state().nodes === 3", timeout=30000)
+                        ds._open_tree(frame)
+                        live = "In progress · 1 run" if en else "进行中 · 1 次运行"
+                        t = ds._panel(frame, f"S.sols.length === 2 && S.sols[1].badges.indexOf('{live}') >= 0 "
+                                             "&& S.styled", timeout=30000)
+                        root = t["roots"][0]
+                        assert (root["name"], root["statement"]) == (REAL_NAME, STATEMENT_A), (where, root)
+                        assert root["status"].startswith("2 solutions · 2 milestones · Chosen: Shorter relay" if en
+                                                         else "2 个方案 · 2 个里程碑 · 已选定：Shorter relay"), root
+                        one, two = t["sols"]
+                        assert (one["name"], one["title"], one["status"], one["from"]) == (
+                            "s1", "Catalog pair", "active", None), (where, one)
+                        assert (two["name"], two["title"], two["status"]) == ("s2", "Shorter relay", "chosen"), two
+                        assert two["badges"] == ["Chosen" if en else "已选定", live], (where, two)
+                        assert two["from"] == ("from s1\u00b71" if en else "从 s1\u00b71 分出"), (where, two)
+                        assert two["chosen"] and two["onpath"] and one["onpath"], (where, t["sols"])
+                        fold = "F:1 node" if en else "F:1 个节点"
+                        assert t["order"] == [f"R:{REAL_NAME}", "S:s1", "N:s1\u00b71", "S:s2", "N:s2\u00b71", fold], \
+                            (where, t["order"])
+                        base, done = t["rows"]
+                        assert (base["id"], base["note"], base["milestone"], base["mine"]) == (
+                            first["node_id"], "baseline: catalog pair", True, True), (where, base)
+                        assert (done["id"], done["delivered"], done["milestone"], done["mine"]) == (
+                            third["node_id"], True, True, False), (where, done)
+                        assert done["conv"] == ("another conversation" if en else "其他对话"), (where, done)
+                        assert t["fits"] and t["out"] == [], (where, t["out"])
+                        s.shot(f"real-tabs-and-tree-{where}")
+                        # the run's own node: folded, no milestone, recorded automatically
+                        frame.click("#dtree .rt-fold .rt-foldbtn")
+                        o = ds._panel(frame, "S.rows.length === 3")
+                        auto = next(r for r in o["rows"] if r["id"] == second["node_id"])
+                        assert (auto["label"], auto["milestone"], auto["note"]) == (
+                            "s1\u00b72", False, "automatic record" if en else "自动记录"), (where, auto)
+                        frame.click(f"#dtree [data-node='{second['node_id']}'] .vt-line")
+                        d = _wait_detail(frame, second["node_id"])
+                        assert (d["auto"], d["marks"]) == ("1", ""), (where, d)
+                        assert d["how"] == ("Recorded automatically when a run finished" if en else "运行完成时自动记录")
+                        frame.click("#dtree .rt-fold .rt-foldbtn")
+                        ds._panel(frame, "S.rows.length === 2")
+
+                        # "This conversation only": this conversation's solution, in the tabs and in the tree
+                        frame.click("#convonly")
+                        f = _seen(frame, "S.listing.only && S.tabs.length === 1")
+                        assert f["tabs"] == ["Catalog pair"] and f["flag"] == "1", (where, f)
+                        n = ds._panel(frame, "S.sols.length === 1")
+                        assert n["sols"][0]["name"] == "s1" and n["rows"] and all(r["mine"] for r in n["rows"]), n
+                        assert n["filter"]["pressed"] == "true", (where, n["filter"])
+                        s.shot(f"real-this-conversation-only-{where}")
+                        frame.click("#convonly")
+                        _seen(frame, "!S.listing.only && S.tabs.length === 2")
+                        ds._panel(frame, "S.sols.length === 2")
+
+                        # the whole workspace: a card per requirement; the current one with its solutions and its run
+                        s.send({"type": "os-optics.select", "session": "conversation-a", "design": req,
+                                "scope": "workspace"})
+                        # (oldest first: both were registered within one second here, so their order is their ids')
+                        running = "1 run in progress" if en else "1 次运行进行中"
+                        c = _seen(frame, f"S.cards && S.cards.length === 2 && S.cards.some(c => c.id === '{req}' "
+                                         f"&& c.running === '{running}' && c.solutions.length === 2)", timeout=30000)
+                        mine, theirs = sorted(c["cards"], key=lambda card: card["id"] != req)
+                        assert (mine["id"], mine["name"]) == (req, REAL_NAME), (where, mine)
+                        assert mine["chip"] == ("Current requirement" if en else "当前需求"), (where, mine)
+                        assert mine["solutions"][0].startswith("Shorter relay | " + ("Chosen" if en else "已选定")), mine
+                        assert mine["solutions"][1].startswith("Catalog pair"), (where, mine)
+                        assert (theirs["id"], theirs["name"], theirs["solutions"]) == (
+                            other, "Fiber collimator for 1550 nm", []), (where, theirs)
+                        assert c["tabs"] == [], (where, c)
+                        frame.wait_for_timeout(400)
+                        _assert_fits(frame.evaluate(_FIT_JS), where + " cards")
+                        s.shot(f"real-requirement-cards-{where}")
+                        assert s.errors == [], (where, s.errors)
+                        s.close()
+            finally:
+                browser.close()
+    assert {p.name for p in shots.glob("real-*.png")} >= {
+        f"real-{kind}-{size[0]}-{theme}.png" for kind in ("tabs-and-tree", "this-conversation-only", "requirement-cards")
+        for size in sizes for theme in ("dark", "light")}
+
+
+def _wait_detail(frame, node_id: str) -> dict:
+    from tests import test_live_design_scope_browser as ds
+
+    return ds._wait(frame, ds._DETAIL_JS, f"S && S.hash === '{node_id}'")
+
+
+# ------------------------------------------------------------------------------------------------ outside a host
+#: a statement of 114 characters, Chinese: three clamped lines of the panel hold about 80 of them
+STATEMENT_ZH = ("780 纳米扩束镜：输入光束直径三毫米，扩束两倍，输出光束准直。总长不超过六十毫米，波前误差小于四分之一波长，"
+                "只使用库存玻璃，优先选用目录透镜；只有目录透镜无法满足长度要求时才考虑定制非球面，外壳必须装入现有的三十毫米笼式系统。")
+#: every URL the page fetches, recorded from its first script on
+_FETCHES_JS = """(() => { window.__urls = []; const real = window.fetch;
+  window.fetch = function (input) { window.__urls.push(typeof input === 'string' ? input : (input && input.url) || '');
+    return real.apply(this, arguments); }; })();"""
+_FULL_SCOPE_READS = "() => window.__urls.filter(u => u.indexOf('/api/tree/scope?') >= 0 && u.indexOf('probe=1') < 0).length"
+
+
+def test_one_file_run_by_two_solutions_outside_a_host_keeps_its_tabs_and_its_nodes_open(tmp_path, monkeypatch):
+    """A workspace this Kit makes outside a host, on real runs (``requirement new``, ``live run`` with the Engine, so
+    each finished run is a node, ``node solution start b2``, a run of the same file on b2):
+      - ``view --live --tree`` opens it although it has no workspace-wide tree, and the standalone page's tree is
+        the current requirement's (not an empty History);
+      - the file's tab stays the first solution's when b2 runs the file: the s1 tab keeps its key and its colour (a
+        case is shown under the first solution that ran it; one case per solution is the runs lane's part);
+      - the version tree's node link (◆) names the node's requirement (``<node>@<requirement>``), the inspection
+        page's snapshot answers it, and the click selects the node in the tree; a node the tree does not show opens
+        nothing;
+      - a Chinese statement the clamp cuts offers "Show all" although it is shorter than 140 characters;
+      - the closed tree panel reads no scope document when the tree changes, and reads it once when it opens."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit import requirement_tool
+    from os_optics_kit import tree as design_tree
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _host(monkeypatch, ws, None)
+    req = requirement_tool.new("Lens", statement=STATEMENT_ZH, workspace=ws)["requirement"]["id"]
+    assert len(STATEMENT_ZH) == 114 and not (ws / ".os-optics" / "VERSION").exists()
+    model = ws / "model.json"
+    s1 = []
+    for i, power in enumerate((0.001, 0.0015, 0.002)):
+        vb._live_project(model, power)
+        s1.append(_real_run(model, ws / f"run{i + 1}", "Lens"))
+    assert [(n["label"], n["requirement"]) for n in s1] == [(f"s1\u00b7{i}", req) for i in (1, 2, 3)], s1
+    assert not (ws / ".os-optics" / "VERSION").exists()   # the Kit made no workspace-wide tree
+    channel = ws / ".os-optics" / "live"
+    shots = vb._screenshot_dir(tmp_path) / "outside"
+    shots.mkdir(parents=True, exist_ok=True)
+
+    with vb._live_server(channel, tree=ws) as server, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            page, errors = _open(browser, server.url, width=1280, height=860,
+                                 before=lambda p: p.add_init_script(_FETCHES_JS))
+            vb._wait_atts(page, "Object.keys(A).length === 3 && Object.values(A).every(a => a.nodeId)")
+            # the standalone page's tree is the current requirement's
+            page.wait_for_function("() => { const t = window.OSOpticsTree.state(); return t.enabled && t.nodes === 3; }",
+                                   timeout=30000)
+            g = _grouped(page, "S.groups.length === 1 && S.tabs.length === 1")
+            assert [(x["key"], x["solution"]) for x in g["groups"]] == [(f"~s~{req}~s1", "s1")], g["groups"]
+            accent = g["tabs"][0]["accent"]
+
+            # b2 runs the same file: the s1 tab stays where it was, with its colour
+            started = design_tree.solution_start("b2", workspace=ws)
+            assert (started["solution"], started["current"]) == ("b2", True), started
+            vb._live_project(model, 0.0025)
+            b2 = _real_run(model, ws / "run4", "Lens")
+            assert (b2["label"], b2["solution"]) == ("b2\u00b71", "b2"), b2
+            vb._wait_atts(page, "Object.keys(A).length === 4 && Object.values(A).every(a => a.nodeId)")
+            hub = page.evaluate("() => fetch('/api/live/state').then(r => r.json())")
+            # the first solution that ran each case (the hub lists a case's solutions newest first)
+            owners = sorted({c["solutions"][-1] for c in hub["cases"] if c.get("solutions")})
+            g = _grouped(page, f"S.groups.length === {len(owners)} && S.tabs.length === {len(owners)}")
+            assert sorted(x["solution"] for x in g["groups"]) == owners and "s1" in owners, (owners, g["groups"])
+            first = next(t for t in g["tabs"] if t["solution"] == "s1")
+            assert first["accent"] == accent, (accent, g["tabs"])
+            assert page.evaluate("() => window.OSOpticsTree.state().nodes") == 4
+
+            # the version tree's node links name the requirement; the snapshot answers each; a click selects it
+            page.locator("#tabs-track .tabw:has(.tab[data-solution='s1']) .vt-toggle").click()
+            page.wait_for_function("() => document.querySelectorAll('#vtree a.vt-node').length >= 3", timeout=10000)
+            links = page.evaluate("() => Array.from(document.querySelectorAll('#vtree a.vt-node')).map(a => "
+                                  "[a.getAttribute('data-node'), a.getAttribute('href')])")
+            assert {n["node_id"] for n in s1} <= {node for node, _href in links}, links
+            for node, href in links:
+                assert href == f"/audit?node={node}%40{req}", href
+                status = page.evaluate("u => fetch(u).then(r => r.status)", f"/api/snapshot?node={node}@{req}")
+                assert status == 200, (node, status)
+            node = s1[0]["node_id"]
+            assert page.evaluate("([n, d]) => window.OSOpticsTree.select(n, d)", [node, "d-000000000000"]) is False
+            assert page.evaluate("() => window.OSOpticsTree.state().opened") is False   # nothing opened for it
+            with page.context.expect_page() as popup:
+                page.click(f"#vtree a.vt-node[data-node='{node}']")
+            popup.value.close()
+            page.wait_for_function(f"() => {{ const t = window.OSOpticsTree.state(); return t.opened && "
+                                   f"t.selected === '{node}' && !!document.querySelector('#dtree .dt-row.sel'); }}",
+                                   timeout=10000)
+            page.keyboard.press("Escape")
+
+            # the requirement's scope: its Chinese statement is cut by the clamp and offers "Show all"
+            page.evaluate("s => window.__live.scopeTo(s)", {"session": "conversation-a", "design": req})
+            page.wait_for_function("() => { const t = window.OSOpticsTree.state(); return t.scope === 'design' && "
+                                   "t.nodes === 4; }", timeout=30000)
+            from tests import test_live_design_scope_browser as ds
+
+            ds._open_tree(page)
+            page.wait_for_selector("#dtree .rt-root .rt-statement", timeout=10000)
+            fit = page.evaluate("""() => { const st = document.querySelector('#dtree .rt-root .rt-statement'),
+                m = document.querySelector('#dtree .rt-root .rt-more');
+                return {cut: st.scrollHeight > st.clientHeight + 1, more: !!m && !m.hidden ? m.textContent : null}; }""")
+            assert fit == {"cut": True, "more": "Show all"}, fit
+            page.screenshot(path=str(shots / "chinese-statement-cut-1280.png"))
+            page.click("#dtree .rt-root .rt-more")
+            page.wait_for_function("() => { const st = document.querySelector('#dtree .rt-root .rt-statement'); "
+                                   "return st.classList.contains('rt-all') && st.scrollHeight <= st.clientHeight + 1; }",
+                                   timeout=5000)
+            page.screenshot(path=str(shots / "chinese-statement-all-1280.png"))
+
+            # closed, the panel reads no scope document when the tree changes; opened, it reads it once
+            ds._open_tree(page)
+            page.click("#treebtn")
+            page.wait_for_function("() => document.getElementById('dtree').hidden", timeout=5000)
+            reads = page.evaluate(_FULL_SCOPE_READS)
+            design_tree.solution_title("s1", "Catalog pair", workspace=ws, requirement=req)
+            page.wait_for_function("() => window.OSOpticsTree.state().stale", timeout=15000)
+            page.wait_for_timeout(2500)
+            assert page.evaluate(_FULL_SCOPE_READS) == reads
+            ds._open_tree(page)
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#dtree .rt-sol')).some(s => "
+                                   "s.textContent.indexOf('Catalog pair') >= 0)", timeout=15000)
+            assert page.evaluate(_FULL_SCOPE_READS) == reads + 1
+            assert errors == [], errors
+        finally:
+            browser.close()

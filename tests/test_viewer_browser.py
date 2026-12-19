@@ -2525,7 +2525,8 @@ def test_live_finished_attempts_without_a_result_say_why_and_the_case_strip_is_n
                         0, "group", "Design cases", 0), aria
                     assert aria["roles"] == ["button"] * 4 and aria["current"] == [aria["onAir"]], aria
                     # Enter on a case button still holds it
-                    page.focus("#tabs-track .tabw:nth-child(4) .tab")
+                    # (Idle and Bare are found by the hub in either order: the button is found by its case)
+                    page.locator("#tabs-track .tabw").filter(has_text="Bare").locator(".tab").focus()
                     page.keyboard.press("Enter")
                     st = page.evaluate(_LIVE_TABS_JS)["show"]
                     assert (st["caseKey"], st["auto"]) == ("bare", False), st
@@ -2546,7 +2547,7 @@ def test_live_finished_attempts_without_a_result_say_why_and_the_case_strip_is_n
                     assert page.evaluate("() => document.activeElement.classList.contains('vt-toggle')")
                     assert page.evaluate(_LIVE_TABS_JS)["show"]["auto"] is True
                     # the bare case's tree has no row: focus is in the dialog, which Escape closes
-                    page.click("#tabs-track .tabw:nth-child(4) .vt-toggle")
+                    page.locator("#tabs-track .tabw").filter(has_text="Bare").locator(".vt-toggle").click()
                     page.wait_for_function("() => !document.getElementById('vtree').hidden", timeout=5000)
                     tree = page.evaluate(_LIVE_TREE_JS)
                     assert tree["rows"] == [] and tree["inside"] is True, tree

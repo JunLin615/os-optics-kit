@@ -1095,7 +1095,9 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   #live-app.scope-ctl .top-end {
     left: 8px; height: auto; min-height: 30px; flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; padding: 4px 8px;
   }
-  #live-app.scope-ctl .dtree { top: calc(var(--strip-b, 88px) + 8px); }
+  /* (the presentation's popover only: the workspace layout docks the tree in its own row of the grid, where an
+     offset would push its foot out of the frame) */
+  :root:not([data-os-optics-layout="workspace"]) #live-app.scope-ctl .dtree { top: calc(var(--strip-b, 88px) + 8px); }
 }
 /* the design tree's empty state: why, and the way to the other designs */
 .vt-empty .dt-why { display: block; margin-top: 4px; line-height: 1.45; white-space: normal; }

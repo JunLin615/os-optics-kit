@@ -453,8 +453,10 @@
   /* the drawer open: it takes the result strip's place (the strip comes back when it closes) */
   :root[data-os-optics-layout="workspace"] #live-app.ws-diag .dock-results { display: none; }
   :root[data-os-optics-layout="workspace"] .dock-results { width: auto; border-left: 0; border-top: var(--ws-rule) solid var(--ws-border); }
+  /* the tree's strip: tall enough for the requirement, its solutions and a few milestones (the summary a person
+     reads first), never more than about half the frame; the rest scrolls */
   :root[data-os-optics-layout="workspace"] .dtree {
-    width: auto; max-width: none; max-height: calc(var(--row) * 8 + 64px);
+    width: auto; max-width: none; max-height: min(45vh, 30em);
     border-left: 0; border-top: var(--ws-rule) solid var(--ws-border);
   }
   /* the result strip: the figures at the left, the spot plots at the right, no list of the other cases (their tabs

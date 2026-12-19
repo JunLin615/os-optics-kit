@@ -15,12 +15,15 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import queue
 import re
 import shutil
+import threading
 import time
 import unittest
 from unittest import mock
 
+from os_optics_kit import workflow_common as wc
 from os_optics_kit.tree import store as st
 from os_optics_kit.viewer import LocalViewerServer, ViewerSession, resolve_target
 from os_optics_kit.viewer import tree_source as ts
@@ -125,6 +128,22 @@ class WithoutRecordsTests(unittest.TestCase):
 class WithRecordsTests(_Workspace):
     """A requirement with a statement, three solutions (one abandoned, one chosen, one hanging from the chosen one),
     automatic nodes and a delivery mark."""
+
+    def test_a_run_s_node_made_a_milestone_reads_by_what_was_said_when_it_was_marked(self) -> None:
+        """A commit of the Project a run recorded makes that node a milestone and keeps its words on the mark (the
+        node keeps the run's message, here none): the node's ``note`` is the newest such text, as ``node status``
+        lists the milestone; a mark without words leaves it; a node nobody marked has none."""
+        root = vf.register(self.ws, A, name="Notes", statement="marks and their words")
+        tree = vf.HandTree(root, head="s1")
+        run = tree.commit("s1", None, auto=True)
+        quiet = tree.commit("s1", None, auto=True)
+        tree.mark(run, "milestone", message="baseline: catalog pair")
+        tree.mark(run, "delivery")
+        tree.write()
+        by_id = {n["node_id"]: n for n in self.group(self.scoped())["nodes"]}
+        self.assertEqual((by_id[run]["message"], by_id[run]["note"], by_id[run]["marks"]),
+                         (None, "baseline: catalog pair", ["milestone", "delivery"]))
+        self.assertEqual((by_id[quiet]["note"], by_id[quiet]["milestone"]), (None, False))
 
     def test_requirement_solutions_and_node_labels(self) -> None:
         made = vf.two_solutions(self.ws, A)
@@ -303,7 +322,7 @@ class WithRecordsTests(_Workspace):
         with mock.patch.object(ts.sol, "node_labels", side_effect=RuntimeError("boom")):
             group = self.group(scoped)
         self.assertEqual(len(group["nodes"]), 21)
-        self.assertEqual({key: group["nodes"][0][key] for key in LABEL_KEYS}, ts.NO_LABEL)
+        self.assertEqual({key: group["nodes"][0][key] for key in (*LABEL_KEYS, "note")}, ts.NO_LABEL)
         self.assertEqual((group["solutions"], group["chosen"]), ([], None))
 
 
@@ -433,11 +452,260 @@ class LargeTreeTests(_Workspace):
         self.assertEqual(group["counts"], {"nodes": 600, "solutions": 6, "milestones": 18})
         self.assertNotIn("nodes", probe["groups"][0])
         self.assertEqual((probe["groups"][0]["truncated"], probe["groups"][0]["node_count"]), (True, 600))
+        # the probe is what the page's tabs and cards read: the requirement and every solution are in it too
+        self.assertEqual(probe["groups"][0]["requirement"], {"id": A, "name": "Large", "statement": "many nodes"})
+        self.assertEqual([(s["name"], s["status"], s["nodes"], s["milestone_count"], s["running"])
+                          for s in probe["groups"][0]["solutions"]],
+                         [(f"s{i}", "active", 100, 3, []) for i in range(1, 7)])
+        self.assertEqual(probe["groups"][0]["counts"], group["counts"])
         self.assertLess(len(json.dumps(probe)), 40_000)  # the summary: bounded whatever the tree holds
         self.assertLess(elapsed, 30.0)
         # a tree a document holds whole is sent whole, as before
         whole = self.group(scoped)
         self.assertEqual((whole["truncated"], len(whole["nodes"]), whole["node_count"]), (False, 600, 600))
+
+
+class WorkspaceTreeTests(unittest.TestCase):
+    """The tree a viewer of a workspace opens first (``tree_source.workspace_tree``): the current requirement's, else
+    the workspace-wide one, else the newest requirement's; a workspace this round's Kit made (requirement trees only, no
+    ``.os-optics/VERSION``) opens, and an older one with both shows its current requirement unscoped and its history
+    beside it."""
+
+    def setUp(self) -> None:
+        tmp = TempDir()
+        self.tmp = tmp.__enter__()
+        self.addCleanup(tmp.__exit__, None, None, None)
+        self.ws = self.tmp / "ws"
+        self.ws.mkdir()
+
+    def requirement(self, design: str, *, current: bool = False, nodes: int = 2) -> list[str]:
+        from os_optics_kit import design_scope
+
+        root = vf.register(self.ws, design, name=f"Requirement {design[-4:]}",
+                           created_at=f"2026-12-18T00:0{len(design_scope.list_designs(self.ws))}:00Z")
+        ids = []
+        if nodes:
+            tree = vf.HandTree(root, head="s1")
+            ids = [tree.commit("s1", "first")] + [tree.commit("s1", None, auto=True) for _ in range(nodes - 1)]
+            tree.write()
+        if current:
+            design_scope.write_current(self.ws, design, None)
+        return ids
+
+    def opened(self) -> ts.TreeSource:
+        source = ts.open_workspace_tree(self.ws, poll_interval=60)
+        self.addCleanup(source.close)
+        return source
+
+    def test_a_workspace_with_requirement_trees_only_opens_on_its_current_requirement(self) -> None:
+        self.requirement(A, current=True, nodes=3)
+        self.requirement(B, nodes=1)
+        self.assertFalse((self.ws / ".os-optics" / "VERSION").exists())
+        self.assertEqual(ts.workspace_tree(self.ws), (self.ws / ".os-optics" / "designs" / A, A))
+        base = self.opened()
+        scoped = ts.ScopedTrees(base)
+        self.addCleanup(scoped.close)
+        state = base.state()
+        self.assertEqual((state["requirement"]["id"], state["counts"]["nodes"]), (A, 3))
+        self.assertTrue(all(n["node_id"] for n in base.nodes()["nodes"]))
+        # the whole workspace: each requirement once (the base is not opened a second time), no empty history group
+        doc = scoped.document(ts.Scope("workspace", None, ()))
+        self.assertEqual([(g["store"], g["exists"], g["node_count"]) for g in doc["groups"]],
+                         [(A, True, 3), (B, True, 1)])
+        self.assertIs(scoped.source(A), base)
+        self.assertIsNone(scoped.source(ts.HISTORY))
+        self.assertEqual(scoped.document(ts.Scope("design", A, ()))["groups"][0]["node_count"], 3)
+        # no current requirement: the newest one's tree
+        (self.ws / ".os-optics" / "current.json").unlink()
+        self.assertEqual(ts.workspace_tree(self.ws), (self.ws / ".os-optics" / "designs" / B, B))
+
+    def test_an_older_workspace_shows_its_current_requirement_and_its_history_beside_it(self) -> None:
+        history = vf.HandTree(self.ws / ".os-optics", head="main")
+        old = history.commit("main", "before requirements")
+        history.write()
+        self.requirement(A, nodes=2)
+        # no current requirement: the workspace-wide tree, as before
+        self.assertEqual(ts.workspace_tree(self.ws), (None, None))
+        self.requirement(B, current=True, nodes=2)
+        base = self.opened()
+        self.assertEqual(base.design, B)
+        scoped = ts.ScopedTrees(base)
+        self.addCleanup(scoped.close)
+        doc = scoped.document(ts.Scope("workspace", None, ()))
+        self.assertEqual([(g["store"], g["historical"], g["node_count"]) for g in doc["groups"]],
+                         [(A, False, 2), (B, False, 2), (ts.HISTORY, True, 1)])
+        wide = scoped.source(ts.HISTORY)
+        self.assertIsNot(wide, base)
+        self.assertEqual(wide.node(old)["node_id"], old)
+
+    def test_a_workspace_without_a_tree_is_refused_with_what_makes_its_first_node(self) -> None:
+        with self.assertRaises(wc.WorkflowError) as caught:
+            ts.workspace_tree(self.ws)
+        self.assertEqual(caught.exception.code, "TREE_NOT_FOUND")
+        self.assertIn("os-optics-kit live run <project.json>", str(caught.exception))
+        self.assertIn("os-optics-kit node commit <project.json>", str(caught.exception))
+        self.requirement(A, current=True, nodes=0)
+        with self.assertRaises(wc.WorkflowError) as caught:
+            ts.workspace_tree(self.ws)
+        self.assertIn(f"requirement {A} of", str(caught.exception))
+        self.assertIn("then start the viewer again", str(caught.exception))
+
+    def test_the_viewer_serves_a_workspace_with_requirement_trees_only(self) -> None:
+        quiet_environment()
+        ids = self.requirement(A, current=True, nodes=2)
+        with ViewerSession(resolve_target(HOME_PROJECT), poll_interval=0.2) as session:
+            session.load_initial()
+            with LocalViewerServer(session, host="127.0.0.1", port=0, tree=self.ws) as server:
+                status, state, _h = _http_get_status_json(f"{server.url}api/tree/state")
+                self.assertEqual((status, state["requirement"]["id"]), (200, A))
+                status, node, _h = _http_get_status_json(f"{server.url}api/tree/node/{ids[0]}")
+                self.assertEqual((status, node["node_id"]), (200, ids[0]))
+                # the node is found in its requirement's tree (a hand-written Project may not render: 422, not 404)
+                status, snap, _h = _http_get_status_json(f"{server.url}api/snapshot?node={ids[0]}@{A}")
+                self.assertNotEqual(status, 404, snap)
+                status, err, _h = _http_get_status_json(f"{server.url}api/tree/state?store=~")
+                self.assertEqual((status, err["error"]["code"]), (404, "TREE_NOT_FOUND"))
+                self.assertIn("store=<requirement id>", err["error"]["message"])
+
+
+class ManyRequirementsTests(_Workspace):
+    """A workspace of more requirements than ``DESIGN_SOURCES`` trees kept open: a whole-workspace read opens each
+    tree once, and the next reads open none again (none is closed while the same document still needs it)."""
+
+    def test_repeated_whole_workspace_reads_reopen_no_tree(self) -> None:
+        count = ts.DESIGN_SOURCES + 1
+        for index in range(count):
+            design = f"d-{index:012x}"
+            tree = vf.HandTree(vf.register(self.ws, design, name=f"Requirement {index}"), head="s1")
+            tree.commit("s1", "first")
+            tree.commit("s1", None, auto=True)
+            tree.write()
+        opened: list[str] = []
+        real = ts.TreeSource
+
+        def counting(*args, **kwargs):
+            opened.append(kwargs.get("design") or "~")
+            return real(*args, **kwargs)
+
+        scoped = self.scoped()
+        with mock.patch.object(ts, "TreeSource", side_effect=counting):
+            per_read = []
+            for probe in (True, True, False):
+                before = len(opened)
+                doc = scoped.document(ts.Scope("workspace", None, ()), nodes=not probe)
+                per_read.append(len(opened) - before)
+                self.assertEqual(len(doc["groups"]), count + 1)
+                self.assertTrue(all(g["exists"] for g in doc["groups"]))
+        self.assertEqual(per_read, [count, 0, 0])
+
+
+class BigTreeTests(_Workspace):
+    """A tree too big to read whole when it is opened (more nodes than ``LAZY_NODES``): its first documents come from
+    its commit events, a background reader reads and checks every node file, and what the tree shows then is exactly
+    what a tree read whole shows: a damaged node file, a missing one and a commit event that names other parents than
+    its node file included. A node asked for by itself is read and checked at once."""
+
+    def _tree(self) -> dict:
+        root = vf.register(self.ws, A, name="Big", statement="many nodes")
+        tree = vf.large(root, solutions=3, nodes=240, every=40)
+        line: dict[str, list[str]] = {}
+        for event in tree.events:
+            line.setdefault(event["branch"], []).append(event["node_id"])
+        corrupt, gone, lied = line["s2"][9], line["s3"][19], line["s1"][29]
+        (root / "nodes" / f"{corrupt}.json").write_bytes(b"{not a node")
+        (root / "nodes" / f"{gone}.json").unlink()
+        # the commit event of s1's 30th node names s1's 5th as its parent; its file (the node) names the 29th
+        event = next(e for e in tree.events if e["node_id"] == lied)
+        event["parents"] = [line["s1"][4]]
+        tree.write()
+        return {"root": root, "tree": tree, "line": line, "corrupt": corrupt, "gone": gone, "lied": lied}
+
+    def test_the_first_documents_read_few_node_files_and_the_checked_tree_is_the_tree_read_whole(self) -> None:
+        made = self._tree()
+        line = made["line"]
+        gate = threading.Event()
+        real = ts.TreeSource._read_pending
+
+        def held(source: ts.TreeSource) -> None:  # the background reader waits until the test lets it go
+            gate.wait(60)
+            real(source)
+
+        node_reads: list[str] = []
+        read = st.TreeStore._read
+
+        def counted(path: Path) -> bytes | None:
+            if Path(path).parent.name == "nodes":
+                node_reads.append(Path(path).stem)
+            return read(path)
+
+        scope = ts.Scope("design", A, ())
+        with mock.patch.object(ts, "LAZY_NODES", 100), mock.patch.object(ts.TreeSource, "_read_pending", held), \
+                mock.patch.object(st.TreeStore, "_read", staticmethod(counted)):
+            scoped = self.scoped()
+            probe = scoped.document(scope, nodes=False)
+            first = scoped.document(scope)
+            # opening the tree and its first two documents read each solution's newest few nodes, nothing more
+            self.assertLessEqual(len(set(node_reads)), 3 * (ts.LAZY_TIP_DEPTH + 1), len(node_reads))
+            source = scoped.source(A)
+            assert source is not None
+            events: queue.Queue = queue.Queue()
+            source.subscribe(events)
+            group = first["groups"][0]
+            self.assertEqual(probe["groups"][0]["counts"], group["counts"])
+            self.assertGreater(source.state()["pending_nodes"], 100)
+            by_id = {n["node_id"]: n for n in group["nodes"]}
+            # a node not read yet: from its commit event, labelled, without metrics, and saying so
+            waiting = by_id[line["s2"][3]]
+            self.assertEqual((waiting["pending"], waiting["metrics"], waiting["label"], waiting["parents"]),
+                             (True, None, "s2\u00b74", [line["s2"][2]]))
+            self.assertIn(made["corrupt"], by_id)  # what its commit event says, until its file is read
+            # a node asked for by itself is read and checked now: the damaged one is refused before the reader came
+            with self.assertRaises(ts.TreeSourceError) as refused:
+                source.read_node(made["corrupt"])
+            self.assertEqual((refused.exception.code, refused.exception.status), ("TREE_OBJECT_CORRUPT", 422))
+            source.read_node(line["s1"][0])
+            self.assertEqual(source.summary(line["s1"][0])["pending"], False)
+            gate.set()
+            self.assertTrue(source.wait_read(60))
+            checked = scoped.document(scope)
+            told = []
+            while not events.empty():
+                item = events.get_nowait()
+                if item is not None:
+                    told.append(item[1])
+            self.assertIn(("resync", "checked"), [(m.get("kind"), m.get("reason")) for m in told])
+            self.assertNotEqual(checked["fingerprint"], first["fingerprint"])
+            state = source.state()
+            self.assertEqual(state["pending_nodes"], 0)
+            self.assertEqual([n["node_id"] for n in checked["groups"][0]["nodes"] if n["pending"]], [])
+            # the same tree read whole when it is opened (as every tree was before): the very same group and state
+            with mock.patch.object(ts, "LAZY_NODES", 10 ** 9):
+                eager = self.scoped()
+                whole = eager.document(scope)
+                whole_source = eager.source(A)
+                assert whole_source is not None
+                whole_state = whole_source.state()
+            self.assertEqual(checked["groups"][0], whole["groups"][0])
+            self.assertEqual((state["node_count"], state["problems"], state["branches"]),
+                             (whole_state["node_count"], whole_state["problems"], whole_state["branches"]))
+            self.assertEqual(state["problems"], sorted([f"TREE_OBJECT_CORRUPT: {made['corrupt']}",
+                                                        f"TREE_OBJECT_MISSING: {made['gone']}"]))
+            ids = {n["node_id"] for n in checked["groups"][0]["nodes"]}
+            # s1 follows its node files (its 6th to 29th nodes are there); s2 and s3 stop at the node that cannot be
+            # read
+            self.assertTrue(set(line["s1"]) <= ids)
+            self.assertEqual((set(line["s2"][:10]) & ids, set(line["s3"][:20]) & ids), (set(), set()))
+            self.assertTrue(set(line["s2"][10:]) <= ids and set(line["s3"][20:]) <= ids)
+            # nodes a commit adds to the checked tree are read at once: never shown half-read
+            tree = made["tree"]
+            added = [tree.commit("s2", None, auto=True, metrics=[vf.metric("length", 99.0, high=140.0)])
+                     for _ in range(3)]
+            tree.write()
+            source.poll_once()
+            after = {n["node_id"]: n for n in scoped.document(scope)["groups"][0]["nodes"]}
+            self.assertEqual([(after[n]["pending"], after[n]["metrics"] is not None) for n in added],
+                             [(False, True)] * 3)
+            self.assertEqual(source.state()["pending_nodes"], 0)
 
 
 @requires_engine
@@ -469,6 +737,14 @@ class LiveHubTests(unittest.TestCase):
                 with LocalViewerServer(session, host="127.0.0.1", port=0, live_channel=channel, tree=ws,
                                        live_poll_interval=0.05) as server:
                     url = f"{server.url}api/tree/scope?scope=design&design={A}"
+                    # the server hands the tree the hub's own attempt documents (not the hub behind ``links``)
+                    self.assertIsNotNone(server.scoped_trees.running)
+                    self.assertEqual([a["attempt_key"] for a in server.scoped_trees.running()], ["case-one/1"])
+                    # and the page's list of requirements carries each one's name and whole statement
+                    status, live, _headers = _http_get_status_json(f"{server.url}api/live/state")
+                    self.assertEqual((status, live["designs"]), (200, [{
+                        "id": A, "title": "780 nm 2x beam expander", "spec": vf.STATEMENT[:300],
+                        "name": "780 nm 2x beam expander", "statement": vf.STATEMENT}]))
 
                     def running() -> tuple[dict, str]:
                         status, doc, _headers = _http_get_status_json(url)
@@ -520,10 +796,36 @@ class PanelWordsTests(unittest.TestCase):
         self.assertEqual(sorted(word for word in words if "design" in word.lower() and "design tree" not in word.lower()
                                 and "design-tree" not in word.lower() and "designs saved" not in word.lower()), [])
 
-    def test_the_panel_loads_its_own_style_sheet(self) -> None:
+    def test_every_word_of_the_page_has_one_chinese_entry_and_none_of_the_earlier_container_words(self) -> None:
+        """The page (live.js, live-panels.js) and the tree panel share one table: a text has one entry, so the two
+        never say one thing in two ways; the words of the container before it was a requirement are gone."""
+        assets = Path(ts.__file__).resolve().parent / "assets"
+        i18n = (assets / "live-i18n.js").read_text(encoding="utf-8")
+        table = i18n[i18n.index("var ZH = {"):i18n.index("\n  };", i18n.index("var ZH = {"))]
+        table = re.sub(r"//[^\n]*", "", table)
+        text = r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*\""""
+        keys = [re.sub(r"\\(.)", r"\1", token[1:-1]) for token, colon in re.findall(rf"({text})\s*(:?)", table)
+                if colon]
+        self.assertGreater(len(keys), 200)
+        self.assertEqual(sorted(key for key in set(keys) if keys.count(key) > 1), [])
+        for gone in ("Current design", "Untitled design", "This conversation", "{n} branch", "{n} branches",
+                     "read-only"):
+            self.assertNotIn(gone, keys)
+        for kept in ("Current requirement", "Whole workspace", "This conversation only", "Untitled requirement",
+                     "Show the whole workspace", "History"):
+            self.assertIn(kept, keys)
+        self.assertNotIn("工作目录", i18n)   # the workspace is 工作区 everywhere the page speaks
+
+    def test_the_page_links_the_panels_style_sheet_and_the_server_serves_it(self) -> None:
+        from os_optics_kit.viewer.server import KIT_ASSETS
+
         assets = Path(ts.__file__).resolve().parent / "assets"
         self.assertTrue((assets / "live-tree.css").is_file())
-        self.assertIn("'/assets/live-tree.css'", (assets / "live-tree.js").read_text(encoding="utf-8"))
+        self.assertIn("live-tree.css", KIT_ASSETS)
+        self.assertIn('<link rel="stylesheet" href="/assets/live-tree.css">',
+                      (assets / "live.html").read_text(encoding="utf-8"))
+        # the page links it: the panel no longer adds a <link> of its own
+        self.assertNotIn("live-tree.css'", (assets / "live-tree.js").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

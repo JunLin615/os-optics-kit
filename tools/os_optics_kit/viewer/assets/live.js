@@ -144,9 +144,11 @@
   }
   // ------------------------------------------------------------------------------------------------ groups
   // What a tab, a seat and an activity lane stand for: one solution of a requirement. A case that names its line of
-  // work is grouped with the other cases (files) of that line: its `solution` (the hub publishes it on the case, its
-  // versions and its attempts), else its `variant` (an earlier hub: on attempts and versions); the case's own word
-  // first, then its newest attempt's. Such a group's key is '~s~<requirement id>~<name>' (never a case key). A case
+  // work is grouped with the other cases (files) of that line: the first solution that ran it (the last of the hub's
+  // `solutions`, newest first), else its `solution` (the hub publishes it on the case, its versions and its attempts),
+  // else its `variant` (an earlier hub: on attempts and versions); the case's own word first, then its newest
+  // attempt's. A case that two solutions ran (one Project file run on s1, then on b2) stays on the first one: its
+  // tab, seat and colour never move to the solution that ran it last, so no solution's tab goes away and none flips. Such a group's key is '~s~<requirement id>~<name>' (never a case key). A case
   // that names neither is a group of its own under its case key, with its own title: a page fed by an earlier hub
   // keeps one tab, one seat and one lane per design case, as before.
   // A group has one colour and one seat, shared by its cases; it takes its place in the strip when its first case is
@@ -166,6 +168,7 @@
       }
       return null;
     };
+    if (C.solutions.length) return { design: d, name: C.solutions[C.solutions.length - 1] };
     if (C.solution) return { design: d, name: C.solution };
     var line = newest('solution');
     if (line) return line;
@@ -217,10 +220,11 @@
     if (!C) {
       C = live.cases[key] = { key: key, attList: [], versions: Object.create(null), order: -1, seat: null, color: null,
         agents: [], sessions: [], createdSession: null, title: null, createdT: 0, current: null, design: null, designs: [],
-        solution: null, variant: null, group: null };
+        solution: null, solutions: [], variant: null, group: null };
     }
     if (doc.design !== undefined) C.design = typeof doc.design === 'string' && doc.design ? doc.design : null;
     if (doc.solution !== undefined) C.solution = nameOf(doc.solution);
+    if (Array.isArray(doc.solutions)) C.solutions = doc.solutions.filter(nameOf);
     if (doc.variant !== undefined) C.variant = nameOf(doc.variant);
     if (Array.isArray(doc.designs)) C.designs = doc.designs.filter(function (x) { return typeof x === 'string' && x; });
     if (doc.case_id !== undefined) C.id = doc.case_id;
@@ -421,8 +425,9 @@
         live.specs = Object.create(null);
         st.designs.forEach(function (d) {
           if (!d || typeof d.id !== 'string') return;
-          live.designs[d.id] = typeof d.title === 'string' ? d.title : '';
-          live.specs[d.id] = typeof d.spec === 'string' ? d.spec : '';
+          // its name and whole statement (the registration's own); an earlier server sends only title and spec
+          live.designs[d.id] = nameOf(d.name) || (typeof d.title === 'string' ? d.title : '');
+          live.specs[d.id] = nameOf(d.statement) || (typeof d.spec === 'string' ? d.spec : '');
         });
       }
       var out = [];

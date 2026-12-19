@@ -32,16 +32,17 @@
  *
  * The Live page also announces "scope": os-optics.select may then name the focused conversation, `session` (a string of
  * at most 300 characters) with `lineage` (at most 8 such strings: the conversations it was rewound from). The page then
- * shows that conversation's design: its own cases (the runs that recorded one of those sessions, live.js "scope"),
+ * shows that conversation's work: its own cases (the runs that recorded one of those sessions, live.js "scope"),
  * a waiting card while it has none, and every other conversation's result labelled as a reference; a select without
  * `session` leaves the page as it is (an older host: every case of the workspace, as before). Its selection echoes the
  * state as `scope`: "off" (no conversation named), "waiting", "own" or "reference". A context-only select (branch,
  * working directory, session) does not end an example.
- * The Live page also announces "design-scope": os-optics.select may then also name the conversation's design, `design`
- * (a design id [a-z0-9][a-z0-9._-]{0,62}, or null: none), and the scope mode, `scope`: "design" (that design's results,
- * whatever conversation of it published them, and its own design tree), "conversation" (the conversation's own, as
- * above) or "workspace" (read-only browsing of every design's results and trees, plus the workspace's unscoped
- * history); default "design" when a design is named, else "conversation". Any change of session, design or scope
+ * The Live page also announces "design-scope": os-optics.select may then also name the conversation's requirement,
+ * `design` (a requirement id [a-z0-9][a-z0-9._-]{0,62}, or null: none), and the scope mode, `scope`: "design" (that
+ * requirement's results, whatever conversation of it published them, and its own design tree), "conversation" (the
+ * conversation's own, as above) or "workspace" (read-only browsing of every requirement's results and trees, plus the
+ * workspace's unscoped history); default "design" when a requirement is named, else "conversation". Any change of
+ * session, requirement (`design`) or scope
  * resets the page's scoped state (live.js scopeTo, live-tree.js scope); its selection echoes "workspace" as the state
  * of the workspace scope. A select naming none of `session`, `design` and `scope` leaves the scope as it is.
  * The page shows the viewer two scopes, the current requirement (the protocol's `design`) and the whole workspace, and

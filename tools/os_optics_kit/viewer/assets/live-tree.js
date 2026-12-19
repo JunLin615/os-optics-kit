@@ -23,8 +23,10 @@
 
    "This conversation only" narrows every tree to the nodes this conversation wrote and their ancestors on the same
    solution. The filter is the page's: document.documentElement.dataset.conversationOnly is "1" while it is on, and an
-   "oso:conversation-only" CustomEvent on document ({on, conversation}) announces a change. The tree reads both, and
-   its own small toggle (shown when the page named a conversation) sets the same value and fires the same event.
+   "oso:conversation-only" CustomEvent on document ({on, conversation, lineage}) announces a change. The tree reads
+   both, and its own small toggle (shown when the page named a conversation) sets the same value and fires the same
+   event. What is on is always read from the attribute after the event: a page that cannot do what the toggle asked
+   (live.js setOnly) answers with its own event and puts the attribute back, inside the toggle's own dispatch.
 
    Data. A tree without solution records or marks (every tree of an earlier kit) reads the same: the server derives
    its solutions and labels (tree_source.py), and a server that sends none of the new fields still draws (a node's
@@ -60,13 +62,13 @@
     // scoped: scope {mode, design, session, lineage} (null: the workspace's own tree, as before), its key, the groups
     // read for it ([{store, design, title, historical, listed, refs, head, nodes, requirement, solutions, ...}]),
     // their fingerprint, the selected node's group, and the generation every answer is checked against
-    scope: null, scopeKey: '', groups: null, fingerprint: null, store: null, gen: 0, probing: false,
+    scope: null, scopeKey: '', groups: null, fingerprint: null, store: null, gen: 0, probing: false, stale: false,
     // unscoped: what /api/tree/state says of the tree's requirement and solutions
     info: null, infoBusy: false, infoAgain: false,
     // what the viewer opened or closed (row key -> true | false; absent: the row's default), how many pages of an
-    // opened group are drawn, a node to bring on screen at the next draw, and the conversation an
-    // "oso:conversation-only" event named
-    open: Object.create(null), pages: Object.create(null), reveal: null, conv: null
+    // opened group are drawn, a node to bring on screen at the next draw, and the conversation (with the
+    // conversations it was rewound from) an "oso:conversation-only" event named
+    open: Object.create(null), pages: Object.create(null), reveal: null, conv: null, convLineage: []
   };
   function storeKey() { return T.scope ? STORE_KEY + ':' + T.scopeKey : STORE_KEY; }
   function remembered() {
@@ -91,15 +93,6 @@
     if (text !== undefined && text !== null) e.textContent = text;
     return e;
   }
-  // the panel's own style sheet (live-tree.css), once
-  (function () {
-    if (document.querySelector('link[data-live-tree]')) return;
-    var link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = '/assets/live-tree.css';
-    link.setAttribute('data-live-tree', '1');
-    (document.head || document.documentElement).appendChild(link);
-  })();
   function fetchJSON(url) {
     return fetch(url, { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
       if (!r.ok) { var err = new Error('HTTP ' + r.status); err.status = r.status; throw err; }
@@ -162,7 +155,23 @@
     return null;
   }
   function nodeQuery(store) { return '?store=' + encodeURIComponent(store) + '&' + scopeQuery(); }
+  // unscoped: the store of the tree the viewer opened (the current requirement's, else the workspace's own)
+  function baseStore() {
+    var R = T.info && T.info.requirement;
+    return R && typeof R.id === 'string' && R.id ? R.id : HISTORY;
+  }
+  // whether what the panel shows holds node `id` (of `store`: a requirement id or '~'; null: any group)
+  function holds(id, store) {
+    if (!id || T.enabled !== true) return false;
+    var any = store === undefined || store === null;
+    if (T.scope) {
+      if (!any) { var G = groupOf(store); return !!(G && nodeOf(G, id)); }
+      return (T.groups || []).some(function (g) { return !!nodeOf(g, id); });
+    }
+    return (any || store === baseStore()) && !!T.nodes[id];
+  }
   function auditHref(id, store) {
+    if (!store && !T.scope) store = baseStore();
     // with the scope key: the server answers the Inspect page of a node only under a scope that shows it
     return '/audit?node=' + encodeURIComponent(id) + (store && store !== HISTORY ? '@' + encodeURIComponent(store) : '') +
       (T.scope ? '&' + scopeQuery() : '');
@@ -228,10 +237,13 @@
     });
   }
   // a cheap look at the scope's fingerprint: a re-read only when it moved. Unscoped, the nodes come with the stream;
-  // what the open panel says of its solutions (their status, the runs in progress) is read again instead
+  // what the open panel says of its solutions (their status, the runs in progress) is read again instead. A closed
+  // panel draws nothing: it reads nothing either (every run start and end would re-read the whole scope), and reads
+  // the scope again when it opens
   function probe() {
     if (!T.scope) { if (T.opened && T.enabled === true && T.seq !== null && !T.resyncing && !document.hidden) refreshInfo(); return; }
     if (T.probing || T.resyncing || T.enabled !== true || document.hidden) return;
+    if (!T.opened) { T.stale = true; return; }
     T.probing = true;
     var gen = T.gen;
     fetchJSON('/api/tree/scope?' + scopeQuery() + '&probe=1').then(function (doc) {
@@ -352,22 +364,26 @@
   }
 
   // ------------------------------------------------------------------------------------------------ the filter
-  // the conversation of the page: the scope's (and the conversations it was rewound from), else the one the page
-  // announced with the filter
+  // the conversation of the page (and the conversations it was rewound from): the scope's, else the one the page
+  // announced with the filter (the workspace's own tree is shown unscoped: its conversation comes with the event)
   function mine() {
     if (T.scope && T.scope.session) return [T.scope.session].concat(T.scope.lineage || []);
-    return T.conv ? [T.conv] : [];
+    return T.conv ? [T.conv].concat(T.convLineage) : [];
   }
   function filterOn() { return document.documentElement.getAttribute('data-conversation-only') === '1'; }
   function setFilter(on) {
     if (on) document.documentElement.setAttribute('data-conversation-only', '1');
     else document.documentElement.removeAttribute('data-conversation-only');
-    var detail = { on: !!on, conversation: (T.scope && T.scope.session) || T.conv || null };
+    var own = mine();
+    var detail = { on: !!on, conversation: own[0] || null, lineage: own.slice(1) };
     document.dispatchEvent(new CustomEvent('oso:conversation-only', { detail: detail }));
   }
   document.addEventListener('oso:conversation-only', function (e) {
     var d = e && e.detail;
-    if (d && typeof d.conversation === 'string' && d.conversation) T.conv = d.conversation;
+    if (d && 'conversation' in d) {   // the page's word on whose conversation this is (null: none is open here)
+      T.conv = typeof d.conversation === 'string' && d.conversation ? d.conversation : null;
+      T.convLineage = T.conv && Array.isArray(d.lineage) ? d.lineage.filter(function (x) { return typeof x === 'string' && x && x !== T.conv; }) : [];
+    }
     T.key = '';
     render();
   });
@@ -611,6 +627,9 @@
     root.appendChild(detailEl);
   }
 
+  // what a node row says of the node: what was said when it was marked (a run's node a commit made a milestone keeps
+  // that commit's words on its mark), else its own message
+  function noteOf(n) { return typeof n.note === 'string' && n.note ? n.note : n.message || null; }
   function score(n) {
     var m = n.metrics;
     if (!m) return { text: '', cls: '' };
@@ -640,7 +659,8 @@
     row.focus();
   }
   // the scope's name in the tree's header ('' unscoped)
-  var SCOPE_LABEL = { design: 'Current requirement', conversation: 'This conversation', workspace: 'Whole workspace' };
+  // (the conversation's own scope is what a conversation without a requirement gets: the page shows the filter on)
+  var SCOPE_LABEL = { design: 'Current requirement', conversation: 'This conversation only', workspace: 'Whole workspace' };
   var STATUS_TEXT = { active: 'In progress', abandoned: 'Abandoned', chosen: 'Chosen' };
   var MARK_TEXT = { milestone: 'Milestone', delivery: 'Delivered' };
   // who wrote a node: this conversation, another one, or several
@@ -680,11 +700,15 @@
         var st = el('p', 'rt-statement' + (r.all ? ' rt-all' : ''), text);
         st.title = text;
         li.appendChild(st);
-        if (text.length > STATEMENT_SHORT || text.indexOf('\n') >= 0) {
-          more = el('button', 'rt-more', r.all ? LT('Show less') : LT('Show all'));
-          more.type = 'button';
-          more.setAttribute('aria-expanded', r.all ? 'true' : 'false');
-          more.setAttribute('data-toggle', 't|' + (r.store === null ? '' : r.store));
+        // "Show all" whenever the clamp cuts the statement: a long or many-line one at once, any other once it is
+        // measured on screen (fitStatements: a Chinese statement fills three lines in a third of the characters)
+        more = el('button', 'rt-more', r.all ? LT('Show less') : LT('Show all'));
+        more.type = 'button';
+        more.setAttribute('aria-expanded', r.all ? 'true' : 'false');
+        more.setAttribute('data-toggle', 't|' + (r.store === null ? '' : r.store));
+        if (!r.all && text.length <= STATEMENT_SHORT && text.indexOf('\n') < 0) {
+          more.hidden = true;
+          more.setAttribute('data-fit', '1');
         }
       }
       var bits = [];
@@ -777,11 +801,12 @@
     line = el('div', 'vt-line');
     // the label; a node no solution holds has none: its message stands alone (its id is in its detail)
     if (n.label) line.appendChild(el('span', 'vt-id rt-label', n.label));
-    else if (!n.message) line.appendChild(el('span', 'vt-id rt-label', short(r.id)));
+    var said = noteOf(n);
+    if (!n.label && !said) line.appendChild(el('span', 'vt-id rt-label', short(r.id)));
     if ((n.marks || []).indexOf('delivery') >= 0) line.appendChild(el('b', 'rt-badge rt-b-delivery', LT('Delivered')));
     var sc = score(n);
     if (sc.text) line.appendChild(el('span', 'vt-score ' + sc.cls, sc.text));
-    if (n.message) { var nt = el('span', 'vt-note', n.message); nt.title = n.message; line.appendChild(nt); }
+    if (said) { var nt = el('span', 'vt-note', said); nt.title = said; line.appendChild(nt); }
     else if (n.auto === true) line.appendChild(el('span', 'vt-note rt-quiet', LT('automatic record')));   // a run's own node
     var a = el('a', 'vt-audit', '↗');
     var named = n.label || short(r.id);
@@ -804,7 +829,7 @@
   function sign(r) {
     if (r.k !== 'node') return r;
     var n = r.n;
-    return [r.key, r.depth, r.onpath, n.label, n.message, n.t, n.marks, n.milestone, n.metrics, n.conversations];
+    return [r.key, r.depth, r.onpath, n.label, noteOf(n), n.t, n.marks, n.milestone, n.metrics, n.conversations];
   }
   function render() {
     if (!root || !T.opened) return;
@@ -836,6 +861,7 @@
       rows.forEach(function (r) { frag.appendChild(draw(r)); });
       list.innerHTML = '';
       list.appendChild(frag);
+      fitStatements();
       emptyEl.hidden = count > 0;
       renderEmpty(narrow && count === 0 && all > 0);
       var stop = (had && list.querySelector('[data-key="' + cssq(had) + '"]')) ||
@@ -845,6 +871,15 @@
     }
     renderDetail();
   }
+  // a statement the clamp cuts offers "Show all", one that fits does not (measured: the panel is on screen)
+  function fitStatements() {
+    if (!list || !T.opened) return;
+    Array.prototype.forEach.call(list.querySelectorAll('.rt-more[data-fit]'), function (m) {
+      var li = m.closest('.rt-root'), st = li && li.querySelector('.rt-statement');
+      m.hidden = !(st && st.scrollHeight > st.clientHeight + 1);
+    });
+  }
+  window.addEventListener('resize', fitStatements);
   function renderDetail() {
     if (!detailEl) return;
     var id = T.selected, G = T.scope ? groupOf(T.store) : groups()[0];
@@ -864,7 +899,7 @@
     var d = T.detail, full = d && !d.error && d.summary ? d.summary : n;   // the node's own summary once it is read
     var top = el('div', 'dt-d-h');
     top.appendChild(el('span', 'vt-id', full.label || n.label || short(id)));
-    top.appendChild(el('span', 'vt-note', n.message || ''));
+    top.appendChild(el('span', 'vt-note', noteOf(n) || ''));
     detailEl.appendChild(top);
     // its place in the tree: solution, marks, and whether a run recorded it or somebody saved it (lines of their own
     // class: the render source below stays the detail's first .dt-d-info)
@@ -936,6 +971,7 @@
   function open() {
     if (!root || T.enabled !== true) return;
     T.opened = true;
+    if (T.scope && T.stale) { T.stale = false; scopedResync(); }   // what changed while it was closed
     root.hidden = false;
     T.key = '';
     if (T.selected) T.reveal = { id: T.selected, store: T.scope ? T.store : null };   // the remembered node, on screen
@@ -1018,6 +1054,7 @@
     T.scopeKey = key;
     T.nodes = Object.create(null); T.refs = {}; T.head = null; T.seq = null; T.groups = null; T.fingerprint = null;
     T.buffer = []; T.resyncing = false; T.again = false; T.probing = false; T.info = null; T.infoBusy = false; T.infoAgain = false;
+    T.stale = false;
     T.detail = null; T.detailFor = null; T.key = ''; T.open = Object.create(null); T.pages = Object.create(null); T.reveal = null;
     var was = remembered();
     T.selected = was.id; T.store = was.store;
@@ -1033,14 +1070,20 @@
     enabled: function () { return T.enabled === true; },
     message: message,
     connected: function () { resync(); },
-    select: function (id, store) { if (!T.opened) open(); select(id, store, true); },
+    // a node the panel does not show (another requirement's, outside the scope) opens nothing: false
+    select: function (id, store) {
+      if (!holds(id, store)) return false;
+      if (!T.opened) open();
+      select(id, store, true);
+      return true;
+    },
     open: open,
     close: close,
     scope: scope,
     state: function () {
       return { enabled: T.enabled, seq: T.seq, nodes: Object.keys(T.nodes).length, refs: T.refs, selected: T.selected,
                store: T.store, scope: T.scope ? T.scope.mode : null, design: T.scope ? T.scope.design : null,
-               filter: filterOn() && mine().length > 0,
+               filter: filterOn() && mine().length > 0, opened: T.opened, stale: T.stale,
                groups: (T.groups || []).map(function (g) { return { store: g.store, title: g.title, historical: g.historical,
                                                                      nodes: Object.keys(g.nodes).length }; }) };
     }
