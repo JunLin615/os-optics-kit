@@ -166,8 +166,17 @@ def _settled(frame) -> dict:
     raise AssertionError(("the Live page never came to rest", last))
 
 
+#: how far the camera's eye may end from where it was (the eye is rounded to 0.1 and a settled orbit can rest one
+#: rounding step away: -903.2 against -903.1), far below anything a viewer would see as a moved camera
+EYE_TOLERANCE = 0.5
+
+
 def _assert_same(before: dict, frame, where: str) -> None:
     after = _settled(frame)
+    eyes = before.get("eye"), after.get("eye")
+    if all(isinstance(e, list) and len(e) == 3 for e in eyes):
+        assert all(abs(a - b) <= EYE_TOLERANCE for a, b in zip(*eyes)), (where, "the camera moved", eyes)
+        before, after = {**before, "eye": None}, {**after, "eye": None}
     assert after == before, (where, before, after)
 
 
@@ -290,6 +299,14 @@ def test_inspect_opens_inside_the_embedded_live_page_and_back_returns_to_it_unch
                 frame.wait_for_function("() => !window.OSOpticsInspect.isOpen() && !document.querySelector('#inspect iframe')",
                                         timeout=5000)
                 _assert_same(before, frame, "tree detail Inspect, Back")
+                assert frame.evaluate("() => document.activeElement && document.activeElement.className") == "dt-open"
+                # the tree draws its detail again whenever it reads the tree: the keyboard stays on the Inspect link
+                frame.evaluate("() => { window.__treeRedraws = 0; const d = document.querySelector('#dtree .dt-d-acts');"
+                               " new MutationObserver(() => { window.__treeRedraws++; })"
+                               ".observe(d.parentNode, { childList: true, subtree: true });"
+                               " window.OSOpticsTree.connected(); }")
+                frame.wait_for_function("() => window.__treeRedraws > 0", timeout=10000)
+                frame.wait_for_timeout(500)
                 assert frame.evaluate("() => document.activeElement && document.activeElement.className") == "dt-open"
                 page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "en"})
                 frame.wait_for_function("() => document.documentElement.getAttribute('lang') === 'en'", timeout=5000)

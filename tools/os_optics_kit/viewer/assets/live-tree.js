@@ -895,6 +895,10 @@
         if (gen === T.gen && T.detailFor === want) { T.detail = doc; renderDetail(); }
       }).catch(function () { if (gen === T.gen && T.detailFor === want) { T.detail = { error: true }; renderDetail(); } });
     }
+    // drawn again on every render: a link or button of the detail that has the keyboard keeps it (its equal in the
+    // new detail), so the focus Inspect's Back gives back, or a keyboard user's place, is not lost to a redraw
+    var act = document.activeElement, keep = act && act !== detailEl && detailEl.contains(act)
+      ? [act.tagName, act.className, act.getAttribute('href'), act.textContent] : null;
     detailEl.innerHTML = '';
     var d = T.detail, full = d && !d.error && d.summary ? d.summary : n;   // the node's own summary once it is read
     var top = el('div', 'dt-d-h');
@@ -951,6 +955,13 @@
       acts.appendChild(l);
     });
     detailEl.appendChild(acts);
+    if (keep) {
+      var twins = Array.prototype.filter.call(detailEl.querySelectorAll(keep[0]), function (x) {
+        return x.className === keep[1] && x.getAttribute('href') === keep[2];
+      });
+      var same = twins.filter(function (x) { return x.textContent === keep[3]; })[0] || twins[0];
+      if (same) { try { same.focus({ preventScroll: true }); } catch (e) { /* not focusable */ } }
+    }
   }
   // select node `id` (of group `store` when scoped: else the first group holding it); `show`: bring its row on screen
   // (its root, its solution and the group of nodes holding it open)

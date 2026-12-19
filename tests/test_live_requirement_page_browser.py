@@ -520,8 +520,16 @@ def test_tabs_seats_and_lanes_are_per_solution_and_per_file_where_a_case_names_n
                 g = _grouped(page, "S.groups.length === 13 && S.tabs.length === 13 && S.idleSeen")
                 assert 3 <= len(g["seats"]) <= 8 and g["idle"] == f"+{13 - len(g['seats'])} idle", g
                 assert "Custom asphere" in [t["label"] for t in g["tabs"]] and g["lanes"] == 13, g
-                page.wait_for_function("() => window.__live.panels.traceHidden > 0", timeout=10000)
+                # the activity panel hides lanes as it draws them: wait until it has hidden the ones beyond the most
+                # active eight, then until the count stays put (it was read mid-draw: 2 to 4)
+                page.wait_for_function("() => window.__live.panels.traceHidden >= 13 - 8", timeout=20000)
                 hidden = page.evaluate("() => window.__live.panels.traceHidden")
+                for _ in range(20):
+                    page.wait_for_timeout(500)
+                    now = page.evaluate("() => window.__live.panels.traceHidden")
+                    if now == hidden:
+                        break
+                    hidden = now
                 assert 13 - 8 <= hidden <= 13 - 4, hidden
                 page.click("#seats .seat-idle")   # unfolded: every solution's seat
                 g = _grouped(page, "S.seats.length === 13")
