@@ -243,12 +243,48 @@ def test_the_hub_publishes_the_solution_of_every_case_version_and_attempt(tmp_pa
     assert (shown["solution"], shown["solutions"]) == ("b2", ["b2"])
     assert [version["solution"] for version in shown["versions"]] == ["b2"]
     assert [attempt["solution"] for attempt in shown["attempts"]] == ["b2"]
-    # a later run of the same file on another solution: the case follows its newest attempt, the version stays
-    _run(tmp_path, project, out="r2", env=_bound(ws, DSH_OSO_DESIGN_VARIANT="b3"))
+    # a run that names its case on another solution: the case follows its newest attempt, the version stays
+    _run(tmp_path, project, out="r2", env=_bound(ws, DSH_OSO_DESIGN_VARIANT="b3"), case=case_key)
     shown = _shown(ws / ".os-optics" / "live", case_key)
     assert (shown["solution"], shown["solutions"]) == ("b3", ["b3", "b2"])
     assert [attempt["solution"] for attempt in shown["attempts"]] == ["b2", "b3"]
     assert [version["solution"] for version in shown["versions"]] == ["b2"]
+
+
+def test_one_file_run_by_two_solutions_is_one_case_per_solution(tmp_path):
+    """A run that names no case joins only a case whose attempts name its solution or none; the file's per-file case
+    stays the first solution's (existing cases stay where they are), and another solution's runs of the file get a
+    case of their own (``design_stream_id(project, "<design>~<solution>")``), each a tab of its own on the page."""
+    ws = tmp_path / "ws"
+    channel = ws / ".os-optics" / "live"
+    project = _project(ws)
+    _code, _out, lines = _run(tmp_path, project, env=_bound(ws, DSH_OSO_DESIGN_VARIANT="b2"))
+    first = _live(lines)["case"]
+    assert first == design_stream_id(project, D_A)
+    _code, _out, lines = _run(tmp_path, project, out="r2", env=_bound(ws, DSH_OSO_DESIGN_VARIANT="b3"))
+    second = _live(lines)["case"]
+    assert second == design_stream_id(project, f"{D_A}~b3") != first
+    _code, _out, lines = _run(tmp_path, project, out="r3", env=_bound(ws, DSH_OSO_DESIGN_VARIANT="b2"))
+    assert _live(lines)["case"] == first  # b2 keeps its case
+    _code, _out, lines = _run(tmp_path, project, out="r4", env=_bound(ws, DSH_OSO_DESIGN_VARIANT="b3"))
+    assert _live(lines)["case"] == second
+    assert registry.case_solutions(channel, first) == {"b2"} and registry.case_solutions(channel, second) == {"b3"}
+    assert _shown(channel, first)["solutions"] == ["b2"] and _shown(channel, second)["solutions"] == ["b3"]
+    # the edit lineage: an edit of a version of b2's case joins it on b2 only
+    digest = registry.document_digest(project.read_bytes())
+    edited = ws / "bench" / "edited.json"
+    changes = {"base_document_sha256": digest}
+    assert registry.cases_with_digest(channel, digest, design=D_A) == sorted([first, second])
+    assert registry.cases_with_digest(channel, digest, design=D_A, solution="b2") == [first]
+    assert capture._undeclared_case(channel, edited, changes, D_A, "b2") == first
+    assert capture._undeclared_case(channel, edited, changes, D_A, "b3") == second
+    assert capture._undeclared_case(channel, edited, changes, D_A, "b4") == design_stream_id(edited, D_A)
+    assert capture._undeclared_case(channel, edited, changes, D_A) == design_stream_id(edited, D_A)  # two: ambiguous
+    # a case none of whose attempts names a solution is anybody's (a run registered before its requirement had one)
+    _run(tmp_path, project, out="r5", env=_bound(ws, "d-0b0b0b0b0b0b"))
+    other = design_stream_id(project, "d-0b0b0b0b0b0b")
+    assert registry.case_solutions(channel, other) == set()
+    assert capture._undeclared_case(channel, project, None, "d-0b0b0b0b0b0b", "s1") == other
 
 
 def test_records_that_name_no_solution_read_as_none_and_an_earlier_kits_variant_as_its_solution(tmp_path):

@@ -285,7 +285,7 @@ def _publish(channel: Path, run_dir: Path, project_path: Path, data: bytes, proj
     agent_value = (env.get(capture.AGENT_ENV) or "").strip()
     agent = capture.fitted_name(agent_value) if agent_value else None
     changes = registry.edit_record(project_path, project_sha256)
-    case_id = capture._undeclared_case(channel, project_path, changes, design)
+    case_id = capture._undeclared_case(channel, project_path, changes, design, scope.solution)
     budget, wavelengths = capture._project_facts(data)
     try:
         registration = registry.register(

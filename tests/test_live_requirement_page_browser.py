@@ -1089,8 +1089,8 @@ def test_one_file_run_by_two_solutions_outside_a_host_keeps_its_tabs_and_its_nod
     each finished run is a node, ``node solution start b2``, a run of the same file on b2):
       - ``view --live --tree`` opens it although it has no workspace-wide tree, and the standalone page's tree is
         the current requirement's (not an empty History);
-      - the file's tab stays the first solution's when b2 runs the file: the s1 tab keeps its key and its colour (a
-        case is shown under the first solution that ran it; one case per solution is the runs lane's part);
+      - one case per solution: b2's run of the file is a case and a tab of its own, and the s1 tab keeps its key, its
+        colour and s1's versions only;
       - the version tree's node link (◆) names the node's requirement (``<node>@<requirement>``), the inspection
         page's snapshot answers it, and the click selects the node in the tree; a node the tree does not show opens
         nothing;
@@ -1139,10 +1139,13 @@ def test_one_file_run_by_two_solutions_outside_a_host_keeps_its_tabs_and_its_nod
             assert (b2["label"], b2["solution"]) == ("b2\u00b71", "b2"), b2
             vb._wait_atts(page, "Object.keys(A).length === 4 && Object.values(A).every(a => a.nodeId)")
             hub = page.evaluate("() => fetch('/api/live/state').then(r => r.json())")
-            # the first solution that ran each case (the hub lists a case's solutions newest first)
+            # one case per solution: b2's run of the file is a case of its own, s1's case keeps s1's three versions
+            cases = {tuple(c.get("solutions") or ()): len(c["versions"]) for c in hub["cases"]}
+            assert cases == {("s1",): 3, ("b2",): 1}, cases
             owners = sorted({c["solutions"][-1] for c in hub["cases"] if c.get("solutions")})
+            assert owners == ["b2", "s1"], owners
             g = _grouped(page, f"S.groups.length === {len(owners)} && S.tabs.length === {len(owners)}")
-            assert sorted(x["solution"] for x in g["groups"]) == owners and "s1" in owners, (owners, g["groups"])
+            assert sorted(x["solution"] for x in g["groups"]) == owners, (owners, g["groups"])
             first = next(t for t in g["tabs"] if t["solution"] == "s1")
             assert first["accent"] == accent, (accent, g["tabs"])
             assert page.evaluate("() => window.OSOpticsTree.state().nodes") == 4
@@ -1152,7 +1155,8 @@ def test_one_file_run_by_two_solutions_outside_a_host_keeps_its_tabs_and_its_nod
             page.wait_for_function("() => document.querySelectorAll('#vtree a.vt-node').length >= 3", timeout=10000)
             links = page.evaluate("() => Array.from(document.querySelectorAll('#vtree a.vt-node')).map(a => "
                                   "[a.getAttribute('data-node'), a.getAttribute('href')])")
-            assert {n["node_id"] for n in s1} <= {node for node, _href in links}, links
+            # s1's tab shows s1's versions only: b2's run is not among them
+            assert {n["node_id"] for n in s1} == {node for node, _href in links}, (links, b2["node_id"])
             for node, href in links:
                 assert href == f"/audit?node={node}%40{req}", href
                 status = page.evaluate("u => fetch(u).then(r => r.status)", f"/api/snapshot?node={node}@{req}")

@@ -392,20 +392,34 @@ def _alias(value: Any, alias: Any, option: str, alias_option: str) -> Any:
 
 
 def _undeclared_case(channel_dir: Path, project_path: Path, changes: dict[str, Any] | None,
-                     design: str | None = None) -> str:
+                     design: str | None = None, solution: str | None = None) -> str:
     """The case of a run that names none: the one case of the channel holding the version its edit record started
     from, else the old per-Project-file id (the Project's name and a short hash of its path). Bound to a design
     (``design``): only that design's cases are joined, and the per-file id is the design's own
-    (``design_stream_id``). Total."""
+    (``design_stream_id``). Of a solution (``solution``): one case per solution, so a file two solutions run keeps
+    apart cases (each its own tab on the Live page): only cases whose attempts name that solution or none are joined,
+    and when the per-file case already holds attempts of another solution this solution's per-file id is
+    ``design_stream_id(project, "<design>~<solution>")`` (the first solution keeps the existing id, so existing cases
+    stay where they are). Total."""
     base = (changes or {}).get("base_document_sha256")
     if isinstance(base, str):
         try:
-            found = registry.cases_with_digest(channel_dir, base, design=design)
+            found = registry.cases_with_digest(channel_dir, base, design=design, solution=solution if design else None)
         except Exception:  # noqa: BLE001 - a channel that cannot be read only loses the lineage
             found = []
         if len(found) == 1:
             return found[0]
-    return design_stream_id(project_path, design) if design else default_stream_id(project_path)
+    if not design:
+        return default_stream_id(project_path)
+    case_id = design_stream_id(project_path, design)
+    if solution is not None:
+        try:
+            others = registry.case_solutions(channel_dir, case_id) - {solution}
+        except Exception:  # noqa: BLE001 - a channel that cannot be read keeps the per-file id
+            others = set()
+        if others:
+            return design_stream_id(project_path, f"{design}~{solution}")
+    return case_id
 
 
 class _Beater:
@@ -525,7 +539,8 @@ def run_stream(
         budget, wavelengths = _project_facts(data)
         changes = _changes(project_path, project_sha256)
         design, variant = scope.design, scope.variant
-        case_id = case if case is not None else _undeclared_case(channel_dir, project_path, changes, design)
+        case_id = case if case is not None else _undeclared_case(channel_dir, project_path, changes, design,
+                                                                 scope.solution)
         registration: Registration | None = None
         try:
             registration = registry.register(

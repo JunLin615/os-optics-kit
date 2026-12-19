@@ -67,7 +67,8 @@ __all__ = [
     "VERSION_SCHEMA",
     "AttemptWriter", "ChannelUnavailable", "LiveRunError", "Registration", "amend_end", "attempt_numbers",
     "attempt_status",
-    "case_dir", "case_folders", "case_list", "case_tree", "cases_with_digest", "design_fields", "document_digest",
+    "case_dir", "case_folders", "case_list", "case_solutions", "case_tree", "cases_with_digest", "design_fields",
+    "document_digest",
     "edit_record",
     "legacy_attempt", "legacy_attempt_numbers", "legacy_end", "legacy_stream", "legacy_stream_ids", "list_case_ids",
     "bound_digests", "manifest_project_sha256", "newest_mtime", "process_namespace", "read_attempt", "read_beat",
@@ -374,12 +375,32 @@ def read_beat(channel: str | Path, case_id: str, n: int) -> dict[str, Any] | Non
     return doc if isinstance(doc, dict) and _number(doc.get("t")) is not None else None
 
 
-def cases_with_digest(channel: str | Path, digest: str, *, design: str | None = None) -> list[str]:
+def case_solutions(channel: str | Path, case_id: str) -> set[str]:
+    """The solutions the attempts of a case name: each attempt's start record, else (a run registered before its
+    requirement had a solution) the ``solution`` its end record names, as the hub reads them. Total."""
+    found: set[str] = set()
+    for n in attempt_numbers(channel, case_id):
+        doc = read_attempt(channel, case_id, n)
+        if doc is None:
+            continue
+        solution = solution_of(doc)
+        if solution is None and valid_design(doc.get("design")):
+            solution = solution_of({"design": doc["design"], "solution": (read_end(channel, case_id, n) or {})
+                                    .get("solution")})
+        if solution is not None:
+            found.add(solution)
+    return found
+
+
+def cases_with_digest(channel: str | Path, digest: str, *, design: str | None = None,
+                      solution: str | None = None) -> list[str]:
     """The cases holding a version of this document digest (how a run that names no case finds its edit's case); with
-    ``design``, only the cases that design created (``design`` of their ``case.json``)."""
+    ``design``, only the cases that design created (``design`` of their ``case.json``); with ``solution``, only the
+    cases whose attempts name that solution or none (``case_solutions``: one case per solution)."""
     return [case_id for case_id in list_case_ids(channel)
             if (design is None or (read_case(channel, case_id) or {}).get("design") == design)
-            and any(v["document_sha256"] == digest for v in read_versions(channel, case_id).values())]
+            and any(v["document_sha256"] == digest for v in read_versions(channel, case_id).values())
+            and (solution is None or case_solutions(channel, case_id) <= {solution})]
 
 
 _START_NAME = re.compile(r"([1-9][0-9]{0,8})\.json")
