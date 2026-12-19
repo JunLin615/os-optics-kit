@@ -158,7 +158,9 @@ def _open(command: str, project: Path, out_dir: Path | None) -> Feed | None:
     registration = registry.register(
         channel_dir, case_id, project_path, data, keep_current=True,
         default_title=capture.fitted_name(capture.default_label(project_path)), agent=agent, changes=changes,
-        session=session, design=design, variant=variant, solution=scope.solution)
+        session=session, design=design, variant=variant, solution=scope.solution,
+        solution_case=capture._solution_case(project_path, case_id, design, scope.solution))
+    case_id = registration.case_id
     writer = registry.AttemptWriter(channel_dir, case_id, registration.version_id)
     run_dir = (out_dir.resolve() if out_dir is not None else project_path.parent).as_posix()
     started_at, started_t = registry._stamp()

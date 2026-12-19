@@ -291,7 +291,9 @@ def _publish(channel: Path, run_dir: Path, project_path: Path, data: bytes, proj
         registration = registry.register(
             channel, case_id, project_path, data, default_title=capture.fitted_name(default_label(project_path)),
             agent=agent, changes=changes, session=session, design=design, variant=variant,
-            solution=scope.solution)
+            solution=scope.solution,
+            solution_case=capture._solution_case(project_path, case_id, design, scope.solution))
+        case_id = registration.case_id
     except registry.LiveRunError as exc:
         return _skipped(f"refused:{exc.code}", **tagged)
     except (registry.ChannelUnavailable, OSError):

@@ -33,8 +33,9 @@ version of the case (v1, v2, ... or ``--version ID``, the same grammar but not e
 attempt of its version. A new version's parent is ``--parent VERSION`` (an id or vN), the version holding the content
 of ``--parent-project FILE``, none with ``--root``; else the version the ``os-optics-kit edit`` record beside the
 Project (NAME.changes.json) started from (its base file is registered as a version first when the case does not
-hold that content: BASE_REGISTERED; a base file that is gone refuses: BASE_NOT_REGISTERED, declare the parent), else
-the case's current version. Running a version makes it the case's
+hold that content: BASE_REGISTERED; a base file that is gone takes a copy of the version of another case of the
+requirement holding that content, parent_basis other-case; else it refuses: BASE_NOT_REGISTERED, declare the
+parent), else the case's current version. Running a version makes it the case's
 current version unless ``--keep-current``. ``--case-title`` names the case (default: the Project's folder for
 project.json, else its file name); ``--label`` notes this run's version; ``--agent`` names the seat that started the
 run (default: the OS_OPTICS_KIT_LIVE_AGENT environment variable). Names take 1 to 48 printable characters.

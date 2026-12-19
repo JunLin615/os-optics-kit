@@ -287,6 +287,93 @@ def test_one_file_run_by_two_solutions_is_one_case_per_solution(tmp_path):
     assert capture._undeclared_case(channel, project, None, "d-0b0b0b0b0b0b", "s1") == other
 
 
+def test_the_first_solution_keeps_a_file_case_another_solution_also_ran(tmp_path):
+    """A per-file case belongs to the solution that created it (``case.json``), not to whichever solutions its
+    attempts name: a case two solutions ran (an earlier commit's, or one a run named with ``--case``) stays its
+    owner's, and the other solution's runs of the file get their own case. A case an earlier commit wrote without an
+    owner belongs to the solution of its oldest attempt that names one."""
+    ws = tmp_path / "ws"
+    channel = ws / ".os-optics" / "live"
+    project = _project(ws)
+    first = design_stream_id(project, D_A)
+    _run(tmp_path, project, env=_bound(ws, DSH_OSO_DESIGN_VARIANT="s1"))
+    _run(tmp_path, project, out="r2", env=_bound(ws, DSH_OSO_DESIGN_VARIANT="b2"), case=first)  # a mixed case
+    assert registry.case_solutions(channel, first) == {"s1", "b2"}
+    _code, _out, lines = _run(tmp_path, project, out="r3", env=_bound(ws, DSH_OSO_DESIGN_VARIANT="s1"))
+    assert _live(lines)["case"] == first  # the owner keeps it
+    assert registry.case_owner(channel, first) == "s1"
+    _code, _out, lines = _run(tmp_path, project, out="r4", env=_bound(ws, DSH_OSO_DESIGN_VARIANT="b2"))
+    assert _live(lines)["case"] == design_stream_id(project, f"{D_A}~b2")
+    # a case written without an owner: the oldest attempt that names a solution decides
+    case_file = channel / "designs" / first / "case.json"
+    doc = json.loads(case_file.read_text(encoding="utf-8"))
+    del doc["solution"]
+    case_file.write_text(json.dumps(doc), encoding="utf-8")
+    assert registry.case_owner(channel, first) == "s1"
+    _code, _out, lines = _run(tmp_path, project, out="r5", env=_bound(ws, DSH_OSO_DESIGN_VARIANT="s1"))
+    assert _live(lines)["case"] == first
+    assert capture._undeclared_case(channel, project, None, D_A, "b2") == design_stream_id(project, f"{D_A}~b2")
+
+
+def test_two_first_runs_of_two_solutions_on_one_file_never_share_its_case(tmp_path):
+    """The owner is decided when the case is created, under its lock: a run of b2 that chose the file's case before
+    a run of s1 created it registers in b2's own case, and nothing of it is written into s1's."""
+    ws = tmp_path / "ws"
+    channel = ws / ".os-optics" / "live"
+    project = _project(ws)
+    first = design_stream_id(project, D_A)
+    real = capture._undeclared_case
+
+    def racing(*args, **kwargs):
+        chosen = real(*args, **kwargs)
+        assert chosen == first  # nothing on disk yet
+        registry.register(channel, chosen, project, project.read_bytes(), design=D_A, solution="s1")  # s1 is first
+        return chosen
+
+    with mock.patch.object(capture, "_undeclared_case", side_effect=racing):
+        _code, _out, lines = _run(tmp_path, project, env=_bound(ws, DSH_OSO_DESIGN_VARIANT="b2"))
+    live = _live(lines)
+    assert live["case"] == design_stream_id(project, f"{D_A}~b2") != first
+    assert registry.read_attempt(channel, live["case"], 1)["solution"] == "b2"
+    assert registry.case_owner(channel, first) == "s1" and registry.attempt_numbers(channel, first) == []
+    assert list(registry.read_versions(channel, first)) == ["v1"]
+
+
+def test_an_edit_of_another_solutions_version_keeps_its_lineage_when_the_base_file_changed(tmp_path):
+    """The review's sequence: s1 runs model.json (X); b2 edits it into b2.json; model.json is rewritten (Y); b2 runs
+    b2.json. The edit's base X is a version of s1's case only, which b2 does not join, and the base file no longer
+    holds X: b2's new case registers a copy of s1's version as its base (``copied_from``), and the run is its child
+    (the run is recorded, not refused BASE_NOT_REGISTERED)."""
+    from tests.test_live_registry import _edit
+
+    ws = tmp_path / "ws"
+    channel = ws / ".os-optics" / "live"
+    model = _project(ws, "model.json")
+    _code, _out, lines = _run(tmp_path, model, env=_bound(ws, DSH_OSO_DESIGN_VARIANT="s1"))
+    first = _live(lines)["case"]
+    x = registry.document_digest(model.read_bytes())
+    document = json.loads(model.read_text(encoding="utf-8"))
+    document["compute_budget"] = {"max_paths": 32}
+    b2 = _edit(model, "b2.json", document)
+    document["compute_budget"] = {"max_paths": 16}
+    model.write_text(json.dumps(document), encoding="utf-8")  # Y: the base file no longer holds X
+    code, _out, lines = _run(tmp_path, b2, out="r2", env=_bound(ws, DSH_OSO_DESIGN_VARIANT="b2"))
+    assert not [line for line in lines if "error" in line], lines
+    live = _live(lines)
+    assert live["case"] == design_stream_id(b2, D_A) != first and live["solution"] == "b2"
+    assert (live["version"], live["parent"], live["parent_basis"], live["registered_bases"]) == (
+        "v2", "v1", "edit-record", ["v1"])
+    base = registry.read_versions(channel, live["case"])["v1"]
+    assert (base["registered_as"], base["parent"], base["parent_basis"], base["document_sha256"]) == (
+        "base", None, "other-case", x)
+    assert base["copied_from"] == {"case_id": first, "version_id": "v1"} and base["solution"] == "b2"
+    [warning] = _warnings(lines, "BASE_REGISTERED")
+    assert warning["copied_from"] == [{"case_id": first, "version_id": "v1"}] and first in warning["message"]
+    assert registry.read_attempt(channel, live["case"], 1)["version_id"] == "v2"
+    assert registry.case_owner(channel, live["case"]) == "b2"
+    assert list(registry.read_versions(channel, first)) == ["v1"]  # s1's case is untouched
+
+
 def test_records_that_name_no_solution_read_as_none_and_an_earlier_kits_variant_as_its_solution(tmp_path):
     channel = tmp_path / "channel"
     project = _project(tmp_path / "ws")

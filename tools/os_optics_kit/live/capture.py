@@ -397,10 +397,12 @@ def _undeclared_case(channel_dir: Path, project_path: Path, changes: dict[str, A
     from, else the old per-Project-file id (the Project's name and a short hash of its path). Bound to a design
     (``design``): only that design's cases are joined, and the per-file id is the design's own
     (``design_stream_id``). Of a solution (``solution``): one case per solution, so a file two solutions run keeps
-    apart cases (each its own tab on the Live page): only cases whose attempts name that solution or none are joined,
-    and when the per-file case already holds attempts of another solution this solution's per-file id is
-    ``design_stream_id(project, "<design>~<solution>")`` (the first solution keeps the existing id, so existing cases
-    stay where they are). Total."""
+    apart cases (each its own tab on the Live page): only cases that solution owns or nobody does
+    (``registry.case_owner``: the solution of the run that created the case) are joined, and when the per-file case
+    is another solution's this solution's per-file id is ``_solution_case``, ``design_stream_id(project,
+    "<design>~<solution>")`` (the first solution keeps the file's case, so existing cases stay where they are). The
+    owner is decided again under the case's lock when the run registers (``registry.register``'s ``solution_case``):
+    two first runs of two solutions never share the case. Total."""
     base = (changes or {}).get("base_document_sha256")
     if isinstance(base, str):
         try:
@@ -414,12 +416,20 @@ def _undeclared_case(channel_dir: Path, project_path: Path, changes: dict[str, A
     case_id = design_stream_id(project_path, design)
     if solution is not None:
         try:
-            others = registry.case_solutions(channel_dir, case_id) - {solution}
+            owner = registry.case_owner(channel_dir, case_id)
         except Exception:  # noqa: BLE001 - a channel that cannot be read keeps the per-file id
-            others = set()
-        if others:
+            owner = None
+        if owner not in (None, solution):
             return design_stream_id(project_path, f"{design}~{solution}")
     return case_id
+
+
+def _solution_case(project_path: Path, case_id: str, design: str | None, solution: str | None) -> str | None:
+    """The case a run of ``solution`` that named no case takes when the per-file case ``case_id`` turns out to be
+    another solution's at registration (``registry.register``'s ``solution_case``); None for any other case."""
+    if not design or solution is None or case_id != design_stream_id(project_path, design):
+        return None
+    return design_stream_id(project_path, f"{design}~{solution}")
 
 
 class _Beater:
@@ -547,7 +557,10 @@ def run_stream(
                 channel_dir, case_id, project_path, data, version=version, parent=parent,
                 parent_project=parent_project, root=root, keep_current=keep_current, title=case_title,
                 default_title=fitted_name(default_label(project_path)), label=label, agent=agent, changes=changes,
-                session=session, design=design, variant=variant, solution=scope.solution)
+                session=session, design=design, variant=variant, solution=scope.solution,
+                solution_case=None if case is not None else _solution_case(project_path, case_id, design,
+                                                                           scope.solution))
+            case_id = registration.case_id
         except LiveRunError:
             raise  # a refusal: nothing has started
         except Exception as exc:  # noqa: BLE001 - a channel that cannot be written or locked never stops a run
