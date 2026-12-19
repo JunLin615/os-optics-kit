@@ -8,8 +8,9 @@ folder) can then make such a folder but write nothing in it.
 
 ``mkdtemp`` and ``TemporaryDirectory`` here make the folder with a plain ``os.mkdir`` on Windows, under a random
 name, so it inherits the access of the folder it lies in, as on every Python before 3.12.4 (whose 0700 meant
-nothing on Windows). Elsewhere they are ``tempfile``'s own (mode 0700). ``private_mkdir`` is ``Path.mkdir`` that is
-owner-only (0700) on POSIX and inherits on Windows. A folder that must be private on Windows too sets its own
+nothing on Windows). Elsewhere they are ``tempfile``'s own (mode 0700): ``TemporaryDirectory`` is
+``tempfile.TemporaryDirectory`` itself, cleanup included. ``private_mkdir`` is ``Path.mkdir`` that is owner-only (0700)
+on POSIX and inherits on Windows. A folder that must be private on Windows too sets its own
 access list (``viewer/endpoint.py``)."""
 
 from __future__ import annotations
@@ -72,9 +73,9 @@ def _remove(path: str, ignore_errors: bool) -> None:
         shutil.rmtree(path, onerror=again)
 
 
-class TemporaryDirectory:
-    """``tempfile.TemporaryDirectory`` made by ``mkdtemp`` (module docstring): ``name``, ``cleanup()``, and a ``with``
-    that gives the folder's path and removes the folder at its end."""
+class _InheritingTemporaryDirectory:
+    """``tempfile.TemporaryDirectory`` made by ``mkdtemp`` on Windows (module docstring): ``name``, ``cleanup()``, and
+    a ``with`` that gives the folder's path and removes the folder at its end."""
 
     def __init__(self, suffix: str | None = None, prefix: str | None = None,
                  dir: str | os.PathLike[str] | None = None, ignore_cleanup_errors: bool = False) -> None:
@@ -95,6 +96,14 @@ class TemporaryDirectory:
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.name!r}>"
+
+
+# ``tempfile.TemporaryDirectory`` on POSIX (its 0700 folder and its cleanup, which also removes a subfolder made
+# read-only), the inheriting one on Windows.
+if sys.platform == "win32":
+    TemporaryDirectory = _InheritingTemporaryDirectory
+else:
+    TemporaryDirectory = tempfile.TemporaryDirectory
 
 
 def private_mkdir(path: str | os.PathLike[str], *, parents: bool = False, exist_ok: bool = False) -> None:

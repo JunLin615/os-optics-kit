@@ -121,6 +121,30 @@ class MkdtempTests(unittest.TestCase):
         self.assertFalse(Path(held.name).exists())
 
 
+@unittest.skipIf(os.name == "nt", "POSIX permissions")
+class PosixTests(unittest.TestCase):
+    """On POSIX the helpers are ``tempfile``'s own: a folder in them that its owner made read-only (0555) or closed
+    (0000) is still removed at the end, as ``tempfile.TemporaryDirectory`` removes it."""
+
+    def setUp(self):
+        self._tmp = TempDir()
+        self.tmp = self._tmp.__enter__()
+        self.addCleanup(self._tmp.__exit__, None, None, None)
+
+    def test_the_temporary_directory_is_tempfiles_own(self):
+        self.assertIs(_tempdir.TemporaryDirectory, tempfile.TemporaryDirectory)
+
+    def test_a_read_only_or_closed_subfolder_is_removed(self):
+        for mode in (0o555, 0o000):
+            with self.subTest(oct(mode)):
+                with _tempdir.TemporaryDirectory(prefix="t-", dir=self.tmp) as name:
+                    sub = Path(name) / "sub"
+                    sub.mkdir()
+                    (sub / "file.txt").write_text("x", encoding="utf-8")
+                    os.chmod(sub, mode)
+                self.assertFalse(Path(name).exists())
+
+
 @unittest.skipUnless(sys.platform == "win32", "Windows access lists")
 class WindowsInheritanceTests(unittest.TestCase):
     """Every folder the Kit makes for its own writes inherits its parent's access (the sandbox's write grant)."""
