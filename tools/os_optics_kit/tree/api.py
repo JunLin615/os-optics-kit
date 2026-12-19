@@ -1121,10 +1121,15 @@ def show(ref: str, *, project: bool = False, workspace: PathLike | None = None, 
             "verification": _verification(store, node), "workspace": store.workspace.as_posix()}
 
 
-def log(ref: str = "HEAD", *, all: bool = False, graph: bool = False,
+def log(ref: str = "HEAD", *, all: bool = False, graph: bool = False, limit: int | None = None,
         workspace: PathLike | None = None, requirement: Any = _UNSET) -> dict:
     """Nodes reachable from ``ref`` (every ref with ``all``) over every parent, children before parents (ties: newer
-    first, then node id). ``graph`` adds ``edges`` ([child, parent]), ``refs`` ({branch: node_id}) and ``head``.
+    first, then node id). Each entry names the node (``label``: ``<solution>·<ordinal>``, None for a node of no
+    solution), whether it is a milestone (``milestone``, ``marks``) and whether only the Kit committed it by itself
+    (``auto``, ``kind``: ``run`` or ``study``; a finished run's node is one until somebody marks it). ``limit``: at
+    most that many entries, the newest first; ``truncated`` then says how many more there are. ``graph`` adds
+    ``edges`` ([child, parent]; with ``limit``, those between the entries listed), ``refs`` ({branch: node_id}) and
+    ``head``.
     ``HEAD`` (the default) is the line this process works on (``_head``): the solution a host bound it to, else the
     one the tree's HEAD names; a solution without a node yet lists the line it starts from, and nothing when it
     starts from the requirement. A registered requirement that has no node yet lists nothing."""
@@ -1154,18 +1159,34 @@ def log(ref: str = "HEAD", *, all: bool = False, graph: bool = False,
             children[parent] -= 1
             if children[parent] == 0:
                 heapq.heappush(ready, key(parent))
+    if limit is not None and limit < 1:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "--limit is a positive number of nodes")
+    truncated = max(0, len(order) - limit) if limit is not None else 0
+    if truncated:
+        order = order[:limit]
     refs = _refs_of(store)
+    provenance = store.read_provenance()
+    labels = sol.node_labels(store, provenance=provenance) if order else {}
     entries = []
     for node_id in order:
         identity = found[node_id]["identity"]
-        entries.append({"node_id": node_id, "parents": identity["parents"], "project_hash": identity["project"]["hash"],
-                        "message": identity["edit"].get("message"), "t": found[node_id]["recorded"].get("t"),
-                        "refs": refs.get(node_id, []),
+        named = labels.get(node_id) or {}
+        kinds = [record.get("kind") for record in provenance.get(node_id) or () if record.get("auto")]
+        entries.append({"node_id": node_id, "label": named.get("label"), "parents": identity["parents"],
+                        "project_hash": identity["project"]["hash"], "message": identity["edit"].get("message"),
+                        "t": found[node_id]["recorded"].get("t"), "refs": refs.get(node_id, []),
+                        "milestone": bool(named.get("milestone")), "marks": named.get("marks") or [],
+                        "auto": bool(named.get("auto")),
+                        "kind": next((kind for kind in kinds if kind), None) if named.get("auto") else None,
                         "metrics": len(identity["metrics"]["items"]) if identity.get("metrics") else None})
     result: dict = {"status": "COMPLETED", "nodes": entries}
+    if truncated:
+        result["truncated"] = truncated
     if graph:
         head_branch, head_node = _head(store)
-        result["edges"] = [[node_id, parent] for node_id in order for parent in found[node_id]["identity"]["parents"]]
+        listed = set(order)
+        result["edges"] = [[node_id, parent] for node_id in order for parent in found[node_id]["identity"]["parents"]
+                           if parent in listed]
         result["refs"] = store.branches()
         result["head"] = {"branch": head_branch, "node_id": head_node}
     result["workspace"] = store.workspace.as_posix()

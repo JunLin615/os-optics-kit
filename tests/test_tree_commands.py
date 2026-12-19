@@ -787,8 +787,8 @@ class ReadSideTests(TreeCase):
         default = tree.log(workspace=self.ws)  # HEAD = s1
         self.assertEqual([n["node_id"] for n in default["nodes"]], [root])
         entry = default["nodes"][0]
-        self.assertEqual(sorted(entry), sorted(["node_id", "parents", "project_hash", "message", "t", "refs",
-                                                "metrics"]))
+        self.assertEqual(sorted(entry), sorted(["node_id", "label", "parents", "project_hash", "message", "t", "refs",
+                                                "milestone", "marks", "auto", "kind", "metrics"]))
         self.assertEqual(sorted(entry["refs"]), ["HEAD", "s1"])
         shown = tree.show("HEAD", workspace=self.ws)
         self.assertEqual(sorted(shown["refs"]), ["HEAD", "s1"])

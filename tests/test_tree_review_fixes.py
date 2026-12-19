@@ -549,5 +549,36 @@ class BoundHeadTests(ReviewCase):
             self.assertEqual(tree.show("HEAD")["node_id"], s1["node_id"])
 
 
+# --------------------------------------------------------------------------------------------- the second review
+
+@requires_engine
+class LogTests(ReviewCase):
+    def test_the_log_tells_runs_from_milestones_and_is_bounded(self):
+        """Second review, node log: with every run a node, a log entry had no label, no milestone and no auto flag,
+        and the log had no bound."""
+        ids = []
+        for index in range(4):
+            ids.append(self.commit(f"run{index}", 12.0 - index, auto=True, kind="run", message=None,
+                                   workspace=self.ws)["node_id"])
+        marked = self.commit("chosen", 7.0, workspace=self.ws, message="the chosen one")["node_id"]
+        log = tree.log(workspace=self.ws)
+        entries = {entry["node_id"]: entry for entry in log["nodes"]}
+        self.assertEqual([entry["node_id"] for entry in log["nodes"]], [marked, *ids[::-1]])
+        self.assertEqual({key: entries[marked][key] for key in ("label", "milestone", "marks", "auto", "kind")},
+                         {"label": f"s1{DOT}5", "milestone": True, "marks": ["milestone"], "auto": False,
+                          "kind": None})
+        self.assertEqual({key: entries[ids[0]][key] for key in ("label", "milestone", "marks", "auto", "kind")},
+                         {"label": f"s1{DOT}1", "milestone": False, "marks": [], "auto": True, "kind": "run"})
+        self.assertNotIn("truncated", log)
+        short = tree.log(workspace=self.ws, limit=2, graph=True)
+        self.assertEqual(([entry["node_id"] for entry in short["nodes"]], short["truncated"]),
+                         ([marked, ids[3]], 3))
+        self.assertEqual(short["edges"], [[marked, ids[3]]], "only the edges between the entries listed")
+        code, out, _err = self.cli("log", "--limit", "1", "--workspace", self.ws)
+        self.assertEqual((code, [entry["label"] for entry in out["nodes"]], out["truncated"]), (0, [f"s1{DOT}5"], 4))
+        code, _out, err = self.cli("log", "--limit", "0", "--workspace", self.ws)
+        self.assertEqual((code, err["error"]["code"]), (4, "ARGUMENTS_INVALID"))
+
+
 if __name__ == "__main__":
     unittest.main()

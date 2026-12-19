@@ -188,6 +188,8 @@ def build_parser() -> argparse.ArgumentParser:
     log.add_argument("ref", nargs="?", default="HEAD", metavar="REF")
     log.add_argument("--all", action="store_true", help="from every solution and HEAD")
     log.add_argument("--graph", action="store_true", help="add edges, refs and head")
+    log.add_argument("--limit", type=int, metavar="N", help="at most N nodes, the newest first ('truncated' says how "
+                     "many more there are)")
 
     show = sub("show", "a node with its refs and the verification of everything it references")
     show.add_argument("ref", metavar="REF")
@@ -253,7 +255,7 @@ def _dispatch(args: argparse.Namespace) -> Any:
     if args.command == "reproduce":
         return api.reproduce(args.ref, keep=args.keep, **where)
     if args.command == "log":
-        return tree.log(args.ref, all=args.all, graph=args.graph, **where)
+        return tree.log(args.ref, all=args.all, graph=args.graph, limit=args.limit, **where)
     if args.command == "show":
         return tree.show(args.ref, project=args.project, **where)
     if args.command == "diff":
