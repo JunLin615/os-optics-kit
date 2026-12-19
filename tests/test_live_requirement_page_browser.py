@@ -167,10 +167,13 @@ def _answers(page, pattern: str, change: str, data: dict) -> None:
 
 def _hub_names_solutions(page, solutions: dict[str, str]) -> None:
     """The hub as it will publish the solution: in the state the page reads, the cases named in ``solutions`` (case
-    key -> solution), their versions and their attempts gain ``solution``."""
+    key -> solution), their versions and their attempts gain ``solution``, and the case's ``solutions`` (what the page
+    groups a case by) is that one solution: a real run of such a case (the Engine, bound to a requirement without a
+    solution of its own) would otherwise keep the one its node went to."""
     _answers(page, r"/api/live/state(\?|$)", """(state, names) => (state.cases || []).forEach(c => {
       const name = names[c.case_key];
-      if (name) [c, ...(c.versions || []), ...(c.attempts || [])].forEach(r => { r.solution = name; }); })""",
+      if (name) { [c, ...(c.versions || []), ...(c.attempts || [])].forEach(r => { r.solution = name; });
+                  c.solutions = [name]; } })""",
              solutions)
 
 
