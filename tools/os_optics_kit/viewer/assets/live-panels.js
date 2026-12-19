@@ -1496,9 +1496,11 @@
     });
     var att = function (a) {
       var c = self.chip(a);
-      // the attempt's design-tree node: linked only when the viewer serves the tree (view --tree)
+      // the attempt's design-tree node: linked only when the viewer serves the tree (view --tree); a requirement's
+      // run's node lives in that requirement's tree (named <node>@<requirement>)
       var node = a.nodeId && ctx.treeOn && ctx.treeOn() ? a.nodeId : null;
       return { key: a.id, text: c.text, cls: c.cls, air: a.id === air, pin: a.id === pin, node: node,
+        design: node && typeof a.design === 'string' && a.design ? a.design : null,
         title: 'a' + a.n + ' · ' + LT.word(a.superseded && a.status === 'running' ? 'superseded' : a.status) +
           (resultWord(a, ctx.isCurrent) ? ' (' + LT('result') + ' ' + LT.word(resultWord(a, ctx.isCurrent)) +
             (resultWhy(resultWord(a, ctx.isCurrent)) ? ': ' + LT(resultWhy(resultWord(a, ctx.isCurrent))) : '') + ')' : '') +
@@ -1621,13 +1623,15 @@
           if (x.node) {
             // the design-tree node this attempt is for: opened in the inspection page (and selected in the tree)
             var nl = el('a', 'vt-audit vt-node', '◆');
-            inspectLink(nl, '/audit?node=' + encodeURIComponent(x.node));
+            inspectLink(nl, '/audit?node=' + encodeURIComponent(x.node + (x.design ? '@' + x.design : '')));
             nl.tabIndex = -1;
             nl.title = LT('Design-tree node {id}', { id: x.node.slice(0, 12) });
             nl.setAttribute('aria-label', LT('Design-tree node {id} of {what}', { id: x.node.slice(0, 12), what: x.text.split(' ')[0] }));
             nl.setAttribute('data-f', 'n:' + x.key);
             nl.setAttribute('data-node', x.node);
-            nl.addEventListener('click', function () { if (window.OSOpticsTree) window.OSOpticsTree.select(x.node); });
+            nl.addEventListener('click', function () {
+              if (window.OSOpticsTree) window.OSOpticsTree.select(x.node, x.design || '~');
+            });
             grp.appendChild(nl);
           }
         });

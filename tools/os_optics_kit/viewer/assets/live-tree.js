@@ -155,7 +155,23 @@
     return null;
   }
   function nodeQuery(store) { return '?store=' + encodeURIComponent(store) + '&' + scopeQuery(); }
+  // unscoped: the store of the tree the viewer opened (the current requirement's, else the workspace's own)
+  function baseStore() {
+    var R = T.info && T.info.requirement;
+    return R && typeof R.id === 'string' && R.id ? R.id : HISTORY;
+  }
+  // whether what the panel shows holds node `id` (of `store`: a requirement id or '~'; null: any group)
+  function holds(id, store) {
+    if (!id || T.enabled !== true) return false;
+    var any = store === undefined || store === null;
+    if (T.scope) {
+      if (!any) { var G = groupOf(store); return !!(G && nodeOf(G, id)); }
+      return (T.groups || []).some(function (g) { return !!nodeOf(g, id); });
+    }
+    return (any || store === baseStore()) && !!T.nodes[id];
+  }
   function auditHref(id, store) {
+    if (!store && !T.scope) store = baseStore();
     // with the scope key: the server answers the Inspect page of a node only under a scope that shows it
     return '/audit?node=' + encodeURIComponent(id) + (store && store !== HISTORY ? '@' + encodeURIComponent(store) : '') +
       (T.scope ? '&' + scopeQuery() : '');
@@ -1035,14 +1051,20 @@
     enabled: function () { return T.enabled === true; },
     message: message,
     connected: function () { resync(); },
-    select: function (id, store) { if (!T.opened) open(); select(id, store, true); },
+    // a node the panel does not show (another requirement's, outside the scope) opens nothing: false
+    select: function (id, store) {
+      if (!holds(id, store)) return false;
+      if (!T.opened) open();
+      select(id, store, true);
+      return true;
+    },
     open: open,
     close: close,
     scope: scope,
     state: function () {
       return { enabled: T.enabled, seq: T.seq, nodes: Object.keys(T.nodes).length, refs: T.refs, selected: T.selected,
                store: T.store, scope: T.scope ? T.scope.mode : null, design: T.scope ? T.scope.design : null,
-               filter: filterOn() && mine().length > 0,
+               filter: filterOn() && mine().length > 0, opened: T.opened, stale: T.stale,
                groups: (T.groups || []).map(function (g) { return { store: g.store, title: g.title, historical: g.historical,
                                                                      nodes: Object.keys(g.nodes).length }; }) };
     }
