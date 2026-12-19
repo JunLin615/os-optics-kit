@@ -39,7 +39,10 @@ Writers and readers:
   replaced (content-addressed: ours is right) and reported as repaired. A reader never sees half a file.
 * Mutable state (refs, HEAD, the journal) changes only under the workspace lock (``locked``), an operating-system
   byte lock on ``lock`` that ends with its process. A file system that cannot lock refuses with
-  ``TREE_LOCK_UNAVAILABLE``; a lock held past the wait budget refuses with ``TREE_LOCK_BUSY``.
+  ``TREE_LOCK_UNAVAILABLE``; a lock held past the wait budget refuses with ``TREE_LOCK_BUSY``; a process that may
+  not write the workspace (a read-only sandbox or folder) refuses at once with ``WRITE_DENIED``.
+* Reads take no lock and write nothing (no lock file, temporary file or index), so every read answers in a
+  read-only sandbox; ``gc --dry-run`` there reports without the lock (``read_only``).
 
 Recovery model. A ref change is one transaction under the lock: (1) ``seq`` = last journaled seq + 1; (2) the intent
 record ``tmp/intent.json`` ``{seq, ref, old, new, event}`` is written durably; (3) the ref file is replaced durably
@@ -98,7 +101,7 @@ import uuid
 
 from .. import design_scope
 from .. import workflow_common as wc
-from .._filelock import sharing_retry, try_lock, unlock
+from .._filelock import WriteDenied, open_lock, sharing_retry, try_lock, unlock
 from .._version import __version__
 
 STORE_DIR = ".os-optics"
@@ -876,7 +879,11 @@ class TreeStore:
                 workspace=self.workspace.as_posix(), path=lock_file)
 
         try:
-            fd = sharing_retry(lambda: os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o644))
+            fd = open_lock(self.lock_path)
+        except WriteDenied as exc:  # a read-only sandbox or folder: refused at once (readers take no lock)
+            raise wc.write_denied(self.lock_path, exc) from None
+        except PermissionError as exc:  # a Windows sharing violation that outlasted its retries
+            raise wc.write_denied(self.lock_path, exc, sure=False) from None
         except OSError as exc:
             raise unavailable(exc) from None
         try:
@@ -1240,9 +1247,18 @@ class TreeStore:
 
     def gc(self, *, dry_run: bool = False, grace_s: float = 3600.0, lock_wait_s: float | None = None) -> dict:
         """Remove unreachable nodes, objects and artifacts and staging leftovers older than ``grace_s`` seconds
-        (module docstring); ``dry_run`` only reports."""
+        (module docstring); ``dry_run`` only reports. A dry run in a workspace this process may not write (a read-only
+        sandbox or folder: ``WRITE_DENIED``) reports without the lock and without finishing what a stopped writer
+        left (``read_only`` true in its result); a real gc there is refused."""
         grace_s = float(grace_s)
-        with self.locked(lock_wait_s) as recovered:
+        read_only = False
+        with contextlib.ExitStack() as hold:
+            try:
+                recovered = hold.enter_context(self.locked(lock_wait_s))
+            except wc.WorkflowError as exc:
+                if not dry_run or exc.code != "WRITE_DENIED":
+                    raise
+                recovered, read_only = {}, True
             reachable = self.ancestry(self.tips())
             objects, shas = set(), set()
             for node_id in reachable:
@@ -1330,4 +1346,6 @@ class TreeStore:
                   "workspace": self.workspace.as_posix()}
         if recovered:
             report["recovered"] = recovered
+        if read_only:
+            report["read_only"] = True
         return report

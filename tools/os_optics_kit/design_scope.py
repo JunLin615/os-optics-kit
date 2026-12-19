@@ -55,8 +55,8 @@ import time
 from typing import Any, Iterator, Mapping
 import uuid
 
-from ._filelock import sharing_retry, try_lock, unlock
-from .workflow_common import WorkflowError, write_text_atomic
+from ._filelock import WriteDenied, open_lock, sharing_retry, try_lock, unlock
+from .workflow_common import WRITE_DENIED_ERRNOS, WorkflowError, write_denied, write_text_atomic
 
 DESIGN_ENV = "DSH_OSO_DESIGN_ID"
 WORKSPACE_ENV = "DSH_OSO_DESIGN_WORKSPACE"
@@ -362,12 +362,22 @@ def write_current(workspace: str | os.PathLike, requirement: str, solution: str 
 @contextlib.contextmanager
 def current_lock(workspace: str | os.PathLike, wait_s: float | None = None) -> Iterator[None]:
     """Hold the workspace's ``current.lock`` (an operating-system byte lock that ends with its process): one writer
-    at a time reads and replaces ``current.json`` or creates the workspace's first requirement."""
+    at a time reads and replaces ``current.json`` or creates the workspace's first requirement. A process that may
+    not write the workspace (a read-only sandbox or folder) is refused at once with ``WRITE_DENIED``."""
     path = Path(workspace) / STORE_DIR / CURRENT_LOCK
-    path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        fd = sharing_retry(lambda: os.open(path, os.O_CREAT | os.O_RDWR, 0o644))
+        path.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
+        if isinstance(exc, PermissionError) or exc.errno in WRITE_DENIED_ERRNOS:
+            raise write_denied(path.parent, exc) from None
+        raise
+    try:
+        fd = open_lock(path)
+    except WriteDenied as exc:  # a read-only sandbox or folder: refused at once (a reader goes on without it)
+        raise write_denied(path, exc) from None
+    except OSError as exc:
+        if isinstance(exc, PermissionError):  # a Windows sharing violation that outlasted its retries
+            raise write_denied(path, exc, sure=False) from None
         raise WorkflowError("TREE_LOCK_UNAVAILABLE", f"{path.as_posix()} cannot be opened ({exc.strerror or exc}); "
                             "use a workspace on a local disk", path=path.as_posix()) from None
     try:

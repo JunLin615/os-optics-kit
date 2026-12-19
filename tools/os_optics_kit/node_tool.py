@@ -271,6 +271,16 @@ def _dispatch(args: argparse.Namespace) -> Any:
     return tree.schema(args.name)
 
 
+#: The commands that write (the tree, the workspace or a file they name; ``solution`` except ``list``): a write the
+#: operating system refuses for good is refused with ``WRITE_DENIED`` (``wc.refuse_denied_writes``). The other
+#: commands only read: they take no lock and write nothing, so they answer in a read-only sandbox.
+WRITES = frozenset({"commit", "mark", "unmark", "checkout", "ref", "gc", "layout", "reproduce"})
+
+
+def _writes(args: argparse.Namespace) -> bool:
+    return args.command in WRITES or (args.command == "solution" and args.action != "list")
+
+
 def _emit_document(produce: Callable[[], Any]) -> int:
     """``wc.emit`` for a command whose output is a document of its own (a Project, a schema): errors and exit codes
     as every tool, the document printed as compact JSON with sorted keys."""
@@ -312,7 +322,9 @@ def main(argv: list[str] | None = None) -> int:
         code = wc.emit(verify)
         return VERIFY_FAILED_EXIT if code == 0 and found.get("ok") is False else code
     if args.command == "reproduce":
-        return wc.emit(lambda: _dispatch(args), REPRODUCE_EXIT_CODES)
+        return wc.emit(lambda: wc.refuse_denied_writes(lambda: _dispatch(args)), REPRODUCE_EXIT_CODES)
+    if _writes(args):
+        return wc.emit(lambda: wc.refuse_denied_writes(lambda: _dispatch(args)))
     return wc.emit(lambda: _dispatch(args))
 
 

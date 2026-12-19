@@ -1924,7 +1924,13 @@ REPRODUCE_ITEMS = 200
 def _private_folder(keep: PathLike | None) -> tuple[Path, bool]:
     """``(folder, temporary)``: ``keep`` (a new or empty folder, created) or a new temporary folder."""
     if keep is None:
-        return Path(tempfile.mkdtemp(prefix="os-optics-reproduce-")), True
+        try:
+            return Path(tempfile.mkdtemp(prefix="os-optics-reproduce-")), True
+        except FileNotFoundError:  # "No usable temporary directory": none can be written (a read-only sandbox)
+            raise wc.WorkflowError(
+                "WRITE_DENIED", "cannot create a temporary folder for the new run: no temporary directory can be "
+                "written (permission denied, or none exists). This process may not write there (a read-only sandbox "
+                "or a read-only folder); reading works as usual. --keep DIR runs it in a folder it may write") from None
     folder = Path(keep)
     if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"--keep {folder.as_posix()} is not empty: name a new or an "

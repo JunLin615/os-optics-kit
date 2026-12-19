@@ -230,7 +230,9 @@ def main(argv: list[str] | None = None) -> int:
             raise error
 
         return wc.emit(refuse)
-    return wc.emit(lambda: _dispatch(args))
+    if args.command == "list":  # a read: no lock, nothing written
+        return wc.emit(lambda: _dispatch(args))
+    return wc.emit(lambda: wc.refuse_denied_writes(lambda: _dispatch(args)))
 
 
 if __name__ == "__main__":  # pragma: no cover

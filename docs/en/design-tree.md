@@ -585,7 +585,11 @@ tests.)
 
 The lock is a byte lock on `.os-optics/lock`, held only for recovery, the compare-and-swap check, the closure check
 and the ref transaction. A writer waits up to 30 s, then refuses with `TREE_LOCK_BUSY`. A file system without byte
-locks (some network shares) is refused with `TREE_LOCK_UNAVAILABLE`: keep the workspace on a local disk.
+locks (some network shares) is refused with `TREE_LOCK_UNAVAILABLE`: keep the workspace on a local disk. A process
+that may not write the workspace (a host's read-only sandbox, a read-only folder or file) is refused at once with
+`WRITE_DENIED`, whatever the command was about to write. Reads take no lock and write nothing, so `requirement list`,
+`node status`, `log`, `show`, `diff`, `solution list` and `verify` answer there as usual; `gc --dry-run` then
+reports without the lock, says `"read_only": true`, and leaves what a stopped writer left for the next writer.
 
 `gc` removes nodes, objects and artifacts that no branch and no `HEAD` reaches, and left-over files in `tmp/`, once
 they are older than the grace period (`--grace`, default `1h`; `90s`, `30m`, `2d` or seconds). `--dry-run` lists
@@ -615,6 +619,7 @@ milestone` releases it. Its result counts them under `pinned`.
 | `TREE_OBJECT_MISSING` | a file a node references is gone (`kind`, `path`) |
 | `TREE_LOCK_BUSY` | another writer held the lock for 30 s |
 | `TREE_LOCK_UNAVAILABLE` | the file system offers no byte locks |
+| `WRITE_DENIED` | this process may not write the workspace or the file a command writes (a read-only sandbox, folder or file); the message keeps the system's words ("Permission denied", "Read-only file system"); reads still work |
 | `REF_CHANGED` | a compare-and-swap found another head (`branch`, `expected`, `actual`) |
 | `REF_NOT_FOUND`, `REF_AMBIGUOUS` | a reference names nothing ("'X' is no solution, node id or unique node-id prefix (6 or more hex characters); a label such as s1·3 is not a reference: give the node_id that 'node log SOLUTION' lists beside it (SOLUTION~N counts back from the solution's newest node)"), or several nodes (`candidates`) |
 | `NODE_NOT_FOUND` | a node ID (a reference or a parent) is not in the tree, e.g. removed by `gc` meanwhile |

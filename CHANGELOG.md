@@ -311,6 +311,14 @@ that are not in a release yet come first, under "Unreleased".
   interactive page follows a light or dark theme: an Optical Simulation View's figure has its dark gradient backdrop
   and the document's beam colours again, instead of the light stage of the capturing browser's theme (a flat
   `#f6f8fa` in headless Chrome), as the Engine's own Save PNG does.
+- In a workspace the process may not write (a host's read-only sandbox, a read-only folder or file), a write is
+  refused at once with `WRITE_DENIED`, whose message keeps the system's words ("Permission denied", "Read-only file
+  system"). It waited 5 s for a lock file it could never open and was refused with `TREE_LOCK_UNAVAILABLE` ("the
+  file system does not support file locks"), or with a bare `PermissionError` naming a staging file. The reads
+  (`requirement list`, `node status`, `log`, `show`, `diff`, `solution list`, `verify`) answer there without a lock
+  or a temporary file, also at once when `current.json` names a requirement that is gone (they waited 5 s);
+  `node gc --dry-run` reports without the lock (`"read_only": true`); `node reproduce` without a writable temporary
+  directory is refused with `WRITE_DENIED`. A momentary Windows sharing violation on a lock file is still retried.
 
 ## 0.8.0
 

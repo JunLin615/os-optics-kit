@@ -517,7 +517,10 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 
 锁是 `.os-optics/lock` 上的字节锁，只在恢复、比较并交换检查、闭包检查和引用事务期间持有。写入方最多等待 30 秒，
 之后以 `TREE_LOCK_BUSY` 拒绝。不支持字节锁的文件系统（某些网络共享）以 `TREE_LOCK_UNAVAILABLE` 拒绝：请把工作区
-放在本地磁盘上。
+放在本地磁盘上。不能写工作区的进程（宿主的只读沙箱、只读文件夹或文件）无论要写什么，都立即以 `WRITE_DENIED` 拒绝。
+读取不取锁、不写任何东西，所以 `requirement list`、`node status`、`log`、`show`、`diff`、`solution list` 和
+`verify` 在那里照常回答；`gc --dry-run` 则不取锁报告，给出 `"read_only": true`，中断的写入方留下的事交给下一个
+写入方完成。
 
 `gc` 删除任何分支和 `HEAD` 都不可达的节点、对象和附件，以及 `tmp/` 中的遗留文件，前提是它们比宽限期更旧
 （`--grace`，默认 `1h`；也可写 `90s`、`30m`、`2d` 或秒数）。`--dry-run` 列出可删除的内容而不删除。回收与写入方
@@ -544,6 +547,7 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 | `TREE_OBJECT_MISSING` | 节点引用的文件已不存在（`kind`、`path`） |
 | `TREE_LOCK_BUSY` | 另一个写入方持锁达 30 秒 |
 | `TREE_LOCK_UNAVAILABLE` | 文件系统不提供字节锁 |
+| `WRITE_DENIED` | 本进程不能写工作区或命令要写的文件（只读沙箱、只读文件夹或文件）；消息保留系统原话（"Permission denied"、"Read-only file system"）；读取照常 |
 | `REF_CHANGED` | 比较并交换发现了另一个头节点（`branch`、`expected`、`actual`） |
 | `REF_NOT_FOUND`、`REF_AMBIGUOUS` | 引用不指向任何节点（"'X' is no solution, node id or unique node-id prefix (6 or more hex characters); a label such as s1·3 is not a reference: give the node_id that 'node log SOLUTION' lists beside it (SOLUTION~N counts back from the solution's newest node)"），或指向多个节点（`candidates`） |
 | `NODE_NOT_FOUND` | 某个节点 ID（引用或父节点）不在树中，例如其间已被 `gc` 删除 |
