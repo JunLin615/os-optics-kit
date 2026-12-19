@@ -300,8 +300,8 @@
       "requires": "none",
       "path": "tools/mode.md",
       "pages": [],
-      "tokens": 899,
-      "sha256": "29cb4d8163870f98b76ab619e34c6ae2a39814ca57ff14668f3c644a1ee7d6f4"
+      "tokens": 898,
+      "sha256": "3203968da8813a3471a9ee525f4067b7c33757ecbc09ca122dc261c291bd54d8"
     },
     {
       "name": "modulator",
@@ -705,8 +705,8 @@
     },
     {
       "path": "tools/mode.md",
-      "sha256": "29cb4d8163870f98b76ab619e34c6ae2a39814ca57ff14668f3c644a1ee7d6f4",
-      "tokens": 899
+      "sha256": "3203968da8813a3471a9ee525f4067b7c33757ecbc09ca122dc261c291bd54d8",
+      "tokens": 898
     },
     {
       "path": "tools/modulator.md",

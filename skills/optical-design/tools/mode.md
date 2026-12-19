@@ -27,12 +27,12 @@ kind: tool
 - `mode clear`: remove the saved setting; autonomous applies.
 
 The mode in force: `OS_OPTICS_DESIGN_MODE` (a host's session override), else `design_mode` in
-`$OS_OPTICS_USER_SETTINGS` (default `~/.os-optics/settings.json`), else `autonomous`. A value that is not a mode is
-ignored (a warning).
+`$OS_OPTICS_USER_SETTINGS` (default `~/.os-optics/settings.json`), else `autonomous`. A non-mode value is ignored
+(a warning).
 
 ## Outputs
 
-One JSON line: `mode` (in force), `interaction` (`unattended`, `interactive`), `label` (`en`, `zh`), `source` (`env`, `user` or `default`), `settings` (the
+One JSON line: `mode` (in force), `interaction` (`unattended`, `interactive`), `label` (`en`, `zh`), `source` (`env`, `user`, `default`), `settings` (the
 file), `guidance`, optional `note` and `warnings`; `set` adds `saved`.
 
 ### Modes
@@ -53,8 +53,8 @@ Nobody waits to answer, yet the user may step in anytime; their instructions win
   target is no reason to stop; call a target unreachable only with evidence that a stated limit cannot be met.
 - Leave undone, and name in your report, only what the user alone may authorise (publishing, spending).
 
-In `user-directed`, ask the user when a choice is theirs. In both modes, label your own thresholds, rankings
-and shortlists as assumptions.
+In `user-directed`, ask the user when a choice is theirs. In both modes the user's explicit decisions win;
+label your own thresholds, rankings and shortlists as assumptions.
 
 ## Minimal example
 
@@ -67,9 +67,8 @@ os-optics-kit mode set user-directed
 
 - The mode blocks no command. Refusals (exit 4, `{"error"}` on stderr): `ARGUMENTS_INVALID` (not a mode);
   `SETTINGS_UNREADABLE` (unreadable, not a UTF-8 JSON object, or another schema; nothing written);
-  `WRITE_DENIED` (the file may not be written here): in OS Optics Agent the person changes Design mode in the
-  workbench header (`workflows/design-team/hosts.md`), so tell them; elsewhere a settings file this process may
-  write.
+  `WRITE_DENIED` (not writable here): in OS Optics Agent the person changes Design mode in the
+  workbench header (`workflows/design-team/hosts.md`), so tell them; elsewhere a settings file you may write.
 
 ## Version
 
