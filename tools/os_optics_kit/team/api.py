@@ -226,7 +226,7 @@ def _refuse_foreign(store: TeamStore, state: dict) -> None:
             "REQUIREMENT_FOREIGN", f"the requirement {requirement['id']} of the team record in "
             f"{store.workspace.as_posix()} was recorded by another conversation: its brief would carry that "
             "conversation's request and records. Work in a folder of your own (--workspace DIR), or let the host bind "
-            "this conversation to a design", id=requirement["id"], workspace=store.workspace.as_posix())
+            "this conversation to a requirement", id=requirement["id"], workspace=store.workspace.as_posix())
 
 
 def _store(workspace, *, require: bool = True) -> TeamStore:
