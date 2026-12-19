@@ -658,8 +658,9 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                     raise TreeSourceError("NOT_IN_SCOPE", f"{'node' if node_id else 'store'} not in this scope", 404)
                 found = scoped.source(store)
                 if found is None:
-                    raise TreeSourceError("TREE_NOT_FOUND", f"requirement {store} has no node yet", 404,
-                                          store=store)
+                    raise TreeSourceError("TREE_NOT_FOUND", "this workspace has no workspace-wide tree (History); "
+                                          "its requirements' trees are store=<requirement id>" if store == HISTORY
+                                          else f"requirement {store} has no node yet", 404, store=store)
                 tree = found
             if parts == ["state"]:
                 self._send_json(HTTPStatus.OK, tree.state(), head=head)
@@ -1071,10 +1072,11 @@ class LocalViewerServer:
         self.tree_source: TreeSource | None = None
         self.scoped_trees: ScopedTrees | None = None
         if tree is not None:
-            from .tree_source import ScopedTrees, TreeSource
+            from .tree_source import ScopedTrees, open_workspace_tree
 
             try:
-                self.tree_source = TreeSource(tree, poll_interval=tree_poll_interval)
+                # the current requirement's tree, else the workspace-wide one (tree_source.workspace_tree)
+                self.tree_source = open_workspace_tree(tree, poll_interval=tree_poll_interval)
             except Exception:
                 self._httpd.server_close()
                 raise

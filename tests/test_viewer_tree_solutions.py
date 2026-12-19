@@ -23,6 +23,7 @@ import time
 import unittest
 from unittest import mock
 
+from os_optics_kit import workflow_common as wc
 from os_optics_kit.tree import store as st
 from os_optics_kit.viewer import LocalViewerServer, ViewerSession, resolve_target
 from os_optics_kit.viewer import tree_source as ts
@@ -462,6 +463,109 @@ class LargeTreeTests(_Workspace):
         # a tree a document holds whole is sent whole, as before
         whole = self.group(scoped)
         self.assertEqual((whole["truncated"], len(whole["nodes"]), whole["node_count"]), (False, 600, 600))
+
+
+class WorkspaceTreeTests(unittest.TestCase):
+    """The tree a viewer of a workspace opens first (``tree_source.workspace_tree``): the current requirement's, else
+    the workspace-wide one, else the newest requirement's; a workspace this round's Kit made (requirement trees only, no
+    ``.os-optics/VERSION``) opens, and an older one with both shows its current requirement unscoped and its history
+    beside it."""
+
+    def setUp(self) -> None:
+        tmp = TempDir()
+        self.tmp = tmp.__enter__()
+        self.addCleanup(tmp.__exit__, None, None, None)
+        self.ws = self.tmp / "ws"
+        self.ws.mkdir()
+
+    def requirement(self, design: str, *, current: bool = False, nodes: int = 2) -> list[str]:
+        from os_optics_kit import design_scope
+
+        root = vf.register(self.ws, design, name=f"Requirement {design[-4:]}",
+                           created_at=f"2026-12-18T00:0{len(design_scope.list_designs(self.ws))}:00Z")
+        ids = []
+        if nodes:
+            tree = vf.HandTree(root, head="s1")
+            ids = [tree.commit("s1", "first")] + [tree.commit("s1", None, auto=True) for _ in range(nodes - 1)]
+            tree.write()
+        if current:
+            design_scope.write_current(self.ws, design, None)
+        return ids
+
+    def opened(self) -> ts.TreeSource:
+        source = ts.open_workspace_tree(self.ws, poll_interval=60)
+        self.addCleanup(source.close)
+        return source
+
+    def test_a_workspace_with_requirement_trees_only_opens_on_its_current_requirement(self) -> None:
+        self.requirement(A, current=True, nodes=3)
+        self.requirement(B, nodes=1)
+        self.assertFalse((self.ws / ".os-optics" / "VERSION").exists())
+        self.assertEqual(ts.workspace_tree(self.ws), (self.ws / ".os-optics" / "designs" / A, A))
+        base = self.opened()
+        scoped = ts.ScopedTrees(base)
+        self.addCleanup(scoped.close)
+        state = base.state()
+        self.assertEqual((state["requirement"]["id"], state["counts"]["nodes"]), (A, 3))
+        self.assertTrue(all(n["node_id"] for n in base.nodes()["nodes"]))
+        # the whole workspace: each requirement once (the base is not opened a second time), no empty history group
+        doc = scoped.document(ts.Scope("workspace", None, ()))
+        self.assertEqual([(g["store"], g["exists"], g["node_count"]) for g in doc["groups"]],
+                         [(A, True, 3), (B, True, 1)])
+        self.assertIs(scoped.source(A), base)
+        self.assertIsNone(scoped.source(ts.HISTORY))
+        self.assertEqual(scoped.document(ts.Scope("design", A, ()))["groups"][0]["node_count"], 3)
+        # no current requirement: the newest one's tree
+        (self.ws / ".os-optics" / "current.json").unlink()
+        self.assertEqual(ts.workspace_tree(self.ws), (self.ws / ".os-optics" / "designs" / B, B))
+
+    def test_an_older_workspace_shows_its_current_requirement_and_its_history_beside_it(self) -> None:
+        history = vf.HandTree(self.ws / ".os-optics", head="main")
+        old = history.commit("main", "before requirements")
+        history.write()
+        self.requirement(A, nodes=2)
+        # no current requirement: the workspace-wide tree, as before
+        self.assertEqual(ts.workspace_tree(self.ws), (None, None))
+        self.requirement(B, current=True, nodes=2)
+        base = self.opened()
+        self.assertEqual(base.design, B)
+        scoped = ts.ScopedTrees(base)
+        self.addCleanup(scoped.close)
+        doc = scoped.document(ts.Scope("workspace", None, ()))
+        self.assertEqual([(g["store"], g["historical"], g["node_count"]) for g in doc["groups"]],
+                         [(A, False, 2), (B, False, 2), (ts.HISTORY, True, 1)])
+        wide = scoped.source(ts.HISTORY)
+        self.assertIsNot(wide, base)
+        self.assertEqual(wide.node(old)["node_id"], old)
+
+    def test_a_workspace_without_a_tree_is_refused_with_what_makes_its_first_node(self) -> None:
+        with self.assertRaises(wc.WorkflowError) as caught:
+            ts.workspace_tree(self.ws)
+        self.assertEqual(caught.exception.code, "TREE_NOT_FOUND")
+        self.assertIn("os-optics-kit live run <project.json>", str(caught.exception))
+        self.assertIn("os-optics-kit node commit <project.json>", str(caught.exception))
+        self.requirement(A, current=True, nodes=0)
+        with self.assertRaises(wc.WorkflowError) as caught:
+            ts.workspace_tree(self.ws)
+        self.assertIn(f"requirement {A} of", str(caught.exception))
+        self.assertIn("then start the viewer again", str(caught.exception))
+
+    def test_the_viewer_serves_a_workspace_with_requirement_trees_only(self) -> None:
+        quiet_environment()
+        ids = self.requirement(A, current=True, nodes=2)
+        with ViewerSession(resolve_target(HOME_PROJECT), poll_interval=0.2) as session:
+            session.load_initial()
+            with LocalViewerServer(session, host="127.0.0.1", port=0, tree=self.ws) as server:
+                status, state, _h = _http_get_status_json(f"{server.url}api/tree/state")
+                self.assertEqual((status, state["requirement"]["id"]), (200, A))
+                status, node, _h = _http_get_status_json(f"{server.url}api/tree/node/{ids[0]}")
+                self.assertEqual((status, node["node_id"]), (200, ids[0]))
+                # the node is found in its requirement's tree (a hand-written Project may not render: 422, not 404)
+                status, snap, _h = _http_get_status_json(f"{server.url}api/snapshot?node={ids[0]}@{A}")
+                self.assertNotEqual(status, 404, snap)
+                status, err, _h = _http_get_status_json(f"{server.url}api/tree/state?store=~")
+                self.assertEqual((status, err["error"]["code"]), (404, "TREE_NOT_FOUND"))
+                self.assertIn("store=<requirement id>", err["error"]["message"])
 
 
 class ManyRequirementsTests(_Workspace):

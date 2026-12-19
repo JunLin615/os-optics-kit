@@ -553,6 +553,45 @@ def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike) -> st.T
     return store
 
 
+def workspace_tree(workspace: str | os.PathLike) -> tuple[Path | None, str | None]:
+    """The tree a viewer of ``workspace`` opens first (``view --tree``; its unscoped panel): ``(store_root, design)``
+    for ``TreeSource``, ``(None, None)`` for the workspace-wide tree. Read-only, as ``tree.store.open_tree`` chooses for
+    a read outside a host, but never refused while the workspace holds any tree:
+
+    1. the current requirement's tree (``current.json``), when it has one;
+    2. else the workspace-wide tree ``.os-optics/`` when it exists (earlier kits, and a host that made it);
+    3. else the newest registered requirement that has a tree.
+
+    ``TREE_NOT_FOUND`` when the workspace holds no tree at all, naming what makes the first node."""
+    folder = Path(workspace)
+    current = design_scope.read_current(folder)
+    trees = [doc["id"] for doc in design_scope.list_designs(folder)
+             if (design_scope.design_dir(folder, doc["id"]) / "VERSION").is_file()]
+    if current is not None and current["requirement"] in trees:
+        design = current["requirement"]
+        return design_scope.design_dir(folder, design), design
+    if (folder / st.STORE_DIR / "VERSION").is_file():
+        return None, None
+    if trees:
+        return design_scope.design_dir(folder, trees[-1]), trees[-1]
+    where = folder.as_posix()
+    if current is not None:
+        raise wc.WorkflowError(
+            "TREE_NOT_FOUND", f"requirement {current['requirement']} of {where} has no node yet: run its Project "
+            "('os-optics-kit live run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), "
+            "then start the viewer again", workspace=where, requirement=current["requirement"])
+    raise wc.WorkflowError(
+        "TREE_NOT_FOUND", f"no design tree in {where} yet: run a Project there ('os-optics-kit live run "
+        "<project.json>') or commit one ('os-optics-kit node commit <project.json>'), then start the viewer again",
+        workspace=where)
+
+
+def open_workspace_tree(workspace: str | os.PathLike, **options: Any) -> "TreeSource":
+    """The ``TreeSource`` of the tree ``workspace_tree`` chooses (``options``: ``TreeSource``'s)."""
+    root, design = workspace_tree(workspace)
+    return TreeSource(workspace, store_root=root, design=design, **options)
+
+
 class _ReadSoFar(st.TreeStore):
     """A store as ``tree.solutions`` reads it while a big tree's node files are still being read in the background:
     ``read_node`` answers for the nodes read before (the store's own cache, shared with the store it was made from) and
@@ -1748,17 +1787,18 @@ class ScopedTrees:
             return [a for a in self.attempts_in_progress() if a.get("design") == design]
         return running
 
-    def _design_attempts(self, design: str) -> Callable[[str], list[dict]]:
+    def _design_attempts(self, design: str | None) -> Callable[[str], list[dict]]:
         def attempts(node_id: str) -> list[dict]:
             found = self.base.attempts(node_id) if self.base.attempts is not None else []
             return [a for a in found if isinstance(a, dict) and a.get("design") == design]
         return attempts
 
     def source(self, store: str) -> TreeSource | None:
-        """The tree of ``store`` (``HISTORY`` or a design id), read up to now; None while that design has no tree."""
-        if store == HISTORY:
+        """The tree of ``store`` (``HISTORY`` or a design id), read up to now; None while that design has no tree (or,
+        when ``base`` is a requirement's tree, while the workspace has no workspace-wide tree)."""
+        if store == (self.base.design or HISTORY):
             return self.base
-        if not isinstance(store, str) or not design_scope.DESIGN_ID.fullmatch(store):
+        if store != HISTORY and (not isinstance(store, str) or not design_scope.DESIGN_ID.fullmatch(store)):
             raise TreeSourceError("STORE_NOT_FOUND", f"not a requirement id: {str(store)[:80]!r}", 404)
         evicted: list[TreeSource] = []
         with self._lock:
@@ -1766,15 +1806,17 @@ class ScopedTrees:
                 raise TreeSourceError("VIEWER_CLOSING", "the viewer is stopping", 503)
             source = self._sources.pop(store, None)
             if source is None:
-                root = design_scope.design_dir(self.workspace, store)
+                root = self._store_root(store)
                 if not (root / "VERSION").is_file():
                     return None
                 try:
-                    source = TreeSource(self.workspace, store_root=root, design=store,
-                                        attempts=self._design_attempts(store))
+                    # the workspace-wide tree beside a requirement's base: opened as a requirement's is
+                    source = TreeSource(self.workspace, store_root=None if store == HISTORY else root,
+                                        design=None if store == HISTORY else store,
+                                        attempts=self._design_attempts(None if store == HISTORY else store))
                 except wc.WorkflowError:
                     return None
-                source.running = self._running_of(store)
+                source.running = self._running_of(None if store == HISTORY else store)
                 self._polled[store] = time.monotonic()
             self._sources[store] = source
             while len(self._sources) > self.max_sources:
@@ -1804,7 +1846,14 @@ class ScopedTrees:
     # -- what a scope holds ----------------------------------------------------------------------------------------
 
     def _store_root(self, store: str) -> Path:
-        return self.base.store.root if store == HISTORY else design_scope.design_dir(self.workspace, store)
+        if store == (self.base.design or HISTORY):
+            return self.base.store.root
+        return self.workspace / st.STORE_DIR if store == HISTORY else design_scope.design_dir(self.workspace, store)
+
+    def _history_shown(self) -> bool:
+        """Whether the whole-workspace scope lists the workspace-wide tree: always when it is ``base``; beside a
+        requirement's base, once it exists."""
+        return self.base.design is None or (self._store_root(HISTORY) / "VERSION").is_file()
 
     def _stores(self) -> list[str]:
         """Every tree of the workspace: ``HISTORY`` and each design folder holding a tree (registered or not)."""
@@ -1857,7 +1906,7 @@ class ScopedTrees:
             return [group(scope.design or "", design_scope.read_design(self.workspace, scope.design or ""), None)]
         if scope.scope == "workspace":
             return [*(group(doc["id"], doc, None) for doc in design_scope.list_designs(self.workspace)),
-                    group(HISTORY, None, None)]
+                    *([group(HISTORY, None, None)] if self._history_shown() else [])]
         own = self._own_links(scope)
         return [group(store, design_scope.read_design(self.workspace, store) if store != HISTORY else None,
                       own[store]) for store in sorted(own, key=lambda k: (k == HISTORY, k))]
