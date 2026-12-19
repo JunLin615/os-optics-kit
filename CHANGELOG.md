@@ -335,8 +335,9 @@ that are not in a release yet come first, under "Unreleased".
 - A fresh user's figure commands inside an agent host's sandbox (matplotlib's own folder missing and not
   creatable) print no "created a temporary cache directory" warning or `PermissionError` traceback at exit any
   more, and do not build the font cache anew on every run: before each command, when `MPLCONFIGDIR` is unset and
-  matplotlib's default folder cannot be written, the Kit sets it to `<workspace>/.os-optics/cache/matplotlib` in a
-  bound workspace, else to one stable folder in the temporary folder.
+  matplotlib's default folder neither holds this matplotlib's font cache (then it is only read) nor can be written,
+  the Kit sets it to `<workspace>/.os-optics/cache/matplotlib` in a bound workspace (made only then), else to one
+  stable folder in the temporary folder.
 - On POSIX, `_tempdir.TemporaryDirectory` is `tempfile.TemporaryDirectory` itself again: a subfolder made read-only
   inside it is removed at the end, as before.
 

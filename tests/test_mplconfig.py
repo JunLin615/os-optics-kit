@@ -22,7 +22,8 @@ from tests.workflow_fixtures import TempDir
 from os_optics_kit import _mplconfig, cli
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
-HAS_MATPLOTLIB = importlib.util.find_spec("matplotlib") is not None
+FIND_SPEC = importlib.util.find_spec  # ChooseTests replace it
+HAS_MATPLOTLIB = FIND_SPEC("matplotlib") is not None
 
 
 class ChooseTests(unittest.TestCase):
@@ -98,6 +99,69 @@ class ChooseTests(unittest.TestCase):
             self.assertIsNone(_mplconfig.prepare(dict(env)), "no font cache yet: nothing to read")
             (cache / "fontlist-v390.json").write_text("{}", encoding="utf-8")
             self.assertEqual(_mplconfig.prepare(env), cache)
+
+    def cached(self, folder: Path, name: str = "fontlist-v3.11.0.json") -> Path:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("{}", encoding="utf-8")
+        return folder
+
+    def refusing(self, *folders: Path):
+        """``writable`` answers False for ``folders`` (a sandbox that refuses writes there) and probes the rest."""
+        real, refused = _mplconfig.writable, {folder.resolve() for folder in folders}
+        return mock.patch.object(_mplconfig, "writable", lambda folder: folder not in refused and real(folder))
+
+    def this_version(self):
+        return mock.patch.object(_mplconfig, "font_cache_name", lambda: "fontlist-v3.11.0.json", create=True)
+
+    def test_a_default_folder_holding_this_versions_font_cache_is_read_in_place(self):
+        """Failed before: a user's own matplotlib folder that matplotlib accepts (``os.access`` says writable, as for
+        ~/.matplotlib on Windows) but whose writes the host's sandbox refuses moved the cache into the workspace,
+        built it there anew (seconds, ~180 KB) and made ``.os-optics/cache`` for every command."""
+        home = self.cached(self.tmp / "home" / "mpl")
+        ws = self.tmp / "ws"
+        ws.mkdir()
+        env = {"DSH_OSO_DESIGN_WORKSPACE": str(ws)}
+        with self.defaults(home), self.refusing(home), self.this_version():
+            self.assertIsNone(_mplconfig.prepare(env))
+        self.assertEqual(env, {"DSH_OSO_DESIGN_WORKSPACE": str(ws)})
+        self.assertEqual(list(ws.iterdir()), [], "nothing made in the workspace")
+
+    def test_only_this_versions_cache_in_folders_matplotlib_accepts_is_read_in_place(self):
+        ws = self.tmp / "ws"
+        ws.mkdir()
+        chosen = ws / ".os-optics" / "cache" / "matplotlib"
+        config, cache = self.tmp / "home" / "config", self.tmp / "home" / "cache"
+        config.mkdir(parents=True)
+        cases = (("another version's cache", self.cached(self.tmp / "old", "fontlist-v390.json"), None),
+                 ("a cache in the configuration folder, not the cache folder", self.cached(config), cache),
+                 ("a folder matplotlib refuses (os.access)", self.cached(self.tmp / "denied"), None))
+        for label, first, second in cases:
+            folders = [first] if second is None else [first, second]
+            access = (lambda path, mode: False) if "os.access" in label else os.access
+            with self.subTest(label), self.defaults(*folders), self.refusing(*folders), self.this_version(), \
+                    mock.patch.object(_mplconfig.os, "access", access):
+                self.assertEqual(_mplconfig.prepare({"DSH_OSO_DESIGN_WORKSPACE": str(ws)}), chosen)
+
+    def test_the_workspace_folder_is_probed_without_being_made(self):
+        """Failed before: the probe made ``<workspace>/.os-optics/cache/matplotlib`` even when it was not chosen."""
+        ws = self.tmp / "ws"
+        ws.mkdir()
+        folder = ws / ".os-optics" / "cache" / "matplotlib"
+        self.assertTrue(_mplconfig.could_make(folder, ws))
+        self.assertEqual(list(ws.iterdir()), [], "nothing made, the probe file removed")
+        (ws / ".os-optics").write_text("a file: no folder can be made under it", encoding="utf-8")
+        self.assertFalse(_mplconfig.could_make(folder, ws))
+        self.assertFalse(_mplconfig.could_make(self.tmp / "no-ws" / ".os-optics", self.tmp / "no-ws"),
+                         "a workspace that does not exist is not made")
+
+    def test_the_font_cache_name_without_importing_matplotlib(self):
+        with mock.patch.object(_mplconfig.util, "find_spec", lambda name: None):
+            self.assertIsNone(_mplconfig.font_cache_name())
+        if HAS_MATPLOTLIB:
+            from matplotlib import font_manager
+
+            with mock.patch.object(_mplconfig.util, "find_spec", FIND_SPEC):
+                self.assertEqual(_mplconfig.font_cache_name(), f"fontlist-v{font_manager.FontManager.__version__}.json")
 
     @unittest.skipIf(os.name == "nt", "POSIX owners")
     def test_a_temporary_folder_others_may_write_is_not_used(self):

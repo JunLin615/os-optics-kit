@@ -7,11 +7,13 @@ font cache anew (seconds) and removes the folder at exit. On Windows, with Pytho
 an owner-only access list the sandboxed process cannot write in (``_tempdir``): the font cache is not saved, the
 removal at exit fails with a ``PermissionError`` traceback, and the folder stays behind.
 
-``prepare`` (run by ``os-optics-kit`` before each command, ``cli.main``) leaves a set ``MPLCONFIGDIR`` and a
-writable default folder alone. Otherwise it sets ``MPLCONFIGDIR`` to a folder this process may write and keep:
+``prepare`` (run by ``os-optics-kit`` before each command, ``cli.main``) leaves a set ``MPLCONFIGDIR`` alone, and a
+default folder matplotlib uses that already holds this matplotlib's font cache (matplotlib only reads it then, so a
+sandbox that refuses writes there does not matter), and a writable default folder. Otherwise it sets
+``MPLCONFIGDIR`` to a folder this process may write and keep:
 
 - ``<workspace>/.os-optics/cache/matplotlib`` when a host bound the process to a workspace
-  (``DSH_OSO_DESIGN_WORKSPACE``);
+  (``DSH_OSO_DESIGN_WORKSPACE``), made only when it is chosen;
 - else ``os-optics-kit-matplotlib-<user>`` in the temporary folder, under the same name every time so the font cache
   is built once (owner-only on POSIX, where a folder of that name that another user owns is not used).
 
@@ -71,12 +73,61 @@ def default_folders(environ: MutableMapping[str, str] | None = None, platform: s
     return [old]
 
 
+def font_cache_name() -> str | None:
+    """The name of the installed matplotlib's font cache, ``fontlist-v<FontManager.__version__>.json``, read from
+    its ``font_manager.py`` without importing matplotlib; None when it cannot be told."""
+    spec = util.find_spec("matplotlib")
+    locations = getattr(spec, "submodule_search_locations", None)
+    if not locations:
+        return None
+    for location in locations:
+        try:
+            source = Path(location, "font_manager.py").read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        found = re.search(r"^class FontManager\b.*?^    __version__ = ([\"']?)([\w.]+)\1\s*$", source, re.M | re.S)
+        if found:
+            return f"fontlist-v{found.group(2)}.json"
+    return None
+
+
+def read_in_place(folders: list[Path]) -> bool:
+    """Whether matplotlib would use the default ``folders`` as they are and only read its font cache there: each is
+    a folder ``os.access`` calls writable (matplotlib's own test) and the cache folder, the last, holds this
+    matplotlib's font cache."""
+    name = font_cache_name()
+    if not folders or name is None:
+        return False
+    resolved = [folder.resolve() for folder in folders]
+    return all(folder.is_dir() and os.access(folder, os.W_OK) for folder in resolved) and \
+        (resolved[-1] / name).is_file()
+
+
 def writable(folder: Path) -> bool:
     """Whether this process may make ``folder`` (with its parents, as matplotlib does) and write in it: a file is
     made and removed again, since ``os.access`` on Windows answers from the read-only attribute alone."""
     try:
         folder.mkdir(parents=True, exist_ok=True)
         probe = folder / f".os-optics-kit-probe-{secrets.token_hex(4)}"
+        os.close(os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        os.unlink(probe)
+    except OSError:
+        return False
+    return True
+
+
+def could_make(folder: Path, root: Path) -> bool:
+    """Whether this process could make ``folder``, at or below the existing folder ``root``, and write in it, without
+    making it: a file is made and removed again in the deepest folder of the path that exists."""
+    existing = folder
+    while not existing.exists():
+        if existing == root or existing.parent == existing:
+            return False
+        existing = existing.parent
+    if existing != root and root not in existing.parents:
+        return False
+    try:
+        probe = existing / f".os-optics-kit-probe-{secrets.token_hex(4)}"
         os.close(os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
         os.unlink(probe)
     except OSError:
@@ -121,12 +172,18 @@ def choose(environ: MutableMapping[str, str] | None = None) -> Path | None:
     if environ.get(ENV) or util.find_spec("matplotlib") is None:
         return None
     defaults = default_folders(environ)
-    if defaults and all(writable(folder.resolve()) for folder in defaults):
+    if read_in_place(defaults) or (defaults and all(writable(folder.resolve()) for folder in defaults)):
         return None
     workspace = environ.get(WORKSPACE_ENV, "").strip()
     folder = Path(workspace, *WORKSPACE_FOLDER) if workspace and os.path.isabs(workspace) else None
-    if folder is not None and writable(folder):
-        return folder
+    if folder is not None and could_make(folder, Path(workspace)):
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        else:
+            if writable(folder):
+                return folder
     temporary = _temp_folder()
     if temporary is None and folder is not None and any(folder.glob("fontlist-*.json")):
         return folder  # nothing writable (read-only): the workspace's font cache still reads
