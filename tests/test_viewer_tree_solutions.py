@@ -550,6 +550,7 @@ class WorkspaceTreeTests(unittest.TestCase):
         self.assertIn(f"requirement {A} of", str(caught.exception))
         self.assertIn("then start the viewer again", str(caught.exception))
 
+    @requires_engine
     def test_the_viewer_serves_a_workspace_with_requirement_trees_only(self) -> None:
         quiet_environment()
         ids = self.requirement(A, current=True, nodes=2)

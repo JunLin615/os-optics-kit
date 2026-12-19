@@ -202,6 +202,7 @@ class LinkTests(ReviewCase):
 
 
 class WorkspaceFindingTests(ReviewCase):
+    @requires_engine
     def test_a_workspace_that_only_has_requirements_is_found_from_a_subfolder(self):
         """contract-2: a first commit outside a host writes current.json and designs/, never .os-optics/VERSION;
         `viewer --tree` and the team store looked for VERSION only, and the refusal sent the caller back to the

@@ -27,12 +27,16 @@ from os_optics_kit.tree import store as st
 from os_optics_kit.workflow_common import WorkflowError
 from tests import tree_fixtures as tf
 from tests.test_live_channel import _project as stand_in_project, fake_env
-from tests.workflow_fixtures import KIT, ROOT
+from tests.workflow_fixtures import ENGINE_MISSING, HAS_ENGINE, KIT, ROOT
 
 DESIGN_ENVS = ("DSH_OSO_DESIGN_ID", "DSH_OSO_DESIGN_WORKSPACE", "DSH_OSO_DESIGN_VARIANT", "DSH_OSO_DESIGN_BASE",
                "DSH_OSO_DESIGN_SOURCE", "DSH_OSO_DESIGN_DIR")
 D_A = "d-0a0a0a0a0a0a"
 NODE_KEYS = {"node_id", "label", "solution", "requirement", "created"}
+
+
+#: the tests that commit a real Project: the tree loads it with the Engine (stand-in runs included)
+needs_engine = pytest.mark.skipif(not HAS_ENGINE, reason=ENGINE_MISSING)
 
 
 @pytest.fixture(autouse=True)
@@ -91,6 +95,7 @@ def _child_env(**extra: str) -> dict:
 
 # ------------------------------------------------------------------------------------------- live run
 
+@needs_engine
 def test_a_finished_run_becomes_a_node_of_its_solution(tmp_path):
     ws, design, project = _workspace(tmp_path)
     code, out, lines = _run(project, "r1")
@@ -184,6 +189,7 @@ def test_the_command_prints_the_node_on_stderr(tmp_path):
     assert code == 0 and status["solutions"][0]["last"]["node_id"] == node["node_id"], err
 
 
+@needs_engine
 def test_a_commit_that_fails_never_fails_the_run(tmp_path):
     ws, design, project = _workspace(tmp_path)
     busy = WorkflowError("TREE_LOCK_BUSY", "another process held the lock for more than 15 s; try again")
@@ -201,6 +207,7 @@ def test_a_commit_that_fails_never_fails_the_run(tmp_path):
     assert not (ws / ".os-optics" / "designs" / design / "nodes").exists()
 
 
+@needs_engine
 def test_two_runs_of_one_solution_finishing_together_are_both_recorded(tmp_path):
     """The second commit finds the solution moved by the first (REF_CHANGED): it is made again, after it."""
     ws, design, project = _workspace(tmp_path)
@@ -216,6 +223,7 @@ def test_two_runs_of_one_solution_finishing_together_are_both_recorded(tmp_path)
     assert commit.call_count == record.AUTO_TRIES and found["warning"]["reason"] == "REF_CHANGED"
 
 
+@needs_engine
 def test_a_run_of_no_requirement_is_not_committed_and_starts_none(tmp_path):
     """A workspace of an earlier kit (a workspace-wide tree, no requirement): the run is published as before, and
     nothing is committed or registered by it."""
@@ -231,6 +239,7 @@ def test_a_run_of_no_requirement_is_not_committed_and_starts_none(tmp_path):
     assert "design" not in registry.read_attempt(channel, case, 1)
 
 
+@needs_engine
 def test_a_run_the_engine_refuses_is_not_committed(tmp_path):
     ws, design, project = _workspace(tmp_path)
     document = json.loads(project.read_text(encoding="utf-8"))
@@ -243,6 +252,7 @@ def test_a_run_the_engine_refuses_is_not_committed(tmp_path):
     assert '"node"' not in out and not [line for line in lines if "warning" in line]
 
 
+@needs_engine
 def test_a_bound_working_copy_commits_to_its_own_solution(tmp_path, monkeypatch):
     ws, _design, project = _workspace(tmp_path, requirement=False)
     for name, value in {"DSH_OSO_DESIGN_ID": D_A, "DSH_OSO_DESIGN_WORKSPACE": str(ws),
@@ -399,6 +409,7 @@ def test_live_run_stdout_is_the_same_with_and_without_a_requirement(tmp_path):
     assert b'"node"' not in outputs["without"].stderr
 
 
+@needs_engine
 def test_a_run_the_tree_cannot_record_is_skipped_quietly(tmp_path):
     """A run of a Project with configurations (a zoom output) is no node: no warning on any run, one reason on the
     attempt's end record."""
@@ -455,6 +466,7 @@ def test_two_first_runs_of_a_new_solution_finishing_together_stay_on_one_solutio
     assert not (store.root / "solutions" / "s1-2.json").exists()
 
 
+@needs_engine
 def test_a_case_verification_of_a_bound_process_is_no_node_of_its_solution(tmp_path, monkeypatch):
     """Second review: inside the app (bound, live feed on) `cases verify --out` inside the workspace committed the
     library's case Projects as automatic nodes of the conversation's solution. A run of a Project outside the bound
@@ -475,6 +487,7 @@ def test_a_case_verification_of_a_bound_process_is_no_node_of_its_solution(tmp_p
     assert _store(ws, D_A).node_ids() == [own["node_id"]]
 
 
+@needs_engine
 def test_a_finished_run_links_its_attempt_without_reading_the_channels_history(tmp_path, monkeypatch):
     """Second review: the automatic commit of every run read every end record of the workspace channel to find its
     own attempt (seconds per run in a used workspace). The attempt the run itself wrote is linked directly."""
@@ -524,6 +537,7 @@ def test_a_finished_run_links_its_attempt_without_reading_the_channels_history(t
     assert real_read_end(channel, case, mine)["node_id"] == node["node_id"]
 
 
+@needs_engine
 def test_the_hint_of_an_unrecorded_run_records_it_as_the_automatic_commit_would(tmp_path):
     """Second review: the NODE_NOT_RECORDED hint named placeholders and made the node a milestone. It names the
     Project file (not the run's private copy), the run, the workspace, requirement and solution, and --no-mark."""
