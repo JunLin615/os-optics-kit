@@ -220,9 +220,31 @@ class WorkspaceFindingTests(ReviewCase):
         empty.mkdir()
         with contextlib.chdir(empty):
             error = self.refused("TREE_NOT_FOUND", viewer_tool._tree_workspace, str(empty), spec)
-        self.assertIn("node commit FILE", str(error))
+            self.assertIn("node commit <project.json>", str(error))
+            self.assertIn("live run <project.json>", str(error))
+            # PATH outside any workspace: the workspace of the current directory (none here: refused, not created)
+            outside = tf.write_json(self.tmp / "loose" / "project.json", tf.radius_project(12.5))
+            loose = mock.Mock(project_path=outside, input_path=outside)
+            self.refused("TREE_NOT_FOUND", viewer_tool._tree_workspace, "", loose)
+            self.assertFalse((empty / ".os-optics").exists())
+        with contextlib.chdir(sub):  # ... and from inside the workspace, that workspace
+            self.assertEqual(viewer_tool._tree_workspace("", loose), self.ws.resolve())
         # a read in a workspace with requirements and no current one names how to choose, not 'node commit'
         ds.current_path(self.ws).unlink()
+        # the viewer still opens it: requirement trees only, no current one, no workspace-wide tree (the newest)
+        self.assertFalse((self.ws / ".os-optics" / "VERSION").exists())
+        self.assertEqual(viewer_tool._tree_workspace("", spec), self.ws.resolve())
+        self.assertEqual(viewer_tool._tree_workspace(str(self.ws), spec), self.ws.resolve())
+        # a requirement registered with no node yet: refused with the step that makes the first node
+        bare = self.tmp / "bare"
+        bare.mkdir()
+        ds.create_requirement(bare, name="Bare")
+        error = self.refused("TREE_NOT_FOUND", viewer_tool._tree_workspace, str(bare), spec)
+        self.assertIn("node commit <project.json>", str(error))
+        # under a host the binding's workspace is the default, wherever PATH is
+        with mock.patch.dict(os.environ, {"DSH_OSO_DESIGN_ID": record["id"],
+                                          "DSH_OSO_DESIGN_WORKSPACE": str(self.ws.resolve())}):
+            self.assertEqual(viewer_tool._tree_workspace("", loose), self.ws.resolve())
         error = self.refused("TREE_NOT_FOUND", tree.status, workspace=self.ws)
         self.assertIn("requirement use", str(error))
         self.assertNotIn("creates one", str(error))
@@ -335,6 +357,10 @@ class VerifyDamageTests(ReviewCase):
                 self.assertIs(found["ok"], False)
                 self.assertEqual(found["nodes"][-1]["node"], "TREE_OBJECT_CORRUPT")
         self.refused("REF_NOT_FOUND", tree.verify, "nope", workspace=self.ws, engine=False)
+        # a label is no reference: the refusal says what to give instead
+        error = self.refused("REF_NOT_FOUND", tree.show, f"s1{DOT}3", workspace=self.ws)
+        self.assertIn(f"a label such as s1{DOT}3 is not a reference: give the node_id from 'node status', or "
+                      "SOLUTION~N", str(error))
         # requirement use names the solutions it can read, whatever one damaged ref holds
         record = ds.create_requirement(self.ws, name="R")
         staged = self.tmp / "staged"
@@ -470,6 +496,34 @@ class SmallFixTests(ReviewCase):
             api.mark("s1", mark, message=message, workspace=self.ws)
         (s1,) = tree.status(workspace=self.ws)["solutions"]
         self.assertEqual(s1["milestones"][0]["message"], "re-accepted after review")
+
+    def test_the_note_of_a_milestone_is_the_newest_mark_by_its_time_not_by_its_line(self):
+        """The newest mark by ``at`` (as the tree panel reads it, ``tree_source.mark_notes``), also when a line of an
+        earlier time comes later in the file (another writer's clock): a milestone and a delivery mark with words."""
+        from os_optics_kit.viewer import tree_source
+
+        hand = Hand(self.ws)
+        node = hand.commit("s1", "n1")
+        api.mark("s1", "milestone", message="accepted", workspace=self.ws)
+        api.mark("s1", "delivery", message="shipped", workspace=self.ws)
+        marks_file = self.wide / "marks.jsonl"
+        lines = [json.loads(line) for line in marks_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        newest = max(line["at"] for line in lines if line.get("mark"))
+        # a milestone mark written later in the file, with a time before every other mark
+        early = {**next(line for line in lines if line.get("mark") == "milestone"),
+                 "message": "written late, said early", "at": "2000-01-01T00:00:00Z"}
+        with marks_file.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(early) + "\n")
+        (s1,) = tree.status(workspace=self.ws)["solutions"]
+        self.assertEqual(s1["milestones"][0]["message"], "shipped")
+        marks = sol.read_marks_file(marks_file)
+        self.assertEqual(marks.note(node), "shipped")
+        self.assertEqual(tree_source.mark_notes(marks)[node], "shipped")
+        self.assertGreater(newest, early["at"])
+        # a mark withdrawn says nothing any more: the note is the one of the mark the node still carries
+        api.mark("s1", "delivery", on=False, workspace=self.ws)
+        (s1,) = tree.status(workspace=self.ws)["solutions"]
+        self.assertEqual(s1["milestones"][0]["message"], "written late, said early")
 
     def test_reads_of_a_requirement_without_a_node(self):
         """contract-8: a registered requirement with no node yet: reads refused with TREE_NOT_FOUND and a hint that

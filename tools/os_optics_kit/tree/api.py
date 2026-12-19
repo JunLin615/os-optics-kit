@@ -110,7 +110,8 @@ def _base_node(store: st.TreeStore, base: str, ref: str) -> str:
             raise wc.WorkflowError("REF_AMBIGUOUS", f"{base} is the prefix of {len(candidates)} nodes; give more "
                                    "characters", ref=ref, candidates=candidates[:20])
     raise wc.WorkflowError("REF_NOT_FOUND", f"{ref!r} is no solution, node id or unique node-id prefix (6 or more hex "
-                           "characters)", ref=ref)
+                           "characters); a label such as s1\u00b73 is not a reference: give the node_id from 'node "
+                           "status', or SOLUTION~N", ref=ref)
 
 
 def _resolve(store: st.TreeStore, ref: Any) -> str:
@@ -2005,7 +2006,8 @@ def reproduce(ref: str, *, keep: PathLike | None = None, workspace: PathLike | N
 
     short = node_id[:12]
     if not recorded_items:
-        return answer(NOT_COMPARABLE, "this node records no metrics (it was committed without a run), so there is "
+        return answer(NOT_COMPARABLE, "this node records no metrics (it was committed without a run, or it is a "
+                      "study's node), so there is "
                       f"nothing to compare a new run with. To give the design metrics: 'os-optics-kit node checkout "
                       f"{short} --out P.json', 'os-optics project run P.json --out-dir RUN', then 'os-optics-kit "
                       "node commit P.json --run RUN'")

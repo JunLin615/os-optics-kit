@@ -446,10 +446,9 @@ def mark_notes(marks: sol.Marks) -> dict[str, str]:
     mark; ``node status`` lists that milestone by the mark's text, and so does the tree panel."""
     out: dict[str, str] = {}
     for node_id in marks.marked_nodes():
-        said = [record for record in marks.marks(node_id).values()
-                if record.get("on") and isinstance(record.get("message"), str) and record["message"].strip()]
-        if said:
-            out[node_id] = max(said, key=lambda record: str(record.get("at") or ""))["message"]
+        note = marks.note(node_id)
+        if note is not None:
+            out[node_id] = note
     return out
 
 

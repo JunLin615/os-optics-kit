@@ -265,6 +265,15 @@ class Marks:
         recorded last comes last); a mark without a record is absent."""
         return dict(self._node.get(node_id) or {})
 
+    def note(self, node_id: str) -> str | None:
+        """What was said when the node got a mark it carries now: the ``message`` of the newest such mark by its
+        ``at`` (a milestone and a delivery mark that both have words: the later one's; of one time, the one recorded
+        last), None when none has words."""
+        said = [(str(record.get("at") or ""), index, record["message"])
+                for index, record in enumerate((self._node.get(node_id) or {}).values())
+                if record.get("on") and isinstance(record.get("message"), str) and record["message"].strip()]
+        return max(said)[2] if said else None
+
     def marked_nodes(self) -> list[str]:
         """Every node a mark names that has a mark set now (``on`` true)."""
         return [node_id for node_id, found in self._node.items() if any(record["on"] for record in found.values())]
@@ -791,9 +800,8 @@ def overview(store: st.TreeStore, *, provenance: dict[str, list[dict]] | None = 
         info, fact = known[name], facts[name]
         shown = []
         for node_id, active in reversed(fact["marked"][-milestones:] if milestones > 0 else []):
-            notes = [record.get("message") for _mark, record in marks.marks(node_id).items()
-                     if record["on"] and record.get("message")]
-            shown.append({"node_id": node_id, "label": labels.get(node_id), "message": notes[-1] if notes
+            note = marks.note(node_id)
+            shown.append({"node_id": node_id, "label": labels.get(node_id), "message": note if note is not None
                           else message(node_id), "t": when(node_id), "marks": active,
                           **({"off_line": True} if node_id in fact["off"] else {})})
         last = fact["last"]
