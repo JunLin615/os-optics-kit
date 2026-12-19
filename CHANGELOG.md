@@ -328,6 +328,10 @@ that are not in a release yet come first, under "Unreleased".
 - In a folder the process may not write, `mode set` and `mode clear` (a bare `PermissionError`), the team lock
   (`TEAM_LOCK_UNAVAILABLE` after 5 s) and a study's `owner.lock` (a bare `PermissionError` after 5 s) are refused
   at once with `WRITE_DENIED`; the live channel's locks give up at once (the run goes on without them).
+  Inside an OS Optics host (`DSH_OSO_ROOT_SESSION_ID` or `DSH_OSO_DESIGN_ID` set), whose sandbox never lets a
+  shell write the user settings file, the `mode set` / `mode clear` refusal names the settings file and says the
+  person changes Design mode in the workbench header, instead of "a read-only sandbox"; the `mode` reference and
+  the design-tree refusal table give that next step, the table's `WRITE_DENIED` row states its conditions first.
 
 ## 0.8.0
 

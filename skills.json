@@ -301,7 +301,7 @@
       "path": "tools/mode.md",
       "pages": [],
       "tokens": 899,
-      "sha256": "6db9055d5f11f9ade11c92185f9649e4ddf5e35745417d407f6461170b1cbc53"
+      "sha256": "29cb4d8163870f98b76ab619e34c6ae2a39814ca57ff14668f3c644a1ee7d6f4"
     },
     {
       "name": "modulator",
@@ -705,7 +705,7 @@
     },
     {
       "path": "tools/mode.md",
-      "sha256": "6db9055d5f11f9ade11c92185f9649e4ddf5e35745417d407f6461170b1cbc53",
+      "sha256": "29cb4d8163870f98b76ab619e34c6ae2a39814ca57ff14668f3c644a1ee7d6f4",
       "tokens": 899
     },
     {
@@ -890,8 +890,8 @@
     },
     {
       "path": "workflows/design-tree/refusals.md",
-      "sha256": "e06f1c768310f8b925b181c5f1456c4431a5ac5f8f02f182538b379f31ee915b",
-      "tokens": 899
+      "sha256": "963de9165879f2c056de9e6fc6fdd86747e42781714b4b920e5fcc6ad0aabeb6",
+      "tokens": 900
     },
     {
       "path": "workflows/lens-starting-point.md",

@@ -458,7 +458,8 @@ class OtherWritersTests(unittest.TestCase):
         self._tmp = TempDir()
         self.tmp = self._tmp.__enter__()
         self.addCleanup(self._tmp.__exit__, None, None, None)
-        saved = {name: os.environ.get(name) for name in (*ds.BINDING_ENVS, "OS_OPTICS_USER_SETTINGS")}
+        saved = {name: os.environ.get(name)
+                 for name in (*ds.BINDING_ENVS, "OS_OPTICS_USER_SETTINGS", "DSH_OSO_ROOT_SESSION_ID")}
         self.addCleanup(lambda: [os.environ.pop(n, None) if v is None else os.environ.__setitem__(n, v)
                                  for n, v in saved.items()])
         for name in saved:
@@ -486,6 +487,47 @@ class OtherWritersTests(unittest.TestCase):
             code, out, err = invoke(mode_tool.main, ["show"])
             self.assertEqual(code, 0, err)
         self.assertIn("user-directed", settings.read_text(encoding="utf-8"))
+
+    def test_in_an_os_optics_host_the_refusal_names_the_design_mode_control(self):
+        """In OS Optics Agent the settings file lies outside the folders the host's sandbox lets a shell write, also
+        in its workspace-write mode: the refusal sends the agent to the person and the workbench header's Design
+        mode control, never to a "read-only sandbox" (failed before: the generic WRITE_DENIED text)."""
+        from os_optics_kit import mode_tool
+
+        settings = self.tmp / "home" / ".os-optics" / "settings.json"
+        os.environ["OS_OPTICS_USER_SETTINGS"] = str(settings)
+        self.assertEqual(invoke(mode_tool.main, ["set", "user-directed"])[0], 0)  # clear writes only a saved mode
+        for name, value in (("DSH_OSO_ROOT_SESSION_ID", "s-root"), (ds.DESIGN_ENV, "d-0123456789abcdef")):
+            for argv in (["set", "autonomous"], ["clear"]):
+                with self.subTest(f"{name} {' '.join(argv)}"), mock.patch.dict(os.environ, {name: value}), \
+                        unwritable(self.tmp / "home"):
+                    code, out, err = invoke(mode_tool.main, argv)
+                    self.assertEqual((code, out), (wc.ERROR_EXIT, None), err)
+                    error = refusal(err)
+                    self.assertEqual(error["code"], "WRITE_DENIED", err)
+                    self.assertIn("Design mode", error["message"])
+                    self.assertIn("workbench header", error["message"])
+                    self.assertIn("Tell the person", error["message"])
+                    self.assertNotIn("read-only sandbox", error["message"])
+        with unwritable(self.tmp / "home"):  # no host: the generic text
+            code, out, err = invoke(mode_tool.main, ["set", "user-directed"])
+        self.assertNotIn("workbench header", refusal(err)["message"])
+        self.assertIn("read-only sandbox", refusal(err)["message"])
+
+    def test_the_skill_pages_give_the_next_step_of_write_denied(self):
+        skill = Path(__file__).resolve().parents[1] / "skills" / "optical-design"
+        mode_page = (skill / "tools" / "mode.md").read_text(encoding="utf-8")
+        limits = mode_page.split("## Limits", 1)[1].split("## Version", 1)[0]
+        self.assertIn("`WRITE_DENIED`", limits)
+        self.assertIn("workbench header", limits)
+        self.assertIn("`workflows/design-team/hosts.md`", limits)
+        table = (skill / "workflows" / "design-tree" / "refusals.md").read_text(encoding="utf-8")
+        row = next(line for line in table.splitlines() if line.startswith("| `WRITE_DENIED`"))
+        steps = row.rsplit("|", 2)[1]
+        self.assertTrue(steps.strip().startswith("the person chose Read Only: tell them"), row)
+        self.assertLess(steps.index("Read Only"), steps.index("`REQUIREMENT_CHOICE`"), row)
+        self.assertIn("outside the working folder", steps)
+        self.assertIn("reproduce can be refused with `WRITE_DENIED`", table)
 
     def test_the_team_lock_is_refused_with_write_denied(self):
         from os_optics_kit.team.store import TeamStore
