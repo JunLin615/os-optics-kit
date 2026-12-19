@@ -684,8 +684,12 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
     code = _exit_code(returncode)
     if (scope is not None and scope.design and binding == "exact" and code in RESULT_EXIT_CODES
             and _execution_outcome(output) in RESULT_OUTCOMES):
-        found = run_node(copy if copy is not None else project_path, run_dir, scope, label=label)
         attempt = writer.attempt if registration is not None else None
+        # the node is linked to this attempt directly (no search of the channel's history), and an unrecorded run's
+        # hint names the Project file, not the private copy removed after the run
+        found = run_node(copy if copy is not None else project_path, run_dir, scope, label=label,
+                         original=project_path,
+                         attempt=(channel_dir, case_id, attempt) if attempt is not None else None)
         node = found.get("node")
         if node is not None:
             if attempt is not None and found.get("linked_attempt") is None:

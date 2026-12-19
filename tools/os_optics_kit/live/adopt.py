@@ -241,7 +241,7 @@ def _record(channel: Path, case_id: str, n: int, project_path: Path, run_dir: Pa
 
     if not scope.design or env is not os.environ:
         return {}
-    found = record.run_node(project_path, run_dir, scope)
+    found = record.run_node(project_path, run_dir, scope, attempt=(channel, case_id, n))  # linked without a search
     node = found.get("node")
     if node is not None:
         if found.get("linked_attempt") is None:

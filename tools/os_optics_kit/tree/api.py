@@ -494,7 +494,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
            parents: Sequence[str] | None = None, message: str | None = None, metrics: PathLike | None = None,
            run: PathLike | None = None, artifacts: Iterable[Any] = (), expect_head: str | None = None,
            lock_wait_s: float | None = None, requirement: Any = _UNSET, auto: bool = False,
-           kind: str | None = None, mark: bool = True, marks: Iterable[str] = ()) -> dict:
+           kind: str | None = None, mark: bool = True, marks: Iterable[str] = (),
+           link_attempt: tuple[PathLike, str, int] | None = None) -> dict:
     """Record the Project file ``project`` as a node of a solution and move the solution's branch to it (one
     transaction).
 
@@ -543,7 +544,9 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
     the live attempt that published exactly that run (its end names the run directory and its current manifest, of
     this commit's requirement, or of none when the process has no host binding) is linked to the node (``node_id`` on its end record, the
     link the Viewer's tree source reads; never an attempt already linked to another node); ``linked_attempt`` names
-    it (``<case>/<n>``), None when no attempt matched.
+    it (``<case>/<n>``), None when no attempt matched. ``link_attempt``: ``(channel, case, n)``, the attempt the
+    caller knows published the run (a finished live run, a publication): that one is linked, when the run directory
+    still holds the run committed, and no channel is searched (the search reads every end record of a channel).
 
     The result names the node (``node_id``, ``label``: ``<solution>·<ordinal>``, ``milestone``, ``marks``), its
     ``solution`` (also as ``branch``) and ``requirement`` (the id; None for the workspace-wide tree), and
@@ -592,7 +595,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
     try:
         return _commit(store, loaded, found, metric_doc, evidence, engine, catalog, extra, branch=branch,
                        parent_refs=parent_refs, message=message, run=run, expect_head=expect_head,
-                       lock_wait_s=lock_wait_s, auto=auto, kind=kind, mark=mark, extra_marks=extra_marks)
+                       lock_wait_s=lock_wait_s, auto=auto, kind=kind, mark=mark, extra_marks=extra_marks,
+                       link_attempt=link_attempt)
     except wc.WorkflowError as exc:
         raise _with_created(store, exc) from None
 
@@ -600,7 +604,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
 def _commit(store: st.TreeStore, loaded: nd.LoadedProject, found: list, metric_doc: dict | None,
             evidence: list[nd.Blob], engine: dict, catalog: dict, extra: list[nd.Blob], *, branch: str | None,
             parent_refs: list[str] | None, message: str | None, run: PathLike | None, expect_head: str | None,
-            lock_wait_s: float | None, auto: bool, kind: str | None, mark: bool, extra_marks: list[str]) -> dict:
+            lock_wait_s: float | None, auto: bool, kind: str | None, mark: bool, extra_marks: list[str],
+            link_attempt: tuple[PathLike, str, int] | None = None) -> dict:
     """``commit`` on the opened tree, its arguments checked and its Project and evidence loaded."""
     # the tree's own HEAD (not the line ``_head`` reads for this process): a new solution nobody started, committed
     # without a parent, forks from the node it names, as it always did
@@ -736,7 +741,8 @@ def _commit(store: st.TreeStore, loaded: nd.LoadedProject, found: list, metric_d
                 "parents": same["parents"], "changes": len(same["edit"]["changes"]),
                 "metrics": len(same["metrics"]["items"]) if same.get("metrics") else None,
                 "artifacts": len(same["artifacts"]), "resources": len(same["resources"]), "seq": None,
-                "linked_attempt": _link_attempt(store, run, evidence, observed, loaded.path), "branch": target,
+                "linked_attempt": _link_attempt(store, run, evidence, observed, loaded.path,
+                                                 link_attempt), "branch": target,
                 **summary_of}, recovered)
 
     def publish_artifacts() -> None:
@@ -815,7 +821,8 @@ def _commit(store: st.TreeStore, loaded: nd.LoadedProject, found: list, metric_d
               "old": old, "parents": parent_ids, "changes": len(edit["changes"]),
               "metrics": len(metric_doc["items"]) if metric_doc else None, "artifacts": len(identity["artifacts"]),
               "resources": len(identity["resources"]), "seq": seq,
-              "linked_attempt": _link_attempt(store, run, evidence, node_id, loaded.path), "branch": target,
+              "linked_attempt": _link_attempt(store, run, evidence, node_id, loaded.path,
+                                                link_attempt), "branch": target,
               **summary_of}
     return finish(result, recovered, renamed_from)
 
@@ -845,9 +852,10 @@ def _provenance(store: st.TreeStore, node_id: str, branch: str | None, run: Path
 
 
 def _link_attempt(store: st.TreeStore, run: PathLike | None, evidence: Sequence[nd.Blob], node_id: str,
-                  project: Path) -> str | None:
+                  project: Path, known: tuple[PathLike, str, int] | None = None) -> str | None:
     """Link the live attempt that published exactly the committed run to ``node_id`` (``commit``); its key, or None.
-    Never fails the commit: a channel that cannot be read or written links nothing."""
+    ``known``: ``(channel, case, n)``, the attempt the caller names (no search). Never fails the commit: a channel
+    that cannot be read or written links nothing."""
     manifest = next((blob for blob in evidence if blob.role == "run.manifest"), None)
     if run is None or manifest is None:
         return None
@@ -859,6 +867,9 @@ def _link_attempt(store: st.TreeStore, run: PathLike | None, evidence: Sequence[
         identity = file_identity(run_dir / "manifest.json")
         if identity is None or identity.get("sha256") != manifest.sha256:
             return None  # the run directory holds another manifest now
+        if known is not None:
+            channel_dir, case_id, n = known
+            return _write_link(Path(channel_dir), case_id, int(n), node_id)
         unbound = design_scope.current() is None
         # outside a host also the cache channel of the Project's folder: a run published before the workspace
         # existed (this commit may be what created it) went there

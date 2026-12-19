@@ -11,6 +11,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -421,3 +422,128 @@ def test_a_run_the_tree_cannot_record_is_skipped_quietly(tmp_path):
     end = registry.read_end(channel, case, 1)
     assert end["node_skipped"] == skipped and "node_warning" not in end and "node_id" not in end
     assert not (ws / ".os-optics" / "designs" / design / "nodes").exists()
+
+
+# ------------------------------------------------------------------------------------------- the second review
+
+def test_two_first_runs_of_a_new_solution_finishing_together_stay_on_one_solution(tmp_path, monkeypatch):
+    """Second review: the second of two first runs of a fresh requirement found 's1' taken meanwhile and claimed a
+    solution nobody asked for ('s1-2'), which then became the current one. It is made again after the first now."""
+    pytest.importorskip("os_optics")
+    ws, design, _project = _workspace(tmp_path)
+    qa = tf.write_json(ws / "qa.json", tf.radius_project(14.0))
+    qb = tf.write_json(ws / "qb.json", tf.radius_project(15.0))
+    ra, rb = tf.run_project(qa, ws / "runs" / "a"), tf.run_project(qb, ws / "runs" / "b")
+    scope_a, scope_b = record.resolve_scope(qa), record.resolve_scope(qb)
+    assert scope_a.solution is scope_b.solution is None
+    real, done = st.crash_point, {}
+
+    def first_finishes_meanwhile(name: str) -> None:
+        real(name)
+        if name == "after-publish-node" and "a" not in done:  # B read 'no s1' and is about to take the lock
+            done["a"] = record.run_node(qa, ra, scope_a)
+
+    monkeypatch.setattr(st, "crash_point", first_finishes_meanwhile)
+    second = record.run_node(qb, rb, scope_b)
+    monkeypatch.setattr(st, "crash_point", real)
+    first = done["a"]
+    assert (first["node"]["label"], second["node"]["label"]) == ("s1\u00b71", "s1\u00b72"), (first, second)
+    store = _store(ws, design)
+    assert store.branches() == {"s1": second["node"]["node_id"]}
+    assert store.read_node(second["node"]["node_id"])["identity"]["parents"] == [first["node"]["node_id"]]
+    assert design_scope.read_current(ws)["solution"] == "s1"
+    assert not (store.root / "solutions" / "s1-2.json").exists()
+
+
+def test_a_case_verification_of_a_bound_process_is_no_node_of_its_solution(tmp_path, monkeypatch):
+    """Second review: inside the app (bound, live feed on) `cases verify --out` inside the workspace committed the
+    library's case Projects as automatic nodes of the conversation's solution. A run of a Project outside the bound
+    workspace is no node, wherever its run directory is."""
+    ws, _design, project = _workspace(tmp_path, requirement=False)
+    library = tf.write_json(tmp_path / "kit" / "cases" / "beam-expander" / "project.json", tf.radius_project(11.0))
+    for name, value in {"DSH_OSO_DESIGN_ID": D_A, "DSH_OSO_DESIGN_WORKSPACE": str(ws),
+                        "DSH_OSO_DESIGN_VARIANT": "main"}.items():
+        monkeypatch.setenv(name, value)
+    code, out, lines = _run(project, "r1")
+    own, _summary = _node_of(out, lines)
+    pytest.importorskip("os_optics")
+    stdout, stderr = io.StringIO(), io.StringIO()
+    case_code = capture.run_stream(library, ws / "runs" / "cases" / "beam-expander" / "run", stdout=stdout,
+                                   stderr=stderr)
+    assert case_code in (0, 1, 2, 3) and json.loads(stdout.getvalue())["status"]
+    assert '"node"' not in stderr.getvalue() and '"warning"' not in stderr.getvalue(), stderr.getvalue()
+    assert _store(ws, D_A).node_ids() == [own["node_id"]]
+
+
+def test_a_finished_run_links_its_attempt_without_reading_the_channels_history(tmp_path, monkeypatch):
+    """Second review: the automatic commit of every run read every end record of the workspace channel to find its
+    own attempt (seconds per run in a used workspace). The attempt the run itself wrote is linked directly."""
+    ws, design, project = _workspace(tmp_path)
+    _run(project, "r0")
+    channel = ws / ".os-optics" / "live"
+    [case] = registry.list_case_ids(channel)
+    source = registry.case_dir(channel, case)
+    for index in range(12):  # an earlier history: cases that sort before the run's own, three ended attempts each
+        target = source.parent / f"a{index:04d}"
+        shutil.copytree(source, target)
+        document = json.loads((target / "case.json").read_text(encoding="utf-8"))
+        (target / "case.json").write_text(json.dumps({**document, "case_id": target.name}), encoding="utf-8")
+        start = json.loads((target / "attempts" / "1.json").read_text(encoding="utf-8"))
+        end = json.loads((target / "attempts" / "end-1.json").read_text(encoding="utf-8"))
+        end.pop("node_id", None)
+        for n in (1, 2, 3):
+            (target / "attempts" / f"{n}.json").write_text(json.dumps({**start, "attempt": n}), encoding="utf-8")
+            (target / "attempts" / f"end-{n}.json").write_text(json.dumps(
+                {**end, "attempt": n, "run_dir": (ws / "runs" / f"old{index}-{n}").as_posix()}), encoding="utf-8")
+    assert len(registry.list_case_ids(channel)) == 13
+    from os_optics_kit.tree import api
+
+    reads, inside = [], []
+    real_read_end, real_link = registry.read_end, api._link_attempt
+
+    def counted_read_end(*args, **kwargs):
+        if inside:
+            reads.append(args[1:3])
+        return real_read_end(*args, **kwargs)
+
+    def watched_link(*args, **kwargs):
+        inside.append(True)
+        try:
+            return real_link(*args, **kwargs)
+        finally:
+            inside.pop()
+
+    monkeypatch.setattr(registry, "read_end", counted_read_end)
+    monkeypatch.setattr(api, "_link_attempt", watched_link)
+    tf.write_json(project, tf.radius_project(13.0))
+    code, out, lines = _run(project, "r1")
+    node, _summary = _node_of(out, lines)
+    assert node["label"] == "s1\u00b72"
+    assert len(reads) <= 2, f"the link read {len(reads)} end records"
+    [mine] = [n for n in registry.attempt_numbers(channel, case) if n > 1]
+    assert real_read_end(channel, case, mine)["node_id"] == node["node_id"]
+
+
+def test_the_hint_of_an_unrecorded_run_records_it_as_the_automatic_commit_would(tmp_path):
+    """Second review: the NODE_NOT_RECORDED hint named placeholders and made the node a milestone. It names the
+    Project file (not the run's private copy), the run, the workspace, requirement and solution, and --no-mark."""
+    ws, design, project = _workspace(tmp_path)
+    _run(project, "r0")  # s1 exists and is current
+    tf.write_json(project, tf.radius_project(13.0))
+    busy = WorkflowError("TREE_LOCK_BUSY", "another process held the lock for more than 15 s; try again")
+    with mock.patch("os_optics_kit.tree.commit", side_effect=busy):
+        code, out, lines = _run(project, "r1")
+    [warning] = [line["warning"] for line in lines if "warning" in line]
+    hint = warning["message"].rsplit("run '", 1)[1].rstrip("'")
+    words = hint.split(" ")
+    assert words[:4] == ["os-optics-kit", "node", "commit", project.resolve().as_posix()], hint
+    assert words[4:] == ["--run", (ws / "runs" / "r1").resolve().as_posix(), "--workspace", ws.resolve().as_posix(),
+                         "--requirement", design, "--branch", "s1", "--no-mark"], hint
+    from os_optics_kit import node_tool
+    from tests.workflow_fixtures import invoke
+
+    done, result, err = invoke(node_tool.main, words[2:])
+    assert done == 0, err
+    store = _store(ws, design)
+    label = sol.node_labels(store)[result["node_id"]]
+    assert (label["label"], label["milestone"]) == ("s1\u00b72", False)
