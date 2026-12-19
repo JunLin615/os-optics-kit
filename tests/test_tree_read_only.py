@@ -448,5 +448,85 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(snapshot(self.ws), before)
 
 
+class OtherWritersTests(unittest.TestCase):
+    """The Kit's other writers in a folder this process may not write: refused at once, ``mode`` and the team and
+    study locks with ``WRITE_DENIED``; the live channel's locks give up at once (a run never depends on its
+    channel). Each failed before: ``mode set`` gave a bare ``PermissionError``, and the locks waited 5 s
+    (``sharing_retry``) and then gave ``TEAM_LOCK_UNAVAILABLE``, a bare ``PermissionError`` or ``ChannelUnavailable``."""
+
+    def setUp(self):
+        self._tmp = TempDir()
+        self.tmp = self._tmp.__enter__()
+        self.addCleanup(self._tmp.__exit__, None, None, None)
+        saved = {name: os.environ.get(name) for name in (*ds.BINDING_ENVS, "OS_OPTICS_USER_SETTINGS")}
+        self.addCleanup(lambda: [os.environ.pop(n, None) if v is None else os.environ.__setitem__(n, v)
+                                 for n, v in saved.items()])
+        for name in saved:
+            os.environ.pop(name, None)
+
+    def refused_at_once(self, call):
+        started = time.monotonic()
+        with self.assertRaises(Exception) as caught:
+            call()
+        self.assertLess(time.monotonic() - started, AT_ONCE_S, "refused at once, not after a retry")
+        return caught.exception
+
+    def test_mode_set_and_clear_are_refused_with_write_denied(self):
+        from os_optics_kit import mode_tool
+
+        settings = self.tmp / "home" / ".os-optics" / "settings.json"
+        os.environ["OS_OPTICS_USER_SETTINGS"] = str(settings)
+        self.assertEqual(invoke(mode_tool.main, ["set", "user-directed"])[0], 0)
+        with unwritable(self.tmp / "home"):
+            for argv in (["set", "autonomous"], ["clear"]):
+                with self.subTest(" ".join(argv)):
+                    code, out, err = invoke(mode_tool.main, argv)
+                    self.assertEqual((code, out), (wc.ERROR_EXIT, None), err)
+                    self.assertEqual(refusal(err)["code"], "WRITE_DENIED", err)
+            code, out, err = invoke(mode_tool.main, ["show"])
+            self.assertEqual(code, 0, err)
+        self.assertIn("user-directed", settings.read_text(encoding="utf-8"))
+
+    def test_the_team_lock_is_refused_with_write_denied(self):
+        from os_optics_kit.team.store import TeamStore
+
+        ws = self.tmp / "ws"
+        (ws / ".os-optics").mkdir(parents=True)
+        store = TeamStore(ws)
+        for exists in (False, True):  # the team folder not made yet, then made with its LOCK
+            if exists:
+                with store.locked():
+                    pass
+            with self.subTest(exists=exists), unwritable(ws):
+                error = self.refused_at_once(lambda: store.locked().__enter__())
+                self.assertIsInstance(error, wc.WorkflowError)
+                self.assertEqual(error.code, "WRITE_DENIED", error)
+                self.assertIn("this process may not write there", str(error))
+
+    def test_the_study_owner_lock_is_refused_with_write_denied(self):
+        from os_optics_kit.study import store as study_store
+
+        study = self.tmp / "study"
+        study.mkdir()
+        with unwritable(study):
+            error = self.refused_at_once(lambda: study_store.acquire_execution(study))
+        self.assertIsInstance(error, wc.WorkflowError)
+        self.assertEqual(error.code, "WRITE_DENIED", error)
+        self.assertIn(study_store.OWNER_LOCK, str(error))
+        self.assertFalse((study / study_store.OWNER_FILE).exists())
+
+    def test_the_live_channel_locks_give_up_at_once(self):
+        from os_optics_kit.live import capture, registry
+
+        folder = self.tmp / "case"
+        folder.mkdir()
+        with unwritable(folder):
+            error = self.refused_at_once(lambda: registry._case_lock(folder).__enter__())
+            self.assertIsInstance(error, registry.ChannelUnavailable)
+            self.assertIn("registry.lock cannot be opened", str(error))
+            error = self.refused_at_once(lambda: capture._open_lock(folder / "run.lock"))
+            self.assertIsInstance(error, _filelock.WriteDenied)
+
+
 if __name__ == "__main__":
     unittest.main()

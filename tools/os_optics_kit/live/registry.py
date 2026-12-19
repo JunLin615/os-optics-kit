@@ -61,7 +61,8 @@ from typing import Any, BinaryIO, Iterator
 
 from .. import workflow_common as wc
 from ..design_scope import DESIGN_ID
-from ..study.store import _sharing_retry, _try_lock, _unlock, process_state
+from .._filelock import open_lock
+from ..study.store import _try_lock, _unlock, process_state
 from .channel import (END_SCHEMA, STREAM_SCHEMA, _read_json_file, file_identity, make_channel, valid_stream_id)
 
 __all__ = [
@@ -725,10 +726,10 @@ def _write_bytes_atomic(path: Path, data: bytes) -> None:
 def _case_lock(folder: Path, wait_s: float | None = None) -> Iterator[None]:
     """Hold the case's ``registry.lock`` (an OS lock that ends with its process; the file is never removed, so two
     callers can never lock two files). Raises ChannelUnavailable after ``wait_s`` (LOCK_WAIT_S) or when the file
-    system cannot lock."""
+    system cannot lock; at once when the folder may not be written (``open_lock``: a read-only sandbox or folder)."""
     wait_s = LOCK_WAIT_S if wait_s is None else wait_s
     try:
-        fd = _sharing_retry(lambda: os.open(folder / "registry.lock", os.O_CREAT | os.O_RDWR, 0o600))
+        fd = open_lock(folder / "registry.lock", mode=0o600)
     except OSError as exc:
         raise ChannelUnavailable(f"{folder.as_posix()}/registry.lock cannot be opened: {exc}") from None
     try:

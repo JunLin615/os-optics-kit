@@ -48,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
         args = build_parser().parse_args(argv)
     except SystemExit as exc:
         return exit_status(exc)
+    if args.action in ("set", "clear"):  # a settings file this process may not write: WRITE_DENIED
+        return wc.emit(lambda: wc.refuse_denied_writes(lambda: _dispatch(args)))
     return wc.emit(lambda: _dispatch(args))
 
 

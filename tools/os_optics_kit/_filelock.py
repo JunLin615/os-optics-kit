@@ -74,15 +74,15 @@ def _refused_for_a_moment(path: str | os.PathLike) -> bool:
     return True
 
 
-def open_lock(path: str | os.PathLike, budget_s: float = 5.0) -> int:
-    """``os.open(path, os.O_CREAT | os.O_RDWR, 0o644)`` of a lock file, for ``try_lock``. A momentary Windows
+def open_lock(path: str | os.PathLike, budget_s: float = 5.0, mode: int = 0o644) -> int:
+    """``os.open(path, os.O_CREAT | os.O_RDWR, mode)`` of a lock file, for ``try_lock``. A momentary Windows
     refusal is retried for up to ``budget_s`` seconds (``sharing_retry``); a refusal to write that waiting does not
     end raises ``WriteDenied`` at once: EACCES or EPERM that is no sharing violation, or EROFS. A caller that only
     reads then goes on without the lock; a writer refuses."""
 
     def attempt() -> int:
         try:
-            return os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+            return os.open(path, os.O_CREAT | os.O_RDWR, mode)
         except PermissionError as exc:
             if _refused_for_a_moment(path):
                 raise

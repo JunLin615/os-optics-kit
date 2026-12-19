@@ -35,7 +35,7 @@ from typing import Iterator
 
 from .. import design_scope
 from .. import workflow_common as wc
-from .._filelock import sharing_retry, try_lock, unlock
+from .._filelock import WriteDenied, open_lock, try_lock, unlock
 
 STORE_DIR = ".os-optics"
 TEAM_DIR = "team"
@@ -131,10 +131,17 @@ class TeamStore:
 
     @contextlib.contextmanager
     def locked(self, wait_s: float | None = None) -> Iterator[None]:
-        self.root.mkdir(parents=True, exist_ok=True)
         lock_file = self.rel(self.lock_path)
         try:
-            fd = sharing_retry(lambda: os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o644))
+            self.root.mkdir(parents=True, exist_ok=True)
+        except PermissionError as exc:  # a read-only sandbox or folder
+            raise wc.write_denied(exc.filename or self.root, exc) from None
+        try:
+            fd = open_lock(self.lock_path)
+        except WriteDenied as exc:  # a read-only sandbox or folder: refused at once
+            raise wc.write_denied(self.lock_path, exc) from None
+        except PermissionError as exc:  # a Windows sharing violation that outlasted its retries
+            raise wc.write_denied(self.lock_path, exc, sure=False) from None
         except OSError as exc:
             raise wc.WorkflowError("TEAM_LOCK_UNAVAILABLE", f"{lock_file} cannot be opened ({exc.strerror or exc})",
                                    path=lock_file) from None

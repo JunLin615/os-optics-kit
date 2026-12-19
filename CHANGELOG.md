@@ -325,6 +325,9 @@ that are not in a release yet come first, under "Unreleased".
   gave them an owner-only access list, so a process an agent host confines in its workspace-write mode could make
   them but write nothing in them: `node reproduce` was refused with `WRITE_DENIED` there. On POSIX they stay 0700.
   The `reproduce` refusal no longer offers `--keep` as a way out of a read-only sandbox, where no folder is writable.
+- In a folder the process may not write, `mode set` and `mode clear` (a bare `PermissionError`), the team lock
+  (`TEAM_LOCK_UNAVAILABLE` after 5 s) and a study's `owner.lock` (a bare `PermissionError` after 5 s) are refused
+  at once with `WRITE_DENIED`; the live channel's locks give up at once (the run goes on without them).
 
 ## 0.8.0
 

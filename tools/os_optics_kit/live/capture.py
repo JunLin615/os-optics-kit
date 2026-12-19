@@ -50,7 +50,8 @@ import time
 from typing import IO, Any, Sequence
 
 from .._engine import require_engine
-from ..study.store import _sharing_retry, _try_lock, _unlock, process_state
+from .._filelock import open_lock
+from ..study.store import _try_lock, _unlock, process_state
 from . import registry
 from .. import design_scope
 from ..workflow_common import WorkflowError
@@ -182,7 +183,8 @@ def _input_binding(run_dir: Path, data: bytes, project_sha256: str) -> tuple[str
 
 
 def _open_lock(path: Path) -> int:
-    return _sharing_retry(lambda: os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+    """A run-directory lock file opened (``open_lock``): a folder this process may not write is refused at once."""
+    return open_lock(path, mode=0o600)
 
 
 def _run_dir_lock(run_dir: Path) -> list[int]:
