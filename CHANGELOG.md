@@ -307,6 +307,12 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- `--workers N` (N > 1) in `optimize`, `tolerance` and the study tools works in a sandboxed agent shell on Windows.
+  A process with a restricted token may create a named pipe but not open it, so `multiprocessing.Pipe()` failed and
+  every run with worker processes ended in `PermissionError: [WinError 5] Access is denied` before its first
+  sample; agents fell back to `--workers 1`. The process scheduler now gives such workers a loopback address and a
+  one-time token instead: each worker connects back to `127.0.0.1` and the same messages travel over that
+  connection. Everywhere else the pipe is used as before.
 - The kit's JSON reader (`workflow_common.read_json`: Projects, edit documents, specifications and requests of
   most tools) accepts what Windows PowerShell 5.1 writes: UTF-16 with a byte-order mark (`tool > file.json`) and
   UTF-8 with one (`-Encoding utf8`). Before, `os-optics project example > work/example.json` followed by

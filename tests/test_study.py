@@ -1090,6 +1090,86 @@ class ProcessFailureTests(unittest.TestCase):
             self.assertIn("evaluating s0001", done.stderr)
 
 
+class LoopbackChannelTests(unittest.TestCase):
+    """A pool whose process may not open its own pipes (Windows with a restricted token: an agent host's sandboxed
+    shell, where ``multiprocessing.Pipe()`` fails with WinError 5) reaches its workers over loopback instead."""
+
+    @staticmethod
+    def refused_pipes(scheduler):
+        return mock.patch.object(scheduler._context, "Pipe", side_effect=PermissionError(13, "Access is denied"))
+
+    def test_two_workers_over_loopback_equal_serial(self):
+        with TempDir() as tmp:
+            values = [1.0, 2.0, 3.0, 4.0]
+            serial = tmp / "serial"
+            store.plan_study(serial, header(), fake_requests(values, fail=("s0003",), sleep=0.2))
+            execute.execute_study(serial, evaluator=FAKE)
+            parallel = tmp / "parallel"
+            store.plan_study(parallel, header(), fake_requests(values, fail=("s0003",), sleep=0.2))
+            scheduler = schedulers.ProcessScheduler(2)
+            try:
+                with self.refused_pipes(scheduler) as pipe:
+                    summary = execute.execute_study(parallel, evaluator=FAKE, scheduler=scheduler)
+            finally:
+                scheduler.close()
+            self.assertEqual((scheduler.channel, pipe.call_count), ("loopback", 1))  # asked once, then remembered
+            self.assertEqual((summary.scheduler, summary.workers), ("process", 2))
+            self.assertEqual(len(summary.startup), 2)
+            self.assertEqual(basis(serial), basis(parallel))
+            records = [r for _e, r in aggregate.collect_records(parallel)]
+            self.assertTrue(all(r["worker"].startswith("pid-") for r in records if r["state"] == "COMPLETED"))
+            self.assertEqual(records[2]["state"], "FAILED")
+
+    def test_only_the_caller_with_the_token_is_taken_as_the_worker(self):
+        listener, token = schedulers._loopback_listener()
+        address = listener.getsockname()
+
+        def callers():
+            with socket.create_connection(address) as stranger:  # another local process: no token
+                stranger.sendall(b"x" * schedulers.TOKEN_BYTES)
+            worker_end = schedulers._connect_back((address, token))
+            worker_end.send("from the worker")
+            worker_end.close()
+
+        thread = threading.Thread(target=callers)
+        thread.start()
+        try:
+            conn = schedulers._accept_worker(listener, token, SimpleNamespace(is_alive=lambda: True), timeout_s=30)
+        finally:
+            listener.close()
+            thread.join(30)
+        self.assertIsNotNone(conn)
+        try:
+            self.assertEqual(conn.recv(), "from the worker")
+        finally:
+            conn.close()
+
+    def test_a_worker_that_ended_before_it_connected_is_not_waited_for(self):
+        listener, token = schedulers._loopback_listener()
+        try:
+            started = time.monotonic()
+            ended = SimpleNamespace(is_alive=lambda: False)
+            self.assertIsNone(schedulers._accept_worker(listener, token, ended, timeout_s=30))
+            self.assertLess(time.monotonic() - started, 5)
+        finally:
+            listener.close()
+
+    def test_a_worker_that_never_connects_loses_only_its_sample(self):
+        with TempDir() as tmp:
+            study_dir = tmp / "study"
+            store.plan_study(study_dir, header(), fake_requests([1.0, 2.0]))
+            scheduler = schedulers.ProcessScheduler(1)
+            try:
+                with self.refused_pipes(scheduler), mock.patch.object(schedulers, "_accept_worker",
+                                                                      return_value=None):
+                    summary = execute.execute_study(study_dir, evaluator=FAKE, scheduler=scheduler)
+            finally:
+                scheduler.close()
+            records = [r for _e, r in aggregate.collect_records(study_dir)]
+            self.assertEqual([(r["state"], r["error"]["code"]) for r in records], [("FAILED", "WORKER_LOST")] * 2)
+            self.assertEqual(sum(summary.states.values()), 2)
+
+
 class StubProcess:
     """A worker process stand-in for the scheduler's bookkeeping (nothing is started)."""
 
