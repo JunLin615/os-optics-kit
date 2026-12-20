@@ -795,6 +795,7 @@
     var d = typeof c.duration_s === 'number' && isFinite(c.duration_s) ? c.duration_s : null;
     var row = { seat: seat, verb: 'cmd', sid: null, attempt: null, cls: 'cmd' + (c.exit_code ? ' bad' : ''), x: c.label,
       p: '', la: d === null ? '' : (d < 10 ? d.toFixed(1) : d.toFixed(0)) + ' s', ms: c.t * 1000 };
+    this.cmdTotal++;   // (03's total counts it, live or backfilled: once, as its row)
     if (queue === false) return row;
     this.logQ.push(row);
     if (this.logQ.length > LOG_MAX) this.logQ.splice(0, this.logQ.length - LOG_MAX);
