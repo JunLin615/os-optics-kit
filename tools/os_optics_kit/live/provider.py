@@ -66,6 +66,16 @@ _KIT_SILENT = ("view", "live")  # the Viewer and the live channel's own commands
 _LOCK = threading.Lock()
 _FEEDS: dict[str, Any] = {}   # (channel, kind) -> the feed of this process
 _STATE: dict[str, Any] = {"published": False, "exit_code": None, "hooked": False}
+#: How long ``provide`` keeps its answer of ``feed_channel`` for one folder and environment (seconds): the Engine asks
+#: at every evaluation, and the answer takes a few ms of file lookups; short enough that a Viewer opened while a
+#: script runs is found within a couple of seconds.
+CHANNEL_TTL_S = 2.0
+#: The environment the answer of ``feed_channel`` depends on (``channel.default_channel``, ``auto.enabled``,
+#: ``channel.channels_root``): a change of any of them is a new question.
+_CHANNEL_ENVS = ("OS_OPTICS_KIT_LIVE_AUTO", "OS_OPTICS_KIT_LIVE_CHANNEL", "DSH_OSO_DESIGN_ID",
+                 "DSH_OSO_DESIGN_WORKSPACE", "DSH_OSO_DESIGN_VARIANT", "DSH_OSO_DESIGN_BASE",
+                 "DSH_OSO_DESIGN_SOURCE", "DSH_OSO_DESIGN_DIR", "LOCALAPPDATA", "XDG_CACHE_HOME")
+_CHANNELS: dict[tuple[Any, ...], tuple[float, Path | None]] = {}  # (folder, environment) -> (until, channel)
 
 
 def fed(environ: Mapping[str, str] | None = None) -> bool:
@@ -96,9 +106,26 @@ def feed_channel(folder: str | os.PathLike | None, environ: Mapping[str, str] | 
     return None
 
 
+def _cached_channel(folder: Path) -> Path | None:
+    """``feed_channel(folder)``, kept for ``CHANNEL_TTL_S`` per folder (as named, made absolute without a lookup) and
+    the environment it depends on (``_CHANNEL_ENVS``)."""
+    environ = os.environ
+    key = (os.path.abspath(folder), *(environ.get(name) for name in _CHANNEL_ENVS))
+    now = time.monotonic()
+    found = _CHANNELS.get(key)
+    if found is not None and now < found[0]:
+        return found[1]
+    channel = feed_channel(folder)
+    if len(_CHANNELS) > 64:
+        _CHANNELS.clear()
+    _CHANNELS[key] = (now + CHANNEL_TTL_S, channel)
+    return channel
+
+
 def entry_label(argv: Sequence[str] | None = None) -> str:
     """What a process is called on the Live page: ``python opt_asphere.py``, ``python -m pkg``, ``python -c``, or
-    the console command with its subcommands (``os-optics-kit results imaging``); at most ``LABEL_MAX`` characters."""
+    the console command with its subcommands (``os-optics-kit field-points``, ``os-optics-kit cases images``); at
+    most ``LABEL_MAX`` characters."""
     from .capture import fitted_name
 
     argv = list(sys.argv if argv is None else argv)
@@ -333,20 +360,37 @@ def _max_records() -> float:
     return MAX_RECORDS_S
 
 
+_MONITOR_CLASS: list[Any] = []  # the class of the provided monitors, made once (it needs the Engine, which is present
+#                                 whenever the Engine asks; the Kit's other commands import this module without it)
+
+
+def _monitor_class() -> Any:
+    if not _MONITOR_CLASS:
+        from os_optics.run_monitor import RunMonitor
+
+        class ProvidedMonitor(RunMonitor):
+            """An Engine monitor that passes its progress reports on and its ``finished`` summary to
+            ``on_finished``, and decides nothing: no limits, no refusal on an estimate, an interrupt the caller's."""
+
+            def __init__(self, on_progress: Any, on_finished: Any) -> None:
+                super().__init__(on_progress, preflight=False)
+                self._on_finished = on_finished
+
+            @property
+            def stopped_by_interrupt(self) -> Any:  # hasattr() is False: KeyboardInterrupt goes on as without one
+                raise AttributeError("stopped_by_interrupt")
+
+            def finished(self, summary: Mapping[str, Any]) -> None:
+                self._on_finished(summary)
+
+        _MONITOR_CLASS.append(ProvidedMonitor)
+    return _MONITOR_CLASS[0]
+
+
 def _monitor(on_progress: Any, finished: Any) -> Any:
     """An Engine monitor that passes its progress reports to ``on_progress`` and its ``finished`` summary to
-    ``finished``, and decides nothing: no limits, no refusal on an estimate, and an interrupt stays the caller's."""
-    from os_optics.run_monitor import RunMonitor
-
-    class ProvidedMonitor(RunMonitor):
-        @property
-        def stopped_by_interrupt(self) -> Any:  # hasattr() is False: KeyboardInterrupt goes on as without a monitor
-            raise AttributeError("stopped_by_interrupt")
-
-        def finished(self, summary: Mapping[str, Any]) -> None:
-            finished(summary)
-
-    return ProvidedMonitor(on_progress, preflight=False)
+    ``finished``, and decides nothing (``_monitor_class``)."""
+    return _monitor_class()(on_progress, finished)
 
 
 # ---------------------------------------------------------------------------------------------- os-optics project run
@@ -586,10 +630,10 @@ def provide(kind: str, origin_dir: Any = None) -> Any:
             return None
         folder = Path(origin_dir) if origin_dir is not None else Path.cwd()
         if kind == "command":
-            channel = feed_channel(folder)
+            channel = _cached_channel(folder)
             return _CommandMonitor(channel, folder) if channel is not None else None
         planned = run_plan() if kind == "run" else None
-        channel = feed_channel(planned[0].parent if planned is not None else folder)
+        channel = _cached_channel(planned[0].parent if planned is not None else folder)
         if channel is None:
             return None
         key = f"{channel.as_posix()}|{'run' if planned is not None else 'script'}"

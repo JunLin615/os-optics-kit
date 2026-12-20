@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import time
 
 import pytest
 
@@ -36,6 +37,7 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "user-cache"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "user-cache"))
     monkeypatch.setattr(provider, "_FEEDS", {})
+    monkeypatch.setattr(provider, "_CHANNELS", {})
     monkeypatch.setattr(provider, "_STATE", {"published": False, "exit_code": None, "hooked": True})
 
 
@@ -109,6 +111,40 @@ def test_the_channel_is_the_one_live_run_uses_where_it_exists_or_the_request_ask
     assert provider.feed_channel(elsewhere) is None
     (tmp_path / "named").mkdir()
     assert provider.feed_channel(elsewhere) == (tmp_path / "named").resolve()
+
+
+def test_the_channel_question_is_asked_once_every_couple_of_seconds_not_at_every_evaluation(tmp_path, monkeypatch):
+    """The Engine asks at every evaluation of a tight loop: the folder's channel lookups (a few ms of file system
+    calls) are made once per ``CHANNEL_TTL_S`` per folder and environment, with or without a channel."""
+    pytest.importorskip("os_optics")
+    ws, channel = _workspace(tmp_path, viewer=False)
+    (ws / "deep" / "er" / "still").mkdir(parents=True)
+    calls: list[object] = []
+    original = provider.feed_channel
+
+    def counted(folder, environ=None):
+        calls.append(folder)
+        return original(folder, environ)
+
+    monkeypatch.setattr(provider, "feed_channel", counted)
+    monkeypatch.setattr(sys, "argv", [str(ws / "opt.py")])
+    folder = ws / "deep" / "er" / "still"
+    for _ in range(200):  # no channel: no monitor, and one lookup
+        assert provider.provide("evaluate", folder) is None
+    assert len(calls) == 1
+    channel.mkdir()  # the Viewer opens while the script runs: found once the answer is older than CHANNEL_TTL_S
+    assert provider.provide("evaluate", folder) is None and len(calls) == 1
+    (key, (until, _answer)), = provider._CHANNELS.items()
+    assert 0 < until - time.monotonic() <= provider.CHANNEL_TTL_S
+    provider._CHANNELS[key] = (time.monotonic() - 1, None)  # (the answer's time is up)
+    monitors = [provider.provide("evaluate", folder) for _ in range(200)]
+    assert all(m is not None for m in monitors) and len(calls) == 2
+    assert len({type(m) for m in monitors}) == 1  # one class of monitor, not one made per evaluation
+    monkeypatch.setenv(CHANNEL_ENV, str(tmp_path / "named"))  # another environment is another question
+    assert provider.provide("evaluate", folder) is None and len(calls) == 3
+    provider.provide("command", folder)
+    assert len(calls) == 3
+    provider.close_all()
 
 
 def test_entry_labels_name_the_script_or_the_command():
