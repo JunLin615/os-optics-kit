@@ -375,8 +375,11 @@ def sync_directory(directory):
 
 
 def read_json(path):
-    with open(path, encoding="utf-8") as handle:
-        return json.load(handle)
+    """The JSON document of a file. UTF-8, with or without a byte-order mark, and UTF-16 or UTF-32 read alike
+    (``json.detect_encoding``): Windows PowerShell 5.1 writes UTF-16 with a mark for ``tool > file.json`` and UTF-8
+    with a mark for ``-Encoding utf8``, and an agent's shell on Windows is that PowerShell."""
+    with open(path, "rb") as handle:
+        return json.loads(handle.read())
 
 
 def run_catalog_identity(rows):
