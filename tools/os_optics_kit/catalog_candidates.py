@@ -200,7 +200,7 @@ def main(argv=None):
             result["csv"] = args.out.as_posix()
         return result
 
-    return wc.emit(workflow, {**wc.WORKFLOW_EXIT_CODES, "NO_MATCH": 1})
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), {**wc.WORKFLOW_EXIT_CODES, "NO_MATCH": 1})
 
 
 if __name__ == "__main__":

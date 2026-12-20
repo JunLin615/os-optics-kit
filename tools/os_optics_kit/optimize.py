@@ -794,7 +794,7 @@ def main(argv: list[str] | None = None) -> int:
             study_node.record_optimize(args.out, result, document)
         return document
 
-    return wc.emit(workflow, EXIT_CODES)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 
 
 __all__ = ["EXIT_CODES", "RESULT_SCHEMA", "SPEC_SCHEMA", "STATUSES", "candidate_summary", "commit_best", "history_line",

@@ -487,7 +487,7 @@ def main(argv=None):
         paths = write_outputs(document, args.out) if args.out else None
         return compact(document, paths)
 
-    return wc.emit(workflow)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow))
 
 
 if __name__ == "__main__":

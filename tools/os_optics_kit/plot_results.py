@@ -730,7 +730,7 @@ def main(argv=None):
                                         bounds=data.get("bounds"), bins=data.get("bins", 20), **common)
         return {"status": "COMPLETED", **result}
 
-    return wc.emit(workflow)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow))
 
 
 if __name__ == "__main__":

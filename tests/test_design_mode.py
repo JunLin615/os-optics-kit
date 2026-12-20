@@ -121,6 +121,48 @@ class DesignModeTest(unittest.TestCase):
                              (0, "COMPLETED", "user-directed", "user", "user-directed"), spelling)
             self.assertEqual(self.settings.read_text(encoding="utf-8"), text, "not rewritten")
 
+    def test_set_to_the_default_with_nothing_saved_writes_nothing(self):
+        """kit#213. Failed before: ``mode set autonomous`` with nothing saved wrote the settings file (refused where it
+        may not be written), although the default already applied."""
+        for spelling in ("autonomous", "自主设计"):
+            code, report, _ = self.run_mode("set", spelling)
+            self.assertEqual((code, report["mode"], report["source"]), (0, "autonomous", "default"), spelling)
+            self.assertNotIn("saved", report)
+            self.assertEqual(report["note"], "nothing is saved, so autonomous (the default) already applies; nothing "
+                                             "was written")
+            self.assertFalse(self.settings.exists())
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text('{"other": 1}', encoding="utf-8")
+        self.run_mode("set", "autonomous")
+        self.assertEqual(self.settings.read_text(encoding="utf-8"), '{"other": 1}')
+        self.settings.write_text('{"design_mode": "sideways"}', encoding="utf-8")  # an invalid value is replaced
+        _, report, _ = self.run_mode("set", "autonomous")
+        self.assertEqual((report["source"], report["saved"]), ("user", "autonomous"))
+
+    def test_under_the_override_set_and_clear_say_when_the_saved_value_applies(self):
+        """kit#213. Failed before: under ``OS_OPTICS_DESIGN_MODE`` set and clear wrote the file with no word that
+        the override still decides and the saved value applies only once it is gone."""
+        os.environ[design_mode.ENV_MODE] = "autonomous"
+        tail = "the saved mode (user-directed) applies once OS_OPTICS_DESIGN_MODE is unset"
+        for _ in range(2):  # a write, then the same mode already saved
+            code, report, _ = self.run_mode("set", "user-directed")
+            self.assertEqual((code, report["mode"], report["source"], report["saved"]),
+                             (0, "autonomous", "env", "user-directed"))
+            self.assertEqual(report["note"], "OS_OPTICS_DESIGN_MODE overrides the saved setting for this session; "
+                                             + tail)
+        code, report, _ = self.run_mode("clear")
+        self.assertEqual((code, report["mode"], report["source"]), (0, "autonomous", "env"))
+        self.assertTrue(report["note"].endswith("; the default (autonomous) applies once OS_OPTICS_DESIGN_MODE is "
+                                                "unset"), report["note"])
+        self.assertNotIn("design_mode", json.loads(self.settings.read_text(encoding="utf-8")))
+        os.environ[design_mode.ENV_MODE] = "user-directed"
+        _, report, _ = self.run_mode("set", "autonomous")
+        self.assertTrue(report["note"].endswith("; nothing is saved, so autonomous (the default) applies once "
+                                                "OS_OPTICS_DESIGN_MODE is unset; nothing was written"), report["note"])
+        os.environ.pop(design_mode.ENV_MODE)
+        _, report, _ = self.run_mode("show")
+        self.assertNotIn("note", report)
+
     def test_clear_without_a_setting_writes_nothing(self):
         code, report, _ = self.run_mode("clear")
         self.assertEqual((code, report["mode"]), (0, "autonomous"))

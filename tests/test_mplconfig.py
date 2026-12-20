@@ -190,8 +190,54 @@ class DefaultFolderTests(unittest.TestCase):
                              [home / ".matplotlib"])
 
 
+def _imports(path: Path, module: str) -> tuple[set[str], bool]:
+    """The Kit modules ``module`` (at ``path``) imports anywhere in its code (also inside functions), and whether it
+    imports matplotlib itself."""
+    import ast
+
+    package = module if path.name == "__init__.py" else module.rpartition(".")[0]
+    names: set[str] = set()
+    matplotlib = False
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                matplotlib |= alias.name.split(".")[0] == "matplotlib"
+                names.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package.split(".")[:len(package.split(".")) - node.level + 1]
+                origin = ".".join(base + ([node.module] if node.module else []))
+            else:
+                origin = node.module or ""
+                matplotlib |= origin.split(".")[0] == "matplotlib"
+            names.add(origin)
+            names.update(f"{origin}.{alias.name}" for alias in node.names)
+    return names, matplotlib
+
+
+def matplotlib_commands() -> set[str]:
+    """The commands whose module imports matplotlib, itself or through the Kit modules it imports. ``_engine`` is left
+    out: its ``require_matplotlib`` only checks the plot extra for a command that draws."""
+    root = TOOLS / "os_optics_kit"
+    modules = {}
+    for path in root.rglob("*.py"):
+        parts = path.relative_to(TOOLS).with_suffix("").parts
+        modules[".".join(parts[:-1] if parts[-1] == "__init__" else parts)] = path
+    graph = {name: _imports(path, name) for name, path in modules.items()}
+    graph["os_optics_kit._engine"] = (graph["os_optics_kit._engine"][0], False)
+
+    def draws(name: str, seen: set[str]) -> bool:
+        if name in seen:
+            return False
+        seen.add(name)
+        names, matplotlib = graph[name]
+        return matplotlib or any(draws(other, seen) for other in names if other in graph)
+
+    return {command for command, (module, _) in cli.COMMANDS.items() if draws(f"os_optics_kit.{module}", set())}
+
+
 class CliTests(unittest.TestCase):
-    def test_every_command_prepares_before_its_module_is_imported(self):
+    def order(self, argv):
         order = []
         real = cli.importlib.import_module
 
@@ -202,8 +248,36 @@ class CliTests(unittest.TestCase):
 
         with mock.patch.object(_mplconfig, "prepare", lambda: order.append("prepare")), \
                 mock.patch.object(cli.importlib, "import_module", imported), mock.patch("sys.stdout"):
-            cli.main(["mode", "show"])
-        self.assertEqual(order[:2], ["prepare", ".mode_tool"])
+            cli.main(argv)
+        return order
+
+    def test_a_figure_command_prepares_before_its_module_is_imported(self):
+        self.assertEqual(self.order(["plot", "--help"])[:2], ["prepare", ".plot_results"])
+
+    def test_only_the_commands_that_import_matplotlib_prepare(self):
+        """kit#213. Failed before: every command ran ``prepare``, so where no default matplotlib folder could be made
+        a host-bound ``mode show`` or ``requirement list`` made ``<workspace>/.os-optics/cache/matplotlib``."""
+        self.assertEqual(set(cli.MATPLOTLIB_COMMANDS), matplotlib_commands())
+        for argv in (["mode", "show"], ["skills", "list"], ["fans", "--help"]):
+            with self.subTest(argv[0]):
+                self.assertNotIn("prepare", self.order(argv))
+
+    @unittest.skipUnless(HAS_MATPLOTLIB, "needs matplotlib")
+    def test_a_bound_workspace_gets_no_matplotlib_folder_from_other_commands(self):
+        with TempDir() as tmp:
+            blocked = tmp / "not-a-folder"
+            blocked.write_text("x", encoding="utf-8")
+            ws = tmp / "ws"
+            ws.mkdir()
+            env = {"DSH_OSO_DESIGN_WORKSPACE": str(ws), "OS_OPTICS_USER_SETTINGS": str(tmp / "settings.json")}
+            with mock.patch.dict(os.environ, env), mock.patch.object(_mplconfig, "default_folders",
+                                                                     lambda environ=None: [blocked / "mpl"]), \
+                    mock.patch("sys.stdout"):
+                os.environ.pop(_mplconfig.ENV, None)
+                cli.main(["mode", "show"])
+                self.assertFalse((ws / ".os-optics").exists())
+                cli.main(["plot", "--help"])
+                self.assertTrue((ws / ".os-optics" / "cache" / "matplotlib").is_dir())
 
     @unittest.skipUnless(HAS_MATPLOTLIB, "needs matplotlib")
     def test_a_fresh_user_whose_default_folder_cannot_be_made(self):
@@ -222,7 +296,7 @@ class CliTests(unittest.TestCase):
             script = ("import contextlib, io, os\n"
                       "from os_optics_kit import cli\n"
                       "with contextlib.redirect_stdout(io.StringIO()):\n"
-                      "    cli.main(['mode', 'show'])\n"
+                      "    cli.main(['plot', '--help'])\n"
                       "import matplotlib, matplotlib.font_manager\n"
                       "print(matplotlib.get_cachedir())\n")
             runs = [subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True,

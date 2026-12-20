@@ -69,7 +69,7 @@ append-only journal:
 `os-optics-kit team role list` and `team role show ROLE` print the cards.
 
 - **Lead**: owns the root goal, chooses routes and how much effort each gets, keeps exploring new starting points
-  while the goal is unmet, delegates by mandate, reads raw results when it chooses, commissions reviews and decides.
+  while a requirement of the user is unmet (its own criteria do not hold up delivery), delegates by mandate, reads raw results when it chooses, commissions reviews and decides.
 - **Optical staff**: an independent review of the routes, the design tree and the physics; proposes new structures
   and experiments, never implements. Optional methods (per-surface diagnosis, fair evaluation of new structures,
   structure mutation, grafting, parameter-space mapping, a diverse archive) are a menu, not a checklist.

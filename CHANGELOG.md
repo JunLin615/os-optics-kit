@@ -90,6 +90,20 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- `workflows/delivery-depth.md` in the optical-design skill (kit#216): how deep a design goes, from the user's
+  intent. At intake the user's explicit requirements, the engineering assumptions the work needs and the agent's
+  own optional improvements are kept apart; the agent chooses the lightest delivery that credibly meets the
+  request (examples L1 quick design to L4 research, for judgment, not as checklists), says in one plain progress
+  note what it will deliver and on which assumptions, names the open question before it widens the work,
+  deepens only that part, and delivers once the requested outcome is supported and the applicable reviews are
+  done: unmet requirements stay explicit, optional optimization does not hold up delivery. No limits, settings
+  or gates. Linked from `SKILL.md` (Start here), `commands.md`, `workflows/design-team.md`,
+  `workflows/design-tree.md` (Deliver) and `workflows/optical-review.md`.
+- `guides/project-schema.md` in the optical-design skill: a quick reference of the Project fields a design
+  writes most (targets and their metrics, environment, components and poses, declared optical models and their
+  surfaces, model materials, compute budget) and where `os-optics schema project` and `os-optics capabilities`
+  state the rest, so that a session no longer starts with a score of schema lookups. Linked from `SKILL.md` and
+  `commands.md`; the pages it joins keep their budgets (`skills.json` and the install history regenerated).
 - Requirements, solutions and milestones in the design tree. A requirement (what is to be designed) owns one tree
   and is its root; a solution is a named line of nodes answering it; a milestone is a mark on a node. Storage gains
   three things beside the tree and changes no existing format: one immutable record per solution
@@ -357,6 +371,24 @@ that are not in a release yet come first, under "Unreleased".
   stable folder in the temporary folder.
 - On POSIX, `_tempdir.TemporaryDirectory` is `tempfile.TemporaryDirectory` itself again: a subfolder made read-only
   inside it is removed at the end, as before.
+- `mode set` and `mode clear` (kit#213): a refusal outside a host names the settings file, not the staging file
+  next to it (`.settings.json.<pid>-<hex>.tmp`); `mode set autonomous` with nothing saved writes nothing and says
+  so in `note` (autonomous already applies; in a host it was refused and sent the person to the workbench header);
+  under `OS_OPTICS_DESIGN_MODE`, where set and clear still save, `note` says the saved mode (or the default) applies
+  once the override is unset; on Windows a file where a folder of the settings path goes is `SETTINGS_UNREADABLE`,
+  not a bare `FileExistsError`. Only the commands that may import matplotlib (`plot`, `measurements`, `sfr`, `mtf`,
+  `image`, `present`, `sensitivity`, `tolerance`, `optimize`, `study`) choose its folder, so the others no longer
+  make `<workspace>/.os-optics/cache/matplotlib`.
+- The commands that write results, figures or Projects (`measurements`, `plot`, `sfr`, `mtf`, `image`, `present`,
+  `render`, `field`, `field-points`, `report`, `sensitivity`, `tolerance`, `sweep`, `optimize`, `zoom`, `study`,
+  `compare`, `candidates`, `edit`, `export`, `import-prescription`, `modulator`, `cad`, `dfx`) refuse an output
+  folder they may not write with `WRITE_DENIED` ("reading works as usual"), as the tree commands do, instead of a
+  bare `PermissionError` (`render`: `FILE_ERROR`; `field`: a traceback) (kit#212). A `PermissionError` on a path
+  the process cannot read, such as a folder given as an input file on Windows, is not called a refused write.
+- The embedded Viewer no longer prints `UnicodeDecodeError` tracebacks into its log at every start on Windows when
+  the workspace's path holds characters outside ASCII (a Chinese folder name): `icacls`, which protects
+  `.os-optics/run`, echoes the path in the console's code page (GBK), and its answer was read as UTF-8 text in
+  Python's UTF-8 mode, the app's runtime. It is read as bytes now, and a refusal keeps icacls's words.
 
 ## 0.8.0
 

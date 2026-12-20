@@ -54,6 +54,13 @@ def _live_feed(name: str, rest: list[str]):
     return contextlib.nullcontext()
 
 
+#: The commands whose work may import matplotlib, in this process or in the worker processes they start: only these
+#: get a matplotlib folder this process may write (``_mplconfig.prepare``), so that no other command makes one
+#: (``tests/test_mplconfig.py`` checks the list against the modules' imports).
+MATPLOTLIB_COMMANDS = frozenset({"plot", "sensitivity", "tolerance", "measurements", "sfr", "study", "image", "mtf",
+                                 "optimize", "present"})
+
+
 # subcommand: (module, one-line summary). Keep in step with skills.json (each tool has a reference page
 # skills/optical-design/tools/<command>.md).
 COMMANDS: dict[str, tuple[str, str]] = {
@@ -143,9 +150,10 @@ def main(argv: list[str] | None = None) -> int:
     if name not in COMMANDS:
         print(f"os-optics-kit: unknown command {name!r}\n\n{_usage()}", file=sys.stderr)
         return 4
-    from . import _mplconfig
+    if name in MATPLOTLIB_COMMANDS:
+        from . import _mplconfig
 
-    _mplconfig.prepare()  # before any module imports matplotlib: a font cache folder this process may write
+        _mplconfig.prepare()  # before any module imports matplotlib: a font cache folder this process may write
     module = importlib.import_module(f".{COMMANDS[name][0]}", __package__)
     program = sys.argv[0] if sys.argv else None
     # argparse's default prog: a parser without an explicit prog shows "os-optics-kit NAME" in its usage

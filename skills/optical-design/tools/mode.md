@@ -1,7 +1,7 @@
 ---
 name: mode
-description: The user's design mode, shared by every agent host - autonomous (自主设计, default) leads and adopts the design team when the work is long or hard; user-directed (用户主导) follows the user and starts no team on its own; every tool stays available. Read it at each new user request.
-version: 0.2.0
+description: The user's design mode, shared by every agent host - autonomous (自主设计, default) leads and adopts the design team when the work is long or hard; user-directed (用户主导) follows the user and starts no team on its own. Read it at each new user request.
+version: 0.2.1
 command: os-optics-kit mode
 requires: none
 kind: tool
@@ -32,8 +32,8 @@ The mode in force: `OS_OPTICS_DESIGN_MODE` (host session override), else `design
 
 ## Outputs
 
-One JSON line: `mode` (in force), `interaction` (`unattended`, `interactive`), `label` (`en`, `zh`), `source` (`env`, `user`, `default`), `settings` (the
-file), `guidance`, optional `note` and `warnings`; `set` adds `saved`.
+One JSON line: `mode`, `interaction` (`unattended`, `interactive`), `label` (`en`, `zh`), `source` (`env`, `user`, `default`), `settings` (the
+file), `guidance`, optional `note` and `warnings`; `set` adds `saved` (not for `autonomous` with nothing saved: no write).
 
 ### Modes
 
@@ -66,10 +66,10 @@ os-optics-kit mode set user-directed
 ## Limits
 
 - The mode blocks no command. Refusals (exit 4, `{"error"}` on stderr): `ARGUMENTS_INVALID` (not a mode);
-  `SETTINGS_UNREADABLE` (not a UTF-8 JSON object of this schema; nothing written); `WRITE_DENIED`: in
+  `SETTINGS_UNREADABLE` (nothing written); `WRITE_DENIED`: in
   OS Optics Agent tell the person (workbench header, `workflows/design-team/hosts.md`); elsewhere a settings file
   you may write.
 
 ## Version
 
-0.2.0: `interaction`; working unattended. 0.1.0: first version.
+0.2.1: default not written. 0.2.0: `interaction`; working unattended. 0.1.0: first version.
