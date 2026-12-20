@@ -12,13 +12,15 @@ that are not in a release yet come first, under "Unreleased".
 - What any agent does with the Engine shows on the Live page, with no setting and no OS Optics host: the Kit
   registers a monitor provider with the Engine (entry point `os_optics.monitor_providers` = `kit`,
   `os_optics_kit.live.provider:provide`), which an Engine with the hook asks for every evaluation and command that has
-  no monitor of its own. Once a Live channel exists for the work (`view --live` opened in the workspace now creates
-  `.os-optics/live`; or `OS_OPTICS_KIT_LIVE_AUTO`), a script's `EvaluationSession` evaluations are one attempt per
+  no monitor of its own (its answer for a folder is kept two seconds, so a tight evaluation loop pays no file lookups
+  per evaluation). Once a Live channel exists for the work (`view --live` opened in the workspace now creates
+  `.os-optics/live`, in a plain folder the folder's own channel; or `OS_OPTICS_KIT_LIVE_AUTO`), a script's `EvaluationSession` evaluations are one attempt per
   process labelled with the script (`python opt_asphere.py`), thinned to 8 records a second, with `evaluated` records
-  that carry the count and the best so far (the most targets met, then the lowest merit); it registers no version
-  and never becomes a node. `os-optics project run` gets the feed `live run` gives. Lookups (`catalog`, `schema`,
+  that carry the count and the best so far (the most targets met, then the lowest merit; an evaluation whose declared
+  targets nobody assessed is never the best, and its row says `targets not assessed` / `目标未评估` in its tooltip
+  rather than `0/N`); it registers no version and never becomes a node. `os-optics project run` gets the feed `live run` gives. Lookups (`catalog`, `schema`,
   `--help`, `results`, and the Kit's own commands that publish no attempt) are lines of the channel's
-  `commands.jsonl`, listed in the commands panel (`CMD`) and counted in the rate. The Kit's analyses are fed where
+  `commands.jsonl`, listed in the commands panel (`CMD`) and counted in the rate and the `Σ cmd` total. The Kit's analyses are fed where
   such a channel exists, not only under `OS_OPTICS_KIT_LIVE_AUTO`. Processes the Kit already feeds carry
   `OS_OPTICS_KIT_LIVE_FED` and are never fed twice. An Engine without the hook keeps today's behaviour. Guide:
   `docs/en/viewer.md` ("Any agent's work").

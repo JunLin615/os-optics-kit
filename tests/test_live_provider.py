@@ -150,7 +150,8 @@ def test_the_channel_question_is_asked_once_every_couple_of_seconds_not_at_every
 def test_entry_labels_name_the_script_or_the_command():
     assert provider.entry_label(["C:/work/opt_asphere.py", "--fast"]) == "python opt_asphere.py"
     assert provider.entry_label(["/x/os_optics/__main__.py", "evaluate", "p.json"]) == "python -m os_optics evaluate"
-    assert provider.entry_label(["os-optics-kit results", "imaging", "RUN"]) == "os-optics-kit results imaging"
+    assert provider.entry_label(["os-optics-kit field-points", "project.json"]) == "os-optics-kit field-points"
+    assert provider.entry_label(["os-optics-kit cases", "images", "aspheric-lens"]) == "os-optics-kit cases images"
     assert provider.entry_label(["-c"]) == "python -c"
     assert provider.entry_label([""]) == "python"
     assert len(provider.entry_label(["/x/" + "a" * 80 + ".py"])) <= provider.LABEL_MAX

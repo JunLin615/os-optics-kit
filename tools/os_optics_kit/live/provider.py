@@ -13,7 +13,7 @@ needs no setting: once the person has opened the Live Viewer, the work shows. Wi
 
 * **Evaluations of a script** (``evaluate``, and a ``run`` that is not ``os-optics project run``): one attempt per
   process, in a case of its own per entry script (``python opt_asphere.py``; the Kit's own analysis commands by their
-  command line, ``os-optics-kit results imaging``). Its records are the Engine's progress records of every evaluation,
+  command line, ``os-optics-kit field-points``). Its records are the Engine's progress records of every evaluation,
   thinned to ``activity.MAX_RECORDS_S`` a second, and one ``evaluated`` record per finished evaluation the thinning
   lets through, which carries the count, the evaluation's outcome and the best one so far (``best``: the most targets
   met, then the lowest merit). The attempt ends when the process exits (exit code 0; 1 after an uncaught exception,
@@ -141,7 +141,7 @@ def entry_label(argv: Sequence[str] | None = None) -> str:
         return fitted_name(f"python {path.name}")
     else:
         words = [re.sub(r"\.(exe|cmd|bat|py)$", "", path.name, flags=re.IGNORECASE) or "python"]
-    # (the Kit's command line names its command in argv[0] already, "os-optics-kit results": one subcommand more)
+    # (the Kit's command line names its command in argv[0] already, "os-optics-kit cases": one subcommand more)
     for token in argv[1:2 if " " in first else 3]:
         token = str(token)
         if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", token):

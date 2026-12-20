@@ -391,18 +391,23 @@ Once a Live channel exists for the work, what any agent does with the Engine sho
 no OS Optics host: the Kit registers a monitor provider with the Engine (entry point `os_optics.monitor_providers`,
 `os_optics_kit.live.provider`), which the Engine asks for every evaluation and command that has no monitor of its
 own. The channel exists once `view --live` has been opened in the workspace (it creates `.os-optics/live`), or a
-product sets `OS_OPTICS_KIT_LIVE_AUTO`; without one nothing is written.
+product sets `OS_OPTICS_KIT_LIVE_AUTO`; without one nothing is written. In a plain folder (no workspace around it),
+`view --live PROJECT` opens the folder's own channel in your user cache; from then on the scripts, runs and lookups
+in that folder and the folders below it are fed to it.
 
 - **A script's evaluations** (`os_optics.local.EvaluationSession` in `python opt_asphere.py`): one attempt per
   process, labelled with the script (`python opt_asphere.py`), in a case of its own per script. Its lane shows the
   evaluations as they happen (thinned to 8 records a second), and its row counts them with the best so far
-  (`120 evaluations · best 3/4`). The attempt ends when the process exits. It registers no version and never
+  (`120 evaluations · best 3/4`). An evaluation whose Project declares targets that nobody assessed (the script
+  asked for no requirements) is no "0/4": it counts, but it is never the best and draws no step on the history
+  strip; while no evaluation has assessed them, the row shows the count alone and its tooltip says the targets were
+  not assessed. The attempt ends when the process exits. It registers no version and never
   becomes a node: scripts are exploration. AUTO never puts it on the stage (it names no Project).
 - **`os-optics project run`** outside the workbench gets the feed `live run` gives: the run registered with its
   bytes, its progress on its seat, its result verified, and a run of a requirement a node of its solution.
 - **Lookups** (`os-optics catalog …`, `schema`, `--help`, `results …`, `project check`, the Kit's own commands that
   run nothing on the Engine) become one line each of the channel's `commands.jsonl`: the commands panel lists them
-  (`CMD`, with how long they took), the rate counts them, the history strip draws them.
+  (`CMD`, with how long they took), the rate and the `Σ cmd` total count them, the history strip draws them.
 - The Kit's analyses (`sweep`, `sensitivity`, `tolerance`, `optimize`, `field-points`) are fed where such a channel
   exists too, not only under `OS_OPTICS_KIT_LIVE_AUTO`.
 

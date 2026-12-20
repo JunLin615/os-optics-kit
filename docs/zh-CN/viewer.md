@@ -220,11 +220,11 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 
 ### 任何智能体的工作：脚本、运行与查询
 
-只要这项工作有了实况通道，任何智能体用引擎做的事都会显示在页面上，无需设置，也无需 OS Optics 宿主：Kit 向引擎注册了一个监视器提供者（入口点 `os_optics.monitor_providers`，`os_optics_kit.live.provider`），引擎在每次没有自带监视器的求值和命令时向它询问。在工作区打开过 `view --live` 后通道就存在（它会创建 `.os-optics/live`），或者由产品设置 `OS_OPTICS_KIT_LIVE_AUTO`；没有通道时什么也不写。
+只要这项工作有了实况通道，任何智能体用引擎做的事都会显示在页面上，无需设置，也无需 OS Optics 宿主：Kit 向引擎注册了一个监视器提供者（入口点 `os_optics.monitor_providers`，`os_optics_kit.live.provider`），引擎在每次没有自带监视器的求值和命令时向它询问。在工作区打开过 `view --live` 后通道就存在（它会创建 `.os-optics/live`），或者由产品设置 `OS_OPTICS_KIT_LIVE_AUTO`；没有通道时什么也不写。在普通文件夹里（周围没有工作区），`view --live PROJECT` 会在你的用户缓存中打开这个文件夹自己的通道；此后这个文件夹及其下各级文件夹中的脚本、运行和查询都会送入这个通道。
 
-- **脚本的求值**（`python opt_asphere.py` 中的 `os_optics.local.EvaluationSession`）：每个进程一次尝试，以脚本命名（`python opt_asphere.py`），每个脚本有自己的设计案例。它的活动轨迹实时显示求值（每秒最多 8 条记录），它的运行行给出次数和到目前为止的最佳结果（`120 次评估 · 最佳 3/4`）。进程退出时尝试结束。它不注册版本，也不会成为节点：脚本是探索。AUTO 不会把它放上舞台（它不指向工程）。
+- **脚本的求值**（`python opt_asphere.py` 中的 `os_optics.local.EvaluationSession`）：每个进程一次尝试，以脚本命名（`python opt_asphere.py`），每个脚本有自己的设计案例。它的活动轨迹实时显示求值（每秒最多 8 条记录），它的运行行给出次数和到目前为止的最佳结果（`120 次评估 · 最佳 3/4`）。如果 Project 声明了指标、但这次求值没有评估它们（脚本没有请求需求结果），就不算“0/4”：它计入次数，但不会成为最佳，也不在历史窄带上画台阶；在还没有任何求值评估过指标时，运行行只显示次数，提示中注明“目标未评估”。进程退出时尝试结束。它不注册版本，也不会成为节点：脚本是探索。AUTO 不会把它放上舞台（它不指向工程）。
 - **工作台之外的 `os-optics project run`** 得到与 `live run` 相同的实况：以其字节注册的运行、席位上的进度、经过验证的结果，需求下的运行成为其方案的节点。
-- **查询**（`os-optics catalog …`、`schema`、`--help`、`results …`、`project check`，以及不在引擎上运行任何内容的 Kit 自身命令）各在通道的 `commands.jsonl` 中记为一行：命令面板列出它们（`命令`，附耗时），速率计入它们，历史窄带画出它们。
+- **查询**（`os-optics catalog …`、`schema`、`--help`、`results …`、`project check`，以及不在引擎上运行任何内容的 Kit 自身命令）各在通道的 `commands.jsonl` 中记为一行：命令面板列出它们（`命令`，附耗时），速率和 `Σ cmd` 总数计入它们，历史窄带画出它们。
 - 在存在这种通道的地方，Kit 的分析（`sweep`、`sensitivity`、`tolerance`、`optimize`、`field-points`）也会被送入实况，而不只是在 `OS_OPTICS_KIT_LIVE_AUTO` 下。
 
 没有提供者钩子的引擎保持现有行为：经由 `live run` 和工作台的运行、分析，仅此而已。实况从不改变任何数值、哈希或运行文件，其中的失败也从不中断工作。
