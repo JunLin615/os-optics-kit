@@ -1,7 +1,7 @@
 ---
 name: design-tree
-description: Record a design session in the workspace design tree: when to commit a node, artifacts before the commit, citing node ids, branching candidates, rollback with checkout, optimize --commit-best, and layout hints during long studies.
-version: 0.1.0
+description: Work on a requirement through its design tree - read its state first, finished runs become nodes, mark milestones, start a solution before an alternative, verify, reproduce, close solutions, mark the delivery.
+version: 0.2.0
 command: os-optics-kit node
 requires: os-optics>=0.17,<0.18
 kind: workflow
@@ -9,60 +9,68 @@ kind: workflow
 
 # design-tree
 
+A **requirement** is what is to be designed; it owns one tree. A **solution** is a named line of nodes
+answering it. A **node** is one recorded design with metrics and evidence; a **milestone** is a node marked for
+people.
+
 ## When to use
 
-- Any multi-step design: the user gets a history of milestones with metrics and evidence, not one final file.
-- Trying alternatives side by side, or going back to an earlier design.
+- Any design work of more than one run.
 
 ## When not to use
 
-- Each sample of a sweep or study: the study folder is its record (`tools/study.md`).
-- Command details and refusals: `tools/node.md`.
+- Samples of a sweep or study: the study is one node (`tools/study.md`).
+- Options: `tools/node.md`. Refusals and what to do: `workflows/design-tree/refusals.md`.
 
 ## Inputs
 
-**Commit a milestone**, not every edit: the baseline, each accepted design change, each optimization or tolerance
-result, the delivered design. Order: write the Project, run it (`os-optics project run P.json --out-dir RUN`), write
-any figures or reports, then `node commit P.json --run RUN --artifact ROLE=FILE -m "what changed and why"`. The
-run must be current for the Project (`METRICS_STALE` otherwise). In `-m`, mark a threshold, ranking or shortlist you
-chose as `assumed`, apart from the user's requirements. A Project target you add only to steer a search (an
-optimize or sweep source) gets an id starting `assumed_` and stays out of the delivered Project, so it never
-reads later as a user target.
+In this order:
 
-**Cite** the returned `node_id` (12 hex characters are enough) next to every metric you quote, and in the final
-report.
+1. **Read the state.** `os-optics-kit node status`: one document with the `requirement`, each
+   solution's `status`, newest node (`last`), `milestones`, `metrics`, and the `current` solution. Read it
+   first, not `node log`. `TREE_NOT_FOUND`: nothing is recorded yet, go to step 2 (if it lists `requirements`,
+   choose one: `tools/requirement.md`).
+2. **Run.** `os-optics project run P.json --out-dir RUN`. A finished run with a current result becomes a node
+   of the current solution by itself; stderr names it:
+   `{"node":{"node_id","label":"s1·4","solution","requirement","created"}}`. A failed or stopped run makes
+   none. No such line: nothing was recorded (`tools/node/runs.md`), so commit (step 3).
+3. **Mark a milestone**: the baseline, an accepted change, an optimization or tolerance result. Write figures
+   first, then `node commit P.json --run RUN --artifact ROLE=FILE -m "what changed, why"`. It answers
+   `{"node_id","label","solution","milestone":true}` and reuses the run's node while it is the newest. In `-m`,
+   call your own thresholds, rankings and shortlists `assumed`; a target added only to steer a search gets an id
+   starting `assumed_` and stays out of the delivered Project.
+4. **Try an alternative**: start a solution first. Bound by a host: its `requirement` tool, action `solution`.
+   Else `node solution start NAME --from REF --title TEXT`; read `solution` in the answer (a taken name comes
+   back as `NAME-2`) and commit with `--branch` set to it. More: `workflows/design-tree/parallel.md`.
+5. **Compare, go back.** `node diff A B --metrics-only`; `node checkout REF --out P.json`, edit, run.
+6. **Close a solution.** `node solution status NAME abandoned --reason TEXT` (its nodes stay), or `chosen`.
+7. **Check.** `node verify` (`ok` false: the record is damaged); `node reproduce REF` reruns a node and
+   compares: `tools/node/check.md`.
+8. **Deliver.** `node mark REF delivery -m TEXT`. Cite the `label` or 12 hex of the `node_id` beside every
+   metric you quote.
 
-**Branch** for alternatives: `node commit Q.json --branch cand-a --parent main`. Compare with
-`node diff main cand-a --metrics-only`. **Roll back** with `node checkout REF --out P.json`, edit, run, commit.
-
-**Optimize** straight into the tree: `os-optics-kit optimize SPEC.json --out DIR --commit-best --branch opt`
-reruns the best Project and commits it with its result archived.
-
-**Long runs.** Before a study or optimization that takes minutes, `node layout floating --reason "..."` hints that
-a workbench can float the conversation over the viewer; `node layout docked` when it is done. The hint changes no
-design data and may be ignored.
+Long computing: `node layout floating` before, `docked` after.
 
 ## Outputs
 
-- `.os-optics/` in the workspace; `node log --all --graph` shows the history; `events.jsonl` journals commits, ref
-  moves and layout hints with a gap-free `seq`.
+- `.os-optics/designs/<id>/`: the requirement's tree, solutions and marks.
 
 ## Minimal example
 
 ```sh
-os-optics project run P.json --out-dir run > run.json
-os-optics-kit node commit P.json --branch main -m "baseline" --run run
-os-optics-kit node layout floating --reason "optimizing L2 spacing"
-os-optics-kit optimize studies/opt.json --out opt --commit-best --branch opt -m "L2 spacing"
-os-optics-kit node layout docked
-os-optics-kit node diff main opt --metrics-only
+os-optics-kit node status
+os-optics project run P.json --out-dir run
+os-optics-kit node commit P.json -m "baseline" --run run
+os-optics-kit node solution start asphere --from s1
+os-optics-kit node commit Q.json --branch asphere -m "12 mm aperture" --run run-q
+os-optics-kit node solution status s1 abandoned --reason "too long"
+os-optics-kit node mark asphere delivery
 ```
 
 ## Limits
 
-- A node is not re-evaluated: metrics come from its run, pinned to the engine build and catalog.
-- Keep the workspace on a local disk; `node gc` removes only unreachable data.
+- A node keeps its run's metrics; `reproduce` recomputes them.
 
 ## Version
 
-0.1.0: first version.
+0.2.0: requirements, solutions, run nodes, verify, reproduce. 0.1.0: first version.

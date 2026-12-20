@@ -109,7 +109,10 @@
   var live = {
     home: null, cases: Object.create(null), caseOrder: [], atts: Object.create(null), liveSeq: null, resyncing: false,
     buffer: [], es: null, connected: false, listeners: [], loaded: false, skew: null, serverTime: null,
-    designs: Object.create(null)   // design id -> its title (the workspace's registered designs, /api/live/state)
+    designs: Object.create(null),  // requirement id -> its name (the workspace's registered ones, /api/live/state)
+    specs: Object.create(null),    // requirement id -> its statement, as that list has it
+    // what a tab, a seat and an activity lane stand for (see "groups"): group key -> group, and their order
+    groups: Object.create(null), groupOrder: [], groupSeq: 0
   };
   function emit(kind, data) { live.listeners.forEach(function (f) { f(kind, data); }); }
   function flush(out) { out.forEach(function (e) { emit(e[0], e[1]); }); }
@@ -126,10 +129,11 @@
   }
   function serverNow() { return live.skew === null ? null : now() + live.skew; }
 
-  // a case's colour: its key's hash into the palette, probing on past colours earlier cases hold (all held: the least)
-  function caseColor(key) {
+  // a group's colour: its key's hash into the palette, probing on past colours earlier groups hold (all held: the
+  // least)
+  function groupColor(key) {
     var used = Object.create(null), n = SEAT_COLORS.length, i0 = hashKey(key) % n;
-    live.caseOrder.forEach(function (k) { var c = live.cases[k].color; used[c] = (used[c] || 0) + 1; });
+    live.groupOrder.forEach(function (k) { var c = live.groups[k].color; used[c] = (used[c] || 0) + 1; });
     var best = null;
     for (var j = 0; j < n; j++) {
       var c = SEAT_COLORS[(i0 + j) % n];
@@ -138,13 +142,76 @@
     }
     return best;
   }
-  // a case gets its tab (and seat) the first time it is seen not archived; from then on it never moves or leaves
-  function revealCase(C) {
-    C.color = caseColor(C.key);
+  // ------------------------------------------------------------------------------------------------ groups
+  // What a tab, a seat and an activity lane stand for: one solution of a requirement. A case that names its line of
+  // work is grouped with the other cases (files) of that line: the first solution that ran it (the last of the hub's
+  // `solutions`, newest first), else its `solution` (the hub publishes it on the case, its versions and its attempts),
+  // else its `variant` (an earlier hub: on attempts and versions); the case's own word first, then its newest
+  // attempt's. A case that two solutions ran (one Project file run on s1, then on b2) stays on the first one: its
+  // tab, seat and colour never move to the solution that ran it last, so no solution's tab goes away and none flips. Such a group's key is '~s~<requirement id>~<name>' (never a case key). A case
+  // that names neither is a group of its own under its case key, with its own title: a page fed by an earlier hub
+  // keeps one tab, one seat and one lane per design case, as before.
+  // A group has one colour and one seat, shared by its cases; it takes its place in the strip when its first case is
+  // shown and keeps it. A case moves to another group only when what it names changes (its first attempt of a variant
+  // arriving after the case itself): a group left empty goes, and the group that takes its only case takes its place.
+  var GROUP = '~s~';
+  function nameOf(x) { return typeof x === 'string' && x ? x : null; }
+  // the line of work a case names: {design, name}, or null. `docs`: its attempts as the state lists them (oldest
+  // first), for a case whose attempts are not applied yet
+  function lineOf(C, docs) {
+    var d = C.design || C.designs[0] || null;
+    var atts = C.attList.length ? C.attList : (docs || []);
+    var newest = function (field) {
+      for (var i = atts.length - 1; i >= 0; i--) {
+        var a = atts[i], v = a ? nameOf(a[field]) : null;
+        if (v) return { design: nameOf(a.design) || d, name: v };
+      }
+      return null;
+    };
+    if (C.solutions.length) return { design: d, name: C.solutions[C.solutions.length - 1] };
+    if (C.solution) return { design: d, name: C.solution };
+    var line = newest('solution');
+    if (line) return line;
+    if (C.variant) return { design: d, name: C.variant };
+    return newest('variant');
+  }
+  function groupTitle(G) {
+    if (!G.line) return G.cases.length ? G.cases[0].title : '';
+    var info = solutionInfo(G.line.design, G.line.name);
+    return (info && nameOf(info.title)) || G.line.name;
+  }
+  function nameGroup(G) { if (G && live.groups[G.key] === G) G.seat.name = groupTitle(G); }
+  // puts a shown case into the group it belongs to now
+  function placeCase(C, docs) {
+    var line = lineOf(C, docs), key = line ? GROUP + (line.design || '') + '~' + line.name : C.key;
+    var G = C.group, at = live.groupOrder.length;
+    if (G && G.key === key) { nameGroup(G); return G; }
+    if (G) {
+      G.cases.splice(G.cases.indexOf(C), 1);
+      if (!G.cases.length) { at = live.groupOrder.indexOf(G.key); live.groupOrder.splice(at, 1); delete live.groups[G.key]; }
+    }
+    var N = live.groups[key];
+    if (!N) {
+      N = live.groups[key] = { key: key, line: line, cases: [], color: groupColor(key), order: live.groupSeq++, seat: null };
+      N.seat = { key: key, name: '', color: N.color, order: N.order };
+      live.groupOrder.splice(at, 0, key);
+      if (line) readTreeInfo(false);
+    }
+    N.cases.push(C);
+    N.cases.sort(function (x, y) { return x.order - y.order; });
+    C.group = N;
+    C.color = N.color;
+    C.seat = N.seat;
+    C.attList.forEach(function (a) { a.seat = N.seat; a.accent = N.color; });
+    nameGroup(N);
+    nameGroup(G);
+    return N;
+  }
+  // a case gets its tab (and seat) the first time it is seen not archived; from then on it never leaves
+  function revealCase(C, docs) {
     C.order = live.caseOrder.length;
     live.caseOrder.push(C.key);
-    C.seat = { key: C.key, name: C.title, color: C.color, order: C.order };
-    C.attList.forEach(function (a) { a.seat = C.seat; a.accent = C.color; });
+    placeCase(C, docs);
   }
   function applyCase(doc) {
     var key = doc && doc.case_key;
@@ -152,9 +219,13 @@
     var C = live.cases[key];
     if (!C) {
       C = live.cases[key] = { key: key, attList: [], versions: Object.create(null), order: -1, seat: null, color: null,
-        agents: [], sessions: [], createdSession: null, title: null, createdT: 0, current: null, design: null, designs: [] };
+        agents: [], sessions: [], createdSession: null, title: null, createdT: 0, current: null, design: null, designs: [],
+        solution: null, solutions: [], variant: null, group: null };
     }
     if (doc.design !== undefined) C.design = typeof doc.design === 'string' && doc.design ? doc.design : null;
+    if (doc.solution !== undefined) C.solution = nameOf(doc.solution);
+    if (Array.isArray(doc.solutions)) C.solutions = doc.solutions.filter(nameOf);
+    if (doc.variant !== undefined) C.variant = nameOf(doc.variant);
     if (Array.isArray(doc.designs)) C.designs = doc.designs.filter(function (x) { return typeof x === 'string' && x; });
     if (doc.case_id !== undefined) C.id = doc.case_id;
     C.legacy = !!doc.legacy;
@@ -170,8 +241,9 @@
     if (Array.isArray(doc.versions)) {
       doc.versions.forEach(function (v) { if (v && typeof v.version_id === 'string') C.versions[v.version_id] = v; });
     }
-    if (C.order < 0 && (!C.archived || ownArchived(C))) revealCase(C);
-    else if (C.seat) C.seat.name = C.title;
+    var docs = Array.isArray(doc.attempts) ? doc.attempts : null;
+    if (C.order < 0 && (!C.archived || ownArchived(C))) revealCase(C, docs);
+    else if (C.order >= 0) placeCase(C, docs);
     return C;
   }
 
@@ -179,7 +251,7 @@
   function newAtt(C, key, n) {
     return {
       id: key, caseKey: C.key, n: n, seat: C.seat, accent: C.color || NEUTRAL_ACCENT, wave: NEUTRAL_ACCENT, rgbs: null,
-      versionId: null, label: '', agent: null, session: null, design: null, variant: null, status: 'running', liveness: null, superseded: false, phase: null,
+      versionId: null, label: '', agent: null, session: null, design: null, variant: null, solution: null, status: 'running', liveness: null, superseded: false, phase: null,
       last: null, counters: { events: 0, gaps: 0, malformed: 0, last_seq: 0 }, recTimes: [], paths: 0, pend: 0,
       snapshot: null, end: null, endedAt: null, endedLive: false, finishedT: null, resultAt: null, landed: false, landedAt: 0,
       attemptSeenAt: null, startedAt: null, startedT: null, activeAt: null, changes: null, resultState: 'none'
@@ -238,7 +310,9 @@
     if (d.session !== undefined) a.session = typeof d.session === 'string' && d.session ? d.session : null;
     if (d.design !== undefined) a.design = typeof d.design === 'string' && d.design ? d.design : null;
     if (d.variant !== undefined) a.variant = typeof d.variant === 'string' && d.variant ? d.variant : null;
+    if (d.solution !== undefined) a.solution = nameOf(d.solution);
     a.changes = d.changes || null;
+    a.activity = typeof d.activity === 'string' && d.activity ? d.activity : null;   // an analysis, not a run
     if (created || d.wavelengths_nm !== undefined) streamColors(a, d.wavelengths_nm);
     if (d.started_at) a.startedAt = d.started_at;
     if (num(d.started_t) !== null) a.startedT = d.started_t;
@@ -270,6 +344,7 @@
     if (a.agent !== null && C.agents.indexOf(String(a.agent)) < 0) C.agents.unshift(String(a.agent));
     // this conversation's first attempt of an archived case brings the case back with its tab (scope)
     if (C.order < 0 && ownArchived(C)) revealCase(C);
+    else if (C.order >= 0) placeCase(C);   // the line of work its newest attempt names
     if (created && a.status === 'running') {
       // a start seen live; on a re-read (a reconnect), one that started within NEW_RESULT_S
       var sn = serverNow();
@@ -347,7 +422,13 @@
       live.home = st.home || null;
       if (Array.isArray(st.designs)) {
         live.designs = Object.create(null);
-        st.designs.forEach(function (d) { if (d && typeof d.id === 'string') live.designs[d.id] = typeof d.title === 'string' ? d.title : ''; });
+        live.specs = Object.create(null);
+        st.designs.forEach(function (d) {
+          if (!d || typeof d.id !== 'string') return;
+          // its name and whole statement (the registration's own); an earlier server sends only title and spec
+          live.designs[d.id] = nameOf(d.name) || (typeof d.title === 'string' ? d.title : '');
+          live.specs[d.id] = nameOf(d.statement) || (typeof d.spec === 'string' ? d.spec : '');
+        });
       }
       var out = [];
       // new cases take their tabs in (created_t, case_key) order, after every case already shown
@@ -384,12 +465,15 @@
     es.addEventListener('open', function () {
       live.connected = true; emit('conn'); resync();
       if (window.OSOpticsTree) window.OSOpticsTree.connected();   // the design tree re-reads its state too
+      treeRead.off = false;
+      readTreeInfo(false);
     });
     // design-tree changes (view --tree): tree_seq-numbered, passed to the tree browser (live-tree.js)
     es.addEventListener('tree', function (ev) {
       var m;
       try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (window.OSOpticsTree) window.OSOpticsTree.message(m);
+      readTreeInfo(false);
     });
     es.addEventListener('live', function (ev) {
       var m;
@@ -404,7 +488,7 @@
   }
 
   // ------------------------------------------------------------------------------------------------ scope
-  // Whose design the page shows. Standalone, and in a host that names no conversation, nothing changes ('off'): every
+  // Whose work the page shows. Standalone, and in a host that names no conversation, nothing changes ('off'): every
   // case of the channel is shown and AUTO features any of them. A host that embeds the page for one conversation names
   // it with os-optics.select {session, lineage} (embed-bridge.js -> scopeTo; lineage: the conversations it was rewound
   // from). Then:
@@ -412,38 +496,61 @@
   //     archived one too: it gets its tab back, so a conversation that returns after a day still finds its result);
   //   - AUTO, the featured card, the results list and the deck's counts take own cases only, and in an own case only
   //     its own attempts (another conversation's attempts of a case this one continued are its history: shown in the
-  //     version tree and the trail as "earlier conversation" or "later conversation", never as this design's current
+  //     version tree and the trail as "earlier conversation" or "later conversation", never as this one's current
   //     result);
   //   - with no own case the stage is empty under a waiting card (state 'waiting'): no AUTO featuring of another
-  //     conversation's result, no home bench presented as this design, "targets met" reads —;
-  //   - the other cases keep their tabs, tagged "From another conversation" (or "Not linked to a conversation" when
-  //     their runs name none); holding or pinning one shows it under a persistent reference banner ('reference');
+  //     conversation's result, no home bench presented as this one's, "targets met" reads —;
+  //   - the other cases are tagged "From another conversation" (or "Not linked to a conversation" when their runs
+  //     name none) and put away (see "What is listed" below); holding or pinning one (the host's select) shows it
+  //     under a persistent reference banner ('reference');
   //   - the first own attempt replaces the waiting card as it arrives (an `attempt` message), like any start.
   // A bundled example keeps its own EXAMPLE labelling. Ownership is the recorded session only: never inferred from
   // times, paths or names.
-  // A host that binds conversations to designs (capability "design-scope") also names the design and the scope mode:
-  // os-optics.select {design, scope: 'design' | 'conversation' | 'workspace'} (default 'design' when a design is named,
-  // else 'conversation'):
-  //   - 'design': own = the attempts whose recorded `design` is that design (any conversation of it); everything else is
-  //     "From another design", and records that name no design are the workspace's history ("Not linked to a design");
-  //   - 'conversation': own by the recorded session, as above;
-  //   - 'workspace': read-only browsing of every case, each tab tagged with its design's title (or "History
-  //     (read-only)"), nothing featured as one design's.
-  // Any change of the scope key (session, design, mode) resets everything the page showed for the previous one: AUTO,
-  // pins, the cases AUTO showed, the featured attempt's view, the recent benches, the cached benches, the version
-  // tree, the Earlier picker, the Inspect overlay and the design tree (live-tree.js: its own nodes, selection, detail and
-  // remembered node, per scope key); answers still on their way for the previous key are dropped (scopeGen).
+  // A host that binds conversations to requirements (capability "design-scope"; the protocol and the records call a
+  // requirement `design`) also names the requirement and the scope mode: os-optics.select {design, scope: 'design' |
+  // 'conversation' | 'workspace'} (default 'design' when a requirement is named, else 'conversation'):
+  //   - 'design': own = the attempts whose recorded `design` is that requirement (any conversation of it); everything
+  //     else is "From another requirement", and records that name none are the workspace's history ("Not linked to a
+  //     requirement");
+  //   - 'conversation' with a requirement named: the requirement's scope with "This conversation only" on (below);
+  //     without one: own by the recorded session, as above;
+  //   - 'workspace': the workspace's requirements as cards (see "requirements" below); a workspace that has none
+  //     lists every case, as before.
+  // The viewer sees two scopes on the scope control (#scopesel), "Current requirement" and "Whole workspace", and
+  // beside it the filter "This conversation only" (#convonly). The filter narrows what is listed (and what AUTO takes)
+  // to the cases this conversation ran; it changes nothing about whose a result is. It is announced for the design
+  // tree (live-tree.js): <html data-conversation-only="1" | ""> and the document event "oso:conversation-only"
+  // {detail: {on, conversation, lineage}} whenever it changes; the same event from the tree sets it here. Without a
+  // conversation there is nothing to narrow to (the control says so); a conversation without a requirement shows its
+  // own runs only, so the filter is on and fixed there.
+  // What is listed: in the requirement's and the conversation's scope the page lists the scope's own cases only
+  // (listed): the tabs, seats, lanes and flows of the other cases are put away (their tabs stay in the strip, hidden,
+  // `away`), except the case on the stage (a reference the host or the viewer holds).
+  // The viewer's own choices (chooseScope, setOnly, openRequirement): the scope, the filter and a requirement opened
+  // from the workspace's cards. They last until the host names another conversation, requirement, scope or filter
+  // than it did before: then the host's message decides again.
+  // Any change of the scope key (session, requirement, mode) resets everything the page showed for the previous one:
+  // AUTO, pins, the cases AUTO showed, the featured attempt's view, the recent benches, the cached benches, the
+  // version tree, the Earlier picker, the Inspect overlay and the design tree (live-tree.js: its own nodes, selection,
+  // detail and remembered node, per scope key); answers still on their way for the previous key are dropped (scopeGen).
   var scope = { session: null, lineage: [], design: null, mode: 'off' };
+  // what the host's messages ask for: the mode ('off': none yet), the requirement and "This conversation only"
+  var host = { mode: 'off', design: null, only: false };
+  // the viewer's own choices (null: the host's): the mode, the filter, and the requirement opened from the cards
+  // (HISTORY: the records that name no requirement)
+  var chosenMode = null, chosenOnly = null, browsed = null;
   var SCOPE_ID_MAX = 300, LINEAGE_MAX = 8, SCOPE_MODES = ['design', 'conversation', 'workspace'];
-  var DESIGN_ID = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+  var DESIGN_ID = /^[a-z0-9][a-z0-9._-]{0,62}$/, HISTORY = '~';
   var scopeGen = 0;   // increases with every change of the scope key
-  // own and foreign: in a conversation's or a design's scope (the workspace scope browses everything, as 'off' does)
+  // own and foreign: in a conversation's or a requirement's scope (the workspace scope browses everything, as 'off')
   function scoped() { return scope.mode === 'design' || scope.mode === 'conversation'; }
   function byDesign() { return scope.mode === 'design'; }
   function ownSession(s) { return typeof s === 'string' && s !== '' && (s === scope.session || scope.lineage.indexOf(s) >= 0); }
-  // an attempt or a version of this scope: its recorded design (design scope), else its recorded conversation
-  function ownRecord(x) { return !!x && (byDesign() ? x.design === scope.design : ownSession(x.session)); }
-  // a case of this conversation (any case when not scoped)
+  // a record of the requirement on show (the history: one that names none)
+  function ownDesign(d) { return scope.design === HISTORY ? typeof d !== 'string' : d === scope.design; }
+  // an attempt or a version of this scope: its recorded requirement (that scope), else its recorded conversation
+  function ownRecord(x) { return !!x && (byDesign() ? ownDesign(x.design) : ownSession(x.session)); }
+  // a case of this scope (any case when not scoped)
   function ownCase(C) {
     if (!scoped()) return true;
     if (!C) return false;
@@ -451,13 +558,36 @@
     return false;
   }
   function ownArchived(C) { return scoped() && C.archived && ownCase(C); }
-  // the attempts that speak for case C: in an own case this conversation's only; every attempt of another case
+  // "This conversation only": whether it can be set, and whether it is on
+  function onlyFixed() { return scope.mode === 'conversation'; }
+  function onlyAvailable() { return scope.session !== null && scope.mode !== 'off' && !onlyFixed(); }
+  function onlyOn() {
+    if (scope.session === null || scope.mode === 'off') return false;
+    return onlyFixed() || (chosenOnly !== null ? chosenOnly : host.only);
+  }
+  // a case this conversation ran (every case while the filter is off)
+  function inFilter(C) {
+    if (!onlyOn() || onlyFixed()) return true;
+    for (var i = 0; C && i < C.attList.length; i++) if (ownSession(C.attList[i].session)) return true;
+    return false;
+  }
+  // a case the scope lists by itself: its own, narrowed by the filter
+  function shownCase(C) { return !!C && !overviewOn() && ownCase(C) && inFilter(C); }
+  // a case the page lists (tab, seat, lane, flows): every case when not scoped; scoped, the scope's own and the one on
+  // the stage or held. The workspace's cards stand for every case: none is listed under them
+  function listed(C) {
+    if (overviewOn()) return false;
+    if (shownCase(C)) return true;
+    return !!C && (C.key === show.caseKey || (!selector.auto && C.key === selector.featured));
+  }
+  function awayCases() { return overviewOn() ? [] : visibleCases().filter(function (C) { return !listed(C); }); }
+  // the attempts that speak for case C: in an own case this scope's only; every attempt of another case
   function counts(C, a) { return !scoped() || !ownCase(C) || ownRecord(a); }
-  // an attempt of this design (everything when not scoped): its result may be revealed, flown and counted
+  // an attempt of this scope (everything when not scoped): its result may be revealed, flown and counted
   function aired(a) { var C = caseOf(a); return !scoped() || (ownCase(C) && ownRecord(a)); }
-  // why an attempt is not this design's: '' (it is), 'earlier' / 'later' (another conversation's, in a case this one
+  // why an attempt is not this scope's: '' (it is), 'earlier' / 'later' (another conversation's, in a case this one
   // continued: before or after this conversation's own attempts), 'other' (another conversation's case) or 'unlinked'
-  // (it names no conversation; in the design scope: no design)
+  // (it names no conversation; in the requirement's scope: no requirement)
   function originOf(a) {
     if (!scoped() || !a || ownRecord(a)) return '';
     var C = caseOf(a);
@@ -488,14 +618,46 @@
   }
   var ORIGIN_TEXT = { earlier: 'earlier conversation', later: 'later conversation', other: 'From another conversation',
                       unlinked: 'Not linked to a conversation' };
-  var DESIGN_ORIGIN_TEXT = { earlier: 'another design', later: 'another design', other: 'From another design',
-                             unlinked: 'Not linked to a design' };
+  var DESIGN_ORIGIN_TEXT = { earlier: 'another requirement', later: 'another requirement', other: 'From another requirement',
+                             unlinked: 'Not linked to a requirement' };
   function originText(o) { return o ? LT((byDesign() ? DESIGN_ORIGIN_TEXT : ORIGIN_TEXT)[o]) : ''; }
-  // the workspace scope's tag of a case: the title of the design that published it, else "History (read-only)"
+  // The conversation as a label (it decides nothing): whose a run is, in a requirement's scope where a conversation
+  // is known: 'own', 'other', 'none' (it recorded no conversation); '' elsewhere
+  function conversationOf(a) {
+    if (!byDesign() || scope.session === null || !a) return '';
+    if (typeof a.session !== 'string' || !a.session) return 'none';
+    return ownSession(a.session) ? 'own' : 'other';
+  }
+  function conversationText(a) {
+    var c = conversationOf(a);
+    return c === 'own' ? LT('this conversation') : c === 'other' ? LT('another conversation') + ' ' + a.session.slice(0, 12)
+      : c === 'none' ? LT('No recorded conversation') : '';
+  }
+  // of cases: 'own' when this conversation ran any of their attempts of the scope, else 'other', else 'none'
+  function conversationOfCases(cases) {
+    var seen = '';
+    for (var i = 0; i < cases.length; i++) {
+      var C = cases[i];
+      for (var j = 0; j < C.attList.length; j++) {
+        var c = ownRecord(C.attList[j]) ? conversationOf(C.attList[j]) : '';
+        if (c === 'own') return 'own';
+        if (c === 'other' || (c === 'none' && !seen)) seen = c;
+      }
+    }
+    return seen;
+  }
+  // a requirement's name: the tree's record of it, else the workspace's list, else "Untitled requirement"
+  function requirementName(id) {
+    if (id === HISTORY || !id) return LT('History');
+    var g = treeGroup(id), r = g && g.requirement;
+    return (r && nameOf(r.name)) || (g && nameOf(g.title)) || live.designs[id] || LT('Untitled requirement');
+  }
+  // the workspace scope's tag of a case (a workspace without requirements lists its cases): the name of the
+  // requirement that published it, else "History (read-only)"
   function designTag(C) {
     var d = C.design || C.designs[0] || null;
     if (!d) return LT('History (read-only)');
-    return live.designs[d] || LT('Untitled design');
+    return requirementName(d);
   }
   function scopeState() {
     if (scope.mode === 'workspace') return 'workspace';
@@ -505,14 +667,42 @@
     for (var k in live.cases) if (ownCase(live.cases[k])) return 'own';
     return 'waiting';
   }
+  // the scope has cases of its own, and "This conversation only" lists none of them
+  function narrowedAway() {
+    if (!scoped() || !onlyOn() || onlyFixed()) return false;
+    var any = false;
+    for (var k in live.cases) {
+      if (!ownCase(live.cases[k])) continue;
+      if (inFilter(live.cases[k])) return false;
+      any = true;
+    }
+    return any;
+  }
   function ownKeys() {
     if (!scoped()) return [];
     return Object.keys(live.cases).filter(function (k) { return ownCase(live.cases[k]); }).sort();
   }
   function scopeInfo() {
     return { session: scope.session, lineage: scope.lineage.slice(), own: ownKeys(), state: scopeState(),
-             design: scope.design, mode: scope.mode };
+             design: scope.design === HISTORY ? null : scope.design, mode: scope.mode };
   }
+  // what the page lists: the mode on show, the host's, the viewer's own choice (null: the host's), the modes the
+  // viewer may choose, the cases the scope puts away, whether "This conversation only" is on, the requirement opened
+  // from the cards (HISTORY for the records that name none) and whether the cards are on show
+  function listingInfo() {
+    return { mode: scope.mode, host: host.mode, chosen: chosenMode, choices: scopeChoices(),
+             away: scoped() || onlyOn() ? awayCases().map(function (C) { return C.key; }).sort() : [],
+             only: onlyOn(), browsing: browsing() ? scope.design : null, overview: overviewOn() };
+  }
+  // the scopes the viewer may choose, by their protocol names: the current requirement ('design'; for a conversation
+  // that has none yet 'conversation', its own runs) and the whole workspace. None before the host named a
+  // conversation or a requirement
+  function scopeChoices() {
+    if (host.mode === 'off') return [];
+    var own = host.design !== null ? 'design' : scope.session !== null ? 'conversation' : null;
+    return own ? [own, 'workspace'] : ['workspace'];
+  }
+  function browsing() { return browsed !== null && scope.mode === 'design' && scope.design === browsed; }
   function scopeKeyOf(s) { return JSON.stringify([s.mode, s.design, s.session]); }
   // everything the page showed for the previous scope key goes (the case strip itself stays: its tabs are relabelled)
   function resetScoped() {
@@ -534,13 +724,22 @@
     Object.keys(failed).forEach(function (k) { delete failed[k]; });
     if (window.OSOpticsInspect) window.OSOpticsInspect.close();
   }
+  // the design tree's scope: the page's (the records that name no requirement are the workspace's own tree, which the
+  // tree shows unscoped)
   function treeScope() {
-    return scope.mode === 'off' ? null : { mode: scope.mode, design: scope.design, session: scope.session,
-                                            lineage: scope.lineage.slice() };
+    if (scope.mode === 'off' || scope.design === HISTORY) return null;
+    return { mode: scope.mode, design: scope.design, session: scope.session, lineage: scope.lineage.slice() };
+  }
+  // what is on show: the host's scope, the viewer's choice of mode over it, and the requirement opened from the cards
+  function resolved(session, lineage) {
+    var mode = chosenMode || host.mode, design = host.design;
+    if (mode === 'workspace' && browsed !== null) { mode = 'design'; design = browsed; }
+    return { session: session, lineage: lineage, design: design, mode: mode };
   }
   // the host's conversation (embed-bridge.js): {session, lineage?, design?, scope?}; a new scope key starts on AUTO (a
   // hold or pin made for another one is not carried over). A message naming neither a session nor a design or scope
-  // changes nothing; a new session that names no design leaves the design scope (its binding is the conversation's)
+  // changes nothing; a new session that names no design leaves the requirement's scope (its binding is the
+  // conversation's)
   function scopeTo(info) {
     var str = function (x) { return typeof x === 'string' && x.length > 0 && x.length <= SCOPE_ID_MAX; };
     if (!info) return scopeInfo();
@@ -552,32 +751,314 @@
       lineage = (Array.isArray(info.lineage) ? info.lineage : []).filter(function (x) { return str(x) && x !== info.session; });
       lineage = lineage.filter(function (x, i) { return lineage.indexOf(x) === i; }).slice(0, LINEAGE_MAX);
     }
+    var same = !keyed && session === scope.session && host.mode !== 'off';   // the conversation it named before
     var design = keyed ? (typeof info.design === 'string' && DESIGN_ID.test(info.design) ? info.design : null)
-      : session === scope.session ? scope.design : null;
-    var mode = keyed && SCOPE_MODES.indexOf(info.scope) >= 0 ? info.scope
-      : !keyed && session === scope.session && scope.mode !== 'off' ? scope.mode : design ? 'design' : 'conversation';
+      : session === scope.session ? host.design : null;
+    var mode = keyed && SCOPE_MODES.indexOf(info.scope) >= 0 ? info.scope : same ? host.mode : design ? 'design' : 'conversation';
+    var only = same ? host.only : false;
+    // the conversation's scope of a conversation that has a requirement: the requirement, narrowed to the conversation
+    if (mode === 'conversation' && design) { mode = 'design'; only = true; }
     if (mode === 'design' && !design) mode = 'conversation';
     if (mode === 'conversation' && session === null) mode = 'off';
-    var next = { session: session, lineage: lineage, design: design, mode: mode };
+    // the viewer's own choices stay while the host asks for what it asked before
+    var hostSame = mode === host.mode && design === host.design && only === host.only && session === scope.session;
+    host = { mode: mode, design: design, only: only };
+    if (!hostSame) { chosenMode = null; chosenOnly = null; browsed = null; }
+    return applyScope(resolved(session, lineage));
+  }
+  // the viewer's own choice of scope (the scope control); null or the host's mode: back to the host's. 'conversation'
+  // where the conversation has a requirement is that requirement with "This conversation only" on
+  function chooseScope(mode) {
+    if (mode === 'conversation' && host.design !== null && scope.session !== null) {
+      chosenOnly = host.only ? null : true;
+      mode = 'design';
+    }
+    if (mode !== null && scopeChoices().indexOf(mode) < 0) return scopeInfo();
+    browsed = null;
+    chosenMode = mode === host.mode ? null : mode;
+    return applyScope(resolved(scope.session, scope.lineage));
+  }
+  // a requirement of the workspace's cards, opened (HISTORY: the records that name none): its own scope, with the way
+  // back to the cards (closeRequirement); null: back to the cards
+  function openRequirement(id) {
+    if (id !== null && id !== HISTORY && !(typeof id === 'string' && DESIGN_ID.test(id))) return scopeInfo();
+    if ((chosenMode || host.mode) !== 'workspace') {
+      if (id === null || scopeChoices().indexOf('workspace') < 0) return scopeInfo();
+      chosenMode = 'workspace';
+    }
+    // the conversation's own requirement is the "Current requirement" scope, not a visit
+    if (id !== null && id === host.design) return chooseScope('design');
+    browsed = id;
+    return applyScope(resolved(scope.session, scope.lineage));
+  }
+  function closeRequirement() { return browsed === null ? scopeInfo() : openRequirement(null); }
+  // "This conversation only", by the viewer (the control, or the design tree's own control through the document
+  // event); true when it is now as asked
+  function setOnly(on) {
+    on = !!on;
+    if (!onlyAvailable()) { announceOnly(true); return onlyOn() === on; }
+    if (on === onlyOn()) return true;
+    chosenOnly = on === host.only ? null : on;
+    applyFilter();
+    return true;
+  }
+  // the filter moved: what is listed follows; a case it no longer lists is not held on the stage
+  var onlyShown = false;   // the filter as the lists were last drawn with it
+  function applyFilter() {
+    onlyShown = onlyOn();
+    var C = show.caseKey ? live.cases[show.caseKey] : null;
+    if (C && scoped() && ownCase(C) && !inFilter(C)) { show.pinned = null; selector.resume(); }
+    announceOnly(false);
+    renderTabs();
+    renderOverview(true);
+    tick(true);
+    panels.refresh(now());
+    scopeKey = '';
+    renderScope();
+  }
+  // the filter, announced for the design tree: the attribute always, the event when it or the conversation changed
+  // (`again`: also when not, to put a control that asked for what cannot be back in step)
+  var onlyTold = '|', onlyTelling = false;
+  function announceOnly(again) {
+    var on = onlyOn(), key = (on ? '1' : '') + '|' + (scope.session || '');
+    document.documentElement.dataset.conversationOnly = on ? '1' : '';
+    if (key === onlyTold && !again) return;
+    onlyTold = key;
+    onlyTelling = true;
+    try {
+      document.dispatchEvent(new CustomEvent('oso:conversation-only', {
+        detail: { on: on, conversation: scope.session, lineage: scope.lineage.slice() } }));
+    } catch (e) { /* a listener's error */ }
+    onlyTelling = false;
+  }
+  document.documentElement.dataset.conversationOnly = '';
+  document.addEventListener('oso:conversation-only', function (e) {
+    if (onlyTelling || !e.detail || typeof e.detail.on !== 'boolean') return;
+    if (e.detail.on !== onlyOn()) setOnly(e.detail.on);
+  });
+  function applyScope(next) {
     var keyChanged = scopeKeyOf(next) !== scopeKeyOf(scope);
-    if (!keyChanged && lineage.join('\n') === scope.lineage.join('\n')) return scopeInfo();
-    scope.session = session;
-    scope.lineage = lineage;
-    scope.design = design;
-    scope.mode = mode;
+    if (!keyChanged && next.lineage.join('\n') === scope.lineage.join('\n')) {
+      if (onlyOn() !== onlyShown) applyFilter(); else renderScopeSel();
+      return scopeInfo();
+    }
+    scope.session = next.session;
+    scope.lineage = next.lineage;
+    scope.design = next.design;
+    scope.mode = next.mode;
     Object.keys(live.cases).forEach(function (k) { var C = live.cases[k]; if (C.order < 0 && ownArchived(C)) revealCase(C); });
     if (keyChanged) resetScoped();
+    if (window.OSOpticsTree) window.OSOpticsTree.widen = scopeChoices().indexOf('workspace') >= 0 && scope.mode !== 'workspace'
+      ? function () { chooseScope('workspace'); } : null;
     if (window.OSOpticsTree && window.OSOpticsTree.scope) window.OSOpticsTree.scope(treeScope());
-    // another conversation's results already in place: landed without a flight (nothing of theirs flies to this design)
+    onlyShown = onlyOn();
+    announceOnly(false);
+    // another conversation's results already in place: landed without a flight (nothing of theirs flies to this one)
     Object.keys(live.atts).forEach(function (k) {
       var a = live.atts[k];
       if (!aired(a) && isCurrent(a) && !a.landed) { a.landed = true; a.landedAt = a.resultAt === null ? now() : a.resultAt; }
     });
+    readTreeInfo(true);
     renderTabs();
     tick(true);
     panels.refresh(now());
+    scopeKey = '';
     renderScope();
     return scopeInfo();
+  }
+
+  // ------------------------------------------------------------------------------------------------ requirements
+  // What the design tree records of the requirements and their solutions: the tree's scope document
+  // (tree_source.py, /api/tree/scope) read without its nodes (&probe=1), each group with `requirement` {id, name,
+  // statement} (null: the workspace's own tree, the history) and `solutions` [{name, title, status, reason, from,
+  // head, nodes, milestone_count, milestones, last, metrics, conversations, running}]. The page takes from it a
+  // solution's title and status (its tab and seat) and the workspace's cards. A document without those members (an
+  // earlier Viewer) and a Viewer that serves no tree leave the page with what the channel and the workspace's list
+  // say: a solution under its name, a requirement under its title, the counts the page can make itself.
+  // Read when the scope changes, when a solution is first seen, when the tree's stream reports a change, and every
+  // TREE_POLL_S while the page is visible; never more often than every TREE_READ_S.
+  var TREE_READ_S = 2, TREE_POLL_S = 10;
+  var treeDocs = Object.create(null);   // 'workspace' | requirement id -> {by: store -> group, order: [store]}
+  var treeRead = { at: -1e9, inflight: false, off: false, again: false, timer: 0 };
+  function treeQuery() {
+    if (treeRead.off) return null;
+    if (scope.mode === 'design' && scope.design !== HISTORY) {
+      return { key: scope.design, q: 'scope=design&design=' + encodeURIComponent(scope.design) };
+    }
+    if (scope.mode === 'workspace') return { key: 'workspace', q: 'scope=workspace' };
+    // unscoped (a page of its own): only once a case names a solution of a requirement
+    if (scope.mode === 'off') {
+      for (var k in live.groups) if (live.groups[k].line && live.groups[k].line.design) return { key: 'workspace', q: 'scope=workspace' };
+    }
+    return null;
+  }
+  function readTreeInfo(atOnce) {
+    var Q = treeQuery();
+    if (!Q) return;
+    if (treeRead.inflight) { treeRead.again = true; return; }
+    var wait = TREE_READ_S - (performance.now() / 1000 - treeRead.at);
+    if (wait > 0 && !atOnce) {
+      if (!treeRead.timer) treeRead.timer = setTimeout(function () { treeRead.timer = 0; readTreeInfo(true); }, wait * 1000 + 20);
+      return;
+    }
+    treeRead.at = performance.now() / 1000;
+    treeRead.inflight = true;
+    fetchJSON('/api/tree/scope?' + Q.q + '&probe=1').then(function (doc) {
+      treeRead.inflight = false;
+      var by = Object.create(null), order = [];
+      (doc && Array.isArray(doc.groups) ? doc.groups : []).forEach(function (g) {
+        if (!g || typeof g.store !== 'string' || by[g.store]) return;
+        by[g.store] = g;
+        order.push(g.store);
+      });
+      var mark = JSON.stringify([doc && doc.fingerprint, order.map(function (k) { return [by[k].requirement, by[k].solutions]; })]);
+      var moved = !treeDocs[Q.key] || treeDocs[Q.key].mark !== mark;
+      treeDocs[Q.key] = { by: by, order: order, mark: mark };
+      if (moved) treeChanged();
+      if (treeRead.again) { treeRead.again = false; readTreeInfo(false); }
+    }, function (e) {
+      treeRead.inflight = false;
+      treeRead.again = false;
+      if (e && e.status === 404) treeRead.off = true;   // this Viewer serves no design tree
+    });
+  }
+  // the tree's group of a requirement (HISTORY: the workspace's own tree), from the newest document that has it
+  function treeGroup(id) {
+    var d = treeDocs[id], w = treeDocs.workspace;
+    return (d && d.by[id]) || (w && w.by[id]) || null;
+  }
+  function solutionInfo(design, name) {
+    var g = design ? treeGroup(design) : null, list = g && Array.isArray(g.solutions) ? g.solutions : null;
+    for (var i = 0; list && i < list.length; i++) if (list[i] && list[i].name === name) return list[i];
+    return null;
+  }
+  function treeChanged() {
+    Object.keys(live.groups).forEach(function (k) { nameGroup(live.groups[k]); });
+    scopeSelKey = '';
+    renderTabs();
+    renderOverview(true);
+  }
+  // the workspace has requirements (it stays so): its scope shows them as cards
+  var reqsSeen = false;
+  function hasRequirements() {
+    if (reqsSeen) return true;
+    var k, w = treeDocs.workspace;
+    for (k in live.designs) reqsSeen = true;
+    for (k in live.cases) if (live.cases[k].design || live.cases[k].designs.length) reqsSeen = true;
+    if (w) for (k in w.by) if (k !== HISTORY && w.by[k].historical !== true) reqsSeen = true;
+    return reqsSeen;
+  }
+  // The whole-workspace scope: one card per requirement in place of every tab of every requirement (and one, last,
+  // for the records that name none, "History"). A workspace without a requirement lists its cases, as before.
+  function overviewOn() { return scope.mode === 'workspace' && hasRequirements(); }
+  function timeOf(x) {
+    if (num(x) !== null) return x;
+    if (typeof x !== 'string') return null;
+    var ms = Date.parse(x);
+    return isFinite(ms) ? ms / 1000 : null;
+  }
+  function later(a, b) { return a === null ? b : b === null ? a : Math.max(a, b); }
+  function isMine(x) { return ownSession(typeof x === 'string' ? x : x && typeof x === 'object' ? x.root || x.id : null); }
+  // the cards' content, as plain data: [{id, history, current, name, statement, solutions: [{name, title, status,
+  // reason, nodes, milestones, running, lastT}], nodes, milestones, runs, running, lastT, mine}] (a count the page
+  // cannot know is null). From the tree's document where it has the members, else from the workspace's list of
+  // requirements, the tree's refs and the channel's runs
+  function requirementCards() {
+    var w = treeDocs.workspace, cards = [], by = Object.create(null);
+    var card = function (id) {
+      if (by[id]) return by[id];
+      var c = by[id] = { id: id, history: id === HISTORY, group: null, runs: 0, running: 0, lastT: null, mine: false,
+        lines: Object.create(null) };
+      cards.push(c);
+      return c;
+    };
+    if (w) w.order.forEach(function (store) {
+      var g = w.by[store], hist = g.historical === true || store === HISTORY;
+      if (hist || DESIGN_ID.test(store)) card(hist ? HISTORY : store).group = g;
+    });
+    Object.keys(live.designs).forEach(function (id) { if (DESIGN_ID.test(id)) card(id); });
+    Object.keys(live.cases).forEach(function (k) {
+      var C = live.cases[k], line = lineOf(C);
+      C.attList.forEach(function (a) {
+        var c = card(a.design || HISTORY);
+        var name = a.solution || a.variant || (line && line.design === a.design ? line.name : null);
+        var L = name ? c.lines[name] || (c.lines[name] = { running: 0, lastT: null }) : null;
+        var t = later(later(num(a.finishedT), num(a.startedT)), num(a.beatT));
+        c.runs++;
+        c.lastT = later(c.lastT, t);
+        if (L) L.lastT = later(L.lastT, t);
+        if (isRunning(a)) { c.running++; if (L) L.running++; }
+        if (ownSession(a.session)) c.mine = true;
+      });
+    });
+    var rank = { chosen: 0, active: 1, abandoned: 3 };
+    var out = [];
+    cards.forEach(function (c) {
+      var g = c.group, r = g && g.requirement && typeof g.requirement === 'object' ? g.requirement : null;
+      var list = g && Array.isArray(g.solutions) ? g.solutions : null, sols = [], seen = Object.create(null);
+      var lineOfName = function (name) { return c.lines[name] || { running: 0, lastT: null }; };
+      if (list) {
+        list.forEach(function (s) {
+          if (!s || !nameOf(s.name) || seen[s.name]) return;
+          seen[s.name] = true;
+          var L = lineOfName(s.name);
+          sols.push({ name: s.name, title: nameOf(s.title) || s.name, status: rank[s.status] !== undefined ? s.status : null,
+            reason: nameOf(s.reason), nodes: num(s.nodes), milestones: num(s.milestone_count),
+            running: Math.max(L.running, Array.isArray(s.running) ? s.running.length : 0),
+            lastT: later(L.lastT, timeOf(s.last && s.last.t)) });
+          if (Array.isArray(s.conversations) && s.conversations.some(isMine)) c.mine = true;
+        });
+      } else if (g && g.refs && typeof g.refs === 'object') {
+        // an earlier Viewer's document: the tree's branches are its solutions, their status and counts unknown
+        Object.keys(g.refs).forEach(function (ref) {
+          var name = ref.indexOf('refs/heads/') === 0 ? ref.slice(11) : ref.indexOf('/') < 0 ? ref : null;
+          if (!name || seen[name]) return;
+          seen[name] = true;
+          var L = lineOfName(name);
+          sols.push({ name: name, title: name, status: null, reason: null, nodes: null, milestones: null,
+            running: L.running, lastT: L.lastT });
+        });
+      }
+      Object.keys(c.lines).forEach(function (name) {
+        if (seen[name]) return;
+        sols.push({ name: name, title: name, status: null, reason: null, nodes: null, milestones: null,
+          running: c.lines[name].running, lastT: c.lines[name].lastT });
+      });
+      var order = function (s) { return rank[s.status] === undefined ? 2 : rank[s.status]; };
+      sols.sort(function (x, y) {
+        return order(x) - order(y) || y.running - x.running || (y.lastT || 0) - (x.lastT || 0) || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0);
+      });
+      var nodes = sols.length ? 0 : null, miles = sols.length ? 0 : null, lastT = c.lastT, running = 0;
+      sols.forEach(function (s) {
+        nodes = nodes === null || s.nodes === null ? null : nodes + s.nodes;
+        miles = miles === null || s.milestones === null ? null : miles + s.milestones;
+        lastT = later(lastT, s.lastT);
+        running += s.running;
+      });
+      // the history only when it holds something: runs that name no requirement, or nodes of the workspace's own tree
+      if (c.history && !c.runs && !sols.length && !(g && g.exists !== false && (num(g.tree_seq) || 0) > 0)) return;
+      out.push({
+        id: c.id, history: c.history, current: !c.history && c.id === host.design,
+        name: c.history ? LT('History') : (r && nameOf(r.name)) || (g && nameOf(g.title)) || live.designs[c.id] || LT('Untitled requirement'),
+        statement: c.history ? LT('Runs and nodes recorded in this workspace without a requirement.')
+          : (r && nameOf(r.statement)) || live.specs[c.id] || '',
+        solutions: sols, nodes: nodes, milestones: miles, runs: c.runs, running: Math.max(c.running, running), lastT: lastT,
+        mine: c.mine
+      });
+    });
+    out.sort(function (x, y) { return (x.history ? 1 : 0) - (y.history ? 1 : 0); });
+    return onlyOn() ? out.filter(function (c) { return c.mine; }) : out;
+  }
+  // how long ago a server time was, in the page's words ('' when unknown)
+  function ago(t) {
+    var sn = serverNow();
+    if (num(t) === null || sn === null) return '';
+    var d = Math.max(0, sn - t);
+    if (d < 90) return LT('just now');
+    if (d < 5400) return LT('{n} min ago', { n: Math.round(d / 60) });
+    if (d < 129600) return LT('{n} h ago', { n: Math.round(d / 3600) });
+    if (d < 2592000) return LT('{n} d ago', { n: Math.round(d / 86400) });
+    return new Date(t * 1000).toISOString().slice(0, 10);
   }
 
   // ------------------------------------------------------------------------------------------------ case helpers
@@ -918,9 +1399,9 @@
   function selectorCases() {
     var p = show.pinned ? live.atts[show.pinned] : null, PC = p ? live.cases[p.caseKey] : null;
     var extra = PC && PC.order < 0 ? [{ id: PC.key, running: false, fresh: false, finished: true, atts: {}, resultAt: null }] : [];
-    var held = scoped() && !selector.auto ? selector.featured : null;
+    var held = (scoped() || onlyOn()) && !selector.auto ? selector.featured : null;
     return visibleCases().filter(function (C) {
-      return ownCase(C) || C.key === held || (!!PC && PC.key === C.key);
+      return shownCase(C) || C.key === held || (!!PC && PC.key === C.key);
     }).map(function (C) {
       var atts = Object.create(null), running = false, fresh = false;
       C.attList.forEach(function (a) {
@@ -1233,37 +1714,46 @@
     var st = scopeState(), exOn = example.state !== 'off';
     var C = st === 'reference' ? live.cases[show.caseKey] : null;
     var origin = C ? caseOrigin(C) : '';
-    var key = st + '|' + exOn + '|' + origin + '|' + scope.mode + '|' + LT.lang();
+    // its own cases are all narrowed away ("This conversation only"): the card says so instead of an empty stage
+    var narrowed = st === 'own' && !show.caseKey && narrowedAway();
+    var key = st + '|' + exOn + '|' + origin + '|' + scope.mode + '|' + narrowed + '|' + LT.lang();
     if (key === scopeKey) return;
     scopeKey = key;
     var app = $('live-app');
     if (app.getAttribute('data-scope') !== st) app.setAttribute('data-scope', st);
     if ((st === 'off' || st === 'workspace') && !scopeUI) return;
-    var U = scopeElements();
-    U.card.hidden = st !== 'waiting' || exOn;
+    var U = scopeElements(), req = byDesign();
+    U.card.hidden = !(st === 'waiting' || narrowed) || exOn;
     U.bar.hidden = st !== 'reference' || exOn;
-    U.ct.textContent = LT("Waiting for this design's first visualization");
-    U.cs.textContent = LT(byDesign()
-      ? 'It appears here as soon as this design publishes a run. Results of other designs in this workspace stay under their tabs, marked as such.'
-      : 'It appears here as soon as this conversation publishes a run. Results of other conversations in this workspace stay under their tabs, marked as such.');
-    U.bar.setAttribute('aria-label', LT('Reference result, not this design'));
+    U.card.setAttribute('data-why', narrowed ? 'narrowed' : 'waiting');
+    U.ct.textContent = narrowed ? LT('This conversation has not run anything for this requirement yet')
+      : LT(req ? "Waiting for this requirement's first visualization" : "Waiting for this conversation's first visualization");
+    U.cs.textContent = narrowed ? LT('Other conversations have. Turn off "This conversation only" to see their results.')
+      : LT(req
+        ? 'It appears here as soon as a run is published for this requirement. Results of other requirements in this workspace are put away: choose "Whole workspace" to see them.'
+        : 'It appears here as soon as this conversation publishes a run. Results of other conversations in this workspace are put away: choose "Whole workspace" to see them.');
+    var what = LT(req ? 'Reference result, not this requirement' : "Reference result, not this conversation's");
+    U.bar.setAttribute('aria-label', what);
     U.bar.setAttribute('data-origin', origin);
     U.badge.textContent = LT('REFERENCE');
-    U.bt.textContent = LT('Reference result, not this design');
-    U.bs.textContent = LT(byDesign()
-      ? (origin === 'unlinked' ? 'Published outside any design (workspace history). It is not evidence for this design.'
-        : 'Published by another design in this workspace. It is not evidence for this design.')
-      : origin === 'unlinked' ? 'Published outside any conversation. It is not evidence for this design.'
-        : 'Published by another conversation in this workspace. It is not evidence for this design.');
-    U.back.textContent = '← ' + LT('Back to this design');
+    U.bt.textContent = what;
+    U.bs.textContent = LT(req
+      ? (origin === 'unlinked' ? 'Recorded without a requirement (the history of this workspace). It is not evidence for this requirement.'
+        : 'Published for another requirement in this workspace. It is not evidence for this requirement.')
+      : origin === 'unlinked' ? "Published outside any conversation. It is not evidence for this conversation's work."
+        : "Published by another conversation in this workspace. It is not evidence for this conversation's work.");
+    U.back.textContent = '← ' + LT(req ? 'Back to this requirement' : 'Back to this conversation');
   }
 
   // ================================================================================================ selection
   // a tab holds its case (AUTO off; the stage follows the case's display attempt); a version-tree pick pins one attempt
   // (AUTO off; nothing moves it); AUTO hands the choice back to the director. None of them touches a case's current
   // version. Each is a choice of the project's own: it ends an example on show
+  // (while the workspace's cards are on show, the case's requirement is opened first)
+  function requirementOf(C) { return C.design || C.designs[0] || HISTORY; }
   function holdCase(ck) {
     if (!live.cases[ck]) return;
+    if (overviewOn()) openRequirement(requirementOf(live.cases[ck]));
     hideExample();
     show.pinned = null;
     selector.hold(ck, now());
@@ -1274,6 +1764,7 @@
   function pinAttempt(key) {
     var a = live.atts[key];
     if (!a) return;
+    if (overviewOn()) openRequirement(a.design || requirementOf(live.cases[a.caseKey]));
     hideExample();
     show.pinned = key;
     selector.hold(a.caseKey, now());
@@ -1290,22 +1781,23 @@
   }
 
   // ================================================================================================ tabs
-  // a tab per design case, in the order first seen: status glyph, title, agent chip, its activity or latest result;
-  // beside it the version-tree disclosure
+  // a tab per group (a solution with its files, else one design case), in the order first seen: status glyph, the
+  // solution's title or name (else the case's title), agent chip, the activity or latest result of the case it stands
+  // for; beside it the disclosure of its files and their version trees
   var tabsNav = $('tabs'), tabsEl = $('tabs-track'), autoEl = $('auto');
-  var tabEls = Object.create(null);         // case key -> {wrap, tab, toggle, ...}
+  var tabEls = Object.create(null);         // group key -> {wrap, tab, toggle, ...}
   function phaseText(a) {
     var r = a.last, pct = '';
     if (r && num(r.total) && r.total > 0 && num(r.done) !== null) pct = ' ' + Math.round(clamp(r.done / r.total, 0, 1) * 100) + '%';
     if (a.liveness === 'late' && !pct) return LT('quiet');
     return (a.phase ? LT.word(words(a.phase)) : LT('starting')) + pct;
   }
-  // a case's line: what runs ("v3 · trace 41%", "2 branches running"), else its latest attempt's outcome ("v3 4/5",
+  // a case's line: what runs ("v3 · trace 41%", "2 runs in progress"), else its latest attempt's outcome ("v3 4/5",
   // "v3 failed", "v3 replaced"); idle before its first attempt
   function caseLine(C) {
     var mine = C.attList.filter(function (x) { return counts(C, x); });
     var run = mine.filter(isRunning);
-    if (run.length > 1) return { status: 'running', txt: LT('{n} branches running', { n: run.length }), st: '' };
+    if (run.length > 1) return { status: 'running', txt: LT('{n} runs in progress', { n: run.length }), st: '' };
     if (run.length === 1) {
       var r = run[0];
       return { status: 'running', txt: (r.versionId || 'a' + r.n) + ' · ' + phaseText(r), st: r.paths > 0 ? compact(r.paths) : '' };
@@ -1330,30 +1822,84 @@
     for (var i = C.attList.length - 1; i >= 0; i--) if (C.attList[i].agent !== null) return String(C.attList[i].agent);
     return C.agents[0] || null;
   }
-  function focusTab(i) {
-    var k = live.caseOrder[(i + live.caseOrder.length) % live.caseOrder.length];
-    if (tabEls[k]) tabEls[k].tab.focus();
+  // ---- groups on the page
+  function visibleGroups() { return live.groupOrder.map(function (k) { return live.groups[k]; }); }
+  function groupOfKey(ck) { var C = ck ? live.cases[ck] : null; return C ? C.group || null : null; }
+  function tabOf(ck) { var G = groupOfKey(ck); return G ? tabEls[G.key] || null : null; }
+  function groupListed(G) { return G.cases.some(listed); }
+  // the cases of a group the page lists (a group put away: all of them, drawn as they would be)
+  function groupCases(G) {
+    if (G.cases.length === 1) return G.cases;
+    var list = G.cases.filter(listed);
+    return list.length ? list : G.cases;
   }
-  function makeTab(ck) {
+  function runningIn(C) {
+    var n = 0;
+    C.attList.forEach(function (a) { if (counts(C, a) && isRunning(a)) n++; });
+    return n;
+  }
+  // the case a group's tab stands for: the one on the stage, else one that runs, else the one last active
+  function leadCase(G) {
+    var list = groupCases(G);
+    if (list.length === 1) return list[0];
+    var best = null, br = -1, bt = -1;
+    for (var i = 0; i < list.length; i++) {
+      var C = list[i];
+      if (C.key === show.caseKey) return C;
+      var r = runningIn(C) ? 1 : 0, t = lastActivity(C) || 0;
+      if (r > br || (r === br && t >= bt)) { best = C; br = r; bt = t; }
+    }
+    return best;
+  }
+  // a group's line: its lead case's, named by its file where the tab carries the solution's name; several runs across
+  // its files are counted together
+  function groupLine(G, C) {
+    var line = caseLine(C);
+    if (!G.line) return line;
+    var list = groupCases(G);
+    if (list.length > 1) {
+      var run = 0;
+      list.forEach(function (c) { run += runningIn(c); });
+      if (run > 1) return { status: 'running', txt: LT('{n} runs in progress', { n: run }), st: '' };
+    }
+    if (C.title && C.title !== G.seat.name) line.txt = C.title + (line.txt ? ' · ' + line.txt : '');
+    return line;
+  }
+  // the words of a solution's status the page shows
+  var SOLUTION_STATUS = { active: 'In progress', abandoned: 'Abandoned', chosen: 'Chosen' };
+  // the next tab on show from place `i` on, going `step` (the tabs a scope puts away are passed over)
+  function focusTab(i, step) {
+    var n = live.groupOrder.length;
+    for (var tries = 0; tries < n; tries++, i += step) {
+      var E = tabEls[live.groupOrder[((i % n) + n) % n]];
+      if (E && !E._away) { E.tab.focus(); return; }
+    }
+  }
+  function holdGroup(gk) {
+    var G = live.groups[gk], C = G ? leadCase(G) : null;
+    if (C) holdCase(C.key);
+  }
+  function makeTab(gk) {
     var E = { wrap: el('span', 'tabw'), tab: el('div', 'tab'), glyph: el('span', 'glyph'), who: el('span', 'who'),
       act: el('span', 'act'), label: el('span', 'label'), st: el('span', 'st'), toggle: el('button', 'vt-toggle'),
-      org: el('span', 'org') };
-    // a case selector, not a tab: there are no tab panels, and its version-tree toggle sits beside it in the group
+      org: el('span', 'org'), files: el('span', 'files'), conv: el('span', 'conv') };
+    // a selector, not a tab: there are no tab panels, and its version-tree toggle sits beside it in the group
     E.tab.setAttribute('role', 'button');
     E.tab.tabIndex = 0;
     E.tab.appendChild(E.glyph);
     var txt = el('span', 'txt'), sub = el('span', 'sub');
-    sub.appendChild(E.org); sub.appendChild(E.who); sub.appendChild(E.act);
+    sub.appendChild(E.org); sub.appendChild(E.conv); sub.appendChild(E.who); sub.appendChild(E.files); sub.appendChild(E.act);
     txt.appendChild(sub); txt.appendChild(E.label);
     E.tab.appendChild(txt);
     E.tab.appendChild(E.st);
     E.tab.appendChild(el('span', 'rx'));
-    E.tab.addEventListener('click', function () { holdCase(ck); });
+    E.tab.addEventListener('click', function () { holdGroup(gk); });
     E.tab.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); holdCase(ck); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); holdGroup(gk); }
       else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
         e.preventDefault();
-        focusTab(live.cases[ck].order + (e.key === 'ArrowRight' ? 1 : -1));
+        var step = e.key === 'ArrowRight' ? 1 : -1;
+        focusTab(live.groupOrder.indexOf(gk) + step, step);
       }
     });
     E.toggle.type = 'button';
@@ -1361,59 +1907,175 @@
     E.toggle.setAttribute('aria-controls', 'vtree');
     E.toggle.setAttribute('aria-haspopup', 'dialog');
     E.toggle.appendChild(el('i'));
-    E.toggle.addEventListener('click', function () { vtree.toggle(ck); });
+    E.toggle.addEventListener('click', function () {
+      var G = live.groups[gk];
+      if (!G) return;
+      if (vtree.isOpen() && groupOfKey(vtree.caseKey) === G) vtree.close(true);
+      else vtree.open(leadCase(G).key);
+    });
     E.wrap.appendChild(E.tab);
     E.wrap.appendChild(E.toggle);
     return E;
   }
+  var stripKey = '';
   function renderTabs() {
-    live.caseOrder.forEach(function (ck, i) {
-      var C = live.cases[ck];
-      var E = tabEls[ck] || (tabEls[ck] = makeTab(ck));
+    // a group that is gone (its only case moved to the group of the line it names) leaves the strip
+    Object.keys(tabEls).forEach(function (k) { if (!live.groups[k]) { tabEls[k].wrap.remove(); delete tabEls[k]; } });
+    var fa = featured(), onG = groupOfKey(show.caseKey), pinG = show.pinned && live.atts[show.pinned]
+      ? groupOfKey(live.atts[show.pinned].caseKey) : null;
+    var solutions = false;
+    live.groupOrder.forEach(function (gk, i) {
+      var G = live.groups[gk], C = leadCase(G);
+      var E = tabEls[gk] || (tabEls[gk] = makeTab(gk));
       if (tabsEl.children[i] !== E.wrap) tabsEl.insertBefore(E.wrap, tabsEl.children[i] || null);
-      var fa = featured();
-      var lead = fa && fa.caseKey === ck ? fa : autoPick(C);
+      var lead = fa && fa.caseKey === C.key ? fa : autoPick(C);
       var wave = lead ? lead.wave : NEUTRAL_ACCENT;
-      if (E._accent !== C.color) { E._accent = C.color; E.wrap.style.setProperty('--accent', C.color); }
+      if (E._accent !== G.color) { E._accent = G.color; E.wrap.style.setProperty('--accent', G.color); }
       if (E._wave !== wave) { E._wave = wave; E.tab.style.setProperty('--wave', wave); }
-      var line = caseLine(C);
-      var on = ck === show.caseKey;
+      var line = groupLine(G, C);
+      var on = onG === G;
       var origin = caseOrigin(C);
       var cls = 'tab ' + line.status + (line.unmet ? ' unmet' : '') + (line.pending ? ' pending' : '') + (line.stale ? ' stale' : '') +
         (origin ? ' foreign' : '');
       if (on) cls += ' on';
       if (on && !selector.auto) cls += ' held';
-      if (on && show.pinned && live.atts[show.pinned] && live.atts[show.pinned].caseKey === ck) cls += ' hist';
+      if (on && pinG === G) cls += ' hist';
       if (E.tab.className !== cls) E.tab.className = cls;
+      // a group the scope does not list: its tab is put away (the scope control says how many cases are)
+      var away = !groupListed(G);
+      if (E._away !== away) { E._away = away; E.wrap.classList.toggle('away', away); E.wrap.hidden = away; }
+      if (!away && G.line) solutions = true;
       if (on) E.tab.setAttribute('aria-current', 'true'); else E.tab.removeAttribute('aria-current');
-      var agent = newestAgent(C);
-      var agents = C.agents.length ? C.agents.join(', ') : (agent || LT('local'));
-      var orgText = scope.mode === 'workspace' ? designTag(C) : originText(origin);
-      var title = C.title + (orgText ? ' · ' + orgText : '') + ' · ' + LT(C.agents.length > 1 ? 'agents: {who}' : 'agent: {who}', { who: agents }) +
+      var files = groupCases(G), name = G.seat.name, agent = newestAgent(C), all = [];
+      files.forEach(function (c) { c.agents.forEach(function (x) { if (all.indexOf(x) < 0) all.push(x); }); });
+      var agents = all.length ? all.join(', ') : (agent || LT('local'));
+      // a solution the requirement's tree marks as chosen or abandoned says so (its tab is dimmed when abandoned)
+      var info = G.line ? solutionInfo(G.line.design, G.line.name) : null;
+      var status = info && (info.status === 'chosen' || info.status === 'abandoned') ? info.status : '';
+      if (E._status !== status) {
+        E._status = status;
+        E.wrap.classList.toggle('chosen', status === 'chosen');
+        E.wrap.classList.toggle('abandoned', status === 'abandoned');
+      }
+      if (E._sol !== !!G.line) { E._sol = !!G.line; E.wrap.classList.toggle('sol', E._sol); }
+      var orgText = scope.mode === 'workspace' ? designTag(C) : originText(origin) || (status ? LT(SOLUTION_STATUS[status]) : '');
+      var others = G.line ? files.map(function (c) { return c.title; }).filter(function (t) { return t && t !== name; }) : [];
+      // whose runs they are: said on the tab when they are all another conversation's, in its title either way
+      var conv = origin ? '' : conversationOfCases(files);
+      var convText = conv === 'own' ? LT('this conversation') : conv === 'other' ? LT('another conversation')
+        : conv === 'none' ? LT('No recorded conversation') : '';
+      if (conv) E.tab.setAttribute('data-conversation', conv); else E.tab.removeAttribute('data-conversation');
+      var convShown = conv === 'other' ? convText : '';
+      if (E.conv.textContent !== convShown) E.conv.textContent = convShown;
+      var title = name + (others.length ? ' · ' + others.join(', ') : '') + (orgText ? ' · ' + orgText : '') +
+        (convText ? ' · ' + convText : '') + ' · ' +
+        LT(all.length > 1 ? 'agents: {who}' : 'agent: {who}', { who: agents }) +
+        (info && info.status === 'abandoned' && nameOf(info.reason) ? ' · ' + info.reason : '') +
         (line.why ? ' · ' + line.txt + ': ' + line.why : '');
       if (E.org.textContent !== orgText) E.org.textContent = orgText;
       if (origin) E.tab.setAttribute('data-origin', origin); else E.tab.removeAttribute('data-origin');
       var group = scope.mode === 'workspace' ? (C.design || C.designs[0] || '~') : null;
       if (group) E.tab.setAttribute('data-design', group); else E.tab.removeAttribute('data-design');
+      if (G.line) E.tab.setAttribute('data-solution', G.line.name); else E.tab.removeAttribute('data-solution');
       if (E.tab.title !== title) E.tab.title = title;
-      if (E.label.textContent !== C.title) E.label.textContent = C.title;
+      if (E.label.textContent !== name) E.label.textContent = name;
       var who = agent || '';
       if (E.who.textContent !== who) { E.who.textContent = who; E.who.title = agents; }
+      var nf = files.length > 1 ? LT('{n} files', { n: files.length }) : '';
+      if (E.files.textContent !== nf) E.files.textContent = nf;
       if (E.act.textContent !== line.txt) E.act.textContent = line.txt;
       if (E.st.textContent !== line.st) E.st.textContent = line.st;
-      var lab = LT('Version history of {title}', { title: C.title });
+      var lab = files.length > 1 ? LT('Files and version history of {title}', { title: name })
+        : LT('Version history of {title}', { title: C.title });
       if (E.toggle.getAttribute('aria-label') !== lab) E.toggle.setAttribute('aria-label', lab);
-      var open = vtree.caseKey === ck && vtree.isOpen();
+      var open = vtree.isOpen() && groupOfKey(vtree.caseKey) === G;
       E.toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
       E.toggle.classList.toggle('open', open);
     });
+    // what the strip and the seats hold: solutions once one is listed, else design cases
+    var sk = (solutions ? 's' : 'c') + LT.lang();
+    if (sk !== stripKey) {
+      stripKey = sk;
+      stripWord = solutions ? 'Solutions' : 'Design cases';
+      tabsNav.setAttribute('aria-label', LT(stripWord));
+      labelWorkspace();
+    }
     autoEl.classList.toggle('on', selector.auto);
     var onAir = show.caseKey ? live.cases[show.caseKey] : null;
     earlier.button.classList.toggle('on', !!onAir && onAir.order < 0);
     earlier.render();
     vtree.render();
+    renderScopeSel();
+    renderOverview(false);
     show.tabsDirty = true;
   }
+  var stripWord = 'Design cases';
+  // the scope control: what the page lists, "Current requirement" or "Whole workspace"; beside it the filter "This
+  // conversation only"; before the tabs, the way back from a requirement opened from the workspace's cards. Shown
+  // once a host named a conversation or a requirement (standalone there is nothing to choose between); the control's
+  // title counts the cases the scope and the filter put away
+  var scopeSel = $('scopesel'), onlyBtn = $('convonly'), crumbEl = $('reqcrumb'), crumbBack = $('reqback'),
+    crumbName = $('reqname'), scopeSelKey = '';
+  var SCOPE_NAME = { design: 'Current requirement', conversation: 'Current requirement', workspace: 'Whole workspace' };
+  var SCOPE_HINT = {
+    design: 'Only the runs of the requirement this conversation works on',
+    conversation: 'This conversation has no requirement yet: only its own runs',
+    workspace: 'Every requirement of this workspace'
+  };
+  function renderScopeSel() {
+    if (!scopeSel) return;
+    var choices = scopeChoices(), other = 0, narrowed = 0, visit = browsing();
+    if (scoped() || onlyOn()) awayCases().forEach(function (C) { if (ownCase(C)) narrowed++; else other++; });
+    var shown = visit ? 'workspace' : scope.mode;
+    var key = [choices.join(','), shown, other, narrowed, onlyOn(), onlyAvailable(), onlyFixed(), scope.session !== null,
+      host.mode, visit ? requirementName(scope.design) : '', LT.lang()].join('|');
+    if (key === scopeSelKey) return;
+    scopeSelKey = key;
+    stripSoon();   // the strip of controls may take another row
+    scopeSel.hidden = choices.length < 2;
+    // (live.css: a phone-wide window gives the strip of controls a second row while the scope's controls are in it)
+    $('live-app').classList.toggle('scope-ctl', host.mode !== 'off' && (choices.length >= 2 || scope.session !== null));
+    scopeSel.innerHTML = '';
+    choices.forEach(function (m) {
+      var o = el('option', null, LT(SCOPE_NAME[m]));
+      o.value = m;
+      o.title = LT(SCOPE_HINT[m]);
+      scopeSel.appendChild(o);
+    });
+    scopeSel.value = shown;
+    scopeSel.setAttribute('aria-label', LT('What the page shows'));
+    scopeSel.setAttribute('data-away', String(other + narrowed));
+    scopeSel.title = LT('What the page shows') + ': ' + LT(SCOPE_HINT[shown] || '') +
+      (other ? ' · ' + LT(other === 1 ? '{n} case of other requirements is put away' : '{n} cases of other requirements are put away', { n: other }) : '') +
+      (narrowed ? ' · ' + LT(narrowed === 1 ? '{n} case of other conversations is put away' : '{n} cases of other conversations are put away', { n: narrowed }) : '');
+    if (onlyBtn) {
+      var on = onlyOn(), can = onlyAvailable();
+      onlyBtn.hidden = host.mode === 'off' || (choices.length < 2 && scope.session === null);
+      onlyBtn.textContent = LT('This conversation only');
+      onlyBtn.classList.toggle('on', on);
+      onlyBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      // not `disabled`: its reason stays within reach of the pointer and the keyboard
+      if (can) onlyBtn.removeAttribute('aria-disabled'); else onlyBtn.setAttribute('aria-disabled', 'true');
+      var why = scope.session === null ? 'No conversation is open here, so there is nothing to narrow the list to'
+        : onlyFixed() ? 'This conversation has no requirement yet, so the page already lists its own runs only'
+          : on ? 'Listing only what this conversation ran. Press to list everything again'
+            : 'List only what this conversation ran';
+      onlyBtn.title = LT(why);
+      onlyBtn.setAttribute('aria-label', LT('This conversation only') + ': ' + LT(why));
+    }
+    if (crumbEl) {
+      crumbEl.hidden = !visit;
+      if (visit) {
+        crumbBack.textContent = '← ' + LT('All requirements');
+        crumbBack.title = LT('Back to the requirements of this workspace');
+        crumbName.textContent = requirementName(scope.design);
+        crumbName.title = crumbName.textContent;
+      }
+    }
+  }
+  if (scopeSel) scopeSel.addEventListener('change', function () { chooseScope(scopeSel.value); scopeSel.blur(); });
+  if (onlyBtn) onlyBtn.addEventListener('click', function () { if (onlyAvailable()) setOnly(!onlyOn()); });
+  if (crumbBack) crumbBack.addEventListener('click', function () { closeRequirement(); });
   autoEl.addEventListener('click', resumeAuto);
 
   // the version tree of one case: a popover under its tab (LivePanels.VersionTree draws it and handles its keys)
@@ -1421,9 +2083,12 @@
     live: live, isCurrent: isCurrent, isRunning: isRunning, editSummary: function (ch) { return editText(ch, null); },
     onAir: function () { return show.attemptKey; }, pinned: function () { return show.pinned; },
     // an archived case has no tab: its tree hangs under the Earlier button, which takes focus back
-    anchor: function (ck) { return tabEls[ck] ? tabEls[ck].tab : earlier.button; },
-    toggle: function (ck) { return tabEls[ck] ? tabEls[ck].toggle : earlier.button; },
+    anchor: function (ck) { var E = tabOf(ck); return E ? E.tab : earlier.button; },
+    toggle: function (ck) { var E = tabOf(ck); return E ? E.toggle : earlier.button; },
     pick: pinAttempt, changed: function () { renderTabs(); }, versionOrigin: versionOrigin,
+    // the files of the case's solution (its group), where it has more than one: the tree's file row
+    files: function (ck) { var G = groupOfKey(ck); return G && G.line ? groupCases(G) : []; },
+    pickFile: holdCase, caseLine: caseLine, attemptNote: conversationText,
     treeOn: function () { return !!(window.OSOpticsTree && window.OSOpticsTree.enabled()); }
   });
   // the version tree's node links (◆) follow the design tree's availability
@@ -1448,7 +2113,7 @@
   var earlier = new LP.Earlier({
     cases: earlierCases, open: function (ck) { vtree.open(ck); },
     onOpen: function () { if (vtree.isOpen()) vtree.close(false); },
-    refocus: function (ck) { var t = ck && tabEls[ck] ? tabEls[ck].tab : $('auto'); if (t) t.focus(); }
+    refocus: function (ck) { var E = tabOf(ck), t = E ? E.tab : $('auto'); if (t) t.focus(); }
   });
 
   // camera direction: directed (the director's shots) or fixed wide (HOME, still); independent of AUTO / pinned.
@@ -1504,7 +2169,7 @@
       // the workspace: rows of tabs; when there are more rows than the bar shows, the featured tab's row is in view
       tabsNav.classList.remove('fl', 'fr');
       if (tabsNav.scrollHeight <= tabsNav.clientHeight + 1 || t - (show.tabsScrolledAt || -99) < 6 || vtree.isOpen()) return;
-      var W = tabEls[show.caseKey];
+      var W = tabOf(show.caseKey);
       if (!W) return;
       var tp = W.wrap.offsetTop, bt = tp + W.wrap.offsetHeight, wantY = tabsNav.scrollTop;
       if (tp < wantY) wantY = tp;
@@ -1516,7 +2181,7 @@
     tabsNav.classList.toggle('fl', over && tabsNav.scrollLeft > 2);
     tabsNav.classList.toggle('fr', over && tabsNav.scrollLeft < tabsNav.scrollWidth - tabsNav.clientWidth - 2);
     if (!over || t - (show.tabsScrolledAt || -99) < 6 || vtree.isOpen()) return;
-    var E = tabEls[show.caseKey];
+    var E = tabOf(show.caseKey);
     if (!E) return;
     var l = E.wrap.offsetLeft, r = l + E.wrap.offsetWidth, pad = 48;
     var want = tabsNav.scrollLeft;
@@ -1525,7 +2190,7 @@
     if (Math.abs(want - tabsNav.scrollLeft) > 1) tabsNav.scrollLeft = approach(tabsNav.scrollLeft, want, 6, 1 / 30);
   }
   function tabPoint(ck) {
-    var E = tabEls[ck];
+    var E = tabOf(ck);
     if (!E) return null;
     var r = panels.box(E.tab), nav = panels.box(tabsNav);
     var cx = clamp(r.left + r.width / 2, nav.left + 8, nav.right - 8);
@@ -1534,15 +2199,44 @@
 
   // ================================================================================================ panels + flows
   var panels = new LP.Panels({
-    live: live, seats: function () { return visibleCases().map(function (C) { return C.seat; }); },
+    live: live, seats: function () { return visibleGroups().filter(groupListed).map(function (G) { return G.seat; }); },
+    // a seat's cases (the files of its solution the page lists), and an attempt's name on it (with its file's, where
+    // the seat holds several)
+    seatCases: function (seat) { var G = live.groups[seat.key]; return G ? G.cases.filter(listed) : []; },
+    rowTag: function (a) {
+      var C = caseOf(a), G = C ? C.group : null;
+      return (G && G.line && groupCases(G).length > 1 ? C.title + ' · ' : '') + vtag(a);
+    },
     isCurrent: isCurrent, isRunning: isRunning, featuredId: function () { return show.attemptKey; },
     pinned: function () { return show.pinned; }, caseOf: caseOf, vtag: vtag, prior: priorResult, trail: trailOf,
     newestResult: newestResult, newestAgent: newestAgent, U: { fmtValue: fmtValue, words: words, wavelengthRGB: wavelengthRGB },
     // scope: this design's cases and attempts (everything when not scoped), and why another one is not
     mine: aired, mineCase: ownCase, counts: counts, origin: function (a) { return originText(originOf(a)); },
-    caseOrigin: function (C) { return originText(caseOrigin(C)); }
+    caseOrigin: function (C) { return originText(caseOrigin(C)); },
+    // the conversation as a label: on a seat whose runs are all another conversation's, and in every run's title
+    seatNote: function (seat) {
+      var G = live.groups[seat.key];
+      return G && conversationOfCases(G.cases.filter(listed)) === 'other' ? LT('another conversation') : '';
+    },
+    attemptNote: conversationText
   });
   var flows = new window.LiveFlows.Flows($('flows')), FS = window.LiveFlows.styles;
+  // the workspace's cards (LivePanels.Requirements draws them; "requirements" above makes their content)
+  var reqs = new LP.Requirements({ cards: requirementCards, open: openRequirement, ago: ago, status: SOLUTION_STATUS,
+    only: onlyOn });
+  // drawn at once when they come on show and when the scope, the filter or the tree's records change (`atOnce`); the
+  // runs' own changes (a message each) reach them at the ticker's next turn
+  var reqsOn = false;
+  function renderOverview(atOnce) {
+    var on = overviewOn();
+    if (on !== reqsOn) {
+      reqsOn = on;
+      $('live-app').classList.toggle('reqs-on', on);
+      relayout();
+      atOnce = true;
+    }
+    if (!on || atOnce) reqs.show(on);
+  }
 
   // the director's layout: 0 = HOME (operations-wide), 1 = close. Until the director provides layoutK, it is read from
   // the shot on screen (wide shots are HOME), eased here.
@@ -1642,7 +2336,12 @@
   }
   window.addEventListener('resize', function () {
     show.feat = null;
-    setTimeout(function () { pushSafeRect(true); if (vtree.isOpen()) vtree.place(); if (earlier.isOpen()) earlier.place(); }, 60);
+    setTimeout(function () {
+      measureStrip();
+      pushSafeRect(true);
+      if (vtree.isOpen()) vtree.place();
+      if (earlier.isOpen()) earlier.place();
+    }, 60);
   });
 
   // an attempt's result lands in the results column: a flight of its light from where it is (the image plane of the
@@ -1664,7 +2363,7 @@
             function () { return ok() && a.seat ? seatHub(a.seat) || panels.runAnchor(a) : null; }, Object.assign(FS.ret(a.accent), {
               onArrive: function () {
                 if (!ok() || !a.seat) return;
-                flows.ring('H:' + a.caseKey);
+                flows.ring('H:' + a.seat.key);
                 var sc = LP.score(a.snapshot.targets);
                 panels.action(a, 'result', sc.total ? sc.met + '/' + sc.total + ' met' : words(a.snapshot.execution_outcome || 'done').toLowerCase(),
                   sc.all ? 'met' : 'unmet');
@@ -1773,7 +2472,8 @@
       else if (a.status === 'finished') {
         var rw = LP.resultWord(a, isCurrent);
         v = !rw ? (a.snapshot.execution_outcome ? LT.word(words(a.snapshot.execution_outcome).toLowerCase()) : LT('done'))
-          : rw === 'pending' ? LT('finishing') : rw === 'no result' || rw === 'other input' ? LT(rw)
+          : rw === 'pending' ? LT('finishing')
+          : rw === 'no result' || rw === 'other input' || rw === 'analysis done' ? LT(rw)
           : LT('result {w}', { w: LT(rw) });
       }
       else if (a.superseded) v = LT('superseded');
@@ -1818,7 +2518,7 @@
       }
       var txt = verb === 'edit' ? editText(a0.changes, beforeModel(a0)) : '';
       a0.editTxt = txt;
-      panels.action(a0, verb, txt || shortName(a0), verb);
+      panels.action(a0, a0.activity || verb, txt || shortName(a0), verb);
       panels.tick(a0, 'dispatch', t);
       // an event of the rate only when seen live (a start the page reads from the state on a resync was not)
       if (!live.resyncing) panels.event(a0, 'dispatch', t);
@@ -1885,10 +2585,12 @@
     var head = panels.seatAnchor(seat);
     if (!head) return null;
     var lo = head.y, hi = head.y, x = head.x;
-    var C = live.cases[seat.key];
-    (C ? C.attList : []).forEach(function (a) {
-      var an = panels.rowAnchor(a);
-      if (an) { lo = Math.min(lo, an.y); hi = Math.max(hi, an.y); x = an.x; }
+    var G = live.groups[seat.key];
+    (G ? G.cases : []).forEach(function (C) {
+      C.attList.forEach(function (a) {
+        var an = panels.rowAnchor(a);
+        if (an) { lo = Math.min(lo, an.y); hi = Math.max(hi, an.y); x = an.x; }
+      });
     });
     return { x: x + 18 * flows.S, y: (lo + hi) / 2 };
   }
@@ -1904,7 +2606,7 @@
     a.pend = 0;   // the attempt's first light follows the bolt (onArrive), not ahead of it
     flows.impulse('I:' + a.id, function () { return a.seat ? seatHub(a.seat) : null; },
       function () { return isRunning(a) ? workTarget(a) : null; }, Object.assign(FS.dispatch(a.accent, verb === 'edit'), {
-        hub: 'H:' + a.caseKey, onArrive: function () { a.pend += 5; }
+        hub: 'H:' + (a.seat ? a.seat.key : a.caseKey), onArrive: function () { a.pend += 5; }
       }));
   }
   var flowsAt = 0, seatsCol = $('seats'), resultsCol = $('results'), deckEl = $('status');
@@ -1912,13 +2614,15 @@
     var fid = show.attemptKey, S = flows.S, fdt = clamp(t - flowsAt, 0, 0.1);
     flowsAt = t;
     var total = 0, tints = [];
-    visibleCases().forEach(function (C) {
-      var n = 0, rate = 0;
-      var act = C.attList.filter(function (a) { return a.status === 'running' || a.id === fid; });
+    visibleGroups().filter(groupListed).forEach(function (G) {
+      var n = 0, rate = 0, act = [];
+      G.cases.filter(listed).forEach(function (C) {
+        C.attList.forEach(function (a) { if (a.status === 'running' || a.id === fid) act.push(a); });
+      });
       act.forEach(function (a) { if (isRunning(a)) { var r = recentRate(a, t); n++; rate += r; total += r; } });
-      var hub = seatHub(C.seat);
-      if (hub) flows.hub('H:' + C.key, hub, C.color, n ? 0.35 + 0.65 * clamp(rate / 3, 0, 1) : 0, n);
-      if (n) tints.push(window.LiveFlows.rgbOf(C.color));
+      var hub = seatHub(G.seat);
+      if (hub) flows.hub('H:' + G.key, hub, G.color, n ? 0.35 + 0.65 * clamp(rate / 3, 0, 1) : 0, n);
+      if (n) tints.push(window.LiveFlows.rgbOf(G.color));
       if (!hub) return;
       act.forEach(function (a) {
         var an = panels.runAnchor(a);
@@ -1933,7 +2637,7 @@
             flows.link(key, hub, p, FS.featured(a.accent, running, lv, show.activity, k, S));
           }
         } else if (running) {
-          var tp = tabPoint(C.key);
+          var tp = tabPoint(a.caseKey);
           if (tp) {
             key = 'T:' + a.id;
             flows.link(key, hub, tp, FS.background(a.accent, lv, k, S));
@@ -2070,13 +2774,13 @@
   var diagBtn = $('diagbtn'), seatsFold = $('seats-fold'), resultsFold = $('results-fold');
   var seatsTitle = $('seats-title'), resultsTitle = $('results-title');
   function labelWorkspace() {
-    if (seatsTitle) seatsTitle.textContent = LT('Design cases');
+    if (seatsTitle) seatsTitle.textContent = LT(stripWord);
     if (resultsTitle) resultsTitle.textContent = LT('Results');
     if (diagBtn) {
       diagBtn.textContent = WT('Diagnostics');
       diagBtn.title = WT('Diagnostics: commands, activity and rate');
     }
-    [[seatsFold, 'seats', 'Design cases'], [resultsFold, 'results', 'Results']].forEach(function (f) {
+    [[seatsFold, 'seats', stripWord], [resultsFold, 'results', 'Results']].forEach(function (f) {
       if (!f[0]) return;
       var lab = WT(folded(f[1]) ? 'Expand {what}' : 'Collapse {what}', { what: LT(f[2]) });
       f[0].title = lab;
@@ -2093,11 +2797,31 @@
     st.setProperty('--ws-stage-w', Math.round(r.width) + 'px');
     st.setProperty('--ws-stage-h', Math.round(r.height) + 'px');
   }
+  // a phone-wide presentation: where the strip of controls under the bar ends (live.css starts the columns under it
+  // while the scope's controls are in the strip, which may then take a second row)
+  var stripEl = document.querySelector('#top .top-end'), stripB = '';
+  function measureStrip() {
+    if (!stripEl) return;
+    var b = Math.round(stripEl.getBoundingClientRect().bottom) + 'px';
+    if (b !== stripB) $('live-app').style.setProperty('--strip-b', stripB = b);
+  }
+  // (after a change of the strip's controls: measured at the next frame; the stage's frame follows only if it moved)
+  var stripAt = 0;
+  function stripSoon() {
+    if (stripAt) return;
+    stripAt = requestAnimationFrame(function () {
+      stripAt = 0;
+      var was = stripB;
+      measureStrip();
+      if (stripB !== was) pushSafeRect(false);
+    });
+  }
   var relayoutAt = 0;
   function relayout() {
     if (relayoutAt) return;
     relayoutAt = requestAnimationFrame(function () {
       relayoutAt = 0;
+      measureStrip();
       measureStage();
       panels.place();
       pushSafeRect(true);
@@ -2160,6 +2884,8 @@
       tick(false);
       // the workspace's default folds follow whether there is a design case to show
       if ((live.caseOrder.length > 0) !== wsCases) { wsCases = live.caseOrder.length > 0; if (workspaceOn) applyLayout(); }
+      renderOverview(true);
+      if (performance.now() / 1000 - treeRead.at > TREE_POLL_S) readTreeInfo(false);
     }
     keepView(t);
     // this frame's layout reads first (the panels, the tabs), then the writes
@@ -2241,13 +2967,16 @@
   }
   // a background tab's receiver brightens as its records arrive (after their comets' flight)
   function tabGlow(t) {
-    visibleCases().forEach(function (C) {
-      var E = tabEls[C.key];
+    var onG = groupOfKey(show.caseKey);
+    visibleGroups().forEach(function (G) {
+      var E = tabEls[G.key];
       if (!E) return;
       var hit = -9, running = false;
-      C.attList.forEach(function (a) { if (a.status === 'running') { running = true; hit = Math.max(hit, a.hitAt || -9); } });
+      G.cases.forEach(function (C) {
+        C.attList.forEach(function (a) { if (a.status === 'running') { running = true; hit = Math.max(hit, a.hitAt || -9); } });
+      });
       var since = t - hit - 1.3;
-      var g = C.key !== show.caseKey && running && since > 0 ? clamp(1 - since / 0.6, 0, 1) : 0;
+      var g = G !== onG && running && since > 0 ? clamp(1 - since / 0.6, 0, 1) : 0;
       if (Math.abs((E._glow || 0) - g) > 0.03) { E._glow = g; E.tab.style.setProperty('--hit', g.toFixed(2)); }
     });
   }
@@ -2318,6 +3047,20 @@
     // the conversation the page shows (embed-bridge.js's os-optics.select {session, lineage}): scope() ->
     // {session, lineage, own: [case keys], state: 'off' | 'waiting' | 'own' | 'reference'}; scopeTo({session, lineage})
     scope: scopeInfo, scopeTo: scopeTo,
+    // the viewer's own choice of scope (the scope control): chooseScope(mode | null) and listing() -> {mode, host,
+    // chosen, choices, away: [case keys the scope puts away]}
+    chooseScope: chooseScope, listing: listingInfo,
+    // "This conversation only" (setOnly(on) -> whether it is now as asked), the workspace's cards (their content,
+    // openRequirement(id | '~' for the history), closeRequirement()) and the groups the tabs and seats stand for
+    // ([{key, title, solution, design, cases: [case keys], listed}])
+    setOnly: setOnly, requirements: requirementCards, openRequirement: openRequirement, closeRequirement: closeRequirement,
+    groups: function () {
+      return visibleGroups().map(function (G) {
+        return { key: G.key, title: G.seat.name, solution: G.line ? G.line.name : null, design: G.line ? G.line.design : null,
+          cases: G.cases.map(function (C) { return C.key; }), listed: groupListed(G) };
+      });
+    },
+    readTree: function () { readTreeInfo(true); },
     autoPick: function (ck) { var C = live.cases[ck]; var a = C && autoPick(C); return a ? a.id : null; },
     // a bundled example (embed-bridge.js's os-optics.example.show): show(name or null), back(), state()
     example: {
@@ -2391,6 +3134,9 @@
     panels.relabel();
     vtree.relabel();
     earlier.relabel();
+    reqs.relabel();
+    stripKey = '';
+    scopeSelKey = '';
     renderTabs();
     holdStage();
     renderExample();

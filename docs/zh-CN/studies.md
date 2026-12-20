@@ -17,6 +17,9 @@
 `os-optics-kit zoom SPEC.json --out DIR --study` 把[变焦研究](zoom.md)求得的配置写成 `DIR/study` 中的扫描研究
 （参数 `efl_mm`）并执行它，因此下文的命令同样适用于它。
 
+属于某个需求的 Project 完成一项研究后，在设计树中记为一个节点，而不是每个样本一个节点：命令的输出在 `node` 下
+给出它（[完成的运行自动成为节点](design-tree.md#完成的运行自动成为节点)）。
+
 ## 用多个工作进程运行研究
 
 ```bash

@@ -33,10 +33,12 @@ LATENCY_LIMIT_S = 1.0
 STATE_SCHEMA = "os-optics-kit.live.state"
 CASE_KEYS = {"case_key", "case_id", "legacy", "archived", "title", "created_at", "created_t", "order", "agents",
              "sessions", "created_session", "current_version", "current_set_at", "versions", "attempts", "design",
-             "designs"}
-ATTEMPT_KEYS = {"attempt_key", "attempt", "version_id", "label", "agent", "session", "design", "variant", "project",
+             "designs", "solution", "solutions"}
+ATTEMPT_KEYS = {"attempt_key", "attempt", "version_id", "label", "agent", "session", "design", "variant", "solution",
+                "project",
                 "run_dir", "started_at",
-                "started_t", "compute_budget", "wavelengths_nm", "changes", "engine_args", "status", "liveness",
+                "started_t", "compute_budget", "wavelengths_nm", "changes", "engine_args", "activity", "status",
+                "liveness",
                 "lost_reason", "superseded", "phase", "completed_phases", "last", "counters", "first_t", "last_t",
                 "beat_t", "end", "finished_t", "snapshot", "result_state", "node_id"}
 
@@ -1203,7 +1205,10 @@ class LiveViewerTests(unittest.TestCase):
                                                "-m", "baseline", "--run", "r0"],
                                               capture_output=True, text=True, env=env, cwd=work, timeout=300)
                         self.assertEqual(done.returncode, 0, done.stderr)
-                        self.assertTrue((work / ".os-optics" / "VERSION").is_file())
+                        # outside a host the first commit starts a requirement: its tree, and the workspace's pointer
+                        made = json.loads(done.stdout)["requirement"]
+                        self.assertTrue((work / ".os-optics" / "designs" / made / "VERSION").is_file())
+                        self.assertTrue((work / ".os-optics" / "current.json").is_file())
                         continue
                     run = subprocess.run([sys.executable, *KIT, "live", "run", "p.json", "--out-dir", before,
                                           "--case", "zoom"], capture_output=True, text=True, env=env, cwd=work,

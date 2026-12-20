@@ -44,6 +44,7 @@ import uuid
 
 from .. import workflow_common as wc
 # the shared byte lock (_filelock); kept under these module names, which live/ imports and tests patch
+from .._filelock import WriteDenied, open_lock
 from .._filelock import sharing_retry as _sharing_retry, try_lock as _try_lock, unlock as _unlock
 from .._version import __version__
 from .evaluators import DEFAULT_EVALUATOR
@@ -646,8 +647,12 @@ TAKEOVER_WAIT_S = 10.0
 def _takeover_lock(study_dir):
     """Hold ``owner.lock`` (an operating-system lock that ends with its process): one caller at a time reads,
     replaces and writes ``owner.json``. The file is never removed (removing it would let two callers lock two
-    files). A file system that cannot lock the file refuses at once with ``STUDY_LOCK_UNAVAILABLE``."""
-    fd = _sharing_retry(lambda: os.open(Path(study_dir) / OWNER_LOCK, os.O_CREAT | os.O_RDWR))
+    files). A file system that cannot lock the file refuses at once with ``STUDY_LOCK_UNAVAILABLE``; a study
+    directory this process may not write (a read-only sandbox or folder), at once with ``WRITE_DENIED``."""
+    try:
+        fd = open_lock(Path(study_dir) / OWNER_LOCK, mode=0o777)
+    except WriteDenied as exc:
+        raise wc.write_denied(Path(study_dir) / OWNER_LOCK, exc) from None
     try:
         deadline = time.monotonic() + TAKEOVER_WAIT_S
         while True:

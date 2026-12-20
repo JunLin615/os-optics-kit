@@ -23,10 +23,10 @@ import ast
 import re
 import shutil
 import sys
-import tempfile
 import textwrap
 from pathlib import Path
 
+from .. import _tempdir
 from .. import _frontmatter as fm
 from .._engine import ENGINE_REQUIREMENT
 from .. import skills as kit_skills
@@ -498,7 +498,7 @@ def contribute_tool(args) -> dict:
                              f"--name {name!r} differs from the command {command!r}",
                              hint="leave out --command, or pass the same value as --name")
 
-    workdir = Path(tempfile.mkdtemp(prefix="os-optics-kit-contrib-"))
+    workdir = Path(_tempdir.mkdtemp(prefix="os-optics-kit-contrib-"))
     try:
         branch = f"contrib/tool-{name}"
         clone = C.make_clone(repo, base, branch, workdir) if repo and base else virtual_checkout(workdir)
