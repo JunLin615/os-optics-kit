@@ -1216,10 +1216,10 @@ class Scope:
 
     @classmethod
     def from_query(cls, params: dict[str, list[str]]) -> "Scope | None":
-        scope = (params.get("scope") or [None])[0]
+        scope = next(iter(params.get("scope") or []), None)
         if scope is None:
             return None
-        design = (params.get("design") or [None])[0] or None
+        design = next(iter(params.get("design") or []), None) or None
         if scope not in SCOPES:
             raise TreeSourceError("SCOPE_INVALID", f"scope must be one of {', '.join(SCOPES)}", 400)
         if design is not None and not design_scope.DESIGN_ID.fullmatch(design):
@@ -1363,9 +1363,9 @@ class ScopedTrees:
         own = self._own_links(scope)
         groups = []
         for store in sorted(own, key=lambda k: (k == HISTORY, k)):
-            doc = design_scope.read_design(self.workspace, store) if store != HISTORY else None
+            listed = design_scope.read_design(self.workspace, store) if store != HISTORY else None
             groups.append({"store": store, "design": None if store == HISTORY else store,
-                           "title": (doc or {}).get("title"), "historical": store == HISTORY, "only": own[store]})
+                           "title": (listed or {}).get("title"), "historical": store == HISTORY, "only": own[store]})
         return groups
 
     def allowed(self, scope: Scope, store: str, node_id: str | None = None) -> bool:
