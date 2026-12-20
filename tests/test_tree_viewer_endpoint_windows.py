@@ -7,10 +7,14 @@ runs. Other systems skip it; tests/test_viewer_embed.py covers the POSIX path.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 if sys.platform == "win32":
     from os_optics_kit.viewer import embed, endpoint
@@ -35,6 +39,69 @@ class WindowsDescriptorTests(unittest.TestCase):
             self.assertEqual(read["secret"], descriptor["secret"])
             self.assertTrue(endpoint.retract(path, instance_id))
             self.assertFalse(path.exists())
+
+
+#: A stand-in for icacls: bytes that are neither UTF-8 nor the ANSI code page (the GBK words of a Chinese Windows are
+#: not UTF-8 either), on stdout and on stderr, then the exit code given.
+FAKE_ICACLS = "import sys; sys.stdout.buffer.write(b'\\xff\\x80 ok'); sys.stderr.buffer.write(b'\\xff denied'); " \
+              "raise SystemExit(int(sys.argv[1]))"
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows ACL path")
+class SystemProgramOutputTests(unittest.TestCase):
+    """The Viewer-log ``UnicodeDecodeError`` (kit live round, plan E). Failed before: ``icacls`` was read as text, so
+    in Python's UTF-8 mode (the app's runtime) its answer in the console's code page raised ``UnicodeDecodeError`` in
+    subprocess's reader threads, printed into the Viewer's log at every start."""
+
+    def protect(self, exit_code: int):
+        real = subprocess.run
+        raised: list[BaseException] = []
+        hook = threading.excepthook
+
+        def run(argv, **kwargs):
+            return real([sys.executable, "-c", FAKE_ICACLS, str(exit_code)], **kwargs)
+
+        threading.excepthook = lambda args: raised.append(args.exc_value)
+        try:
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(endpoint.subprocess, "run", run):
+                folder = Path(tmp) / "run"
+                os.mkdir(folder)
+                try:
+                    endpoint._protect_windows(folder)
+                    return None, raised
+                except OSError as exc:
+                    return exc, raised
+        finally:
+            threading.excepthook = hook
+
+    def test_a_system_programs_answer_in_another_code_page_is_read(self):
+        error, raised = self.protect(0)
+        self.assertEqual((error, raised), (None, []))
+
+    def test_a_workspace_with_a_chinese_name_in_utf8_mode(self):
+        """The real icacls, in a child in UTF-8 mode, on a folder whose name is Chinese: icacls echoes the path in
+        the ANSI code page (on a Chinese Windows GBK, whose 光 starts with 0xb9 as in the Viewer's log)."""
+        tools = Path(__file__).resolve().parents[1] / "tools"
+        script = ("import os, pathlib, sys\n"
+                  "from os_optics_kit.viewer import endpoint\n"
+                  "folder = pathlib.Path(sys.argv[1]) / '光学 test' / 'run'\n"
+                  "os.makedirs(folder)\n"
+                  "endpoint._protect_windows(folder)\n"
+                  "print(endpoint._path_acl_problem(folder, protected=True))\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run([sys.executable, "-X", "utf8", "-c", script, tmp], capture_output=True,
+                                  timeout=120, env={**os.environ, "PYTHONPATH": str(tools)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), b"None")
+        self.assertNotIn(b"UnicodeDecodeError", done.stderr)
+        self.assertNotIn(b"Traceback", done.stderr)
+
+    def test_its_refusal_keeps_its_words(self):
+        error, raised = self.protect(5)
+        self.assertEqual(raised, [])
+        self.assertIsInstance(error, OSError)
+        self.assertIn("icacls failed (5): ", str(error))
+        self.assertIn("denied", str(error))
 
 
 if __name__ == "__main__":

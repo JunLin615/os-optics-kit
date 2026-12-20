@@ -357,6 +357,10 @@ that are not in a release yet come first, under "Unreleased".
   folder they may not write with `WRITE_DENIED` ("reading works as usual"), as the tree commands do, instead of a
   bare `PermissionError` (`render`: `FILE_ERROR`; `field`: a traceback) (kit#212). A `PermissionError` on a path
   the process cannot read, such as a folder given as an input file on Windows, is not called a refused write.
+- The embedded Viewer no longer prints `UnicodeDecodeError` tracebacks into its log at every start on Windows when
+  the workspace's path holds characters outside ASCII (a Chinese folder name): `icacls`, which protects
+  `.os-optics/run`, echoes the path in the console's code page (GBK), and its answer was read as UTF-8 text in
+  Python's UTF-8 mode, the app's runtime. It is read as bytes now, and a refusal keeps icacls's words.
 
 ## 0.8.0
 
