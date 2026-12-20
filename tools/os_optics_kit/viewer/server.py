@@ -48,7 +48,7 @@ KIT_ASSETS = (
     "prefs.js",
     "live.html", "live.css", "live.js", "live-scene.js", "live-director.js", "live-panels.js", "live-flows.js",
     "live-scene-worker.js", "live-tree.js", "live-i18n.js", "live-theme.js", "live-settings.js", "live-example.css",
-    "live-workspace.css", "live-embedded.css", "live-tree.css", "live-inspect.js", "live-inspect.css",
+    "live-workspace.css", "live-embedded.css", "live-tree.css", "live-inspect.js", "live-inspect.css", "live-history.js",
     embedding.BRIDGE_ASSET,
 )
 #: SSE queue of a live-mode connection: state events and live messages share it, the oldest dropped when full.

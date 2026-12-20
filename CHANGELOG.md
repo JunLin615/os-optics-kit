@@ -7,6 +7,30 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+### Added
+
+- What any agent does with the Engine shows on the Live page, with no setting and no OS Optics host: the Kit
+  registers a monitor provider with the Engine (entry point `os_optics.monitor_providers` = `kit`,
+  `os_optics_kit.live.provider:provide`), which an Engine with the hook asks for every evaluation and command that has
+  no monitor of its own. Once a Live channel exists for the work (`view --live` opened in the workspace now creates
+  `.os-optics/live`; or `OS_OPTICS_KIT_LIVE_AUTO`), a script's `EvaluationSession` evaluations are one attempt per
+  process labelled with the script (`python opt_asphere.py`), thinned to 8 records a second, with `evaluated` records
+  that carry the count and the best so far (the most targets met, then the lowest merit); it registers no version
+  and never becomes a node. `os-optics project run` gets the feed `live run` gives. Lookups (`catalog`, `schema`,
+  `--help`, `results`, and the Kit's own commands that publish no attempt) are lines of the channel's
+  `commands.jsonl`, listed in the commands panel (`CMD`) and counted in the rate. The Kit's analyses are fed where
+  such a channel exists, not only under `OS_OPTICS_KIT_LIVE_AUTO`. Processes the Kit already feeds carry
+  `OS_OPTICS_KIT_LIVE_FED` and are never fed twice. An Engine without the hook keeps today's behaviour. Guide:
+  `docs/en/viewer.md` ("Any agent's work").
+- The Live page shows a quiet thinking pulse between the agent's calls: `thinking, 12 s` (`思考中 12 s`) over the
+  activity panel, `thinking` on the seat of the last call, `waiting` (`等待中`) after 3 minutes without a call.
+- 04, the history strip of the Live page: the whole session on one axis, scaled to fit (every seat's events as one
+  density, finished runs coloured by targets met, nodes, milestones and deliveries, a solution's first run, the
+  requirement's start, the best so far as a step line, the gaps between calls shaded, `now` and the span). Hover names
+  what is under the pointer; a click on a run or node marker selects that attempt. The hub keeps a per-second count of
+  each attempt (`history` and `commands` in the live state), rebuilt from the channel when the Viewer starts. A 44 px
+  row in the workspace, a thin line in the presentation, hidden below 360 px.
+
 ### Changed
 
 - A fresh workspace's first `node commit` starts a requirement and its first solution, `s1` (or the name `--branch`

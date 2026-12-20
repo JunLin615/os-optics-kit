@@ -112,7 +112,10 @@
     designs: Object.create(null),  // requirement id -> its name (the workspace's registered ones, /api/live/state)
     specs: Object.create(null),    // requirement id -> its statement, as that list has it
     // what a tab, a seat and an activity lane stand for (see "groups"): group key -> group, and their order
-    groups: Object.create(null), groupOrder: [], groupSeq: 0
+    groups: Object.create(null), groupOrder: [], groupSeq: 0,
+    // the commands of the channel (live.provider: an agent's lookups), oldest first, and a count that moves with the
+    // session history (the 04 strip redraws when it changes)
+    commands: [], histSeq: 0
   };
   function emit(kind, data) { live.listeners.forEach(function (f) { f(kind, data); }); }
   function flush(out) { out.forEach(function (e) { emit(e[0], e[1]); }); }
@@ -128,6 +131,43 @@
     return Math.min(t - live.skew, now());
   }
   function serverNow() { return live.skew === null ? null : now() + live.skew; }
+
+  // ------------------------------------------------------------------------------------------------ session history
+  // What the 04 strip draws (live-history.js): each attempt's events per second of the server's clock (a.secs: its
+  // start, each record, its end), first from the hub's state (st.history), then from its messages; and the commands.
+  var COMMANDS_KEPT = 2000;
+  function bumpSec(a, t) {
+    var at = num(t) !== null ? t : serverNow();
+    if (at === null) return;
+    var k = Math.floor(at);
+    a.secs[k] = (a.secs[k] || 0) + 1;
+    if (a.lastT === null || at > a.lastT) a.lastT = at;
+    live.histSeq++;
+  }
+  // the hub's series of one attempt: [second, count, gap, count, ...] -> {second: count}
+  function seriesOf(flat) {
+    var out = Object.create(null), at = null;
+    if (!Array.isArray(flat)) return out;
+    for (var i = 0; i + 1 < flat.length; i += 2) {
+      var d = num(flat[i]), c = num(flat[i + 1]);
+      if (d === null || c === null) break;
+      at = at === null ? d : at + d;
+      out[at] = c;
+    }
+    return out;
+  }
+  // a script's `evaluated` record (live.provider): its count and its best; a new best is a step of its line
+  function evaluatedRec(a, rec, t) {
+    if (num(rec.evaluations) !== null) a.evaluations = Math.max(a.evaluations, rec.evaluations);
+    var b = rec.best;
+    if (!b || typeof b !== 'object') return;
+    if (!a.best || a.best.evaluation !== b.evaluation) {
+      var tg = b.targets && typeof b.targets === 'object' ? b.targets : {};
+      a.bests.push({ t: num(b.t) !== null ? b.t : t, evaluation: b.evaluation, met: num(tg.met), declared: num(tg.declared),
+        merit: num(b.merit) });
+    }
+    a.best = b;
+  }
 
   // a group's colour: its key's hash into the palette, probing on past colours earlier groups hold (all held: the
   // least)
@@ -254,7 +294,9 @@
       versionId: null, label: '', agent: null, session: null, design: null, variant: null, solution: null, status: 'running', liveness: null, superseded: false, phase: null,
       last: null, counters: { events: 0, gaps: 0, malformed: 0, last_seq: 0 }, recTimes: [], paths: 0, pend: 0,
       snapshot: null, end: null, endedAt: null, endedLive: false, finishedT: null, resultAt: null, landed: false, landedAt: 0,
-      attemptSeenAt: null, startedAt: null, startedT: null, activeAt: null, changes: null, resultState: 'none'
+      attemptSeenAt: null, startedAt: null, startedT: null, activeAt: null, changes: null, resultState: 'none',
+      // the session history (bumpSec) and a script's evaluations (evaluatedRec)
+      secs: Object.create(null), lastT: null, evaluations: 0, best: null, bests: []
     };
   }
   function statusOf(end) {
@@ -333,6 +375,11 @@
     if (num(d.last_t) !== null && a.activeAt === null) a.activeAt = pageTime(d.last_t, null);
     a.beatT = num(d.beat_t);
     a.resultState = d.result_state || a.resultState || 'none';
+    // a script's evaluations (live.provider), as the hub counted them
+    if (num(d.evaluations) !== null) a.evaluations = Math.max(a.evaluations, d.evaluations);
+    if (d.best && typeof d.best === 'object') a.best = d.best;
+    if (Array.isArray(d.bests) && d.bests.length >= a.bests.length) a.bests = d.bests.slice();
+    [d.last_t, d.finished_t, d.started_t].forEach(function (v) { if (num(v) !== null && (a.lastT === null || v > a.lastT)) a.lastT = v; });
     // the design-tree node the attempt links, when its start or end record names one
     a.nodeId = typeof d.node_id === 'string' && /^[0-9a-f]{64}$/.test(d.node_id) ? d.node_id : null;
     if (a.last && /path/.test(a.last.unit || '')) a.paths = Math.max(a.paths, a.last.done || 0);
@@ -353,6 +400,7 @@
       }
     }
     if (!created && how !== 'first' && wasStatus !== a.status && a.status === 'lost') out.push(['lost', a]);
+    if (created && how === 'live') bumpSec(a, a.startedT);   // (a start in the state is in its history already)
     checkResult(a, how, out);
     return a;
   }
@@ -372,6 +420,16 @@
       emit('tabs');
       return;
     }
+    if (m.kind === 'command') {
+      // a command of the channel (an agent's lookup): listed in 01, counted in 03, drawn in 04
+      if (m.command && num(m.command.t) !== null) {
+        live.commands.push(m.command);
+        if (live.commands.length > COMMANDS_KEPT) live.commands.splice(0, live.commands.length - COMMANDS_KEPT);
+        live.histSeq++;
+        emit('command', m.command);
+      }
+      return;
+    }
     var C = live.cases[m.case_key];
     if (!C) { resync(); return; }
     if (m.kind === 'attempt') {
@@ -387,6 +445,8 @@
       a.counters.events += 1;
       a.counters.last_seq = m.seq;
       a.last = m.rec || null;
+      bumpSec(a, m.t);
+      if (m.rec && m.rec.event === 'evaluated') evaluatedRec(a, m.rec, m.t);
       var prevPhase = a.phase;
       a.phase = (m.rec && m.rec.phase) || a.phase;
       if (m.rec && /path/.test(m.rec.unit || '')) a.paths = Math.max(a.paths, m.rec.done || 0);
@@ -400,6 +460,7 @@
       // an end that names the manifest it wrote has a result on the way (the hub's attempt message follows with its
       // verdict): never "no result" in between
       if (m.end && m.end.run_manifest && typeof m.end.run_manifest === 'object' && a.resultState === 'none') a.resultState = 'pending';
+      if (!a.end) bumpSec(a, m.end && m.end.finished_t);
       if (!a.end && m.end) endAttempt(a, m.end, m.end.finished_t, null, 'live', out);
       checkResult(a, 'live', out);
     } else if (m.kind === 'snapshot') {
@@ -438,6 +499,11 @@
         var C = applyCase(doc);
         if (C) (doc.attempts || []).forEach(function (d) { applyAttempt(C, d, how, out); });
       });
+      // the session history as the hub holds it (it replaces what the page counted)
+      var hs = st.history && st.history.series && typeof st.history.series === 'object' ? st.history.series : {};
+      Object.keys(live.atts).forEach(function (k) { live.atts[k].secs = seriesOf(hs[k]); });
+      live.commands = Array.isArray(st.commands) ? st.commands.filter(function (c) { return c && num(c.t) !== null; }) : [];
+      live.histSeq++;
       live.liveSeq = st.live_seq;
       // what the state holds is not live: its listeners still see live.resyncing (a start read here is no rate event)
       flush(out);
@@ -585,6 +651,13 @@
   function counts(C, a) { return !scoped() || !ownCase(C) || ownRecord(a); }
   // an attempt of this scope (everything when not scoped): its result may be revealed, flown and counted
   function aired(a) { var C = caseOf(a); return !scoped() || (ownCase(C) && ownRecord(a)); }
+  // a command of this scope (live.provider records its conversation and requirement as an attempt does): every one
+  // when not scoped; "This conversation only" narrows it to this conversation's
+  function ownCommand(c) {
+    if (!c) return false;
+    if (onlyOn() && !ownSession(c.session)) return false;
+    return !scoped() || ownRecord(c);
+  }
   // why an attempt is not this scope's: '' (it is), 'earlier' / 'later' (another conversation's, in a case this one
   // continued: before or after this conversation's own attempts), 'other' (another conversation's case) or 'unlinked'
   // (it names no conversation; in the requirement's scope: no requirement)
@@ -1401,11 +1474,13 @@
     var extra = PC && PC.order < 0 ? [{ id: PC.key, running: false, fresh: false, finished: true, atts: {}, resultAt: null }] : [];
     var held = (scoped() || onlyOn()) && !selector.auto ? selector.featured : null;
     return visibleCases().filter(function (C) {
+      if (C.attList.length && C.attList.every(function (a) { return a.activity === 'script'; }) && C.key !== held) return false;
       return shownCase(C) || C.key === held || (!!PC && PC.key === C.key);
     }).map(function (C) {
       var atts = Object.create(null), running = false, fresh = false;
       C.attList.forEach(function (a) {
-        if (!counts(C, a)) return;
+        // (a script's evaluations have no Project to stage: never what AUTO puts on air)
+        if (!counts(C, a) || a.activity === 'script') return;
         if (isRunning(a)) { atts[a.id] = 'running'; running = true; if (a.liveness !== 'late') fresh = true; }
         else if (isCurrent(a)) atts[a.id] = 'result';
       });
@@ -2198,6 +2273,67 @@
   }
 
   // ================================================================================================ panels + flows
+  // the attempts the history strip and the thinking pulse read: those of the cases the page lists (every case under the
+  // workspace's cards), the ones that speak for their case
+  function historyAttempts() {
+    var out = [], all = overviewOn();
+    visibleCases().forEach(function (C) {
+      if (!C || (!all && !listed(C))) return;
+      C.attList.forEach(function (a) { if (counts(C, a)) out.push(a); });
+    });
+    return out;
+  }
+  // a command's seat: its solution's, where the page lists it; else one of its own (the agent's, neutral)
+  function commandSeat(c) {
+    var G = c && c.solution ? live.groups[GROUP + (c.design || '') + '~' + c.solution] : null;
+    if (G && groupListed(G)) return G.seat;
+    return { key: '~cmd', name: c && c.agent ? String(c.agent) : LT('assistant'), color: NEUTRAL_ACCENT, order: 1e9 };
+  }
+  // when the work last moved (server s), on which seat, and whether something runs now: between two calls of the
+  // agent's (nothing runs) the deck shows a thinking pulse with the seconds since (live-panels.js renderThink)
+  function lastActivity() {
+    var best = null, busy = false;
+    historyAttempts().forEach(function (a) {
+      if (isRunning(a)) busy = true;
+      if (num(a.lastT) !== null && (!best || a.lastT > best.t)) best = { t: a.lastT, seatKey: a.seat ? a.seat.key : null };
+    });
+    live.commands.forEach(function (c) {
+      if (ownCommand(c) && (!best || c.t > best.t)) best = { t: c.t, seatKey: commandSeat(c).key };
+    });
+    return { t: best ? best.t : null, seatKey: best ? best.seatKey : null, busy: busy, now: serverNow() };
+  }
+  function epochOf(iso) { var ms = typeof iso === 'string' ? Date.parse(iso) : NaN; return isFinite(ms) ? ms / 1000 : null; }
+  // the strip's marks besides the runs: the tree's milestones and deliveries, the requirement's start, each solution's
+  // first attempt
+  function historyMarks() {
+    var out = [], Q = treeQuery(), d = Q ? treeDocs[Q.key] : null;
+    if (d) {
+      d.order.forEach(function (k) {
+        var g = d.by[k];
+        (Array.isArray(g.solutions) ? g.solutions : []).forEach(function (sol) {
+          (sol && Array.isArray(sol.milestones) ? sol.milestones : []).forEach(function (m) {
+            var t = m ? epochOf(m.t) : null;
+            if (t === null) return;
+            var kinds = Array.isArray(m.marks) ? m.marks : [];
+            out.push({ t: t, kind: kinds.indexOf('delivery') >= 0 ? 'delivery' : 'milestone', label: m.label || m.message || '' });
+          });
+        });
+        var rq = g.requirement, rt = rq ? epochOf(rq.created_at) : null;
+        if (rt !== null) out.push({ t: rt, kind: 'requirement', label: rq.name || '' });
+      });
+    }
+    var first = Object.create(null);
+    historyAttempts().forEach(function (a) {
+      if (!a.solution || num(a.startedT) === null) return;
+      var key = (a.design || '') + '~' + a.solution;
+      if (!first[key] || a.startedT < first[key].t) {
+        var info = solutionInfo(a.design, a.solution);
+        first[key] = { t: a.startedT, kind: 'solution', label: (info && nameOf(info.title)) || a.solution };
+      }
+    });
+    Object.keys(first).forEach(function (k) { out.push(first[k]); });
+    return out;
+  }
   var panels = new LP.Panels({
     live: live, seats: function () { return visibleGroups().filter(groupListed).map(function (G) { return G.seat; }); },
     // a seat's cases (the files of its solution the page lists), and an attempt's name on it (with its file's, where
@@ -2218,8 +2354,17 @@
       var G = live.groups[seat.key];
       return G && conversationOfCases(G.cases.filter(listed)) === 'other' ? LT('another conversation') : '';
     },
-    attemptNote: conversationText
+    attemptNote: conversationText,
+    // the commands of this scope, a command's seat, and when the work last moved (the thinking pulse)
+    commands: function () { return live.commands.filter(ownCommand); }, commandSeat: commandSeat,
+    lastActivity: lastActivity
   });
+  // 04: the history strip (live-history.js)
+  var histStrip = window.LiveHistory ? new window.LiveHistory({
+    serverNow: serverNow, attempts: historyAttempts, commands: function () { return live.commands.filter(ownCommand); },
+    marks: historyMarks, select: function (a) { pinAttempt(a.id); }, isCurrent: isCurrent, score: LP.score,
+    version: function () { return live.histSeq + '|' + scopeGen + '|' + live.caseOrder.length + '|' + (onlyOn() ? 1 : 0); }
+  }) : null;
   var flows = new window.LiveFlows.Flows($('flows')), FS = window.LiveFlows.styles;
   // the workspace's cards (LivePanels.Requirements draws them; "requirements" above makes their content)
   var reqs = new LP.Requirements({ cards: requirementCards, open: openRequirement, ago: ago, status: SOLUTION_STATUS,
@@ -2445,6 +2590,7 @@
     return null;
   }
   function shortName(a) {
+    if (a.activity === 'script') return (a.label || titleOf(a)) + ' a' + a.n;   // its command line, whole
     var p = titleOf(a);
     var first = p.split(/\s+/)[0];
     var proj = p.length <= 10 ? p : (first.length <= 14 ? first : p.slice(0, 13) + '…');
@@ -2572,6 +2718,12 @@
   });
   live.listeners.push(function (kind) {
     if (kind === 'start' || kind === 'end' || kind === 'snapshot' || kind === 'resync' || kind === 'lost') panels.refresh(now());
+  });
+  live.listeners.push(function (kind, c) {
+    if (kind !== 'command' || live.resyncing || !ownCommand(c)) return;
+    var seat = commandSeat(c);
+    panels.commandRow(c, seat);
+    panels.event({ seat: seat }, 'command', now());
   });
   // the deck's command list: what was dispatched before this page connected (every attempt in the state)
   live.listeners.push(function (kind) { if (kind === 'resync') panels.backfill(now()); });
@@ -2956,6 +3108,7 @@
     }
     stage.render(t, dt);
     panels.update(t, k);
+    if (histStrip) histStrip.update(t);
     tabGlow(t);
     pendingLanding(t);
     launchLanding(t, k);
@@ -3027,6 +3180,7 @@
 
   window.__live = {
     live: live, show: show, director: camDir, selector: selector, stage: stage, panels: panels, flows: flows, vtree: vtree,
+    history: histStrip,
     earlier: earlier,
     layoutK: function () { return show.k; }, safeRect: function () { return show.safe; },
     // the layout (prefs.js's) and the workspace's folds and drawer: state(), fold('seats'|'results', on), diagnostics(on)

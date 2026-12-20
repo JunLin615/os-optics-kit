@@ -360,6 +360,19 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   commands and results marked), the interaction rate in events per second with its last five minutes, and the run
   counts. An event is one interaction seen live: a dispatched run or edit, an Engine progress record, or a run's end
   (its result, a failure or a stop). Commands keep their own list, marks and total (`Σ … cmd`).
+- **Thinking pulse:** between two calls of the agent's (nothing runs, nothing reported for 3 seconds) the activity
+  panel shows a quiet pulse with the time since the last call, `thinking, 12 s`, and the seat of that call says
+  `thinking`. After 3 minutes without a call it reads `waiting`. It claims nothing more: no text of the agent's, no
+  progress, only the time.
+- **History (04):** a narrow strip under the deck whose axis is always the whole session, scaled to fit (the newest
+  stretch of activity without a pause of an hour, up to 12 hours): every seat's events as one area, each finished
+  run as a marker coloured by its targets met, the nodes runs became, milestones and deliveries, each solution's
+  first run and the requirement's start, the best share of targets met so far (else a script's best merit) as a
+  step line, the gaps between calls faintly shaded, `now` at the right edge and the span as a label
+  (`0 – 42 min`). Hover names what is under the pointer; a click on a run or a node marker selects that attempt.
+  The strip survives a Viewer restart (the hub rebuilds it from the channel). It is a 44 px row under the stage in
+  the workspace, a thin line under the deck in the presentation (thinner still in a close-up), and hidden in frames
+  narrower or lower than 360 px.
 - **Results:** a result shows its targets and its spot diagrams, the run's own pupil rays on the image plane. The
   results of its parent versions stay beside it, and every other case shows its newest result.
 - **Fixed wide camera:** `D` or **DIRECT** switches the camera between directed shots and a fixed wide view. Fixed
@@ -370,6 +383,30 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   example `/audit?stream=doublet/3`) inside the Live page, over the broadcast, with a **← Back to Live** control;
   that control or `Esc` returns to the broadcast exactly as it was (the camera, the case or attempt held, AUTO and
   any open tree stay; the page never reloads). `D` toggles the fixed wide camera. `F` toggles full screen.
+
+### Any agent's work: scripts, runs and lookups
+
+Once a Live channel exists for the work, what any agent does with the Engine shows on the page, with no setting and
+no OS Optics host: the Kit registers a monitor provider with the Engine (entry point `os_optics.monitor_providers`,
+`os_optics_kit.live.provider`), which the Engine asks for every evaluation and command that has no monitor of its
+own. The channel exists once `view --live` has been opened in the workspace (it creates `.os-optics/live`), or a
+product sets `OS_OPTICS_KIT_LIVE_AUTO`; without one nothing is written.
+
+- **A script's evaluations** (`os_optics.local.EvaluationSession` in `python opt_asphere.py`): one attempt per
+  process, labelled with the script (`python opt_asphere.py`), in a case of its own per script. Its lane shows the
+  evaluations as they happen (thinned to 8 records a second), and its row counts them with the best so far
+  (`120 evaluations · best 3/4`). The attempt ends when the process exits. It registers no version and never
+  becomes a node: scripts are exploration. AUTO never puts it on the stage (it names no Project).
+- **`os-optics project run`** outside the workbench gets the feed `live run` gives: the run registered with its
+  bytes, its progress on its seat, its result verified, and a run of a requirement a node of its solution.
+- **Lookups** (`os-optics catalog …`, `schema`, `--help`, `results …`, `project check`, the Kit's own commands that
+  run nothing on the Engine) become one line each of the channel's `commands.jsonl`: the commands panel lists them
+  (`CMD`, with how long they took), the rate counts them, the history strip draws them.
+- The Kit's analyses (`sweep`, `sensitivity`, `tolerance`, `optimize`, `field-points`) are fed where such a channel
+  exists too, not only under `OS_OPTICS_KIT_LIVE_AUTO`.
+
+An Engine without the provider hook keeps today's behaviour: runs through `live run` and the workbench, analyses,
+nothing more. The feed never changes a number, a hash or a run file, and a failure in it never stops the work.
 
 ### In the workbench: the current requirement
 

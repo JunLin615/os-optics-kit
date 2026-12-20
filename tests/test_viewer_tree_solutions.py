@@ -39,6 +39,11 @@ A, B = "d-aaaaaaaaaaaa", "d-bbbbbbbbbbbb"
 LABEL_KEYS = ("solution", "ordinal", "label", "milestone", "marks", "auto")
 
 
+def _without_time(requirement):
+    """A requirement summary without its ``created_at`` (when the fixture wrote it: the Live page's strip marks it)."""
+    return None if requirement is None else {k: v for k, v in requirement.items() if k != "created_at"}
+
+
 def _digest(folder: Path) -> dict[str, str]:
     return {path.relative_to(folder).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted(folder.rglob("*")) if path.is_file()}
@@ -150,7 +155,7 @@ class WithRecordsTests(_Workspace):
         before = _digest(self.ws)
         ids = made["ids"]
         group = self.group(self.scoped())
-        self.assertEqual(group["requirement"], {"id": A, "name": "780 nm 2x beam expander", "statement": vf.STATEMENT})
+        self.assertEqual(_without_time(group["requirement"]), {"id": A, "name": "780 nm 2x beam expander", "statement": vf.STATEMENT})
         self.assertEqual((group["title"], group["historical"], group["exists"]),
                          ("780 nm 2x beam expander", False, True))
         got = {s["name"]: s for s in group["solutions"]}
@@ -201,14 +206,14 @@ class WithRecordsTests(_Workspace):
         vf.register(self.ws, B, title="Fiber collimator", spec="collimate a 1550 nm fiber output")
         scoped = self.scoped()
         group = self.group(scoped, B)
-        self.assertEqual(group["requirement"], {"id": B, "name": "Fiber collimator",
+        self.assertEqual(_without_time(group["requirement"]), {"id": B, "name": "Fiber collimator",
                                                 "statement": "collimate a 1550 nm fiber output"})
         self.assertEqual((group["exists"], group["nodes"], group["solutions"], group["node_count"]),
                          (False, [], [], 0))
         self.assertEqual((group["chosen"], group["unassigned"], group["running"]), (None, {"nodes": 0}, 0))
         # a requirement nobody registered: named by its id alone
         unknown = self.group(scoped, "d-cccccccccccc")
-        self.assertEqual(unknown["requirement"], {"id": "d-cccccccccccc", "name": None, "statement": None})
+        self.assertEqual(_without_time(unknown["requirement"]), {"id": "d-cccccccccccc", "name": None, "statement": None})
         self.assertIsNone(unknown["title"])
         # a registration holding more than a requirement may: the document carries the allowed length
         vf.register(self.ws, "d-dddddddddddd", name="n" * 500, statement="s" * 9000)
@@ -291,7 +296,7 @@ class WithRecordsTests(_Workspace):
         # the requirement renamed and restated
         vf.register(self.ws, A, name="780 nm 2x expander, under 110 mm", statement="2x at 780 nm in 110 mm")
         group = changed()
-        self.assertEqual(group["requirement"], {"id": A, "name": "780 nm 2x expander, under 110 mm",
+        self.assertEqual(_without_time(group["requirement"]), {"id": A, "name": "780 nm 2x expander, under 110 mm",
                                                 "statement": "2x at 780 nm in 110 mm"})
 
     def test_damaged_records_never_take_the_tree_away(self) -> None:
@@ -312,7 +317,7 @@ class WithRecordsTests(_Workspace):
         self.assertEqual((got["asphere"]["registered"], got["asphere"]["title"], got["asphere"]["nodes"]),
                          (False, None, 12))
         self.assertEqual(got["asphere"]["from"], {"node": made["ids"]["galilean"][0], "solution": "galilean"})
-        self.assertEqual(group["requirement"], {"id": A, "name": None, "statement": None})
+        self.assertEqual(_without_time(group["requirement"]), {"id": A, "name": None, "statement": None})
         self.assertEqual({n["label"] for n in group["nodes"] if n["solution"] == "asphere-short"},
                          {f"asphere-short\u00b7{i}" for i in (1, 2, 3)})
 
@@ -453,7 +458,7 @@ class LargeTreeTests(_Workspace):
         self.assertNotIn("nodes", probe["groups"][0])
         self.assertEqual((probe["groups"][0]["truncated"], probe["groups"][0]["node_count"]), (True, 600))
         # the probe is what the page's tabs and cards read: the requirement and every solution are in it too
-        self.assertEqual(probe["groups"][0]["requirement"], {"id": A, "name": "Large", "statement": "many nodes"})
+        self.assertEqual(_without_time(probe["groups"][0]["requirement"]), {"id": A, "name": "Large", "statement": "many nodes"})
         self.assertEqual([(s["name"], s["status"], s["nodes"], s["milestone_count"], s["running"])
                           for s in probe["groups"][0]["solutions"]],
                          [(f"s{i}", "active", 100, 3, []) for i in range(1, 7)])

@@ -1,0 +1,353 @@
+/* Live broadcast: 04, the history strip. A long, narrow strip under the instrument deck whose horizontal axis is always
+   the whole session, scaled to fit (no scrolling): the overview beside 02 (the last two minutes per seat, the detail).
+     - density: every listed seat's events (a dispatch, an Engine progress record, an end; a command) summed into one
+       area, binned to the strip's pixel width, so the shape of the session shows: bursts, quiet thinking, long runs;
+     - markers: each finished run (coloured as 01 colours its result: all targets met, some, none), a node a run became,
+       milestones and deliveries of the design tree, a solution's first attempt, the requirement's start;
+     - the best targets met so far (else the best merit of a script's evaluations) as a step line;
+     - the gaps between calls (nothing running, nothing reported for THINK_SHADE_S or more) faintly shaded;
+     - "now" at the right edge and the span as a label ("0 – 42 min").
+   Hover names what is under the pointer (its time and what happened); a click on a run or a node marker selects that
+   attempt (as the tree does). The session is the newest stretch of events without a pause of SESSION_GAP_S, at most
+   the hub's history (RETENTION_S), at least MIN_SPAN_S. Drawn on one canvas, about once a second.
+   The data are the page's (live.js): each attempt's events per second (a.secs, from the hub's state and then its
+   messages), the commands, the attempts' ends and results, the tree's marks. Exposes window.LiveHistory. */
+(function () {
+  'use strict';
+
+  var LT = window.LT || (function () {
+    var f = function (t, v) { return String(t).replace(/\{(\w+)\}/g, function (m, k) { return v && k in v ? v[k] : m; }); };
+    f.word = function (w) { return w; }; f.lang = function () { return 'en'; }; return f;
+  })();
+  var SESSION_GAP_S = 3600;   // a pause this long ends the session before it
+  var MIN_SPAN_S = 60;        // the strip spans a minute at least
+  var THINK_SHADE_S = 10;     // a gap between calls this long is shaded
+  var WAIT_S = 180;           // and longer than this it reads as waiting, not thinking (D7)
+  var REDRAW_S = 1;           // the strip redraws about once a second (sooner after an event, at most 4 a second)
+  var HIT_PX = 6;             // a marker answers the pointer this close
+
+  function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
+  function num(x) { return typeof x === 'number' && isFinite(x) ? x : null; }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  function clock(t) {
+    var d = new Date(t * 1000);
+    function p2(v) { return (v < 10 ? '0' : '') + v; }
+    return p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+  }
+  // a span in the strip's words: seconds, minutes, then hours
+  function duration(s) {
+    s = Math.max(0, s);
+    if (s < 120) return Math.round(s) + ' s';
+    if (s < 7200) return Math.round(s / 60) + ' min';
+    return (s / 3600).toFixed(1) + ' h';
+  }
+
+  function History(ctx) {
+    this.ctx = ctx;   // {serverNow(), attempts() -> the listed attempts, commands() -> the listed commands,
+                      //  marks() -> [{t, kind: 'milestone'|'delivery'|'solution'|'requirement', label}], select(a),
+                      //  version() -> changes with the data, score(targets) -> {met, total, all}}
+    this.root = document.getElementById('hist');
+    this.cv = document.getElementById('hist-cv');
+    this.spanEl = document.getElementById('hist-span');
+    this.tip = document.getElementById('hist-tip');
+    this.drawnAt = -1e9;
+    this.drawnVersion = null;
+    this.hits = [];
+    this.model = null;
+    var self = this;
+    if (!this.root || !this.cv) return;
+    this.cv.addEventListener('mousemove', function (e) { self.hover(e); });
+    this.cv.addEventListener('mouseleave', function () { self.hideTip(); });
+    this.cv.addEventListener('click', function (e) { self.click(e); });
+  }
+
+  // ---------------------------------------------------------------- the session's data
+  History.prototype.collect = function () {
+    var ctx = this.ctx, t1 = ctx.serverNow();
+    if (t1 === null) return null;
+    var secs = Object.create(null), atts = ctx.attempts(), cmds = ctx.commands();
+    atts.forEach(function (a) {
+      var s = a.secs || {};
+      for (var k in s) secs[k] = (secs[k] || 0) + s[k];
+    });
+    cmds.forEach(function (c) { var k = Math.floor(c.t); secs[k] = (secs[k] || 0) + 1; });
+    var keys = Object.keys(secs).map(Number).filter(function (k) { return k <= t1 + 1; }).sort(function (x, y) { return x - y; });
+    var t0;
+    if (keys.length) {
+      var i = keys.length - 1;
+      while (i > 0 && keys[i] - keys[i - 1] <= SESSION_GAP_S) i--;
+      t0 = keys[i];
+    } else t0 = t1 - MIN_SPAN_S;
+    if (t1 - t0 < MIN_SPAN_S) t0 = t1 - MIN_SPAN_S;
+    keys = keys.filter(function (k) { return k >= t0; });
+    // what ran when (no gap of thought while something runs)
+    var busy = [];
+    atts.forEach(function (a) {
+      var s = num(a.startedT);
+      if (s === null) return;
+      var e = num(a.finishedT);
+      busy.push([s, e === null ? (a.status === 'running' ? t1 : s) : e]);
+    });
+    var gaps = [];
+    var prev = null;
+    keys.concat([t1]).forEach(function (k, j) {
+      var at = j === keys.length ? t1 : k + 1;
+      if (prev !== null && k - prev >= THINK_SHADE_S) {
+        var mid = (prev + k) / 2;
+        var covered = busy.some(function (b) { return b[0] <= mid && mid <= b[1]; });
+        if (!covered) gaps.push([prev, k]);
+      }
+      prev = at;
+    });
+    // the markers: runs and the nodes they became, the tree's marks
+    var marks = [];
+    atts.forEach(function (a) {
+      if (a.activity || !a.end) return;
+      var ft = num(a.finishedT);
+      if (ft === null || ft < t0) return;
+      var sc = a.snapshot && ctx.isCurrent(a) ? ctx.score(a.snapshot.targets) : null;
+      var tone = a.status !== 'finished' ? 'bad' : sc && sc.total ? (sc.all ? 'met' : 'unmet') : 'none';
+      marks.push({ t: ft, kind: 'run', tone: tone, a: a, score: sc });
+      if (a.nodeId) marks.push({ t: ft, kind: 'node', a: a });
+    });
+    (ctx.marks() || []).forEach(function (m) { if (num(m.t) !== null && m.t >= t0 && m.t <= t1 + 1) marks.push(m); });
+    // the best so far: a run's targets met (of its verified result), a script's best; else a script's best merit
+    var steps = [], merits = [];
+    atts.forEach(function (a) {
+      if (!a.activity && a.end && a.snapshot && ctx.isCurrent(a)) {
+        var sc = ctx.score(a.snapshot.targets);
+        if (sc.total && num(a.finishedT) !== null) steps.push({ t: a.finishedT, v: sc.met / sc.total });
+      }
+      (a.bests || []).forEach(function (b) {
+        var bt = num(b.t);
+        if (bt === null) return;
+        if (num(b.declared) && num(b.met) !== null) steps.push({ t: bt, v: b.met / b.declared });
+        else if (num(b.merit) !== null) merits.push({ t: bt, m: b.merit });
+      });
+    });
+    var line = [], kind = null;
+    if (steps.length) {
+      kind = 'targets';
+      steps.sort(function (p, q) { return p.t - q.t; });
+      var top = -1;
+      steps.forEach(function (p) { if (p.v > top) { top = p.v; line.push({ t: p.t, v: p.v }); } });
+    } else if (merits.length) {
+      kind = 'merit';
+      merits.sort(function (p, q) { return p.t - q.t; });
+      var lo = Infinity, hi = -Infinity, run = [];
+      merits.forEach(function (p) { if (p.m < lo) { lo = p.m; run.push(p); } hi = Math.max(hi, p.m); });
+      var lowest = run[run.length - 1].m;
+      run.forEach(function (p) { line.push({ t: p.t, v: hi > lowest ? (hi - p.m) / (hi - lowest) : 1, m: p.m }); });
+    }
+    var total = 0;
+    keys.forEach(function (k) { total += secs[k]; });
+    return { t0: t0, t1: t1, secs: secs, keys: keys, gaps: gaps, marks: marks, line: line, lineKind: kind, total: total,
+      commands: cmds.length };
+  };
+
+  // ---------------------------------------------------------------- drawing
+  History.prototype.update = function (t, force) {
+    if (!this.root || !this.cv) return;
+    var v = this.ctx.version();
+    var due = t - this.drawnAt >= REDRAW_S || (v !== this.drawnVersion && t - this.drawnAt >= 0.25);
+    if (!due && !force) return;
+    this.drawnAt = t;
+    this.drawnVersion = v;
+    this.draw();
+  };
+  function cssColor(node, name, fallback) {
+    var v = getComputedStyle(node).getPropertyValue(name).trim();
+    return v || fallback;
+  }
+  History.prototype.draw = function () {
+    var cv = this.cv, g = cv.getContext('2d');
+    var r = cv.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height);
+    var M = this.model = this.collect();
+    this.hits = [];
+    if (!M) return;
+    var span = M.t1 - M.t0;
+    var spanText = LT('0 – {d}', { d: duration(span) });
+    if (this.spanEl && this.spanEl.textContent !== spanText) this.spanEl.textContent = spanText;
+    cv.setAttribute('aria-label', LT('Session history: {n} events over {d}', { n: M.total, d: duration(span) }));
+    if (!w || !h) return;   // hidden (the smallest frames)
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    var root = this.root;
+    var ink = cssColor(root, '--hist-ink', cssColor(root, '--acc', '#9fdcff'));
+    var met = cssColor(root, '--met', '#6fe3c1'), unmet = cssColor(root, '--unmet', '#ffad5c');
+    var bad = cssColor(root, '--bad', '#ff6b7a'), dim = cssColor(root, '--dim', '#7f93a6');
+    var mark = cssColor(root, '--hist-mark', ink);
+    var thin = h < 14;                       // the close-up's line: the density alone
+    var top = thin ? 0 : 4, base = h - (thin ? 0 : 3), ph = Math.max(1, base - top);
+    function X(t) { return (t - M.t0) / span * w; }
+    // thinking gaps: faint shading
+    if (!thin) {
+      M.gaps.forEach(function (gp) {
+        var x0 = X(gp[0]), x1 = X(gp[1]);
+        if (x1 - x0 < 1) return;
+        g.globalAlpha = gp[1] - gp[0] >= WAIT_S ? 0.05 : 0.09;
+        g.fillStyle = dim;
+        g.fillRect(x0, top, x1 - x0, ph);
+      });
+      g.globalAlpha = 1;
+    }
+    // density: events per pixel column, on a square-root scale
+    var n = Math.max(1, Math.floor(w)), bins = new Array(n), peak = 0, i;
+    for (i = 0; i < n; i++) bins[i] = 0;
+    M.keys.forEach(function (k) {
+      var b = clamp(Math.floor((k - M.t0) / span * n), 0, n - 1);
+      bins[b] += M.secs[k];
+    });
+    for (i = 0; i < n; i++) peak = Math.max(peak, bins[i]);
+    this.bins = { n: n, peak: peak };
+    if (peak > 0) {
+      var sq = Math.sqrt(peak);
+      g.beginPath();
+      g.moveTo(0, base);
+      for (i = 0; i < n; i++) {
+        var y = base - (bins[i] ? Math.max(1, Math.sqrt(bins[i]) / sq * ph) : 0);
+        g.lineTo(i, y); g.lineTo(i + 1, y);
+      }
+      g.lineTo(w, base); g.closePath();
+      g.globalAlpha = thin ? 0.9 : 0.42;
+      g.fillStyle = ink; g.fill();
+      g.globalAlpha = 1;
+    }
+    // the base line
+    g.globalAlpha = 0.35; g.fillStyle = dim; g.fillRect(0, base - 0.5, w, 1); g.globalAlpha = 1;
+    if (!thin) {
+      var self = this;
+      // the best so far: a step line
+      if (M.line.length) {
+        g.beginPath();
+        var lx = X(M.line[0].t), ly = top + (1 - M.line[0].v) * (ph - 2) + 1;
+        g.moveTo(lx, ly);
+        M.line.slice(1).forEach(function (p) {
+          var nx = X(p.t), ny = top + (1 - p.v) * (ph - 2) + 1;
+          g.lineTo(nx, ly); g.lineTo(nx, ny); ly = ny;
+        });
+        g.lineTo(w, ly);
+        g.strokeStyle = met; g.lineWidth = 1.5; g.globalAlpha = 0.95; g.stroke(); g.globalAlpha = 1;
+        M.line.forEach(function (p) {
+          self.hits.push({ x: X(p.t), kind: 'best', t: p.t, v: p.v, m: p.m });
+        });
+      }
+      // markers
+      M.marks.forEach(function (m) {
+        var x = Math.round(X(m.t)) + 0.5;
+        if (m.kind === 'run') {
+          g.fillStyle = m.tone === 'met' ? met : m.tone === 'unmet' ? unmet : m.tone === 'bad' ? bad : dim;
+          g.globalAlpha = 0.85; g.fillRect(x - 0.75, top, 1.5, ph); g.globalAlpha = 1;
+          g.beginPath(); g.arc(x, top + 2.5, 2.5, 0, Math.PI * 2); g.fill();
+        } else if (m.kind === 'node') {
+          g.fillStyle = mark;
+          g.beginPath(); g.moveTo(x, top + ph - 9); g.lineTo(x + 3.5, top + ph - 5.5); g.lineTo(x, top + ph - 2);
+          g.lineTo(x - 3.5, top + ph - 5.5); g.closePath(); g.fill();
+        } else if (m.kind === 'milestone' || m.kind === 'delivery') {
+          g.fillStyle = m.kind === 'delivery' ? met : mark;
+          g.fillRect(x - 0.5, top, 1, ph);
+          g.beginPath(); g.moveTo(x, top); g.lineTo(x + 6, top + 2.5); g.lineTo(x, top + 5); g.closePath(); g.fill();
+        } else if (m.kind === 'solution') {
+          g.fillStyle = mark;
+          g.beginPath(); g.moveTo(x - 3.5, base); g.lineTo(x + 3.5, base); g.lineTo(x, base - 6); g.closePath(); g.fill();
+        } else if (m.kind === 'requirement') {
+          g.fillStyle = mark;
+          g.fillRect(x - 1, top, 2, ph);
+        }
+        self.hits.push({ x: x, kind: m.kind, t: m.t, m: m });
+      });
+    }
+    // now
+    g.fillStyle = cssColor(root, '--hist-now', ink);
+    g.globalAlpha = 0.9; g.fillRect(w - 1.5, 0, 1.5, h); g.globalAlpha = 1;
+  };
+
+  // ---------------------------------------------------------------- the pointer
+  History.prototype.at = function (e) {
+    var r = this.cv.getBoundingClientRect(), x = e.clientX - r.left, best = null;
+    this.hits.forEach(function (hh) {
+      var d = Math.abs(hh.x - x);
+      // a run or a node first, then the tree's marks, then the line's steps
+      var rank = hh.kind === 'run' || hh.kind === 'node' ? 0 : hh.kind === 'best' ? 2 : 1;
+      if (d <= HIT_PX && (!best || rank < best.rank || (rank === best.rank && d < best.d))) best = { h: hh, d: d, rank: rank };
+    });
+    return { x: x, w: r.width, hit: best ? best.h : null };
+  };
+  History.prototype.describe = function (p) {
+    var M = this.model;
+    if (!M) return '';
+    var hh = p.hit;
+    if (hh) {
+      var m = hh.m || {}, a = m.a;
+      if (hh.kind === 'run') {
+        var what = a.versionId ? a.versionId : 'a' + a.n;
+        var res = m.score && m.score.total ? LT('{met}/{total} targets met', { met: m.score.met, total: m.score.total })
+          : LT.word(a.status);
+        return clock(hh.t) + ' · ' + LT('run {v}', { v: what }) + ' · ' + res;
+      }
+      if (hh.kind === 'node') return clock(hh.t) + ' · ' + LT('node of {v}', { v: a.versionId || 'a' + a.n });
+      if (hh.kind === 'milestone') return clock(hh.t) + ' · ' + LT('milestone') + (m.label ? ': ' + m.label : '');
+      if (hh.kind === 'delivery') return clock(hh.t) + ' · ' + LT('delivery') + (m.label ? ': ' + m.label : '');
+      if (hh.kind === 'solution') return clock(hh.t) + ' · ' + LT('solution {s} started', { s: m.label || '' });
+      if (hh.kind === 'requirement') return clock(hh.t) + ' · ' + LT('requirement chosen') + (m.label ? ': ' + m.label : '');
+      if (hh.kind === 'best') {
+        return clock(hh.t) + ' · ' + (hh.m !== undefined && hh.m !== null ? LT('best merit {m}', { m: Number(hh.m).toPrecision(3) })
+          : LT('best so far: {p}% of targets met', { p: Math.round(hh.v * 100) }));
+      }
+    }
+    var span = M.t1 - M.t0, t = M.t0 + clamp(p.x / Math.max(p.w, 1), 0, 1) * span;
+    var gap = null;
+    M.gaps.forEach(function (gp) { if (gp[0] <= t && t <= gp[1]) gap = gp; });
+    if (gap) {
+      var len = gap[1] - gap[0];
+      return clock(gap[0]) + ' · ' + (len >= WAIT_S ? LT('waiting, {d}', { d: duration(len) }) : LT('thinking, {d}', { d: duration(len) }));
+    }
+    // the events of this pixel column's time
+    var per = span / Math.max(1, Math.floor(p.w)), from = t - per / 2, to = t + per / 2, count = 0;
+    M.keys.forEach(function (k) { if (k >= Math.floor(from) && k <= to) count += M.secs[k]; });
+    return clock(t) + ' · ' + LT('{n} events', { n: count });
+  };
+  History.prototype.hover = function (e) {
+    if (!this.tip) return;
+    var p = this.at(e), text = this.describe(p);
+    if (!text) { this.hideTip(); return; }
+    this.tip.textContent = text;
+    this.tip.hidden = false;
+    var tw = this.tip.offsetWidth;
+    this.tip.style.left = Math.round(clamp(p.x - tw / 2, 0, Math.max(0, p.w - tw))) + 'px';
+    this.cv.style.cursor = p.hit && p.hit.m && p.hit.m.a ? 'pointer' : '';
+  };
+  History.prototype.hideTip = function () { if (this.tip) this.tip.hidden = true; this.cv.style.cursor = ''; };
+  History.prototype.click = function (e) {
+    var p = this.at(e);
+    if (p.hit && p.hit.m && p.hit.m.a) this.ctx.select(p.hit.m.a);
+  };
+
+  // for tests and tools: what the strip shows now
+  History.prototype.debug = function () {
+    var M = this.model, r = this.cv ? this.cv.getBoundingClientRect() : { width: 0, height: 0 };
+    var vis = !!this.root && getComputedStyle(this.root).display !== 'none' && r.width > 0 && r.height > 0;
+    if (!M) return { visible: vis };
+    return { visible: vis, width: Math.round(r.width), height: Math.round(r.height), t0: M.t0, t1: M.t1, span: M.t1 - M.t0,
+      label: this.spanEl ? this.spanEl.textContent : '', events: M.total, commands: M.commands,
+      bins: this.bins || null, gaps: M.gaps.length, waiting: M.gaps.filter(function (gp) { return gp[1] - gp[0] >= WAIT_S; }).length,
+      marks: M.marks.map(function (m) { return { kind: m.kind, tone: m.tone || null, t: m.t, key: m.a ? m.a.id : null }; }),
+      line: M.line.map(function (p) { return [p.t, Number(p.v.toFixed(4))]; }), lineKind: M.lineKind,
+      hits: this.hits.map(function (hh) { return { x: Math.round(hh.x), kind: hh.kind, key: hh.m && hh.m.a ? hh.m.a.id : null }; }) };
+  };
+  History.prototype.tipAt = function (x) {
+    var r = this.cv.getBoundingClientRect();
+    return this.describe(this.at({ clientX: r.left + x }));
+  };
+
+  window.LiveHistory = History;
+})();

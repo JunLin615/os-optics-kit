@@ -38,6 +38,11 @@ media = ["imageio-ffmpeg>=0.5,<1"]
 [project.scripts]
 os-optics-kit = "os_optics_kit.cli:main"
 
+# The Engine asks it for a monitor of every evaluation and command that has none: with a Live channel for the work,
+# script evaluations, runs and lookups show on the Live page (os_optics_kit.live.provider).
+[project.entry-points."os_optics.monitor_providers"]
+kit = "os_optics_kit.live.provider:provide"
+
 [project.urls]
 Homepage = "https://opensci-optics.com/"
 Documentation = "https://github.com/JunLin615/os-optics-kit#readme"

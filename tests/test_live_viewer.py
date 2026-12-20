@@ -40,7 +40,9 @@ ATTEMPT_KEYS = {"attempt_key", "attempt", "version_id", "label", "agent", "sessi
                 "started_t", "compute_budget", "wavelengths_nm", "changes", "engine_args", "activity", "status",
                 "liveness",
                 "lost_reason", "superseded", "phase", "completed_phases", "last", "counters", "first_t", "last_t",
-                "beat_t", "end", "finished_t", "snapshot", "result_state", "node_id"}
+                "beat_t", "end", "finished_t", "snapshot", "result_state", "node_id",
+                # a script's evaluations (live.provider): count, best so far, its steps
+                "evaluations", "best", "bests"}
 
 
 def _request(url_host: str, port: int, method: str, path: str) -> tuple[int, dict]:

@@ -429,15 +429,18 @@ def solutions_document(overview: dict | None, running: list[dict], *, head_branc
 
 
 def requirement_summary(record: Any, design: str | None) -> dict | None:
-    """``{"id", "name", "statement"}`` of a requirement's registration (``design_scope.requirement_view``; a name or a
+    """``{"id", "name", "statement", "created_at"}`` of a requirement's registration (``design_scope.requirement_view``; a name or a
     statement it does not give is None), None for the workspace-wide tree. A registration holding more than a
     requirement may (``design_scope.STATEMENT_MAX``) is cut there: a document stays bounded whatever a file holds."""
     if design is None:
         return None
     view = design_scope.requirement_view(record) if isinstance(record, dict) else {}
     name, statement = view.get("name"), view.get("statement")
+    created = view.get("created_at")
     return {"id": design, "name": name[:REQUIREMENT_NAME_MAX] if isinstance(name, str) and name else None,
-            "statement": statement[:design_scope.STATEMENT_MAX] if isinstance(statement, str) and statement else None}
+            "statement": statement[:design_scope.STATEMENT_MAX] if isinstance(statement, str) and statement else None,
+            # (when it was started: the Live page's history strip marks it)
+            "created_at": created[:40] if isinstance(created, str) and created else None}
 
 
 def mark_notes(marks: sol.Marks) -> dict[str, str]:
