@@ -234,6 +234,10 @@ sampling; at 150 evaluations its objective was 94.14 against 94.09 without the l
 | `STOPPED` | 2 | budget, iteration cap, a solver stop, or convergence at an infeasible point, with a feasible best |
 | `INTERRUPTED` | 130 | Ctrl-C; the files written so far are kept |
 
+A finished optimization of a Project that belongs to a requirement is recorded in the design tree as one node,
+which holds the best Project with `result.json`: the command's output names it under `node`
+([finished runs become nodes](design-tree.md#finished-runs-become-nodes)).
+
 `--out` holds `spec.json` (the spec as run, defaults filled in and the base Project inlined: it runs again by
 itself), `history.jsonl` (one line per engine evaluation: `index`, `role` (`start`, `step`, `jacobian`),
 `candidate`, objective, values, margins, `infeasible`, `rays_lost`, `reason`, `seconds`, identity hashes, and

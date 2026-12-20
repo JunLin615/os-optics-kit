@@ -7,8 +7,8 @@ compatibility: Python 3.11+; os-optics>=0.17,<0.18 with os-optics-kit; os-optics
 
 # optical-design
 
-The `os-optics` engine computes; `os-optics-kit` edits, studies, analyses and presents. Never write an ad-hoc ray
-tracer. Not for non-optical work or a formula with no design to run.
+The `os-optics` engine computes; `os-optics-kit` edits, studies, analyses and presents. Never write a ray
+tracer. Not for non-optical work or a formula with nothing to run.
 
 ## Start here
 
@@ -17,7 +17,7 @@ tracer. Not for non-optical work or a formula with no design to run.
 3. Start from a kit case, a lens starting point, an imported prescription or
    `os-optics project example`.
 4. Loop: `os-optics project check P.json`, `project run P.json --out-dir RUN`, `os-optics-kit summary RUN`,
-   edit by ID, rerun or study; commit milestones.
+   edit by ID, rerun or study; mark milestones.
 5. Keep output small: `guides/context-budget.md`.
 
 ## Route by task
@@ -32,7 +32,7 @@ tracer. Not for non-optical work or a formula with no design to run.
 | Run, ray tracing, spot, compare, 3D view (光路仿真、光线追迹、光斑) | `tools/summary.md`, `tools/compare.md`, `tools/view.md` |
 | Sweep, sensitivity, tolerance (扫描、灵敏度、公差) | `tools/sweep.md`, `tools/sensitivity.md`, `tools/tolerance.md` |
 | Optimize, zoom, batch studies (优化、变焦) | `tools/optimize.md`, `tools/zoom.md`, `tools/study.md` |
-| History, branches, roll back (设计树) | `workflows/design-tree.md`, `tools/node.md` |
+| Requirement, solutions, branches, history, roll back (需求、方案、设计树) | `workflows/design-tree.md` |
 | Long design: team, review, learn (长任务、团队) | `workflows/design-team.md` |
 | MTF, field, distortion, fans, image, SFR (像质、畸变) | `tools/mtf.md`, `tools/field.md`, `tools/field-points.md`, `tools/fans.md`, `tools/image.md`, `tools/sfr.md` |
 | Catalog parts (选型、目录) | `tools/candidates.md` |

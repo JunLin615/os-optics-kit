@@ -1066,7 +1066,11 @@ def main(argv=None):
         summary = run_sensitivity(spec, args.out, base=base, base_path=args.base, spec_dir=args.spec.parent,
                                   overwrite=args.overwrite, plots=not args.no_plots, report=not args.no_report,
                                   **opts.execution_arguments(args))
-        return summary if summary["status"] in opts.EXIT_CODES else compact(summary)
+        if summary["status"] in opts.EXIT_CODES:
+            return summary
+        from .study import node as study_node
+
+        return study_node.record_planned(args.out, compact(summary))  # a finished study is one design-tree node
 
     return wc.emit(workflow, EXIT_CODES)
 

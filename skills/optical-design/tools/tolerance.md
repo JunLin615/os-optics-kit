@@ -1,7 +1,7 @@
 ---
 name: tolerance
 description: Seeded tolerance study - draw independent offsets from declared uniform or truncated-normal distributions, save the sample set before any run, run and count every sample, and report target distributions, optionally after solving compensators. Use it to estimate how often a design meets its targets.
-version: 0.6.0
+version: 0.7.0
 command: os-optics-kit tolerance
 requires: os-optics>=0.17,<0.18
 kind: tool
@@ -44,7 +44,7 @@ the samples run. `--evaluator session`: `tools/study/session.md`.
 
 `sampling.json` and `samples.csv` (written before any run), `samples/`, `table.csv`, `summary.json`,
 `plots/`, `report/`. Stdout: counts per outcome, PASS fraction, per-target percentiles,
-unsuccessful samples, the `compensation` block. Exit 0 at least one PASS sample (or drawn,
+unsuccessful samples, the `compensation` block, `node` (`tools/node/runs.md`). Exit 0 at least one PASS sample (or drawn,
 planned), 1 no PASS sample or a `--verify-seed` mismatch, 4 refused spec or invalid input, 130 cancelled
 (resumable).
 
@@ -73,7 +73,8 @@ os-optics-kit tolerance --verify-seed tol
 
 ## Version
 
+0.7.0: `node`.
 0.6.0: optional `binds`.
 0.5.0: `--evaluator session`, `--keep-runs`.
 0.4.0 (os-optics-kit 0.5.0): caller-declared compensation, for os-optics 0.14.
-0.3.0 (os-optics-kit 0.4.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.
+0.3.0 (os-optics-kit 0.4.0): first version.

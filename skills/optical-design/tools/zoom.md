@@ -1,7 +1,7 @@
 ---
 name: zoom
 description: Zoom study of a fixed prescription: solve two moving groups' positions per requested focal length with the focus held on a fixed image plane (engine paraxial analysis), write them as named configurations of one Project, report achieved EFL, focus error, travel and clearance per sample.
-version: 0.1.0
+version: 0.2.0
 command: os-optics-kit zoom
 requires: os-optics>=0.17,<0.18
 kind: tool
@@ -35,11 +35,11 @@ kind: tool
 ## Outputs
 
 `DIR/project.json` (one configuration per sample: anchors keep their id, others `efl_042p50`), `trajectory.json`,
-`trajectory.csv` and a Markdown report of the same table; with `--study`, `DIR/study` (a sweep study, parameter
+`trajectory.csv` and a Markdown report; with `--study`, `DIR/study` (a sweep study, parameter
 `efl_mm`, for `compare`, `plot sweep`, `report`, `present`). Per sample: requested and achieved EFL, positions, focus error
 (rear focal point minus image plane along the axis), clearances, `status` (`PASS`, `FAIL`, `INFEASIBLE`,
 `UNSOLVED`, `UNVERIFIED`) and `reasons` (`TRAVEL_EXCEEDED`, `CLEARANCE_VIOLATED`, `EFL_OUT_OF_TOLERANCE`,
-`FOCUS_OUT_OF_TOLERANCE`, `BRANCH_MISMATCH`, `CONTINUITY_UNVERIFIED`, solver codes). Stdout: compact JSON with counts, coverage
+`FOCUS_OUT_OF_TOLERANCE`, `BRANCH_MISMATCH`, `CONTINUITY_UNVERIFIED`, solver codes). Stdout: JSON with `node` (`tools/node/runs.md`), counts, coverage
 (`covered_fraction`, `pass_intervals_mm`), worst values, anchors, the samples that are not PASS and `continuity`
 breaks; an anchor outside the requested range is reported under `anchors_outside_range`. Exit 0 all PASS, 1 otherwise, 4 refused (`SPEC_INVALID`, `UNKNOWN_ID`, `OUTPUT_EXISTS`,
 `AXIS_FOLDED`, `IMAGE_PLANE_OFF_AXIS`, `IMAGE_PLANE_MISMATCH`, `UNGROUPED_PATH_ELEMENT`). Summary `image_plane`: the plane the focus is held on; if the targets measure on another, its `note` says so: tell the user.
@@ -63,4 +63,4 @@ os-optics-kit zoom studies/zoom_constrained.json --out constrained
 
 ## Version
 
-0.1.0: first version, for os-optics 0.14.
+0.2.0: `node`. 0.1.0: first version.

@@ -5,9 +5,9 @@ from __future__ import annotations
 import io
 import math
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 
+from . import _tempdir
 from . import workflow_common as wc
 from ._engine import require_engine
 from ._version import __version__
@@ -211,7 +211,7 @@ def simulate(
     }
     # Finish the files before replacing the previous result. Publish the manifest after the arrays and preview.
     out_dir.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".image-simulation-", dir=out_dir.parent) as staging:
+    with _tempdir.TemporaryDirectory(prefix=".image-simulation-", dir=out_dir.parent) as staging:
         temporary = Path(staging)
         np.savez_compressed(temporary / LINEAR_FILE, pixels=rendered.pixels, wavelengths_nm=wavelengths, **ledger)
         _write_preview(image_module, temporary / PREVIEW_FILE, rendered.pixels[..., preview_order], gain)

@@ -1,12 +1,14 @@
-/* Live broadcast: the operations panels drawn over the 3D stage. Left: the seats, one per design case (its title and
-   the agents at work on it), each with its running attempts as rows ("v3 · a2") and a brief unfurl of every action.
+/* Live broadcast: the operations panels drawn over the 3D stage. Left: the seats, one per solution (the files that
+   name it share the seat; a design case that names none has a seat of its own: live.js "groups"), with its title and
+   the agents at work on it, each with its running attempts as rows ("v3 · a2") and a brief unfurl of every action.
    Right: results (the featured attempt's spot plots large, its parent chain's results as a trail, the other cases'
    latest results compact). Bottom: the instrument deck: recent commands (case, verb, target), one activity lane per
    case (Engine progress records over recent time, with its commands and results marked), the interaction rate with
    its recent history, and the numbers (running attempts, ended attempts, each case's newest verified targets). Top:
    the version tree of a case (VersionTree, a popover under its tab) and the Earlier picker of the archived cases
    (Earlier, at the end of the case strip). Commands (a dispatched run or edit) are counted apart from Engine progress
-   records. Every item names its own case and attempt.
+   records. Every item names its own case and attempt. Requirements draws the whole-workspace scope's cards, one per
+   requirement.
    The rate counts events: every live interaction observed on the channel counts one, by its seat: a dispatch (a run
    or an edit starting), an Engine progress record, and a run's end (a result handed back, a failure or a stop; the
    result's snapshot is that end's payload, not another event). The big number is events per second over the last
@@ -37,6 +39,18 @@
   function seatTextRGB(rgb) { return window.LiveTheme ? window.LiveTheme.seatText(rgb) : rgb; }
   var NICE = [0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
   var TRACE_S = 120;          // the activity lanes' window (s)
+  // Every design case has a seat, and a workspace soon holds a dozen. The seats column and the activity lanes show
+  // the most active ones (rankSeats, pickSeats) and fold the rest away:
+  var SEATS_SHOWN = 8;        // seats drawn in the column (fewer where the column is too short for their slots)
+  var SEAT_MIN_H = 64;        // a seat's least slot (px)
+  var SEAT_OPEN_H = 40;       // and its least slot while the folded seats are unfolded
+  var IDLE_H = 22;            // the line that stands for the folded seats (px)
+  var TRACE_LANES = 8;        // activity lanes at most; fewer where the panel is too short (TRACE_LANE_MIN each)
+  var TRACE_LANE_MIN = 26;    // a lane's least height (px): its name's line and a trace one can read
+  // A burst's afterglow: each second keeps this share of the trace's height from the second before, so a run of one
+  // second (a few pixels wide in the window) leaves a slope the eye finds. The ticks along the lane's base and the
+  // rate at its name stay the counted records.
+  var TRACE_HOLD = 0.72;
   var RATE_BIN = 10, RATE_N = 30; // the rate history: 10 s bins over five minutes
   var EV_WIN = 10;            // the rate now: events per second over the last 10 s
   var LOG_MAX = 40;           // command rows kept (the deck shows what fits)
@@ -61,14 +75,15 @@
     if (!a || a.status !== 'finished' || isCurrent(a)) return null;
     var rs = a.resultState;
     return rs === 'replaced' ? 'replaced' : rs === 'not-current' ? 'not current' : rs === 'other-input' ? 'other input'
-      : rs === 'none' ? 'no result' : 'pending';
+      : rs === 'none' ? (a.activity ? 'analysis done' : 'no result') : 'pending';
   }
   // what a result word means, for the titles of the dimmed places that show it
   var RESULT_WHY = {
     'replaced': 'another run is in its run directory now',
     'not current': 'its run failed the integrity or freshness check',
     'other input': 'the run directory holds a run of other Project content',
-    'no result': 'it recorded no result'
+    'no result': 'it recorded no result',
+    'analysis done': 'an analysis of this version: it wrote no run to show'
   };
   function resultWhy(word) { return RESULT_WHY[word] || ''; }
   function shortProject(name) {
@@ -155,7 +170,12 @@
   // ------------------------------------------------------------------------------------------------ Panels
   function Panels(ctx) {
     this.ctx = ctx;           // {live, seats(), isCurrent(a), isRunning(a), featuredId(), pinned(), caseOf(a), vtag(a),
-                              //  prior(a), trail(a), newestResult(case), newestAgent(case), U: helpers}
+                              //  prior(a), trail(a), newestResult(case), newestAgent(case), U: helpers; optional,
+                              //  the page's scope (live.js): mine(a), mineCase(case), counts(case, a), origin(a),
+                              //  caseOrigin(case) -> the label of another conversation's attempt or case, or '';
+                              //  optional, the page's groups: seatCases(seat) -> the cases a seat stands for
+                              //  (default: the case of the seat's key), rowTag(a) -> an attempt's name on its seat;
+                              //  optional, the conversation as a label: seatNote(seat), attemptNote(a) -> text or ''}
     this.U = ctx.U;
     this.seatsEl = document.getElementById('seats');
     this.resultsEl = document.getElementById('results');
@@ -194,6 +214,20 @@
     this.buildNums();
   }
 
+  // the page's scope (live.js "scope"); without it every attempt and case is this design's
+  Panels.prototype.mine = function (a) { return this.ctx.mine ? this.ctx.mine(a) : true; };
+  Panels.prototype.mineCase = function (C) { return this.ctx.mineCase ? this.ctx.mineCase(C) : true; };
+  Panels.prototype.counts = function (C, a) { return this.ctx.counts ? this.ctx.counts(C, a) : true; };
+  Panels.prototype.origin = function (a) { return this.ctx.origin ? this.ctx.origin(a) : ''; };
+  Panels.prototype.caseOrigin = function (C) { return this.ctx.caseOrigin ? this.ctx.caseOrigin(C) : ''; };
+  // the cases a seat stands for, and an attempt's name on its seat
+  Panels.prototype.seatCases = function (seat) {
+    if (this.ctx.seatCases) return this.ctx.seatCases(seat);
+    var C = this.ctx.live.cases[seat.key];
+    return C ? [C] : [];
+  };
+  Panels.prototype.rowTag = function (a) { return this.ctx.rowTag ? this.ctx.rowTag(a) : this.ctx.vtag(a); };
+
   Panels.prototype.buildResults = function () {
     var r = this.resultsEl;
     r.innerHTML = '';
@@ -209,7 +243,7 @@
     var self = this;
     this.num = {};
     this.numLabel = {};
-    [['run', 'running'], ['done', 'runs done'], ['met', 'targets met']].forEach(function (d) {
+    [['run', 'in progress'], ['done', 'runs done'], ['met', 'targets met']].forEach(function (d) {
       var b = el('div', 'num n-' + d[0]);
       var v = el('b', null, '0');
       b.appendChild(v);
@@ -223,7 +257,7 @@
   };
 
   // ---------------------------------------------------------------- seats
-  // a seat per design case: its title and the agent(s) at work on it, its attempts as rows
+  // a seat per group (a solution, else a design case): its title and the agent(s) at work on it, its attempts as rows
   Panels.prototype.seatBox = function (seat) {
     var S = this.seatEls[seat.key];
     if (S) return S;
@@ -235,6 +269,8 @@
     name.title = seat.name;
     head.title = seat.name;   // where the name itself is not shown (the presentation's narrow rail in the workbench)
     head.appendChild(name);
+    var org = el('span', 'seat-org');
+    head.appendChild(org);
     var who = el('span', 'seat-who');
     head.appendChild(who);
     // the action unfurls on the seat's own line, right of its name
@@ -250,23 +286,63 @@
     var port = el('i', 'port');
     root.appendChild(port);
     this.seatsEl.appendChild(root);
-    S = this.seatEls[seat.key] = { seat: seat, root: root, head: head, name: name, who: who, n: n, act: act, av: av, at: at,
+    S = this.seatEls[seat.key] = { seat: seat, root: root, head: head, name: name, org: org, who: who, n: n, act: act, av: av, at: at,
       runs: runs, rows: Object.create(null), port: port, queue: [], showing: null, order: [] };
     this.place();
     return S;
   };
   // seats keep their slots: a fixed slot height from the column height and the number of seats (min 3)
+  // Beyond SEATS_SHOWN seats (or as many as the column holds at SEAT_MIN_H each) only the most active ones are drawn
+  // (pickSeats); the others are folded into one line at the column's foot, "+N idle", which names them in its title
+  // and unfolds them on a click (and folds them again on the next).
   Panels.prototype.place = function () {
-    var keys = this.ctx.seats().map(function (s) { return s.key; });
+    var every = this.ctx.seats();
     var h = this.seatsEl.clientHeight || 600;
-    var slot = clamp(h / Math.max(keys.length, 3), 64, 172);
+    var most = Math.min(SEATS_SHOWN, Math.max(3, Math.floor((h - IDLE_H) / SEAT_MIN_H)));
+    var folding = every.length > most;
+    var shown = folding && !this.seatsOpen ? this.pickSeats(every, most) : every;
+    var keys = shown.map(function (s) { return s.key; });
+    var colRoom = folding ? h - IDLE_H : h;        // the column without the line at its foot
+    // unfolded, the seats share the column in slimmer slots (a head and a run), so the line at its foot stays free
+    var slot = clamp(colRoom / Math.max(keys.length, 3), folding && this.seatsOpen ? SEAT_OPEN_H : SEAT_MIN_H, 172);
     this.slotH = slot;
+    this.placedKey = keys.join('|') + (this.seatsOpen ? '|open' : '');
+    this.placedAll = every.map(function (s) { return s.key; }).join('|');
     var self = this;
+    // the command log follows: rows of a seat the page does not list are put away with it
+    this.listedSeats = Object.create(null);
+    every.forEach(function (s) { self.listedSeats[s.key] = true; });
+    Array.prototype.forEach.call(this.logIn ? this.logIn.children : [], function (row) {
+      var k = row.getAttribute('data-seat');
+      row.style.display = k === null || self.listedSeats[k] ? '' : 'none';
+    });
+    // every seat box drawn so far: one the page no longer lists (its scope) is put away like a folded one
+    Object.keys(this.seatEls).forEach(function (k) {
+      var S = self.seatEls[k];
+      var hide = keys.indexOf(k) < 0;
+      if (S.hidden !== hide) { S.hidden = hide; S.root.style.display = hide ? 'none' : ''; }
+    });
+    var idle = this.idleEl;
+    if (!idle) {
+      idle = this.idleEl = el('button', 'seat-idle');
+      idle.type = 'button';
+      idle.addEventListener('click', function () { self.seatsOpen = !self.seatsOpen; self.place(); });
+      this.seatsEl.appendChild(idle);
+    }
+    var folded = every.filter(function (seat) { return keys.indexOf(seat.key) < 0; });
+    idle.style.display = folding ? '' : 'none';
+    if (folding) {
+      var text = this.seatsOpen ? LT('fold idle') : LT('+{n} idle', { n: folded.length });
+      if (idle.textContent !== text) idle.textContent = text;
+      idle.title = this.seatsOpen ? LT('Show the most active seats only')
+        : folded.map(function (seat) { return seat.name; }).join('\n');
+      idle.style.top = Math.round(Math.min(h - IDLE_H, keys.length * slot)) + 'px';
+    }
     keys.forEach(function (k, i) {
       var S = self.seatEls[k];
       if (!S) return;
       // the last seat may use the rest of the column (one agent with many runs)
-      var room = i === keys.length - 1 ? Math.max(slot, h - i * slot) : slot;
+      var room = i === keys.length - 1 ? Math.max(slot, colRoom - i * slot) : slot;
       S.root.style.top = Math.round(i * slot) + 'px';
       S.root.style.height = Math.round(room - 12) + 'px';
       var row = S.runs.firstChild, rowH = row ? row.offsetHeight + 2 : 21;
@@ -303,10 +379,14 @@
     }
   };
 
-  // the rows a seat shows: its case's running attempts, then the ones that ended in the last RECENT_FINISHED_S
+  // the rows a seat shows: its cases' running attempts, then the ones that ended in the last RECENT_FINISHED_S
   Panels.prototype.seatRuns = function (seat, t) {
-    var C = this.ctx.live.cases[seat.key];
-    var mine = C ? C.attList : [];
+    var cases = this.seatCases(seat);
+    var mine = cases.length === 1 ? cases[0].attList : [];
+    if (cases.length > 1) {
+      cases.forEach(function (C) { mine = mine.concat(C.attList); });
+      mine.sort(function (a, b) { return (a.attemptSeenAt || 0) - (b.attemptSeenAt || 0) || a.n - b.n; });
+    }
     var out = mine.filter(function (a) {
       if (a.status === 'running' && a.liveness !== 'lost') return true;
       return a.end && a.endedAt !== null && t - a.endedAt < RECENT_FINISHED_S;
@@ -328,12 +408,20 @@
     if (S.n.textContent !== nTxt) S.n.textContent = nTxt;
     S.root.classList.toggle('busy', running > 0);
     if (S.name.textContent !== S.seat.name) { S.name.textContent = S.seat.name; S.name.title = S.head.title = S.seat.name; }
-    // the agents at work on the case (else its latest), newest first; all of them in the tooltip
-    var C = this.ctx.live.cases[S.seat.key], agents = [];
+    // another conversation's case (scoped): its seat says so
+    var cases = this.seatCases(S.seat), C = cases.length ? cases[cases.length - 1] : null;
+    var org = C ? this.caseOrigin(C) : '';
+    // (a seat of the scope whose runs are all another conversation's says that, without the look of a reference)
+    var orgText = org || (this.ctx.seatNote ? this.ctx.seatNote(S.seat) : '');
+    if (S.org.textContent !== orgText) { S.org.textContent = orgText; S.org.classList.toggle('note', !org && !!orgText); }
+    if (S.foreign !== !!org) { S.foreign = !!org; S.root.classList.toggle('foreign', !!org); }
+    // the agents at work on the seat's cases (else their latest), newest first; all of them in the tooltip
+    var agents = [], every = [];
     runs.forEach(function (a) { if (a.agent !== null && self.ctx.isRunning(a) && agents.indexOf(String(a.agent)) < 0) agents.push(String(a.agent)); });
     if (!agents.length && C) { var ag = this.ctx.newestAgent(C); if (ag) agents.push(ag); }
+    cases.forEach(function (c) { c.agents.forEach(function (x) { if (every.indexOf(x) < 0) every.push(x); }); });
     var who = agents.slice(0, 2).join(' · ') + (agents.length > 2 ? ' +' + (agents.length - 2) : '');
-    if (S.who.textContent !== who) { S.who.textContent = who; S.who.title = C && C.agents.length ? C.agents.join(', ') : who; }
+    if (S.who.textContent !== who) { S.who.textContent = who; S.who.title = every.length ? every.join(', ') : who; }
     var shown = runs.slice(0, S.maxRows || 3);
     var ids = shown.map(function (a) { return a.id; });
     // rows: keyed by attempt key; a row belongs to one attempt and shows only that attempt
@@ -355,17 +443,19 @@
       var word = resultWord(a, self.ctx.isCurrent), stale = !!word && word !== 'pending';
       var st = stat === 'running' ? '' : stat === 'finished' ? (sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : '') :
         stat === 'failed' ? '✕' : stat === 'cancelled' ? '–' : stat === 'lost' ? LT.word('lost') : stat === 'superseded' ? LT.word('sup') : '';
-      var key = self.ctx.vtag(a) + '|' + a.label + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness + '|' + word;
+      var tag = self.rowTag(a), note = self.ctx.attemptNote ? self.ctx.attemptNote(a) : '';
+      var key = tag + '|' + a.label + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness + '|' + word + '|' + note;
       if (key !== R.key) {
         R.key = key;
-        R.p.textContent = self.ctx.vtag(a);
+        R.p.textContent = tag;
         R.l.textContent = a.label;
         R.a.textContent = '';
         R.st.textContent = st;
         R.root.className = 'run ' + stat + (sc && !sc.all ? ' unmet' : '') + (a.liveness === 'late' ? ' late' : '') +
           (stale ? ' stale' : '');
-        R.root.title = self.ctx.vtag(a) + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + LT.word(stat) +
-          (a.liveness && stat === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (stale ? ' · ' + LT.word(word) + ': ' + LT(resultWhy(word)) : '');
+        R.root.title = tag + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + LT.word(stat) +
+          (a.liveness && stat === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (stale ? ' · ' + LT.word(word) + ': ' + LT(resultWhy(word)) : '') +
+          (note ? ' · ' + note : '');
       }
       R.root.classList.toggle('air', a.id === featuredId);
       // the pip flashes with every record of this attempt
@@ -409,7 +499,9 @@
     var narrow = w < 200;
     var pinned = !!s && ctx.pinned() === s.id;
     var word = resultWord(s, ctx.isCurrent);
-    var key = (s ? s.id + '|' + s.status + '|' + word + '|' + (s.phase || '') + '|' + pinned + '|' + (s.seat ? s.seat.name : '') : '') + '|' +
+    // whose result it is (scoped): the shown one's origin (an earlier result may be another conversation's)
+    var org = st.att ? this.origin(st.att) : s ? this.origin(s) : '';
+    var key = (s ? s.id + '|' + s.status + '|' + word + '|' + (s.phase || '') + '|' + pinned + '|' + (s.seat ? s.seat.name : '') : '') + '|' + org + '|' +
       st.mode + '|' + (st.sid || '') + '|' + (st.spots ? st.spots.length : 0) + '|' +
       hist.map(function (x) { return x.id; }).join(',') + '|' + w;
     if (key === this.feat.key) return;
@@ -427,7 +519,9 @@
     who.appendChild(el('i', 'seat-dot'));
     who.appendChild(el('span', 'f-seat', s.agent !== null ? String(s.agent) : LT('local')));
     who.appendChild(el('span', 'f-proj', seat.name));
+    if (org) who.appendChild(el('span', 'f-org', org));
     f.appendChild(who);
+    f.classList.toggle('foreign', !!org);
     var title = el('div', 'f-title');
     title.appendChild(el('span', 'f-label', (s.versionId || 'a' + s.n) + (s.label ? ' · ' + s.label : '')));
     // an earlier result is titled with its own version and attempt (and the one now running)
@@ -551,7 +645,9 @@
     live.caseOrder.forEach(function (ck) {
       if (fa && fa.caseKey === ck) return;
       var C = live.cases[ck], best = null;
+      if (!self.mineCase(C)) return;   // scoped: another conversation's results stay under its tab
       C.attList.forEach(function (a) {
+        if (!self.counts(C, a)) return;
         if (ctx.isCurrent(a) && a.landed && (!best || (a.finishedT || 0) > (best.finishedT || 0) ||
             ((a.finishedT || 0) === (best.finishedT || 0) && a.n > best.n))) best = a;
       });
@@ -648,6 +744,8 @@
   Panels.prototype.logRow = function (r, fresh) {
     var n = el('div', 'lr ' + r.cls + (fresh ? ' new' : ' old'));
     n.style.setProperty('--seat', r.seat.color);
+    n.setAttribute('data-seat', r.seat.key);
+    if (this.listedSeats && !this.listedSeats[r.seat.key]) n.style.display = 'none';
     n.appendChild(el('span', 'lt', clock(r.ms)));
     n.appendChild(el('span', 'ls', r.seat.name));
     var lv = el('span', 'lv', LT.word(r.verb));
@@ -734,7 +832,12 @@
     }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    var seats = this.ctx.seats();
+    var every = this.ctx.seats();
+    // up to four seats each have a lane, as ever; beyond that as many as the panel holds legibly, eight at most
+    var gapFit = 3;
+    var fit = every.length <= 4 ? every.length
+      : clamp(Math.floor((h + gapFit) / (TRACE_LANE_MIN + gapFit)), 4, TRACE_LANES);
+    var seats = this.pickSeats(every, fit);
     var now = Math.floor(t), frac = t - now;
     var n = TRACE_S, self = this;
     // the workspace layout (live-workspace.css) and the presentation inside the workbench (live-embedded.css) name
@@ -780,7 +883,9 @@
     var series = seats.map(function (seat) {
       var v = new Array(n + 2);
       for (var i = 0; i <= n + 1; i++) { var b = self.bins[now - n + i]; v[i] = b ? (b[seat.key] || 0) : 0; }
-      var sm = v.map(function (x, i) { return (v[i - 1] || 0) * 0.25 + x * 0.5 + (v[i + 1] || 0) * 0.25; });
+      var held = new Array(n + 2), carry = 0;       // the afterglow (TRACE_HOLD)
+      for (var hi = 0; hi <= n + 1; hi++) { carry = Math.max(v[hi], carry * TRACE_HOLD); held[hi] = carry; }
+      var sm = held.map(function (x, i) { return (held[i - 1] || 0) * 0.25 + x * 0.5 + (held[i + 1] || 0) * 0.25; });
       var r = 0; for (var k2 = n - 4; k2 <= n; k2++) r += v[k2] || 0;   // the last five seconds
       return { seat: seat, v: sm, rate: r / (4 + frac) };
     });
@@ -873,6 +978,9 @@
     g.textBaseline = 'bottom';
     g.fillStyle = rgba(th.grid, 0.45);
     for (var m2 = 30; m2 < n; m2 += 30) g.fillText('-' + m2 + 's', Math.round(x0 + cw - m2 * dx) + 3, h - 4);
+    // the seats without a lane (idle longer than the ones drawn)
+    this.traceHidden = every.length - seats.length;
+    if (this.traceHidden > 0) g.fillText(LT('+{n} idle', { n: this.traceHidden }), x0 + 3, h - 4);   // (the window's oldest end)
     // ticks: a command rises through its seat's lane; a result is a diamond at the lane's top (filled: all met)
     var laneOf = Object.create(null);
     seats.forEach(function (seat, li) { laneOf[seat.key] = li; });
@@ -907,6 +1015,40 @@
       this.binsPruned = t;
       Object.keys(this.bins).forEach(function (k) { if (+k < now - n - 4) delete self.bins[k]; });
     }
+  };
+
+  // How active each seat is, for the places that show only some of them (the seats column, the activity lanes):
+  // {running, featured, at} per seat key. A seat with a running attempt comes first, then the seat of the attempt on
+  // the stage, then the seats by the durable time of their newest attempt's start or end (so a page that was just
+  // opened ranks them as one that watched). Refreshed a few times a second (update).
+  Panels.prototype.rankSeats = function (fid) {
+    var live = this.ctx.live, ctx = this.ctx, rank = Object.create(null);
+    live.caseOrder.forEach(function (ck) {
+      var C = live.cases[ck];
+      if (!C || !C.seat) return;
+      var r = rank[C.seat.key] || (rank[C.seat.key] = { running: 0, featured: 0, at: -Infinity });
+      (C.attList || []).forEach(function (a) {
+        if (ctx.isRunning(a)) r.running = 1;
+        if (fid && a.id === fid) r.featured = 1;
+        [a.startedT, a.finishedT].forEach(function (v) { if (typeof v === 'number' && isFinite(v) && v > r.at) r.at = v; });
+      });
+    });
+    this.seatRank = rank;
+  };
+  // At most `limit` of the seats `every`, the most active ones (rankSeats; among equals the newer case), in the
+  // seats' own order. A seat keeps its place until another one is more active, so the choice changes only when
+  // something happens.
+  Panels.prototype.pickSeats = function (every, limit) {
+    if (every.length <= limit) return every;
+    var rank = this.seatRank || Object.create(null);
+    var ranked = every.map(function (seat, i) {
+      var r = rank[seat.key] || {};
+      return { seat: seat, i: i, running: r.running || 0, featured: r.featured || 0, at: typeof r.at === 'number' ? r.at : -Infinity };
+    });
+    ranked.sort(function (p, q) {
+      return (q.running - p.running) || (q.featured - p.featured) || (q.at > p.at ? 1 : q.at < p.at ? -1 : 0) || (q.i - p.i);
+    });
+    return ranked.slice(0, limit).sort(function (p, q) { return p.i - q.i; }).map(function (p) { return p.seat; });
   };
 
   // ---- 03 rate: events per second now, and per 10 s over five minutes (stacked by seat), with each command marked
@@ -993,13 +1135,16 @@
     g.textAlign = 'right'; g.textBaseline = 'top';
     g.fillText(evFmt(top), w, base - ph - 4);
   };
-  // running: running attempts; runs done: ended attempts; targets met: each case's newest verified result
+  // running: running attempts; runs done: ended attempts; targets met: each case's newest verified result (scoped:
+  // this design's cases and attempts only, so a conversation with none reads —)
   Panels.prototype.renderNums = function () {
-    var live = this.ctx.live, ctx = this.ctx;
+    var live = this.ctx.live, ctx = this.ctx, self = this;
     var running = 0, done = 0, met = 0, total = 0;
     live.caseOrder.forEach(function (ck) {
       var C = live.cases[ck];
+      if (!self.mineCase(C)) return;
       C.attList.forEach(function (a) {
+        if (!self.mine(a)) return;
         if (ctx.isRunning(a)) running++;
         if (a.end) done++;
       });
@@ -1021,12 +1166,22 @@
     var seats = this.ctx.seats();
     seats.forEach(function (seat) { self.seatBox(seat); });
     var colH = Math.round(this.box(this.seatsEl).height);
-    if (seats.length !== this.placedN || colH !== this.placedH) {
+    if (seats.length !== this.placedN || colH !== this.placedH ||
+        seats.map(function (s) { return s.key; }).join('|') !== this.placedAll) {
       this.placedN = seats.length; this.placedH = colH;
       this.place();
     }
     this.slowFrame = t - this.lastSlow > 0.25;
-    seats.forEach(function (seat) { self.renderSeat(self.seatEls[seat.key], t, fid); });
+    if (this.slowFrame) {
+      // who is active may have changed: the seats column follows (the lanes read the ranking each time they draw)
+      this.rankSeats(fid);
+      var most = Math.min(SEATS_SHOWN, Math.max(3, Math.floor((colH - IDLE_H) / SEAT_MIN_H)));
+      if (seats.length > most && !this.seatsOpen) {
+        var key = this.pickSeats(seats, most).map(function (s) { return s.key; }).join('|');
+        if (key !== this.placedKey) this.place();
+      }
+    }
+    seats.forEach(function (seat) { var S = self.seatEls[seat.key]; if (!S.hidden) self.renderSeat(S, t, fid); });
     var f = fid ? this.ctx.live.atts[fid] || null : null;
     this.renderFeat(f, t);
     if (this.feat.paths && f) {
@@ -1086,13 +1241,19 @@
     if (!S) return null;
     var R = S.rows[s.id];
     var col = this.box(this.seatsEl);
+    if (S.hidden) return this.idleAnchor(col);
     var box = R ? this.box(R.root) : this.box(S.head);
     if (!box.height) box = this.box(S.head);
     return { x: col.right + 2, y: box.top + box.height / 2 };
   };
+  // a folded seat's place: the line that stands for the folded seats (else the column's foot)
+  Panels.prototype.idleAnchor = function (col) {
+    var box = this.idleEl ? this.box(this.idleEl) : null;
+    return { x: col.right + 2, y: box && box.height ? box.top + box.height / 2 : col.bottom - IDLE_H / 2 };
+  };
   // an attempt's own row on its seat (null when it has none)
   Panels.prototype.rowAnchor = function (s) {
-    var S = s.seat ? this.seatEls[s.seat.key] : null, R = S ? S.rows[s.id] : null;
+    var S = s.seat ? this.seatEls[s.seat.key] : null, R = S && !S.hidden ? S.rows[s.id] : null;
     if (!R) return null;
     var col = this.box(this.seatsEl), box = this.box(R.root);
     return box.height ? { x: col.right + 2, y: box.top + box.height / 2 } : null;
@@ -1100,7 +1261,9 @@
   Panels.prototype.seatAnchor = function (seat) {
     var S = this.seatEls[seat.key];
     if (!S) return null;
-    var col = this.box(this.seatsEl), box = this.box(S.head);
+    var col = this.box(this.seatsEl);
+    if (S.hidden) return this.idleAnchor(col);
+    var box = this.box(S.head);
     return { x: col.right + 2, y: box.top + box.height / 2 };
   };
   // where an attempt's result lands: the featured card's plots, else its case's row in the recent list, else the
@@ -1164,7 +1327,9 @@
   // parent (or back from the attempts), Enter/Space select (a version: its newest verified attempt, else its newest
   // running one, else its newest), Escape closes and returns focus to the toggle; a click outside closes.
   // ctx: {live, isCurrent(a), isRunning(a), editSummary(changes), onAir() -> attempt key, pinned() -> attempt key,
-  //       anchor(case key) -> tab element, toggle(case key) -> toggle button, pick(attempt key), changed()}
+  //       anchor(case key) -> tab element, toggle(case key) -> toggle button, pick(attempt key), changed(),
+  //       versionOrigin(case, version record) -> "earlier conversation" or "later conversation" for another conversation's version of a case
+  //       this conversation continued (the page's scope), else ''}
   function VersionTree(ctx) {
     var self = this;
     this.ctx = ctx;
@@ -1193,7 +1358,13 @@
     this.tree.setAttribute('role', 'tree');
     this.emptyEl = el('p', 'vt-empty', LT('No versions yet'));
     this.emptyEl.hidden = true;
+    // the files of the case's solution, where it has several (ctx.files): a row of buttons above the tree; the one
+    // whose versions the tree shows is pressed, another one is put on the stage and shown (ctx.pickFile)
+    this.filesEl = el('div', 'vt-files');
+    this.filesEl.setAttribute('role', 'group');
+    this.filesEl.hidden = true;
     root.appendChild(head);
+    root.appendChild(this.filesEl);
     root.appendChild(this.tree);
     root.appendChild(this.emptyEl);
     root.addEventListener('keydown', function (e) { self.onKey(e); });
@@ -1325,14 +1496,17 @@
     });
     var att = function (a) {
       var c = self.chip(a);
-      // the attempt's design-tree node: linked only when the viewer serves the tree (view --tree)
+      // the attempt's design-tree node: linked only when the viewer serves the tree (view --tree); a requirement's
+      // run's node lives in that requirement's tree (named <node>@<requirement>)
       var node = a.nodeId && ctx.treeOn && ctx.treeOn() ? a.nodeId : null;
       return { key: a.id, text: c.text, cls: c.cls, air: a.id === air, pin: a.id === pin, node: node,
+        design: node && typeof a.design === 'string' && a.design ? a.design : null,
         title: 'a' + a.n + ' · ' + LT.word(a.superseded && a.status === 'running' ? 'superseded' : a.status) +
           (resultWord(a, ctx.isCurrent) ? ' (' + LT('result') + ' ' + LT.word(resultWord(a, ctx.isCurrent)) +
             (resultWhy(resultWord(a, ctx.isCurrent)) ? ': ' + LT(resultWhy(resultWord(a, ctx.isCurrent))) : '') + ')' : '') +
           (a.liveness && a.status === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (a.agent !== null ? ' · ' + a.agent : '') +
-          (a.label ? ' · ' + a.label : '') + (a.startedAt ? ' · ' + a.startedAt : '') };
+          (a.label ? ' · ' + a.label : '') + (a.startedAt ? ' · ' + a.startedAt : '') +
+          (ctx.attemptNote && ctx.attemptNote(a) ? ' · ' + ctx.attemptNote(a) : '') };
     };
     var rows = this.order(C).map(function (o) {
       var v = C.versions[o.id], list = byV[o.id] || [];
@@ -1346,6 +1520,7 @@
       return { id: o.id, depth: o.depth, last: o.last, guides: o.guides, current: C.current === o.id, running: running,
         air: list.some(function (a) { return a.id === air; }), score: sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : (failed ? LT.word(failed) : ''),
         scoreCls: sc ? (sc.all ? 'met' : 'unmet') : failed ? 'bad' : '', agent: v.agent || '', note: note,
+        origin: ctx.versionOrigin ? ctx.versionOrigin(C, v) : '',
         parent: typeof v.parent === 'string' && C.versions[v.parent] ? v.parent : null,
         open: !self.collapsed[C.key + '\n' + o.id], atts: list.map(att) };
     });
@@ -1358,15 +1533,38 @@
   };
   VersionTree.prototype.render = function () {
     if (!this.opened) return;
+    var self0 = this;
     var C = this.ctx.live.cases[this.caseKey];
     if (!C) { this.close(false); return; }
     var rows = this.model(C);
     var nv = Object.keys(C.versions).length;
     var meta = LT(nv === 1 ? '{n} version' : '{n} versions', { n: nv }) + (C.current ? ' · ' + LT('current {v}', { v: C.current }) : '') +
       (C.archived && C.order < 0 ? ' · ' + LT('earlier') : '');
-    var key = JSON.stringify([C.title, meta, rows]);
+    var ctx = this.ctx, files = ctx.files ? ctx.files(C.key) : [];
+    if (files.length < 2) files = [];
+    var fileRows = files.map(function (F) {
+      var line = ctx.caseLine ? ctx.caseLine(F) : { status: '', txt: '', st: '' };
+      return { key: F.key, title: F.title, on: F.key === C.key, status: line.status, txt: line.txt, st: line.st };
+    });
+    var key = JSON.stringify([C.title, meta, rows, fileRows]);
     if (key === this.key) return;
     this.key = key;
+    var hadFile = this.filesEl.contains(document.activeElement) ? document.activeElement.getAttribute('data-case') : null;
+    this.filesEl.innerHTML = '';
+    this.filesEl.hidden = !fileRows.length;
+    this.filesEl.setAttribute('aria-label', LT('Files of this solution'));
+    fileRows.forEach(function (f) {
+      var b = el('button', 'vt-file' + (f.on ? ' on' : ''));
+      if (f.status) b.setAttribute('data-status', f.status);
+      b.type = 'button';
+      b.setAttribute('data-case', f.key);
+      b.setAttribute('aria-pressed', f.on ? 'true' : 'false');
+      b.appendChild(el('span', 'vf-name', f.title));
+      if (f.txt || f.st) b.appendChild(el('span', 'vf-line', f.txt + (f.st ? ' ' + f.st : '')));
+      b.title = f.title + (f.txt ? ' · ' + f.txt : '');
+      self0.filesEl.appendChild(b);
+    });
+    if (hadFile) { var again = this.filesEl.querySelector('[data-case="' + cssq(hadFile) + '"]'); if (again) again.focus(); }
     var label = LT('Version history of {title}', { title: C.title });
     this.el.setAttribute('aria-label', label);
     this.tree.setAttribute('aria-label', LT('Versions of {title}', { title: C.title }));
@@ -1395,10 +1593,11 @@
       if (g) { var gs = el('span', 'vt-g', g); gs.setAttribute('aria-hidden', 'true'); line.appendChild(gs); }
       line.appendChild(el('span', 'vt-id', r.loose ? LT('unversioned') : r.id));
       if (r.current) line.appendChild(el('b', 'vt-b cur', LT('CURRENT')));
-      if (r.running) line.appendChild(el('b', 'vt-b run', LT('RUNNING') + (r.running > 1 ? ' ' + r.running : '')));
+      if (r.running) line.appendChild(el('b', 'vt-b run', LT('IN PROGRESS') + (r.running > 1 ? ' ' + r.running : '')));
       if (r.air) line.appendChild(el('b', 'vt-b air', LT('ON AIR')));
       if (r.score) line.appendChild(el('span', 'vt-score ' + r.scoreCls, r.score));
       if (r.agent) line.appendChild(el('span', 'vt-agent', r.agent));
+      if (r.origin) line.appendChild(el('span', 'vt-org', r.origin));
       if (r.note) { var nt = el('span', 'vt-note', r.note); nt.title = r.note; line.appendChild(nt); }
       li.appendChild(line);
       if (r.atts.length) {
@@ -1424,13 +1623,15 @@
           if (x.node) {
             // the design-tree node this attempt is for: opened in the inspection page (and selected in the tree)
             var nl = el('a', 'vt-audit vt-node', '◆');
-            inspectLink(nl, '/audit?node=' + encodeURIComponent(x.node));
+            inspectLink(nl, '/audit?node=' + encodeURIComponent(x.node + (x.design ? '@' + x.design : '')));
             nl.tabIndex = -1;
             nl.title = LT('Design-tree node {id}', { id: x.node.slice(0, 12) });
             nl.setAttribute('aria-label', LT('Design-tree node {id} of {what}', { id: x.node.slice(0, 12), what: x.text.split(' ')[0] }));
             nl.setAttribute('data-f', 'n:' + x.key);
             nl.setAttribute('data-node', x.node);
-            nl.addEventListener('click', function () { if (window.OSOpticsTree) window.OSOpticsTree.select(x.node); });
+            nl.addEventListener('click', function () {
+              if (window.OSOpticsTree) window.OSOpticsTree.select(x.node, x.design || '~');
+            });
             grp.appendChild(nl);
           }
         });
@@ -1474,6 +1675,16 @@
   };
   VersionTree.prototype.onClick = function (e) {
     var t = e.target;
+    // another file of the solution: on the stage, and its versions here
+    var fb = t.closest && t.closest('button.vt-file');
+    if (fb) {
+      var ck = fb.getAttribute('data-case');
+      if (ck !== this.caseKey && this.ctx.live.cases[ck]) {
+        if (this.ctx.pickFile) this.ctx.pickFile(ck);
+        this.open(ck);
+      }
+      return;
+    }
     var b = t.closest && t.closest('button.vt-att');
     if (b) { this.focus(b); this.ctx.pick(b.getAttribute('data-a')); return; }
     if (t.closest && t.closest('a.vt-audit')) return;   // an audit or node link: live-inspect.js or the browser opens it
@@ -1724,6 +1935,141 @@
     this.key = '';
     this.render();
   };
-  window.LivePanels = { Panels: Panels, VersionTree: VersionTree, Earlier: Earlier, score: score, resultWord: resultWord,
-    resultWhy: resultWhy, drawSpot: drawSpot, scaleOf: scaleOf };
+  // ------------------------------------------------------------------------------------------------ requirements
+  // The whole-workspace scope's cards (#reqs; live.js "requirements" makes their content and decides when they are on
+  // show): one card per requirement, with its name, its statement (two lines; whole in the title), its solutions
+  // (title or name, status, milestones and nodes, its runs in progress; four at most, then "+N more"), its counts, when it
+  // was last active and whether something runs now. A card is a button: it opens its requirement (ctx.open). The
+  // records that name no requirement are the last card, "History".
+  // ctx: {cards() -> [{id, history, current, name, statement, solutions: [{name, title, status, reason, nodes,
+  //       milestones, running, lastT}], nodes, milestones, runs, running, lastT, mine}], open(id), ago(t) -> text,
+  //       status: {active, abandoned, chosen -> the English word}, only() -> "This conversation only" is on}
+  var SOLUTIONS_SHOWN = 4;
+  function Requirements(ctx) {
+    var self = this;
+    this.ctx = ctx;
+    this.on = false;
+    this.key = '';
+    var root = document.getElementById('reqs');
+    if (!root) {
+      root = el('section', 'reqs');
+      root.id = 'reqs';
+      (document.getElementById('live-app') || document.body).appendChild(root);
+    }
+    root.hidden = true;
+    root.innerHTML = '';
+    this.el = root;
+    var head = el('header', 'rq-h');
+    this.titleEl = el('h2', 'rq-title');
+    this.countEl = el('span', 'rq-count');
+    head.appendChild(this.titleEl);
+    head.appendChild(this.countEl);
+    this.list = el('div', 'rq-list');
+    this.emptyEl = el('p', 'rq-empty');
+    this.emptyEl.hidden = true;
+    root.appendChild(head);
+    root.appendChild(this.list);
+    root.appendChild(this.emptyEl);
+    var open = function (e) {
+      var card = e.target && e.target.closest ? e.target.closest('.rq-card') : null;
+      if (!card || !self.list.contains(card)) return;
+      e.preventDefault();
+      self.ctx.open(card.getAttribute('data-id'));
+    };
+    this.list.addEventListener('click', open);
+    this.list.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { open(e); return; }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      var cards = Array.prototype.slice.call(self.list.querySelectorAll('.rq-card')), i = cards.indexOf(document.activeElement);
+      if (i < 0) return;
+      e.preventDefault();
+      var next = cards[clamp(i + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1), 0, cards.length - 1)];
+      if (next) next.focus();
+    });
+  }
+  function plural(n, one, many) { return LT(n === 1 ? one : many, { n: n }); }
+  // a card's words, as plain data (the DOM is rebuilt only when they change)
+  Requirements.prototype.model = function () {
+    var ctx = this.ctx;
+    return ctx.cards().map(function (c) {
+      var sols = c.solutions.slice(0, SOLUTIONS_SHOWN).map(function (s) {
+        var counts = [];
+        if (s.milestones !== null) counts.push(plural(s.milestones, '{n} milestone', '{n} milestones'));
+        if (s.nodes !== null) counts.push(plural(s.nodes, '{n} node', '{n} nodes'));
+        return { title: s.title, status: s.status || '', word: s.status ? LT(ctx.status[s.status]) : '',
+          counts: counts.join(' · '), why: s.status === 'abandoned' && s.reason ? s.reason : '',
+          running: s.running ? plural(s.running, '{n} run in progress', '{n} runs in progress') : '' };
+      });
+      var foot = [];
+      if (c.solutions.length) foot.push(plural(c.solutions.length, '{n} solution', '{n} solutions'));
+      if (c.milestones !== null) foot.push(plural(c.milestones, '{n} milestone', '{n} milestones'));
+      if (c.nodes !== null) foot.push(plural(c.nodes, '{n} node', '{n} nodes'));
+      else if (c.runs) foot.push(plural(c.runs, '{n} run', '{n} runs'));
+      var when = ctx.ago(c.lastT);
+      return { id: c.id, name: c.name, statement: c.statement, history: c.history, current: c.current, sols: sols,
+        more: c.solutions.length - sols.length, counts: foot.join(' · '), last: when ? LT('Last activity {when}', { when: when }) : '',
+        running: c.running ? plural(c.running, '{n} run in progress', '{n} runs in progress') : '' };
+    });
+  };
+  Requirements.prototype.show = function (on) {
+    if (on !== this.on) { this.on = on; this.el.hidden = !on; this.key = ''; }
+    if (on) this.render();
+  };
+  Requirements.prototype.relabel = function () { this.key = ''; this.render(); };
+  Requirements.prototype.render = function () {
+    if (!this.on) return;
+    var cards = this.model(), only = this.ctx.only ? this.ctx.only() : false;
+    var key = JSON.stringify([LT.lang(), only, cards]);
+    if (key === this.key) return;
+    this.key = key;
+    var active = document.activeElement, had = active && this.list.contains(active) ? active.getAttribute('data-id') : null;
+    this.el.setAttribute('aria-label', LT('Requirements of this workspace'));
+    this.titleEl.textContent = LT('Requirements of this workspace');
+    var real = cards.filter(function (c) { return !c.history; }).length;
+    this.countEl.textContent = real ? plural(real, '{n} requirement', '{n} requirements') : '';
+    this.emptyEl.hidden = cards.length > 0;
+    this.emptyEl.textContent = only
+      ? LT('This conversation has not worked on a requirement of this workspace yet. Turn off "This conversation only" to see them all.')
+      : LT('This workspace has no requirement yet.');
+    var list = this.list;
+    list.innerHTML = '';
+    cards.forEach(function (c) {
+      var card = el('div', 'rq-card' + (c.history ? ' history' : '') + (c.current ? ' current' : '') + (c.running ? ' running' : ''));
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
+      card.setAttribute('data-id', c.id);
+      var top = el('div', 'rq-top');
+      top.appendChild(el('span', 'rq-name', c.name));
+      if (c.current) top.appendChild(el('span', 'rq-chip', LT('Current requirement')));
+      if (c.running) { var run = el('span', 'rq-run'); run.appendChild(el('i')); run.appendChild(el('span', null, c.running)); top.appendChild(run); }
+      card.appendChild(top);
+      if (c.statement) { var st = el('p', 'rq-st', c.statement); st.title = c.statement; card.appendChild(st); }
+      var sols = el('div', 'rq-sols');
+      c.sols.forEach(function (s) {
+        var row = el('div', 'rq-sol' + (s.status ? ' ' + s.status : ''));
+        row.appendChild(el('span', 'rq-sol-name', s.title));
+        if (s.word) row.appendChild(el('span', 'rq-sol-status', s.word));
+        if (s.counts) row.appendChild(el('span', 'rq-sol-n', s.counts));
+        if (s.running) { var sr = el('span', 'rq-sol-run'); sr.appendChild(el('i')); sr.appendChild(el('span', null, s.running)); row.appendChild(sr); }
+        if (s.why) row.title = s.title + ' · ' + s.word + ': ' + s.why;
+        sols.appendChild(row);
+      });
+      if (c.more > 0) sols.appendChild(el('div', 'rq-more', plural(c.more, '+{n} more solution', '+{n} more solutions')));
+      if (!c.sols.length) sols.appendChild(el('div', 'rq-more', LT('No solution yet')));
+      card.appendChild(sols);
+      var foot = el('div', 'rq-foot');
+      var facts = [c.counts, c.last].filter(function (x) { return x; }).join(' · ');
+      foot.appendChild(el('span', 'rq-facts', facts));
+      foot.appendChild(el('span', 'rq-go', LT('Open') + ' →'));
+      card.appendChild(foot);
+      list.appendChild(card);
+    });
+    if (had !== null) {
+      var back = list.querySelector('.rq-card[data-id="' + cssq(had) + '"]');
+      if (back) back.focus();
+    }
+  };
+
+  window.LivePanels = { Panels: Panels, VersionTree: VersionTree, Earlier: Earlier, Requirements: Requirements, score: score,
+    resultWord: resultWord, resultWhy: resultWhy, drawSpot: drawSpot, scaleOf: scaleOf };
 })();

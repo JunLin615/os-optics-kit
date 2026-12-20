@@ -31,10 +31,10 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
+from .. import _tempdir
 from .. import _frontmatter as fm
 from .. import case_taxonomy as taxonomy
 from .. import cases as kit_cases
@@ -732,7 +732,7 @@ def contribute_case(args) -> dict:
             raise C.ContribError("TOOLS_UNKNOWN", f"not os-optics-kit commands: {', '.join(unknown)}",
                                  hint="os-optics-kit --help lists them")
 
-    workdir = Path(tempfile.mkdtemp(prefix="os-optics-kit-contrib-"))
+    workdir = Path(_tempdir.mkdtemp(prefix="os-optics-kit-contrib-"))
     try:
         # staged as cases/NAME so that cases.check_case judges it exactly as the kit's index check will
         case_dir = workdir / "cases" / name

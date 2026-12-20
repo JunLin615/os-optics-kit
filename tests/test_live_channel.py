@@ -25,6 +25,7 @@ from unittest import mock
 
 from os_optics_kit import live_tool
 from os_optics_kit.live import capture, registry
+from os_optics_kit.live.capture import SESSION_ENVS
 from os_optics_kit.live import channel as live_channel
 from os_optics_kit.live.channel import (
     CHANNEL_ENV,
@@ -116,6 +117,8 @@ def fake_env(tmp: Path, mode: str) -> dict:
     env["PYTHONPATH"] = os.pathsep.join([str(engine), str(ROOT / "tools"), env.get("PYTHONPATH", "")])
     env["FAKE_ENGINE_MODE"] = mode
     env.pop(CHANNEL_ENV, None)
+    for name in SESSION_ENVS:  # a run records the conversation its caller names, none here (not the shell's)
+        env.pop(name, None)
     # The per-user run-directory locks (channels_root's parent) of the test, not of the user running it.
     env["XDG_CACHE_HOME"] = env["LOCALAPPDATA"] = str(tmp / "user-cache")
     return env
@@ -501,7 +504,7 @@ class LiveRunTests(unittest.TestCase):
             case_id = default_stream_id(project)  # no --case: the old per-Project-file id
             self.assertEqual(json.loads(first), {"live": {
                 "case": case_id, "version": "v1", "number": 1, "parent": None, "parent_basis": "root",
-                "attempt": 1, "created": True, "registered_bases": [], "channel": channel.as_posix()}})
+                "attempt": 1, "created": True, "registered_bases": [], "channel": channel.as_posix(), "session": None}})
             self.assertEqual([p.name for p in channel.iterdir()], ["designs"])  # nothing writes streams/ any more
             folder = channel / "designs" / case_id
             case = _read(folder / "case.json")

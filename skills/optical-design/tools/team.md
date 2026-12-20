@@ -1,7 +1,7 @@
 ---
 name: team
 description: The design team record in .os-optics/team/: the user's requirement verbatim, a ledger that keeps user requirements, team criteria, facts, views and methods apart, routes, delegated tasks with handoffs, kit-written role briefs, two-stage independent reviews and private skills.
-version: 0.1.0
+version: 0.2.0
 command: os-optics-kit team
 requires: none
 kind: tool
@@ -21,7 +21,7 @@ kind: tool
 
 ## Inputs
 
-- `init --brief FILE | --text TEXT`: the user's original request, verbatim, once (`REQUIREMENT_EXISTS`).
+- `init --brief FILE | --text TEXT`: the user's original request, verbatim, once.
 - `ledger add KIND TEXT|--file F`: `user-change`, `constraint` (need `--source`; only another such entry may
   `--supersedes` them), `assumption`, `criterion`, `strategy` (the team's, revisable), `fact` (needs
   `--evidence REF`), `view`, `method` (needs `--conditions`, `--strength anecdotal|observed|paired|controlled`,
@@ -32,8 +32,7 @@ kind: tool
 - `task open NAME --mandate TEXT [--role ROLE]`, `task mandate|close NAME TEXT`,
   `task handoff NAME FILE [--instance LABEL]`, `task instance NAME LABEL --start|--end`.
 - `role list|show ROLE`: lead, optical-staff, mission-staff, tactical-commander, secretary.
-- `brief ROLE [--task NAME] [--focus TEXT] [--out FILE]`; optical staff get the stage-one view; mission
-  staff: `review start`.
+- `brief ROLE [--task NAME] [--focus TEXT] [--out FILE]`; mission staff: `review start`.
 - `review start optical|mission [--focus TEXT]`, `review submit ID --stage initial|final FILE`, `review history ID`.
 - `skill new NAME --scope task|project|user --description TEXT (--method TEXT | --from ID...)`, `skill list`,
   `skill show NAME`, `skill promote NAME --to project|user`.
@@ -44,11 +43,11 @@ kind: tool
 - `.os-optics/team/`: `journal.jsonl` (append-only), `files/` (archived texts by SHA-256),
   `briefs/`, `reviews/RN/` (brief-initial.md, initial.md, brief-history.md, final.md), `skills/`.
 - `brief` and `review start`: `path`, `tokens`, `withheld` (what stage one leaves out) and `prompt`, the one line
-  to give the new instance. `review history` is refused (`INITIAL_JUDGEMENT_MISSING`) before the initial judgement.
-- `status`: observations (commits since each review, routes, unrouted branches, requirement
-  counts by origin, open tasks, `design_mode`); no thresholds. Stopping a route is not proof of infeasibility.
-- Exit 0; 4 refused: `TEAM_NOT_FOUND`, `SOURCE_REQUIRED`, `EVIDENCE_REQUIRED`, `USER_RECORD_PROTECTED`,
-  `SKILL_EXISTS`, `TEAM_LOCK_BUSY`, ...
+  to give the new instance. `review history` is refused before the initial judgement.
+- `status`: observations (commits since each review, routes, unrouted solutions, requirement
+  counts by origin, open tasks, `design_mode`, `reviews`); no thresholds. A stopped route is not infeasible.
+- Writers (`actor`), reused starts, `HISTORY_NOT_READ`, independence: `tools/team/record.md`.
+- Exit 0; 4 refused: `TEAM_NOT_FOUND`, `SOURCE_REQUIRED`, `EVIDENCE_REQUIRED`, `SKILL_EXISTS`, ...
 
 ## Minimal example
 
@@ -67,4 +66,4 @@ os-optics-kit team review start mission
 
 ## Version
 
-0.1.0: first version.
+0.2.0: who did what (`tools/team/record.md`). 0.1.0: first version.

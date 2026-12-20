@@ -2,7 +2,8 @@
 
 `os-optics-kit team` 让任何智能体都能像一个小型工程团队那样完成长期的光学设计：常驻的主导者（lead）掌握用户目标和战略，临时参谋（staff）给出独立判断，战术指挥官（tactical commander）执行授权任务，秘书（secretary）整理记录。Kit 提供共享记录、角色卡和启动简报；子智能体由宿主提供。只要智能体能运行命令行即可单独使用；OS Optics Agent 另外提供了对应的子智能体预设。
 
-简单任务不需要这些：直接设计，并在[设计树](design-tree.md)中记录里程碑即可。
+简单任务不需要这些：直接设计，并在[设计树](design-tree.md)中标记里程碑即可。团队记录所指向的需求、方案和节点，见
+[工作是怎样组织的](requirements-and-solutions.md)。
 
 ## 设计模式
 
@@ -32,13 +33,13 @@ os-optics-kit mode clear                # 恢复默认
 
 ## 记录
 
-所有内容以只追加日志的形式保存在设计树旁的 `.os-optics/team/` 中：
+所有内容以只追加日志的形式保存在 `.os-optics/team/` 中，就在团队所做需求的设计树旁边：
 
 | 部分 | 保存什么 |
 | --- | --- |
 | 原始需求 | 用户的原话（`team init --brief FILE`），永不改写 |
 | 台账 | 用户变更与外部约束（附来源）、团队的假设、评价标准和策略（可修订，保留每个版本）、事实（附证据）、观点（解释）和方法（附适用条件、证据强度和反例）。带指标的条目注明它是最终目标、代理指标还是诊断指标。 |
-| 路线 | 每条技术路线、设计意图和状态（active、paused、stopped）。停止一条路线只记录"停止投入"的决定，并不证明它不可行。 |
+| 路线 | 每条技术路线、设计意图和状态（active、paused、stopped）。每条路线在设计树里用自己的方案（默认是同名的方案），所以两条路线不会写到同一条节点线上。停止一条路线只记录"停止投入"的决定，并不证明它不可行。 |
 | 任务 | 委派的工作：授权、修订、实例之间的交接说明和结果。任务的生命周期独立于执行它的实例。 |
 | 评审 | 两阶段独立评审：`reviews/R1/brief-initial.md`、`initial.md`、`brief-history.md`、`final.md`。 |
 | Skills | 任务级私有 skill；项目级和用户级见下文。 |
@@ -55,7 +56,11 @@ os-optics-kit mode clear                # 恢复默认
 
 ## 启动简报
 
-`team brief ROLE [--task NAME]` 和 `team review start optical|mission` 根据记录为新实例写好启动提示，并返回一行 `prompt` 交给它。主导者不必向评审者复述自己的结论。评审第一阶段的简报不包含团队的评价标准、观点和排名（`withheld` 字段列出了哪些），提交第一阶段判断之前 `team review history ID` 会被拒绝。
+`team brief ROLE [--task NAME]` 和 `team review start optical|mission` 根据记录为新实例写好启动提示，并返回一行 `prompt` 交给它。主导者不必向评审者复述自己的结论。评审第一阶段的简报不包含团队的评价标准、观点和排名（`withheld` 字段列出了哪些），提交第一阶段判断之前 `team review history ID` 会被拒绝。读取历史会记入日志；提交者本人读取历史之前，最终判断会被拒绝（`HISTORY_NOT_READ`）。再次启动同一评审（类型和关注点相同、由同一对话启动、尚无判断）会返回原评审并标明 `reused: true`，重试不会产生重复评审。
+
+## 谁做了什么
+
+当智能体宿主在每条命令的环境中证明写入者身份（`DSH_SESSION_ID`，以及可选的 `DSH_OSO_ROOT_SESSION_ID`、`DSH_OSO_PARENT_SESSION_ID`、`DSH_OSO_PRESET`、`DSH_OSO_AGENT_NAME` 和 `DSH_OSO_CONTEXT` = `root`、`fresh` 或 `fork`）时，每条日志事件都会记录为 `actor`。任何宿主都可以设置这些变量；OS Optics Agent 会设置。`team status` 随后在 `observations.reviews` 中逐条报告评审由谁启动、由谁提交、各步骤的顺序以及是否独立，并列出发现的问题：`self-review`（自我评审）、`inherited-context`（继承了主导者对话的子智能体）、`reviewer-changed`（中途更换评审者）、`history-not-read`（未读历史）、`not-staff-reviewer`（写入者的预设不是 `os-optics-staff`）、`other-conversation`（写入者不是启动者所在对话的助手）、`context-not-fresh`（不是新启动的助手）、`reviewer-not-fresh`（写入者在评审之前或期间在记录中做过其他工作，例如另一项评审）；在 `independent: null` 时为 `unattested`（宿主未提供身份）或 `attestation-incomplete`（缺少预设、上下文或对话）。每项评审还报告 `commits_since_start` 和 `mandate_changes_since_start`（账本编号见 `mandate_changes`）：评审启动后新记录或被取代的需求、用户变更、约束或评价标准，意味着该评审不再覆盖当前目标。这些是供主导者和交付物使用的事实，而不是关卡：有问题的评审仍保留在记录中，只是不算独立评审。
 
 ## 一次会话
 
@@ -63,10 +68,12 @@ os-optics-kit mode clear                # 恢复默认
 os-optics-kit team init --brief request.md
 os-optics-kit team ledger add criterion "633 nm 均方根波前误差" --layer final
 os-optics-kit team route open galilean --intent "负透镜在前，长度最短"
+os-optics-kit node solution start galilean --title "Galilean"   # 这条路线在设计树里的方案
 os-optics-kit team task open gal-opt --mandate "把 galilean 路线优化到波前目标；停滞时停止"
 os-optics-kit team brief tactical-commander --task gal-opt      # 把返回的 prompt 交给新的子智能体
 os-optics-kit team review start optical --focus "galilean 还值得继续投入吗？"
 os-optics-kit team status                                       # 只给观察，不设阈值
+os-optics-kit node status                                       # 方案、里程碑、指标
 ```
 
 ## 不同宿主

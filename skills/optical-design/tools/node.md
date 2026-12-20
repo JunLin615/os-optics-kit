@@ -1,7 +1,7 @@
 ---
 name: node
-description: Record design milestones in the workspace design tree (.os-optics/): commit a Project with run metrics and evidence on a branch, list, show, diff and check out nodes from any process; compare-and-swap refs, gc, JSON Schemas.
-version: 0.2.0
+description: The design tree of a requirement - record a Project with its run's metrics and evidence as a node of a solution, mark milestones and the delivery, read the requirement's state in one document, verify, reproduce, compare and check out nodes.
+version: 0.3.0
 command: os-optics-kit node
 requires: os-optics>=0.17,<0.18
 kind: tool
@@ -11,57 +11,61 @@ kind: tool
 
 ## When to use
 
-- Keep a baseline and candidate designs with their metrics: `node commit P.json --branch B --run RUN`.
-- Compare candidates or check one out later, in a new process: `node diff A B`, `node checkout REF --out P.json`.
+- The state of a requirement in one call: `node status`.
+- Record a design with the metrics of its run: `node commit P.json --run RUN -m MSG`.
+- Solutions, milestones: `tools/node/solutions.md`. Checks: `tools/node/check.md`. Run nodes:
+  `tools/node/runs.md`.
+- Compare or go back: `node diff A B`, `node checkout REF --out P.json`.
 
 ## When not to use
 
-- Comparing two runs without recording them: `tools/compare.md`. Editing: `tools/edit.md`.
-- Parameter studies: `tools/study.md`; each sample is not a node.
+- What to do in which order: `workflows/design-tree.md`.
+- Comparing two runs without recording them: `tools/compare.md`. Samples of a study: `tools/study.md`.
 
 ## Inputs
 
-- `commit P.json [--branch B] [--parent REF|none]... [-m MSG] [--run RUN | --metrics M.json]
-  [--artifact ROLE=FILE]... [--expect-head ID]`: parent defaults to the branch head; the run must be current for
-  P (`METRICS_STALE`); M.json: `{"project_hash", "metrics": [{id, value, unit, bounds, value_kind}]}`.
-- A FILE modulator pattern is read beside P and archived (`RESOURCE_MISSING`, `RESOURCE_UNSUPPORTED`).
-- REF: `HEAD`, branch, node ID or 6+ hex prefix, `~N` (first parents). Branches: lowercase `[a-z0-9._-]`.
-- `log [REF] [--all] [--graph]`, `show REF [--project]`, `diff A B [--metrics-only]`,
+- `commit P.json [--branch S] [--parent REF|none]... [-m MSG] [--run RUN | --metrics M.json]
+  [--artifact ROLE=FILE]... [--expect-head ID] [--no-mark] [--mark delivery]`. S is the solution (alias
+  `--solution`); default: the current one; a new tree's first is `s1`. Parent: the solution's newest
+  node. The run must be current for P. M.json: `{"project_hash", "metrics": [{id, value, unit, bounds}]}`. A
+  FILE modulator pattern is read beside P and archived.
+- REF: a solution (its newest node), a node id or 6+ hex of it, `HEAD`; `~N`: N parents back. Not a label.
+- `log [REF] [--all] [--graph] [--limit N]`, `show REF [--project]`, `diff A B [--metrics-only]`,
   `checkout REF --out P.json [--overwrite]`, `ref BRANCH NODE [--expect OLD|none]`, `gc [--dry-run] [--grace 1h]`,
-  `layout docked|floating|minimized [--reason TEXT]` (a `ui.layout` hint for a workbench; no ref changes),
-  `schema tree|node|event|artifact`; all take `--workspace DIR` (default: nearest `.os-optics/` upward).
+  `layout docked|floating|minimized [--reason TEXT]`, `schema tree|node|event|artifact`.
+- All take `--workspace DIR` and `--requirement ID|none`. The tree used: the requirement the host bound the
+  conversation to; else `--requirement`; else the workspace's current one (`tools/requirement.md`); else the
+  workspace-wide tree of an earlier kit when it holds nodes (`none` names it). With none of these, the first
+  `commit` starts a requirement (`requirement_created`).
 
 ## Outputs
 
-- `.os-optics/`: immutable `objects/`, `nodes/`, `artifacts/`; `refs/heads/B`, `refs/HEAD`; `events.jsonl`
-  (`seq` gap-free; rotated at 8 MiB; types `commit`, `ref`, `head`,
-  `gc`, `ui.layout`). The ref write makes a commit visible.
-- commit: `node_id`, `created`, `ref_updated`, `old`, `parents`, `changes`, `metrics`, `seq`; the same commit again
-  returns the same `node_id`. Node: parents, Project hash, `edit.changes` (RFC 6901 pointers), metrics with
-  provenance (evidence: archived run files), Engine and catalog pins, artifacts, resources.
-- diff: Project changes with values; metrics `comparable` only for the same Engine build and catalog, `delta` for
-  EXACT pairs. checkout: verifies object and evidence, writes P.json and its resources beside it, moves `HEAD`.
-- Exit 0; 4 refused (`{"error"}` on stderr): `REF_CHANGED`, `TREE_OBJECT_CORRUPT`, `TREE_OBJECT_MISSING`,
-  `TREE_LOCK_BUSY`, `TREE_LOCK_UNAVAILABLE`, `OUTPUT_EXISTS`, ...
+- One JSON document on stdout, exit 0. Refused: `{"error":{"code","message"}}` on stderr, exit 4, nothing
+  written; every code's next step: `workflows/design-tree/refusals.md`.
+- commit: `node_id`, `label` (`s1·3`: third node of `s1`), `solution`, `requirement`, `created`, `parents`,
+  `changes`, `metrics`, `milestone`, `marks`. The same commit again returns the same node (`created` false).
+  `adopted`: it took over the node a finished run had recorded. `renamed_from`: another writer took the new
+  solution's name; yours is `solution`.
+- diff: Project changes with values; metrics `comparable` only within one Engine build and catalog.
+  checkout: verifies the node, writes P.json and its resources, makes its solution current.
+- Files: `.os-optics/designs/<id>/`; never edit them.
 
 ## Minimal example
 
 ```sh
 os-optics project run P.json --out-dir run
-os-optics-kit node commit P.json --branch main -m "baseline" --run run
-os-optics project run Q.json --out-dir run-q
-os-optics-kit node commit Q.json --branch cand-a --parent main -m "radius" --run run-q
-os-optics-kit node diff main cand-a --metrics-only
-os-optics-kit node checkout cand-a --out picked/project.json
+os-optics-kit node commit P.json -m "baseline" --run run
+os-optics-kit node commit Q.json --branch cand-a --parent s1 -m "radius"
+os-optics-kit node diff s1 cand-a --metrics-only
+os-optics-kit node status
 ```
 
 ## Limits
 
-- Keep the workspace on a local disk: a share without byte locks is refused (`TREE_LOCK_UNAVAILABLE`).
-- Metrics come from a run or a file; a node is not re-evaluated. Node IDs pin the Engine build and catalog.
-- Guide: `docs/en/design-tree.md`; schemas and fixture: `docs/design-tree/` in the kit repository.
+- Keep the workspace on a local disk.
+- A node keeps its run's metrics and is not re-evaluated (`reproduce` recomputes). Ids pin Engine and catalog.
+- Guide: `docs/en/design-tree.md`; schemas: `docs/design-tree/`.
 
 ## Version
 
-0.2.0: `layout` journals `ui.layout` hints. Workflow: `workflows/design-tree.md`.
-0.1.0: first version.
+0.3.0: requirements, solutions, marks, `status`, `verify`, `reproduce`. 0.2.0: `layout`. 0.1.0: first version.

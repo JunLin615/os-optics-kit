@@ -35,6 +35,7 @@ from __future__ import annotations
 import contextlib
 import csv
 from decimal import Decimal
+import errno
 import hashlib
 import io
 import json
@@ -67,6 +68,38 @@ class WorkflowError(Exception):
 
     def as_dict(self):
         return {"code": self.code, "message": str(self), **json_safe(self.details)}
+
+
+#: ``errno`` of a refused write that waiting does not end: no permission (a read-only sandbox, folder or file) or a
+#: read-only file system.
+WRITE_DENIED_ERRNOS = (errno.EACCES, errno.EPERM, errno.EROFS)
+
+
+def write_denied(path, exc, *, sure=True):
+    """``WRITE_DENIED`` for a write of ``path`` the operating system refused (``exc``: its ``OSError``). The message
+    keeps the system's own words (``strerror``: "Permission denied", "Read-only file system"). ``sure`` False: the
+    refusal may also be a Windows sharing violation that outlasted its retries, and the message says so."""
+    where = Path(path).as_posix() if path else "a file"
+    reason = exc.strerror or str(exc)
+    tail = "" if sure or sys.platform != "win32" else "; if another program holds the file open, try again"
+    return WorkflowError("WRITE_DENIED", f"cannot write {where} ({reason}): this process may not write there (a "
+                         f"read-only sandbox or a read-only folder); reading works as usual{tail}", path=where)
+
+
+def refuse_denied_writes(action):
+    """``action()``; a write the operating system refuses (``WRITE_DENIED_ERRNOS``) is refused with
+    ``write_denied`` instead of a bare ``PermissionError``. For the commands that write: a read's ``PermissionError``
+    (an unreadable file) is not a refused write."""
+    try:
+        return action()
+    except OSError as exc:
+        if isinstance(exc, PermissionError) or exc.errno in WRITE_DENIED_ERRNOS:
+            from ._filelock import WriteDenied
+
+            # a sharing violation needs a file that is there: a refused new file is a refused write
+            sure = isinstance(exc, WriteDenied) or bool(exc.filename and not os.path.lexists(exc.filename))
+            raise write_denied(exc.filename, exc, sure=sure) from None
+        raise
 
 
 def evaluation_cap(spec, count, what):
