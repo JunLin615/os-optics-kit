@@ -109,6 +109,10 @@ PASS 样本之间的比例，`pass_intervals_mm`，非 PASS 样本的连续段�
 
 ## 查看结果
 
+属于某个需求的 Project 完成变焦研究后，在设计树中记为一个节点，保存 `zoom/project.json` 和 `trajectory.json`：
+命令的输出在 `node` 下给出它（[完成的运行自动成为节点](design-tree.md#完成的运行自动成为节点)）。带配置的 Project
+的运行不会记为节点。
+
 ```bash
 os-optics-kit view zoom/project.json --configuration efl_087p50      # 单个配置的几何
 os-optics project run zoom/project.json --out-dir zoom/run          # 追迹全部配置

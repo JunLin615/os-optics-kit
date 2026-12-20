@@ -3,7 +3,7 @@
 Usage:
   os-optics-kit live run PROJECT.json --out-dir RUN [--case ID] [--case-title TEXT] [--version ID]
                          [--parent VERSION | --parent-project FILE | --root] [--keep-current] [--label TEXT]
-                         [--agent NAME] [--channel DIR] [-- EXTRA ENGINE ARGS]
+                         [--agent NAME] [--session ID] [--channel DIR] [-- EXTRA ENGINE ARGS]
   os-optics-kit live case list [--channel DIR | --project P.json]
   os-optics-kit live case show CASE [--channel DIR | --project P.json]
   os-optics-kit live case current CASE VERSION [--channel DIR | --project P.json] [--agent NAME]
@@ -13,7 +13,11 @@ Usage:
 Engine's progress records to a live channel, a folder outside RUN that ``os-optics-kit view PROJECT.json --live``
 reads. Its stdout is the run's own summary JSON, its exit code the run's exit code; on stderr one line
 {"live": {"case", "version", "number", "parent", "parent_basis", "attempt", "created", "registered_bases",
-"channel"}} names what the run was recorded as. Ctrl-C (or SIGTERM) stops the run as it stops ``os-optics project
+"session", "channel"}} names what the run was recorded as. A run of a requirement also records "design", "variant"
+and "solution" there, and when it finishes with a result it becomes a node of its solution: one more line on stderr,
+{"node": {"node_id", "label", "solution", "requirement", "created"}}, names it (stdout stays the run's summary, byte for
+byte as without a requirement). A run the design tree cannot record (a Project with configurations) is no node and
+warns about nothing; a commit that fails prints one NODE_NOT_RECORDED warning, the exit code unchanged. Ctrl-C (or SIGTERM) stops the run as it stops ``os-optics project
 run`` (exit 130). A run never waits on a viewer, and continues when the channel cannot be written.
 
 The Engine runs the bytes the version records: a private copy of them (.NAME.live-*.json beside the Project,
@@ -29,14 +33,24 @@ version of the case (v1, v2, ... or ``--version ID``, the same grammar but not e
 attempt of its version. A new version's parent is ``--parent VERSION`` (an id or vN), the version holding the content
 of ``--parent-project FILE``, none with ``--root``; else the version the ``os-optics-kit edit`` record beside the
 Project (NAME.changes.json) started from (its base file is registered as a version first when the case does not
-hold that content: BASE_REGISTERED; a base file that is gone refuses: BASE_NOT_REGISTERED, declare the parent), else
-the case's current version. Running a version makes it the case's
+hold that content: BASE_REGISTERED; a base file that is gone takes a copy of the version of another case of the
+requirement holding that content, parent_basis other-case; else it refuses: BASE_NOT_REGISTERED, declare the
+parent), else the case's current version. Running a version makes it the case's
 current version unless ``--keep-current``. ``--case-title`` names the case (default: the Project's folder for
 project.json, else its file name); ``--label`` notes this run's version; ``--agent`` names the seat that started the
 run (default: the OS_OPTICS_KIT_LIVE_AGENT environment variable). Names take 1 to 48 printable characters.
+``--session`` names the conversation that publishes the run, an id [A-Za-z0-9][A-Za-z0-9._:-]{0,127} (default: the
+OS_OPTICS_KIT_LIVE_SESSION environment variable, else the agent host's DSH_OSO_ROOT_SESSION_ID, else DSH_SESSION_ID,
+else none): a viewer embedded for one conversation shows that conversation's cases as its own and every other result
+as a reference. A new design takes its own ``--case``; reusing a case continues that design (CURRENT_FROM_OTHER_SESSION
+warns when its current version came from another conversation).
 ``--stream-id`` and ``--project-name`` are kept as older names of ``--case`` and ``--case-title``. A run that names no
 case joins the case its edit record's base belongs to, else a case named after the Project file and a hash of its path
 (one per Project file, as before).
+A process an OS Optics host bound to a requirement (DSH_OSO_DESIGN_ID, DSH_OSO_DESIGN_WORKSPACE, DSH_OSO_DESIGN_VARIANT)
+records the requirement and its solution on its case, version and attempt and publishes into that workspace's channel
+(.os-optics/live). Outside a host, a run of a Project in a workspace that has a current requirement records that
+requirement and its current solution.
 
 Examples (the stderr "live" line shows the version and attempt each run got):
   serial revisions with new file names, one case:
@@ -57,7 +71,8 @@ Examples (the stderr "live" line shows the version and attempt each run got):
     os-optics-kit live case current sonnar v1 --project sonnar-1.json
 
 The channel: ``--channel DIR``; else the OS_OPTICS_KIT_LIVE_CHANNEL environment variable; else, for a Project in a
-workspace (the nearest folder from the Project's folder up holding a design tree, ``.os-optics/VERSION``), the
+workspace (the nearest folder from the Project's folder up holding a workspace's records: ``.os-optics/current.json``,
+``.os-optics/VERSION`` or ``.os-optics/designs/``), the
 workspace's channel ``.os-optics/live``, which a run allowed to write only in its workspace (an agent's sandboxed shell)
 can write; else the channel shared by every Project of one folder (a folder under your own cache folder named by a hash
 of the Project's folder), which a folder keeps when a workspace is created around it later. So ``live run DIR/a.json`` and ``view DIR/b.json --live`` meet without options, and so do
@@ -68,7 +83,7 @@ any two Projects of one workspace. ``live case`` reads ``--channel DIR``, else t
 (read it with ``--channel``). ``case show ~ID`` shows a stream an earlier kit wrote.
 
 Exit codes: ``live run``: the run's (0-3 and 130 as ``os-optics project run``); 4 refused input before anything
-started (missing Project, invalid id or name, --out-dir and the channel nested, PARENT_NOT_FOUND, PARENT_IS_SELF,
+started (missing Project, invalid id or name, SESSION_INVALID, --out-dir and the channel nested, PARENT_NOT_FOUND, PARENT_IS_SELF,
 VERSION_CONFLICT, BASE_NOT_REGISTERED, RUN_DIR_BUSY, USAGE, missing Engine), as a JSON error on stderr. ``live case``: 0, or 4 (CASE_NOT_FOUND,
 VERSION_NOT_FOUND, VERSION_ID_INVALID, USAGE).
 """
@@ -120,6 +135,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--label", default=None, help="short note of this run's version (default: none)")
     run.add_argument("--agent", default=None, help="the seat (agent or worker) running it (default: "
                      "$OS_OPTICS_KIT_LIVE_AGENT)")
+    run.add_argument("--session", default=None, help="the conversation publishing it (default: "
+                     "$OS_OPTICS_KIT_LIVE_SESSION, else $DSH_OSO_ROOT_SESSION_ID, else $DSH_SESSION_ID)")
     case = sub.add_parser("case", help="list a channel's design cases, show one's versions, set its current version",
                           description="Design cases of a live channel (one JSON document on stdout).")
     case_sub = case.add_subparsers(dest="case_action", metavar="{list,show,current}")
@@ -155,16 +172,19 @@ def _demo(argv: list[str]) -> int:
 
 def _case_channel(args: argparse.Namespace) -> Path:
     """``--channel``, else the channel ``live run`` uses for ``--project`` (the environment's when it is set, else
-    the Project folder's), else $OS_OPTICS_KIT_LIVE_CHANNEL; USAGE when nothing names one."""
-    from .live.channel import default_channel, env_channel
+    the Project folder's), else $OS_OPTICS_KIT_LIVE_CHANNEL, else the bound design's workspace channel; USAGE when
+    nothing names one."""
+    from .live.capture import resolve_design
+    from .live.channel import default_channel, design_channel, env_channel
 
     if args.channel is not None and args.project is not None:
         raise LiveRunError("USAGE", "give --channel or --project, not both")
     if args.channel is not None:
         return args.channel.resolve()
+    resolve_design()  # DESIGN_ID_INVALID as a refusal
     if args.project is not None:
         return default_channel(args.project)
-    configured = env_channel()
+    configured = env_channel() or design_channel()
     if configured is None:
         raise LiveRunError("USAGE", "name the channel: --channel DIR, --project P.json or the "
                            "OS_OPTICS_KIT_LIVE_CHANNEL environment variable")
@@ -222,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
                           stream_id=args.stream_id, case_title=args.case_title, project_name=args.project_name,
                           version=args.version, parent=args.parent, parent_project=args.parent_project,
                           root=args.root, keep_current=args.keep_current, label=args.label, agent=args.agent,
-                          engine_args=engine_args)
+                          session=args.session, engine_args=engine_args)
     except SystemExit as exc:
         return exit_status(exc)
     except LiveRunError as exc:

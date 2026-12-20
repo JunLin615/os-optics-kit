@@ -34,6 +34,26 @@ def _engine_refusal(exc: BaseException) -> dict | None:
                        f"Upgrade with: {upgrade}",
             "requirement": requirement, "installed": installed, "upgrade": upgrade}
 
+#: The analyses that show on the Live page while they run, where a product asks for it (``live.activity``).
+_FED = ("field-points", "optimize", "tolerance", "sensitivity", "sweep")
+
+
+def _live_feed(name: str, rest: list[str]):
+    """The live feed of an analysis command as a context manager (its value: the feed, or None); for every other
+    command, and whenever the feed cannot be made, a context that does nothing."""
+    import contextlib
+
+    if name in _FED:
+        try:
+            from .live import activity, auto
+
+            if auto.enabled():
+                return activity.command_feed(name, rest)
+        except Exception:  # noqa: BLE001 - the feed is never a reason for a command not to run
+            pass
+    return contextlib.nullcontext()
+
+
 # subcommand: (module, one-line summary). Keep in step with skills.json (each tool has a reference page
 # skills/optical-design/tools/<command>.md).
 COMMANDS: dict[str, tuple[str, str]] = {
@@ -86,7 +106,8 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "modulator": ("modulator", "generic SLM/DMD profiles and drive patterns (.npy + SHA-256) for MODULATOR devices"),
     "cad": ("cad_tool", "import STEP, IGES or STL parts: optics as exact surfaces, mechanics as opaque facets"),
     "dfx": ("dfx_tool", "opt-in DFM/DFA/DFT screening of a Project against a capability profile; read-only"),
-    "node": ("node_tool", "design tree: commit Projects with metrics and evidence, branch, log, diff and check out"),
+    "node": ("node_tool", "design tree: commit Projects as nodes of a solution, mark, status, verify, diff, check out"),
+    "requirement": ("requirement_tool", "the workspace's requirements outside a host: list, new, use, set"),
     "team": ("team_tool", "design team record: mission ledger, routes, tasks, role briefs, independent reviews, "
                           "private skills"),
     "mode": ("mode_tool", "the user's design mode: autonomous (team when needed) or user-directed; show, set, clear"),
@@ -122,12 +143,18 @@ def main(argv: list[str] | None = None) -> int:
     if name not in COMMANDS:
         print(f"os-optics-kit: unknown command {name!r}\n\n{_usage()}", file=sys.stderr)
         return 4
+    from . import _mplconfig
+
+    _mplconfig.prepare()  # before any module imports matplotlib: a font cache folder this process may write
     module = importlib.import_module(f".{COMMANDS[name][0]}", __package__)
     program = sys.argv[0] if sys.argv else None
     # argparse's default prog: a parser without an explicit prog shows "os-optics-kit NAME" in its usage
     sys.argv[:1] = [f"os-optics-kit {name}"]
     try:
-        result = module.main(rest)
+        with _live_feed(name, rest) as feed:
+            result = module.main(rest)
+            if feed is not None:  # the command's own verdict: 0 to 3 are results, anything else a failure
+                feed.close(0 if int(result or 0) in (0, 1, 2, 3) else 1)
     except SystemExit as exc:  # a subcommand's argparse --help / usage exit
         if exc.code is None:
             return 0

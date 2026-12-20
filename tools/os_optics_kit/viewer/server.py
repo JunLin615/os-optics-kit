@@ -32,7 +32,7 @@ from .watcher import ViewerSession
 
 if TYPE_CHECKING:
     from ..live.hub import LiveHub
-    from .tree_source import NodeView, TreeSource
+    from .tree_source import NodeView, ScopedTrees, TreeSource
 
 ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 ASSET_MEDIA_TYPES = {
@@ -48,7 +48,7 @@ KIT_ASSETS = (
     "prefs.js",
     "live.html", "live.css", "live.js", "live-scene.js", "live-director.js", "live-panels.js", "live-flows.js",
     "live-scene-worker.js", "live-tree.js", "live-i18n.js", "live-theme.js", "live-settings.js", "live-example.css",
-    "live-workspace.css", "live-embedded.css", "live-inspect.js", "live-inspect.css",
+    "live-workspace.css", "live-embedded.css", "live-tree.css", "live-inspect.js", "live-inspect.css",
     embedding.BRIDGE_ASSET,
 )
 #: SSE queue of a live-mode connection: state events and live messages share it, the oldest dropped when full.
@@ -58,7 +58,9 @@ SSE_KEEPALIVE_S = 10.0
 #: The live design cases: ``<route>/<case_key>``, ``.../attempts/<n>/scene|snapshot``, ``.../versions/<id>/project``.
 LIVE_CASES_ROUTE = "/api/live/cases"
 #: The design tree's read-only routes (``--tree``): ``state``, ``refs``, ``nodes``, ``node/<id>[/scene|snapshot|events]``,
-#: ``artifact/<sha256>``.
+#: ``artifact/<sha256>``, and ``scope`` (a page's scoped tree, tree_source.ScopedTrees). Every one takes ``store``
+#: (``~`` the workspace's own tree, else a design id) and the page's scope key (``scope``, ``design``, ``session``,
+#: ``lineage``): a scoped request is answered from that scope only.
 TREE_ROUTE = "/api/tree"
 # The engine's viewer code is the same for every snapshot, so it is served from /engine-assets/ independently of the
 # bounded snapshot cache: evicting a run must never stop an engine-view page that is still starting from running.
@@ -130,6 +132,15 @@ def _json_bytes(payload: Any) -> bytes:
     return json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
+def _hub_attempts(hub: LiveHub) -> Callable[[], list[dict[str, Any]]]:
+    """A callable giving every attempt document of the live hub (``LiveHub.state``: the attempts of every case), as
+    ``tree_source.ScopedTrees.running`` reads them."""
+    def attempts() -> list[dict[str, Any]]:
+        cases = hub.state().get("cases") or []
+        return [attempt for case in cases if isinstance(case, dict) for attempt in case.get("attempts") or []]
+    return attempts
+
+
 def _url_host(host: str) -> str:
     """The host as written in a URL: an IPv6 literal such as ``::1`` goes in brackets."""
     return f"[{host}]" if ":" in host else host
@@ -176,6 +187,7 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
             self.allow_reuse_address = not self.exclusive_bind
         self.live_hub: LiveHub | None = None
         self.tree_source: TreeSource | None = None
+        self.scoped_trees: ScopedTrees | None = None
         # the bundled examples (examples.py): read-only, computed on their first request, never from the workspace
         self.examples = bundled_examples.ExampleLibrary()
         self.host_label = host_label
@@ -224,7 +236,26 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
                     break
         if built is None and self.tree_source is not None:
             built = self.tree_source.find_cached(snapshot_id)
+        if built is None and self.scoped_trees is not None:
+            built = self.scoped_trees.find_cached(snapshot_id)
         return built
+
+    def designs(self) -> list[dict[str, Any]] | None:
+        """The requirements registered in the viewer's workspace (``design_scope.list_designs``), for a page grouping
+        its cases by requirement: ``id``, ``name`` and ``statement`` (``design_scope.requirement_view``: the record's
+        own, else its ``title`` and ``spec``; bounded as the tree documents bound them), and ``title`` and ``spec`` as
+        the record holds them (what an earlier page reads). None without a workspace (no ``--tree``)."""
+        from ..design_scope import list_designs
+        from .tree_source import requirement_summary
+
+        if self.tree_source is None:
+            return None
+        out = []
+        for doc in list_designs(self.tree_source.workspace):
+            view = requirement_summary(doc, doc.get("id")) or {}
+            out.append({"id": doc.get("id"), "title": doc.get("title"), "spec": doc.get("spec"),
+                        "name": view.get("name"), "statement": view.get("statement")})
+        return out
 
 
 class _ViewerHandler(BaseHTTPRequestHandler):
@@ -446,6 +477,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             state = hub.state()
             if self.server.tree_source is not None:
                 state["tree"] = self.server.tree_source.state()
+                state["designs"] = self.server.designs()
             self._send_json(HTTPStatus.OK, state, head=head)
             return True
         if path == "/api/live/home/scene":
@@ -568,12 +600,28 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         """Design-tree routes (``--tree``); False leaves the request to the live and classic routes. Read-only:
         nothing here writes the store or moves a ref."""
         from ..tree.store import role_valid
-        from .tree_source import TreeSourceError
+        from .tree_source import HISTORY, Scope, TreeSourceError, split_node_ref
 
         tree = self.server.tree_source
-        assert tree is not None
+        scoped = self.server.scoped_trees
+        assert tree is not None and scoped is not None
         params = parse_qs(query, keep_blank_values=True)
         node_param = params.get("node", [None])[0]
+        node_ref = None
+        if node_param is not None and path in ("/audit", "/api/snapshot", "/api/events"):
+            try:
+                # <node_id>@<design>: a design's tree; with a scope key, refused outside that scope (as the tree
+                # routes are): the Inspect page of a node is never served under a scope that does not show it
+                node_ref = split_node_ref(node_param)
+                scope = Scope.from_query(params)
+                if scope is not None and not scoped.allowed(scope, node_ref[1], node_ref[0]):
+                    raise TreeSourceError("NOT_IN_SCOPE", "node not in this scope", 404)
+            except TreeSourceError as exc:
+                if path == "/audit" and exc.code == "NODE_NOT_FOUND":
+                    node_ref = None  # the audit page itself reports a node it cannot read, as before
+                else:
+                    self._send_json(HTTPStatus(exc.status), {"error": exc.as_dict()}, head=head)
+                    return True
         if path == "/audit" and self.server.live_hub is None:
             # as served everywhere else: embedded, with the bridge (the host's theme and language reach it)
             self._send_bytes(HTTPStatus.OK, self._page("index.html"), "text/html; charset=utf-8", head=head)
@@ -583,10 +631,37 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             return False
         try:
             if path == "/api/snapshot" or path == "/api/events":
-                self._serve_node(tree.view(str(node_param)), "snapshot" if path == "/api/snapshot" else "events",
-                                 query, head=head)
+                node_id, store = node_ref if node_ref is not None else split_node_ref(node_param)
+                source = scoped.source(store)
+                if source is None:
+                    raise TreeSourceError("NODE_NOT_FOUND", f"no node {node_id} in the design tree", 404)
+                self._serve_node(source.view(node_id), "snapshot" if path == "/api/snapshot" else "events",
+                                 query, head=head, tree=source)
                 return True
             parts = [unquote(part) for part in path[len(TREE_ROUTE) + 1:].split("/")]
+            scope = Scope.from_query(params)
+            # (store and node_id were bound as str for the node routes above; here each may be absent)
+            store = params.get("store", [None])[0]  # type: ignore[assignment]
+            if parts == ["scope"]:
+                if scope is None:
+                    raise TreeSourceError("SCOPE_INVALID", "name the scope: scope=design|conversation|workspace", 400)
+                self._send_json(HTTPStatus.OK, scoped.document(scope, nodes=params.get("probe", [""])[0] != "1"),
+                                head=head)
+                return True
+            if store is not None or scope is not None:
+                # a scoped request: the store it names (default: the scope's design, else the workspace's), refused
+                # outside the scope; a design without a tree yet reads as an empty one
+                store = store or (scope.design if scope is not None and scope.scope == "design"  # type: ignore[assignment]
+                                  else HISTORY)
+                node_id = parts[1] if len(parts) >= 2 and parts[0] == "node" else None  # type: ignore[assignment]
+                if scope is not None and not scoped.allowed(scope, store, node_id):
+                    raise TreeSourceError("NOT_IN_SCOPE", f"{'node' if node_id else 'store'} not in this scope", 404)
+                found = scoped.source(store)
+                if found is None:
+                    raise TreeSourceError("TREE_NOT_FOUND", "this workspace has no workspace-wide tree (History); "
+                                          "its requirements' trees are store=<requirement id>" if store == HISTORY
+                                          else f"requirement {store} has no node yet", 404, store=store)
+                tree = found
             if parts == ["state"]:
                 self._send_json(HTTPStatus.OK, tree.state(), head=head)
             elif parts == ["refs"]:
@@ -607,7 +682,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             elif len(parts) == 2 and parts[0] == "node":
                 self._send_json(HTTPStatus.OK, tree.node(parts[1]), head=head)
             elif len(parts) == 3 and parts[0] == "node" and parts[2] in ("scene", "snapshot", "events"):
-                self._serve_node(tree.view(parts[1]), parts[2], query, head=head)
+                self._serve_node(tree.view(parts[1]), parts[2], query, head=head, tree=tree)
             elif len(parts) == 2 and parts[0] == "artifact":
                 data, ref = tree.artifact(parts[1])
                 ext = ref.get("ext")
@@ -629,9 +704,11 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 "code": exc.code, "message": str(exc), **getattr(exc, "details", {})}}, head=head)
         return True
 
-    def _serve_node(self, view: NodeView, leaf: str, query: str, *, head: bool) -> None:
-        """``scene``, ``snapshot`` (the Kit envelope with its ``tree`` block) or ``events`` of one node's view."""
-        tree = self.server.tree_source
+    def _serve_node(self, view: NodeView, leaf: str, query: str, *, head: bool,
+                    tree: TreeSource | None = None) -> None:
+        """``scene``, ``snapshot`` (the Kit envelope with its ``tree`` block) or ``events`` of one node's view
+        (``tree``: the source it came from; default the workspace's)."""
+        tree = tree if tree is not None else self.server.tree_source
         assert tree is not None
         if leaf == "scene":
             self._send_scene(view, query, head=head)
@@ -993,15 +1070,19 @@ class LocalViewerServer:
             self._httpd.page_headers = embedding.page_headers(self._httpd.security_headers, embed)
         self.live_hub: LiveHub | None = None
         self.tree_source: TreeSource | None = None
+        self.scoped_trees: ScopedTrees | None = None
         if tree is not None:
-            from .tree_source import TreeSource
+            from .tree_source import ScopedTrees, open_workspace_tree
 
             try:
-                self.tree_source = TreeSource(tree, poll_interval=tree_poll_interval)
+                # the current requirement's tree, else the workspace-wide one (tree_source.workspace_tree)
+                self.tree_source = open_workspace_tree(tree, poll_interval=tree_poll_interval)
             except Exception:
                 self._httpd.server_close()
                 raise
+            self.scoped_trees = ScopedTrees(self.tree_source)
             self._httpd.tree_source = self.tree_source
+            self._httpd.scoped_trees = self.scoped_trees
         if live_channel is not None:
             from ..live.hub import LiveHub
 
@@ -1011,6 +1092,10 @@ class LocalViewerServer:
             self._httpd.live_hub = self.live_hub
             if self.tree_source is not None:
                 self.tree_source.attempts = self.live_hub.node_attempts
+            if self.scoped_trees is not None:
+                self.scoped_trees.links = self.live_hub.links
+                # the runs in progress the tree shows on their solutions: the hub's own attempt documents
+                self.scoped_trees.running = _hub_attempts(self.live_hub)
             self.live_hub.start()
         if self.tree_source is not None:
             self.tree_source.start()
@@ -1077,6 +1162,8 @@ class LocalViewerServer:
         if self._closed:
             return
         self._closed = True
+        if self.scoped_trees is not None:
+            self.scoped_trees.close()
         if self.tree_source is not None:
             self.tree_source.close()
         if self.live_hub is not None:

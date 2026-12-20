@@ -6,7 +6,9 @@ commanders that carry out a mandate, and secretaries that keep the records in or
 record, the role cards and the briefs; the agent host supplies the helpers. It works on its own with any agent that
 can run shell commands, and OS Optics Agent adds matching helper presets.
 
-Short tasks need none of this: run the design and record milestones in the [design tree](design-tree.md).
+Short tasks need none of this: run the design and mark milestones in the [design tree](design-tree.md).
+[How work is organised](requirements-and-solutions.md) explains the requirement, its solutions and its nodes,
+which the team's record points at.
 
 ## Design mode
 
@@ -50,13 +52,14 @@ while the mode is Autonomous.
 
 ## The record
 
-Everything lives in `.os-optics/team/` beside the design tree, as an append-only journal:
+Everything lives in `.os-optics/team/` beside the design tree of the requirement the team works on, as an
+append-only journal:
 
 | Part | What it keeps |
 | --- | --- |
 | Requirement | The user's original request, verbatim (`team init --brief FILE`), never rewritten |
 | Ledger | User changes and external constraints (with their source), the team's assumptions, criteria and strategies (revisable, each version kept), facts (with evidence), views (interpretations) and methods (with conditions, evidence strength and counterexamples). Metric entries say whether they are the final goal, a proxy or a diagnostic. |
-| Routes | Each technical route, its design intent and status (active, paused, stopped). Stopping a route records a decision to stop investing, not a proof that it cannot work. |
+| Routes | Each technical route, its design intent and status (active, paused, stopped). A route works on its own solution of the design tree, by default the solution of the same name, so two routes never write the same line of nodes. Stopping a route records a decision to stop investing, not a proof that it cannot work. |
 | Tasks | Delegated work: the mandate, its revisions, handoff notes between instances and the result. A task outlives the helpers that work on it. |
 | Reviews | Two-stage independent reviews: `reviews/R1/brief-initial.md`, `initial.md`, `brief-history.md`, `final.md`. |
 | Skills | Task-scope private skills; project and user scopes live elsewhere (below). |
@@ -80,7 +83,27 @@ Everything lives in `.os-optics/team/` beside the design tree, as an append-only
 `team brief ROLE [--task NAME]` and `team review start optical|mission` write the starting prompt for a fresh
 helper from the record and return one line, `prompt`, to give it. The lead never retells its own conclusions to a
 reviewer. A review's first-stage brief withholds the team's criteria, views and rankings (the `withheld` field says
-which), and `team review history ID` is refused until the first judgement is submitted.
+which), and `team review history ID` is refused until the first judgement is submitted. The read is journaled,
+and the final judgement is refused (`HISTORY_NOT_READ`) until its writer has read the history. Starting the same
+review again (same kind and focus, same conversation, no judgement yet) returns it with `reused: true`, so a retry
+opens no duplicate.
+
+## Who did what
+
+When the agent host attests the writer in each command's environment (`DSH_SESSION_ID`, and optionally
+`DSH_OSO_ROOT_SESSION_ID`, `DSH_OSO_PARENT_SESSION_ID`, `DSH_OSO_PRESET`, `DSH_OSO_AGENT_NAME` and
+`DSH_OSO_CONTEXT` = `root`, `fresh` or `fork`), every journal event records it as `actor`. Any host may set these;
+OS Optics Agent does. `team status` then reports for each review (`observations.reviews`) who opened it, who
+submitted it, the order of its steps and whether it was independent, with the problems found: `self-review`,
+`inherited-context` (a helper that inherited the lead's conversation), `reviewer-changed`, `history-not-read`,
+`not-staff-reviewer` (the writer's preset is not `os-optics-staff`), `other-conversation` (the writer is not a
+helper of the opener's conversation), `context-not-fresh`, `reviewer-not-fresh` (the writer did other work in the
+record before or during the review, such as another review), or, with `independent: null`, `unattested` on a host
+that attests nothing and `attestation-incomplete` when the preset, context or conversation is missing. Each review
+also reports `commits_since_start` and `mandate_changes_since_start` (with the ledger ids in `mandate_changes`): a
+requirement, user change, constraint or criterion recorded or superseded after the review opened means the review
+no longer covers the current goal. These are facts for the lead and the deliverable, not a gate: a review with
+problems stays in the record, it just does not count as independent.
 
 ## A session
 
@@ -88,10 +111,12 @@ which), and `team review history ID` is refused until the first judgement is sub
 os-optics-kit team init --brief request.md
 os-optics-kit team ledger add criterion "RMS wavefront error at 633 nm" --layer final
 os-optics-kit team route open galilean --intent "negative first group, shortest length"
+os-optics-kit node solution start galilean --title "Galilean"   # the route's solution in the design tree
 os-optics-kit team task open gal-opt --mandate "drive galilean to the WFE goal; stop if it plateaus"
 os-optics-kit team brief tactical-commander --task gal-opt      # give the returned prompt to a fresh helper
 os-optics-kit team review start optical --focus "is galilean worth more effort?"
 os-optics-kit team status                                       # observations, no thresholds
+os-optics-kit node status                                       # solutions, milestones, metrics
 ```
 
 ## On different hosts

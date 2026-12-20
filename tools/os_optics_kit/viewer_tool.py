@@ -30,8 +30,11 @@ workspace with a design tree, else the channel of its folder (which the folder k
 around it while this Viewer follows it). PATH is the home scene shown before any attempt starts.
 The startup record then holds "live": {"channel", "url"}.
 
-``--tree [DIR]`` adds the read-only design tree (``os-optics-kit node``) of the workspace DIR (default: the nearest
-folder holding ``.os-optics/VERSION`` from PATH's folder, else from the current directory): ``/api/tree/state``,
+``--tree [DIR]`` adds the read-only design tree (``os-optics-kit node``) of the workspace DIR (default: the bound
+workspace under a host; else the nearest workspace from PATH's folder, a folder whose ``.os-optics/`` holds a
+requirement, a current requirement or the workspace-wide tree; else the workspace of the current directory). It opens
+the current requirement's tree, else the workspace-wide tree, else the newest requirement's; a workspace with no tree
+yet is refused with TREE_NOT_FOUND and the step that makes its first node: ``/api/tree/state``,
 ``/refs``, ``/nodes?after_seq=&branch=&limit=``, ``/node/<id>`` (its render source and run status),
 ``/node/<id>/scene|snapshot`` and ``/artifact/<sha256>``; tree changes on ``/api/events`` (``tree`` events with
 ``tree_seq``) and in ``/api/live/state``; ``/audit?node=<id>`` opens a node in the classic page. Selecting a node never
@@ -98,8 +101,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="live channel folder (with --live; default: $OS_OPTICS_KIT_LIVE_CHANNEL, else the "
                              "workspace's .os-optics/live, else the channel of PATH's folder)")
     parser.add_argument("--tree", nargs="?", const="", default=None, metavar="DIR",
-                        help="read-only design tree of workspace DIR (default: the nearest .os-optics/ from PATH's "
-                             "folder, else from the current directory); /audit?node=<id> opens a node")
+                        help="read-only design tree of workspace DIR (default: the bound workspace, else the nearest "
+                             "workspace from PATH's folder, else from the current directory): the current "
+                             "requirement's tree, else the workspace-wide one, else the newest requirement's; "
+                             "/audit?node=<id> opens a node")
     parser.add_argument("--embed", action="store_true",
                         help="serve for an OS Optics workbench iframe: IPv4 127.0.0.1 only, frame-ancestors for the "
                              "approved parent origins, postMessage identity bridge and an endpoint descriptor")
@@ -166,19 +171,32 @@ def _wait_until_stopped(stop_event: threading.Event) -> None:
 
 
 def _tree_workspace(value: str, spec: Any) -> Path:
-    """The workspace of ``--tree``: DIR, else the nearest folder holding ``.os-optics/VERSION`` from PATH's folder,
-    else from the current directory (validated now: ``TREE_NOT_FOUND``, ``TREE_VERSION_UNSUPPORTED``)."""
+    """The workspace of ``--tree``: DIR; else, in a process a host bound to a requirement, the binding's workspace;
+    else the nearest of PATH's folder and its ancestors that holds a workspace's records (``design_scope.is_workspace``:
+    ``.os-optics/current.json``, the workspace-wide tree ``.os-optics/VERSION`` or requirements
+    ``.os-optics/designs/``; a workspace whose first run or ``node commit`` started a requirement has only those),
+    else the workspace of the current directory (``design_scope.unbound_workspace``). Validated now, creating
+    nothing, by the tree the viewer opens (``viewer.tree_source.workspace_tree``: the current requirement's, else
+    the workspace-wide one, else the newest requirement's): a folder with no tree at all is refused with
+    ``TREE_NOT_FOUND`` and the step that makes its first node, a tree of a later kit with
+    ``TREE_VERSION_UNSUPPORTED``."""
+    from . import design_scope
     from .tree import store as tree_store
+    from .viewer.tree_source import open_store_at, workspace_tree
 
     if value:
         workspace = Path(value).resolve()
     else:
-        start = Path(spec.project_path or spec.input_path).resolve()
-        start = start if start.is_dir() else start.parent
-        workspace = next((folder for folder in (start, *start.parents)
-                          if (folder / tree_store.STORE_DIR / "VERSION").is_file()), None) or \
-            tree_store.find_workspace(None).resolve()
-    tree_store.open_store(workspace)  # refuses a folder without a readable v1 store; creates nothing
+        binding = design_scope.current()
+        if binding is not None:
+            workspace = design_scope.bound_workspace(binding).resolve()
+        else:
+            start = Path(spec.project_path or spec.input_path).resolve()
+            start = start if start.is_dir() else start.parent
+            workspace = next((folder for folder in (start, *start.parents) if design_scope.is_workspace(folder)),
+                             None) or design_scope.unbound_workspace(None).resolve()
+    root, _design = workspace_tree(workspace)
+    open_store_at(root if root is not None else workspace / tree_store.STORE_DIR, workspace)  # its VERSION
     return workspace
 
 

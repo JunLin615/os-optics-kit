@@ -4,7 +4,11 @@ small JSON-Schema validator.
 The tests are written from the A1 specification (store layout, CLI and Python API), not from the implementation:
 
 * a workspace is a directory holding ``.os-optics/`` (``VERSION``, ``lock``, ``objects/``, ``nodes/``, ``refs/``,
-  ``artifacts/``, ``events.jsonl``, ``events/``, ``tmp/``);
+  ``artifacts/``, ``events.jsonl``, ``events/``, ``tmp/``): the workspace-wide tree. A fresh workspace now starts a
+  requirement on its first commit (``.os-optics/designs/<id>/``, tests/test_tree_requirement.py), so the tests of the
+  store's mechanics name the workspace-wide tree these helpers read: ``run_node`` passes ``--requirement none`` and
+  ``wide`` is the Python API with ``requirement=None``. A tree created now starts with solution ``s1`` and gets its
+  HEAD with its first node (``make_store`` writes a tree as an earlier kit left it: HEAD names ``main``);
 * ``node_id = canonical_digest(identity)``; refs hold ``<node_id>\\n``; HEAD ``ref: refs/heads/<branch>\\n`` or a node id;
 * events are ``{"schema": "os-optics-kit.tree.event", "v": 1, "seq", "t", "type", ...}`` lines, gap-free ``seq``.
 
@@ -97,22 +101,47 @@ def _json_or_text(text):
         return text
 
 
-def run_node(*args, workspace=None, cwd=None, env=None, timeout=300):
-    """``python -m os_optics_kit node ARGS... [--workspace W]`` in a new process.
+#: ``--requirement none``: the workspace-wide tree ``<workspace>/.os-optics`` (module docstring).
+WIDE = "none"
 
-    Returns ``(exit code, stdout parsed as JSON or None/text, stderr parsed as JSON or None/text)``."""
+
+class _Wide:
+    """``os_optics_kit.tree`` with ``requirement=None`` on every operation: the workspace-wide tree, by name."""
+
+    def __getattr__(self, name):
+        from os_optics_kit import tree
+
+        value = getattr(tree, name)
+        if not callable(value) or isinstance(value, type) or name in ("schema", "open_store"):
+            return value
+        return lambda *args, **kwargs: value(*args, **{"requirement": None, **kwargs})
+
+
+wide = _Wide()
+
+
+def _node_argv(args, workspace, requirement):
     argv = [sys.executable, *KIT, "node", *[str(a) for a in args]]
     if workspace is not None:
         argv += ["--workspace", str(workspace)]
+    if requirement is not None:
+        argv += ["--requirement", str(requirement)]
+    return argv
+
+
+def run_node(*args, workspace=None, cwd=None, env=None, timeout=300, requirement=WIDE):
+    """``python -m os_optics_kit node ARGS... [--workspace W] --requirement none`` in a new process: the
+    workspace-wide tree (``requirement=None``: leave the option out, the bound or current requirement).
+
+    Returns ``(exit code, stdout parsed as JSON or None/text, stderr parsed as JSON or None/text)``."""
+    argv = _node_argv(args, workspace, requirement)
     done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=str(cwd or ROOT),
                           env=child_env(env), stdin=subprocess.DEVNULL)
     return done.returncode, _json_or_text(done.stdout), _json_or_text(done.stderr)
 
 
-def run_node_raw(*args, workspace=None, cwd=None, env=None, timeout=300):
-    argv = [sys.executable, *KIT, "node", *[str(a) for a in args]]
-    if workspace is not None:
-        argv += ["--workspace", str(workspace)]
+def run_node_raw(*args, workspace=None, cwd=None, env=None, timeout=300, requirement=WIDE):
+    argv = _node_argv(args, workspace, requirement)
     return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=str(cwd or ROOT),
                           env=child_env(env), stdin=subprocess.DEVNULL)
 

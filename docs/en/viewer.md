@@ -115,8 +115,9 @@ runs have ended (exit status 0). Refused input exits with status 4. The same com
 `live run` is `os-optics project run --progress json` with its progress records copied to a live channel, a folder
 outside the run directory:
 
-- **Channel location:** a Project in a workspace (the nearest folder from the Project's folder up that holds a design
-  tree, `.os-optics/VERSION`; the [design tree](design-tree.md) and the OS Optics Agent's workspace have one) uses the
+- **Channel location:** a Project in a workspace (the nearest folder from the Project's folder up that holds a
+  workspace's records: `.os-optics/current.json`, `.os-optics/VERSION` or `.os-optics/designs/`; the
+  [design tree](design-tree.md) and the OS Optics Agent's workspace have them) uses the
   workspace's channel `.os-optics/live`, shared by every Project of the workspace and by its Viewer. A run that may
   write only inside its workspace, such as a command an agent runs in its sandboxed shell, can publish there, and the
   running Viewer shows it without a restart. The folder is created private to you (mode 0700 on macOS and Linux;
@@ -148,8 +149,19 @@ outside the run directory:
   `--out-dir`. Running into the same directory again later is fine: the later run replaces the earlier one, whose
   result becomes `replaced`.
 - **Design case:** `--case ID` names the design the run works on: one tab and one seat on the page. Keep the same
-  `--case` for every revision of a design, whatever the Project file is called. `--case-title` is its display name
-  (the default is the Project's name, on the first run).
+  `--case` for every revision of a design, whatever the Project file is called. Give each new design its own
+  `--case`; reuse a case only to continue that design. `--case-title` is its display name (the default is the
+  Project's name, on the first run).
+- **Conversation:** `--session ID` names the conversation that publishes the run. The default is the
+  `OS_OPTICS_KIT_LIVE_SESSION` environment variable, else the OS Optics workbench's `DSH_OSO_ROOT_SESSION_ID` (the
+  conversation a team helper works for), else its `DSH_SESSION_ID`; with none of them, the run names no conversation.
+  It is recorded on the attempt and on a new version (`session`), on a new case (`created_session`), and in `live
+  case`, and the workbench uses it to show each conversation its own work (see "In the workbench" below). An id is 1
+  to 128 characters of letters, digits, `.`, `_`, `:` and `-`, starting with a letter or digit: `--session` with
+  another value is refused (`SESSION_INVALID`, exit status 4); an environment value that is not one is ignored with
+  the warning `LIVE_SESSION_IGNORED`. A run whose parent is the case's current version from another conversation
+  (no `--parent` or edit record named it) warns `CURRENT_FROM_OTHER_SESSION` with that conversation: name the parent,
+  or use a new `--case` for a new design.
 - **Seat:** `--agent NAME` names who started the run. The default is the `OS_OPTICS_KIT_LIVE_AGENT` environment
   variable, which an orchestrator can set once per worker.
 - **Note:** `--label` is a short note on this run's version, shown in the version history.
@@ -197,19 +209,39 @@ run with `live run`:
   edit record is a root. When its record's base is neither a version of the case nor available, the base has no
   parent and `parent_basis` `unknown`: its ancestry is not known. The run's version then has the base as its parent
   (`edit-record`). A `BASE_REGISTERED` warning names the versions registered this way.
-- **The base file is gone or holds other content:** `live run` refuses with exit status 4 before anything is written
-  (`BASE_NOT_REGISTERED`, with the case, the base's digest and file, and the case's versions). Declare the parent
-  with `--parent VERSION` or `--parent-project FILE`, or start a new root with `--root`.
+- **The base file has changed, but another case of the requirement holds the content:** for example an edit of a
+  version of another solution's case, whose file was rewritten after the edit. `live run` registers a copy of that
+  version as the base, with no parent in this case, `parent_basis` `other-case` and `copied_from` naming the case
+  and version it copies. The run's version has it as its parent (`edit-record`), and the `BASE_REGISTERED` warning
+  names the copy.
+- **The base file is gone or holds other content, and no case holds it:** `live run` refuses with exit status 4
+  before anything is written (`BASE_NOT_REGISTERED`, with the case, the base's digest and file, and the case's
+  versions). Declare the parent with `--parent VERSION` or `--parent-project FILE`, or start a new root with
+  `--root`.
 
 After registration, `live run` writes one line to stderr, so an agent can read which version and attempt it got:
 
 ```json
-{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL"}}
+{"live":{"case":"doublet","version":"v2","number":2,"parent":"v1","parent_basis":"edit-record","attempt":3,"created":false,"registered_bases":[],"channel":"CHANNEL","session":null}}
 ```
 
-`parent_basis` says how the parent was found (`root`, `explicit`, `edit-record`, `current` or `unknown`); `created`
+`parent_basis` says how the parent was found (`root`, `explicit`, `edit-record`, `current`, `unknown` or, for a
+base copied from another case, `other-case`); `created`
 is false for a retry; `registered_bases` lists the base versions registered for this run, oldest first; `channel` is
-the channel folder. Stdout stays the Engine's.
+the channel folder; `session` is the conversation recorded (`null`: none). Stdout stays the Engine's.
+
+A run that belongs to a requirement also names it on that line: `design` (the requirement's id), `solution` (the
+solution the run belongs to, once the requirement has one) and, when a host bound the process to a working copy,
+`variant`. Outside a host the requirement is the current one of the workspace that holds the Project file. When
+such a run finishes with a result it becomes a node of its solution, and one more line on stderr, after the run's
+own output, names the node:
+
+```json
+{"node": {"node_id": "5a1e...", "label": "s1·4", "solution": "s1", "requirement": "d-66dcbdce1ad4", "created": true}}
+```
+
+Stdout is the same with and without a requirement. A run that could not be recorded warns `NODE_NOT_RECORDED`
+on stderr and keeps its exit status ([finished runs become nodes](design-tree.md#finished-runs-become-nodes)).
 
 Serial revisions with new file names, one design case:
 
@@ -276,7 +308,12 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   `~ID` with its attempts and no versions, and its results stay verifiable. Nothing writes `streams/` any more. An
   earlier viewer does not show runs of this kit: update the viewer too.
 - A `live run` without `--case` joins the one case whose versions its edit record names. Otherwise its case id is
-  derived from the Project's name and path, one tab per Project file as before. Agents should pass `--case`.
+  derived from the Project's name and path, one tab per Project file as before. A run of a requirement's solution
+  keeps one case per solution. A case belongs to the solution whose run created it (a case written without one: the
+  solution of its oldest attempt that names one). A run joins only a case of its own solution or of none. When
+  another solution created the file's case, its runs of the file get a case of their own (the first solution keeps
+  the file's case, even after another solution ran in it with `--case`), so each solution's tab shows its own
+  versions. Agents should pass `--case`.
 - `?stream=ID` (an audit link of an earlier kit) opens the design case `ID` when there is one, else the earlier
   kit's stream `~ID`; `?stream=CASE/N` names attempt N.
 
@@ -284,7 +321,7 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
 
 - **Tabs:** one per design case, in the order the cases first appeared. A tab never moves or disappears while the
   page is open. It shows the case's status, title, the agent of its newest attempt (all agents in its tooltip) and
-  what it does now (`v3 · trace 41%`, `2 branches running`) or its latest result (`v3 4/5`, `v3 failed`). Left and
+  what it does now (`v3 · trace 41%`, `2 runs in progress`) or its latest result (`v3 4/5`, `v3 failed`). Left and
   Right move between tabs; Enter or Space selects one.
 - **Earlier cases:** a design case with no activity in the 12 hours before the viewer started is archived (`live case
   list` shows it with `"archived": true`). It has no tab and no seat, and AUTO never puts it on air, but it stays
@@ -334,33 +371,106 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   that control or `Esc` returns to the broadcast exactly as it was (the camera, the case or attempt held, AUTO and
   any open tree stay; the page never reloads). `D` toggles the fixed wide camera. `F` toggles full screen.
 
+### In the workbench: the current requirement
+
+Embedded in the OS Optics workbench, the Live page shows the requirement of the conversation in focus
+([how work is organised](requirements-and-solutions.md) explains requirement, solution, node and milestone). The
+workbench names the conversation and its requirement after its proof. What belongs to a requirement is what its
+runs recorded when they were made, never a guess from times, paths or names.
+
+- **Scope:** a control in the page's top bar chooses what is listed: **Current requirement** (the default) or
+  **Whole workspace**. Cases of the workspace's other requirements are put away, and the control's title counts
+  them.
+- **This conversation only** is a button beside the scope control: a filter on what is listed, not a scope of its
+  own. It narrows the tabs, the seats, the lanes, the command rows, the tree and what AUTO puts on the stage to
+  what the conversation in focus did. When that leaves nothing, a card says that the conversation has not run
+  anything for this requirement yet. Where no conversation is open the button is disabled and says why. A
+  conversation that has no requirement is shown with the filter on.
+- **Whole workspace:** one card per requirement, with its name, the start of its statement, up to four of its
+  solutions with their status, milestone and node counts and runs in progress, and when it was last worked on;
+  then, when the workspace has one, a **History** card for what was recorded without a requirement (the
+  workspace-wide tree of an earlier kit). Opening a card shows that requirement,
+  with **← All requirements** leading back. This view is read-only.
+- **Solutions:** the tabs, the seats and the activity lanes are per solution. A solution's tab shows its title or
+  name, how many files it holds and whether it is chosen or abandoned; its version history lists its files. A file
+  two solutions run is a case of each (above), so it is on both tabs, each with its own versions. Runs that name no
+  solution, such as those an earlier version recorded, keep the grouping by design case described above. An
+  analysis that `OS_OPTICS_KIT_LIVE_AUTO` feeds (`sweep`, `sensitivity`, `tolerance`, `optimize`, `field-points`)
+  shows as running on its Project's case; a study specification names that Project with `project` or
+  `base_project` (`--base` overrides it).
+- **Waiting:** while the requirement has published nothing, the stage is empty under the card "Waiting for this
+  requirement's first visualization". Nothing of another requirement is put on air, the Viewer's own Project is
+  not shown as this requirement's, and the deck's **targets met** reads `—`. The first run replaces the card as
+  it starts.
+- **Reference results:** a result of another requirement or of another conversation that you open is shown under
+  a persistent banner, "Reference result, not this requirement" (or "not this conversation's"): it is not
+  evidence for the current requirement. A control on the banner leads back.
+- **Conversations as labels:** every run, node and solution names the conversation that made it. A conversation
+  that continues another's work adds to the same solutions; the earlier conversation's versions stay in the version
+  tree, marked as an earlier conversation's.
+- **Archived cases** of the requirement get their tab back, so work resumed a day later finds its result.
+- **Returning** to another conversation shows its requirement as it was. Holds and pins are not carried from one
+  conversation to another.
+
+Standalone (`view --live` in a browser), and in a workbench that names no conversation, the page shows every case of
+the channel as described above.
+
 `OS_OPTICS_KIT_LIVE_LOST_S` (seconds, at least 5) shortens the time after which `view --live` calls a silent run
 lost; it exists for tests.
 
 ## The design tree (`--tree`)
 
 `os-optics-kit view ... --tree [DIR]` (with or without `--live`) adds the [design tree](design-tree.md) of the
-workspace `DIR` to both pages; without `DIR`, the nearest `.os-optics/` from the viewed file's folder upward, else
-the nearest from the current directory upward, else the current directory itself. A folder with no tree is refused
-(`TREE_NOT_FOUND`, exit 4), and `--tree` does not combine with `--once`. The ready record names the workspace and its
-`tree_seq`. A viewer started without `--tree` answers `/audit?node=…` and `/api/tree/…` with `404`
+workspace `DIR` to both pages. Without `DIR`: inside a host the bound workspace; else the nearest folder from the
+viewed file's folder upward whose `.os-optics/` holds `current.json`, `VERSION` or `designs/`, else the nearest
+from the current directory upward, else the current directory itself. The tree the viewer opens is the current
+requirement's (`current.json`) once it has a node, else the workspace-wide tree of an earlier kit, else the newest
+requirement's that has a node; a workspace with requirement trees only is served like any other. A standalone
+viewer keeps the tree it opened at start, and its page has no control to change it. So in an older workspace with
+a workspace-wide tree (History), a viewer started before the current requirement's first node (or before
+`requirement use` chose another requirement) shows History, not that requirement's runs, until it is restarted:
+start the viewer again after the requirement's first node. A folder with no tree at all is
+refused (`TREE_NOT_FOUND`, exit 4) with the step that makes the first node ("run its Project ('os-optics-kit live
+run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), then start the viewer again"),
+and `--tree` does not combine with `--once`. The ready record names the workspace and its `tree_seq`. A viewer started without `--tree` answers `/audit?node=…` and `/api/tree/…` with `404`
 (`TREE_NOT_ENABLED`) and draws no ◆ node links.
 
 ```bash
 os-optics-kit view designs/lens.json --live --tree          # the command center with its design tree
 ```
 
-- **In the command center** the TREE button opens the tree: every node reachable from a branch, children under their
-  parents, with branch and HEAD badges, the score and the commit message. Clicking a node (or Enter) selects it; the
-  selection is kept for the tab. The panel under the tree says how the node would be shown and links the linked live
-  attempts; **Inspect ↗** (and the ↗ of every row, and the ◆ beside an attempt that names a node in the version tree)
-  opens `/audit?node=<id>`. The command center's 3D stage does not yet draw the selected tree node; **Inspect ↗**
-  opens the node itself in `/audit?node=<id>`. In a browser tab of its own these links open a new tab; embedded in
-  the OS Optics workbench (which opens no windows) they open the audit page inside the Live page, with **← Back to
-  Live** and `Esc` leading back to the tree as it was ([embedding](viewer-embedding.md#inspect-inside-the-live-page)).
+- **In the command center** the TREE button opens the tree, summary first. The requirement is at the root, with
+  its name, its statement and its state. Under it are its solutions, each with its title or name, its status, its
+  node and milestone counts, when it was last worked on and its newest metrics. Under a solution are its
+  milestones; the other nodes are folded into one line, "N nodes", which opens in place. The chosen solution and
+  the path to it are highlighted, abandoned solutions are dimmed and folded, a solution that started from a node
+  of another solution hangs under that solution, and runs in progress show on their solution. A node is labelled
+  with its solution and its position in it (`b2·3`: the third node of `b2`) and its commit message; the node id is
+  in the detail view. A tree an earlier kit wrote shows its branches as solutions and every node as a milestone.
+  Clicking a node (or Enter) selects it; the selection is kept for the tab. The panel under the tree says how the
+  node would be shown and links the linked live attempts; **Inspect ↗** (and the ↗ of every row, and the ◆ beside
+  an attempt that names a node in the version tree) opens `/audit?node=<id>`, for a node of a requirement's tree
+  `/audit?node=<id>@<requirement>`. A click on the ◆ also selects that node in the tree; a node the tree does not
+  show opens nothing there. The command center's 3D stage does
+  not yet draw the selected tree node; **Inspect ↗** opens the node itself in `/audit?node=<id>`. In a browser
+  tab of its own these links open a new tab; embedded in the OS Optics workbench (which opens no windows) they
+  open the audit page inside the Live page, with **← Back to Live** and `Esc` leading back to the tree as it was
+  ([embedding](viewer-embedding.md#inspect-inside-the-live-page)).
 - **`/audit?node=<id>`** is the classic page for that node: its scene, rays, ledger and targets, pinned to the node.
 - **Read only.** Selecting a node, old or new, never writes the store and never moves a branch or `HEAD`; a preview
   is built in a private temporary folder. Every endpoint is GET/HEAD only.
+- **A big tree opens at once.** A tree whose journal names more than 400 nodes is shown before every node file is
+  read: the summaries come from the commit events first (their node summaries say `"pending": true`, with no
+  metrics or artifact roles yet), a background reader checks every node file, newest first, and the tree's state
+  counts what is left in `pending_nodes`. When it is done the page reads the complete summaries once (the stream's
+  resync reason `checked`). A node you open is always read and checked in full. `node verify` remains the check of
+  every Project and artifact.
+- **A closed panel reads nothing.** While the tree panel is closed it fetches no scope document when the tree
+  changes; it reads the scope once when it is opened again.
+- **Script API.** `window.OSOpticsTree` on the Live page: `select(id, store)` opens the panel on that node and
+  returns `true`, or returns `false` and opens nothing for a node the panel does not show (another requirement's,
+  outside the scope); `state()` reports, among others, `opened` (the panel is open) and `stale` (the tree changed
+  while the panel was closed).
 
 A node is shown from the first of three sources that holds, and the envelope says which (`tree.render.source`, with
 the sources tried and why they did not hold in `tree.render.tried`):
@@ -382,7 +492,8 @@ the sources tried and why they did not hold in `tree.render.tried`):
 
 | Endpoint | |
 |---|---|
-| `GET /api/tree/state` | `tree_seq`, `head`, `refs`, branches with their node counts, `node_count`, `rotated_segments`, `problems` |
+| `GET /api/tree/state` | `tree_seq`, `head`, `refs`, branches with their node counts, `node_count`, `rotated_segments`, `problems`; `requirement` and the solutions members (below) |
+| `GET /api/tree/scope?scope=S&design=ID&session=C&lineage=C&probe=1` | the trees a scope shows, as `groups` (below); `probe=1` leaves the node summaries out |
 | `GET /api/tree/refs` | `refs` and `head` |
 | `GET /api/tree/nodes?after_seq=N&branch=B&limit=L&offset=O` | reachable nodes (of `B`) committed after seq `N`, oldest first, at most `L` (default 200, at most 1000); with `N` 0, nodes no commit event names (a ref moved to them) come first, parents first, from the `O`-th on; `more`, `next_after_seq`, `next_offset` continue the pages |
 | `GET /api/tree/node/<id>` | the node, its summary, `render`, `run_status` (linked attempts) and links |
@@ -390,6 +501,47 @@ the sources tried and why they did not hold in `tree.render.tried`):
 | `GET /api/tree/node/<id>/scene?snapshot_id=S` | the pinned scene document (`409` once superseded) |
 | `GET /api/tree/node/<id>/events` | the node's event stream (also `/api/events?node=<id>`) |
 | `GET /api/tree/artifact/<sha256>` | an artifact (or resource) a stored node names, size- and hash-checked |
+
+A node summary (in `nodes`, and of `/api/tree/node/<id>`) holds `node_id`, `parents`, `message`, `t`,
+`project_hash`, `refs`, `branches`, `seq`, `commit_branch`, `changes`, `metrics`, `artifact_roles`,
+`archived_view`, `conversations`, `links` and what the tree's solutions and marks say of the node:
+
+| Member | |
+|---|---|
+| `solution` | the solution the node belongs to (the branch of its first commit), or null |
+| `ordinal`, `label` | its 1-based position on that solution, and `<solution>·<ordinal>` (`b2·3`) |
+| `milestone` | whether it is a milestone: marked, or committed on purpose and not unmarked |
+| `marks` | the marks set on it: `milestone`, `delivery` |
+| `auto` | true when only the kit's own commits for finished runs and studies recorded it |
+| `note` | the words of the newest mark it carries that has words (a milestone's or delivery's `-m`), else null; the panel shows a milestone by them |
+| `pending` | true while a big tree's node file has not been read yet: the summary comes from its commit event (above) |
+
+`/api/tree/state` also gives `pending_nodes`, the node files a big tree has still to read (0 when all are
+checked). `/api/tree/state` and every group of `/api/tree/scope` describe the requirement and its solutions:
+
+| Member | |
+|---|---|
+| `requirement` | `{"id", "name", "statement"}`; null for the workspace-wide tree |
+| `solutions` | the list `node status` prints (name, title, status, reason, `from`, `head`, `nodes`, `milestone_count`, `milestones`, `last`, `metrics`, `conversations`), each with `running`: its runs in progress (`attempt_key`, `label`, `session`, `started_at`, `activity`, `liveness`; at most 50) |
+| `chosen`, `unassigned`, `counts` | as in `node status` |
+| `solutions_truncated` | true when the tree has more solutions than the list holds |
+| `running` | runs in progress that no listed solution takes |
+
+`/api/tree/scope` answers `{"scope", "design", "sessions", "fingerprint", "groups"}`. `scope` is `design` (one
+requirement, named by `design`), `workspace` (every requirement, then the workspace-wide tree when the workspace
+has one) or `conversation`
+(the nodes the conversation `session`, with its `lineage`, committed). Each group is one tree: `store`, `design`,
+`title`, `historical` (the workspace-wide tree), `exists`, `listed`, `tree_seq`, `refs`, `head`, `node_count`,
+`truncated`, the members above and, without `probe=1`, `nodes`: every node summary of a tree of up to 2000 nodes,
+else its newest 2000 (`truncated` true). `fingerprint` changes whenever what the scope shows may have changed: a
+commit, a mark, a solution record, the requirement's registration, a run that starts or ends. The other
+endpoints take `store=ID` (a requirement's tree; `store=~` the workspace-wide tree) and the same scope
+parameters; a node or tree outside the scope is `404` (`NOT_IN_SCOPE`). The refusals use the words of
+requirements and solutions: `STORE_NOT_FOUND` "not a requirement id", `TREE_NOT_FOUND` "requirement ID has no
+node yet" and, for `store=~` in a workspace with requirement trees only, "this workspace has no workspace-wide
+tree (History); its requirements' trees are store=<requirement id>", `BRANCH_NOT_FOUND` "no solution 'B'
+(branch)", `SCOPE_INVALID` "design= is not a requirement id" and "scope=design names its requirement: add
+design=<requirement id>".
 
 Unknown nodes and branches are `404` (`NODE_NOT_FOUND`, `BRANCH_NOT_FOUND`), a bad query `400`. A stored node
 whose fields cannot be used as the design-tree contract states them (a hash that is not 64 hex digits, an artifact
@@ -406,9 +558,13 @@ one it holds tell the client to read `/api/tree/state` and every page of the nod
 The reasons: `rotation` (the journal rotated a segment), `gap` (the seqs read are not exactly `from_seq + 1` to
 `tree_seq`; events of types this viewer does not know still count), `refs` (a ref or `HEAD` move made nodes
 reachable again that no commit in the stretch added, which `after_seq` paging would miss), each sent right after
-that stretch's `events`; and, alone, `reset` (the journal went back, as when a workspace is restored) and
-`unreadable` (the journal could not be read). `/api/live/state` holds the tree's state under `tree`, and an attempt there names its
-node (`node_id`) when its records do.
+that stretch's `events`; and, alone, `reset` (the journal went back, as when a workspace is restored),
+`unreadable` (the journal could not be read) and `checked` (a big tree's background reader has read every node
+file, so the summaries are complete). `/api/live/state` holds the tree's state under `tree`, and an attempt there names its
+node (`node_id`) when its records do. A case, a version and an attempt there also name their `solution` (null when
+the run names none; a record of an earlier kit that names a `variant` reads as that solution), and a case lists
+the `solutions` its attempts name, newest first. With `--tree`, `/api/live/state` also lists the workspace's
+requirements under `designs`: `id`, `name`, `statement` (and `title`, `spec` as the registration holds them).
 
 ## What the page shows
 

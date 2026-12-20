@@ -45,15 +45,17 @@ def invoke(viewer_run, out, *options):
     return code, manifest
 
 
-def observe(browser_path, page_paths):
-    """Read the actual camera matrix and visible DOM after the viewer has rendered."""
+def observe(browser_path, page_paths, color_scheme=None):
+    """Read the actual camera matrix and visible DOM after the viewer has rendered (``color_scheme``: the browser's
+    preferred colour scheme, "light" or "dark"; None leaves Chrome's default)."""
     from playwright.sync_api import sync_playwright
 
     observations = []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
         for path in page_paths:
-            page = browser.new_page(viewport={"width": 640, "height": 480})
+            page = browser.new_page(viewport={"width": 640, "height": 480},
+                                    **({"color_scheme": color_scheme} if color_scheme else {}))
             page.goto(path.resolve().as_uri())
             page.wait_for_function("window.__osOpticsShotState?.status === 'ready'", timeout=20000)
             observations.append(page.evaluate("""() => {
@@ -69,12 +71,39 @@ def observe(browser_path, page_paths):
                     position: v.camera.position.toArray(), target: v.controls.target.toArray(),
                     labels: visibleLabels, labelMode: v.labelMode,
                     backgroundTexture: !!v.scene.background?.isTexture,
+                    // an engine page with light and dark looks: whether the scene is drawn in the document's own
+                    // (null: the page has the document's look only)
+                    documentLook: v.documentLook ? v.look === v.documentLook : null,
                     state: window.__osOpticsShotState
                 };
             }"""))
             page.close()
         browser.close()
     return observations
+
+
+def document_backdrop(run):
+    """The studio backdrop a saved figure of ``run`` shows: its view document's own (top and bottom, 8-bit sRGB) -- a
+    vertical gradient for the Optical Simulation View (dark), flat for an assembly -- whatever the theme of the browser."""
+    from os_optics.viewer import load_view, view_document
+
+    backdrop = view_document(load_view(run))["shading"]["backdrop"]
+    return tuple(tuple(round(255 * c) for c in backdrop[end]) for end in ("top", "bottom"))
+
+
+def backdrop_row(top, bottom, y, height):
+    """The backdrop colour of image row ``y``: the engine's 256-row gradient texture stretched over the view."""
+    k = min(1.0, max(0.0, ((1 - (y + 0.5) / height) * 256 - 0.5) / 255))
+    return tuple(b + (t - b) * k for t, b in zip(top, bottom))
+
+
+def drawn_pixels(rgba):
+    """Pixels the scene drew over the background: off from the colour at the left edge of their row (the framing keeps
+    the optics clear of the edges) by more than 24 levels in a channel, well above gradient and anti-aliasing steps."""
+    width, height = rgba.size
+    px = rgba.load()
+    return sum(1 for y in range(height) for x in range(width)
+               if max(abs(a - b) for a, b in zip(px[x, y], px[0, y])) > 24)
 
 
 @pytest.mark.parametrize("background", ["transparent", "#ff00ff", "studio"])
@@ -88,6 +117,7 @@ def test_background_pixels_and_default_hidden_labels(viewer_run, tmp_path, backg
     with Image.open(tmp_path / shot["png"]) as image:
         assert image.size == (640, 480)
         rgba = image.convert("RGBA")
+        width, height = rgba.size
         corner = rgba.getpixel((0, 0))
         if background == "transparent":
             assert image.mode == "RGBA"
@@ -98,13 +128,23 @@ def test_background_pixels_and_default_hidden_labels(viewer_run, tmp_path, backg
             assert corner == (255, 0, 255, 255)
             assert rgba.getpixel((639, 479)) == corner
         else:
-            assert corner[3] == 255
-            assert corner[:3] != (255, 0, 255)
-            assert rgba.getpixel((0, 479)) != corner  # the studio gradient survives
-    actual = observe(viewer_run[1], [tmp_path / shot["html"]])[0]
-    assert actual["backgroundTexture"] == (background == "studio")
-    assert actual["labelMode"] == "off"
-    assert actual["labels"] == []
+            # the document's own backdrop, edge to edge: its colours at the top and the bottom (the Optical Simulation
+            # View's dark gradient here), never the light or dark stage of the capturing browser's theme
+            top, bottom = document_backdrop(viewer_run[0])
+            assert top != bottom, (top, bottom)   # this case's backdrop is a gradient: a flat one would not be it
+            for x in (0, width - 1):
+                for y in (0, height // 4, height // 2, 3 * height // 4, height - 1):
+                    want, got = backdrop_row(top, bottom, y, height), rgba.getpixel((x, y))
+                    assert got[3] == 255 and all(abs(g - w) <= 2 for g, w in zip(got, want)), (x, y, got, want)
+        # the optics are drawn over it (the lens and its beams, not an empty backdrop)
+        assert drawn_pixels(rgba) > 0.02 * width * height
+    # the saved page, opened under either colour scheme, keeps the document's look
+    for scheme in ("light", "dark"):
+        actual = observe(viewer_run[1], [tmp_path / shot["html"]], scheme)[0]
+        assert actual["backgroundTexture"] == (background == "studio")
+        assert actual["documentLook"] in (True, None), (scheme, actual["documentLook"])
+        assert actual["labelMode"] == "off"
+        assert actual["labels"] == []
 
 
 def test_applied_camera_angles_roll_and_visible_labels(viewer_run, tmp_path):

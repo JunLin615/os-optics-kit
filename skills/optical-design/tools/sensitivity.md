@@ -1,7 +1,7 @@
 ---
 name: sensitivity
 description: Finite-difference sensitivity of selected targets to explicit design parameters, with two step sizes checked against each other and every sample saved; ranks parameters per target. Use it to find which positions, angles or values a target depends on most.
-version: 0.4.0
+version: 0.5.0
 command: os-optics-kit sensitivity
 requires: os-optics>=0.17,<0.18
 kind: tool
@@ -41,7 +41,7 @@ Execution (`tools/study.md`): `--workers N|auto` (worker processes, same results
 `study.json`, `samples/`, `table.csv`, `sensitivity.csv`, `summary.json`, `plots/` (bars and tornado
 per target; skipped with a recorded reason without matplotlib), `report/`. Stdout: per target the ranked
 parameters with derivative, unit, method (central / forward / backward), step ratio, second difference
-and flags (STEP_DEPENDENT, NEAR_EXTREMUM, ONE_SIDED, NO_CHANGE, ...).
+and flags (STEP_DEPENDENT, NEAR_EXTREMUM, ONE_SIDED, NO_CHANGE, ...); `node` (the study's node: `tools/node/runs.md`).
 Derivatives, plots and report are computed from the saved samples. Exit 0 every derivative has a value
 (or planned), 2 some unavailable, 4 refused spec or invalid input, 130 cancelled (resumable).
 
@@ -68,5 +68,6 @@ os-optics-kit sensitivity sensitivity.json --out sens
 
 ## Version
 
+0.5.0: `node`.
 0.4.0: optional `binds`.
 0.3.0 (os-optics-kit 0.4.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.

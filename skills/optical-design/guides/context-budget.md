@@ -36,7 +36,7 @@ wins over them:
    (`set_value`, `set_optical_model_value`). Never paste a whole Project into the conversation.
 5. **Fresh before quoted.** After any edit, rerun (`os-optics project run`) and read the new run before quoting a
    number; an older run is `HISTORICAL`.
-6. **Record milestones** in the design tree and cite the node id: `workflows/design-tree.md`.
+6. **Mark milestones** in the design tree and cite the node id: `workflows/design-tree.md`.
 
 ## Outputs
 

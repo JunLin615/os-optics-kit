@@ -53,7 +53,14 @@
       var params = new URLSearchParams(window.location.search);
       var node = params.get("node");
       if (node) {
-        return "?node=" + encodeURIComponent(node);
+        // A scoped Inspect link (scope, design, session, lineage) keeps its scope for the page's own reads.
+        var query = "?node=" + encodeURIComponent(node);
+        ["scope", "design", "session", "lineage"].forEach(function (key) {
+          params.getAll(key).forEach(function (value) {
+            query += "&" + key + "=" + encodeURIComponent(value);
+          });
+        });
+        return query;
       }
       var id = params.get("stream");
       return id ? "?stream=" + encodeURIComponent(id) : "";
@@ -185,6 +192,10 @@
       detailSchematicParts: "Schematic parts",
       detailPlaceholderParts: "View placeholders",
       detailVersions: "Versions",
+      detailConversation: "Recorded conversation",
+      noRecordedConversation: "No recorded conversation",
+      thisConversation: "this conversation",
+      otherConversation: "another conversation",
       detailEvalMode: "Evaluation mode",
       evalModeNone: "Direct read-only input",
       evalModeTemp: "Explicit one-shot --evaluate (temp dir, input untouched)",
@@ -363,6 +374,10 @@
       detailSchematicParts: "示意占位元件",
       detailPlaceholderParts: "视图标记件",
       detailVersions: "版本信息",
+      detailConversation: "记录的对话",
+      noRecordedConversation: "无记录的对话",
+      thisConversation: "本对话",
+      otherConversation: "其他对话",
       detailEvalMode: "计算模式",
       evalModeNone: "直接只读本地输入",
       evalModeTemp: "显式单次 --evaluate（临时目录运行，未修改原文件）",
@@ -1293,6 +1308,31 @@
     body.appendChild(wrap);
   }
 
+  // The conversations that committed a design-tree node, by its recorded provenance (tree_source.py "provenance":
+  // {conversations, records}); the page's own scope key names "this conversation" (session and lineage).
+  function conversationText(provenance) {
+    var roots = (provenance && provenance.conversations) || [];
+    if (!roots.length) return t("noRecordedConversation");
+    var own = [];
+    try {
+      var params = new URLSearchParams(window.location.search);
+      own = params.getAll("session").concat(params.getAll("lineage"));
+    } catch (_e) {
+      own = [];
+    }
+    var records = (provenance && provenance.records) || [];
+    return roots.map(function (root) {
+      var names = [];
+      records.forEach(function (r) {
+        var a = r && r.actor;
+        var name = a && a.root === root ? (a.name || a.preset) : null;
+        if (name && names.indexOf(name) < 0) names.push(name);
+      });
+      return (own.indexOf(root) >= 0 ? t("thisConversation") : t("otherConversation")) + " · " + String(root).slice(0, 24) +
+        (names.length ? " · " + names.join(", ") : "");
+    }).join("; ");
+  }
+
   function renderDetails(snap, envelope) {
     var body = el("details-body");
     clear(body);
@@ -1344,10 +1384,16 @@
     pairs.push([t("detailResultHash"), id.result_hash || "—"]);
     pairs.push([t("detailSceneHash"), id.scene_content_hash || "—"]);
     pairs.push([t("detailVersions"), "kit " + (id.kit_version || "—") + " · os-optics " + (id.engine_version || "—")]);
+    var tree = envelope && envelope.tree;
+    if (tree && typeof tree.node_id === "string") {
+      pairs.push([t("detailConversation"), conversationText(tree.provenance), "conversation"]);
+    }
 
     pairs.forEach(function (pair) {
       kv.appendChild(h("div", "kv-key", pair[0]));
-      kv.appendChild(h("div", "kv-val", pair[1]));
+      var val = h("div", "kv-val", pair[1]);
+      if (pair[2]) val.setAttribute("data-detail", pair[2]);
+      kv.appendChild(val);
     });
     body.appendChild(kv);
 
