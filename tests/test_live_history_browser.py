@@ -150,6 +150,9 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
             page.mouse.click(box["x"] + hit["x"], box["y"] + box["height"] / 2)
             page.wait_for_function("() => window.__live.show.pinned === 'lens/1'", timeout=5000)
             page.evaluate("() => window.__live.auto()")
+            # the script's row: its evaluations and its best so far
+            notes = page.evaluate("() => Array.from(document.querySelectorAll('.run .rn')).map(e => e.textContent)")
+            assert any(n.endswith(" evaluations · best 4/4") for n in notes), notes
 
             # the pulse: nothing runs, the last event a few seconds ago
             page.wait_for_function("() => window.__live.panels.debug().thinking.on", timeout=15000)

@@ -380,7 +380,12 @@
   font: 500 12px/1.3 var(--ws-font);
 }
 :root[data-os-optics-layout="workspace"] .think { font: 500 12px/1 var(--ws-code); letter-spacing: 0; background: var(--ws-surface-2); color: var(--ws-label-2); }
-:root[data-os-optics-layout="workspace"] .seat-think { font: 500 11px/1 var(--ws-font); letter-spacing: 0; color: var(--ws-label-2); }
+/* (laid over the head's right end, out of the flow: the column is as wide as its content, and a word that comes and goes
+   must not move the stage's cell, so the camera stays where it is) */
+:root[data-os-optics-layout="workspace"] .seat-think {
+  position: absolute; right: 0; top: 4px; max-width: 50%; padding: 1px 0 1px 6px; background: var(--ws-surface);
+  font: 500 11px/16px var(--ws-font); letter-spacing: 0; color: var(--ws-label-2); pointer-events: none;
+}
 
 /* ---------------------------------------------------------------- the diagnostics drawer (the instrument deck) */
 :root[data-os-optics-layout="workspace"] .status {

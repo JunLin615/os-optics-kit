@@ -451,8 +451,8 @@
       var R = S.rows[a.id];
       if (!R) {
         R = S.rows[a.id] = { root: el('div', 'run'), pip: el('i', 'pip'), p: el('span', 'rp'), l: el('span', 'rl'),
-          a: el('span', 'ra'), st: el('span', 'rs'), key: '' };
-        R.root.appendChild(R.pip); R.root.appendChild(R.p); R.root.appendChild(R.l); R.root.appendChild(R.a); R.root.appendChild(R.st);
+          n: el('span', 'rn'), a: el('span', 'ra'), st: el('span', 'rs'), key: '' };
+        R.root.appendChild(R.pip); R.root.appendChild(R.p); R.root.appendChild(R.l); R.root.appendChild(R.n); R.root.appendChild(R.a); R.root.appendChild(R.st);
       }
       if (S.runs.children[i] !== R.root) S.runs.insertBefore(R.root, S.runs.children[i] || null);
       // the score reaches the seat with its result (after it landed in the results column)
@@ -468,7 +468,8 @@
       if (key !== R.key) {
         R.key = key;
         R.p.textContent = tag;
-        R.l.textContent = a.label + (ev ? ' · ' + ev : '');
+        R.l.textContent = a.label;
+        R.n.textContent = ev;   // (a script's evaluations: takes what is left of the row, never widens the column)
         R.a.textContent = '';
         R.st.textContent = st;
         R.root.className = 'run ' + stat + (sc && !sc.all ? ' unmet' : '') + (a.liveness === 'late' ? ' late' : '') +
