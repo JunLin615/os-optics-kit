@@ -275,6 +275,11 @@ def test_a_bound_working_copy_commits_to_its_own_solution(tmp_path, monkeypatch)
 
 # ------------------------------------------------------------------------------------------- the os-optics wrapper
 
+#: A run nobody feeds: an Engine with monitor providers would otherwise hand it to the Kit's provider wherever the
+#: workspace's channel exists (``live.provider``).
+NOBODY_FEEDS = {"OS_OPTICS_MONITOR_PROVIDERS": "0"}
+
+
 def _wrapper(argv: list[str], cwd: Path, **extra: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-m", "os_optics_kit.live.auto", *argv], cwd=cwd, capture_output=True,
                           timeout=600, env=_child_env(**extra), stdin=subprocess.DEVNULL)
@@ -293,7 +298,7 @@ def test_the_wrapped_run_and_the_hosts_publication_record_each_run_exactly_once(
     publication, once."""
     pytest.importorskip("os_optics")
     ws, design, project = _workspace(tmp_path)
-    plain = _wrapper(["project", "run", "p.json", "--out-dir", "runs/before"], ws)  # no request: the Engine's own
+    plain = _wrapper(["project", "run", "p.json", "--out-dir", "runs/before"], ws, **NOBODY_FEEDS)  # the Engine's own
     assert plain.returncode in (0, 1, 2, 3), plain.stderr[-2000:]
     store = _store(ws, design) if (ws / ".os-optics" / "designs" / design / "VERSION").is_file() else None
     assert store is None  # nothing was recorded by a run nobody published
@@ -323,7 +328,7 @@ def test_the_wrapped_run_and_the_hosts_publication_record_each_run_exactly_once(
 
     # a plain run of a changed design, published by the host: recorded by the publication, once
     tf.write_json(project, tf.radius_project(10.0))
-    changed = _wrapper(["project", "run", "p.json", "--out-dir", "runs/changed"], ws)
+    changed = _wrapper(["project", "run", "p.json", "--out-dir", "runs/changed"], ws, **NOBODY_FEEDS)
     assert changed.returncode in (0, 1, 2, 3)
     published = _adopt(["runs/changed", "--project", "p.json"], ws)
     assert published["status"] == "PUBLISHED" and published["design"] == design, published
