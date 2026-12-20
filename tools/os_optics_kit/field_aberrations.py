@@ -50,6 +50,7 @@ import sys
 from typing import Any, Callable
 
 from . import geometry3d, ray_fans
+from . import workflow_common as wc
 
 # How far the chief ray nearest the plane origin may be from it and still count as the on-axis field; a caller may only
 # tighten it.
@@ -725,7 +726,14 @@ def main(argv: list[str] | None = None) -> int:
         return 4
     text = json.dumps(document, indent=2, allow_nan=False)
     if args.out:
-        args.out.write_text(text, encoding="utf-8")
+        try:
+            args.out.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            denied = wc.denied_output(exc)
+            if denied is None:
+                raise
+            print(json.dumps({"error": denied.as_dict()}), file=sys.stderr)
+            return 4
         print(json.dumps({"status": "WRITTEN", "path": str(args.out), "fields": len(document["fields"]),
                           "unreached_fields": len(document["unreached_fields"])}))
     else:

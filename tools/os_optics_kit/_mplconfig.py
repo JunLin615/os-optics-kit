@@ -7,7 +7,8 @@ font cache anew (seconds) and removes the folder at exit. On Windows, with Pytho
 an owner-only access list the sandboxed process cannot write in (``_tempdir``): the font cache is not saved, the
 removal at exit fails with a ``PermissionError`` traceback, and the folder stays behind.
 
-``prepare`` (run by ``os-optics-kit`` before each command, ``cli.main``) leaves a set ``MPLCONFIGDIR`` alone, and a
+``prepare`` (run by ``os-optics-kit`` before each command that may import matplotlib, ``cli.MATPLOTLIB_COMMANDS``;
+every other command leaves matplotlib's folders alone) leaves a set ``MPLCONFIGDIR`` alone, and a
 default folder matplotlib uses that already holds this matplotlib's font cache (matplotlib only reads it then, so a
 sandbox that refuses writes there does not matter), and a writable default folder. Otherwise it sets
 ``MPLCONFIGDIR`` to a folder this process may write and keep:

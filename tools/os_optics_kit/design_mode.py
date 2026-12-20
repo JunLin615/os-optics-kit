@@ -64,7 +64,9 @@ GUIDANCE = {
         "Lead the design and finish it on your own. Decide per task how to organise it: work alone on a short task; "
         "for a long or hard one adopt the design team (os-optics-kit skills show design-team): record the "
         "requirement, delegate to helpers, have the route and criteria reviewed independently and keep trying new "
-        "starts while a target is unmet and the user has not stopped or redirected the task. The user's explicit "
+        "starts while a requirement of the user is unmet and the user has not stopped or redirected the task. "
+        "Deliver once the requested outcome is supported: your own criteria and improvements do not hold it up "
+        "(os-optics-kit skills show delivery-depth). The user's explicit "
         "instructions win. " + PROVENANCE + " " + UNATTENDED + " A helper working from a team brief follows its "
         "brief instead."
     ),
@@ -172,28 +174,56 @@ def _write(update) -> Path:
     update(document)
     document["schema"] = SETTINGS_SCHEMA
     document["schema_version"] = SETTINGS_VERSION
-    wc.write_json_atomic(path, document)
+    try:
+        wc.write_json_atomic(path, document)
+    except OSError as exc:
+        # the refusal names the settings file, not the staging file next to it that the system refused
+        if isinstance(exc, PermissionError) or exc.errno in wc.WRITE_DENIED_ERRNOS:
+            raise wc.write_denied(path, exc) from None
+        if isinstance(exc, (FileExistsError, NotADirectoryError)):  # Windows: a file where a parent folder goes
+            raise wc.WorkflowError("SETTINGS_UNREADABLE", f"cannot write {path.as_posix()}: a file stands where one "
+                                   "of its folders goes; fix or remove it first", path=path.as_posix()) from None
+        raise
     return path
+
+
+def _with_note(report: dict, note: str) -> dict:
+    """``report`` with ``note`` after the note it may already have."""
+    return dict(report, note="; ".join(filter(None, (report.get("note"), note))))
+
+
+def _after_override(report: dict, what: str) -> dict:
+    """``report`` after a write while the host's override decides the mode: a note says when ``what`` applies."""
+    if report["source"] != "env":
+        return report
+    return _with_note(report, f"{what} applies once {ENV_MODE} is unset")
 
 
 def save(mode: str) -> dict:
     """Save ``mode`` (any spelling ``normalize`` accepts) as the user's setting; the report afterwards. Nothing is
-    written when the file already holds that mode."""
+    written when the file already holds that mode, nor for the default when nothing is saved (the default already
+    applies then: no ``saved``, a ``note`` says so). While ``OS_OPTICS_DESIGN_MODE`` decides the mode, a ``note`` says
+    that the saved mode applies once it is unset."""
     chosen = normalize(mode)
     if chosen is None:
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"design mode {mode!r}: one of {', '.join(MODES)} "
                                "(or 自主设计, 用户主导)", modes=list(MODES))
     document, warning = _read(settings_path())
     if warning is None and document is not None and normalize(document.get(KEY)) == chosen:
-        return dict(describe(), saved=chosen)
+        return _after_override(dict(describe(), saved=chosen), f"the saved mode ({chosen})")
+    if warning is None and (document is None or KEY not in document) and chosen == DEFAULT:
+        report = describe()
+        applies = f"applies once {ENV_MODE} is unset" if report["source"] == "env" else "already applies"
+        return _with_note(report, f"nothing is saved, so {DEFAULT} (the default) {applies}; nothing was written")
     _write(lambda document: document.__setitem__(KEY, chosen))
-    return dict(describe(), saved=chosen)
+    return _after_override(dict(describe(), saved=chosen), f"the saved mode ({chosen})")
 
 
 def clear() -> dict:
     """Remove the saved setting (the default, autonomous, applies); the report afterwards. Refused, like ``save``,
-    when the file exists but cannot be read."""
+    when the file exists but cannot be read. While ``OS_OPTICS_DESIGN_MODE`` decides the mode, a ``note`` says that
+    the default applies once it is unset."""
     document, warning = _read(settings_path())
     if warning or (document is not None and KEY in document):
         _write(lambda stored: stored.pop(KEY, None))
-    return describe()
+    return _after_override(describe(), f"the default ({DEFAULT})")

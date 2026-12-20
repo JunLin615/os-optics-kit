@@ -78,7 +78,7 @@ def _project(path: Path) -> tuple[dict, bytes]:
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"Project does not exist or is not a file: {path}")
     data = path.read_bytes()
     try:
-        document = json.loads(data.decode("utf-8-sig"))
+        document = json.loads(data)
     except (UnicodeDecodeError, ValueError) as exc:
         raise wc.WorkflowError("PROJECT_UNREADABLE", f"{path} is not a JSON document: {exc}") from exc
     if not isinstance(document, dict):
@@ -195,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
             return export_tolerance.export_tolerance_report(args)
         return export_zmx(args)
 
-    return wc.emit(workflow, EXIT_CODES)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 
 
 if __name__ == "__main__":  # pragma: no cover

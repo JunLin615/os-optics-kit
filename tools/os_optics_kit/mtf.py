@@ -624,7 +624,7 @@ def main(argv: list[str] | None = None) -> int:
                        figures=not args.no_figures, theme=theme, overwrite=args.overwrite,
                        request_file=args.request)
 
-    return wc.emit(workflow, EXIT_CODES)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 
 
 __all__ = ["CONVENTIONS", "CSV_COLUMNS", "EXIT_CODES", "SCHEMA", "analyse", "build", "check_run", "clipped_fields",

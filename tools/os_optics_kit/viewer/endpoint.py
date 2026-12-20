@@ -85,6 +85,15 @@ def default_endpoint_file(workspace: Path) -> Path:
     return Path(workspace) / DEFAULT_ENDPOINT_FILE
 
 
+def _child_text(data: bytes | None) -> str:
+    """A system program's output as text: it writes in the console's code page (GBK on a Chinese Windows), which a
+    process in Python's UTF-8 mode cannot read as UTF-8, so the bytes are decoded with the locale's code page and
+    whatever does not fit is replaced."""
+    import locale
+
+    return (data or b"").decode(locale.getencoding(), errors="replace").strip()
+
+
 def _unprotected(path: Path, why: str) -> SnapshotError:
     return SnapshotError("EMBED_ENDPOINT_UNPROTECTED", f"cannot keep the viewer endpoint private at "
                          f"{path.as_posix()}: {why}", path=path.as_posix())
@@ -248,9 +257,12 @@ if sys.platform == "win32":
         icacls = _system_program("icacls.exe")
         for argv in ([icacls, str(folder), "/reset"],
                      [icacls, str(folder), "/inheritance:r", "/grant:r", f"*{sid}:(OI)(CI)F"]):
-            done = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
+            # bytes, not text: icacls answers in the console's code page (the reader threads of a text capture
+            # raised UnicodeDecodeError into the Viewer's log in Python's UTF-8 mode)
+            done = subprocess.run(argv, capture_output=True, timeout=60, check=False)
             if done.returncode != 0:
-                raise OSError(f"icacls failed ({done.returncode})")
+                said = _child_text(done.stderr) or _child_text(done.stdout)
+                raise OSError(f"icacls failed ({done.returncode})" + (f": {said[-300:]}" if said else ""))
 
 
 # --------------------------------------------------------------------------------------------- directory protection

@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
             return command.profile_export(args)
         return command.profile_import(args)
 
-    return wc.emit(workflow, EXIT_CODES)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 
 
 if __name__ == "__main__":  # pragma: no cover

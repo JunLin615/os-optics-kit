@@ -274,4 +274,4 @@ def main(argv: list[str] | None = None) -> int:
             configuration=args.configuration, overwrite=args.overwrite,
         )
 
-    return wc.emit(workflow, {"COMPLETED": 0})
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), {"COMPLETED": 0})

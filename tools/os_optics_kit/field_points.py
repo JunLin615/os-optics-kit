@@ -1259,7 +1259,7 @@ def main(argv: list[str] | None = None) -> int:
         report = run(request, args.out, overwrite=args.overwrite)
         return summary(report, args.out)
 
-    return wc.emit(workflow, EXIT_CODES)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 
 
 __all__ = ["EXIT_CODES", "FieldPointsError", "Point", "Request", "SCHEMA", "build_parser", "check_request",

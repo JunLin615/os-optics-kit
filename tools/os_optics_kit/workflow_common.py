@@ -86,6 +86,17 @@ def write_denied(path, exc, *, sure=True):
                          f"read-only sandbox or a read-only folder); reading works as usual{tail}", path=where)
 
 
+def _denied_write(exc):
+    """``write_denied`` for ``exc`` when it is an ``OSError`` of a refused write (``WRITE_DENIED_ERRNOS``), else None."""
+    if not (isinstance(exc, PermissionError) or exc.errno in WRITE_DENIED_ERRNOS):
+        return None
+    from ._filelock import WriteDenied
+
+    # a sharing violation needs a file that is there: a refused new file is a refused write
+    sure = isinstance(exc, WriteDenied) or bool(exc.filename and not os.path.lexists(exc.filename))
+    return write_denied(exc.filename, exc, sure=sure)
+
+
 def refuse_denied_writes(action):
     """``action()``; a write the operating system refuses (``WRITE_DENIED_ERRNOS``) is refused with
     ``write_denied`` instead of a bare ``PermissionError``. For the commands that write: a read's ``PermissionError``
@@ -93,13 +104,44 @@ def refuse_denied_writes(action):
     try:
         return action()
     except OSError as exc:
-        if isinstance(exc, PermissionError) or exc.errno in WRITE_DENIED_ERRNOS:
-            from ._filelock import WriteDenied
+        denied = _denied_write(exc)
+        if denied is None:
+            raise
+        raise denied from None
 
-            # a sharing violation needs a file that is there: a refused new file is a refused write
-            sure = isinstance(exc, WriteDenied) or bool(exc.filename and not os.path.lexists(exc.filename))
-            raise write_denied(exc.filename, exc, sure=sure) from None
-        raise
+
+def _unreadable(path) -> bool:
+    """Whether ``path`` is there and is not a file this process can open for reading: a folder (Windows refuses to
+    open one with ``PermissionError``), or a file it may not read."""
+    if not isinstance(path, (str, bytes, os.PathLike)) or not os.path.lexists(path):
+        return False
+    if os.path.isdir(path):
+        return True
+    try:
+        with open(path, "rb"):
+            return False
+    except OSError:
+        return True
+
+
+def denied_output(exc):
+    """The ``WRITE_DENIED`` refusal of ``exc`` (an ``OSError``) for a command that reads its inputs and writes
+    results, figures or Projects (kit#212), else None: a ``PermissionError`` on a path this process cannot read (a
+    folder named where a file goes, an input it may not read) is not a refused write."""
+    denied = _denied_write(exc)
+    return None if denied is None or _unreadable(exc.filename) else denied
+
+
+def refuse_denied_output(action):
+    """``action()``; a refused write of an output is ``WRITE_DENIED`` (``denied_output``) instead of a bare
+    ``PermissionError``."""
+    try:
+        return action()
+    except OSError as exc:
+        denied = denied_output(exc)
+        if denied is None:
+            raise
+        raise denied from None
 
 
 def evaluation_cap(spec, count, what):
@@ -333,8 +375,11 @@ def sync_directory(directory):
 
 
 def read_json(path):
-    with open(path, encoding="utf-8") as handle:
-        return json.load(handle)
+    """The JSON document of a file. UTF-8, with or without a byte-order mark, and UTF-16 or UTF-32 read alike
+    (``json.detect_encoding``): Windows PowerShell 5.1 writes UTF-16 with a mark for ``tool > file.json`` and UTF-8
+    with a mark for ``-Encoding utf8``, and an agent's shell on Windows is that PowerShell."""
+    with open(path, "rb") as handle:
+        return json.loads(handle.read())
 
 
 def run_catalog_identity(rows):

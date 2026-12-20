@@ -31,6 +31,7 @@ import sys
 
 from ._engine import install_hint
 from .result_summary import json_cli_stdout
+from . import workflow_common as wc
 
 PROG = "os-optics-kit render"
 ERROR_EXIT = 4
@@ -487,8 +488,9 @@ def main(argv=None):
                          separators=(",", ":")), file=sys.stderr)
         return ERROR_EXIT
     except OSError as error:
-        print(json.dumps({"status": "ERROR", "error": {"code": "FILE_ERROR", "message": str(error)}},
-                         separators=(",", ":")), file=sys.stderr)
+        denied = wc.denied_output(error)
+        refusal = denied.as_dict() if denied is not None else {"code": "FILE_ERROR", "message": str(error)}
+        print(json.dumps({"status": "ERROR", "error": refusal}, separators=(",", ":")), file=sys.stderr)
         return ERROR_EXIT
     print(json.dumps(manifest, separators=(",", ":")), flush=True)
     return 1 if manifest["failed"] else 0

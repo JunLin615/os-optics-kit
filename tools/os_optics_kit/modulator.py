@@ -1046,7 +1046,7 @@ def main(argv: list[str] | None = None) -> int:
                        levels=args.levels, response=args.response, wrap=args.wrap, content=args.content,
                        png=args.png, png_bits=args.png_bits, overwrite=args.overwrite)
 
-    return wc.emit(workflow, EXIT_CODES)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 
 
 __all__ = ["CONVENTIONS", "EXIT_CODES", "KINDS", "PROFILES", "generate", "level_phases", "linear_response", "main",
