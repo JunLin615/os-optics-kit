@@ -30,6 +30,18 @@ _LAYOUT_JS = """() => { const r = e => { const b = document.getElementById(e).ge
   for (let i = 3; i < d.length; i += 4) if (d[i] > 40) ink++;
   return {hist: r('hist'), status: r('status'), seats: r('seats'), results: r('results'), W: innerWidth, H: innerHeight, ink: ink,
           span: document.getElementById('hist-span').textContent}; }"""
+_NOTES_JS = """() => Array.from(document.querySelectorAll('.seat')).flatMap(s => Array.from(s.querySelectorAll('.run'))
+  .filter(r => r.querySelector('.rn').textContent).map(r => { const n = r.querySelector('.rn');
+    return {seat: s.querySelector('.seat-name').textContent, label: r.querySelector('.rl').textContent, text: n.textContent,
+            shown: n.getBoundingClientRect().width, full: n.scrollWidth, title: r.title}; }))"""
+_ROWS_JS = """() => Array.from(document.querySelectorAll('#cmdlog .lr')).map(r => ({verb: r.querySelector('.lv').getAttribute('data-verb'),
+  x: r.querySelector('.lx').textContent, p: r.querySelector('.lp') ? r.querySelector('.lp').textContent : null}))"""
+_OVER_JS = """() => Array.from(document.querySelectorAll('.seat.thinking')).map(s => {
+  const w = s.querySelector('.seat-think').getBoundingClientRect(), a = s.querySelector('.seat-act'),
+        b = a.getBoundingClientRect(), cs = getComputedStyle(a);
+  const seen = cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && a.textContent.trim() !== '';
+  return {act: a.textContent, covers: seen && b.left < w.right && w.left < b.right && b.top < w.bottom && w.top < b.bottom};
+})"""
 _THINK_JS = """() => { const P = window.__live.panels, th = P.debug().thinking, el = document.querySelector('#status .think');
   const seats = Array.from(document.querySelectorAll('.seat')).filter(s => s.classList.contains('thinking'))
     .map(s => [s.querySelector('.seat-name').textContent, s.querySelector('.seat-think').textContent]);
@@ -85,6 +97,26 @@ def _synthetic_session(channel: Path, now: float) -> dict:
         "schema": END_SCHEMA, "schema_version": 1, "case_id": case, "version_id": None, "attempt": 1, "exit_code": 0,
         "finished_at": _iso(end_t), "finished_t": end_t, "run_dir": None, "execution_outcome": None,
         "run_manifest": None, "events": seq}), encoding="utf-8")
+    # a second script that never asked for the requirements: its targets were declared, none assessed
+    free, t1 = "script-opt_free-3h", now - 90  # (newer than the lookups: its 01 row is among the newest)
+    (channel / "designs" / free / "attempts").mkdir(parents=True)
+    (channel / "designs" / free / "case.json").write_text(json.dumps({
+        "schema": registry.CASE_SCHEMA, "schema_version": 1, "case_id": free, "title": "python opt_free.py",
+        "created_at": _iso(t1), "created_t": t1, "activity": "script"}), encoding="utf-8")
+    (channel / "designs" / free / "attempts" / "1.json").write_text(json.dumps({
+        "schema": registry.ATTEMPT_SCHEMA, "schema_version": 1, "case_id": free, "attempt": 1, "version_id": None,
+        "label": "python opt_free.py", "activity": "script", "project": None, "run_dir": None,
+        "started_at": _iso(t1), "started_t": t1, "pid": 2, "wrapper_pid": 2, "host": "elsewhere",
+        "agent": "agent-a"}), encoding="utf-8")
+    unassessed = {"declared": 4, "met": 0, "unmet": 0, "indeterminate": 0}
+    (channel / "designs" / free / "attempts" / "events-1.jsonl").write_text("".join(
+        json.dumps({"seq": k + 1, "t": t1 + k, "rec": {"event": "evaluated", "evaluations": k + 1, "status": "COMPLETED",
+                                                      "targets": unassessed, "merit": None, "best": None}}) + "\n"
+        for k in range(3)), encoding="utf-8")
+    (channel / "designs" / free / "attempts" / "end-1.json").write_text(json.dumps({
+        "schema": END_SCHEMA, "schema_version": 1, "case_id": free, "version_id": None, "attempt": 1, "exit_code": 0,
+        "finished_at": _iso(t1 + 5), "finished_t": t1 + 5, "run_dir": None, "execution_outcome": None,
+        "run_manifest": None, "events": 3}), encoding="utf-8")
     with open(channel / provider.COMMANDS_FILE, "w", encoding="utf-8") as handle:
         for k in range(COMMANDS):
             t = start + 30 + k * (HOURS * 3600 - 600) / COMMANDS
@@ -128,6 +160,7 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
                     runs = [m for m in h["marks"] if m["kind"] == "run"]
                     assert [m["key"] for m in runs] == ["lens/1"] and runs[0]["tone"] in ("met", "unmet"), runs
                     assert h["lineKind"] == "targets" and h["line"][-1][1] == 1.0 and len(h["line"]) >= 3, h["line"]
+                    assert min(v for _t, v in h["line"]) > 0, h["line"]  # (targets not assessed are no "0 of 4")
                     assert h["waiting"] >= 1, (where, h["gaps"])  # the half-hour pause
                     # on the deck's top edge, clear of the columns, inside the page, drawn
                     assert lay["status"]["t"] - 2 <= lay["hist"]["b"] <= lay["status"]["t"] + 1, (where, lay)
@@ -150,9 +183,24 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
             page.mouse.click(box["x"] + hit["x"], box["y"] + box["height"] / 2)
             page.wait_for_function("() => window.__live.show.pinned === 'lens/1'", timeout=5000)
             page.evaluate("() => window.__live.auto()")
-            # the script's row: its evaluations and its best so far
-            notes = page.evaluate("() => Array.from(document.querySelectorAll('.run .rn')).map(e => e.textContent)")
-            assert any(n.endswith(" evaluations · best 4/4") for n in notes), notes
+            # the script's row: its evaluations and its best so far, readable whole (the seat names the script: the
+            # row does not repeat it); a script that assessed no target is no "best 0/4": its count, and its tooltip
+            # says why there is no best
+            notes = page.evaluate(_NOTES_JS)
+            [note] = [n for n in notes if n["text"].endswith(" evaluations · best 4/4")] or [notes]
+            assert note["label"] == "" and note["shown"] >= note["full"] - 1 and note["shown"] > 40, notes
+            [free] = [n for n in notes if n["seat"] == "python opt_free.py"] or [notes]
+            assert free["text"] == "3 evaluations" and free["shown"] >= free["full"] - 1, notes
+            assert "3 evaluations · targets not assessed" in free["title"], notes
+            page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
+            page.wait_for_timeout(400)
+            assert any("3 次评估 · 目标未评估" in n["title"] for n in page.evaluate(_NOTES_JS))
+            page.evaluate("() => window.OSOPrefs.locale.set('en')")
+            page.wait_for_timeout(400)
+            # 01 after the page's load: the scripts as SCRIPT rows naming no Project; 03 counts the lookups too
+            rows = page.evaluate(_ROWS_JS)
+            assert {"verb": "script", "x": "python opt_free.py", "p": None} in rows, rows
+            assert page.evaluate("() => window.__live.panels.debug().deck.commands") >= COMMANDS + 3
 
             # the pulse: nothing runs, the last event a few seconds ago
             page.wait_for_function("() => window.__live.panels.debug().thinking.on", timeout=15000)
@@ -190,6 +238,7 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
                                    "document.querySelector('#cmdlog .lr.cmd .lx').textContent === 'os-optics catalog list'",
                                    timeout=10000)
             page.wait_for_function("() => window.__live.history.debug().commands === %d" % (COMMANDS + 1), timeout=5000)
+            page.wait_for_function("() => window.__live.panels.debug().deck.commands >= %d" % (COMMANDS + 5), timeout=5000)
             page.screenshot(path=str(shots / "pulse-1280-en.png"))
             assert not errors, errors
         finally:
@@ -236,6 +285,13 @@ def test_the_history_strip_is_a_row_of_the_workspace_under_the_stage(tmp_path):
                     assert lay["hist"]["l"] >= -0.5 and lay["hist"]["r"] <= lay["W"] + 0.5, (where, lay)
                     assert lay["hist"]["b"] <= lay["H"] + 0.5 and lay["ink"] > 200, (where, lay)
                     assert lay["span"] == "0 – 3.0 h", (where, lay["span"])
+                    # the script's note on its seat row, whole
+                    notes = [n for n in s.frame.evaluate(_NOTES_JS) if n["seat"] == "python opt_asphere.py"]
+                    assert notes and notes[0]["label"] == "" and notes[0]["shown"] >= notes[0]["full"] - 1, (where, notes)
+                    # the seat word of the pulse never lies over the seat's action chip (RESULT, RUN)
+                    s.frame.wait_for_function("() => document.querySelector('.seat.thinking .seat-think')", timeout=15000)
+                    over = s.frame.evaluate(_OVER_JS)
+                    assert over and not any(o["covers"] for o in over), (where, over)
                     s.shot(f"workspace-{size[0]}-{locale.split('-')[0]}-{theme}")
                 assert not s.errors, s.errors
                 s.close()
