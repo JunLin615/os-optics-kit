@@ -297,3 +297,82 @@ def test_the_history_strip_is_a_row_of_the_workspace_under_the_stage(tmp_path):
                 s.close()
         finally:
             browser.close()
+
+
+def _short_script(channel: Path, now: float) -> None:
+    """One finished script with a short name (``python opt.py``), 120 evaluations, best 3/4: alone, its seat name is
+    all that sizes the workspace's seats column."""
+    from os_optics_kit.live import registry
+    from os_optics_kit.live.channel import END_SCHEMA
+
+    case, start = "script-opt-short", now - 300
+    folder = channel / "designs" / case
+    (folder / "attempts").mkdir(parents=True)
+    (folder / "case.json").write_text(json.dumps({
+        "schema": registry.CASE_SCHEMA, "schema_version": 1, "case_id": case, "title": "python opt.py",
+        "created_at": _iso(start), "created_t": start, "activity": "script"}), encoding="utf-8")
+    (folder / "attempts" / "1.json").write_text(json.dumps({
+        "schema": registry.ATTEMPT_SCHEMA, "schema_version": 1, "case_id": case, "attempt": 1, "version_id": None,
+        "label": "python opt.py", "activity": "script", "project": None, "run_dir": None,
+        "started_at": _iso(start), "started_t": start, "pid": 3, "wrapper_pid": 3, "host": "elsewhere",
+        "agent": "agent-a"}), encoding="utf-8")
+    lines, best = [], None
+    for k in range(120):
+        met = min(3, 1 + k // 40)
+        targets = {"declared": 4, "met": met, "unmet": 4 - met, "indeterminate": 0}
+        if best is None or met > best["targets"]["met"]:
+            best = {"status": "COMPLETED", "targets": targets, "merit": None, "evaluation": k + 1, "t": start + k}
+        lines.append(json.dumps({"seq": k + 1, "t": start + k, "rec": {
+            "event": "evaluated", "evaluations": k + 1, "status": "COMPLETED", "targets": targets, "merit": None,
+            "best": best}}))
+    (folder / "attempts" / "events-1.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    end_t = start + 125
+    (folder / "attempts" / "end-1.json").write_text(json.dumps({
+        "schema": END_SCHEMA, "schema_version": 1, "case_id": case, "version_id": None, "attempt": 1, "exit_code": 0,
+        "finished_at": _iso(end_t), "finished_t": end_t, "run_dir": None, "execution_outcome": None,
+        "run_manifest": None, "events": 120}), encoding="utf-8")
+
+
+_NOTE_BOX_JS = """() => Array.from(document.querySelectorAll('.seat .run.script .rn')).filter(n => n.textContent).map(n => {
+  const b = n.getBoundingClientRect(), s = document.querySelector('.seats').getBoundingClientRect();
+  return {text: n.textContent, shown: b.width, full: n.scrollWidth, h: n.clientHeight, hfull: n.scrollHeight,
+          inside: b.left >= s.left - 0.5 && b.right <= s.right + 0.5}; })"""
+
+
+def test_a_short_named_scripts_note_reads_whole_in_the_workspace(tmp_path):
+    """Embedded, with one short-named script alone (its name sizes the seats column): the row's note, count and best,
+    reads whole at a 420 px pane and a 1280 px window, English and Chinese - it wraps inside the column, never cut."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from tests import test_live_workspace_browser as wb
+
+    shots = vb._screenshot_dir(tmp_path) / "history"
+    shots.mkdir(parents=True, exist_ok=True)
+    channel = tmp_path / "ws" / "channel"
+    channel.mkdir(parents=True)
+    _short_script(channel, time.time())
+    sizes = (("pane-420", 1280, 792, 420, 1), ("full-1280", 1280, 792, 0, 1))
+    with wb._viewer(channel) as (server, instance_id), wb._workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale in (("dark", "en"), ("light", "zh-CN")):
+                s = wb._Session(browser, port, server, instance_id, size=sizes[0], theme=theme, locale=locale,
+                                shots=shots)
+                for size in sizes:
+                    s.resize(size)
+                    s.frame.wait_for_function(
+                        "() => Array.from(document.querySelectorAll('.seat .run.script .rn'))"
+                        ".some(n => n.textContent.includes('3/4'))", timeout=20000)
+                    s.frame.wait_for_timeout(800)
+                    where = f"{size[0]} {theme} {locale}"
+                    [note] = s.frame.evaluate(_NOTE_BOX_JS) or [None]
+                    assert note and "120" in note["text"] and "3/4" in note["text"], (where, note)
+                    assert note["shown"] >= note["full"] - 1 and note["hfull"] <= note["h"] + 1, (where, note)
+                    assert note["inside"], (where, note)
+                    s.shot(f"workspace-short-script-{size[0]}-{locale.split('-')[0]}-{theme}")
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()

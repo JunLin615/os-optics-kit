@@ -305,6 +305,14 @@
 :root[data-os-optics-layout="workspace"] .run .rp, :root[data-os-optics-layout="workspace"] .run .rl, :root[data-os-optics-layout="workspace"] .run .ra { display: inline; }
 :root[data-os-optics-layout="workspace"] .run .rs { font: 600 11px/1 var(--ws-code); margin-left: auto; }
 :root[data-os-optics-layout="workspace"] .run.script .rl:empty, :root[data-os-optics-layout="workspace"] .run.script .ra:empty { display: none; }
+/* a script's note (its evaluations and best) reads whole: the seats column is only as wide as its longest name, so in
+   a narrow column the note wraps onto a second line of its row instead of being cut (its width stays contained: it
+   never widens the column, so the stage's cell and the camera do not move) */
+:root[data-os-optics-layout="workspace"] .run.script { height: auto; min-height: 22px; align-items: flex-start; padding: 4px 0 3px 2px; }
+:root[data-os-optics-layout="workspace"] .run.script .pip { margin-top: 3.5px; }
+:root[data-os-optics-layout="workspace"] .run.script .rn {
+  white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25;
+}
 :root[data-os-optics-layout="workspace"] .run:not(.running) { opacity: 0.85; }
 :root[data-os-optics-layout="workspace"] .port { display: none; }
 :root[data-os-optics-layout="workspace"] #live-app.ws-diag .port { display: block; }
