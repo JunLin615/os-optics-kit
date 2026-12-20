@@ -621,7 +621,11 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
     # twice (a second interrupt could cut the Engine's own cancellation short). Windows: the child stays in the
     # console group and receives Ctrl-C directly; the wrapper only waits.
     popen_extra: dict[str, Any] = {"start_new_session": True} if os.name != "nt" else {}
-    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **popen_extra)
+    # (the Engine's own monitor provider would feed this run a second time: the child is marked as fed)
+    from .provider import FED_ENV
+
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env={**os.environ, FED_ENV: "1"}, **popen_extra)
     writer = AttemptWriter(channel_dir, case_id, registration.version_id if registration else None)
     beater: _Beater | None = None
     returncode: int | None = None

@@ -125,10 +125,11 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   /* the stage's row keeps a few lines of type at least (--ws-stage-min); the drawer gives way first */
-  grid-template-rows: auto minmax(var(--ws-stage-min), 1fr) minmax(0, auto);
+  grid-template-rows: auto minmax(var(--ws-stage-min), 1fr) auto minmax(0, auto);
   grid-template-areas:
     "top   top   top  top"
     "seats stage tree results"
+    "hist  hist  hist hist"
     "deck  deck  deck deck";
   padding: var(--os-optics-inset-top, 0px) var(--os-optics-inset-right, 0px) var(--os-optics-inset-bottom, 0px)
     var(--os-optics-inset-left, 0px);
@@ -303,6 +304,15 @@
 :root[data-os-optics-layout="workspace"] .run { height: 22px; font: 500 12px/1 var(--ws-font); }
 :root[data-os-optics-layout="workspace"] .run .rp, :root[data-os-optics-layout="workspace"] .run .rl, :root[data-os-optics-layout="workspace"] .run .ra { display: inline; }
 :root[data-os-optics-layout="workspace"] .run .rs { font: 600 11px/1 var(--ws-code); margin-left: auto; }
+:root[data-os-optics-layout="workspace"] .run.script .rl:empty, :root[data-os-optics-layout="workspace"] .run.script .ra:empty { display: none; }
+/* a script's note (its evaluations and best) reads whole: the seats column is only as wide as its longest name, so in
+   a narrow column the note wraps onto a second line of its row instead of being cut (its width stays contained: it
+   never widens the column, so the stage's cell and the camera do not move) */
+:root[data-os-optics-layout="workspace"] .run.script { height: auto; min-height: 22px; align-items: flex-start; padding: 4px 0 3px 2px; }
+:root[data-os-optics-layout="workspace"] .run.script .pip { margin-top: 3.5px; }
+:root[data-os-optics-layout="workspace"] .run.script .rn {
+  white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25;
+}
 :root[data-os-optics-layout="workspace"] .run:not(.running) { opacity: 0.85; }
 :root[data-os-optics-layout="workspace"] .port { display: none; }
 :root[data-os-optics-layout="workspace"] #live-app.ws-diag .port { display: block; }
@@ -363,6 +373,31 @@
 :root[data-os-optics-layout="workspace"] .dtree .vt-note { font-size: 12px; }
 :root[data-os-optics-layout="workspace"] .dtree .dt-d-info { font-size: 12px; }
 :root[data-os-optics-layout="workspace"] .dtree .vt-b { font-size: 10px; }
+
+/* ---------------------------------------------------------------- 04, the history strip: a row of the grid under the stage */
+/* (always on show, unlike the drawer: the shape of the whole session at a glance; 44 px of the frame's height) */
+:root[data-os-optics-layout="workspace"] .hist.dp {
+  grid-area: hist; position: relative; inset: auto; height: 44px; min-width: 0; z-index: 1;
+  padding: 5px 88px 5px 36px; border: 0; border-radius: 0; box-shadow: none; background: var(--ws-base);
+  border-top: var(--ws-rule) solid var(--ws-border);
+}
+:root[data-os-optics-layout="workspace"] .hist.dp::before, :root[data-os-optics-layout="workspace"] .hist.dp::after { display: none; }
+:root[data-os-optics-layout="workspace"] .hist-n { left: 12px; font: 600 11px/1 var(--ws-font); letter-spacing: 0.02em; }
+:root[data-os-optics-layout="workspace"] .hist-span { right: 12px; font: 500 11px/1 var(--ws-code); color: var(--ws-label-2); }
+:root[data-os-optics-layout="workspace"] .hist-tip {
+  border-color: var(--ws-border); border-radius: var(--ws-radius-sm); background: var(--ws-surface-2); color: var(--ws-label);
+  font: 500 12px/1.3 var(--ws-font);
+}
+:root[data-os-optics-layout="workspace"] .think { font: 500 12px/1 var(--ws-code); letter-spacing: 0; background: var(--ws-surface-2); color: var(--ws-label-2); }
+/* (laid over the head's right end, out of the flow: the column is as wide as its content, and a word that comes and goes
+   must not move the stage's cell, so the camera stays where it is) */
+:root[data-os-optics-layout="workspace"] .seat-think {
+  position: absolute; right: 0; top: 4px; max-width: 50%; padding: 1px 0 1px 6px; background: var(--ws-surface);
+  font: 500 11px/16px var(--ws-font); letter-spacing: 0; color: var(--ws-label-2); pointer-events: none;
+}
+/* (the word stands where the seat's action chip, RESULT or RUN, would: the chip steps out of sight while it shows, and
+   keeps its room, so nothing moves) */
+:root[data-os-optics-layout="workspace"] .seat.thinking .seat-act { visibility: hidden; }
 
 /* ---------------------------------------------------------------- the diagnostics drawer (the instrument deck) */
 :root[data-os-optics-layout="workspace"] .status {
@@ -441,10 +476,11 @@
 @media (max-width: 760px) {
   :root[data-os-optics-layout="workspace"] #live-app {
     grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: auto minmax(var(--ws-stage-min), 1fr) minmax(0, auto) minmax(0, auto) minmax(0, auto);
+    grid-template-rows: auto minmax(var(--ws-stage-min), 1fr) auto minmax(0, auto) minmax(0, auto) minmax(0, auto);
     grid-template-areas:
       "top   top"
       "seats stage"
+      "hist  hist"
       "tree  tree"
       "results results"
       "deck  deck";
@@ -501,7 +537,7 @@
   padding: 12px var(--ws-bar-pad-i) 20px; background: var(--ws-base); color: var(--ws-label-2);
   font: 400 13px/20px var(--ws-font);
 }
-:root[data-os-optics-layout="workspace"] #live-app.reqs-on:not(.example-on) :is(.dock, .status) { display: none; }
+:root[data-os-optics-layout="workspace"] #live-app.reqs-on:not(.example-on) :is(.dock, .status, .hist) { display: none; }
 :root[data-os-optics-layout="workspace"] .rq-title { font: 500 14px/20px var(--ws-font); color: var(--ws-label); }
 :root[data-os-optics-layout="workspace"] .rq-count { font: 400 12px/18px var(--ws-font); }
 :root[data-os-optics-layout="workspace"] .rq-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }

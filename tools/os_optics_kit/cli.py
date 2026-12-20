@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 import sys
+import time
 
 from ._version import __version__
 
@@ -34,7 +35,7 @@ def _engine_refusal(exc: BaseException) -> dict | None:
                        f"Upgrade with: {upgrade}",
             "requirement": requirement, "installed": installed, "upgrade": upgrade}
 
-#: The analyses that show on the Live page while they run, where a product asks for it (``live.activity``).
+#: The analyses that show on the Live page while they run, with the request or a Live channel (``live.activity``).
 _FED = ("field-points", "optimize", "tolerance", "sensitivity", "sweep")
 
 
@@ -45,10 +46,9 @@ def _live_feed(name: str, rest: list[str]):
 
     if name in _FED:
         try:
-            from .live import activity, auto
+            from .live import activity
 
-            if auto.enabled():
-                return activity.command_feed(name, rest)
+            return activity.command_feed(name, rest)  # on with the request or a Live channel for the work
         except Exception:  # noqa: BLE001 - the feed is never a reason for a command not to run
             pass
     return contextlib.nullcontext()
@@ -142,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help", "help"):
         print(_usage())
+        _command_record("--help", [], 0, 0.0)
         return 0
     if args[0] in ("-V", "--version"):
         print(f"os-optics-kit {__version__}")
@@ -158,24 +159,39 @@ def main(argv: list[str] | None = None) -> int:
     program = sys.argv[0] if sys.argv else None
     # argparse's default prog: a parser without an explicit prog shows "os-optics-kit NAME" in its usage
     sys.argv[:1] = [f"os-optics-kit {name}"]
+    started = time.monotonic()
+    code = 1
     try:
         with _live_feed(name, rest) as feed:
             result = module.main(rest)
             if feed is not None:  # the command's own verdict: 0 to 3 are results, anything else a failure
                 feed.close(0 if int(result or 0) in (0, 1, 2, 3) else 1)
+        code = int(result or 0)
     except SystemExit as exc:  # a subcommand's argparse --help / usage exit
-        if exc.code is None:
-            return 0
-        return exc.code if isinstance(exc.code, int) else 4
+        code = 0 if exc.code is None else exc.code if isinstance(exc.code, int) else 4
+        return code
     except Exception as exc:
         refusal = _engine_refusal(exc)
         if refusal is None:
             raise
         print(json.dumps({"error": refusal}), file=sys.stderr)
+        code = 4
         return 4
     finally:
         sys.argv[:1] = [program] if program is not None else []
-    return int(result or 0)
+        _command_record(name, rest, code, time.monotonic() - started)
+    return code
+
+
+def _command_record(name: str, rest: list[str], code: int, duration_s: float) -> None:
+    """The command as a command record of the Live channel, where there is one and it published no attempt
+    (``live.provider.kit_command``); never a reason for the command to fail."""
+    try:
+        from .live.provider import kit_command
+
+        kit_command(name, rest, code, duration_s)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 if __name__ == "__main__":

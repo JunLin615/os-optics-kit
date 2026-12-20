@@ -13,7 +13,9 @@ the request, the command is an attempt of its Project's version for as long as i
 * the attempt ends with the command (exit code 0, else 1; 130 for Ctrl-C) and names no run: the page shows the
   analysis while it runs and keeps the case's verified result afterwards.
 
-The feed never costs an analysis: without the request, with a Project that cannot be told from the command line, with
+The feed is on with the request, and also where a Live channel exists for the Project's work (``provider.feed_channel``:
+a general agent's analyses show once the person has opened ``view --live``). The feed never costs an analysis:
+without either, with a Project that cannot be told from the command line, with
 a channel that cannot be written or an Engine without the monitor hook, the command runs exactly as before, and every
 failure here is swallowed. The monitor decides nothing (no limits, no refusal, no number of a result) and leaves an
 interrupt to the command, as without it.
@@ -202,11 +204,12 @@ def command_feed(command: str, argv: Sequence[str], environ: Mapping[str, str] |
     feed: Feed | None = None
     scope: Any = None
     try:
-        from . import auto
+        from . import provider
 
-        if command in COMMANDS and auto.enabled(environ):
+        if command in COMMANDS and not provider.fed(environ):
             found = project_of(argv)
-            if found is not None:
+            # the request (OS_OPTICS_KIT_LIVE_AUTO), or a Live channel that exists for the Project's work
+            if found is not None and provider.feed_channel(found[0].resolve().parent, environ) is not None:
                 feed = _open(command, *found)
         if feed is not None:
             from os_optics.run_control import monitored
@@ -218,7 +221,14 @@ def command_feed(command: str, argv: Sequence[str], environ: Mapping[str, str] |
             feed.close(1)
         feed, scope = None, None
     tapped, previous_tap = False, None
+    fed_before: str | None = None
     if feed is not None:
+        # the workers and Engines it starts are this attempt's: the Engine's provider gives them no feed of their own
+        from . import provider as _provider
+
+        fed_before = os.environ.get(_provider.FED_ENV)
+        os.environ[_provider.FED_ENV] = "1"
+        _provider._STATE["published"] = True
         # a study's evaluations bring their own monitor (limits, cancellation): its reports are tapped instead
         with contextlib.suppress(Exception):
             from ..study import evaluators
@@ -236,6 +246,13 @@ def command_feed(command: str, argv: Sequence[str], environ: Mapping[str, str] |
         code = 0 if exc.code in (None, 0) else 1
         raise
     finally:
+        if feed is not None:
+            from . import provider as _provider
+
+            if fed_before is None:
+                os.environ.pop(_provider.FED_ENV, None)
+            else:
+                os.environ[_provider.FED_ENV] = fed_before
         if tapped:
             with contextlib.suppress(Exception):
                 evaluators.set_progress_tap(previous_tap)

@@ -56,6 +56,13 @@
   var LOG_MAX = 40;           // command rows kept (the deck shows what fits)
   var RECENT_FINISHED_S = 50; // an ended attempt stays as a row on its seat this long
   var NEUTRAL = '#a9c3d6';    // the accent of what has no seat (an archived case's attempt)
+  // Between two calls of the agent's (nothing runs, nothing reported) the activity panel shows a quiet pulse with the
+  // seconds since the last one, and the seat of that call says so: "thinking, 12 s"; after WAIT_S, "waiting". It
+  // claims no more than it knows: no text of the agent's, no progress, only the time since the last call (D7).
+  var THINK_S = 3;            // the pulse shows from this many seconds after the last event
+  var WAIT_S = 180;           // and reads "waiting" from this many on
+  var CMD_SEAT = '~cmd';      // the seat key of a command that names no listed solution (live.js commandSeat)
+  var SCRIPT = 'script';      // the activity (and 01 verb) of a script's attempt (live.provider SCRIPT_ACTIVITY)
 
   // the met fraction of a result's targets
   function score(targets) {
@@ -65,6 +72,19 @@
       if (x.assessment === 'MET') { met++; judged++; } else if (x.assessment === 'UNMET') judged++;
     });
     return { met: met, total: targets.length, judged: judged, all: targets.length > 0 && met === targets.length };
+  }
+  // a script's evaluations on its run row (live.provider): how many, and the best so far; `long` (its tooltip): also
+  // that its declared targets were not assessed, where no evaluation assessed them (the row has no room for that)
+  function scriptNote(a, long) {
+    if (!a || a.activity !== 'script' || !a.evaluations) return '';
+    var n = LT(a.evaluations === 1 ? '{n} evaluation' : '{n} evaluations', { n: a.evaluations });
+    var b = a.best, bt = b && b.targets;
+    // (declared targets nobody assessed are no "0 of N": the best is only of evaluations that assessed them)
+    var judged = bt && (bt.met || bt.unmet || bt.indeterminate);
+    if (bt && bt.declared && judged) return n + ' · ' + LT('best {met}/{total}', { met: bt.met, total: bt.declared });
+    if (b && typeof b.merit === 'number' && isFinite(b.merit)) return n + ' · ' + LT('best merit {m}', { m: b.merit.toPrecision(3) });
+    if (long && a.targetsAssessed === false) return n + ' · ' + LT('targets not assessed');
+    return n;
   }
   // a finished attempt without a current result, in the hub's words (its result_state): 'pending' while it is still
   // being verified (or its verdict is on the way), else why there is none: 'replaced' (another run is in its run
@@ -200,6 +220,8 @@
     this.evShown = 0;         // the rate the number shows (eases toward the measured one)
     this.seatHit = Object.create(null);  // seat key -> time of its latest progress record
     this.logged = Object.create(null);   // attempt key -> true: its command is in the list
+    this.loggedCmd = Object.create(null);   // a command record (time|label) -> true: its row is in the list
+    this.thinking = { on: false, waiting: false, gap: 0, seat: null, text: '' };
     this.seatEls = Object.create(null);        // case key -> {root, act, runs, rows: {attempt key -> row}}
     this.bins = Object.create(null);           // second -> {seat key -> records}
     this.ticks = [];          // {t, seat, kind: 'dispatch'|'result', all}
@@ -278,6 +300,8 @@
     var av = el('span', 'v'), at = el('span', 't');
     act.appendChild(av); act.appendChild(at);
     head.appendChild(act);
+    var think = el('span', 'seat-think');   // "thinking" / "waiting" (renderThink)
+    head.appendChild(think);
     var n = el('span', 'seat-n');
     head.appendChild(n);
     root.appendChild(head);
@@ -286,7 +310,7 @@
     var port = el('i', 'port');
     root.appendChild(port);
     this.seatsEl.appendChild(root);
-    S = this.seatEls[seat.key] = { seat: seat, root: root, head: head, name: name, org: org, who: who, n: n, act: act, av: av, at: at,
+    S = this.seatEls[seat.key] = { seat: seat, root: root, head: head, name: name, org: org, who: who, n: n, think: think, thinkW: '', act: act, av: av, at: at,
       runs: runs, rows: Object.create(null), port: port, queue: [], showing: null, order: [] };
     this.place();
     return S;
@@ -314,7 +338,7 @@
     every.forEach(function (s) { self.listedSeats[s.key] = true; });
     Array.prototype.forEach.call(this.logIn ? this.logIn.children : [], function (row) {
       var k = row.getAttribute('data-seat');
-      row.style.display = k === null || self.listedSeats[k] ? '' : 'none';
+      row.style.display = k === null || k === CMD_SEAT || self.listedSeats[k] ? '' : 'none';
     });
     // every seat box drawn so far: one the page no longer lists (its scope) is put away like a folded one
     Object.keys(this.seatEls).forEach(function (k) {
@@ -432,8 +456,8 @@
       var R = S.rows[a.id];
       if (!R) {
         R = S.rows[a.id] = { root: el('div', 'run'), pip: el('i', 'pip'), p: el('span', 'rp'), l: el('span', 'rl'),
-          a: el('span', 'ra'), st: el('span', 'rs'), key: '' };
-        R.root.appendChild(R.pip); R.root.appendChild(R.p); R.root.appendChild(R.l); R.root.appendChild(R.a); R.root.appendChild(R.st);
+          n: el('span', 'rn'), a: el('span', 'ra'), st: el('span', 'rs'), key: '' };
+        R.root.appendChild(R.pip); R.root.appendChild(R.p); R.root.appendChild(R.l); R.root.appendChild(R.n); R.root.appendChild(R.a); R.root.appendChild(R.st);
       }
       if (S.runs.children[i] !== R.root) S.runs.insertBefore(R.root, S.runs.children[i] || null);
       // the score reaches the seat with its result (after it landed in the results column)
@@ -444,16 +468,20 @@
       var st = stat === 'running' ? '' : stat === 'finished' ? (sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : '') :
         stat === 'failed' ? '✕' : stat === 'cancelled' ? '–' : stat === 'lost' ? LT.word('lost') : stat === 'superseded' ? LT.word('sup') : '';
       var tag = self.rowTag(a), note = self.ctx.attemptNote ? self.ctx.attemptNote(a) : '';
-      var key = tag + '|' + a.label + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness + '|' + word + '|' + note;
+      var ev = scriptNote(a);
+      // (a script's row leaves out its label where the seat is named by it already: its note gets the room)
+      var label = ev && a.label && a.label === S.seat.name ? '' : a.label;
+      var key = tag + '|' + label + '|' + a.targetsAssessed + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness + '|' + word + '|' + note + '|' + ev;
       if (key !== R.key) {
         R.key = key;
         R.p.textContent = tag;
-        R.l.textContent = a.label;
+        R.l.textContent = label;
+        R.n.textContent = ev;   // (a script's evaluations: takes what is left of the row, never widens the column)
         R.a.textContent = '';
         R.st.textContent = st;
         R.root.className = 'run ' + stat + (sc && !sc.all ? ' unmet' : '') + (a.liveness === 'late' ? ' late' : '') +
-          (stale ? ' stale' : '');
-        R.root.title = tag + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + LT.word(stat) +
+          (stale ? ' stale' : '') + (ev ? ' script' : '');
+        R.root.title = tag + (label !== a.label && a.label ? ' · ' + a.label : '') + (ev ? ' · ' + scriptNote(a, true) : '') + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + LT.word(stat) +
           (a.liveness && stat === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (stale ? ' · ' + LT.word(word) + ': ' + LT(resultWhy(word)) : '') +
           (note ? ' · ' + note : '');
       }
@@ -727,15 +755,17 @@
     return p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
   }
   Panels.prototype.logAction = function (s, verb, target, kind) {
-    var cmd = verb === 'run' || verb === 'edit';
+    // (a script's dispatch is one too: its verb is its activity, as the backfill names it)
+    var script = verb === SCRIPT && s.activity === SCRIPT;
+    var cmd = verb === 'run' || verb === 'edit' || script;
     if (cmd) this.logged[s.id] = true;
     var vt = s.versionId ? s.versionId + (s.label ? ' ' + s.label : '') : (s.label || 'a' + s.n);
     var row = {
       seat: s.seat, verb: verb, sid: s.id, attempt: s.n,
-      cls: cmd ? verb : verb === 'result' ? 'result' + (kind === 'unmet' ? ' unmet' : '') : 'bad',
-      // a run names its version; an edit and a result say what, then whose
-      x: verb === 'run' ? vt : target,
-      p: shortProject(s.seat.name) + (verb === 'run' ? '' : ' ' + (s.versionId || '')),
+      cls: script ? 'run' : cmd ? verb : verb === 'result' ? 'result' + (kind === 'unmet' ? ' unmet' : '') : 'bad',
+      // a run names its version; an edit and a result say what, then whose; a script its command line (no Project)
+      x: verb === 'run' || script ? vt : target,
+      p: script ? '' : shortProject(s.seat.name) + (verb === 'run' ? '' : ' ' + (s.versionId || '')),
       ms: Date.now()
     };
     this.logQ.push(row);
@@ -745,7 +775,7 @@
     var n = el('div', 'lr ' + r.cls + (fresh ? ' new' : ' old'));
     n.style.setProperty('--seat', r.seat.color);
     n.setAttribute('data-seat', r.seat.key);
-    if (this.listedSeats && !this.listedSeats[r.seat.key]) n.style.display = 'none';
+    if (this.listedSeats && r.seat.key !== CMD_SEAT && !this.listedSeats[r.seat.key]) n.style.display = 'none';
     n.appendChild(el('span', 'lt', clock(r.ms)));
     n.appendChild(el('span', 'ls', r.seat.name));
     var lv = el('span', 'lv', LT.word(r.verb));
@@ -753,8 +783,23 @@
     n.appendChild(lv);
     n.appendChild(el('span', 'lx', r.x));
     if (r.p) n.appendChild(el('span', 'lp', r.p));
-    n.appendChild(el('span', 'la', 'a' + r.attempt));
+    n.appendChild(el('span', 'la', r.la !== undefined ? r.la : 'a' + r.attempt));
     return n;
+  };
+  // a command of the channel (an agent's lookup, live.provider): a row of 01 (its words, and how long it took);
+  // `queue` false: the row only (the backfill places it)
+  Panels.prototype.commandRow = function (c, seat, queue) {
+    var key = c.t + '|' + c.label;
+    if (this.loggedCmd[key]) return null;
+    this.loggedCmd[key] = true;
+    var d = typeof c.duration_s === 'number' && isFinite(c.duration_s) ? c.duration_s : null;
+    var row = { seat: seat, verb: 'cmd', sid: null, attempt: null, cls: 'cmd' + (c.exit_code ? ' bad' : ''), x: c.label,
+      p: '', la: d === null ? '' : (d < 10 ? d.toFixed(1) : d.toFixed(0)) + ' s', ms: c.t * 1000 };
+    this.cmdTotal++;   // (03's total counts it, live or backfilled: once, as its row)
+    if (queue === false) return row;
+    this.logQ.push(row);
+    if (this.logQ.length > LOG_MAX) this.logQ.splice(0, this.logQ.length - LOG_MAX);
+    return row;
   };
   // rows step in one at a time: a burst of commands keeps a beat instead of landing as one block
   Panels.prototype.runLog = function (t) {
@@ -798,12 +843,18 @@
       if (!isFinite(ms) || ms > nowMs) ms = nowMs;
       var edit = !!(s.changes && s.changes.ops && s.changes.ops.length);
       var vt = s.versionId ? s.versionId + (s.label ? ' ' + s.label : '') : (s.label || 'a' + s.n);
-      rows.push({ seat: s.seat, verb: edit ? 'edit' : 'run', sid: s.id, attempt: s.n, cls: edit ? 'edit' : 'run',
-        x: edit && s.editTxt ? s.editTxt : vt,
-        p: shortProject(s.seat.name) + (edit && s.editTxt ? ' ' + (s.versionId || '') : ''), ms: ms });
+      var script = s.activity === SCRIPT;   // (as live: its verb, and no Project to name)
+      rows.push({ seat: s.seat, verb: script ? SCRIPT : edit ? 'edit' : 'run', sid: s.id, attempt: s.n, cls: edit && !script ? 'edit' : 'run',
+        x: edit && s.editTxt && !script ? s.editTxt : vt,
+        p: script ? '' : shortProject(s.seat.name) + (edit && s.editTxt ? ' ' + (s.versionId || '') : ''), ms: ms });
       var age = (nowMs - ms) / 1000;
       if (age < RATE_BIN * RATE_N) { self.command(s.seat, t - age, false); self.ticks.push({ t: t - age, seat: s.seat, kind: 'dispatch' }); }
       else self.cmdTotal++;
+    });
+    // the commands of the channel (an agent's lookups) the page has not listed yet
+    (this.ctx.commands ? this.ctx.commands() : []).forEach(function (c) {
+      var r = self.commandRow(c, self.ctx.commandSeat(c), false);
+      if (r) rows.push(r);
     });
     if (!rows.length) return;
     this.cmds.sort(function (a, b) { return a.t - b.t; });
@@ -1194,11 +1245,42 @@
       if (t - (this.placedAt || 0) > 2) { this.placedAt = t; this.place(); }
       this.renderRecent(fid);
       this.renderNums();
+      this.renderThink();
     }
     this.runLog(t);
     // the lanes move a few px per second of history: ten redraws a second are enough; the rate four times a second
     if (t - (this.traceAt || 0) > 0.1) { this.traceAt = t; this.drawTrace(t); }
     if (t - (this.rateAt || 0) > 0.25) { this.rateAt = t; this.drawRate(t); }
+  };
+
+  // ---- the thinking pulse (THINK_S, WAIT_S): over the activity lanes, and the word on the seat of the last call
+  Panels.prototype.renderThink = function () {
+    var A = this.ctx.lastActivity ? this.ctx.lastActivity() : null, self = this;
+    var gap = A && A.t !== null && A.now !== null ? A.now - A.t : null;
+    var on = gap !== null && !A.busy && gap >= THINK_S, waiting = on && gap >= WAIT_S;
+    var text = !on ? '' : waiting ? LT('waiting') : LT('thinking, {s} s', { s: Math.floor(gap) });
+    if (!this.thinkEl && this.traceCv && this.traceCv.parentNode) {
+      this.thinkEl = el('div', 'think');
+      this.thinkEl.setAttribute('aria-live', 'off');
+      this.thinkEl.appendChild(el('i', 'think-dot'));
+      this.thinkT = el('span', 'think-t');
+      this.thinkEl.appendChild(this.thinkT);
+      this.traceCv.parentNode.appendChild(this.thinkEl);
+    }
+    if (this.thinkEl) {
+      if (this.thinkT.textContent !== text) this.thinkT.textContent = text;
+      this.thinkEl.classList.toggle('on', on);
+      this.thinkEl.classList.toggle('waiting', waiting);
+    }
+    var seatKey = on ? A.seatKey : null, word = !on ? '' : waiting ? LT.word('waiting') : LT.word('thinking');
+    Object.keys(this.seatEls).forEach(function (k) {
+      var S = self.seatEls[k], w = k === seatKey ? word : '';
+      if (S.thinkW === w) return;
+      S.thinkW = w;
+      S.think.textContent = w;
+      S.root.classList.toggle('thinking', !!w);
+    });
+    this.thinking = { on: on, waiting: waiting, gap: gap, seat: seatKey, text: text };
   };
 
   // at once (an event or a switch): the featured card and the recent list follow their attempts without waiting a frame
@@ -1305,6 +1387,7 @@
   Panels.prototype.debug = function () {
     var self = this;
     return {
+      thinking: this.thinking,
       seats: Object.keys(this.seatEls).map(function (k) {
         var S = self.seatEls[k];
         return [S.seat.name, Object.keys(S.rows), S.showing ? S.av.textContent + ' ' + S.at.textContent : null, k];

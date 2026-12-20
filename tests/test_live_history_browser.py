@@ -1,0 +1,378 @@
+"""Real-browser checks of the Live page's 04 history strip and the thinking pulse (live-history.js, live-panels.js).
+
+A synthetic three-hour session (a script's evaluations in bursts, with a half-hour pause, its best improving; sixty
+commands of an agent's lookups) beside one real ``live run``, at 420 and 1280 px, Dark and Light, English and Chinese:
+  - the strip spans the whole session ("0 – 3.0 h"), its density counts every event, the run is a marker coloured by
+    its targets, the best so far is a step line, the pause is shaded as waiting;
+  - it lies on the instrument deck's top edge, clear of the columns, inside the page, and it is drawn;
+  - hovering the run marker names the run, a click on it selects that attempt;
+  - the pulse: "thinking, N s" while nothing runs, "waiting" after three minutes, gone while something runs, back
+    after the next event; the seat of the last call says "thinking".
+Screenshots go to ``$OS_OPTICS_KIT_SCREENSHOT_DIR/history`` (else the test's own folder)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import time
+
+from tests import test_viewer_browser as vb
+
+HOURS = 3.0
+COMMANDS = 60
+
+_HIST_JS = "() => window.__live.history.debug()"
+_LAYOUT_JS = """() => { const r = e => { const b = document.getElementById(e).getBoundingClientRect();
+    return {l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height}; };
+  const cv = document.getElementById('hist-cv'), g = cv.getContext('2d');
+  const d = g.getImageData(0, 0, cv.width, cv.height).data; let ink = 0;
+  for (let i = 3; i < d.length; i += 4) if (d[i] > 40) ink++;
+  return {hist: r('hist'), status: r('status'), seats: r('seats'), results: r('results'), W: innerWidth, H: innerHeight, ink: ink,
+          span: document.getElementById('hist-span').textContent}; }"""
+_NOTES_JS = """() => Array.from(document.querySelectorAll('.seat')).flatMap(s => Array.from(s.querySelectorAll('.run'))
+  .filter(r => r.querySelector('.rn').textContent).map(r => { const n = r.querySelector('.rn');
+    return {seat: s.querySelector('.seat-name').textContent, label: r.querySelector('.rl').textContent, text: n.textContent,
+            shown: n.getBoundingClientRect().width, full: n.scrollWidth, title: r.title}; }))"""
+_ROWS_JS = """() => Array.from(document.querySelectorAll('#cmdlog .lr')).map(r => ({verb: r.querySelector('.lv').getAttribute('data-verb'),
+  x: r.querySelector('.lx').textContent, p: r.querySelector('.lp') ? r.querySelector('.lp').textContent : null}))"""
+_OVER_JS = """() => Array.from(document.querySelectorAll('.seat.thinking')).map(s => {
+  const w = s.querySelector('.seat-think').getBoundingClientRect(), a = s.querySelector('.seat-act'),
+        b = a.getBoundingClientRect(), cs = getComputedStyle(a);
+  const seen = cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && a.textContent.trim() !== '';
+  return {act: a.textContent, covers: seen && b.left < w.right && w.left < b.right && b.top < w.bottom && w.top < b.bottom};
+})"""
+_THINK_JS = """() => { const P = window.__live.panels, th = P.debug().thinking, el = document.querySelector('#status .think');
+  const seats = Array.from(document.querySelectorAll('.seat')).filter(s => s.classList.contains('thinking'))
+    .map(s => [s.querySelector('.seat-name').textContent, s.querySelector('.seat-think').textContent]);
+  return {on: th.on, waiting: th.waiting, text: th.text, shown: !!el && el.classList.contains('on'),
+          label: el ? el.textContent : null, seats: seats}; }"""
+
+
+def _iso(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _synthetic_session(channel: Path, now: float) -> dict:
+    """A script's attempt over the last HOURS (bursts of records every ten minutes, none for half an hour in the middle,
+    an ``evaluated`` record every 40 records with targets met rising to all four) and COMMANDS lookups."""
+    from os_optics_kit.live import provider, registry
+    from os_optics_kit.live.channel import END_SCHEMA
+
+    case = "script-opt_asphere-3h"
+    folder = channel / "designs" / case
+    (folder / "attempts").mkdir(parents=True)
+    start = now - HOURS * 3600
+    (folder / "case.json").write_text(json.dumps({
+        "schema": registry.CASE_SCHEMA, "schema_version": 1, "case_id": case, "title": "python opt_asphere.py",
+        "created_at": _iso(start), "created_t": start, "activity": "script"}), encoding="utf-8")
+    (folder / "attempts" / "1.json").write_text(json.dumps({
+        "schema": registry.ATTEMPT_SCHEMA, "schema_version": 1, "case_id": case, "attempt": 1, "version_id": None,
+        "label": "python opt_asphere.py", "activity": "script", "project": None, "run_dir": None,
+        "started_at": _iso(start), "started_t": start, "pid": 1, "wrapper_pid": 1, "host": "elsewhere",
+        "agent": "agent-a"}), encoding="utf-8")
+    lines, seq, evaluations, best = [], 0, 0, None
+    bursts = int(HOURS * 6)
+    for b in range(bursts):
+        if b in (8, 9, 10):  # a half-hour pause
+            continue
+        t0 = start + b * 600 + 5
+        for i in range(480):  # two minutes at four a second
+            seq += 1
+            t = t0 + i * 0.25
+            rec = {"event": "progress", "phase": "trace", "done": i, "unit": "paths"}
+            if i % 40 == 39:
+                evaluations += 1
+                met = min(4, 1 + evaluations // 30)
+                if best is None or met > best["targets"]["met"]:
+                    best = {"status": "COMPLETED", "targets": {"declared": 4, "met": met, "unmet": 4 - met,
+                                                               "indeterminate": 0}, "merit": None,
+                            "evaluation": evaluations, "t": t}
+                rec = {"event": "evaluated", "evaluations": evaluations, "status": "COMPLETED",
+                       "targets": best["targets"], "merit": None, "best": best}
+            lines.append(json.dumps({"seq": seq, "t": t, "rec": rec}))
+    (folder / "attempts" / "events-1.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    end_t = start + (bursts - 1) * 600 + 300  # ten minutes ago, after its last burst
+    (folder / "attempts" / "end-1.json").write_text(json.dumps({
+        "schema": END_SCHEMA, "schema_version": 1, "case_id": case, "version_id": None, "attempt": 1, "exit_code": 0,
+        "finished_at": _iso(end_t), "finished_t": end_t, "run_dir": None, "execution_outcome": None,
+        "run_manifest": None, "events": seq}), encoding="utf-8")
+    # a second script that never asked for the requirements: its targets were declared, none assessed
+    free, t1 = "script-opt_free-3h", now - 90  # (newer than the lookups: its 01 row is among the newest)
+    (channel / "designs" / free / "attempts").mkdir(parents=True)
+    (channel / "designs" / free / "case.json").write_text(json.dumps({
+        "schema": registry.CASE_SCHEMA, "schema_version": 1, "case_id": free, "title": "python opt_free.py",
+        "created_at": _iso(t1), "created_t": t1, "activity": "script"}), encoding="utf-8")
+    (channel / "designs" / free / "attempts" / "1.json").write_text(json.dumps({
+        "schema": registry.ATTEMPT_SCHEMA, "schema_version": 1, "case_id": free, "attempt": 1, "version_id": None,
+        "label": "python opt_free.py", "activity": "script", "project": None, "run_dir": None,
+        "started_at": _iso(t1), "started_t": t1, "pid": 2, "wrapper_pid": 2, "host": "elsewhere",
+        "agent": "agent-a"}), encoding="utf-8")
+    unassessed = {"declared": 4, "met": 0, "unmet": 0, "indeterminate": 0}
+    (channel / "designs" / free / "attempts" / "events-1.jsonl").write_text("".join(
+        json.dumps({"seq": k + 1, "t": t1 + k, "rec": {"event": "evaluated", "evaluations": k + 1, "status": "COMPLETED",
+                                                      "targets": unassessed, "merit": None, "best": None}}) + "\n"
+        for k in range(3)), encoding="utf-8")
+    (channel / "designs" / free / "attempts" / "end-1.json").write_text(json.dumps({
+        "schema": END_SCHEMA, "schema_version": 1, "case_id": free, "version_id": None, "attempt": 1, "exit_code": 0,
+        "finished_at": _iso(t1 + 5), "finished_t": t1 + 5, "run_dir": None, "execution_outcome": None,
+        "run_manifest": None, "events": 3}), encoding="utf-8")
+    with open(channel / provider.COMMANDS_FILE, "w", encoding="utf-8") as handle:
+        for k in range(COMMANDS):
+            t = start + 30 + k * (HOURS * 3600 - 600) / COMMANDS
+            handle.write(json.dumps({"schema": provider.COMMAND_SCHEMA, "t": t, "label": "os-optics schema project",
+                                     "argv": ["schema", "project"], "exit_code": 0, "duration_s": 0.4}) + "\n")
+    return {"records": seq, "start": start, "end": end_t}
+
+
+def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_path):
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = vb._screenshot_dir(tmp_path) / "history"
+    shots.mkdir(parents=True, exist_ok=True)
+    channel = tmp_path / "channel"
+    channel.mkdir()
+    session = _synthetic_session(channel, time.time())
+    vb._live_run(channel, vb._live_project(tmp_path / "w1" / "lens.json", 0.001), tmp_path / "run-l1", case="lens",
+                 case_title="Lens relay", agent="agent-b")
+    with vb._live_server(channel) as server, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            page, errors = vb._live_page(browser, server.url + "?camera=wide", width=1280, height=800)
+            vb._wait_atts(page, "A['lens/1'] && L.isCurrent(A['lens/1']) && A['script-opt_asphere-3h/1']")
+            page.wait_for_function("() => window.__live.history.debug().events > 0", timeout=20000)
+            for width, height in ((1280, 800), (420, 760)):
+                page.set_viewport_size({"width": width, "height": height})
+                for lang, theme in (("en", "dark"), ("zh-CN", "light"), ("en", "light"), ("zh-CN", "dark")):
+                    page.evaluate("([l, t]) => { window.OSOPrefs.locale.set(l); window.OSOPrefs.theme.set(t); }",
+                                  [lang, theme])
+                    page.wait_for_timeout(1300)  # the strip redraws about once a second
+                    where = f"{width} {lang} {theme}"
+                    h = page.evaluate(_HIST_JS)
+                    lay = page.evaluate(_LAYOUT_JS)
+                    assert h["visible"], (where, h)
+                    assert abs(h["span"] - HOURS * 3600) < 120, (where, h["span"])
+                    assert lay["span"] == "0 – 3.0 h", (where, lay["span"])
+                    # every event: the script's start, records and end; the run's; the commands
+                    assert h["events"] >= session["records"] + 2 + COMMANDS, (where, h["events"])
+                    assert h["commands"] == COMMANDS
+                    runs = [m for m in h["marks"] if m["kind"] == "run"]
+                    assert [m["key"] for m in runs] == ["lens/1"] and runs[0]["tone"] in ("met", "unmet"), runs
+                    assert h["lineKind"] == "targets" and h["line"][-1][1] == 1.0 and len(h["line"]) >= 3, h["line"]
+                    assert min(v for _t, v in h["line"]) > 0, h["line"]  # (targets not assessed are no "0 of 4")
+                    assert h["waiting"] >= 1, (where, h["gaps"])  # the half-hour pause
+                    # on the deck's top edge, clear of the columns, inside the page, drawn
+                    assert lay["status"]["t"] - 2 <= lay["hist"]["b"] <= lay["status"]["t"] + 1, (where, lay)
+                    assert lay["hist"]["t"] >= max(lay["seats"]["b"], lay["results"]["b"]) - 1, (where, lay)
+                    assert 0 <= lay["hist"]["l"] and lay["hist"]["r"] <= lay["W"] and lay["hist"]["b"] <= lay["H"], lay
+                    assert 12 <= lay["hist"]["h"] <= 20 and lay["ink"] > 100, (where, lay)
+                    page.screenshot(path=str(shots / f"history-{width}-{lang.split('-')[0]}-{theme}.png"))
+            # hover and click: the run's marker
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.evaluate("() => window.OSOPrefs.locale.set('en')")
+            page.wait_for_timeout(1300)
+            h = page.evaluate(_HIST_JS)
+            [hit] = [x for x in h["hits"] if x["kind"] == "run"]
+            tip = page.evaluate("x => window.__live.history.tipAt(x)", hit["x"])
+            assert "run v1" in tip and "targets met" in tip or "run v1" in tip, tip
+            box = page.locator("#hist-cv").bounding_box()
+            page.mouse.move(box["x"] + hit["x"], box["y"] + box["height"] / 2)
+            page.wait_for_function("() => !document.getElementById('hist-tip').hidden", timeout=3000)
+            assert "run v1" in page.locator("#hist-tip").text_content()
+            page.mouse.click(box["x"] + hit["x"], box["y"] + box["height"] / 2)
+            page.wait_for_function("() => window.__live.show.pinned === 'lens/1'", timeout=5000)
+            page.evaluate("() => window.__live.auto()")
+            # the script's row: its evaluations and its best so far, readable whole (the seat names the script: the
+            # row does not repeat it); a script that assessed no target is no "best 0/4": its count, and its tooltip
+            # says why there is no best
+            notes = page.evaluate(_NOTES_JS)
+            [note] = [n for n in notes if n["text"].endswith(" evaluations · best 4/4")] or [notes]
+            assert note["label"] == "" and note["shown"] >= note["full"] - 1 and note["shown"] > 40, notes
+            [free] = [n for n in notes if n["seat"] == "python opt_free.py"] or [notes]
+            assert free["text"] == "3 evaluations" and free["shown"] >= free["full"] - 1, notes
+            assert "3 evaluations · targets not assessed" in free["title"], notes
+            page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
+            page.wait_for_timeout(400)
+            assert any("3 次评估 · 目标未评估" in n["title"] for n in page.evaluate(_NOTES_JS))
+            page.evaluate("() => window.OSOPrefs.locale.set('en')")
+            page.wait_for_timeout(400)
+            # 01 after the page's load: the scripts as SCRIPT rows naming no Project; 03 counts the lookups too
+            rows = page.evaluate(_ROWS_JS)
+            assert {"verb": "script", "x": "python opt_free.py", "p": None} in rows, rows
+            assert page.evaluate("() => window.__live.panels.debug().deck.commands") >= COMMANDS + 3
+
+            # the pulse: nothing runs, the last event a few seconds ago
+            page.wait_for_function("() => window.__live.panels.debug().thinking.on", timeout=15000)
+            th = page.evaluate(_THINK_JS)
+            assert th["shown"] and th["label"].startswith("thinking, ") and th["label"].endswith(" s"), th
+            assert th["seats"] == [["Lens relay", "thinking"]], th  # the run was the last call
+            page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
+            page.wait_for_timeout(400)
+            assert page.evaluate(_THINK_JS)["label"].startswith("思考中 "), page.evaluate(_THINK_JS)
+            page.evaluate("() => window.__live.advance(200)")
+            page.wait_for_timeout(500)
+            th = page.evaluate(_THINK_JS)
+            assert th["waiting"] and th["label"] == "等待中" and th["seats"] == [["Lens relay", "等待中"]], th
+            page.evaluate("() => window.OSOPrefs.locale.set('en')")
+            # an attempt running: no pulse
+            gamma = vb._LiveAttempt(channel, "gamma", vb._live_project(tmp_path / "w3" / "gamma.json", 0.003),
+                                    title="Gamma", agent="agent-c")
+            try:
+                vb._wait_atts(page, "A['gamma/1'] && L.isRunning(A['gamma/1'])")
+                page.wait_for_function("() => !window.__live.panels.debug().thinking.on", timeout=5000)
+                assert not page.evaluate(_THINK_JS)["shown"]
+                gamma.progress(1)
+                gamma.end(0)
+            finally:
+                gamma.stop()
+            # after its end, a new gap: thinking again, on its seat
+            page.wait_for_function("() => { const t = window.__live.panels.debug().thinking; "
+                                   "return t.on && !t.waiting; }", timeout=15000)
+            assert page.evaluate(_THINK_JS)["seats"] == [["Gamma", "thinking"]]
+            # a command is an event too: it ends the gap at once (the next thinking starts from it)
+            from os_optics_kit.live import provider
+
+            provider.record_command(channel, "os-optics catalog list", ["catalog", "list"], 0, 0.2, folder=tmp_path)
+            page.wait_for_function("() => document.querySelector('#cmdlog .lr.cmd .lx') && "
+                                   "document.querySelector('#cmdlog .lr.cmd .lx').textContent === 'os-optics catalog list'",
+                                   timeout=10000)
+            page.wait_for_function("() => window.__live.history.debug().commands === %d" % (COMMANDS + 1), timeout=5000)
+            page.wait_for_function("() => window.__live.panels.debug().deck.commands >= %d" % (COMMANDS + 5), timeout=5000)
+            page.screenshot(path=str(shots / "pulse-1280-en.png"))
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+def test_the_history_strip_is_a_row_of_the_workspace_under_the_stage(tmp_path):
+    """Embedded (the workspace layout), at a 420 px pane beside the chat and a 1280 px window, Dark and Light, English
+    and Chinese: the strip is a 44 px row across the frame under the stage's cell, above the closed drawer, inside the
+    frame, drawn, spanning the whole session."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from tests import test_live_workspace_browser as wb
+
+    shots = vb._screenshot_dir(tmp_path) / "history"
+    shots.mkdir(parents=True, exist_ok=True)
+    channel = tmp_path / "ws" / "channel"
+    channel.mkdir(parents=True)
+    _synthetic_session(channel, time.time())
+    vb._live_run(channel, vb._live_project(tmp_path / "w1" / "lens.json", 0.001), tmp_path / "run-l1", case="lens",
+                 case_title="Lens relay", agent="agent-b")
+    sizes = (("pane-420", 1280, 792, 420, 1), ("full-1280", 1280, 792, 0, 1))
+    with wb._viewer(channel) as (server, instance_id), wb._workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale in (("dark", "en"), ("light", "zh-CN")):
+                s = wb._Session(browser, port, server, instance_id, size=sizes[0], theme=theme, locale=locale,
+                                shots=shots)
+                for size in sizes:
+                    s.resize(size)
+                    s.frame.wait_for_function("() => window.__live.history.debug().events > 0", timeout=20000)
+                    s.frame.wait_for_timeout(1300)
+                    where = f"{size[0]} {theme} {locale}"
+                    assert s.frame.evaluate("() => document.documentElement.getAttribute('data-os-optics-layout')") \
+                        == "workspace"
+                    h = s.frame.evaluate(_HIST_JS)
+                    lay = s.frame.evaluate(_LAYOUT_JS)
+                    cell = s.frame.evaluate("() => { const b = document.getElementById('stage-cell')"
+                                            ".getBoundingClientRect(); return {t: b.top, b: b.bottom}; }")
+                    assert h["visible"] and abs(h["span"] - HOURS * 3600) < 120, (where, h)
+                    assert lay["hist"]["h"] == 44 and lay["hist"]["t"] >= cell["b"] - 1, (where, lay, cell)
+                    assert lay["hist"]["l"] >= -0.5 and lay["hist"]["r"] <= lay["W"] + 0.5, (where, lay)
+                    assert lay["hist"]["b"] <= lay["H"] + 0.5 and lay["ink"] > 200, (where, lay)
+                    assert lay["span"] == "0 – 3.0 h", (where, lay["span"])
+                    # the script's note on its seat row, whole
+                    notes = [n for n in s.frame.evaluate(_NOTES_JS) if n["seat"] == "python opt_asphere.py"]
+                    assert notes and notes[0]["label"] == "" and notes[0]["shown"] >= notes[0]["full"] - 1, (where, notes)
+                    # the seat word of the pulse never lies over the seat's action chip (RESULT, RUN)
+                    s.frame.wait_for_function("() => document.querySelector('.seat.thinking .seat-think')", timeout=15000)
+                    over = s.frame.evaluate(_OVER_JS)
+                    assert over and not any(o["covers"] for o in over), (where, over)
+                    s.shot(f"workspace-{size[0]}-{locale.split('-')[0]}-{theme}")
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()
+
+
+def _short_script(channel: Path, now: float) -> None:
+    """One finished script with a short name (``python opt.py``), 120 evaluations, best 3/4: alone, its seat name is
+    all that sizes the workspace's seats column."""
+    from os_optics_kit.live import registry
+    from os_optics_kit.live.channel import END_SCHEMA
+
+    case, start = "script-opt-short", now - 300
+    folder = channel / "designs" / case
+    (folder / "attempts").mkdir(parents=True)
+    (folder / "case.json").write_text(json.dumps({
+        "schema": registry.CASE_SCHEMA, "schema_version": 1, "case_id": case, "title": "python opt.py",
+        "created_at": _iso(start), "created_t": start, "activity": "script"}), encoding="utf-8")
+    (folder / "attempts" / "1.json").write_text(json.dumps({
+        "schema": registry.ATTEMPT_SCHEMA, "schema_version": 1, "case_id": case, "attempt": 1, "version_id": None,
+        "label": "python opt.py", "activity": "script", "project": None, "run_dir": None,
+        "started_at": _iso(start), "started_t": start, "pid": 3, "wrapper_pid": 3, "host": "elsewhere",
+        "agent": "agent-a"}), encoding="utf-8")
+    lines, best = [], None
+    for k in range(120):
+        met = min(3, 1 + k // 40)
+        targets = {"declared": 4, "met": met, "unmet": 4 - met, "indeterminate": 0}
+        if best is None or met > best["targets"]["met"]:
+            best = {"status": "COMPLETED", "targets": targets, "merit": None, "evaluation": k + 1, "t": start + k}
+        lines.append(json.dumps({"seq": k + 1, "t": start + k, "rec": {
+            "event": "evaluated", "evaluations": k + 1, "status": "COMPLETED", "targets": targets, "merit": None,
+            "best": best}}))
+    (folder / "attempts" / "events-1.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    end_t = start + 125
+    (folder / "attempts" / "end-1.json").write_text(json.dumps({
+        "schema": END_SCHEMA, "schema_version": 1, "case_id": case, "version_id": None, "attempt": 1, "exit_code": 0,
+        "finished_at": _iso(end_t), "finished_t": end_t, "run_dir": None, "execution_outcome": None,
+        "run_manifest": None, "events": 120}), encoding="utf-8")
+
+
+_NOTE_BOX_JS = """() => Array.from(document.querySelectorAll('.seat .run.script .rn')).filter(n => n.textContent).map(n => {
+  const b = n.getBoundingClientRect(), s = document.querySelector('.seats').getBoundingClientRect();
+  return {text: n.textContent, shown: b.width, full: n.scrollWidth, h: n.clientHeight, hfull: n.scrollHeight,
+          inside: b.left >= s.left - 0.5 && b.right <= s.right + 0.5}; })"""
+
+
+def test_a_short_named_scripts_note_reads_whole_in_the_workspace(tmp_path):
+    """Embedded, with one short-named script alone (its name sizes the seats column): the row's note, count and best,
+    reads whole at a 420 px pane and a 1280 px window, English and Chinese - it wraps inside the column, never cut."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from tests import test_live_workspace_browser as wb
+
+    shots = vb._screenshot_dir(tmp_path) / "history"
+    shots.mkdir(parents=True, exist_ok=True)
+    channel = tmp_path / "ws" / "channel"
+    channel.mkdir(parents=True)
+    _short_script(channel, time.time())
+    sizes = (("pane-420", 1280, 792, 420, 1), ("full-1280", 1280, 792, 0, 1))
+    with wb._viewer(channel) as (server, instance_id), wb._workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale in (("dark", "en"), ("light", "zh-CN")):
+                s = wb._Session(browser, port, server, instance_id, size=sizes[0], theme=theme, locale=locale,
+                                shots=shots)
+                for size in sizes:
+                    s.resize(size)
+                    s.frame.wait_for_function(
+                        "() => Array.from(document.querySelectorAll('.seat .run.script .rn'))"
+                        ".some(n => n.textContent.includes('3/4'))", timeout=20000)
+                    s.frame.wait_for_timeout(800)
+                    where = f"{size[0]} {theme} {locale}"
+                    [note] = s.frame.evaluate(_NOTE_BOX_JS) or [None]
+                    assert note and "120" in note["text"] and "3/4" in note["text"], (where, note)
+                    assert note["shown"] >= note["full"] - 1 and note["hfull"] <= note["h"] + 1, (where, note)
+                    assert note["inside"], (where, note)
+                    s.shot(f"workspace-short-script-{size[0]}-{locale.split('-')[0]}-{theme}")
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()

@@ -87,6 +87,10 @@ VERIFY_TRIES = 3
 LOST_S_ENV = "OS_OPTICS_KIT_LIVE_LOST_S"
 _ATTEMPT_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
 _NODE_ID = re.compile(r"[0-9a-f]{64}")
+#: Steps of a script's best-so-far line an attempt keeps (its first one and the newest).
+BESTS_KEPT = 200
+#: Commands (``live.provider`` records) the hub keeps, the newest, of the last ``RETENTION_S``.
+COMMANDS_KEPT = 2000
 
 
 def offer(sub: queue.Queue[Any], item: Any) -> None:
@@ -252,6 +256,40 @@ class _Attempt:
     verify_after: float = 0.0
     legacy: bool = False  # an earlier kit's stream: its attempts are not bound to registered bytes
     bound_stat: tuple[int, int] | None = None  # the run's project.json (mtime_ns, size) when last bound
+    # the session history (the page's strip): its events per second of the server's clock (start, records, end)
+    secs: dict[int, int] = field(default_factory=dict)
+    # a script's evaluations (live.provider): how many, the best so far, and each time the best improved
+    evaluations: int = 0
+    best: dict[str, Any] | None = None
+    bests: list[dict[str, Any]] = field(default_factory=list)
+    # whether the newest evaluation assessed its declared targets (``provider.assessed``; None: it declares none)
+    targets_assessed: bool | None = None
+
+    def count(self, t: float | None) -> None:
+        """One event of this attempt at ``t`` (server epoch s; now when unknown) in its history."""
+        second = int(t if t is not None else time.time())
+        self.secs[second] = self.secs.get(second, 0) + 1
+
+    def evaluated(self, rec: dict[str, Any], t: float | None) -> None:
+        """An ``evaluated`` record of a script's attempt: its count and best; a new best is a step of its line."""
+        from .provider import assessed
+
+        count = rec.get("evaluations")
+        if isinstance(count, int) and not isinstance(count, bool):
+            self.evaluations = max(self.evaluations, count)
+        self.targets_assessed = assessed(rec.get("targets"))
+        best = rec.get("best")
+        if not isinstance(best, dict) or assessed(best.get("targets")) is False:
+            return  # (targets not assessed are no step of the line: an earlier kit's records may name one)
+        if self.best is None or best.get("evaluation") != self.best.get("evaluation"):
+            found = best.get("targets")
+            targets: dict[str, Any] = found if isinstance(found, dict) else {}
+            self.bests.append({"t": _float(best.get("t")) or t, "evaluation": best.get("evaluation"),
+                               "met": targets.get("met"), "declared": targets.get("declared"),
+                               "merit": _float(best.get("merit"))})
+            if len(self.bests) > BESTS_KEPT:
+                del self.bests[1:len(self.bests) - BESTS_KEPT + 1]  # the first step and the newest ones
+        self.best = best
 
     @property
     def doc(self) -> dict[str, Any]:
@@ -369,6 +407,10 @@ class _Attempt:
             "snapshot": self.summary,
             "result_state": self.result_state,
             "node_id": self.node_id,
+            "evaluations": self.evaluations,
+            "best": self.best,
+            "bests": list(self.bests),
+            "targets_assessed": self.targets_assessed,
         }
 
     def flags(self) -> tuple[Any, ...]:
@@ -463,6 +505,21 @@ class _Case:
         return out
 
 
+def _command_doc(record: dict[str, Any]) -> dict[str, Any] | None:
+    """What the page gets of a command record: its time, label, exit code and duration, and whose work it was."""
+    t = _float(record.get("t"))
+    if t is None:
+        return None
+    label = record.get("label")
+    code = record.get("exit_code")
+    return {"t": t, "label": label[:80] if isinstance(label, str) and label else "command",
+            "exit_code": code if isinstance(code, int) and not isinstance(code, bool) else None,
+            "duration_s": _float(record.get("duration_s")), "session": _conversation(record.get("session")),
+            "agent": record.get("agent") if isinstance(record.get("agent"), str) else None,
+            "design": _design(record.get("design")),
+            "solution": solution_of(record)}
+
+
 def _conversation(value: Any) -> str | None:
     """A recorded conversation id, else None (older records name none)."""
     return value if valid_session(value) else None
@@ -511,6 +568,8 @@ class LiveHub:
         self._closed = False
         self._started = time.time()
         self._liveness_at = 0.0
+        self._commands: list[dict[str, Any]] = []
+        self._commands_offset = 0
 
     # -- lifecycle ---------------------------------------------------------------------------------------------
 
@@ -579,7 +638,47 @@ class LiveHub:
                 "channel": self.channel.as_posix(),
                 "home": self._home_summary,
                 "cases": [case.as_dict() for case in sorted(self._cases.values(), key=lambda c: c.tail.order)],
+                "commands": list(self._commands),
+                "history": self._history_locked(),
             })
+
+    def _history_locked(self) -> dict[str, Any]:
+        """The session's events per second, each attempt's of the last ``RETENTION_S``: ``{"bin_s": 1, "series":
+        {attempt_key: [second, count, gap, count, ...]}}``, the seconds of the server's clock ascending, each after
+        the first as the gap from the one before (only the seconds with events). The commands count from
+        ``commands``."""
+        since = int(time.time() - RETENTION_S)
+        series: dict[str, list[int]] = {}
+        for case in self._cases.values():
+            for att in case.attempts.values():
+                flat: list[int] = []
+                last = None
+                for second in sorted(att.secs):
+                    if second < since:
+                        continue
+                    flat += [second if last is None else second - last, att.secs[second]]
+                    last = second
+                if flat:
+                    series[att.key] = flat
+        return {"bin_s": 1, "series": series}
+
+    def _poll_commands_locked(self) -> None:
+        """New command records of the channel (``live.provider``): kept (the newest ``COMMANDS_KEPT`` of the last
+        ``RETENTION_S``) and passed on as ``command`` messages."""
+        from .provider import read_commands
+
+        records, self._commands_offset = read_commands(self.channel, self._commands_offset)
+        if not records:
+            return
+        since = time.time() - RETENTION_S
+        for record in records:
+            doc = _command_doc(record)
+            if doc is None or doc["t"] < since:
+                continue
+            self._commands.append(doc)
+            self._emit_locked({"kind": "command", "command": doc})
+        if len(self._commands) > COMMANDS_KEPT:
+            del self._commands[:len(self._commands) - COMMANDS_KEPT]
 
     def case_doc(self, case_key: str) -> dict[str, Any] | None:
         """The case's CaseDoc (as in the state), or None for an unknown case."""
@@ -686,6 +785,7 @@ class LiveHub:
                 return
             for event in events:
                 self._apply_locked(event)
+            self._poll_commands_locked()
             # A malformed line is counted without a message: the state shows the reader's count at once.
             for case in self._cases.values():
                 for att in case.attempts.values():
@@ -780,6 +880,7 @@ class LiveHub:
             started = att.started_t
             if case.archived and started is not None and started >= self._started - RETENTION_S:
                 case.archived = False  # new activity brings an archived case back
+            att.count(att.started_t)
             self._evaluate_locked(case, att, time.time())
             self._emit_case_locked(case)  # its agents, its archived flag
             self._emit_attempt_locked(att)
@@ -799,6 +900,10 @@ class LiveHub:
             if event["t"] is not None:
                 att.first_t = att.first_t if att.first_t is not None else event["t"]
                 att.last_t = event["t"]
+            att.count(event["t"])
+            rec = event["rec"]
+            if isinstance(rec, dict) and rec.get("event") == "evaluated":
+                att.evaluated(rec, event["t"])
             self._emit_locked({"kind": "progress", **base, "seq": event["seq"], "t": event["t"],
                                "rec": event["rec"]})
         elif kind == "gap":
@@ -806,6 +911,7 @@ class LiveHub:
                                "missing_to": event["missing_to"]})
         elif kind == "end":
             att.end = event["end"]
+            att.count(att.finished_t)
             att.status, att.liveness, att.lost_reason = end_status(att.end), None, None
             att.superseded = False
             if isinstance(att.end.get("run_manifest"), dict):

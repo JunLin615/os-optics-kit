@@ -127,6 +127,15 @@
     '{n} node': '{n} 个节点', '{n} nodes': '{n} 个节点', 'run {state}': '运行{state}', 'Audit attempt {key} ({status})': '审核尝试 {key}（{status}）',
     // command verbs and short marks
     'run': '运行', 'edit': '编辑', 'result': '结果', 'fail': '失败', 'stop': '停止', 'sup': '取代', 'late': '延迟',
+    // an agent's commands and scripts (live.provider), the thinking pulse (D7) and the 04 history strip
+    'cmd': '命令', 'script': '脚本', 'assistant': '助手', 'thinking': '思考中', 'waiting': '等待中',
+    'thinking, {s} s': '思考中 {s} s', '{n} evaluation': '{n} 次评估', '{n} evaluations': '{n} 次评估',
+    'best {met}/{total}': '最佳 {met}/{total}', 'best merit {m}': '最佳评价值 {m}', 'targets not assessed': '目标未评估',
+    'Session history': '会话历史', '0 – {d}': '0 – {d}', 'Session history: {n} events over {d}': '会话历史：{d} 内 {n} 个事件',
+    '{met}/{total} targets met': '{met}/{total} 个目标达标', 'run {v}': '运行 {v}', 'node of {v}': '{v} 的节点',
+    'milestone': '里程碑', 'delivery': '交付', 'solution {s} started': '方案 {s} 开始', 'requirement chosen': '选定需求',
+    'best so far: {p}% of targets met': '目前最佳：{p}% 目标达标', 'waiting, {d}': '等待中，{d}', 'thinking, {d}': '思考中，{d}',
+    '{n} events': '{n} 个事件',
     'Switch to Chinese': '切换到中文', 'Switch to English': '切换到英文',
     'Appearance': '外观', 'System': '跟随系统', 'Light': '浅色', 'Dark': '深色',
     // the compact settings menu of a narrow window (live-settings.js)

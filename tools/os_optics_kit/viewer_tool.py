@@ -243,6 +243,12 @@ def main(argv: list[str] | None = None) -> int:
                     # created around the folder while it runs (the first `node commit`), so later runs still reach it.
                     with contextlib.suppress(OSError):
                         keep_folder_channel(live_channel, spec.project_path or spec.input_path)
+                # The channel exists from now on: the work of any agent here is fed to it (the Engine's monitor
+                # provider, live.provider), not only `live run`.
+                with contextlib.suppress(OSError):
+                    from .live.channel import make_channel
+
+                    make_channel(live_channel)
             tree_workspace = None
             if args.tree is not None:
                 if args.once:
