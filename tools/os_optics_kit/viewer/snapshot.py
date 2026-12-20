@@ -186,7 +186,7 @@ def _inspect_run_manifest(run_dir: Path) -> _RunManifestInfo:
             run_dir=run_dir.as_posix(),
         )
     try:
-        manifest = json.loads(raw.decode("utf-8"))
+        manifest = json.loads(raw)
     except (UnicodeDecodeError, ValueError) as exc:
         raise SnapshotTransientError(
             "RUN_UNREADABLE",
@@ -246,7 +246,7 @@ def _peek_project_declared_configurations(project_path: Path) -> list[str]:
     """Best-effort read of declared configuration IDs from ``project_path`` for fingerprinting."""
     try:
         raw = project_path.read_bytes()
-        doc = json.loads(raw.decode("utf-8"))
+        doc = json.loads(raw)
     except (OSError, UnicodeDecodeError, ValueError):
         return []
     if not isinstance(doc, dict):
@@ -318,7 +318,7 @@ def _read_project_json(path: Path) -> dict[str, Any]:
         raise SnapshotTransientError("PROJECT_EMPTY", f"project file is currently empty (write in progress?): {path.as_posix()}",
                                      path=path.as_posix())
     try:
-        document = json.loads(raw.decode("utf-8"))
+        document = json.loads(raw)
     except (UnicodeDecodeError, ValueError) as exc:
         raise SnapshotTransientError("PROJECT_JSON_INVALID", f"project file is not valid JSON (write in progress?): {exc}",
                                      path=path.as_posix()) from None
