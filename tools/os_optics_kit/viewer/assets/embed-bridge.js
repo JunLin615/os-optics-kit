@@ -32,21 +32,27 @@
  *
  * The Live page also announces "scope": os-optics.select may then name the focused conversation, `session` (a string of
  * at most 300 characters) with `lineage` (at most 8 such strings: the conversations it was rewound from). The page then
- * shows that conversation's design: its own cases (the runs that recorded one of those sessions, live.js "scope"),
+ * shows that conversation's work: its own cases (the runs that recorded one of those sessions, live.js "scope"),
  * a waiting card while it has none, and every other conversation's result labelled as a reference; a select without
  * `session` leaves the page as it is (an older host: every case of the workspace, as before). Its selection echoes the
  * state as `scope`: "off" (no conversation named), "waiting", "own" or "reference". A context-only select (branch,
  * working directory, session) does not end an example.
- * The Live page also announces "design-scope": os-optics.select may then also name the conversation's design, `design`
- * (a design id [a-z0-9][a-z0-9._-]{0,62}, or null: none), and the scope mode, `scope`: "design" (that design's results,
- * whatever conversation of it published them, and its own design tree), "conversation" (the conversation's own, as
- * above) or "workspace" (read-only browsing of every design's results and trees, plus the workspace's unscoped
- * history); default "design" when a design is named, else "conversation". Any change of session, design or scope
+ * The Live page also announces "design-scope": os-optics.select may then also name the conversation's requirement,
+ * `design` (a requirement id [a-z0-9][a-z0-9._-]{0,62}, or null: none), and the scope mode, `scope`: "design" (that
+ * requirement's results, whatever conversation of it published them, and its own design tree), "conversation" (the
+ * conversation's own, as above) or "workspace" (read-only browsing of every requirement's results and trees, plus the
+ * workspace's unscoped history); default "design" when a requirement is named, else "conversation". Any change of
+ * session, requirement (`design`) or scope
  * resets the page's scoped state (live.js scopeTo, live-tree.js scope); its selection echoes "workspace" as the state
  * of the workspace scope. A select naming none of `session`, `design` and `scope` leaves the scope as it is.
- * The viewer may choose another of the three scopes on the page itself (live.js chooseScope, the scope control): that
- * choice stays while the host's selects name the conversation, design and scope they named before, and ends when one
- * of them changes; the echoed `scope` state follows what the page shows ("workspace" for the workspace scope).
+ * The page shows the viewer two scopes, the current requirement (the protocol's `design`) and the whole workspace, and
+ * a filter "This conversation only": `scope: "conversation"` with a `design` named is that requirement's scope with the
+ * filter on; without one it is the conversation's own runs, as before. The workspace scope shows one card per
+ * requirement (a workspace without requirements: every case, as before).
+ * The viewer may choose the other scope, the filter and a requirement of the workspace's cards on the page itself
+ * (live.js chooseScope, setOnly, openRequirement): those choices stay while the host's selects name the conversation,
+ * design and scope they named before, and end when one of them changes; the echoed `scope` state follows what the page
+ * shows ("workspace" for the workspace scope and for a requirement opened from its cards).
  * The Live page's ready also names the example os-optics.example.show without a `case` opens:
  * `example: {name, title, title_zh}` (the Viewer's default of /api/examples; omitted when it has none), so the host can
  * describe the very example it offers.
@@ -283,6 +289,8 @@
       var sel = {page: 'live', auto: !!L.selector.auto, case: L.selector.featured || null,
                  attempt: L.show.attemptKey || null};
       if (typeof L.scope === 'function') sel.scope = L.scope().state;
+      // a requirement the viewer opened from the workspace's cards is still the workspace scope to the host
+      if (typeof L.listing === 'function' && L.listing().browsing) sel.scope = 'workspace';
       return sel;
     }
     var m = /[?&]stream=([^&]*)/.exec(location.search), n = /[?&]node=([^&]*)/.exec(location.search);

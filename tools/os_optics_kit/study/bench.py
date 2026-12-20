@@ -28,9 +28,9 @@ import shutil
 import statistics
 import subprocess
 import sys
-import tempfile
 import time
 
+from .. import _tempdir
 from .. import workflow_common as wc
 from .._version import __version__
 
@@ -189,7 +189,7 @@ def run_benchmark(out_dir=None, *, workers=None, samples=24, designs="both", rep
     if samples < 1 or repeat < 1:
         raise wc.WorkflowError("BAD_ARGUMENT", "samples and repeat must be positive")
     temporary = out_dir is None
-    out_dir = Path(tempfile.mkdtemp(prefix="os-optics-kit-bench-")) if temporary else Path(out_dir)
+    out_dir = Path(_tempdir.mkdtemp(prefix="os-optics-kit-bench-")) if temporary else Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "OPENSCI_CATALOG_CHECK_INTERVAL": "0"}
     runs = []

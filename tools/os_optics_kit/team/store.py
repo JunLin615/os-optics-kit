@@ -35,7 +35,7 @@ from typing import Iterator
 
 from .. import design_scope
 from .. import workflow_common as wc
-from .._filelock import sharing_retry, try_lock, unlock
+from .._filelock import WriteDenied, open_lock, try_lock, unlock
 
 STORE_DIR = ".os-optics"
 TEAM_DIR = "team"
@@ -72,8 +72,10 @@ def actor(environ=None) -> dict | None:
 
 def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
     """``workspace`` as given, else the nearest of the current directory and its ancestors holding ``.os-optics/team``
-    or a design tree (``.os-optics/VERSION``), else the current directory. A process bound to a design uses the
-    binding's workspace instead, never the ancestor walk (``design_scope.bound_workspace``)."""
+    or a workspace's records (``design_scope.is_workspace``: ``.os-optics/current.json``, the workspace-wide tree
+    ``.os-optics/VERSION`` or requirements ``.os-optics/designs/``; a workspace whose first commit started a
+    requirement has only those), else the current directory. A process bound to a requirement uses the binding's
+    workspace instead, never the ancestor walk (``design_scope.bound_workspace``)."""
     binding = design_scope.current()
     if binding is not None:
         return design_scope.bound_workspace(binding, workspace)
@@ -81,8 +83,7 @@ def find_workspace(workspace: str | os.PathLike | None = None) -> Path:
         return Path(workspace)
     here = Path.cwd()
     for folder in (here, *here.parents):
-        store = folder / STORE_DIR
-        if (store / TEAM_DIR).is_dir() or (store / "VERSION").is_file():
+        if (folder / STORE_DIR / TEAM_DIR).is_dir() or design_scope.is_workspace(folder):
             return folder
     return here
 
@@ -130,10 +131,17 @@ class TeamStore:
 
     @contextlib.contextmanager
     def locked(self, wait_s: float | None = None) -> Iterator[None]:
-        self.root.mkdir(parents=True, exist_ok=True)
         lock_file = self.rel(self.lock_path)
         try:
-            fd = sharing_retry(lambda: os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o644))
+            self.root.mkdir(parents=True, exist_ok=True)
+        except PermissionError as exc:  # a read-only sandbox or folder
+            raise wc.write_denied(exc.filename or self.root, exc) from None
+        try:
+            fd = open_lock(self.lock_path)
+        except WriteDenied as exc:  # a read-only sandbox or folder: refused at once
+            raise wc.write_denied(self.lock_path, exc) from None
+        except PermissionError as exc:  # a Windows sharing violation that outlasted its retries
+            raise wc.write_denied(self.lock_path, exc, sure=False) from None
         except OSError as exc:
             raise wc.WorkflowError("TEAM_LOCK_UNAVAILABLE", f"{lock_file} cannot be opened ({exc.strerror or exc})",
                                    path=lock_file) from None

@@ -560,7 +560,11 @@ def main(argv=None):
             raise wc.WorkflowError("SPEC_INVALID", "give base_project in the spec or --base")
         summary = run_sweep(spec, args.out, base=wc.read_json(base_path), base_path=base_path,
                             overwrite=args.overwrite, **opts.execution_arguments(args))
-        return summary if summary["status"] in opts.EXIT_CODES else compact(summary)
+        if summary["status"] in opts.EXIT_CODES:
+            return summary
+        from .study import node as study_node
+
+        return study_node.record_planned(args.out, compact(summary))  # a finished study is one design-tree node
 
     return wc.emit(workflow, EXIT_CODES)
 

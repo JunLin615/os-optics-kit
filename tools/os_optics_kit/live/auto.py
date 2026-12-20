@@ -11,6 +11,11 @@ its end record names the run it wrote. What the caller reads is what ``os-optics
 stdout, the Engine's stderr without its progress records, the Engine's exit code. The wrapper's own lines (the
 ``{"live": ...}`` identity, the ``{"warning": ...}`` records) are not printed.
 
+One line is added, on stderr, and only for a run that belongs to a requirement (``record.resolve_scope``): when the
+finished run became a node of its solution (``capture.run_stream``), ``{"node": {"node_id", "label", "solution",
+"requirement", "created"}}`` names that node after the Engine's own stderr, so the caller can cite it without a
+second command. Stdout is never touched: it is the Engine's, byte for byte.
+
 A host that publishes finished runs afterwards (``live.adopt``) finds such a run already published (ALREADY).
 
 The Kit's own ordinary runs take the same feed under the same request: ``edit --run`` (``fed_run``) and the runs its
@@ -119,7 +124,8 @@ def _live(project: str, out_dir: str, engine_args: list[str], *, quiet: bool = F
     silent = cast("IO[str]", _Discard())
     printed = silent if quiet else None  # None: this process's own streams
     try:
-        return run_stream(project, out_dir, engine_args=engine_args, notices=silent, stdout=printed, stderr=printed)
+        return run_stream(project, out_dir, engine_args=engine_args, notices=silent, stdout=printed, stderr=printed,
+                          node_out=silent if quiet else sys.stderr)
     except (LiveRunError, DependencyError, WorkflowError):
         return None
 

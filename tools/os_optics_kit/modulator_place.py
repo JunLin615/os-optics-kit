@@ -40,9 +40,9 @@ import json
 import math
 from pathlib import Path
 import shutil
-import tempfile
 from typing import Any
 
+from . import _tempdir
 from . import modulator as mod
 from . import workflow_common as wc
 
@@ -355,7 +355,7 @@ def stage_pattern(recipe: dict, model: dict, directory, *, default_name: str = "
     name = recipe.get("file_name") or default_name
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=".pattern-", dir=directory))
+    staging = Path(_tempdir.mkdtemp(prefix=".pattern-", dir=directory))
     try:
         document = mod.pattern(recipe["kind"], staging / name, model=model, params=dict(recipe.get("params") or {}),
                                levels=recipe.get("levels"), response=recipe.get("response"), wrap=recipe.get("wrap"),

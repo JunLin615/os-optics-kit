@@ -177,11 +177,15 @@ def _write(update) -> Path:
 
 
 def save(mode: str) -> dict:
-    """Save ``mode`` (any spelling ``normalize`` accepts) as the user's setting; the report afterwards."""
+    """Save ``mode`` (any spelling ``normalize`` accepts) as the user's setting; the report afterwards. Nothing is
+    written when the file already holds that mode."""
     chosen = normalize(mode)
     if chosen is None:
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"design mode {mode!r}: one of {', '.join(MODES)} "
                                "(or 自主设计, 用户主导)", modes=list(MODES))
+    document, warning = _read(settings_path())
+    if warning is None and document is not None and normalize(document.get(KEY)) == chosen:
+        return dict(describe(), saved=chosen)
     _write(lambda document: document.__setitem__(KEY, chosen))
     return dict(describe(), saved=chosen)
 

@@ -76,6 +76,7 @@ ALLOWED = {
     "contrib/contrib-tool.md": ["publishes under the user's GitHub account: confirm with the user first"],
     "workflows/mission-review.md": ["in `user-directed`, ask the user."],
     "tools/mode.md": ["In `user-directed`, ask the user when a choice is theirs."],
+    "workflows/design-tree/parallel.md": ["in `user-directed` mode ask the user and end the turn"],
 }
 
 

@@ -21,10 +21,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 import shutil
-import tempfile
 import threading
 from typing import Any
 
+from .. import _tempdir
 from .snapshot import SnapshotError, build_snapshot, resolve_target, run_explicit_local_evaluation
 
 EXAMPLES_ROUTE = "/api/examples"
@@ -136,7 +136,7 @@ class ExampleLibrary:
 
     @staticmethod
     def _compute(info: ExampleInfo) -> BuiltExample:
-        temp = Path(tempfile.mkdtemp(prefix="os-optics-kit-example-")).resolve()
+        temp = Path(_tempdir.mkdtemp(prefix="os-optics-kit-example-")).resolve()
         try:
             run_dir, project_hash = run_explicit_local_evaluation(info.project, temp)
             spec = replace(resolve_target(info.project), run_dir=run_dir, evaluation_mode="explicit_local_temp",

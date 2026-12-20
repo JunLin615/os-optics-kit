@@ -145,7 +145,7 @@ class CommitTests(ProvenanceCase):
         self.assertIsNone(made["linked_attempt"])
         [record] = self.records(A)
         self.assertEqual(record["node"], made["node_id"])
-        self.assertEqual((record["v"], record["branch"], record["run"]), (1, "main", None))
+        self.assertEqual((record["v"], record["branch"], record["run"]), (1, "s1", None))
         self.assertEqual(record["actor"], {"session": "helper-1", "root": "conv-a", "preset": "staff",
                                            "name": "lens-staff", "design": A})
         self.assertFalse((self.ws / st.STORE_DIR / st.PROVENANCE_FILE).exists())  # not the workspace-wide tree
@@ -204,7 +204,7 @@ class CommitTests(ProvenanceCase):
         project = self.project("beta")
         tf.run_project(project, self.ws / "beta" / "output")
         code, out, err = tf.run_node("commit", "beta/project.json", "--run", "beta/output", "-m", "B", cwd=self.ws,
-                                     env=self.env(B, session="conv-b", root="conv-b"))
+                                     env=self.env(B, session="conv-b", root="conv-b"), requirement=None)
         self.assertEqual(code, 0, err)
         st.open_store(self.ws, create=True, design=None)
         _base, scoped = self.trees()
@@ -214,7 +214,7 @@ class CommitTests(ProvenanceCase):
 
     def test_an_unbound_commit_records_in_the_workspace_tree_and_an_unattested_one_is_unowned(self):
         self.as_(None, session="conv-u", root="conv-u")
-        first = tree.commit(str(self.project("plain")), workspace=self.ws, message="unbound")
+        first = tree.commit(str(self.project("plain")), workspace=self.ws, requirement=None, message="unbound")
         self.as_(None)
         second = tree.commit(str(self.project("plain", 13.0)), workspace=self.ws, message="unattested")
         records = self.records(None)
@@ -369,7 +369,8 @@ def test_inspect_shows_the_recorded_conversation_over_http_and_in_the_browser(tm
     owned = tree.commit(str(case.project("alpha")), message="A base")["node_id"]
     for key in (*ds.BINDING_ENVS, *ACTOR_VARS):
         monkeypatch.delenv(key, raising=False)
-    unowned = tree.commit(str(case.project("plain", 13.0)), workspace=ws, message="unattested")["node_id"]
+    unowned = tree.commit(str(case.project("plain", 13.0)), workspace=ws, requirement=None,
+                          message="unattested")["node_id"]
     with vb._live_server(ws / ".os-optics" / "live", tree=ws, port=_port()) as server:
         def get(path: str) -> tuple[int, dict]:
             try:

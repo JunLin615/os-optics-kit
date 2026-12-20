@@ -773,7 +773,11 @@ def main(argv=None):
                                 zero_tolerance=args.zero_tolerance, draw_only=args.draw_only,
                                 plots=not args.no_plots, report=not args.no_report,
                                 compensation=not args.no_compensation, **opts.execution_arguments(args))
-        return summary if summary["status"] in ("DRAWN", *opts.EXIT_CODES) else compact(summary)
+        if summary["status"] in ("DRAWN", *opts.EXIT_CODES):
+            return summary
+        from .study import node as study_node
+
+        return study_node.record_planned(args.out, compact(summary))  # a finished study is one design-tree node
 
     return wc.emit(workflow, EXIT_CODES)
 

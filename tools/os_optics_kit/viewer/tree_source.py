@@ -44,6 +44,28 @@ grouped and read-only. A node's summary names the conversations that committed i
 document and Inspect envelope carry its recorded commits (``provenance``: ``{"conversations", "records"}``; no
 conversation: "no recorded conversation"). A node of a design's tree is named
 ``<node_id>@<design>`` where one parameter carries it (``/audit?node=``, ``/api/snapshot?node=``).
+
+Requirements and solutions (``tree.solutions``, read-only): a node's summary carries ``solution``, ``ordinal``,
+``label`` (the solution, a middle dot, the ordinal), ``milestone``, ``marks`` and ``auto``; the tree's state and every group of a
+scope document carry ``requirement`` (``{"id", "name", "statement"}``; None: the workspace-wide tree), ``solutions``
+(the ``node status`` overview's list: name, title, status, reason, from, head, nodes, milestone_count, milestones,
+last, metrics, conversations, each with ``running``: the live attempts in progress that name this requirement and that
+solution), ``chosen``, ``unassigned``, ``counts`` and ``running`` (attempts in progress of the requirement that no
+solution takes). These are read once for every state of the tree (``TreeSource.tree_view``: the journal seq, refs,
+HEAD, and the provenance, marks and solution-record files), lock-free, and never raise for a damaged file: a tree whose
+records cannot be read lists its nodes without labels. A tree without solution records or marks (every tree of an
+earlier kit) has derived solutions (``tree.solutions`` module docstring).
+
+A big tree (its journal names more than ``LAZY_NODES`` nodes; every finished run is a node) is opened without reading
+every node file first: which nodes its refs reach is read from the commit events (each names its node's parents), and
+a background reader then reads and checks every reachable node file, newest first. Until a node's file was read, its
+summary comes from its commit event (the message's first line, the time, the Project hash; no metrics, no artifact
+roles) and says ``"pending": true``; the node itself (``node/<id>``, its views, its artifacts) is always read and
+checked when asked for. When the reader is done the tree's state says ``"pending_nodes": 0``, a node file found
+missing or damaged is reported in ``problems`` and left out as in a small tree, the scope documents' fingerprint moves
+and the stream sends ``{"kind": "resync", "reason": "checked"}``, so a page reads the complete summaries once. A small
+tree is read whole when it is opened, as before. Nothing here replaces ``node verify``, which checks every Project and
+artifact against its hash.
 """
 
 from __future__ import annotations
@@ -57,15 +79,16 @@ import queue
 import re
 import shutil
 import stat
-import tempfile
 import threading
 import time
 from typing import Any, Callable
 import zlib
 
+from .. import _tempdir
 from .. import design_scope
 from .. import workflow_common as wc
 from ..interop import json_safe
+from ..tree import solutions as sol
 from ..tree import store as st
 from .snapshot import BuiltSnapshot, SnapshotError, TargetSpec
 from .watcher import ViewerSession, ViewerState
@@ -92,6 +115,28 @@ CHECK_S = 1.0
 _CHUNK = 1024 * 1024
 #: Provenance records of a node a document carries (the newest).
 PROVENANCE_RECORDS = 20
+#: Attempts in progress listed on one solution (``running``), and solutions added for attempts that name one the tree
+#: does not hold yet (a run of a solution before its first node).
+MAX_RUNNING = 50
+MAX_PROVISIONAL = 20
+#: The longest requirement name a document carries (a registration's own limit is shorter; a title of an earlier
+#: registration may not be).
+REQUIREMENT_NAME_MAX = 300
+#: The attempts in progress are read from the live hub at most this often.
+RUNNING_TTL_S = 1.0
+#: A tree whose journal names more nodes than this is opened from its commit events; its node files are read in the
+#: background (module docstring). Up to this many, every reachable node file is read when the tree is opened.
+LAZY_NODES = 400
+#: Nodes a commit adds to such a tree that are read at once (more than this arriving together: the background reader).
+LAZY_EAGER = 64
+#: What the first overview of such a tree may read for its solutions' newest metrics before the background reader is
+#: done: each solution's newest node and this many before it, and no more than this many nodes in all.
+LAZY_TIP_DEPTH = 3
+LAZY_TIP_NODES = 96
+#: What a node reads as when the tree's records give it no label (a node nothing names is a milestone). ``note``: what
+#: was said when the node was marked (``mark_notes``).
+NO_LABEL: dict[str, Any] = {"solution": None, "ordinal": None, "label": None, "milestone": True,
+                            "marks": ["milestone"], "auto": False, "note": None}
 #: An artifact's stored extension (the #137 store's rule).
 _EXT = re.compile(r"[a-z0-9]{1,16}")
 #: One archived decode at a time (each may hold up to MAX_DECODED_BYTES).
@@ -309,6 +354,104 @@ def conversations_of(records: list[dict]) -> list[str]:
     return list(out)
 
 
+def _names(folder: Path) -> list[str]:
+    """The sorted entry names of a folder ([] when it cannot be listed)."""
+    try:
+        return sorted(os.listdir(folder))
+    except OSError:
+        return []
+
+
+def _text(document: dict, key: str) -> str | None:
+    value = document.get(key)
+    return value if isinstance(value, str) and value else None
+
+
+def in_progress(attempts: Any) -> list[dict]:
+    """The attempts that are started and not finished, of attempt documents as the live hub gives them (``status``
+    "running", no ``end`` record, not replaced by a retry), each as ``{"attempt_key", "design", "solution", "variant",
+    "session", "label", "started_at", "activity", "liveness"}``. ``solution`` is the record's ``solution``, else its
+    ``variant`` (an attempt of an earlier kit names neither: None)."""
+    out = []
+    for attempt in attempts if isinstance(attempts, (list, tuple)) else ():
+        if not isinstance(attempt, dict) or attempt.get("end") is not None or attempt.get("status") != "running":
+            continue
+        if attempt.get("superseded") is True:
+            continue
+        out.append({"solution": _text(attempt, "solution") or _text(attempt, "variant"),
+                    **{key: _text(attempt, key) for key in ("attempt_key", "design", "variant", "session", "label",
+                                                            "started_at", "activity", "liveness")}})
+    return out
+
+
+def solutions_document(overview: dict | None, running: list[dict], *, head_branch: str | None = None,
+                       default: bool = False) -> dict:
+    """What a tree's state and a scope group say of its solutions: ``{"solutions", "chosen", "unassigned", "counts",
+    "solutions_truncated", "running"}`` from the ``tree.solutions.overview`` document (None: no tree yet, or one that
+    cannot be read) and the attempts in progress of its requirement (``in_progress`` entries).
+
+    Every solution gets ``running``: the attempts that name it. ``default``: an attempt that names no solution is its
+    requirement's default one's (the branch HEAD names, else the tree's only solution: where its commit would go). An
+    attempt naming a solution the tree does not hold yet adds that solution (``provisional``: no node, no record
+    read), so a first run shows before its first node. ``running`` (top level): the attempts no solution takes."""
+    read: dict = overview if isinstance(overview, dict) else {}
+    entries = [dict(entry) for entry in read.get("solutions") or [] if isinstance(entry, dict)]
+    by_name = {entry.get("name"): entry for entry in entries}
+    for entry in entries:
+        entry["running"] = []
+    fallback = None
+    if default:
+        fallback = head_branch if head_branch in by_name else next(iter(by_name)) if len(by_name) == 1 else None
+    unplaced = 0
+    provisional = 0
+    for attempt in running:
+        name = attempt.get("solution") or fallback
+        target: dict | None = by_name.get(name) if name is not None else None
+        if target is None and attempt.get("solution") and st.branch_problem(name) is None \
+                and provisional < MAX_PROVISIONAL:
+            provisional += 1
+            target = {"name": name, "title": None, "status": "active", "reason": None, "from": None, "head": None,
+                      "nodes": 0, "registered": False, "milestone_count": 0, "milestones": [], "last": None,
+                      "metrics": None, "conversations": [], "running": [], "provisional": True}
+            entries.append(target)
+            by_name[name] = target
+        if target is None:
+            unplaced += 1
+        elif len(target["running"]) < MAX_RUNNING:
+            target["running"].append({key: attempt.get(key) for key in
+                                      ("attempt_key", "label", "session", "started_at", "activity", "liveness")})
+    counts: dict = read["counts"] if isinstance(read.get("counts"), dict) else {}
+    return {"solutions": entries, "chosen": read.get("chosen"),
+            "unassigned": read.get("unassigned") or {"nodes": 0},
+            "counts": {"nodes": counts.get("nodes", 0), "solutions": len(entries),
+                       "milestones": counts.get("milestones", 0)},
+            "solutions_truncated": bool(read.get("truncated")), "running": unplaced}
+
+
+def requirement_summary(record: Any, design: str | None) -> dict | None:
+    """``{"id", "name", "statement"}`` of a requirement's registration (``design_scope.requirement_view``; a name or a
+    statement it does not give is None), None for the workspace-wide tree. A registration holding more than a
+    requirement may (``design_scope.STATEMENT_MAX``) is cut there: a document stays bounded whatever a file holds."""
+    if design is None:
+        return None
+    view = design_scope.requirement_view(record) if isinstance(record, dict) else {}
+    name, statement = view.get("name"), view.get("statement")
+    return {"id": design, "name": name[:REQUIREMENT_NAME_MAX] if isinstance(name, str) and name else None,
+            "statement": statement[:design_scope.STATEMENT_MAX] if isinstance(statement, str) and statement else None}
+
+
+def mark_notes(marks: sol.Marks) -> dict[str, str]:
+    """``{node_id: text}``: what was said when a node got a mark it carries now (the newest such mark's ``message``).
+    A run's node that a commit made a milestone keeps the run's message (often none) and this commit's message on its
+    mark; ``node status`` lists that milestone by the mark's text, and so does the tree panel."""
+    out: dict[str, str] = {}
+    for node_id in marks.marked_nodes():
+        note = marks.note(node_id)
+        if note is not None:
+            out[node_id] = note
+    return out
+
+
 def metrics_summary(identity: dict) -> dict | None:
     metrics = identity.get("metrics")
     if not isinstance(metrics, dict):
@@ -409,6 +552,66 @@ def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike) -> st.T
     return store
 
 
+def workspace_tree(workspace: str | os.PathLike) -> tuple[Path | None, str | None]:
+    """The tree a viewer of ``workspace`` opens first (``view --tree``; its unscoped panel): ``(store_root, design)``
+    for ``TreeSource``, ``(None, None)`` for the workspace-wide tree. Read-only, as ``tree.store.open_tree`` chooses for
+    a read outside a host, but never refused while the workspace holds any tree:
+
+    1. the current requirement's tree (``current.json``), when it has one;
+    2. else the workspace-wide tree ``.os-optics/`` when it exists (earlier kits, and a host that made it);
+    3. else the newest registered requirement that has a tree.
+
+    ``TREE_NOT_FOUND`` when the workspace holds no tree at all, naming what makes the first node."""
+    folder = Path(workspace)
+    current = design_scope.read_current(folder)
+    trees = [doc["id"] for doc in design_scope.list_designs(folder)
+             if (design_scope.design_dir(folder, doc["id"]) / "VERSION").is_file()]
+    if current is not None and current["requirement"] in trees:
+        design = current["requirement"]
+        return design_scope.design_dir(folder, design), design
+    if (folder / st.STORE_DIR / "VERSION").is_file():
+        return None, None
+    if trees:
+        return design_scope.design_dir(folder, trees[-1]), trees[-1]
+    where = folder.as_posix()
+    if current is not None:
+        raise wc.WorkflowError(
+            "TREE_NOT_FOUND", f"requirement {current['requirement']} of {where} has no node yet: run its Project "
+            "('os-optics-kit live run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), "
+            "then start the viewer again", workspace=where, requirement=current["requirement"])
+    raise wc.WorkflowError(
+        "TREE_NOT_FOUND", f"no design tree in {where} yet: run a Project there ('os-optics-kit live run "
+        "<project.json>') or commit one ('os-optics-kit node commit <project.json>'), then start the viewer again",
+        workspace=where)
+
+
+def open_workspace_tree(workspace: str | os.PathLike, **options: Any) -> "TreeSource":
+    """The ``TreeSource`` of the tree ``workspace_tree`` chooses (``options``: ``TreeSource``'s)."""
+    root, design = workspace_tree(workspace)
+    return TreeSource(workspace, store_root=root, design=design, **options)
+
+
+class _ReadSoFar(st.TreeStore):
+    """A store as ``tree.solutions`` reads it while a big tree's node files are still being read in the background:
+    ``read_node`` answers for the nodes read before (the store's own cache, shared with the store it was made from) and
+    for ``allowed`` ones, and says ``TREE_OBJECT_MISSING`` for any other, which those readers take as "no metrics
+    here". So the first overview of a big tree reads a few nodes a solution, not hundreds."""
+
+    allowed: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, store: st.TreeStore, allowed: Any) -> "_ReadSoFar":
+        view = cls.__new__(cls)
+        view.__dict__.update(vars(store))  # the same folders and the same node cache
+        view.allowed = frozenset(allowed)
+        return view
+
+    def read_node(self, node_id: str) -> dict:
+        if node_id in self._node_cache or node_id in self.allowed:
+            return super().read_node(node_id)
+        raise st.missing("node", self.rel(self.node_path(node_id)))
+
+
 class TreeSource:
     """One workspace's design tree, read-only, for the viewer's ``/api/tree/*`` routes and SSE stream.
 
@@ -442,13 +645,30 @@ class TreeSource:
         self._problems: list[str] = []
         self._artifacts: dict[str, dict] = {}
         self._artifact_nodes: frozenset[str] | None = None  # the node ids the artifact index was built from
-        self._temp_root = Path(tempfile.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
+        self._temp_root = Path(_tempdir.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._checked = 0.0
         self._closed = False
         self._provenance: dict[str, list[dict]] = {}
         self._provenance_stat: tuple[int, int] | None = None
+        #: the attempts in progress of this tree's requirement (``in_progress`` entries), or None
+        self.running: Callable[[], list[dict]] | None = None
+        self._view_lock = threading.Lock()
+        self._tree_view: tuple[str, dict] | None = None
+        # a big tree (module docstring): what each node's first commit event says of it, the node files this source
+        # read and found valid, the ones it found missing or damaged, and the background reader of the rest
+        self._journal: dict[str, dict] = {}
+        self._read: set[str] = set()
+        self._bad: dict[str, str] = {}
+        self._lazy = False
+        self._pending = 0
+        self._check_gen = 0
+        self._rewalk = False
+        self._reload_lock = threading.RLock()
+        self._check_wake = threading.Event()
+        self._check_thread: threading.Thread | None = None
+        self._settled = threading.Event()
         self._reload()
 
     # -- lifecycle ------------------------------------------------------------------------------------------------
@@ -475,8 +695,12 @@ class TreeSource:
             subscribers = list(self._subscribers)
             self._subscribers.clear()
         self._stop.set()
+        self._check_wake.set()
+        self._settled.set()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
+        if self._check_thread is not None and self._check_thread.is_alive():
+            self._check_thread.join(timeout=2.0)
         for view in views:
             view.close()
         for sub in subscribers:
@@ -512,12 +736,44 @@ class TreeSource:
         ``TREE_OBJECT_MISSING`` / ``TREE_OBJECT_CORRUPT`` (``WorkflowError``)."""
         if not valid_node_id(node_id):
             raise wc.WorkflowError("TREE_OBJECT_CORRUPT", f"not a node id: {str(node_id)[:80]!r}")
-        node = self.store.read_node(node_id)
-        problem = node_shape_problem(node)
-        if problem is not None:
-            raise wc.WorkflowError("TREE_OBJECT_CORRUPT", f"node {node_id} has an invalid {problem}", kind="node",
-                                   node_id=node_id, field=problem)
+        try:
+            node = self.store.read_node(node_id)
+            problem = node_shape_problem(node)
+            if problem is not None:
+                raise wc.WorkflowError("TREE_OBJECT_CORRUPT", f"node {node_id} has an invalid {problem}", kind="node",
+                                       node_id=node_id, field=problem)
+        except wc.WorkflowError as exc:
+            self._note_read(node_id, f"{exc.code}: {node_id}")
+            raise
+        self._note_read(node_id, None)
         return node
+
+    def _note_read(self, node_id: str, problem: str | None) -> None:
+        """What reading a node file gave: valid (``problem`` None) or not. A node of a big tree that the commit
+        events said is there and whose file turns out missing or damaged is left out at the next walk, which the
+        background reader makes."""
+        with self._lock:
+            if problem is None:
+                self._read.add(node_id)
+                self._bad.pop(node_id, None)
+                return
+            news = self._bad.get(node_id) != problem
+            self._bad[node_id] = problem
+            again = news and self._lazy and node_id in self._reachable
+            if again:
+                self._rewalk = True
+        if again:
+            self._kick_reader()
+
+    def _parents(self, node_id: str, lazy: bool) -> list[str]:
+        """A node's parents: its file's (read and checked now when it was not before); in a big tree (``lazy``) its
+        commit event's while its file was not read yet. ``WorkflowError`` for a node that cannot be read."""
+        if lazy:
+            with self._lock:
+                known = None if node_id in self._read or node_id in self._bad else self._journal.get(node_id)
+            if known is not None:
+                return list(known["parents"])
+        return list(self._node(node_id)["identity"].get("parents") or ())
 
     def _artifact_file(self, sha256: Any, ext: Any) -> Path:
         """The store path of an artifact, built only from a 64-hex sha256 and a valid extension."""
@@ -530,8 +786,9 @@ class TreeSource:
             raise TreeSourceError("TREE_OBJECT_CORRUPT", "a Project reference with an invalid hash", 422)
         return self.store.object_path(project_hash)
 
-    def _walk(self, starts: list[str]) -> tuple[list[str], list[str]]:
-        """Nodes reachable from ``starts`` (tolerant: a missing or corrupt node is reported, not raised)."""
+    def _walk(self, starts: list[str], lazy: bool = False) -> tuple[list[str], list[str]]:
+        """Nodes reachable from ``starts`` (tolerant: a missing or corrupt node is reported, not raised). ``lazy``:
+        a node whose file was not read yet is followed by its commit event's parents (``_parents``)."""
         seen: dict[str, None] = {}
         problems = []
         stack = list(reversed(starts))
@@ -540,12 +797,12 @@ class TreeSource:
             if node_id in seen:
                 continue
             try:
-                node = self._node(node_id)
+                parents = self._parents(node_id, lazy)
             except wc.WorkflowError as exc:
                 problems.append(f"{exc.code}: {node_id}")
                 continue
             seen[node_id] = None
-            stack.extend(reversed([p for p in node["identity"].get("parents") or () if p not in seen]))
+            stack.extend(reversed([p for p in parents if p not in seen]))
         return list(seen), problems
 
     def _reload(self, events: list[dict] | None = None, last: int | None = None) -> None:
@@ -555,21 +812,40 @@ class TreeSource:
         The events are read first and the seq is the highest one actually read, so a commit that lands during the
         reload is either in both (events and refs) or only in the refs, never counted in the seq without its event:
         the next poll then reads that event and records the node's seq."""
+        with self._reload_lock:  # one reload at a time (the poller, a request's own poll, the background reader)
+            self._reload_locked(events, last)
+
+    def _reload_locked(self, events: list[dict] | None, last: int | None) -> None:
         problems: list[str] = []
         if events is not None and last is not None:
             with self._lock:
                 first = dict(self._first)
-            seq = last
+                journal = dict(self._journal)
+                seq = max(last, self._seq)
+            fresh = True
         else:
-            first = {}
+            first, journal, fresh = {}, {}, False
             try:
                 events, seqs = self.read_journal(0)
                 seq = seqs[-1] if seqs else 0
             except wc.WorkflowError as exc:
                 events, seq = [], 0
                 problems.append(f"{exc.code}: events")
+        added = []
         for event in events:
-            self._note_event(first, event)
+            if self._note_event(first, event, journal):
+                added.append(event["node_id"])
+        # a big tree: its nodes are followed by their commit events, their files read in the background; the few a
+        # commit just added are read at once, so they never show half-read
+        lazy = len(journal) > LAZY_NODES
+        with self._lock:
+            self._journal = journal
+        if lazy and fresh and len(added) <= LAZY_EAGER:
+            for node_id in added:
+                try:
+                    self._node(node_id)
+                except wc.WorkflowError:
+                    continue  # reported by the walk below
         try:
             refs = self.store.branches()
         except wc.WorkflowError as exc:
@@ -582,7 +858,7 @@ class TreeSource:
             problems.append(f"{exc.code}: HEAD")
         reachable: dict[str, list[str]] = {}
         for name, tip in [*sorted(refs.items()), *([("HEAD", head_node)] if head_node else [])]:
-            members, found = self._walk([tip])
+            members, found = self._walk([tip], lazy)
             problems += found
             for member in members:
                 reachable.setdefault(member, []).append(name)
@@ -595,11 +871,115 @@ class TreeSource:
             self._seq = seq
             self._segments = self._segment_count()
             self._problems = sorted(set(problems))
+            self._lazy = lazy
+            # a node found damaged while this walk ran (a request read it) is still in it: walk again
+            self._rewalk = lazy and any(node_id in self._bad for node_id in reachable)
+            self._pending = sum(1 for node_id in reachable if node_id not in self._read) if lazy else 0
+            pending = self._pending
+            if pending:
+                self._settled.clear()
+            else:
+                self._settled.set()
+        if pending:
+            self._kick_reader()
+
+    # -- a big tree's background reader ---------------------------------------------------------------------------
+
+    def _kick_reader(self) -> None:
+        """Wake the background reader of a big tree's node files (started on its first use)."""
+        with self._lock:
+            if self._closed:
+                return
+            if self._check_thread is None:
+                self._check_thread = threading.Thread(target=self._read_loop, name="os-optics-kit-view-tree-read",
+                                                      daemon=True)
+                self._check_thread.start()
+        self._check_wake.set()
+
+    def _read_loop(self) -> None:
+        while True:
+            self._check_wake.wait()
+            self._check_wake.clear()
+            if self._stop.is_set():
+                return
+            try:
+                self._read_pending()
+            except Exception:  # noqa: BLE001 - a bad read must not end the reader; the next wake retries
+                continue
+
+    def _read_pending(self) -> None:
+        """Read and check every reachable node file not read yet, newest first; then walk again when a file was
+        missing, damaged or named other parents than its commit event, and tell the readers (module docstring).
+        What is left to read and the end are decided under one hold of the lock, so a reload that made more nodes
+        reachable meanwhile is either read here or wakes the reader again; it never reads as done. A wake that finds
+        nothing to read tells nobody."""
+        did = False
+        while not self._stop.is_set():
+            with self._lock:
+                if self._closed:
+                    return
+                todo = sorted((node_id for node_id in self._reachable if node_id not in self._read
+                               and node_id not in self._bad),
+                              key=lambda node_id: self._first.get(node_id, (0, None))[0], reverse=True)
+                rewalk = self._rewalk
+                journal = self._journal
+                if not todo and not rewalk:
+                    self._pending = 0
+                    if did or not self._settled.is_set():
+                        self._check_gen += 1
+                        self._emit_locked({"kind": "resync", "reason": "checked", "tree_seq": self._seq})
+                    self._settled.set()
+                    return
+            did = True
+            for node_id in todo:
+                if self._stop.is_set():
+                    return
+                try:
+                    node = self._node(node_id)
+                except wc.WorkflowError:
+                    rewalk = True  # noted by ``_node``: left out by the walk below
+                    continue
+                known = journal.get(node_id)
+                if known is not None and list(node["identity"].get("parents") or ()) != known["parents"]:
+                    rewalk = True  # the file is the node: its parents, not the event's
+            if rewalk:
+                with self._lock:
+                    seq = self._seq
+                self._reload([], seq)  # refs, HEAD and reachability again, with what the files said
+
+    def wait_read(self, timeout: float | None = None) -> bool:
+        """Wait until no reachable node of a big tree waits to be read (at once for a small tree); False on a
+        timeout."""
+        return self._settled.wait(timeout)
+
+    def pending_nodes(self) -> int:
+        """Reachable nodes of a big tree whose file was not read yet (0 for a small tree, and once the reader is
+        done)."""
+        with self._lock:
+            return sum(1 for node_id in self._reachable if node_id not in self._read) if self._lazy else 0
 
     @staticmethod
-    def _note_event(first: dict[str, tuple[int, str | None]], event: dict) -> None:
-        if event.get("type") == "commit" and valid_node_id(event.get("node_id")):
-            first.setdefault(event["node_id"], (int(event["seq"]), event.get("branch")))
+    def _note_event(first: dict[str, tuple[int, str | None]], event: dict, journal: dict[str, dict] | None = None
+                    ) -> bool:
+        """Record a commit event: the seq and branch of its node's first commit (``first``) and, for a big tree, what
+        the event says of the node (``journal``: parents, the message's first line, the time, the Project hash, the
+        number of changes), when its parents are node ids. True for a node first seen here."""
+        if event.get("type") != "commit" or not valid_node_id(event.get("node_id")):
+            return False
+        node_id = event["node_id"]
+        new = node_id not in first
+        first.setdefault(node_id, (int(event["seq"]), event.get("branch")))
+        parents = event.get("parents")
+        if journal is not None and node_id not in journal and isinstance(parents, list) \
+                and all(valid_node_id(parent) for parent in parents):
+            changes = event.get("changes")
+            journal[node_id] = {
+                "parents": list(parents),
+                "message": event.get("summary") if isinstance(event.get("summary"), str) else None,
+                "t": event.get("t") if isinstance(event.get("t"), str) else None,
+                "project_hash": event.get("project_hash") if valid_node_id(event.get("project_hash")) else None,
+                "changes": changes if isinstance(changes, int) and not isinstance(changes, bool) else 0}
+        return new
 
     def read_journal(self, after_seq: int) -> tuple[list[dict], list[int]]:
         """``(events, seqs)`` after ``after_seq``: the events of the known types, as ``TreeStore.read_events`` gives
@@ -691,6 +1071,7 @@ class TreeSource:
         return out
 
     def state(self) -> dict:
+        solutions = self.solutions()  # read outside the lock (files)
         with self._lock:
             counts = {name: 0 for name in self._refs}
             for branches in self._reachable.values():
@@ -704,7 +1085,96 @@ class TreeSource:
                 "branches": [{"name": name, "node_id": node_id, "nodes": counts[name]}
                              for name, node_id in sorted(self._refs.items())],
                 "node_count": len(self._reachable), "rotated_segments": self._segments,
-                "problems": list(self._problems)})
+                "problems": list(self._problems), "pending_nodes": self.pending_nodes(),
+                "requirement": self.requirement(), **solutions})
+
+    # -- requirement, solutions and labels --------------------------------------------------------------------------
+
+    def view_basis(self) -> list:
+        """Cheap values that change whenever the tree's solutions, marks or node labels may have: the journal seq, the
+        refs and HEAD, and the provenance, marks and solution-record files as they stand."""
+        with self._lock:
+            seq, refs, head = self._seq, sorted(self._refs.items()), dict(self._head)
+            read = [self._check_gen, self._pending == 0]  # a big tree: its node files read by now, or not yet
+        return [seq, refs, head.get("branch"), head.get("node_id"), _stat(self.store.provenance_path),
+                _stat(self.store.marks_path), _names(self.store.solutions_dir), read]
+
+    def _overview_store(self) -> st.TreeStore:
+        """The store the solutions' overview reads: the tree's own; while a big tree's node files are still being
+        read, one that reads only each solution's newest nodes (``_ReadSoFar``), so the overview comes at once (its
+        metrics complete when the reader is done: ``view_basis`` moves then)."""
+        with self._lock:
+            if not self._pending:
+                return self.store
+            first, journal = self._first, self._journal
+            tips = sorted(set(self._refs.values()), key=lambda node_id: first.get(node_id, (0, None))[0], reverse=True)
+        allowed: dict[str, None] = {}
+        for tip in tips:
+            node_id: str | None = tip
+            for _step in range(LAZY_TIP_DEPTH + 1):
+                if node_id is None or len(allowed) >= LAZY_TIP_NODES:
+                    break
+                allowed[node_id] = None
+                parents = (journal.get(node_id) or {}).get("parents") or []
+                node_id = parents[0] if parents else None
+        return _ReadSoFar.of(self.store, allowed)
+
+    def tree_view(self) -> dict:
+        """``{"labels": {node_id: {"solution", "ordinal", "label", "milestone", "marks", "auto", "note"}}, "overview":
+        tree.solutions.overview | None}``: read once for a state of the tree (``view_basis``), lock-free (the store's
+        files only, never its lock), and never raising: records that cannot be read give no labels and no overview."""
+        basis = json.dumps(json_safe(self.view_basis()), sort_keys=True)
+        with self._view_lock:  # one reader builds it; the others take what it built
+            if self._tree_view is not None and self._tree_view[0] == basis:
+                return self._tree_view[1]
+            try:
+                provenance = self.provenance()
+                events = sol.read_journal(self.store)
+                marks = sol.read_marks(self.store)
+                found = sol.lines(self.store, provenance=provenance, events=events)
+                labels = sol.node_labels(self.store, provenance=provenance, marks=marks, found=found)
+                for node_id, note in mark_notes(marks).items():
+                    if node_id in labels:
+                        labels[node_id] = {**labels[node_id], "note": note}
+                built: dict[str, Any] = {
+                    "labels": labels,
+                    "overview": sol.overview(self._overview_store(), provenance=provenance, events=events)}
+            except Exception:  # noqa: BLE001 - a damaged record must not take the tree's nodes away
+                built = {"labels": {}, "overview": None}
+            self._tree_view = (basis, built)
+            return built
+
+    def requirement(self) -> dict | None:
+        """``{"id", "name", "statement"}`` of the requirement whose tree this is; None: the workspace-wide tree."""
+        design = self.design or self.store.design
+        if not design:
+            return None
+        return requirement_summary(design_scope.read_design(self.workspace, design), design)
+
+    def in_progress(self) -> list[dict]:
+        """The attempts in progress of this tree's requirement (``running``; [] without a live hub)."""
+        if self.running is None:
+            return []
+        try:
+            found = self.running()
+        except Exception:  # noqa: BLE001 - the hub is closing
+            return []
+        return [a for a in found if isinstance(a, dict)]
+
+    def solutions(self) -> dict:
+        """``solutions_document`` of this tree: its solutions (each with the attempts in progress that name it),
+        the chosen one, the unassigned nodes and the counts."""
+        with self._lock:
+            head_branch = self._head.get("branch")
+        return solutions_document(self.tree_view()["overview"], self.in_progress(), head_branch=head_branch,
+                                  default=bool(self.design or self.store.design))
+
+    def newest(self, limit: int) -> tuple[list[str], int]:
+        """``(node ids, total)``: the reachable nodes, at most ``limit`` of them (the newest by commit seq; the ones
+        no commit names count as the oldest), oldest first."""
+        with self._lock:
+            order = sorted((self._first.get(node_id, (0, None))[0], node_id) for node_id in self._reachable)
+        return [node_id for _seq, node_id in order[-limit:]] if limit > 0 else [], len(order)
 
     def refs(self) -> dict:
         with self._lock:
@@ -727,22 +1197,41 @@ class TreeSource:
         records = self.provenance().get(node_id) or []
         return json_safe({"conversations": conversations_of(records), "records": records[-PROVENANCE_RECORDS:]})
 
-    def summary(self, node_id: str, node: dict | None = None) -> dict:
-        node = node or self._node(node_id)
-        identity = node["identity"]
+    def summary(self, node_id: str, node: dict | None = None, labels: dict[str, dict] | None = None) -> dict:
+        """A node's summary; ``labels``: ``tree_view()["labels"]`` when the caller read it already. A node of a big
+        tree whose file was not read yet (module docstring) is summarized from its commit event: ``"pending": true``,
+        no metrics and no artifact roles until the background reader read it."""
+        if labels is None:
+            labels = self.tree_view()["labels"]
+        label = labels.get(node_id) or NO_LABEL
         with self._lock:
             seq, branch = self._first.get(node_id, (None, None))
             refs = self._refs_locked().get(node_id, [])
             on = list(self._reachable.get(node_id, []))
-        roles = [ref.get("role") for ref in identity.get("artifacts") or () if isinstance(ref, dict)]
+            known = None
+            if node is None and self._lazy and node_id not in self._read and node_id not in self._bad:
+                known = self._journal.get(node_id)
+        if known is not None:
+            facts = {"parents": list(known["parents"]), "message": known["message"], "t": known["t"],
+                     "project_hash": known["project_hash"], "changes": known["changes"], "metrics": None,
+                     "artifact_roles": [], "archived_view": False, "pending": True}
+        else:
+            node = node or self._node(node_id)
+            identity = node["identity"]
+            roles = [ref.get("role") for ref in identity.get("artifacts") or () if isinstance(ref, dict)]
+            facts = {"parents": list(identity.get("parents") or []),
+                     "message": (identity.get("edit") or {}).get("message"),
+                     "t": (node.get("recorded") or {}).get("t"), "project_hash": identity["project"]["hash"],
+                     "changes": len((identity.get("edit") or {}).get("changes") or []),
+                     "metrics": metrics_summary(identity), "artifact_roles": sorted(set(r for r in roles if r)),
+                     "archived_view": SCENE_ROLE in roles and SNAPSHOT_ROLE in roles, "pending": False}
         return json_safe({
-            "node_id": node_id, "parents": list(identity.get("parents") or []),
-            "message": (identity.get("edit") or {}).get("message"), "t": (node.get("recorded") or {}).get("t"),
-            "project_hash": identity["project"]["hash"], "refs": refs, "branches": on, "seq": seq,
-            "commit_branch": branch, "changes": len((identity.get("edit") or {}).get("changes") or []),
-            "metrics": metrics_summary(identity), "artifact_roles": sorted(set(r for r in roles if r)),
-            "archived_view": SCENE_ROLE in roles and SNAPSHOT_ROLE in roles,
+            "node_id": node_id, "parents": facts["parents"], "message": facts["message"], "t": facts["t"],
+            "project_hash": facts["project_hash"], "refs": refs, "branches": on, "seq": seq,
+            "commit_branch": branch, "changes": facts["changes"], "metrics": facts["metrics"],
+            "artifact_roles": facts["artifact_roles"], "archived_view": facts["archived_view"],
             "conversations": conversations_of(self.provenance().get(node_id) or []),
+            **{key: label.get(key, NO_LABEL[key]) for key in NO_LABEL}, "pending": facts["pending"],
             "links": {"audit": f"/audit?node={node_id}{self.node_suffix}",
                       "node": f"/api/tree/node/{node_id}{self.node_query}"}})
 
@@ -753,11 +1242,11 @@ class TreeSource:
         is 0, from the ``offset``-th on. ``limit`` caps the page, unsequenced nodes included: ``more``,
         ``next_after_seq`` and ``next_offset`` continue it."""
         if branch is not None and st.branch_problem(branch) is not None:
-            raise TreeSourceError("BRANCH_NOT_FOUND", f"no branch {branch[:80]!r}", 404, branch=branch[:80])
+            raise TreeSourceError("BRANCH_NOT_FOUND", f"no solution {branch[:80]!r} (branch)", 404, branch=branch[:80])
         limit = DEFAULT_LIMIT if limit is None else max(1, min(int(limit), MAX_LIMIT))
         with self._lock:
             if branch is not None and branch not in self._refs:
-                raise TreeSourceError("BRANCH_NOT_FOUND", f"no branch {branch!r}", 404, branch=branch)
+                raise TreeSourceError("BRANCH_NOT_FOUND", f"no solution {branch!r} (branch)", 404, branch=branch)
             members = [node_id for node_id, names in self._reachable.items() if branch is None or branch in names]
             first = dict(self._first)
             tree_seq = self._seq
@@ -776,9 +1265,10 @@ class TreeSource:
         page = first_part + second_part
         more = offset + len(first_part) < len(unsequenced) or len(sequenced) > len(second_part)
         entries = []
+        labels = self.tree_view()["labels"]
         for _seq, node_id in page:
             try:
-                entries.append(self.summary(node_id))
+                entries.append(self.summary(node_id, labels=labels))
             except wc.WorkflowError:
                 continue  # a node that cannot be read (TREE_OBJECT_CORRUPT): left out, its seq still passed
         if second_part:
@@ -1087,7 +1577,7 @@ class TreeSource:
 
     def _preview_view(self, node_id: str, node: dict, key: int, tried: list[dict]) -> NodeView:
         identity = node["identity"]
-        folder = Path(tempfile.mkdtemp(prefix=f"{node_id[:12]}-", dir=self._temp_root))
+        folder = Path(_tempdir.mkdtemp(prefix=f"{node_id[:12]}-", dir=self._temp_root))
         state: ViewerState
         session = None
         try:
@@ -1223,9 +1713,9 @@ class Scope:
         if scope not in SCOPES:
             raise TreeSourceError("SCOPE_INVALID", f"scope must be one of {', '.join(SCOPES)}", 400)
         if design is not None and not design_scope.DESIGN_ID.fullmatch(design):
-            raise TreeSourceError("SCOPE_INVALID", "design is not a design id", 400)
+            raise TreeSourceError("SCOPE_INVALID", "design= is not a requirement id", 400)
         if scope == "design" and design is None:
-            raise TreeSourceError("SCOPE_INVALID", "the design scope names a design", 400)
+            raise TreeSourceError("SCOPE_INVALID", "scope=design names its requirement: add design=<requirement id>", 400)
         sessions = [v for v in [*(params.get("session") or [])[:1], *(params.get("lineage") or [])[:LINEAGE_MAX]]
                     if _SESSION.fullmatch(v)]
         return cls(scope, design, tuple(dict.fromkeys(sessions)))
@@ -1235,19 +1725,28 @@ class ScopedTrees:
     """The design trees of the viewer's workspace by store: ``HISTORY`` (the workspace's own tree, ``base``) and each
     design's (``.os-optics/designs/<id>/``, opened read-only on first use, never created). ``links``: a callable
     giving every live attempt's ``{"session", "design", "node_id"}`` (``LiveHub.links``), or None; the conversation
-    scope does not use it (a node is a conversation's by its commit provenance alone)."""
+    scope does not use it (a node is a conversation's by its commit provenance alone).
+
+    ``running``: a callable giving the live attempts as the hub's documents (``status``, ``end``, ``design``,
+    ``solution``, ``variant``, ...), from which the attempts in progress of each requirement are taken
+    (``in_progress``); None: the hub behind ``links`` is asked for its state (``LiveHub.state``), and without a hub no
+    attempt is in progress."""
 
     def __init__(self, base: TreeSource, *, links: Callable[[], list[dict]] | None = None,
-                 sources: int = DESIGN_SOURCES) -> None:
+                 sources: int = DESIGN_SOURCES, running: Callable[[], list[dict]] | None = None) -> None:
         self.base = base
         self.workspace = base.workspace
         self.links = links
+        self.running = running
         self.max_sources = max(1, int(sources))
         self._lock = threading.Lock()
         self._sources: dict[str, TreeSource] = {}  # least recently used first
         self._polled: dict[str, float] = {}
         self._closed = False
         self._provenance: dict[str, tuple[tuple[int, int] | None, dict[str, list[dict]]]] = {}
+        self._running: tuple[float, list[dict]] | None = None
+        if base.running is None:
+            base.running = self._running_of(base.design or base.store.design or None)
 
     def close(self) -> None:
         with self._lock:
@@ -1257,32 +1756,66 @@ class ScopedTrees:
         for source in sources:
             source.close()
 
-    def _design_attempts(self, design: str) -> Callable[[str], list[dict]]:
+    def attempts_in_progress(self) -> list[dict]:
+        """Every live attempt that is started and not finished (``in_progress`` entries), read from ``running`` (else
+        the hub behind ``links``) at most every ``RUNNING_TTL_S``; [] when neither is there or the read fails."""
+        now = time.monotonic()
+        with self._lock:
+            cached = self._running
+        if cached is not None and now - cached[0] < RUNNING_TTL_S:
+            return cached[1]
+        found: list[dict] = []
+        try:
+            if self.running is not None:
+                found = in_progress(self.running())
+            else:
+                state = getattr(getattr(self.links, "__self__", None), "state", None)
+                if callable(state):
+                    cases = (state() or {}).get("cases") or []
+                    found = in_progress([attempt for case in cases if isinstance(case, dict)
+                                         for attempt in case.get("attempts") or []])
+        except Exception:  # noqa: BLE001 - the hub is closing, or a document of another shape: nothing in progress
+            found = []
+        with self._lock:
+            self._running = (now, found)
+        return found
+
+    def _running_of(self, design: str | None) -> Callable[[], list[dict]]:
+        """The attempts in progress of one requirement (``design`` None: the attempts that name no requirement)."""
+        def running() -> list[dict]:
+            return [a for a in self.attempts_in_progress() if a.get("design") == design]
+        return running
+
+    def _design_attempts(self, design: str | None) -> Callable[[str], list[dict]]:
         def attempts(node_id: str) -> list[dict]:
             found = self.base.attempts(node_id) if self.base.attempts is not None else []
             return [a for a in found if isinstance(a, dict) and a.get("design") == design]
         return attempts
 
     def source(self, store: str) -> TreeSource | None:
-        """The tree of ``store`` (``HISTORY`` or a design id), read up to now; None while that design has no tree."""
-        if store == HISTORY:
+        """The tree of ``store`` (``HISTORY`` or a design id), read up to now; None while that design has no tree (or,
+        when ``base`` is a requirement's tree, while the workspace has no workspace-wide tree)."""
+        if store == (self.base.design or HISTORY):
             return self.base
-        if not isinstance(store, str) or not design_scope.DESIGN_ID.fullmatch(store):
-            raise TreeSourceError("STORE_NOT_FOUND", f"not a design id: {str(store)[:80]!r}", 404)
+        if store != HISTORY and (not isinstance(store, str) or not design_scope.DESIGN_ID.fullmatch(store)):
+            raise TreeSourceError("STORE_NOT_FOUND", f"not a requirement id: {str(store)[:80]!r}", 404)
         evicted: list[TreeSource] = []
         with self._lock:
             if self._closed:
                 raise TreeSourceError("VIEWER_CLOSING", "the viewer is stopping", 503)
             source = self._sources.pop(store, None)
             if source is None:
-                root = design_scope.design_dir(self.workspace, store)
+                root = self._store_root(store)
                 if not (root / "VERSION").is_file():
                     return None
                 try:
-                    source = TreeSource(self.workspace, store_root=root, design=store,
-                                        attempts=self._design_attempts(store))
+                    # the workspace-wide tree beside a requirement's base: opened as a requirement's is
+                    source = TreeSource(self.workspace, store_root=None if store == HISTORY else root,
+                                        design=None if store == HISTORY else store,
+                                        attempts=self._design_attempts(None if store == HISTORY else store))
                 except wc.WorkflowError:
                     return None
+                source.running = self._running_of(None if store == HISTORY else store)
                 self._polled[store] = time.monotonic()
             self._sources[store] = source
             while len(self._sources) > self.max_sources:
@@ -1312,7 +1845,14 @@ class ScopedTrees:
     # -- what a scope holds ----------------------------------------------------------------------------------------
 
     def _store_root(self, store: str) -> Path:
-        return self.base.store.root if store == HISTORY else design_scope.design_dir(self.workspace, store)
+        if store == (self.base.design or HISTORY):
+            return self.base.store.root
+        return self.workspace / st.STORE_DIR if store == HISTORY else design_scope.design_dir(self.workspace, store)
+
+    def _history_shown(self) -> bool:
+        """Whether the whole-workspace scope lists the workspace-wide tree: always when it is ``base``; beside a
+        requirement's base, once it exists."""
+        return self.base.design is None or (self._store_root(HISTORY) / "VERSION").is_file()
 
     def _stores(self) -> list[str]:
         """Every tree of the workspace: ``HISTORY`` and each design folder holding a tree (registered or not)."""
@@ -1350,23 +1890,25 @@ class ScopedTrees:
         return out
 
     def plan(self, scope: Scope) -> list[dict]:
-        """The groups of a scope, in display order: ``{"store", "design", "title", "historical", "only"}`` (``only``:
-        the node ids listed, None for the store's whole tree)."""
+        """The groups of a scope, in display order: ``{"store", "design", "title", "historical", "only",
+        "requirement"}`` (``only``: the node ids listed, None for the store's whole tree; ``requirement``:
+        ``requirement_summary``, None for the workspace-wide tree; ``title``: the registration's title, else the
+        requirement's name)."""
+        def group(store: str, doc: dict | None, only: set[str] | None) -> dict:
+            design = None if store == HISTORY else store
+            requirement = requirement_summary(doc, design)
+            return {"store": store, "design": design,
+                    "title": (doc or {}).get("title") or (requirement or {}).get("name"),
+                    "historical": store == HISTORY, "only": only, "requirement": requirement}
+
         if scope.scope == "design":
-            doc = design_scope.read_design(self.workspace, scope.design or "") or {}
-            return [{"store": scope.design, "design": scope.design, "title": doc.get("title"), "historical": False,
-                     "only": None}]
+            return [group(scope.design or "", design_scope.read_design(self.workspace, scope.design or ""), None)]
         if scope.scope == "workspace":
-            groups = [{"store": doc["id"], "design": doc["id"], "title": doc.get("title"), "historical": False,
-                       "only": None} for doc in design_scope.list_designs(self.workspace)]
-            return groups + [{"store": HISTORY, "design": None, "title": None, "historical": True, "only": None}]
+            return [*(group(doc["id"], doc, None) for doc in design_scope.list_designs(self.workspace)),
+                    *([group(HISTORY, None, None)] if self._history_shown() else [])]
         own = self._own_links(scope)
-        groups = []
-        for store in sorted(own, key=lambda k: (k == HISTORY, k)):
-            listed = design_scope.read_design(self.workspace, store) if store != HISTORY else None
-            groups.append({"store": store, "design": None if store == HISTORY else store,
-                           "title": (listed or {}).get("title"), "historical": store == HISTORY, "only": own[store]})
-        return groups
+        return [group(store, design_scope.read_design(self.workspace, store) if store != HISTORY else None,
+                      own[store]) for store in sorted(own, key=lambda k: (k == HISTORY, k))]
 
     def allowed(self, scope: Scope, store: str, node_id: str | None = None) -> bool:
         """Whether a scope shows ``store`` (and the node ``node_id`` of it)."""
@@ -1377,25 +1919,36 @@ class ScopedTrees:
 
     def _group(self, plan: dict, *, nodes: bool) -> dict:
         source = self.source(plan["store"])
-        out = {key: plan[key] for key in ("store", "design", "title", "historical")}
+        out = {key: plan[key] for key in ("store", "design", "title", "historical", "requirement")}
         out.update({"read_only": True, "listed": plan["only"] is not None, "exists": source is not None,
-                    "tree_seq": 0, "refs": {}, "head": None, "truncated": False})
+                    "tree_seq": 0, "refs": {}, "head": None, "truncated": False, "node_count": 0})
         if source is None:
+            # no tree yet: a first run in progress still shows on its solution
+            out.update(solutions_document(None, self._running_of(plan["design"])(), default=False))
+            out["basis"] = None
             if nodes:
                 out["nodes"] = []
             return out
+        out.update(source.solutions())
+        out["basis"] = source.view_basis()
         refs = source.refs()
         out["tree_seq"] = refs["tree_seq"]
         if plan["only"] is None:
             out["refs"], out["head"] = refs["refs"], refs["head"]
         else:
             out["only"] = sorted(plan["only"])
+        window, total = source.newest(MAX_SCOPE_NODES)
+        out["node_count"] = len(plan["only"]) if plan["only"] is not None else total
+        out["truncated"] = plan["only"] is None and total > MAX_SCOPE_NODES  # with or without the nodes themselves
         if nodes:
             entries: list[dict] = []
-            if plan["only"] is not None:
-                for node_id in sorted(plan["only"]):
+            if plan["only"] is not None or total > MAX_SCOPE_NODES:
+                # a listed group; or a tree larger than a document holds: its newest nodes (its solutions, their
+                # counts and their newest milestones are in ``solutions`` whatever its size)
+                labels = source.tree_view()["labels"]
+                for node_id in (sorted(plan["only"]) if plan["only"] is not None else window):
                     try:
-                        entries.append(source.summary(node_id))
+                        entries.append(source.summary(node_id, labels=labels))
                     except wc.WorkflowError:
                         continue
             else:
@@ -1406,17 +1959,29 @@ class ScopedTrees:
                     if not page["more"]:
                         break
                     after, offset = page["next_after_seq"], page["next_offset"]
-            out["truncated"] = len(entries) > MAX_SCOPE_NODES
+            out["truncated"] = out["truncated"] or len(entries) > MAX_SCOPE_NODES
             out["nodes"] = entries[:MAX_SCOPE_NODES]
         return out
 
     def document(self, scope: Scope, *, nodes: bool = True) -> dict:
         """The scope's tree: ``{"scope", "design", "sessions", "groups", "fingerprint"}``, each group with its refs,
-        HEAD and (``nodes``) node summaries; ``fingerprint`` changes whenever what the scope shows may have."""
-        groups = [self._group(plan, nodes=nodes) for plan in self.plan(scope)]
-        # a provenance record (a repeat commit by another conversation moves no ref) changes what a group shows too
+        HEAD, ``requirement``, ``solutions`` (``solutions_document``: also ``chosen``, ``unassigned``, ``counts``,
+        ``running``), ``node_count`` and (``nodes``) node summaries: every node of a tree of up to ``MAX_SCOPE_NODES``
+        nodes, else its newest ones (``truncated``). ``fingerprint`` changes whenever what the scope shows may have:
+        a commit, a ref, a provenance record, a mark, a solution record, the requirement's registration, a run that
+        starts or ends."""
+        plans = self.plan(scope)
+        with self._lock:
+            # one document never closes a tree it still has to read: a workspace of more requirements than
+            # DESIGN_SOURCES would otherwise reopen every tree on every whole-workspace read
+            self.max_sources = max(self.max_sources, sum(plan["store"] != HISTORY for plan in plans))
+        groups = [self._group(plan, nodes=nodes) for plan in plans]
+        # a provenance record (a repeat commit by another conversation moves no ref) changes what a group shows too;
+        # so do a mark, a solution record, the requirement's registration and a run that starts or ends
         basis = [[g["store"], g["title"], g["exists"], g["tree_seq"], g["refs"], g["head"], g.get("only"),
-                  _stat(self._store_root(g["store"]) / st.PROVENANCE_FILE)] for g in groups]
+                  _stat(self._store_root(g["store"]) / st.PROVENANCE_FILE), g.pop("basis"), g["requirement"],
+                  g["running"], [[s.get("name"), [r.get("attempt_key") for r in s["running"]]]
+                                 for s in g["solutions"] if s["running"]]] for g in groups]
         fingerprint = hashlib.sha256(json.dumps(json_safe(basis), sort_keys=True).encode("utf-8")).hexdigest()[:32]
         return json_safe({"schema": TREE_SCOPE_SCHEMA, "schema_version": TREE_SCHEMA_VERSION, "read_only": True,
                           "scope": scope.scope, "design": scope.design, "sessions": list(scope.sessions),
