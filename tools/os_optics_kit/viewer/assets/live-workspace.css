@@ -387,6 +387,9 @@
   position: absolute; right: 0; top: 4px; max-width: 50%; padding: 1px 0 1px 6px; background: var(--ws-surface);
   font: 500 11px/16px var(--ws-font); letter-spacing: 0; color: var(--ws-label-2); pointer-events: none;
 }
+/* (the word stands where the seat's action chip, RESULT or RUN, would: the chip steps out of sight while it shows, and
+   keeps its room, so nothing moves) */
+:root[data-os-optics-layout="workspace"] .seat.thinking .seat-act { visibility: hidden; }
 
 /* ---------------------------------------------------------------- the diagnostics drawer (the instrument deck) */
 :root[data-os-optics-layout="workspace"] .status {
