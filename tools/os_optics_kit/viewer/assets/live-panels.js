@@ -468,17 +468,19 @@
         stat === 'failed' ? '✕' : stat === 'cancelled' ? '–' : stat === 'lost' ? LT.word('lost') : stat === 'superseded' ? LT.word('sup') : '';
       var tag = self.rowTag(a), note = self.ctx.attemptNote ? self.ctx.attemptNote(a) : '';
       var ev = scriptNote(a);
-      var key = tag + '|' + a.label + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness + '|' + word + '|' + note + '|' + ev;
+      // (a script's row leaves out its label where the seat is named by it already: its note gets the room)
+      var label = ev && a.label && a.label === S.seat.name ? '' : a.label;
+      var key = tag + '|' + label + '|' + a.targetsAssessed + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness + '|' + word + '|' + note + '|' + ev;
       if (key !== R.key) {
         R.key = key;
         R.p.textContent = tag;
-        R.l.textContent = a.label;
+        R.l.textContent = label;
         R.n.textContent = ev;   // (a script's evaluations: takes what is left of the row, never widens the column)
         R.a.textContent = '';
         R.st.textContent = st;
         R.root.className = 'run ' + stat + (sc && !sc.all ? ' unmet' : '') + (a.liveness === 'late' ? ' late' : '') +
-          (stale ? ' stale' : '');
-        R.root.title = tag + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + LT.word(stat) +
+          (stale ? ' stale' : '') + (ev ? ' script' : '');
+        R.root.title = tag + (label !== a.label && a.label ? ' · ' + a.label : '') + (ev ? ' · ' + scriptNote(a, true) : '') + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + LT.word(stat) +
           (a.liveness && stat === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (stale ? ' · ' + LT.word(word) + ': ' + LT(resultWhy(word)) : '') +
           (note ? ' · ' + note : '');
       }

@@ -304,6 +304,7 @@
 :root[data-os-optics-layout="workspace"] .run { height: 22px; font: 500 12px/1 var(--ws-font); }
 :root[data-os-optics-layout="workspace"] .run .rp, :root[data-os-optics-layout="workspace"] .run .rl, :root[data-os-optics-layout="workspace"] .run .ra { display: inline; }
 :root[data-os-optics-layout="workspace"] .run .rs { font: 600 11px/1 var(--ws-code); margin-left: auto; }
+:root[data-os-optics-layout="workspace"] .run.script .rl:empty, :root[data-os-optics-layout="workspace"] .run.script .ra:empty { display: none; }
 :root[data-os-optics-layout="workspace"] .run:not(.running) { opacity: 0.85; }
 :root[data-os-optics-layout="workspace"] .port { display: none; }
 :root[data-os-optics-layout="workspace"] #live-app.ws-diag .port { display: block; }
