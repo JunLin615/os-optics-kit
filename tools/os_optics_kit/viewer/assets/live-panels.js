@@ -62,6 +62,7 @@
   var THINK_S = 3;            // the pulse shows from this many seconds after the last event
   var WAIT_S = 180;           // and reads "waiting" from this many on
   var CMD_SEAT = '~cmd';      // the seat key of a command that names no listed solution (live.js commandSeat)
+  var SCRIPT = 'script';      // the activity (and 01 verb) of a script's attempt (live.provider SCRIPT_ACTIVITY)
 
   // the met fraction of a result's targets
   function score(targets) {
@@ -754,15 +755,17 @@
     return p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
   }
   Panels.prototype.logAction = function (s, verb, target, kind) {
-    var cmd = verb === 'run' || verb === 'edit';
+    // (a script's dispatch is one too: its verb is its activity, as the backfill names it)
+    var script = verb === SCRIPT && s.activity === SCRIPT;
+    var cmd = verb === 'run' || verb === 'edit' || script;
     if (cmd) this.logged[s.id] = true;
     var vt = s.versionId ? s.versionId + (s.label ? ' ' + s.label : '') : (s.label || 'a' + s.n);
     var row = {
       seat: s.seat, verb: verb, sid: s.id, attempt: s.n,
-      cls: cmd ? verb : verb === 'result' ? 'result' + (kind === 'unmet' ? ' unmet' : '') : 'bad',
-      // a run names its version; an edit and a result say what, then whose
-      x: verb === 'run' ? vt : target,
-      p: shortProject(s.seat.name) + (verb === 'run' ? '' : ' ' + (s.versionId || '')),
+      cls: script ? 'run' : cmd ? verb : verb === 'result' ? 'result' + (kind === 'unmet' ? ' unmet' : '') : 'bad',
+      // a run names its version; an edit and a result say what, then whose; a script its command line (no Project)
+      x: verb === 'run' || script ? vt : target,
+      p: script ? '' : shortProject(s.seat.name) + (verb === 'run' ? '' : ' ' + (s.versionId || '')),
       ms: Date.now()
     };
     this.logQ.push(row);
@@ -839,9 +842,10 @@
       if (!isFinite(ms) || ms > nowMs) ms = nowMs;
       var edit = !!(s.changes && s.changes.ops && s.changes.ops.length);
       var vt = s.versionId ? s.versionId + (s.label ? ' ' + s.label : '') : (s.label || 'a' + s.n);
-      rows.push({ seat: s.seat, verb: edit ? 'edit' : 'run', sid: s.id, attempt: s.n, cls: edit ? 'edit' : 'run',
-        x: edit && s.editTxt ? s.editTxt : vt,
-        p: shortProject(s.seat.name) + (edit && s.editTxt ? ' ' + (s.versionId || '') : ''), ms: ms });
+      var script = s.activity === SCRIPT;   // (as live: its verb, and no Project to name)
+      rows.push({ seat: s.seat, verb: script ? SCRIPT : edit ? 'edit' : 'run', sid: s.id, attempt: s.n, cls: edit && !script ? 'edit' : 'run',
+        x: edit && s.editTxt && !script ? s.editTxt : vt,
+        p: script ? '' : shortProject(s.seat.name) + (edit && s.editTxt ? ' ' + (s.versionId || '') : ''), ms: ms });
       var age = (nowMs - ms) / 1000;
       if (age < RATE_BIN * RATE_N) { self.command(s.seat, t - age, false); self.ticks.push({ t: t - age, seat: s.seat, kind: 'dispatch' }); }
       else self.cmdTotal++;
