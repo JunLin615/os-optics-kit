@@ -25,11 +25,11 @@ tracer. Not for non-optical work or a formula with nothing to run.
 
 | Task | Read |
 | --- | --- |
-| Worked design: beam expander, focusing, imaging (光学设计、光路设计、扩束、案例) | `workflows/run-case.md` |
+| Worked case: beam expander, focusing, imaging, polarization (光学设计、光路设计、扩束、案例) | `workflows/run-case.md` |
 | Lens design: a published prescription as starting point (镜头设计、初始结构) | `workflows/lens-starting-point.md` |
 | Import .zmx, .seq, .len (导入) | `tools/import-prescription.md` |
 | CAD parts: STEP, STL, mounts (镜架) | `tools/cad.md` |
-| IDs, units, edit by ID (修改) | `tools/edit.md` |
+| Edit by ID, units (修改) | `tools/edit.md` |
 | Run, ray tracing, spot, 3D view (光路仿真、光线追迹、光斑) | `tools/summary.md`, `tools/compare.md`, `tools/view.md` |
 | Sweep, sensitivity, tolerance (扫描、灵敏度、公差) | `tools/sweep.md`, `tools/sensitivity.md`, `tools/tolerance.md` |
 | Optimize, zoom, studies (优化、变焦) | `tools/optimize.md`, `tools/zoom.md`, `tools/study.md` |
@@ -51,4 +51,4 @@ All commands: `commands.md`; read a page before its command. Paths are relative 
 - Quote values with `value_basis` and model-scope issues. `INDETERMINATE`, `UNKNOWN`, `OUT_OF_MODEL` and
   `PARTIAL` are not passes.
 - After an edit, earlier runs are `HISTORICAL` (`tools/compare.md`): rerun before citing.
-- Name the engine version, catalog release and starting point behind a result.
+- Name the engine version, catalog release and starting point.

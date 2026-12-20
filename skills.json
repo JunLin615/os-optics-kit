@@ -13,8 +13,8 @@
     "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 900,
-    "sha256": "73dc487e4b0a1cc73cada259951d8ea19a100f6cf7432cd02d72d3ebe0b3904a"
+    "tokens": 898,
+    "sha256": "c7c4397fef4a210c329baf06d0f30bac85ba109ec44a61b5d2e32d69cd994e4b"
   },
   "references": [
     {
@@ -100,8 +100,8 @@
       "requires": "none",
       "path": "workflows/delivery-depth.md",
       "pages": [],
-      "tokens": 898,
-      "sha256": "f731703809051a6db55183cc7a9bf4f83066864f9085eff0102f934f6d1481e9"
+      "tokens": 899,
+      "sha256": "2d5121466f64c1598535a768a269e8a3577f31530aebfafc642a7e4404d63bc4"
     },
     {
       "name": "design-team",
@@ -115,7 +115,7 @@
         "workflows/design-team/hosts.md"
       ],
       "tokens": 898,
-      "sha256": "e0d7743a0533a3b85440ceef343d30ccc224154b4d45309668f55e749dc01034"
+      "sha256": "d7aa3410ccbd0902982dc68537f526c63d61950bd7dd662370fca90a61933064"
     },
     {
       "name": "design-tree",
@@ -418,14 +418,14 @@
     {
       "name": "project-schema",
       "kind": "guide",
-      "description": "A quick reference of the Project fields a design writes most - targets and their metrics, environment, components, declared optical models and surfaces, model materials, compute budget - and where the Engine states the rest, so a session starts without dozens of schema lookups.",
+      "description": "A quick reference of the Project fields a design writes most - targets, observations, environment, components, optical models and surfaces, materials, compute budget - and where the Engine states the rest.",
       "version": "0.1.0",
       "command": "none",
       "requires": "os-optics>=0.17,<0.18",
       "path": "guides/project-schema.md",
       "pages": [],
-      "tokens": 890,
-      "sha256": "7cdd284d50d2c27de450728b5cb99ae46b9e16c813332ad5a400c3c863ae9b1c"
+      "tokens": 898,
+      "sha256": "b7ce9748a71d916f0a27081aded2951d9604cd4a4cddfc6e146630476fe5e61e"
     },
     {
       "name": "render",
@@ -594,13 +594,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "73dc487e4b0a1cc73cada259951d8ea19a100f6cf7432cd02d72d3ebe0b3904a",
-      "tokens": 900
+      "sha256": "c7c4397fef4a210c329baf06d0f30bac85ba109ec44a61b5d2e32d69cd994e4b",
+      "tokens": 898
     },
     {
       "path": "commands.md",
-      "sha256": "f3574075a07fda63dca90fe0a28107b86c5b677c835b9b9890fc7411dbf50a6c",
-      "tokens": 897
+      "sha256": "ea72d2620f878d903e19e8f048d8326183f6f8acee51378da9f455099b93cdb2",
+      "tokens": 898
     },
     {
       "path": "contrib/contrib-case.md",
@@ -629,8 +629,8 @@
     },
     {
       "path": "guides/project-schema.md",
-      "sha256": "7cdd284d50d2c27de450728b5cb99ae46b9e16c813332ad5a400c3c863ae9b1c",
-      "tokens": 890
+      "sha256": "b7ce9748a71d916f0a27081aded2951d9604cd4a4cddfc6e146630476fe5e61e",
+      "tokens": 898
     },
     {
       "path": "tools/cad.md",
@@ -899,12 +899,12 @@
     },
     {
       "path": "workflows/delivery-depth.md",
-      "sha256": "f731703809051a6db55183cc7a9bf4f83066864f9085eff0102f934f6d1481e9",
-      "tokens": 898
+      "sha256": "2d5121466f64c1598535a768a269e8a3577f31530aebfafc642a7e4404d63bc4",
+      "tokens": 899
     },
     {
       "path": "workflows/design-team.md",
-      "sha256": "e0d7743a0533a3b85440ceef343d30ccc224154b4d45309668f55e749dc01034",
+      "sha256": "d7aa3410ccbd0902982dc68537f526c63d61950bd7dd662370fca90a61933064",
       "tokens": 898
     },
     {

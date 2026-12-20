@@ -26,16 +26,16 @@ changes as `ledger add user-change TEXT --source WHERE`. Your criteria, assumpti
 revise (`ledger add criterion ... --supersedes ID`); the user's words are never rewritten.
 
 **Strategy is intelligence.** Decide the routes (`team route open`), why each exists, and when to pause or stop
-investing. Each route works on its own solution (`node solution start NAME`). While the goal is unmet and the
-user has not stopped or redirected the task, keep trying new starts and structures; vary the effort, never
-stop. A stopped route is not an infeasible one. Depth and when to deliver:
-`workflows/delivery-depth.md`.
+investing. Each route works on its own solution (`node solution start NAME`). While a requirement of the user
+is unmet and they have not stopped or redirected the task, keep trying new starts and structures; vary the
+effort. Your own criteria do not hold up delivery (`workflows/delivery-depth.md`). A stopped route is not an
+infeasible one.
 
 **Delegate by mandate.** For a block of execution, `team task open NAME --mandate TEXT` (goal, limits, authority),
 then `team brief tactical-commander --task NAME` and start a fresh helper with only the returned `prompt`. The
 commander chooses its own methods and helpers; do not script its steps. It leaves `team task handoff` notes.
 
-**Keep your own eyes.** Read `node status` and raw results (`node show`, runs); `team status` lists changes.
+**Keep your own eyes.** Read `node status` and raw results; `team status` lists changes.
 
 **Ask for independent judgement** at moments you judge useful (a plateau, a new route, before delivery):
 `team review start optical` (`workflows/optical-review.md`) or `team review start mission`

@@ -4,7 +4,7 @@ Page — command — use. Kit commands start with `os-optics-kit`; `--help` list
 
 ## Start a design
 
-- `workflows/delivery-depth.md` — none — how deep to go, when to stop.
+- `workflows/delivery-depth.md` — none — depth, when to stop.
 - `workflows/run-case.md` — `cases list|show|copy|verify` — copy, run, check a worked case.
 - `workflows/lens-starting-point.md` — `os-optics-lens search|project` — a published lens as a start.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to Projects.
@@ -36,7 +36,7 @@ Page — command — use. Kit commands start with `os-optics-kit`; `--help` list
 - `tools/tolerance.md` — `tolerance SPEC.json` — seeded samples, optional compensation.
 - `tools/optimize.md` — `optimize SPEC.json` — bounded local optimization.
 - `tools/zoom.md` — `zoom SPEC.json` — moving-group positions per focal length.
-- `tools/study.md` — `study run|status|aggregate` — parallel, resumable runs.
+- `tools/study.md` — `study run|status|aggregate|candidates` — parallel, resumable runs.
 
 ## Imaging analysis
 

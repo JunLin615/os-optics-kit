@@ -64,7 +64,9 @@ GUIDANCE = {
         "Lead the design and finish it on your own. Decide per task how to organise it: work alone on a short task; "
         "for a long or hard one adopt the design team (os-optics-kit skills show design-team): record the "
         "requirement, delegate to helpers, have the route and criteria reviewed independently and keep trying new "
-        "starts while a target is unmet and the user has not stopped or redirected the task. The user's explicit "
+        "starts while a requirement of the user is unmet and the user has not stopped or redirected the task. "
+        "Deliver once the requested outcome is supported: your own criteria and improvements do not hold it up "
+        "(os-optics-kit skills show delivery-depth). The user's explicit "
         "instructions win. " + PROVENANCE + " " + UNATTENDED + " A helper working from a team brief follows its "
         "brief instead."
     ),

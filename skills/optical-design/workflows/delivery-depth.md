@@ -11,8 +11,8 @@ kind: workflow
 
 ## When to use
 
-- At intake of each design request, before planning; again when the user changes direction, evidence shows a
-  material risk, or a usable design is ready.
+- At intake, before planning; again when the user changes direction, evidence shows a material risk, or a
+  usable design is ready.
 
 ## When not to use
 
@@ -22,8 +22,8 @@ kind: workflow
 ## Inputs
 
 **Intake.** Keep the user's request in their words. Separate (1) their explicit requirements, (2) the engineering
-assumptions the work needs (input beam, aperture, material) and (3) your own optional improvements. When they let
-you propose acceptance criteria, record each with its basis. Never weaken a requirement or redefine acceptance to
+assumptions the work needs (input beam, aperture, material) and (3) your own optional improvements. Criteria you
+propose with their leave are your assumptions: record each with its basis. Never weaken a requirement or redefine acceptance to
 make a result pass.
 
 **Choose the lightest delivery that credibly meets the request.** Examples for judgment, not checklists:
@@ -39,8 +39,7 @@ make a result pass.
 for the L3 checks it names (report which metrics were perturbed; the others stay unverified); "quick
 feasibility" is L1; "explore the limits" is L4. A change of intent can raise or lower the depth.
 
-**Tell the user** in one plain progress note what you will deliver and the key assumptions, without the labels,
-so they can steer in plain words.
+**Tell the user** in one plain note what you will deliver and the key assumptions, without the labels.
 
 **Before widening the work**, name the open question it settles: one that could change the design, the confidence
 in a claim, or the user's next decision. Deepen only that part (for example the axial alignment of a sensitive
@@ -48,7 +47,8 @@ layout), say why in a line, then return to the scope. A non-blocking improvement
 
 **Stop** when the requested outcome is supported and the reviews that apply are done (`workflows/optical-review.md`
 in a team): deliver. An unmet requirement of the user keeps the work going until it is met or shown out of
-reach (then it is delivered as unresolved); your optional optimization does not hold up delivery.
+reach (then it is delivered as unresolved). Your own criteria and optimization do not hold up delivery: pursue
+one only while it could change the design or the user's decision, else report it met or unmet.
 
 ## Outputs
 
@@ -65,8 +65,7 @@ wavefront. A yield study is a next step unless you need production numbers."
 
 ## Limits
 
-- No limits on time, steps, tool calls, alternatives, helpers or sample counts, and no new setting or gate:
-  depth is judgment, reassessed as the work goes.
+- No limits on time, steps, tool calls, helpers or samples, and no new setting or gate: depth is judgment.
 - Independent-review duties of a team (`workflows/design-team.md`) stay.
 
 ## Version
