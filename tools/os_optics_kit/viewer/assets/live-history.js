@@ -186,8 +186,8 @@
     var met = cssColor(root, '--met', '#6fe3c1'), unmet = cssColor(root, '--unmet', '#ffad5c');
     var bad = cssColor(root, '--bad', '#ff6b7a'), dim = cssColor(root, '--dim', '#7f93a6');
     var mark = cssColor(root, '--hist-mark', ink);
-    var thin = h < 14;                       // the close-up's line: the density alone
-    var top = thin ? 0 : 4, base = h - (thin ? 0 : 3), ph = Math.max(1, base - top);
+    var thin = h < 10;                       // the close-up's line: the density alone
+    var top = thin ? 0 : h < 20 ? 1 : 4, base = h - (thin ? 0 : h < 20 ? 1 : 3), ph = Math.max(1, base - top);
     function X(t) { return (t - M.t0) / span * w; }
     // thinking gaps: faint shading
     if (!thin) {

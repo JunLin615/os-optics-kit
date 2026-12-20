@@ -4,7 +4,7 @@ A synthetic three-hour session (a script's evaluations in bursts, with a half-ho
 commands of an agent's lookups) beside one real ``live run``, at 420 and 1280 px, Dark and Light, English and Chinese:
   - the strip spans the whole session ("0 – 3.0 h"), its density counts every event, the run is a marker coloured by
     its targets, the best so far is a step line, the pause is shaded as waiting;
-  - it lies under the instrument deck, inside the page, and it is drawn (its canvas holds pixels);
+  - it lies on the instrument deck's top edge, clear of the columns, inside the page, and it is drawn;
   - hovering the run marker names the run, a click on it selects that attempt;
   - the pulse: "thinking, N s" while nothing runs, "waiting" after three minutes, gone while something runs, back
     after the next event; the seat of the last call says "thinking".
@@ -28,7 +28,7 @@ _LAYOUT_JS = """() => { const r = e => { const b = document.getElementById(e).ge
   const cv = document.getElementById('hist-cv'), g = cv.getContext('2d');
   const d = g.getImageData(0, 0, cv.width, cv.height).data; let ink = 0;
   for (let i = 3; i < d.length; i += 4) if (d[i] > 40) ink++;
-  return {hist: r('hist'), status: r('status'), W: innerWidth, H: innerHeight, ink: ink,
+  return {hist: r('hist'), status: r('status'), seats: r('seats'), results: r('results'), W: innerWidth, H: innerHeight, ink: ink,
           span: document.getElementById('hist-span').textContent}; }"""
 _THINK_JS = """() => { const P = window.__live.panels, th = P.debug().thinking, el = document.querySelector('#status .think');
   const seats = Array.from(document.querySelectorAll('.seat')).filter(s => s.classList.contains('thinking'))
@@ -129,10 +129,11 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
                     assert [m["key"] for m in runs] == ["lens/1"] and runs[0]["tone"] in ("met", "unmet"), runs
                     assert h["lineKind"] == "targets" and h["line"][-1][1] == 1.0 and len(h["line"]) >= 3, h["line"]
                     assert h["waiting"] >= 1, (where, h["gaps"])  # the half-hour pause
-                    # under the deck, inside the page, drawn
-                    assert lay["hist"]["t"] >= lay["status"]["b"] - 1, (where, lay)
+                    # on the deck's top edge, clear of the columns, inside the page, drawn
+                    assert lay["status"]["t"] - 2 <= lay["hist"]["b"] <= lay["status"]["t"] + 1, (where, lay)
+                    assert lay["hist"]["t"] >= max(lay["seats"]["b"], lay["results"]["b"]) - 1, (where, lay)
                     assert 0 <= lay["hist"]["l"] and lay["hist"]["r"] <= lay["W"] and lay["hist"]["b"] <= lay["H"], lay
-                    assert 20 <= lay["hist"]["h"] <= 50 and lay["ink"] > 200, (where, lay)
+                    assert 12 <= lay["hist"]["h"] <= 20 and lay["ink"] > 100, (where, lay)
                     page.screenshot(path=str(shots / f"history-{width}-{lang.split('-')[0]}-{theme}.png"))
             # hover and click: the run's marker
             page.set_viewport_size({"width": 1280, "height": 800})

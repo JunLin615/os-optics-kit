@@ -136,11 +136,9 @@
   --deck-b: 14px;
   --deck-x: 22px;
   --row: 19px;
-  /* 04, the history strip, a thin line at the foot of the deck's place (it stays, thinner still, in a close-up):
-     the instruments above it give up its height, the stage and the columns keep theirs */
-  --hist-h: 26px;
-  --hist-gap: 8px;
-  --hist-off: calc(var(--hist-h) + var(--hist-gap));
+  /* 04, the history strip: a thin line on the deck's top edge, in the gap the columns leave above the deck (the deck,
+     the columns and the stage keep their room); in a close-up it goes down with the deck and stays as a line */
+  --hist-h: 16px;
   --side-bottom: calc(var(--deck-h) + var(--deck-b) + 18px);
   --edge: 14px;
   /* the brand corner (upper left): the tabs start right of it, the seats below it. It is at least as wide as its
@@ -711,12 +709,11 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 /* four instruments: recent commands, an activity trace per seat, the interaction rate, the numbers. In a close-up the
    deck sinks out of view (only its top edge stays). */
 .status {
-  position: absolute; left: var(--deck-x); right: var(--deck-x); bottom: calc(var(--deck-b) + var(--hist-off));
-  height: calc(var(--deck-h) - var(--hist-off));
+  position: absolute; left: var(--deck-x); right: var(--deck-x); bottom: var(--deck-b); height: var(--deck-h);
   display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.7fr) minmax(0, 0.72fr) auto; gap: 12px;
   pointer-events: none;
   /* it is out of the way early (k ~ 0.6), before the close-up's caption comes up in the same corner */
-  transform: translateY(calc(min(1, var(--k) * 1.65) * (100% + var(--deck-b) + var(--hist-off) - 3px)));
+  transform: translateY(calc(min(1, var(--k) * 1.65) * (100% + var(--deck-b) - 3px)));
 }
 .dp {
   position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
@@ -819,9 +816,10 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
    the runs and the tree's marks on it, the best so far as a step line, the gaps between calls shaded, now at the
    right edge and the span at its end. A thin line in a close-up */
 .hist.dp {
-  position: absolute; left: var(--deck-x); right: var(--deck-x); bottom: var(--deck-b);
+  position: absolute; left: var(--deck-x); right: var(--deck-x);
+  bottom: calc(var(--deck-b) + (var(--deck-h) + 1px) * (1 - min(1, var(--k) * 1.65)));
   height: calc(var(--hist-h) - min(1, var(--k) * 1.65) * (var(--hist-h) - 5px));
-  padding: 3px 78px 3px 32px; pointer-events: auto;
+  padding: 1px 70px 1px 30px; pointer-events: auto;
 }
 .hist > .hist-cv { opacity: 1; display: block; width: 100%; height: 100%; }
 .hist-n { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font: 600 9px/1 var(--mono); color: var(--acc); letter-spacing: 0.08em; }
@@ -837,7 +835,6 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .hist-tip[hidden] { display: none; }
 /* the smallest frames: no strip */
 @media (max-width: 359px), (max-height: 359px) {
-  :root { --hist-h: 0px; --hist-gap: 0px; }
   .hist { display: none; }
 }
 

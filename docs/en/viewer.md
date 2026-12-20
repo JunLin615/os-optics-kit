@@ -371,7 +371,8 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   step line, the gaps between calls faintly shaded, `now` at the right edge and the span as a label
   (`0 – 42 min`). Hover names what is under the pointer; a click on a run or a node marker selects that attempt.
   The strip survives a Viewer restart (the hub rebuilds it from the channel). It is a 44 px row under the stage in
-  the workspace, a thin line under the deck in the presentation (thinner still in a close-up), and hidden in frames
+  the workspace, a thin line on the deck's top edge in the presentation (in a close-up it goes down with the deck
+  and stays as a line), and hidden in frames
   narrower or lower than 360 px.
 - **Results:** a result shows its targets and its spot diagrams, the run's own pupil rays on the image plane. The
   results of its parent versions stay beside it, and every other case shows its newest result.
