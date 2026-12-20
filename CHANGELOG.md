@@ -343,6 +343,14 @@ that are not in a release yet come first, under "Unreleased".
   stable folder in the temporary folder.
 - On POSIX, `_tempdir.TemporaryDirectory` is `tempfile.TemporaryDirectory` itself again: a subfolder made read-only
   inside it is removed at the end, as before.
+- `mode set` and `mode clear` (kit#213): a refusal outside a host names the settings file, not the staging file
+  next to it (`.settings.json.<pid>-<hex>.tmp`); `mode set autonomous` with nothing saved writes nothing and says
+  so in `note` (autonomous already applies; in a host it was refused and sent the person to the workbench header);
+  under `OS_OPTICS_DESIGN_MODE`, where set and clear still save, `note` says the saved mode (or the default) applies
+  once the override is unset; on Windows a file where a folder of the settings path goes is `SETTINGS_UNREADABLE`,
+  not a bare `FileExistsError`. Only the commands that may import matplotlib (`plot`, `measurements`, `sfr`, `mtf`,
+  `image`, `present`, `sensitivity`, `tolerance`, `optimize`, `study`) choose its folder, so the others no longer
+  make `<workspace>/.os-optics/cache/matplotlib`.
 
 ## 0.8.0
 

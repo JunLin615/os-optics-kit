@@ -14,8 +14,9 @@ $OS_OPTICS_USER_SETTINGS (default ~/.os-optics/settings.json), else autonomous. 
 each new brief. Output: one compact JSON document on stdout (exit 0). A refusal prints {"error": {"code",
 "message", ...}} on stderr and exits 4: WRITE_DENIED when this process may not write the settings file (inside OS
 Optics Agent's sandbox it may not unless the person chose Full access: the person changes the mode with Design mode
-in the workbench header, or the host's OS_OPTICS_DESIGN_MODE decides it). set MODE with MODE already saved writes
-nothing.
+in the workbench header, or the host's OS_OPTICS_DESIGN_MODE decides it). set MODE writes nothing when MODE is
+already saved, or is autonomous with nothing saved (a note says so). While OS_OPTICS_DESIGN_MODE decides the mode,
+set and clear still save, and a note says the saved mode applies once the override is unset.
 """
 
 from __future__ import annotations

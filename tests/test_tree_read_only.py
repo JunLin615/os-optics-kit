@@ -547,6 +547,43 @@ class OtherWritersTests(unittest.TestCase):
                 self.assertNotIn("control", error)
         self.assertEqual(settings.read_bytes(), before)
 
+    def test_a_refused_mode_write_names_the_settings_file(self):
+        """kit#213. Failed before: outside a host, a refused ``mode set``/``clear`` named the staging file next to
+        the settings file (``.settings.json.<pid>-<hex>.tmp``), which the agent never asked to write."""
+        from os_optics_kit import mode_tool
+
+        settings = self.tmp / "home" / ".os-optics" / "settings.json"
+        os.environ["OS_OPTICS_USER_SETTINGS"] = str(settings)
+        self.assertEqual(invoke(mode_tool.main, ["set", "user-directed"])[0], 0)
+        with unwritable(self.tmp / "home"):
+            for argv in (["set", "autonomous"], ["clear"]):
+                with self.subTest(" ".join(argv)):
+                    code, out, err = invoke(mode_tool.main, argv)
+                    error = refusal(err)
+                    self.assertEqual((code, error["code"]), (wc.ERROR_EXIT, "WRITE_DENIED"), err)
+                    self.assertEqual(error["path"], settings.as_posix())
+                    self.assertIn(f"cannot write {settings.as_posix()} (Permission denied)", error["message"])
+                    self.assertNotIn(".tmp", err)
+
+    def test_in_an_os_optics_host_the_default_with_nothing_saved_completes(self):
+        """kit#213. Failed before: in a host with no saved setting, ``mode set autonomous`` was refused and sent the
+        person to the workbench header, although autonomous (the default) was already in force."""
+        from os_optics_kit import mode_tool
+
+        settings = self.tmp / "home" / ".os-optics" / "settings.json"
+        os.environ["OS_OPTICS_USER_SETTINGS"] = str(settings)
+        with mock.patch.dict(os.environ, {"DSH_OSO_ROOT_SESSION_ID": "s-root"}), unwritable(self.tmp / "home"):
+            for spelling in ("autonomous", "自主设计"):
+                with self.subTest(spelling):
+                    code, out, err = invoke(mode_tool.main, ["set", spelling])
+                    self.assertEqual((code, out["status"], out["mode"], out["source"]),
+                                     (0, "COMPLETED", "autonomous", "default"), err)
+                    self.assertNotIn("saved", out)
+                    self.assertIn("nothing was written", out["note"])
+            code, out, err = invoke(mode_tool.main, ["set", "user-directed"])  # a change is still refused
+            self.assertEqual((code, refusal(err)["code"]), (wc.ERROR_EXIT, "WRITE_DENIED"), err)
+        self.assertFalse(settings.parent.exists())
+
     def test_the_skill_pages_give_the_next_step_of_write_denied(self):
         skill = Path(__file__).resolve().parents[1] / "skills" / "optical-design"
         mode_page = (skill / "tools" / "mode.md").read_text(encoding="utf-8")
