@@ -4,13 +4,14 @@ Page — command — use. Kit commands start with `os-optics-kit`; `--help` list
 
 ## Start a design
 
+- `workflows/delivery-depth.md` — none — how deep to go, when to stop.
 - `workflows/run-case.md` — `cases list|show|copy|verify` — copy, run, check a worked case.
-- `workflows/lens-starting-point.md` — `os-optics-lens search|inspect|project` — a published lens as a start.
+- `workflows/lens-starting-point.md` — `os-optics-lens search|project` — a published lens as a start.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to Projects.
 - `tools/export.md` — `export zmx|tolerance-report` — .zmx; tolerance budget.
-- `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts: exact optics, opaque mounts.
-- `tools/cad/export.md` — `cad export P.json --lens ID` — lens STEP solids, ISO 10110 drawings.
-- `tools/dfx.md` — `dfx check P.json` — manufacture, assembly, test screening.
+- `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts.
+- `tools/cad/export.md` — `cad export P.json --lens ID` — lens STEP, ISO 10110 drawings.
+- `tools/dfx.md` — `dfx check P.json` — DFM/DFA/DFT screening.
 - `tools/candidates.md` — `candidates --category ...` — catalog parts passing filters.
 
 ## Edit and run
@@ -24,9 +25,9 @@ Page — command — use. Kit commands start with `os-optics-kit`; `--help` list
 - `tools/mode.md` — `mode` — the user's design mode.
 - `workflows/design-team.md` — `team` — long design as a team; `workflows/optical-review.md`,
   `workflows/mission-review.md`, `guides/knowledge.md`, `tools/team.md`.
-- `guides/context-budget.md` — none — keep output small.
-- `tools/view.md` — `view P.json|RUN` — read-only 3D viewer; `--live` broadcast.
-- `tools/live.md` — `live run P.json`, `live demo` — a run with a live feed.
+- `guides/context-budget.md` — none — keep output small. `guides/project-schema.md` — Project fields.
+- `tools/view.md` — `view P.json|RUN` — 3D viewer; `--live`.
+- `tools/live.md` — `live run P.json` — a run with a live feed.
 
 ## Studies
 
@@ -35,7 +36,7 @@ Page — command — use. Kit commands start with `os-optics-kit`; `--help` list
 - `tools/tolerance.md` — `tolerance SPEC.json` — seeded samples, optional compensation.
 - `tools/optimize.md` — `optimize SPEC.json` — bounded local optimization.
 - `tools/zoom.md` — `zoom SPEC.json` — moving-group positions per focal length.
-- `tools/study.md` — `study run|status|aggregate|candidates` — parallel, resumable runs.
+- `tools/study.md` — `study run|status|aggregate` — parallel, resumable runs.
 
 ## Imaging analysis
 
@@ -44,14 +45,14 @@ Page — command — use. Kit commands start with `os-optics-kit`; `--help` list
 - `tools/field-points.md` — `field-points P.json` — stop-aimed field points, MTF.
 - `tools/fans.md` — `fans RUN` — ray fans and OPD.
 - `tools/image.md` — `image simulate RUN IMG` — an image through field PSFs.
-- `tools/sfr.md` — `sfr IMG --roi X,Y,W,H` — slanted-edge SFR vs design MTF.
+- `tools/sfr.md` — `sfr IMG` — slanted-edge SFR vs design MTF.
 
 ## Results and presentation
 
 - `tools/plot.md` — `plot sweep|power|bars|histogram PATH` — plots of saved results.
 - `tools/report.md` — `report RUN|STUDY` — Markdown and JSON report.
 - `tools/render.md` — `render RUN` — 3D figures (Chrome).
-- `tools/present.md` — `present init|build|list|bundle` — slides, gallery, bundle.
+- `tools/present.md` — `present init|build|list|bundle` — slides, gallery.
 
 ## Measurements and devices
 

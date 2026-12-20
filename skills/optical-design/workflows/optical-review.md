@@ -1,7 +1,7 @@
 ---
 name: optical-review
 description: An independent optical review by temporary staff: the routes, the design tree and the physics behind them judged from a fresh context, in two stages, with optional diagnosis, fair-evaluation and exploration methods and experiments proposed rather than run.
-version: 0.1.0
+version: 0.2.0
 command: os-optics-kit team review
 requires: none
 kind: workflow
@@ -57,8 +57,9 @@ os-optics-kit team review submit R3 final.md --stage final
 ## Limits
 
 - Staff do not edit Projects, optimise or rerun what exists; experiments are requests to the lead.
-- A review advises; the lead decides and keeps earlier criteria on record.
+- A review advises; the lead decides and keeps earlier criteria on record. Extra work a review proposes is
+  weighed by the question it settles for the user's request (`workflows/delivery-depth.md`).
 
 ## Version
 
-0.1.0: first version.
+0.2.0: proposed work weighed by delivery depth. 0.1.0: first version.

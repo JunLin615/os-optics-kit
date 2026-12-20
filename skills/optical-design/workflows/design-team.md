@@ -1,7 +1,7 @@
 ---
 name: design-team
-description: Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, continued exploration and private learning, on any agent host.
-version: 0.3.0
+description: Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, continued exploration and private learning.
+version: 0.4.0
 command: os-optics-kit team
 requires: none
 kind: workflow
@@ -28,7 +28,8 @@ revise (`ledger add criterion ... --supersedes ID`); the user's words are never 
 **Strategy is intelligence.** Decide the routes (`team route open`), why each exists, and when to pause or stop
 investing. Each route works on its own solution (`node solution start NAME`). While the goal is unmet and the
 user has not stopped or redirected the task, keep trying new starts and structures; vary the effort, never
-stop. A stopped route is not an infeasible one.
+stop. A stopped route is not an infeasible one. Depth and when to deliver:
+`workflows/delivery-depth.md`.
 
 **Delegate by mandate.** For a block of execution, `team task open NAME --mandate TEXT` (goal, limits, authority),
 then `team brief tactical-commander --task NAME` and start a fresh helper with only the returned `prompt`. The
@@ -41,8 +42,8 @@ commander chooses its own methods and helpers; do not script its steps. It leave
 (`workflows/mission-review.md`). Give a fresh helper only the `prompt`; read its final.md; you decide.
 Decide again as the work grows.
 
-**A secretary** (`team brief secretary`) keeps records, handoffs and helper succession in order as they grow;
-it organises, consults staff, decides no strategy.
+**A secretary** (`team brief secretary`) keeps records, handoffs and helper succession in order; it decides no
+strategy.
 
 **Record honestly.** Facts need evidence; interpretations are views; mark metrics `--layer final|proxy|diagnostic`.
 Lessons worth keeping: `guides/knowledge.md`.
@@ -59,7 +60,7 @@ Helpers per host: `workflows/design-team/hosts.md`. In autonomous mode nobody an
 
 ```sh
 os-optics-kit team init --brief request.md
-os-optics-kit team task open gal-opt --mandate "drive galilean to the WFE goal; stop if it plateaus"
+os-optics-kit team task open gal-opt --mandate "drive galilean to the WFE goal"
 os-optics-kit team brief tactical-commander --task gal-opt
 os-optics-kit team review start optical --focus "is galilean worth more effort?"
 ```
@@ -72,4 +73,4 @@ os-optics-kit team review start optical --focus "is galilean worth more effort?"
 
 ## Version
 
-0.3.0: solutions. 0.2.0: decide again; independent review. 0.1.0: first version.
+0.4.0: delivery depth. 0.3.0: solutions. 0.2.0: decide again; independent review. 0.1.0: first version.

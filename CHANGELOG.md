@@ -90,6 +90,20 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- `workflows/delivery-depth.md` in the optical-design skill (kit#216): how deep a design goes, from the user's
+  intent. At intake the user's explicit requirements, the engineering assumptions the work needs and the agent's
+  own optional improvements are kept apart; the agent chooses the lightest delivery that credibly meets the
+  request (examples L1 quick design to L4 research, for judgment, not as checklists), says in one plain progress
+  note what it will deliver and on which assumptions, names the open question before it widens the work,
+  deepens only that part, and delivers once the requested outcome is supported and the applicable reviews are
+  done: unmet requirements stay explicit, optional optimization does not hold up delivery. No limits, settings
+  or gates. Linked from `SKILL.md` (Start here), `commands.md`, `workflows/design-team.md`,
+  `workflows/design-tree.md` (Deliver) and `workflows/optical-review.md`.
+- `guides/project-schema.md` in the optical-design skill: a quick reference of the Project fields a design
+  writes most (targets and their metrics, environment, components and poses, declared optical models and their
+  surfaces, model materials, compute budget) and where `os-optics schema project` and `os-optics capabilities`
+  state the rest, so that a session no longer starts with a score of schema lookups. Linked from `SKILL.md` and
+  `commands.md`; the pages it joins keep their budgets (`skills.json` and the install history regenerated).
 - Requirements, solutions and milestones in the design tree. A requirement (what is to be designed) owns one tree
   and is its root; a solution is a named line of nodes answering it; a milestone is a mark on a node. Storage gains
   three things beside the tree and changes no existing format: one immutable record per solution
