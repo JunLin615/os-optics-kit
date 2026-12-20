@@ -262,6 +262,8 @@ class _Attempt:
     evaluations: int = 0
     best: dict[str, Any] | None = None
     bests: list[dict[str, Any]] = field(default_factory=list)
+    # whether the newest evaluation assessed its declared targets (``provider.assessed``; None: it declares none)
+    targets_assessed: bool | None = None
 
     def count(self, t: float | None) -> None:
         """One event of this attempt at ``t`` (server epoch s; now when unknown) in its history."""
@@ -270,12 +272,15 @@ class _Attempt:
 
     def evaluated(self, rec: dict[str, Any], t: float | None) -> None:
         """An ``evaluated`` record of a script's attempt: its count and best; a new best is a step of its line."""
+        from .provider import assessed
+
         count = rec.get("evaluations")
         if isinstance(count, int) and not isinstance(count, bool):
             self.evaluations = max(self.evaluations, count)
+        self.targets_assessed = assessed(rec.get("targets"))
         best = rec.get("best")
-        if not isinstance(best, dict):
-            return
+        if not isinstance(best, dict) or assessed(best.get("targets")) is False:
+            return  # (targets not assessed are no step of the line: an earlier kit's records may name one)
         if self.best is None or best.get("evaluation") != self.best.get("evaluation"):
             found = best.get("targets")
             targets: dict[str, Any] = found if isinstance(found, dict) else {}
@@ -405,6 +410,7 @@ class _Attempt:
             "evaluations": self.evaluations,
             "best": self.best,
             "bests": list(self.bests),
+            "targets_assessed": self.targets_assessed,
         }
 
     def flags(self) -> tuple[Any, ...]:

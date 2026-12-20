@@ -447,3 +447,40 @@ def test_the_hub_keeps_the_sessions_history_the_best_line_and_the_commands(tmp_p
         assert sum(series[1::2]) == 2 + len(_records(channel))  # and its end
     finally:
         live.close()
+
+
+def test_declared_targets_nobody_assessed_are_no_best_and_no_step(tmp_path, monkeypatch):
+    """An evaluation that declares targets but assessed none (``met + unmet + indeterminate == 0``: the script asked
+    for no requirements) is "targets not assessed", never "0 of N met": it is no best and draws no step of 04's line;
+    the first evaluation that assessed them is."""
+    pytest.importorskip("os_optics")
+    ws, channel = _workspace(tmp_path)
+    monkeypatch.setattr(sys, "argv", [str(ws / "opt.py")])
+    monkeypatch.setattr(activity, "MAX_RECORDS_S", float("inf"))
+    unassessed = {"declared": 4, "met": 0, "unmet": 0, "indeterminate": 0}
+    assert provider.assessed(unassessed) is False
+    assert provider.assessed({**unassessed, "indeterminate": 1}) is True
+    assert provider.assessed(None) is None and provider.assessed({"declared": 0}) is None
+    assert not provider.better({"status": "COMPLETED", "targets": unassessed, "merit": None}, None)
+    for _ in range(3):
+        monitor = provider.provide("evaluate", ws)
+        _drive(monitor, phases=("trace",), steps=1)
+        monitor.finished(_summary(targets=dict(unassessed)))  # (the Engine summary of `evaluate(p)` alone)
+    evaluated = [r for r in _records(channel) if r.get("event") == "evaluated"]
+    assert [r["best"] for r in evaluated] == [None, None, None]
+    live = _hub(channel)
+    try:
+        live.poll_once()
+        [attempt] = live.state()["cases"][0]["attempts"]
+        assert (attempt["evaluations"], attempt["best"], attempt["bests"], attempt["targets_assessed"]) == \
+            (3, None, [], False)
+        monitor = provider.provide("evaluate", ws)
+        _drive(monitor, phases=("trace",), steps=1)
+        monitor.finished(_summary(met=1, declared=4))
+        live.poll_once()
+        [attempt] = live.state()["cases"][0]["attempts"]
+        assert attempt["targets_assessed"] is True and attempt["best"]["evaluation"] == 4
+        assert [(step["evaluation"], step["met"], step["declared"]) for step in attempt["bests"]] == [(4, 1, 4)]
+    finally:
+        provider.close_all()
+        live.close()

@@ -130,7 +130,7 @@
     // an agent's commands and scripts (live.provider), the thinking pulse (D7) and the 04 history strip
     'cmd': '命令', 'script': '脚本', 'assistant': '助手', 'thinking': '思考中', 'waiting': '等待中',
     'thinking, {s} s': '思考中 {s} s', '{n} evaluation': '{n} 次评估', '{n} evaluations': '{n} 次评估',
-    'best {met}/{total}': '最佳 {met}/{total}', 'best merit {m}': '最佳评价值 {m}',
+    'best {met}/{total}': '最佳 {met}/{total}', 'best merit {m}': '最佳评价值 {m}', 'targets not assessed': '目标未评估',
     'Session history': '会话历史', '0 – {d}': '0 – {d}', 'Session history: {n} events over {d}': '会话历史：{d} 内 {n} 个事件',
     '{met}/{total} targets met': '{met}/{total} 个目标达标', 'run {v}': '运行 {v}', 'node of {v}': '{v} 的节点',
     'milestone': '里程碑', 'delivery': '交付', 'solution {s} started': '方案 {s} 开始', 'requirement chosen': '选定需求',

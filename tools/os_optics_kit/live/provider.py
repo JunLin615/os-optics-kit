@@ -48,7 +48,7 @@ import threading
 import time
 from typing import Any
 
-__all__ = ["COMMANDS_FILE", "COMMAND_SCHEMA", "FED_ENV", "SCRIPT_ACTIVITY", "better", "entry_label", "fed",
+__all__ = ["COMMANDS_FILE", "COMMAND_SCHEMA", "FED_ENV", "SCRIPT_ACTIVITY", "assessed", "better", "entry_label", "fed",
            "feed_channel", "kit_command", "provide", "read_commands", "record_command"]
 
 #: Set for a process the Kit already feeds (its children inherit it): the provider gives it no monitor.
@@ -187,10 +187,20 @@ def _outcome(summary: Mapping[str, Any]) -> dict[str, Any]:
             "merit": _number(summary.get("merit"))}
 
 
+def assessed(targets: Mapping[str, Any] | None) -> bool | None:
+    """Whether an evaluation assessed its declared targets (``_outcome``'s ``targets``): None when it declares none;
+    False when it declares some but assessed none (``met + unmet + indeterminate == 0``: nobody asked for the
+    requirements), which is no "0 of N met"."""
+    if not isinstance(targets, Mapping) or not _count(targets.get("declared")):
+        return None
+    return any(_count(targets.get(key)) for key in ("met", "unmet", "indeterminate"))
+
+
 def better(candidate: Mapping[str, Any], best: Mapping[str, Any] | None) -> bool:
     """Whether the evaluation outcome ``candidate`` (``_outcome``) is better than ``best``: only a completed one
-    counts; more targets met first, then the lower merit."""
-    if candidate.get("status") != "COMPLETED":
+    counts, and never one whose declared targets were not assessed (``assessed``); more targets met first, then the
+    lower merit."""
+    if candidate.get("status") != "COMPLETED" or assessed(candidate.get("targets")) is False:
         return False
     if best is None:
         return True

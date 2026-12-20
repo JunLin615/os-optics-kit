@@ -72,13 +72,17 @@
     });
     return { met: met, total: targets.length, judged: judged, all: targets.length > 0 && met === targets.length };
   }
-  // a script's evaluations on its run row (live.provider): how many, and the best so far
-  function scriptNote(a) {
+  // a script's evaluations on its run row (live.provider): how many, and the best so far; `long` (its tooltip): also
+  // that its declared targets were not assessed, where no evaluation assessed them (the row has no room for that)
+  function scriptNote(a, long) {
     if (!a || a.activity !== 'script' || !a.evaluations) return '';
     var n = LT(a.evaluations === 1 ? '{n} evaluation' : '{n} evaluations', { n: a.evaluations });
     var b = a.best, bt = b && b.targets;
-    if (bt && bt.declared) return n + ' · ' + LT('best {met}/{total}', { met: bt.met, total: bt.declared });
+    // (declared targets nobody assessed are no "0 of N": the best is only of evaluations that assessed them)
+    var judged = bt && (bt.met || bt.unmet || bt.indeterminate);
+    if (bt && bt.declared && judged) return n + ' · ' + LT('best {met}/{total}', { met: bt.met, total: bt.declared });
     if (b && typeof b.merit === 'number' && isFinite(b.merit)) return n + ' · ' + LT('best merit {m}', { m: b.merit.toPrecision(3) });
+    if (long && a.targetsAssessed === false) return n + ' · ' + LT('targets not assessed');
     return n;
   }
   // a finished attempt without a current result, in the hub's words (its result_state): 'pending' while it is still

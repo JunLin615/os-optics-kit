@@ -156,11 +156,19 @@
     }
     return out;
   }
-  // a script's `evaluated` record (live.provider): its count and its best; a new best is a step of its line
+  // whether an evaluation assessed its declared targets (live.provider `assessed`): null when it declares none, false
+  // when it declares some and assessed none (nobody asked for the requirements: no "0 of N met")
+  function targetsAssessed(tg) {
+    if (!tg || typeof tg !== 'object' || !num(tg.declared)) return null;
+    return !!(num(tg.met) || num(tg.unmet) || num(tg.indeterminate));
+  }
+  // a script's `evaluated` record (live.provider): its count and its best; a new best is a step of its line (never
+  // one whose targets were not assessed)
   function evaluatedRec(a, rec, t) {
     if (num(rec.evaluations) !== null) a.evaluations = Math.max(a.evaluations, rec.evaluations);
+    a.targetsAssessed = targetsAssessed(rec.targets);
     var b = rec.best;
-    if (!b || typeof b !== 'object') return;
+    if (!b || typeof b !== 'object' || targetsAssessed(b.targets) === false) return;
     if (!a.best || a.best.evaluation !== b.evaluation) {
       var tg = b.targets && typeof b.targets === 'object' ? b.targets : {};
       a.bests.push({ t: num(b.t) !== null ? b.t : t, evaluation: b.evaluation, met: num(tg.met), declared: num(tg.declared),
@@ -296,7 +304,7 @@
       snapshot: null, end: null, endedAt: null, endedLive: false, finishedT: null, resultAt: null, landed: false, landedAt: 0,
       attemptSeenAt: null, startedAt: null, startedT: null, activeAt: null, changes: null, resultState: 'none',
       // the session history (bumpSec) and a script's evaluations (evaluatedRec)
-      secs: Object.create(null), lastT: null, evaluations: 0, best: null, bests: []
+      secs: Object.create(null), lastT: null, evaluations: 0, best: null, bests: [], targetsAssessed: null
     };
   }
   function statusOf(end) {
@@ -377,7 +385,8 @@
     a.resultState = d.result_state || a.resultState || 'none';
     // a script's evaluations (live.provider), as the hub counted them
     if (num(d.evaluations) !== null) a.evaluations = Math.max(a.evaluations, d.evaluations);
-    if (d.best && typeof d.best === 'object') a.best = d.best;
+    if (d.best && typeof d.best === 'object' && targetsAssessed(d.best.targets) !== false) a.best = d.best;
+    if ('targets_assessed' in d) a.targetsAssessed = typeof d.targets_assessed === 'boolean' ? d.targets_assessed : null;
     if (Array.isArray(d.bests) && d.bests.length >= a.bests.length) a.bests = d.bests.slice();
     [d.last_t, d.finished_t, d.started_t].forEach(function (v) { if (num(v) !== null && (a.lastT === null || v > a.lastT)) a.lastT = v; });
     // the design-tree node the attempt links, when its start or end record names one
