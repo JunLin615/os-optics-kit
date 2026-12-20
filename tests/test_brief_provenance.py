@@ -146,7 +146,11 @@ class GuidanceProvenanceTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assertIn(design_mode.PROVENANCE, guidance)
         autonomous = design_mode.GUIDANCE[design_mode.AUTONOMOUS]
-        self.assertIn("while a target is unmet and the user has not stopped or redirected the task", autonomous)
+        # kit#216: only the user's own unmet requirements keep the work going; the agent's criteria do not
+        self.assertIn("while a requirement of the user is unmet and the user has not stopped or redirected the task",
+                      autonomous)
+        self.assertIn("Deliver once the requested outcome is supported", autonomous)
+        self.assertIn("skills show delivery-depth", autonomous)
         for words in ("The user's explicit instructions win", "never invent that authority",
                       "rewrite the user's requirements", "only with evidence that a stated limit cannot be met"):
             self.assertIn(words, autonomous)
@@ -154,7 +158,10 @@ class GuidanceProvenanceTests(unittest.TestCase):
 
     def test_role_cards_keep_exploring_only_until_the_user_stops_and_mark_whose_limits(self):
         lead = api.role_show("lead")["card"]
-        self.assertIn("While the goal is unmet and the user has not stopped or redirected the task", lead)
+        lead_words = " ".join(lead.split())
+        self.assertIn("While a requirement of the user is unmet and they have not stopped or redirected the task",
+                      lead_words)
+        self.assertIn("do not hold up delivery once the requested outcome is supported", lead_words)
         self.assertIn("never passed off as requirements", lead)
         commander = " ".join(api.role_show("tactical-commander")["card"].split())
         self.assertIn("mark the user's limits apart from the lead's and yours", commander)
@@ -166,7 +173,10 @@ class GuidanceProvenanceTests(unittest.TestCase):
             return " ".join((SKILL / path).read_text(encoding="utf-8").split())
 
         team = page("workflows/design-team.md")
-        self.assertIn("While the goal is unmet and the user has not stopped or redirected the task", team)
+        self.assertIn("While a requirement of the user is unmet and they have not stopped or redirected the task",
+                      team)
+        self.assertIn("Your own criteria do not hold up delivery (`workflows/delivery-depth.md`)", team)
+        self.assertNotIn("never stop", team)
         self.assertNotIn("endless", team)
         self.assertIn("the user's words are never rewritten", team)
         hosts = page("workflows/design-team/hosts.md")
