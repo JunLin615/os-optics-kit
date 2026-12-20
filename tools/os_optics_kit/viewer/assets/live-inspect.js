@@ -76,8 +76,12 @@
     try { u = new URL(String(url), location.href); } catch (e) { return null; }
     if (u.origin !== location.origin || u.pathname !== '/audit' || u.username || u.password) return null;
     var q = new URLSearchParams(u.search), out = new URLSearchParams();
-    if (q.get('node')) out.set('node', q.get('node'));
-    else if (q.get('stream')) out.set('stream', q.get('stream'));
+    if (q.get('node')) {
+      out.set('node', q.get('node'));
+      // a tree node's scope key travels with it (the server refuses the page outside that scope)
+      ['scope', 'design', 'session'].forEach(function (k) { if (q.get(k)) out.set(k, q.get(k)); });
+      q.getAll('lineage').forEach(function (v) { out.append('lineage', v); });
+    } else if (q.get('stream')) out.set('stream', q.get('stream'));
     var s = out.toString();
     return '/audit' + (s ? '?' + s : '');
   }

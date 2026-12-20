@@ -22,7 +22,7 @@ from tests.workflow_fixtures import TempDir, invoke, requires_engine
 from os_optics_kit import _frontmatter as fm, cli, skills, team_tool
 from os_optics_kit import workflow_common as wc
 from os_optics_kit.team import api
-from os_optics_kit.team.store import TeamStore
+from os_optics_kit.team.store import ACTOR_ENV, TeamStore
 
 REQUEST = "Design a 4x beam expander for 633 nm, 1 mm input beam, RMS wavefront error under 0.05 waves.\n"
 
@@ -32,12 +32,15 @@ class TeamCase(unittest.TestCase):
         self._tmp = TempDir()
         self.ws = self._tmp.__enter__()
         self.addCleanup(self._tmp.__exit__, None, None, None)
-        for key in ("OS_OPTICS_USER_SKILLS", "SOURCE_DATE_EPOCH", "OS_OPTICS_USER_SETTINGS", "OS_OPTICS_DESIGN_MODE"):
+        for key in ("OS_OPTICS_USER_SKILLS", "SOURCE_DATE_EPOCH", "OS_OPTICS_USER_SETTINGS", "OS_OPTICS_DESIGN_MODE",
+                    *ACTOR_ENV.values()):
             self.addCleanup(os.environ.pop, key, None) if key not in os.environ else \
                 self.addCleanup(os.environ.__setitem__, key, os.environ[key])
         os.environ["OS_OPTICS_USER_SKILLS"] = str(self.ws / "user-skills")
         os.environ["OS_OPTICS_USER_SETTINGS"] = str(self.ws / "user-settings.json")
         os.environ.pop("OS_OPTICS_DESIGN_MODE", None)
+        for variable in ACTOR_ENV.values():  # the host's attestation is per test (``as_agent``), never inherited
+            os.environ.pop(variable, None)
 
     def write(self, name: str, text: str) -> Path:
         path = self.ws / name
@@ -55,6 +58,25 @@ class TeamCase(unittest.TestCase):
 
     def cli(self, *argv):
         return invoke(team_tool.main, [*argv, "--workspace", str(self.ws)])
+
+    @contextlib.contextmanager
+    def as_agent(self, session: str | None, **facts: str):
+        """Run as the agent the host attests (``DSH_SESSION_ID`` and ``DSH_OSO_*``); None: a host that attests none."""
+        saved = {v: os.environ.get(v) for v in ACTOR_ENV.values()}
+        for variable in ACTOR_ENV.values():
+            os.environ.pop(variable, None)
+        if session is not None:
+            os.environ[ACTOR_ENV["session"]] = session
+            for field, value in facts.items():
+                os.environ[ACTOR_ENV[field]] = value
+        try:
+            yield
+        finally:
+            for variable, value in saved.items():
+                if value is None:
+                    os.environ.pop(variable, None)
+                else:
+                    os.environ[variable] = value
 
 
 class RequirementAndLedgerTests(TeamCase):
@@ -297,6 +319,402 @@ class ReviewTests(TeamCase):
         self.assertEqual(json.loads(err)["error"]["code"], "INITIAL_JUDGEMENT_MISSING")
 
 
+LEAD = {"root": "lead-1", "preset": "os-optics-lead", "context": "root"}
+
+
+def staff(name: str, context: str = "fresh") -> dict:
+    return {"root": "lead-1", "parent": "lead-1", "preset": "os-optics-staff", "name": name, "context": context}
+
+
+class ReviewCase(TeamCase):
+    """A team record started by the root lead ``lead-1``, and a review run by attested agents."""
+
+    def setUp(self):
+        super().setUp()
+        with self.as_agent("lead-1", **LEAD):
+            self.init()
+
+    def review(self, rid: str) -> dict:
+        reviews = api.status(workspace=self.ws)["observations"]["reviews"]
+        return next(r for r in reviews if r["id"] == rid)
+
+    def run_review(self, kind: str, *, starter=("lead-1", LEAD), initial=("st-1", staff("st-1")), reader=None,
+                   final=None) -> str:
+        with self.as_agent(starter[0], **starter[1]):
+            rid = api.review_start(kind, workspace=self.ws)["id"]
+        with self.as_agent(initial[0], **initial[1]):
+            api.review_submit(rid, self.write(f"{rid}-i.md", "first"), stage="initial", workspace=self.ws)
+        reader, final = reader or initial, final or initial
+        with self.as_agent(reader[0], **reader[1]):
+            api.review_history(rid, workspace=self.ws)
+        with self.as_agent(final[0], **final[1]):
+            api.review_submit(rid, self.write(f"{rid}-f.md", "second"), stage="final", workspace=self.ws)
+        return rid
+
+
+class ReviewIdentityTests(ReviewCase):
+    """Who did a task or a review is the host's attestation on every journal event; status reports, without
+    thresholds, whether each review was independent (os-optics-agent#12 principles 1, 13 and 15)."""
+
+    def test_every_event_carries_the_attested_actor_and_only_then(self):
+        with self.as_agent("cmd-1", root="lead-1", parent="lead-1", preset="os-optics-commander", name="kep",
+                           context="fresh"):
+            api.route_open("kep", intent="two positive groups", workspace=self.ws)
+        with self.as_agent(None):
+            api.ledger_add("assumption", "BK7 only", workspace=self.ws)
+        events = TeamStore(self.ws).events()
+        self.assertEqual(events[0]["actor"], {"session": "lead-1", **LEAD})
+        self.assertEqual(events[1]["actor"], {"session": "cmd-1", "root": "lead-1", "parent": "lead-1",
+                                              "preset": "os-optics-commander", "name": "kep", "context": "fresh"})
+        self.assertNotIn("actor", events[2])
+        # an empty session id attests nothing
+        with self.as_agent("  ", preset="os-optics-staff"):
+            api.ledger_add("assumption", "N-SF11 allowed", workspace=self.ws)
+        self.assertNotIn("actor", TeamStore(self.ws).events()[-1])
+
+    def test_a_fresh_staff_review_is_independent(self):
+        rid = self.run_review("optical")
+        facts = self.review(rid)
+        self.assertEqual(facts["independent"], True, facts)
+        self.assertEqual(facts["problems"], [])
+        self.assertEqual(facts["sequence"], "start>initial>history>final")
+        self.assertEqual(facts["started_by"]["session"], "lead-1")
+        self.assertEqual(facts["reviewer"], {"session": "st-1", "root": "lead-1", "preset": "os-optics-staff",
+                                             "context": "fresh", "name": "st-1"})
+        self.assertEqual(facts["stage"], "final")
+        self.assertEqual(facts["commits_since_start"], 0)
+        # the lead's own look at the stage-two records is not part of the review
+        with self.as_agent("lead-1", **LEAD):
+            api.review_history(rid, workspace=self.ws)
+        self.assertEqual(self.review(rid)["independent"], True)
+        # last_review keeps its shape
+        self.assertEqual(api.status(workspace=self.ws)["observations"]["last_review"]["optical"],
+                         {"id": rid, "stage": "final"})
+
+    def test_self_review_is_accepted_but_never_independent(self):
+        rid = self.run_review("mission", initial=("lead-1", LEAD))
+        facts = self.review(rid)
+        self.assertIs(facts["independent"], False)
+        self.assertIn("self-review", facts["problems"])
+
+    def test_a_forked_reviewer_inherits_the_leads_context(self):
+        rid = self.run_review("optical", initial=("fk-1", staff("fk-1", context="fork")))
+        facts = self.review(rid)
+        self.assertIs(facts["independent"], False)
+        self.assertEqual(facts["problems"], ["inherited-context"])
+
+    def test_a_changed_reviewer_is_reported(self):
+        rid = self.run_review("optical", reader=("st-2", staff("st-2")), final=("st-2", staff("st-2")))
+        facts = self.review(rid)
+        self.assertIs(facts["independent"], False)
+        self.assertEqual(facts["problems"], ["reviewer-changed"])
+
+    def test_the_final_judgement_waits_for_the_reviewers_own_history_read(self):
+        with self.as_agent("lead-1", **LEAD):
+            rid = api.review_start("mission", workspace=self.ws)["id"]
+        with self.as_agent("st-1", **staff("st-1")):
+            api.review_submit(rid, self.write("i.md", "first"), stage="initial", workspace=self.ws)
+            self.refused("HISTORY_NOT_READ", api.review_submit, rid, self.write("f.md", "final"), stage="final",
+                         workspace=self.ws)
+        with self.as_agent("lead-1", **LEAD):  # the lead reading the records is not the reviewer reading them
+            api.review_history(rid, workspace=self.ws)
+        with self.as_agent("st-1", **staff("st-1")):
+            self.refused("HISTORY_NOT_READ", api.review_submit, rid, self.ws / "f.md", stage="final",
+                         workspace=self.ws)
+            api.review_history(rid, workspace=self.ws)
+            api.review_history(rid, workspace=self.ws)  # a re-read journals nothing new
+            api.review_submit(rid, self.ws / "f.md", stage="final", workspace=self.ws)
+        reads = [e for e in TeamStore(self.ws).events() if e["type"] == "review-history"]
+        self.assertEqual([e["actor"]["session"] for e in reads], ["lead-1", "st-1"])
+        self.assertEqual(self.review(rid)["independent"], True)
+
+    def test_an_unattested_review_is_neither_independent_nor_dependent(self):
+        with self.as_agent(None):
+            rid = self.run_review("optical", starter=(None, {}), initial=(None, {}))
+        facts = self.review(rid)
+        self.assertIsNone(facts["independent"])
+        self.assertEqual(facts["problems"], ["unattested"])
+        self.assertIsNone(facts["reviewer"])
+
+    def test_a_review_started_by_an_older_kit_keeps_its_rules(self):
+        store = TeamStore(self.ws)
+        folder = store.root / "reviews" / "R1"
+        folder.mkdir(parents=True)
+        (folder / "brief-initial.md").write_text("brief\n", encoding="utf-8")
+        with store.locked():
+            store.append({"type": "review", "action": "start", "id": "R1", "kind": "optical",
+                          "dir": store.rel(folder), "tree_seq": 0})
+        with self.as_agent("st-1", **staff("st-1")):
+            api.review_submit("R1", self.write("i.md", "first"), stage="initial", workspace=self.ws)
+            api.review_submit("R1", self.write("f.md", "final"), stage="final", workspace=self.ws)
+        facts = self.review("R1")
+        self.assertIn("history-not-read", facts["problems"])
+        self.assertIs(facts["independent"], False)
+
+    def test_a_retried_review_start_reuses_the_pending_review(self):
+        first = api.review_start("optical", focus="is kep worth more?", workspace=self.ws)
+        lines = len(TeamStore(self.ws).events())
+        again = api.review_start("optical", focus="is kep worth more?", workspace=self.ws)
+        self.assertEqual((again["id"], again["path"], again["prompt"], again["reused"]),
+                         (first["id"], first["path"], first["prompt"], True))
+        self.assertFalse(first["reused"])
+        self.assertEqual(len(TeamStore(self.ws).events()), lines, "a reused review appends nothing")
+        # another question, another kind, or a review already under way: a new review
+        self.assertNotEqual(api.review_start("optical", workspace=self.ws)["id"], first["id"])
+        self.assertNotEqual(api.review_start("mission", focus="is kep worth more?", workspace=self.ws)["id"],
+                            first["id"])
+        api.review_submit(first["id"], self.write("i.md", "first"), stage="initial", workspace=self.ws)
+        self.assertNotEqual(api.review_start("optical", focus="is kep worth more?", workspace=self.ws)["id"],
+                            first["id"])
+
+    def test_the_new_event_type_is_skipped_by_older_readers(self):
+        """An older kit checks only the event types it knows (ledger, route, task, review) and skips the rest, so a
+        journal with review-history events stays readable there; a new action of a known type would not be."""
+        self.run_review("optical")
+        events = TeamStore(self.ws).events()
+        added = {e["type"] for e in events} - {"ledger", "route", "task", "review"}
+        self.assertEqual(added, {"review-history"})
+        review_actions = {e["action"] for e in events if e["type"] == "review"}
+        self.assertEqual(review_actions, {"start", "submit"})
+
+    def test_cli_review_flow_reports_reuse_and_history_refusal(self):
+        code, out, err = self.cli("review", "start", "optical")
+        self.assertEqual(code, 0, err)
+        self.assertIs(out["reused"], False)
+        code, again, err = self.cli("review", "start", "optical")
+        self.assertEqual((code, again["id"], again["reused"]), (0, out["id"], True), err)
+        code, _, err = self.cli("review", "submit", out["id"], "--stage", "initial", str(self.write("i.md", "x")))
+        self.assertEqual(code, 0, err)
+        code, _, err = self.cli("review", "submit", out["id"], "--stage", "final", str(self.write("f.md", "y")))
+        self.assertEqual(code, 4)
+        self.assertEqual(json.loads(err)["error"]["code"], "HISTORY_NOT_READ")
+        code, status, err = self.cli("status")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(status["observations"]["reviews"][0]["sequence"], "start>initial")
+
+
+class ReviewProvenanceTests(ReviewCase):
+    """Independence needs evidence of who reviewed and for which mandate (os-optics-agent#12 principles 13 and 15):
+    a fresh os-optics-staff agent the host started in the opener's conversation, whose journal holds nothing but its
+    review, for a mandate nobody changed since. Each counterexample from the owner's reproduction is here."""
+
+    def both(self, **kwargs) -> tuple[dict, dict]:
+        optical = self.run_review("optical", **kwargs)
+        mission = self.run_review("mission", **kwargs)
+        return self.review(optical), self.review(mission)
+
+    def test_two_fresh_staff_reviews_are_independent_for_the_current_mandate(self):
+        optical = self.review(self.run_review("optical", initial=("st-1", staff("st-1"))))
+        mission = self.review(self.run_review("mission", initial=("st-2", staff("st-2"))))
+        for facts in (optical, mission):
+            self.assertIs(facts["independent"], True, facts)
+            self.assertEqual(facts["problems"], [])
+            self.assertEqual((facts["mandate_changes_since_start"], facts["mandate_changes"]), (0, []))
+
+    def test_the_lead_reviewing_itself_is_never_independent(self):
+        optical, mission = self.both(initial=("lead-1", LEAD))
+        for facts in (optical, mission):
+            self.assertIs(facts["independent"], False)
+            self.assertIn("self-review", facts["problems"])
+            self.assertIn("not-staff-reviewer", facts["problems"])
+
+    def test_another_conversation_is_not_an_independent_reviewer(self):
+        """Counterexample 1: another root lead (lead-2) wrote both reviews of lead-1's design. Standalone it cannot
+        submit to lead-1's review at all (#193: REQUIREMENT_FOREIGN); two conversations bound to one design share its
+        record, and there it is never an independent reviewer."""
+        with self.as_agent("lead-1", **LEAD):
+            rid = api.review_start("optical", workspace=self.ws)["id"]
+        with self.as_agent("lead-2", **{**LEAD, "root": "lead-2"}):
+            self.refused("REQUIREMENT_FOREIGN", api.review_submit, rid, self.write("x.md", "first"), stage="initial",
+                         workspace=self.ws)
+        bound = {"design": "d-cccccccccccc"}
+        lead_1 = ("lead-1", {**LEAD, **bound})
+        with self.as_agent(lead_1[0], **lead_1[1]):
+            self.init()
+            optical, mission = self.both(starter=lead_1, initial=("lead-2", {**LEAD, "root": "lead-2", **bound}))
+            for facts in (optical, mission):
+                self.assertIs(facts["independent"], False, facts)
+                for problem in ("not-staff-reviewer", "other-conversation", "context-not-fresh"):
+                    self.assertIn(problem, facts["problems"])
+            self.assertIn("reviewer-not-fresh", mission["problems"])
+            # a staff agent of another conversation is not either, even when fresh there
+            facts = self.review(self.run_review("optical", starter=lead_1,
+                                                initial=("st-x", {**staff("st-x"), "root": "lead-2", **bound})))
+            self.assertEqual((facts["independent"], facts["problems"]), (False, ["other-conversation"]))
+
+    def test_a_commander_is_not_an_independent_reviewer(self):
+        """Counterexample 2: an executor (a tactical commander) wrote both reviews."""
+        optical, mission = self.both(initial=("cmd", {**staff("cmd"), "preset": "os-optics-commander"}))
+        self.assertEqual((optical["independent"], optical["problems"]), (False, ["not-staff-reviewer"]))
+        self.assertEqual((mission["independent"], mission["problems"]),
+                         (False, ["not-staff-reviewer", "reviewer-not-fresh"]))
+
+    def test_a_reviewer_reused_for_the_second_review_is_not_fresh(self):
+        """Counterexample 3: st-1 finished the optical review (it read the history) and then wrote the mission one."""
+        optical, mission = self.both(initial=("st-1", staff("st-1")))
+        self.assertIs(optical["independent"], True, "its own review stays independent")
+        self.assertEqual((mission["independent"], mission["problems"]), (False, ["reviewer-not-fresh"]))
+
+    def test_a_reviewer_with_earlier_journal_work_is_not_fresh(self):
+        # a staff agent that worked for the team before (a fact, a task step) is not a blank start
+        with self.as_agent("st-3", **staff("st-3")):
+            api.ledger_add("fact", "the kep route reached 0.04 waves", evidence=["node abc"], workspace=self.ws)
+        facts = self.review(self.run_review("optical", initial=("st-3", staff("st-3"))))
+        self.assertEqual((facts["independent"], facts["problems"]), (False, ["reviewer-not-fresh"]))
+        # nor is one that read another review's stage-two records before its own first judgement
+        with self.as_agent("lead-1", **LEAD):
+            first = api.review_start("optical", workspace=self.ws)["id"]
+            second = api.review_start("mission", workspace=self.ws)["id"]
+        with self.as_agent("st-4", **staff("st-4")):
+            api.review_submit(first, self.write("a.md", "first"), stage="initial", workspace=self.ws)
+        with self.as_agent("st-5", **staff("st-5")):
+            api.review_history(first, workspace=self.ws)
+            api.review_submit(second, self.write("b.md", "first"), stage="initial", workspace=self.ws)
+        self.assertIn("reviewer-not-fresh", self.review(second)["problems"])
+        # st-5's read of the first review is not part of it: st-4 is still its only, fresh writer
+        self.assertEqual((self.review(first)["independent"], self.review(first)["problems"]), (True, []))
+
+    def test_a_new_requirement_makes_earlier_reviews_stale(self):
+        """Counterexample 4: after two valid reviews, another lead records a user change. The reviews keep their
+        independence (who reviewed) but no longer cover the current mandate."""
+        rids = [self.run_review("optical", initial=("st-1", staff("st-1"))),
+                self.run_review("mission", initial=("st-2", staff("st-2")))]
+        with self.as_agent("lead-2", **{**LEAD, "root": "lead-2"}):
+            change = api.ledger_add("user-change", "Replace the 4x goal with 12x and use a different wavelength.",
+                                    source="synthetic spec update", workspace=self.ws)["id"]
+        for rid in rids:
+            facts = self.review(rid)
+            self.assertIs(facts["independent"], True)
+            self.assertEqual((facts["mandate_changes_since_start"], facts["mandate_changes"]), (1, [change]))
+            self.assertEqual(facts["commits_since_start"], 0)
+
+    def test_what_counts_as_a_mandate_change(self):
+        with self.as_agent("lead-1", **LEAD):
+            criterion = api.ledger_add("criterion", "RMS WFE at 633 nm", workspace=self.ws)["id"]
+        rid = self.run_review("optical")
+        with self.as_agent("lead-1", **LEAD):
+            # the team's working records do not change what the design must achieve
+            api.ledger_add("assumption", "N-BK7 only", workspace=self.ws)
+            api.ledger_add("view", "kep is easier to build", workspace=self.ws)
+            api.route_open("kep", intent="two positive groups", workspace=self.ws)
+            self.assertEqual(self.review(rid)["mandate_changes"], [])
+            # a constraint, a criterion, or any entry that replaces one does
+            dropped = api.ledger_add("assumption", "WFE no longer graded", supersedes=criterion,
+                                     workspace=self.ws)["id"]
+            constraint = api.ledger_add("constraint", "max length 80 mm", source="supplier", workspace=self.ws)["id"]
+        self.assertEqual(self.review(rid)["mandate_changes"], [dropped, constraint])
+
+    def test_the_host_run_review_contract_counts_as_independent(self):
+        """Lane B's shape: for an autonomous lead that ignored the team checkpoint, the OS Optics host runs `team init
+        --text` (no record yet) and `team review start optical` with the lead's attested identity, then starts a fresh
+        os-optics-staff child of the lead with the kit's verbatim prompt; the child does all three steps."""
+        ws = self.ws / "host-run"
+        ws.mkdir()
+        lead = ("lead-9", {"root": "lead-9", "preset": "os-optics-lead", "context": "root"})
+        child = ("st-9", {"root": "lead-9", "parent": "lead-9", "preset": "os-optics-staff", "name": "reviewer",
+                          "context": "fresh"})
+
+        def run(*argv):
+            code, out, err = invoke(team_tool.main, [*argv, "--workspace", str(ws)])
+            self.assertEqual(code, 0, err)
+            return out
+
+        with self.as_agent(lead[0], **lead[1]):
+            run("init", "--text", "Design a 4x beam expander for 633 nm.")
+            run("route", "open", "kep", "--intent", "two positive groups")  # the lead's own work before it
+            started = run("review", "start", "optical")
+        self.assertTrue(started["prompt"].startswith("Read "))
+        with self.as_agent(child[0], **child[1]):
+            run("review", "submit", started["id"], "--stage", "initial", str(self.write("h-i.md", "first")))
+            run("review", "history", started["id"])
+            run("review", "submit", started["id"], "--stage", "final", str(self.write("h-f.md", "second")))
+        with self.as_agent(lead[0], **lead[1]):  # the lead goes on and reads the outcome of the review
+            run("review", "history", started["id"])
+            facts = run("status")["observations"]["reviews"][0]
+        self.assertEqual((facts["independent"], facts["problems"], facts["sequence"]),
+                         (True, [], "start>initial>history>final"))
+        self.assertEqual(facts["started_by"]["session"], "lead-9")
+        self.assertEqual(facts["mandate_changes_since_start"], 0)
+
+    def test_a_commander_may_open_a_review_for_a_fresh_staff_reviewer(self):
+        rid = self.run_review("optical", starter=("cmd-1", {"root": "lead-1", "parent": "lead-1",
+                                                           "preset": "os-optics-commander", "context": "fresh"}),
+                              initial=("st-6", {**staff("st-6"), "parent": "cmd-1"}))
+        self.assertEqual((self.review(rid)["independent"], self.review(rid)["problems"]), (True, []))
+
+    def test_a_continuing_lead_keeps_the_reviews_of_the_same_design(self):
+        """A rewound or resumed lead (its own conversation id) that continues the same design (bound to it: standalone
+        another conversation id gets REQUIREMENT_FOREIGN), with no design commit and no mandate change, keeps the
+        reviews: its own work and reads do not touch who reviewed."""
+        bound = {"design": "d-cccccccccccc"}
+        lead_1 = ("lead-1", {**LEAD, **bound})
+        with self.as_agent(lead_1[0], **lead_1[1]):
+            self.init()
+            rids = [self.run_review("optical", starter=lead_1, initial=("st-1", {**staff("st-1"), **bound})),
+                    self.run_review("mission", starter=lead_1, initial=("st-2", {**staff("st-2"), **bound}))]
+        with self.as_agent("lead-1r", **{**LEAD, "root": "lead-1r", **bound}):
+            api.ledger_add("assumption", "N-BK7 only", workspace=self.ws)
+            api.route_open("kep", intent="two positive groups", workspace=self.ws)
+            for rid in rids:
+                api.review_history(rid, workspace=self.ws)
+            for rid in rids:
+                facts = self.review(rid)
+                self.assertEqual((facts["independent"], facts["problems"], facts["mandate_changes_since_start"]),
+                                 (True, [], 0))
+
+    def test_an_older_journal_without_the_needed_facts_never_claims_independence(self):
+        """Events from a host that attested only the session (or an older Kit's journal) lack the preset, context and
+        conversation: the review is not independent-true, and stays readable."""
+        with self.as_agent("lead-1"):
+            rid = api.review_start("optical", workspace=self.ws)["id"]
+        with self.as_agent("st-1"):
+            api.review_submit(rid, self.write("i.md", "first"), stage="initial", workspace=self.ws)
+            api.review_history(rid, workspace=self.ws)
+            api.review_submit(rid, self.write("f.md", "second"), stage="final", workspace=self.ws)
+        facts = self.review(rid)
+        self.assertEqual((facts["independent"], facts["problems"]), (None, ["attestation-incomplete"]))
+        # a journal line written by hand with an actor of unknown shape is unattested, not independent
+        store = TeamStore(self.ws)
+        with store.locked():
+            store.append({"type": "review", "action": "start", "id": "R2", "kind": "mission",
+                          "dir": ".os-optics/team/reviews/R2", "tree_seq": 0, "sequence": 2,
+                          "actor": {"session": 7}})
+        self.assertIsNone(self.review("R2")["independent"])
+
+    def test_status_names_the_conversation_that_opened_a_review(self):
+        """A delivery record decides which conversation a review belongs to: status reports the attested root of the
+        opener and the reviewer, and invents none for an actor attested without it."""
+        facts = self.review(self.run_review("optical", initial=("st-1", staff("st-1"))))
+        self.assertEqual(facts["started_by"], {"session": "lead-1", **LEAD})
+        self.assertEqual(facts["reviewer"], {"session": "st-1", "root": "lead-1", "preset": "os-optics-staff",
+                                             "context": "fresh", "name": "st-1"})
+        with self.as_agent("lead-1"):
+            rid = api.review_start("mission", workspace=self.ws)["id"]
+        self.assertEqual(self.review(rid)["started_by"], {"session": "lead-1"})
+
+    def test_a_retry_reuses_only_its_own_conversations_pending_review(self):
+        """A restarted lead or a helper of the same conversation gets the pending review. Another conversation in the
+        shared workspace (the host's verbatim focus) gets no review of this requirement at all (#193: it would read
+        lead-1's request as its own); two conversations of one bound design each open their own
+        (test_team_design)."""
+        focus = "Conversation lead-2 asks for an independent assessment of a new 12x system at a different wavelength."
+        with self.as_agent("lead-1", **LEAD):
+            first = api.review_start("optical", focus=focus, workspace=self.ws)
+        with self.as_agent("cmd-1", root="lead-1", parent="lead-1", preset="os-optics-commander", context="fresh"):
+            self.assertEqual(api.review_start("optical", focus=focus, workspace=self.ws)["id"], first["id"])
+        with self.as_agent("lead-2", **{**LEAD, "root": "lead-2"}):
+            self.refused("REQUIREMENT_FOREIGN", api.review_start, "optical", focus=focus, workspace=self.ws)
+        with self.as_agent("lead-1", **LEAD):
+            self.assertEqual(api.review_start("optical", focus=focus, workspace=self.ws)["id"], first["id"])
+        self.assertEqual([r["id"] for r in api.status(workspace=self.ws)["observations"]["reviews"]], [first["id"]])
+
+    def test_a_pending_review_claims_nothing(self):
+        with self.as_agent("lead-1", **LEAD):
+            rid = api.review_start("optical", workspace=self.ws)["id"]
+        facts = self.review(rid)
+        self.assertEqual((facts["stage"], facts["independent"], facts["problems"]), ("pending", None, []))
+
+
 class TreeStatusTests(TeamCase):
     def test_branch_heads_reach_briefs_without_the_engine(self):
         synthetic = tf.Synthetic(self.ws)
@@ -310,6 +728,30 @@ class TreeStatusTests(TeamCase):
         self.assertNotIn("paraxial start", text, "commit messages carry the team's views")
         text = (self.ws / api.review_start("optical", workspace=self.ws)["path"]).read_text(encoding="utf-8")
         self.assertIn("paraxial start", text)
+
+    def test_briefs_call_a_line_of_work_a_solution(self):
+        """What a reader of a brief works on is a solution; "branch" stays an option name (``route open --branch``)
+        and a record field, and no brief says it."""
+        synthetic = tf.Synthetic(self.ws)
+        tf.write_ref(self.ws, "main", synthetic.node("baseline", message="paraxial start"))
+        self.init()
+        api.route_open("kep", intent="two positive groups", branch="kep-a", workspace=self.ws)
+        api.task_open("drive", mandate="drive kep to the goal", workspace=self.ws)
+        results = {"mission": api.review_start("mission", workspace=self.ws),
+                   "optical": api.review_start("optical", workspace=self.ws),
+                   "lead": api.brief("lead", workspace=self.ws), "secretary": api.brief("secretary", workspace=self.ws),
+                   "commander": api.brief("tactical-commander", task="drive", workspace=self.ws)}
+        texts = {name: (self.ws / result["path"]).read_text(encoding="utf-8") for name, result in results.items()}
+        self.assertIn("The newest node of each solution, without the team's metrics, rankings or commit messages:\n\n"
+                      "- `main` at node", texts["mission"])
+        self.assertIn("The newest node of each solution, with its metrics:\n\n- `main` at node", texts["optical"])
+        for name in ("lead", "secretary", "commander"):
+            self.assertIn("The newest node of each solution:\n\n- `main` at node", texts[name], name)
+        for name in ("optical", "lead", "secretary"):
+            self.assertIn("`kep` (active, solution `kep-a`): two positive groups", texts[name], name)
+        for name, text in texts.items():
+            self.assertNotIn("Branch heads", text, name)
+            self.assertNotIn("branch `", text, name)
 
     @requires_engine
     def test_commits_since_review_and_newest_route(self):

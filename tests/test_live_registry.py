@@ -1228,5 +1228,130 @@ class LegacyStreamTests(unittest.TestCase):
                 self.assertFalse(reader(channel, "../x"))
 
 
+
+class PublisherSessionTests(unittest.TestCase):
+    """The conversation that publishes a run (``session``): where ``live run`` takes it from, where it is recorded,
+    what the documents show, and the CURRENT_FROM_OTHER_SESSION warning when a run continues another conversation's
+    design without declaring it."""
+
+    #: no host variable of the shell running the tests leaks into these runs
+    CLEAR = {name: "" for name in capture.SESSION_ENVS}
+
+    def _run(self, tmp: Path, project: Path, *argv: str, env: dict | None = None) -> tuple[int, dict | None, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {**fake_env(tmp, "ok"), **self.CLEAR, **(env or {})}), \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr", err), \
+                mock.patch("os_optics_kit.live.capture.require_engine"):
+            code = live_tool.main(["run", str(project), "--out-dir", str(tmp / "runs" / project.stem),
+                                   "--channel", str(tmp / "channel"), *argv])
+        lines = [json.loads(line) for line in err.getvalue().splitlines() if line.startswith("{")]
+        live = next((line["live"] for line in lines if "live" in line), None)
+        return code, live, err.getvalue()
+
+    def test_precedence_option_kit_variable_host_root_then_own_session(self):
+        full = {"OS_OPTICS_KIT_LIVE_SESSION": "kit-s", "DSH_OSO_ROOT_SESSION_ID": "session-root",
+                "DSH_SESSION_ID": "session-child"}
+        self.assertEqual(capture.resolve_session("opt-1", full)[:2], ("opt-1", "--session"))
+        self.assertEqual(capture.resolve_session(None, full)[:2], ("kit-s", "OS_OPTICS_KIT_LIVE_SESSION"))
+        no_kit = {**full, "OS_OPTICS_KIT_LIVE_SESSION": " "}
+        self.assertEqual(capture.resolve_session(None, no_kit)[:2], ("session-root", "DSH_OSO_ROOT_SESSION_ID"))
+        self.assertEqual(capture.resolve_session(None, {"DSH_SESSION_ID": "session-child"})[:2],
+                         ("session-child", "DSH_SESSION_ID"))
+        self.assertEqual(capture.resolve_session(None, {}), (None, None, None))
+        # a value that is not an id: refused as an option, not recorded (with a warning) from the environment
+        with self.assertRaises(capture.LiveRunError) as refused:
+            capture.resolve_session("two words", {})
+        self.assertEqual(refused.exception.code, "SESSION_INVALID")
+        session, where, warning = capture.resolve_session(None, {"DSH_OSO_ROOT_SESSION_ID": "x" * 200})
+        self.assertEqual((session, where, warning["code"], warning["variable"]),
+                         (None, None, "LIVE_SESSION_IGNORED", "DSH_OSO_ROOT_SESSION_ID"))
+
+    def test_recorded_on_attempt_version_case_and_shown_by_the_documents(self):
+        with TempDir() as tmp:
+            channel, projects = tmp / "channel", tmp / "projects"
+            one = _write(projects, "one.json", _lens(1))
+            # the host's top-level conversation, not the calling helper's own session
+            code, live, err = self._run(tmp, one, "--case", "lens", env={
+                "DSH_OSO_ROOT_SESSION_ID": "session-a", "DSH_SESSION_ID": "session-a-helper"})
+            # (the stand-in Engine ends as a run with unmet targets: exit 1)
+            self.assertEqual((code, live["session"], live["version"]), (1, "session-a", "v1"), err)
+            folder = channel / "designs" / "lens"
+            self.assertEqual(_read(folder / "attempts" / "1.json")["session"], "session-a")
+            self.assertEqual(_read(folder / "versions" / "v1.json")["session"], "session-a")
+            self.assertEqual(_read(folder / "case.json")["created_session"], "session-a")
+            # another conversation retries the same content: its attempt is its own, the version and case stay A's
+            code, live, err = self._run(tmp, one, "--case", "lens", "--session", "session-b")
+            self.assertEqual((code, live["session"], live["version"], live["attempt"]), (1, "session-b", "v1", 2), err)
+            self.assertEqual(_read(folder / "versions" / "v1.json")["session"], "session-a")
+            # outside any conversation: none recorded
+            code, live, err = self._run(tmp, one, "--case", "lens")
+            self.assertEqual((code, live["session"]), (1, None), err)
+            self.assertIsNone(_read(folder / "attempts" / "3.json")["session"])
+            listed = registry.case_list(channel)["cases"][0]
+            self.assertEqual((listed["sessions"], listed["created_session"]), (["session-b", "session-a"], "session-a"))
+            entries = registry.case_attempts(channel, "lens")
+            self.assertEqual([e["session"] for e in entries], ["session-a", "session-b", None])
+            tree = registry.case_tree(channel, "lens")["case"]
+            self.assertEqual((tree["created_session"], tree["versions"][0]["session"]), ("session-a", "session-a"))
+            # the hub's state: per attempt, per version and per case
+            doc = hub._Case(tail=mock.Mock(case_key="lens", case_id="lens", legacy=False, order=0, created_t=1.0,
+                                           meta=_read(folder / "case.json"),
+                                           versions=registry.read_versions(channel, "lens"), current=None))
+            for n in (1, 2, 3):
+                doc.attempts[n] = mock.Mock(n=n, started_t=float(n), doc=_read(folder / "attempts" / f"{n}.json"))
+            shown = doc.as_dict(with_attempts=False)
+            self.assertEqual((shown["sessions"], shown["created_session"], shown["versions"][0]["session"]),
+                             (["session-b", "session-a"], "session-a", "session-a"))
+            # a refused --session starts nothing
+            code, live, err = self._run(tmp, one, "--case", "lens", "--session", "no spaces")
+            self.assertEqual((code, live, json.loads(err)["error"]["code"]), (4, None, "SESSION_INVALID"))
+            self.assertEqual(registry.attempt_numbers(channel, "lens"), [1, 2, 3])
+
+    def test_records_without_a_session_read_as_none(self):
+        with TempDir() as tmp:
+            channel = tmp / "channel"
+            reg = _register(channel, _write(tmp / "p", "a.json", _lens(1)))
+            writer = registry.AttemptWriter(channel, "lens", reg.version_id)
+            writer.begin({"host": "elsewhere", "wrapper_pid": 1, "started_t": time.time()})
+            [entry] = registry.case_attempts(channel, "lens")
+            listed = registry.case_list(channel)["cases"][0]
+            self.assertEqual((entry["session"], listed["sessions"], listed["created_session"]), (None, [], None))
+            self.assertNotIn("x", registry.read_versions(channel, "lens")["v1"].get("session") or "")
+            with self.assertRaises(registry.LiveRunError):
+                _register(channel, _write(tmp / "p", "b.json", _lens(2)), session="bad id")
+
+    def test_continuing_another_conversations_current_version_warns_but_registers(self):
+        with TempDir() as tmp:
+            projects = tmp / "projects"
+            a = _write(projects, "project.json", _lens(1))
+            code, live, err = self._run(tmp, a, "--session", "session-a")
+            self.assertEqual(code, 1, err)
+            case = live["case"]
+            # B writes a different design to the same path, names no case and no parent: it joins A's case on A's
+            # current version, as before, and is told so
+            a.write_text(json.dumps(_lens(2)), encoding="utf-8")
+            code, live, err = self._run(tmp, a, "--session", "session-b")
+            warnings = [w for w in (json.loads(x)["warning"] for x in err.splitlines() if x.startswith('{"warning"'))
+                        if w["code"] != "W"]  # (the stand-in Engine's own warning)
+            self.assertEqual((code, live["case"], live["version"], live["parent"], live["parent_basis"]),
+                             (1, case, "v2", "v1", "current"), err)
+            self.assertEqual([(w["code"], w["parent"], w["parent_session"]) for w in warnings],
+                             [("CURRENT_FROM_OTHER_SESSION", "v1", "session-a")])
+            # the same conversation continuing its own design, or a declared parent, is not warned about
+            a.write_text(json.dumps(_lens(3)), encoding="utf-8")
+            code, live, err = self._run(tmp, a, "--session", "session-b")
+            self.assertEqual((code, live["version"]), (1, "v3"))
+            self.assertNotIn("CURRENT_FROM_OTHER_SESSION", err)
+            a.write_text(json.dumps(_lens(4)), encoding="utf-8")
+            code, live, err = self._run(tmp, a, "--session", "session-c", "--parent", "v3")
+            self.assertEqual((code, live["parent_basis"]), (1, "explicit"))
+            self.assertNotIn("CURRENT_FROM_OTHER_SESSION", err)
+            # a separate design in its own case: no lineage to anyone
+            b = _write(tmp / "other", "project.json", _lens(9))
+            code, live, err = self._run(tmp, b, "--case", "b-design", "--session", "session-b")
+            self.assertEqual((code, live["case"], live["parent"], live["parent_basis"]), (1, "b-design", None, "root"))
+            self.assertNotIn("CURRENT_FROM_OTHER_SESSION", err)
+
+
 if __name__ == "__main__":
     unittest.main()

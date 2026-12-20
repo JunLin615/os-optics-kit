@@ -635,10 +635,24 @@ def retract_dead(path: Path) -> bool:
 def workspace_of(path: Path) -> Path:
     """The workspace of the Viewer input ``path``: the nearest of its folder (a run directory itself) and their
     ancestors holding a design tree (``.os-optics/VERSION``), else the folder holding the Project file or the run
-    directory. Independent of the current directory."""
+    directory. Independent of the current directory.
+
+    A process a host bound to a design (``design_scope``) takes the bound workspace for any input inside it: a bound
+    design's tree lives under ``.os-optics/designs/<id>``, so a Project in a working folder (``<ws>/designs/<folder>/
+    main``) has no ``.os-optics/VERSION`` above it, and the descriptor must never start a store inside that folder."""
+    from .. import design_scope
     from ..tree.store import STORE_DIR
+    from ..workflow_common import WorkflowError
 
     target = Path(path).resolve()
+    try:
+        binding = design_scope.current()
+    except WorkflowError:
+        binding = None
+    if binding is not None and binding.workspace is not None:
+        bound = binding.workspace.resolve()
+        if target == bound or bound in target.parents:
+            return bound
     start = target if target.is_dir() else target.parent
     for folder in (start, *start.parents):
         if (folder / STORE_DIR / "VERSION").is_file():

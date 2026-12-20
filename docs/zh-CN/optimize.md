@@ -199,6 +199,9 @@ Linux，16 个逻辑 CPU 与其他任务大量共享，1 分钟负载 54 到 105
 | `STOPPED` | 2 | 预算、迭代上限、求解器停止，或在不可行点上收敛，存在可行的最佳设计 |
 | `INTERRUPTED` | 130 | Ctrl-C；保留已写出的文件 |
 
+属于某个需求的 Project 完成优化后，在设计树中记为一个节点，保存最佳 Project 和 `result.json`：命令的输出在 `node`
+下给出它（[完成的运行自动成为节点](design-tree.md#完成的运行自动成为节点)）。
+
 `--out` 中有 `spec.json`（实际运行的规格：补全默认值，内联基础 Project，可单独再次运行）、`history.jsonl`（每次
 引擎计算一行：`index`、`role`（`start`、`step`、`jacobian`）、`candidate`、目标函数、数值、裕量、`infeasible`、
 `rays_lost`、`reason`、`seconds`、标识哈希，[滞后探测](#昂贵的约束来源)还有 `lagged`）、`result.json` 与

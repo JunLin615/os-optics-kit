@@ -18,6 +18,10 @@ after the execution step runs the Engine. `os-optics-kit zoom SPEC.json --out DI
 configurations of a [zoom study](zoom.md) as a sweep study in `DIR/study` (parameter `efl_mm`) and executes it, so
 the commands below apply to it too.
 
+A finished study of a Project that belongs to a requirement is recorded in the design tree as one node, never one
+node per sample: the command's output names it under `node`
+([finished runs become nodes](design-tree.md#finished-runs-become-nodes)).
+
 ## Run a study with several workers
 
 ```bash

@@ -108,12 +108,30 @@ def normalize_limits(limits):
     return out
 
 
+#: Takes every progress report of the evaluations of this process (``live.activity``: the command's live feed); None:
+#: nobody listens. What it raises is dropped.
+_PROGRESS_TAP = None
+
+
+def set_progress_tap(tap):
+    """Install ``tap(report)`` (None: remove it); returns the one it replaces."""
+    global _PROGRESS_TAP
+    previous, _PROGRESS_TAP = _PROGRESS_TAP, tap
+    return previous
+
+
 def _monitor(limits, started, stop):
     """The ``RunMonitor`` of one evaluation: the memory limit, and a stop when the time limit has passed or the study
     was cancelled (``stop["code"]`` names which)."""
     from os_optics.run_monitor import RunMonitor
 
     def on_progress(_report):
+        tap = _PROGRESS_TAP
+        if tap is not None:
+            try:
+                tap(_report)
+            except Exception:  # noqa: BLE001 - a listener never stops an evaluation
+                pass
         if monitor.cancelled:
             return
         if cancel_requested():

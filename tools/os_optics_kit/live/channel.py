@@ -25,6 +25,8 @@ import tempfile
 import time
 from typing import Any, BinaryIO
 
+from .. import _tempdir
+
 STREAM_SCHEMA = "os-optics-kit.live.stream"
 END_SCHEMA = "os-optics-kit.live.end"
 SCHEMA_VERSION = 1
@@ -60,6 +62,14 @@ def default_stream_id(project_path: str | Path) -> str:
     return f"{name}-{hashlib.sha1(str(resolved).encode('utf-8')).hexdigest()[:6]}"
 
 
+def design_stream_id(project_path: str | Path, design: str) -> str:
+    """``default_stream_id`` of a run bound to ``design``: the sanitized Project name + ``-`` + 8 hex of the design and
+    the resolved path, so two designs running one Project file keep apart cases (and never join an unbound run's)."""
+    resolved = Path(project_path).resolve()
+    name = re.sub(r"[^a-z0-9._-]+", "-", _project_name(resolved).lower()).strip("-._")[:55] or "project"
+    return f"{name}-{hashlib.sha1(f'{design}/{resolved}'.encode('utf-8')).hexdigest()[:8]}"
+
+
 def channels_root() -> Path:
     """The user's own folder of the channels of Projects outside a workspace: never a shared temporary folder another
     user could plant files in.
@@ -83,10 +93,24 @@ FOLDER_MARK = "folder.json"
 FOLDER_SCHEMA = "os-optics-kit.live.folder-channel"
 
 
-def default_channel(project_path: str | Path) -> Path:
-    """The channel a Project's runs use without ``--channel``: ``$OS_OPTICS_KIT_LIVE_CHANNEL`` when it is set, else
-    the channel of the Project's workspace (``project_channel``)."""
-    return env_channel() or project_channel(project_path)
+def default_channel(project_path: str | Path, environ: Any = None) -> Path:
+    """The channel a Project's runs use without ``--channel``: ``$OS_OPTICS_KIT_LIVE_CHANNEL`` when it is set, else in
+    design mode the bound workspace's (``design_channel``), else the channel of the Project's workspace
+    (``project_channel``)."""
+    return env_channel() or design_channel(environ) or project_channel(project_path)
+
+
+def design_channel(environ: Any = None) -> Path | None:
+    """The channel of a process a host bound to a design (``design_scope.current``): its workspace's own
+    (``<DSH_OSO_DESIGN_WORKSPACE>/.os-optics/live``, created by the first write), never a cache channel, whether or
+    not the workspace has a workspace-wide tree; None when unbound. A malformed binding is refused
+    (``DESIGN_ID_INVALID``, a ``WorkflowError``)."""
+    from ..design_scope import bound_workspace, current
+
+    binding = current(environ)
+    if binding is None:
+        return None
+    return workspace_channel(bound_workspace(binding)).resolve()
 
 
 def env_channel() -> Path | None:
@@ -97,16 +121,19 @@ def env_channel() -> Path | None:
 
 def store_workspace(path: str | Path) -> Path | None:
     """The workspace the file ``path`` lies in: the nearest of its folder and that folder's ancestors holding a
-    design-tree store (``.os-optics/VERSION``, the rule of ``node`` and ``view --tree``), or None."""
+    workspace's records (``folder_workspace``), or None."""
     return folder_workspace(Path(path).resolve().parent)
 
 
 def folder_workspace(folder: str | Path) -> Path | None:
-    """The nearest of ``folder`` and its ancestors holding a design-tree store, or None."""
-    from ..tree.store import STORE_DIR
+    """The nearest of ``folder`` and its ancestors holding a workspace's records, or None: the rule of ``node``
+    (``design_scope.is_workspace``): ``.os-optics/current.json``, ``.os-optics/VERSION`` (the workspace-wide tree of
+    earlier kits) or ``.os-optics/designs/`` (requirements). So a workspace that only has requirements, and no
+    workspace-wide tree, has its own channel like any other."""
+    from ..design_scope import is_workspace
 
     start = Path(folder).resolve()
-    return next((each for each in (start, *start.parents) if (each / STORE_DIR / "VERSION").is_file()), None)
+    return next((each for each in (start, *start.parents) if is_workspace(each)), None)
 
 
 def workspace_channel(workspace: str | Path) -> Path:
@@ -173,10 +200,7 @@ def make_channel(channel: str | Path) -> None:
         return
     channel.parent.mkdir(parents=True, exist_ok=True)
     try:
-        if os.name == "nt":
-            channel.mkdir()
-        else:
-            channel.mkdir(mode=0o700)
+        _tempdir.private_mkdir(channel)
     except FileExistsError:
         pass
 
@@ -285,7 +309,7 @@ class ChannelWriter:
         ``fields`` are the stream document's other members. Returns the attempt, or None when the channel cannot be
         written."""
         try:
-            self.stream_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            _tempdir.private_mkdir(self.stream_dir, parents=True, exist_ok=True)  # owner-only on POSIX
             attempt = max(_attempts_in(self.stream_dir), default=0) + 1
             while True:
                 try:

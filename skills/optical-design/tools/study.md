@@ -1,7 +1,7 @@
 ---
 name: study
 description: Run independent Engine evaluations as a resumable study, serially or in worker processes; plan, execute, aggregate and present as separate steps. Use it for sweeps, tolerance samples, candidate Projects and batches handed over by your own search code.
-version: 0.4.0
+version: 0.5.0
 command: os-optics-kit study
 requires: os-optics>=0.17,<0.18
 kind: tool
@@ -39,7 +39,8 @@ share these (`--evaluator run_project|session`) and `--plan-only`.
 sample.json}`, `journal.jsonl`, then `table.csv` and `summary.json` in plan order. Each record has
 `state` (`COMPLETED`, `REFUSED`, `FAILED`, `CANCELLED`, `NOT_RUN`), outcome, `timing`,
 `peak_memory_bytes`, `worker`, `evaluator`. Exit codes of the planning tool; 130 cancelled (running
-samples `CANCELLED`, the rest `NOT_RUN`).
+samples `CANCELLED`, the rest `NOT_RUN`). `study run` stdout: `node` when the finished study became a node
+(`tools/node/runs.md`).
 
 ## Minimal example
 
@@ -68,7 +69,7 @@ os-optics-kit plot sweep study --y target:spot_radius
 
 ## Version
 
-0.4.0: `--evaluator session`, `--keep-runs`.
-0.3.0 (os-optics-kit 0.5.0): evaluation adapter, zoom, compensated tolerance.
-0.2.0 (os-optics-kit 0.4.0): readers name the next step for an unexecuted study.
-0.1.0 (os-optics-kit 0.4.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.
+0.5.0: `node`. 0.4.0: `--evaluator session`, `--keep-runs`.
+0.3.0: evaluation adapter, zoom, compensated tolerance.
+0.2.0: readers name the next step for an unexecuted study.
+0.1.0 (os-optics-kit 0.4.0): first version.
