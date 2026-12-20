@@ -806,10 +806,9 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .think-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--acc); animation: thinkpulse 1.8s ease-in-out infinite; }
 .think.waiting .think-dot { animation: none; opacity: 0.4; }
 @keyframes thinkpulse { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.15); } }
-.seat-think { flex: 0 0 auto; font: 500 9.5px/1 var(--mono); letter-spacing: 0.04em; color: var(--dim); white-space: nowrap; }
+.seat-think { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 500 9.5px/1 var(--mono); letter-spacing: 0.04em; color: var(--dim); white-space: nowrap; }
 .seat-think:empty { display: none; }
 .seat.thinking .seat-think { animation: thinkfade 1.8s ease-in-out infinite; }
-.seat.thinking .seat-who { display: none; }   /* (its name keeps the room) */
 @keyframes thinkfade { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 
 /* 04 history: the whole session, scaled to fit (live-history.js): the density of every seat's events as one area,

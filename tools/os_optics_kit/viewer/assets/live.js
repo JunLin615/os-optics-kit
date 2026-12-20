@@ -2291,7 +2291,7 @@
   }
   // when the work last moved (server s), on which seat, and whether something runs now: between two calls of the
   // agent's (nothing runs) the deck shows a thinking pulse with the seconds since (live-panels.js renderThink)
-  function lastActivity() {
+  function lastCall() {
     var best = null, busy = false;
     historyAttempts().forEach(function (a) {
       if (isRunning(a)) busy = true;
@@ -2357,7 +2357,7 @@
     attemptNote: conversationText,
     // the commands of this scope, a command's seat, and when the work last moved (the thinking pulse)
     commands: function () { return live.commands.filter(ownCommand); }, commandSeat: commandSeat,
-    lastActivity: lastActivity
+    lastActivity: lastCall
   });
   // 04: the history strip (live-history.js)
   var histStrip = window.LiveHistory ? new window.LiveHistory({
