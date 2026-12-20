@@ -11,7 +11,7 @@ kind: workflow
 
 ## When to use
 
-- At intake of every design request, before planning; again when the user changes direction, evidence shows a
+- At intake of each design request, before planning; again when the user changes direction, evidence shows a
   material risk, or a usable design is ready.
 
 ## When not to use
@@ -36,22 +36,23 @@ make a result pass.
 | L4 research | broader exploration, deeper validation, iterative review of open questions or limits |
 
 "As good as possible" with no production need is usually L2; a stated yield or production requirement calls
-for the L3 checks it names; "quick feasibility" is L1; "explore the limits" is L4.
+for the L3 checks it names (report which metrics were perturbed; the others stay unverified); "quick
+feasibility" is L1; "explore the limits" is L4. A change of intent can raise or lower the depth.
 
 **Tell the user** in one plain progress note what you will deliver and the key assumptions, without the labels,
-so they can steer in ordinary words.
+so they can steer in plain words.
 
 **Before widening the work**, name the open question it settles: one that could change the design, the confidence
-in a claim, or the user's next decision. Deepen only that part (for example the axial alignment of a layout that
-proves sensitive), say why in a line, then return to the scope. A non-blocking improvement becomes a next step.
+in a claim, or the user's next decision. Deepen only that part (for example the axial alignment of a sensitive
+layout), say why in a line, then return to the scope. A non-blocking improvement becomes a next step.
 
 **Stop** when the requested outcome is supported and the reviews that apply are done (`workflows/optical-review.md`
-in a team): deliver. A requirement of the user that is still unmet keeps the work going; your optional
-optimization does not hold up delivery.
+in a team): deliver. An unmet requirement of the user keeps the work going until it is met or shown out of
+reach (then it is delivered as unresolved); your optional optimization does not hold up delivery.
 
 ## Outputs
 
-- The delivery: the Project, the evidence (node or run ids), the limitations, unresolved requirements named as
+- The delivery: the Project, its evidence (node or run ids), limitations, unresolved requirements named as
   such, and optional next steps (`workflows/design-tree.md`, step 8).
 
 ## Minimal example
@@ -70,4 +71,4 @@ wavefront. A yield study is a next step unless you need production numbers."
 
 ## Version
 
-0.1.0: first version (kit#216).
+0.1.0: first version.

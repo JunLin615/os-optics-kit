@@ -100,8 +100,8 @@
       "requires": "none",
       "path": "workflows/delivery-depth.md",
       "pages": [],
-      "tokens": 862,
-      "sha256": "7c6254b0bee446f4847e28cf32b359fea50536b5d24341380dea8bcd13fbdc69"
+      "tokens": 898,
+      "sha256": "f731703809051a6db55183cc7a9bf4f83066864f9085eff0102f934f6d1481e9"
     },
     {
       "name": "design-team",
@@ -899,8 +899,8 @@
     },
     {
       "path": "workflows/delivery-depth.md",
-      "sha256": "7c6254b0bee446f4847e28cf32b359fea50536b5d24341380dea8bcd13fbdc69",
-      "tokens": 862
+      "sha256": "f731703809051a6db55183cc7a9bf4f83066864f9085eff0102f934f6d1481e9",
+      "tokens": 898
     },
     {
       "path": "workflows/design-team.md",
