@@ -559,7 +559,7 @@ def main(argv=None):
             result["status"] = outcome_status(result["run"])
         return result
 
-    return wc.emit(workflow, {**wc.WORKFLOW_EXIT_CODES, "DESCRIBED": 0, "RUN_REFUSED": 4},
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), {**wc.WORKFLOW_EXIT_CODES, "DESCRIBED": 0, "RUN_REFUSED": 4},
                    execution_of=lambda summary: (summary.get("run") or {}).get("execution"))
 
 

@@ -50,6 +50,7 @@ except ModuleNotFoundError:  # numpy comes with os-optics; only an install witho
 from . import imaging_results
 from ._engine import require_matplotlib
 from .result_summary import ArgumentParser, emit_cli
+from .workflow_common import refuse_denied_output
 
 PROG = "os-optics-kit sfr"
 WORKFLOW = "sfr_slanted_edge_v1"
@@ -1130,7 +1131,7 @@ def main(argv=None):
                            overwrite=args.overwrite)
         return analyze_sfr(args.input, args.out, config)
 
-    return emit_cli(workflow, exit_status_key="status")
+    return emit_cli(lambda: refuse_denied_output(workflow), exit_status_key="status")
 
 
 __all__ = ["SfrConfig", "SfrError", "analyze_sfr", "compare", "crossing", "linearize", "measure_sfr",

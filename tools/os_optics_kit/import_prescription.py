@@ -358,4 +358,4 @@ def main(argv=None) -> int:
             return convert_directory(args.source, out_dir, catalog=args.catalog, overwrite=args.overwrite)
         return convert(args.source, args.out, catalog=args.catalog, overwrite=args.overwrite)
 
-    return wc.emit(workflow, {"IMPORTED": 0, "INCOMPLETE": 2})
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), {"IMPORTED": 0, "INCOMPLETE": 2})

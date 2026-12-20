@@ -1006,7 +1006,7 @@ def main(argv=None):
         return {"status": "COMPLETED", **gallery_module.write_bundle(args.dir, args.out, only=_split(args.only),
                                                                      overwrite=args.overwrite)}
 
-    return wc.emit(workflow, EXIT_CODES)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 
 
 if __name__ == "__main__":

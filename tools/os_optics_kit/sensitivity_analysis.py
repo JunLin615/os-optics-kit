@@ -1072,7 +1072,7 @@ def main(argv=None):
 
         return study_node.record_planned(args.out, compact(summary))  # a finished study is one design-tree node
 
-    return wc.emit(workflow, EXIT_CODES)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 
 
 if __name__ == "__main__":

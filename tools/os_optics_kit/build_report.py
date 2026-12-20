@@ -375,7 +375,7 @@ def main(argv=None):
                 "no_feasible": section.get("no_feasible"), "diagnostics": report["diagnostics"],
                 "artifacts": len(report["artifacts"]), "plots": len(report["plots"])}
 
-    return wc.emit(workflow)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow))
 
 
 if __name__ == "__main__":

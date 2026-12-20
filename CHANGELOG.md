@@ -351,6 +351,12 @@ that are not in a release yet come first, under "Unreleased".
   not a bare `FileExistsError`. Only the commands that may import matplotlib (`plot`, `measurements`, `sfr`, `mtf`,
   `image`, `present`, `sensitivity`, `tolerance`, `optimize`, `study`) choose its folder, so the others no longer
   make `<workspace>/.os-optics/cache/matplotlib`.
+- The commands that write results, figures or Projects (`measurements`, `plot`, `sfr`, `mtf`, `image`, `present`,
+  `render`, `field`, `field-points`, `report`, `sensitivity`, `tolerance`, `sweep`, `optimize`, `zoom`, `study`,
+  `compare`, `candidates`, `edit`, `export`, `import-prescription`, `modulator`, `cad`, `dfx`) refuse an output
+  folder they may not write with `WRITE_DENIED` ("reading works as usual"), as the tree commands do, instead of a
+  bare `PermissionError` (`render`: `FILE_ERROR`; `field`: a traceback) (kit#212). A `PermissionError` on a path
+  the process cannot read, such as a folder given as an input file on Windows, is not called a refused write.
 
 ## 0.8.0
 

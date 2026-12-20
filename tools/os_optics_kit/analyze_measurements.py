@@ -31,6 +31,7 @@ import platform
 
 from ._engine import require_matplotlib
 from .result_summary import ArgumentParser, emit_cli
+from .workflow_common import refuse_denied_output
 
 PROG = "os-optics-kit measurements"
 
@@ -370,7 +371,7 @@ def main(argv=None):
         input_path, output_dir, overwrite = args.pop("input"), args.pop("out"), args.pop("overwrite")
         return analyze_measurements(input_path, output_dir, MeasurementConfig(**args), overwrite=overwrite)
 
-    return emit_cli(workflow, exit_status_key="status")
+    return emit_cli(lambda: refuse_denied_output(workflow), exit_status_key="status")
 
 
 if __name__ == "__main__":

@@ -1425,7 +1425,7 @@ def main(argv=None):
         # a finished study is one design-tree node: the Project it wrote, with its trajectory
         return study_node.record_zoom(args.out, trajectory, compact(trajectory))
 
-    return wc.emit(workflow, EXIT_CODES)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 
 
 if __name__ == "__main__":
