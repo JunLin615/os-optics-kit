@@ -102,7 +102,9 @@ record before or during the review, such as another review), or, with `independe
 that attests nothing and `attestation-incomplete` when the preset, context or conversation is missing. Each review
 also reports `commits_since_start` and `mandate_changes_since_start` (with the ledger ids in `mandate_changes`): a
 requirement, user change, constraint or criterion recorded or superseded after the review opened means the review
-no longer covers the current goal. These are facts for the lead and the deliverable, not a gate: a review with
+no longer covers the current goal. `project_changes_since_start` counts the commits since then whose Project differs
+from the reviewed one (`basis.project_hash`): a review covers the current design while it is 0 (when it is null,
+`commits_since_start` must be 0) and `mandate_changes_since_start` is 0. These are facts for the lead and the deliverable, not a gate: a review with
 problems stays in the record, it just does not count as independent.
 
 ## A session

@@ -32,6 +32,12 @@ that are not in a release yet come first, under "Unreleased".
   what is under the pointer; a click on a run or node marker selects that attempt. The hub keeps a per-second count of
   each attempt (`history` and `commands` in the live state), rebuilt from the channel when the Viewer starts. A 44 px
   row in the workspace, a thin line in the presentation, hidden below 360 px.
+- `team status` reports, for each review, `project_changes_since_start`: how many of its `commits_since_start`
+  hold a Project whose hash differs from the reviewed one (`basis.project_hash`), so report or README commits right
+  after a review (same Project) count 0; after a design change later commits count too, a commit restoring the
+  reviewed Project counts 0, and the field is null when the basis has no Project hash or a commit's Project cannot
+  be read (os-optics-harness#58). A review covers the current design while it is 0 (when it is null,
+  `commits_since_start` must be 0) and `mandate_changes_since_start` is 0. Guide: `skills/optical-design/tools/team/record.md`.
 
 ### Changed
 
