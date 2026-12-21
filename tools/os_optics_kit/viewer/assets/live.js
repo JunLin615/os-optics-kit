@@ -3189,6 +3189,8 @@
 
   window.__live = {
     live: live, show: show, director: camDir, selector: selector, stage: stage, panels: panels, flows: flows, vtree: vtree,
+    // the orbit controls (tools aim the camera with them while director.userActive(true) holds the director off)
+    orbit: controls,
     history: histStrip,
     earlier: earlier,
     layoutK: function () { return show.k; }, safeRect: function () { return show.safe; },
