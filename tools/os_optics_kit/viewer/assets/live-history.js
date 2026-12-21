@@ -83,7 +83,14 @@
       while (i > 0 && keys[i] - keys[i - 1] <= SESSION_GAP_S) i--;
       t0 = keys[i];
     } else t0 = t1 - MIN_SPAN_S;
-    if (t1 - t0 < MIN_SPAN_S) t0 = t1 - MIN_SPAN_S;
+    // the axis ends now while the agent works or thinks; once nothing runs and its last event is older than WAIT_S
+    // (the pulse says waiting), it ends WAIT_S after that event and stops rescaling: the session keeps its width and
+    // the idle time is a label (the next event carries the axis on, the pause shaded as waiting)
+    var running = atts.some(function (a) { return a.status === 'running'; });
+    var last = keys.length ? keys[keys.length - 1] : null;
+    var tEnd = t1, idle = 0;
+    if (!running && last !== null && t1 - last > WAIT_S) { tEnd = last + WAIT_S; idle = t1 - last; }
+    if (tEnd - t0 < MIN_SPAN_S) t0 = tEnd - MIN_SPAN_S;
     keys = keys.filter(function (k) { return k >= t0; });
     // what ran when (no gap of thought while something runs)
     var busy = [];
@@ -95,8 +102,8 @@
     });
     var gaps = [];
     var prev = null;
-    keys.concat([t1]).forEach(function (k, j) {
-      var at = j === keys.length ? t1 : k + 1;
+    keys.concat([tEnd]).forEach(function (k, j) {
+      var at = j === keys.length ? tEnd : k + 1;
       if (prev !== null && k - prev >= THINK_SHADE_S) {
         var mid = (prev + k) / 2;
         var covered = busy.some(function (b) { return b[0] <= mid && mid <= b[1]; });
@@ -146,8 +153,8 @@
     }
     var total = 0;
     keys.forEach(function (k) { total += secs[k]; });
-    return { t0: t0, t1: t1, secs: secs, keys: keys, gaps: gaps, marks: marks, line: line, lineKind: kind, total: total,
-      commands: cmds.length };
+    return { t0: t0, t1: tEnd, now: t1, idle: idle, secs: secs, keys: keys, gaps: gaps, marks: marks, line: line,
+      lineKind: kind, total: total, commands: cmds.length };
   };
 
   // ---------------------------------------------------------------- drawing
@@ -171,7 +178,8 @@
     this.hits = [];
     if (!M) return;
     var span = M.t1 - M.t0;
-    var spanText = LT('0 – {d}', { d: duration(span) });
+    var spanText = M.idle ? LT('0 – {d} · idle {i}', { d: duration(span), i: duration(M.idle) })
+      : LT('0 – {d}', { d: duration(span) });
     if (this.spanEl && this.spanEl.textContent !== spanText) this.spanEl.textContent = spanText;
     cv.setAttribute('aria-label', LT('Session history: {n} events over {d}', { n: M.total, d: duration(span) }));
     if (!w || !h) return;   // hidden (the smallest frames)
@@ -304,9 +312,11 @@
         self.hits.push({ x: x, kind: m.kind, t: m.t, m: m });
       });
     }
-    // now
-    g.fillStyle = cssColor(root, '--hist-now', ink);
-    g.globalAlpha = 0.9; g.fillRect(w - 1.5, 0, 1.5, h); g.globalAlpha = 1;
+    // now (an idle session's axis ends before now: no now line)
+    if (!M.idle) {
+      g.fillStyle = cssColor(root, '--hist-now', ink);
+      g.globalAlpha = 0.9; g.fillRect(w - 1.5, 0, 1.5, h); g.globalAlpha = 1;
+    }
   };
 
   // ---------------------------------------------------------------- the pointer
@@ -376,7 +386,7 @@
     var vis = !!this.root && getComputedStyle(this.root).display !== 'none' && r.width > 0 && r.height > 0;
     if (!M) return { visible: vis };
     return { visible: vis, width: Math.round(r.width), height: Math.round(r.height), t0: M.t0, t1: M.t1, span: M.t1 - M.t0,
-      label: this.spanEl ? this.spanEl.textContent : '', events: M.total, commands: M.commands,
+      label: this.spanEl ? this.spanEl.textContent : '', events: M.total, commands: M.commands, idle: Math.round(M.idle),
       bins: this.bins || null, gaps: M.gaps.length, waiting: M.gaps.filter(function (gp) { return gp[1] - gp[0] >= WAIT_S; }).length,
       marks: M.marks.map(function (m) { return { kind: m.kind, tone: m.tone || null, t: m.t, key: m.a ? m.a.id : null }; }),
       line: M.line.map(function (p) { return [p.t, Number(p.v.toFixed(4))]; }), lineKind: M.lineKind,

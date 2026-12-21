@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import re
 from pathlib import Path
 import time
 
@@ -242,6 +243,20 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
             page.wait_for_function("() => window.__live.history.debug().commands === %d" % (COMMANDS + 1), timeout=5000)
             page.wait_for_function("() => window.__live.panels.debug().deck.commands >= %d" % (COMMANDS + 5), timeout=5000)
             page.screenshot(path=str(shots / "pulse-1280-en.png"))
+            # once the agent has stopped: two hours later the axis has not grown (it ends three minutes after the last
+            # event), the idle time is the label's, and no now line is drawn
+            before = page.evaluate(_HIST_JS)
+            assert before["idle"] == 0, before["label"]
+            page.evaluate("() => window.__live.advance(7200)")
+            page.wait_for_timeout(1300)
+            after = page.evaluate(_HIST_JS)
+            assert after["idle"] >= 7200 - 5, after["label"]
+            assert abs(after["span"] - before["span"]) <= 200, (before["span"], after["span"])
+            assert re.match(r"0 – 3\.[01] h · idle 2\.0 h$", after["label"]), after["label"]
+            page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
+            page.wait_for_timeout(1300)
+            assert "空闲 2.0 h" in page.evaluate(_HIST_JS)["label"]
+            page.evaluate("() => window.OSOPrefs.locale.set('en')")
             assert not errors, errors
         finally:
             browser.close()
