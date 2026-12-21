@@ -179,6 +179,12 @@ class GuidanceProvenanceTests(unittest.TestCase):
         self.assertNotIn("never stop", team)
         self.assertNotIn("endless", team)
         self.assertIn("the user's words are never rewritten", team)
+        # kit#216 acceptance (S3): a criterion the agent proposed is fixed before results; a revision is reported
+        depth = page("workflows/delivery-depth.md")
+        self.assertIn("fix each, with its basis, before you judge results", depth)
+        self.assertIn("report with its old value, new value and reason", depth)
+        self.assertIn("never changes what is delivered without the user's word", depth)
+        self.assertIn("the criteria you revised, what each review covered", depth)
         hosts = page("workflows/design-team/hosts.md")
         self.assertIn("not a security sandbox", hosts)
         self.assertNotIn("OS Optics Agent can:", hosts)

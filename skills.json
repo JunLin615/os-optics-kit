@@ -94,14 +94,14 @@
     {
       "name": "delivery-depth",
       "kind": "workflow",
-      "description": "Choose how deep a design goes from the user's intent - their requirements, the assumptions the work needs and your own optional improvements kept apart; the lightest delivery that credibly meets the request; reassess, deepen only where needed, stop when the requested outcome is supported.",
-      "version": "0.1.0",
+      "description": "Choose how deep a design goes from the user's intent - their requirements, the assumptions the work needs and your own optional improvements kept apart; the lightest credible delivery; deepen only where needed; stop when the requested outcome is supported.",
+      "version": "0.2.0",
       "command": "none",
       "requires": "none",
       "path": "workflows/delivery-depth.md",
       "pages": [],
       "tokens": 899,
-      "sha256": "2d5121466f64c1598535a768a269e8a3577f31530aebfafc642a7e4404d63bc4"
+      "sha256": "8cde530e225624d76ab472024b6cb7255c9f43f2c1dd6eed8cc5cf95d9c706d7"
     },
     {
       "name": "design-team",
@@ -899,7 +899,7 @@
     },
     {
       "path": "workflows/delivery-depth.md",
-      "sha256": "2d5121466f64c1598535a768a269e8a3577f31530aebfafc642a7e4404d63bc4",
+      "sha256": "8cde530e225624d76ab472024b6cb7255c9f43f2c1dd6eed8cc5cf95d9c706d7",
       "tokens": 899
     },
     {
