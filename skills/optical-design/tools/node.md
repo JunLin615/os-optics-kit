@@ -3,7 +3,7 @@ name: node
 description: The design tree of a requirement - record a Project with its run's metrics and evidence as a node of a solution, mark milestones and the delivery, read the requirement's state in one document, verify, reproduce, compare and check out nodes.
 version: 0.3.0
 command: os-optics-kit node
-requires: os-optics>=0.17,<0.18
+requires: os-optics>=0.18,<0.19
 kind: tool
 ---
 
