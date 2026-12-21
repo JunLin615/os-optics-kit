@@ -186,8 +186,12 @@
     var met = cssColor(root, '--met', '#6fe3c1'), unmet = cssColor(root, '--unmet', '#ffad5c');
     var bad = cssColor(root, '--bad', '#ff6b7a'), dim = cssColor(root, '--dim', '#7f93a6');
     var mark = cssColor(root, '--hist-mark', ink);
-    var thin = h < 10;                       // the close-up's line: the density alone
-    var top = thin ? 0 : h < 20 ? 1 : 4, base = h - (thin ? 0 : h < 20 ? 1 : 3), ph = Math.max(1, base - top);
+    var thin = h < 10;                       // the close-up's line: the activity alone
+    // rows: the runs and the tree's marks along the top (when the strip has room for them), the activity curve under
+    // them, so a marker never hides the curve
+    var lane = !thin && h >= 30 ? 10 : 0;
+    var top = thin ? 0 : h < 20 ? 1 : 3, base = h - (thin ? 0 : h < 20 ? 1 : 2);
+    var ctop = top + (lane ? lane + 2 : 0), ph = Math.max(1, base - ctop);
     function X(t) { return (t - M.t0) / span * w; }
     // thinking gaps: faint shading
     if (!thin) {
@@ -196,43 +200,64 @@
         if (x1 - x0 < 1) return;
         g.globalAlpha = gp[1] - gp[0] >= WAIT_S ? 0.05 : 0.09;
         g.fillStyle = dim;
-        g.fillRect(x0, top, x1 - x0, ph);
+        g.fillRect(x0, ctop, x1 - x0, ph);
       });
       g.globalAlpha = 1;
     }
-    // density: events per pixel column, on a square-root scale
-    var n = Math.max(1, Math.floor(w)), bins = new Array(n), peak = 0, i;
+    // activity: every seat's events in time slots of about 5 px over the whole session, smoothed, on a gentle scale,
+    // drawn as 02 draws its lanes (a filled curve under a line): high where the session was busy
+    var n = clamp(Math.round(w / 5), 24, 320), bins = new Array(n), peak = 0, i;
     for (i = 0; i < n; i++) bins[i] = 0;
     M.keys.forEach(function (k) {
       var b = clamp(Math.floor((k - M.t0) / span * n), 0, n - 1);
       bins[b] += M.secs[k];
     });
-    for (i = 0; i < n; i++) peak = Math.max(peak, bins[i]);
+    var KER = [1, 4, 6, 4, 1], sm = new Array(n);
+    for (i = 0; i < n; i++) {
+      var acc = 0, wt = 0;
+      for (var q = -2; q <= 2; q++) {
+        var j = i + q;
+        if (j < 0 || j >= n) continue;
+        acc += bins[j] * KER[q + 2]; wt += KER[q + 2];
+      }
+      sm[i] = acc / wt;
+      peak = Math.max(peak, sm[i]);
+    }
     this.bins = { n: n, peak: peak };
     if (peak > 0) {
-      var sq = Math.sqrt(peak);
-      g.beginPath();
-      g.moveTo(0, base);
+      var pts = [];
       for (i = 0; i < n; i++) {
-        var y = base - (bins[i] ? Math.max(1, Math.sqrt(bins[i]) / sq * ph) : 0);
-        g.lineTo(i, y); g.lineTo(i + 1, y);
+        var v = sm[i] > 0 ? Math.pow(sm[i] / peak, 0.7) : 0;
+        pts.push([(i + 0.5) * w / n, base - v * ph * (thin ? 1 : 0.94)]);
       }
-      g.lineTo(w, base); g.closePath();
-      g.globalAlpha = thin ? 0.9 : 0.42;
+      var trace = function () {
+        g.moveTo(0, pts[0][1]);
+        for (var p = 0; p < pts.length - 1; p++) {
+          var mx = (pts[p][0] + pts[p + 1][0]) / 2, my = (pts[p][1] + pts[p + 1][1]) / 2;
+          g.quadraticCurveTo(pts[p][0], pts[p][1], mx, my);
+        }
+        g.lineTo(w, pts[pts.length - 1][1]);
+      };
+      g.beginPath(); g.moveTo(0, base); g.lineTo(0, pts[0][1]); trace(); g.lineTo(w, base); g.closePath();
+      g.globalAlpha = thin ? 0.9 : 0.26;
       g.fillStyle = ink; g.fill();
+      if (!thin) {
+        g.beginPath(); trace();
+        g.globalAlpha = 0.9; g.strokeStyle = ink; g.lineWidth = 1.4; g.lineJoin = 'round'; g.stroke();
+      }
       g.globalAlpha = 1;
     }
     // the base line
     g.globalAlpha = 0.35; g.fillStyle = dim; g.fillRect(0, base - 0.5, w, 1); g.globalAlpha = 1;
     if (!thin) {
       var self = this;
-      // the best so far: a step line
+      // the best so far: a step line over the curve
       if (M.line.length) {
         g.beginPath();
-        var lx = X(M.line[0].t), ly = top + (1 - M.line[0].v) * (ph - 2) + 1;
+        var lx = X(M.line[0].t), ly = ctop + (1 - M.line[0].v) * (ph - 2) + 1;
         g.moveTo(lx, ly);
         M.line.slice(1).forEach(function (p) {
-          var nx = X(p.t), ny = top + (1 - p.v) * (ph - 2) + 1;
+          var nx = X(p.t), ny = ctop + (1 - p.v) * (ph - 2) + 1;
           g.lineTo(nx, ly); g.lineTo(nx, ny); ly = ny;
         });
         g.lineTo(w, ly);
@@ -241,27 +266,40 @@
           self.hits.push({ x: X(p.t), kind: 'best', t: p.t, v: p.v, m: p.m });
         });
       }
-      // markers
+      // markers: in their row along the top, each with a faint hairline down through the curve to place it in time
+      // (a strip too short for the row keeps them over the curve, as before)
+      var mt = lane ? top : ctop, mh = lane || ph, mc = mt + mh / 2;
+      var hair = function (x, color, alpha) {
+        if (!lane) return;
+        g.globalAlpha = alpha; g.fillStyle = color; g.fillRect(x - 0.5, ctop, 1, ph); g.globalAlpha = 1;
+      };
       M.marks.forEach(function (m) {
         var x = Math.round(X(m.t)) + 0.5;
         if (m.kind === 'run') {
-          g.fillStyle = m.tone === 'met' ? met : m.tone === 'unmet' ? unmet : m.tone === 'bad' ? bad : dim;
-          g.globalAlpha = 0.85; g.fillRect(x - 0.75, top, 1.5, ph); g.globalAlpha = 1;
-          g.beginPath(); g.arc(x, top + 2.5, 2.5, 0, Math.PI * 2); g.fill();
+          var tone = m.tone === 'met' ? met : m.tone === 'unmet' ? unmet : m.tone === 'bad' ? bad : dim;
+          hair(x, tone, 0.3);
+          g.fillStyle = tone;
+          if (!lane) { g.globalAlpha = 0.85; g.fillRect(x - 0.75, mt, 1.5, mh); g.globalAlpha = 1; }
+          g.beginPath(); g.arc(x, lane ? mc : mt + 2.5, lane ? 3 : 2.5, 0, Math.PI * 2); g.fill();
         } else if (m.kind === 'node') {
           g.fillStyle = mark;
-          g.beginPath(); g.moveTo(x, top + ph - 9); g.lineTo(x + 3.5, top + ph - 5.5); g.lineTo(x, top + ph - 2);
-          g.lineTo(x - 3.5, top + ph - 5.5); g.closePath(); g.fill();
+          var ny0 = lane ? mc : mt + mh - 5.5;
+          g.beginPath(); g.moveTo(x, ny0 - 3.5); g.lineTo(x + 3.5, ny0); g.lineTo(x, ny0 + 3.5);
+          g.lineTo(x - 3.5, ny0); g.closePath(); g.fill();
         } else if (m.kind === 'milestone' || m.kind === 'delivery') {
-          g.fillStyle = m.kind === 'delivery' ? met : mark;
-          g.fillRect(x - 0.5, top, 1, ph);
-          g.beginPath(); g.moveTo(x, top); g.lineTo(x + 6, top + 2.5); g.lineTo(x, top + 5); g.closePath(); g.fill();
+          var flag = m.kind === 'delivery' ? met : mark;
+          hair(x, flag, 0.35);
+          g.fillStyle = flag;
+          g.fillRect(x - 0.5, mt, 1, lane ? mh : ph);
+          g.beginPath(); g.moveTo(x, mt); g.lineTo(x + 6, mt + 2.5); g.lineTo(x, mt + 5); g.closePath(); g.fill();
         } else if (m.kind === 'solution') {
           g.fillStyle = mark;
-          g.beginPath(); g.moveTo(x - 3.5, base); g.lineTo(x + 3.5, base); g.lineTo(x, base - 6); g.closePath(); g.fill();
+          var sy = lane ? mt + mh - 1 : base;
+          g.beginPath(); g.moveTo(x - 3.5, sy); g.lineTo(x + 3.5, sy); g.lineTo(x, sy - 6); g.closePath(); g.fill();
         } else if (m.kind === 'requirement') {
+          hair(x, mark, 0.35);
           g.fillStyle = mark;
-          g.fillRect(x - 1, top, 2, ph);
+          g.fillRect(x - 1, mt, 2, lane ? mh : ph);
         }
         self.hits.push({ x: x, kind: m.kind, t: m.t, m: m });
       });
