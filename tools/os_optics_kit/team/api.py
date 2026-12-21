@@ -284,6 +284,25 @@ def _tree(team: TeamStore) -> dict:
     #: (``node ref``: a roll-back or a fast-forward is another version under review too); and HEAD's branch (the
     #: baseline a review basis without a branch names)
     out["commit_branches"] = [(e["seq"], e.get("branch")) for e in events if e.get("type") in ("commit", "ref")]
+    #: ``{seq: hash}``: the Project hash of the node each of those changes put on its branch (the commit's recorded
+    #: hash, else the node's own; None when neither can be read)
+    hashes: dict[str, Any] = {}
+
+    def node_hash(event: dict) -> Any:
+        if event.get("type") == "commit" and isinstance(event.get("project_hash"), str):
+            return event["project_hash"]
+        node_id = event.get("node_id") or event.get("new")
+        if not isinstance(node_id, str):
+            return None
+        if node_id not in hashes:
+            try:
+                value = store.read_node(node_id)["identity"]["project"]["hash"]
+                hashes[node_id] = value if isinstance(value, str) else None
+            except (wc.WorkflowError, OSError, ValueError, KeyError, TypeError):
+                hashes[node_id] = None
+        return hashes[node_id]
+
+    out["commit_projects"] = {e["seq"]: node_hash(e) for e in events if e.get("type") in ("commit", "ref")}
     try:
         out["head_branch"] = store.head()[0]
     except (wc.WorkflowError, OSError, ValueError):
@@ -955,10 +974,23 @@ def status(*, workspace=None) -> dict:
     commits = tree.get("commit_seqs", [])
     commit_branches = tree.get("commit_branches", [])
 
-    def since(seq: int, branch: Any = ANY_BRANCH) -> int:
+    def changes(seq: int, branch: Any = ANY_BRANCH) -> list[int]:
         if branch is ANY_BRANCH:
-            return sum(1 for s in commits if s > seq)
-        return sum(1 for s, b in commit_branches if s > seq and b == branch)
+            return [s for s in commits if s > seq]
+        return [s for s, b in commit_branches if s > seq and b == branch]
+
+    def since(seq: int, branch: Any = ANY_BRANCH) -> int:
+        return len(changes(seq, branch))
+
+    def project_changes(review: dict, branch: Any) -> int | None:
+        """How many of the changes ``since`` counts put a Project other than the reviewed one (``basis``) on the
+        branch; null when the basis has no Project hash or a change's Project cannot be read."""
+        basis = review.get("basis")
+        reviewed = basis.get("project_hash") if isinstance(basis, dict) else None
+        if not isinstance(reviewed, str):
+            return None
+        found = [tree.get("commit_projects", {}).get(s) for s in changes(review["tree_seq"], branch)]
+        return None if any(h is None for h in found) else sum(1 for h in found if h != reviewed)
 
     last = {kind: None for kind in REVIEW_KINDS}
     for review in state["reviews"].values():
@@ -980,9 +1012,10 @@ def status(*, workspace=None) -> dict:
                                                                           "constraint", "criterion")},
         "open_tasks": sorted(t["name"] for t in state["tasks"].values() if t["status"] == "open"),
         "ledger": {k: len(_current(state, (k,))) for k in KINDS if _current(state, (k,))},
-        "reviews": [_review_facts(review, since(review["tree_seq"], _basis_branch(review, tree)), written=written,
-                                  mandate_changes=_mandate_changes(state, review["started_seq"]))
-                    for review in state["reviews"].values()],
+        "reviews": [_review_facts(review, since(review["tree_seq"], branch), written=written,
+                                  mandate_changes=_mandate_changes(state, review["started_seq"]),
+                                  project_changes=project_changes(review, branch))
+                    for review in state["reviews"].values() for branch in (_basis_branch(review, tree),)],
     }
     notes = []
     if routes["stopped"]:
@@ -1074,7 +1107,7 @@ def _reviewer_problems(writer: dict, starter: dict | None, rid: str, until_seq: 
 
 
 def _review_facts(review: dict, commits_since_start: int, *, written: dict[str, list[dict]] | None = None,
-                  mandate_changes: list[str] | None = None) -> dict:
+                  mandate_changes: list[str] | None = None, project_changes: int | None = None) -> dict:
     """Who did each stage of a review, in which order, and what keeps it from counting as independent (facts only:
     a review with problems was still accepted; the reader decides what it is worth).
 
@@ -1120,7 +1153,7 @@ def _review_facts(review: dict, commits_since_start: int, *, written: dict[str, 
             "stage": "final" if review["final"] else "initial" if review["initial"] else "pending",
             "started_by": _who(starter), "reviewer": _who(reviewer), "sequence": ">".join(order),
             "independent": independent, "problems": problems, "basis": review.get("basis"),
-            "commits_since_start": commits_since_start,
+            "commits_since_start": commits_since_start, "project_changes_since_start": project_changes,
             "mandate_changes_since_start": len(mandate_changes), "mandate_changes": mandate_changes}
 
 

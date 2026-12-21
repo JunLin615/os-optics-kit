@@ -16,6 +16,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 from tests import tree_fixtures as tf
 from tests.workflow_fixtures import TempDir, invoke, requires_engine
@@ -24,6 +25,7 @@ from os_optics_kit import design_scope as ds, team_tool, tree
 from os_optics_kit import workflow_common as wc
 from os_optics_kit.team import api
 from os_optics_kit.team.store import ACTOR_ENV, TeamStore
+from os_optics_kit.tree.store import TreeStore
 
 A_TEXT = "Design A: a 45 mm focal length singlet for 633 nm, f/4."
 B_TEXT = "Design B: a 50 mm focal length achromat for 550 nm, f/5."
@@ -390,6 +392,58 @@ class ReviewBasisTests(DesignCase):
             tree.commit(str(wider), message="baseline: wider too")
         rows = self.rows(A, lead("rA"))
         self.assertEqual([rows[r["id"]]["commits_since_start"] for r in (baseline, fresh, variant)], [1, 1, 0])
+        # the fresh review had no Project to compare with: never a guess
+        self.assertEqual([rows[r["id"]]["project_changes_since_start"] for r in (baseline, fresh, variant)],
+                         [1, None, 0])
+
+    @requires_engine
+    def test_project_changes_count_only_commits_that_change_the_reviewed_project(self):
+        """os-optics-harness#58: a commit after the review that keeps the reviewed Project (a report or README edit,
+        a ledger entry) is a commit since the start but no project change; a design commit is both, and a commit that
+        restores the reviewed Project counts no change."""
+        project = tf.write_json(self.tmp / "p.json", tf.radius_project())
+        wider = tf.write_json(self.tmp / "q.json", tf.radius_project(radius_mm=13.0))
+        with self.bound(A, lead("rA")):
+            api.init(text=A_TEXT)
+            tree.commit(str(project), message="A base")
+            rid = api.review_start("optical")["id"]
+            report = tree.commit(str(project), message="report: final write-up")
+        self.assertTrue(report["created"], report)
+        row = self.rows(A, lead("rA"))[rid]
+        self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (1, 0))
+        with self.bound(A, lead("rA")):
+            tree.commit(str(wider), message="A wider")
+        row = self.rows(A, lead("rA"))[rid]
+        self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (2, 1))
+        with self.bound(A, lead("rA")):
+            tree.commit(str(project), message="A back to the reviewed radius")
+        row = self.rows(A, lead("rA"))[rid]
+        self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (3, 1))
+
+    @requires_engine
+    def test_project_changes_are_null_when_a_commit_project_cannot_be_read(self):
+        project = tf.write_json(self.tmp / "p.json", tf.radius_project())
+        with self.bound(A, lead("rA")):
+            api.init(text=A_TEXT)
+            tree.commit(str(project), message="A base")
+            rid = api.review_start("optical")["id"]
+            later = tree.commit(str(project), message="report")["node_id"]
+        read_events, read_node = TreeStore.read_events, TreeStore.read_node
+
+        def events(store, after_seq=0):  # a commit recorded without its Project hash
+            return [{k: v for k, v in e.items() if k != "project_hash"} for e in read_events(store, after_seq)]
+
+        def node(store, node_id):
+            if node_id == later:
+                raise wc.WorkflowError("TREE_OBJECT_MISSING", "gone")
+            return read_node(store, node_id)
+
+        with mock.patch.object(TreeStore, "read_events", events), mock.patch.object(TreeStore, "read_node", node):
+            row = self.rows(A, lead("rA"))[rid]
+        self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (1, None))
+        with mock.patch.object(TreeStore, "read_events", events):  # the node's own hash stands in for the event's
+            row = self.rows(A, lead("rA"))[rid]
+        self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (1, 0))
 
     @requires_engine
     def test_unbound_basis_is_the_workspace_head(self):
@@ -435,7 +489,8 @@ class ReviewBasisTests(DesignCase):
         self.assertEqual(self.rows(A, lead("rA"))[rid]["commits_since_start"], 0)
         with self.bound(A, lead("rA")):
             tree.set_ref("s1", first)
-        self.assertEqual(self.rows(A, lead("rA"))[rid]["commits_since_start"], 1)
+        row = self.rows(A, lead("rA"))[rid]
+        self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (1, 1))
 
     @requires_engine
     def test_a_review_recorded_before_bases_counts_every_commit(self):
@@ -453,7 +508,7 @@ class ReviewBasisTests(DesignCase):
         with self.bound(A, lead("rA"), variant="other"):
             tree.commit(str(project), message="on a variant")
         row = self.rows(A, lead("rA"))[rid]
-        self.assertEqual((row["basis"], row["commits_since_start"]), (None, 1))
+        self.assertEqual((row["basis"], row["commits_since_start"], row["project_changes_since_start"]), (None, 1, None))
 
 
 class UnscopedTests(DesignCase):
