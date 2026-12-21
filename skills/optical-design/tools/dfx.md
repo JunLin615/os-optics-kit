@@ -3,7 +3,7 @@ name: dfx
 description: Opt-in screening of a Project's lens elements, optical bodies and assembly plan for manufacture (DFM), assembly (DFA) and test (DFT) against a capability profile; one row per rule and subject with outcome, limit and sources.
 version: 0.1.0
 command: os-optics-kit dfx
-requires: os-optics>=0.17,<0.18
+requires: os-optics>=0.18,<0.19
 kind: tool
 ---
 

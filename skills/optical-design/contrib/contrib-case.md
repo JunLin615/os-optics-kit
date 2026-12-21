@@ -3,7 +3,7 @@ name: contrib-case
 description: Turn a finished os-optics design into a PR-ready kit case: verified project.json, classified CASE.md, English and Chinese READMEs with engine system views, expected outcome and a git patch. Use to share a design as a case.
 version: 0.3.0
 command: os-optics-kit contrib case
-requires: os-optics>=0.17,<0.18
+requires: os-optics>=0.18,<0.19
 kind: contribution
 ---
 

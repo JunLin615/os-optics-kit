@@ -1,5 +1,5 @@
-os-optics[protected]==0.17.0
-os-optics-kit[plot,render]==0.8.0
+os-optics[protected]==0.18.0
+os-optics-kit[plot,render]==0.9.0
 numpy==2.5.4
 scipy==1.18.1
 matplotlib==3.11.2
