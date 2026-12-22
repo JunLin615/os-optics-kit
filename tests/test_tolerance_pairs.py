@@ -360,14 +360,51 @@ def test_identical_ids_and_standard_variates_cannot_pair_different_limits(tmp_pa
     assert diff["mismatched_ids"] == ["s0001"]
 
 
-@requires_engine
-@pytest.mark.parametrize("mode", ["session", "run_project"])
-def test_classic_compensation_checks_the_actual_command_after_reaggregation(tmp_path, mode):
+def _classic_spec():
     spec = _spec()
     spec.update(cohort="development", samples=1, compensation={
         "objective": [{"target": "spot_radius", "scale": 0.02}],
         "compensators": [{"name": "refocus", "unit": "mm", "bounds": [-2, 2], "tolerance": 0.002, "ops": [
             {"op": "transform", "selector": {"ids": ["focus"]}, "translation_mm": ["$value", 0, 0]}]}]})
+    return spec
+
+
+@requires_engine
+@pytest.mark.parametrize("solved", [True, False])
+def test_classic_summary_and_fallback_must_match_each_sample(tmp_path, solved):
+    path, out = tmp_path / "study", tmp_path / "tables"
+    spec = _classic_spec()
+    if not solved:
+        spec["compensation"]["max_evaluations"] = 1
+    summary = tolerance_study.run_tolerance(spec, path, base=expander(), seed=91, evaluator="session",
+                                           plots=False, report=False)
+    assert compare_paired(path, path)["primary"]["unknown"] == int(not solved)
+    command = ["tolerance-report", "--tolerance", str(path), "--pieces", "--out", str(out)]
+    code, result, err = invoke(export_tool.main, command)
+    assert code == 0, err
+    assert wc.read_json(out / result["files"]["report_json"])["yield"]["compensated"]["passes"] == 1
+    assert _csv(out / "pieces.csv")[0]["compensated"] == ("PASS" if solved else "")
+    original = (out / "pieces.csv").read_bytes()
+    for key in ("compensated_or_as_built", "compensated", "states", "requested"):
+        changed = wc.json_safe(summary)
+        block = changed["compensation"]
+        if key == "states":
+            block[key].update(SOLVED=int(not solved), FAILED=int(solved))
+        elif key == "requested":
+            block[key] += 1
+        else:
+            block[key]["by_outcome"].update(PASS=0, FAIL=1)
+        wc.write_json(path / "summary.json", changed)
+        with pytest.raises(wc.WorkflowError, match="compensation"):
+            compare_paired(path, path)
+        code, _, err = invoke(export_tool.main, [*command, "--overwrite"])
+        assert code == 4 and "STUDY_INVALID" in err and (out / "pieces.csv").read_bytes() == original
+
+
+@requires_engine
+@pytest.mark.parametrize("mode", ["session", "run_project"])
+def test_classic_compensation_checks_the_actual_command_after_reaggregation(tmp_path, mode):
+    spec = _classic_spec()
     path = tmp_path / "classic"
     tolerance_study.run_tolerance(spec, path, base=expander(), seed=91, evaluator=mode, plots=False, report=False)
     assert compare_paired(path, path)["primary"]["unknown"] == 0

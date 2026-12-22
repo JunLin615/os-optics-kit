@@ -190,7 +190,7 @@ def _piece(path, entry, draw, row, study, base, index, keep_details):
     if keep_details:
         conditions = aggregate.joint_acceptance(record, plan)["conditions"] if plan and plan.get("conditions") else []
         piece.update(conditions=conditions, record=record, project=request["project"], draw=draw)
-    return piece
+    return piece, replay
 
 
 def read_results(path, *, summary=None, keep_details=False):
@@ -244,20 +244,24 @@ def _read_results(path, summary, keep_details):
     pieces = {}
     planned = {entry["sample_id"]: entry for entry in samples}
     for index, (sid, draw) in enumerate(draws.items()):
-        pieces[sid] = _piece(path, planned[sid], draw, rows[sid], study, base["project"], index, keep_details)
-    counts = aggregate.counts(list(rows.values()))
-    _require(summary["counts"]["by_outcome"] == counts["by_outcome"] and
-             all(summary["counts"][label][k] == counts[label][k]
-                 for label in ("pass_fraction", "pass_fraction_among_evaluable") for k in ("numerator", "denominator")),
+        pieces[sid], rows[sid] = _piece(path, planned[sid], draw, rows[sid], study, base["project"], index, keep_details)
+    # Reduce only fields reconstructed from bound records, in draw order even if summary rows were reordered.
+    verified = [rows[sid] for sid in draws]
+    counts = aggregate.counts(verified)
+    _require(all(summary["counts"][k] == counts[k] for k in ("requested", "by_outcome", "by_execution")) and
+             all(summary["counts"][label][k] == counts[label][k] for label in
+                 ("pass_fraction", "pass_fraction_among_evaluable") for k in ("numerator", "denominator", "value")),
              "as-built counts")
     plan = normalized.get("compensation")
-    if plan and plan.get("conditions"):
-        checks = (summary.get("compensation") or {}).get("joint_acceptance") or {}
-        for key in ("optical", "mechanical", "policy", "joint"):
-            values = [piece["decisions"][key] for piece in pieces.values()]
-            expected = None if all(v is None for v in values) else {
-                state: values.count(state) for state in ("PASS", "FAIL", "UNKNOWN")}
-            _require(checks.get(key) == expected, f"locked-focus {key} counts")
+    saved = summary.get("compensation")
+    rebuilt = None
+    if plan:
+        nominal_row = aggregate.row_from_record("s0000", {}, (), record, path)
+        # The suggested recovery command can refer to the original location of a copied study.
+        command = ((saved or {}).get("not_evaluated") or {}).get("next")
+        rebuilt = compensation.summarize(verified, plan, normalized["targets"], study["analysis"]["target_units"],
+                                         nominal_row, next_command=command)
+    _require(wc.canonical_json(saved) == wc.canonical_json(rebuilt), "compensation summary differs from the samples")
     criteria = decision_criteria(base["project"], normalized["targets"], plan, normalized.get("value_use", "exact"))
     return {"physical": physical, "project_sha256": digest, "spec": study["spec"], "criteria": criteria,
             "started": study["started"], "evaluator": mode, "engine": study["identity"]["engine"], "catalog": study["identity"]["catalog"],

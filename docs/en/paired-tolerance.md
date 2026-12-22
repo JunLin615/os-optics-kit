@@ -68,6 +68,11 @@ Read `primary` and `criteria.decision` in `compare.json`. A focus lock with requ
 uses the joint decision. A purely optical lock uses the optical decision. A classic solve uses the compensated
 decision, leaving unsolved pairs unresolved. Without compensation the comparison uses the as-built decision.
 
+The tolerance report also shows a classic yield over all requested samples. It uses the compensated
+decision for solved samples and the as-built decision for the rest. In `pieces.csv`, an unsolved sample
+has an empty `compensated` field. Paired comparison and `--pieces` check both stage counts and the
+fallback total against the individual records. A mismatch stops the operation before files are written.
+
 For a selective review, copy only reviewed rows from `compare.csv`. Preserve the physical and record digests.
 Fill one or both review columns with PASS, FAIL or UNKNOWN. Add `--recheck review.csv` and change the output
 directory. `diagnostic.mixed_counts` applies those entries to the original population for analysis and leaves
