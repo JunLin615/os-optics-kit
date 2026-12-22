@@ -139,7 +139,8 @@ from ..workflow_common import VALUE_USES, target_value_use, value_usable
 AGGREGATIONS = ("sum_squares", "sum_abs", "max_abs")
 REASON_CODES = ("OUT_OF_BOUNDS", "UNKNOWN_VARIABLE", "MISSING_VARIABLE", "EDIT_REFUSED", "PROJECT_REFUSED",
                 "PLAN_REFUSED", "RUN_STOPPED", "ANALYSIS_REFUSED", "MTF_SOURCE_NOT_FOUND", "QUANTITY_UNAVAILABLE",
-                "RESIDUAL_NOT_FINITE", "AGGREGATE_NOT_FINITE", "ENGINE_ERROR")
+                "RESIDUAL_NOT_FINITE", "AGGREGATE_NOT_FINITE", "ENGINE_ERROR", "DEVELOPMENT_UNRESOLVED",
+                "DOMAIN_MISMATCH")
 USABLE_STATES = ("KNOWN", "KNOWN_ZERO")
 DEFAULT_INVALID_RESIDUAL = 1.0e3
 DEFAULT_IMAGING = {"launch_grid": 24, "include_psf_map": False}
@@ -317,6 +318,8 @@ class Problem:
     value_use: str = "exact"
     ray_loss: str = "infeasible"
     policy: Policy | None = None
+    #: Compiled by optimize.load_spec. Contains the fixed development sample table for every worker.
+    robust: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if self.aggregation not in AGGREGATIONS:
@@ -386,11 +389,15 @@ class Problem:
 
     @property
     def residual_names(self) -> list[str]:
-        return [f"objective:{o.name}" for o in self.objectives] + [f"constraint:{c.name}" for c in self.constraints]
+        extra = ["robust:" + self.robust["metric"]] if self.robust else []
+        return [f"objective:{o.name}" for o in self.objectives] + extra + [f"constraint:{c.name}" for c in self.constraints]
 
     def source_kinds(self) -> list[str]:
-        """The source kind of each residual row, in residual order (objectives, then constraints)."""
-        return [next(iter(item.source)) for item in self.sourced()]
+        """The source kind of each residual, including the always-fresh development term when enabled."""
+        kinds = [next(iter(item.source)) for item in self.sourced()]
+        if self.robust is not None:
+            kinds.insert(len(self.objectives), "robust")
+        return kinds
 
     def target_ids(self, skip: Collection[str] = ()) -> list[str]:
         out: list[str] = []
@@ -450,6 +457,7 @@ class CandidateResult:
     #: The source kinds a partial evaluation skipped (``Adapter.evaluate(x, skip=...)``); empty for a full one.
     lagged: list[str] = field(default_factory=list)
     policy: dict[str, Any] | None = None
+    robust: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """The result as plain data that serializes as strict JSON: a non-finite number anywhere (an echoed candidate
@@ -460,6 +468,8 @@ class CandidateResult:
                "value_use": self.value_use, "objectives": self.objectives, "constraints": self.constraints,
                "infeasible": list(self.infeasible), "ray_loss": self.ray_loss,
                "reason": self.reason, "evaluation": self.evaluation, "identity": self.identity}
+        if self.robust is not None:
+            out["robust"] = self.robust
         if self.lagged:
             out["lagged"] = list(self.lagged)
         if self.policy is not None:
@@ -543,7 +553,7 @@ class Adapter:
 
     @property
     def size(self) -> int:
-        return len(self.problem.objectives) + len(self.problem.constraints)
+        return len(self.problem.objectives) + len(self.problem.constraints) + int(self.problem.robust is not None)
 
     def nominal(self) -> dict[str, float]:
         return {v.name: v.nominal for v in self.problem.variables}
@@ -648,6 +658,10 @@ class Adapter:
                     if check["use"] in ("hard", "soft"):
                         readings[_reading_key({"dfx": rule_id})] = _dfx_reading(rule_id, check)
             self._score(result, readings, skipped)
+            if problem.robust is not None:
+                from . import robust
+
+                robust.score(self, result, document)
         except _Refused as refused:
             if not result.x and isinstance(x, Mapping):
                 result.x = {str(k): v for k, v in x.items()}  # the candidate as given, for a refused variable set
@@ -880,7 +894,8 @@ class Adapter:
             result.constraints.append(entry)
         computed = [r for r in residuals if r is not None]
         if not all(math.isfinite(r) for r in computed):
-            not_finite = [name for name, r in zip(problem.residual_names, residuals) if r is not None and not math.isfinite(r)]
+            names = [name for name in problem.residual_names if not name.startswith("robust:")]
+            not_finite = [name for name, r in zip(names, residuals) if r is not None and not math.isfinite(r)]
             raise _Refused("RESIDUAL_NOT_FINITE", "results",
                            f"a residual is not a finite number: {', '.join(not_finite)}", not_finite=not_finite,
                            residuals=[float(r) if r is not None and math.isfinite(r) else None for r in residuals])
@@ -941,8 +956,9 @@ def _satisfied(members: list[dict[str, Any]], margins: list[float]) -> bool | No
     return None
 
 
-_FACT_KEYS = ("value_kind", "codes", "status", "assessment", "state", "quantity_id", "source_id", "field_id",
-              "wavelength_nm", "value_basis", "basis_note", "pupil_rays_launched", "pupil_rays_arrived", "binding")
+_FACT_KEYS = ("value_kind", "codes", "status", "assessment", "state", "unit", "metric", "quantity_id", "source_id",
+              "field_id", "wavelength_nm", "value_basis", "basis_note", "pupil_rays_launched", "pupil_rays_arrived",
+              "binding")
 
 
 def _reading_key(source: dict[str, Any], index: int | None = None) -> str:

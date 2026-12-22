@@ -265,6 +265,75 @@ itself), `history.jsonl` (one line per engine evaluation: `index`, `role` (`star
   imaging and lists each value before and after and whether feasibility changed;
 - `identity`: engine version and build, catalog, base Project hash, `start_reproduces_base`, spec digests.
 
+## Optimize against manufacturing errors
+
+Omit `robust` or set `"robust": {"enabled": false}` for the nominal workflow. For a short run from the copied
+`interop-optimization` directory, add a uniform axial error of ±0.1 mm in L2's frame. The three samples illustrate
+the calculation and provide no useful production yield estimate.
+
+```python
+import json
+from pathlib import Path
+from os_optics_kit import optimize
+
+path = Path("studies/optimize-expander.json")
+spec = json.loads(path.read_text(encoding="utf-8"))
+spec["robust"] = {
+    "metric": "mean_loss", "weight": 1.0, "shortlist": 2, "audit": 1,
+    "tolerance": {
+        "cohort": "development", "seed": 7, "samples": 3,
+        "parameters": [{
+            "name": "axial", "unit": "mm",
+            "ops": [{"op": "transform", "selector": {"ids": ["L2"]},
+                     "frame": {"component": "L2"}, "translation_mm": [0, 0, "$value"]}],
+            "distribution": {"kind": "uniform", "low": -0.1, "high": 0.1}
+        }]
+    }
+}
+result = optimize.run(spec, "opt-robust", spec_dir=path.parent, max_evaluations=8)
+print(result["robust"]["decision"], result["robust"]["locked_project_sha256"])
+```
+
+The optimizer requires `value_use: exact` and a positive `robust.weight`. The tolerance study draws one
+`development` table from the specified seed and parameter distributions or `physical_groups`. Each probe, step
+and recheck uses the same offsets around its own nominal. A zero offset must preserve that candidate. Omit
+`nominal` on a `set_*` parameter that tracks a variable. A change of physical error basis disqualifies the
+candidate. Keep nominal sources, targets and environment fixed. Model source error in the tolerance
+parameters when appropriate. Only `verify` may change the compute budget.
+
+The score is the nominal objective plus `weight × metric`. TRF receives the square root of that extra term as
+one residual before the constraint penalties. Nominal feasibility still applies. Choose one metric.
+
+| Metric | Development value |
+| --- | --- |
+| `mean_loss`, `worst_loss` | Mean or maximum sum of squared sample residuals, including scaled constraint violations |
+| `failure_rate` | Fraction of samples that violate the optimizer's feasibility rules |
+| `optical_failure_rate`, `joint_failure_rate` | Fraction failing the tolerance study's optical or joint test after locked-focus compensation. Supply `tolerance.compensation.conditions` and a unit acceptance policy for the joint test |
+
+For [locked focus](locked-focus.md), supply one relative compensator in mm. The joint metric inherits
+the [unit acceptance policy](constraint-policy.md) from the optimizer, or accepts it as
+`robust.tolerance.compensation.constraint_policy`. If both are supplied they must agree.
+Diagnostic readings stay in the report and cannot trigger a fallback.
+
+Failure rates have flat regions where a finite-difference step sees no change. An unresolved sample prevents
+selection. Under `ray_loss: infeasible`, clipped readings cannot supply comparable losses. Assembly profiles tied
+to a single Project belong in a separate tolerance run after selection. The solver budget counts candidates.
+Each complete evaluation adds the specified sample count and any focus trials. Lagged probes still evaluate
+the development term in full.
+
+The history records search scores. Before selection, the optimizer repeats the start, the best `shortlist`
+feasible alternatives (default 1) and up to `audit` discarded points (default 1, 0 disables the audit). It
+audits the nearest infeasible points first. Fresh sessions apply the same `verify` changes to each point.
+Only `set_compute_budget` and `imaging.launch_grid` can change. The best feasible direct result must reproduce
+in another session. A mismatch leaves the next verified candidate eligible, including the start.
+
+In this mode `start`, `best`, `closest` and feasibility counts refer to direct checks. `best-project.json` uses
+the direct compute budget. `result.json` records the imaging request, sample identities, both scores, feasibility
+changes and failures under `robust`. The locked Project digest is `robust.locked_project_sha256`. Freeze both
+designs with [paired tolerance comparison](paired-tolerance.md), declaring every development seed, before
+running independent tolerance studies. Optimization never reads a holdout. Use a development study for
+[group interventions](sensitivity-interventions.md).
+
 ## Verification
 
 Beam expander (catalog-free, os-optics 0.14.0). The independent ABCD optimum of the case script is

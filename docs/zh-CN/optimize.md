@@ -226,6 +226,67 @@ Linux，16 个逻辑 CPU 与其他任务大量共享，1 分钟负载 54 到 105
   或 `MISMATCH`）；`dense` 施加 `verify` 的操作与成像设置后再评估一次，列出每个数值的前后值以及可行性是否改变；
 - `identity`：引擎版本与构建、目录、基础 Project 哈希、`start_reproduces_base`、规格摘要。
 
+## 针对制造偏差优化
+
+省略 `robust` 或设为 `"robust": {"enabled": false}` 时，沿用标称优化流程。下面的例子在复制出的
+`interop-optimization` 目录中运行，给 L2 加上局部坐标系下 ±0.1 mm 的均匀轴向偏差。三个样本仅用于演示，
+不足以估计量产良率。
+
+```python
+import json
+from pathlib import Path
+from os_optics_kit import optimize
+
+path = Path("studies/optimize-expander.json")
+spec = json.loads(path.read_text(encoding="utf-8"))
+spec["robust"] = {
+    "metric": "mean_loss", "weight": 1.0, "shortlist": 2, "audit": 1,
+    "tolerance": {
+        "cohort": "development", "seed": 7, "samples": 3,
+        "parameters": [{
+            "name": "axial", "unit": "mm",
+            "ops": [{"op": "transform", "selector": {"ids": ["L2"]},
+                     "frame": {"component": "L2"}, "translation_mm": [0, 0, "$value"]}],
+            "distribution": {"kind": "uniform", "low": -0.1, "high": 0.1}
+        }]
+    }
+}
+result = optimize.run(spec, "opt-robust", spec_dir=path.parent, max_evaluations=8)
+print(result["robust"]["decision"], result["robust"]["locked_project_sha256"])
+```
+
+鲁棒优化要求 `value_use: exact` 和正数 `robust.weight`。公差研究根据种子和参数分布或 `physical_groups`
+生成一份 `development` 样本表。每次探测、迭代和复验都将同一组偏差叠加到该候选自身的标称值上。
+零偏差必须保持该候选不变。对跟随设计变量的 `set_*` 参数，应省略 `nominal`。物理误差参考系改变的候选不能入选。
+固定标称光源、目标和环境。如需模拟光源误差，可在公差参数里声明。仅 `verify` 可以调整计算预算。
+
+总目标等于标称目标加 `weight × metric`。TRF 将新增项的平方根作为单独一行残差，排在约束罚项之前。标称可行性仍需满足。
+可选择下列指标之一。
+
+| 指标 | 开发集上的值 |
+| --- | --- |
+| `mean_loss`、`worst_loss` | 各样本残差平方和的均值或最大值，包括按尺度归一化的约束违反量 |
+| `failure_rate` | 不符合优化器可行性规则的样本占比 |
+| `optical_failure_rate`、`joint_failure_rate` | 锁焦补偿后，公差研究中光学或联合判据未通过的样本占比。需提供 `tolerance.compensation.conditions`，联合判据还需逐件验收策略 |
+
+[锁焦](locked-focus.md)需要一个以 mm 为单位的相对补偿器。联合指标可以继承优化器的[逐件验收策略](constraint-policy.md)，
+也可以在 `robust.tolerance.compensation.constraint_policy` 中声明。两处同时声明时必须一致。
+诊断读数保留在报告里，不触发回退。
+
+失效率在局部可能保持不变，有限差分此时得不到有效梯度。只要有样本未解，候选就不能入选。
+采用 `ray_loss: infeasible` 时，不以丢光后的读数计算可比损失。绑定单个 Project 的装配参数应在锁方后单独做公差研究。
+求解器预算按候选计数，每次完整评估还要计算指定数量的样本及调焦试算。使用滞后行时仍会完整计算开发集目标。
+
+历史文件记录搜索阶段的分数。选优前，优化器重算起点、排名靠前的 `shortlist` 个其他可行候选（默认 1）
+和至多 `audit` 个落选点（默认 1，设为 0 关闭抽查），优先抽查最接近可行的落选点。新会话对各候选应用相同的
+`verify` 设置，仅允许改变 `set_compute_budget` 和 `imaging.launch_grid`。直接复验中表现最好的可行候选
+还需在另一个新会话中复现。复现不一致时继续检查其他候选，包括起点。
+
+此时 `start`、`best`、`closest` 和可行性计数均以直接复验为准。`best-project.json` 使用直接复验的计算预算。
+`result.json` 的 `robust` 保存成像请求、样本身份、两个阶段的分数、可行性翻转和失败记录。
+锁方摘要为 `robust.locked_project_sha256`。独立验收前，先按[配对公差比较](paired-tolerance.md)的流程固定两份设计，
+声明全部开发集种子，再进行独立公差研究。优化器不读取留出集。[误差组干预](sensitivity-interventions.md)使用开发集研究。
+
 ## 验证
 
 扩束器（无需目录，os-optics 0.14.0）。案例脚本独立的 ABCD 最优解为 200.0572873 mm。

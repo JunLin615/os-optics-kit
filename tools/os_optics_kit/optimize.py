@@ -29,6 +29,9 @@ constraint is optional):
                     gtol}, diff_step (default 1e-3 variable scales), difference: central | forward,
                     x_scale: variables | jac, workers (default 1; --workers overrides it), lagged?: {sources:
                     [kind, ...], refresh_every (required, >= 1)}}
+  robust            optional {metric, weight, tolerance: {cohort: development, parameters, samples, seed, ...},
+                    shortlist?, audit?}: add a fixed-sample development loss to the solver and directly recheck the
+                    start, shortlist and discarded candidates before selection. No holdout enters this command.
   verify            {ops?, imaging?, tolerances?: {relative, absolute}}: re-evaluate the best candidate in a fresh
                     session (reproduction within the tolerances, default 1e-9 relative and 1e-12 absolute), then with
                     ``ops`` (e.g. set_compute_budget with denser pupil sampling) and ``imaging`` overrides applied
@@ -104,7 +107,7 @@ RESULT_SCHEMA = "os-optics-kit.optimize"
 SCHEMA_VERSION = 1
 SPEC_KEYS = ("schema", "schema_version", "description", "project", "configuration", "variables", "objectives",
              "constraints", "aggregation", "value_use", "imaging", "invalid_residual", "ray_loss", "active_margin",
-             "solver", "verify", "policy")
+             "solver", "verify", "policy", "robust")
 VARIABLE_KEYS = ("name", "unit", "ops", "bounds", "nominal", "scale")
 OBJECTIVE_KEYS = ("name", "source", "goal", "scale", "weight")
 CONSTRAINT_KEYS = ("name", "source", "minimum", "maximum", "scale")
@@ -360,9 +363,6 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     if settings.method == "trf" and problem.aggregation != "sum_squares":
         raise _invalid("trf solves the residuals' sum of squares (dls_compatible): use aggregation sum_squares, or "
                        "method slsqp", "solver.method", method="trf", aggregation=problem.aggregation)
-    refusal = solvers.lag_refusal(problem, settings)
-    if refusal is not None:
-        raise _invalid(refusal, "solver.lagged.sources", method=settings.method)
     verify = _verify(document, base, edit or _apply_ops)
     run_spec = {"schema": SPEC_SCHEMA, "schema_version": SCHEMA_VERSION, "description": document.get("description", ""),
                 "project": base, "configuration": None,  # the Project inlined is the configured one
@@ -377,6 +377,18 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     run_spec["solver"]["tolerances"] = {k: run_spec["solver"].pop(k) for k in TOLERANCE_KEYS}
     variables_used = [{"name": v["name"], "unit": v["unit"], "bounds": v["bounds"], "scale": v["scale"],
                        "nominal": v["nominal"], "nominal_source": v["nominal_source"]} for v in resolved]
+    if "robust" in document:
+        from dataclasses import replace
+        from .study import robust
+
+        compiled = robust.compile_spec(document["robust"], problem, verify)
+        if compiled is not None:
+            problem = replace(problem, robust=compiled)
+            derived = ("table", "sample_sha256", "basis_sha256", "conditions_sha256")
+            run_spec["robust"] = {k: v for k, v in compiled.items() if k not in derived}
+    refusal = solvers.lag_refusal(problem, settings)
+    if refusal is not None:
+        raise _invalid(refusal, "solver.lagged.sources", method=settings.method)
     return {"spec": run_spec, "problem": problem, "settings": settings, "verify": verify, "base": base,
             "project": {**origin, "configuration": document.get("configuration")}, "spec_sha256": digest,
             "active_margin": run_spec["active_margin"], "variables": variables_used,
@@ -416,6 +428,9 @@ def candidate_summary(record: solvers.EvaluationRecord, problem: Any, active_mar
     result = record.result
     targets = {t.get("target_id"): t for t in problem.project.get("targets") or [] if isinstance(t, dict)}
     entries = [*result.objectives, *result.constraints]
+    if result.robust:
+        entries.insert(len(result.objectives), {"source": {"robust": result.robust["metric"]},
+                                                "value": result.robust.get("value")})
     worst = None
     if result.valid and result.residuals:
         at = max(range(len(result.residuals)), key=lambda i: (abs(result.residuals[i]), -i))
@@ -424,6 +439,7 @@ def candidate_summary(record: solvers.EvaluationRecord, problem: Any, active_mar
                  "conditions": _conditions(entries[at], targets) if at < len(entries) else None}
     identity = result.identity or {}
     return {
+        **({"robust": result.robust} if result.robust else {}),
         "index": record.index, "role": record.role, "candidate": record.x, "valid": result.valid,
         "feasible": result.feasible, "objective": result.objective, "residual_objective": result.residual_objective,
         "objectives": [{"name": o["name"], "value": o["value"], "goal": o["goal"], "scaled_error": o["scaled_error"],
@@ -445,7 +461,8 @@ def history_line(record: solvers.EvaluationRecord) -> dict[str, Any]:
     ``lagged`` (the source kinds it did not compute; their values, margins and residuals are null)."""
     result = record.result
     reason = result.reason or {}
-    return {"index": record.index, "role": record.role, "candidate": record.x, "valid": result.valid,
+    return {**({"robust": result.robust} if result.robust else {}),
+            "index": record.index, "role": record.role, "candidate": record.x, "valid": result.valid,
             "feasible": result.feasible, "objective": result.objective,
             "residual_objective": result.residual_objective,
             "objectives": {o["name"]: o["value"] for o in result.objectives},
@@ -482,6 +499,16 @@ def infeasible_reasons(records: list[solvers.EvaluationRecord]) -> dict[str, int
 def _readings(result: Any) -> dict[str, float | None]:
     """Every number of a candidate a reproduction compares: values, margins, residuals, objective."""
     out: dict[str, float | None] = {"objective": result.objective, "residual_objective": result.residual_objective}
+    if result.robust:
+        for row in result.robust["rows"]:
+            sample = f"sample:{row['sample_id']}:{row['outcome']}"
+            out[sample] = row.get("loss", 0.0)
+            for condition in row.get("conditions", []):
+                prefix = f"{sample}:{condition['name']}"
+                out[f"{prefix}:focus_mm"] = condition["focus_mm"]
+                for component in condition["components"]:
+                    if component["use"] != "diagnostic":
+                        out[f"{prefix}:{component['target']}:{component['outcome']}"] = component["value"]
     for o in result.objectives:
         out[f"objective:{o['name']}"] = o["value"]
     for c in result.constraints:
@@ -517,8 +544,8 @@ def _same_problem(problem: Any, project: dict[str, Any], imaging: dict[str, Any]
 
 def _verification(loaded: dict[str, Any], project: dict[str, Any], best: solvers.EvaluationRecord,
                   session_factory: Callable[[], Any], adapter_options: dict[str, Any]) -> dict[str, Any]:
-    """Evaluate the saved best Project (``project``, read back from best-project.json) in a fresh session and compare
-    every number with the search's; then evaluate it again with the ``verify`` ops and imaging applied."""
+    """Compare a JSON round trip of the candidate in a fresh session. A nominal solve then runs any dense check.
+    A robust solve has already applied that check to the full shortlist before asking for reproduction."""
     from .study import evaluation_adapter as ea
 
     problem, verify = loaded["problem"], loaded["verify"]
@@ -528,6 +555,14 @@ def _verification(loaded: dict[str, Any], project: dict[str, Any], best: solvers
     comparison = _compare(before, _readings(again), verify["tolerances"])
     same = {k: (best.result.identity or {}).get(k) == (again.identity or {}).get(k)
             for k in ("engine_input_hash", "result_hash")}
+    if best.result.robust:
+        for key in ("domain_sha256", "sample_sha256"):
+            same[key] = best.result.robust[key] == (again.robust or {}).get(key)
+        keys = ("sample_id", "engine_input_hash", "request_hash", "focus_input_hashes", "plan_sha256")
+        same["sample_inputs"] = ([[row.get(k) for k in keys] for row in best.result.robust["rows"]] ==
+                                 [[row.get(k) for k in keys] for row in (again.robust or {}).get("rows", [])])
+        if not all(same.values()):
+            comparison["within_tolerance"] = False
     reproduction = {"project_file": "best-project.json", "fresh_session": True, "tolerances": verify["tolerances"],
                     "valid": again.valid, "feasible": again.feasible, "identity_equal": same, **comparison,
                     "status": "REPRODUCED" if comparison["within_tolerance"] and again.feasible is True else "MISMATCH",
@@ -556,6 +591,87 @@ def _verification(loaded: dict[str, Any], project: dict[str, Any], best: solvers
                     "seconds": round(time.perf_counter() - started, 3)}
     out["evaluations"] = 2
     return out
+
+
+def _review(loaded: dict, adapter: Any, full: list[solvers.EvaluationRecord],
+            session_factory: Callable[[], Any], adapter_options: dict) -> tuple:
+    """Directly compare candidates on the same development table. A proxy never competes against a direct score."""
+    from dataclasses import replace
+    from .study import evaluation_adapter as ea, robust
+
+    problem, verify = loaded["problem"], loaded["verify"]
+    options = problem.robust
+    problem = replace(problem, robust={**options, "verify_imaging": verify["imaging"]})
+    spec = options["tolerance"]
+    imaging = {**problem.imaging, **verify["imaging"]}
+    edit = adapter_options.get("edit") or _apply_ops
+    proxy_best = solvers.best(full)
+    checks: dict[int, dict] = {}
+    projects: dict[int, dict] = {}
+    reviewed: list[solvers.EvaluationRecord] = []
+    report: dict[str, Any] = {
+        "cohort": "development", "metric": options["metric"], "weight": options["weight"],
+        "seed": spec["seed"], "samples": spec["samples"], "sample_sha256": options["sample_sha256"],
+        "conditions_sha256": options["conditions_sha256"],
+        "sample_table": options["table"], "proxy_best_index": proxy_best.index if proxy_best else None,
+        **({"basis_sha256": options["basis_sha256"]} if "basis_sha256" in options else {}),
+        "proxy_feasible_count": sum(r.result.feasible is True for r in full),
+        "direct": {"ops": verify["ops"], "imaging": imaging}, "holdout": "NOT_EVALUATED",
+        "selected_index": None, "locked_project_sha256": None, "decision": "NO_FEASIBLE",
+        "reproductions": 0, "reviews": [],
+    }
+    domain = next((r.result.robust["domain_sha256"] for r in full if r.result.valid), None)
+    for role, proxy in robust.review_queue(full, options):
+        started = time.perf_counter()
+        check: dict[str, Any] = {"role": role, "index": proxy.index, "proxy": history_line(proxy)}
+        checks[proxy.index] = check
+        report["reviews"].append(check)
+        try:
+            project = adapter.candidate(proxy.x)
+            if verify["ops"]:
+                project = edit(project, copy.deepcopy(verify["ops"]))
+            direct = ea.Adapter(_same_problem(problem, project, imaging), session=session_factory(), **adapter_options)
+        except (ea._Refused, ea.ProblemError, wc.WorkflowError) as exc:
+            check["error"] = exc.reason if isinstance(exc, ea._Refused) else {"message": str(exc)}
+            continue
+        result = direct.evaluate({})
+        if result.valid:
+            assert result.robust is not None
+            measured = result.robust["domain_sha256"]
+            if domain is None:
+                domain = measured
+            if measured != domain or (proxy.result.valid and measured != proxy.result.robust["domain_sha256"]):
+                direct._invalid(result, {"code": "DOMAIN_MISMATCH", "stage": "direct",
+                                         "message": "engine, units or measured conditions changed"})
+        record = replace(proxy, result=result, seconds=time.perf_counter() - started)
+        reviewed.append(record)
+        check.update(direct=history_line(record), feasibility_changed=proxy.result.feasible != result.feasible)
+        if result.valid and result.feasible is True:
+            projects[record.index] = project
+    report["direct_evaluations"] = len(reviewed)
+    report["domain_sha256"] = domain
+    verification = None
+    # Reproduce a JSON round trip before publishing anything. If it fails, the next directly measured point may win.
+    while (chosen := solvers.best(reviewed)) is not None:
+        project = json.loads(wc.json_text(projects[chosen.index]))
+        rerun = {**loaded, "problem": _same_problem(problem, project, imaging),
+                 "verify": {**verify, "ops": [], "imaging": {}}}
+        verification = _verification(rerun, project, chosen, session_factory, adapter_options)
+        report["reproductions"] += 1
+        reproduced = verification["reproduction"]
+        checks[chosen.index]["reproduction"] = reproduced
+        if reproduced["status"] == "REPRODUCED":
+            role = checks[chosen.index]["role"]
+            report.update(selected_index=chosen.index, locked_project_sha256=wc.canonical_digest(project),
+                          decision={"parent": "PARENT_RETAINED", "audit": "AUDIT_RECOVERED",
+                                    "shortlist": "DIRECT_SELECTED"}[role])
+            return chosen, project, reviewed, report, verification
+        reproduced["project_file"] = None
+        chosen.result.valid = False
+        chosen.result.feasible = None
+        chosen.result.reason = {"code": "REPRODUCTION_MISMATCH", "stage": "direct",
+                                "message": "the directly measured candidate did not reproduce"}
+    return None, None, reviewed, report, verification
 
 
 def _pool_plan(loaded: dict[str, Any], session_factory: Callable[[], Any] | None,
@@ -637,21 +753,33 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
                 pool.close()  # before the verification, which runs here as without workers
     records = outcome.evaluations
     full = [r for r in records if not r.lagged]  # every record without solver.lagged
-    chosen = solvers.best(records)
-    status = _status(outcome, chosen)
+    review, selected_project = None, None
     verification, best = None, None
+    if problem.robust is None:
+        chosen = solvers.best(records)
+    else:
+        chosen = None
+        if outcome.reason != "INTERRUPTED":
+            try:
+                chosen, selected_project, full, review, verification = _review(
+                    loaded, adapter, full, session_factory, adapter_options)
+            except KeyboardInterrupt:
+                outcome.reason, outcome.message = "INTERRUPTED", "interrupted during direct recheck (Ctrl-C)"
+    status = _status(outcome, chosen)
+    if review and status == "CONVERGED" and review["selected_index"] != review["proxy_best_index"]:
+        status = "STOPPED"  # the proxy's convergence does not establish convergence at another point
     if chosen is not None:
         best = candidate_summary(chosen, problem, loaded["active_margin"])
         best["project_file"] = "best-project.json"
-        wc.write_json(out / "best-project.json", adapter.candidate(chosen.x))
-        if status != "INTERRUPTED":
+        wc.write_json(out / "best-project.json", selected_project if review else adapter.candidate(chosen.x))
+        if status != "INTERRUPTED" and not review:
             try:
                 verification = _verification(loaded, wc.read_json(out / "best-project.json"), chosen,
                                              session_factory, adapter_options)
             except KeyboardInterrupt:
                 status = "INTERRUPTED"
-    start = candidate_summary(records[0], problem, loaded["active_margin"]) if records else None
-    nearest = None if chosen is not None else solvers.closest(records)
+    start = candidate_summary(full[0], problem, loaded["active_margin"]) if full and full[0].role == "start" else None
+    nearest = None if chosen is not None else solvers.closest(full)
     first = (records[0].result.identity or {}) if records else {}
     roles: dict[str, int] = {}
     for r in records:
@@ -662,6 +790,7 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
     if outcome.lag is not None:
         termination["last_jacobian_lagged"] = outcome.lag["last_jacobian_lagged"]
     result = {
+        **({"robust": review} if review else {}),
         "schema": RESULT_SCHEMA, "schema_version": SCHEMA_VERSION, "status": status,
         "description": loaded["spec"]["description"],
         "termination": termination,
@@ -669,7 +798,8 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
                    "cache_hits": outcome.cache_hits, "iterations": outcome.iterations,
                    "solver_calls": outcome.solver_calls, "max_evaluations": settings.max_evaluations,
                    "seconds": round(outcome.seconds, 3),
-                   "verification_evaluations": 0 if verification is None else verification["evaluations"],
+                   "verification_evaluations": (review["direct_evaluations"] + review["reproductions"] if review
+                                                else 0 if verification is None else verification["evaluations"]),
                    "workers": settings.workers, "parallel_seconds": round(outcome.parallel_seconds, 3),
                    "pool": None if pool is None else pool.report(),
                    **({} if outcome.lag is None else {"lagged": {k: v for k, v in outcome.lag.items()
@@ -708,6 +838,8 @@ def summary(result: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     reproduction = verification.get("reproduction") or {}
     dense = verification.get("dense") or {}
     return {
+        **({"robust": {k: result["robust"][k] for k in ("cohort", "samples", "metric", "decision", "holdout")}}
+           if result.get("robust") else {}),
         "status": result["status"], "out": out_dir.as_posix(), "termination": result["termination"]["reason"],
         **({"route": result["policy"]["route"]} if "policy" in result else {}),
         "solver_message": result["termination"]["solver_message"],
