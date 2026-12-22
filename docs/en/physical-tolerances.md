@@ -75,7 +75,14 @@ zero and retains the underlying standardized draws.
 Each bound element, surface and field can occur only once in the study. A radial or surface channel
 can act on several distinct elements, once per element and surface. Use one relative transform per
 rigid axis with `$value` and scale +1. Repeating a move or scaling it would make the signed offset
-disagree with the actual motion. A full `set_component_pose` would overwrite the other radial axis.
+disagree with the actual motion. Use a separate parameter for each element in a shared channel.
+
+Edits run in parameter order, even across groups. `set_component_pose` and `set_observation_pose`
+replace each supplied vector in full. Setting `position_mm` after a sampled translation of that element
+would erase the translation, even if the placeholder is on another axis. Supplying `quaternion_wxyz`
+after a sampled rotation would erase the rotation. Planning and archive checks reject both cases.
+A shared group can set an absolute position first. Use relative translations for the remaining axes.
+
 Any explicit `binds` must agree with a field the kit can infer from the edit. Independent sampling
 cannot isolate a `holdout` stream. Declare physical groups for that cohort.
 

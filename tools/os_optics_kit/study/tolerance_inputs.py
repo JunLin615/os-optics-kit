@@ -262,7 +262,7 @@ def _read_saved(study_dir, study, recorded):
         raise ValueError("expected a tolerance study with physical_groups")
     basis = groups.sampling_basis(normalized)
     groups.check_assessment_ops([normalized["parameters"], normalized.get("compensation")], code="SAMPLES_INVALID")
-    groups.validate_mappings(basis["groups"])
+    groups.validate_mappings(basis["groups"], normalized["parameters"], code="SAMPLES_INVALID")
     digest = groups.basis_digest(basis)
     source = study["sampling_basis"]
     if (set(source) - {"version", "basis_sha256", "numpy_version", "replayed_from"} or

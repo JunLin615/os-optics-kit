@@ -162,11 +162,13 @@ def bind_groups(groups, parameters, project):
             if name in edit_order:
                 member["edit_order"] = edit_order[name]
         group["mapping"] = mapping
-    validate_mappings(groups)
+    validate_mappings(groups, parameters)
 
 
-def validate_mappings(groups):
+def validate_mappings(groups, parameters, *, code="SPEC_INVALID"):
     """A physical field may be driven only once, including across groups and repeated channel members."""
+    members = {name: member for group in groups for name, member in group["mapping"].items()}
+    tolerance_binds.check_pose_writes(parameters, members, code=code)
     occupied = {}
     for group in groups:
         mapping = group["mapping"]
