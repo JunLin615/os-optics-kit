@@ -1220,7 +1220,7 @@ class TreeStore:
             out += [(m.group(1), folder / fan / name) for name in names if (m := pattern.fullmatch(name))]
         return out
 
-    def pinned(self) -> list[str]:
+    def pinned(self, *, entries: dict[str, os.DirEntry[str]] | None = None) -> list[str]:
         """The stored nodes gc keeps whatever the refs say (module docstring): the node each solution record starts
         from, every node that carries a mark set now, and every node that is a milestone by its provenance (somebody
         committed it on purpose and the milestone was not withdrawn: what ``node status`` and a commit's result
@@ -1234,7 +1234,25 @@ class TreeStore:
         named += marks.marked_nodes()
         named += [node_id for node_id, records in self.read_provenance().items()
                   if not sol.is_auto(records) and sol.node_marks(marks, node_id, records)[0]]
-        return [node_id for node_id in dict.fromkeys(named) if isinstance(node_id, str) and self.has_node(node_id)]
+
+        def stored(node_id: str) -> bool:
+            # A directory scan already knows the file type on Windows and most local file systems. A writer
+            # can publish without the lock, so still check a name that was absent from the scan.
+            if entries is not None and node_id in entries:
+                return entries[node_id].is_file()
+            return self.has_node(node_id)
+
+        return [node_id for node_id in dict.fromkeys(named) if isinstance(node_id, str) and stored(node_id)]
+
+    def _gc_nodes(self, reachable: set[str]) -> tuple[list[str], set[str]]:
+        """Off-ref nodes and the subset kept by pins. Only gc needs file types along with node ids."""
+        try:
+            with os.scandir(self.nodes) as entries:
+                nodes = {entry.name[:-5]: entry for entry in entries
+                         if entry.name.endswith(".json") and HEX64.fullmatch(entry.name[:-5])}
+        except (FileNotFoundError, NotADirectoryError):
+            nodes = {}
+        return sorted(nodes.keys() - reachable), set(self.pinned(entries=nodes)) - reachable
 
     def _stray(self) -> list[Path]:
         """Staging leftovers: ``tmp/`` entries (not the intent) and ``.*.tmp`` files under ``refs/``."""
@@ -1279,16 +1297,17 @@ class TreeStore:
 
             eligible: dict[str, list] = {"nodes": [], "objects": [], "artifacts": [], "tmp": []}
             kept = {"nodes": 0, "objects": 0, "artifacts": 0, "tmp": 0}
-            unreachable = [node_id for node_id in self.node_ids() if node_id not in reachable_set]
-            states = {node_id: recent(self.node_path(node_id)) for node_id in unreachable}
-            pinned = [node_id for node_id in self.pinned() if node_id not in reachable_set]
+            # A pinned file stays whatever its mtime. Removal candidates still get fresh checks here
+            # and just before unlink.
+            unreachable, pinned = self._gc_nodes(reachable_set)
+            states = {node_id: recent(self.node_path(node_id)) for node_id in unreachable if node_id not in pinned}
             # a recent unreachable node (a commit not yet referenced, or kept by grace) keeps its ancestors and
             # everything they reference: a ref may still be set to it. So does a pinned one (a solution starts from
             # it, or it carries a mark), however old
             protected = self._tolerant_ancestry([*(node_id for node_id, state in states.items() if state), *pinned])
             node_paths = {}
             for node_id in unreachable:
-                state = states[node_id]
+                state = states.get(node_id)
                 if state or node_id in protected:
                     kept["nodes"] += 1
                     with contextlib.suppress(wc.WorkflowError, KeyError, TypeError):
