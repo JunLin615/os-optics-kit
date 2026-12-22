@@ -267,7 +267,12 @@ def _measure(request, project, components, imaging, run, folder, limits, session
         result = run(sub, folder, limits)
     evidence = {"identity": result.get("identity"), "execution": result.get("execution"),
                 "error": result.get("error"), "readings": []}
-    if evidence["error"] or (result.get("execution") or {}).get("outcome") in ("FAILED", "CANCELLED"):
+    execution = (evidence["execution"] or {}).get("outcome")
+    if execution == "CANCELLED" and (evidence["error"] or {}).get("code") != "RUN_STOPPED":
+        evidence["error"] = {"code": "RUN_STOPPED", "execution": execution, "cause": evidence["error"]}
+    elif execution == "FAILED" and not evidence["error"]:
+        evidence["error"] = {"code": "EVALUATION_ERROR", "execution": execution}
+    if evidence["error"]:
         return evidence
     readings = list(result.get("readings") or [])
     for row in result.get("targets") or []:
@@ -316,6 +321,9 @@ def _select(condition, plan, measure, fixed, allow_off_grid):
         evidence = measure(aggregate.focus_command(nominal, offsets[comp["name"]]), focus_components)
         error = evidence["error"]
         if error:
+            # A solid collision refuses this pose before tracing. Other declared positions remain independent.
+            if "focus_offsets_mm" in plan and error["code"] == "OPTICAL_SOLIDS_INVALID" and not evidence["execution"]:
+                raise cm.NotExact(error)
             code = "RUN_STOPPED" if error["code"] == "RUN_STOPPED" else "EVALUATION_ERROR"
             raise cm.SolveFailure({"code": code, "error": error})
         by_target = aggregate._unique_by(evidence["readings"], "target")

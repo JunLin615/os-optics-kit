@@ -565,3 +565,42 @@ def test_finite_guard_is_per_source_and_diagnostic_is_never_an_operand(monkeypat
     assert result["optical"] == "PASS"
     assert [c["reason"] for c in result["conditions"][0]["components"][1:]] == [
         "FINITE_PUPIL_REQUIRED", "MTF_SOURCE_NOT_FOUND"]
+
+
+@ENGINE
+@pytest.mark.parametrize("grid", [[0.3, 0], [0, 0.3], [0.26, 0.3]])
+def test_discrete_search_rejects_just_the_colliding_poses(grid):
+    doc, plan = _assembly_case(offsets=grid, gap=0.25)
+    block = locked_focus.evaluate(dict(REQUEST, project=doc), None, plan, nominal_project=doc)
+    item = block["conditions"][0]
+    assert block["evaluations"] == len(grid)
+    assert [trial["offset_mm"] for trial in item["solve"]["trace"]] == grid
+    for trial in item["solve"]["trace"]:
+        if trial["offset_mm"] > 0.25:
+            assert trial["cost"] is None and trial["infeasible"]["code"] == "OPTICAL_SOLIDS_INVALID"
+    unit = aggregate.joint_acceptance(_record(block), plan)
+    if 0 in grid:
+        assert item["focus_mm"] == 0 and unit["joint"] == "PASS"
+    else:
+        assert item["focus_mm"] is None and unit["joint"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("failure,expected", [
+    ({"error": {"code": "ENGINE_EXCEPTION"}}, "EVALUATION_ERROR"),
+    ({"error": {"code": "RUN_STOPPED"}}, "RUN_STOPPED"),
+    ({"execution": {"outcome": "CANCELLED"}}, "RUN_STOPPED"),
+    ({"execution": {"outcome": "FAILED"}}, "EVALUATION_ERROR"),
+])
+def test_failed_execution_on_grid_never_locks_an_earlier_candidate(measure, failure, expected):
+    run, calls = measure
+
+    def broken(*args):
+        if calls:
+            return failure
+        return run(*args)
+
+    plan = _plan(conditions=[CONDITIONS[0]])
+    block = locked_focus.evaluate(REQUEST, None, plan, run=broken)
+    assert block["evaluations"] == 2 and block["reason"]["code"] == expected
+    assert block["conditions"][0]["focus_mm"] is None
+    assert aggregate.joint_acceptance(_record(block), plan)["optical"] == "UNKNOWN"

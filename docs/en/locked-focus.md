@@ -56,7 +56,9 @@ Projects and condition edits that erase sampled perturbations. A condition name 
 
 The command is the decimal sum of `nominal_focus_mm` (default zero) and a bounded offset. For example,
 0.1 mm + 0.2 mm reaches the closed 0.3 mm travel limit exactly. On a discrete actuator, list the
-allowed offsets in `focus_offsets_mm`. The first maximum wins. Without a list the existing bounded search runs
+allowed offsets in `focus_offsets_mm`. The first maximum wins. If the Engine refuses an individual pose for
+invalid optical solids, its offset stays in the trace as infeasible and the remaining offsets are tested.
+Cancellation or an execution error stops the solve. Without a list the existing bounded search runs
 at each condition, with the usual convergence and bound checks. An unsuccessful solve leaves the command missing.
 For each sample allow one as-built run plus one trial per offset (or at most `compensation.max_evaluations`
 continuous trials) and one locked measurement **per condition**. The condition probes run in an in-memory Engine
