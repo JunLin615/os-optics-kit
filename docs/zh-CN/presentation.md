@@ -166,6 +166,55 @@ os-optics-kit present build compare/presentation.json
 `system-and-result`）。在 `presentation.json` 中调整顺序、标签或布局后重新构建即可，例如
 `--set assets.views-compare.layout=column`。分图来自已构建的素材，不需要新的运行。
 
+## 对比已保存的处方
+
+假设当前工作区已有设计树、`achromatic-imaging` 的运行目录 `run` 和第二份项目 `other.json`。
+先保存谱系和[光学 MTF 表](mtf.md)。在 `request.json` 中为各谱线指定相同的频率网格，
+例如 `{"frequencies_cyc_per_mm":[0,10,20,40],"launch_grid":40,"psf_samples":128}`。
+
+```bash
+os-optics-kit node log --all --graph > history.json
+os-optics-kit mtf run --monitor image --request request.json --out frequencies --no-figures
+```
+
+将以下内容保存为 `figures/presentation.json`，再运行 `os-optics-kit present build figures/presentation.json`。
+构建使用 plot 扩展，读取已保存的数据，不重新分析。
+
+```json
+{
+  "schema": "os-optics-kit.presentation",
+  "schema_version": 1,
+  "sources": {
+    "a": {"path": "../run", "label": "Nominal"},
+    "b": {"kind": "project", "path": "../other.json"},
+    "history": {"kind": "node-log", "path": "../history.json"},
+    "optical": {"kind": "mtf", "path": "../frequencies"}
+  },
+  "assets": [
+    {"id": "tree", "kind": "plot", "type": "lineage", "source": "history"},
+    {"id": "profiles", "kind": "plot", "type": "sections", "sources": ["a", "b"]},
+    {"id": "weakest", "kind": "plot", "type": "mtf-envelope",
+     "series": [{"source": "a", "table": "optical"}]}
+  ]
+}
+```
+
+- `lineage` 按设计树的父节点连线。设为 `"relation":"prescription"` 后，只按记录的处方文件 SHA-256
+  来源连线。空心点表示日志未列出的父项，缺少处方记录的节点计为未知。密集图只标注部分末端，
+  每个点的哈希和位置都保存在 `data.json` 中。谱系仅说明来源，不能据此判断成像性能。
+  可用 `node verify` 检查原始设计树。
+- `sections` 直接使用引擎给出的名义处方局部 XZ 剖面，也可指定 `"plane":"YZ"`。所有面板共用
+  坐标范围，轴向和横向每毫米的像素数相同。折叠系统可将 `reference` 设为各方案共有的元件 ID，
+  选择该元件所在轴。图中提示排除项，制造净空需要另行检查。
+- `mtf-envelope` 将每次运行与对应的 `mtf` 输出目录配对，核对运行输入和结果哈希、项目、成像文件
+  与 CSV 行。每组按频点在全部谱线及子午、弧矢两个方向取最低值。`data.json` 记录最低值所在的
+  谱线、波长和方向。缺测、越域、未收敛或分析不完整时，图中在零线下标出缺口，不插值。
+  运行提示与分析告警分列。图中的 MTF 全部来自光学仿真。
+
+剖面和 MTF 图例标有项目哈希前缀，`provenance.json` 记录源文件哈希。在 `project`、`node-log` 或
+`mtf` 来源项添加 `sha256` 即可锁定输入，前两者填 JSON 文件摘要，后者填 `mtf.csv` 摘要。
+来源变化后，旧图缓存失效。摘要与锁定值不符时拒绝绘图。
+
 ## 动画
 
 `init --animate` 加入第一个运行的环绕动画（`orbit-nominal`）和第一个研究的样本回放（`playback-study`）：
