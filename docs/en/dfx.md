@@ -122,7 +122,9 @@ angle, smallest concave local radius, vertex radius over domain diameter, larges
 slope, number of inflections. Requested tolerances from `--requirements` or `--spec` are screened against typical
 capabilities: centre thickness, outline, radius, form PV and slope error.
 
-- Surfaces: `PLANE`, `SPHERE`, `CONIC`, `EVEN_ASPHERE`. Derivatives are analytic.
+- Surfaces: `PLANE`, `SPHERE`, `CONIC`, `EVEN_ASPHERE`. Derivatives are analytic. At the endpoint of a conic,
+  a dimensionless radicand within eight floating-point steps of zero (measured at 1) counts as zero for
+  either sign. A flat annulus holds that endpoint height.
 - Departure is measured from the `VERTEX_AND_RIM` reference sphere: the sphere through the vertex and the profile
   point at the domain's rim (no tilt); it is zero at both. Planes and spheres have none (`NOT_APPLICABLE`). A
   surface deeper than its domain radius has no such sphere: departure is `UNRESOLVED`
@@ -153,7 +155,12 @@ capabilities: centre thickness, outline, radius, form PV and slope error.
 ### DFA: optical bodies and assembly plans
 
 From the Engine's optical-solid check of the Project: overlapping optical bodies, contact on the light path (no air
-gap where light crosses), members outside a compound unit's envelope and other bodies inside it. From the findings
+gap where light crosses), members outside a compound unit's envelope and other bodies inside it. Within a surface sequence,
+`DFA.OVERLAP` also lists the two faces of each reported `AIR` or `VACUUM` gap (for example `A/S2+A/S3`).
+It counts the Engine's `SURFACES_INTERSECT` errors on that gap and records the gap in `details.engine_gap`.
+Glass thicknesses remain separate DFM measurements.
+
+From the findings
 recorded in an assembly plan revision: counts per category (collisions, beam clearance, interface mismatch,
 support, board placement, adjustment, unmounted optics, missing mechanical data, unverified oblique clearance, other)
 and `plan_error_finding_count`, every finding of Engine severity `ERROR` of any code. In `public-screening`,

@@ -38,7 +38,7 @@ import copy
 import hashlib
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -343,6 +343,13 @@ def _nonzero(value: Any) -> str | None:
     return None if value is None or Decimal(value) == 0 else decimal_text(value)
 
 
+def solid_gaps(report: Mapping[str, Any]) -> dict[tuple[str, str | None, str, str], dict]:
+    """Index each reported gap by its placed component, member and ordered surface pair."""
+
+    return {(str(body["instance_id"]), body.get("member_id"), gap["from_surface"], gap["to_surface"]): gap
+            for body in report.get("elements") or () for gap in body.get("gaps") or ()}
+
+
 class _Builder:
     """Parts and problems of glass elements, from the index's contract models."""
 
@@ -352,21 +359,14 @@ class _Builder:
         self.materials = {m.material_id: m for m in project.model_materials or ()}
         self.coatings = {c.coating_id: c for c in project.model_coatings or ()}
         self.models = {m.model_id: m for m in project.optical_models or ()}
-        self.solid_gaps: dict[tuple[str, str | None, str, str], dict] = {}
-        self.solid_findings = self._solid_findings()
-
-    def _solid_findings(self) -> dict[tuple[str, str | None], list[dict]]:
-        report = getattr(self.index.lowered, "solids", None)
-        out: dict[tuple[str, str | None], list[dict]] = {}
+        report = getattr(index.lowered, "solids", None)
         payload: dict = report.as_dict() if report is not None else {}
-        for body in payload.get("elements") or []:
-            for gap in body.get("gaps") or []:
-                self.solid_gaps[(str(body["instance_id"]), body.get("member_id"),
-                                 gap["from_surface"], gap["to_surface"])] = gap
+        self.solid_gaps = solid_gaps(payload)
+        self.solid_findings: dict[tuple[str, str | None], list[dict]] = {}
         for issue in payload.get("issues") or []:
             if issue.get("code") in GLASS_SOLID_CODES and issue.get("severity") == "ERROR":
-                out.setdefault((str(issue.get("instance_id")), issue.get("member_id")), []).append(issue)
-        return out
+                key = (str(issue.get("instance_id")), issue.get("member_id"))
+                self.solid_findings.setdefault(key, []).append(issue)
 
     # ----------------------------------------------------------------------------- records
 

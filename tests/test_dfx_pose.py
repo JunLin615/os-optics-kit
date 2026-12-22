@@ -292,6 +292,27 @@ class PoseTests(unittest.TestCase):
             spec = specification(doc, rims={"A": {"S2": {"outer_radius_mm": 10}}})
             self.assertEqual(assembly.check_pose(doc, assembly=spec, focus_mm=0)["outcome"], "FAIL")
 
+    def test_hemisphere_platform_preserves_the_edge_limit(self):
+        from os_optics import optical_solids
+
+        doc = project()
+        a = doc["optical_models"][0]["model"]["surfaces"]
+        a[0].update(clear_radius_mm="6", radius_mm="7", edge_radius_mm="7")
+        a[1].update(clear_radius_mm="6", vertex_z_mm="7.99999995", aspheric_coefficients=["0.000000000001"])
+        doc["components"][2]["nominal_pose"]["position_mm"][2] = 20
+        choices = [{}]
+        if hasattr(optical_solids, "RimSpec"):
+            choices.append({"A": {"S1": {"outer_radius_mm": 10}}})
+        for rims in choices:
+            with self.subTest(rims=rims):
+                result = assembly.check_pose(doc, assembly=specification(doc, rims=rims), focus_mm=0,
+                                             profile=profile.load())
+                edge = row(result, "WALL", "A")["edge"]
+                self.assertAlmostEqual(edge["value_mm"], 0.99999996, places=12)
+                measured = next(r for r in result["manufacture"]["rows"]
+                                if r["subject"]["id"] == "A" and r["rule_id"] == "FAB.ET.MIN")
+                self.assertEqual(measured["outcome"], "ADVISORY")
+
     def test_no_engine_rim_support_is_explicit(self):
         from os_optics import optical_solids
 

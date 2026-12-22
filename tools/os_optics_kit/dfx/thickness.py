@@ -50,7 +50,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from ..cad.lens_model import CIRCLE, DOMAIN_MARGIN, LensPart, LensSurface, Outline
+from ..cad.lens_model import CIRCLE, LensPart, LensSurface, Outline
 from . import interval as iv
 from . import surface_metrics as sm
 from .interval import Interval
@@ -113,7 +113,7 @@ class _Sag:
         k = self.point if point else self.enclosure
         z: Any = 0.0 if point else iv.ZERO
         if self.base:
-            z = k.c * u / (1.0 + iv.sqrt(1.0 - k.q * u, DOMAIN_MARGIN))
+            z = k.c * u / (1.0 + sm._conic_sqrt(1.0 - k.q * u))
         if self.polynomial:
             z = z + u * u * sm._horner(k.h0, u)
         if self.linear:

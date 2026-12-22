@@ -111,7 +111,8 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 外形边缘）——计算：最大斜角、最小凹面局部半径、顶点半径与域直径之比、最大非球面偏离量及其斜率、拐点数。
 `--requirements` 或 `--spec` 中要求的公差会与典型能力比较：中心厚度、外形、半径、面形 PV 和斜率误差。
 
-- 曲面：`PLANE`、`SPHERE`、`CONIC`、`EVEN_ASPHERE`。导数为解析计算。
+- 曲面：`PLANE`、`SPHERE`、`CONIC`、`EVEN_ASPHERE`。导数为解析计算。圆锥曲面定义域端点处，若根号内无量纲数值的绝对值
+  不超过 1 处浮点间距的 8 倍，正负都按零计算。外侧平台保持这一端点的矢高。
 - 偏离量相对 `VERTEX_AND_RIM` 参考球计算：过顶点和域边缘处轮廓点的球面（无倾斜），两处偏离均为零。平面和球面没有
   偏离量（`NOT_APPLICABLE`）。矢高超过域半径的曲面不存在这样的球，偏离量为 `UNRESOLVED`
   （`REFERENCE_BEYOND_HEMISPHERE`）。
@@ -135,7 +136,11 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 ### DFA：光学实体与装配计划
 
 来自引擎对 Project 光学实体的检查：光学实体相互重叠、光路上的接触（光从一个实体进入另一个实体处没有空气间隙）、
-复合单元的成员超出单元包络、其他实体进入包络。来自装配计划修订版中记录的发现项：按类别计数（碰撞、光束间隙、
+复合单元的成员超出单元包络、其他实体进入包络。对于同一曲面序列，`DFA.OVERLAP` 还会逐一列出引擎报告的
+`AIR` 或 `VACUUM` 间隙两侧的曲面（如 `A/S2+A/S3`），计入该间隙的 `SURFACES_INTERSECT` 错误，并在
+`details.engine_gap` 中保留间隙数据。各片玻璃的厚度仍由 DFM 单独测量。
+
+来自装配计划修订版中记录的发现项：按类别计数（碰撞、光束间隙、
 接口不匹配、支撑、平台摆放、调整、未装镜架的光学件、缺失机械数据、未验证的斜向间隙、其他），以及
 `plan_error_finding_count`：引擎严重级别为 `ERROR` 的所有发现项，不论代码。在 `public-screening` 中，重叠、光路
 接触和计划错误（`DFA.PLAN_ERRORS`）为 `HARD`；各类别规则为 `ADVISORY` 或 `MANUAL`。计划未评估的检查会把计数扩展
