@@ -15,6 +15,13 @@ recorded files and reruns it with the installed Engine. A renamed directory is f
 outside the copy. Catalog cases need the correct installed release or `--catalog FILE`. The JSON records the
 native exit code and target assessments. A matching baseline can include an intentionally unmet target.
 
+For a completed comparison, `baseline_checks.outcome` compares execution, target assessments and the catalog.
+`baseline_checks.image_run` compares the recorded Project and Engine input hashes with the new run.
+For example, a new input schema can change the input hash while every assessment still matches.
+A difference in either check keeps the overall result at `MISMATCH` and blocks candidate review.
+Check `differences` and reproduce the recorded environment first. When migrating a case, render new views
+in a separate checkout and verify the case again. Keep the original records for comparison.
+
 To test an edit, add `--candidate candidate.json --prediction prediction.txt` and choose a new `--out`.
 After the baseline matches, the verifier saves the proposed Project and prediction before the candidate run.
 A smaller spot can still miss a centroid target. The [worked example](../../skills/optical-design/workflows/run-case/local.md)

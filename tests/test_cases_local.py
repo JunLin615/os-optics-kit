@@ -47,8 +47,38 @@ def test_failed_baseline_never_starts_candidate(local, tmp_path, monkeypatch):
     assert not (tmp_path / "out" / CASE / "candidate").exists()
 
 
-@pytest.mark.skipif(find_spec("os_optics") is None, reason="runs two native Projects")
+@pytest.mark.skipif(find_spec("os_optics") is None, reason="needs a native baseline")
+def test_another_image_run_blocks_candidate_even_when_all_assessments_match(local, tmp_path):
+    images = wc.read_json(local / "images.json")
+    images["run"]["engine_input_hash"] = "0" * 64
+    (local / "images.json").write_text(cases.normalized_json(images), encoding="utf-8", newline="\n")
+    original = wc.sha256_file(local / "images.json")
+    out = tmp_path / "review"
+    result = cases.verify([], local=local, out=out, candidate=local / "project.json", prediction=local / "CASE.md")
+    entry = result["cases"][0]
+    assert entry["baseline_checks"] == {"outcome": "MATCH", "image_run": "MISMATCH"}
+    assert entry["actual"] == entry["expected"]
+    assert result["status"] == entry["baseline_result"] == entry["result"] == "MISMATCH"
+    assert [diff["field"] for diff in entry["differences"]] == ["images.run.engine_input_hash"]
+    assert entry["candidate"] == {"decision": "NOT_RUN", "reason": "BASELINE_NOT_REPRODUCED"}
+    assert not (out / CASE / "candidate").exists()
+    assert wc.sha256_file(local / "images.json") == original
+
+
+@pytest.mark.skipif(find_spec("os_optics") is None, reason="runs native Projects and snapshots")
 def test_a_better_local_rms_cannot_overwrite_a_failed_centroid(local, tmp_path, monkeypatch, capsys):
+    # This test exercises candidate review under the installed Engine, including development builds
+    # with a new input schema. Render actual views in a disposable copy. Never repin a shipped image
+    # or update an expected target. The library's release verification still checks the original files.
+    checkout = tmp_path / "checkout"
+    root = checkout / "cases"
+    root.mkdir(parents=True)
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "pyproject.toml", checkout / "pyproject.toml")
+    working = shutil.copytree(local, root / CASE)
+    cases.render_case_images(CASE, root=root)
+    for file in ("project.json", "expected.json", "CASE.md"):
+        assert (working / file).read_bytes() == (local / file).read_bytes()
+    local = shutil.copytree(working, tmp_path / "已渲染 副本")
     out = tmp_path / "实验 记录"
     candidate = wc.read_json(local / "project.json")
     position = candidate["observations"][0]["pose"]["position_mm"]
@@ -74,6 +104,7 @@ def test_a_better_local_rms_cannot_overwrite_a_failed_centroid(local, tmp_path, 
     assert code == 1, captured.err + captured.out
     entry = json.loads(captured.out)["cases"][0]
     assert entry["baseline_result"] == "MATCH"
+    assert entry["baseline_checks"] == {"outcome": "MATCH", "image_run": "MATCH"}
     review = entry["candidate"]
     assert review["engine_exit"] != 0
     assert review["decision"] == "KEEP_BASELINE" and review["reason"] == "REQUIREMENTS_NOT_MET"

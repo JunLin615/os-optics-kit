@@ -1090,13 +1090,21 @@ def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwri
     entry["run_status"] = actual["run_status"]  # informational: not part of MATCH / MISMATCH
     entry["engine"] = {"expected": expected["engine"], "run": actual["engine"]}
     entry["differences"] = compare_outcome(expected, actual)
+    # The current run may reproduce every assessment while an archived image still belongs to
+    # a different Engine request. Neither comparison can clear a mismatch in the other.
+    entry["baseline_checks"] = {
+        "outcome": "MISMATCH" if entry["differences"] else "MATCH",
+        "image_run": "NOT_RECORDED",
+    }
     images = read_images(path)
     if images is not None:
         try:
             manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             manifest = None
-        entry["differences"] += compare_images_run(images.get("run"), manifest)
+        image_differences = compare_images_run(images.get("run"), manifest)
+        entry["baseline_checks"]["image_run"] = "MISMATCH" if image_differences else "MATCH"
+        entry["differences"] += image_differences
     entry["result"] = "MISMATCH" if entry["differences"] else "MATCH"
     if update_expected:
         entry["updated"] = write_expected(path, actual, run_dir)
