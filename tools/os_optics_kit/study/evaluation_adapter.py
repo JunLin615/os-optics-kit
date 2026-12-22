@@ -816,7 +816,8 @@ class Adapter:
             if spec is None or spec["observation"] != observation:
                 continue
             name = f"mtf_{spec.get('direction', 'tangential')}"
-            curves = [q for q in analysis.quantities if q.quantity_id.rsplit(".", 1)[-1] == name
+            # A declined field replaces both directional curves. Keep the Engine's reason in the selection.
+            curves = [q for q in analysis.quantities if q.quantity_id.rsplit(".", 1)[-1] in (name, "field")
                       and getattr(q.scope, "observation_id", None) in (None, observation)]
             chosen = [q for q in curves if _selected(q, spec)]
             selector = {k: spec[k] for k in ("source_id", "wavelength_nm", "quantity_id") if k in spec}
@@ -1080,8 +1081,11 @@ def _selected(q: Any, spec: dict[str, Any]) -> bool:
     # wavelengths scored by an existing constraint on this observation.
     if "quantity_id" not in spec and q.quantity_id.rpartition(".")[0].endswith("#poly"):
         return False
-    if "quantity_id" in spec and q.quantity_id != spec["quantity_id"]:
-        return False
+    if "quantity_id" in spec:
+        prefix, _, suffix = q.quantity_id.rpartition(".")
+        requested = f"{prefix}.mtf_{spec.get('direction', 'tangential')}" if suffix == "field" else q.quantity_id
+        if requested != spec["quantity_id"]:
+            return False
     if "source_id" in spec and getattr(q.scope, "source_id", None) != spec["source_id"]:
         return False
     if "wavelength_nm" in spec:
@@ -1105,6 +1109,8 @@ def _mtf_member(analysis: Any, q: Any, frequency: float) -> dict[str, Any]:
                                "value_basis": None if q.value_basis is None else _jsonable(q.value_basis),
                                "reason": q.reason, "message": q.message, "converged": converged,
                                "convergence": None if q.convergence is None else _jsonable(q.convergence), "value": None}
+    if q.quantity_id.endswith(".field"):
+        return {**reading, "value_kind": "NO_VALUE"}
     if q.value_basis is None:
         reading["basis_note"] = (f"read from the imaging curve {q.values_ref} at the frequency axis "
                                  f"{prefix}.frequencies_cyc_per_mm (state {state}, no engine value_basis)")

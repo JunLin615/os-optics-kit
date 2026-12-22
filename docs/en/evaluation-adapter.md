@@ -69,7 +69,9 @@ every single-line curve of its direction unless it narrows them with `source_id`
 `quantity_id`. It holds when it holds on every selected curve. Its result names the binding curve
 (`quantity_id`, `source_id`, `field_id`, `wavelength_nm`, `value`, `margin`) and lists every curve under
 `members`. A selection that matches no curve is the reason `MTF_SOURCE_NOT_FOUND`, which lists the curves the
-analysis states.
+analysis states. When the Engine declines a selected field before producing its curves, the constraint
+returns `QUANTITY_UNAVAILABLE`. Its `members` include the Engine's `.field` record and reason, such as
+`PUPIL_UNDERSAMPLED`. Passing curves from other fields cannot establish that constraint.
 
 `Problem.imaging` is the imaging request (`launch_grid`, `psf_half_width_um`, `psf_samples`, ...). Without it
 the adapter uses `launch_grid` 24, which undersamples many pupils: the curves then read `OUT_OF_MODEL_SCOPE`.

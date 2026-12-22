@@ -485,6 +485,30 @@ def test_one_unusable_curve_makes_the_mtf_reading_unavailable():
     assert _adapter(_mtf_problem(_mtf("mtf20", source_id="SRC0")), analysis=analysis).evaluate({}).valid
 
 
+@pytest.mark.parametrize("direction", ["tangential", "sagittal"])
+def test_a_declined_field_stays_in_an_mtf_selection(direction):
+    name = f"mtf_{direction}"
+    analysis = _analysis([(f"SRC#0.{name}", "SRC", 500, "KNOWN", [1.0, 0.9, 0.81]),
+                          ("EDGE#0.field", "EDGE", 600, "OUT_OF_MODEL_SCOPE", None),
+                          (f"SRC#poly.{name}", "SRC", None, "KNOWN", [1.0, 0.9, 0.8])])
+    analysis.quantities[1].reason = "PUPIL_UNDERSAMPLED"
+
+    def evaluate(**selector):
+        problem = _mtf_problem(_mtf("floor", minimum=0.7, direction=direction, **selector))
+        return _adapter(problem, analysis=analysis).evaluate({})
+
+    for selector in ({}, {"source_id": "EDGE"}, {"wavelength_nm": 600}, {"quantity_id": f"EDGE#0.{name}"}):
+        result = evaluate(**selector)
+        assert not result.valid and result.feasible is None and result.reason["code"] == "QUANTITY_UNAVAILABLE"
+        missing = result.reason["reading"]["members"][-1]
+        assert missing["quantity_id"] == "EDGE#0.field" and missing["reason"] == "PUPIL_UNDERSAMPLED"
+        assert missing["value_kind"] == "NO_VALUE" and missing["value"] is None
+    for selector in ({"source_id": "SRC"}, {"wavelength_nm": 500}, {"quantity_id": f"SRC#0.{name}"},
+                     {"quantity_id": f"SRC#poly.{name}"}):
+        assert evaluate(**selector).feasible
+    assert evaluate(quantity_id=f"EDGE#poly.{name}").reason["code"] == "MTF_SOURCE_NOT_FOUND"
+
+
 def test_a_spectral_sum_needs_an_exact_selector_even_when_every_line_passes():
     poly = "SRC#poly.mtf_tangential"
     analysis = _analysis([("SRC#0.mtf_tangential", "SRC", 500, "KNOWN", [1.0, 0.9, 0.85]),
