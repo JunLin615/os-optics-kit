@@ -9,6 +9,7 @@ Checks every tracked or new (not ignored) file:
   paths       no absolute paths of a particular machine (home directories, drive-letter work folders)
   secrets     no access tokens or private keys
   json        every JSON file parses
+  appearance  Live scene and instrument profiles contain bounded numeric gains for both themes
   baseline    baseline.json matches pyproject.toml, tools/os_optics_kit/_version.py and the engine requirement
               of tools/os_optics_kit/_engine.py
   pins        exact os-optics / os-optics-kit pins inside a case (cases/: README install lines, requirement
@@ -400,10 +401,73 @@ def check_changelog(root: Path, baseline: dict, problems: Problems) -> None:
                                              f"{kit} (kit_version of baseline.json) comes first", releases[0][1])
 
 
+APPEARANCE_PROFILE = "tools/os_optics_kit/viewer/assets/live-appearance.json"
+INSTRUMENTS_PROFILE = "tools/os_optics_kit/viewer/assets/live-instruments.json"
+APPEARANCE_LIMITS = {
+    "axis": (0.15, 2.0),
+    "axisWidth": (0.45, 1.65),
+    "pupil": (0, 2.5),
+    "body": (0, 2.5),
+    "rim": (0, 2.5),
+    "focus": (0, 2.5),
+    "halo": (0, 2.0),
+    "contact": (0, 2.5),
+    "pulse": (0, 2.0),
+    "saturation": (0.5, 1.45),
+    "tableFade": (0, 1),
+    "tableContrast": (0, 1.8),
+    "shadow": (0, 1.8),
+    "glass": (0, 1.8),
+    "mirror": (0, 1.8),
+    "bounce": (0, 1.8),
+}
+INSTRUMENTS_LIMITS = {
+    "grid": (0.25, 2),
+    "curveWidth": (0.65, 1.6),
+    "curveFill": (0.25, 1.8),
+    "bars": (0.45, 1.3),
+    "historyWidth": (0.65, 1.6),
+    "historyFill": (0.25, 1.8),
+    "flow": (0.25, 1.6),
+}
+LIVE_PROFILES = {APPEARANCE_PROFILE: APPEARANCE_LIMITS, INSTRUMENTS_PROFILE: INSTRUMENTS_LIMITS}
+
+
+def read_live_profile(name: str, text: str, problems: Problems) -> dict | None:
+    """Validate the same profile for the repository check and the CI selection."""
+    limits = LIVE_PROFILES[name]
+    data = json.loads(text, object_pairs_hook=_unique_fields)
+    if (not isinstance(data, dict) or set(data) != {"version", "dark", "light"}
+            or type(data["version"]) is not int or data["version"] != 1):
+        problems.add("appearance", name, "expected version 1 and exactly two themes")
+        return None
+    for theme in ("dark", "light"):
+        row = data[theme]
+        if not isinstance(row, dict) or row.keys() != limits.keys():
+            problems.add("appearance", name, f"{theme}: expected the complete set of controls for this profile")
+            continue
+        for key, (lo, hi) in limits.items():
+            v = row[key]
+            if type(v) not in (int, float) or not lo <= v <= hi:
+                problems.add("appearance", name, f"{theme}.{key} must be a number in [{lo}, {hi}]")
+    return data
+
+
+def _unique_fields(items: list[tuple[str, object]]) -> dict:
+    data = dict(items)
+    if len(data) != len(items):
+        raise ValueError("duplicate appearance key")
+    return data
+
+
 def check_json(root: Path, name: str, problems: Problems) -> None:
     try:
-        json.loads((root / name).read_text(encoding="utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
+        text = (root / name).read_text(encoding="utf-8")
+        if name in LIVE_PROFILES:
+            read_live_profile(name, text, problems)
+        else:
+            json.loads(text)
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         problems.add("json", name, f"invalid JSON: {exc}")
 
 

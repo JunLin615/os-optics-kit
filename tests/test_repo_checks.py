@@ -63,6 +63,43 @@ class RepositoryTree(unittest.TestCase):
 
 
 class RepositoryCheckTests(RepositoryTree):
+    def test_live_profiles_reject_wrong_keys_duplicates_and_non_numeric_gains(self):
+        def problems(name, text):
+            self.write(name, text)
+            found = check_repo.Problems()
+            check_repo.check_json(self.root, name, found)
+            return found.items
+
+        for name, limits in check_repo.LIVE_PROFILES.items():
+            data = json.loads((ROOT / name).read_text(encoding="utf-8"))
+            original = json.dumps(data)
+            self.assertFalse(problems(name, original))
+            self.assertTrue(problems(name, original.replace('"version": 1', '"version": 2, "version": 1')))
+            self.assertTrue(problems(name, json.dumps(dict(data, light=dict(data["light"], other=1)))))
+            self.assertTrue(problems(name, json.dumps(dict(data, dark={}))))
+            for bad in (None, True, "1", -1, 99, float("nan"), float("inf")):
+                row = {**data["dark"], next(iter(limits)): bad}
+                with self.subTest(name=name, value=bad):
+                    self.assertTrue(problems(name, json.dumps(dict(data, dark=row))))
+
+    def test_live_profile_bounds_are_inclusive_in_both_themes(self):
+        for name, limits in check_repo.LIVE_PROFILES.items():
+            for edge in (0, 1):
+                row = {key: bounds[edge] for key, bounds in limits.items()}
+                data = {"version": 1, "dark": row, "light": row}
+                valid = check_repo.Problems()
+                check_repo.read_live_profile(name, json.dumps(data), valid)
+                self.assertEqual(valid.items, [])
+                for theme in ("dark", "light"):
+                    for key, value in row.items():
+                        with self.subTest(name=name, theme=theme, key=key, edge=edge):
+                            outside = {**row, key: value + (0.001 if edge else -0.001)}
+                            found = check_repo.Problems()
+                            check_repo.read_live_profile(name, json.dumps({**data, theme: outside}), found)
+                            self.assertEqual(len(found.items), 1)
+                            self.assertEqual(found.items[0]["path"], name)
+                            self.assertIn(f"{theme}.{key}", found.items[0]["message"])
+
     def test_clean_tree_passes(self):
         self.assertEqual(check_repo.run_checks(self.root)["problems"], [])
 
@@ -364,7 +401,7 @@ class RepositoryStateTests(unittest.TestCase):
     def test_this_repository_has_no_size_path_secret_json_or_baseline_problems(self):
         problems = [item for item in check_repo.run_checks(ROOT)["problems"]
                     if item["check"] in {"size", "forbidden", "paths", "secrets", "json", "baseline", "pins",
-                                         "ranges", "cases", "changelog"}]
+                                         "ranges", "cases", "changelog", "appearance"}]
         self.assertEqual(problems, [])
 
     def test_the_source_archive_carries_the_changelog(self):
@@ -424,6 +461,12 @@ class DistributionCheckTests(unittest.TestCase):
             self.assertIn(fragment, problems)
         self.assertEqual(result["status"], "FAIL")
         self.assertEqual(check_dist.run(self.dist, "0.2.0", None)["status"], "FAIL")
+
+    def test_live_profiles_are_required_in_both_distributions(self):
+        for name in ("live-appearance.json", "live-instruments.json"):
+            path = f"os_optics_kit/viewer/assets/{name}"
+            self.assertIn(path, check_dist.WHEEL_REQUIRED)
+            self.assertIn("tools/" + path, check_dist.SDIST_REQUIRED)
 
     def test_the_wheel_holds_exactly_one_skill_entry(self):
         self.assertIn("os_optics_kit/_data/skills/optical-design/SKILL.md", check_dist.WHEEL_REQUIRED)

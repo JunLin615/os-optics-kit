@@ -28,6 +28,7 @@ jobs:
       python: ${{ steps.plan.outputs.python }}
       newest: ${{ steps.plan.outputs.newest }}
       run: ${{ steps.plan.outputs.run }}
+      appearance_only: ${{ steps.plan.outputs.appearance_only }}
       test_groups: ${{ steps.plan.outputs.test_groups }}
       test_files: ${{ steps.plan.outputs.test_files }}
       windows_files: ${{ steps.plan.outputs.windows_files }}
@@ -630,6 +631,8 @@ jobs:
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).browser }}
     runs-on: ubuntu-latest
+    env:
+      APPEARANCE_ONLY: ${{ needs.plan.outputs.appearance_only }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -644,10 +647,11 @@ jobs:
           name: engine-wheel
           path: ${{ runner.temp }}/engine-wheel
       - name: Chinese fonts for the figure tests
+        if: ${{ env.APPEARANCE_ONLY != 'true' }}
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
-      - name: Environment and pinned catalog with the selected Engine
+      - name: Environment with the selected Engine
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
@@ -657,7 +661,11 @@ jobs:
           if [[ -n "$WHEEL" ]]; then
             options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
           fi
-          python scripts/check_alignment.py --engine "$ENGINE" --out run-alignment --setup-only "${options[@]}"
+          # The Live profile tests need neither a catalog nor a presentation render. The alignment runner's
+          # kit-cli smoke prepares the same environment, keeping the wheel and version checks below.
+          setup=(--setup-only)
+          if [[ "$APPEARANCE_ONLY" == true ]]; then setup=(--only kit-cli); fi
+          python scripts/check_alignment.py --engine "$ENGINE" --out run-alignment "${setup[@]}" "${options[@]}"
       - name: Installed engine (version and wheel SHA-256)
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
@@ -665,18 +673,28 @@ jobs:
         run: |
           python scripts/engine_gate.py installed run-alignment/report.json --expect "$ENGINE" \
             --expect-sha256 "$ENGINE_SHA256"
-      - name: Browser and MP4 encoder test dependencies
+      - name: Browser test dependencies
         id: testdeps
         run: |
-          run-alignment/.venv/bin/python -m pip install 'playwright>=1.50,<2' 'imageio-ffmpeg>=0.5,<1'
+          deps=('playwright>=1.50,<2')
+          if [[ "$APPEARANCE_ONLY" != true ]]; then deps+=('imageio-ffmpeg>=0.5,<1'); fi
+          run-alignment/.venv/bin/python -m pip install "${deps[@]}"
           run-alignment/.venv/bin/python -c "from os_optics_kit.render_views import find_browser; assert find_browser(None), 'Chrome/Chromium is required'"
       # Each test step runs even when an earlier one fails.
-      - name: Render with the selected Engine and Chrome
+      - name: Live optical paths and instrument pixels in both themes
         if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
+        env:
+          OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER: "1"
+          OS_OPTICS_KIT_SCREENSHOT_DIR: ${{ github.workspace }}/live-theme-screenshots
+        run: |
+          run-alignment/.venv/bin/python -m pytest tests/test_live_path_reveal_browser.py tests/test_live_instruments_browser.py \
+            --basetemp=run-alignment/live-proof --junitxml=run-alignment/live-tests.xml
+      - name: Render with the selected Engine and Chrome
+        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' && env.APPEARANCE_ONLY != 'true' }}
         run: |
           run-alignment/.venv/bin/python -m pytest tests/test_render_browser.py --basetemp=run-alignment/render-proof --junitxml=run-alignment/render-tests.xml
       - name: Local viewer with the selected Engine and Chrome
-        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' && env.APPEARANCE_ONLY != 'true' }}
         env:
           OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER: "1"
           # the Live and classic pages' themes, in English and Chinese, standalone and embedded (review artifact)
@@ -694,7 +712,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Presentation with the selected Engine, Chrome and MP4 encoder
-        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' && env.APPEARANCE_ONLY != 'true' }}
         env:
           # missing fonts, browser or media encoder fail these tests instead of skipping them
           OS_OPTICS_KIT_REQUIRE_PRESENTATION: "1"
@@ -703,7 +721,7 @@ jobs:
             tests/test_present_compose.py tests/test_present_animate.py \
             --basetemp=run-alignment/present-proof --junitxml=run-alignment/present-tests.xml
       - name: Presentation demo from the beam-expander case (review artifact)
-        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' && env.APPEARANCE_ONLY != 'true' }}
         env:
           OPENSCI_CATALOG_DIR: ${{ github.workspace }}/run-alignment/.catalog
           OPENSCI_CATALOG_CHECK_INTERVAL: "0"
@@ -728,7 +746,7 @@ jobs:
           "$kit" present bundle talk --out talk-bundle.zip
           rm -rf results talk/.cache talk-zh-4k/.cache
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.APPEARANCE_ONLY != 'true' }}
         with:
           name: presentation-demo
           path: run-alignment/presentation-demo/

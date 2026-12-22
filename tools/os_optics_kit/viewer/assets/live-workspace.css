@@ -13,7 +13,7 @@
        collapsible; a narrow frame (a docked chat beside it) puts the result in a strip under the stage and folds the
        cases to a rail;
      - the design tree docked as a column (a strip in a narrow frame), not a popover over the results;
-     - the instrument deck (commands, activity, rate, the counts) and the strands of light on demand only: the
+     - the instrument deck (commands, activity, rate, counts, session history) and the strands of light on demand only: the
        Diagnostics control opens them as a drawer under the stage, its command rows and activity lanes naming the
        cases whole (a row grows a line rather than cutting or overlapping). The drawer shows up to two rows of
        instruments whole (then it scrolls); while it is open the stage's row keeps two rows of instruments' height
@@ -304,6 +304,19 @@
 :root[data-os-optics-layout="workspace"] .run { height: 22px; font: 500 12px/1 var(--ws-font); }
 :root[data-os-optics-layout="workspace"] .run .rp, :root[data-os-optics-layout="workspace"] .run .rl, :root[data-os-optics-layout="workspace"] .run .ra { display: inline; }
 :root[data-os-optics-layout="workspace"] .run .rs { font: 600 11px/1 var(--ws-code); margin-left: auto; }
+/* The version and score stay on the first line. Let the description take another line in this column
+   instead of truncating both the version and the description. */
+:root[data-os-optics-layout="workspace"] .runs > .run:not(.script) {
+  display: grid; grid-template-columns: 5px minmax(0, 1fr) auto; column-gap: 6px;
+  height: auto; min-height: 22px; align-items: baseline; padding-block: 3px; line-height: 16px; row-gap: 0;
+}
+:root[data-os-optics-layout="workspace"] .runs > .run:not(.script) .pip { align-self: flex-start; margin-top: 5px; }
+:root[data-os-optics-layout="workspace"] .runs > .run:not(.script) :is(.rp, .rl) {
+  white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+}
+:root[data-os-optics-layout="workspace"] .runs > .run:not(.script) .rs { grid-column: 3; grid-row: 1; }
+:root[data-os-optics-layout="workspace"] .runs > .run:not(.script) .rl { grid-column: 2 / -1; grid-row: 2; }
+:root[data-os-optics-layout="workspace"] .runs > .run:not(.script) :is(.ra, .rs, .rl):empty { display: none; }
 :root[data-os-optics-layout="workspace"] .run.script .rl:empty, :root[data-os-optics-layout="workspace"] .run.script .ra:empty { display: none; }
 /* a script's note (its evaluations and best) reads whole: the seats column is only as wide as its longest name, so in
    a narrow column the note wraps onto a second line of its row instead of being cut (its width stays contained: it
@@ -322,7 +335,7 @@
   position: relative; inset: auto; top: auto; bottom: auto; right: auto; width: auto; transform: none;
   flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 10px 10px 10px 0; gap: 12px;
   pointer-events: auto; scrollbar-width: thin;
-  --spot-max: 104px;
+  --spot-max: 104px; --spot-columns: 2;
 }
 :root[data-os-optics-layout="workspace"] .results > .edge { display: none; }
 :root[data-os-optics-layout="workspace"] .results > section { opacity: 1; }
@@ -343,6 +356,11 @@
 :root[data-os-optics-layout="workspace"] .f-unit { font: 600 11px/1 var(--ws-font); letter-spacing: 0.04em; }
 :root[data-os-optics-layout="workspace"] .f-phase { font-size: 12px; }
 :root[data-os-optics-layout="workspace"] .f-spots .lab { font: 500 11px/1.1 var(--ws-code); }
+/* In a docked column four fields form two pairs, each with its own scale. Keep a value and its unit together. */
+:root[data-os-optics-layout="workspace"] .f-spots.paired {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 6px;
+}
+:root[data-os-optics-layout="workspace"] .f-spots.paired .ring { font-size: 10px; }
 :root[data-os-optics-layout="workspace"] .f-trail .h { font: 500 10px/1 var(--ws-code); }
 :root[data-os-optics-layout="workspace"] .recent { padding-left: 14px; }
 :root[data-os-optics-layout="workspace"] .rrow { font: 500 12px/1 var(--ws-font); }
@@ -374,22 +392,21 @@
 :root[data-os-optics-layout="workspace"] .dtree .dt-d-info { font-size: 12px; }
 :root[data-os-optics-layout="workspace"] .dtree .vt-b { font-size: 10px; }
 
-/* ---------------------------------------------------------------- 04, the history strip: a row of the grid under the stage */
-/* (always on show, unlike the drawer: the shape of the whole session at a glance; 88 px of the frame's height, so its
-   activity curve reads as a curve) */
+/* ---------------------------------------------------------------- 04: the diagnostics drawer's fixed header */
+/* Keep the whole session and its markers in reach when the other instruments scroll. The auto row collapses
+   completely with the drawer, so #stage-cell and the camera both get the space back. */
 :root[data-os-optics-layout="workspace"] .hist.dp {
-  grid-area: hist; position: relative; inset: auto; height: 88px; min-width: 0; z-index: 1;
-  padding: 5px 88px 5px 36px; border: 0; border-radius: 0; box-shadow: none; background: var(--ws-base);
+  display: none; grid-area: hist; position: relative; inset: auto; height: 52px; min-width: 0; z-index: 1;
+  padding: 4px calc(var(--ws-gap) + 10px); border: 0; border-radius: 0; box-shadow: none; background: var(--ws-base);
   border-top: var(--ws-rule) solid var(--ws-border);
 }
-:root[data-os-optics-layout="workspace"] .hist.dp::before, :root[data-os-optics-layout="workspace"] .hist.dp::after { display: none; }
-:root[data-os-optics-layout="workspace"] .hist-n { left: 12px; font: 600 11px/1 var(--ws-font); letter-spacing: 0.02em; }
-:root[data-os-optics-layout="workspace"] .hist-span { right: 12px; font: 500 11px/1 var(--ws-code); color: var(--ws-label-2); }
+:root[data-os-optics-layout="workspace"] #live-app.ws-diag .hist.dp { display: flex; }
+:root[data-os-optics-layout="workspace"] .hist-span { font: 500 11px/1 var(--ws-code); color: var(--ws-label-2); }
 :root[data-os-optics-layout="workspace"] .hist-tip {
   border-color: var(--ws-border); border-radius: var(--ws-radius-sm); background: var(--ws-surface-2); color: var(--ws-label);
   font: 500 12px/1.3 var(--ws-font);
 }
-:root[data-os-optics-layout="workspace"] .think { font: 500 12px/1 var(--ws-code); letter-spacing: 0; background: var(--ws-surface-2); color: var(--ws-label-2); }
+:root[data-os-optics-layout="workspace"] .think { color: var(--ws-label-2); }
 /* (laid over the head's right end, out of the flow: the column is as wide as its content, and a word that comes and goes
    must not move the stage's cell, so the camera stays where it is) */
 :root[data-os-optics-layout="workspace"] .seat-think {
@@ -477,13 +494,13 @@
 @media (max-width: 760px) {
   :root[data-os-optics-layout="workspace"] #live-app {
     grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: auto minmax(var(--ws-stage-min), 1fr) auto minmax(0, auto) minmax(0, auto) minmax(0, auto);
+    grid-template-rows: auto minmax(var(--ws-stage-min), 1fr) minmax(0, auto) minmax(0, auto) auto minmax(0, auto);
     grid-template-areas:
       "top   top"
       "seats stage"
-      "hist  hist"
       "tree  tree"
       "results results"
+      "hist  hist"
       "deck  deck";
   }
   :root[data-os-optics-layout="workspace"] .dock-seats { max-width: 14em; min-width: 9em; }
@@ -498,7 +515,9 @@
   }
   /* the result strip: the figures at the left, the spot plots at the right, no list of the other cases (their tabs
      carry their status) */
-  :root[data-os-optics-layout="workspace"] .results { padding: 8px 12px 10px 0; overflow: hidden; --spot-max: 64px; }
+  :root[data-os-optics-layout="workspace"] .results {
+    padding: 8px 12px 10px 0; overflow: hidden; --spot-max: 64px; --spot-columns: 4;
+  }
   :root[data-os-optics-layout="workspace"] .recent { display: none; }
   :root[data-os-optics-layout="workspace"] .feat {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: start;
@@ -515,6 +534,10 @@
 }
 /* a drawer of one track: each instrument on its own row */
 @media (max-width: 400px) {
+  /* Stack the instruments with a four-line command list. Keep the timeline's markers clickable and the stage
+     usable even when the toolbar wraps onto a third line. */
+  :root[data-os-optics-layout="workspace"] { --ws-deck-row: calc(var(--row) * 4 + 36px); }
+  :root[data-os-optics-layout="workspace"] .hist.dp { height: 40px; padding-block: 2px; }
   :root[data-os-optics-layout="workspace"] :is(.dp-log, .dp-act) { grid-column: auto; }
   /* the activity lanes two rows tall: a case's name takes a second line in a lane this narrow (live-panels.js) */
   :root[data-os-optics-layout="workspace"] .dp-act { grid-row: span 2; }

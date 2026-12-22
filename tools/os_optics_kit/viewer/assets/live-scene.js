@@ -14,10 +14,6 @@
   var MAX_PULSES = 8;
   var MAX_SPOTS = 8;
   var DYNAMIC_DRAW = 35048;   // THREE.DynamicDrawUsage (not exported by the bundle)
-  var RIM = 0.5;              // traced beams drawn over one another: each beam below the top one shows a rim this wide
-  var RIM_ALL = 1.0;          //   (in stroke half-widths; its stroke only, never its path), all rims together at most,
-  var RIM_TOP = 0.2;          //   and the top one's core this much wider than a beam alone (it is the narrowest)
-
   // base64 -> bytes: the browser's own decoder where it has one (several times faster than atob and a loop)
   var NATIVE_B64 = typeof Uint8Array.fromBase64 === 'function';
   function bytesOf(s) {
@@ -65,12 +61,16 @@
 
   // ------------------------------------------------------------------------------------------------ shaders
   var COMMON = [
-    'uniform float uTime, uActivity, uSweep, uSweepW, uFocus, uFocusR, uFade, uFogD, uPaper;',
+    'uniform float uTime, uActivity, uSweep, uSweepW, uFocus, uFocusR, uFade, uFogD, uPaper, uPlacement;',
+    'uniform vec3 uTable, uStudio;',
     'uniform vec3 uAxis, uFocusP, uCenter, uHorizon, uZenith, uLift, uSideV;',
     'uniform vec3 uFloorCol, uMetalRim, uEdgeCol, uGlassTint, uGlassRim, uSensorCol, uSensorFrame;',
     'float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }',
-    'float fogK(vec3 w) { vec3 d = w - uCenter; return exp(-dot(d, d) / (uFogD * uFogD)); }',
-    // the backdrop's colour along a view direction (the floor and hardware fade into exactly this)
+    'float tableLevel(vec3 w) {',
+    '  vec3 d = (w - uCenter) / max(0.001, uFogD);',
+    '  return mix(1.0, smoothstep(0.08, 0.92, exp(-dot(d, d))), uTable.x);',
+    '}',
+    // Only the table and its contact shadows can blend into the backdrop.
     'vec3 bgCol(vec3 d) {',
     '  float h = dot(d, uLift);',
     '  vec3 col = mix(uHorizon, uZenith, smoothstep(-0.02, 0.55, h));',
@@ -126,246 +126,547 @@
     '  gl_Position = projectionMatrix * viewMatrix * w;',
     '}'].join('\n');
 
+  // The hole radius and its chamfer live in table coordinates. Filter both before
+  // they fall below a pixel, so orbiting the stage does not flash a grid of dots.
   var FLOOR_F = [COMMON,
-    'uniform vec3 uSide2, uLightCol; uniform float uPitch, uAxStart, uAxEnd, uBeamW, uLight;',
+    'uniform vec3 uLightCol; uniform float uPitch, uAxStart, uAxEnd, uBeamW, uLight, uStraight;',
     'varying vec3 vW; varying vec3 vN;',
     'void main() {',
-    '  float u = dot(vW - uCenter, uAxis), v = dot(vW - uCenter, uSide2);',
-    '  vec2 g = vec2(u, v) / uPitch;',
-    '  vec2 cell = fract(g) - 0.5;',
-    '  float r = length(cell) * uPitch;',
-    '  float fw = fwidth(r) + 1e-4;',
-    '  float holeR = uPitch * 0.09;',
-    '  float hole = 1.0 - smoothstep(holeR - fw, holeR + fw, r);',
-    '  float rim = (1.0 - smoothstep(0.0, fw * 1.5, abs(r - holeR - fw))) * 0.6;',
-    '  float vis = 1.0 - smoothstep(0.15, 0.9, fw / holeR);',
-    '  vec3 base = uFloorCol + (hash(floor(vec2(u, v) * 0.5)) - 0.5) * 0.004 * (1.0 + 2.0 * uPaper);',
-    // the tapped holes: darker than the table, each with a lit rim (on the dark stage the table's pattern reads by
-    // its rims: a visible platform, not a void)
-    '  vec3 col = put(base * (1.0 - mix(0.5, 0.14, uPaper) * hole * vis), mix(vec3(0.16, 0.19, 0.22), vec3(0.42, 0.47, 0.54), uPaper),',
-    '    rim * vis * mix(0.45, 0.45, uPaper));',
-    // the light's reflection on the table under the beam
-    '  float along = smoothstep(uAxStart - uBeamW, uAxStart + uBeamW, dot(vW, uAxis)) * (1.0 - smoothstep(uAxEnd - uBeamW * 0.2, uAxEnd + uBeamW * 1.5, dot(vW, uAxis)));',
-    '  float pool = exp(-v * v / (uBeamW * uBeamW * 1.6)) * along;',
-    '  col = put(col, uLightCol, pool * (0.05 + 0.10 * uActivity) * uLight * mix(1.0, 1.4, uPaper));',
     '  vec3 e = normalize(cameraPosition - vW);',
-    '  float graze = pow(1.0 - abs(dot(e, vN)), 4.0);',
-    '  col = put(col, mix(vec3(0.04, 0.06, 0.08), vec3(0.74, 0.77, 0.81), uPaper), graze * mix(0.6, 0.3, uPaper));',
-    '  float k = fogK(vW);',
-    '  gl_FragColor = vec4(faded(mix(bgCol(-e), col, k)), 1.0);',
+    '  vec2 xy = vec2(dot(vW - uCenter, uAxis), dot(vW - uCenter, uSideV));',
+    '  vec2 g = xy / uPitch, cell = fract(g + 0.5) - 0.5;',
+    '  float r = length(cell), fw = max(0.48 * fwidth(r), 0.0001);',
+    // Resolve a dark bore before it falls below one pixel in a small pane.
+    // This changes coverage of the table only. Apertures on the bench stay exact.
+    '  float pitch = length(fwidth(g));',
+    '  float small = smoothstep(0.012, 0.044, pitch) * (1.0 - uPaper);',
+    '  float vis = 1.0 - smoothstep(mix(0.068, 0.098, small), mix(0.156, 0.165, small), pitch);',
+    '  float bore = mix(0.066, 0.102, small);',
+    '  float hole = 1.0 - smoothstep(bore - fw, bore + fw, r);',
+    '  float edge = 1.0 - smoothstep(bore + 0.021 - fw, bore + 0.021 + fw, r);',
+    '  float lip = clamp(dot(cell, vec2(0.57, -0.82)) * 12.0, -1.0, 1.0);',
+    '  float graze = 1.0 - abs(dot(e, uLift));',
+    '  vec2 st = xy / max(uFogD * 0.34, 0.001);',
+    // A broad, cool softbox falls across the length of the table. The dark stage
+    // has a graphite finish. The paper stage grades into the horizon without grey corners.
+    '  vec2 b = st - vec2(-0.35, -0.16);',
+    '  float pool = exp(-dot(b, b * vec2(1.6, 3.8)));',
+    '  vec3 col = uFloorCol + mix(vec3(0.025, 0.030, 0.036), vec3(0.025, 0.022, 0.016), uPaper) * pool;',
+    '  col += vec3(0.009, 0.011, 0.014) * graze * graze * (1.0 - uPaper);',
+    '  col += (hash(gl_FragCoord.xy) - 0.5) * 0.007;',
+    '  col += vis * uTable.y * mix(1.0, 1.100, small) * ((edge - hole) * (0.057 * lip - 0.031 * uPaper) - hole * mix(0.062, 0.114, uPaper));',
+    // A faint indirect reflection only where the source and receiver share a line.
+    '  float x = dot(vW, uAxis);',
+    '  float along = smoothstep(uAxStart - uBeamW, uAxStart + uBeamW, x) * (1.0 - smoothstep(uAxEnd, uAxEnd + uBeamW, x));',
+    '  float glint = exp(-xy.y * xy.y / (uBeamW * uBeamW * 1.8)) * along * uStraight;',
+    '  col = put(col, uLightCol, glint * (0.015 + 0.015 * uActivity) * uLight * uStudio.z);',
+    '  vec3 farCol = mix(bgCol(-e), uZenith, uPaper * smoothstep(0.0, 0.18, abs(dot(e, uLift))));',
+    '  gl_FragColor = vec4(faded(mix(farCol, col, tableLevel(vW))), 1.0);',
     '}'].join('\n');
 
-  var METAL_F = [COMMON,
-    'uniform vec3 uColor, uKey;',
-    'varying vec3 vW; varying vec3 vN;',
+  // Contact patches for the feet and wider penumbras under the glass share a
+  // single mesh. Local distances in blur widths keep the ends of long shadows soft.
+  var CONTACT_V = [
+    'attribute vec3 patchSize; varying vec3 vW, vPatch; varying vec2 vLocal;',
     'void main() {',
-    '  vec3 n = normalize(vN); vec3 e = normalize(cameraPosition - vW);',
-    '  if (dot(n, e) < 0.0) n = -n;',
-    '  float lam = max(dot(n, uKey), 0.0);',
-    '  float fres = pow(1.0 - max(dot(n, e), 0.0), 3.0);',
-    '  vec3 h = normalize(uKey + e);',
-    '  float spec = pow(max(dot(n, h), 0.0), 40.0);',
-    // lit by a key light; on the dark stage a face turned up (the rail's top) is lit at least as by a light
-    // overhead, so it stays legible however the key falls on it; its silhouette catches a rim (lit on the dark
-    // stage, inked on paper) and a highlight
-    '  float sky = max(dot(n, uLift), 0.0) * (1.0 - uPaper);',
-    '  vec3 col = uColor * (0.30 + max(1.05 * lam, 0.9 * sky));',
-    '  col = put(col, uMetalRim, fres * 0.55);',
-    '  col = put(col, mix(vec3(0.5, 0.55, 0.6), vec3(1.0), uPaper), spec * 0.35);',
-    '  float ax = dot(vW, uAxis);',
-    '  col = put(col, mix(vec3(0.25, 0.4, 0.5), vec3(0.85, 0.92, 1.0), uPaper), exp(-pow((ax - uSweep) / (uSweepW * 1.4), 2.0)) * fres * 0.35);',
-    '  gl_FragColor = vec4(faded(mix(bgCol(-e), col, fogK(vW))), 1.0);',
+    '  vW = position; vPatch = patchSize; vLocal = uv;',
+    '  gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);',
+    '}'].join('\n');
+  var CONTACT_F = [COMMON,
+    'varying vec3 vW, vPatch; varying vec2 vLocal;',
+    'void main() {',
+    '  vec2 d = max(abs(vLocal) - vPatch.xy, vec2(0.0));',
+    '  float a = max(0.0, exp(-3.8 * dot(d, d)) - 0.023);',
+    '  a *= uTable.z * tableLevel(vW) * uFade * abs(vPatch.z) * mix(1.0, 0.56, uPaper);',
+    '  if (vPatch.z < 0.0) a *= uPlacement;',
+    '  gl_FragColor = vec4(mix(vec3(0.006,0.010,0.017),vec3(0.10,0.17,0.26),uPaper), a);',
     '}'].join('\n');
 
-  // a lens face: almost clear body; what reads is reflection. A studio of lights (a soft key, a long strip light
-  // over the bench, a cool kicker from behind) mirrored in the curved face bends into arcs that show the curvature;
-  // an AR-coating tint on the reflection; a glint sweeping diagonally across each face as the sweep runs down the bench
-  var GLASS_F = [COMMON,
-    'uniform vec3 uKey, uUp; uniform float uBody, uEdge, uLevel;',
-    'varying vec3 vW; varying vec3 vN;',
-    'void main() {',
-    '  vec3 n = normalize(vN); vec3 e = normalize(cameraPosition - vW);',
-    '  float nv = abs(dot(n, e));',
+  // Environment reflection in the bench frame, shared by the stainless shafts,
+  // anodised carriers and emitter barrels. No cubemap or extra rendering pass.
+  var METAL_FINISH = [
+    'vec3 metalFinish(vec3 base, vec3 n, vec3 e, vec3 w, vec3 key) {',
     '  if (dot(n, e) < 0.0) n = -n;',
-    '  float fres = 0.04 + 0.96 * pow(1.0 - nv, 5.0);',
-    '  float soft = pow(1.0 - nv, 2.0);',
     '  vec3 r = reflect(-e, n);',
-    // two bar lights across the bench (along `side`): one overhead, one low and warm; a curved face bends them into arcs
-    '  vec3 rq = r - uSideV * dot(r, uSideV); float ql = length(rq); rq = ql > 1e-4 ? rq / ql : uUp;',
-    '  float qa = abs(dot(rq, uAxis));',
-    '  float strip = smoothstep(0.972, 0.996, dot(rq, uUp) * 0.80 + qa * 0.60) * smoothstep(0.15, 0.55, ql);',
-    '  float strip2 = smoothstep(0.985, 0.998, qa * 0.94 - dot(rq, uUp) * 0.34) * smoothstep(0.15, 0.55, ql);',
-    '  float key = pow(max(dot(r, uKey), 0.0), 40.0) * 1.6 + smoothstep(0.55, 0.95, dot(r, uKey)) * 0.18;',
-    '  float kick = smoothstep(0.70, 0.97, dot(r, -uKey)) * 0.35;',
-    '  float env = 0.05 + 0.20 * smoothstep(-0.3, 0.8, dot(r, uUp));',
-    '  vec3 coat = mix(vec3(0.62, 0.42, 1.0), vec3(0.45, 1.0, 0.70), smoothstep(0.25, 0.85, nv));',
-    '  vec3 refl = vec3(0.92, 0.96, 1.0) * (strip * 1.1 + key) + vec3(1.0, 0.88, 0.72) * strip2 * 0.45 + vec3(0.55, 0.75, 1.0) * kick;',
-    '  float sd = dot(vW, uAxis) + dot(vW - uCenter, normalize(uUp - uSideV)) * 1.1;',
-    '  float sweep = exp(-pow((sd - uSweep) / (uSweepW * 0.55), 2.0));',
-    '  vec3 fp = vW - uFocusP;',
-    '  float focus = uFocus * exp(-dot(fp, fp) / (uFocusR * uFocusR));',
-    '  float lum = dot(refl, vec3(0.3, 0.5, 0.2));',
-    '  if (uPaper > 0.5) {',
-    // on paper glass reads by a pale tinted body that deepens toward its silhouette, and the studio's lights as
-    // white arcs on it; the edit's warmth is an amber tint
-    '    vec3 c = mix(uGlassTint, uGlassRim, clamp(soft * 1.1 + fres * 0.6, 0.0, 1.0));',
-    '    c = mix(c, vec3(1.0), clamp(lum * 0.55 + sweep * (0.25 + 0.5 * soft) * (0.55 + 0.45 * uActivity), 0.0, 0.75));',
-    '    c = mix(c, vec3(0.72, 0.42, 0.08), clamp(focus * (0.25 + 0.9 * soft), 0.0, 0.8));',
-    '    float al = clamp(0.16 + soft * 0.42 + fres * 0.35 + lum * 0.2 + sweep * 0.15 + focus * 0.25, 0.0, 0.85) * uLevel;',
-    '    gl_FragColor = vec4(c, al);',
+    '  vec3 p = vec3(dot(r, uAxis), dot(r, uSideV), dot(r, uLift));',
+    '  float up = max(0.0, dot(n, uLift));',
+    '  float facing = clamp(dot(n, e), 0.0, 1.0);',
+    '  float fres = pow(1.0 - facing, 3.0);',
+    '  float soft = smoothstep(-0.55, 0.80, dot(n, key));',
+    '  float sky = smoothstep(-0.25, 0.8, p.z);',
+    '  vec3 col = base * (0.40 + 0.24 * soft + 0.23 * sky + 0.17 * up + 0.13 * facing);',
+    // Long, diffused strip lights keep small turned parts legible at low resolution.
+    '  float strip = 1.0 - smoothstep(0.06, 0.46, abs(p.x + 0.55 * p.y + 0.20 * p.z + 0.12));',
+    '  float back = 1.0 - smoothstep(0.01, 0.15, abs(p.y - 0.22 * p.z + 0.32));',
+    '  float glint = pow(max(0.0, dot(r, key)), 14.0);',
+    '  float shine = (0.54 * strip + 0.26 * back + 0.44 * glint) * (1.0 - 0.80 * up);',
+    '  col += (0.14 + 0.89 * base) * vec3(0.84, 0.93, 1.0) * shine;',
+    '  col += uMetalRim * (0.48 * fres + 0.20 * back);',
+    // Directional fine grain is only resolved in a close inspection.
+    '  vec2 t = vec2(dot(w, uAxis) + 0.57 * dot(w, uSideV), dot(w, uLift));',
+    '  t = mix(t * vec2(0.7, 11.0), vec2(t.x * 0.4, dot(w, uSideV) * 10.0), up);',
+    '  col += (hash(floor(t)) - 0.5) * (1.0 - smoothstep(0.7, 4.0, length(fwidth(t)))) * 0.025;',
+    '  return col;',
+    '}'].join('\n');
+
+  var METAL_F = [COMMON, METAL_FINISH,
+    'uniform vec3 uColor, uKey;',
+    '#ifdef RAIL_SCALE',
+    'uniform vec3 uRail;',
+    '#endif',
+    'varying vec3 vW; varying vec3 vN;',
+    'void main() {',
+    '  vec3 e = normalize(cameraPosition - vW);',
+    '  vec3 col = metalFinish(uColor, normalize(vN), e, vW, uKey);',
+    // Only the upper land carries an etched metric scale. Suppress ticks once
+    // their pitch is too small to resolve, keeping distant views stable.
+    '#ifdef RAIL_SCALE',
+    '  float mm = dot(vW, uAxis) - uRail.x, fw = max(fwidth(mm), 0.0001);',
+    '  float y = dot(vW - uCenter, uSideV) / uRail.z;',
+    '  float tick = abs(fract(mm + 0.5) - 0.5);',
+    '  float major = 1.0 - step(0.5, mod(floor(mm + 0.5), 5.0));',
+    '  float ink = 1.0 - smoothstep(0.090 - 0.55 * fw, 0.090 + 0.55 * fw, tick);',
+    '  ink *= smoothstep(0.53 - 0.38 * major, 0.62 - 0.38 * major, y) * (1.0 - smoothstep(0.20, 0.55, fw));',
+    '  if (abs(dot(vW, uLift) - uRail.y) < uRail.z * 0.001) {',
+    '    col *= 0.95 + 0.035 * y - 0.52 * ink;',
+    '  }',
+    '#endif',
+    '  gl_FragColor = vec4(faded(col), uPlacement);',
+    '}'].join('\n');
+
+  // The studio is analytic. A reflected direction plus the surface point in units of
+  // the optic's radius places its light cards at a finite distance. The cards have
+  // a gradient even in a flat mirror and bend with the actual normals of a lens.
+  var OPTIC = [COMMON,
+    'float opticSweep(vec3 p) {',
+    '  float sd = dot(p, uAxis) + dot(p - uCenter, normalize(uLift - uSideV)) * 1.1;',
+    '  float t = (sd - uSweep) / (uSweepW * 0.55);',
+    '  return exp(-t * t) * (0.55 + 0.45 * uActivity);',
+    '}',
+    'float opticFocus(vec3 p) {',
+    '  vec3 d = p - uFocusP;',
+    '  return uFocus * exp(-dot(d, d) / (uFocusR * uFocusR));',
+    '}',
+    'float lobe(float t) { return exp(-t * t); }'].join('\n');
+
+  var GLASS_F = [OPTIC,
+    'uniform vec3 uFaceC, uCoat;',
+    'uniform float uInvR, uMirror, uReflect, uTint, uDepth, uLevel, uPrism;',
+    'varying vec3 vW; varying vec3 vN;',
+    'void main() {',
+    '  vec3 n = normalize(vN), e = normalize(cameraPosition - vW);',
+    '  float nv = min(1.0, abs(dot(n, e)));',
+    '  vec3 q = (vW - uFaceC) * uInvR;',
+    '  vec3 r = reflect(-e, n);',
+    '  float y = dot(r, uLift), x = dot(r, uSideV), z = dot(r, uAxis);',
+    '  float v = dot(q, uLift);',
+    '  float u = mix(dot(q, uSideV), dot(q, cross(n, uLift)), max(uPrism, max(uMirror, uTint)));',
+    '  float h = y - x * 0.24 + z * 0.15 + v * 0.58 + u * 0.40;',
+    '  h = mix(h, 0.48 * h + v * 0.69 + u * 0.47, max(uPrism, uTint));',
+    '  float sky = smoothstep(-0.77, 0.65, h);',
+    '  float key = lobe((h - 0.28) * 5.5) * (0.61 + 0.39 * smoothstep(-0.7, 0.68, z - u));',
+    '  float strip = lobe((h - 0.415) * 27.0);',
+    '  float fill = lobe((y + x * 0.17 - z * 0.34 + v * 0.62 + u * 0.48 + 0.52) * 10.5);',
+    '  float side = lobe((x - 0.18 * z + 0.55 * u - 0.84) * 12.0) * smoothstep(-0.38, 0.42, y);',
+    '  float soft = (1.0 - nv) * (1.0 - nv);',
+    '  float fres = soft * soft * (1.0 - nv);',
+    '  float sweep = opticSweep(vW), focus = opticFocus(vW);',
+    '  float light = clamp(key * 0.94 + strip * 0.41 + fill * 0.45 + side * 0.42, 0.0, 1.0);',
+    '  vec3 white = vec3(0.96, 0.99, 1.0);',
+    '  vec3 warm = vec3(1.0, 0.72, 0.36);',
+    // A mirror returns the studio instead of the scene behind the substrate.
+    '  if (uMirror > 0.5) {',
+    '    vec3 offset = (uFaceC - uCenter) / max(uFogD, 0.001);',
+    '    float t = v * 0.84 + u * 0.36 + h * 0.46 + dot(offset, uAxis + uSideV * 0.35);',
+    '    vec3 silver = mix(vec3(0.11, 0.22, 0.33), vec3(0.53, 0.70, 0.79), smoothstep(-1.0, 0.5, t));',
+    '    silver = mix(silver, vec3(0.09, 0.17, 0.23), 0.68 * lobe((t + 0.03) * 4.2));',
+    '    float card = lobe((t - 0.32) * 4.2) + lobe((t + 0.53) * 6.5) * 0.61;',
+    '    silver = mix(silver, white, clamp(uStudio.y * card * 0.65 + 0.15 * sweep + fres * 0.42, 0.0, 0.82));',
+    '    gl_FragColor = vec4(faded(mix(silver, warm, focus * 0.55)), 1.0);',
     '    return;',
     '  }',
-    '  vec3 col = uGlassTint * uBody + coat * env * (0.25 + fres * 2.0) + refl * (0.35 + 0.65 * fres) * mix(vec3(1.0), coat, 0.25);',
-    '  col += vec3(0.85, 0.95, 1.0) * sweep * (0.22 + 0.7 * soft) * (0.55 + 0.45 * uActivity);',
-    '  col += uGlassRim * soft * 0.32 + coat * soft * soft * 0.25;',
-    '  col += vec3(1.0, 0.82, 0.48) * focus * (0.18 + 0.9 * soft);',
-    '  float a = clamp(uBody * 0.6 + fres * 0.55 + soft * 0.22 + lum * 0.55 + sweep * 0.30 + focus * 0.25, 0.0, 0.9) * uLevel;',
-    '  gl_FragColor = vec4(col * uFade, a);',
+    // Dielectric front and back interfaces. Keep reflected and transmitted light
+    // bounded under repeated alpha compositing, also for a deep stack of lenses.
+    '  vec3 film = mix(vec3(0.37, 0.88, 0.78), vec3(0.64, 0.51, 0.94), smoothstep(0.05, 0.76, soft));',
+    '  float nearEdge = smoothstep(0.74, 1.0, length(q));',
+    '  vec3 body = mix(uGlassTint, uGlassRim, 0.04 + 0.24 * soft + 0.26 * fres);',
+    '  body *= (0.44 + 0.78 * sky) * (1.0 - 0.43 * nearEdge);',
+    '  body = mix(body, uCoat * (0.34 + 0.67 * sky + 0.12 * uPaper), uTint);',
+    '  float front = smoothstep(-0.12, 0.12, dot(n, e));',
+    '  float spec = uStudio.x * light * uReflect * (0.61 + 0.31 * front + 0.05 * soft) + 0.23 * sweep;',
+    '  vec3 col = mix(body, mix(white, film, 0.28), clamp(spec + fres * 0.35, 0.0, 0.94));',
+    '  float rim = smoothstep(0.983, 1.0, length(q));',
+    '  col = mix(col, white, rim * (0.20 + 0.38 * sky) * (1.0 - uPrism));',
+    '  col = mix(col, warm, focus * (0.32 + 0.45 * soft));',
+    '  float a = 0.14 + 0.13 * uDepth + 0.22 * soft + 0.24 * fres + 0.41 * uTint + 0.20 * nearEdge;',
+    '  a += spec * 0.57 + focus * 0.22 + 0.24 * rim;',
+    '  gl_FragColor = vec4(faded(col), min(a, 0.94) * uLevel);',
     '}'].join('\n');
 
-  // a lens edge (ground side wall, flat annulus): a frosted band, lit from the key side, so a lens has a thickness
-  // from the side and in three-quarter view (not two rings in the air); on paper a grey band
-  var EDGE_F = [COMMON,
-    'uniform vec3 uRim, uKey; uniform float uLevel;',
+  // Ground walls and the annuli outside the clear apertures. The far wall
+  // contributes less through the body. A mirror backing is opaque.
+  var EDGE_F = [OPTIC,
+    'uniform vec3 uKey;',
+    'uniform vec3 uWallN; uniform float uBacking, uBand, uMid, uSpan, uPlate;',
     'varying vec3 vW; varying vec3 vN;',
     'void main() {',
-    '  vec3 n = normalize(vN); vec3 e = normalize(cameraPosition - vW);',
-    '  float nv = abs(dot(n, e));',
-    '  float fres = pow(1.0 - nv, 4.0);',
-    '  if (dot(n, e) < 0.0) n = -n;',
-    '  float lit = 0.55 + 0.45 * max(dot(n, uKey), 0.0);',
-    '  float sd = dot(vW, uAxis) + dot(vW - uCenter, normalize(uLift - uSideV)) * 1.1;',
-    '  float sweep = exp(-pow((sd - uSweep) / (uSweepW * 0.55), 2.0));',
-    // (on the dark stage the ground glass catches a little of the studio's light: a pale grey-blue, darker away from
-    // the key, never as bright as a face's reflections)
-    '  vec3 frost = mix(uEdgeCol, uGlassRim * 0.48, 0.66) * lit;',
-    '  vec3 col = mix(frost, uEdgeCol, uPaper) + uRim * (fres * 0.10 + sweep * 0.06) * (1.0 - uPaper);',
-    '  float a = mix(0.42 + fres * 0.16 + sweep * 0.05, 0.30 + fres * 0.20 + sweep * 0.08, uPaper);',
-    '  gl_FragColor = vec4(col, a * uLevel);',
+    '  vec3 n = normalize(vN), e = normalize(cameraPosition - vW);',
+    '  float face = dot(n, e), nv = min(1.0, abs(face));',
+    '  float fres = pow(1.0 - nv, 3.0);',
+    '  float sky = 0.5 + 0.5 * dot(n, uLift);',
+    '  float lit = smoothstep(-0.6, 0.95, dot(n, uKey));',
+    '  vec3 r = reflect(-e, n);',
+    '  float h = dot(r, uLift) - dot(r, uSideV) * 0.21;',
+    '  float spec = 0.68 * lobe((h - 0.51) * 5.5) + 0.24 * lobe((h + 0.72) * 7.5);',
+    '  float sweep = opticSweep(vW), focus = opticFocus(vW);',
+    '  float grain = hash(gl_FragCoord.xy) - 0.5;',
+    '  vec3 low = mix(uEdgeCol, uGlassRim, mix(0.06, 0.81, uPaper));',
+    '  vec3 high = mix(uEdgeCol, uGlassRim, mix(0.42, 0.07, uPaper));',
+    '  vec3 frost = mix(low, high, 0.63 * lit + 0.37 * sky);',
+    '  frost *= 1.0 - uBacking * 0.35;',
+    '  vec3 col = mix(frost, vec3(0.81, 0.95, 1.0), spec * (0.58 + 0.14 * uBacking) + 0.26 * fres);',
+    '  col += grain * 0.027 + 0.11 * sweep;',
+    '  col = mix(col, vec3(1.0, 0.74, 0.39), focus * 0.48);',
+    '  float a = mix(0.27, 0.72, smoothstep(-0.15, 0.15, face)) + 0.15 * fres;',
+    // A filter's substrate combines the wall and a clear rear plate in one mesh.
+    '  float rear = smoothstep(0.90, 0.99, abs(dot(n, uWallN)));',
+    '  a *= 1.0 - 0.84 * uPlate * rear;',
+    // A narrow satin bevel on the two measured ends. Fade it at subpixel widths.
+    '  float t = (dot(vW, uWallN) - uMid) * uSpan;',
+    '  float w = max(fwidth(t), 0.001);',
+    '  float end = abs(t);',
+    '  float lip = smoothstep(0.955 - w, 1.0, end) * (1.0 - smoothstep(0.16, 0.94, w));',
+    '  float roll = smoothstep(0.56, 0.98, end);',
+    '  col *= 1.0 - (0.32 * roll + 0.11 * t) * (1.0 - rear);',
+    '  col = mix(col, vec3(0.76, 0.92, 1.0), lip * (0.22 + 0.35 * lit) * (1.0 - rear));',
+    '  gl_FragColor = vec4(faded(col), mix(a * uBand, 1.0, uBacking));',
+    '}'].join('\n');
+
+  // Blackened diaphragm. Shade the inside and outside bevels of round stops
+  // without filling the opening or changing any of the engine's triangles.
+  var STOP_F = [OPTIC,
+    'uniform vec3 uFaceC;',
+    'uniform float uInvR, uHole;',
+    'varying vec3 vW; varying vec3 vN;',
+    'void main() {',
+    '  vec3 q = (vW - uFaceC) * uInvR;',
+    '  vec3 n = normalize(vN), e = normalize(cameraPosition - vW);',
+    '  float r = length(q), dr = max(fwidth(r), 1e-5);',
+    '  float tilt = dot(q, uLift) - 0.47 * dot(q, uSideV);',
+    '  float lit = 0.55 + 0.42 * tilt;',
+    '  float rim = min(abs(r - uHole), abs(1.0 - r));',
+    '  float edge = uHole < 0.0 ? 0.0 : 1.0 - smoothstep(0.003, 0.007 + dr, rim);',
+    '  float bevel = edge * (0.18 + 0.65 * (r - uHole < 1.0 - r ? 1.0 - lit : lit));',
+    '  float shine = lobe((tilt + 0.15 + 0.35 * dot(e, uLift)) * 3.5);',
+    '  float graze = pow(1.0 - min(1.0, abs(dot(n, e))), 3.0);',
+    '  vec3 col = vec3(0.063, 0.082, 0.112) * (0.62 + 0.58 * lit + shine * 0.45);',
+    '  col += (hash(gl_FragCoord.xy) - 0.5) * 0.011 + 0.08 * graze;',
+    '  col = mix(col, vec3(0.47, 0.62, 0.72), bevel + 0.15 * opticSweep(vW));',
+    '  gl_FragColor = vec4(faded(mix(col, vec3(0.92, 0.57, 0.22), 0.45 * opticFocus(vW))), 1.0);',
     '}'].join('\n');
 
   var LINE_V = [
     'varying vec3 vW;',
     'void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }'
   ].join('\n');
-  var LINE_F = [COMMON,
-    'uniform vec3 uColor; uniform float uAlpha, uGlint;',
+  // Composite outlines with coverage on both stages so coincident rims cannot
+  // add up to white, even when many interfaces share a line of sight.
+  var LINE_F = [OPTIC,
+    'uniform vec3 uColor;',
+    'uniform float uAlpha;',
     'varying vec3 vW;',
     'void main() {',
-    // a rim catches the light on one side (it turns slowly), the rest of the ring stays dim: rims, not hoops
     '  vec3 d = vW - uCenter;',
     '  float ang = atan(dot(d, uLift), dot(d, uSideV));',
-    '  float glint = pow(0.5 + 0.5 * cos(ang - 2.25 - 0.35 * sin(uTime * 0.21)), 4.0);',
-    '  float sd = dot(vW, uAxis) + dot(d, normalize(uLift - uSideV)) * 1.1;',
-    '  float sweep = exp(-pow((sd - uSweep) / (uSweepW * 0.55), 2.0));',
-    '  vec3 fp = vW - uFocusP;',
-    '  float focus = uFocus * exp(-dot(fp, fp) / (uFocusR * uFocusR));',
-    // (on paper a rim is an ink line that the glint only strengthens: an outline, not a sparkle)
-    '  float k = uAlpha * (mix(1.0, mix(0.07 + 1.8 * glint, 0.55 + 0.7 * glint, uPaper), uGlint) + 1.8 * sweep);',
-    '  vec3 col = uColor * k + vec3(1.0, 0.8, 0.45) * focus * 0.9;',
-    '  float f = fogK(vW) * uFade;',
-    '  gl_FragColor = lightOut(col * f, mix(uColor, vec3(0.66, 0.36, 0.04), clamp(focus * 1.5, 0.0, 1.0)), (k * 1.6 + focus * 0.9) * f);',
+    '  float key = 0.5 + 0.5 * cos(ang - 2.25 - 0.35 * sin(uTime * 0.21));',
+    '  float glint = pow(key, 6.0) + 0.51 * pow(1.0 - key, 11.0);',
+    '  float k = uAlpha * (0.35 + 1.22 * glint + 0.62 * opticSweep(vW));',
+    '  float focus = opticFocus(vW);',
+    '  vec3 warm = mix(vec3(1.0, 0.8, 0.45), vec3(0.66, 0.36, 0.04), uPaper);',
+    '  vec3 col = mix(uColor, warm, focus);',
+    '  float a = min(0.78, k + 0.5 * focus) * uFade;',
+    '  gl_FragColor = vec4(col * a, a);',
     '}'].join('\n');
 
   // a source: the emitting face (toward the bench) burns hot (on paper: in its light's ink), the rest of the body is
   // hardware
-  var EMIT_F = [COMMON,
-    'uniform vec3 uColor; uniform float uLevel;',
+  var EMIT_F = [COMMON, METAL_FINISH,
+    'uniform vec3 uColor, uEmitDir; uniform float uLevel;',
     'varying vec3 vW; varying vec3 vN;',
     'void main() {',
     '  vec3 e = normalize(cameraPosition - vW);',
     '  vec3 n = normalize(vN);',
     '  float nv = abs(dot(n, e));',
-    '  float front = smoothstep(0.55, 0.9, dot(n, uAxis));',
+    '  float front = smoothstep(0.55, 0.9, dot(n, uEmitDir));',
     '  vec3 hot = uPaper < 0.5 ? mix(uColor * 0.75, vec3(1.0, 0.97, 0.9), pow(nv, 2.0)) * (0.8 + 0.5 * uLevel + 0.25 * uActivity)',
     '    : mix(uColor, mix(uColor, vec3(1.0), 0.4), pow(nv, 2.0) * (0.3 + 0.4 * uLevel));',
-    '  float fres = pow(1.0 - nv, 3.0);',
-    '  vec3 body = mix(vec3(0.045, 0.05, 0.06), vec3(0.42, 0.45, 0.49), uPaper) * (0.5 + 0.5 * abs(n.z));',
-    '  body = put(body, mix(vec3(0.25, 0.32, 0.4), uMetalRim, uPaper), fres * 0.5);',
-    '  body += uColor * 0.12 * uLevel * (1.0 - nv) * (1.0 - uPaper);',
+    '  vec3 key = normalize(0.80 * uLift + 0.45 * uSideV - 0.40 * uAxis);',
+    '  vec3 body = metalFinish(vec3(0.17, 0.21, 0.26), n, e, vW, key);',
     '  gl_FragColor = vec4(faded(mix(body, hot, front)), 1.0);',
     '}'].join('\n');
 
   var SENSOR_F = [COMMON,
     'uniform vec3 uU, uV, uC, uSpot[' + MAX_SPOTS + '], uSpotCol[' + MAX_SPOTS + '], uHintCol;',
-    'uniform float uHalfU, uHalfV, uSpotN, uSpotLevel, uHint;',
-    'uniform vec3 uHintP;',
+    'uniform float uHalfU, uHalfV, uSpotN, uSpotRadius[' + MAX_SPOTS + '], uSpotLevel[' + MAX_SPOTS + '], uHint;',
+    'uniform vec3 uHintP, uPlaneN; uniform float uDisc, uProbe;',
     'varying vec3 vW; varying vec3 vN;',
     'void main() {',
     '  vec3 d = vW - uC;',
     '  float x = dot(d, uU), y = dot(d, uV);',
-    '  float ex = uHalfU - abs(x), ey = uHalfV - abs(y);',
-    '  float edge = min(ex, ey);',
-    '  float fw = fwidth(x) + fwidth(y) + 1e-4;',
-    '  vec2 gp = abs(fract(vec2(x, y) / (uHalfU / 5.0)) - 0.5);',
-    '  float grid = (1.0 - smoothstep(0.0, fw * 5.0 / uHalfU * 2.0, min(gp.x, gp.y))) * 0.5;',
+    '  float edge = mix(min(uHalfU - abs(x), uHalfV - abs(y)), uHalfU - length(vec2(x, y)), uDisc);',
+    '  float fw = max(fwidth(edge), 1e-5);',
+    '  vec2 cell = vec2(x, y) * (5.0 / uHalfU);',
+    '  vec2 w = max(fwidth(cell), vec2(1e-5));',
+    '  vec2 gp = abs(fract(cell + 0.5) - 0.5) / w;',
+    '  vec2 rules = (1.0 - smoothstep(vec2(0.0), vec2(1.1), gp)) * (1.0 - smoothstep(vec2(0.14), vec2(0.38), w));',
+    '  float grid = max(rules.x, rules.y);',
     '  vec3 e = normalize(cameraPosition - vW);',
-    '  float fres = pow(1.0 - abs(dot(normalize(vN), e)), 2.0);',
-    '  vec3 col = put(uSensorCol, mix(vec3(0.05, 0.09, 0.12), uSensorFrame, uPaper), fres * mix(1.0, 0.15, uPaper));',
-    '  col = put(col, mix(vec3(0.08, 0.16, 0.2), uSensorFrame, uPaper), grid * mix(0.2, 0.14, uPaper));',
-    '  col = put(col, uSensorFrame, (1.0 - smoothstep(0.0, fw * 3.0, edge)) * mix(0.8, 0.9, uPaper));',
+    '  float nv = min(1.0, abs(dot(uPlaneN, e)));',
+    '  float h = 0.46 * y / uHalfV + 0.23 * x / uHalfU + dot(reflect(-e, uPlaneN), uLift);',
+    '  float shine = exp(-15.0 * h * h);',
+    '  vec3 col = mix(uSensorCol, uSensorFrame, 0.14 * (1.0 - nv) + 0.065 * grid);',
+    '  col = mix(col, mix(vec3(0.26, 0.50, 0.66), vec3(1.0), uPaper), shine * mix(0.18, 0.26, uPaper));',
+    // The contact strip follows the disc or rectangle, independent of bench orientation.
+    '  float band = max(0.016 * min(uHalfU, uHalfV), 0.7 * fw);',
+    '  float rim = 1.0 - smoothstep(band, band + fw, edge);',
+    '  float contact = 1.0 - smoothstep(band, 0.085 * min(uHalfU, uHalfV) + band, edge);',
+    '  col *= 1.0 - 0.19 * contact;',
+    '  col = mix(col, uSensorFrame, rim * (0.55 + 0.28 * shine));',
     '  vec3 fp = vW - uFocusP;',
     // an edited image plane: its face warms and its frame lights up while the attempt computes
     '  float fk = uFocus * exp(-dot(fp, fp) / (uFocusR * uFocusR));',
     '  vec3 warm = mix(vec3(1.0, 0.82, 0.48), vec3(0.72, 0.42, 0.08), uPaper);',
     '  col = put(col, warm, fk * (0.10 + grid * 0.25));',
     '  col = put(col, mix(vec3(1.0, 0.85, 0.55), vec3(0.66, 0.36, 0.04), uPaper), fk * (1.0 - smoothstep(0.0, fw * 6.0, edge)) * 0.9);',
+    // Measuring grids transmit the scene behind them. A light mark retains its contrast.
+    '  col = mix(col, uSensorFrame, uProbe * grid * mix(0.52, 0.06, uPaper));',
+    '  vec3 plate = col;',
     '  float hr = length(vW - uHintP);',
     '  col = put(col, uHintCol, uHint * (exp(-hr * hr / (uHalfU * uHalfU * 0.03)) * 0.35 + exp(-hr * hr / (uHalfU * uHalfU * 0.003)) * 0.25) * (0.7 + 0.3 * sin(uTime * 1.7)));',
+    '  float halfPx = 0.5 * max(length(dFdx(vW)), length(dFdy(vW)));',
     '  for (int i = 0; i < ' + MAX_SPOTS + '; i++) {',
     '    if (float(i) >= uSpotN) break;',
     '    float r2 = dot(vW - uSpot[i], vW - uSpot[i]);',
-    '    col = put(col, uSpotCol[i], uSpotLevel * (exp(-r2 / (uHalfU * uHalfU * 0.0004)) * 1.6 + exp(-r2 / (uHalfU * uHalfU * 0.006)) * 0.35));',
+    // A spot can also be the broad footprint of an expanded beam.
+    '    float rad = max(uSpotRadius[i], 0.016 * min(uHalfU, uHalfV));',
+    '    float blur = rad * rad + halfPx * halfPx;',
+    '    float dotK = 0.73 * exp(-1.65 * r2 / blur) + 0.19 * exp(-0.38 * r2 / blur);',
+    '    float coverage = 1.0 - exp(-1.4 * uSpotLevel[i] * dotK);',
+    '    col = mix(col, uSpotCol[i], coverage);',
     '  }',
-    '  gl_FragColor = vec4(faded(col), 1.0);',
+    '  float alpha = 0.035 + 0.16 * grid + 0.32 * rim + 0.30 * fk + 2.5 * distance(plate, col);',
+    '  gl_FragColor = vec4(faded(col), mix(1.0, min(1.0, alpha), uProbe) * uPlacement);',
     '}'].join('\n');
 
-  // camera-facing ribbon: one quad per polyline segment
+  // The pending sketch and the measured paths share the camera-facing quads. The
+  // latter have a thin screen-space core. Only the soft light around it follows
+  // the spread of the sampled pupil. No optical coordinate is displaced.
   var RIBBON_V = [
-    'attribute vec3 aDir; attribute float aSide; attribute float aS; attribute float aW; attribute float aSeed; attribute float aSrc;',
-    'uniform float uWidth, uNCol, uNest; uniform vec3 uCols[4];',
-    'varying float vSide; varying float vS; varying float vSeed; varying vec3 vW; varying vec3 vCol;',
+    'attribute vec3 aDir; attribute vec4 aJoint; attribute float aSide, aS, aW, aSeed, aSrc;',
+    'attribute vec3 aVariance, aCovariance, aVarD, aCovD; attribute vec4 aStack; attribute vec4 aStation;',
+    'uniform float uViewH, uNCol, uKind; uniform vec3 uCols[4];',
+    'varying vec4 vStroke, vStack; varying vec3 vCol; varying vec4 vProgress;',
+    'varying vec4 vPupil, vSpan, vCut; varying vec2 vMiter;',
     'void main() {',
     '  vec4 w = modelMatrix * vec4(position, 1.0);',
-    '  vec3 toCam = normalize(cameraPosition - w.xyz);',
-    '  vec3 off = cross(normalize(aDir), toCam);',
-    '  float l = length(off);',
-    '  off = l > 1e-4 ? off / l : vec3(0.0, 0.0, 1.0);',
-    '  float dist = length(cameraPosition - w.xyz);',
-    // uNest: a flat band of the stroke's full colour (in half-widths) added around the ray's own path, so a beam below
-    // another shows as a rim around it; the path itself never moves
-    '  float width = max(uWidth * aW, dist * 0.0018);',
-    '  w.xyz += off * aSide * width * (1.0 + uNest);',
-    '  vSide = aSide * (1.0 + uNest); vS = aS; vSeed = aSeed; vW = w.xyz;',
-    '  vCol = uNCol > 0.5 ? uCols[int(mod(aSrc + 0.5, uNCol))] : vec3(1.0);',
-    '  gl_Position = projectionMatrix * viewMatrix * w;',
+    '  vec4 clip = projectionMatrix * viewMatrix * w;',
+    '  vec3 off = cross(aDir, cameraPosition - w.xyz);',
+    '  off /= max(length(off), 1.e-6);',
+    '  vProgress = vec4(aS, aStation.yzw); vStack = aStack;',
+    '  vPupil = vec4(0.0); vSpan = vec4(aS, aS, 1.0, 1.0);',
+    '  vCut = vec4(0.0); vMiter = vec2(0.0);',
+    '  vCol = vec3(1.0);',
+    '  if (uKind < 0.5) {',
+    '    w.xyz += off * aSide * max(aW, length(cameraPosition - w.xyz) * 0.0018);',
+    '    vStroke = vec4(aSide, aSeed, 0.0, 0.0);',
+    '    if (uNCol > 0.5) vCol = uCols[int(mod(aSrc + 0.5, uNCol))];',
+    '    gl_Position = projectionMatrix * viewMatrix * w; return;',
+    '  }',
+    '  vec4 delta = projectionMatrix * viewMatrix * vec4(aDir, 0.0);',
+    '  vec2 axis = clip.w * delta.xy - clip.xy * delta.w;',
+    '  float aspect = projectionMatrix[1][1] / projectionMatrix[0][0];',
+    '  axis.x *= aspect;',
+    // The two screen-space strips meet on the same projected bisector at a fold.
+    // Work in isotropic pixels, including when viewed through the long edge of a phone.
+    '  vec2 forward = axis / max(length(axis), 1.e-6);',
+    '  vec2 perp = vec2(-forward.y, forward.x);',
+    '  vec4 adjacent = projectionMatrix * viewMatrix * vec4(aJoint.xyz, 0.0);',
+    '  vec2 tangent = clip.w * adjacent.xy - clip.xy * adjacent.w;',
+    '  tangent.x *= aspect;',
+    '  tangent /= max(length(tangent), 1.e-6);',
+    '  float focal = 0.5 * uViewH * projectionMatrix[1][1];',
+    '  float variance = dot(off * off, aVariance) + 2.0 * dot(off * off.yzx, aCovariance);',
+    '  float scale = clamp(uViewH / 850.0, 0.82, 1.85);',
+    // Sideways distance is measured in the image plane. Its world-space
+    // normal is orthogonal to both the chief and eye rays, also off axis.
+    '  float fit = 1.0 / max(length((viewMatrix * vec4(off, 0.0)).xy), 0.1);',
+    '  float radiusW = sqrt(max(0.0, 2.0 * variance)) * focal * fit;',
+    '  if (aVarD.x >= 0.0) {',
+    '    float deltaVar = dot(off * off, aVarD) + 2.0 * dot(off * off.yzx, aCovD);',
+    '    float factor = focal * fit / scale;',
+    '    vPupil = vec4(2.0 * variance, 2.0 * deltaVar, aStation.x, factor);',
+    '  }',
+    '  float otherW = clip.w + (1.0 - 2.0 * aStation.x) * delta.w;',
+    // A close-up can put one endpoint behind the eye. In that case do the
+    // extrusion in homogeneous coordinates: no reciprocal of a negative or
+    // near-zero depth, no inverted miter. Clip the quad in the normal GL path.
+    '  float nearW = projectionMatrix[3][2] / (projectionMatrix[2][2] - 1.0);',
+    '  if (min(clip.w, otherW) <= nearW) {',
+    '    float halfW = uKind > 1.5 ? 10.0 * scale * clip.w + 1.25 * radiusW : 2.75 * scale * clip.w;',
+    '    float offset = aSide * halfW;',
+    '    clip.xy += vec2(perp.x / aspect, perp.y) * (2.0 * offset / uViewH);',
+    '    float toEnd = (1.0 - aStation.x) * focal * length(axis) / max(nearW, otherW);',
+    '    vStroke = vec4(offset / scale, 0.0, 1000.0 * clip.w, toEnd);',
+    '    vSpan.zw = vec2(-1.0); gl_Position = clip; return;',
+    '  }',
+    '  float spread = radiusW / clip.w;',
+    '  float side = aSide * (uKind > 1.5 ? 10.0 * scale + spread * 1.25 : 2.75 * scale);',
+    '  float span = 0.5 * uViewH * length(axis) / max(1.e-6, abs(clip.w * otherW));',
+    // Each side extends to the shared seam. Bound grazing or reversed projections
+    // and never let the inside corner pull the edge past a neighbouring station.
+    '  float bend = dot(forward, tangent);',
+    '  float reach = -side * dot(tangent, perp) / max(0.16, 1.0 + bend);',
+    '  float inward = 1.0 - 2.0 * aStation.x;',
+    '  reach = inward * min(inward * reach, 0.45 * span);',
+    '  float slopeAtEnd = reach * scale / side;',
+    '  if (aStation.x < 0.5) vMiter.x = slopeAtEnd; else vMiter.y = -slopeAtEnd;',
+    // Use the pupil footprint projected on the reflecting surface to roll each
+    // outer corner round its real tangent. In particular a mirror seen edge-on
+    // must not leave a long spike of light behind it.
+    '  if (bend < 0.99999) {',
+    '    float tilt = 0.0, height = 1.0;',
+    '    if (variance > 1.e-12) {',
+    '      vec2 slope = clip.xy * vec2(aspect, 1.0) / max(1.e-6, clip.w * projectionMatrix[1][1]);',
+    '      vec3 t = vec3(forward, dot(forward, slope)) * mat3(viewMatrix) / fit;',
+    '      vec3 qt = t * aVariance + t.yzx * aCovariance + t.zxy * aCovariance.zxy;',
+    '      tilt = -dot(off, qt) / variance;',
+    '      height = sqrt(max(0.0, dot(t, qt) / variance - tilt * tilt));',
+    '    }',
+    // Seen exactly edge-on the ellipse is a line. Keep its smoothing band
+    // smaller than a screen pixel as the user zooms in on the mirror.
+    '    float edge = 0.88 * scale / max(spread, 7.0 * scale);',
+    '    vec2 cut = vec2(inward * tilt, 1.0 / scale) * smoothstep(0.0, 0.06, 1.0 - bend) / max(edge, height);',
+    '    if (aStation.x < 0.5) vCut.xy = cut; else vCut.zw = cut;',
+    '  }',
+    '  vec2 xy = perp * side + forward * reach;',
+    '  clip.xy += vec2(xy.x / aspect, xy.y) * (2.0 * clip.w / uViewH);',
+    // Screen distances to the actual endpoints, before the strip was extended.
+    '  vStroke = vec4(side / scale, spread / scale, aStation.x * span + reach, (1.0 - aStation.x) * span - reach) * clip.w;',
+    '  vec4 ends = vec4(aS, aJoint.w, clip.w, otherW);',
+    '  vSpan = aStation.x < 0.5 ? ends : ends.yxwz;',
+    '  gl_Position = clip;',
     '}'].join('\n');
   var RIBBON_F = [COMMON,
-    'uniform vec3 uColor; uniform float uLevel, uHead, uCore, uHalo, uPulse[' + MAX_PULSES + '], uFlow, uSoft, uInkK, uInkMax, uOcc, uNest, uWhite;',
-    'varying float vSide; varying float vS; varying float vSeed; varying vec3 vW; varying vec3 vCol;',
+    'uniform float uPreviewFront, uPreviewFill;',
+    'uniform vec3 uLines, uBody, uAccent; uniform float uChroma;',
+    'uniform vec3 uColor; uniform float uKind, uLevel, uHead, uNest, uGain, uExposure, uPulse[' + MAX_PULSES + '];',
+    'varying vec4 vStroke, vStack; varying vec3 vCol; varying vec4 vProgress;',
+    'varying vec4 vPupil, vSpan, vCut; varying vec2 vMiter;',
     'void main() {',
-    '  if (vS > uHead + 0.002) discard;',
-    '  float x = max(abs(vSide) - uNest, 0.0);',
-    '  float prof = exp(-x * x * 18.0) * uCore + exp(-x * x * 2.5) * uHalo;',
+    '  vec4 stroke = vStroke * gl_FragCoord.w;',
+    // Mitering a corner skews each quad. Recover the original 3D station from
+    // the axial pixel distances and both clip depths so the front stays square.
+    '  vec2 skew = vMiter * stroke.x;',
+    '  vec2 transition = max(vec2(5.0 + 4.0 * stroke.y), 2.0 * abs(skew));',
+    '  vec2 straight = smoothstep(vec2(0.0), transition, stroke.zw - skew);',
+    '  vec2 along = max(stroke.zw - skew * (1.0 - straight), vec2(0.0)) * max(vSpan.zw, vec2(0.0));',
+    '  float station = vSpan.z < 0.0 ? vProgress.z : along.x / max(1.e-8, along.x + along.y);',
+    '  float s = mix(vSpan.x, vSpan.y, station), tail = uHead - s;',
+    '  float foot = clamp(fwidth(stroke.x), 0.35, 1.5);',
+    '  float edge = clamp(fwidth(s), 0.0001, 0.008);',
+    '  if (uLevel < 0.001 || tail < 0.0) discard;',
     '  float pulse = 0.0;',
-    '  for (int i = 0; i < ' + MAX_PULSES + '; i++) { float d = (vS - uPulse[i]) / 0.035; pulse += exp(-d * d); }',
-    '  float flow = 0.5 + 0.5 * sin((vS * 9.0 - uTime * 1.6 * uFlow) + vSeed * 6.28);',
-    '  float head = exp(-pow((vS - uHead) / 0.02, 2.0)) * step(uHead, 1.2) * 2.5;',
-    '  float drift = mix(1.0, 0.65 + 0.35 * flow, uSoft);',
-    '  float k = prof * uLevel * (drift + pulse * (0.9 + 0.8 * uActivity) + head);',
-    // a white-hot core on the dark stage only (on paper the ink keeps its hue), and only on a beam alone (uWhite: in a
-    // nest of wavelengths every stroke keeps its colour)
-    '  vec3 col = uColor * vCol * k + mix(vec3(1.0), vCol, 0.5) * exp(-x * x * 40.0) * (pulse * 0.25 + head * 0.4) * uLevel * uCore * uWhite;',
-    '  float f = fogK(vW) * uFade;',
-    '  if (uPaper < 0.5 && uOcc > 0.0) {',
-    // Traced light uses premultiplied source-over. Leave enough coverage for the brightest emitted channel
-    // so that adding the glass or a neighbouring ray behind it cannot clip one channel and shift the hue.
-    '    vec3 e = col * f;',
-    '    float peak = max(e.r, max(e.g, e.b));',
-    '    float cover = clamp(exp(-x * x * 18.0) * uCore * uLevel * 1.4, 0.0, 1.0) * uOcc * f;',
-    '    gl_FragColor = vec4(e / max(1.0, peak), max(cover, min(1.0, peak)));',
-    '  } else gl_FragColor = lightOut(col * f, uColor * vCol, min(k * uInkK, uInkMax) * f);',
+    '  for (int i = 0; i < ' + MAX_PULSES + '; i++) {',
+    '    if (uPulse[i] < -1.0) break;',
+    '    float d = (s - uPulse[i]) / 0.035; pulse += exp(-d * d);',
+    '  }',
+    '  if (uKind < 0.5) {',
+    '    float x2 = vStroke.x * vStroke.x;',
+    '    float flow = 0.5 + 0.5 * sin(s * 9.0 - uTime * 1.6 + abs(vStroke.y) * 6.28);',
+    '    float k = (0.22 * exp(-18.0 * x2) + 0.16 * exp(-2.5 * x2)) * uLevel * uFade;',
+    // Progress messages can arrive together. Let them brighten the preview once,
+    // then reduce the per-source weight where every field enters the same aperture.
+    '    float flash = 1.0 - exp(-pulse);',
+    '    float join = smoothstep(uPreviewFront - 0.11, uPreviewFront + 0.01, s);',
+    '    k *= (0.85 + 0.15 * flow + flash * (0.39 + 0.24 * uActivity)) * mix(1.0, uPreviewFill, join);',
+    '    if (uPaper > 0.5) gl_FragColor = lightOut(vec3(0.0), vCol, min(1.8 * k, 0.35));',
+    '    else {',
+    '      float air = (1.0 - uPreviewFill) * (1.0 - join);',
+    '      float emphasis = mix(1.0, vStroke.y < 0.0 ? 3.25 : 0.68, air);',
+    '      vec3 tint = mix(vCol, vec3(1.0, 0.93, 0.82), 0.48 * air);',
+    '      float alpha = 1.0 - exp(-k * emphasis);',
+    '      gl_FragColor = vec4(tint * alpha, alpha * 0.90);',
+    '    }',
+    '    return;',
+    '  }',
+    '  bool mainRay = uKind > 1.5;',
+    '  vec2 turn = max(vec2(0.0), vCut.xz * stroke.x - vCut.yw * stroke.zw);',
+    '  float x2 = stroke.x * stroke.x + dot(turn, turn), x = sqrt(x2);',
+    '  float t = vPupil.z, px = vPupil.w * gl_FragCoord.w;',
+    '  float r = px * sqrt(max(0.0, vPupil.x - t * (1.0 - t) * vPupil.y));',
+    '  float change = px * sqrt(max(0.0, vPupil.y));',
+    // A uniform pencil, or a chief without an associated pupil, has no waist.
+    '  float waist = smoothstep(0.6, 2.4, change) * exp(-0.95 * r * r) * uBody.z;',
+    '  float gate = smoothstep(0.0, edge + 0.003, tail);',
+    '  float head = exp(-tail * tail * 2500.0);',
+    '  float nearEnd = min(abs(stroke.z), abs(stroke.w));',
+    '  float contact = vProgress.w * exp(-nearEnd * nearEnd / 54.0);',
+    // Simultaneous common segments may have several identical samples.
+    // Wait for the last contributor before showing the combined hue.
+    '  float mixK = dot(vStack.rgb, vStack.rgb) > 0.0 ? smoothstep(0.0, 0.014, tail + vProgress.x - vProgress.y) : 0.0;',
+    // Local brightness and contour are independent. As an aperture opens,
+    // weight the pupil and its silhouette more than a constant-width centre.
+    '  float sampled = vPupil.w > 0.0 ? 1.0 : 0.0;',
+    '  float spread = uNest * (1.0 - mixK) * mix(1.0, smoothstep(0.0, 1.48, r), sampled);',
+    '  float aperture = smoothstep(0.18, 3.7, r);',
+    '  float sigma = mainRay ? 0.46 * uLines.y : 0.33;',
+    '  float d = max(0.0, x - spread);',
+    '  float core = exp(-0.5 * d * d / (sigma * sigma + foot * foot / 12.0));',
+    '  float aura = exp(-x2 * 0.42) * uAccent.x;',
+    '  float air = exp(-1.42 * x2 / (r * r + 0.68)) * sampled * uBody.x;',
+    '  float rim = exp(-1.32 * (x - r) * (x - r)) * smoothstep(0.8, 3.5, r) * uBody.y;',
+    // In a close-up let the measured spot take over the soft volume at its
+    // receiver. The chief and the individual pupil samples end exactly on it.
+    '  if (vProgress.z < 0.0) {',
+    '    float handoff = smoothstep(9.0, 32.0, r) * (1.0 - smoothstep(0.0, max(1.0, 0.86 * r), stroke.w));',
+    '    air *= 1.0 - handoff; rim *= 1.0 - handoff;',
+    '  }',
+    '  float load = uLevel * uFade * gate * (1.0 + uAccent.z * (0.5 * pulse + 1.15 * head));',
+    '  float energy = mix(uExposure, 1.0, mixK);',
+    '  vec3 tint = mix(uColor, vStack.rgb * mix(1.0, 0.53, uPaper), mixK);',
+    '  tint = clamp(mix(vec3(dot(tint, vec3(0.2126,0.7152,0.0722))), tint, uChroma), 0.0, 1.0);',
+    '  float flux = uGain * uLines.z * (0.28 * core + 0.019 * aura);',
+    '  if (mainRay) {',
+    '    float glint = contact * exp(-x2 / 14.0) * uAccent.y;',
+    '    float flank = smoothstep(0.0, 1.95, spread);',
+    // Coaxial colours need enough intensity in their shared centre, too.
+    '    float bundled = (1.0 - smoothstep(0.72, 0.99, uGain)) * (1.0 - mixK);',
+    '    float axis = mix(2.25 - (1.22 - 0.39 * bundled) * aperture, 2.65, flank);',
+    '    flux = (uLines.x * axis + 0.73 * waist) * core;',
+    '    flux += uGain * (0.135 * aura + 0.31 * air + 0.135 * rim + 0.50 * glint);',
+    '    float hot = 0.38 - 0.15 * aperture + 0.083 * bundled + 0.21 * waist + 0.29 * contact * uAccent.y;',
+    '    hot += uAccent.z * (0.35 * head + 0.08 * pulse);',
+    '    tint = mix(tint, vec3(1.0), min(hot * core, 0.78) * (1.0 - uPaper) * (1.0 - 0.5 * flank));',
+    '  } else tint *= 1.0 - 0.20 * (1.0 - mixK) * (1.0 - uPaper);',
+    '  if (uPaper > 0.5) {',
+    '    flux = mainRay ? ((3.45 - 1.73 * aperture) * uLines.x + 0.66 * waist) * core +',
+    '      0.16 * air + 0.093 * rim + 0.048 * aura + 0.15 * contact * uAccent.y * core : 0.38 * uGain * uLines.z * core;',
+    // Neutral light on white paper needs a cool edge and a white centre.
+    '    float white = mainRay ? mixK * smoothstep(0.80, 0.97, min(vStack.r, min(vStack.g, vStack.b))) : 0.0;',
+    '    float flank = exp(-2.3 * (x - 1.25) * (x - 1.25));',
+    '    tint = mix(tint * 0.90, mix(vec3(0.21, 0.30, 0.41), vec3(1.0), core), white);',
+    '    flux += white * 1.65 * flank;',
+    '  }',
+    '  load *= 1.0 - smoothstep(0.0, 1.0, vProgress.z > 0.0 ? station : 0.0);',
+    '  float alpha = 1.0 - exp(-flux * load * vStack.a * energy);',
+    '  float transmission = (1.0 - energy) * (1.0 - uPaper);',
+    // With premultiplied source-over, the strongest emitted channel needs
+    // at least its own coverage, even for neighbouring, partially shared rays.
+    '  float peak = max(tint.r, max(tint.g, tint.b));',
+    '  float cover = max(peak, 1.0 - 0.42 * transmission);',
+    '  gl_FragColor = vec4(tint * alpha, alpha * cover);',
     '}'].join('\n');
+
 
   // the schematic light envelope: a soft tube of revolution, bright at its silhouette
   var ENV_V = [
@@ -378,27 +679,39 @@
     '  gl_Position = projectionMatrix * viewMatrix * w;',
     '}'].join('\n');
   var ENV_F = [COMMON,
-    'uniform vec3 uColor; uniform float uLevel, uPulse[' + MAX_PULSES + '], uGlassA, uGlassB, uInkK, uInkMax;',
+    'uniform vec3 uColor; uniform float uLevel, uPulse[' + MAX_PULSES + '], uGlassA, uGlassB, uInkK, uInkMax, uPreviewFill;',
     'varying vec3 vW; varying vec3 vN; varying float vS; varying vec3 vCol;',
     'void main() {',
     '  vec3 e = normalize(cameraPosition - vW);',
     '  float nv = abs(dot(normalize(vN), e));',
     '  float rim = pow(1.0 - nv, 2.2);',
     '  float pulse = 0.0;',
-    '  for (int i = 0; i < ' + MAX_PULSES + '; i++) { float d = (vS - uPulse[i]) / 0.05; pulse += exp(-d * d); }',
-    '  float drift = 0.75 + 0.25 * sin(vS * 23.0 - uTime * 1.3) * sin(vS * 7.0 + uTime * 0.4);',
-    '  float inGlass = smoothstep(uGlassA - 0.01, uGlassA + 0.02, vS) * (1.0 - smoothstep(uGlassB - 0.02, uGlassB + 0.01, vS));',
-    '  float ends = smoothstep(0.0, 0.05, vS) * (1.0 - smoothstep(0.985, 1.0, vS));',
+    '  for (int i = 0; i < ' + MAX_PULSES + '; i++) {',
+    '    if (uPulse[i] < -1.0) break;',
+    '    float d = (vS - uPulse[i]) / 0.05; pulse += exp(-d * d);',
+    '  }',
+    '  float flash = 1.0 - exp(-pulse);',
+    '  float drift = 0.82 + 0.14 * sin(vS * 23.0 - uTime * 1.3) * sin(vS * 7.0 + uTime * 0.4);',
+    '  float inGlass = smoothstep(uGlassA - 0.02, uGlassA + 0.02, vS) * (1.0 - smoothstep(uGlassB - 0.02, uGlassB + 0.01, vS));',
+    '  float join = smoothstep(uGlassA - 0.11, uGlassA + 0.01, vS);',
+    '  float ends = smoothstep(0.0, 0.05, vS) * (1.0 - smoothstep(0.965, 1.0, vS));',
     '  float endOn = 1.0 - 0.85 * pow(abs(dot(e, uAxis)), 3.0);',
-    '  float k = ((0.03 + rim * 0.35) * drift * (1.0 - 0.5 * inGlass) + pulse * (0.06 + rim * 0.4) * (0.5 + 0.7 * uActivity)) * endOn;',
-    '  float kk = k * ends * uLevel * fogK(vW) * uFade;',
-    '  gl_FragColor = lightOut(uColor * vCol * kk, uColor * vCol, min(kk * uInkK, uInkMax));',
+    '  float k = (0.052 + rim * 0.31) * (drift + flash * (0.37 + 0.32 * uActivity));',
+    '  k *= (1.0 - 0.48 * inGlass) * mix(1.0, uPreviewFill, join) * endOn * ends * uLevel * uFade;',
+    '  vec3 tint = uColor * vCol;',
+    '  if (uPaper > 0.5) gl_FragColor = lightOut(vec3(0.0), tint, min(k * uInkK, uInkMax));',
+    '  else {',
+    '    float air = (1.0 - uPreviewFill) * (1.0 - join);',
+    '    tint = mix(tint, vec3(1.0, 0.93, 0.82), 0.32 * air);',
+    '    float alpha = 1.0 - exp(-k * (1.0 + 0.60 * air));',
+    '    gl_FragColor = vec4(tint * alpha, alpha * 0.90);',
+    '  }',
     '}'].join('\n');
 
   // billboards: glows, dust, comets, reticles
   var BILL_V = [
-    'attribute vec2 aCorner; attribute vec4 aSeed; attribute vec3 aStretch;',
-    'uniform float uSize, uSpread, uMode;',
+    'attribute vec2 aCorner; attribute vec4 aSeed; attribute vec3 aStretch; attribute vec4 aSpot;',
+    'uniform float uSize, uSpread, uMode, uViewH;',
     'uniform vec3 uBox;',
     'varying vec2 vC; varying float vA; varying vec4 vSeed; varying vec3 vW;',
     COMMON,
@@ -413,9 +726,25 @@
     '  vec4 w = modelMatrix * vec4(p, 1.0);',
     '  vW = w.xyz;',
     '  vec4 mv = viewMatrix * w;',
+    '  if (uMode < 0.5 || uMode > 3.5) a = uMode < 0.5 ? aSpot.a : min(aSpot.a, 1.0);',
     '  vec2 c = aCorner;',
     '  float size = uSize * (0.6 + aSeed.w * 0.8);',
-    '  if (uMode > 2.5) {',  // comet: stretched along its (view-space) direction
+    '  if (uMode < 0.5 || uMode > 3.5) {',
+    '    float px = -2.0 * mv.z / (uViewH * projectionMatrix[1][1]);',
+    '    size = clamp(uSize, px * 4.5, px * 13.0);',
+    '  }',
+    // A plane's depth is affine in screen coordinates. Match its slope in
+    // clip space and keep the marker inside its receiver at grazing angles.
+    // aStretch holds the face normal instead of a velocity in these modes.
+    '  float bias = 0.0;',
+    '  if (uMode < 0.5 || uMode > 3.5) {',
+    '    vec3 n = mat3(modelViewMatrix) * aStretch;',
+    '    float h = dot(n, mv.xyz);',
+    '    size *= min(1.0, abs(h) / max(0.14 * length(mv.xyz), 0.00001));',
+    '    float slope = (dot(n.xy, c) * sign(h) + 0.01) * size / max(abs(h), 0.00001);',
+    '    bias = projectionMatrix[3].z * slope + 0.000001 * mv.z;',
+    '  }',
+    '  if (uMode > 2.5 && uMode < 3.5) {',  // comet: stretched along its (view-space) direction
     '    vec3 sd = (viewMatrix * vec4(aStretch, 0.0)).xyz;',
     '    vec2 dir = length(sd.xy) > 1e-5 ? normalize(sd.xy) : vec2(1.0, 0.0);',
     '    vec2 nrm = vec2(-dir.y, dir.x);',
@@ -423,8 +752,9 @@
     '  } else {',
     '    mv.xy += c * size;',
     '  }',
-    '  vC = c; vA = a; vSeed = aSeed;',
+    '  vC = c; vA = a; vSeed = uMode < 0.5 ? aSpot : aSeed;',
     '  gl_Position = projectionMatrix * mv;',
+    '  gl_Position.z += bias;',
     '}'].join('\n');
   var BILL_F = [COMMON,
     'uniform vec3 uColor; uniform float uLevel, uMode, uInkK, uInkMax;',
@@ -433,9 +763,12 @@
     '  float r = length(vC);',
     '  float k;',
     '  if (uMode > 3.5) {',   // reticle ring with ticks
-    '    float ring = exp(-pow((r - 0.62) / 0.035, 2.0));',
+    '    float line = max(0.035, fwidth(r) * 0.47);',
+    '    float r0 = (r - 0.71) / line;',
+    '    float ring = exp(-r0 * r0);',
     '    float ang = atan(vC.y, vC.x) + uTime * 0.4;',
-    '    float ticks = step(0.85, abs(sin(ang * 2.0))) * exp(-pow((r - 0.8) / 0.06, 2.0));',
+    '    float r1 = (r - 0.84) / line;',
+    '    float ticks = step(0.90, abs(sin(ang * 2.0))) * exp(-r1 * r1);',
     '    k = (ring * 0.9 + ticks * 0.8) * (0.85 + 0.15 * sin(uTime * 3.0));',
     '  } else if (uMode > 2.5) {',
     '    float tail = smoothstep(-1.0, 0.8, vC.x) * (1.0 - smoothstep(0.8, 1.0, vC.x));',
@@ -449,8 +782,24 @@
     '    vec3 d = vW - uCenter; float lat = length(d - uAxis * dot(d, uAxis));',
     '    near = 0.18 + 1.4 * exp(-lat * lat / (uFocusR * uFocusR * 0.35)) * (0.5 + 0.8 * uActivity);',
     '  }',
-    '  float kk = k * vA * uLevel * near * fogK(vW) * uFade;',
-    '  gl_FragColor = lightOut(uColor * kk, uColor, min(kk * uInkK, uInkMax));',
+    '  float kk = k * vA * uLevel * near * uFade;',
+    '  vec3 col = uMode < 0.5 ? vSeed.rgb : uColor;',
+    '  if (uMode < 0.5 || uMode > 3.5) {',
+    // A neutral spot on a pale screen can have almost no local contrast.
+    // Keep the core and outline sub-pixel filtered and independent of zoom.
+    '    if (uMode < 0.5 && uPaper > 0.5) {',
+    '      float dp = r / max(1.e-5, length(vec2(dFdx(vC.x), dFdy(vC.x))));',
+    '      float mark = 1.0 - smoothstep(1.15, 1.95, dp);',
+    '      float pin = 1.0 - smoothstep(0.45, 1.15, dp);',
+    '      float neutral = 1.0 - smoothstep(0.08, 0.36, max(col.r,max(col.g,col.b)) - min(col.r,min(col.g,col.b)));',
+    '      float strength = mark * mix(0.53, 1.0, neutral);',
+    '      col = mix(col, mix(0.25 * col, vec3(1.0), pin), strength);',
+    '      kk += 3.7 * strength * vA * uLevel * uFade;',
+    '    }',
+    '    float a = 1.0 - exp(-kk);',
+    '    gl_FragColor = vec4(col * a, a * mix(0.80, 1.0, uPaper)); return;',
+    '  }',
+    '  gl_FragColor = lightOut(col * kk, col, min(kk * uInkK, uInkMax));',
     '}'].join('\n');
 
   // ------------------------------------------------------------------------------------------------ helpers
@@ -480,28 +829,84 @@
     return (Math.round(clamp(rgb[0], 0, 1) * 255) << 16) | (Math.round(clamp(rgb[1], 0, 1) * 255) << 8) | Math.round(clamp(rgb[2], 0, 1) * 255);
   }
 
-  // an axis-aligned (in the bench frame) box as a BufferGeometry with flat normals
-  function boxGeometry(center, a, s, l, ha, hs, hl) {
+  // Static hardware is built once per model. One indexed mesh per finish keeps
+  // the number of draws independent of the number of posts, rings and screws.
+  function hardwareBatch() {
     var pos = [], nor = [], idx = [];
-    var axes = [[a, s, l, ha, hs, hl], [s, l, a, hs, hl, ha], [l, a, s, hl, ha, hs]];
-    axes.forEach(function (ax) {
-      [1, -1].forEach(function (sign) {
-        var n = ax[0].clone().multiplyScalar(sign);
-        var c = center.clone().addScaledVector(ax[0], sign * ax[3]);
-        var u = ax[1].clone().multiplyScalar(ax[4]), v = ax[2].clone().multiplyScalar(ax[5] * sign);
-        var base = pos.length / 3;
-        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(function (q) {
-          var p = c.clone().addScaledVector(u, q[0]).addScaledVector(v, q[1]);
-          pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z);
-        });
-        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    function link(i, j) { idx.push(i, i + 1, j, j, i + 1, j + 1); }
+    function vertex(p, n) { pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z); }
+    function box(c, u, v, w, x, y, z) {
+      var axes = [u, v, w], dims = [x, y, z];
+      for (var i = 0; i < 3; i++) {
+        var j = (i + 1) % 3, k = (i + 2) % 3;
+        for (var sign = -1; sign <= 1; sign += 2) {
+          var n = axes[i].clone().multiplyScalar(sign), b = c.clone().addScaledVector(n, dims[i]);
+          link(pos.length / 3, pos.length / 3 + 2);
+          for (var q = 0; q < 4; q++) {
+            vertex(b.clone().addScaledVector(axes[j], q & 1 ? dims[j] : -dims[j])
+              .addScaledVector(axes[k], q & 2 ? dims[k] : -dims[k]), n);
+          }
+        }
+      }
+    }
+    // Extrude a convex, counterclockwise top face towards the bench.
+    function plate(top, up, depth) {
+      var down = up.clone().negate(), base = pos.length / 3, n = top.length;
+      var bottom = top.map(function (p) { return p.clone().addScaledVector(down, depth); });
+      top.forEach(function (p) { vertex(p, up); });
+      bottom.forEach(function (p) { vertex(p, down); });
+      for (var i = 1; i < n - 1; i++) {
+        idx.push(base, base + i, base + i + 1, base + n, base + n + i + 1, base + n + i);
+      }
+      top.forEach(function (p, j) {
+        var k = (j + 1) % n, normal = top[k].clone().sub(p).cross(up).normalize();
+        link(pos.length / 3, pos.length / 3 + 2);
+        vertex(p, normal); vertex(bottom[j], normal);
+        vertex(top[k], normal); vertex(bottom[k], normal);
       });
-    });
-    var g = new T.BufferGeometry();
-    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
-    g.setIndex(idx);
-    return g;
+    }
+    // Turn a profile [distance along shaft, radius] about any world-space axis.
+    // Duplicate the ring at each shoulder so the lighting breaks at machined edges.
+    function turn(c, axis, profile, count) {
+      count = count || 20;
+      var e = Math.abs(axis.z) < 0.9 ? v3([0, 0, 1]) : v3([0, 1, 0]);
+      var u = e.cross(axis).normalize(), v = new T.Vector3().crossVectors(axis, u);
+      var dirs = [];
+      for (var i = 0; i < count; i++) {
+        var t = 2 * Math.PI * i / count;
+        dirs.push(u.clone().multiplyScalar(Math.cos(t)).addScaledVector(v, Math.sin(t)));
+      }
+      var point = new T.Vector3(), normal = new T.Vector3();
+      for (var j = 1; j < profile.length; j++) {
+        var lo = profile[j - 1], hi = profile[j];
+        var x = hi[0] - lo[0], y = hi[1] - lo[1], base = pos.length / 3;
+        if (!x && !y) continue;
+        var inv = 1 / Math.hypot(x, y);
+        for (var k = 0; k < count; k++) {
+          var dir = dirs[k];
+          normal.copy(dir).multiplyScalar(x * inv).addScaledVector(axis, -y * inv);
+          vertex(point.copy(c).addScaledVector(axis, lo[0]).addScaledVector(dir, lo[1]), normal);
+          vertex(point.copy(c).addScaledVector(axis, hi[0]).addScaledVector(dir, hi[1]), normal);
+          var first = base + 2 * k, next = base + 2 * ((k + 1) % count);
+          if (lo[1]) idx.push(first, first + 1, next);
+          if (hi[1]) idx.push(next, first + 1, next + 1);
+        }
+      }
+    }
+    function shaft(c, axis, z0, z1, r, bevel, count) {
+      var b = Math.min(bevel || 0, r * 0.4, (z1 - z0) * 0.4);
+      if (z1 <= z0) return;
+      turn(c, axis, [[z0, 0], [z0, r - b], [z0 + b, r], [z1 - b, r], [z1, r - b], [z1, 0]], count);
+    }
+    function geometry() {
+      if (!idx.length) return null;
+      var g = new T.BufferGeometry();
+      g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+      g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
+      g.setIndex(idx);
+      return g;
+    }
+    return { box: box, plate: plate, turn: turn, shaft: shaft, geometry: geometry };
   }
   function quadGeometry(center, u, v) {
     var pos = [], nor = [];
@@ -516,46 +921,70 @@
     g.setIndex([0, 1, 2, 0, 2, 3]);
     return g;
   }
-  function cylinder(from, to, radius, segs, open, thetaLen) {
-    var dir = to.clone().sub(from), len = dir.length();
-    var g = new T.CylinderGeometry(radius, radius, len, segs || 24, 1, !!open, 0, thetaLen || Math.PI * 2);
-    var m = new T.Mesh(g);
-    m.position.copy(from).addScaledVector(dir, 0.5);
-    m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir.normalize());
-    return m;
-  }
-  // ribbon geometry from polylines: [{points: [Vector3...], width, seed}], s = axial parameter of each point
-  function ribbonGeometry(lines, sOf) {
-    var pos = [], dir = [], side = [], ss = [], ww = [], seed = [], src = [], idx = [];
+  // One progress value per vertex occurrence. A folded path can revisit the very same world point later.
+  function ribbonGeometry(lines) {
+    var pos = [], dir = [], joint = [], side = [], ss = [], ww = [], seed = [], src = [], idx = [];
+    var variance = [], covariance = [], varD = [], covD = [], stack = [], station = [];
     lines.forEach(function (ln) {
       var p = ln.points;
+      var bridge = ln.parent && ln.parent.terminalJoin;
+      var incoming = bridge && bridge.start === p[0] ? bridge.incoming : null;
+      var next = 0;
       for (var i = 0; i + 1 < p.length; i++) {
         var a = p[i], b = p[i + 1];
+        var share = ln.stack && ln.stack[i];
+        var freeEnd = ln.freeEnd && i === p.length - 2 && ln.lastHit < ln.s[i + 1];
+        var received = !ln.pupil && !ln.terminalJoin && ln.lastHit === ln.s[i + 1] && ln.lastHit === ln.s[p.length - 1];
         var d = b.clone().sub(a);
         if (d.lengthSq() < 1e-10) continue;
-        var ext = d.clone().multiplyScalar(0);
-        var a2 = a.clone().sub(ext), b2 = b.clone().add(ext);
         var base = pos.length / 3;
-        [[a2, -1, sOf(a)], [a2, 1, sOf(a)], [b2, 1, sOf(b)], [b2, -1, sOf(b)]].forEach(function (q) {
+        next = Math.max(next, i + 2);
+        while (next < p.length && p[next].distanceToSquared(b) < 1e-10) next++;
+        var following = p[next] || (ln.terminalJoin && ln.terminalJoin.next);
+        var outgoing = following ? following.clone().sub(b) : d;
+        [[a, -1, ln.s[i]], [a, 1, ln.s[i]], [b, 1, ln.s[i + 1]], [b, -1, ln.s[i + 1]]].forEach(function (q) {
+          var neighbour = q[0] === a ? incoming || d : outgoing;
+          joint.push(neighbour.x, neighbour.y, neighbour.z, ln.s[q[0] === a ? i + 1 : i]);
           pos.push(q[0].x, q[0].y, q[0].z); dir.push(d.x, d.y, d.z); side.push(q[1]); ss.push(q[2]);
           ww.push(ln.width); seed.push(ln.seed || 0); src.push(ln.src || 0);
+          var section = ln.moments && ln.moments[i];
+          var m = section && (q[0] === a ? section.start : section.end);
+          var md = section && section.delta;
+          varD.push(md ? md[0] : -1, md ? md[1] : 0, md ? md[2] : 0);
+          covD.push(md ? md[3] : 0, md ? md[4] : 0, md ? md[5] : 0);
+          variance.push(m ? m[0] : 0, m ? m[1] : 0, m ? m[2] : 0);
+          covariance.push(m ? m[3] : 0, m ? m[4] : 0, m ? m[5] : 0);
+          var start = q[0] === a;
+          // z < 0 is a receiver. Only an unmeasured continuation ramps from 0 to 1.
+          station.push(start ? 0 : 1, share ? (start ? share.start : share.end) : 0, received ? -1 : !start && freeEnd ? 1 : 0,
+            ln.contacts && ln.contacts[start ? i : i + 1] ? 1 : 0);
+          var mix = share && share.mix;
+          stack.push(mix ? mix[0] : 0, mix ? mix[1] : 0, mix ? mix[2] : 0, share ? 1 / share.count : 1);
         });
         idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        incoming = d;
       }
     });
     var g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
     g.setAttribute('aDir', new T.Float32BufferAttribute(dir, 3));
+    g.setAttribute('aJoint', new T.Float32BufferAttribute(joint, 4));
     g.setAttribute('aSide', new T.Float32BufferAttribute(side, 1));
     g.setAttribute('aS', new T.Float32BufferAttribute(ss, 1));
     g.setAttribute('aW', new T.Float32BufferAttribute(ww, 1));
     g.setAttribute('aSeed', new T.Float32BufferAttribute(seed, 1));
     g.setAttribute('aSrc', new T.Float32BufferAttribute(src, 1));
     g.setIndex(idx);
+    g.setAttribute('aStation', new T.Float32BufferAttribute(station, 4));
+    g.setAttribute('aVariance', new T.Float32BufferAttribute(variance, 3));
+    g.setAttribute('aCovariance', new T.Float32BufferAttribute(covariance, 3));
+    g.setAttribute('aVarD', new T.Float32BufferAttribute(varD, 3));
+    g.setAttribute('aCovD', new T.Float32BufferAttribute(covD, 3));
+    g.setAttribute('aStack', new T.Float32BufferAttribute(stack, 4));
     return g;
   }
   // N billboards; positions given (or zeros), each with 4 corners
-  function billboardGeometry(n, posFn) {
+  function billboardGeometry(n, posFn, signal) {
     var pos = new Float32Array(n * 12), cor = new Float32Array(n * 8), sd = new Float32Array(n * 16),
       st = new Float32Array(n * 12), idx = new Uint32Array(n * 6);
     var corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
@@ -575,6 +1004,7 @@
     g.setAttribute('position', new T.BufferAttribute(pos, 3));
     g.setAttribute('aCorner', new T.BufferAttribute(cor, 2));
     g.setAttribute('aSeed', new T.BufferAttribute(sd, 4));
+    g.setAttribute('aSpot', signal || g.attributes.aSeed);
     g.setAttribute('aStretch', new T.BufferAttribute(st, 3));
     g.setIndex(new T.BufferAttribute(idx, 1));
     return g;
@@ -597,6 +1027,56 @@
              compileAsync: function () { return Promise.resolve(); }, dispose: nop, getContext: function () { return null; },
              info: { render: {}, memory: {} }, capabilities: {}, outputColorSpace: null, toneMapping: null };
   }
+  // The table in live-appearance.json changes uniforms only. No theme, model or camera is rebuilt.
+  // Every channel is a relative gain (1 = neutral). A bad or incomplete profile changes nothing.
+  var appearanceControls = {
+    axis: [0.15, 2.0, 0.01],
+    axisWidth: [0.45, 1.65, 0.01],
+    pupil: [0, 2.5, 0.01],
+    body: [0, 2.5, 0.01],
+    rim: [0, 2.5, 0.01],
+    focus: [0, 2.5, 0.01],
+    halo: [0, 2.0, 0.01],
+    contact: [0, 2.5, 0.01],
+    pulse: [0, 2.0, 0.01],
+    saturation: [0.5, 1.45, 0.01],
+    tableFade: [0, 1, 0.01],
+    tableContrast: [0, 1.8, 0.01],
+    shadow: [0, 1.8, 0.01],
+    glass: [0, 1.8, 0.01],
+    mirror: [0, 1.8, 0.01],
+    bounce: [0, 1.8, 0.01]
+  };
+  var appearanceKeys = Object.keys(appearanceControls);
+  appearanceKeys.forEach(function (k) { Object.freeze(appearanceControls[k]); });
+  Object.freeze(appearanceControls);
+  function validateAppearance(p) {
+    if (!p || p.version !== 1 || Object.keys(p).length !== 3) return false;
+    return ['dark', 'light'].every(function (theme) {
+      var row = p[theme];
+      return row && typeof row === 'object' && Object.keys(row).length === appearanceKeys.length &&
+        appearanceKeys.every(function (k) {
+          var v = row[k], r = appearanceControls[k];
+          return Number.isFinite(v) && v >= r[0] && v <= r[1];
+        });
+    });
+  }
+  function applyAppearance(stage) {
+    var row = stage.appearance[stage.paper() ? 'light' : 'dark'], U = stage.U;
+    U.uLines.value.set(row.axis, row.axisWidth, row.pupil);
+    U.uBody.value.set(row.body, row.rim, row.focus);
+    U.uAccent.value.set(row.halo, row.contact, row.pulse);
+    U.uChroma.value = row.saturation;
+    U.uTable.value.set(row.tableFade, row.tableContrast, row.shadow);
+    U.uStudio.value.set(row.glass, row.mirror, row.bounce);
+  }
+  Stage.prototype.setAppearance = function (p) {
+    if (!validateAppearance(p)) return false;
+    this.appearance = { version: 1, dark: Object.assign({}, p.dark), light: Object.assign({}, p.light) };
+    applyAppearance(this);
+    return true;
+  };
+
   function Stage(container) {
     this.container = container;
     var r;
@@ -619,8 +1099,12 @@
     this.camera = new T.PerspectiveCamera(34, 1, 0.5, 20000);
     this.camera.up.set(0, 0, 1);
     this.U = {
+      uViewH: { value: 1 },
+      uTable: { value: new T.Vector3(0, 1, 1) }, uStudio: { value: new T.Vector3(1, 1, 1) },
+      uLines: { value: new T.Vector3(1, 1, 1) }, uBody: { value: new T.Vector3(1, 1, 1) },
+      uAccent: { value: new T.Vector3(1, 1, 1) }, uChroma: { value: 1 },
       uTime: { value: 0 }, uActivity: { value: 0 }, uSweep: { value: -1e4 }, uSweepW: { value: 8 },
-      uFocus: { value: 0 }, uFocusR: { value: 20 }, uFade: { value: 1 }, uFogD: { value: 600 },
+      uFocus: { value: 0 }, uFocusR: { value: 20 }, uFade: { value: 1 }, uPlacement: { value: 1 }, uFogD: { value: 600 },
       uAxis: { value: new T.Vector3(1, 0, 0) }, uFocusP: { value: new T.Vector3() },
       uCenter: { value: new T.Vector3() }, uHorizon: { value: new T.Vector3(0.028, 0.040, 0.056) },
       uLift: { value: new T.Vector3(0, 0, 1) }, uSideV: { value: new T.Vector3(0, -1, 0) },
@@ -635,12 +1119,9 @@
       metal: { value: new T.Vector3() }, metalDark: { value: new T.Vector3() }, metalAccent: { value: new T.Vector3() },
       line: { value: new T.Vector3() }, lineFaint: { value: new T.Vector3() }, lineBarrel: { value: new T.Vector3() },
       reticle: { value: new T.Vector3() }, dust: { value: new T.Vector3() },
-      // outline strengths (applyTheme): on the dark stage a face's rim is quieter than the glass between the faces
-      // and the barrel's outline bounds the frosted edge band; on paper they stay as they were (paired renders
-      // showed no reliable preference there)
-      lineA: { value: 0.26 }, barrelA: { value: 0.2 }
+      lineA: { value: 0.23 }, barrelA: { value: 0.17 }
     };
-    this.pulses = [];   // axial parameters 0..1 (beyond: inactive)
+    this.pulses = [];   // fractions of the longest displayed path (beyond: inactive)
     this.pulseU = { value: new Float32Array(MAX_PULSES).fill(-9) };
     this.model = null;
     this.models = [];   // every bench built and not yet disposed (the page keeps several ready): each takes a theme
@@ -659,8 +1140,9 @@
     this.theme = th;
     function set(u, rgb) { u.value.set(rgb[0], rgb[1], rgb[2]); }
     U.uPaper.value = st.paper ? 1 : 0;
-    TH.lineA.value = st.paper ? 0.5 : 0.26;
-    TH.barrelA.value = st.paper ? 0.07 : 0.2;
+    if (this.appearance) applyAppearance(this);
+    TH.lineA.value = st.paper ? 0.22 : 0.23;
+    TH.barrelA.value = st.paper ? 0.15 : 0.17;
     set(U.uZenith, st.zenith); set(U.uHorizon, st.horizon); set(U.uFloorCol, st.floor); set(U.uMetalRim, st.metalRim);
     set(U.uEdgeCol, st.edge); set(U.uGlassTint, st.glass); set(U.uGlassRim, st.glassRim); set(U.uSensorCol, st.sensor);
     set(U.uSensorFrame, st.sensorFrame);
@@ -684,6 +1166,7 @@
   };
   Stage.prototype.resize = function () {
     var w = this.container.clientWidth || window.innerWidth, h = this.container.clientHeight || window.innerHeight;
+    this.U.uViewH.value = h;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75) * this.quality);
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = w + 'px';
@@ -709,9 +1192,22 @@
 
   Stage.prototype.setModel = function (model) {
     if (this.model === model) return;
-    if (this.model) this.scene.remove(this.model.group);
+    var previous = this.model;
+    if (previous) this.scene.remove(previous.group);
     this.model = model;
     if (!model) return;
+    // Hand off only the preview light of the same project. Never borrow another
+    // design's traced paths, target brightness or state of completion.
+    var before = previous && previous.doc.identity, after = model.doc.identity;
+    var continued = before && after && before.geometry_preview_only && !after.geometry_preview_only &&
+      before.project_hash && before.project_hash === after.project_hash;
+    if (continued) {
+      model.state.schem = previous.state.schem;
+      model.state.srcLevel = previous.state.srcLevel;
+    }
+    var reveal = continued && previous.deferredScreens &&
+      !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    model.receiverFade.value = reveal ? 0 : 1;
     this.scene.add(model.group);
     var f = model.frame;
     this.U.uAxis.value.copy(f.axis);
@@ -785,6 +1281,7 @@
     this.stage = stage;
     this.doc = doc;
     this.group = new T.Group();
+    this.receiverFade = { value: 1 };
     this.disposables = [];
     this.outlines = [];
     this.frameCount = 0;
@@ -852,7 +1349,7 @@
   function tracedColor(rgb, paper) {
     // pure spectral colours stay luminous on the dark stage (each channel's floor lifted a little); either way the
     // stage's contrast is reached with the hue kept
-    return themeInk(paper ? rgb : rgb.map(function (c) { return c * 0.8 + 0.16; }));
+    return themeInk(paper ? rgb.map(function (c) { return c * 0.82; }) : rgb.map(function (c) { return c * 0.86 + 0.14; }));
   }
   Model.prototype.retheme = function (stage) {
     var paper = stage.paper();
@@ -872,16 +1369,88 @@
     return mesh;
   };
 
+  function visibleRun(r) {
+    var role = r.role || 'PRIMARY';
+    return r.points && r.points.length >= 2 && (role === 'PRIMARY' || role === 'PUPIL' || role === 'DESIGN_AXIS');
+  }
+
+  function planeData(p) {
+    var facts = p.facts || {}, lo = v3(p.bounds.min_mm), hi = v3(p.bounds.max_mm);
+    var face = p.meshes.find(function (m) { return /^plane_/.test(m.material) && m.normals; });
+    return { part: p, min: lo, max: hi,
+      center: facts.position_mm ? v3(facts.position_mm) : lo.clone().add(hi).multiplyScalar(0.5),
+      normal: face ? v3(b64(face.normals, Float32Array)).normalize() : null,
+      footprints: new Set((facts.footprints || []).map(function (fp) { return fp.path_id; })) };
+  }
+
+  function onPlane(sensor, p) {
+    var lo = sensor.min, hi = sensor.max, tol = 0.001; // mm, covers scene rounding
+    return p.x >= lo.x - tol && p.x <= hi.x + tol && p.y >= lo.y - tol && p.y <= hi.y + tol &&
+      p.z >= lo.z - tol && p.z <= hi.z + tol &&
+      (!sensor.normal || Math.abs(p.dot(sensor.normal) - sensor.center.dot(sensor.normal)) <= tol);
+  }
+
+  // Keep targets and unconfirmed planes. Only drop an observation whose recorded footprint belongs solely to
+  // hidden secondary runs. One beam can contain both a primary incident leg and a secondary transmitted leg.
+  function secondaryOnly(sensor, byId) {
+    var p = sensor.part, ids = p.facts && p.facts.target_ids;
+    if (p.class !== 'OBSERVATION_PLANE' || p.sku || (ids && ids.length) || !sensor.footprints.size) return false;
+    var hit = false, visible = false, point = new T.Vector3();
+    sensor.footprints.forEach(function (id) {
+      var b = byId.get(id);
+      if (!b || visible) return;
+      (b.runs || []).forEach(function (r) {
+        if (!r.points || !r.points.some(function (p) { return onPlane(sensor, point.fromArray(p)); })) return;
+        if (visibleRun(r)) visible = true;
+        if (r.role === 'SECONDARY' || r.role === 'SECONDARY_PUPIL') hit = true;
+      });
+    });
+    return hit && !visible;
+  }
+
   Model.prototype.computeFrame = function () {
     var doc = this.doc;
     var cf = doc.camera_frame || {};
     var axis = v3(cf.axis || doc.main_axis || [1, 0, 0]).normalize();
+    // The camera frame can follow the *mean illumination* of a wide-field objective. A single aligned image
+    // plane gives us the actual bench axis even when every field in the result is on the same side of it.
+    var folded = false, detector = null, objective = null;
+    var byId = new Map(), planes = this.planeData = new Map(), active = this.activePlanes = new Set();
+    (doc.beams || []).forEach(function (b) { byId.set(b.id, b); });
+    doc.parts.forEach(function (p) {
+      if (p.class === 'MIRROR' || p.meshes.some(function (m) { return /^(mirror|splitter)_/.test(m.material); })) folded = true;
+      if (/PLANE|DETECTOR|SCREEN|CAMERA/.test(p.class) || p.meshes.some(function (m) { return /^plane_/.test(m.material); })) {
+        var sensor = planeData(p);
+        planes.set(p.id, sensor);
+        if (!secondaryOnly(sensor, byId)) { active.add(p.id); detector = sensor; }
+      }
+      if (!objective && p.facts && p.facts.position_mm && p.meshes.some(function (m) { return m.material === 'optic_glass'; })) {
+        objective = v3(p.facts.position_mm);
+      }
+    });
+    // Never infer purpose from a part name or an aperture shape. Dedicated
+    // targets, catalogued devices and a sole observation remain visible.
+    var candidates = this.ambiguousScreens = new Set();
+    if (folded) planes.forEach(function (plane, id) {
+      var p = plane.part, ids = p.facts && p.facts.target_ids;
+      if (p.class === 'OBSERVATION_PLANE' && !p.sku && !(ids && ids.length)) candidates.add(id);
+    });
+    if (candidates.size < 2) candidates.clear();
+    this.deferredScreens = !!(candidates.size && doc.identity && doc.identity.geometry_preview_only && !byId.size);
+    if (this.deferredScreens) candidates.forEach(function (id) { active.delete(id); });
+    var origin = null;
+    if (!folded && active.size === 1 && detector.normal && objective) {
+      var imagePos = detector.center, optical = imagePos.clone().sub(objective).normalize();
+      if (optical.dot(axis) > 0.8 && Math.abs(detector.normal.dot(optical)) > 0.9999) {
+        axis = optical; origin = imagePos;
+      }
+    }
     // a run's frame can lean a few degrees toward its beams; the bench stands on the design axes, so snap to the
     // nearest principal axis when the lean is small (one bench for preview and result)
     var best = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(function (e) { return v3(e); })
       .map(function (e) { return e.multiplyScalar(e.dot(axis) < 0 ? -1 : 1); })
       .sort(function (p, q) { return q.dot(axis) - p.dot(axis); })[0];
-    if (best.dot(axis) > Math.cos(12 * Math.PI / 180)) axis = best;
+    if (!origin && best.dot(axis) > Math.cos(12 * Math.PI / 180)) axis = best;
     var lift = v3(cf.lift || [0, 0, 1]);
     lift.addScaledVector(axis, -lift.dot(axis));
     if (lift.lengthSq() < 1e-6) lift = Math.abs(axis.z) < 0.9 ? v3([0, 0, 1]) : v3([0, 1, 0]);
@@ -892,29 +1461,61 @@
     if (bestL.dot(lift) > Math.cos(12 * Math.PI / 180) && Math.abs(bestL.dot(axis)) < 1e-6) lift = bestL;
     var side = new T.Vector3().crossVectors(axis, lift).normalize();
     var fb = doc.focus_bounds || doc.bounds;
-    var center = v3(fb.min_mm).add(v3(fb.max_mm)).multiplyScalar(0.5);
+    var low = new T.Vector3(Infinity, Infinity, Infinity), high = new T.Vector3(-Infinity, -Infinity, -Infinity);
+    // A turn can be present without a mirror mesh (e.g. an assembly design axis). The spatial envelope, not
+    // the source-to-sensor projection or the total travel distance, sets the fog, clipping and table scale.
+    var point = new T.Vector3(), delta = new T.Vector3(), minLift = Infinity;
+    (doc.beams || []).forEach(function (beam) {
+      (beam.runs || []).forEach(function (r) {
+        if (!visibleRun(r)) return;
+        // The camera axis can bisect a right-angle prism: both legs then project forward. Compare
+        // neighbouring nonzero legs of the same chief ray (a turn over 60 degrees), never separate
+        // field inputs or marginal rays of a wide-field objective.
+        var previous = null;
+        r.points.forEach(function (p, i) {
+          if (!folded && i && r.role !== 'PUPIL') {
+            delta.fromArray(p).sub(point);
+            if (delta.lengthSq() > 1e-10) {
+              delta.normalize();
+              if (delta.dot(axis) < 0.1 || (previous && delta.dot(previous) < 0.5)) folded = true;
+              if (!previous) previous = new T.Vector3();
+              previous.copy(delta);
+            }
+          }
+          point.fromArray(p);
+          minLift = Math.min(minLift, point.dot(lift));
+          low.min(point); high.max(point);
+        });
+      });
+    });
     var self = this;
     this.sources = [];
     this.planes = [];
+    this.sensors = [];
     this.optics = [];
     this.surfaces = {};
     this.members = [];
-    var minLift = Infinity, minAx = Infinity, maxAx = -Infinity, maxLat = 0;
+    var minAx = Infinity, maxAx = -Infinity, maxLat = 0;
+    var liftSpan = new T.Vector3(Math.abs(lift.x), Math.abs(lift.y), Math.abs(lift.z));
     doc.parts.forEach(function (p) {
+      if (planes.has(p.id) && !active.has(p.id)) return;
       var bmin = v3(p.bounds.min_mm), bmax = v3(p.bounds.max_mm);
+      low.min(bmin); high.max(bmax);
       var c = bmin.clone().add(bmax).multiplyScalar(0.5);
       var pos = p.facts && p.facts.position_mm ? v3(p.facts.position_mm) : c.clone();
       var entry = { part: p, center: c, pos: pos, min: bmin, max: bmax, size: bmax.clone().sub(bmin) };
       [bmin, bmax].forEach(function (b) {
-        minLift = Math.min(minLift, b.dot(lift));
         minAx = Math.min(minAx, b.dot(axis)); maxAx = Math.max(maxAx, b.dot(axis));
       });
+      minLift = Math.min(minLift, c.dot(lift) - entry.size.dot(liftSpan) / 2);
       var mats = {};
       p.meshes.forEach(function (m) { mats[m.material] = true; });
       if (p.class === 'SOURCE' || mats.source_emitter) self.sources.push(entry);
-      else if (/PLANE|DETECTOR|SCREEN|CAMERA/.test(p.class) || mats.plane_target_absorbing) self.planes.push(entry);
+      else if (active.has(p.id)) self.planes.push(entry);
       else if (mats.optic_glass) self.optics.push(entry);
-      if (mats.optic_glass) {
+      if (folded && (mats.thin_lens || mats.optic_glass || mats.mirror_face || mats.splitter_face)) {
+        maxLat = Math.max(maxLat, (p.facts && p.facts.diameter_mm || entry.size.dot(liftSpan)) / 2);
+      } else if (mats.optic_glass) {
         var lat = Math.max(Math.abs(entry.size.dot(side)), Math.abs(entry.size.dot(lift))) / 2;
         maxLat = Math.max(maxLat, lat);
       }
@@ -925,11 +1526,13 @@
     this.planes.sort(function (a, b) { return a.center.dot(axis) - b.center.dot(axis); });
     this.image = this.planes.length ? this.planes[this.planes.length - 1] : null;
     if (this.image) axEnd = this.image.center.dot(axis);
-    var length = Math.max(axEnd - axStart, maxLat * 2, 1);
+    var length = Math.max(folded ? low.distanceTo(high) : axEnd - axStart, maxLat * 2, 1);
     // the bench centre: on the optical axis line through the focus centre, midway from the sources to the image
-    var axisPoint = center.clone().addScaledVector(axis, (axStart + axEnd) / 2 - center.dot(axis));
+    var center = origin || v3(fb.min_mm).add(v3(fb.max_mm)).multiplyScalar(0.5);
+    var axisPoint = folded ? low.clone().add(high).multiplyScalar(0.5) :
+      center.clone().addScaledVector(axis, (axStart + axEnd) / 2 - center.dot(axis));
     this.frame = {
-      axis: axis, side: side, lift: lift, center: axisPoint, length: length, radius: maxLat,
+      axis: axis, side: side, lift: lift, center: axisPoint, length: length, radius: maxLat, folded: folded,
       axStart: axStart, axEnd: axEnd, floor: minLift - maxLat * 1.15,
       fov: doc.camera_fov_deg || 30
     };
@@ -945,91 +1548,341 @@
     return (p.dot(f.axis) - f.axStart) / Math.max(f.axEnd - f.axStart, 1e-6);
   };
 
+  // Use the same observation set for placement, framing and traced light.
+  function showPart(model, part) {
+    return part.class !== 'OBSERVATION_PLANE' || model.activePlanes.has(part.id);
+  }
+
   Model.prototype.buildBench = function () {
-    var f = this.frame, U = this.stage.U, self = this;
+    var f = this.frame, U = this.stage.U, TH = this.stage.TH, self = this;
     var a = f.axis, s = f.side, l = f.lift, R = f.radius, L = f.length;
-    // optical table: a large plane under the bench, faded into the dark
-    var floorC = f.center.clone().addScaledVector(l, f.floor - f.center.dot(l));
+    var steel = hardwareBatch(), black = hardwareBatch(), bright = hardwareBatch();
+    var bounds = this.benchBounds = [], marks = this.benchMarks = [];
+    var parts = this.doc.parts.filter(function (p) { return showPart(self, p); }), supported = /^(optic_glass|thin_lens|mirror_face|filter_face|splitter_face|polarization_plane|attenuator_plane|faraday_plane|grating_face)$/;
+    function at(p, dir, amount) { return p.clone().addScaledVector(dir, amount); }
+    function level(p, z) { return at(p, l, z - p.dot(l)); }
+    function center(p) { return v3(p.bounds.min_mm).add(v3(p.bounds.max_mm)).multiplyScalar(0.5); }
+    // Look at the real transverse displacement, including parallel, separate
+    // source paths. A single rail is credible only if all its feet sit on it.
+    var straight = !f.folded && f.axEnd > f.axStart && !parts.some(function (p) {
+      var point = center(p);
+      return Math.abs(point.dot(s) - f.center.dot(s)) > R * 0.085;
+    });
+    var floorC = level(f.center, f.floor);
     this.floorU = merge(U, {
-      uSide2: { value: s.clone() }, uLightCol: { value: new T.Vector3(1.0, 0.85, 0.6) },
-      uPitch: { value: Math.max(25, Math.pow(10, Math.round(Math.log10(L / 6)))) * (L > 600 ? 1 : 1) },
+      uLightCol: { value: new T.Vector3(1.0, 0.85, 0.6) }, uStraight: { value: straight ? 1 : 0 },
+      uPitch: { value: clamp(25, L / 32, L / 13) },
       uAxStart: { value: f.axStart }, uAxEnd: { value: f.axEnd }, uBeamW: { value: R * 0.9 }, uLight: { value: 0 }
     });
     var floor = new T.Mesh(quadGeometry(floorC, a.clone().multiplyScalar(L * 14), s.clone().multiplyScalar(L * 14)),
       shader(this.floorU, WORLD_V, FLOOR_F, { side: T.DoubleSide }));
     this.add(floor, -50);
-    // rail along the axis, carriers and posts under each element
-    var TH = this.stage.TH;
-    var metal = function (u) {
-      return shader(merge(U, { uColor: u, uKey: { value: new T.Vector3(-0.35, -0.45, 0.82).normalize() } }), WORLD_V, METAL_F);
-    };
-    this.metalMat = metal(TH.metal);
-    this.darkMat = metal(TH.metalDark);
-    this.accentMat = metal(TH.metalAccent);
-    this.disposables.push(this.metalMat, this.darkMat, this.accentMat);
-    var railH = R * 0.22, railW = R * 0.38;
-    var railTop = f.floor + R * 0.32;
-    var railA = f.axStart - L * 0.12, railB = f.axEnd + L * 0.1;
-    var railC = this.onAxis((railA + railB) / 2).addScaledVector(l, railTop - railH / 2 - f.center.dot(l));
-    var rail = new T.Mesh(boxGeometry(railC, a, s, l, (railB - railA) / 2, railW / 2, railH / 2), this.metalMat);
-    this.group.add(rail); this.disposables.push(rail.geometry);
-    // points on the hardware as drawn (the rail's top face, between its grooves): what a legibility check samples
-    this.benchMarks = [0.2, 0.35, 0.5, 0.65, 0.8].map(function (u) {
-      return self.onAxis(railA + (railB - railA) * u).addScaledVector(l, railTop - f.center.dot(l));
-    });
-    // the rail's dovetail groove highlight: two thin strips
-    [-1, 1].forEach(function (k) {
-      var c = railC.clone().addScaledVector(s, k * railW * 0.32).addScaledVector(l, railH / 2 + 0.05);
-      var strip = new T.Mesh(boxGeometry(c, a, s, l, (railB - railA) / 2, R * 0.012, R * 0.01), self.accentMat);
-      self.group.add(strip); self.disposables.push(strip.geometry);
-    });
-    var base = railC.clone().addScaledVector(l, -railH / 2 - (railTop - railH - f.floor) / 2);
-    var plinth = new T.Mesh(boxGeometry(base, a, s, l, (railB - railA) / 2 - R * 0.1, railW * 0.3, (railTop - railH - f.floor) / 2), this.darkMat);
-    this.group.add(plinth); this.disposables.push(plinth.geometry);
 
-    function post(x, topLift, radius) {
-      var p0 = self.onAxis(x).addScaledVector(l, railTop - f.center.dot(l));
-      var p1 = self.onAxis(x).addScaledVector(l, topLift - f.center.dot(l));
-      if (p1.clone().sub(p0).dot(l) < R * 0.05) return;
-      var m = cylinder(p0, p1, radius, 20);
-      m.material = self.metalMat;
-      self.group.add(m); self.disposables.push(m.geometry);
-      var car = new T.Mesh(boxGeometry(p0.clone().addScaledVector(l, R * 0.06), a, s, l, radius * 1.6, railW * 0.62, R * 0.06), self.darkMat);
-      self.group.add(car); self.disposables.push(car.geometry);
+    var shadowPos = [], patch = [], uv = [], indices = [], placingScreens = false;
+    function shadow(c, u, v, x, y, blur, opacity) {
+      var start = shadowPos.length / 3, base = level(c, f.floor);
+      for (var i = 0; i < 4; i++) {
+        var du = (i & 1 ? 1 : -1) * (x + blur), dv = (i & 2 ? 1 : -1) * (y + blur);
+        var p = at(base, u, du).addScaledVector(v, dv);
+        shadowPos.push(p.x, p.y, p.z);
+        patch.push(x / blur, y / blur, placingScreens ? -opacity : opacity);
+        uv.push(du / blur, dv / blur);
+      }
+      indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3);
     }
-    // optics: a pad under each member on a slim cradle bar, the cradle on two posts (one for a short part)
-    this.optics.forEach(function (o) {
-      var groups = self.membersOf(o);
-      var lowest = Infinity;
-      groups.forEach(function (g) { lowest = Math.min(lowest, g.center.dot(l) - g.radius); });
-      var cradleTop = lowest - R * 0.07;
-      groups.forEach(function (g) {
-        var c = self.onAxis(g.axial);
-        var top = c.dot(l) - g.radius, h = Math.max(top - cradleTop, R * 0.02);
-        var pc = self.onAxis(g.axial).addScaledVector(l, (top - h / 2) - f.center.dot(l));
-        var pad = new T.Mesh(boxGeometry(pc, a, s, l, Math.min(Math.max(g.halfLen * 0.6, R * 0.05), R * 0.14), R * 0.13, h / 2), self.accentMat);
-        self.group.add(pad); self.disposables.push(pad.geometry);
+
+    // The narrow dovetail sits on two steps. Leave the sides dark and carry
+    // the satin finish on the upper land between the two recessed grooves.
+    var railTop = f.floor;
+    if (straight) {
+      var left = f.axStart - R * 0.76, right = f.axEnd + R * 0.60;
+      this.sources.forEach(function (src) { left = Math.min(left, 2 * src.center.dot(a) - src.pos.dot(a) - R * 0.4); });
+      var half = (right - left) / 2, rc = level(this.onAxis((left + right) / 2), f.floor);
+      var section = clamp(L / 27, R, 2.05 * R);
+      function rail(z, h, w, y, mat) {
+        mat.box(at(rc, l, R * (z + h / 2)).addScaledVector(s, y * section), a, s, l, half, w * section, R * h / 2);
+      }
+      rail(0, 0.048, 0.225, 0, black);
+      rail(0.048, 0.065, 0.182, 0, black);
+      rail(0.113, 0.045, 0.228, 0, black);
+      rail(0.158, 0.012, 0.142, 0, steel);
+      [-1, 1].forEach(function (k) {
+        rail(0.158, 0.012, 0.023, 0.202 * k, black);
+        var end = at(rc, a, k * half);
+        bounds.push(at(end, s, 0.235 * section), at(end, s, -0.235 * section));
       });
-      var x0 = groups[0].axial - groups[0].halfLen, x1 = groups[groups.length - 1].axial + groups[groups.length - 1].halfLen;
-      var barC = self.onAxis((x0 + x1) / 2).addScaledVector(l, cradleTop - R * 0.03 - f.center.dot(l));
-      var bar = new T.Mesh(boxGeometry(barC, a, s, l, (x1 - x0) / 2, R * 0.16, R * 0.03), self.metalMat);
-      self.group.add(bar); self.disposables.push(bar.geometry);
-      var postTop = cradleTop - R * 0.06;
-      if (x1 - x0 > R * 1.5) { post(x0 + (x1 - x0) * 0.2, postTop, R * 0.08); post(x0 + (x1 - x0) * 0.8, postTop, R * 0.08); }
-      else post((x0 + x1) / 2, postTop, R * 0.08);
-    });
-    if (this.sources.length) {
-      var lowest = this.sources.reduce(function (m, x) { return x.pos.dot(l) < m.pos.dot(l) ? x : m; });
-      post(lowest.pos.dot(a) - R * 0.2, lowest.min.dot(l), R * 0.08);
+      railTop += R * 0.17;
+      shadow(rc, a, s, half, section * 0.215, R * 0.19, 0.58);
+      shadow(at(rc, s, -R * 0.13), a, s, half, section * 0.22, R * 0.67, 0.24);
+      [0.20, 0.35, 0.50, 0.65, 0.80].forEach(function (u) {
+        marks.push(level(self.onAxis(left + (right - left) * u), railTop));
+      });
     }
-    // the image plane: a sensor housing
-    if (this.image) {
-      var im = this.image, c = im.center;
-      var hu = Math.abs(im.size.dot(s)) / 2, hv = Math.abs(im.size.dot(l)) / 2;
-      var depth = R * 0.18;
-      var housing = new T.Mesh(boxGeometry(c.clone().addScaledVector(a, depth / 2 + R * 0.01), a, s, l, depth / 2, hu * 1.12, hv * 1.12), this.darkMat);
-      this.group.add(housing); this.disposables.push(housing.geometry);
-      post(c.dot(a) + depth / 2, c.dot(l) - hv * 1.12, R * 0.12);
+
+    // A slotted foot, post holder with a radial lock and a telescoping shaft.
+    // Keep the head at the requested world position even on a folded path.
+    function post(head, size) {
+      var foot = level(head, railTop), height = head.dot(l) - railTop;
+      var r = Math.min(size, height * 0.90);
+      if (!(r > 0)) return;
+      var x = r * 0.27, y = r * 0.40, h = r * 0.12;
+      black.box(at(foot, l, h * 0.48), a, s, l, x, y, h * 0.48);
+      black.box(at(foot, l, h * 0.98), a, s, l, x * 0.94, y * 0.95, h * 0.12);
+      [-1, 1].forEach(function (k) {
+        var hole = at(foot, s, y * 0.73 * k);
+        steel.shaft(hole, l, h * 1.1, h * 1.32, r * 0.052, 0, 12);
+        black.shaft(hole, l, h * 1.32, h * 1.34, r * 0.028, 0, 6);
+        bounds.push(at(foot, s, k * y));
+      });
+      var z = height * 0.50;
+      black.shaft(foot, l, h, z, r * 0.191, r * 0.021);
+      black.shaft(foot, l, z, z + r * 0.050, r * 0.164, r * 0.010);
+      bright.shaft(foot, l, z + r * 0.05, height, r * 0.116, r * 0.008);
+      black.shaft(foot, l, height - r * 0.075, height, r * 0.147, r * 0.015);
+      var lock = at(foot, l, z - r * 0.132);
+      steel.shaft(lock, s, r * 0.16, r * 0.282, r * 0.049, 0, 12);
+      bright.shaft(lock, s, r * 0.230, r * 0.302, r * 0.080, r * 0.010, 16);
+      black.shaft(lock, s, r * 0.302, r * 0.304, r * 0.034, 0, 6);
+      if (!straight) {
+        marks.push(at(foot, l, z * 0.5 + height * 0.5).addScaledVector(s, r * 0.116));
+        shadow(foot, a, s, x, y, r * 0.23, 0.60);
+      }
+      var cast = at(foot, a, 0.14 * height).addScaledVector(s, -0.18 * height);
+      shadow(cast, a, s, r * 0.20, r * 0.25, r * 0.74, 0.28);
+    }
+
+    // Use the edge meshes to locate the bottoms of compound objective members.
+    // A vertex position on a curved face can be several millimetres from its rim.
+    function cradle(edges) {
+      var pads = [], bottom = Infinity, low = Infinity, high = -Infinity;
+      edges.forEach(function (edge) {
+        var points = b64(edge.positions, Float32Array), p = new T.Vector3();
+        var xmin = Infinity, xmax = -Infinity, zmin = Infinity, ymin = Infinity, ymax = -Infinity;
+        for (var i = 0; i < points.length; i += 3) {
+          p.fromArray(points, i);
+          var x = p.dot(a), y = p.dot(s);
+          xmin = Math.min(xmin, x); xmax = Math.max(xmax, x);
+          ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); zmin = Math.min(zmin, p.dot(l));
+        }
+        if (!(xmax >= xmin)) return;
+        low = Math.min(low, xmin); high = Math.max(high, xmax); bottom = Math.min(bottom, zmin);
+        pads.push({ x: (xmin + xmax) / 2, y: (ymin + ymax) / 2, z: zmin, half: (xmax - xmin) / 2 });
+      });
+      if (!pads.length) return;
+      var top = bottom - 0.065 * R, half = (high - low) / 2;
+      var base = a.clone().multiplyScalar((low + high) / 2).addScaledVector(s, pads[0].y).addScaledVector(l, top);
+      pads.forEach(function (pad) {
+        var c = at(base, a, pad.x - base.dot(a)).addScaledVector(s, pad.y - pads[0].y);
+        var h = pad.z - top, x = clamp(pad.half * 0.61, R * 0.023, R * 0.10);
+        black.box(at(c, l, h / 2), a, s, l, x, R * 0.108, h / 2);
+        steel.box(at(c, l, h - R * 0.011), a, s, l, x * 1.08, R * 0.134, R * 0.013);
+      });
+      black.box(at(base, l, -R * 0.038), a, s, l, half, R * 0.171, R * 0.038);
+      steel.box(at(base, l, -R * 0.084), a, s, l, half, R * 0.136, R * 0.008);
+      (half > R * 0.72 ? [-0.64, 0.64] : [0]).forEach(function (k) {
+        post(at(base, a, k * half).addScaledVector(l, -R * 0.092), 0.92 * R);
+      });
+      shadow(base, a, s, half, R * 0.44, R * 1.12, 0.31);
+    }
+
+    // Imported prisms may have a triangulated face at any angle to the beam.
+    // Fit a recessed seat to the convex hull of the actual lowest vertices.
+    function prismSeat(p) {
+      var bottom = Infinity, pts = [], v = l.clone().cross(a), eps = R * 1e-5;
+      p.meshes.forEach(function (mesh) {
+        if (mesh.material !== 'optic_glass') return;
+        var data = b64(mesh.positions, Float32Array), q = new T.Vector3();
+        for (var i = 0; i < data.length; i += 3) {
+          q.fromArray(data, i);
+          var z = q.dot(l);
+          if (z > bottom + eps) continue;
+          if (z < bottom - eps) pts.length = 0;
+          bottom = Math.min(bottom, z);
+          pts.push({ x: q.dot(a), y: q.dot(v), z: z });
+        }
+      });
+      if (!pts.length) return;
+      pts = pts.filter(function (q) { return q.z <= bottom + eps; })
+        .sort(function (u, w) { return u.x - w.x || u.y - w.y; });
+      function chain(points) {
+        var edge = [];
+        points.forEach(function (q) {
+          while (edge.length >= 2) {
+            var u = edge[edge.length - 2], w = edge[edge.length - 1];
+            if ((w.x - u.x) * (q.y - u.y) - (w.y - u.y) * (q.x - u.x) > eps * eps) break;
+            edge.pop();
+          }
+          edge.push(q);
+        });
+        edge.pop();
+        return edge;
+      }
+      var hull = pts.length === 1 ? pts : chain(pts).concat(chain(pts.reverse()));
+      var c = new T.Vector3();
+      var rim = hull.map(function (q) {
+        var point = a.clone().multiplyScalar(q.x).addScaledVector(v, q.y).addScaledVector(l, bottom);
+        c.add(point);
+        return point;
+      });
+      c.multiplyScalar(1 / rim.length);
+      if (rim.length < 3) {
+        // A tilted prism touches the bench plane along an edge or at a point.
+        black.shaft(c, l, -R * 0.065, 0, R * 0.19, R * 0.01);
+        post(at(c, l, -R * 0.065), R * 0.85);
+        return;
+      }
+      var r = R;
+      rim.forEach(function (q, i) {
+        var outward = rim[(i + 1) % rim.length].clone().sub(q).cross(l).normalize();
+        r = Math.min(r, 2.3 * outward.dot(q.clone().sub(c)));
+      });
+      function layer(finish, inset, z, thickness) {
+        finish.plate(rim.map(function (q) {
+          return q.clone().lerp(c, inset).addScaledVector(l, -r * z);
+        }), l, r * thickness);
+      }
+      // A thin bond line keeps the metal clear of the transparent glass face.
+      layer(black, 0.095, 0.002, 0.023);
+      layer(bright, 0.025, 0.025, 0.022);
+      layer(black, 0.044, 0.047, 0.068);
+      post(at(c, l, -0.115 * r), 0.95 * r);
+      shadow(c, a, s, r * 0.57, r * 0.46, r * 0.95, 0.28);
+    }
+
+    // A retaining ring outside a round clear aperture, aligned with the face
+    // normal, leaves both sight lines open (including non-absorbing probes).
+    function mount(p) {
+      if (p.class === 'PRISM' || (p.facts && p.facts.optical_role === 'prism')) { prismSeat(p); return; }
+      var face = p.meshes.find(function (m) { return supported.test(m.material) || /^plane_/.test(m.material); }) ||
+        p.meshes.find(function (m) { return m.material === 'stop_plate'; });
+      if (!face) return;
+      var edges = p.meshes.filter(function (m) { return m.material === 'optic_edge' && !m.surface; });
+      if (edges.length > 1) { cradle(edges); return; }
+      var c = center(p), dims = v3(p.bounds.max_mm).sub(v3(p.bounds.min_mm));
+      var n = face.normals ? v3(b64(face.normals, Float32Array)).normalize() : a;
+      var upright = n.lengthSq() > 0 && Math.abs(n.dot(l)) < 0.01;
+      var b = new T.Vector3().crossVectors(n, l).normalize();
+      var hv = (Math.abs(l.x) * dims.x + Math.abs(l.y) * dims.y + Math.abs(l.z) * dims.z) / 2;
+      var radius = p.facts && p.facts.diameter_mm ? p.facts.diameter_mm / 2 : hv;
+      if (edges.length && upright) {
+        // Single powered lenses have asymmetric sags. Centre the band on the
+        // cylindrical edge itself instead of the bounding box of both faces.
+        var pts = b64(edges[0].positions, Float32Array), pnt = new T.Vector3();
+        var lo = Infinity, hi = -Infinity;
+        for (var i = 0; i < pts.length; i += 3) {
+          var d0 = pnt.fromArray(pts, i).dot(n);
+          lo = Math.min(lo, d0); hi = Math.max(hi, d0);
+        }
+        if (hi >= lo) c.addScaledVector(n, (lo + hi) / 2 - c.dot(n));
+      }
+      var vertices = b64(face.positions, Float32Array);
+      var disc = upright && radius > 0 && (edges.length || vertices.length > 36);
+      var r = clamp(radius, 0.72 * R, 1.12 * R);
+      if (disc) {
+        var d = radius * 0.077, inner = radius * 0.997, outer = radius + r * 0.060;
+        black.turn(c, n, [[-d, inner], [-d, outer - 0.18 * d], [-d * 0.82, outer],
+          [d * 0.82, outer], [d, outer - 0.18 * d], [d, inner], [-d, inner]], 56);
+        steel.turn(c, n, [[d * 0.39, outer], [d * 0.44, outer + r * 0.007],
+          [d * 0.61, outer + r * 0.007], [d * 0.66, outer]], 56);
+        hv = outer;
+      }
+      var foot = at(c, l, -hv);
+      if (/^plane_/.test(face.material) && vertices.length === 12) {
+        // Sensor corners encode the roll angle. A world-aligned backing block
+        // can obscure a rotated or transmissive receiver.
+        var start = v3(vertices);
+        var u = new T.Vector3().fromArray(vertices, 3).sub(start);
+        var v = new T.Vector3().fromArray(vertices, 9).sub(start);
+        var hu = u.length() / 2, hh = v.length() / 2, t = Math.min(hu, hh) * 0.05;
+        c = start.addScaledVector(u, 0.5).addScaledVector(v, 0.5);
+        u.normalize(); v.normalize();
+        [-1, 1].forEach(function (k) {
+          black.box(at(c, u, k * (hu + t)), u, v, n, t, hh + 2 * t, 2 * t);
+          black.box(at(c, v, k * (hh + t)), u, v, n, hu, t, 2 * t);
+        });
+        foot = Math.abs(u.dot(l)) > Math.abs(v.dot(l)) ? at(c, u, -Math.sign(u.dot(l)) * (hu + 2 * t)) :
+          at(c, v, -Math.sign(v.dot(l)) * (hh + 2 * t));
+      }
+      black.box(foot, upright ? n : a, upright ? b : s, l, r * 0.11, r * 0.18, r * 0.052);
+      post(at(foot, l, -0.052 * r), r);
+      shadow(at(c, a, 0.22 * R).addScaledVector(s, -0.26 * R), upright ? n : a, upright ? b : s,
+        r * 0.06, r * 0.48, r * 0.89, 0.32);
+    }
+    var pending = [];
+    parts.forEach(function (p) {
+      if (self.ambiguousScreens.has(p.id)) pending.push(p);
+      else mount(p);
+    });
+
+    // Co-located wavelengths share a physical barrel. A fan of field angles
+    // uses a common rear yoke, so a new wavelength never adds a row of posts.
+    var emitters = [];
+    this.sources.forEach(function (src) {
+      var dir = src.pos.clone().sub(src.center), len = dir.length();
+      var mesh = src.part.meshes.find(function (m) { return m.material === 'source_emitter'; });
+      if (!mesh || !(len > 0)) return;
+      dir.normalize();
+      var points = b64(mesh.positions, Float32Array);
+      if (points.length <= 72) {
+        // The engine also supplies rectangular emitter plates. Retain their
+        // cross-section and put the support under the existing plate.
+        var drop = (Math.abs(l.x) * src.size.x + Math.abs(l.y) * src.size.y + Math.abs(l.z) * src.size.z) / 2;
+        post(at(src.center, l, -drop), R * 0.78);
+        return;
+      }
+      var edge = v3(points).sub(src.center);
+      var r = edge.addScaledVector(dir, -edge.dot(dir)).length();
+      if (!(r > 0) || emitters.some(function (q) { return q.c.distanceTo(src.center) < r * 0.12; })) return;
+      var c = src.center, t = Math.min(r, len);
+      var shell = Math.max(r * 1.045, Math.min(len * 0.66, 0.145 * R));
+      black.shaft(c, dir, -len - t * 0.03, -len + t * 0.39, shell * 1.06, t * 0.046, 28);
+      steel.shaft(c, dir, -len + t * 0.39, -len + t * 0.52, shell, t * 0.018, 28);
+      black.shaft(c, dir, -len + t * 0.52, len - t * 0.30, shell * 0.97, t * 0.04, 28);
+      steel.shaft(c, dir, len - t * 0.30, len - t * 0.12, shell, t * 0.024, 28);
+      emitters.push({ c: c, rear: at(c, dir, -len + t * 0.18), r: shell });
+    });
+    emitters.sort(function (x, y) { return x.c.dot(l) - y.c.dot(l); });
+    emitters.forEach(function (q, i) {
+      var prev = emitters[i - 1], arm = prev && q.rear.clone().sub(prev.rear);
+      if (arm && arm.dot(l) > 0.5 * arm.length() && arm.length() < q.r * 6 && Math.abs(arm.dot(s)) < q.r) {
+        black.shaft(prev.rear, arm.clone().normalize(), 0, arm.length(), q.r * 0.45, 0, 16);
+      } else {
+        post(at(q.rear, l, -q.r * 0.955), clamp(q.r * 3.4, R * 0.79, R));
+      }
+      shadow(q.c, a, s, q.r, q.r * 0.45, 0.75 * R, 0.18);
+    });
+
+    var key = l.clone().multiplyScalar(0.8).addScaledVector(s, 0.45).addScaledVector(a, -0.4).normalize();
+    function finish(batch, tint) {
+      var geo = batch.geometry();
+      if (!geo) return;
+      var mat = shader(merge(U, { uColor: tint, uKey: { value: key } }), WORLD_V, METAL_F);
+      if (placingScreens) {
+        mat.uniforms.uPlacement = self.receiverFade;
+        mat.transparent = true; mat.forceSinglePass = true;
+      } else if (batch === steel && straight) {
+        mat.defines.RAIL_SCALE = 1;
+        mat.uniforms.uRail = { value: new T.Vector3(left, railTop, section * 0.142) };
+      }
+      self.add(new T.Mesh(geo, mat));
+    }
+    finish(steel, TH.metal); finish(black, TH.metalDark); finish(bright, TH.metalAccent);
+    if (pending.length) {
+      placingScreens = true;
+      steel = hardwareBatch(); black = hardwareBatch(); bright = hardwareBatch();
+      pending.forEach(mount);
+      finish(steel, TH.metal); finish(black, TH.metalDark); finish(bright, TH.metalAccent);
+    }
+    if (indices.length) {
+      var patches = new T.BufferGeometry();
+      patches.setAttribute('position', new T.Float32BufferAttribute(shadowPos, 3));
+      patches.setAttribute('patchSize', new T.Float32BufferAttribute(patch, 3));
+      patches.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+      patches.setIndex(indices);
+      var contact = shader(merge(U, { uPlacement: self.receiverFade }), CONTACT_V, CONTACT_F, { transparent: true });
+      contact.polygonOffset = true; contact.polygonOffsetFactor = -1; contact.polygonOffsetUnits = -1;
+      contact.forceSinglePass = true;
+      this.add(new T.Mesh(patches, contact), -40);
     }
   };
 
@@ -1065,28 +1918,81 @@
   Model.prototype.buildParts = function () {
     var self = this, U = this.stage.U, f = this.frame;
     var key = new T.Vector3().addScaledVector(f.lift, 0.8).addScaledVector(f.side, 0.45).addScaledVector(f.axis, -0.4).normalize();
-    var glassU = merge(U, { uKey: { value: key }, uUp: { value: f.lift.clone() }, uBody: { value: 0.07 }, uEdge: { value: 0.0 },
-      uLevel: { value: 1 } });
-    var edgeU = merge(U, { uRim: { value: new T.Vector3(0.45, 0.62, 0.78) }, uKey: { value: key }, uLevel: { value: 1 } });
-    var glassMat = shader(glassU, WORLD_V, GLASS_F, { transparent: true, depthWrite: false });
-    var edgeMat = shader(edgeU, WORLD_V, EDGE_F, { transparent: true, depthWrite: false });
-    this.disposables.push(glassMat, edgeMat);
+    // Measure each closed wall along its own axis, also for tilted plates.
+    // A substrate starts with its back face. A generated edge wall starts
+    // with a pair of vertices on opposite ends of the same radial normal.
+    var rims = {}, screens = [];
+    function ground(m, geo, surface) {
+      var plate = m.material === 'mirror_substrate' || m.material === 'optic_substrate';
+      var rim = m.material === 'optic_rim' || m.material === 'aperture_outline';
+      var backing = m.material === 'mirror_substrate' || !!(rim && surface && surface.role === 'REFLECT');
+      if (rim && rims[backing]) return rims[backing];
+      var pos = geo.attributes.position, norm = geo.attributes.normal, dir = new T.Vector3(), tmp = new T.Vector3();
+      if (plate) dir.fromBufferAttribute(norm, 0).normalize();
+      else if (!rim && !m.surface && pos.count >= 8 &&
+          tmp.fromBufferAttribute(norm, 0).dot(dir.fromBufferAttribute(norm, 1)) > 0.999) {
+        dir.fromBufferAttribute(pos, 1).sub(tmp.fromBufferAttribute(pos, 0)).normalize();
+      } else dir.set(0, 0, 0);
+      var lo = 0, hi = 0;
+      if (dir.lengthSq()) {
+        lo = hi = tmp.fromBufferAttribute(pos, 0).dot(dir);
+        for (var i = 1; i < pos.count; i++) {
+          var x = tmp.fromBufferAttribute(pos, i).dot(dir);
+          lo = Math.min(lo, x); hi = Math.max(hi, x);
+        }
+      }
+      var mat = shader(merge(U, {
+        uKey: { value: key }, uBacking: { value: backing ? 1 : 0 }, uBand: { value: rim ? 0.75 : 1 },
+        uWallN: { value: dir }, uMid: { value: (hi + lo) * 0.5 }, uSpan: { value: hi - lo > 1e-5 ? 2 / (hi - lo) : 0 },
+        uPlate: { value: plate ? 1 : 0 }
+      }), WORLD_V, EDGE_F, { transparent: !backing, depthWrite: backing });
+      mat.forceSinglePass = rim || !dir.lengthSq();
+      if (rim) rims[backing] = mat;
+      self.disposables.push(mat);
+      return mat;
+    }
+    function polished(m, geo, surface, prism) {
+      var finish = m.finish || {}, ior = finish.ior || 1.52, mirror = m.material === 'mirror_face';
+      var coat = surface && surface.coating_kind, ar = coat === 'ANTI_REFLECTION';
+      var tint = clamp((finish.tint || 0) * 3.3, 0, 0.95);
+      if (m.material === 'thin_lens') tint *= 0.33;
+      var rgb = coat === 'NEUTRAL_DENSITY' ? [0.26, 0.35, 0.43] : m.rgb;
+      var base = (ior - 1) / (ior + 1);
+      geo.computeBoundingSphere();
+      var r = Math.max(geo.boundingSphere.radius, 1e-5);
+      var u = merge(U, {
+        uFaceC: { value: geo.boundingSphere.center }, uInvR: { value: 1 / r }, uMirror: { value: mirror ? 1 : 0 },
+        uReflect: { value: clamp(0.7 + 7 * base * base, 0.8, 1.22) * (ar ? 0.88 : 1) },
+        uCoat: { value: color(rgb || [0.58, 0.81, 0.94]) }, uTint: { value: tint },
+        uDepth: { value: prism ? 1 : Math.min((finish.thickness_mm || 0) / r, 1) }, uPrism: { value: prism ? 1 : 0 },
+        uLevel: { value: m.material === 'optic_glass' && m.alpha < 0.2 ? 0.4 : 1 }
+      });
+      var mat = shader(u, WORLD_V, GLASS_F, { transparent: !mirror, depthWrite: mirror });
+      // At grazing incidence the back of a curved interface can overlap its
+      // front. Draw back first to avoid alternating triangle bands in profile.
+      if (!surface || surface.radius_mm || surface.aspheric_coefficients) mat.forceSinglePass = false;
+      self.disposables.push(mat);
+      return mat;
+    }
     // face rims (where a face meets its edge) glint, quieter than the glass between them; the barrel's own outline
     // (no surface) bounds the edge band
     var TH = this.stage.TH;
-    this.lineU = merge(U, { uColor: TH.line, uAlpha: TH.lineA, uGlint: { value: 1 } });
+    this.lineU = merge(U, { uColor: TH.line, uAlpha: TH.lineA });
     var lineMat = shader(this.lineU, LINE_V, LINE_F, { light: true });
-    this.faintLineU = merge(U, { uColor: TH.lineFaint, uAlpha: { value: 0.16 }, uGlint: { value: 1 } });
+    this.faintLineU = merge(U, { uColor: TH.lineFaint, uAlpha: { value: 0.10 } });
     var faintMat = shader(this.faintLineU, LINE_V, LINE_F, { light: true });
-    this.barrelLineU = merge(U, { uColor: TH.lineBarrel, uAlpha: TH.barrelA, uGlint: { value: 1 } });
+    this.barrelLineU = merge(U, { uColor: TH.lineBarrel, uAlpha: TH.barrelA });
     var barrelMat = shader(this.barrelLineU, LINE_V, LINE_F, { light: true });
-    this.disposables.push(lineMat, faintMat, barrelMat);
+    var facetMat = shader(merge(U, { uColor: TH.line, uAlpha: { value: 0.52 } }), LINE_V, LINE_F, { light: true });
+    this.disposables.push(lineMat, faintMat, barrelMat, facetMat);
     this.srcU = merge(U, { uColor: { value: new T.Vector3(1.0, 0.75, 0.4) }, uLevel: { value: 0.5 } });
-    var emitMat = shader(this.srcU, WORLD_V, EMIT_F);
-    this.disposables.push(emitMat);
 
     this.doc.parts.forEach(function (p) {
+      if (!showPart(self, p)) return;
+      var surfaces = {}, prism = p.class === 'PRISM' || (p.facts && p.facts.optical_role === 'prism');
+      (p.surfaces || []).forEach(function (s) { surfaces[s.surface_id] = s; });
       p.meshes.forEach(function (m) {
+        var surface = surfaces[m.surface];
         var geo = new T.BufferGeometry();
         var pos = b64(m.positions, Float32Array);
         geo.setAttribute('position', new T.BufferAttribute(pos, 3));
@@ -1095,16 +2001,32 @@
         else geo.computeVertexNormals();
         var mat = null, order = 0;
         if (m.material === 'optic_glass') {
-          mat = glassMat; order = 10;
+          mat = polished(m, geo, surface, prism); order = 10;
           geo.computeBoundingBox();
           var bb = geo.boundingBox, c = bb.getCenter(new T.Vector3()), sz = bb.getSize(new T.Vector3());
           var rad = Math.max(Math.abs(sz.dot(f.side)), Math.abs(sz.dot(f.lift))) / 2;
           if (m.surface) self.surfaces[p.id + '/' + m.surface] = { id: m.surface, part: p.id, center: c, axial: c.dot(f.axis), radius: rad };
-        } else if (m.material === 'optic_edge') { mat = edgeMat; order = 9; }
-        else if (m.material === 'optic_rim' || m.material === 'aperture_outline') { geo.dispose(); return; }
-        else if (m.material === 'source_emitter') { mat = emitMat; order = 1; }
-        else if (/^plane_/.test(m.material)) {
-          mat = self.sensorMaterial(p);
+        } else if (m.material === 'optic_substrate' || m.material === 'optic_edge' || m.material === 'mirror_substrate' ||
+          m.material === 'optic_rim' || m.material === 'aperture_outline') {
+          mat = ground(m, geo, surface); order = 10;
+        } else if (m.material === 'stop_plate') {
+          geo.computeBoundingSphere();
+          var r = Math.max(geo.boundingSphere.radius, 1e-5);
+          var hole = surface && surface.clear_radius_mm && !surface.aperture_center_mm ? surface.clear_radius_mm / r : -1;
+          mat = shader(merge(U, { uFaceC: { value: geo.boundingSphere.center }, uInvR: { value: 1 / r },
+            uHole: { value: hole } }), WORLD_V, STOP_F);
+          self.disposables.push(mat);
+        } else if (m.material === 'mirror_face' || /^(thin_lens|filter_face|splitter_face)$/.test(m.material) ||
+          (m.finish && m.finish.transmission > 0)) {
+          mat = polished(m, geo, surface, prism); order = 10;
+        } else if (m.material === 'source_emitter') {
+          var origin = v3(p.bounds.min_mm).add(v3(p.bounds.max_mm)).multiplyScalar(0.5);
+          var aim = p.facts && p.facts.position_mm ? v3(p.facts.position_mm).sub(origin) : f.axis;
+          mat = shader(merge(self.srcU, { uEmitDir: { value: aim.lengthSq() ? aim.normalize() : f.axis } }), WORLD_V, EMIT_F);
+          self.disposables.push(mat); order = 1;
+        } else if (/^plane_/.test(m.material)) {
+          mat = self.sensorMaterial(p, geo);
+          screens.push({ facts: p.facts || {}, mat: mat });
           order = 1;
         } else if (/^footprint_/.test(m.material)) { geo.dispose(); return; }
         else {
@@ -1124,7 +2046,7 @@
         var pts = b64(o.points, Float32Array), sides = b64(o.sides, Float32Array), feat = b64(o.feature, Uint8Array);
         var geo = new T.BufferGeometry();
         geo.setAttribute('position', new T.BufferAttribute(new Float32Array(pts.length), 3).setUsage(DYNAMIC_DRAW));
-        var line = new T.LineSegments(geo, o.faint ? faintMat : o.surface ? lineMat : barrelMat);
+        var line = new T.LineSegments(geo, o.faint ? faintMat : prism ? facetMat : o.surface ? lineMat : barrelMat);
         line.frustumCulled = false;
         line.renderOrder = 11;
         self.disposables.push(geo);
@@ -1132,6 +2054,7 @@
         self.outlines.push({ line: line, points: pts, normals: sides, feature: feat });
       });
     });
+    markThroughPlanes(this.doc, screens);
     // members per optic for the director and the change locator
     this.optics.forEach(function (o) { self.members = self.members.concat(self.membersOf(o)); });
     this.members.sort(function (x, y) { return x.axial - y.axial; });
@@ -1140,18 +2063,78 @@
     this.surfaceList = surfList;
   };
 
-  Model.prototype.sensorMaterial = function (p) {
-    var f = this.frame, U = this.stage.U;
-    var bmin = v3(p.bounds.min_mm), bmax = v3(p.bounds.max_mm), size = bmax.clone().sub(bmin);
+  // Only a measured pass-through is transparent. A non-absorbing target can
+  // also be the final screen of a folded path, or one of several outputs.
+  function markThroughPlanes(doc, screens) {
+    if (screens.length < 2 || !screens.some(function (face) { return face.facts.absorbing_extent === 'NONE'; })) return;
+    var d = new T.Vector3(), tol = 0.001; // mm, accommodates rounded trace vertices
+    function contains(u, point) {
+      d.fromArray(point).sub(u.uC.value);
+      if (Math.abs(d.dot(u.uPlaneN.value)) > tol) return false;
+      var x = d.dot(u.uU.value), y = d.dot(u.uV.value);
+      return u.uDisc.value ? Math.hypot(x, y) <= u.uHalfU.value + tol :
+        Math.abs(x) <= u.uHalfU.value + tol && Math.abs(y) <= u.uHalfV.value + tol;
+    }
+    (doc.beams || []).forEach(function (beam) {
+      if (!beam.id) return;
+      var faces = screens.filter(function (face) {
+        return (face.facts.footprints || []).some(function (fp) { return fp.path_id === beam.id; });
+      });
+      if (!faces.length) return;
+      (beam.runs || []).forEach(function (run) {
+        if (run.role !== 'PRIMARY' || !run.points) return;
+        var hits = new Map(), last = -1;
+        run.points.forEach(function (p, i) {
+          if (!i) return;
+          faces.forEach(function (face) {
+            if (contains(face.mat.uniforms, p)) { hits.set(face, i); last = i; }
+          });
+        });
+        hits.forEach(function (i, face) {
+          if (i === last) face.terminal = true;
+          else face.through = true;
+        });
+      });
+    });
+    screens.forEach(function (face) {
+      if (!face.through || face.terminal || face.facts.absorbing_extent !== 'NONE') return;
+      face.mat.uniforms.uProbe.value = 1;
+      face.mat.transparent = true;
+      face.mat.depthWrite = false;
+    });
+  }
+
+  Model.prototype.sensorMaterial = function (p, geo) {
+    var U = this.stage.U;
+    // The engine emits either a disc fan (centre and perimeter) or the four
+    // corners of a rectangle. Its footprints sit above the plane, outside it.
+    var a = geo.attributes.position, disc = a.count > 4;
+    var c = new T.Vector3().fromBufferAttribute(a, 0);
+    var n = new T.Vector3().fromBufferAttribute(geo.attributes.normal, 0).normalize();
+    var u = new T.Vector3().fromBufferAttribute(a, 1).sub(c);
+    var v = new T.Vector3().crossVectors(n, u);
+    if (!disc) {
+      v.fromBufferAttribute(a, 3).sub(c).multiplyScalar(0.5);
+      c.add(u.multiplyScalar(0.5)).add(v);
+    }
+    var hu = Math.max(u.length(), 1e-5), hv = Math.max(v.length(), 1e-5);
     var spots = [], cols = [];
     for (var i = 0; i < MAX_SPOTS; i++) { spots.push(new T.Vector3()); cols.push(new T.Vector3()); }
     this.sensorU = merge(U, {
-      uU: { value: f.side.clone() }, uV: { value: f.lift.clone() }, uC: { value: bmin.clone().add(bmax).multiplyScalar(0.5) },
-      uHalfU: { value: Math.max(Math.abs(size.dot(f.side)) / 2, 1) }, uHalfV: { value: Math.max(Math.abs(size.dot(f.lift)) / 2, 1) },
-      uSpot: { value: spots }, uSpotCol: { value: cols }, uSpotN: { value: 0 }, uSpotLevel: { value: 0 },
-      uHint: { value: 0 }, uHintP: { value: bmin.clone().add(bmax).multiplyScalar(0.5) }, uHintCol: { value: new T.Vector3(1.0, 0.8, 0.55) }
+      uU: { value: u.normalize() }, uV: { value: v.normalize() }, uC: { value: c }, uProbe: { value: 0 },
+      uHalfU: { value: hu }, uHalfV: { value: hv }, uPlaneN: { value: n }, uDisc: { value: disc ? 1 : 0 },
+      uSpot: { value: spots }, uSpotCol: { value: cols }, uSpotN: { value: 0 },
+      uSpotRadius: { value: new Float32Array(MAX_SPOTS) }, uSpotLevel: { value: new Float32Array(MAX_SPOTS) },
+      uHint: { value: 0 }, uHintP: { value: c.clone() }, uHintCol: { value: new T.Vector3(1.0, 0.8, 0.55) }
     });
+    if (this.activePlanes.has(p.id)) {
+      this.sensors.push(Object.assign({}, this.planeData.get(p.id), { uniforms: this.sensorU, spots: [] }));
+    }
     var m = shader(this.sensorU, WORLD_V, SENSOR_F);
+    if (this.ambiguousScreens.has(p.id)) {
+      this.sensorU.uPlacement = this.receiverFade;
+      m.transparent = true; m.forceSinglePass = true;
+    }
     this.disposables.push(m);
     return m;
   };
@@ -1160,7 +2143,9 @@
   Model.prototype.buildSchematic = function () {
     var f = this.frame, self = this, U = this.stage.U;
     this.schematicLines = [];
-    if (!this.sources.length || !this.surfaceList.length) { this.envelopes = null; return; }
+    // There is no straight, rotationally symmetric envelope on a folded bench. Keep the source glow there
+    // until a trace is available, without implying a shortcut from the source through unrelated surfaces.
+    if (f.folded || !this.sources.length || !this.surfaceList.length) { this.envelopes = null; return; }
     var a = f.axis, s = f.side, l = f.lift;
     var first = this.surfaceList[0], last = this.surfaceList[this.surfaceList.length - 1];
     var xF = first.axial, xB = last.axial;
@@ -1225,10 +2210,14 @@
           var q = at(x);
           return q.c.clone().addScaledVector(s, fp[0] * q.r * 0.66).addScaledVector(l, fp[1] * q.r * 0.66);
         });
-        self.schematicLines.push({ points: pts, width: fi === 0 ? f.radius * 0.05 : f.radius * 0.07, seed: Math.random(), src: si });
+        self.schematicLines.push({ points: pts, s: pts.map(function (p) { return self.sOf(p); }),
+          // A signed phase distinguishes the axis from the four soft guides without another attribute.
+          width: fi === 0 ? f.radius * 0.05 : f.radius * 0.07, seed: fi ? Math.random() : -Math.random(), src: si });
       });
       self.envMarks.push(latI.clone().add(self.onAxis(xI)));
     });
+    // Independent shafts need less compensation than their common entrance.
+    // The preview shaders apply this factor a second time at the aperture.
     this.schemNorm = 1 / Math.sqrt(Math.max(this.sources.length, 1));
     var g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(geoPos, 3));
@@ -1240,16 +2229,18 @@
     // traced light's full ink)
     this.envU = merge(U, { uColor: { value: new T.Vector3(1.0, 1.0, 1.0) }, uLevel: { value: 0 }, uPulse: this.stage.pulseU,
       uGlassA: { value: this.glassS[0] }, uGlassB: { value: this.glassS[1] }, uCols: this.lightCols, uNCol: this.lightN,
-      uInkK: { value: 1.5 }, uInkMax: { value: 0.2 } });
+      uPreviewFill: { value: this.schemNorm }, uInkK: { value: 1.5 }, uInkMax: { value: 0.2 } });
     var env = new T.Mesh(g, shader(this.envU, ENV_V, ENV_F, { light: true }));
     this.add(env, 20);
-    this.schemU = merge(U, { uColor: { value: new T.Vector3(1.0, 1.0, 1.0) }, uLevel: { value: 0 }, uHead: { value: 2 },
-      uCore: { value: 0.22 }, uHalo: { value: 0.16 }, uPulse: this.stage.pulseU, uFlow: { value: 1 }, uWidth: { value: 1 }, uSoft: { value: 0.45 },
-      uCols: this.lightCols, uNCol: this.lightN, uNest: { value: 0 }, uWhite: { value: 1 }, uInkK: { value: 1.8 }, uInkMax: { value: 0.35 }, uOcc: { value: 0 } });
-    var rays = new T.Mesh(ribbonGeometry(this.schematicLines, function (p) { return self.sOf(p); }),
+    this.schemU = merge(U, { uLevel: { value: 0 }, uHead: { value: 2 }, uKind: { value: 0 },
+      uPreviewFront: this.envU.uGlassA, uPreviewFill: this.envU.uPreviewFill,
+      uColor: { value: new T.Vector3(1, 1, 1) }, uNest: { value: 0 }, uGain: { value: 1 }, uExposure: { value: 1 },
+      uPulse: this.stage.pulseU, uCols: this.lightCols, uNCol: this.lightN });
+    var rays = new T.Mesh(ribbonGeometry(this.schematicLines),
       shader(this.schemU, RIBBON_V, RIBBON_F, { light: true }));
     rays.frustumCulled = false;
     this.add(rays, 21);
+    this.envelopeMesh = env; this.sketchMesh = rays;
     if (this.sensorU && this.envMarks.length) {
       var hint = new T.Vector3();
       this.envMarks.forEach(function (m) { hint.add(m); });
@@ -1258,102 +2249,414 @@
   };
 
   // ---------------------------------------------------------------- traced light (a current result only)
+  // A splitter's incident beam may continue past the split. Join the child to the matching *vertex* on the
+  // declared parent path, never to an unrelated ray crossing it. Pupil rays can arrive in a different order.
+  function branchPoint(paths, start, pupil) {
+    var best = null, error = Infinity;
+    paths.forEach(function (path) {
+      if (path.pupil !== pupil) return;
+      path.points.forEach(function (p, i) {
+        var d = p.distanceToSquared(start);
+        if (d < error) { error = d; best = { parent: path, offset: path.s[i] }; }
+      });
+    });
+    if (!best && pupil) return branchPoint(paths, start, false);
+    // A simplified polyline can omit a collinear split vertex. Project only onto the declared parent's
+    // segments, and only if no vertex agrees to scene precision (positions in the document are rounded).
+    if (best && error > 1e-8) {
+      var v = new T.Vector3(), q = new T.Vector3();
+      paths.forEach(function (path) {
+        if (path.pupil !== pupil) return;
+        for (var i = 1; i < path.points.length; i++) {
+          var a = path.points[i - 1];
+          v.copy(path.points[i]).sub(a);
+          var t = clamp(q.copy(start).sub(a).dot(v) / Math.max(v.lengthSq(), 1e-12), 0, 1);
+          var d = q.copy(a).addScaledVector(v, t).distanceToSquared(start);
+          if (d < error) { error = d; best = { parent: path, offset: path.s[i - 1] + v.length() * t }; }
+        }
+      });
+    }
+    return best;
+  }
+
+  // Geometric travel in mm, built once per result. All sources start at zero. A single scale keeps a
+  // common prefix in sync even when its branches, wavelengths or individual pupil rays have different lengths.
+  function tracePaths(beams) {
+    var byId = new Map(), built = new Map(), paths = new Map(), longest = 0;
+    beams.forEach(function (b) { byId.set(b.id, b); });
+    function visit(b) {
+      if (built.has(b)) return built.get(b);
+      var lines = [];
+      built.set(b, lines);
+      var parent = b.facts && b.facts.parent_path_id != null && byId.get(b.facts.parent_path_id);
+      var incident = parent && visit(parent);
+      (b.runs || []).forEach(function (r) {
+        if (!visibleRun(r)) return;
+        var pts = r.points.map(v3), pupil = r.role === 'PUPIL';
+        var split = incident && branchPoint(incident, pts[0], pupil);
+        var s = [split ? split.offset : 0];
+        for (var i = 1; i < pts.length; i++) s.push(s[i - 1] + pts[i].distanceTo(pts[i - 1]));
+        longest = Math.max(longest, s[s.length - 1]);
+        var line = { points: pts, s: s, pupil: pupil, parent: split && split.parent };
+        // One visible continuation at a declared terminal split is a single stroke.
+        // A through ray, unrelated crossing or multiple outputs retain separate joins.
+        var par = line.parent;
+        if (par && par.pupil === pupil && par.points[par.points.length - 1].equals(pts[0]) &&
+            split.offset === par.s[par.s.length - 1]) {
+          var before = par.points.length - 2, after = 1;
+          while (before >= 0 && par.points[before].distanceToSquared(pts[0]) < 1e-10) before--;
+          while (after < pts.length && pts[after].distanceToSquared(pts[0]) < 1e-10) after++;
+          if (before >= 0 && after < pts.length) {
+            par.terminalJoin = par.terminalJoin === undefined ?
+              { start: pts[0], incoming: pts[0].clone().sub(par.points[before]), next: pts[after] } : null;
+          }
+        }
+        lines.push(line);
+        paths.set(r, line);
+      });
+      return lines;
+    }
+    beams.forEach(visit);
+    paths.forEach(function (p) {
+      for (var i = 0; i < p.s.length; i++) p.s[i] /= longest || 1;
+    });
+    return paths;
+  }
+
+  // A non-absorbing target can be an intermediate vertex. Match the actual plane, footprint and finite
+  // bounds instead of comparing the last point with the axial coordinate of the most distant sensor.
+  function sensorHits(sensor, beam, lines, color, spots) {
+    if (sensor.footprints.size && !sensor.footprints.has(beam.id)) return;
+    var crossings = [];
+    lines.forEach(function (line) {
+      var crossing = 0;
+      for (var i = 1; i < line.points.length; i++) {
+        var p = line.points[i];
+        if (!onPlane(sensor, p)) continue;
+        if (!crossings[crossing]) crossings[crossing] = [];
+        crossings[crossing++].push({ point: p, s: line.s[i], chief: !line.pupil });
+        line.lastHit = Math.max(line.lastHit || 0, line.s[i]);
+        if (beam.facts && beam.facts.termination === 'ESCAPED' && sensor.part.facts &&
+            sensor.part.facts.absorbing_extent === 'NONE' && i === line.points.length - 2) line.freeEnd = true;
+      }
+    });
+    crossings.forEach(function (hits, index) {
+      var chief = hits.filter(function (h) { return h.chief; });
+      var focus = chief.length ? chief : hits;
+      var center = new T.Vector3(), arrival = Infinity;
+      focus.forEach(function (h) { center.add(h.point); arrival = Math.min(arrival, h.s); });
+      var spot = { beam: beam.id, source: beam.facts && beam.facts.source_element_id, sensor: sensor.part.id,
+        center: center.multiplyScalar(1 / focus.length), arrival: arrival, level: 0, color: color, rgb: beam.rgb,
+        points: hits.map(function (h) { return h.point; }), wavelength: beam.wavelength_nm };
+      spot.slot = spots.length;
+      spot.crossing = index;
+      spots.push(spot);
+      sensor.spots.push(spot);
+    });
+  }
+
+
+  // Retain every reported spot, including repeated source paths. Only the small
+  // display halo is shared between samples at the same detector resolution.
+  // Per-spot positions and arrivals, and the analysis in the results panel, stay exact.
+  function prepareMarks(sensor) {
+    var u = sensor.uniforms, marks = sensor.marks = [];
+    var pitch = Math.min(u.uHalfU.value, u.uHalfV.value) * 0.003;
+    var cells = new Map(), v = new T.Vector3();
+    var fp = new Map();
+    ((sensor.part.facts || {}).footprints || []).forEach(function (f) {
+      if (f.beam_radius_u_mm > 0 && f.beam_radius_v_mm > 0) {
+        fp.set(f.path_id + '/' + (f.crossing_index || 0), Math.sqrt(f.beam_radius_u_mm * f.beam_radius_v_mm));
+      }
+    });
+    sensor.spots.forEach(function (sp) {
+      v.copy(sp.center).sub(u.uC.value);
+      var x = Math.round(v.dot(u.uU.value) / pitch), y = Math.round(v.dot(u.uV.value) / pitch);
+      var key = x + '/' + y, mark = cells.get(key);
+      if (!mark) {
+        mark = { samples: [], color: new T.Vector3(), index: marks.length };
+        cells.set(key, mark);
+        marks.push(mark);
+      }
+      sp.radius = fp.get(sp.beam + '/' + sp.crossing) || 0;
+      mark.samples.push(sp);
+    });
+    marks.forEach(function (mark) {
+      var counts = new Map();
+      mark.samples.forEach(function (sp) {
+        counts.set(sp.displayPath, (counts.get(sp.displayPath) || 0) + 1);
+      });
+      mark.samples.forEach(function (sp) { sp.share = 1 / counts.get(sp.displayPath); });
+    });
+    // For a dense grid the per-spot sprites cover every hit. Never give an
+    // arbitrary prefix of the sensor's records an additional layer of light.
+    u.uSpotN.value = marks.length <= MAX_SPOTS ? marks.length : 0;
+  }
+
+  function syncMarks(sensor, signal) {
+    var u = sensor.uniforms;
+    sensor.marks.forEach(function (m) {
+      var total = 0, peak = 0, r2 = 0, rgb = m.color.set(0, 0, 0);
+      m.samples.forEach(function (sp) {
+        if (!sp.level) return;
+        var c = sp.rgb || [1, 1, 1], w = sp.share * sp.level;
+        rgb.x += w * c[0] * c[0];
+        rgb.y += w * c[1] * c[1];
+        rgb.z += w * c[2] * c[2];
+        total += w;
+        r2 += w * sp.radius * sp.radius;
+        peak = Math.max(peak, sp.level);
+      });
+      var k = 1 / Math.max(total, 1e-8);
+      if (total && m.samples.length === 1) rgb.copy(m.samples[0].color);
+      else if (total) {
+        var scale = 1 / Math.max(rgb.x, rgb.y, rgb.z, 1e-7);
+        var spectral = [Math.sqrt(rgb.x * scale), Math.sqrt(rgb.y * scale), Math.sqrt(rgb.z * scale)];
+        rgb.fromArray(tracedColor(spectral, u.uPaper.value > 0.5));
+      }
+      if (m.index < u.uSpotN.value) {
+        var center = m.samples.find(function (sp) { return sp.level; }) || m.samples[0];
+        u.uSpot.value[m.index].copy(center.center);
+        u.uSpotCol.value[m.index].copy(rgb);
+        u.uSpotRadius.value[m.index] = Math.sqrt(r2 * k);
+        u.uSpotLevel.value[m.index] = peak;
+      }
+      var norm = Math.min(1, peak * k);
+      m.samples.forEach(function (sp) {
+        var alpha = sp.level ? sp.glow * norm * sp.share : 0;
+        for (var j = 0; j < 4; j++) signal.setXYZW(sp.slot * 4 + j, rgb.x, rgb.y, rgb.z, alpha);
+      });
+    });
+  }
+
+  // The same pupil samples must be present at both ends. Interpolating two
+  // positive radii erases any focus BETWEEN interfaces. For a pupil offset
+  // u(t) = (1-t) u0 + t u1 its second moment is exactly
+  // (1-t) M0 + t M1 - t (1-t) M(u1-u0). Project it in the current view on the GPU.
+  function pupilMoments(line, pupils) {
+    function accumulate(m, x, y, z) {
+      m[0] += x*x; m[1] += y*y; m[2] += z*z;
+      m[3] += x*y; m[4] += y*z; m[5] += z*x;
+    }
+    var sections = [];
+    for (var i = 0; i + 1 < line.points.length; i++) {
+      var a = line.points[i], b = line.points[i + 1];
+      var start = [0,0,0,0,0,0], end = [0,0,0,0,0,0], delta = [0,0,0,0,0,0], n = 0;
+      for (var j = 0; j < pupils.length; j++) {
+        var p = pupils[j].points[i], q = pupils[j].points[i + 1];
+        if (!p || !q) continue;
+        var x = p.x - a.x, y = p.y - a.y, z = p.z - a.z;
+        var u = q.x - b.x, v = q.y - b.y, w = q.z - b.z;
+        accumulate(start, x, y, z); accumulate(end, u, v, w); accumulate(delta, u-x, v-y, w-z);
+        n++;
+      }
+      if (n < 3) { sections.push(null); continue; }
+      for (var k = 0; k < 6; k++) { start[k] /= n; end[k] /= n; delta[k] /= n; }
+      sections.push({ start: start, end: end, delta: delta });
+    }
+    return sections;
+  }
+
+  // Some display paths repeat for different reports of the same trace. Share the
+  // GPU ribbons only on an exact match. Keep the document, arrivals and detector
+  // hits separate: two paths from one source need not share a footprint record.
+  function sameRuns(left, right, paths) {
+    if (left.length !== right.length) return false;
+    return left.every(function (r, i) {
+      var other = right[i], a = paths.get(r), b = paths.get(other);
+      return r.role === other.role && a.s[0] === b.s[0] && a.points.length === b.points.length &&
+        a.points.every(function (v, j) { return v.equals(b.points[j]); });
+    });
+  }
+
+  // Keep a compact spectral edge for wavelengths emitted along the same chief
+  // ray. Independent inputs that physically merge share a display colour instead.
+  // Only exactly matching directed segments participate; no tolerance can
+  // collapse nearby paths, displace a vertex or move a measured spot.
+  function traceStyles(beams, paths) {
+    var styles = new Map(), origins = new Map(), spans = new Map(), bundles = new Map(), copies = new Map();
+    beams.forEach(function (b) {
+      var runs = (b.runs || []).filter(function (r) { return paths.has(r); });
+      var first = runs.find(function (r) { return !paths.get(r).pupil; });
+      var source = b.facts && b.facts.source_element_id;
+      var nm = b.wavelength_nm || 0;
+      var key = first ? first.points[0].join(',') + '/' + first.points[1].join(',') : b.id;
+      if (first && source) {
+        var fingerprint = JSON.stringify([source, nm, b.rgb, b.facts.termination, key, runs.length]);
+        var other = copies.get(fingerprint);
+        if (other && sameRuns(other.runs, runs, paths)) {
+          var original = styles.get(other.beam);
+          styles.set(b, { colors: original.colors, family: original.family, copy: other.beam });
+          return;
+        }
+        if (!other) copies.set(fingerprint, { runs: runs, beam: b });
+      }
+      if (!origins.has(key)) origins.set(key, new Set());
+      var colors = origins.get(key);
+      if (first) colors.add(nm);
+      // Nearby parallel launches may share a pupil but differ by a small lateral
+      // colour shift. Limit their combined exposure, without snapping their paths.
+      var family = null;
+      if (first) {
+        var p = paths.get(first).points;
+        var direction = p[1].clone().sub(p[0]).normalize();
+        var bucket = direction.toArray().map(function (x) { return Math.round(x * 1000); }).join(',');
+        if (!bundles.has(bucket)) bundles.set(bucket, []);
+        var list = bundles.get(bucket);
+        family = list.find(function (f) { return f.start.distanceToSquared(p[0]) <= f.limit; });
+        if (!family) {
+          var radius2 = 0;
+          runs.forEach(function (r) {
+            if (paths.get(r).pupil) radius2 = Math.max(radius2, paths.get(r).points[0].distanceToSquared(p[0]));
+          });
+          family = { start: p[0], limit: radius2 * 0.01, colors: new Set(), sources: new Set() };
+          list.push(family);
+        }
+        family.colors.add(nm); family.sources.add(source);
+      }
+      styles.set(b, { colors: colors, family: family });
+      runs.forEach(function (r) {
+        var line = paths.get(r), prev = '';
+        line.stack = [];
+        r.points.forEach(function (p, i) {
+          var next = p.join(',');
+          if (i) {
+            var edge = (r.role || 'PRIMARY') + '/' + prev + '/' + next;
+            var span = spans.get(edge);
+            if (!span) {
+              span = { source: source, colors: new Map(), count: 0, start: 0, end: 0 };
+              spans.set(edge, span);
+            }
+            span.combined = span.combined || span.source !== source;
+            span.infrared = span.infrared || (nm > 780 || nm < 380);
+            span.colors.set(nm, b.rgb || [1, 1, 1]);
+            span.start = Math.max(span.start, line.s[i - 1]);
+            span.end = Math.max(span.end, line.s[i]);
+            span.count++;
+            line.stack.push(span);
+          }
+          prev = next;
+        });
+      });
+    });
+    spans.forEach(function (s) {
+      if (s.combined && !s.infrared && s.colors.size > 1) {
+        // An approximation for display in RGB, not a power measurement. Keep UV
+        // and infrared false colours separate from visible-light mixtures.
+        var rgb = [0, 0, 0];
+        s.colors.forEach(function (c) { for (var i = 0; i < 3; i++) rgb[i] += c[i] * c[i]; });
+        var peak = Math.max(rgb[0], rgb[1], rgb[2], 1e-6);
+        s.mix = rgb.map(function (x) { return Math.sqrt(x / peak); });
+      } else s.count /= s.colors.size;
+      delete s.colors;
+    });
+    styles.forEach(function (s, b) {
+      var colors = Array.from(s.colors).sort(function (a, b) { return b - a; });
+      var rank = Math.max(0, colors.indexOf(b.wavelength_nm || 0));
+      var family = s.family, visible = family && Array.from(family.colors).every(function (nm) { return nm >= 380 && nm <= 780; });
+      var overlap = visible && family.sources.size > 1 ? family.colors.size : 1;
+      s.gain = 1 / Math.sqrt(Math.max(1, colors.length, overlap));
+      s.exposure = 1 / overlap;
+      s.nest = Math.max(0, colors.length - rank - 1) * Math.min(1.07, 2.14 / Math.max(1, colors.length - 1));
+      if (overlap > 1) s.nest = 0;
+      s.layer = overlap > 1 ? 0.5 - Math.min(1, b.wavelength_nm / 1000) * 0.5 : 0.5 * rank / Math.max(1, colors.length);
+    });
+    return styles;
+  }
+
+
   Model.prototype.buildTraced = function () {
     var self = this, U = this.stage.U, f = this.frame;
     this.tracedGroups = [];
+    this.tracedPaths = [];
     this.spots = [];
     var beams = this.doc.beams || [];
     if (!beams.length) return;
-    var imgX = this.image ? this.image.center.dot(f.axis) : null;
-    var tol = f.radius * 0.02;
     var paper = this.stage.paper();
-    // beams that travel together (an achromat's F, d and C) are drawn on their own paths, one over another: each one's
-    // stroke is nested in the one below it, longest wavelength widest and lowest, so every wavelength shows as a rim
-    // around the next and all of them meet at their spots. Only the stroke's width differs, never a ray's position; a
-    // beam alone keeps the plain stroke.
-    var drawn = beams.filter(function (b) {
-      return (b.runs || []).some(function (r) {
-        var role = r.role || 'PRIMARY';
-        return r.points && r.points.length >= 2 && (role === 'PRIMARY' || role === 'PUPIL' || role === 'DESIGN_AXIS');
-      });
-    });
-    var nm = function (b) { return typeof b.wavelength_nm === 'number' ? b.wavelength_nm : -Infinity; };
-    var order = drawn.map(function (b, i) { return { b: b, i: i }; }).sort(function (a, c) {
-      return nm(c.b) - nm(a.b) || a.i - c.i;
-    }).map(function (e) { return e.b; });
-    var step = order.length > 1 ? Math.min(RIM, RIM_ALL / (order.length - 1)) : 0;
+    var paths = tracePaths(beams);
+    var styles = traceStyles(beams, paths);
     beams.forEach(function (b) {
-      var rank = Math.max(0, order.indexOf(b)), nest = order.length > 1 ? RIM_TOP + step * (order.length - 1 - rank) : 0;
-      var layer = rank * 0.01;   // draw order among the traced beams: the widest first
-      var over = rank > 0 ? 0.35 : 1;   // a beam over another keeps a faint halo, so the rims below keep their hue
-      var white = order.length > 1 ? 0 : 1;
+      var style = styles.get(b);
+      var nest = style.nest, layer = style.layer;
       var primary = [], pupil = [];
-      var ends = [];
       (b.runs || []).forEach(function (r) {
-        if (!r.points || r.points.length < 2) return;
-        var role = r.role || 'PRIMARY';
-        if (role !== 'PRIMARY' && role !== 'PUPIL' && role !== 'DESIGN_AXIS') return;
-        var pts = r.points.map(v3);
-        var line = { points: pts, width: role === 'PUPIL' ? f.radius * 0.012 : f.radius * 0.026, seed: Math.random() };
-        (role === 'PUPIL' ? pupil : primary).push(line);
-        var end = pts[pts.length - 1];
-        if (imgX !== null && Math.abs(end.dot(f.axis) - imgX) < tol) ends.push({ p: end, primary: role !== 'PUPIL' });
+        var line = paths.get(r);
+        if (!line) return;
+        line.width = line.pupil ? f.radius * 0.012 : f.radius * 0.026;
+        line.seed = Math.random();
+        if (!line.pupil) {
+          line.contacts = line.points.map(function (p, i, pts) {
+            if (!i) return true;
+            if (i === pts.length - 1) return false;
+            var a = p.clone().sub(pts[i - 1]), b = pts[i + 1].clone().sub(p);
+            return a.dot(b) < 0.79 * Math.sqrt(a.lengthSq() * b.lengthSq());
+          });
+        }
+        (line.pupil ? pupil : primary).push(line);
+        if (!line.pupil) self.tracedPaths.push(line);
       });
+      if (primary.length === 1 && pupil.length >= 3) primary[0].moments = pupilMoments(primary[0], pupil);
       var rgb = b.rgb || [1, 1, 1];
       var col = color(tracedColor(rgb, paper));
-      var uP = merge(U, { uColor: { value: col }, uLevel: { value: 0 }, uHead: { value: 0 }, uCore: { value: 1.1 }, uHalo: { value: 0.32 * over },
-        uPulse: self.stage.pulseU, uFlow: { value: 0.5 }, uWidth: { value: 1 }, uSoft: { value: 0.35 }, uCols: self.lightCols, uNCol: { value: 0 },
-        uNest: { value: nest }, uWhite: { value: white }, uInkK: { value: 1 }, uInkMax: { value: 1 }, uOcc: { value: 0.9 } });
-      var uQ = merge(U, { uColor: { value: col }, uLevel: { value: 0 }, uHead: { value: 0 }, uCore: { value: 0.7 }, uHalo: { value: 0.12 * over },
-        uPulse: self.stage.pulseU, uFlow: { value: 0.5 }, uWidth: { value: 1 }, uSoft: { value: 0.5 }, uCols: self.lightCols, uNCol: { value: 0 },
-        uNest: { value: nest }, uWhite: { value: white }, uInkK: { value: 1 }, uInkMax: { value: 0.9 }, uOcc: { value: 0.6 } });
-      var sOf = function (p) { return self.sOf(p); };
+      var shared = merge(U, { uColor: { value: col }, uGain: { value: style.gain }, uExposure: { value: style.exposure },
+        uPreviewFront: { value: 0 }, uPreviewFill: { value: 1 },
+        uPulse: self.stage.pulseU, uCols: self.lightCols, uNCol: { value: 0 } });
+      var uP = merge(shared, { uKind: { value: 2 }, uLevel: { value: 0 }, uHead: { value: 0 }, uNest: { value: nest } });
+      var uQ = merge(shared, { uKind: { value: 1 }, uLevel: { value: 0 }, uHead: { value: 0 }, uNest: { value: 0 } });
+      var lines = primary.concat(pupil);
+      var before = self.spots.length;
+      self.sensors.forEach(function (sensor) { sensorHits(sensor, b, lines, col, self.spots); });
+      for (var i = before; i < self.spots.length; i++) self.spots[i].displayPath = (style.copy || b).id;
       var meshes = [];
-      if (primary.length) {
-        var mp = new T.Mesh(ribbonGeometry(primary, sOf), shader(uP, RIBBON_V, RIBBON_F, { light: true }));
+      if (primary.length && !style.copy) {
+        var mp = new T.Mesh(ribbonGeometry(primary), shader(uP, RIBBON_V, RIBBON_F, { light: true }));
         mp.frustumCulled = false; self.add(mp, 23 + layer); meshes.push(mp);
       }
-      if (pupil.length) {
-        var mq = new T.Mesh(ribbonGeometry(pupil, sOf), shader(uQ, RIBBON_V, RIBBON_F, { light: true }));
+      if (pupil.length && !style.copy) {
+        var mq = new T.Mesh(ribbonGeometry(pupil), shader(uQ, RIBBON_V, RIBBON_F, { light: true }));
         mq.frustumCulled = false; self.add(mq, 22 + layer); meshes.push(mq);
       }
+      lines.forEach(function (line) {
+        // The packed attributes now own this data. Keep only path geometry for camera motion.
+        line.stack = line.contacts = line.moments = null;
+      });
       self.tracedGroups.push({ beam: b, uP: uP, uQ: uQ, color: col, rgb: rgb, nest: nest, meshes: meshes });
-      if (ends.length) {
-        var pr = ends.filter(function (e) { return e.primary; });
-        var c = new T.Vector3();
-        (pr.length ? pr : ends).forEach(function (e) { c.add(e.p); });
-        c.multiplyScalar(1 / (pr.length || ends.length));
-        self.spots.push({ beam: b.id, source: b.facts && b.facts.source_element_id, center: c, color: col, rgb: rgb,
-          points: ends.map(function (e) { return e.p; }), wavelength: b.wavelength_nm });
-      }
     });
-    this.spotColors();
-    if (this.sensorU) {
-      var su = this.sensorU;
-      this.spots.slice(0, MAX_SPOTS).forEach(function (sp, i) { su.uSpot.value[i].copy(sp.center); });
-      su.uSpotN.value = Math.min(this.spots.length, MAX_SPOTS);
-    }
+    this.sensors.forEach(prepareMarks);
+    this.followPaths = this.tracedPaths.filter(function (p) { return p.lastHit !== undefined; });
+    if (!this.followPaths.length) this.followPaths = this.tracedPaths;
     // reticles and star glows at the spots
     if (this.spots.length) {
       var n = this.spots.length;
+      var signal = this.spotSignal = new T.BufferAttribute(new Float32Array(n * 4 * 4), 4).setUsage(DYNAMIC_DRAW);
+      function markers() {
+        var g = billboardGeometry(n, null, signal);
+        self.spots.forEach(function (sp, i) {
+          var plane = self.planeData.get(sp.sensor);
+          setBillboard(g, i, sp.center, plane && plane.normal || f.axis);
+        });
+        return g;
+      }
       this.spotU = merge(U, { uColor: { value: this.spots[0].color.clone() }, uLevel: { value: 0 }, uSize: { value: f.radius * 0.08 },
-        uSpread: { value: 1 }, uMode: { value: 2 }, uBox: { value: new T.Vector3() }, uInkK: { value: 0.8 }, uInkMax: { value: 0.85 } });
-      var gl = billboardGeometry(n, function (i) { var c = self.spots[i].center.clone().addScaledVector(f.axis, -0.2); return [c.x, c.y, c.z]; });
+        uSpread: { value: 1 }, uMode: { value: 0 }, uBox: { value: new T.Vector3() }, uInkK: { value: 0.8 }, uInkMax: { value: 0.85 } });
+      var gl = markers();
       var glow = new T.Mesh(gl, shader(this.spotU, BILL_V, BILL_F, { light: true }));
       glow.frustumCulled = false; this.add(glow, 30);
       this.retU = merge(U, { uColor: this.stage.TH.reticle, uLevel: { value: 0 }, uSize: { value: f.radius * 0.11 },
         uSpread: { value: 1 }, uMode: { value: 4 }, uBox: { value: new T.Vector3() }, uInkK: { value: 1 }, uInkMax: { value: 0.9 } });
-      var rg = billboardGeometry(n, function (i) { var c = self.spots[i].center.clone().addScaledVector(f.axis, -0.3); return [c.x, c.y, c.z]; });
+      var rg = markers();
       var ret = new T.Mesh(rg, shader(this.retU, BILL_V, BILL_F, { light: true }));
       ret.frustumCulled = false; this.add(ret, 31);
+      this.spotColors();
     }
   };
   Model.prototype.hasTraced = function () { return this.tracedGroups.length > 0; };
   // the spots' colours on the image plane and in their glow: their beam's colour as the theme draws it
   Model.prototype.spotColors = function () {
-    var su = this.sensorU;
-    if (su) (this.spots || []).slice(0, MAX_SPOTS).forEach(function (sp, i) { su.uSpotCol.value[i].copy(sp.color); });
-    if (this.spotU && this.spots.length) this.spotU.uColor.value.copy(this.spots[0].color);
+    var signal = this.spotSignal;
+    if (!signal) return;
+    this.sensors.forEach(function (sensor) { syncMarks(sensor, signal); });
+    signal.needsUpdate = true;
   };
 
   // the featured stream's light colours: display colours of its wavelengths ([[r, g, b]...], the Engine's beam mapping)
@@ -1426,68 +2729,99 @@
 
   // spawn sparks along the current light paths (count: how many)
   Model.prototype.spawnComets = function (count) {
-    var paths = this.state.traced > 0.5 && this.tracedPaths ? this.tracedPaths : this.schematicLines;
+    var traced = this.state.traced > 0;
+    var paths = traced ? this.tracedPaths : this.schematicLines;
     if (!paths || !paths.length) return;
     for (var i = 0; i < count; i++) {
       if (this.comets.length >= this.cometN) this.comets.shift();
       var p = paths[Math.floor(Math.random() * paths.length)];
-      this.comets.push({ path: p.points, u: 0, v: 0.25 + Math.random() * 0.25, delay: Math.random() * 0.4 });
+      this.comets.push({ path: p, traced: traced, end: p.s[p.s.length - 1],
+        u: 0, v: 0.25 + Math.random() * 0.25, delay: Math.random() * 0.4 });
     }
   };
-  function pathPoint(pts, u, out, dir) {
-    var n = pts.length - 1;
-    var x = clamp(u, 0, 1) * n, i = Math.min(Math.floor(x), n - 1), t = x - i;
+  function pathPoint(path, u, out, dir) {
+    while (path.parent && u < path.s[0]) path = path.parent;
+    var pts = path.points, s = path.s, i = 0;
+    while (i + 2 < pts.length && u >= s[i + 1]) i++;
+    var t = clamp((u - s[i]) / Math.max(s[i + 1] - s[i], 1e-12), 0, 1);
     out.copy(pts[i]).lerp(pts[i + 1], t);
-    dir.copy(pts[i + 1]).sub(pts[i]);
+    if (dir) dir.copy(pts[i + 1]).sub(pts[i]);
   }
+
+  // The camera follows the centre of the arriving branches. A short symmetric window eases its aim around
+  // corners. The actual light and sparks always follow the exact polyline, including the incident leg.
+  Model.prototype.revealTarget = function (s) {
+    var paths = this.followPaths, center = new T.Vector3(), p = new T.Vector3();
+    if (!paths || !paths.length) return this.frame.center.clone();
+    paths.forEach(function (path) {
+      for (var i = -3; i <= 3; i++) {
+        pathPoint(path, Math.min(path.lastHit || 1, s + i * 0.025), p);
+        center.addScaledVector(p, 4 - Math.abs(i));
+      }
+    });
+    return center.multiplyScalar(1 / (16 * paths.length));
+  };
 
   // per-frame update: outlines' silhouettes, light levels, comets
   Model.prototype.update = function (t, dt, cam, stage) {
     this.frameCount++;
+    if (this.receiverFade.value < 1) this.receiverFade.value = Math.min(1, this.receiverFade.value + dt * 3.4);
     var moved = cam.position.distanceToSquared(this.lastCam) > Math.pow(this.frame.length * 0.0005, 2);
     if (moved && (this.frameCount % 2 === 0 || this.outlines.length < 6)) { this.updateOutlines(cam); this.lastCam.copy(cam.position); }
     var st = this.state;
     if (this.envU) {
-      this.envU.uLevel.value = st.schem * 0.30 * this.schemNorm * this.lightGain;
-      this.schemU.uLevel.value = st.schem * 0.45 * this.schemNorm * this.lightGain;
+      this.envelopeMesh.visible = this.sketchMesh.visible = st.schem > 0.001;
+      var preview = st.schem * this.schemNorm * this.lightGain;
+      this.envU.uLevel.value = preview * (0.30 + 0.10 * (1 - this.schemNorm));
+      this.schemU.uLevel.value = preview * (0.45 + 0.18 * (1 - this.schemNorm));
     }
-    var self = this;
     this.tracedGroups.forEach(function (g) {
+      var visible = st.traced > 0.001;
+      if (visible !== g.on) {
+        g.on = visible;
+        g.meshes.forEach(function (mesh) { mesh.visible = visible; });
+      }
       g.uP.uLevel.value = st.traced; g.uQ.uLevel.value = st.traced * 0.85;
-      g.uP.uHead.value = st.head; g.uQ.uHead.value = st.head - 0.01;
+      g.uP.uHead.value = g.uQ.uHead.value = st.head;
     });
-    if (this.sensorU) {
-      this.sensorU.uSpotLevel.value = st.spot;
-      this.sensorU.uHint.value = st.hint;
-    }
+    var marksChanged = false;
     if (this.spotU) {
-      this.spotU.uLevel.value = st.spot * (1.2 + 2.5 * st.burst);
-      this.spotU.uSize.value = this.frame.radius * (0.08 + 0.22 * st.burst);
-      this.retU.uLevel.value = st.spot * 0.8;
+      this.spots.forEach(function (sp) {
+        // Only the final arrival gets the page's burst. Earlier sensors brighten once at their own arrival.
+        var early = smooth((Math.min(st.head, 1) - sp.arrival) / 0.035);
+        var level = st.head < sp.arrival ? 0 : Math.max(st.spot, st.traced * early);
+        var glow = level * (1 + (sp.arrival > 0.965 ? st.burst : 3 * early * (1 - early)));
+        if (glow === sp.glow && sp.level === level) return;
+        sp.glow = glow; sp.level = level;
+        marksChanged = true;
+      });
+      if (marksChanged) this.spotColors();
+      this.spotU.uLevel.value = 0.64;
+      this.spotU.uSize.value = this.frame.radius * 0.11;
+      this.retU.uLevel.value = 0.32;
     }
+    this.sensors.forEach(function (sensor) {
+      var su = sensor.uniforms;
+      su.uHint.value = sensor.spots.length || !sensor.footprints.size ? st.hint : 0;
+    });
     if (this.srcU) this.srcU.uLevel.value = st.srcLevel;
     if (this.srcGlowU) this.srcGlowU.uLevel.value = 0.25 + 0.6 * st.srcLevel;
-    if (this.floorU) this.floorU.uLight.value = Math.max(st.schem * 0.6, st.traced);
+    if (this.floorU) this.floorU.uLight.value = this.frame.folded ? 0 : Math.max(st.schem * 0.6, st.traced);
     // comets
     var g = this.cometGeo, tmp = new T.Vector3(), dir = new T.Vector3(), far = new T.Vector3(0, 0, -1e6);
     for (var i = 0; i < this.cometN; i++) {
       var c = this.comets[i];
       if (!c) { setBillboard(g, i, far); continue; }
+      if (c.traced !== (st.traced > 0)) { c.u = c.end; setBillboard(g, i, far); continue; }
       if (c.delay > 0) { c.delay -= dt; setBillboard(g, i, far); continue; }
       c.u += dt * c.v * (0.7 + 0.6 * stage.U.uActivity.value);
-      if (c.u >= 1) { setBillboard(g, i, far); continue; }
+      if (c.u >= c.end || c.traced && c.u > st.head) { setBillboard(g, i, far); continue; }
       pathPoint(c.path, c.u, tmp, dir);
       setBillboard(g, i, tmp, dir);
     }
-    this.comets = this.comets.filter(function (c) { return c.u < 1; });
+    this.comets = this.comets.filter(function (c) { return c.u < c.end; });
     g.attributes.position.needsUpdate = true;
     g.attributes.aStretch.needsUpdate = true;
-    if (this.tracedGroups.length && !this.tracedPaths) {
-      this.tracedPaths = [];
-      this.doc.beams.forEach(function (b) {
-        (b.runs || []).forEach(function (r) { if (r.role === 'PRIMARY' && r.points.length > 1) self.tracedPaths.push({ points: r.points.map(v3) }); });
-      });
-    }
   };
 
   Model.prototype.updateOutlines = function (cam) {
@@ -1590,17 +2924,22 @@
   // points that bound the whole bench as drawn (every part's box, the rail ends at table height): the HOME fit
   Model.prototype.extentPoints = function () {
     if (this._extent) return this._extent;
-    var f = this.frame, out = [];
+    var f = this.frame, out = [], active = this.activePlanes;
     this.doc.parts.forEach(function (p) {
+      if (p.class === 'OBSERVATION_PLANE' && !active.has(p.id)) return;
       var a = p.bounds.min_mm, b = p.bounds.max_mm;
       for (var i = 0; i < 8; i++) out.push(new T.Vector3(i & 1 ? b[0] : a[0], i & 2 ? b[1] : a[1], i & 4 ? b[2] : a[2]));
     });
-    var R = f.radius, floorAt = f.floor - f.center.dot(f.lift);
-    [f.axStart - f.length * 0.12, f.axEnd + f.length * 0.1].forEach(function (x) {
-      [-1, 1].forEach(function (k) {
-        out.push(this.onAxis(x).addScaledVector(f.lift, floorAt + R * 0.3).addScaledVector(f.side, k * R * 0.2));
+    if (this.benchBounds) out = out.concat(this.benchBounds);
+    else if (!f.folded) {
+      var R = f.radius, floorAt = f.floor - f.center.dot(f.lift);
+      [f.axStart - f.length * 0.12, f.axEnd + f.length * 0.1].forEach(function (x) {
+        [-1, 1].forEach(function (k) {
+          out.push(this.onAxis(x).addScaledVector(f.lift, floorAt + R * 0.3).addScaledVector(f.side, k * R * 0.2));
+        }, this);
       }, this);
-    }, this);
+    }
+    if (f.folded) (this.tracedPaths || []).forEach(function (path) { path.points.forEach(function (p) { out.push(p); }); });
     this._extent = out;
     return out;
   };
@@ -1609,5 +2948,6 @@
     return p && p.facts && p.facts.position_mm ? p.facts.position_mm : null;
   };
 
-  window.LiveScene = { Stage: Stage, Model: Model, prepare: prepare, MAX_PULSES: MAX_PULSES };
+  window.LiveScene = { Stage: Stage, Model: Model, prepare: prepare, MAX_PULSES: MAX_PULSES,
+    appearanceControls: appearanceControls, validateAppearance: validateAppearance };
 })();

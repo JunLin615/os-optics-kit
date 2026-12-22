@@ -1217,6 +1217,10 @@
 
   // ================================================================================================ stage + show
   var stage = new LS.Stage($('stage'));
+  // A static, data-only profile. Never delay the event stream or a scene if the local file is missing.
+  fetchJSON('/assets/live-appearance.json').then(function (profile) {
+    if (!stage.setAppearance(profile)) throw new Error('Invalid appearance profile');
+  }).catch(function () { console.warn('Kit Live: using neutral gains for live-appearance.json'); });
   var camDir = new LD.Camera();
   var selector = new LD.Selector();
   var controls = new T.OrbitControls(stage.camera, stage.renderer.domElement);
@@ -2278,7 +2282,7 @@
     if (!E) return null;
     var r = panels.box(E.tab), nav = panels.box(tabsNav);
     var cx = clamp(r.left + r.width / 2, nav.left + 8, nav.right - 8);
-    return { x: cx, y: r.bottom - 1 };
+    return { x: cx, y: r.bottom + (workspaceOn ? -1 : 3 * flows.S) };
   }
 
   // ================================================================================================ panels + flows
@@ -2498,14 +2502,13 @@
     }, 60);
   });
 
-  // an attempt's result lands in the results column: a flight of its light from where it is (the image plane of the
-  // bench on screen, else its case's tab), then a faint return strand to its seat, where the result unfurls
+  // A result leaves its tab (the image plane in workspace diagnostics) and returns from its card to the seat.
   function landResult(a, from) {
     if (!isCurrent(a) || a.landed || a.landing) return;
     a.landing = true;
     var cols = a.rgbs && a.rgbs.length ? a.rgbs : [a.accent];
     var ok = function () { return isCurrent(a); };
-    // the handoff: a lance of the result's own light (its wavelengths) leads a dense burst from the image plane to the
+    // the handoff: a lance of the result's own light (its wavelengths) leads a dense burst from the source to the
     // card, which ignites on arrival; then the seat's colour runs back to the seat, where it lands with a smaller flare
     flows.flight('R:' + a.id, function () { return ok() ? from() : null; }, function () { return ok() ? panels.resultAnchor(a) : null; },
       Object.assign(FS.result(a.wave || a.accent, cols), {
@@ -2541,7 +2544,8 @@
     if (!a || w.key !== show.attemptKey) { show.landWanted = null; return; }
     if (k > 0.3 && t - w.at < 7) return;
     show.landWanted = null;
-    landResult(a, function () { return imagePoint(a) || tabPoint(a.caseKey); });
+    // A presentation's streams belong to the tabs. Only diagnostics point directly at the projected optics.
+    landResult(a, function () { return (workspaceOn && imagePoint(a)) || tabPoint(a.caseKey); });
   }
   camDir.onReturnHome = returnHome;
 
@@ -2738,8 +2742,8 @@
   live.listeners.push(function (kind) { if (kind === 'resync') panels.backfill(now()); });
 
   // the flows of this frame. Every seat (a case) has a hub just right of its column, where its attempts fan out: a
-  // short feeder from each running row to the hub, then a bundle from the hub to the work (the featured attempt: the
-  // part of the bench it works on; the others: their case's tab). Highlights run on the bundles at the Engine progress
+  // short feeder from each running row to the hub, then a bundle to its tab (to the featured bench in workspace
+  // diagnostics). Highlights run on the bundles at the Engine progress
   // rate (a steady trickle) plus a burst per record; the motes under it all quicken with the work on air and keep off
   // the bench. Keys: H:<case key>, F:/L:/T:/I:/R:/B:<attempt key>
   function seatHub(seat) {
@@ -2755,9 +2759,9 @@
     });
     return { x: x + 18 * flows.S, y: (lo + hi) / 2 };
   }
-  // where an attempt's work is on screen: the featured attempt's bench part, else its case's tab
+  // The workspace's diagnostics can target a visible bench part. All other dispatches go to the tab.
   function workTarget(a) {
-    var p = a.id === show.attemptKey ? workPoint(a) : null;
+    var p = workspaceOn && a.id === show.attemptKey ? workPoint(a) : null;
     if (p) return { x: p.x, y: p.y, inn: [1, 0] };
     p = tabPoint(a.caseKey);
     return p ? { x: p.x, y: p.y, inn: [0, -1] } : null;
@@ -2792,7 +2796,8 @@
         var r = running ? recentRate(a, t) : 0, lv = clamp(r / 2.5, 0, 1);
         if (running) flows.link('F:' + a.id, an, hub, FS.feeder(a.accent));
         if (a.id === fid) {
-          var p = workPoint(a);
+          // Stop declaring the active fan when computation ends. In-flight records still travel to the tab.
+          var p = workspaceOn ? workPoint(a) : (running || a.pend > 0) && tabPoint(a.caseKey);
           if (p) {
             key = 'L:' + a.id;
             flows.link(key, hub, p, FS.featured(a.accent, running, lv, show.activity, k, S));
@@ -2820,6 +2825,12 @@
     } else flows.bench = null;
     var sb = panels.box(seatsCol), rb = panels.box(resultsCol), db = deckEl ? panels.box(deckEl) : null;
     flows.field = { x0: sb.right, x1: rb.left, y1: db && db.height ? db.top : window.innerHeight };
+    if (!workspaceOn) {
+      var top = panels.box(tabsNav).bottom;
+      var space = Math.max(12, show.safe ? show.safe.y0 * window.innerHeight - top : 48 * S);
+      flows.field.rail = { y: top + space * 0.77, spread: Math.min(space * 0.46, 26 * S),
+        reach: Math.max(24, Math.min((rb.left - sb.right) * 0.13, 166 * S)) };
+    }
   }
 
   // a featured result still waiting to land: the director's return to HOME carries it; failing that, its own clock
@@ -2907,7 +2918,7 @@
   // cases to a rail unless the viewer opened them (their tabs name them whole).
   // The workspace's own words (the rest are live-i18n.js's)
   var WS_ZH = {
-    'Diagnostics': '诊断', 'Diagnostics: commands, activity and rate': '诊断：命令、活动与速率',
+    'Diagnostics': '诊断', 'Diagnostics: commands, activity, rate and session history': '诊断：命令、活动、速率与会话历史',
     'Collapse {what}': '收起{what}', 'Expand {what}': '展开{what}'
   };
   function WT(en, vars) { return LT(LT.lang() === 'zh-CN' && WS_ZH[en] ? WS_ZH[en] : en, vars); }
@@ -2939,7 +2950,7 @@
     if (resultsTitle) resultsTitle.textContent = LT('Results');
     if (diagBtn) {
       diagBtn.textContent = WT('Diagnostics');
-      diagBtn.title = WT('Diagnostics: commands, activity and rate');
+      diagBtn.title = WT('Diagnostics: commands, activity, rate and session history');
     }
     [[seatsFold, 'seats', stripWord], [resultsFold, 'results', 'Results']].forEach(function (f) {
       if (!f[0]) return;
@@ -2996,6 +3007,7 @@
     appEl.classList.toggle('ws-seats-folded', on && folded('seats'));
     appEl.classList.toggle('ws-results-folded', on && folded('results'));
     appEl.classList.toggle('ws-diag', on && ws.diag);
+    if (histStrip) histStrip.invalidate();
     if (diagBtn) {
       diagBtn.hidden = !on;
       diagBtn.setAttribute('aria-expanded', on && ws.diag ? 'true' : 'false');
@@ -3117,7 +3129,7 @@
     }
     stage.render(t, dt);
     panels.update(t, k);
-    if (histStrip) histStrip.update(t);
+    if (histStrip && (!workspaceOn || ws.diag)) histStrip.update(t);
     tabGlow(t);
     pendingLanding(t);
     launchLanding(t, k);
@@ -3280,12 +3292,16 @@
   // a theme switch, in place: the canvases, the strands and the 3D stage take the new colours on their next frame (the
   // stage by uniforms only: the camera, the bench, its state and its compiled programs stay)
   if (window.LiveTheme) {
-    window.LiveTheme.onChange(function () {
+    window.LiveTheme.onChange(function (_, reason) {
       var th = window.LiveTheme.get();
       panels.retheme();
-      stage.applyTheme(th);
+      if (histStrip) histStrip.invalidate();
+      if (reason !== 'instruments') stage.applyTheme(th);
       flows.retheme(th);
     });
+    fetchJSON('/assets/live-instruments.json').then(function (profile) {
+      if (!window.LiveTheme.setInstruments(profile)) throw new Error('Invalid instrument profile');
+    }).catch(function () { console.warn('Kit Live: using neutral gains for live-instruments.json'); });
   }
   // a language switch, in place: the camera, the case on air and every open panel stay as they are
   LT.onChange(function () {
@@ -3297,6 +3313,7 @@
     });
     show.lastTag = '';
     panels.relabel();
+    if (histStrip) histStrip.invalidate();
     vtree.relabel();
     earlier.relabel();
     reqs.relabel();

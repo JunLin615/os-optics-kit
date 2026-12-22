@@ -197,7 +197,7 @@ _WS_JS = """() => {
   const box = e => { const b = e.getBoundingClientRect(); return {x0: b.left, y0: b.top, x1: b.right, y1: b.bottom}; };
   const regions = {};
   for (const [k, s] of [['top', '#top'], ['seats', '#seats-dock'], ['results', '#results-dock'], ['tree', '#dtree'],
-                        ['drawer', '#status'], ['stage', '#stage-cell']]) {
+                        ['history', '#hist'], ['drawer', '#status'], ['stage', '#stage-cell']]) {
     const e = q(s); regions[k] = shown(e) ? box(e) : null;
   }
   // where a shown label is cut: by its own box (an ellipsis or a clip), by a clipping ancestor, or by the frame
@@ -219,7 +219,7 @@ _WS_JS = """() => {
   };
   const labels = [];
   document.querySelectorAll('.tab .label, .tab .who, .seat-name, .seat-who, .dock-t, .f-label, .f-proj, .f-seat, '
-                            + '.top-end > *, .run .rl, .earlier').forEach(e => {
+                            + '.top-end > *, .run .rl, .earlier, .hist-n, .hist-span').forEach(e => {
     if (!shown(e) || !e.textContent.trim()) return;
     labels.push({sel: e.id ? '#' + e.id : e.className, text: e.textContent.trim().slice(0, 60), cut: cut(e)});
   });
@@ -358,6 +358,7 @@ def _assert_workspace(st: dict, where: str, *, stage_largest: bool = True) -> No
     assert st["layout"] == "workspace", (where, st["layout"])
     regions = {k: v for k, v in st["regions"].items() if v is not None}
     assert "stage" in regions and "top" in regions, (where, st["regions"])
+    assert ("history" in regions) == ("drawer" in regions) == st["ws"]["diagnostics"], (where, regions, st["ws"])
     ins = st["insets"]
     for name, b in regions.items():
         assert b["x0"] >= ins["left"] - 1 and b["y0"] >= ins["top"] - 1, (where, name, b, ins)
@@ -596,6 +597,7 @@ def test_workspace_is_the_embedded_default_and_fits_every_frame_theme_language_a
                         s.frame.wait_for_function("() => window.__live.layoutK() === 0", timeout=10000)
                         s.settle(None)
                         pr = s.state()
+                        assert pr["deck"] and pr["regions"]["history"], (where, pr["regions"])
                         pres_share = _area(pr["presentationOpen"]) / (pr["W"] * pr["H"])
                         assert ws_share > pres_share, (size[0], theme, locale, ws_share, pres_share)
                         s.shot(f"{size[0]}-presentation-{locale}-{theme}")
@@ -704,6 +706,75 @@ def test_workspace_without_a_design_case_folds_its_columns_and_keeps_the_stage(t
             browser.close()
 
 
+def test_theme_switch_keeps_the_deck_and_the_colours_of_overlapping_spot_rays(tmp_path):
+    """A long run label, four fields in the results column, and the presentation's columns in both themes.
+    The fields land blue, RGB, green and red + green at the centre, with numerical noise at the optical axis."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    channel.mkdir()
+    label = "532 nm 与 1064 nm 双路光斑"
+    vb._live_run(channel, ROOT / "cases/achromatic-imaging/project.json", tmp_path / "run",
+                 case="lens", case_title="s1", label=label)
+    with _viewer(channel) as (server, identity), _workbench(server.url + "?camera=wide") as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            s = _Session(browser, port, server, identity, size=("desktop", 1600, 950, 0, 1),
+                         theme="light", locale="zh-CN", shots=_shots(tmp_path))
+            s.settle("lens")
+            for theme in ("light", "dark"):
+                s.host(theme, "zh-CN")
+                s.frame.evaluate(_TWO_FRAMES_JS)
+                # Render the four test fields in a separate copy of the result panel, leaving the run intact.
+                data = s.frame.evaluate("""() => {
+                  const L = window.__live, P = L.panels, a = L.live.atts['lens/1'];
+                  const spots = [[450], [450, 520, 638], [520], [520, 638]].map(waves => ({
+                    field_deg: 0, rms_mm: 3.132, rays: waves.map((w, i) => ({
+                      wavelength_nm: w, points: [[0, (i - 1) * 1e-14], [8, 0]]
+                    }))
+                  }));
+                  const sample = Object.assign(Object.create(P), {
+                    feat: {key: ''}, featEl: P.featEl.cloneNode(false),
+                    featState: () => ({...P.featState(a), spots})
+                  });
+                  P.featEl.after(sample.featEl);
+                  try {
+                    sample.renderFeat(a, 0);
+                    const colours = sample.feat.spots.map(({cv, field, half}) => {
+                      window.LivePanels.drawSpot(cv, field, half, P.U);
+                      return [...cv.getContext('2d').getImageData(cv.width/2, cv.height/2, 1, 1).data].slice(0, 3);
+                    });
+                    const rings = [...sample.featEl.querySelectorAll('.lab .ring')];
+                    const whole = e => e.scrollWidth <= e.clientWidth + 1;
+                    const labels = [...document.querySelectorAll('.run .rl, .run .rp')];
+                    return {colours, rings: rings.map(e => e.textContent),
+                      single: rings.every(e => e.offsetHeight <= parseFloat(getComputedStyle(e).lineHeight) + 1),
+                      fits: whole(sample.featEl) && labels.every(whole), labels: labels.map(e => e.textContent)};
+                  } finally { sample.featEl.remove(); }
+                }""")
+                assert data["fits"] and label in data["labels"] and data["single"], data
+                assert data["rings"] == ["○ 10.000 mm"] * 4, data
+                blue, white, green, yellow = data["colours"]
+                assert blue[2] > blue[0] + 40 and green[1] > green[0] + 40, data
+                assert min(white) > 70 and max(white) - min(white) < 40, data
+                assert min(yellow[:2]) > yellow[2] + 40, data
+            s.send({"type": "os-optics.layout", "layout": "presentation"})
+            s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'")
+            columns = []
+            for theme in ("dark", "light"):
+                s.host(theme, "zh-CN")
+                s.frame.evaluate(_TWO_FRAMES_JS)
+                columns.append(s.frame.evaluate("""() => [...document.querySelectorAll('#status > .dp')]
+                                    .map(e => [e.offsetLeft, e.offsetWidth])"""))
+            assert len(columns[0]) == 4 and columns[0] == columns[1], columns
+            assert not s.errors, s.errors
+            s.close()
+        finally:
+            browser.close()
+
+
 def test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear(tmp_path):
     """The layout is the host's, after its proof only: os-optics.layout before the proof is ignored; after it the
     presentation (the instrument deck and the strands back, the brand corner without its links) and the workspace
@@ -756,7 +827,7 @@ def test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear(tmp_pa
             s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'", timeout=5000)
             s.settle("lens")
             pr = s.state()
-            assert pr["deck"] and pr["flows"] and pr["ws"]["flows"] and not pr["diagBtn"], pr
+            assert pr["deck"] and pr["regions"]["history"] and pr["flows"] and pr["ws"]["flows"] and not pr["diagBtn"], pr
             assert not [lnk for lnk in pr["links"] if not lnk["href"].startswith("http://127.0.0.1")], pr["links"]
             assert not pr["stored"], pr["stored"]
             s.shot("host-presentation-en-dark")

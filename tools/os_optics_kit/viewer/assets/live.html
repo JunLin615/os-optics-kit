@@ -33,7 +33,11 @@
     <section class="dp dp-rate"><header class="dp-h"><b>03</b><span data-i18n="rate">rate</span><em data-i18n="ev/s">ev/s</em></header><div class="rate-body"><div class="rate-v" id="rate-v"><b>0</b><span id="rate-n"></span></div><canvas id="rate" class="rate"></canvas></div></section>
     <section class="dp dp-nums"><div id="nums" class="nums"></div></section>
   </footer>
-  <section id="hist" class="dp hist" aria-label="Session history" data-i18n-aria="Session history"><b class="hist-n">04</b><canvas id="hist-cv" class="hist-cv" role="img"></canvas><span id="hist-span" class="hist-span"></span><div id="hist-tip" class="hist-tip" role="tooltip" hidden></div></section>
+  <section id="hist" class="dp hist" aria-label="Session history" data-i18n-aria="Session history">
+    <header class="dp-h"><b class="hist-n">04</b><span data-i18n="Session history">Session history</span></header>
+    <canvas id="hist-cv" class="hist-cv" role="img"></canvas>
+    <span id="hist-span" class="hist-span"></span><div id="hist-tip" class="hist-tip" role="tooltip" hidden></div>
+  </section>
   <canvas id="flows" class="flows"></canvas>
   <div id="brand" class="brand">
     <div class="brand-row"><span class="brand-name">OS Optics</span><span class="brand-dot" aria-hidden="true">·</span><a class="brand-gh" href="https://github.com/JunLin615/os-optics" target="_blank" rel="noopener noreferrer">GitHub</a></div>
@@ -48,7 +52,7 @@
       <select id="scopesel" class="auto scopesel" title="What the page shows" aria-label="What the page shows" hidden></select>
       <button id="convonly" class="auto convonly" type="button" aria-pressed="false" hidden></button>
       <button id="treebtn" class="auto treebtn" type="button" aria-haspopup="dialog" aria-controls="dtree" aria-expanded="false" title="Design tree" data-i18n-title="Design tree" data-i18n="TREE" hidden>TREE</button>
-      <button id="diagbtn" class="auto diagbtn" type="button" aria-controls="status" aria-expanded="false" hidden></button>
+      <button id="diagbtn" class="auto diagbtn" type="button" aria-controls="status hist" aria-expanded="false" hidden></button>
       <button id="auto" class="auto on" type="button" title="Automatic selection (Escape)" data-i18n-title="Automatic selection (Escape)" data-i18n="AUTO">AUTO</button>
       <span class="onair" id="onair"><i></i><span data-i18n="LIVE">LIVE</span></span>
       <button id="langbtn" class="auto langbtn" type="button" hidden></button>

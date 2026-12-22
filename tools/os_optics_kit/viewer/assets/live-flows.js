@@ -82,7 +82,7 @@
     this.activity = 0;       // the work on air, 0..1 (the page sets it: Engine progress over all running streams)
     this.tints = [];         // colours of the seats at work (the page sets them): some motes take them
     this.bench = null;       // {a, b, r}: the featured bench on screen (a segment and a radius): the motes keep off it
-    this.field = null;       // {x0, x1, y1}: the open stage between the panels, above the deck (the page sets it)
+    this.field = null;       // {x0, x1, y1, rail?}: the open stage and the optional presentation gutter below the tabs
     this.quiet = false;      // true: nothing is drawn (the workspace layout without its diagnostics); what the flows
                              // carry still arrives on time (a result's flight lands it, a dispatch's bolt starts its light)
     this.stats = { links: 0, comets: 0, flights: 0, impulses: 0, sparks: 0, motes: 0 };
@@ -97,7 +97,7 @@
     var light = !!th && th.stageBlend !== 'lighter';
     TH.blend = th ? th.stageBlend : 'lighter';
     TH.core = th ? th.stageCore : [255, 255, 255];
-    TH.alpha = th ? th.stageAlpha : 1;
+    TH.alpha = th ? th.stageAlpha * (th.instruments ? th.instruments.flow : 1) : 1;
     TH.glow = light ? 0.55 : 1;
     TH.ink = light && window.LiveTheme ? window.LiveTheme.ink255 : null;
     inks = Object.create(null);
@@ -197,7 +197,7 @@
     power = power === undefined ? 1 : power;
     var now = performance.now() / 1000;
     this.flares.push({ x: p.x, y: p.y, t0: now, cols: cols, power: power, life: 0.7 + 0.9 * power });
-    var n = Math.round(10 + 34 * power), S = this.S;
+    var n = Math.round(10 + 34 * power), S = this.S * (this.field && this.field.rail ? 0.50 : 1);
     for (var i = 0; i < n; i++) {
       var a = Math.random() * Math.PI * 2, v = (60 + Math.random() * 380 * power) * S;
       // a flatter spray (wider than tall): the anamorphic feel of the streak
@@ -249,6 +249,62 @@
     return out;
   }
 
+  // Presentation: up the side, under the tabs and down the other side. Three joined cubics with horizontal
+  // tangents at the two joins. Store the two travel fractions with the curve so heads, glows and strands all
+  // take the same path. A nearby tab only needs one arc, curving away from the seat before turning back.
+  var RIM = 22;
+  function rimPts(c, q, a, b, route, rail, wave, f) {
+    var reach = rail.reach, dx = b.x - a.x, w = Math.abs(dx), dir = dx < 0 ? -1 : 1;
+    var fromTab = route === 'result', toTab = route === 'work';
+    c[q] = a.x; c[q + 1] = a.y + 2 * f;
+    if (toTab && dx < 1.45 * reach) {
+      c[q + 2] = a.x + reach * (0.81 + 0.36 * wave);
+      c[q + 3] = a.y + wave * 0.1 * reach;
+      c[q + 4] = Math.max(a.x, b.x) + reach * (0.37 + 0.32 * wave);
+      c[q + 5] = b.y + (dx < 0 ? 0.07 : 0.19) * (a.y - b.y);
+      c[q + 6] = b.x + 3 * f; c[q + 7] = b.y;
+      c[q + 20] = 1;
+      return;
+    }
+    var offset = (fromTab ? -0.09 : 0.42) * rail.spread;
+    var y = rail.y + offset, dy = rail.spread * wave;
+    var left = Math.min(w * 0.32, reach * (fromTab ? 0.58 : 1.05));
+    var right = Math.min(w * 0.32, reach * (toTab ? 0.55 : 1.05));
+    var ax = a.x + dir * left, bx = b.x - dir * right;
+    var ay = y + dy * 0.72 + (toTab ? 0.85 : -0.31) * rail.spread;
+    var by = y + dy * 0.86 + (toTab ? -0.32 : 1.05) * rail.spread;
+    c[q + 2] = a.x + dir * left * (fromTab ? 0.12 : 0.54 + wave * 0.25);
+    c[q + 3] = fromTab ? a.y + (ay - a.y) * 0.83 : a.y + dy * 0.28;
+    c[q + 4] = ax - dir * left * (fromTab ? 0.55 : 0.62 - wave * 0.16);
+    c[q + 5] = ay;
+    c[q + 6] = ax; c[q + 7] = ay;
+    c[q + 8] = ax + (bx - ax) * (0.33 - 0.13 * wave); c[q + 9] = ay;
+    c[q + 10] = bx - (bx - ax) * (0.33 + 0.13 * wave); c[q + 11] = by;
+    c[q + 12] = bx; c[q + 13] = by;
+    c[q + 14] = bx + dir * right * (toTab ? 0.55 : 0.66 - wave * 0.16);
+    c[q + 15] = by;
+    c[q + 16] = b.x - dir * right * (toTab ? 0.12 : 0.55 + wave * 0.25);
+    c[q + 17] = toTab ? b.y + (by - b.y) * 0.83 : b.y + dy * 0.28;
+    c[q + 18] = b.x + (toTab ? 3 * f : 0); c[q + 19] = b.y + (toTab ? 0 : 3 * f);
+    var start = Math.hypot(left, ay - a.y), end = Math.hypot(right, by - b.y);
+    var length = start + Math.hypot(bx - ax, by - ay) + end || 1;
+    c[q + 20] = start / length; c[q + 21] = 1 - end / length;
+  }
+  function sample(c, q, u, out, stride) {
+    if (stride === RIM) {
+      var t0 = c[q + 20], t1 = c[q + 21];
+      if (u <= t0) u /= t0 || 1;
+      else if (u < t1) { u = (u - t0) / (t1 - t0); q += 6; }
+      else { u = (u - t1) / (1 - t1 || 1); q += 12; }
+    }
+    return bez(c, q, u, out);
+  }
+  function trace(g, c, q, stride) {
+    g.moveTo(c[q], c[q + 1]);
+    var end = q + (stride === RIM && c[q + 20] < 1 ? 18 : 6);
+    for (; q < end; q += 6) g.bezierCurveTo(c[q + 2], c[q + 3], c[q + 4], c[q + 5], c[q + 6], c[q + 7]);
+  }
+
   var C = new Array(8), P = [0, 0], Q = [0, 0];
 
   // ------------------------------------------------------------------------------------------ frame
@@ -268,8 +324,9 @@
     var nLinks = 0, nParts = 0;
     for (var k in this.links) {
       var L = this.links[k];
-      if (L.seen !== this.frame) L.want = 0;
-      L.s = approach(L.s, L.want, L.want > L.s ? 3.2 : 1.4, dt);
+      if (L.seen !== this.frame) { L.want = 0; if (L.stride === RIM) L.lead = null; }
+      var fall = this.field && this.field.rail ? 5.2 : 1.4;
+      L.s = approach(L.s, L.want, L.want > L.s ? 3.2 : fall, dt);
       L.hot = Math.max(0, L.hot - dt * 0.8);
       if (L.s < 0.004 && L.seen !== this.frame && !L.parts.length) { delete this.links[k]; continue; }
       this.emit(L, t, dt);
@@ -329,6 +386,8 @@
       var env = clamp(u / 0.08, 0, 1) * clamp((1 - u) / 0.35, 0, 1);
       // flights cross the screen: in a close-up they thin out (the bench owns the frame)
       var lo = Object.assign({}, o, { strength: (o.strength || 0.7) * env * (1 - 0.7 * self.k) });
+      // Let the body fade behind the head; the last particles and delivery clock remain independent.
+      if (self.field && self.field.rail) lo.strength *= clamp((1.35 - (t - f.t0) / cd) * 2.6, 0, 1);
       var L = self.link(f.key, a, b, lo);
       if (!f.launched) {
         f.launched = true;
@@ -367,20 +426,34 @@
   // this frame's control points of every strand (the bundle and its highlights share them)
   Flows.prototype.prepare = function (L, t) {
     var n = (L.opt && L.opt.n) || 5;
-    if (!L.cp || L.cp.length !== n * 8) L.cp = new Float32Array(n * 8);
+    var rail = L.opt.route && this.field && this.field.rail;
+    var stride = L.stride = rail ? RIM : 8;
+    // Long tab-to-card trips need short tails to stay legible as moving particles around the turns.
+    if (rail) {
+      var travel = Math.abs(L.p1.x - L.p0.x) + Math.abs(L.p0.y - rail.y) + Math.abs(L.p1.y - rail.y);
+      L.maxTrail = (L.opt.route === 'result' ? 58 : 82) * this.S / (travel || 1);
+    }
+    if (!L.cp || L.cp.length !== n * stride) L.cp = new Float32Array(n * stride);
     for (var i = 0; i < n; i++) {
-      strandPts(L, i, t, C);
-      for (var j = 0; j < 8; j++) L.cp[i * 8 + j] = C[j];
+      if (rail) {
+        var f = n > 1 ? 2 * i / (n - 1) - 1 : 0;
+        var wave = 0.78 * f + 0.27 * Math.sin(L.seed * 40 + i * 2.3) + 0.13 * Math.sin(t * 0.37 + L.seed * 12 + i * 1.7);
+        rimPts(L.cp, i * stride, L.p0, L.p1, L.opt.route, rail, wave, f);
+      } else {
+        strandPts(L, i, t, C);
+        for (var j = 0; j < 8; j++) L.cp[i * 8 + j] = C[j];
+      }
     }
   };
 
   Flows.prototype.drawLink = function (L) {
     var g = this.ctx, o = L.opt, n = o.n || 5, rgb = ink(L.rgb), cp = L.cp, S = this.S;
     var a = L.s * this.gain * (o.alpha || 0.16) * (1 + 0.8 * L.hot);
+    if (L.stride === RIM) a *= o.route === 'work' ? 1.04 : o.route === 'result' ? 0.50 : 0.65;
     if (a < 0.002) return;
     // the bundle's body: a wide faint stroke along its middle (the glow of many strands)
     if (o.glow !== false) {
-      var mid = Math.floor((n - 1) / 2) * 8;
+      var mid = Math.floor((n - 1) / 2) * L.stride;
       var gb = g.createLinearGradient(L.p0.x, L.p0.y, L.p1.x, L.p1.y);
       gb.addColorStop(0, rgba(rgb, 0));
       gb.addColorStop(0.35, rgba(rgb, a * 0.16));
@@ -388,7 +461,7 @@
       gb.addColorStop(1, rgba(rgb, a * 0.08));
       g.strokeStyle = gb;
       g.lineWidth = Math.max(8, (o.bulge || 16) * 1.1) * S;
-      g.beginPath(); g.moveTo(cp[mid], cp[mid + 1]); g.bezierCurveTo(cp[mid + 2], cp[mid + 3], cp[mid + 4], cp[mid + 5], cp[mid + 6], cp[mid + 7]); g.stroke();
+      g.beginPath(); trace(g, cp, mid, L.stride); g.stroke();
     }
     // the strands: one path
     var grad = g.createLinearGradient(L.p0.x, L.p0.y, L.p1.x, L.p1.y);
@@ -399,11 +472,7 @@
     g.strokeStyle = grad;
     g.lineWidth = (o.width || 0.8) * Math.max(0.8, S);
     g.beginPath();
-    for (var i = 0; i < n; i++) {
-      var q = i * 8;
-      g.moveTo(cp[q], cp[q + 1]);
-      g.bezierCurveTo(cp[q + 2], cp[q + 3], cp[q + 4], cp[q + 5], cp[q + 6], cp[q + 7]);
-    }
+    for (var i = 0; i < n; i++) trace(g, cp, i * L.stride, L.stride);
     g.stroke();
     // a lance leads the flight: the bundle burns behind it
     if (L.lead) this.drawLance(L, L.lead);
@@ -420,11 +489,11 @@
   Flows.prototype.drawLance = function (L, ld) {
     var g = this.ctx, n = L.opt.n || 5, cp = L.cp, S = this.S, e = ld.e, rgb = ink(ld.rgb);
     var vis = Math.max(L.s, 0.5) * this.gain * (1 - 0.6 * this.k);
-    var tail = Math.max(0, e - 0.42), N = 16;
+    var tail = Math.max(0, e - (L.stride === RIM ? 0.16 : 0.42)), N = L.stride === RIM ? 24 : 16;
     var mids = [Math.floor((n - 1) / 2)];
     if (n > 3) { mids.push(Math.max(0, mids[0] - 2)); mids.push(Math.min(n - 1, mids[0] + 2)); }
-    bez(cp, mids[0] * 8, tail, P); var tx = P[0], ty = P[1];
-    bez(cp, mids[0] * 8, e, Q); var hx = Q[0], hy = Q[1];
+    sample(cp, mids[0] * L.stride, tail, P, L.stride); var tx = P[0], ty = P[1];
+    sample(cp, mids[0] * L.stride, e, Q, L.stride); var hx = Q[0], hy = Q[1];
     var passes = [[9 * S * ld.w, 0.12, rgb], [3.2 * S * ld.w, 0.5, rgb], [1.3 * S * ld.w, 0.9, hot(rgb, 0.6)]];
     for (var p = 0; p < passes.length; p++) {
       var gr = g.createLinearGradient(tx, ty, hx, hy);
@@ -434,9 +503,9 @@
       g.lineWidth = passes[p][0];
       g.beginPath();
       for (var m = 0; m < (p === 1 ? mids.length : 1); m++) {
-        var o = mids[m] * 8;
+        var o = mids[m] * L.stride;
         for (var k = 0; k <= N; k++) {
-          bez(cp, o, tail + (e - tail) * k / N, P);
+          sample(cp, o, tail + (e - tail) * k / N, P, L.stride);
           if (k) g.lineTo(P[0], P[1]); else g.moveTo(P[0], P[1]);
         }
       }
@@ -479,11 +548,11 @@
       var fade = clamp(u / 0.08, 0, 1) * clamp((1 - u) / 0.1, 0, 1);
       var vis = base * fade;
       if (vis < 0.02) continue;
-      var si = (c.i % n) * 8;
-      var tl = Math.max(0, e - c.trail);
-      bez(cp, si, tl, P); var tx = P[0], ty = P[1];
-      bez(cp, si, (tl + e) / 2, P); var mx = P[0], my = P[1];
-      bez(cp, si, e, P);
+      var si = (c.i % n) * L.stride;
+      var tl = Math.max(0, e - (L.stride === RIM ? Math.min(c.trail, L.maxTrail * c.size) : c.trail));
+      sample(cp, si, tl, P, L.stride); var tx = P[0], ty = P[1];
+      sample(cp, si, (tl + e) / 2, P, L.stride); var mx = P[0], my = P[1];
+      sample(cp, si, e, P, L.stride);
       var rgb = c.rgb || L.rgb;
       var hi = vis > 0.55;
       var gk = rgb[0] + ',' + rgb[1] + ',' + rgb[2] + (hi ? 'h' : 'l');
@@ -499,17 +568,28 @@
       g.strokeStyle = rgba(prgb, 0.16 * v);
       g.lineWidth = 4.2 * S;
       g.beginPath();
-      for (i = 0; i < pts.length; i += 7) { g.moveTo(pts[i + 2], pts[i + 3]); g.lineTo(pts[i + 4], pts[i + 5]); }
+      for (i = 0; i < pts.length; i += 7) {
+        g.moveTo(pts[i + 2], pts[i + 3]);
+        if (L.stride === RIM) g.quadraticCurveTo(pts[i + 2] + (pts[i + 4] - pts[i]) / 4,
+          pts[i + 3] + (pts[i + 5] - pts[i + 1]) / 4, pts[i + 4], pts[i + 5]);
+        else g.lineTo(pts[i + 4], pts[i + 5]);
+      }
       g.stroke();
       // the streak
-      g.strokeStyle = rgba(prgb, 0.7 * v);
+      g.strokeStyle = rgba(prgb, (L.stride === RIM && L.opt.route === 'result' ? 0.48 : 0.7) * v);
       g.lineWidth = 1.25 * Math.max(0.8, S);
       g.beginPath();
-      for (i = 0; i < pts.length; i += 7) { g.moveTo(pts[i], pts[i + 1]); g.lineTo(pts[i + 2], pts[i + 3]); g.lineTo(pts[i + 4], pts[i + 5]); }
+      for (i = 0; i < pts.length; i += 7) {
+        g.moveTo(pts[i], pts[i + 1]);
+        // Fit one quadratic through the three samples so a moving tail never takes a sharp corner.
+        if (L.stride === RIM) g.quadraticCurveTo(2 * pts[i + 2] - (pts[i] + pts[i + 4]) / 2,
+          2 * pts[i + 3] - (pts[i + 1] + pts[i + 5]) / 2, pts[i + 4], pts[i + 5]);
+        else { g.lineTo(pts[i + 2], pts[i + 3]); g.lineTo(pts[i + 4], pts[i + 5]); }
+      }
       g.stroke();
       // a few heads carry a glow
       if (L.opt.pglow) {
-        var spr = sprite(prgb), gr2 = L.opt.pglow * S;
+        var spr = sprite(prgb), gr2 = L.opt.pglow * S * (L.stride === RIM ? 1.32 : 1);
         g.globalAlpha = glowA(0.8 * v);
         for (i = 0; i < pts.length; i += 21) g.drawImage(spr, pts[i + 4] - gr2, pts[i + 5] - gr2, 2 * gr2, 2 * gr2);
         g.globalAlpha = 1;
@@ -591,7 +671,9 @@
         if (H) H.ring = 1;
         else self.flare(B.a, B.rgb, 0.25);
       }
-      var cp = boltPts(B.a, B.b, B.inn || o.inn || [1, 0], B.side, B.cp);
+      var rail = self.field && self.field.rail, stride = rail ? RIM : 8, cp = B.cp;
+      if (rail) rimPts(cp, 0, B.a, B.b, 'work', rail, B.side * 0.26, 0);
+      else boltPts(B.a, B.b, B.inn || o.inn || [1, 0], B.side, cp);
       var u = clamp(tau / B.travel, 0, 1), e = easeOut(u, 1.7);
       var rgb = ink(B.rgb), core = o.edit ? ink([255, 226, 178]) : hot(rgb, 0.7);
       // after the head passes the whole path glows and fades
@@ -599,16 +681,16 @@
       if (after > 0.02) {
         g.strokeStyle = rgba(rgb, 0.5 * after * vk);
         g.lineWidth = 1.6 * S + 4 * S * after;
-        g.beginPath(); g.moveTo(cp[0], cp[1]); g.bezierCurveTo(cp[2], cp[3], cp[4], cp[5], cp[6], cp[7]); g.stroke();
+        g.beginPath(); trace(g, cp, 0, stride); g.stroke();
       }
       if (u < 1) {
         // the leader: the whole path flickers in ahead of the head
         g.strokeStyle = rgba(rgb, (0.1 + 0.12 * Math.random()) * (1 - u) * vk);
         g.lineWidth = Math.max(0.8, S);
-        g.beginPath(); g.moveTo(cp[0], cp[1]); g.bezierCurveTo(cp[2], cp[3], cp[4], cp[5], cp[6], cp[7]); g.stroke();
-        var tail = Math.max(0, e - 0.55), N = 20;
-        bez(cp, 0, tail, P); var tx = P[0], ty = P[1];
-        bez(cp, 0, e, Q); var hx = Q[0], hy = Q[1];
+        g.beginPath(); trace(g, cp, 0, stride); g.stroke();
+        var tail = Math.max(0, e - (rail ? 0.3 : 0.55)), N = rail ? 36 : 20;
+        sample(cp, 0, tail, P, stride); var tx = P[0], ty = P[1];
+        sample(cp, 0, e, Q, stride); var hx = Q[0], hy = Q[1];
         var passes = [[30 * S, 0.24, rgb], [9 * S, 0.7, rgb], [3.2 * S, 1, core]];
         for (var p = 0; p < 3; p++) {
           var gr = g.createLinearGradient(tx, ty, hx, hy);
@@ -619,7 +701,7 @@
           g.lineWidth = passes[p][0];
           g.beginPath();
           for (var kk = 0; kk <= N; kk++) {
-            bez(cp, 0, tail + (e - tail) * kk / N, P);
+            sample(cp, 0, tail + (e - tail) * kk / N, P, stride);
             // an edit's bolt crackles: a small lateral jitter on the bright passes
             var jx = 0, jy = 0;
             if (o.edit && p > 0 && kk > 0 && kk < N) { jx = (Math.random() - 0.5) * 5 * S; jy = (Math.random() - 0.5) * 5 * S; }
@@ -649,7 +731,7 @@
 
   // ------------------------------------------------------------------------------------------ flares + sparks
   Flows.prototype.drawFlares = function (t) {
-    var g = this.ctx, S = this.S, vk = 1 - 0.3 * this.k;
+    var g = this.ctx, rail = this.field && this.field.rail, S = this.S * (rail ? 0.47 : 1), vk = 1 - 0.3 * this.k;
     this.flares = this.flares.filter(function (F) {
       var u = (t - F.t0) / F.life;
       if (u >= 1) return false;
@@ -671,7 +753,7 @@
         g.beginPath(); g.arc(F.x, F.y, (10 + 110 * p) * S * easeOut(ui, 3), 0, Math.PI * 2); g.stroke();
       }
       // the streak: a thin horizontal line of light through the point (the anamorphic flare of a lens)
-      var len = (80 + 320 * p) * S * (0.5 + 0.5 * easeOut(clamp(u * 2.5, 0, 1), 2));
+      var len = (80 + (rail ? 78 : 320) * p) * S * (0.5 + 0.5 * easeOut(clamp(u * 2.5, 0, 1), 2));
       var sg = g.createLinearGradient(F.x - len, F.y, F.x + len, F.y);
       sg.addColorStop(0, rgba(c0, 0));
       sg.addColorStop(0.5, rgba(hot(c0, 0.5), a * 0.9));
@@ -729,9 +811,14 @@
     var g = this.ctx, H = this.H, S = this.S, act = this.activity, tints = this.tints, n = 5;
     var span = x1 - x0, bench = this.bench;
     if (span < 200) return;
+    var rail = this.field && this.field.rail;
+    if (rail) {
+      vis *= act;
+      if (vis < 0.01) return;
+    }
     // with a bench on screen they bow around it: half above, half below its line
     var by = null;
-    if (bench) {
+    if (bench && !rail) {
       var sl = (bench.b.y - bench.a.y) / ((bench.b.x - bench.a.x) || 1e-6);
       sl = clamp(sl, -1.5, 1.5);
       by = function (x, side, off) { return bench.a.y + sl * (x - bench.a.x) + side * (bench.r * 1.3 + off); };
@@ -744,7 +831,11 @@
       var rgb = ink(tints.length && i % 2 ? tints[i % tints.length] : NEUTRAL);
       var a = (0.06 + 0.06 * act) * vis * (0.6 + 0.4 * w);
       C[0] = x0 - 30; C[1] = y0; C[2] = x0 + span * 0.35; C[3] = c1; C[4] = x0 + span * 0.65; C[5] = c2; C[6] = x1 + 30; C[7] = y1;
-      if (by) {
+      if (rail) {
+        var band = rail.y + rail.spread * (i * 0.33 - 0.6);
+        C[1] = band + 9 * S * w; C[3] = band + 19 * S * Math.sin(t * 0.07 + ph);
+        C[5] = band + 20 * S * Math.cos(t * 0.06 + ph); C[7] = band - 10 * S * w;
+      } else if (by) {
         var side = i % 2 ? -1 : 1, off = (16 + 52 * (i >> 1)) * S;
         C[1] = by(C[0], side, off * 2.2 + 60 * S * w);
         C[3] = by(C[2], side, Math.max(0, off * 0.8 + 110 * S * Math.sin(t * 0.07 + ph * 1.3)));
@@ -852,15 +943,15 @@
       return { color: color, strength: 0.75, n: 2, alpha: 0.5, bulge: 2, spread0: 0, spread1: 1, out: [1, 0], inn: [1, 0], width: 1,
         glow: false, sink: false };
     },
-    // the featured stream: a wide fan of fine strands from the hub to the part of the bench it works on
+    // the featured stream: a fan of fine strands from the hub to the tab (bench part in workspace diagnostics)
     featured: function (color, running, lv, act, k, S) {
-      return { color: color, strength: (running ? 0.55 + 0.45 * act : 0.2) * (1 - 0.6 * Math.pow(k, 0.7)), n: 26, alpha: 0.26,
+      return { route: 'work', color: color, strength: (running ? 0.55 + 0.45 * act : 0.2) * (1 - 0.6 * Math.pow(k, 0.7)), n: 26, alpha: 0.26,
         bulge: 72 * S, spread0: 3, spread1: 14 * S, out: [1, 0], inn: [1, 0], width: 0.7, sinkR: 8, pglow: 9, sparkle: 0.9,
         rate: running ? 4 + 20 * lv : 0, speed: 1.5 - 0.45 * lv, psize: 1.3, ptrail: 0.1 };
     },
     // another running stream: a narrower bundle from the hub up into its tab
     background: function (color, lv, k, S) {
-      return { color: color, strength: 0.75 * (1 - 0.65 * k), n: 9, alpha: 0.26, bulge: 30 * S, spread0: 2, spread1: 7,
+      return { route: 'work', color: color, strength: 0.75 * (1 - 0.65 * k), n: 9, alpha: 0.26, bulge: 30 * S, spread0: 2, spread1: 7,
         out: [1, 0], inn: [0, -1], k1: 0.5, k2: 0.55, width: 0.7, glow: false, sinkR: -2,
         rate: 1 + 6 * lv, speed: 1.7 - 0.4 * lv, psize: 1, ptrail: 0.08 };
     },
@@ -870,13 +961,13 @@
     },
     // a result's handoff: its own light from the image plane (or its tab) to the results, igniting on arrival
     result: function (color, colors) {
-      return { color: color, colors: colors, strength: 1, n: 12, alpha: 0.3, bulge: 34, spread0: 4, spread1: 14, out: [1, 0], inn: [1, 0],
+      return { route: 'result', color: color, colors: colors, strength: 1, n: 12, alpha: 0.3, bulge: 34, spread0: 4, spread1: 14, out: [1, 0], inn: [1, 0],
         count: 48, gap: 0.02, dur: 3.4, cometDur: 1.15, size: 1.45, trail: 0.2, sink: true, sinkR: 10, width: 0.9,
         lead: true, leadW: 1.25, launchFlare: 0.3, flare: 1 };
     },
     // and back to the seat, in the seat's colour
     ret: function (color) {
-      return { color: color, strength: 0.6, n: 6, alpha: 0.16, bulge: 40, spread0: 6, spread1: 3, out: [-1, 0], inn: [-1, 0],
+      return { route: 'return', color: color, strength: 0.6, n: 6, alpha: 0.16, bulge: 40, spread0: 6, spread1: 3, out: [-1, 0], inn: [-1, 0],
         count: 14, gap: 0.05, dur: 3.2, cometDur: 1.35, size: 1, trail: 0.14, sink: false, lead: true, leadW: 0.6, flare: 0.3 };
     },
     // a command

@@ -17,6 +17,41 @@
   var cache = null, listeners = [];
   var BLENDS = ['lighter', 'source-over', 'screen', 'multiply'];
 
+  // Ratios for the instrument canvases, independent of the optical stage and of layout.
+  // Valid profiles replace both themes atomically. The caller may keep editing its own object.
+  var instrumentControls = {
+    grid: [0.25, 2, 0.01],
+    curveWidth: [0.65, 1.6, 0.01],
+    curveFill: [0.25, 1.8, 0.01],
+    bars: [0.45, 1.3, 0.01],
+    historyWidth: [0.65, 1.6, 0.01],
+    historyFill: [0.25, 1.8, 0.01],
+    flow: [0.25, 1.6, 0.01]
+  };
+  var controlKeys = Object.keys(instrumentControls), neutral = {};
+  controlKeys.forEach(function (k) { Object.freeze(instrumentControls[k]); neutral[k] = 1; });
+  Object.freeze(instrumentControls);
+  Object.freeze(neutral);
+  var profiles = { dark: neutral, light: neutral };
+  function validateInstruments(p) {
+    if (!p || p.version !== 1 || Object.keys(p).length !== 3) return false;
+    return ['dark', 'light'].every(function (theme) {
+      var row = p[theme];
+      return !!row && typeof row === 'object' && Object.keys(row).length === controlKeys.length &&
+        controlKeys.every(function (k) {
+          var value = row[k], limits = instrumentControls[k];
+          return Number.isFinite(value) && value >= limits[0] && value <= limits[1];
+        });
+    });
+  }
+  function setInstruments(p) {
+    if (!validateInstruments(p)) return false;
+    var current = get(), before = current.instruments;
+    profiles = { dark: Object.freeze(Object.assign({}, p.dark)), light: Object.freeze(Object.assign({}, p.light)) };
+    current.instruments = profiles[current.name];
+    if (controlKeys.some(function (k) { return before[k] !== current.instruments[k]; })) notify('instruments');
+    return true;
+  }
   function prop(cs, name) { return String(cs.getPropertyValue(name) || '').trim(); }
   function triplet(cs, name, fallback) {
     var parts = prop(cs, name).split(',');
@@ -113,8 +148,10 @@
   // the defaults are the dark theme's (the page's original colours)
   function read() {
     var cs = window.getComputedStyle(root);
+    var name = root.getAttribute('data-os-optics-theme') === 'light' ? 'light' : 'dark';
     return {
-      name: root.getAttribute('data-os-optics-theme') === 'light' ? 'light' : 'dark',
+      name: name,
+      instruments: profiles[name],
       blend: blend(cs, '--cv-blend', 'lighter'),
       grid: triplet(cs, '--cv-grid', [150, 190, 220]),
       ink: triplet(cs, '--cv-ink', [230, 240, 248]),
@@ -150,6 +187,9 @@
 
   window.LiveTheme = {
     get: get,
+    instrumentControls: instrumentControls,
+    validateInstruments: validateInstruments,
+    setInstruments: setInstruments,
     name: function () { return get().name; },
     // a seat's colour for a line or a band, and for a label
     seat: function (rgb) { return mix(rgb, get().seatK); },
@@ -163,9 +203,9 @@
     contrast: contrast,
     onChange: function (fn) { if (typeof fn === 'function') listeners.push(fn); }
   };
-  function changed() {
-    cache = null;
-    for (var i = 0; i < listeners.length; i++) { try { listeners[i](get().name); } catch (e) { /* a listener's error */ } }
+  function notify(reason) {
+    for (var i = 0; i < listeners.length; i++) { try { listeners[i](get().name, reason); } catch (e) { /* a listener's error */ } }
   }
+  function changed() { cache = null; notify('theme'); }
   if (window.OSOPrefs) window.OSOPrefs.onChange(function (kind) { if (kind === 'theme') changed(); });
 })();

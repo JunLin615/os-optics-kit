@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "dark": {
+    "grid": 1,
+    "curveWidth": 1,
+    "curveFill": 1,
+    "bars": 1,
+    "historyWidth": 1,
+    "historyFill": 1,
+    "flow": 1
+  },
+  "light": {
+    "grid": 1,
+    "curveWidth": 1,
+    "curveFill": 1,
+    "bars": 1,
+    "historyWidth": 1,
+    "historyFill": 1,
+    "flow": 1
+  }
+}

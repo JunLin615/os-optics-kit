@@ -46,6 +46,7 @@ ASSET_MEDIA_TYPES = {
 KIT_ASSETS = (
     "index.html", "viewer.css", "viewer.js", "engine-boot.js", "engine-save.js", "engine-theme.js", "engine-theme.css",
     "prefs.js",
+    "live-appearance.json", "live-instruments.json",
     "live.html", "live.css", "live.js", "live-scene.js", "live-director.js", "live-panels.js", "live-flows.js",
     "live-scene-worker.js", "live-tree.js", "live-i18n.js", "live-theme.js", "live-settings.js", "live-example.css",
     "live-workspace.css", "live-embedded.css", "live-tree.css", "live-inspect.js", "live-inspect.css", "live-history.js",
