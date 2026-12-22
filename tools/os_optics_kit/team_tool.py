@@ -6,7 +6,7 @@ pick the work up.
   os-optics-kit team ledger add KIND (TEXT | --file F) [--source WHERE] [--origin user|external|internal]
                                 [--layer final|proxy|diagnostic] [--evidence REF]... [--supersedes ID] [--by ROLE]
                                 [--conditions TEXT] [--strength anecdotal|observed|paired|controlled]
-                                [--counterexample TEXT]...
+                                [--counterexample TEXT]... [--node REF] [--rule VERSION]
   os-optics-kit team ledger list [--kind KIND]... [--all]
   os-optics-kit team route open NAME --intent TEXT [--branch BRANCH]
   os-optics-kit team route set NAME --status active|paused|stopped --reason TEXT
@@ -17,9 +17,10 @@ pick the work up.
   os-optics-kit team task instance NAME LABEL --start|--end [--reason TEXT]
   os-optics-kit team role list | show ROLE
   os-optics-kit team brief ROLE [--task NAME] [--focus TEXT] [--out FILE]
-  os-optics-kit team review start optical|mission [--focus TEXT]
+  os-optics-kit team review start optical|mission [--focus TEXT] [--inputs DIR]
   os-optics-kit team review submit ID --stage initial|final FILE
-  os-optics-kit team review history ID
+  os-optics-kit team review history ID [--inputs DIR]
+  os-optics-kit team review audit ID [--compare DIR]
   os-optics-kit team skill new NAME --scope task|project|user --description TEXT (--method TEXT | --from ID...)
   os-optics-kit team skill list | show NAME [--scope S] | promote NAME --to project|user
   os-optics-kit team status
@@ -50,6 +51,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from . import design_scope
 from . import workflow_common as wc
 from .result_summary import exit_status
 from .team import api
@@ -90,6 +92,8 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--conditions")
     add.add_argument("--strength", choices=api.EVIDENCE_STRENGTHS)
     add.add_argument("--counterexample", action="append")
+    add.add_argument("--node", metavar="REF", help="method only: verify and pin its source node")
+    add.add_argument("--rule", metavar="VERSION", help="method only: historical evaluation rule, for replay")
     lst = sub(ledger, "list", "current ledger entries")
     lst.add_argument("--kind", action="append", choices=api.KINDS)
     lst.add_argument("--all", action="store_true", help="include superseded entries")
@@ -148,12 +152,17 @@ def build_parser() -> argparse.ArgumentParser:
     v_start = sub(review, "start", "open a review and write its stage-one brief")
     v_start.add_argument("kind", choices=api.REVIEW_KINDS)
     v_start.add_argument("--focus")
+    v_start.add_argument("--inputs", type=Path, metavar="DIR", help="freeze an initial view for the host to isolate")
     v_submit = sub(review, "submit", "submit a stage's judgement")
     v_submit.add_argument("id")
     v_submit.add_argument("file", type=Path)
     v_submit.add_argument("--stage", required=True, choices=("initial", "final"))
     v_hist = sub(review, "history", "write the stage-two records (after the initial judgement)")
     v_hist.add_argument("id")
+    v_hist.add_argument("--inputs", type=Path, metavar="DIR", help="freeze additional files on the first release")
+    audit = sub(review, "audit", "verify frozen views and report changes to the original input folders")
+    audit.add_argument("id")
+    audit.add_argument("--compare", type=Path, metavar="DIR", help="report delivery files outside the frozen inputs")
 
     skill = nested("skill", "private skills: task, project or user scope")
     s_new = sub(skill, "new", "write a private skill")
@@ -177,13 +186,15 @@ def build_parser() -> argparse.ArgumentParser:
 def _dispatch(args: argparse.Namespace) -> dict:
     ws = getattr(args, "workspace", None)
     group, command = args.group, getattr(args, "command", None)
+    if group != "review" or command not in ("submit", "history"):
+        design_scope.guard_review()
     if group == "init":
         return api.init(brief=args.brief, text=args.text, source=args.source, workspace=ws)
     if group == "ledger" and command == "add":
         return api.ledger_add(args.kind, args.text, file=args.file, source=args.source, origin=args.origin,
                               layer=args.layer, evidence=args.evidence, supersedes=args.supersedes, by=args.by,
                               conditions=args.conditions, strength=args.strength,
-                              counterexamples=args.counterexample, workspace=ws)
+                              counterexamples=args.counterexample, node=args.node, rule=args.rule, workspace=ws)
     if group == "ledger":
         return api.ledger_list(args.kind, all=args.all, workspace=ws)
     if group == "route":
@@ -208,10 +219,12 @@ def _dispatch(args: argparse.Namespace) -> dict:
         return api.brief(args.role, task=args.task, focus=args.focus, out=args.out, workspace=ws)
     if group == "review":
         if command == "start":
-            return api.review_start(args.kind, focus=args.focus, workspace=ws)
+            return api.review_start(args.kind, focus=args.focus, inputs=args.inputs, workspace=ws)
         if command == "submit":
             return api.review_submit(args.id, args.file, stage=args.stage, workspace=ws)
-        return api.review_history(args.id, workspace=ws)
+        if command == "audit":
+            return api.review_audit(args.id, compare=args.compare, workspace=ws)
+        return api.review_history(args.id, inputs=args.inputs, workspace=ws)
     if group == "skill":
         if command == "new":
             return api.skill_new(args.name, scope=args.scope, description=args.description, method=args.method,

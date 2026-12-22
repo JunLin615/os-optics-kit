@@ -19,10 +19,11 @@ operations that load or verify a Project import the Engine inside functions.
 
 from __future__ import annotations
 
-from .api import (checkout, commit, diff, gc, layout, log, mark, read_events, resolve, schema, set_ref, show,
+from .api import (checkout, commit, diff, gc, layout, lineage, log, mark, read_events, resolve, schema, set_ref, show,
                   solution_list, solution_start, solution_status, solution_title, status, verify)
+from .prescriptions import audit_prescriptions
 from .store import ROTATE_BYTES, SCHEMA_VERSION, STORE_DIR, TreeStore, open_store, open_tree
 
 __all__ = ["commit", "checkout", "diff", "log", "show", "resolve", "set_ref", "gc", "layout", "verify", "read_events",
-           "schema", "mark", "status", "solution_start", "solution_list", "solution_status", "solution_title",
+           "lineage", "audit_prescriptions", "schema", "mark", "status", "solution_start", "solution_list", "solution_status", "solution_title",
            "open_store", "open_tree", "TreeStore", "STORE_DIR", "SCHEMA_VERSION", "ROTATE_BYTES"]

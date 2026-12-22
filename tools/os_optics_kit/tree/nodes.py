@@ -368,11 +368,12 @@ def edit_block(base_id: str | None, base_payload: dict | None, payload: dict, me
 
 
 def identity_of(*, parents: list[str], project: dict, edit: dict, metrics: dict | None, engine: dict, catalog: dict,
-                artifacts: list[dict], resources: list[dict]) -> dict:
+                artifacts: list[dict], resources: list[dict], prescription: dict | None = None) -> dict:
     """The JSON-safe identity (its canonical digest is the node id)."""
     unique = {(ref["role"], ref["sha256"], ref["name"]): ref for ref in artifacts}
     return wc.json_safe({"parents": list(parents), "project": project, "edit": edit, "metrics": metrics,
                          "engine": engine, "catalog": catalog,
+                         **({"prescription": prescription} if prescription else {}),
                          "artifacts": [unique[key] for key in sorted(unique)],
                          "resources": sorted(resources, key=lambda ref: (ref["path"], ref["pointer"]))})
 

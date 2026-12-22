@@ -394,6 +394,7 @@ def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str 
 
     ``store.current``: the tree is the workspace's current requirement (no binding). ``empty``: a registered
     requirement without a tree yet is returned as an empty store instead of ``TREE_NOT_FOUND`` (``open_store``)."""
+    design_scope.guard_review()
     binding = design_scope.current()
     if binding is not None:
         if requirement is not _FROM_ENV and requirement != binding.design:
