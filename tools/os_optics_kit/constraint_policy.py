@@ -75,7 +75,7 @@ def _layer(value: Any, spec_dir: Path | None) -> pf.Layer:
     raise _invalid("dfx.profile", "give an inline profile or a bundled name (files need a spec directory)")
 
 
-def load_policy(raw: Any, *, spec_dir: Path | None = None) -> Policy:
+def load_policy(raw: Any, *, spec_dir: Path | None = None, inputs: list[Path] | None = None) -> Policy:
     """Validate an explicit policy. Freeze each DFX layer in the replayable spec."""
     data = copy.deepcopy(_object(raw, "root", ("route", "terms", "dfx")))
     if not isinstance(data.get("route"), str) or not data["route"].strip():
@@ -98,6 +98,8 @@ def load_policy(raw: Any, *, spec_dir: Path | None = None) -> Policy:
             raise _invalid("dfx.overlays", "give a list of profile overlays")
         layers = [_layer(v, spec_dir) for v in (dfx.get("profile", pf.DEFAULT_PROFILE), *dfx.get("overlays", []))]
         profile = pf.build(layers)
+        if inputs is not None:
+            inputs.extend(layer.path for layer in layers if layer.path is not None)
         ev.check_selection(profile, ev.Selection(rules=tuple(rules), process=dfx.get("process")))
         normalized = [pf.normalize(layer.document) for layer in layers]
         dfx.update(profile=normalized[0], overlays=normalized[1:])
@@ -135,13 +137,16 @@ class Policy:
         item = self.document.get("terms", {}).get(name)
         return item is None or (self.route in item["routes"] and item["layer"] != "diagnostic")
 
+    def check_names(self, names: list[str]) -> None:
+        if len(names) != len(set(names)):
+            raise _invalid("terms", "the declared names must be unique")
+        if "terms" in self.document and set(names) != set(self.document["terms"]):
+            raise _invalid("terms", "name every declared objective and constraint or workflow target exactly once")
+
     def optimize_terms(self, objectives: list[dict], constraints: list[dict]) -> tuple[list[dict], list[dict]]:
         """Keep inactive sources out of the Engine request. DFX uses ordinary solver rows."""
         names = [item["name"] for item in (*objectives, *constraints)]
-        if len(names) != len(set(names)):
-            raise _invalid("terms", "objective and constraint names must be unique")
-        if "terms" in self.document and set(names) != set(self.document["terms"]):
-            raise _invalid("terms", "name every declared objective and constraint exactly once")
+        self.check_names(names)
         selected = [o for o in objectives if self.active(o["name"])]
         gates = [c for c in constraints if self.active(c["name"])]
         for rule_id, rule in self.rules.items():
@@ -208,7 +213,15 @@ class Policy:
 
     def evaluate_candidate(self, project: dict) -> dict:
         """Read only the candidate's requested rules. Never evaluate unit acceptance here."""
-        return self._evaluate(project, ("diagnostic", "soft", "hard"))
+        evidence = self._evaluate(project, ("diagnostic", "soft", "hard"))
+        for check in evidence["checks"].values():
+            if check["use"] == "soft":
+                # Only proved shortfalls contribute loss. Missing data remain
+                # visible and cannot turn the soft term into a feasibility gate.
+                margin = check["margin"]
+                check["loss"] = max(0.0, -margin) if margin is not None else 0.0
+                check["skipped"] = margin is None
+        return evidence
 
     def evaluate_unit(self, project: dict) -> dict:
         """Screen the actual as-built or compensated Project, after any focus choice."""
@@ -219,16 +232,30 @@ class Policy:
         return evidence
 
 
+def record_route(result: dict, *, workspace: Path | None = None) -> dict:
+    """Explicitly append a decision to an existing team route. Never change its status."""
+    policy = result.get("policy")
+    if not policy or "selection" not in policy:
+        raise _invalid("route", "give an optimize result with an explicit policy")
+    note = {"policy_sha256": policy["digest"], "spec_as_run_sha256": result["identity"]["spec_as_run_sha256"],
+            "selection": policy["selection"], "feasible_count": result["feasible_count"],
+            "infeasible_reasons": result["infeasible_reasons"], "status": result["status"],
+            "sources": {group: {k: v["source"] for k, v in policy[group].items() if v["active"]}
+                        for group in ("terms", "rules")}}
+    return team.route_note(policy["route"], wc.canonical_json(note), workspace=workspace)
+
+
 def _assess(rows: list[dict], coverage: dict, profile: pf.EffectiveProfile) -> dict:
     """Use DFX's exact comparison. A margin is in the metric unit, positive inside the limit."""
     selected = [row for row in rows if row["outcome"] != "NOT_APPLICABLE"]
-    failed = [row for row in selected if row["reason"] == ev.LIMIT_NOT_MET]
-    unknown = [row for row in selected if row["outcome"] == "NOT_EVALUATED"]
+    failed = [row for row in selected if row["outcome"] in ("FAIL", "ADVISORY")]
+    unknown = [row for row in selected if row["outcome"] in ("MANUAL_REVIEW", "NOT_EVALUATED")]
     outcome = "FAIL" if failed else "UNKNOWN" if unknown or not selected else "PASS"
     margin = None
     if outcome != "UNKNOWN":
         margin = min(_margin(row, profile) for row in (failed or selected))
     return {"outcome": outcome, "margin": margin, "coverage": coverage,
+            "unit": metrics.catalog()[coverage["metric"]].unit,
             "status": ev.worst(row["status"] for row in rows),
             "rows": [{k: row[k] for k in ("subject", "metric", "limit", "outcome", "reason", "status", "profile")}
                      for row in rows]}

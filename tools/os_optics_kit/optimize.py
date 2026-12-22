@@ -20,6 +20,7 @@ constraint is optional):
                     sources: {"target": ID}, {"rays": {"target": ID}} (share of a spot target's pupil rays that
                     arrive), {"paraxial": {components, wavelength_nm, quantity}}, {"solids": {quantity, component?,
                     member?}}, {"mtf": {observation, frequency_cyc_per_mm, ...}} (constraints only)
+  policy            optional route, term sources and DFX rules (diagnostic unless explicitly activated)
   aggregation       sum_squares (default) | sum_abs | max_abs: how objective errors combine
   value_use         exact (default) | reported;  imaging: the imaging request of MTF constraints
   invalid_residual  residual of an invalid candidate (default 1000);  ray_loss: infeasible (default) | report
@@ -103,7 +104,7 @@ RESULT_SCHEMA = "os-optics-kit.optimize"
 SCHEMA_VERSION = 1
 SPEC_KEYS = ("schema", "schema_version", "description", "project", "configuration", "variables", "objectives",
              "constraints", "aggregation", "value_use", "imaging", "invalid_residual", "ray_loss", "active_margin",
-             "solver", "verify")
+             "solver", "verify", "policy")
 VARIABLE_KEYS = ("name", "unit", "ops", "bounds", "nominal", "scale")
 OBJECTIVE_KEYS = ("name", "source", "goal", "scale", "weight")
 CONSTRAINT_KEYS = ("name", "source", "minimum", "maximum", "scale")
@@ -334,15 +335,23 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     if not isinstance(imaging, dict):
         raise _invalid("must be an imaging request object", "imaging")
     settings = _settings(document, method, max_evaluations, workers)
+    policy = None
+    policy_inputs: list[Path] = []
+    active_objectives, active_constraints = objectives, constraints
+    if "policy" in document:
+        from .constraint_policy import load_policy
+
+        policy = load_policy(document["policy"], spec_dir=spec_dir, inputs=policy_inputs)
+        active_objectives, active_constraints = policy.optimize_terms(objectives, constraints)
     try:
         problem = ea.Problem(
-            project=base,
+            project=base, policy=policy,
             variables=[ea.Variable(v["name"], v["ops"], tuple(v["bounds"]), nominal=v["nominal"], scale=v["scale"],
                                    unit=v["unit"]) for v in resolved],
             objectives=[ea.Objective(o["name"], o["source"], **{k: o[k] for k in ("goal", "scale", "weight") if k in o})
-                        for o in objectives],
+                        for o in active_objectives],
             constraints=[ea.Constraint(c["name"], c["source"], **{k: c[k] for k in ("minimum", "maximum", "scale")
-                                                                   if k in c}) for c in constraints],
+                                                                   if k in c}) for c in active_constraints],
             aggregation=document.get("aggregation", "sum_squares"), imaging=imaging,
             invalid_residual=document.get("invalid_residual", ea.DEFAULT_INVALID_RESIDUAL),
             value_use=wc.value_use_setting(document.get("value_use")), ray_loss=document.get("ray_loss", "infeasible"))
@@ -363,12 +372,15 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
                 "value_use": problem.value_use, "imaging": imaging, "invalid_residual": problem.invalid_residual,
                 "ray_loss": problem.ray_loss, "active_margin": document.get("active_margin", DEFAULT_ACTIVE_MARGIN),
                 "solver": settings.as_dict(), "verify": verify}
+    if policy is not None:
+        run_spec["policy"] = policy.as_dict()
     run_spec["solver"]["tolerances"] = {k: run_spec["solver"].pop(k) for k in TOLERANCE_KEYS}
     variables_used = [{"name": v["name"], "unit": v["unit"], "bounds": v["bounds"], "scale": v["scale"],
                        "nominal": v["nominal"], "nominal_source": v["nominal_source"]} for v in resolved]
     return {"spec": run_spec, "problem": problem, "settings": settings, "verify": verify, "base": base,
             "project": {**origin, "configuration": document.get("configuration")}, "spec_sha256": digest,
-            "active_margin": run_spec["active_margin"], "variables": variables_used}
+            "active_margin": run_spec["active_margin"], "variables": variables_used,
+            **({"policy_inputs": policy_inputs} if policy_inputs else {})}
 
 
 def _apply_ops(document: dict[str, Any], ops: list[dict[str, Any]]) -> dict[str, Any]:
@@ -424,6 +436,7 @@ def candidate_summary(record: solvers.EvaluationRecord, problem: Any, active_mar
         "active_constraints": [c["name"] for c in result.constraints if abs(c["margin"]) <= active_margin],
         "worst_residual": worst, "infeasible": list(result.infeasible), "ray_loss": result.ray_loss,
         "reason": result.reason,
+        **({"policy": result.policy} if result.policy is not None else {}),
         "identity": {k: identity.get(k) for k in ("project_hash", "engine_input_hash", "result_hash")}}
 
 
@@ -445,6 +458,7 @@ def history_line(record: solvers.EvaluationRecord) -> dict[str, Any]:
             "seconds": round(record.seconds, 6), "cache_hit": False,
             "engine_input_hash": (result.identity or {}).get("engine_input_hash"),
             "result_hash": (result.identity or {}).get("result_hash"),
+            **({"policy": result.policy} if result.policy is not None else {}),
             **({"lagged": list(record.lagged)} if record.lagged else {})}
 
 
@@ -496,12 +510,9 @@ def _compare(before: dict[str, float | None], after: dict[str, float | None], to
 
 def _same_problem(problem: Any, project: dict[str, Any], imaging: dict[str, Any] | None = None) -> Any:
     """``problem`` on a fixed ``project``: no variables, the same objectives, constraints and rules."""
-    from .study import evaluation_adapter as ea
+    from dataclasses import replace
 
-    return ea.Problem(project=project, variables=[], objectives=problem.objectives, constraints=problem.constraints,
-                      aggregation=problem.aggregation, imaging=problem.imaging if imaging is None else imaging,
-                      invalid_residual=problem.invalid_residual, value_use=problem.value_use,
-                      ray_loss=problem.ray_loss)
+    return replace(problem, project=project, variables=[], imaging=problem.imaging if imaging is None else imaging)
 
 
 def _verification(loaded: dict[str, Any], project: dict[str, Any], best: solvers.EvaluationRecord,
@@ -594,7 +605,8 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
                        edit=adapter_options.get("edit"), workers=workers)
     pool_size, refs = _pool_plan(loaded, session_factory, adapter_options)
     base_identity = _base_identity(loaded["base"])
-    inputs = (Path(spec) if isinstance(spec, (str, Path)) else None, loaded["project"].get("file"))
+    inputs = (Path(spec) if isinstance(spec, (str, Path)) else None, loaded["project"].get("file"),
+              *loaded.get("policy_inputs", ()))
     wc.prepare_output(out, overwrite, FILES, keep=inputs)  # a stale best-project.json must not outlive a rerun
     if session_factory is None:
         def session_factory() -> Any:
@@ -663,6 +675,11 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
                    **({} if outcome.lag is None else {"lagged": {k: v for k, v in outcome.lag.items()
                                                                  if k not in ("log", "last_jacobian_lagged")}})},
         "variables": loaded["variables"],
+        **({"policy": {**problem.policy.basis(), "selection": {
+            "criterion": "lowest objective among feasible full evaluations, earliest on a tie",
+            "index": chosen.index if chosen else None, "aggregation": problem.aggregation,
+            "objectives": [o.name for o in problem.objectives], "constraints": [c.name for c in problem.constraints]}}}
+           if problem.policy is not None else {}),
         "best": best, "start": start,
         "closest": None if nearest is None else candidate_summary(nearest, problem, loaded["active_margin"]),
         "feasible_count": sum(1 for r in full if r.result.valid and r.result.feasible is True),
@@ -692,6 +709,7 @@ def summary(result: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     dense = verification.get("dense") or {}
     return {
         "status": result["status"], "out": out_dir.as_posix(), "termination": result["termination"]["reason"],
+        **({"route": result["policy"]["route"]} if "policy" in result else {}),
         "solver_message": result["termination"]["solver_message"],
         "evaluations": result["counts"]["evaluations"], "cache_hits": result["counts"]["cache_hits"],
         "seconds": result["counts"]["seconds"], "feasible_count": result["feasible_count"],
@@ -760,18 +778,22 @@ def main(argv: list[str] | None = None) -> int:
                         "solver.workers; default 1: in this process)")
     parser.add_argument("--overwrite", action="store_true", help="replace the files of an earlier run in --out")
 
+    parser.add_argument("--record-route", action="store_true",
+                        help="append the policy and selection to the existing team route named by policy.route")
     parser.add_argument("--commit-best", action="store_true", help="record best-project.json in the workspace "
                         "design tree (node commit) with the metrics of a fresh run of it")
     parser.add_argument("--branch", metavar="SOLUTION", help="with --commit-best: the solution to write (default: "
                         "the bound or current solution, else the solution HEAD names)")
     parser.add_argument("-m", "--message", metavar="MSG", help="with --commit-best: the node's message")
-    parser.add_argument("--workspace", type=Path, metavar="DIR", help="with --commit-best: the directory holding "
+    parser.add_argument("--workspace", type=Path, metavar="DIR", help="the directory holding "
                         ".os-optics/ (default: the nearest of the current directory and its ancestors)")
 
     def workflow() -> dict[str, Any]:
         args = parser.parse_args(argv)
-        if not args.commit_best and (args.branch or args.message or args.workspace):
-            raise wc.WorkflowError("ARGUMENTS_INVALID", "--branch, --message and --workspace need --commit-best")
+        if not args.commit_best and (args.branch or args.message):
+            raise wc.WorkflowError("ARGUMENTS_INVALID", "--branch and --message need --commit-best")
+        if args.workspace and not (args.record_route or args.commit_best):
+            raise wc.WorkflowError("ARGUMENTS_INVALID", "--workspace needs --commit-best or --record-route")
         if args.branch is not None:  # refused before the search, not after it
             from .tree import store as tree_store
 
@@ -781,6 +803,14 @@ def main(argv: list[str] | None = None) -> int:
         result = run(args.spec, args.out, method=args.method, max_evaluations=args.max_evaluations,
                      overwrite=args.overwrite, workers=args.workers)
         document = summary(result, args.out)
+        if args.record_route:
+            from .constraint_policy import record_route
+
+            try:
+                document["route_note"] = record_route(result, workspace=args.workspace)
+            except wc.WorkflowError as exc:
+                document["route_note"] = {"error": exc.as_dict()}
+                print(json.dumps({"warning": {"code": "ROUTE_NOTE_FAILED", "message": str(exc)}}), file=sys.stderr)
         if args.commit_best:
             document["commit"] = commit_best(result, args.out, branch=args.branch, message=args.message,
                                              workspace=args.workspace)

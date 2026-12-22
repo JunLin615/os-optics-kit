@@ -159,6 +159,8 @@ def add_study_options(parser, default_studies, max_evaluations=None):
                        help="one-parameter study, repeatable: NAME=V1,V2,... or NAME=START..STOP:COUNT; replaces "
                             "the default studies: " + "; ".join(default_studies))
     group.add_argument("--no-studies", action="store_true", help="run the nominal design only")
+    group.add_argument("--policy", type=Path, metavar="FILE",
+                       help="route, selected target sources and optional DFX checks for workflow.json")
     group.add_argument("--max-evaluations", type=int, default=max_evaluations,
                        help="upper bound on Engine runs (nominal + all samples), checked before running "
                             + ("(default: no bound)" if max_evaluations is None else f"(default {max_evaluations})"))
@@ -266,9 +268,11 @@ def _short(value):
 
 # --------------------------------------------------------------------------------------------- running
 
-def _prepare(out_dir, overwrite):
+def _prepare(out_dir, overwrite, *, keep=()):
     out_dir = Path(out_dir)
     names = ("workflow.json", "nominal", "studies", "report", "synthetic")
+    if keep:
+        wc.check_output(out_dir, overwrite, names, keep=keep)
     if out_dir.exists() and any(out_dir.iterdir()):
         if not overwrite:
             raise wc.WorkflowError("OUTPUT_EXISTS", f"{out_dir} is not empty; choose a new directory or use "
@@ -353,8 +357,51 @@ def _plot_sweep(study_dir, target_ids, out_dir):
     return written, None
 
 
+def _policy_sample(policy, project, sample):
+    """A separate route projection. Keep the original sample and Engine outcome intact."""
+    from .study.evaluation_adapter import aggregate
+
+    evidence = policy.evaluate_candidate(project) if "refusal" not in project else {"checks": {}}
+    row = {"sample_id": sample.get("sample_id", "nominal"), "engine_outcome": sample["outcome"], **evidence}
+    if "terms" not in policy.document and not any(r["use"] in ("soft", "hard") for r in policy.rules.values()):
+        return row  # only diagnostics: no ranking or decision
+    targets = ([k for k in policy.document["terms"] if policy.active(k)]
+               if "terms" in policy.document else sample.get("selected_targets"))
+    outcome = wc.record_outcome({**sample, "selected_targets": targets})
+    excluded = []
+    if "terms" in policy.document:
+        row["targets"] = {t["id"]: {k: t.get(k) for k in ("value", "unit", "assessment", "status")}
+                          for t in sample.get("targets") or []}
+    if outcome != "PASS":
+        excluded = [f"target:{key}" for key in targets or ()
+                    if wc.record_outcome({**sample, "selected_targets": [key]}) != "PASS"] or [outcome]
+    errors, weights = [], []
+    for key, check in evidence["checks"].items():
+        rule = policy.rules[key]
+        if check["use"] == "hard" and check["outcome"] != "PASS":
+            excluded.append(f"dfx:{key}")
+        elif check["use"] == "soft":
+            errors.append(check["loss"] / rule.get("scale", 1.0))
+            weights.append(rule.get("weight", 1.0))
+    score = aggregate(errors, weights, "sum_squares")
+    if not math.isfinite(score):
+        excluded.append("AGGREGATE_NOT_FINITE")
+    return {**row, "selected_targets": targets, "target_outcome": outcome, "excluded_by": excluded,
+            "soft_loss": score if math.isfinite(score) else None}
+
+
+def _policy_study(rows):
+    result = {"samples": rows}
+    if rows and "excluded_by" in rows[0]:
+        eligible = sorted((r for r in rows if not r["excluded_by"]), key=lambda r: r["soft_loss"])
+        result["selection"] = {"criterion": "target PASS and hard rules met, lowest soft loss, input order on ties",
+                               "eligible": [r["sample_id"] for r in eligible],
+                               "selected": eligible[0]["sample_id"] if eligible else None}
+    return result
+
+
 def run_workflow(config, inputs, studies, out_dir, *, max_evaluations=None, max_plots=3, overwrite=False,
-                 workers=1):
+                 workers=1, policy=None):
     """Run the nominal design and the studies; write every artifact; return the full workflow summary.
 
     ``config``: ``workflow`` (script name), ``design`` (DESIGN_INFO key), ``info`` (its DESIGN_INFO entry),
@@ -362,7 +409,8 @@ def run_workflow(config, inputs, studies, out_dir, *, max_evaluations=None, max_
     reference rows, optional analysis dict), ``reference_method`` (text), ``analysis_keys`` (analysis fields shown
     for notable samples), ``default_studies``. ``workers``: worker processes for the study samples (one pool for
     every study; ``"auto"`` from the number of samples). ``max_evaluations``: optional bound on the Engine runs
-    (nominal + samples), checked before any run (``None``: no bound)."""
+    (nominal + samples), checked before any run (``None``: no bound). ``policy``: an optional route policy object
+    or file. The route selection in workflow.json leaves every Engine outcome intact."""
     started = time.perf_counter()
     target_order = list(config["info"]["targets"])
     total = 1 + sum(len(s["values"]) for s in studies) + int(config.get("planned_extra_evaluations", 0))
@@ -382,20 +430,33 @@ def run_workflow(config, inputs, studies, out_dir, *, max_evaluations=None, max_
                 docs[value] = ({"refusal": {"stage": "build", "code": exc.code, "problems": [exc.as_dict()]}},
                                params)
         planned.append((study, docs))
-    out_dir = _prepare(out_dir, overwrite)
+    keep = []
+    if policy is not None:
+        from .constraint_policy import load_policy
+
+        if isinstance(policy, (str, Path)):
+            path = Path(policy)
+            keep.append(path)
+            try:
+                policy = wc.read_json(path)
+            except (ValueError, OSError) as exc:
+                raise wc.WorkflowError("SPEC_INVALID", f"cannot read policy {path}: {exc}") from None
+        policy = load_policy(policy, spec_dir=keep[0].parent if keep else Path("."), inputs=keep)
+        policy.check_names(target_order)
+    out_dir = _prepare(out_dir, overwrite, keep=keep)
     samples = sum(len(s["values"]) for s in studies)
     if workers == "auto":
         workers = resources.suggest_workers(samples)[0]
     scheduler = schedulers.make_scheduler(None, workers) if workers > 1 and samples > 1 else None
     try:
         return _run(config, inputs, planned, out_dir, record_inputs=(nominal_doc, started, target_order),
-                    max_plots=max_plots, scheduler=scheduler)
+                    max_plots=max_plots, scheduler=scheduler, policy=policy)
     finally:
         if scheduler is not None:
             scheduler.close()
 
 
-def _run(config, inputs, planned, out_dir, *, record_inputs, max_plots, scheduler):
+def _run(config, inputs, planned, out_dir, *, record_inputs, max_plots, scheduler, policy=None):
     nominal_doc, started, target_order = record_inputs
     nominal_dir = out_dir / "nominal"
     record = wc.run_sample(nominal_doc, nominal_dir)
@@ -426,10 +487,14 @@ def _run(config, inputs, planned, out_dir, *, record_inputs, max_plots, schedule
             raise KeyboardInterrupt(f"the study {study['name']} was cancelled")
         evaluations += len(values)
         cf_rows, notable, analyses = [], [], {}
+        policy_rows = []
         for row in summary["rows"]:
             sample = agg.resolve_paths(wc.read_json(study_dir / "samples" / row["sample_id"] / "sample.json"),
                                        study_dir)
             value = row[f"param:{study['name']}"]
+            if policy is not None:
+                evidence = _policy_sample(policy, docs[value][0], sample)
+                policy_rows.append({**evidence, "sample_id": row["sample_id"], "value": value})
             if "refusal" in docs[value][0]:  # no Project was built: no closed-form check
                 notable.append(_notable({"value": value}, sample, config.get("analysis_keys"), None))
                 continue
@@ -469,6 +534,7 @@ def _run(config, inputs, planned, out_dir, *, record_inputs, max_plots, schedule
         study_summaries.append({
             "parameter": study["name"], "unit": study["unit"], "values": values,
             "counts": counts["by_outcome"],
+            **({"policy": _policy_study(policy_rows)} if policy is not None else {}),
             "pass_fraction": f"{counts['pass_fraction']['numerator']}/{counts['pass_fraction']['denominator']}",
             "notable": notable, "closed_form": totals, "plots": [p["target"] for p in plots],
             "plots_note": note, "seconds": round(time.perf_counter() - t0, 3),
@@ -495,6 +561,8 @@ def _run(config, inputs, planned, out_dir, *, record_inputs, max_plots, schedule
                "installed_catalog": wc.catalog_identity(),
                "environment": wc.environment(), "provenance": config["info"]["provenance"],
                "compact_analysis": bool(config.get("compact_analysis"))}
+    if policy is not None:
+        summary["policy"] = {**policy.basis(), "nominal": _policy_sample(policy, nominal_doc, record)}
     extra = config.get("after_studies")
     if extra is not None:
         summary.update(extra(out_dir, inputs, nominal_doc, record))
@@ -599,6 +667,8 @@ def compact(summary):
            "studies": studies, "evaluations": summary["evaluations"], "seconds": summary["seconds"],
            "engine_build_id": summary["engine"]["engine_build_id"],
            "catalog_version": summary["catalog"]["catalog_version"], "paths": summary["paths"]}
+    if "policy" in summary:
+        out["route"] = summary["policy"]["route"]
     if nominal.get("error"):
         out["nominal"]["error"] = nominal["error"]
     if nominal.get("analysis") and summary.get("compact_analysis"):
@@ -633,7 +703,7 @@ def main(config, defaults, argv=None, *, description, extra_options=None):
             run_config = config["configure"](run_config, args)
         summary = run_workflow(run_config, inputs_from_args(args, config["info"]), studies, args.out,
                                max_evaluations=args.max_evaluations, max_plots=args.max_plots,
-                               overwrite=args.overwrite, workers=args.workers)
+                               overwrite=args.overwrite, workers=args.workers, policy=args.policy)
         return compact(summary)
 
     return wc.emit(workflow, EXIT_CODES, execution_of=lambda summary: (summary.get("nominal") or {}).get("execution"))

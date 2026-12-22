@@ -128,7 +128,10 @@ import json
 import math
 import numbers
 import sys
-from typing import Any, Callable, Collection, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence
+
+if TYPE_CHECKING:
+    from ..constraint_policy import Policy
 
 from ..imaging_results import basis_facts as _basis_facts, quantity_kind as _quantity_kind
 from ..workflow_common import VALUE_USES, target_value_use, value_usable
@@ -313,6 +316,7 @@ class Problem:
     invalid_residual: float = DEFAULT_INVALID_RESIDUAL
     value_use: str = "exact"
     ray_loss: str = "infeasible"
+    policy: Policy | None = None
 
     def __post_init__(self) -> None:
         if self.aggregation not in AGGREGATIONS:
@@ -332,7 +336,7 @@ class Problem:
             raise ProblemError(f"objective and constraint names must be unique together: {', '.join(duplicated)}")
         for o in self.objectives:
             owner = f"objective {o.name!r}"
-            _check_source(owner, o.source, allow_mtf=False)
+            self._validate_source(o, owner)
             _bound(owner, "goal", o.goal)
             if not (_finite(o.scale) and o.scale > 0):
                 raise ProblemError(f"{owner}: scale must be a positive finite number")
@@ -340,7 +344,7 @@ class Problem:
                 raise ProblemError(f"{owner}: weight must be a finite number >= 0")
         for c in self.constraints:
             owner = f"constraint {c.name!r}"
-            _check_source(owner, c.source, allow_mtf=True)
+            self._validate_source(c, owner)
             if c.minimum is None and c.maximum is None:
                 raise ProblemError(f"{owner}: give minimum and/or maximum")
             _bound(owner, "minimum", c.minimum)
@@ -366,6 +370,16 @@ class Problem:
                                    f"({', '.join(PUPIL_METRICS)}), not {item.source['rays']['target']!r}")
         if not (_finite(self.invalid_residual) and self.invalid_residual > 0):
             raise ProblemError("invalid_residual must be a positive finite number")
+
+    def _validate_source(self, item: Objective | Constraint, owner: str) -> None:
+        source = item.source
+        if self.policy and isinstance(source, dict) and set(source) == {"dfx"}:
+            rule_id = source["dfx"]
+            use = "hard" if isinstance(item, Constraint) else "soft"
+            if (isinstance(rule_id, str) and item.name == f"dfx:{rule_id}" and
+                    self.policy.rules.get(rule_id, {}).get("use") == use):
+                return
+        _check_source(owner, source, allow_mtf=isinstance(item, Constraint))
 
     def sourced(self) -> list[Objective | Constraint]:
         return [*self.objectives, *self.constraints]
@@ -435,6 +449,7 @@ class CandidateResult:
     ray_loss: list[dict[str, Any]] = field(default_factory=list)
     #: The source kinds a partial evaluation skipped (``Adapter.evaluate(x, skip=...)``); empty for a full one.
     lagged: list[str] = field(default_factory=list)
+    policy: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """The result as plain data that serializes as strict JSON: a non-finite number anywhere (an echoed candidate
@@ -447,6 +462,8 @@ class CandidateResult:
                "reason": self.reason, "evaluation": self.evaluation, "identity": self.identity}
         if self.lagged:
             out["lagged"] = list(self.lagged)
+        if self.policy is not None:
+            out["policy"] = self.policy
         return _json_safe(out)
 
 
@@ -625,6 +642,11 @@ class Adapter:
             result.evaluation = _scope_of(ev)
             result.identity = ev.identity
             readings = self._readings(ev, document, skipped)
+            if problem.policy is not None:
+                result.policy = problem.policy.evaluate_candidate(document)
+                for rule_id, check in result.policy["checks"].items():
+                    if check["use"] in ("hard", "soft"):
+                        readings[_reading_key({"dfx": rule_id})] = _dfx_reading(rule_id, check)
             self._score(result, readings, skipped)
         except _Refused as refused:
             if not result.x and isinstance(x, Mapping):
@@ -633,6 +655,10 @@ class Adapter:
         except Exception as exc:  # anything else the Engine raises is still a reason, never an escape
             self._invalid(result, {"code": "ENGINE_ERROR", "stage": "evaluation", "message": str(exc),
                                    "error_code": getattr(exc, "code", type(exc).__name__)})
+        if problem.policy is not None:
+            if result.policy is None:
+                result.policy = {"route": problem.policy.route, "checks": {}}
+            result.policy["excluded_by"] = [] if skipped else _exclusions(result)
         assert len(result.residuals) == self.size
         return result
 
@@ -886,6 +912,24 @@ class Adapter:
         if partial and result.feasible is True:
             result.feasible = None  # not established without the skipped sources
         result.valid = True
+
+
+def _dfx_reading(rule_id: str, check: dict) -> dict:
+    """A measured hard margin or a one-sided soft loss. Unknown is never an observed pass."""
+    value = check["loss"] if check["use"] == "soft" else check["margin"]
+    return {"value": value, "value_kind": "NO_VALUE" if value is None else "EXACT",
+            "state": check["outcome"], "quantity_id": f"dfx:{rule_id}"}
+
+
+def _exclusions(result: CandidateResult) -> list[str]:
+    """Actual reasons a full candidate cannot be selected. Never infer pruning from a warning."""
+    if not result.valid:
+        reason = result.reason or {}
+        quantity = (reason.get("reading") or {}).get("quantity_id")
+        return [reason.get("code", "INVALID")] + ([quantity] if quantity else [])
+    reasons = [c["name"] for c in result.constraints if c["satisfied"] is not True]
+    reasons.extend(code for code in result.infeasible if code != "CONSTRAINT_VIOLATED")
+    return reasons
 
 
 def _satisfied(members: list[dict[str, Any]], margins: list[float]) -> bool | None:
