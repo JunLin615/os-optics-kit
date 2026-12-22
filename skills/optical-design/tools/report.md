@@ -49,6 +49,10 @@ For a study: `os-optics-kit report study --project project.json --plots study/pl
 
 ## Limits
 
+- Study reports compare the plan, CSV, sample records, Project file hashes and summary. A discrepancy
+  stops the report. SAVED_RUN also checks the saved run and its result. SESSION_ATTACHMENT checks the
+  separate complete run kept for a session. RECORD_ONLY has no saved run to verify. NOT_RUN has no
+  evaluation. An unexecuted sample cannot supply a Project for evidence.
 - Numbers are copied from the saved files; nothing is interpreted beyond the computed comparisons.
 - From Python, `os_optics_kit.build_report.build_report(..., sections=[...], artifacts=[...])` adds your
   own sections and files.

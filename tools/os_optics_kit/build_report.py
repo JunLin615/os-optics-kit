@@ -82,58 +82,69 @@ def _table(header, rows):
 
 def _check_study(study, summary):
     """Check the saved population before emitting any fractions or naming a best sample."""
-    from .study.aggregate import counts
+    from .study.aggregate import counts, target_units
 
     rows = summary["rows"]
     calculated = counts(rows)
     saved = summary["counts"]
-    if (saved.get("requested") != calculated["requested"] or saved.get("by_outcome") != calculated["by_outcome"]
+    if (any(saved.get(key) != calculated[key] for key in ("requested", "by_outcome", "by_execution"))
             or any(saved.get(key, {}).get(part) != calculated[key][part]
                    for key in ("pass_fraction", "pass_fraction_among_evaluable")
-                   for part in ("numerator", "denominator"))):
+                   for part in ("numerator", "denominator", "value"))):
         raise wc.WorkflowError("STUDY_COUNTS", "summary counts or denominators differ from the sample rows")
     by_id = {row["sample_id"]: row for row in rows}
     base = (study.get("base_project") or {}).get("project_hash")
     identity = summary.get("identity") or {}
     if len(by_id) != len(rows) or identity.get("base_project_hash", base) != base:
         raise wc.WorkflowError("STUDY_IDENTITY", "duplicate sample or different base Project in summary")
+    if identity.get("engine") != study.get("engine"):
+        raise wc.WorkflowError("STUDY_IDENTITY", "summary and study name different Engines")
+    if summary.get("targets", {}) != target_units(rows):
+        raise wc.WorkflowError("STUDY_IDENTITY", "summary target units differ from the sample rows")
+    if summary.get("feasible") is not None and summary["feasible"] != sum(r.get("feasible") is True for r in rows):
+        raise wc.WorkflowError("STUDY_COUNTS", "feasible count differs from the sample rows")
     best = summary.get("best")
     if best:
         chosen = by_id.get(best["sample_id"], {})
         objective = best.get("objective") or {}
+        params = best.get("parameters") or {}
         if (chosen.get("outcome") != best["outcome"] or chosen.get("feasible") is False
+                or any(chosen.get(f"param:{k}") != p["value"] or chosen.get(f"param:{k}:unit") != p["unit"]
+                       for k, p in params.items())
                 or (objective and chosen.get(objective["column"]) != objective.get("value"))):
             raise wc.WorkflowError("STUDY_IDENTITY", "best sample differs from the saved feasible row")
 
 
 def study_section(study_dir, out_dir, project=None):
+    from .study.report_records import checked_records
+
     study_dir = Path(study_dir)
     study = wc.read_json(study_dir / "study.json")
     summary = wc.read_json(study_dir / "summary.json")
     _check_study(study, summary)
-    rows = summary["rows"]
+    normalized = study.get("normalized") or {}
     artifacts = [_artifact(study_dir / name, out_dir, role) for name, role in (
         ("study.json", "study"), ("summary.json", "summary"), ("table.csv", "table"))]
     samples = []
-    for row in rows:
+    for row, record, verification in checked_records(study_dir, study, summary):
         sample_dir = study_dir / "samples" / row["sample_id"]
-        record = wc.read_json(sample_dir / "sample.json") if (sample_dir / "sample.json").is_file() else {}
-        identity = record.get("identity") or {}
-        if record.get("sample_id", row["sample_id"]) != row["sample_id"] or any(
-                row.get(key) is not None and identity.get(key) != row[key]
-                for key in ("project_hash", "input_hash", "result_hash")):
-            raise wc.WorkflowError("STUDY_IDENTITY", f"{row['sample_id']}: summary and sample identity differ")
         entry = {"sample_id": row["sample_id"], "outcome": row["outcome"], "status": row["status"],
+                 "verification": verification,
                  "parameters": record.get("parameters"), "targets": record.get("targets", []),
                  "execution": record.get("execution"), "requirements": record.get("requirements"),
                  "model_scope_issues": record.get("model_scope_issues", []),
                  "out_of_model_issues": record.get("out_of_model_issues", []), "warnings": record.get("warnings", []),
                  "error": record.get("error"), "identity": record.get("identity"),
                  "run_dir": None if row.get("run_dir") is None else wc.relative(study_dir / row["run_dir"], out_dir)}
-        for name, role in (("project.json", "sample project"), ("sample.json", "sample record"),
-                           ("run/manifest.json", "run manifest")):
-            if (sample_dir / name).is_file():
-                artifacts.append(_artifact(sample_dir / name, out_dir, f"{role} {row['sample_id']}"))
+        if record.get("project_file_sha256"):
+            project_item = _artifact(sample_dir / "project.json", out_dir, f"sample project {row['sample_id']}")
+            if project_item["sha256"] != record["project_file_sha256"]:
+                raise wc.WorkflowError("STUDY_IDENTITY", f"{row['sample_id']}: sample Project changed while reading")
+            artifacts.append(project_item)
+        if verification != "NOT_RUN":
+            artifacts.append(_artifact(sample_dir / "sample.json", out_dir, f"sample record {row['sample_id']}"))
+        if entry["run_dir"]:
+            artifacts.append(_artifact(sample_dir / "run/manifest.json", out_dir, f"run manifest {row['sample_id']}"))
         samples.append(entry)
     freshness = None
     if project is not None:  # one Project check for the study; the Engine's run freshness for a current sample
@@ -146,8 +157,10 @@ def study_section(study_dir, out_dir, project=None):
     if best is not None and freshness is not None and freshness["freshness"] == "HISTORICAL":
         best = {**best, "outcome_label": f"HISTORICAL {best['outcome']}"}
     return {"kind": "study", "study_dir": wc.relative(study_dir, out_dir),
-            "base_project": study.get("base_project"), "parameters": study["normalized"]["parameters"],
-            "selected_targets": study["normalized"].get("targets"), "constraints": summary["constraints"],
+            "base_project": study.get("base_project"),
+            "parameters": normalized.get("parameters", study.get("parameters")) or [],
+            "selected_targets": normalized.get("targets", summary.get("selected_targets")),
+            "constraints": summary["constraints"],
             "objective": summary["objective"], "budget": study.get("budget"), "stop_on": study.get("stop_on"),
             "counts": summary["counts"], "feasible": summary["feasible"], "best": best,
             "no_feasible": summary["no_feasible"], "stopped_by": summary.get("stopped_by"),
@@ -321,7 +334,8 @@ def _result_sections(report):
             lines.append(f"Base project: {base.get('file') or '-'}, project hash `{base.get('project_hash')}`")
         lines.append("")
         lines += _table(["parameter", "unit", "values"], [
-            [p["name"], p["unit"] or "-", ", ".join(_fmt(v) for v in p["values"])] for p in section["parameters"]])
+            [p["name"], p.get("unit") or "-", ", ".join(_fmt(v) for v in p.get("values") or []) or "-"]
+            for p in section["parameters"]])
         lines += ["", f"Selected targets: {section['selected_targets'] or 'all'}; constraints: "
                       f"{wc.canonical_json(section['constraints'])}; objective: "
                       f"{wc.canonical_json(section['objective'])}; budget: "
@@ -382,6 +396,9 @@ def _result_sections(report):
                          f"{wc.canonical_json(section['no_feasible']['failed_constraints'])}.")
         lines.append(f"Feasible samples: {section['feasible']}.")
         lines.append("")
+        lines += ["SAVED_RUN compares the sample with a verified saved run. SESSION_ATTACHMENT checks a separate "
+                  "complete run attached to a selective evaluation. RECORD_ONLY checks the saved record against "
+                  "the summary. NOT_RUN marks a missing evaluation. No evaluations were rerun.", ""]
         shown = section["samples"][:MAX_SAMPLE_ROWS]
         rows = []
         for s in shown:
@@ -389,8 +406,9 @@ def _result_sections(report):
                                for k, v in (s["parameters"] or {}).items())
             run = f"[run]({s['run_dir']})" if s["run_dir"] else "-"
             rows.append([s["sample_id"], s.get("outcome_label", s["outcome"]), params, _target_cells(s["targets"]),
-                         (s["error"] or {}).get("code") or "-", run])
-        lines += _table(["sample", "outcome", "parameters", "targets (value unit status)", "error", "run"], rows)
+                         (s["error"] or {}).get("code") or "-", s["verification"], run])
+        lines += _table(["sample", "outcome", "parameters", "targets (value unit status)", "error", "verification",
+                         "run"], rows)
         if len(section["samples"]) > MAX_SAMPLE_ROWS:
             lines.append(f"\n{len(section['samples']) - MAX_SAMPLE_ROWS} more samples in "
                          f"[table.csv]({section['study_dir']}/table.csv).")

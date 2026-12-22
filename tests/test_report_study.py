@@ -1,0 +1,159 @@
+"""A report must not combine a sample, its saved run and evidence for different Projects."""
+
+import shutil
+
+import pytest
+
+from os_optics_kit import build_report as br, study, study_tool as st, workflow_common as wc
+from tests.workflow_fixtures import ENGINE_MISSING, HAS_ENGINE, expander
+
+pytestmark = pytest.mark.skipif(not HAS_ENGINE, reason=ENGINE_MISSING)
+
+
+@pytest.fixture(scope="module")
+def candidates(tmp_path_factory):
+    root = tmp_path_factory.mktemp("candidates")
+    st.run_candidates([("A", expander(), "a.json"), ("B", expander(f2=160.), "b.json")], root)
+    return root
+
+
+@pytest.fixture
+def archive(candidates, tmp_path):
+    return shutil.copytree(candidates, tmp_path / "study")
+
+
+def index(root):
+    name = "samples/s0001/project.json"
+    row = dict(id="one", subject="s0001", project=name, project_sha256=wc.sha256_file(root / name),
+               metric="throughput", stage="independent", grid="32x32", status="MISSING", access="external",
+               value="", unit="", sources="", sha256="")
+    file = root / "index.csv"
+    wc.write_csv(file, [row], list(row))
+    return file
+
+
+def test_checked_run_without_evaluating(archive, monkeypatch):
+    import os_optics.local as local
+
+    monkeypatch.setattr(local, "run_optical_project", lambda *a, **k: pytest.fail("must not rerun"))
+    report = br.build_report([archive], evidence=index(archive))
+    assert report["evidence"]["counts"]["missing"] == 1
+    assert [s["verification"] for s in report["section"]["samples"]] == ["SAVED_RUN"] * 2
+
+
+@pytest.mark.parametrize("change_record", [False, True])
+def test_replacing_project_and_rehashing_evidence_fails(archive, change_record):
+    sample = archive / "samples" / "s0001"
+    project = sample / "project.json"
+    shutil.copyfile(archive / "samples" / "s0002" / "project.json", project)
+    if change_record:
+        record = wc.read_json(sample / "sample.json")
+        record["project_file_sha256"] = wc.sha256_file(project)
+        wc.write_json(sample / "sample.json", record)
+    with pytest.raises(wc.WorkflowError, match="Project") as error:
+        br.build_report([archive], evidence=index(archive))
+    assert error.value.code == "STUDY_IDENTITY"
+    assert not (archive / "report").exists()
+
+
+@pytest.mark.parametrize("change", ["outcome", "assessment", "value", "both", "labels", "run_dir", "extra"])
+def test_disagreeing_sample_and_summary_fail(archive, change):
+    path = archive / "samples" / "s0001" / "sample.json"
+    record = wc.read_json(path)
+    row = wc.read_json(archive / "summary.json")["rows"][0]
+    assert row["outcome"] == "PASS"
+    if change == "outcome":
+        record["outcome"] = "FAIL"
+    elif change == "assessment":
+        record["targets"][0].update(value=999, assessment="UNMET")
+        record["outcome"] = "FAIL"
+    elif change == "labels":
+        record["parameters"]["candidate"]["value"] = 2
+    elif change == "run_dir":
+        record["run_dir"] = "samples/s0002/run"
+    elif change == "extra":
+        record["targets"] *= 2
+    else:
+        record["targets"][0]["value"] = 999
+    wc.write_json(path, record)
+    if change == "both":
+        # A new summary can agree with a damaged sample and still contradict the saved run.
+        study.aggregate_generic(archive)
+    with pytest.raises(wc.WorkflowError, match="saved run" if change == "both" else "s0001") as error:
+        br.build_report([archive])
+    assert error.value.code == "STUDY_IDENTITY"
+
+
+def test_replaced_with_other_valid_run(archive):
+    first = archive / "samples" / "s0001" / "run"
+    first.rename(first.with_name("original"))
+    shutil.copytree(archive / "samples" / "s0002" / "run", first)
+    with pytest.raises(wc.WorkflowError, match="saved run"):
+        br.build_report([archive])
+
+
+def transformed(request, sample_dir, limits):
+    if request["sample_id"] == "unknown":
+        return wc.error_record("condition", "NO_DATA", [])
+    return study.run_project({**request, "project": expander(f2=160.)}, sample_dir, limits)
+
+
+def test_custom_study_without_normalized_can_transform_project(tmp_path):
+    header = study.study_header("temperature", parameters=[{"name": "temperature", "unit": "degC"}])
+    requests = [study.make_request(sid, expander(), labels={"parameters": {
+        "temperature": {"value": temp, "unit": "degC"}}}) for sid, temp in [("hot", 40), ("unknown", 100)]]
+    study.plan_study(tmp_path, header, requests)
+    study.execute_study(tmp_path, evaluator=transformed)
+    study.aggregate_generic(tmp_path)
+    section = br.build_report([tmp_path])["section"]
+    assert section["parameters"] == header["parameters"]
+    assert [s["verification"] for s in section["samples"]] == ["SAVED_RUN", "RECORD_ONLY"]
+    assert "temperature=40 degC" in (tmp_path / "report" / "report.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("keep,scope", [("all", "SESSION_ATTACHMENT"), ("none", "RECORD_ONLY")])
+def test_kept_session_is_a_separate_result(tmp_path, keep, scope):
+    st.run_candidates([("A", expander(), "a.json")], tmp_path, evaluator="session", keep_runs=keep)
+    assert br.build_report([tmp_path])["section"]["samples"][0]["verification"] == scope
+
+
+@pytest.mark.parametrize("change", ["value", "execution", "table", "omitted", "missing_run"])
+def test_inconsistent_counts_population_and_artifacts_fail(archive, change):
+    summary = wc.read_json(archive / "summary.json")
+    if change == "value":
+        summary["counts"]["pass_fraction"]["value"] = 22.
+    elif change == "execution":
+        summary["counts"]["by_execution"] = {"COMPLETED": 55}
+    elif change == "missing_run":
+        manifest = archive / "samples" / "s0001" / "run" / "manifest.json"
+        manifest.rename(manifest.with_suffix(".old"))
+    else:
+        rows = summary["rows"][:-1]
+        wc.write_csv(archive / "table.csv", rows, summary["columns"])
+        if change == "omitted":
+            summary.update(rows=rows, counts=study.counts(rows))
+    wc.write_json(archive / "summary.json", summary)
+    with pytest.raises(wc.WorkflowError) as error:
+        br.build_report([archive])
+    assert error.value.code == ("STUDY_COUNTS" if change in ("execution", "value") else "STUDY_IDENTITY")
+
+
+def test_unexecuted_record_cannot_adopt_leftover_project(archive):
+    sample = archive / "samples" / "s0001" / "sample.json"
+    sample.rename(sample.with_suffix(".old"))
+    study.aggregate_generic(archive)
+    report = br.build_report([archive])
+    assert report["section"]["samples"][0]["verification"] == "NOT_RUN"
+    assert not any(a["role"].endswith("s0001") for a in report["artifacts"])
+    with pytest.raises(wc.WorkflowError, match="subject"):
+        br.build_report([archive], evidence=index(archive))
+
+
+def test_tolerance_nominal_is_outside_denominator(tmp_path):
+    from os_optics_kit import tolerance_study as ts
+    from tests.test_study_tools import TOLERANCE_SPEC
+
+    ts.run_tolerance({**TOLERANCE_SPEC, "samples": 2}, tmp_path, base=expander(), plots=False, report=False)
+    report = br.build_report([tmp_path])
+    assert report["section"]["counts"]["requested"] == 2
+    assert [r["sample_id"] for r in report["section"]["samples"]] == ["s0001", "s0002"]
