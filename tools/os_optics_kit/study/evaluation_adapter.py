@@ -1115,9 +1115,9 @@ def _mtf_member(analysis: Any, q: Any, frequency: float) -> dict[str, Any]:
         reading["basis_note"] = (f"read from the imaging curve {q.values_ref} at the frequency axis "
                                  f"{prefix}.frequencies_cyc_per_mm (state {state}, no engine value_basis)")
     curve = analysis.arrays.get(q.values_ref) if q.values_ref else None
-    if prefix.endswith("#poly") and q.values_ref and q.values_ref != q.quantity_id:
+    if q.values_ref and (q.values_ref != q.quantity_id or prefix.rpartition("#")[0] != reading["source_id"]):
         curve = None
-        reading.update(reason="NO_CURVE", message="a spectral sum must reference its own transfer array")
+        reading.update(reason="NO_CURVE", message="a transfer curve must reference its own line and direction")
     axis = analysis.arrays.get(f"{prefix}.frequencies_cyc_per_mm")
     if isinstance(curve, list) and isinstance(axis, list) and len(curve) == len(axis):
         index = next((i for i, f in enumerate(axis) if abs(float(f) - frequency) <= 1e-9 * max(1.0, frequency)), None)

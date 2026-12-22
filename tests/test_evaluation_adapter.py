@@ -534,6 +534,16 @@ def test_a_spectral_sum_needs_an_exact_selector_even_when_every_line_passes():
     assert not missing.valid and missing.reason["code"] == "MTF_SOURCE_NOT_FOUND"
 
 
+@pytest.mark.parametrize("wrong", ["SRC#1.mtf_tangential", "SRC#0.mtf_sagittal"])
+def test_mtf_cannot_use_another_frequency_aligned_array(wrong):
+    qid = "SRC#0.mtf_tangential"
+    analysis = _analysis([(qid, "SRC", 500, "KNOWN", [1.0, 0.3, 0.05])])
+    analysis.arrays[wrong] = [1.0, 0.95, 0.85]
+    analysis.quantities[0].values_ref = wrong
+    result = _adapter(_mtf_problem(_mtf("mtf20", quantity_id=qid)), analysis=analysis).evaluate({})
+    assert not result.valid and result.feasible is None and result.reason["code"] == "QUANTITY_UNAVAILABLE"
+
+
 def test_two_mtf_constraints_keep_their_own_readings():
     # before: readings were keyed by name, so a second constraint named alike overwrote the first
     analysis = _analysis([("SRC#0.mtf_tangential", "SRC", 587.6, "KNOWN", [1.0, 0.6, 0.3]),

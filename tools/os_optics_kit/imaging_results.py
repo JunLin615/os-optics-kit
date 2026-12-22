@@ -10,8 +10,7 @@ A requested polychromatic result is a separate entry ``<source>#poly`` with its 
 Read its complex transfer using :func:`curve` with ``kind="otf"`` and :func:`otf_at`.
 No sum is inferred from the individual MTFs.
 
-Nothing is computed here: the numbers are the Engine's, read as stored. What this module adds is the rule for when a
-stored array is a curve:
+Use the Engine's numbers as stored. Consistency checks can withhold a curve, never replace its samples.
 
 * a curve is **usable** when its quantity's ``state`` is ``KNOWN`` or ``KNOWN_ZERO`` and its array exists. The Engine
   keeps arrays for quantities it declines (a geometric MTF outside its regime, a PSF window too small, a stand-in
@@ -69,6 +68,11 @@ class ImagingDocumentError(ValueError):
 
     def as_dict(self) -> dict[str, Any]:
         return {"code": self.code, "message": str(self)}
+
+
+def _get(item: Any, key: str) -> Any:
+    """Read a field only from a well-formed JSON object in the archived analysis."""
+    return item.get(key) if isinstance(item, dict) else None
 
 
 def _finite(value: Any) -> bool:
@@ -396,9 +400,12 @@ def curve(document: dict[str, Any], line_id: str, kind: str = "mtf", direction: 
                   model_basis=q.get("basis"), value_basis=q.get("value_basis"),
                   converged=convergence.get("converged"), convergence_difference=convergence.get("difference"))
     ref = q.get("values_ref")
-    raw = arrays.get(ref or qid) if ref is None or isinstance(ref, str) else None
-    # A spectral sum is always bound to its own line, quantity and axis. Never take the
-    # reference wavelength's stored curve or a stale unreferenced diagnostic array.
+    # A legacy single-line document can omit the reference and use the quantity ID.
+    # A reference that explicitly names a different source, component or direction cannot be used.
+    monitor = _get(document.get("settings"), "monitor")
+    bound = (ref in (None, qid) and scope.get("source_id", source) == source
+             and (monitor is None or scope.get("observation_id", monitor) == monitor))
+    raw = arrays.get(qid) if bound else None
     poly = line_id.endswith("#poly")
     aligned = (isinstance(frequencies, list) and all(_finite(f) and f >= 0 for f in frequencies)
                and _samples(raw, len(frequencies), pairs=kind == "otf")

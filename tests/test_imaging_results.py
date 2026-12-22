@@ -106,6 +106,21 @@ class CurveTests(unittest.TestCase):
                          ("KNOWN", "EXACT", True, True))
         self.assertEqual(record["model_basis"], "SRC0#0.diffraction")
 
+    def test_single_line_must_not_read_another_line_direction_or_monitor(self):
+        qid = "SRC0#0.mtf_tangential"
+        for ref, source, monitor in [("SRC1#0.mtf_tangential", "SRC0", "image_plane"),
+                                     ("SRC0#0.mtf_sagittal", "SRC0", "image_plane"),
+                                     (qid, "SRC1", "image_plane"), (qid, "SRC0", "another")]:
+            with self.subTest(ref=ref, source=source, monitor=monitor):
+                doc = ir.load(SONNAR)
+                quantity = next(q for q in doc["quantities"] if q["quantity_id"] == qid)
+                quantity["values_ref"] = ref
+                quantity["scope"].update(source_id=source, observation_id=monitor)
+                curve = ir.curve(doc, "SRC0#0")
+                self.assertEqual((curve["status"], curve["value_kind"], curve["values"]),
+                                 ("NO_CURVE", "NO_VALUE", None))
+                self.assertTrue(ir.curve(doc, "SRC1#0")["usable"])
+
     def test_a_declined_curve_with_an_array_gives_no_values(self):
         self.assertIn("SRC0#0.geometric_mtf_tangential", self.sonnar["arrays"])  # the Engine keeps the estimate
         record = ir.curve(self.sonnar, "SRC0#0", "geometric_mtf", "tangential")
