@@ -485,6 +485,31 @@ def test_one_unusable_curve_makes_the_mtf_reading_unavailable():
     assert _adapter(_mtf_problem(_mtf("mtf20", source_id="SRC0")), analysis=analysis).evaluate({}).valid
 
 
+def test_a_spectral_sum_needs_an_exact_selector_even_when_every_line_passes():
+    poly = "SRC#poly.mtf_tangential"
+    analysis = _analysis([("SRC#0.mtf_tangential", "SRC", 500, "KNOWN", [1.0, 0.9, 0.85]),
+                          ("SRC#1.mtf_tangential", "SRC", 600, "KNOWN", [1.0, 0.9, 0.8]),
+                          (poly, "SRC", None, "KNOWN", [1.0, 0.6, 0.05])])
+    settings = {"polychromatic": True}
+    problem = _mtf_problem(_mtf("default"), _mtf("source", source_id="SRC"), _mtf("sum", quantity_id=poly),
+                           imaging=settings)
+    result = _adapter(problem, analysis=analysis).evaluate({})
+    assert result.valid and not result.feasible
+    default, source, combined = result.constraints
+    for entry in (default, source):
+        assert entry["satisfied"] and entry["value"] == 0.8
+        assert [m["wavelength_nm"] for m in entry["members"]] == [500, 600]
+    assert not combined["satisfied"] and combined["value"] == 0.05 and combined["quantity_id"] == poly
+    assert combined["wavelength_nm"] is None and combined["imaging_request"]["polychromatic"]
+    # Neither an unrelated spectrum nor an absent sum can silently fall back to a passing component.
+    analysis.quantities[-1].values_ref = "SRC#0.mtf_tangential"
+    invalid = _adapter(problem, analysis=analysis).evaluate({})
+    assert not invalid.valid and invalid.reason["code"] == "QUANTITY_UNAVAILABLE"
+    analysis.quantities.pop()
+    missing = _adapter(problem, analysis=analysis).evaluate({})
+    assert not missing.valid and missing.reason["code"] == "MTF_SOURCE_NOT_FOUND"
+
+
 def test_two_mtf_constraints_keep_their_own_readings():
     # before: readings were keyed by name, so a second constraint named alike overwrote the first
     analysis = _analysis([("SRC#0.mtf_tangential", "SRC", 587.6, "KNOWN", [1.0, 0.6, 0.3]),
@@ -511,6 +536,28 @@ def _case(name):
 
 def _imaging(name):
     return json.loads((ROOT / "cases" / name / "imaging-request.json").read_text(encoding="utf-8"))
+
+
+@engine
+def test_engine_mono_and_poly_constraints_have_distinct_binding_curves():
+    from os_optics.contracts.imaging import ImagingRequestV1
+
+    if "polychromatic" not in ImagingRequestV1.model_fields:
+        pytest.skip("This Engine does not provide a spectral transfer curve")
+    common = {"observation": "image", "frequency_cyc_per_mm": 40, "source_id": "SRC"}
+    problem = ea.Problem(
+        project=_case("achromatic-imaging"), variables=[],
+        constraints=[ea.Constraint("lines", {"mtf": common}, minimum=0.62),
+                     ea.Constraint("sum", {"mtf": {**common, "quantity_id": "SRC#poly.mtf_tangential"}}, minimum=0.62)],
+        imaging={**_imaging("achromatic-imaging"), "include_psf_map": False, "launch_grid": 40,
+                 "polychromatic": True, "wavelengths_nm": [486.1327, 587.5618, 656.2725], "spectral_weights": [1, 2, 1]},
+    )
+    result = ea.Adapter(problem).evaluate({})
+    assert result.valid and not result.feasible, result.reason
+    mono, poly = result.constraints
+    assert len(mono["members"]) == 3 and mono["value"] < 0.62 < poly["value"]
+    assert mono["quantity_id"] == "SRC#2.mtf_tangential" and not mono["satisfied"]
+    assert poly["quantity_id"] == "SRC#poly.mtf_tangential" and poly["satisfied"]
 
 
 @engine

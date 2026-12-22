@@ -20,7 +20,9 @@ A quantity ``source`` is ``{"target": TARGET_ID}`` (a declared target's value, e
 ``ID``, read at ``F``. The analysis states one curve per source and wavelength (for example ``SRC#0`` .. ``SRC#2``
 for one source at three wavelengths, ``SRC0_0#0`` .. ``SRC2_2#0`` for three field points at three wavelengths), and
 each curve's scope names its ``source_id`` and ``wavelength_nm``. ``source_id``, ``wavelength_nm`` (matched within
-``WAVELENGTH_MATCH_NM``) and ``quantity_id`` narrow the selection; without them it is every curve of that direction.
+``WAVELENGTH_MATCH_NM``) and ``quantity_id`` narrow the selection. The default covers every single-line curve
+of that direction. Only an explicit ``quantity_id`` such as ``SRC#poly.mtf_tangential`` selects the corresponding
+spectral sum from a polychromatic analysis.
 The constraint holds when it holds on every selected curve: its ``margin`` is the smallest member margin, its
 ``value``, ``quantity_id``, ``source_id``, ``field_id`` and ``wavelength_nm`` are those of that binding curve, and
 ``members`` lists every selected curve with its own value and margin. A selection that matches no curve is
@@ -1074,6 +1076,10 @@ def _worst_kind(kinds: Sequence[str]) -> str:
 
 
 def _selected(q: Any, spec: dict[str, Any]) -> bool:
+    # Asking the Engine for additional transfer data must not change the set of
+    # wavelengths scored by an existing constraint on this observation.
+    if "quantity_id" not in spec and q.quantity_id.rpartition(".")[0].endswith("#poly"):
+        return False
     if "quantity_id" in spec and q.quantity_id != spec["quantity_id"]:
         return False
     if "source_id" in spec and getattr(q.scope, "source_id", None) != spec["source_id"]:
@@ -1103,8 +1109,11 @@ def _mtf_member(analysis: Any, q: Any, frequency: float) -> dict[str, Any]:
         reading["basis_note"] = (f"read from the imaging curve {q.values_ref} at the frequency axis "
                                  f"{prefix}.frequencies_cyc_per_mm (state {state}, no engine value_basis)")
     curve = analysis.arrays.get(q.values_ref) if q.values_ref else None
+    if prefix.endswith("#poly") and q.values_ref and q.values_ref != q.quantity_id:
+        curve = None
+        reading.update(reason="NO_CURVE", message="a spectral sum must reference its own transfer array")
     axis = analysis.arrays.get(f"{prefix}.frequencies_cyc_per_mm")
-    if isinstance(curve, list) and isinstance(axis, list):
+    if isinstance(curve, list) and isinstance(axis, list) and len(curve) == len(axis):
         index = next((i for i, f in enumerate(axis) if abs(float(f) - frequency) <= 1e-9 * max(1.0, frequency)), None)
         if index is not None and curve[index] is not None:
             reading["value"] = float(curve[index])

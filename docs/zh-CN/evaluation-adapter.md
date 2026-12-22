@@ -53,8 +53,14 @@ result = adapter.evaluate({"refocus": 0.3})   # 或 adapter.evaluate([0.3])，�
 - `{"mtf": {"observation": ID, "frequency_cyc_per_mm": F, "direction": "tangential"}}`：平面 `ID` 成像分析的 MTF
   曲线，在频率 `F` 处读取。MTF 只能作约束：MTF 来源，或指标名包含 `mtf` 的目标，作为目标量时会被拒绝。
 
+要约束[多色 MTF](mtf.md)，在 `Problem.imaging` 中设置 `"polychromatic": true`，
+并用 `quantity_id` 明确指定 `SRC#poly.mtf_tangential`。选择弧矢方向时，同时设置
+`"direction": "sagittal"` 和 `quantity_id` 为 `SRC#poly.mtf_sagittal`。合成量不指定 `wavelength_nm`。
+即使请求了多色合成，默认选择或仅给出光源名的约束仍逐条检查单色谱线。指定的合成曲线缺失时会返回
+`MTF_SOURCE_NOT_FOUND`。
+
 成像分析为每个光源和波长各给出一条 MTF 曲线：一个光源三个波长为 `SRC#0`、`SRC#1`、`SRC#2`，三个视场点三个波长为
-`SRC0_0#0` … `SRC2_2#0`。MTF 约束覆盖其方向上的每一条曲线，除非用 `source_id`、`wavelength_nm`（在 0.05 nm 内匹配）
+`SRC0_0#0` … `SRC2_2#0`。MTF 约束默认覆盖其方向上的每一条单色曲线，除非用 `source_id`、`wavelength_nm`（在 0.05 nm 内匹配）
 或 `quantity_id` 缩小范围。约束在每条选中的曲线上都成立时才成立。其结果给出起决定作用的那条曲线（`quantity_id`、
 `source_id`、`field_id`、`wavelength_nm`、`value`、`margin`），并在 `members` 中列出每条曲线。没有匹配任何曲线的
 选择得到原因 `MTF_SOURCE_NOT_FOUND`，其中列出分析给出的曲线。

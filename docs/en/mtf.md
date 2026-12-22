@@ -56,8 +56,9 @@ diffraction MTF (`PUPIL_UNDERSAMPLED`) and the table says so.
 
 Check `os-optics schema imaging-request` for `polychromatic` before running a new analysis.
 If it is absent, use an [Engine checkout](https://github.com/JunLin615/os-optics)
-with that option installed in the Kit environment. The published 0.18.0 engine can still
-run the default single-line analysis. Reading a saved analysis with `--imaging` and
+with that option. With the checkouts side by side, run `python -m pip install -e ../os-optics`
+from the Kit root in its environment. Engine 0.18.0 from PyPI supports the default
+single-line analysis and refuses the spectral-sum request. Reading a saved analysis with `--imaging` and
 `--no-figures` needs only Kit.
 
 From the Kit repository root, save this request as `color.json` for the achromatic lens.

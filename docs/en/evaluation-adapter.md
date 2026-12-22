@@ -57,9 +57,15 @@ declaration that breaks these rules raises `ProblemError` when the `Problem` is 
   imaging analysis of plane `ID`, read at `F`. MTF is a constraint only: an MTF source, or a target whose metric
   name contains `mtf`, is refused as an objective.
 
+To constrain a [polychromatic MTF](mtf.md), enable `"polychromatic": true` in `Problem.imaging`
+and select the exact `quantity_id`, for example `SRC#poly.mtf_tangential`. For a sagittal
+constraint also set `"direction": "sagittal"` and use `SRC#poly.mtf_sagittal`. Omit `wavelength_nm`
+for a spectral sum. A source-only or unqualified constraint continues to test individual lines
+even when a sum is requested. If that exact sum is missing, selection fails with `MTF_SOURCE_NOT_FOUND`.
+
 The imaging analysis states one MTF curve per source and wavelength: `SRC#0`, `SRC#1`, `SRC#2` for one source at
 three wavelengths, `SRC0_0#0` … `SRC2_2#0` for three field points at three wavelengths. An MTF constraint covers
-every curve of its direction unless it narrows them with `source_id`, `wavelength_nm` (matched within 0.05 nm) or
+every single-line curve of its direction unless it narrows them with `source_id`, `wavelength_nm` (matched within 0.05 nm) or
 `quantity_id`. It holds when it holds on every selected curve. Its result names the binding curve
 (`quantity_id`, `source_id`, `field_id`, `wavelength_nm`, `value`, `margin`) and lists every curve under
 `members`. A selection that matches no curve is the reason `MTF_SOURCE_NOT_FOUND`, which lists the curves the
