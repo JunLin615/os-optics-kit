@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 
 from . import imaging_results as ir
-from .mtf import check_run
 from .zos import condition, count, decode, number, source_bytes, spectrum
 
 _S = re.compile(r"Sagittal|弧矢|矢状", re.I)
@@ -155,7 +154,7 @@ def _compare_engine(entry, setup, root, direct, frequencies):
     identity = ir.identity(doc)
     if not identity.get("engine_input_hash") or not identity.get("run_result_hash"):
         raise ValueError("incomplete Engine identity")
-    check_run(doc, entry["run_identity"])
+    ir.check_run(doc, entry["run_identity"])
     line = entry["line_id"]
     field = _field(entry["field"], setup)
     matches = [r for r in direct if all(math.isclose(r[k], v, abs_tol=1e-7) for k, v in field.items())]

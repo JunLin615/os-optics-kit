@@ -59,6 +59,7 @@ from typing import Any
 
 from . import imaging_results as ir
 from . import workflow_common as wc
+from .imaging_results import check_run as check_run
 
 PROG = "os-optics-kit mtf"
 SCHEMA = "os-optics-kit.mtf"
@@ -212,24 +213,6 @@ def imaging_of(run: str | Path, monitor: str, request: dict[str, Any] | None = N
     identity, _run_dir = run_identity(run, configuration)
     check_run(document, identity)
     return document
-
-
-def check_run(document: dict[str, Any], identity: dict[str, Any]) -> dict[str, Any]:
-    """Whether an imaging document was computed from the run of ``identity`` (``RunResults.identity()``): its
-    ``identity.physical`` ``engine_input_hash`` and ``run_result_hash`` against the run's. Returns ``{status MATCHED,
-    document, run}``; anything else raises ``IMAGING_RUN_MISMATCH`` (a document that states no run cannot be shown
-    to belong to it)."""
-    from .ray_fans import imaging_run_check
-
-    hashes = {"engine_input_hash": identity.get("engine_input_hash"), "run_result_hash": identity.get("result_hash")}
-    check = imaging_run_check(document, {key: value for key, value in hashes.items() if isinstance(value, str)})
-    if check["status"] != "MATCHED":
-        reason = {"MISMATCHED": "its engine_input_hash / run_result_hash differ from the run's",
-                  "NOT_STATED": "it states no engine_input_hash or run_result_hash",
-                  "NOT_VERIFIED": "the run states no input or result hash"}.get(check["status"], check["status"])
-        raise wc.WorkflowError("IMAGING_RUN_MISMATCH", f"the imaging analysis is not shown to be of this run: {reason}",
-                               check=check)
-    return check
 
 
 def clipped_fields(results_monitor: dict[str, Any], document: dict[str, Any]) -> list[dict[str, Any]]:

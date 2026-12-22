@@ -39,6 +39,9 @@ import re
 from pathlib import Path
 from typing import Any, Iterable, Sequence, TypeGuard
 
+from . import workflow_common as wc
+from .ray_fans import imaging_run_check
+
 SCHEMA = "opensci.analysis_result"
 ANALYSIS = "IMAGING"
 DIRECTIONS = ("tangential", "sagittal")
@@ -146,6 +149,23 @@ def identity(document: dict[str, Any]) -> dict[str, Any]:
             "execution_outcome": (document.get("execution") or {}).get("outcome"),
             "monitor": settings.get("monitor"),
             "request": settings.get("request")}
+
+
+def check_run(document: dict[str, Any], identity: dict[str, Any]) -> dict[str, Any]:
+    """Whether an imaging document was computed from the run of ``identity`` (``RunResults.identity()``): its
+    ``identity.physical`` ``engine_input_hash`` and ``run_result_hash`` against the run's. Returns ``{status MATCHED,
+    document, run}``; anything else raises ``IMAGING_RUN_MISMATCH`` (a document that states no run cannot be shown
+    to belong to it)."""
+
+    hashes = {"engine_input_hash": identity.get("engine_input_hash"), "run_result_hash": identity.get("result_hash")}
+    check = imaging_run_check(document, {key: value for key, value in hashes.items() if isinstance(value, str)})
+    if check["status"] != "MATCHED":
+        reason = {"MISMATCHED": "its engine_input_hash / run_result_hash differ from the run's",
+                  "NOT_STATED": "it states no engine_input_hash or run_result_hash",
+                  "NOT_VERIFIED": "the run states no input or result hash"}.get(check["status"], check["status"])
+        raise wc.WorkflowError("IMAGING_RUN_MISMATCH", f"the imaging analysis is not shown to be of this run: {reason}",
+                               check=check)
+    return check
 
 
 def _quantities(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -424,6 +444,6 @@ def scalar(document: dict[str, Any], line_id: str, name: str) -> dict[str, Any]:
 
 
 __all__ = ["ABSENT", "ANALYSIS", "BEYOND_NYQUIST", "CURVE_KINDS", "DIRECTIONS", "FREQUENCY_MATCH", "ImagingDocumentError",
-           "KNOWN", "NOT_CONVERGED", "SCHEMA", "USABLE_STATES", "basis_facts", "curve", "curves", "file_sha256",
+           "KNOWN", "NOT_CONVERGED", "SCHEMA", "USABLE_STATES", "basis_facts", "check_run", "curve", "curves", "file_sha256",
            "frequency_index", "identity", "line_of_path", "lines", "load", "otf_at", "quantity_kind", "scalar",
            "spectral_sampling", "unanalysed_fields", "value_at", "value_status"]
