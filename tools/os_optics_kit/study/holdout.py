@@ -16,8 +16,8 @@ def _check(condition, message):
 
 def commit_holdout(projects, spec, development_seeds, path):
     """Validate inputs without sampling. Acquire the new file exclusively before choosing a seed."""
-    from .. import sensitivity_analysis as sa, tolerance_groups, tolerance_study as tolerance
-    from . import compensation
+    from .. import tolerance_groups
+    from . import compensation, parameters as params, tolerance_inputs
     from .tolerance_results import decision_criteria
 
     _check(len(projects) == 2 and all(isinstance(p, dict) for p in projects), "give two Project documents")
@@ -27,10 +27,10 @@ def commit_holdout(projects, spec, development_seeds, path):
            "declare the development seeds with --development-seed")
     identities = []
     for project in projects:
-        normalized = tolerance.normalize_spec(spec, base=project, seed=0)
-        sa.check_base(project, normalized["parameters"])
-        selected = sa.selected_targets(project, normalized["targets"])
-        units = sa.target_units(project)
+        normalized = tolerance_inputs.normalize_spec(spec, base=project, seed=0)
+        params.check_base(project, normalized["parameters"])
+        selected = params.selected_targets(project, normalized["targets"])
+        units = params.target_units(project)
         plan = compensation.normalize(spec.get("compensation"), document=project, targets=list(units), units=units,
                                       parameter_names=[p["name"] for p in normalized["parameters"]])
         tolerance_groups.check_assessment_ops([normalized["parameters"], plan])

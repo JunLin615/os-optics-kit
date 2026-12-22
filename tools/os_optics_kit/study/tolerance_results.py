@@ -202,7 +202,7 @@ def read_results(path, *, summary=None, keep_details=False):
 
 
 def _read_results(path, summary, keep_details):
-    from .. import tolerance_study as tolerance
+    from . import tolerance_inputs as tolerance
 
     store.require_not_running(path)
     progress.require_results(path)

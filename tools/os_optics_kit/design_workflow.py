@@ -46,6 +46,7 @@ import shutil
 import time
 
 from . import workflow_common as wc
+from .workflow_common import build_design as _build, compare_value as compare_value
 from . import sweep_parameters as sp
 from . import compare_runs as cr
 from . import build_report as br
@@ -191,27 +192,6 @@ def describe(config, defaults):
 
 # --------------------------------------------------------------------------------------------- comparison rows
 
-def compare_value(quantity, unit, engine, reference, *, method, rel=None, abs_tol=None, period=None):
-    """One Engine-vs-reference row; ``agree`` None when either value is missing. ``period``: compare modulo it."""
-    row = {"quantity": quantity, "unit": unit, "engine": engine, "reference": reference, "method": method,
-           "tolerance": {"rel": rel} if rel is not None else {"abs": abs_tol}, "abs_diff": None, "rel_diff": None,
-           "agree": None}
-    if not isinstance(engine, (int, float)) or not isinstance(reference, (int, float)):
-        row["note"] = "not compared: no Engine value" if not isinstance(engine, (int, float)) else \
-            "not compared: no reference value"
-        return row
-    diff = engine - reference
-    if period:
-        diff = (diff + period / 2.0) % period - period / 2.0
-    row["abs_diff"] = abs(diff)
-    row["rel_diff"] = abs(diff) / abs(reference) if rel is not None and reference else None
-    if rel is not None:
-        row["agree"] = abs(diff) <= rel * max(abs(reference), abs(engine))
-    else:
-        row["agree"] = abs(diff) <= abs_tol
-    return row
-
-
 def target_values(record):
     return {t["id"]: t.get("value") for t in record.get("targets") or []}
 
@@ -285,14 +265,6 @@ def _prepare(out_dir, overwrite, *, keep=()):
                 path.unlink()
     out_dir.mkdir(parents=True, exist_ok=True)
     return out_dir
-
-
-def _build(builder, params, label):
-    try:
-        return builder(**params)
-    except Exception as exc:  # noqa: BLE001 - the builder's refusal names the input
-        raise wc.WorkflowError("INPUT_INVALID", f"{label}: the design cannot be built: {exc}",
-                               input=label) from None
 
 
 def _notable(row, record, analysis_keys, analysis):

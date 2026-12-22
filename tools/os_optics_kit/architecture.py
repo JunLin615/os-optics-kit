@@ -14,7 +14,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from . import design_workflow, lens_mutations, optimize, workflow_common as wc
+from . import lens_mutations, optimize, workflow_common as wc
 
 
 def _invalid(message: str) -> wc.WorkflowError:
@@ -114,7 +114,7 @@ def _origin(spec: dict, directory: Path) -> tuple[dict, dict, str, dict, bytes |
     if "groups" in spec:
         _fields(spec, {"groups", "wavelength_nm", "waist_radius_mm", "image_distance_mm"}, common)
         args = {k: v for k, v in spec.items() if k not in common}
-        project = design_workflow._build(power_profile, args, "groups")
+        project = wc.build_design(power_profile, args, "groups")
         path = [c["instance_id"] for c in project["components"] if c["instance_id"] != "SRC"]
         source, plane = "SRC", "image"
         origin: dict[str, Any] = {"kind": "power_profile"}
@@ -370,7 +370,7 @@ def run(spec: dict, out_dir: str | Path, *, spec_dir: str | Path = ".", branch: 
         result["stage"] = "verification"
         final = result["final"] = _measure(trial, request) if recovery else result["start"]
         result["comparisons"] = [
-            design_workflow.compare_value(q, "mm", final.get("system", {}).get(q), recovery[q]["goal"],
+            wc.compare_value(q, "mm", final.get("system", {}).get(q), recovery[q]["goal"],
                                           abs_tol=recovery[q]["tolerance"], method="Engine paraxial")
             for q in ("efl_mm", "bfl_mm") if q in recovery
         ]

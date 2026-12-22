@@ -378,9 +378,9 @@ def test_joint_loss_inherits_unit_policy_and_refuses_a_conflicting_route():
 @engine
 @pytest.mark.parametrize("damage", ["missing", "duplicate", "offset"])
 def test_inconsistent_development_table_is_refused_before_search(monkeypatch, damage):
-    from os_optics_kit import tolerance_study
+    from os_optics_kit.study import tolerance_inputs
 
-    draw = tolerance_study.draw_samples
+    draw = tolerance_inputs.draw_samples
 
     def damaged(*args):
         rows = draw(*args)
@@ -392,7 +392,7 @@ def test_inconsistent_development_table_is_refused_before_search(monkeypatch, da
             rows.pop()
         return rows
 
-    monkeypatch.setattr(tolerance_study, "draw_samples", damaged)
+    monkeypatch.setattr(tolerance_inputs, "draw_samples", damaged)
     with pytest.raises(wc.WorkflowError, match="identities or offsets"):
         optimize.load_spec(_spec())
 

@@ -10,10 +10,8 @@ from dataclasses import replace
 import math
 from typing import Any
 
-from .. import sensitivity_analysis as sa
-from .. import tolerance_study as tolerance
-from .. import workflow_common as wc
-from . import compensation
+from .. import tolerance_groups, workflow_common as wc
+from . import compensation, parameters as params, tolerance_inputs as tolerance
 from . import evaluation_adapter as ea
 from . import solvers
 
@@ -47,7 +45,7 @@ def _normalize(spec: dict, document: dict) -> dict:
     # Re-read the fields of *this* candidate. A set_* op with a stale nominal can undo a solver step.
     normalized = tolerance.normalize_spec(spec, base=document)
     for parameter in normalized["parameters"]:
-        zero = sa.offset_document(document, [parameter], {parameter["name"]: 0.0})
+        zero = params.offset_document(document, [parameter], {parameter["name"]: 0.0})
         if compensation._changed_fields(document, zero):
             raise _invalid("robust.tolerance.parameters",
                            f"{parameter['name']!r} changes the candidate at zero error. Omit a fixed nominal.")
@@ -55,7 +53,7 @@ def _normalize(spec: dict, document: dict) -> dict:
 
 
 def _focus(spec: dict, document: dict, parameters: list[dict]) -> dict:
-    units = sa.target_units(document)
+    units = params.target_units(document)
     plan = compensation.normalize(spec["compensation"], document=document, targets=list(units), units=units,
                                   parameter_names=[p["name"] for p in parameters])
     if not plan or not plan.get("conditions"):
@@ -119,7 +117,7 @@ def compile_spec(raw: Any, problem: ea.Problem, verify: dict) -> dict | None:
                 raise _invalid("robust.tolerance.compensation.constraint_policy",
                                "the unit acceptance route must agree with the optimizer policy")
     if "physical_groups" in spec:
-        physical = tolerance.draw_physical_samples(normalized)
+        physical = tolerance_groups.draw_physical_samples(normalized)
         table = physical["samples"]
         options["basis_sha256"] = physical["basis_sha256"]
     else:
@@ -169,7 +167,7 @@ def _compensated(document: dict, nominal: dict, row: dict, plan: dict, metric: s
 
     locked_focus.check_conditions(plan, nominal, [(row["sample_id"], document)])
     labels = {"physical_sha256": row.get("physical_sha256"), "evaluation_sha256": compensation.plan_identity(plan)}
-    request = requests.make_request(row["sample_id"], document, selected_targets=sa.selected_targets(document, None),
+    request = requests.make_request(row["sample_id"], document, selected_targets=params.selected_targets(document, None),
                                     labels=labels, outputs={"run_directory": False})
     block = locked_focus.evaluate(request, None, plan, run=evaluators.run_session, nominal_project=nominal,
                                   session=session)
@@ -205,14 +203,12 @@ def score(adapter: ea.Adapter, result: ea.CandidateResult, document: dict) -> No
     except wc.WorkflowError as exc:
         raise ea._Refused("DOMAIN_MISMATCH", "development", str(exc), details=exc.as_dict()) from None
     if "basis_sha256" in options:
-        from .. import tolerance_groups
-
         basis = tolerance_groups.basis_digest(tolerance_groups.sampling_basis(normalized))
         if basis != options["basis_sha256"]:
             raise ea._Refused("DOMAIN_MISMATCH", "development", "the physical error reference frame changed")
     for row in options["table"]:
         try:
-            built = sa.offset_document(document, parameters, row["offsets"])
+            built = params.offset_document(document, parameters, row["offsets"])
             if built.get("targets") != document.get("targets"):
                 reading = {"outcome": "UNKNOWN", "reason": {"code": "DOMAIN_MISMATCH"}}
             elif plan is not None:

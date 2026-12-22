@@ -10,7 +10,8 @@ import math
 from statistics import NormalDist
 import sys
 
-from . import sensitivity_analysis as sa, tolerance_binds, workflow_common as wc
+from . import tolerance_binds, workflow_common as wc
+from .study.parameters import quantity
 
 VERSION = "physical-groups-v1"
 CHANNELS = {"shared": ("value",), "radial": ("x", "y"), "surface_pv": ("quartic", "astig_0", "astig_45")}
@@ -129,7 +130,7 @@ def normalize(raw_groups, parameters, *, cohort, zero_tolerance, base):
         units = {by_name[name]["unit"] for names in channels.values() for name in names}
         _require(len(units) == 1, f"{label}: all member units must match")
         unit = units.pop()
-        limit = sa.quantity(raw["limit"], unit, f"{label} limit")
+        limit = quantity(raw["limit"], unit, f"{label} limit")
         _require(math.isfinite(limit) and limit >= 0, f"{label}: the limit must be non-negative and finite")
         if zero_tolerance:
             limit = 0.0

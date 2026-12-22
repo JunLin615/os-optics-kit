@@ -21,7 +21,7 @@ def _require(test, message):
 
 
 def _component(raw, units):
-    from ..sensitivity_analysis import quantity
+    from .parameters import quantity
 
     _require(isinstance(raw, dict) and isinstance(raw.get("target"), str) and raw["target"],
              "each component needs a target name")
@@ -62,7 +62,7 @@ def _component(raw, units):
 
 
 def _conditions(items):
-    from ..sensitivity_analysis import quantity
+    from .parameters import quantity
 
     _require(isinstance(items, list) and items, "conditions must be a non-empty list")
     names, conditions = set(), []
@@ -85,7 +85,7 @@ def _conditions(items):
 
 def normalize(raw, plan, document, units):
     """Add the opt-in locked-focus settings to a normalized one-axis compensation plan."""
-    from ..sensitivity_analysis import quantity
+    from .parameters import quantity
 
     _require("objective" not in raw, "conditions use the focus components instead of a separate objective")
     _require(math.isfinite(plan["cost_tolerance"]), "cost_tolerance must be finite")

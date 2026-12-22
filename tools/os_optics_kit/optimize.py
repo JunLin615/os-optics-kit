@@ -194,7 +194,7 @@ def _project(spec: dict[str, Any], spec_dir: Path) -> tuple[dict[str, Any], dict
 
 
 def _variable(item: Any, index: int, base: dict[str, Any] | None) -> dict[str, Any]:
-    from .sensitivity_analysis import common_parameter, quantity
+    from .study.parameters import common_parameter, quantity
 
     path = f"variables[{index}]"
     _object(item, path, VARIABLE_KEYS)

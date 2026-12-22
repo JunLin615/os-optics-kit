@@ -114,7 +114,7 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
     """The validated compensation of a tolerance spec, or None when it is off (absent, ``enabled: false`` or
     ``enabled`` False here). ``document``: the base Project (nominals of set_* ops); ``targets``: target ids of the
     base Project; ``units``: ``{target id: unit}``; ``parameter_names``: tolerance parameter names (no clash)."""
-    from .. import sensitivity_analysis as sa
+    from . import parameters as params
 
     if raw is None or not enabled:
         return None
@@ -144,13 +144,13 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
             raise wc.WorkflowError("TARGET_UNKNOWN", f"compensation objective target {target_id!r} is not in the "
                                    f"base Project; known: {list(targets)}", unknown=[target_id], known=list(targets))
         unit = units.get(target_id)
-        goal = sa.quantity(term.get("goal", 0.0), unit, f"compensation.objective[{index}].goal")
+        goal = params.quantity(term.get("goal", 0.0), unit, f"compensation.objective[{index}].goal")
         if not math.isfinite(goal):
             raise wc.WorkflowError("SPEC_INVALID", f"compensation.objective[{index}].goal must be a finite number",
                                    target=target_id)
         if "scale" not in term:
             raise wc.WorkflowError("SPEC_INVALID", f"compensation.objective[{index}] needs a scale (target unit)")
-        scale = sa.quantity(term["scale"], unit, f"compensation.objective[{index}].scale")
+        scale = params.quantity(term["scale"], unit, f"compensation.objective[{index}].scale")
         if not scale > 0 or not math.isfinite(scale):
             raise wc.WorkflowError("SPEC_INVALID", f"compensation.objective[{index}].scale must be positive")
         terms.append({"target": target_id, "unit": unit, "goal": goal, "scale": scale})
@@ -161,8 +161,9 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
     for index, comp in enumerate(compensators):
         if not isinstance(comp, dict):
             raise wc.WorkflowError("SPEC_INVALID", f"compensation.compensators[{index}] must be an object")
-        common = sa.common_parameter({k: v for k, v in comp.items() if k not in ("bounds", "tolerance")}, index,
-                                     base=document)
+        common = params.common_parameter(
+            {k: v for k, v in comp.items() if k not in ("bounds", "tolerance")}, index, base=document,
+        )
         if common["name"] in names:
             raise wc.WorkflowError("SPEC_INVALID", f"compensator name {common['name']!r} is already used by a "
                                    "parameter or compensator")
@@ -170,12 +171,12 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
         bounds = comp.get("bounds")
         if not isinstance(bounds, list) or len(bounds) != 2:
             raise wc.WorkflowError("SPEC_INVALID", f"compensator {common['name']!r}: bounds must be [low, high]")
-        low = sa.quantity(bounds[0], common["unit"], f"compensator {common['name']} bounds[0]")
-        high = sa.quantity(bounds[1], common["unit"], f"compensator {common['name']} bounds[1]")
+        low = params.quantity(bounds[0], common["unit"], f"compensator {common['name']} bounds[0]")
+        high = params.quantity(bounds[1], common["unit"], f"compensator {common['name']} bounds[1]")
         if not low < 0.0 < high:
             raise wc.WorkflowError("SPEC_INVALID", f"compensator {common['name']!r}: bounds need low < 0 < high "
                                    "(offsets from the as-built state, which must lie strictly inside)")
-        tolerance = (sa.quantity(comp["tolerance"], common["unit"], f"compensator {common['name']} tolerance")
+        tolerance = (params.quantity(comp["tolerance"], common["unit"], f"compensator {common['name']} tolerance")
                      if "tolerance" in comp else (high - low) * 1e-3)
         if not tolerance > 0 or not math.isfinite(tolerance):
             raise wc.WorkflowError("SPEC_INVALID", f"compensator {common['name']!r}: tolerance must be positive")
@@ -240,11 +241,11 @@ def engine_runs(labels):
 def _changed_fields(before, after):
     """``{field: (before, after)}`` of the numbers ``after`` changes beyond round-off (``SAME_FIELD_TOLERANCE``);
     ``{"document": ...}`` when the documents differ otherwise; ``{}`` for the same document."""
-    from .. import sensitivity_analysis as sa
+    from . import parameters as params
 
     if wc.canonical_digest(before) == wc.canonical_digest(after):
         return {}
-    fields = sa._written_fields(before, after, before)
+    fields = params._written_fields(before, after, before)
     if not fields:
         # A zero transform may normalize numeric spelling (0 to 0.0, or an optical decimal "5.0" to "5").
         # Compare the Engine's content identity before reporting a non-numeric change.
@@ -268,7 +269,7 @@ def check_documents(plan, base, samples, parameters=()):
     ``base``: the base Project; ``samples``: ``[(sample_id, as-built Project)]`` (refused samples left out);
     ``parameters``: the normalized tolerance parameters (named in a ``COMPENSATOR_OVERLAP`` refusal). Raises
     ``SPEC_INVALID`` (ops refused at offset 0 or a bound), ``NOMINAL_MISMATCH`` or ``COMPENSATOR_OVERLAP``."""
-    from .. import sensitivity_analysis as sa
+    from . import parameters as params
 
     if "conditions" in plan:
         from . import locked_focus
@@ -293,7 +294,7 @@ def check_documents(plan, base, samples, parameters=()):
         for comp in compensators:
             if comp["name"] in mismatched:
                 try:
-                    base_values[comp["name"]] = sa.base_nominal(base, comp)
+                    base_values[comp["name"]] = params.base_nominal(base, comp)
                 except wc.WorkflowError as exc:
                     base_values[comp["name"]] = exc.details.get("base_values")
         raise wc.WorkflowError("NOMINAL_MISMATCH", "at offset 0 the ops of these compensators change the base "
@@ -325,17 +326,17 @@ def check_documents(plan, base, samples, parameters=()):
 
 def _parameter_fields(base, parameters):
     """``{parameter: [field]}`` of the fields each ops parameter writes (two probe offsets), for naming overlaps."""
-    from .. import sensitivity_analysis as sa
+    from . import parameters as params
 
     out = {}
     for parameter in parameters:
         if not parameter.get("ops"):
             continue
         written = set()
-        for probe in sa._PROBES:
+        for probe in params._PROBES:
             try:
-                written |= set(_changed_fields(base, sa.offset_document(base, [parameter],
-                                                                        {parameter["name"]: probe})))
+                edited = params.offset_document(base, [parameter], {parameter["name"]: probe})
+                written |= set(_changed_fields(base, edited))
             except wc.WorkflowError:
                 continue
         out[parameter["name"]] = sorted(written)
@@ -495,12 +496,12 @@ def _line_search(f, best, comp):
 
 def compensated_document(document, compensators, offsets):
     """The as-built ``document`` with every compensator's ops applied at nominal + offset."""
-    from .. import sensitivity_analysis as sa
+    from . import parameters as params
     from ..edit_project import apply_edits
 
     ops = []
     for comp in compensators:
-        ops.extend(sa.parameter_ops(comp, offsets.get(comp["name"], 0.0)))
+        ops.extend(params.parameter_ops(comp, offsets.get(comp["name"], 0.0)))
     return apply_edits(document, ops, validate=False)["project"]
 
 

@@ -63,13 +63,13 @@ def _diagnostic(pairs, recheck):
 
 def compare_paired(left, right, *, commitment=None, commitment_sha256=None, recheck=None):
     """Compare already evaluated, physically identical draws of two designs, keyed by sample ID."""
-    from .. import tolerance_study
+    from .. import tolerance_groups
     from .holdout import verify_commitment
     from .tolerance_results import read_results
 
     a, b = read_results(left), read_results(right)
     seal = verify_commitment([a, b], commitment, commitment_sha256)
-    check = tolerance_study.compare_physical_samples(a["physical"], b["physical"])
+    check = tolerance_groups.compare_physical_samples(a["physical"], b["physical"])
     if not check["pairable"]:
         raise wc.WorkflowError("PAIR_MISMATCH", "the two physical sample sets differ", differences=check)
     if any(wc.canonical_json(a[key]) != wc.canonical_json(b[key])

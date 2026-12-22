@@ -58,7 +58,7 @@ def _live_feed(name: str, rest: list[str]):
 #: get a matplotlib folder this process may write (``_mplconfig.prepare``), so that no other command makes one
 #: (``tests/test_mplconfig.py`` checks the list against the modules' imports).
 MATPLOTLIB_COMMANDS = frozenset({"plot", "sensitivity", "tolerance", "measurements", "sfr", "study", "image", "mtf",
-                                 "optimize", "present"})
+                                 "present"})
 
 
 # subcommand: (module, one-line summary). Keep in step with skills.json (each tool has a reference page

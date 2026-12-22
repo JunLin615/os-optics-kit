@@ -701,6 +701,34 @@ def values_used(rows, columns, value_use):
     return out
 
 
+def build_design(builder, params, label):
+    try:
+        return builder(**params)
+    except Exception as exc:  # noqa: BLE001 - the builder's refusal names the input
+        raise WorkflowError("INPUT_INVALID", f"{label}: the design cannot be built: {exc}", input=label) from None
+
+
+def compare_value(quantity, unit, engine, reference, *, method, rel=None, abs_tol=None, period=None):
+    """One Engine-vs-reference row; ``agree`` None when either value is missing. ``period``: compare modulo it."""
+    row = {"quantity": quantity, "unit": unit, "engine": engine, "reference": reference, "method": method,
+           "tolerance": {"rel": rel} if rel is not None else {"abs": abs_tol}, "abs_diff": None, "rel_diff": None,
+           "agree": None}
+    if not isinstance(engine, (int, float)) or not isinstance(reference, (int, float)):
+        row["note"] = "not compared: no Engine value" if not isinstance(engine, (int, float)) else \
+            "not compared: no reference value"
+        return row
+    diff = engine - reference
+    if period:
+        diff = (diff + period / 2.0) % period - period / 2.0
+    row["abs_diff"] = abs(diff)
+    row["rel_diff"] = abs(diff) / abs(reference) if rel is not None and reference else None
+    if rel is not None:
+        row["agree"] = abs(diff) <= rel * max(abs(reference), abs(engine))
+    else:
+        row["agree"] = abs(diff) <= abs_tol
+    return row
+
+
 def target_value_is_exact(target):
     """Whether this target's numeric value can be used as an exact study operand (``target_value_use`` kind
     ``EXACT``)."""
