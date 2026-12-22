@@ -33,7 +33,7 @@ from os_optics_kit.viewer.snapshot import TargetSpec
 from os_optics_kit.viewer.watcher import ViewerState
 from tests.test_live_viewer import _Case
 from tests.test_viewer import _http_get_bytes, _http_get_status_json, _SSEClient
-from tests.tree_fixtures import ROTATE_ENV, Synthetic, canonical_digest
+from tests.tree_fixtures import ROTATE_ENV, Synthetic, canonical_digest, write_ref
 from tests.workflow_fixtures import KIT, ROOT, TempDir, quiet_environment, requires_engine
 
 FIXTURE = ROOT / "docs" / "design-tree" / "fixture"
@@ -76,10 +76,6 @@ def _raw_node(workspace: Path, identity: dict) -> str:
     path.write_text(json.dumps({"schema": "os-optics-kit.tree.node", "schema_version": 1, "node_id": node_id,
                                 "identity": identity, "recorded": {"t": "2026-12-11T00:00:00Z"}}), encoding="utf-8")
     return node_id
-
-
-def _set_raw_ref(workspace: Path, branch: str, node_id: str) -> None:
-    (Path(workspace) / ".os-optics" / "refs" / "heads" / branch).write_text(node_id + "\n", encoding="ascii")
 
 
 def _malformed_identities(good: str) -> dict[str, dict]:
@@ -513,7 +509,9 @@ class TreeReadTests(unittest.TestCase):
             tree.set_ref("main", good, workspace=tmp)
             bad = {label: _raw_node(tmp, identity) for label, identity in _malformed_identities(good).items()}
             for label, node_id in bad.items():
-                _set_raw_ref(tmp, label, node_id)
+                write_ref(tmp, label, node_id)
+            # A Windows CRLF would make the ref itself corrupt before the viewer reaches the malformed node.
+            self.assertEqual(st.open_store(tmp).branches(), {"main": good, **bad})
             source = ts.TreeSource(tmp, poll_interval=60)
             self.addCleanup(source.close)
             self.assertEqual([n["node_id"] for n in source.nodes()["nodes"]], [good])
@@ -747,7 +745,7 @@ class TreeViewerTests(unittest.TestCase):
         ws = self._copy()
         bad = {label: _raw_node(ws, identity) for label, identity in _malformed_identities(_id("m01")).items()}
         for label, node_id in bad.items():
-            _set_raw_ref(ws, label, node_id)
+            write_ref(ws, label, node_id)
         with ViewerSession(resolve_target(HOME_PROJECT), poll_interval=0.2) as session:
             session.load_initial()
             with LocalViewerServer(session, port=0, tree=ws) as server:

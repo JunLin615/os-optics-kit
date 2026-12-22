@@ -10,6 +10,13 @@ Sweeps, sensitivity and tolerance studies can run in parallel worker processes a
 [studies](studies.md). A [zoom study](zoom.md) solves the positions of two moving groups over a focal-length range
 and can run the solved configurations as a study.
 
+### Camera lenses
+
+[Start a lens or adapt a donor](lens-starts.md), or [import a prescription](prescription-import.md).
+[Set focus at each distance](field-points.md) and check [imaging curves](mtf.md),
+[assembly clearance](dfx.md) and [tolerances](studies.md). To compare with an external tool,
+[inspect a saved report or run a standalone measurement](zos.md).
+
 ## Before you start
 
 ```bash

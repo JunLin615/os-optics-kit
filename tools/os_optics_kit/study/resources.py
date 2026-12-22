@@ -18,6 +18,7 @@ import os
 import sys
 
 from .. import workflow_common as wc
+from .receipts import amount as _amount, external_usage
 
 #: Defaults of ``suggest_workers`` when nothing was measured (catalog-free designs of a few elements).
 DEFAULT_SECONDS_PER_SAMPLE = 0.2
@@ -116,6 +117,149 @@ def suggest_workers(samples, seconds_per_sample=DEFAULT_SECONDS_PER_SAMPLE, star
     return best, {"samples": samples, "seconds_per_sample": seconds_per_sample, "startup_s": startup_s,
                   "memory_mib": memory_mib, "bounds": bounds, "expected_serial_s": round(serial, 3),
                   "expected_s": round(best_time, 3), "workers": best}
+
+
+# --------------------------------------------------------------------------------------------- accounting
+
+def _attempt_number(value, sid):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise wc.WorkflowError("BUDGET_INVALID", f"{sid}: expected a positive worker attempt number")
+    return value
+
+
+def _worker_journal(events):
+    """One row per start or full run. Track the last events whose times might survive in sample.json."""
+    rows = []
+    latest, kept = {}, {}
+    gaps = 0
+    for event in events:
+        kind, sid = event["event"], event.get("sample_id")
+        if kind == "started":
+            number = _attempt_number(event.get("attempt"), sid)
+            previous = latest.get(sid, {})
+            # Replanning can reuse a sample id for a different request and restart numbering at one.
+            digest = previous.get("request_hash")
+            if digest and event.get("request_hash", digest) != digest:
+                previous = {}
+            gaps += max(0, number - previous.get("attempt", 0) - 1)
+            latest[sid] = event
+            kept.pop(sid, None)
+            rows.append(event)
+        elif kind in ("finished", "failed", "cancelled"):
+            attempt = latest.get(sid)
+            if (attempt is None or attempt["event"] != "started" or any(
+                    attempt.get(k) != event[k] for k in ("attempt", "execution", "request_hash") if k in event)):
+                raise wc.WorkflowError("BUDGET_INVALID", f"{sid}: journal outcome without a matching start")
+            attempt.update(event)
+        elif kind in ("kept", "kept_run_replaced", "kept_run_failed"):
+            kept[sid] = event
+            rows.append(event)
+        elif kind == "kept_run_removed":
+            kept.pop(sid, None)
+    return rows, latest, kept, gaps
+
+
+def _worker_rows(study_dir):
+    """Recover surviving measurements, retaining gaps as unknown costs."""
+    from . import store
+
+    study = store.read_study(study_dir)
+    store.require_not_running(study_dir)
+    session = store.identity_evaluator(study["identity"]) == "session"
+    rows, latest, kept, gaps = _worker_journal(store.read_journal(study_dir, strict=True))
+    legacy = 0
+    for entry in store.read_plan(study_dir):
+        sid = entry["sample_id"]
+        record = store.read_record(study_dir, sid)
+        if (not record or record.get("sample_id", sid) != sid or record.get("request_hash") != entry["request_hash"]
+                or record.get("worker") == "planner" or record["state"] == "NOT_RUN" or record.get("attempts") == 0):
+            continue
+        number = _attempt_number(record.get("attempts", 1), sid)
+        row = latest.get(sid, {})
+        if row.get("request_hash", entry["request_hash"]) != entry["request_hash"]:
+            row = {}
+        if number < row.get("attempt", 0):
+            continue  # stale record
+        if number > row.get("attempt", 0):
+            gaps += number - row.get("attempt", 0) - 1
+            if sid in latest:
+                kept.pop(sid, None)  # a new evaluation also replaces the previous attachment
+            row = {"sample_id": sid, "attempt": number}
+            rows.append(row)
+        if row.setdefault("state", record["state"]) != record["state"]:
+            continue  # the surviving record cannot supply timing for a different outcome
+        if row["state"] == "FAILED" and isinstance(record.get("error"), dict):
+            row.setdefault("code", record["error"].get("code"))
+        # Scheduler failures and recovered runs have placeholder run_s values, not measurements.
+        if row.get("worker_s") is None and record.get("worker") not in (None, "recovered"):
+            timing = record.get("timing") or {}
+            if not isinstance(timing, dict):
+                raise wc.WorkflowError("BUDGET_INVALID", f"{sid}: expected a timing object")
+            row["worker_s"] = timing.get("worker_s")
+            if row["worker_s"] is None and timing.get("run_s") is not None:
+                row["worker_s"] = timing["run_s"]
+                legacy += 1
+
+        # Older keep events omit the elapsed seconds. Only the last attachment can supply that time.
+        attachment = record.get("kept_run")
+        if session and isinstance(attachment, dict) and attachment.get("state") in ("KEPT", "FAILED"):
+            failed = attachment["state"] == "FAILED"
+            extra = kept.get(sid)
+            if extra is None:
+                extra = {"sample_id": sid, "event": "kept_run_failed" if failed else "kept"}
+                rows.append(extra)
+            if failed != (extra["event"] == "kept_run_failed"):
+                continue
+            if failed and isinstance(attachment.get("error"), dict):
+                extra.setdefault("code", attachment["error"].get("code"))
+            if extra.get("worker_s") is None and attachment.get("seconds") is not None:
+                extra["worker_s"] = attachment["seconds"]
+                legacy += 1
+    return rows, gaps, legacy
+
+
+def _worker_usage(study_dir):
+    """One measured interval per started attempt. A retry can overwrite sample.json but never the journal."""
+    rows, gaps, legacy = _worker_rows(study_dir) if study_dir is not None else ([], 0, 0)
+    timed = [_amount(row["worker_s"], "worker_s") for row in rows if row.get("worker_s") is not None]
+    failed = [{key: row.get(key) for key in ("sample_id", "attempt", "code")} for row in rows
+              if row.get("state") == "FAILED" or row.get("event") == "kept_run_failed"]
+    attempts = len(rows) + gaps
+    return {"attempts": attempts, "core_min": math.fsum(timed) / 60, "legacy_run_times": legacy,
+            "unmetered": attempts - len(timed), "failed": wc.bounded(failed, 10),
+            "cancelled": sum(row.get("state") == "CANCELLED" for row in rows)}
+
+
+def _account(booked, reserve, quota):
+    reserve = _amount(reserve, "reserved minutes")
+    accounted = _amount(booked + reserve, "accounted minutes")
+    remaining = None
+    if quota is not None:
+        quota = _amount(quota, "quota minutes")
+        # Allow for rounding in sums such as 0.1 + 0.2 without forgiving positive usage against zero.
+        remaining = 0.0 if math.isclose(quota, accounted, rel_tol=1e-15) else quota - accounted
+    return {"booked_min": booked, "reserved_min": reserve, "accounted_min": accounted,
+            "quota_min": quota, "remaining_min": remaining}
+
+
+def study_budget(study_dir=None, *, receipts=(), quota_core_min=None, reserve_core_min=0,
+                 quota_exclusive_min=None, reserve_exclusive_min=0, check_resume=None):
+    """Read-only accounting of a study and/or external receipts (CSV paths, JSON paths or job dictionaries).
+
+    One worker second counts as one core-second equivalent. Add only independent workflow CPU time to that
+    account. Exclusive wall time is a separate account. Reservations reduce margins without becoming usage.
+    The caller sets any quotas. A resume check takes (code, request_hash) and never adopts or reruns a result.
+    """
+    if study_dir is None and not receipts:
+        raise wc.WorkflowError("BAD_ARGUMENT", "give a study directory, at least one --receipt, or both")
+    worker = _worker_usage(study_dir)
+    external = external_usage(receipts, check_resume)
+    core = _account(worker["core_min"] + external["workflow_core_min"], reserve_core_min, quota_core_min)
+    exclusive = _account(external["exclusive_wall_min"], reserve_exclusive_min, quota_exclusive_min)
+    incomplete = bool(worker["unmetered"] or external["outstanding"]["total"] or external["unchecked_predecessors"])
+    exceeded = any((account["remaining_min"] or 0) < 0 for account in (core, exclusive))
+    return {"status": "OVER_BUDGET" if exceeded else "INCOMPLETE" if incomplete else "DESCRIBED",
+            "worker": worker, "external": external, "core": core, "exclusive": exclusive}
 
 
 # --------------------------------------------------------------------------------------------- measured processes

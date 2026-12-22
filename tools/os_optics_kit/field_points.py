@@ -17,8 +17,13 @@ axis; object at infinity or at a finite distance), OBJECT_HEIGHT (mm in the obje
 IMAGE_HEIGHT (mm on the plane from the on-axis chief ray's hit point; the angle or object height is solved).
 --azimuth-deg sets the field direction in the plane's (u, v) axes, from +u toward +v: an ANGULAR beam is turned
 toward it, an OBJECT_HEIGHT object point moves along it. --expect-field-kind refuses a request of another kind (the
-kind the Project's documentation states). The object conjugate comes from the reference source's waist (within one
-Rayleigh range of the source: infinity; at least ten upstream: a point object at the waist).
+kind the Project's documentation states). A FINITE system aperture with zero waist offset puts the object at
+the source origin. Otherwise the source's waist determines the conjugate (within one Rayleigh range: infinity;
+at least ten upstream: a point object at the waist).
+
+--working-f measures the axial geometric aperture and the sampled angle/height map. --focus-distances-mm with
+--objective and --focus-range-mm writes focus-table.json and one field report per nominal position, at the same
+real image heights for every distance. Positive shift moves the objective toward the object.
 
 Per point: the chief ray's hit point and height on the plane, its angle to the plane normal, the stop offset and aim
 state, the first-order comparison (FIRST_ORDER_COMPARISON: f tan(theta) at infinity, m h at a finite object, from
@@ -48,7 +53,9 @@ import time
 from typing import Any, Sequence
 
 from . import field_aberrations as fa
+from . import field_focus as ff
 from . import field_geometry as fg
+from . import field_pupil
 from . import geometry3d as g
 from . import imaging_results as ir
 from . import workflow_common as wc
@@ -130,6 +137,9 @@ class Request:
     height_tolerance_mm: float = DEFAULT_HEIGHT_TOLERANCE_MM
     pivot_mm: list[float] | None = None
     write_run: bool = False
+    working_f: bool = False
+    efno: field_pupil.OperandFile | None = None
+    focus: ff.Schedule | None = None
 
 
 def _finite(value: Any) -> bool:
@@ -139,6 +149,14 @@ def _finite(value: Any) -> bool:
 def check_request(request: Request) -> None:
     """Refuse a request whose values cannot mean anything (BAD_ARGUMENT, FIELD_KIND_MISMATCH), before any Engine
     use."""
+    if request.focus is not None:
+        request.focus.check()
+        if request.kind != "IMAGE_HEIGHT":
+            raise FieldPointsError("BAD_ARGUMENT", "rigid focus schedules use --image-heights-mm at every distance")
+    if (request.working_f or request.focus is not None) and request.pivot_mm is not None:
+        raise FieldPointsError("BAD_ARGUMENT", "the axial measurements require a physical aperture stop")
+    if request.efno is not None and not request.working_f:
+        raise FieldPointsError("BAD_ARGUMENT", "--efno-csv requires --working-f")
     if request.kind not in fg.FIELD_KINDS:
         raise FieldPointsError("BAD_ARGUMENT", f"field kind must be one of {', '.join(fg.FIELD_KINDS)}")
     if request.expect_field_kind is not None and request.expect_field_kind != request.kind:
@@ -162,7 +180,8 @@ def check_request(request: Request) -> None:
     if request.wavelengths_nm is not None:
         if not request.wavelengths_nm or any(not (_finite(w) and w > 0) for w in request.wavelengths_nm):
             raise FieldPointsError("BAD_ARGUMENT", "wavelengths must be positive vacuum wavelengths in nm")
-        if len({round(w / LINE_MATCH_NM) for w in request.wavelengths_nm}) != len(request.wavelengths_nm):
+        ordered = sorted(request.wavelengths_nm)
+        if any(b - a <= LINE_MATCH_NM for a, b in zip(ordered, ordered[1:])):
             raise FieldPointsError("BAD_ARGUMENT", "wavelengths must be distinct")
     if request.mtf_frequencies is not None:
         frequencies = request.mtf_frequencies
@@ -248,6 +267,13 @@ def reference_source(document: dict, source_id: str | None) -> dict:
     return found
 
 
+def _line_match(lines: list[dict], wavelength: float) -> int | None:
+    matches = [i for i, line in enumerate(lines) if abs(line["wavelength_nm"] - wavelength) <= LINE_MATCH_NM]
+    if len(matches) > 1:
+        raise FieldPointsError("BAD_ARGUMENT", f"ambiguous wavelength {wavelength:g} nm matches several lines")
+    return matches[0] if matches else None
+
+
 def spectral_lines(model: dict, wavelengths: list[float] | None) -> list[dict]:
     """The field points' lines ``[{wavelength_nm, power_w}]``: the reference source's own (its stated powers), or
     ``wavelengths`` at the reference's line powers where they match all of them, else the reference's total power in
@@ -263,9 +289,17 @@ def spectral_lines(model: dict, wavelengths: list[float] | None) -> list[dict]:
             raise FieldPointsError("WAVELENGTHS_REQUIRED", "the reference source states a spectral density, not "
                                    "lines: give the field points' vacuum wavelengths with --wavelengths-nm")
         return stated
-    if stated is not None and len(stated) == len(wavelengths) and all(
-            abs(a["wavelength_nm"] - b) <= LINE_MATCH_NM for a, b in zip(stated, wavelengths)):
-        return stated
+    if stated is not None and len(stated) == len(wavelengths):
+        # An ordering change must not turn a power-weighted focus into an equal-weight one.
+        matched = []
+        for w in wavelengths:
+            index = _line_match(stated, w)
+            if index is not None:
+                matched.append(index)
+        if len(set(matched)) != len(matched):
+            raise FieldPointsError("BAD_ARGUMENT", "ambiguous wavelengths select the same source line twice")
+        if len(matched) == len(stated):
+            return [stated[i] for i in matched]
     total = sum(line["power_w"] for line in stated) if stated else float(model.get("power_w") or 1e-3)
     return [{"wavelength_nm": float(w), "power_w": total / len(wavelengths)} for w in wavelengths]
 
@@ -434,6 +468,7 @@ def measure(results: Any, plane_id: str, source_ids: Sequence[str], line_count: 
                                    "stop_problem": None}
             if arrival is not None:
                 row.update(path_id=arrival["beam"].get("path_id"), where="ARRIVED", uv_mm=list(arrival["uv_mm"]),
+                           point_mm=arrival["beam"].get("position_mm"), direction=arrival["beam"].get("direction"),
                            aoi_deg=arrival.get("aoi_deg"), crossing_index=arrival.get("crossing_index"),
                            pupil_rays_launched=arrival.get("pupil_ray_count"),
                            pupil_rays_arrived=arrival.get("pupil_rays_arrived"),
@@ -501,9 +536,9 @@ def paraxial_reference(document: dict, reference_id: str, plane_id: str, wavelen
 def _lines_index(lines: list[dict], wavelength: float | None) -> int:
     if wavelength is None:
         return 0
-    for i, line in enumerate(lines):
-        if abs(line["wavelength_nm"] - wavelength) <= LINE_MATCH_NM:
-            return i
+    index = _line_match(lines, wavelength)
+    if index is not None:
+        return index
     listed = ", ".join(f"{line['wavelength_nm']:g}" for line in lines)
     raise FieldPointsError("BAD_ARGUMENT", f"the chief-ray wavelength {wavelength:g} nm is not one of the field "
                            f"points' lines ({listed} nm)")
@@ -710,7 +745,11 @@ def mtf(context: dict, points: list[Point], results_for_imaging: Any, out_dir: P
     from os_optics.results import ResultsError
 
     lines, frequencies = context["lines"], context["frequencies"]
-    calls = _imaging_calls([p for p in points if p.reason is None and p.index is not None])
+    # The Engine imaging grid follows the Gaussian wavefront. At zero waist offset its
+    # rays are parallel, even when the geometric system aperture declares a point object.
+    frame = context["frame"]
+    geometric_only = frame.conjugate == fg.FINITE and frame.waist_position_mm == 0.0
+    calls = [] if geometric_only else _imaging_calls([p for p in points if p.reason is None and p.index is not None])
     entries: list[dict] = []
     curves: dict[str, tuple[dict, dict, str]] = {}
     for number, members in enumerate(calls, start=1):
@@ -738,6 +777,10 @@ def mtf(context: dict, points: list[Point], results_for_imaging: Any, out_dir: P
             curves[f"{record['line_id']}.{record['direction']}"] = (record, by_line.get(record["line_id"]) or {}, name)
     samples: list[dict] = []
     failed = {source: entry["error"] for entry in entries if entry["error"] for source in entry["fields"]}
+    if geometric_only:
+        failed = {p.source_id: {"code": "FINITE_PUPIL_REQUIRED",
+                  "message": "zero waist offset gives parallel Gaussian imaging rays for this finite object"}
+                  for p in points}
     for point in points:
         if point.index is None:
             continue
@@ -836,6 +879,62 @@ def _point_report(point: Point, context: dict, final: dict[str, list[dict]], sam
                 if s["point_index"] == point.index]}
 
 
+def _field_domain(points: list[dict], context: dict, measured: dict[str, list[dict]]) -> dict:
+    """A sampled angle/height map. At infinity compare ray and f tan(theta) on the same focal plane."""
+    reference = context["first_order"]
+    frame = context["frame"]
+    rows = []
+    for p in points:
+        ray = p["chief_ray"]
+        accepted = p["status"] == EVALUATED and ray["aim"] == AIMED
+        row = {"index": p["index"], "requested": p["requested"], "reason": p["reason"],
+               "angle_deg": p["field"]["angle_deg"] if accepted else None,
+               "height_mm": ray["image_height_mm"] if accepted else None,
+               "cra_deg": ray["angle_deg"] if accepted else None,
+               "within_declared_aperture": ray["within_declared_aperture"] if accepted else None,
+               "reference_height_mm": p["first_order"]["reference_height_mm"] if accepted else None,
+               "image_plane_distortion_pct": None, "distortion_height_mm": None,
+               "distortion_pct": None, "distortion_reason": p["reason"]}
+        if accepted and reference["reason"]:
+            row["distortion_reason"] = reference["reason"]
+        elif accepted and frame.conjugate == fg.INFINITE:
+            chief = measured[p["source_id"]][context["chief_index"]]
+            reason: str | None
+            if chief.get("point_mm") is None or chief.get("direction") is None:
+                h, reason = None, "CHIEF_RAY_GEOMETRY_MISSING"
+            else:
+                h, reason = fa.height_on_focal_plane(chief, reference["rear_focal_point_mm"], frame.axis)
+            ref = row["reference_height_mm"]
+            row.update(distortion_height_mm=h, distortion_reason=reason)
+            # The image-plane comparison includes defocus. Keep it separate from the focal-plane projection.
+            if row["height_mm"] is not None:
+                if ref > 0:
+                    row["image_plane_distortion_pct"] = 100 * (row["height_mm"] / ref - 1)
+                elif row["height_mm"] <= fa.AXIS_TOLERANCE_MM:
+                    row["image_plane_distortion_pct"] = 0.0
+            if h is not None and ref > 0:
+                row["distortion_pct"] = 100 * (h / ref - 1)
+            elif h is not None and h <= fa.AXIS_TOLERANCE_MM:
+                row["distortion_pct"] = 0.0
+            elif h is not None:
+                row["distortion_reason"] = "ZERO_FIELD_NONZERO_HEIGHT"
+        elif accepted:
+            row["distortion_reason"] = "FINITE_CONJUGATE"
+        rows.append(row)
+    valid = [r for r in rows if r["height_mm"] is not None]
+    active = [r for r in valid if r["within_declared_aperture"]]
+    ordered = sorted({(r["angle_deg"], r["height_mm"]) for r in valid})
+    return {"samples": rows, "basis": reference["kind"],
+            "distortion_plane": "paraxial rear focal plane" if frame.conjugate == fg.INFINITE else None,
+            "sampled_max_angle_deg": max((r["angle_deg"] for r in valid), default=None),
+            "sampled_max_height_mm": max((r["height_mm"] for r in valid), default=None),
+            "in_aperture_max_angle_deg": max((r["angle_deg"] for r in active), default=None),
+            "in_aperture_max_height_mm": max((r["height_mm"] for r in active), default=None),
+            "complete": len(valid) == len(rows),
+            "strictly_increasing": all(a < b and h < k for (a, h), (b, k) in zip(ordered, ordered[1:]))
+            if len(ordered) > 1 and len(valid) == len(rows) else None}
+
+
 # ----------------------------------------------------------------------------------------------- run
 
 def produced(request: Request) -> tuple:
@@ -846,11 +945,14 @@ def produced(request: Request) -> tuple:
                  and (request.mtf_frequencies is not None or not str(getattr(entry, "pattern", entry)).startswith("imaging")))
 
 
-def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, session: Any = None) -> dict:
+def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, session: Any = None,
+        nominal_shift_mm: float = 0.0) -> dict:
     """Build, aim and evaluate the field points of ``request``; write the report files into ``out_dir``; return the
     report (``field-points.json``)."""
     started = time.perf_counter()
     check_request(request)
+    if request.focus is not None:
+        return ff.run(request, out_dir, overwrite=overwrite, session=session)
     document, identity = read_input(Path(request.project))
     identity["configuration_id"] = request.configuration
     base = configured(document, request.configuration)
@@ -863,7 +965,7 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
     chief = _lines_index(lines, request.chief_ray_wavelength_nm)
     chief_wavelength = lines[chief]["wavelength_nm"]
     try:
-        conj = fg.conjugate(reference, chief_wavelength)
+        conj = fg.conjugate(reference, chief_wavelength, base.get("system_aperture"))
     except fg.FieldGeometryError as exc:
         raise FieldPointsError(exc.code, str(exc), **exc.details) from None
     if conj["kind"] == fg.INFINITE and request.kind == "OBJECT_HEIGHT":
@@ -881,7 +983,8 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
             parse_request({**imaging_base, "fields": ["FP0"], "frequencies_cyc_per_mm": request.mtf_frequencies})
         except ImagingError as exc:
             raise FieldPointsError("IMAGING_INVALID", str(exc)) from None
-    produced_files, inputs = produced(request), (request.project, request.imaging_request_file)
+    produced_files = produced(request)
+    inputs = request.project, request.imaging_request_file, request.efno.path if request.efno else None
     wc.check_output(out_dir, overwrite, produced_files, keep=inputs)  # refuse now; remove stale files before writing
 
     from os_optics.local import EvaluationSession
@@ -919,6 +1022,11 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
         stop = usable[0]
         centre = stop["centre_mm"]
     aiming = request.pivot_mm is None
+    aperture_report = None
+    if request.working_f:
+        assert stop is not None
+        aperture_report = field_pupil.working_f(reference_doc, reference["instance_id"], request.plane, stop, conj,
+                                                chief_wavelength, request.efno, nominal_shift_mm, session)
     try:
         frame = fg.make_frame(reference, conj, plane_frame["u_axis"], plane_frame["v_axis"], request.azimuth_deg, centre)
     except fg.FieldGeometryError as exc:
@@ -987,6 +1095,9 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
         frame.pupil = g.add(frame.centre, g.scale(frame.axis, pupil["entrance_pupil_from_stop_mm"]))
         max_step = 10.0 * shift / PROBE_SHIFT_FRACTION
         for point in points:
+            if point.mode == fg.POINT and point.target_height_mm is not None:
+                point.parameter = _first_guess(point.target_height_mm, first_order, fg.FINITE, frame,
+                                               plane_frame["origin_mm"])
             point.aim = fg.Aim(offset=fg.initial_offset(frame, point.mode, point.parameter),
                                gain=fg.offset_gain(frame, point.mode, point.parameter, pupil["pupil_magnification"]),
                                max_step_mm=max_step)
@@ -1089,6 +1200,14 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
         "execution": {"evaluations": evaluations, "imaging_calls": len(imaging_entries),
                       "seconds": round(time.perf_counter() - started, 3)},
         "scope": SCOPE}
+    if frame.conjugate == fg.FINITE and frame.waist_position_mm == 0.0:
+        for point_report in reports:
+            point_report["spot"]["basis"] = "GAUSSIAN_PROBE_ONLY"
+    if aperture_report is not None:
+        report["working_f"] = aperture_report
+        report["field_domain"] = _field_domain(reports, context, final)
+        if aperture_report["status"] != EVALUATED:
+            report["status"] = INCOMPLETE
     wc.write_json(out / "field-points.json", report)
     return report
 
@@ -1105,10 +1224,11 @@ def _reference_wavelengths(source: dict) -> list[float | None]:
 
 
 def _max_object_height(frame: fg.Frame) -> float:
-    """An upper bound of the object-height solve: the object distance to the stop (a 45 deg field)."""
+    """Bound finite image-height solves by the same angular limit as collimated fields."""
     if frame.object_point is None:
         return math.inf
-    return abs(g.dot(g.sub(frame.centre, frame.object_point), frame.axis))
+    distance = abs(g.dot(g.sub(frame.pupil, frame.object_point), frame.axis))
+    return distance * math.tan(math.radians(fg.MAX_ANGLE_DEG))
 
 
 def _first_guess(height: float, reference: dict, conjugate_kind: str, frame: fg.Frame,
@@ -1122,6 +1242,13 @@ def _first_guess(height: float, reference: dict, conjugate_kind: str, frame: fg.
         length = efl if _finite(efl) and efl > 0 else abs(g.dot(g.sub(plane_origin, frame.centre), frame.axis)) or 1.0
         return math.degrees(math.atan2(height, length))
     m: Any = reference.get("magnification")
+    if frame.object_point is not None and reference.get("abcd_object_to_plane"):
+        # At a fixed, possibly defocused plane the chief ray from height h has u = -h/d.
+        # A alone can vanish at infinity focus even for a finite object.
+        distance = g.dot(g.sub(frame.pupil, frame.object_point), frame.axis)
+        if abs(distance) > 1e-9:
+            a, b = reference["abcd_object_to_plane"][0]
+            m = a - b / distance
     return height / abs(m) if _finite(m) and abs(m) > 1e-9 else height
 
 
@@ -1160,6 +1287,33 @@ def _numbers(text: str, *, what: str) -> list[float]:
         raise FieldPointsError("BAD_ARGUMENT", f"{what}: expected comma-separated numbers, got {text!r}") from None
 
 
+def _schedule(args: argparse.Namespace) -> ff.Schedule | None:
+    options = (args.focus_distances_mm, args.objective, args.focus_range_mm)
+    if not any(x is not None for x in (*options, args.focus_shifts_mm, args.focus_rings, args.focus_check_mm)):
+        return None
+    if not all(options):
+        raise FieldPointsError("BAD_ARGUMENT", "give --focus-distances-mm, --objective and --focus-range-mm together")
+    try:
+        distances = ["inf" if token.strip() == "inf" else float(token) for token in args.focus_distances_mm.split(",")]
+        shifts = None if args.focus_shifts_mm is None else [
+            None if token.strip() == "auto" else float(token) for token in args.focus_shifts_mm.split(",")]
+        travel = [float(x) for x in args.focus_range_mm.split(",")]
+    except ValueError:
+        raise FieldPointsError("BAD_ARGUMENT", "invalid focus distances, travel or prescribed shifts") from None
+    return ff.Schedule(distances, [x.strip() for x in args.objective.split(",")], travel, shifts,
+                       args.focus_rings if args.focus_rings is not None else 32,
+                       args.focus_check_mm if args.focus_check_mm is not None else 0.001)
+
+
+def _operand(args: argparse.Namespace) -> field_pupil.OperandFile | None:
+    options = (args.efno_csv, args.efno_version, args.prescription_sha256, args.efno_wave_index, args.efno_field_index)
+    if not any(x is not None for x in options):
+        return None
+    if any(x is None for x in options):
+        raise FieldPointsError("BAD_ARGUMENT", "EFNO needs a CSV, version, prescription SHA-256, wave and field indices")
+    return field_pupil.OperandFile(*options)
+
+
 def request_from_arguments(args: argparse.Namespace) -> Request:
     given = [(kind, getattr(args, name)) for kind, name in (("ANGULAR", "angles_deg"),
                                                              ("OBJECT_HEIGHT", "object_heights_mm"),
@@ -1191,11 +1345,27 @@ def request_from_arguments(args: argparse.Namespace) -> Request:
         convergence=not args.no_convergence, aim_tolerance_mm=args.aim_tolerance_mm,
         height_tolerance_mm=args.height_tolerance_mm,
         pivot_mm=None if args.pivot_mm is None else _numbers(args.pivot_mm, what="--pivot-mm"),
-        write_run=args.write_run)
+        write_run=args.write_run, working_f=args.working_f, efno=_operand(args), focus=_schedule(args))
+
+
+def _aperture_summary(measurement: dict) -> dict:
+    return {"status": measurement["status"], "error": measurement.get("error"),
+            "efno_error": measurement.get("efno_error"),
+            "paraxial_f_number": measurement["paraxial_f_number"],
+            "marginal_f_number": (measurement["marginal"] or {}).get("working_f_number"),
+            "efno": [{key: sample[key] for key in ("sampling_requested", "sampling_actual", "value")}
+                     for sample in (measurement["efno"] or {}).get("samples", [])]}
 
 
 def summary(report: dict, out_dir: str | Path) -> dict:
     """The compact stdout document: status, files, counts, one row per point and the minima over all lines."""
+    if "rows" in report:
+        return {"status": report["status"], "out": Path(out_dir).as_posix(), "files": {"report": "focus-table.json"},
+                "travel_span_mm": report["travel_span_mm"],
+                "rows": [{"distance_mm": row["distance_mm"], "status": row["status"],
+                          "focus_mm": (row["nominal"] or {}).get("focus_mm"),
+                          "rms_radius_mm": (row["nominal"] or {}).get("rms_radius_mm"),
+                          "fields": row.get("fields"), "error": row.get("error")} for row in report["rows"]]}
     files = {"report": "field-points.json", "evaluated_project": report["evaluated"]["file"],
              "imaging": [entry["file"] for entry in report["imaging"] if entry.get("identity")],
              "run": report["evaluated"]["run"]}
@@ -1213,6 +1383,7 @@ def summary(report: dict, out_dir: str | Path) -> dict:
             "minima": [{"frequency_cyc_per_mm": m["frequency_cyc_per_mm"], "value": m["all_lines"]["value"],
                         "status": m["all_lines"]["status"], "limiting_sample": m["all_lines"]["limiting_sample"]}
                        for m in report["minima"]],
+            **({"working_f": _aperture_summary(report["working_f"])} if "working_f" in report else {}),
             "execution": report["execution"]}
 
 
@@ -1244,6 +1415,19 @@ def build_parser() -> argparse.ArgumentParser:
                         help="IMAGE_HEIGHT solve tolerance (default %(default)s)")
     parser.add_argument("--pivot-mm", help="turn the field points about X,Y,Z (design frame, mm) instead of aiming "
                                            "them at the aperture stop (NOT_AIMED)")
+    parser.add_argument("--working-f", action="store_true",
+                        help="measure on-axis geometric and paraxial f-numbers, and the sampled angle/height map")
+    parser.add_argument("--efno-csv", type=Path, help="external axial EFNO readings to list alongside --working-f")
+    parser.add_argument("--efno-version", help="instrument or software version of the external readings")
+    parser.add_argument("--prescription-sha256", help="external prescription identity in the operand CSV")
+    parser.add_argument("--efno-wave-index", type=int, help="external line corresponding to the chief wavelength (0 unset)")
+    parser.add_argument("--efno-field-index", type=int, help="external field number of the on-axis field")
+    parser.add_argument("--focus-distances-mm", help="one nominal rigid shift per distance, D[,D..] (inf allowed)")
+    parser.add_argument("--objective", help="moving front component IDs including the stop, comma separated")
+    parser.add_argument("--focus-range-mm", help="permitted axial shifts MIN,MAX, positive toward the object")
+    parser.add_argument("--focus-shifts-mm", help="one shift in mm or auto per distance (default all auto)")
+    parser.add_argument("--focus-rings", type=int, help="equal-area physical stop rings per line (4..4096, default 32)")
+    parser.add_argument("--focus-check-mm", type=float, help="two-sided focus verification step (default 0.001 mm)")
     parser.add_argument("--write-run", action="store_true",
                         help="also write the evaluated run DIR/run (for field, fans and mtf)")
     parser.add_argument("--overwrite", action="store_true", help="replace this command's files in a non-empty --out")

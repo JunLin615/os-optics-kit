@@ -17,6 +17,7 @@ from .. import _frontmatter as fm
 from .. import design_mode
 from .. import design_scope
 from .. import workflow_common as wc
+from . import evidence as review_evidence
 from .store import ACTOR_ENV, _ACTOR_MAX as ACTOR_MAX, TeamStore, actor as host_actor
 
 # ------------------------------------------------------------------------------------------------- vocabulary
@@ -34,9 +35,9 @@ EVIDENCE_STRENGTHS = ("anecdotal", "observed", "paired", "controlled")
 ROUTE_STATUSES = ("active", "paused", "stopped")
 REVIEW_KINDS = ("optical", "mission")
 REVIEW_ROLE = {"optical": "optical-staff", "mission": "mission-staff"}
-#: Review protocol of reviews this kit starts: 2 = the stage-two read is journaled (``review-history``) and the final
-#: judgement needs it. Reviews without it (started by older kits) keep the old rules.
-REVIEW_SEQUENCE = 2
+#: Protocol 2 journals the required stage-two read. Protocol 3 pins briefs, optional input views and judgements.
+#: Reviews started by older kits keep the rules under which they were opened.
+REVIEW_SEQUENCE = 3
 #: What can keep a review from counting as independent; ``status`` reports them as facts, no review is refused for them.
 #: The first eight show it is not independent; the last two that the record lacks the evidence to say (``null``).
 REVIEW_PROBLEMS = ("self-review", "inherited-context", "reviewer-changed", "history-not-read", "not-staff-reviewer",
@@ -186,13 +187,23 @@ def _fold(events: list[dict], where: list[int]) -> dict:
                                          "started_seq": event["seq"], "started_t": event["t"], "initial": None,
                                          "final": None, "sequence": event.get("sequence"),
                                          "basis": event["basis"] if isinstance(event.get("basis"), dict) else None,
-                                         "started_by": _actor(event), "history": []}
+                                         "started_by": _actor(event), "history": [], "packets": {}}
+                if (event.get("sequence") or 0) >= 3:
+                    opened = state["reviews"][rid]
+                    opened["packets"]["initial"] = review_evidence.recorded_packet(opened, event, "initial")
             review = state["reviews"].get(rid)
             if review is not None and event["action"] == "submit":
-                review[event["stage"]] = {"seq": event["seq"], "file": event["file"], "actor": _actor(event)}
+                if event["stage"] not in ("initial", "final"):
+                    raise ValueError("unknown review stage")
+                if review["packets"] and event["file"] != f"{review['dir']}/{event['stage']}.md":
+                    raise ValueError("invalid judgement path")
+                review[event["stage"]] = {"seq": event["seq"], "file": event["file"], "actor": _actor(event),
+                                          "sha256": event.get("sha256"), "scope_sha256": event.get("scope_sha256")}
         elif kind == "review-history":
             review = state["reviews"].get(event["id"])
             if review is not None:
+                if review["packets"] and "history" not in review["packets"]:
+                    review["packets"]["history"] = review_evidence.recorded_packet(review, event, "history")
                 review["history"].append({"seq": event["seq"], "actor": _actor(event)})
     return state
 
@@ -229,8 +240,8 @@ def _refuse_foreign(store: TeamStore, state: dict) -> None:
             "this conversation to a requirement", id=requirement["id"], workspace=store.workspace.as_posix())
 
 
-def _store(workspace, *, require: bool = True) -> TeamStore:
-    store = TeamStore(workspace)
+def _store(workspace, *, require: bool = True, review: str | None = None) -> TeamStore:
+    store = TeamStore(workspace, review=review)
     if require:
         store.require()
     return store
@@ -259,11 +270,11 @@ def _tree_store(team: TeamStore):
     tree). Never creates or refuses anything: the caller checks ``version_path``."""
     from ..tree import store as tree_store
 
-    design = team.design
-    if not design:
-        chosen = design_scope.read_current(team.workspace)
-        design = chosen["requirement"] if chosen is not None else None
-    return tree_store.TreeStore(team.workspace, design=design)
+    chosen = design_scope.read_current(team.workspace) if not team.design else None
+    store = tree_store.TreeStore(team.workspace, design=chosen["requirement"] if chosen else team.design)
+    if chosen:
+        store.solution = chosen["solution"]
+    return store
 
 
 def _tree(team: TeamStore) -> dict:
@@ -272,6 +283,7 @@ def _tree(team: TeamStore) -> dict:
     out: dict = {"branches": {}, "commits": 0, "seq": 0}
     try:
         store = _tree_store(team)
+        out["requirement"] = store.design
         if not store.version_path.is_file():
             return out
         events = store.read_events(0)
@@ -280,12 +292,10 @@ def _tree(team: TeamStore) -> dict:
     out["seq"] = max((e.get("seq", 0) for e in events), default=0)
     out["commit_seqs"] = [e["seq"] for e in events if e.get("type") == "commit"]
     out["commits"] = len(out["commit_seqs"])
-    #: ``(seq, branch)`` of every change of a branch's version: each commit, and each move of a branch to another node
-    #: (``node ref``: a roll-back or a fast-forward is another version under review too); and HEAD's branch (the
-    #: baseline a review basis without a branch names)
-    out["commit_branches"] = [(e["seq"], e.get("branch")) for e in events if e.get("type") in ("commit", "ref")]
-    #: ``{seq: hash}``: the Project hash of the node each of those changes put on its branch (the commit's recorded
-    #: hash, else the node's own; None when neither can be read)
+    # An explicit checkout changes the reviewed baseline without creating a new commit.
+    versions = [e for e in events if e.get("type") in ("commit", "ref", "head")]
+    out["versions"] = versions
+    out["commit_branches"] = [(e["seq"], e.get("branch")) for e in versions if e["type"] != "head"]
     hashes: dict[str, Any] = {}
 
     def node_hash(event: dict) -> Any:
@@ -302,11 +312,14 @@ def _tree(team: TeamStore) -> dict:
                 hashes[node_id] = None
         return hashes[node_id]
 
-    out["commit_projects"] = {e["seq"]: node_hash(e) for e in events if e.get("type") in ("commit", "ref")}
+    from ..tree.api import _head
+
+    out["commit_projects"] = {e["seq"]: node_hash(e) for e in versions}
     try:
-        out["head_branch"] = store.head()[0]
+        branch, node = _head(store)
+        out.update(head_branch=branch, head_node=node, head_project=node_hash({"node_id": node}))
     except (wc.WorkflowError, OSError, ValueError):
-        out["head_branch"] = None
+        out["head_unreadable"] = True
     for branch, node_id in store.branches().items():
         info: dict = {"node_id": node_id}
         try:
@@ -328,11 +341,13 @@ def _basis(team: TeamStore) -> dict:
     the tree store without verification, like ``_tree``."""
     binding = design_scope.current()
     branch = binding.variant if binding is not None else None
+    from ..tree.api import _head
+
     node = project_hash = None
     try:
         store = _tree_store(team)
         if store.version_path.is_file():
-            node = store.read_ref(branch) if branch else store.head()[1]
+            node = store.read_ref(branch) if branch else _head(store)[1]
             if node is not None:
                 value = store.read_node(node)["identity"]["project"]["hash"]
                 project_hash = value if isinstance(value, str) else None
@@ -341,18 +356,57 @@ def _basis(team: TeamStore) -> dict:
     return {"branch": branch, "node": node, "project_hash": project_hash}
 
 
-def _basis_branch(review: dict, tree: dict) -> Any:
-    """The branch whose commits count against ``review`` (``ANY_BRANCH``: every commit, a review recorded before review
-    bases, or a baseline basis while the tree's HEAD is detached)."""
+def _selection(tree: dict, basis: dict) -> dict | None:
+    """A workspace solution may be selected without moving the tree's symbolic HEAD."""
+    if basis["branch"] is not None or tree.get("requirement") is None:
+        return None
+    return {"requirement": tree["requirement"], "solution": tree.get("head_branch")}
+
+
+def _review_versions(review: dict, tree: dict) -> list[str | None]:
+    """Projects on the reviewed line since capture. A checkout counts only for baseline reviews."""
+    seq = review["tree_seq"]
     basis = review.get("basis")
+    hashes = tree.get("commit_projects", {})
     if not isinstance(basis, dict):
-        return ANY_BRANCH
-    branch = basis.get("branch") or tree.get("head_branch")
-    return branch if isinstance(branch, str) else ANY_BRANCH
+        return [hashes.get(s) for s in tree.get("commit_seqs", []) if s > seq]
+    branch = basis.get("branch")
+    if branch is not None:
+        return [hashes.get(s) for s, name in tree.get("commit_branches", []) if s > seq and name == branch]
 
+    versions = [e for e in tree.get("versions", []) if e["seq"] > seq]
+    saved = review["packets"].get("initial", {}).get("selection")
+    node = basis.get("node")
+    if saved is not None and saved.get("requirement") != tree.get("requirement"):
+        # Different journals have independent sequence numbers. An identical prescription cannot
+        # establish that a review concerned this requirement.
+        current = tree.get("head_project")
+        return [current if current != basis.get("project_hash") else None]
+    prefix = "ref: refs/heads/"
+    active = tree.get("head_branch")
+    if saved is not None:
+        active = saved["solution"]
+    elif node is not None:
+        # A legacy review did not pin the selected solution. The first checkout records its prior HEAD.
+        first = next((e for e in versions if e["type"] == "head"), None)
+        if first:
+            old = first.get("old") or ""
+            active = old[len(prefix):] if old.startswith(prefix) else None
 
-#: ``_basis_branch``: no branch scope (count every commit of the tree)
-ANY_BRANCH = object()
+    found: list[str | None] = []
+    for event in versions:
+        if event["type"] == "head":
+            new = event.get("new") or ""
+            active = new[len(prefix):] if new.startswith(prefix) else None
+        elif event.get("branch") != active or active is None:
+            continue
+        node = event.get("node_id") or event.get("new")
+        found.append(hashes.get(event["seq"]))
+    # Changing the current solution can leave no event in this tree. Compare the actual selection
+    # once, so a normal checkout isn't counted twice and a detached HEAD ignores unrelated commits.
+    if tree.get("head_unreadable") or node != tree.get("head_node") or active != tree.get("head_branch"):
+        found.append(tree.get("head_project"))
+    return found
 
 
 # ------------------------------------------------------------------------------------------------- init and ledger
@@ -388,7 +442,8 @@ def _next_id(state: dict, prefix: str) -> str:
 def ledger_add(kind: str, text: str | None = None, *, file: str | Path | None = None, source: str | None = None,
                origin: str | None = None, layer: str | None = None, evidence: list[str] | None = None,
                supersedes: str | None = None, by: str | None = None, conditions: str | None = None,
-               strength: str | None = None, counterexamples: list[str] | None = None, workspace=None) -> dict:
+               strength: str | None = None, counterexamples: list[str] | None = None, node: str | None = None,
+               rule: str | None = None, workspace=None) -> dict:
     """Append one ledger entry (module docstring of ``team_tool`` lists the rules per kind)."""
     _choice(kind, KINDS, "kind")
     if kind == "requirement":
@@ -417,6 +472,10 @@ def ledger_add(kind: str, text: str | None = None, *, file: str | Path | None = 
                                "interpretation without evidence is a view")
     if evidence:
         entry["evidence"] = evidence
+    if kind != "method" and (node is not None or rule is not None):
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "--node and --rule describe the context of a method only")
+    if rule is not None:
+        entry["rule"] = _text(rule, "historical evaluation rule", limit=300)
     if kind == "method":
         if not conditions or not strength:
             raise wc.WorkflowError("ARGUMENTS_INVALID", "a method needs --conditions (where it applies) and "
@@ -432,6 +491,16 @@ def ledger_add(kind: str, text: str | None = None, *, file: str | Path | None = 
     store = _store(workspace)
     with store.locked():
         state = fold(store.events())
+        if node is not None:
+            from .. import tree
+
+            design = _tree_store(store).design
+            node_id = tree.resolve(node, workspace=store.workspace, requirement=design)
+            verified = tree.verify(node_id, workspace=store.workspace, requirement=design, engine=False)
+            if not verified["ok"]:
+                raise wc.WorkflowError("METHOD_EVIDENCE_INVALID", "the method's source node did not verify",
+                                       node_id=node_id, verification=verified)
+            entry["node"] = {"id": node_id, "requirement": design}
         if supersedes is not None:
             old = state["ledger"].get(supersedes)
             if old is None:
@@ -622,6 +691,16 @@ def _bullets(rows: list[str]) -> str:
     return "\n".join(f"- {row}" for row in rows) if rows else "- (none)"
 
 
+def _method_context(entry: dict) -> str:
+    context = ""
+    if entry.get("node"):
+        source = entry["node"]
+        context += f" (source node: {source['id']}, requirement: {source['requirement'] or 'workspace-wide'})"
+    if entry.get("rule"):
+        context += f" (historical evaluation rule, for replay only: {entry['rule']})"
+    return context
+
+
 def _entry_line(entry: dict) -> str:
     bits = [f"{entry['id']} {entry['kind']}"]
     for key in ("layer", "origin", "strength"):
@@ -636,7 +715,9 @@ def _entry_line(entry: dict) -> str:
         line += f" (evidence: {', '.join(entry['evidence'])})"
     if entry.get("conditions"):
         line += f" (conditions: {entry['conditions']})"
-    return line
+    if entry.get("counterexamples"):
+        line += f" (counterexamples: {', '.join(entry['counterexamples'])})"
+    return line + _method_context(entry)
 
 
 def _mission_inputs(store: TeamStore, state: dict) -> str:
@@ -755,14 +836,18 @@ INSPECT = ("Raw material you may read yourself: `os-optics-kit node log --all`, 
 
 
 def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus: str | None,
-           stage: str | None) -> tuple[str, dict]:
+           stage: str | None, scoped: bool = False) -> tuple[str, dict]:
     _, card = role_card(role)
-    tree = _tree(store)
+    tree = {} if scoped and stage == "initial" else _tree(store)
     parts = [card.rstrip(), _mission_inputs(store, state).rstrip()]
     withheld: dict = {}
     if focus and not (role == "mission-staff" and stage == "initial"):
         parts.append("## Focus from the lead\n\n" + _text(focus, "focus", limit=2000))
-    if role == "mission-staff" and stage == "initial":
+    if scoped and stage == "initial":
+        withheld = WITHHELD["mission-initial" if role == "mission-staff" else "optical-initial"]
+        parts.append("## Review inputs\n\nUse only the files supplied under `inputs/` with this brief. "
+                     "State any missing evidence in your judgement. The host supplies the second view after you submit.")
+    elif role == "mission-staff" and stage == "initial":
         withheld = WITHHELD["mission-initial"]
         parts.append("## Design state (raw)\n\nThe newest node of each solution, without the team's metrics, rankings "
                      "or commit messages:\n\n" + _bullets(_branch_lines(tree, metrics=False, messages=False)) + "\n\n" +
@@ -860,7 +945,15 @@ def _brief_result(store: TeamStore, path: Path, text: str, withheld: dict, role:
 
 # ------------------------------------------------------------------------------------------------- reviews
 
-def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict:
+def _review_prompt(store: TeamStore, path: Path, text: str, withheld: dict, kind: str, packet: dict | None) -> dict:
+    result = _brief_result(store, path, text, withheld, REVIEW_ROLE[kind])
+    if packet and packet["view"]:
+        result.update(visible=review_evidence.visible(packet), prompt=f"Read {path.name} in the supplied view.",
+                      review_dir=path.parent.parent.as_posix())
+    return result
+
+
+def review_start(kind: str, *, focus: str | None = None, inputs: str | Path | None = None, workspace=None) -> dict:
     """Open an independent review (``optical`` or ``mission``) and write its stage-one brief."""
     _choice(kind, REVIEW_KINDS, "review kind")
     if focus is not None:
@@ -875,21 +968,34 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
         # not count it for this one, so the same question from here opens a review of its own
         # A review of another working copy or project version (``basis``) is another question: never reused.
         here = _conversation(host_actor())
+        # The tree has its own lock. Count moves during capture too, especially when copying large review inputs.
+        tree = _tree(store)
+        tree_seq = tree["seq"]
         basis = _basis(store)
+        selection = _selection(tree, basis)
+        source = review_evidence.inputs_at(store, inputs)
         for review in state["reviews"].values():
             if (review["kind"] == kind and review.get("focus") == focus and review["initial"] is None
                     and review["final"] is None and _conversation(review.get("started_by")) == here
-                    and review.get("basis") == basis):
-                path = store.workspace / review["dir"] / "brief-initial.md"
+                    and review.get("basis") == basis and not tree.get("head_unreadable")
+                    and review["packets"].get("initial", {}).get("selection") == selection
+                    and not _review_versions(review, tree)
+                    and review["packets"].get("initial", {}).get("source") == source
+                    and not _mandate_changes(state, review["started_seq"])):
+                review_evidence.require_intact(store, review)
+                initial = review["packets"].get("initial")
+                path = (store.workspace / initial["brief"] if initial
+                        else store.workspace / review["dir"] / "brief-initial.md")
                 if path.is_file():
                     text = path.read_text(encoding="utf-8")
                     withheld = WITHHELD["mission-initial" if kind == "mission" else "optical-initial"]
-                    out = _brief_result(store, path, text, withheld, REVIEW_ROLE[kind])
+                    out = _review_prompt(store, path, text, withheld, kind, initial)
                     out.update(id=review["id"], kind=kind, seq=review["started_seq"], reused=True, basis=basis)
                     return out
         rid = _next_id(state, "R")
         folder = store.root / "reviews" / rid
-        text, withheld = _build(store, state, REVIEW_ROLE[kind], task=None, focus=focus, stage="initial")
+        text, withheld = _build(store, state, REVIEW_ROLE[kind], task=None, focus=focus, stage="initial",
+                                scoped=source is not None)
         if kind == "mission" and focus:
             text += ("\n## The lead's focus\n\nThe lead gave this review a focus. It is held until your second stage, so "
                      "your first judgement starts from the mission inputs alone.\n")
@@ -897,11 +1003,14 @@ def review_start(kind: str, *, focus: str | None = None, workspace=None) -> dict
                  f"review submit {rid} --stage initial FILE`. Then run `os-optics-kit team review history {rid}` for "
                  "the team's records (the final judgement is refused until you have read them), compare, and submit "
                  "`--stage final FILE`. Do all three yourself: the record shows who submitted each stage.\n")
-        wc.write_text_atomic(folder / "brief-initial.md", text)
+        packet = review_evidence.freeze(store, folder, "initial", text, source, scoped=source is not None)
+        if selection is not None:
+            packet["selection"] = selection
         record = store.append({"type": "review", "action": "start", "id": rid, "kind": kind, "dir": store.rel(folder),
-                               "tree_seq": _tree(store)["seq"], "sequence": REVIEW_SEQUENCE, "basis": basis,
+                               "packet": packet,
+                               "tree_seq": tree_seq, "sequence": REVIEW_SEQUENCE, "basis": basis,
                                **({"focus": _text(focus, "focus", limit=2000)} if focus else {})})
-    out = _brief_result(store, folder / "brief-initial.md", text, withheld, REVIEW_ROLE[kind])
+    out = _review_prompt(store, store.workspace / packet["brief"], text, withheld, kind, packet)
     out.update(id=rid, kind=kind, seq=record["seq"], reused=False, basis=basis)
     return out
 
@@ -915,8 +1024,7 @@ def _review(state: dict, rid: str) -> dict:
 
 def review_submit(rid: str, file: str | Path, *, stage: str, workspace=None) -> dict:
     _choice(stage, ("initial", "final"), "stage")
-    body = _read_text(None, file, f"{stage} judgement", limit=60_000)
-    store = _store(workspace)
+    store = _store(workspace, review=rid)
     with store.locked():
         state = fold(store.events())
         _refuse_foreign(store, state)  # a review id is no way into another conversation's record
@@ -930,16 +1038,25 @@ def review_submit(rid: str, file: str | Path, *, stage: str, workspace=None) -> 
             raise wc.WorkflowError("HISTORY_NOT_READ", f"read the team's records first: run 'os-optics-kit team review "
                                    f"history {rid}', compare them with your initial judgement, then submit the final "
                                    "one", id=rid)
+        review_evidence.require_intact(store, review)
+        if design_scope.REVIEW_DIR_ENV in os.environ:
+            allowed = store.root / "reviews" / rid / "inbox" / f"{stage}.md"
+            if not review["packets"].get("initial", {}).get("view") or Path(file).resolve() != allowed:
+                raise wc.WorkflowError("REVIEW_ACCESS_DENIED", "submit only the judgement in the host's inbox")
+        body = _read_text(None, file, f"{stage} judgement", limit=60_000) + "\n"
         target = store.workspace / review["dir"] / f"{stage}.md"
-        wc.write_text_atomic(target, body + "\n")
+        binding = ({"sha256": wc.sha256_bytes(body.encode("utf-8")),
+                    "scope_sha256": review_evidence.signature(review, stage)} if review["packets"] else {})
+        wc.write_text_atomic(target, body, durable=True)
         record = store.append({"type": "review", "action": "submit", "id": rid, "stage": stage,
-                               "file": store.rel(target)})
-    return {"status": "COMPLETED", "id": rid, "stage": stage, "file": store.rel(target), "seq": record["seq"]}
+                               "file": store.rel(target), **binding})
+    return {"status": "COMPLETED", "id": rid, "stage": stage, "file": store.rel(target), "seq": record["seq"],
+            **binding}
 
 
-def review_history(rid: str, *, workspace=None) -> dict:
-    """The stage-two material of a review: every record the first stage withheld (refused before stage one)."""
-    store = _store(workspace)
+def review_history(rid: str, *, inputs: str | Path | None = None, workspace=None) -> dict:
+    """Release the second view only after stage one. All subsequent readers receive the same frozen view."""
+    store = _store(workspace, review=rid)
     with store.locked():
         state = fold(store.events())
         _refuse_foreign(store, state)  # the stage-two material is the whole requirement and ledger
@@ -947,17 +1064,65 @@ def review_history(rid: str, *, workspace=None) -> dict:
         if review["initial"] is None:
             raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement before reading the "
                                    "team's records, so the first judgement stays independent", id=rid)
-        text, _ = _build(store, state, "lead", task=None, focus=None, stage="history")
-        text = text.replace(role_card("lead")[1].rstrip(), "# Stage two: the team's records", 1)
-        if review.get("focus"):
-            text += "\n## The lead's focus for this review\n\n" + review["focus"] + "\n"
-        path = store.workspace / review["dir"] / "brief-history.md"
-        wc.write_text_atomic(path, text)
-        # the record shows that stage two followed the read (once per reader; a re-read adds nothing)
+        review_evidence.require_intact(store, review)
+        packet = review["packets"].get("history")
+        initial = review["packets"].get("initial")
+        scoped = bool(initial and initial["view"])
+        if design_scope.REVIEW_DIR_ENV in os.environ and (inputs is not None or not packet):
+            raise wc.WorkflowError("REVIEW_ACCESS_DENIED", "the host must release this review's history first")
+        if inputs is not None and not scoped:
+            raise wc.WorkflowError("REVIEW_INPUT_INVALID", "start a new review with --inputs to freeze both stages")
+        if packet:
+            if inputs is not None and review_evidence.inputs_at(store, inputs) != packet["source"]:
+                raise wc.WorkflowError("REVIEW_INPUTS_FROZEN", "history was already released, open another review")
+            path = store.workspace / packet["brief"]
+            text = path.read_text(encoding="utf-8")
+        else:
+            text, _ = _build(store, state, "lead", task=None, focus=None, stage="history")
+            text = text.replace(role_card("lead")[1].rstrip(), "# Stage two: the team's records", 1)
+            if review.get("focus"):
+                text += "\n## The lead's focus for this review\n\n" + review["focus"] + "\n"
+            if inputs is not None:
+                text += "\n## Additional evidence\n\nThe files in this view's `inputs/` arrived at stage two.\n"
+            folder = store.workspace / review["dir"]
+            if initial:
+                source = review_evidence.inputs_at(store, inputs)
+                packet = review_evidence.freeze(store, folder, "history", text, source, scoped=scoped)
+                path = store.workspace / packet["brief"]
+            else:
+                path = folder / "brief-history.md"
+                wc.write_text_atomic(path, text)
+        # One read per writer. Only the first release journals a new input manifest.
         reader = _actor({"actor": host_actor()})
         if not any(read["actor"] == reader for read in review["history"]):
-            store.append({"type": "review-history", "id": rid})
-    return {"status": "COMPLETED", "id": rid, "path": store.rel(path), "tokens": fm.token_estimate(text)}
+            store.append({"type": "review-history", "id": rid,
+                          **({"packet": packet} if packet and not review["history"] else {})})
+    return {"status": "COMPLETED", "id": rid, "path": store.rel(path), "tokens": fm.token_estimate(text),
+            **({"visible": review_evidence.visible(packet)} if scoped else {})}
+
+
+def review_audit(rid: str, *, compare: str | Path | None = None, workspace=None) -> dict:
+    """Reconstruct the input manifests and compare the reviewed bytes with the current files at their sources."""
+    store = _store(workspace)
+    state = fold(store.events())
+    _refuse_foreign(store, state)
+    review = _review(state, rid)
+    result: dict = {"status": "COMPLETED", "id": rid, "basis": review["basis"], "stages": review["packets"],
+                    "judgements": {stage: review[stage] for stage in ("initial", "final")}}
+    if review["packets"]:
+        result.update(review_evidence.check(store, review, compare=True))
+    else:
+        result["input_state"] = "untracked"
+    if compare is not None:
+        proposed = review_evidence.inputs_at(store, compare)
+        assert proposed is not None
+        covered = {(name, digest) for packet in review["packets"].values()
+                   for name, digest in (packet["source"] or {}).get("files", {}).items()}
+        if not review["final"] or result["input_state"] == "invalid":
+            covered.clear()
+        result["outside_scope"] = sorted(name for name, digest in proposed["files"].items()
+                                         if (name, digest) not in covered)
+    return result
 
 
 # ------------------------------------------------------------------------------------------------- status
@@ -972,25 +1137,16 @@ def status(*, workspace=None) -> dict:
     state = fold(events)
     tree = _tree(store)
     commits = tree.get("commit_seqs", [])
-    commit_branches = tree.get("commit_branches", [])
 
-    def changes(seq: int, branch: Any = ANY_BRANCH) -> list[int]:
-        if branch is ANY_BRANCH:
-            return [s for s in commits if s > seq]
-        return [s for s, b in commit_branches if s > seq and b == branch]
+    def since(seq: int) -> int:
+        return sum(s > seq for s in commits)
 
-    def since(seq: int, branch: Any = ANY_BRANCH) -> int:
-        return len(changes(seq, branch))
-
-    def project_changes(review: dict, branch: Any) -> int | None:
-        """How many of the changes ``since`` counts put a Project other than the reviewed one (``basis``) on the
-        branch; null when the basis has no Project hash or a change's Project cannot be read."""
+    def project_changes(review: dict, found: list[str | None]) -> int | None:
         basis = review.get("basis")
         reviewed = basis.get("project_hash") if isinstance(basis, dict) else None
-        if not isinstance(reviewed, str):
+        if not isinstance(reviewed, str) or any(h is None for h in found):
             return None
-        found = [tree.get("commit_projects", {}).get(s) for s in changes(review["tree_seq"], branch)]
-        return None if any(h is None for h in found) else sum(1 for h in found if h != reviewed)
+        return sum(h != reviewed for h in found)
 
     last = {kind: None for kind in REVIEW_KINDS}
     for review in state["reviews"].values():
@@ -999,7 +1155,7 @@ def status(*, workspace=None) -> dict:
     newest_route = max(state["routes"].values(), key=lambda r: r["opened_seq"], default=None)
     branch_routes = {r["branch"] for r in state["routes"].values()}
     written = _written_by(events)
-    observations = {
+    observations: dict[str, Any] = {
         "requirement_recorded": state["requirement"] is not None,
         "design_commits": len(commits),
         "commits_since_review": {k: (since(v["tree_seq"]) if v else None) for k, v in last.items()},
@@ -1012,12 +1168,20 @@ def status(*, workspace=None) -> dict:
                                                                           "constraint", "criterion")},
         "open_tasks": sorted(t["name"] for t in state["tasks"].values() if t["status"] == "open"),
         "ledger": {k: len(_current(state, (k,))) for k in KINDS if _current(state, (k,))},
-        "reviews": [_review_facts(review, since(review["tree_seq"], branch), written=written,
+        "reviews": [_review_facts(review, len(versions), written=written,
                                   mandate_changes=_mandate_changes(state, review["started_seq"]),
-                                  project_changes=project_changes(review, branch))
-                    for review in state["reviews"].values() for branch in (_basis_branch(review, tree),)],
+                                  project_changes=project_changes(review, versions))
+                    for review in state["reviews"].values() for versions in (_review_versions(review, tree),)],
     }
     notes = []
+    for facts in observations["reviews"]:
+        review = state["reviews"][facts["id"]]
+        if review["packets"]:
+            audit = review_evidence.check(store, review, compare=True)
+            facts["input_state"] = audit["input_state"]
+            facts["final_scope_sha256"] = audit["final_scope_sha256"]
+        else:
+            facts["input_state"] = "untracked"
     if routes["stopped"]:
         notes.append("stopped routes record decisions to stop investing, not proofs of infeasibility")
     mode = design_mode.resolve()
@@ -1169,6 +1333,7 @@ _DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt
 def skill_root(scope: str, workspace=None) -> Path:
     """Folder of private skills at ``scope``: task (this design team), project (the workspace, read by the OS Optics
     harness) or user (``OS_OPTICS_USER_SKILLS``, else ``~/.os-optics/skills``; reusable across projects and hosts)."""
+    design_scope.guard_review()
     _choice(scope, SKILL_SCOPES, "scope")
     if scope == "user":
         env = os.environ.get("OS_OPTICS_USER_SKILLS")
@@ -1232,6 +1397,7 @@ def skill_new(name: str, *, scope: str, description: str, method: str | None = N
                                                 or ["(state the conditions before relying on it)"]), "",
              "## Evidence", "", _bullets([f"{e['id']} {e['kind']}, origin {e['origin']}" +
                                           (f", strength {e['strength']}" if e.get("strength") else "") +
+                                          _method_context(e) +
                                           (f": {', '.join(e['evidence'])}" if e.get("evidence") else "")
                                           for e in entries] or ["(none recorded; treat as anecdotal)"]), "",
              "## Counterexamples", "", _bullets([c for e in entries for c in e.get("counterexamples", [])]), ""]

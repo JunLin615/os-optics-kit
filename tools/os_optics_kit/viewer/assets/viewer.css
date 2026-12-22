@@ -319,6 +319,8 @@ html, body {
 }
 
 .banner-main {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -771,6 +773,12 @@ th {
   font-size: 11px;
   color: var(--muted);
   margin-top: 1px;
+}
+
+#targets-body .subline,
+#quantities-body .subline {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .muted {

@@ -12,6 +12,7 @@ kind: tool
 ## When to use
 
 - Rank parameters by their effect on a target around the nominal design.
+- Compare saved parts at held and re-solved focus with `--intervene` (`tools/sensitivity/interventions.md`).
 - Check whether a target sits at an extremum (`NEAR_EXTREMUM`: read the second difference).
 
 ## When not to use
@@ -63,11 +64,12 @@ os-optics-kit sensitivity sensitivity.json --out sens
 
 ## Limits
 
-- One parameter at a time around the nominal; no interaction terms.
+- Finite differences vary one parameter at a time.
 - Units: target unit per parameter unit; a `scale` normalizes parameters with different units.
 
 ## Version
 
+Unreleased adds grouped interventions.
 0.5.0: `node`.
 0.4.0: optional `binds`.
 0.3.0 (os-optics-kit 0.4.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.

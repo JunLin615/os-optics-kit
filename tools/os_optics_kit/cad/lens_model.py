@@ -38,9 +38,14 @@ BACK = "BACK"
 EXPORTED = "EXPORTED"
 QUOTATION_DRAFT = "QUOTATION_DRAFT"
 UNSUPPORTED = "UNSUPPORTED"
-#: How far below zero the conic's root may fall by rounding at the rim of its domain and still count as on it (the
-#: Engine's ``surface_mesh.DOMAIN_MARGIN``).
-DOMAIN_MARGIN = 1e-12
+#: Roundoff of the dimensionless conic radicand at the domain edge, as in the Engine's surface mesh.
+DOMAIN_MARGIN = 8 * math.ulp(1.0)
+
+
+def conic_argument(value: float) -> float:
+    """At the conic endpoint a rounding error of either sign denotes the same vertical tangent."""
+
+    return 0.0 if abs(value) <= DOMAIN_MARGIN else value
 
 
 def decimal_text(value: Any) -> str:
@@ -182,11 +187,9 @@ class LensSurface:
 
         c, k = self.curvature, self.conic
         rho_sq = rho * rho
-        root = 1.0 - (1.0 + k) * c * c * rho_sq
+        root = conic_argument(1.0 - (1.0 + k) * c * c * rho_sq)
         if root < 0.0:
-            if root < -DOMAIN_MARGIN:
-                return None
-            root = 0.0  # a rounding-level overshoot at the domain's rim (a hemisphere's edge)
+            return None
         z = c * rho_sq / (1.0 + math.sqrt(root))
         power = rho_sq * rho_sq
         for a in self.coefficients:

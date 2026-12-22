@@ -36,6 +36,15 @@ ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "tools"), str(ROO
                                                      os.environ.get("PYTHONPATH", "")])}
 
 
+def _child_python(env=None):
+    """Launch the interpreter itself so Popen owns the process whose PID and lifetime these tests check."""
+    base = getattr(sys, "_base_executable", sys.executable)
+    if not POSIX and os.path.normcase(base) != os.path.normcase(sys.executable):
+        # Match multiprocessing.popen_spawn_win32: bypass the venv redirector but keep its environment.
+        return base, {**(os.environ if env is None else env), "__PYVENV_LAUNCHER__": sys.executable}
+    return sys.executable, env
+
+
 def _nonce() -> str:
     return embed_auth.b64u_encode(secrets.token_bytes(32))
 
@@ -306,12 +315,15 @@ class EndpointFileTests(unittest.TestCase):
             path = folder / "viewer.json"
             endpoint.publish(path, {"schema": endpoint.DESCRIPTOR_SCHEMA, "schema_version": 1, "secret": "s"})
             if shutil.which("git"):
-                subprocess.run(["git", "init", "-q", str(tmp)], check=True, capture_output=True)
+                # Windows can drop an empty Git config value from the native environment after patch.dict
+                # restores os.environ. Pass the complete Python mapping to all three commands.
+                env = None if POSIX else os.environ.copy()
+                subprocess.run(["git", "init", "-q", str(tmp)], check=True, capture_output=True, env=env)
                 ignored = subprocess.run(["git", "-C", str(tmp), "check-ignore", "-q",
-                                          ".os-optics/run/viewer.json"], capture_output=True)
+                                          ".os-optics/run/viewer.json"], capture_output=True, env=env)
                 self.assertEqual(ignored.returncode, 0)
                 status = subprocess.run(["git", "-C", str(tmp), "status", "--porcelain", "--untracked-files=all"],
-                                        capture_output=True, text=True, check=True).stdout
+                                        capture_output=True, text=True, check=True, env=env).stdout
                 self.assertNotIn("run/", status)
 
     @requires_posix
@@ -495,11 +507,13 @@ class EndpointFileTests(unittest.TestCase):
 
             thread = threading.Thread(target=reader)
             thread.start()
-            for i in range(50):
-                endpoint.publish(path, second if i % 2 else first)
-            endpoint.publish(path, second)
-            stop.set()
-            thread.join()
+            try:
+                for i in range(50):
+                    endpoint.publish(path, second if i % 2 else first)
+                endpoint.publish(path, second)
+            finally:
+                stop.set()
+                thread.join()
             self.assertEqual(endpoint.read_descriptor(path)["instance_id"], "b")
             self.assertTrue(seen and set(seen) <= {"a", "b"}, set(seen))  # never a partial or missing file
             if original is not None:
@@ -549,8 +563,9 @@ class EndpointFileTests(unittest.TestCase):
                     "from os_optics_kit.viewer import endpoint\n"
                     "with endpoint.locked(__import__('pathlib').Path(sys.argv[1])):\n"
                     "    print('locked', flush=True); time.sleep(30)\n")
-            holder = subprocess.Popen([sys.executable, "-c", code, str(path), str(ROOT / "tools"), str(ROOT)],
-                                      stdout=subprocess.PIPE, text=True)
+            python, env = _child_python()
+            holder = subprocess.Popen([python, "-c", code, str(path), str(ROOT / "tools"), str(ROOT)],
+                                      env=env, stdout=subprocess.PIPE, text=True)
             try:
                 self.assertEqual(holder.stdout.readline().strip(), "locked")
                 with self.assertRaises(SnapshotError) as caught, endpoint.locked(path, wait_s=0.3):
@@ -962,7 +977,8 @@ class ReuseTests(unittest.TestCase):
 # --------------------------------------------------------------------------------------------- CLI
 
 def _view(cwd: Path, *args: str, timeout: float = 60) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-m", "os_optics_kit", "view", *args], cwd=cwd, env=ENV,
+    python, env = _child_python(ENV)
+    return subprocess.run([python, "-m", "os_optics_kit", "view", *args], cwd=cwd, env=env,
                           capture_output=True, text=True, timeout=timeout)
 
 
@@ -1010,13 +1026,30 @@ class EmbedCLIRefusalTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in shared.iterdir()), [])
 
 
-class _Viewer:
-    """A ``view --embed`` process in ``cwd`` and its startup record."""
+# Windows terminate() bypasses the Viewer's finally block. A private pipe lets the child deliver SIGINT to
+# its own main thread, even without a shared console. A raw read holds no buffered stream lock at shutdown
+# when --ensure reuses an existing viewer and exits on its own.
+_WINDOWS_VIEWER = """
+import _thread, os, runpy, threading
+import os_optics  # Load the Engine's native libraries before blocking on stdin on Windows.
+def stop_on_eof():
+    os.read(0, 1)
+    _thread.interrupt_main()
+threading.Thread(target=stop_on_eof, daemon=True).start()
+runpy.run_module("os_optics_kit", run_name="__main__", alter_sys=True)
+"""
 
-    def __init__(self, cwd: Path, *args: str, path: Path | None = None) -> None:
-        self.proc = subprocess.Popen([sys.executable, "-m", "os_optics_kit", "view", str(path or cwd / "p.json"),
-                                      "--no-open", "--embed", *args], cwd=cwd, env=ENV, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, text=True)
+
+class _Viewer:
+    """A ``view`` process in ``cwd`` and its startup record."""
+
+    def __init__(self, cwd: Path, *args: str, path: Path | None = None, embedded: bool = True) -> None:
+        python, env = _child_python(ENV)
+        command = ["-m", "os_optics_kit"] if POSIX else ["-c", _WINDOWS_VIEWER]
+        options = ["--no-open", "--embed"] if embedded else ["--no-open"]
+        self.proc = subprocess.Popen([python, *command, "view", str(path or cwd / "p.json"), *options, *args],
+                                     cwd=cwd, env=env, stdin=None if POSIX else subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.record: dict = {}
         self.output: str | None = None
 
@@ -1033,8 +1066,11 @@ class _Viewer:
     def stop(self) -> str:
         if self.output is not None:
             return self.output
+        if self.proc.stdin is not None:
+            self.proc.stdin.close()
         if self.proc.poll() is None:
-            self.proc.terminate()  # SIGTERM: the viewer's clean stop
+            if POSIX:
+                self.proc.terminate()  # SIGTERM: the viewer's clean stop
             try:
                 self.proc.wait(20)
             except subprocess.TimeoutExpired:
@@ -1253,18 +1289,14 @@ class EmbedCLITests(unittest.TestCase):
         self.assertFalse(self.descriptor_path.exists())
 
     def test_plain_view_publishes_nothing(self):
-        proc = subprocess.Popen([sys.executable, "-m", "os_optics_kit", "view", "p.json", "--no-open"], cwd=self.ws,
-                                env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        try:
-            record = json.loads(proc.stdout.readline())
-            self.assertNotIn("embed", record)
-            status, headers, _ = _get(record["port"], "/")
-            self.assertEqual(headers["x-frame-options"], "SAMEORIGIN")
-            self.assertEqual(_get(record["port"], "/api/embed/config")[0], 404)
-            self.assertFalse((self.ws / ".os-optics").exists())
-        finally:
-            proc.terminate()
-            proc.communicate(timeout=20)
+        viewer = _Viewer(self.ws, path=Path("p.json"), embedded=False)
+        self.addCleanup(viewer.stop)
+        record = viewer.ready()
+        self.assertNotIn("embed", record)
+        status, headers, _ = _get(record["port"], "/")
+        self.assertEqual(headers["x-frame-options"], "SAMEORIGIN")
+        self.assertEqual(_get(record["port"], "/api/embed/config")[0], 404)
+        self.assertFalse((self.ws / ".os-optics").exists())
 
 
 TREE_FIXTURE = ROOT / "docs" / "design-tree" / "fixture"

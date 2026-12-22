@@ -2,11 +2,46 @@
 
 [os-optics-kit](../../README.md) · English · [简体中文](../zh-CN/case-library.md)
 
-Every case is a complete design that the released engine reruns and compares with its recorded outcome. Each case
+Each case is a complete design. The Engine reruns it and the Kit compares the outcome with its record. Each case
 carries a class, one to three domains, a provenance, a publication basis, a derived scale and a few tags, so the
 library can be browsed and filtered: `os-optics-kit cases list --class lens`, `--domain`, `--provenance`,
 `--publication`, `--scale`, `--tag`, `--catalog RELEASE|none`. `os-optics-kit cases vocabulary` prints every value
 with its English and Chinese label. The exact file rules are in the [case format](../case-format.md).
+
+For a checkout of Kit `main`, use the [corresponding Engine build](../engine-alignment.md#development-and-release-tracks)
+from Engine `main`. For a Kit release, use the Engine verified for that release. Two builds with the same package
+version can use different request schemas. Check `engine_run.engine_build_id` in the run's `manifest.json`
+when identifying the build that produced a result.
+
+## Review a copy offline
+
+`os-optics-kit cases verify --local lab/achromatic-imaging --out original` checks a clean copy against its
+recorded files and reruns it with the installed Engine. A renamed directory is fine. Use a writable output
+outside the copy. Catalog cases need the correct installed release or `--catalog FILE`. The supplied file is
+used for both runs and both identity checks, leaving the default store unchanged. The JSON records the
+native exit code and target assessments. A matching baseline can include an intentionally unmet target.
+
+For a completed comparison, `baseline_checks.outcome` compares execution, target assessments and the catalog.
+`baseline_checks.image_run` compares the recorded Project and Engine input hashes with the new run.
+For example, a new input schema can change the input hash while every assessment still matches.
+A difference in either check keeps the overall result at `MISMATCH` and blocks candidate review.
+Check `differences` and reproduce the recorded environment first. When migrating a case, render new views
+in a separate checkout and verify the case again. Keep the original records for comparison.
+
+To test an edit, add `--candidate candidate.json --prediction prediction.txt` and choose a new `--out`.
+After the baseline matches, the verifier saves the proposed Project and prediction before the candidate run.
+It compares the targets written by the Engine for each run, including defaults omitted from either input.
+A smaller spot can still miss a centroid target. The [worked example](../../skills/optical-design/workflows/run-case/local.md)
+shows how to inspect that failure. Verification leaves the original case untouched.
+
+The Engine reruns the Project. Case scripts, licensed tools and archived observations require separate checks.
+The [evidence index](../../skills/optical-design/tools/report/evidence.md) records each item's origin, stage,
+grid, units, source hashes and explicit gaps. `report --evidence items.csv --bundle review.zip` packages
+only the index, its named files and both reports. `report --verify review.zip` checks member CRC and contents.
+It reconstructs the displayed Markdown from the verified evidence and rejects a page with different results,
+even if its own digest matches.
+Pass an extracted directory to verify the files and relative links there. Compare against an independently
+provided SHA-256 for provenance.
 
 ## Classes
 

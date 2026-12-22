@@ -30,6 +30,9 @@ IDEAL = ROOT / "cases" / "ideal-lens-focus" / "ideal_lens_focus.py"
 
 
 def engine_result(status="PASS", **kwargs):
+    # Current results record completion explicitly. Pass outcome=None for pre-outcome archives.
+    kwargs.setdefault("outcome", {"execution": {"outcome": "COMPLETED", "termination": "COMPLETED", "complete": True},
+                                  "requirements": {"declared": bool(kwargs.get("targets"))}})
     return ValidationResult(status=status, summary=ValidationSummary(), **kwargs)
 
 
@@ -56,6 +59,39 @@ class ResultSummaryTests(unittest.TestCase):
                 code, stdout, stderr = invoke(lambda: summary)
                 self.assertEqual((code, stderr), (4, ""))
                 self.assertEqual(json.loads(stdout)["outcome"]["execution"]["outcome"], state)
+
+    @requires_engine
+    def test_legacy_result_does_not_establish_execution_completion(self):
+        from os_optics_kit import workflow_common as wc
+
+        met = TargetResult(target_id="spot", metric="beam_radius_mm", value=0.25, maximum=0.3, unit="mm", status="PASS")
+        unmet = TargetResult(target_id="spot", metric="beam_radius_mm", value=0.4, maximum=0.3, unit="mm", status="FAIL")
+        for targets, status, expected in (((), "UNKNOWN", "UNKNOWN"), ((met,), "PASS", "UNKNOWN"),
+                                          ((unmet,), "FAIL", "FAIL")):
+            with self.subTest(status=status):
+                result = results_from_engine(engine_result(status, targets=targets, outcome=None))
+                summary = summarize_results(result)
+                self.assertIsNone(summary["outcome"])
+                self.assertEqual(summary["status"], status)
+                self.assertEqual(summary["requirement_outcome"], expected)
+                self.assertIn("EXECUTION_NOT_RECORDED", [n["code"] for n in summary["notices"]])
+                record = wc.sample_from_summary(summary)
+                self.assertEqual((record["outcome"], wc.record_outcome(record)), (expected, expected))
+                code, stdout, stderr = invoke(lambda: summary)
+                self.assertEqual((code, stderr), (3, ""))
+                self.assertEqual(json.loads(stdout)["targets"], summary["targets"])
+
+    def test_summary_checks_engine_release_before_reading_a_run(self):
+        from os_optics_kit import result_summary
+        from tests.workflow_fixtures import invoke as command
+
+        for installed, expected in ((None, "ENGINE_NOT_INSTALLED"), ("0.17.0", "ENGINE_UNSUPPORTED"),
+                                    ("0.19.0", "ENGINE_UNSUPPORTED")):
+            with self.subTest(installed=installed), patch("os_optics_kit._engine.engine_version", return_value=installed), \
+                    patch.object(result_summary, "summarize_run", side_effect=AssertionError("read before version check")):
+                code, stdout, stderr = command(result_summary.main, ["run"])
+                self.assertEqual((code, stdout), (4, None))
+                self.assertEqual(json.loads(stderr)["error"]["code"], expected)
 
     @requires_engine
     def test_partial_execution_is_unknown_and_exits_3(self):

@@ -45,11 +45,13 @@ from pathlib import Path
 import platform
 import sys
 import time
+from typing import Any
 import uuid
 
 from .result_summary import ArgumentParser  # noqa: F401 - the tools' parser (usage errors exit 4)
 from .result_summary import EXIT_CODES, ERROR_EXIT, error_document, exit_status, json_cli_stdout, summarize_results
 from .result_summary import EXECUTION_INCOMPLETE_EXIT, requirement_exit_code  # noqa: F401 - used by the tools
+from .result_summary import summary_execution
 
 OUTCOMES = ("ERROR", "OUT_OF_MODEL", "UNKNOWN", "FAIL", "PASS", "NOT_APPLICABLE")
 #: Exit codes of the workflow tools: the run statuses of result_summary plus the study / edit outcomes.
@@ -622,12 +624,12 @@ def requirement_outcome(status, execution, model_scope_issues, targets, selected
     but ``UNKNOWN``, as under the Engine's ``requirements`` exit contract, while an unmet or out-of-model selected
     target keeps ``FAIL`` / ``OUT_OF_MODEL``. What a reached budget left undecided is ``INDETERMINATE`` on the
     targets it affects; ``execution`` stays beside the class, and ``requirement_exit_code`` gives every ``PARTIAL``
-    run exit 3."""
+    run exit 3. An empty execution record also leaves completion unconfirmed. None means no run was supplied."""
     state = (execution or {}).get("outcome")
     if state in ("FAILED", "CANCELLED"):
         return "ERROR"
     outcome = classify(status, model_scope_issues, targets, selected, out_of_model_issues)
-    if state == "PARTIAL" and outcome in ("PASS", "NOT_APPLICABLE"):
+    if execution is not None and state != "COMPLETED" and outcome in ("PASS", "NOT_APPLICABLE"):
         return "UNKNOWN"
     return outcome
 
@@ -649,24 +651,53 @@ VALUE_KINDS = ("EXACT", "BOUNDED", "QUANTITY_UNKNOWN", "OUTSIDE_MODEL", "UNDECID
 VALUE_USES = ("exact", "reported")
 
 
+def _basis_field(item: Any, key: str) -> Any:
+    return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
+
+
+def basis_facts(entry: Any) -> tuple[str | None, bool]:
+    """``(kind, a validity check failed)`` of a value-basis entry (``(None, False)`` without one)."""
+    if entry is None:
+        return None, False
+    kind = _basis_field(entry, "kind")
+    kind = None if kind is None else str(getattr(kind, "value", kind))
+    failed = any(_basis_field(check, "within") is False for check in _basis_field(entry, "validity") or ())
+    return kind, failed
+
+
+def target_basis_state(value_basis: Any, validity: Any) -> str | None:
+    """Qualification of the target's own ``value``, from Engine objects or saved JSON. Other fields are independent."""
+    entry = value_basis
+    if isinstance(value_basis, dict) and "kind" not in value_basis:
+        entry = value_basis.get("value") or value_basis.get("*")
+    kind, failed = basis_facts(entry)
+    if failed or any(_basis_field(check, "within") is False for check in validity or ()):
+        return "OUT_OF_MODEL_SCOPE"
+    if kind in ("LOWER_BOUND", "UPPER_BOUND"):
+        return "BOUNDED"
+    if entry is not None and kind != "MODEL":
+        return "UNKNOWN"
+    return None
+
+
 def target_value_use(target):
     """``{usable, kind, codes}`` of a target row's value as a study operand under the default ``exact`` rule.
 
     ``kind``: ``NO_VALUE`` (no finite number), ``OUTSIDE_MODEL`` (model-applicability codes or status / quantity
-    state ``OUT_OF_MODEL_SCOPE``), ``BOUNDED`` or ``QUANTITY_UNKNOWN`` (the quantity state), ``UNDECIDED`` (the
-    target's status is not PASS / WARNING / FAIL: the metric could not be graded) or ``EXACT``. ``codes``: the
-    target's applicability and issue codes. Bounds and applicability stay in the record whatever the kind."""
+    state ``OUT_OF_MODEL_SCOPE`` or failed validity), ``BOUNDED`` or ``QUANTITY_UNKNOWN`` (the quantity state or
+    the basis of the target's value), ``UNDECIDED`` (the target's status is not PASS / WARNING / FAIL) or ``EXACT``.
+    ``codes`` lists the target's applicability and issue codes. Bounds and applicability stay in the record."""
     value = target.get("value")
     codes = sorted({*(target.get("applicability_issue_codes") or []), *(target.get("issue_codes") or [])})
+    states = (target.get("quantity_state"), target_basis_state(target.get("value_basis"), target.get("validity")))
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         kind = "NO_VALUE"
-    elif target.get("applicability_issue_codes") or "OUT_OF_MODEL_SCOPE" in (target.get("status"),
-                                                                             target.get("quantity_state")):
+    elif target.get("applicability_issue_codes") or "OUT_OF_MODEL_SCOPE" in (target.get("status"), *states):
         kind = "OUTSIDE_MODEL"
-    elif target.get("quantity_state") == "BOUNDED":
-        kind = "BOUNDED"
-    elif target.get("quantity_state") == "UNKNOWN":
+    elif "UNKNOWN" in states:
         kind = "QUANTITY_UNKNOWN"
+    elif "BOUNDED" in states:
+        kind = "BOUNDED"
     elif target.get("status") not in ("PASS", "WARNING", "FAIL"):
         kind = "UNDECIDED"
     else:
@@ -701,6 +732,34 @@ def values_used(rows, columns, value_use):
     return out
 
 
+def build_design(builder, params, label):
+    try:
+        return builder(**params)
+    except Exception as exc:  # noqa: BLE001 - the builder's refusal names the input
+        raise WorkflowError("INPUT_INVALID", f"{label}: the design cannot be built: {exc}", input=label) from None
+
+
+def compare_value(quantity, unit, engine, reference, *, method, rel=None, abs_tol=None, period=None):
+    """One Engine-vs-reference row; ``agree`` None when either value is missing. ``period``: compare modulo it."""
+    row = {"quantity": quantity, "unit": unit, "engine": engine, "reference": reference, "method": method,
+           "tolerance": {"rel": rel} if rel is not None else {"abs": abs_tol}, "abs_diff": None, "rel_diff": None,
+           "agree": None}
+    if not isinstance(engine, (int, float)) or not isinstance(reference, (int, float)):
+        row["note"] = "not compared: no Engine value" if not isinstance(engine, (int, float)) else \
+            "not compared: no reference value"
+        return row
+    diff = engine - reference
+    if period:
+        diff = (diff + period / 2.0) % period - period / 2.0
+    row["abs_diff"] = abs(diff)
+    row["rel_diff"] = abs(diff) / abs(reference) if rel is not None and reference else None
+    if rel is not None:
+        row["agree"] = abs(diff) <= rel * max(abs(reference), abs(engine))
+    else:
+        row["agree"] = abs(diff) <= abs_tol
+    return row
+
+
 def target_value_is_exact(target):
     """Whether this target's numeric value can be used as an exact study operand (``target_value_use`` kind
     ``EXACT``)."""
@@ -722,7 +781,7 @@ def _empty_record(sample_dir, project_file, selected):
         "project_file_sha256": None if project_file is None or not Path(project_file).exists()
         else sha256_file(project_file),
         "run_dir": None, "outcome": "ERROR", "execution": None, "requirements": None, "status": None, "engine_status": None, "in_model_scope": None,
-        "model_scope_issues": [], "out_of_model_issues": [], "targets": [],
+        "model_scope_issues": [], "out_of_model_issues": [], "targets": [], "observation_power_states": {},
         "selected_targets": None if selected is None else list(selected),
         "issues": [], "warnings": [], "error": None,
         "identity": {"engine_version": None, "engine_build_id": None, "catalog_version": None, "project_hash": None,
@@ -793,6 +852,9 @@ def sample_from_summary(summary, selected=None):
         kept = {key: row.get(key) for key in ("id", "metric", "value", "unit", "status", "bounds", "observation_id",
                                                          "assessment", "quantity_state", "observation_power_state", "power_complete", "power_upper_bound_W",
                                                          "applicability_issue_codes")}
+        for key in ("value_basis", "validity"):
+            if row.get(key):
+                kept[key] = row[key]
         if row.get("issue_codes"):
             kept["issue_codes"] = list(row["issue_codes"])
         targets.append(kept)
@@ -814,7 +876,7 @@ def sample_from_summary(summary, selected=None):
                 seen.add(key)
                 out_of_model.append({"code": code, "status": "OUT_OF_MODEL_SCOPE", "location": key[1]})
     status = summary["status"]
-    execution = (summary.get("outcome") or {}).get("execution")
+    execution = summary_execution(summary)
     return {
         "outcome": requirement_outcome(status, execution, scope, targets, selected, out_of_model),
         "status": status, "engine_status": summary.get("engine_status"),
@@ -822,6 +884,8 @@ def sample_from_summary(summary, selected=None):
         "requirements": (summary.get("outcome") or {}).get("requirements"),
         "in_model_scope": not scope and not out_of_model and status != "OUT_OF_MODEL_SCOPE",
         "model_scope_issues": scope, "out_of_model_issues": out_of_model, "targets": targets,
+        "observation_power_states": {o["observation_id"]: o.get("quantity_state")
+                                     for o in summary.get("observations") or []},
         "issues": issues, "warnings": sorted({i["code"] for i in issues if i.get("status") == "WARNING"}),
         "error": None,
     }
@@ -891,8 +955,8 @@ def sample_from_evaluation(evaluation, selected=None, *, outputs=(), extended=()
 #: Record fields two evaluators of one request must agree on (``evaluator_differences``).
 COMPARED_FIELDS = ("outcome", "status", "in_model_scope", "requirements", "model_scope_issues", "out_of_model_issues",
                    "warnings")
-COMPARED_TARGET_KEYS = ("value", "unit", "status", "assessment", "quantity_state", "applicability_issue_codes",
-                        "issue_codes")
+COMPARED_TARGET_KEYS = ("value", "unit", "status", "assessment", "quantity_state", "value_basis", "validity",
+                        "applicability_issue_codes", "issue_codes")
 COMPARED_IDENTITY = ("project_hash", "input_hash", "engine_build_id", "catalog_version")
 
 
@@ -913,13 +977,14 @@ def evaluator_differences(a, b, *, not_computed=()):
 
     Compared (equality, no tolerance): ``outcome``, ``status``, ``in_model_scope``, ``requirements``,
     ``model_scope_issues``, ``out_of_model_issues``, ``warnings``, the error code, ``execution.outcome``, the
-    exhausted budgets, per target ``value``, ``unit``, ``status``, ``assessment``, ``quantity_state``,
-    ``applicability_issue_codes`` and ``issue_codes``, and the identity's ``project_hash``, ``input_hash``,
+    exhausted budgets, per target ``value``, ``unit``, ``status``, ``assessment``, ``quantity_state``, ``value_basis``,
+    ``validity``, ``applicability_issue_codes`` and ``issue_codes``, and the identity's ``project_hash``, ``input_hash``,
     ``engine_build_id`` and ``catalog_version``. Not compared, because they depend on the evaluator: the result
     hash, run directory, timing, the issues that are not warnings, the targets' plane power facts
     (``observation_power_state``, ``power_complete``, ``power_upper_bound_W``) and ``execution.budgets`` beyond
     the exhausted names; ``not_computed``: capabilities one of the two did not compute, so a budget only they
-    exhausted is not compared either."""
+    exhausted is not compared either. When both records carry observation_power_states, compare every plane
+    except where plane_bounds was skipped and the plane explicitly reports NOT_COMPUTED."""
     diffs = []
     for key in COMPARED_FIELDS:
         if a.get(key) != b.get(key):
@@ -931,6 +996,13 @@ def evaluator_differences(a, b, *, not_computed=()):
     skipped = set(not_computed or ())
     if _compared_budgets(a, skipped) != _compared_budgets(b, skipped):
         diffs.append("execution.budgets.exhausted")
+    planes_a, planes_b = a.get("observation_power_states"), b.get("observation_power_states")
+    if planes_a is not None and planes_b is not None:
+        for plane in sorted(set(planes_a) | set(planes_b)):
+            left, right = planes_a.get(plane), planes_b.get(plane)
+            omitted = "plane_bounds" in skipped and "NOT_COMPUTED" in (left, right)
+            if plane not in planes_a or plane not in planes_b or (left != right and not omitted):
+                diffs.append(f"observation_power_states.{plane}")
     targets_a = {t.get("id"): t for t in a.get("targets") or []}
     targets_b = {t.get("id"): t for t in b.get("targets") or []}
     if list(targets_a) != list(targets_b):
@@ -953,10 +1025,11 @@ def evaluator_differences(a, b, *, not_computed=()):
 
 # --------------------------------------------------------------------------------------------- freshness
 
-def freshness(project, run_dir, *, verify=True):
+def freshness(project, run_dir, *, verify=True, catalog=None):
     """Whether the saved run in ``run_dir`` is CURRENT for ``project`` (a document or a path), by the Engine's rule
     (``os_optics.local.freshness.run_freshness``). Different Engine builds alone do not make matching runs historical.
 
+    Pass ``catalog`` when the run used an explicit release outside the default catalog store.
     With ``verify`` (the default) the Engine also checks the run's files against their recorded hashes
     (``integrity``). A run whose files do not verify is ``HISTORICAL`` with the reason ``RUN_UNVERIFIED`` and its
     ``problems``, whatever its hashes say: its stored outcome is not the one the run wrote, so no reader may take
@@ -968,7 +1041,7 @@ def freshness(project, run_dir, *, verify=True):
 
     document = read_json(project) if isinstance(project, (str, Path)) else project
     where = Path(run_dir).as_posix() if isinstance(run_dir, (str, os.PathLike)) else None
-    result = {"run_dir": where, **run_freshness(document, run_dir, verify=bool(verify))}
+    result = {"run_dir": where, **run_freshness(document, run_dir, verify=bool(verify), catalog=catalog)}
     integrity = result.get("integrity") or {}
     if integrity.get("checked") and not integrity.get("consistent"):
         result["freshness"] = "HISTORICAL"
@@ -979,7 +1052,7 @@ def freshness(project, run_dir, *, verify=True):
 
 # --------------------------------------------------------------------------------------------- CLI output
 
-def emit(workflow, exit_codes=None, *, execution_of=None):
+def emit(workflow, exit_codes=None, *, execution_of=None, include_exit_code=False):
     """Run ``workflow``; one compact JSON document on stdout (exit code from its ``status``), diagnostics on
     stderr; any exception -> ``{"error": {...}}`` on stderr, empty stdout, exit 4. ``execution_of(summary)``: the
     ``execution`` of the run the status classes, if any; a PARTIAL one exits ``EXECUTION_INCOMPLETE_EXIT``
@@ -990,6 +1063,8 @@ def emit(workflow, exit_codes=None, *, execution_of=None):
             summary = workflow()
         execution = execution_of(summary) if execution_of is not None else None
         code = requirement_exit_code(summary["status"], execution, exit_codes)
+        if include_exit_code:
+            summary = {**summary, "exit_code": code}
         output = json.dumps(json_safe(summary), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     except SystemExit as exc:  # --help
         return exit_status(exc)

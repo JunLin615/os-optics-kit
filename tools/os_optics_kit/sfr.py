@@ -543,7 +543,8 @@ def read_design(path, *, line=None, direction="both", curve="mtf", unit=None):
     lines = imaging_results.lines(document)
     if not any(entry["frequencies_cyc_per_mm"] for entry in lines):
         raise SfrError("DESIGN_CURVE_UNAVAILABLE", "the imaging result holds no MTF frequencies (no field was analysed)")
-    available = ", ".join(f"{entry['line_id']} ({entry['wavelength_nm']} nm)" for entry in lines)
+    available = ", ".join(f"{entry['line_id']} (polychromatic)" if "spectrum" in entry
+                          else f"{entry['line_id']} ({entry['wavelength_nm']} nm)" for entry in lines)
     names = [entry["line_id"] for entry in lines]
     if line is None:
         if len(names) > 1:
@@ -574,6 +575,8 @@ def read_design(path, *, line=None, direction="both", curve="mtf", unit=None):
                         "value_kind": found["value_kind"], "model_basis": found["model_basis"]}
         curves[name] = _checked_curve(frequency[keep], values[keep], found["quantity_id"])
     identity = imaging_results.identity(document)
+    if "spectrum" in entry:
+        record["spectrum"] = entry["spectrum"]
     record.update(kind="os_optics_results_imaging", frequency_unit="cy/mm", curves=curves,
                   description=f"os-optics results imaging: {curve}, line {chosen}",
                   line=chosen, source_id=entry["source_id"], wavelength_nm=entry["wavelength_nm"],
@@ -1034,7 +1037,7 @@ def analyze_sfr(input_path, output_dir, config):
 def _comparison_document(summary, result, comparison, design, pitch, input_path, input_hash):
     measured_direction = summary["edge"]["sfr_direction"]
     design_info = {key: design.get(key) for key in (
-        "path", "sha256", "kind", "description", "frequency_unit", "line", "source_id", "wavelength_nm",
+        "path", "sha256", "kind", "description", "frequency_unit", "line", "source_id", "wavelength_nm", "spectrum",
         "observation_id", "curve", "dropped_null_frequencies", "identity", "analysis_version", "execution_outcome",
         "axes") if design.get(key) is not None}
     differences = [
@@ -1050,7 +1053,8 @@ def _comparison_document(summary, result, comparison, design, pitch, input_path,
          f"{summary['edge']['angle_deg']} deg", "design": "tangential / sagittal of the design field; which one "
          "matches the image x or y depends on where the ROI lies in the field"},
         {"aspect": "spectrum and field", "measured": "the light and field position of the image (not stated)",
-         "design": f"line {design.get('line')}, {design.get('wavelength_nm')} nm" if design.get("line")
+         "design": f"polychromatic {design['line']}" if "spectrum" in design
+         else f"line {design.get('line')}, {design.get('wavelength_nm')} nm" if design.get("line")
          else "as stated by the CSV's author"},
         {"aspect": "frequency unit", "measured": "cycles/pixel", "design": design["frequency_unit"] + (
             f", converted with f[cy/px] = f[cy/mm] x {pitch:g} mm" if design["frequency_unit"] == "cy/mm" else "")},
@@ -1111,7 +1115,7 @@ def main(argv=None):
         parser.add_argument("--at", type=_floats, default=(), help="also report SFR at these cycles/pixel")
         parser.add_argument("--at-mm", type=_floats, default=(), help="also report SFR at these cycles/mm (needs pitch)")
         parser.add_argument("--design", help="'os-optics results imaging' JSON or frequency,value CSV to compare")
-        parser.add_argument("--design-line", help="SOURCE#INDEX (or SOURCE) of the imaging result's line")
+        parser.add_argument("--design-line", help="SOURCE#INDEX, SOURCE#poly or an unambiguous SOURCE")
         parser.add_argument("--design-direction", default="both", choices=("both", *DIRECTIONS))
         parser.add_argument("--design-curve", default="mtf", choices=DESIGN_CURVES)
         parser.add_argument("--design-unit", choices=("cy/mm", "cy/px"), help="frequency unit of a design CSV")

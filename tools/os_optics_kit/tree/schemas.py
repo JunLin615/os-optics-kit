@@ -88,6 +88,13 @@ _NODE = {
                                            "sha256": {**_HEX64, "description": "sha256 of the object bytes."},
                                            "size": {"type": "integer", "minimum": 0}},
                             "additionalProperties": False},
+                "prescription": {
+                    "type": "object", "required": ["sha256", "architecture", "parents"],
+                    "description": "Original bytes archived as a prescription artifact. The label and physical "
+                                   "parents are declarations independent of the Project edit history.",
+                    "properties": {"sha256": _HEX64, "architecture": _STRING_OR_NULL,
+                                   "parents": {"type": "array", "items": _HEX64, "uniqueItems": True}},
+                    "additionalProperties": False},
                 "edit": {"type": "object", "required": ["message", "base", "changes"],
                          "description": "The change from the first parent's Project (values are recomputed by "
                                         "'node diff').",

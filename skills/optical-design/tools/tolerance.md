@@ -1,6 +1,6 @@
 ---
 name: tolerance
-description: Seeded tolerance study - draw independent offsets from declared uniform or truncated-normal distributions, save the sample set before any run, run and count every sample, and report target distributions, optionally after solving compensators. Use it to estimate how often a design meets its targets.
+description: Draw or replay tolerance samples and count designs meeting selected targets. Supports independent parameters, physical error groups and compensation.
 version: 0.7.0
 command: os-optics-kit tolerance
 requires: os-optics>=0.18,<0.19
@@ -11,34 +11,32 @@ kind: tool
 
 ## When to use
 
-- Simulated PASS fraction of a design under stated position, angle or value tolerances.
-- Reproduce or audit a sample set from its seed (`--verify-seed`).
+- Estimate a simulated PASS fraction or audit a saved sample set.
 
 ## When not to use
 
-- Which parameter matters most: use `sensitivity`. Systematic scans: use `sweep`.
+- Use `sensitivity` for ranking and `sweep` for systematic scans.
 
 ## Inputs
 
 `SPEC.json`:
 
 - `base_project` or `design` (as in `sensitivity`); `--base` overrides.
-- `targets` (all must PASS for a sample to PASS), `samples`, `seed` (integer >= 0),
-  `max_evaluations` (optional cap; the study needs samples + 1).
+- `targets` (all must PASS), `samples`, `seed` (integer >= 0), optional `max_evaluations` (at least samples + 1).
 - `parameters`: `{name, unit, ops, nominal? (as in sensitivity), distribution, binds?}` with distribution
   `{"kind": "uniform", "low", "high"}` or `{"kind": "normal", "sigma", "mean_offset"?, "truncate_sigma" | "bounds"}`
   (offsets from nominal, parameter unit). Optional `value_use` (`exact` default, or `reported`). `binds`:
   `tools/export/tolerance-report.md`.
-- Optional `compensation`: compensators solved for every sample, with as-built and compensated results
-  (spec, checks, states, runs): `tools/tolerance/compensation.md`.
+- For shared, radial or surface PV errors use `physical_groups` and optional `--replay-samples DIR`.
+  See `tools/tolerance/physical-groups.md`.
+- For per-sample `compensation` and both result stages, see `tools/tolerance/compensation.md`.
 
 Options: `--out STUDY_DIR`, `--seed N`, `--samples N`, `--zero-tolerance` (all offsets 0),
-`--draw-only` (sample set only; not with `--plan-only`), `--verify-seed STUDY_DIR`,
+`--draw-only` (incompatible with `--plan-only`), `--verify-seed STUDY_DIR`,
 `--overwrite`, `--no-plots`, `--no-report`, `--no-compensation` (same samples, as-built only).
-Execution (`tools/study.md`): `--workers N|auto` (same results as one), `--resume`
-(continue a planned or stopped study), `--plan-only` (then run the printed `next`),
-`--time-limit-s`, `--max-memory-mib` (per evaluation), `--ray-data summary`. A larger `--samples` with `--resume` keeps
-the samples run. `--evaluator session`: `tools/study/session.md`.
+See `tools/study.md` for `--workers N|auto`, `--resume`, `--plan-only`, `--time-limit-s`,
+`--max-memory-mib` and `--ray-data summary`. Increase `--samples` with `--resume` to extend a draw.
+For `--evaluator session` see `tools/study/session.md`.
 
 ## Outputs
 
@@ -68,11 +66,12 @@ os-optics-kit tolerance --verify-seed tol
 
 ## Limits
 
-- Parameters are independent; fractions describe simulated samples under the declared distributions.
-- Sampling uses numpy `Generator(PCG64(seed))`: same seed and spec give the same `samples.csv`.
+- Fractions describe simulated samples under the declared distributions.
+- For each sampling rule, the same seed and spec reproduce `samples.csv`.
 
 ## Version
 
+Unreleased adds physical groups and replay.
 0.7.0: `node`.
 0.6.0: optional `binds`.
 0.5.0: `--evaluator session`, `--keep-runs`.

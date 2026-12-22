@@ -58,6 +58,17 @@ import uuid
 from ._filelock import WriteDenied, open_lock, sharing_retry, try_lock, unlock
 from .workflow_common import WRITE_DENIED_ERRNOS, WorkflowError, write_denied, write_text_atomic
 
+REVIEW_DIR_ENV = "OS_OPTICS_REVIEW_DIR"
+
+
+def guard_review(directory: Path | None = None) -> None:
+    """A host may bind a review broker to one review. The host also controls the files and commands it exposes."""
+    allowed = os.environ.get(REVIEW_DIR_ENV)
+    if allowed is not None and (directory is None or not Path(allowed).is_absolute()
+                                or directory.resolve() != Path(allowed).resolve()):
+        raise WorkflowError("REVIEW_ACCESS_DENIED", "the host restricted this command to one review")
+
+
 DESIGN_ENV = "DSH_OSO_DESIGN_ID"
 WORKSPACE_ENV = "DSH_OSO_DESIGN_WORKSPACE"
 VARIANT_ENV = "DSH_OSO_DESIGN_VARIANT"

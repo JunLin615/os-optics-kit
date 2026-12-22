@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 from os_optics_kit import imaging_results as ir
 from os_optics_kit import mtf
+from os_optics_kit.workflow_common import WorkflowError
 from tests.test_cli import run_blocked
 from tests.workflow_fixtures import ROOT, TempDir, invoke, quiet_environment, requires_engine, requires_matplotlib
 
@@ -87,6 +88,24 @@ class TableTests(unittest.TestCase):
 
 
 class DocumentTests(unittest.TestCase):
+    def test_binding_to_a_run_requires_both_hashes_even_when_the_stored_result_is_identical(self):
+        document = ir.load(SONNAR)
+        physical = document["identity"]["physical"]
+        run = {"engine_input_hash": physical["engine_input_hash"], "result_hash": physical["run_result_hash"]}
+        self.assertEqual(ir.check_run(document, run)["status"], "MATCHED")
+        for archived, current in (("engine_input_hash", "engine_input_hash"), ("run_result_hash", "result_hash")):
+            partial = copy.deepcopy(document)
+            del partial["identity"]["physical"][archived]
+            self.assertEqual(mtf.build(partial, source={})["status"], "COMPLETED")  # standalone replay
+            blank = copy.deepcopy(document)
+            blank["identity"]["physical"][archived] = ""
+            for analysis, identity in ((partial, run), (document, {**run, current: None}),
+                                       (partial, {**run, current: "b" * 64}), (blank, {**run, current: ""})):
+                with self.assertRaises(WorkflowError) as caught:
+                    ir.check_run(analysis, identity)
+                self.assertEqual(caught.exception.code, "IMAGING_RUN_MISMATCH")
+                self.assertNotEqual(caught.exception.as_dict()["check"]["status"], "MATCHED")
+
     def test_json_shape_of_a_complete_analysis(self):
         with TempDir() as tmp:
             code, summary, err = run_mtf("--imaging", SONNAR, "--out", tmp / "out", "--no-figures")
@@ -310,6 +329,38 @@ class EngineTests(unittest.TestCase):
         code, _out, err = run_mtf("--imaging", self.root / "tampered.json", "--run", self.run_dir, "--out",
                                   self.root / "t", "--no-figures")
         self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "IMAGING_RUN_MISMATCH"))
+
+    def test_spectral_request_is_replayed_exactly_or_refused_by_an_older_engine(self):
+        from os_optics.contracts.imaging import ImagingRequestV1
+
+        request = {**self.REQUEST, "polychromatic": True, "wavelengths_nm": [486.1327, 587.5618, 656.2725],
+                   "spectral_weights": [1, 2, 1]}
+        path, out = self.root / "poly-request.json", self.root / "poly"
+        path.write_text(json.dumps(request), encoding="utf-8")
+        code, summary, err = run_mtf(self.run_dir, "--monitor", "image", "--request", path, "--out", out, "--no-figures")
+        if "polychromatic" not in ImagingRequestV1.model_fields:
+            error = json.loads(err)["error"]
+            self.assertEqual((code, error["code"], error["engine_code"]), (4, "ANALYSIS_REFUSED", "IMAGING_INVALID"))
+            self.assertFalse((out / "mtf.csv").exists())
+            return
+        self.assertEqual(code, 0, err)
+        self.assertEqual([line["line"] for line in summary["lines"]], ["SRC#0", "SRC#1", "SRC#2", "SRC#poly"])
+        saved = ir.load(out / "imaging.json")
+        report = read(out / "mtf.json")
+        poly = report["lines"][-1]
+        self.assertEqual([entry["weight"] for entry in poly["spectrum"]["lines"]], [0.25, 0.5, 0.25])
+        self.assertEqual(poly["absolute_difference"], saved["arrays"]["SRC#poly.absolute_difference"])
+        self.assertEqual(poly["sampling"], saved["arrays"]["SRC#poly.sampling"])
+        for index, direction in enumerate(ir.DIRECTIONS):
+            for kind, key in (("curves", "mtf_" + direction), ("otf", "otf_" + direction)):
+                self.assertEqual(poly[kind][index]["values"], saved["arrays"]["SRC#poly." + key])
+                for level, source in zip(poly["sampling"], saved["arrays"]["SRC#poly.sampling"]):
+                    self.assertEqual(level[key], source[key])
+        replay = self.root / "replay-poly"
+        code, _, err = run_mtf("--imaging", out / "imaging.json", "--run", self.run_dir, "--out", replay, "--no-figures")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(read(replay / "mtf.json")["lines"], report["lines"])
+        self.assertEqual((replay / "mtf.csv").read_bytes(), (out / "mtf.csv").read_bytes())
 
     def test_default_fields_name_the_line_the_plane_clips(self):
         out = self.root / "clipped"

@@ -22,6 +22,14 @@ A finished study of a Project that belongs to a requirement is recorded in the d
 node per sample: the command's output names it under `node`
 ([finished runs become nodes](design-tree.md#finished-runs-become-nodes)).
 
+### Choose a study
+
+- Plan [grouped physical errors](physical-tolerances.md), [lock focus by unit and condition](locked-focus.md)
+  and [compare paired units or an independent holdout](paired-tolerance.md).
+- Use [group interventions](sensitivity-interventions.md) to investigate failures. Use a
+  [thermal study](thermal-study.md) to check material ranges, expansion and focus drift.
+- A [constraint policy](constraint-policy.md) assigns manufacturing checks to diagnosis, search or final acceptance.
+
 ## Run a study with several workers
 
 ```bash
@@ -52,6 +60,37 @@ checkpoints (each phase change and inside long phases) and stops the run there; 
 after its time limit is terminated (for a compensated tolerance sample, which makes up to
 `compensation.max_evaluations + 2` Engine runs, after that many time limits). Either way the sample is recorded `CANCELLED` with error code `RUN_STOPPED` and
 the cause (`TIME_LIMIT`, `MEMORY_LIMIT`) as problem code. The serial scheduler has no other preemption.
+
+## Read command and sample results
+
+To inspect existing files, use `os-optics-kit study status study`, then `os-optics-kit summary RUN`
+and `os-optics-kit view RUN --once` for a saved sample's run directory. Each command reports its own
+`exit_code`. A saved run does not establish the exit code of the process that created it.
+
+- **Study.** `progress` and `execution.state` describe the batch. `states` counts jobs, `by_execution` counts
+  recorded Engine executions and `outcomes` counts sample requirement outcomes. A job can be `COMPLETED`
+  with `RUN_REFUSED`, outcome `ERROR` and no run directory. Inspect `refusals.shown` and the full
+  `error.problems` in `samples/<sample_id>/sample.json`. The compact execution counter `execution.refused`
+  counts planner refusals in that execution. `refusals.total` includes planner and Engine refusals across
+  the current sample records, including reused ones. A missing `run_dir`
+  alone says nothing about refusal, since the session evaluator can succeed without saving a run.
+- **Samples.** Candidate output reports refusals across the entire study, including samples beyond the first
+  ten rows. `table.csv` and `summary.json` keep each row's `state`, `refused`, `execution_outcome`, target
+  statuses and assessments, and `observation_power_states` by plane ID. The command's
+  `observations_by_power_state` counts planes across samples. Older records can identify only planes
+  referenced by targets that kept a power state. Missing evidence contributes no count.
+- **Run.** `summary` exits according to declared requirements and execution. For example, three met geometry
+  targets can give `requirement_outcome: PASS` and exit 0 while `status` and an observation's `quantity_state`
+  are `OUT_OF_MODEL_SCOPE`. Read `notices` and the named targets' or planes' messages and issue codes.
+  If an older run has no execution record, `summary` exits 3 with `EXECUTION_NOT_RECORDED`. It preserves
+  the target assessments but reports `UNKNOWN` when all targets were met or none were declared.
+  For power in watts, check `power_complete` and the reported bounds. If the upper bound is missing or null,
+  do not infer transmittance. `untraced_power_W` and the optional `untraced_power_parts` are diagnostics.
+  Contributions can overlap and exceed input power. Never add the diagnostic to traced power or use it as
+  a loss. A conserved system ledger does not establish that plane power is known.
+- **Viewer.** `view --once` can exit 0 with `scene_available: true` for an uncomputed preview or a partial
+  run. Check `snapshot.result_mode`, `execution`, `target_summary`, `quantities` and `notices` inside the snapshot
+  before using its numbers.
 
 ## Interrupt, inspect and resume
 
@@ -90,6 +129,60 @@ seed from `sample_seed(study_seed, sample_id)`, which does not depend on executi
 `study run`, with or without `--resume`, refuses a study planned with another Engine build or catalog release
 (`STUDY_IDENTITY_CHANGED` names the field): plan it again with its planning command and `--overwrite`.
 
+A resume checks the on-disk request against the plan even when a result exists. Built-in evaluators also
+check the sample's `project.json` against the request and any surviving record's file digest. For a saved
+`run_project` result, the reader verifies the Engine manifest, matches the Project and Engine build, and compares the result
+identity, outcome and targets with the sample record. A solved compensation also needs a verified compensated
+run. Missing or corrupt evidence reruns that sample. Session records, explicit `run_directory: false`, refusals
+and custom evaluators retain their own reuse rules. Session attachments are verified separately by `--keep-runs`.
+
+## Account for study and external work
+
+```bash
+os-optics-kit study budget study --quota-core-min 30 --reserve-core-min 4
+os-optics-kit study budget --receipt serial.csv --quota-exclusive-min 10
+```
+
+The first command reads a stopped study. Each attempt contributes the worker's elapsed evaluation seconds
+divided by 60 as core-minute equivalents. This includes inner compensation trials once and excludes queueing
+and worker startup. It measures occupancy, which can differ from CPU time on a multithreaded worker.
+The journal preserves costs of failed attempts, retries and extra full runs under `--keep-runs`. Reusing a
+result adds no cost. For older journals, `worker.legacy_run_times` counts durations recovered from the
+surviving sample and its latest kept run. Gaps in attempt numbers count toward `worker.unmetered`.
+Only measured attempts contribute minutes, so a third attempt alone leaves two unknown costs.
+
+The second command reads a serial CSV. For example, save this as `serial.csv`.
+
+```csv
+code,category,start,end,exit,wall_s,cpu_s
+batch,wrapper,2025-01-01T10:00:00Z,2025-01-01T10:02:00Z,1,120,
+check,native,2025-01-01T10:00:30Z,2025-01-01T10:01:30Z,1,60,
+report,workflow,2025-01-01T10:02:00Z,2025-01-01T10:02:10Z,0,10,6
+```
+
+The failed check occupied the exclusive resource for one minute. The wrapper adds nothing. The report
+used 0.1 core-minutes. Use `workflow` for independent process CPU seconds only. A `preparation` entry
+contributes only a recorded `cpu_s`. `native` (also `ZOS`) uses `wall_s`. Give timestamps with UTC offsets.
+The reader rejects overlap on the single exclusive resource, including work started before a running job ends.
+
+Combine a study and repeated `--receipt FILE` arguments. A JSON job receipt uses the same fields, defaulting
+to `native`. Set `attempt` to a positive integer (default 1) and preserve `code` and `request_hash` across
+retries. The hash is the job producer's SHA-256 over its inputs and settings. Duplicate snapshots of one
+attempt count once. Supply the preceding JSON receipt when a retry carries `previous_record_sha256`.
+The reader checks the preceding file's bytes. A CSV digest alone cannot verify that link. Missing links and
+gaps in attempt numbers starting at 1 appear under `unchecked_predecessors`.
+`--check-resume CODE SHA256` refuses changed or absent input digests. A receipt's file
+hash alone cannot establish matching inputs. The check reports `WAIT`, `RETRY` or `CHECK_OUTPUTS`. Verify
+the saved outputs with their producer before reuse. No command in a receipt is executed.
+
+`core` combines worker equivalents with workflow CPU. `exclusive` reports independent wall minutes.
+Both distinguish `booked_min` from `reserved_min`. Only their sum, `accounted_min`, reduces the caller's
+optional quota. `--reserve-exclusive-min` reserves exclusive minutes. These are read-only accounting checks.
+The command exits 0 for a report, 1 for a quota overrun, 2 for outstanding jobs, unchecked predecessors or
+unmetered worker attempts, and 4 for refused input. The Python entry is `os_optics_kit.study.study_budget`.
+
+## Read progress and results
+
 `study status` reports `progress` (`NOT_RUN`: no sample has a result; `PARTIAL`; `EXECUTED`) and the `next`
 command. The commands that read a saved study (`study aggregate`, `plot sweep`, `report`, `compare`, `present`)
 refuse one that has nothing to read with exit 4 and that command as `next`:
@@ -106,6 +199,13 @@ with status `INCOMPLETE`, the planning tool's status as `analysis_status`, the s
 `--resume` command; the other readers accept that table until the plan changes or another execution starts.
 `present build` reports these codes on the assets that use the study. A failed, refused, time- or memory-limited
 or `stop_on`-stopped sample counts as a result.
+
+## Physical error groups
+
+Use [physical groups](physical-tolerances.md) for shared material properties, a radial decentring limit
+or a combined surface PV budget. `tolerance SPEC --replay-samples SOURCE --out NEW` applies the saved
+errors to a compatible design without drawing. The default independent sampler keeps its sequence and
+file format.
 
 ## Tolerance studies with compensation
 
@@ -138,6 +238,10 @@ compensated Project with the [session evaluator](#session-evaluator-and-kept-run
 either is reported `NOT_EVALUATED`
 (`COMPENSATION_NOT_RUN`). The spec keys, the solver, the checks and the number of runs:
 `os-optics-kit skills show tolerance compensation.md`.
+
+To select focus once per unit and object distance, see [Focus and acceptance by condition](locked-focus.md).
+The optional `conditions` mode keeps optical and assembly verdicts separate and uses a separate run budget per
+condition.
 
 ## Tolerance report
 
@@ -261,7 +365,9 @@ os-optics project verify study/samples/s0002/run      # the kept run of the best
   `sample_from_summary`), and its project, input and Engine-build hashes come from the evaluation's identity, so
   they equal the run's. Its `result_hash` is the hash of the selective result, not of a complete run. The table
   columns `result_hash`, `run_dir`, `seconds` and `execution` (and their `compensated:*` forms) and
-  `budgets_exhausted` depend on the evaluator; every other column, the outcome counts and the analysis are equal.
+  `budgets_exhausted` and `observation_power_states` depend on the evaluator. A session that skips
+  `plane_bounds` can report `NOT_COMPUTED` for plane power even when the geometry targets are met.
+  Every other column, the outcome counts and the analysis are equal.
   `budgets_exhausted` lists only budgets that a computed part exhausted: when only a capability in
   `evaluation.not_computed` exhausted one under `run_project` (untraced-light probes that stop at
   `max_trace_steps`, say), the session cell is empty, and that says nothing about the budget. `execution_outcome`

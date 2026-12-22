@@ -28,6 +28,9 @@ virtual component made from them is a simulation model, not an orderable product
 
 Prompts for your own agent: [English](interop-prompts.md) · [简体中文](../zh-CN/interop-prompts.md).
 
+[Sequential import](prescription-import.md) checks materials, mechanical edges and focus settings.
+[OpticStudio comparisons](zos.md) support offline reports and optional standalone measurements.
+
 ## Before you start
 
 The external-tool environments need Python 3.12 or newer, because the pinned numpy

@@ -365,7 +365,10 @@ def test_classic_theme_switch_is_in_place_keeps_camera_selection_and_exports(run
 
     shots = _shots(tmp_path)
     with _classic(run_dirs["lens"]) as (server, _config), sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        # Compare exact exports on a fixed rasterizer. Some GPUs vary edge pixels even between two
+        # consecutive downloads of an unchanged scene. The other browser tests use the default backend.
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True,
+                                             args=["--use-angle=swiftshader"])
         try:
             ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="en-US", color_scheme="dark",
                                       accept_downloads=True)
@@ -392,6 +395,7 @@ def test_classic_theme_switch_is_in_place_keeps_camera_selection_and_exports(run
             before = page.evaluate(_POSE_JS)
             assert before["selected"] and before["marker"] == "kept", before
             export_dark = _save_png(page)
+            repeat_dark = _save_png(page)
             seen = len(navigations)
 
             for theme in ("light", "dark", "light"):
@@ -406,10 +410,11 @@ def test_classic_theme_switch_is_in_place_keeps_camera_selection_and_exports(run
             assert len(navigations) == seen, navigations[seen:]
             page.screenshot(path=str(shots / "in-place-light-selected.png"))
             export_light = _save_png(page)
-            np = _np()
-            assert np.array_equal(_pixels(export_light), _pixels(export_dark)), "Save PNG followed the UI theme"
             (shots / "save-png-dark-theme.png").write_bytes(export_dark)
             (shots / "save-png-light-theme.png").write_bytes(export_light)
+            np = _np()
+            assert np.array_equal(_pixels(repeat_dark), _pixels(export_dark)), "Save PNG varied within one theme"
+            assert np.array_equal(_pixels(export_light), _pixels(export_dark)), "Save PNG followed the UI theme"
             assert not errors, errors
             ctx.close()
         finally:

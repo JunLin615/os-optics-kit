@@ -171,6 +171,17 @@ class SolidReportTests(unittest.TestCase):
         self.assertEqual(len(pair_rows), 6)
         self.assertTrue(all(m.state == dm.EXACT and m.value == 0 for m in pair_rows))
 
+    def test_internal_gap_is_bound_to_its_member_and_medium(self):
+        report = fa.solid_report([("U", "X"), ("U", "Y")], [
+            fa.issue("SURFACES_INTERSECT", "ERROR", "U", "X", surface_id="S2", other_surface_id="S3"),
+            fa.issue("SURFACES_INTERSECT", "ERROR", "U", "Y", surface_id="S1", other_surface_id="S2")])
+        for element in report["elements"]:
+            element["gaps"] = [{"from_surface": "S1", "to_surface": "S2", "medium": "N-BK7"},
+                               {"from_surface": "S2", "to_surface": "S3", "medium": "VACUUM"}]
+        overlap = rows(dfa.solid_measurements(report), dfa.PAIR_OVERLAP)
+        self.assertEqual({key: m.value for key, m in overlap.items()},
+                         {"U/X+U/Y": 0, "U/X/S2+U/X/S3": 1, "U/Y/S2+U/Y/S3": 0})
+
     def test_unit_envelope_counts(self):
         bodies = [("OBJ", "L1"), ("OBJ", "D2"), ("L9", None), ("SUB", "A")]
         report = fa.solid_report(bodies, [
@@ -406,6 +417,32 @@ class EngineProjectTests(unittest.TestCase):
         self.assertEqual(overlap["L1+L2"].details["findings"][0]["code"], "OPTICAL_BODIES_OVERLAP")
         self.assertIn("position_mm", overlap["L1+L2"].location)
         self.assertEqual((overlap["L1+L3"].value, overlap["L2+L3"].value), (Decimal(0), Decimal(0)))
+
+    def test_internal_air_gap_drives_the_overlap_gate_without_invalidating_glass(self):
+        from os_optics_kit import dfx_tool
+        from tests.workflow_fixtures import invoke
+
+        for front_z, fail in (("5.1", True), ("5.3", False)):
+            with self.subTest(front_z=front_z), TempDir() as tmp:
+                # S2 reaches z = 5.0125 at the clear edge and 5.25 at the physical edge.
+                surfaces = [fx.surface("S1", "0", clear="9"),
+                            fx.surface("S2", "4", clear="9", radius="40", conic="-1"),
+                            fx.surface("S3", front_z, clear="9"), fx.surface("S4", "9.1", clear="9")]
+                model = fx.sequence("A", "Air spaced", surfaces, ["N-BK7", "AIR", "N-BK7"], edge="10")
+                doc = fx.project([fx.source(), fx.component("A", "A", 0.0)], [model], [fx.observation("image", 80.0)])
+                self.assertFalse(select(doc).problems)
+                source = fa.write(tmp, "project.json", doc)
+                code, _, err = invoke(dfx_tool.main, ["check", str(source), "--rule", "DFA.OVERLAP",
+                                                      "--fail-on", "fail", "--out", str(tmp / "dfx")])
+                self.assertEqual(code, int(fail), err)
+                report = json.loads((tmp / "dfx" / "dfx.json").read_text(encoding="utf-8"))
+                (row,) = report["rows"]
+                self.assertEqual(row["subject"]["id"], "A/S2+A/S3")
+                self.assertEqual(row["outcome"], "FAIL" if fail else "PASS")
+                self.assertAlmostEqual(row["details"]["engine_gap"]["min_thickness_mm"], float(front_z) - 5.25)
+                if fail:
+                    (issue,) = row["details"]["findings"]
+                    self.assertEqual((issue["code"], issue["value_mm"]), ("SURFACES_INTERSECT", -0.15))
 
     def test_contact_where_light_crosses(self):
         out = dfa.measure(select(fa.touching_project()), None)

@@ -54,7 +54,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
 from typing import Any
 
-from ..cad.lens_model import CIRCLE, DOMAIN_MARGIN, FRONT, LensPart, LensSurface, Outline
+from ..cad.lens_model import CIRCLE, DOMAIN_MARGIN, FRONT, LensPart, LensSurface, Outline, conic_argument
 from . import interval as iv
 from .interval import Interval
 from .model import BOUNDED, EXACT, UNRESOLVED, Extremum, SurfaceFacts
@@ -201,6 +201,14 @@ def _horner(coefficients: tuple[Any, ...], u: Any) -> Any:
     return h
 
 
+def _conic_sqrt(argument: Any) -> Any:
+    """Snap a point at the vertical tangent without narrowing an interval or its derivatives."""
+
+    if isinstance(argument, (float, int)):
+        argument = conic_argument(argument)
+    return iv.sqrt(argument, DOMAIN_MARGIN)
+
+
 class _Profile:
     """The analytic profile of a supported surface and its derivatives (see the module docstring). Every method takes
     a float (a point value), an ``Interval`` or an ``interval.Jet`` (an enclosure)."""
@@ -232,13 +240,13 @@ class _Profile:
         return self.point if isinstance(r, (float, int)) else self.enclosure
 
     def defined_to(self, radius: float) -> bool:
-        return 1.0 - (1.0 + self.k) * self.c * self.c * radius * radius >= -DOMAIN_MARGIN
+        return 1.0 - (1.0 + self.k) * self.c * self.c * (radius * radius) >= -DOMAIN_MARGIN
 
     def _s(self, k: _Constants, u: Any) -> tuple[Any, Any]:
         """``(s^2, s)`` at ``u = r^2``."""
 
         root = 1.0 - k.q * u
-        return root, iv.sqrt(root, DOMAIN_MARGIN)
+        return root, _conic_sqrt(root)
 
     def sag(self, r: Any) -> Any:
         k = self._at(r)
@@ -329,10 +337,10 @@ class _Reference:
         return 1.0 - c2 * (r * r)
 
     def z(self, r: Any) -> Any:
-        return self.c * (r * r) / (1.0 + iv.sqrt(self._root(r), DOMAIN_MARGIN))
+        return self.c * (r * r) / (1.0 + _conic_sqrt(self._root(r)))
 
     def slope(self, r: Any) -> Any:
-        return iv.quotient(self.c * r, iv.sqrt(self._root(r), DOMAIN_MARGIN))
+        return iv.quotient(self.c * r, _conic_sqrt(self._root(r)))
 
 
 # --------------------------------------------------------------------------------------------- numerical search

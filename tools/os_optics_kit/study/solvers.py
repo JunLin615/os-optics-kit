@@ -170,7 +170,9 @@ def _lag_masks(problem: Any, settings: Settings) -> dict[str, list[bool]]:
     lagged = [kind in settings.lagged.sources for kind in problem.source_kinds()]
     if settings.method == "trf":
         return {"residuals": lagged}
-    return {"objective": [False], "constraint": lagged[len(problem.objectives):]}
+    # SLSQP differentiates the complete scalar objective, including any development term, in one row.
+    first_constraint = len(lagged) - len(problem.constraints)
+    return {"objective": [False], "constraint": lagged[first_constraint:]}
 
 
 class BudgetExhausted(Exception):

@@ -240,6 +240,19 @@ class TwoVariableTests(unittest.TestCase):
 
 
 class ScopeTests(unittest.TestCase):
+    def test_hemisphere_endpoint_on_both_sides_of_float_roundoff(self):
+        for radius in (7, 10):
+            with self.subTest(radius=radius):
+                front = surface("S1", lm.FRONT, 0.0, str(radius), edge=round_outline(str(radius)))
+                self.assertAlmostEqual(front.profile_sag(radius), radius, places=13)
+                self.assertAlmostEqual(sm.sag(front, radius), radius, places=13)
+                self.assertTrue(math.isinf(sm.slope(front, radius)))
+                self.assertLess(front.profile_sag(radius - 1e-9), radius - 1e-5)
+                self.assertIsNone(front.profile_sag(radius + 1e-12))
+                p = part(front, surface("S2", lm.BACK, radius + 1), round_outline("12"), str(radius + 1))
+                for measure in (th.edge(p), th.minimum(p)):
+                    self.assertAlmostEqual(measure.value, 1, places=13)
+
     def test_a_profile_not_defined_over_the_outline_is_out_of_scope(self):
         hemisphere = part(surface("S1", lm.FRONT, 0.0, "8"), surface("S2", lm.BACK, 9.0), round_outline("10"), "9")
         for m in rows(hemisphere).values():

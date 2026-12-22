@@ -20,7 +20,9 @@ A quantity ``source`` is ``{"target": TARGET_ID}`` (a declared target's value, e
 ``ID``, read at ``F``. The analysis states one curve per source and wavelength (for example ``SRC#0`` .. ``SRC#2``
 for one source at three wavelengths, ``SRC0_0#0`` .. ``SRC2_2#0`` for three field points at three wavelengths), and
 each curve's scope names its ``source_id`` and ``wavelength_nm``. ``source_id``, ``wavelength_nm`` (matched within
-``WAVELENGTH_MATCH_NM``) and ``quantity_id`` narrow the selection; without them it is every curve of that direction.
+``WAVELENGTH_MATCH_NM``) and ``quantity_id`` narrow the selection. The default covers every single-line curve
+of that direction. Only an explicit ``quantity_id`` such as ``SRC#poly.mtf_tangential`` selects the corresponding
+spectral sum from a polychromatic analysis.
 The constraint holds when it holds on every selected curve: its ``margin`` is the smallest member margin, its
 ``value``, ``quantity_id``, ``source_id``, ``field_id`` and ``wavelength_nm`` are those of that binding curve, and
 ``members`` lists every selected curve with its own value and margin. A selection that matches no curve is
@@ -128,15 +130,19 @@ import json
 import math
 import numbers
 import sys
-from typing import Any, Callable, Collection, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence
+
+if TYPE_CHECKING:
+    from ..constraint_policy import Policy
 
 from ..imaging_results import basis_facts as _basis_facts, quantity_kind as _quantity_kind
-from ..workflow_common import VALUE_USES, target_value_use, value_usable
+from ..workflow_common import VALUE_USES, target_basis_state, target_value_use, value_usable
 
 AGGREGATIONS = ("sum_squares", "sum_abs", "max_abs")
 REASON_CODES = ("OUT_OF_BOUNDS", "UNKNOWN_VARIABLE", "MISSING_VARIABLE", "EDIT_REFUSED", "PROJECT_REFUSED",
                 "PLAN_REFUSED", "RUN_STOPPED", "ANALYSIS_REFUSED", "MTF_SOURCE_NOT_FOUND", "QUANTITY_UNAVAILABLE",
-                "RESIDUAL_NOT_FINITE", "AGGREGATE_NOT_FINITE", "ENGINE_ERROR")
+                "RESIDUAL_NOT_FINITE", "AGGREGATE_NOT_FINITE", "ENGINE_ERROR", "DEVELOPMENT_UNRESOLVED",
+                "DOMAIN_MISMATCH")
 USABLE_STATES = ("KNOWN", "KNOWN_ZERO")
 DEFAULT_INVALID_RESIDUAL = 1.0e3
 DEFAULT_IMAGING = {"launch_grid": 24, "include_psf_map": False}
@@ -313,6 +319,9 @@ class Problem:
     invalid_residual: float = DEFAULT_INVALID_RESIDUAL
     value_use: str = "exact"
     ray_loss: str = "infeasible"
+    policy: Policy | None = None
+    #: Compiled by optimize.load_spec. Contains the fixed development sample table for every worker.
+    robust: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if self.aggregation not in AGGREGATIONS:
@@ -332,7 +341,7 @@ class Problem:
             raise ProblemError(f"objective and constraint names must be unique together: {', '.join(duplicated)}")
         for o in self.objectives:
             owner = f"objective {o.name!r}"
-            _check_source(owner, o.source, allow_mtf=False)
+            self._validate_source(o, owner)
             _bound(owner, "goal", o.goal)
             if not (_finite(o.scale) and o.scale > 0):
                 raise ProblemError(f"{owner}: scale must be a positive finite number")
@@ -340,7 +349,7 @@ class Problem:
                 raise ProblemError(f"{owner}: weight must be a finite number >= 0")
         for c in self.constraints:
             owner = f"constraint {c.name!r}"
-            _check_source(owner, c.source, allow_mtf=True)
+            self._validate_source(c, owner)
             if c.minimum is None and c.maximum is None:
                 raise ProblemError(f"{owner}: give minimum and/or maximum")
             _bound(owner, "minimum", c.minimum)
@@ -367,16 +376,30 @@ class Problem:
         if not (_finite(self.invalid_residual) and self.invalid_residual > 0):
             raise ProblemError("invalid_residual must be a positive finite number")
 
+    def _validate_source(self, item: Objective | Constraint, owner: str) -> None:
+        source = item.source
+        if self.policy and isinstance(source, dict) and set(source) == {"dfx"}:
+            rule_id = source["dfx"]
+            use = "hard" if isinstance(item, Constraint) else "soft"
+            if (isinstance(rule_id, str) and item.name == f"dfx:{rule_id}" and
+                    self.policy.rules.get(rule_id, {}).get("use") == use):
+                return
+        _check_source(owner, source, allow_mtf=isinstance(item, Constraint))
+
     def sourced(self) -> list[Objective | Constraint]:
         return [*self.objectives, *self.constraints]
 
     @property
     def residual_names(self) -> list[str]:
-        return [f"objective:{o.name}" for o in self.objectives] + [f"constraint:{c.name}" for c in self.constraints]
+        extra = ["robust:" + self.robust["metric"]] if self.robust else []
+        return [f"objective:{o.name}" for o in self.objectives] + extra + [f"constraint:{c.name}" for c in self.constraints]
 
     def source_kinds(self) -> list[str]:
-        """The source kind of each residual row, in residual order (objectives, then constraints)."""
-        return [next(iter(item.source)) for item in self.sourced()]
+        """The source kind of each residual, including the always-fresh development term when enabled."""
+        kinds = [next(iter(item.source)) for item in self.sourced()]
+        if self.robust is not None:
+            kinds.insert(len(self.objectives), "robust")
+        return kinds
 
     def target_ids(self, skip: Collection[str] = ()) -> list[str]:
         out: list[str] = []
@@ -435,6 +458,8 @@ class CandidateResult:
     ray_loss: list[dict[str, Any]] = field(default_factory=list)
     #: The source kinds a partial evaluation skipped (``Adapter.evaluate(x, skip=...)``); empty for a full one.
     lagged: list[str] = field(default_factory=list)
+    policy: dict[str, Any] | None = None
+    robust: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """The result as plain data that serializes as strict JSON: a non-finite number anywhere (an echoed candidate
@@ -445,8 +470,12 @@ class CandidateResult:
                "value_use": self.value_use, "objectives": self.objectives, "constraints": self.constraints,
                "infeasible": list(self.infeasible), "ray_loss": self.ray_loss,
                "reason": self.reason, "evaluation": self.evaluation, "identity": self.identity}
+        if self.robust is not None:
+            out["robust"] = self.robust
         if self.lagged:
             out["lagged"] = list(self.lagged)
+        if self.policy is not None:
+            out["policy"] = self.policy
         return _json_safe(out)
 
 
@@ -526,7 +555,7 @@ class Adapter:
 
     @property
     def size(self) -> int:
-        return len(self.problem.objectives) + len(self.problem.constraints)
+        return len(self.problem.objectives) + len(self.problem.constraints) + int(self.problem.robust is not None)
 
     def nominal(self) -> dict[str, float]:
         return {v.name: v.nominal for v in self.problem.variables}
@@ -625,7 +654,16 @@ class Adapter:
             result.evaluation = _scope_of(ev)
             result.identity = ev.identity
             readings = self._readings(ev, document, skipped)
+            if problem.policy is not None:
+                result.policy = problem.policy.evaluate_candidate(document)
+                for rule_id, check in result.policy["checks"].items():
+                    if check["use"] in ("hard", "soft"):
+                        readings[_reading_key({"dfx": rule_id})] = _dfx_reading(rule_id, check)
             self._score(result, readings, skipped)
+            if problem.robust is not None:
+                from . import robust
+
+                robust.score(self, result, document)
         except _Refused as refused:
             if not result.x and isinstance(x, Mapping):
                 result.x = {str(k): v for k, v in x.items()}  # the candidate as given, for a refused variable set
@@ -633,6 +671,10 @@ class Adapter:
         except Exception as exc:  # anything else the Engine raises is still a reason, never an escape
             self._invalid(result, {"code": "ENGINE_ERROR", "stage": "evaluation", "message": str(exc),
                                    "error_code": getattr(exc, "code", type(exc).__name__)})
+        if problem.policy is not None:
+            if result.policy is None:
+                result.policy = {"route": problem.policy.route, "checks": {}}
+            result.policy["excluded_by"] = [] if skipped else _exclusions(result)
         assert len(result.residuals) == self.size
         return result
 
@@ -774,7 +816,8 @@ class Adapter:
             if spec is None or spec["observation"] != observation:
                 continue
             name = f"mtf_{spec.get('direction', 'tangential')}"
-            curves = [q for q in analysis.quantities if q.quantity_id.rsplit(".", 1)[-1] == name
+            # A declined field replaces both directional curves. Keep the Engine's reason in the selection.
+            curves = [q for q in analysis.quantities if q.quantity_id.rsplit(".", 1)[-1] in (name, "field")
                       and getattr(q.scope, "observation_id", None) in (None, observation)]
             chosen = [q for q in curves if _selected(q, spec)]
             selector = {k: spec[k] for k in ("source_id", "wavelength_nm", "quantity_id") if k in spec}
@@ -854,7 +897,8 @@ class Adapter:
             result.constraints.append(entry)
         computed = [r for r in residuals if r is not None]
         if not all(math.isfinite(r) for r in computed):
-            not_finite = [name for name, r in zip(problem.residual_names, residuals) if r is not None and not math.isfinite(r)]
+            names = [name for name in problem.residual_names if not name.startswith("robust:")]
+            not_finite = [name for name, r in zip(names, residuals) if r is not None and not math.isfinite(r)]
             raise _Refused("RESIDUAL_NOT_FINITE", "results",
                            f"a residual is not a finite number: {', '.join(not_finite)}", not_finite=not_finite,
                            residuals=[float(r) if r is not None and math.isfinite(r) else None for r in residuals])
@@ -888,6 +932,24 @@ class Adapter:
         result.valid = True
 
 
+def _dfx_reading(rule_id: str, check: dict) -> dict:
+    """A measured hard margin or a one-sided soft loss. Unknown is never an observed pass."""
+    value = check["loss"] if check["use"] == "soft" else check["margin"]
+    return {"value": value, "value_kind": "NO_VALUE" if value is None else "EXACT",
+            "state": check["outcome"], "quantity_id": f"dfx:{rule_id}"}
+
+
+def _exclusions(result: CandidateResult) -> list[str]:
+    """Actual reasons a full candidate cannot be selected. Never infer pruning from a warning."""
+    if not result.valid:
+        reason = result.reason or {}
+        quantity = (reason.get("reading") or {}).get("quantity_id")
+        return [reason.get("code", "INVALID")] + ([quantity] if quantity else [])
+    reasons = [c["name"] for c in result.constraints if c["satisfied"] is not True]
+    reasons.extend(code for code in result.infeasible if code != "CONSTRAINT_VIOLATED")
+    return reasons
+
+
 def _satisfied(members: list[dict[str, Any]], margins: list[float]) -> bool | None:
     """True when every member is exact and inside; False when an exact member is outside; else not established."""
     if any(m["value_kind"] == "EXACT" and margin < 0 for m, margin in zip(members, margins)):
@@ -897,8 +959,9 @@ def _satisfied(members: list[dict[str, Any]], margins: list[float]) -> bool | No
     return None
 
 
-_FACT_KEYS = ("value_kind", "codes", "status", "assessment", "state", "quantity_id", "source_id", "field_id",
-              "wavelength_nm", "value_basis", "basis_note", "pupil_rays_launched", "pupil_rays_arrived", "binding")
+_FACT_KEYS = ("value_kind", "codes", "status", "assessment", "state", "unit", "metric", "quantity_id", "source_id",
+              "field_id", "wavelength_nm", "value_basis", "basis_note", "pupil_rays_launched", "pupil_rays_arrived",
+              "binding")
 
 
 def _reading_key(source: dict[str, Any], index: int | None = None) -> str:
@@ -1014,8 +1077,15 @@ def _worst_kind(kinds: Sequence[str]) -> str:
 
 
 def _selected(q: Any, spec: dict[str, Any]) -> bool:
-    if "quantity_id" in spec and q.quantity_id != spec["quantity_id"]:
+    # Asking the Engine for additional transfer data must not change the set of
+    # wavelengths scored by an existing constraint on this observation.
+    if "quantity_id" not in spec and q.quantity_id.rpartition(".")[0].endswith("#poly"):
         return False
+    if "quantity_id" in spec:
+        prefix, _, suffix = q.quantity_id.rpartition(".")
+        requested = f"{prefix}.mtf_{spec.get('direction', 'tangential')}" if suffix == "field" else q.quantity_id
+        if requested != spec["quantity_id"]:
+            return False
     if "source_id" in spec and getattr(q.scope, "source_id", None) != spec["source_id"]:
         return False
     if "wavelength_nm" in spec:
@@ -1039,12 +1109,17 @@ def _mtf_member(analysis: Any, q: Any, frequency: float) -> dict[str, Any]:
                                "value_basis": None if q.value_basis is None else _jsonable(q.value_basis),
                                "reason": q.reason, "message": q.message, "converged": converged,
                                "convergence": None if q.convergence is None else _jsonable(q.convergence), "value": None}
+    if q.quantity_id.endswith(".field"):
+        return {**reading, "value_kind": "NO_VALUE"}
     if q.value_basis is None:
         reading["basis_note"] = (f"read from the imaging curve {q.values_ref} at the frequency axis "
                                  f"{prefix}.frequencies_cyc_per_mm (state {state}, no engine value_basis)")
     curve = analysis.arrays.get(q.values_ref) if q.values_ref else None
+    if q.values_ref and (q.values_ref != q.quantity_id or prefix.rpartition("#")[0] != reading["source_id"]):
+        curve = None
+        reading.update(reason="NO_CURVE", message="a transfer curve must reference its own line and direction")
     axis = analysis.arrays.get(f"{prefix}.frequencies_cyc_per_mm")
-    if isinstance(curve, list) and isinstance(axis, list):
+    if isinstance(curve, list) and isinstance(axis, list) and len(curve) == len(axis):
         index = next((i for i, f in enumerate(axis) if abs(float(f) - frequency) <= 1e-9 * max(1.0, frequency)), None)
         if index is not None and curve[index] is not None:
             reading["value"] = float(curve[index])
@@ -1057,15 +1132,8 @@ def _target_reading(t: Any, findings: list[tuple[str, tuple[str, ...]]]) -> dict
     """A target's reading with the kind of its value (``workflow_common.target_value_use`` on the Engine's facts)."""
     applicability = sorted({code for code, ids in findings if t.target_id in ids})
     failed_checks = [c for c in getattr(t, "validity", None) or () if _get(c, "within") is False]
-    entry = _basis_entry(t.value_basis)
-    kind, basis_failed = _basis_facts(entry)
-    quantity_state = None
-    if failed_checks or (kind == "ESTIMATE" and basis_failed):
-        quantity_state = "OUT_OF_MODEL_SCOPE"
-    elif kind in ("LOWER_BOUND", "UPPER_BOUND"):
-        quantity_state = "BOUNDED"
-    elif kind == "ESTIMATE":
-        quantity_state = "UNKNOWN"
+    basis = getattr(t, "value_basis", None)
+    quantity_state = target_basis_state(basis, failed_checks)
     status = str(t.status.value)
     assessment = getattr(t, "assessment", None)
     use = target_value_use({"value": t.value, "status": status, "quantity_state": quantity_state,
@@ -1073,7 +1141,7 @@ def _target_reading(t: Any, findings: list[tuple[str, tuple[str, ...]]]) -> dict
     return {"value": t.value, "unit": t.unit, "metric": t.metric, "status": status,
             "assessment": None if assessment is None else str(getattr(assessment, "value", assessment)),
             "value_kind": use["kind"], "codes": use["codes"], "quantity_state": quantity_state,
-            "value_basis": None if t.value_basis is None else _jsonable(t.value_basis),
+            "value_basis": _jsonable(basis),
             "validity_failed": [_jsonable(c) for c in failed_checks], "issue_codes": list(t.issue_codes),
             "message": t.message}
 
@@ -1090,13 +1158,6 @@ def _scope_findings(issues: Any) -> list[tuple[str, tuple[str, ...]]]:
 
 def _get(item: Any, key: str) -> Any:
     return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
-
-
-def _basis_entry(basis: Any) -> Any:
-    """The value basis entry of a record's ``value`` (a target's ``value_basis`` is keyed by field)."""
-    if isinstance(basis, dict) and "kind" not in basis:
-        return basis.get("value") or basis.get("*")
-    return basis
 
 
 def _apply_ops(document: dict[str, Any], ops: list[dict[str, Any]]) -> dict[str, Any]:

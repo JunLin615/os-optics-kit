@@ -20,6 +20,8 @@ Engine `os-optics` (installed with the kit); `node --help` and the `--help` of e
 ```text
 os-optics-kit node commit P.json [--branch SOLUTION] [--parent REF|HEAD|none]... [-m MSG]
     [--metrics M.json | --run RUN_DIR] [--artifact ROLE=FILE]... [--expect-head ID] [--no-mark] [--mark delivery]
+    [--prescription FILE [--physical-parent SHA256]... [--architecture LABEL]]
+os-optics-kit node lineage
 os-optics-kit node status [--solution NAME]
 os-optics-kit node solution start NAME [--from REF|requirement] [--title T]
 os-optics-kit node solution list [--workspace DIR]
@@ -529,6 +531,26 @@ a finished study).
 The viewer reads two more roles, `viewer_scene_json` and `viewer_snapshot_json` (either may be a `.gz` file), as a
 node's archived viewer evidence: `os-optics-kit view --tree` shows the tree in both pages, and a node at
 `/audit?node=<id>` (see [the viewer guide](viewer.md#the-design-tree---tree)).
+
+### Prescription lineage
+
+`os-optics-kit node commit P.json --prescription original.dat --architecture doublet` archives the original
+bytes as an artifact and binds their SHA-256 to this node. Add `--physical-parent SHA256` for each declared
+parent prescription. `--parent REF` still names a Project edit parent. A shared Project, a matching label or a
+reused method never creates a physical edge. Keep the evidence for a declaration with `--artifact note=notes.md`.
+
+`os-optics-kit node lineage` checks the archived bytes across all stored nodes. `files` counts node-to-file
+references, `unique_prescriptions` counts distinct byte digests and `architecture_labels` lists explicit labels.
+`unclassified` and `conflicting_labels` identify digests needing classification. A parent digest without indexed
+bytes appears as `missing`. An indexed parent establishes byte availability only. Use `node verify` to check
+the Project edit parents and all evidence. `node diff A B` reports `prescriptions.same_bytes` separately from
+`same_project`, with null when only one original was supplied.
+
+Before migrating local records, call `tree.audit_prescriptions(records)` from `os_optics_kit`. Supply one
+dictionary per source file with `path`, optional expected `sha256`, optional `architecture` and a list of parent
+digests in `parents`. This read-only inventory counts distinct paths, checks the supplied digests and ignores
+unrelated fields such as old scores. Map only documented physical links. Commit selected originals with their
+corresponding native Projects and record reusable methods in the [team ledger](design-team.md).
 
 ## Relative resources
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -327,6 +328,7 @@ class ResolveTests(StoreCase):
         cases = {
             "uppercase": self.c.upper() + "\n",
             "no newline": self.c,
+            "CRLF": self.c + "\r\n",
             "short": self.c[:63] + "\n",
             "spaces": self.c + " \n",
         }
@@ -673,6 +675,35 @@ class GcTests(StoreCase):
         again = tree.gc(workspace=self.ws)
         self.assertFalse(any(again["removed"].values()), again)
         self.assertEqual(len(tf.raw_events(self.ws)), 1, "nothing removed -> no gc event")
+
+    def test_gc_uses_the_node_scan_for_pins_but_still_walks_their_closure(self):
+        store = tree_store.open_store(self.ws)
+        child = self.syn.node("milestone", [self.orphan])
+        with store.locked():
+            for node_id in (child, self.tip, "f" * 64):  # off-ref, reachable, missing
+                store.append_provenance({"v": 1, "node": node_id, "branch": "main", "actor": None, "run": None,
+                                         "at": "2026-12-11T00:00:00Z"})
+        self.assertCountEqual(store.pinned(), [child, self.tip])
+        probes = []
+        pinned_paths = {store.node_path(child), store.node_path(self.tip)}
+        real_stat, real_is_file = Path.stat, Path.is_file
+
+        def stat(path, *args, **kwargs):
+            if path in pinned_paths:
+                probes.append(path)
+            return real_stat(path, *args, **kwargs)
+
+        def is_file(path, *args, **kwargs):
+            if path in pinned_paths:
+                probes.append(path)
+            return real_is_file(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", stat), mock.patch.object(Path, "is_file", is_file):
+            result = store.gc(grace_s=0)
+        self.assertEqual(probes, [], "no extra path queries per pinned node under the writer lock")
+        self.assertEqual((result["pinned"], result["eligible"]["nodes"]), (1, [self.recent]))
+        for node_id in (child, self.orphan):
+            tf.check_node_blobs(self.ws, node_id)
 
     def test_gc_rechecks_mtime_before_unlink(self):
         # Both groups are old and unreachable. A writer reuses the orphan just after the blob scan.

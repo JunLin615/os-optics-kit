@@ -694,7 +694,7 @@ def contribute_tool(args) -> dict:
     elif args.refresh:
         next_step = C.submission_hint(out, bundle_patch)
     else:
-        next_step = (f"edit {out / 'tool' / page_rel} (When not to use, Outputs, Minimal "
+        next_step = (f"edit {(out / 'tool' / page_rel).as_posix()} (When not to use, Outputs, Minimal "
                      f"example) and add tests to tool/tests/test_{module}.py, then run "
                      f"'os-optics-kit contrib tool --refresh {out}'; " + C.submission_hint(out, bundle_patch))
     return {

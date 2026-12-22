@@ -38,7 +38,7 @@ from .evaluators import DEFAULT_EVALUATOR, empty_record, load_evaluator, run_pro
 from .execute import ExecutionSummary, execute_study, run_job
 from .progress import reading_error, require_results, study_progress
 from .requests import make_request, request_hash, sample_ids, sample_seed, validate_request
-from .resources import ResourceBudget, available_memory_bytes, peak_memory_bytes, suggest_workers
+from .resources import ResourceBudget, available_memory_bytes, peak_memory_bytes, study_budget, suggest_workers
 from .schedulers import ProcessScheduler, SerialScheduler, make_scheduler
 from .store import (append_journal, clear_plan, has_study, plan_study, read_journal, read_plan, read_record,
                     read_request, read_study, study_header, write_plan)
@@ -49,6 +49,6 @@ __all__ = [
     "counts", "empty_record", "execute_study", "finish_study", "has_study", "load_evaluator", "make_request",
     "make_scheduler", "peak_memory_bytes", "plan_study", "read_journal", "read_plan", "read_record", "read_request",
     "read_study", "reading_error", "request_hash", "require_results", "row_from_record", "rows_from_records",
-    "run_job", "run_project", "sample_ids", "sample_seed", "state_counts", "study_header", "study_progress",
+    "run_job", "run_project", "sample_ids", "sample_seed", "state_counts", "study_budget", "study_header", "study_progress",
     "suggest_workers", "target_units", "validate_request", "write_plan", "write_summary", "write_table",
 ]

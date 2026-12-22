@@ -5,22 +5,25 @@ Engine, so it is the same whether the samples ran serially, in parallel, in seve
 written by another evaluator. The sweep, sensitivity, tolerance and candidate studies build their summaries from
 these helpers and add their own analysis (best sample, finite differences, distributions).
 
-Row columns (``row_from_record``): ``sample_id, outcome, status, in_model_scope, execution, execution_outcome``
+Row columns (``row_from_record``): ``sample_id, outcome, status, state`` (job), ``refused`` (planner or Engine),
+``observation_power_states`` (plane id to quantity state), ``in_model_scope, execution, execution_outcome``
 (``COMPLETED`` or ``PARTIAL``; empty for a sample without a run), ``budgets_exhausted`` (the budgets a ``PARTIAL`` run
 reached), ``requirements, model_scope_issues, out_of_model_issues, warnings, error_stage, error_code,
 error_problems``, ``param:<name>`` and
 ``param:<name>:unit`` per parameter, per target ``target:<id>`` (value in the target unit) with ``:status``, ``:unit``,
-``:assessment``, ``:quantity_state``, ``:exact``, ``:value_kind`` (``workflow_common.target_value_use``),
+``:assessment``, ``:issue_codes``, ``:quantity_state``, ``:exact``, ``:value_kind`` (``workflow_common.target_value_use``),
 ``:applicability_issue_codes``, then ``project_hash, input_hash,
 result_hash, engine_build_id, catalog_version, run_dir`` (study-relative) and ``seconds``.
 """
 
 from __future__ import annotations
 
+from decimal import Decimal
+import math
 from pathlib import Path
 
 from .. import workflow_common as wc
-from . import store
+from . import result_binding, store
 
 
 # --------------------------------------------------------------------------------------------- records
@@ -33,7 +36,11 @@ def collect_records(study_dir, entries=None):
     out = []
     for entry in entries:
         record = store.read_record(study_dir, entry["sample_id"])
-        if record is None or record.get("request_hash") != entry["request_hash"]:
+        labels = entry.get("labels") or {}
+        wrong_unit = (result_binding.locked_focus(entry) and record is not None
+                      and (record.get("sample_id") != entry["sample_id"]
+                           or record.get("physical_sha256") != labels.get("physical_sha256")))
+        if wrong_unit or record is None or record.get("request_hash") != entry["request_hash"]:
             record = wc.error_record("not_run", "NOT_RUN", [{"code": "NOT_RUN", "message": "no record for the "
                                                                      "planned request of this sample"}])
             record.update({"sample_id": entry["sample_id"], **(entry.get("labels") or {}),
@@ -48,20 +55,32 @@ def parameter_values(record, parameters, field="value"):
     return {p["name"]: (saved.get(p["name"]) or {}).get(field) for p in parameters}
 
 
+def sample_status(record):
+    """Keep job completion, an Engine refusal and plane power independent, including for older samples."""
+    error = record.get("error") or {}
+    state = record.get("state")
+    power_states = record.get("observation_power_states")
+    if not isinstance(power_states, dict):  # older records kept the state only on targets attached to a plane
+        power_states = {t["observation_id"]: t["observation_power_state"] for t in record.get("targets") or []
+                        if t.get("observation_id") and t.get("observation_power_state")}
+    return {"state": state, "execution_outcome": (record.get("execution") or {}).get("outcome"),
+            "refused": state == "REFUSED" or error.get("code") in ("PROJECT_REFUSED", "RUN_REFUSED"),
+            "error_stage": error.get("stage"), "error_code": error.get("code"),
+            "error_problems": sorted({p["code"] for p in error.get("problems") or [] if p.get("code")}),
+            "observation_power_states": power_states}
+
+
 def row_from_record(sample_id, values, parameters, record, study_dir):
     """One table row of a sample record (module docstring); ``values``: ``param:`` column values by name."""
-    error = record.get("error") or {}
     execution = record.get("execution") or {}
     row = {"sample_id": sample_id, "outcome": wc.record_outcome(record), "status": record.get("status"),
            "in_model_scope": record.get("in_model_scope"),
-           "execution": record.get("execution"), "execution_outcome": execution.get("outcome"),
+           "execution": record.get("execution"), **sample_status(record),
            "budgets_exhausted": list((execution.get("budgets") or {}).get("exhausted") or []),
            "requirements": record.get("requirements"),
            "model_scope_issues": sorted({i.get("code") for i in record.get("model_scope_issues") or []}),
            "out_of_model_issues": sorted({i.get("code") for i in record.get("out_of_model_issues") or []}),
-           "warnings": record.get("warnings") or [],
-           "error_stage": error.get("stage"), "error_code": error.get("code"),
-           "error_problems": sorted({p.get("code") for p in error.get("problems", [])})}
+           "warnings": record.get("warnings") or []}
     for parameter in parameters:
         row[f"param:{parameter['name']}"] = values[parameter["name"]]
         row[f"param:{parameter['name']}:unit"] = parameter["unit"]
@@ -70,6 +89,7 @@ def row_from_record(sample_id, values, parameters, record, study_dir):
         row[f"target:{target['id']}:status"] = target["status"]
         row[f"target:{target['id']}:unit"] = target["unit"]
         row[f"target:{target['id']}:assessment"] = target.get("assessment")
+        row[f"target:{target['id']}:issue_codes"] = target.get("issue_codes")
         row[f"target:{target['id']}:quantity_state"] = target.get("quantity_state")
         use = wc.target_value_use(target)
         row[f"target:{target['id']}:exact"] = use["kind"] == "EXACT"
@@ -248,3 +268,135 @@ def aggregate_generic(study_dir, *, plots=False, report=False):
     }
     write_summary(study_dir, summary)
     return summary
+
+
+# --------------------------------------------------------------------------------------------- locked-focus acceptance
+
+def _all_pass(outcomes):
+    """Three-valued AND. A known violation survives any missing evidence, including a missing condition."""
+    states = set(outcomes)
+    return "FAIL" if "FAIL" in states else "PASS" if states == {"PASS"} else "UNKNOWN"
+
+
+def _unique_by(rows, key):
+    """Ambiguous evidence is missing evidence. Never let the last duplicate win."""
+    out = {}
+    for row in rows or []:
+        if isinstance(row, dict) and isinstance(row.get(key), str):
+            name = row[key]
+            out[name] = row if name not in out else None
+    return out
+
+
+def focus_lock(sample_id, physical_sha256, condition, focus_mm, *, request_hash):
+    """The common identity on a locked optical reading and each separately supplied check."""
+    return {"sample_id": sample_id, "physical_sha256": physical_sha256, "request_hash": request_hash,
+            "name": condition["name"], "distance_mm": condition["distance_mm"], "focus_mm": focus_mm}
+
+
+def _finite(value):
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def grade_component(component, reading):
+    """Grade one named component by its declared operator, in its original unit. Preserve qualified numbers."""
+    reading = reading or {}
+    value = reading.get("value")
+    kind = reading.get("value_kind") if _finite(value) else "NO_VALUE"
+    if reading and reading.get("unit") != component["unit"]:
+        kind = "UNIT_MISMATCH"
+    out = {**component, "value": value if _finite(value) else None, "value_kind": kind or "UNDECIDED",
+           "margin": None, "outcome": None, "reason": reading.get("reason")}
+    if component["use"] == "diagnostic":
+        return out
+    out["outcome"] = "UNKNOWN"
+    if kind == "EXACT":
+        op = component["operator"]
+        margin = (value - component["threshold"]) * (1 if op in (">", ">=") else -1)
+        if _finite(margin):
+            passed = margin > 0 if op in ("<", ">") else margin >= 0
+            out.update(outcome="PASS" if passed else "FAIL", margin=margin)
+    return out
+
+
+def focus_command(nominal, offset):
+    """Compose the declared millimetres in decimal before testing a closed travel limit or moving a part."""
+    return float(Decimal(str(nominal)) + Decimal(str(offset)))
+
+
+def command_allowed(focus, condition, plan, *, allow_off_grid=False):
+    """Actual commands must be finite and in range. Only diagnostic interventions may leave a declared grid."""
+    nominal = condition["nominal_focus_mm"]
+    low, high = plan["compensators"][0]["bounds"]
+    if not _finite(focus) or not focus_command(nominal, low) <= focus <= focus_command(nominal, high):
+        return False
+    grid = plan.get("focus_offsets_mm")
+    return grid is None or allow_off_grid is True or any(
+        math.isclose(focus, focus_command(nominal, offset), rel_tol=2e-15, abs_tol=1e-15) for offset in grid)
+
+
+def joint_acceptance(record, plan, *, allow_off_grid=False):
+    """Derive one unit's verdicts from saved evidence alone, using the normalized compensation plan.
+
+    Require the same request, sample, physical draw, condition and *actual* focus on each evidence block. Missing,
+    duplicate, unqualified or mismatched evidence stays UNKNOWN. A check that was never requested is None.
+    """
+    from .compensation import plan_identity
+
+    sample_id, physical = record.get("sample_id"), record.get("physical_sha256")
+    block = record.get("compensation") if isinstance(record.get("compensation"), dict) else {}
+    request_hash = record.get("request_hash")
+    matched = (isinstance(request_hash, str) and bool(request_hash) and block.get("request_hash") == request_hash
+               and block.get("plan_sha256") == plan_identity(plan))
+    saved = _unique_by(block.get("conditions"), "name") if matched else {}
+    mechanical, policy = "assembly" in plan, plan.get("acceptance_enabled", False)
+    conditions = []
+    for condition in plan["conditions"]:
+        item = saved.get(condition["name"]) or {}
+        focus = item.get("focus_mm")
+        off_grid = item.get("off_grid") is True
+        valid = (isinstance(sample_id, str) and bool(sample_id) and item.get("state") == "SOLVED"
+                 and item.get("distance_mm") == condition["distance_mm"]
+                 and command_allowed(focus, condition, plan, allow_off_grid=allow_off_grid and off_grid))
+        lock = focus_lock(sample_id, physical, condition, focus if valid else None, request_hash=request_hash)
+
+        def evidence(key):
+            data = item.get(key)
+            if not valid or not isinstance(data, dict) or data.get("lock") != lock or data.get("error"):
+                return {}
+            if not _finite(data["lock"].get("focus_mm")) or not _finite(data["lock"].get("distance_mm")):
+                return {}
+            if "focus_mm" in data and (not _finite(data["focus_mm"]) or data["focus_mm"] != focus):
+                return {}
+            return data
+
+        def check(key):
+            outcome = evidence(key).get("outcome")
+            return outcome if outcome in ("PASS", "FAIL") else "UNKNOWN"
+
+        optics = evidence("optics")
+        execution = (optics.get("execution") or {}).get("outcome")
+        measured = optics.get("readings") if execution in (None, "COMPLETED", "PARTIAL") else []
+        readings = _unique_by(measured, "target")
+        components = [grade_component(c, readings.get(c["target"])) for c in plan["components"]]
+        optical = _all_pass(c["outcome"] for c in components if c["use"] != "diagnostic")
+        if execution == "PARTIAL" and optical == "PASS":
+            optical = "UNKNOWN"
+        assembly = check("assembly") if mechanical else None
+        if mechanical:
+            posed_hash = evidence("assembly").get("posed_project_hash")
+            optics_hash = (optics.get("identity") or {}).get("project_hash")
+            if posed_hash and optics_hash and posed_hash != optics_hash:
+                assembly = "UNKNOWN"
+        acceptance = check("constraint_policy") if policy else None
+        joint = _all_pass(s for s in (optical, assembly, acceptance) if s) if mechanical or policy else None
+        conditions.append({**lock, "off_grid": off_grid, "optical": optical, "mechanical": assembly, "policy": acceptance,
+                           "joint": joint, "execution_outcome": execution, "components": components,
+                           "unknown_components": sum(c["outcome"] == "UNKNOWN" for c in components)})
+    states = {key: _all_pass(c[key] for c in conditions) if enabled else None
+              for key, enabled in (("optical", True), ("mechanical", mechanical), ("policy", policy),
+                                   ("joint", mechanical or policy))}
+    return {"sample_id": sample_id, "physical_sha256": physical, "request_hash": request_hash,
+            "conditions": conditions, **states,
+            "required_components": len(conditions) * sum(c["use"] != "diagnostic" for c in plan["components"]),
+            "unknown_components": sum(c["unknown_components"] for c in conditions)}

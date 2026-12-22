@@ -29,22 +29,22 @@
       "file": "images/trajectory.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "d9b58c70de81c60a8ef54410df08e4cb375b65243f57c5d24de3f0aa4b4fc9fa"
+      "sha256": "2bc5f732b91f5b3dc415c55aac2543792a86a1de4c90ba67b60f0e44a7298024"
     },
     {
       "file": "images/constrained.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "37d7d4db7f0093b2506a80f29f0df91d5f43e2679caa0effb24a6496e874e3a3"
+      "sha256": "66a4a9e5c4d34ce05c9dfe5ff6d76f0104e1c4dc911cfa6e94ca222c6f6aa9f8"
     }
   ],
   "project_sha256": "6911d1f943465fb8d842bb282724a56cee14f1d3ae92250d27d9e5d65d69ab55",
   "run": {
     "catalog": null,
     "engine": "0.18.0",
-    "engine_input_hash": "11de7fdf21eb5a5629d4294ee14509b31238f844b0059c64c0ccbde38a64e3b9",
+    "engine_input_hash": "20a0632c20a31d4ab32e53c7c98cec8416bcb0468c36c4b1ab975293d2e1eedb",
     "project_hash": "0a8f8eb04adcf3d835cda41ff4652648a3c24888babe27f4f790fe6b21d8b01a",
-    "scene_content_hash": "1384c2ee00656cd36890f5a3f7e815611e0d3361ad10787f43516d85f2836132"
+    "scene_content_hash": "223394e5807c386088a3d434b4836c3123bd4e475f9363650bb1fb28604697e1"
   },
   "schema": "os-optics-kit.case-images",
   "schema_version": 1

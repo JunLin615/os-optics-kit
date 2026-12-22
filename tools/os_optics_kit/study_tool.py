@@ -8,6 +8,7 @@ Usage:
   os-optics-kit study candidates PROJECT.json [PROJECT.json ...] --out STUDY_DIR [--targets ID ...]
                                  [--overwrite] [--workers N|auto] [--resume] [--plan-only] [--time-limit-s S]
                                  [--max-memory-mib M] [--ray-data full|summary]
+  os-optics-kit study budget [STUDY_DIR] [--receipt FILE ...] [--quota-core-min N] [--reserve-core-min N]
   os-optics-kit study bench [--out DIR] [--workers 1,2,4] [--samples N] [--design expander|relay|both]
                             [--repeat N]
 
@@ -22,8 +23,9 @@ run        executes the samples that still need a result and aggregates the stud
            (the median of the study's completed samples with --resume, else 0.2 s assumed): serial unless worker
            processes, which start in about 4 s, save time; at most 4 (with --scheduler serial: one). --resume keeps
            every sample whose record has the plan's request hash, state COMPLETED or REFUSED and was produced by
-           the same evaluator, reads back a complete run directory without a record, and runs the rest. With or
-           without --resume, the study's Engine build and catalog release must be the installed ones
+           the same evaluator. Saved Engine runs must verify and match. A resume also reads back a complete
+           run directory without a record and runs the rest. With or without --resume, the study's Engine build
+           and catalog release must be the installed ones
            (STUDY_IDENTITY_CHANGED names the field; plan it again with its planning command and --overwrite). One
            execution at a time: while the first one's process runs, a second one, a planning command and
            "aggregate" on the same directory are refused (STUDY_RUNNING). --time-limit-s and
@@ -39,7 +41,8 @@ run        executes the samples that still need a result and aggregates the stud
 status     plan size, record states, execution block (state RUNNING only while the executing process runs;
            INTERRUPTED when it ended without finishing), progress (NOT_RUN: no sample has a result; PARTIAL;
            EXECUTED) with the next command (naming the recorded evaluator, shown as "evaluator", when the study
-           records one), the samples a resume would run, last journal events;
+           records one), the samples a resume would run, last journal events, Engine execution counts, refusals
+           (including RUN_REFUSED in a COMPLETED job) and observation power states;
            resume_note when the last execution's evaluator had no importable module:function name (a resume
            runs its samples again); never runs the Engine.
 aggregate  rewrites table.csv and summary.json (and the planning tool's analysis, plots and report) from the
@@ -56,18 +59,22 @@ aggregate DIR), STUDY_RUNNING.
 candidates plans (and unless --plan-only runs) one sample per Project file, in the order given: parameter
            "candidate" = 1-based index, label "candidate" = file stem; compare, report and present read the
            result like any study.
+budget     accounts for worker core-minute equivalents, independent workflow CPU and exclusive job wall minutes
+           from the journal and/or --receipt files. Quotas include caller reservations. No execution or adoption.
 bench      times a catalog-free study with each worker count (fresh study directory each): elapsed, throughput,
            worker start-up, first-result latency, peak memory, and whether the results equal the one-worker run.
            The default counts 1,2,4 stop at the logical CPUs; a larger count given with --workers is refused.
 
 Every sample record carries state (COMPLETED, REFUSED, FAILED, CANCELLED, NOT_RUN; distinct from the requirement
-outcome), attempts, timing (queued_s, run_s, phase_seconds from the Engine's run monitor), peak_memory_bytes and
+outcome), attempts, timing (queued_s, run_s, worker_s when measured, phase_seconds), peak_memory_bytes and
 worker. Results are written in plan order, so 1 and N workers give the same table.csv and summary.json except
 seconds, timing, worker, peak memory and the execution block.
 
-Stdout: one compact JSON document. Exit codes: those of the planning tool (sweep 0/1, sensitivity 0/2, tolerance
-0/1), 2 for aggregate of a study executed in part, 0 for status, candidates and bench, 4 refused input, 130
-cancelled.
+Stdout is one compact JSON document. "exit_code" belongs to the command. Read "refusals" and individual sample
+outcomes even when the command completes successfully. Runs return their planning tool's status (sweep 0/1,
+sensitivity 0/2, tolerance 0/1). Aggregate exits 2 for partial execution. Status, candidates and bench exit 0.
+Budget exits 0 when described, 1 over quota or 2 for outstanding jobs, missing predecessors or unmetered
+worker attempts. Refused input exits 4 and cancellation exits 130.
 """
 
 from __future__ import annotations
@@ -80,8 +87,8 @@ from .study import aggregate as agg, evaluators, execute as ex, keep, options as
 
 PROG = "os-optics-kit study"
 CANDIDATE_KIND = "os-optics-kit.candidate-study"
-EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "DESCRIBED": 0, "BENCHMARKED": 0, "INCOMPLETE": 2, "MISMATCH": 1,
-              **opts.EXIT_CODES}
+EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "DESCRIBED": 0, "BENCHMARKED": 0, "OVER_BUDGET": 1,
+              "INCOMPLETE": 2, "MISMATCH": 1, **opts.EXIT_CODES}
 TOP_ROWS = 10
 
 
@@ -93,6 +100,10 @@ def _tool(kind):
     from . import sweep_parameters as sp
     from . import tolerance_study as ts
 
+    if kind == sa.INTERVENTION_KIND:
+        from .study import interventions
+
+        return interventions.aggregate, interventions.compact
     if kind == sp.KIND:
         return (lambda d, plots=None, report=None: sp.aggregate_sweep(d)), sp.compact
     if kind == sa.KIND:
@@ -112,6 +123,8 @@ def aggregate_study(study_dir, *, plots=None, report=None):
     aggregate, compact = _tool(study.get("kind"))
     summary = aggregate(study_dir, plots=plots, report=report)
     brief = compact(summary)
+    if "refusals" not in brief:
+        brief.update(_sample_diagnostics(summary["rows"]))
     if state is not None and state["state"] == progress.PARTIAL:
         brief = {"status": "INCOMPLETE", "analysis_status": brief["status"],
                  "without_result": wc.bounded(state["without_result"], TOP_ROWS), "next": state["next"],
@@ -119,14 +132,38 @@ def aggregate_study(study_dir, *, plots=None, report=None):
     return summary, brief
 
 
+def _sample_diagnostics(rows):
+    """Count observation states per plane and surface refusals even beyond the compact table's row limit."""
+    refused = []
+    by_power_state = {}
+    for row in rows:
+        if row.get("refused"):
+            refused.append({key: row.get(key) for key in
+                            ("sample_id", "state", "execution_outcome", "outcome", "error_stage", "error_code",
+                             "error_problems", "run_dir")})
+        for state in (row.get("observation_power_states") or {}).values():
+            if state is not None:
+                by_power_state[state] = by_power_state.get(state, 0) + 1
+    refusals = wc.bounded(refused, TOP_ROWS)
+    if refused:
+        refusals["next"] = ("Inspect error.problems in samples/<sample_id>/sample.json and correct the input "
+                            "before planning a new study.")
+    return {"refusals": refusals, "observations_by_power_state": by_power_state}
+
+
 def compact_generic(summary, limit=TOP_ROWS):
     """Bounded stdout document of a study without a tool-specific analysis."""
     labels = [c for c in summary["columns"] if not c.startswith(("param:", "target:")) and c in ("candidate",)]
-    keep = ["sample_id", *labels, "outcome", "error_code"] + [
-        c for c in summary["columns"] if c.startswith(("param:", "target:")) and c.count(":") == 1]
-    rows = [{k: row.get(k) for k in keep if row.get(k) is not None} for row in summary["rows"][:limit]]
+    keep = ["sample_id", *labels, "state", "outcome", "status", "execution_outcome", "refused", "error_stage",
+            "error_code", "error_problems", "run_dir", "observation_power_states"] + [
+        c for c in summary["columns"] if (c.startswith(("param:", "target:")) and c.count(":") == 1)
+        or (c.startswith("target:") and c.endswith((":status", ":assessment", ":issue_codes",
+                                                    ":applicability_issue_codes")))]
+    rows = [{k: row.get(k) for k in keep if row.get(k) is not None or k in ("run_dir", "execution_outcome")}
+            for row in summary["rows"][:limit]]
     return {"status": summary["status"], "kind": summary["kind"], "counts": summary["counts"],
-            "states": summary["states"], "samples_with_warnings": wc.warning_summary(summary["rows"]),
+            "states": summary["states"], **_sample_diagnostics(summary["rows"]),
+            "samples_with_warnings": wc.warning_summary(summary["rows"]),
             "targets": summary["targets"], "rows": rows, "rows_omitted": max(0, len(summary["rows"]) - limit),
             "execution": opts.execution_brief((summary.get("paths") or {}).get("study_dir")), "paths": summary["paths"]}
 
@@ -215,13 +252,24 @@ def status(study_dir, events=8):
     study = store.read_study(study_dir)
     entries = store.read_plan(study_dir)
     states, outcomes, missing = {}, {}, []
-    for entry in entries:
-        record = store.read_record(study_dir, entry["sample_id"])
-        if record is None or record.get("request_hash") != entry["request_hash"]:
-            missing.append(entry["sample_id"])
-            continue
-        states[record.get("state")] = states.get(record.get("state"), 0) + 1
-        outcomes[record.get("outcome")] = outcomes.get(record.get("outcome"), 0) + 1
+    by_execution = {}
+
+    def samples():
+        for entry in entries:
+            record = store.read_record(study_dir, entry["sample_id"])
+            if record is None or record.get("request_hash") != entry["request_hash"]:
+                missing.append(entry["sample_id"])
+                continue
+            states[record.get("state")] = states.get(record.get("state"), 0) + 1
+            outcomes[record.get("outcome")] = outcomes.get(record.get("outcome"), 0) + 1
+            sample = agg.sample_status(record)
+            execution_outcome = sample["execution_outcome"]
+            if execution_outcome is not None:
+                by_execution[execution_outcome] = by_execution.get(execution_outcome, 0) + 1
+            yield {"sample_id": entry["sample_id"], "outcome": record.get("outcome"),
+                   "run_dir": record.get("run_dir"), **sample}
+
+    diagnostics = _sample_diagnostics(samples())
     last = study.get("execution") or {}
     # the evaluator a resume is predicted for: the one study.json records (the only one it accepts), else the last
     # execution's (None when it had no importable name)
@@ -244,6 +292,7 @@ def status(study_dir, events=8):
                  "progress": reached.get("state"), "next": None if running else reached.get("next"),
                  **({"evaluator": recorded} if recorded is not None else {}),
                  "execution": execution, "owner": owner if running else None, "states": states, "outcomes": outcomes,
+                 "by_execution": by_execution, **diagnostics,
                  "without_record": wc.bounded(missing, TOP_ROWS),
                  "to_run_on_resume": wc.bounded(missing + rerun, TOP_ROWS),
                  "identity": study["identity"], "aggregated": summary_path.is_file(),
@@ -260,8 +309,8 @@ def status(study_dir, events=8):
 
 def _parser():
     parser = wc.ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{run,status,aggregate,candidates,bench}",
-                                     parser_class=wc.ArgumentParser)
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=wc.ArgumentParser,
+                                     metavar="{run,status,aggregate,candidates,budget,bench}")
     run = commands.add_parser("run", help="execute the samples of a planned study that still need a result, then "
                                           "aggregate it")
     run.add_argument("study_dir", type=Path, metavar="STUDY_DIR")
@@ -288,6 +337,17 @@ def _parser():
     cands.add_argument("--targets", nargs="+", metavar="ID", help="target ids deciding each outcome (default all)")
     cands.add_argument("--overwrite", action="store_true", help="replace the files this command writes in --out")
     opts.add_execution_options(cands)
+    budget = commands.add_parser("budget", help="audit saved worker and external costs without executing jobs")
+    budget.add_argument("study_dir", type=Path, nargs="?", metavar="STUDY_DIR")
+    budget.add_argument("--receipt", type=Path, action="append", default=[], metavar="FILE",
+                        help="serial CSV or external job JSON (repeat for additional receipts)")
+    for account, description in (("core", "worker equivalents plus workflow CPU"), ("exclusive", "exclusive wall")):
+        budget.add_argument(f"--quota-{account}-min", type=float, metavar="N",
+                            help=f"optional limit in {description} minutes")
+        budget.add_argument(f"--reserve-{account}-min", type=float, default=0, metavar="N",
+                            help=f"unspent allowance in {description} minutes")
+    budget.add_argument("--check-resume", nargs=2, metavar=("CODE", "SHA256"),
+                        help="check an external job's input digest only, without launching or adopting a result")
     bench = commands.add_parser("bench", help="time a catalog-free study with several worker counts")
     bench.add_argument("--out", type=Path, help="directory for the benchmark studies and results (default: a "
                                                 "temporary directory, removed afterwards)")
@@ -308,6 +368,13 @@ def main(argv=None):
             _summary, compact = aggregate_study(args.study_dir, plots=False if args.no_plots else None,
                                                 report=False if args.no_report else None)
             return compact
+        if args.command == "budget":
+            from .study import study_budget
+
+            return study_budget(args.study_dir, receipts=args.receipt, check_resume=args.check_resume,
+                                quota_core_min=args.quota_core_min, reserve_core_min=args.reserve_core_min,
+                                quota_exclusive_min=args.quota_exclusive_min,
+                                reserve_exclusive_min=args.reserve_exclusive_min)
         if args.command == "bench":
             from .study import bench
 
@@ -338,7 +405,7 @@ def main(argv=None):
 
         return study_node.record_planned(args.study_dir, compact)  # a finished study is one design-tree node
 
-    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES, include_exit_code=True)
 
 
 if __name__ == "__main__":
