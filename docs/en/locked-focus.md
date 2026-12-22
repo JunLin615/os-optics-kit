@@ -54,7 +54,8 @@ the condition in your own coordinate system. Allowed edits are `transform`, `set
 `set_component_pose` and `set_observation_pose`. The planner rejects two distinct distances with identical edited
 Projects and condition edits that erase sampled perturbations. A condition name identifies a station.
 
-The command equals `nominal_focus_mm` (default zero) plus a bounded offset. On a discrete actuator, list the
+The command is the decimal sum of `nominal_focus_mm` (default zero) and a bounded offset. For example,
+0.1 mm + 0.2 mm reaches the closed 0.3 mm travel limit exactly. On a discrete actuator, list the
 allowed offsets in `focus_offsets_mm`. The first maximum wins. Without a list the existing bounded search runs
 at each condition, with the usual convergence and bound checks. An unsuccessful solve leaves the command missing.
 For each sample allow one as-built run plus one trial per offset (or at most `compensation.max_evaluations`

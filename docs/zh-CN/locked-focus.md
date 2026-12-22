@@ -52,7 +52,8 @@ os-optics-kit study aggregate units
 可用操作为 `transform`、`set_source_model`、`set_component_pose` 和 `set_observation_pose`。两个不同物距
 若对应完全相同的编辑后 Project，或者工况编辑抹掉了抽样扰动，规划器都会拒绝。每个工况的名称必须唯一。
 
-实际焦令等于 `nominal_focus_mm`（默认为零）加上有界偏移量。离散执行器可用 `focus_offsets_mm` 列出
+实际焦令由 `nominal_focus_mm`（默认为零）和有界偏移量按十进制相加。比如 0.1 mm 加 0.2 mm
+恰好到达 0.3 mm 的行程上限。离散执行器可用 `focus_offsets_mm` 列出
 可选偏移量，并列时取排在最前的一项。未给出列表时，每个工况沿用有界搜索及原有的收敛和边界检查。
 求焦失败时保留缺失焦令。每个样本先运行一次装配后的模型，然后**每个工况**各试算所有离散候选
 （连续搜索最多 `compensation.max_evaluations` 次），再测一次锁焦结果。工况试算使用内存中的引擎会话。

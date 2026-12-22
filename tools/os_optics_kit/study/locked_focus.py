@@ -95,7 +95,8 @@ def normalize(raw, plan, document, units):
     _require(all(isinstance(op, dict) and op.get("op") == "transform" and "rotation" not in op for op in comp["ops"]),
              "locked focus requires a translation relative to the as-built pose")
     plan["conditions"] = _conditions(raw["conditions"])
-    _require(all(math.isfinite(c["nominal_focus_mm"] + x) for c in plan["conditions"] for x in comp["bounds"]),
+    _require(all(math.isfinite(aggregate.focus_command(c["nominal_focus_mm"], x))
+                 for c in plan["conditions"] for x in comp["bounds"]),
              "focus bounds must give finite commands")
     components = raw.get("components")
     _require(isinstance(components, list) and components, "components must be a non-empty list")
@@ -278,7 +279,7 @@ def _select(condition, plan, measure, fixed, allow_off_grid):
     focus_components = [c for c in plan["components"] if c["use"] == "focus"]
 
     def cost(offsets):
-        evidence = measure(nominal + offsets[comp["name"]], focus_components)
+        evidence = measure(aggregate.focus_command(nominal, offsets[comp["name"]]), focus_components)
         error = evidence["error"]
         if error:
             code = "RUN_STOPPED" if error["code"] == "RUN_STOPPED" else "EVALUATION_ERROR"
@@ -298,7 +299,8 @@ def _select(condition, plan, measure, fixed, allow_off_grid):
     else:
         solved = cm.solve(cost, [comp], max_evaluations=plan["max_evaluations"], max_sweeps=plan["max_sweeps"],
                           cost_tolerance=plan["cost_tolerance"])
-    return (nominal + solved["offsets"][comp["name"]] if solved["state"] == cm.SOLVED else None), solved
+    focus = aggregate.focus_command(nominal, solved["offsets"][comp["name"]]) if solved["state"] == cm.SOLVED else None
+    return focus, solved
 
 
 def _checks(item, lock, project, focused, plan, nominal_project):

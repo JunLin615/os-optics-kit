@@ -404,3 +404,59 @@ def test_low_mtf_edge_stays_out_of_both_the_search_and_the_locked_curve_requests
     assert appended == initial and initial["focus_mm"] == 0.2 and initial["optical"] == "PASS"
     promoted = result([primary, dict(edge, use="focus", operator=">", threshold=0.15)])
     assert promoted["focus_mm"] != initial["focus_mm"] and promoted["optical"] == "FAIL"
+
+
+def test_decimal_command_is_the_same_on_trial_lock_and_replay(measure):
+    run, calls = measure
+    condition = {"name": "near", "distance_mm": 100, "nominal_focus_mm": 0.1}
+    plan = _plan(conditions=[condition], focus_offsets_mm=[{"value": 200, "unit": "um"}])
+    block = locked_focus.evaluate(REQUEST, None, plan, run=run)
+    item = block["conditions"][0]
+    assert [z for _, z, _ in calls] == [0.3, 0.3]
+    assert item["focus_mm"] == item["optics"]["lock"]["focus_mm"] == 0.3
+    replay = locked_focus.evaluate(REQUEST, None, plan, run=run, fixed_focus_mm={"near": 0.3})
+    assert aggregate.joint_acceptance(_record(block), plan) == aggregate.joint_acceptance(_record(replay), plan)
+
+
+@pytest.mark.parametrize("nominal,offset,command", [(0.3, -0.1, 0.2), (-0.3, 0.1, -0.2)])
+def test_decimal_command_handles_closed_bounds_without_expanding_travel(nominal, offset, command):
+    import math
+
+    condition = dict(CONDITIONS[0], nominal_focus_mm=nominal)
+    plan = _plan(conditions=[condition], compensators=[dict(COMP, bounds=[-0.1, 0.1])], focus_offsets_mm=[offset])
+    assert aggregate.command_allowed(command, condition, plan)
+    outside = math.nextafter(command, 0)
+    assert not aggregate.command_allowed(outside, condition, plan, allow_off_grid=True)
+
+
+def _assembly_case(*, nominal=0, offsets=(0,), ops=None, gap=1):
+    from tests import dfx_fixtures_dfa as fx
+
+    doc = fx.touching_project()
+    doc["components"][2]["nominal_pose"]["position_mm"][2] = 4.0 + gap
+    doc["targets"] = [{"target_id": "spot", "metric": "spot_rms_mm", "observation_id": "image",
+                       "parameters": [], "wavelength_nm": 587.5618, "maximum": 20, "unit": "mm"}]
+    checked = wc.check(doc)
+    assembly = {"project_hash": checked["project_hash"], "travel_mm": [-0.2, 0.3], "moving": ["A"],
+                "pairs": [["A", "B"]]}
+    transform = {"op": "transform", "selector": {"ids": ["A"]}, "translation_mm": [0, 0, "$value"]}
+    raw = {"compensators": [dict(COMP, ops=[transform])], "assembly": assembly,
+           "conditions": [{"name": "near", "distance_mm": 20, "nominal_focus_mm": nominal, "ops": ops or []}],
+           "focus_offsets_mm": list(offsets),
+           "components": [{"target": "spot", "use": "focus", "operator": "<", "threshold": 20}]}
+    document = checked["project"]
+    plan = cm.normalize(raw, document=document, targets=["spot"], units={"spot": "mm"}, parameter_names=[])
+    return document, plan
+
+
+@ENGINE
+def test_discrete_focus_on_closed_assembly_limit_and_real_overtravel():
+    for offset, command, expected in ((0.2, 0.3, "PASS"), (0.200001, 0.300001, "FAIL")):
+        document, plan = _assembly_case(nominal=0.1, offsets=[offset])
+        block = locked_focus.evaluate(dict(REQUEST, project=document), None, plan, nominal_project=document)
+        item = block["conditions"][0]
+        assert item["focus_mm"] == item["assembly"]["focus_mm"] == command
+        assert item["assembly"]["posed_project_hash"] == item["optics"]["identity"]["project_hash"]
+        unit = aggregate.joint_acceptance(_record(block), plan)
+        assert unit["optical"] == "PASS"
+        assert unit["joint"] == unit["mechanical"] == expected

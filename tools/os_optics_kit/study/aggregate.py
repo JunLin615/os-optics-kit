@@ -18,6 +18,7 @@ result_hash, engine_build_id, catalog_version, run_dir`` (study-relative) and ``
 
 from __future__ import annotations
 
+from decimal import Decimal
 import math
 from pathlib import Path
 
@@ -319,15 +320,20 @@ def grade_component(component, reading):
     return out
 
 
+def focus_command(nominal, offset):
+    """Compose the declared millimetres in decimal before testing a closed travel limit or moving a part."""
+    return float(Decimal(str(nominal)) + Decimal(str(offset)))
+
+
 def command_allowed(focus, condition, plan, *, allow_off_grid=False):
     """Actual commands must be finite and in range. Only diagnostic interventions may leave a declared grid."""
     nominal = condition["nominal_focus_mm"]
     low, high = plan["compensators"][0]["bounds"]
-    if not _finite(focus) or not nominal + low <= focus <= nominal + high:
+    if not _finite(focus) or not focus_command(nominal, low) <= focus <= focus_command(nominal, high):
         return False
     grid = plan.get("focus_offsets_mm")
     return grid is None or allow_off_grid is True or any(
-        math.isclose(focus, nominal + offset, rel_tol=2e-15, abs_tol=1e-15) for offset in grid)
+        math.isclose(focus, focus_command(nominal, offset), rel_tol=2e-15, abs_tol=1e-15) for offset in grid)
 
 
 def joint_acceptance(record, plan, *, allow_off_grid=False):
