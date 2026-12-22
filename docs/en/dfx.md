@@ -259,6 +259,17 @@ Allowances are nonnegative one-sided stack values that the caller supplies. Omit
 and hood axes coincide with design Z. A side bond is checked for axial containment and radial room only.
 The tool does not model adhesive flow, strength, or beam clipping.
 
+Fixture dimensions, axial translations and allowances use the shortest round-trip decimal of each input number.
+Common motion cancels before the clearance is rounded outwards for the report. A 0.2 mm bond centred at 3.9 mm
+ends at 4 mm. It fails against a rear face at 4 mm at every common displacement. Likewise a seat with inner radius
+10.3 mm around a lens of radius 10 mm leaves zero clearance after a 0.3 mm radial allowance. Only the full-limit
+check fails in that example.
+
+When the seat fits through the hood opening, `HOOD_TO_SEAT_OPENING` checks whether the radial allowance can
+bring the seat under the lip. If so, the seat can still clear the lip axially throughout the stroke. Read
+`radial_mm` and `axial_mm` in the full-limit row. The axial check includes the axial allowance and the highest
+point on the lip reachable within the radial allowance. Contact in both directions fails.
+
 ### Geometry evidence
 
 The named sections support round, rotationally symmetric two-surface singlets. For coaxial faces, the continuous

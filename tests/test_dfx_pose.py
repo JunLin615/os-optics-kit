@@ -6,6 +6,7 @@ import copy
 import json
 import math
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from unittest.mock import patch
 
@@ -63,7 +64,7 @@ class ValidationTests(unittest.TestCase):
 
     def test_unresolved_lower_bound_is_not_a_witness(self):
         for low, point, expected in ((-0.1, 0.1, "UNKNOWN"), (0, None, "UNKNOWN"), (None, 0, "FAIL"),
-                                     (0.1, None, "PASS"), (-1, -0.1, "FAIL")):
+                                     (0.1, None, "PASS"), (-1, -0.1, "FAIL"), (math.ulp(1), 0, "FAIL")):
             self.assertEqual(dfa.clearance_outcome({"lower_mm": low, "value_mm": point}), expected)
         self.assertEqual(dfa.pose_outcome([]), "UNKNOWN")
         self.assertEqual(dfa.pose_outcome(["UNKNOWN", "PASS", "FAIL"]), "FAIL")
@@ -154,7 +155,138 @@ class PoseTests(unittest.TestCase):
         wide["bond_width_mm"] = 0.12
         narrowed = assembly.check_pose(doc, assembly=spec, focus_mm=0)
         self.assertEqual(narrowed["outcome"], "PASS")
-        self.assertEqual(row(narrowed, "SEAT_RADIAL")["section"]["axial_band_mm"], [1.36 - 0.2, 1.36 + 0.2])
+        self.assertEqual(row(narrowed, "SEAT_RADIAL")["section"]["axial_band_mm"], [1.16, 1.56])
+
+    def test_bond_contact_and_adjacent_inputs_are_translation_invariant(self):
+        doc = project()
+        for z, outcome in ((math.nextafter(3.9, 0), "PASS"), (3.9, "FAIL"), (math.nextafter(3.9, 4), "FAIL")):
+            expected = Fraction("3.9") - Fraction(str(z))
+            spec = specification(doc, seats={"A": seat(z_mm=z, width_mm=0.2)}, travel_mm=[-0.1, 0.1])
+            for focus in (-0.1, 0, 0.1):
+                with self.subTest(z=z, focus=focus):
+                    result = assembly.check_pose(doc, assembly=spec, focus_mm=focus)
+                    for report in (result, result["full_limits"]):
+                        bond = row(report, "BOND_BACK")
+                        self.assertEqual(report["outcome"], outcome)
+                        self.assertEqual(bond["outcome"], outcome)
+                        self.assertLessEqual(bond["lower_mm"], expected)
+                        self.assertGreaterEqual(bond["value_mm"], expected)
+                        if not expected:
+                            self.assertEqual((bond["lower_mm"], bond["value_mm"]), (0, 0))
+                            section = row(report, "SEAT_RADIAL")["section"]
+                            self.assertEqual(bond["bond_band_mm"][1], section["back_z_mm"][0])
+                    json.dumps(result, allow_nan=False)
+
+    def test_decimal_allowances_exhaust_only_the_full_limit_clearance(self):
+        doc = project()
+        for allowance, outcome in ((math.nextafter(0.3, 0), "PASS"), (0.3, "FAIL"), (math.nextafter(0.3, 1), "FAIL")):
+            seats = {"A": seat(z_mm=3.6, inner_radius_mm=10.3, radial_allowance_mm=allowance,
+                               back_allowance_mm=allowance),
+                     "B": seat(z_mm=4.65, front_allowance_mm=allowance)}
+            spec = specification(doc, seats=seats, moving=["A", "B"])
+            result = assembly.check_pose(doc, assembly=spec, focus_mm=0.137)
+            for kind, key in (("SEAT_RADIAL", "A"), ("BOND_BACK", "A"), ("BOND_FRONT", "B")):
+                with self.subTest(allowance=allowance, kind=kind):
+                    self.assertEqual(row(result, kind, key)["outcome"], "PASS")
+                    limit = row(result["full_limits"], kind, key)
+                    self.assertEqual(limit["outcome"], outcome)
+                    if allowance == 0.3:
+                        self.assertEqual((limit["lower_mm"], limit["value_mm"]), (0, 0))
+
+    def test_radial_contact_includes_a_decentred_lens(self):
+        doc = project()
+        doc["optical_models"][0]["model"]["edge_radius_mm"] = "10.1"
+        for x, y, sign in ((0.2, 0, 0), (0.12, 0.16, 0), (0.1, 0.1, 1), (0.2, 0.1, -1)):
+            doc["components"][1]["nominal_pose"]["position_mm"][:2] = [x, y]
+            hood = {"parts": ["A"], "opening_radius_mm": 5, "bore_radius_mm": 10.3, "lip_z_mm": -1}
+            spec = specification(doc, seats={"A": seat(inner_radius_mm=10.3)}, hood=hood)
+            result = assembly.check_pose(doc, assembly=spec, focus_mm=0)
+            for kind in ("SEAT_RADIAL", "HOOD_RADIAL"):
+                with self.subTest(x=x, y=y, kind=kind):
+                    check = row(result, kind)
+                    self.assertEqual(check["outcome"], "PASS" if sign > 0 else "FAIL")
+                    if sign == 0:
+                        self.assertEqual((check["lower_mm"], check["value_mm"]), (0, 0))
+
+    def test_contact_at_closed_travel_endpoint_is_independent_of_starting_command(self):
+        doc = project()
+        doc["components"][2]["nominal_pose"]["position_mm"][2] = 4.4
+        doc["optical_models"][1]["model"]["edge_radius_mm"] = "11"
+        seats = {"A": seat(z_mm=3.95, width_mm=0.7, bond_width_mm=0.02),
+                 "B": seat(z_mm=4.6, inner_radius_mm=11.1, outer_radius_mm=11.4)}
+        spec = specification(doc, travel_mm=[-0.1, 0.1], seats=seats, gap_allowance_mm=0.3)
+        for focus in (-0.1, 0, 0.1):
+            result = assembly.check_pose(doc, assembly=spec, focus_mm=focus)
+            for kind in ("AIR_GAP", "SEAT_TO_LENS"):
+                with self.subTest(kind=kind, focus=focus):
+                    limit = row(result["full_limits"], kind)
+                    self.assertEqual(limit["outcome"], "FAIL")
+                    self.assertEqual((limit["lower_mm"], limit["value_mm"]), (0, 0))
+            self.assertEqual(row(result, "SEAT_TO_LENS")["outcome"], "FAIL" if focus == 0.1 else "PASS")
+            self.assertEqual(row(result, "TRAVEL")["outcome"], "PASS")
+        spec["seats"] = {"A": seat(z_mm=3.9), "B": seat(z_mm=4.4)}
+        result = assembly.check_pose(doc, assembly=spec, focus_mm=0)
+        self.assertEqual(row(result, "SEAT_TO_SEAT")["outcome"], "PASS")
+        self.assertEqual(row(result["full_limits"], "SEAT_TO_SEAT")["value_mm"], 0)
+        spec["travel_mm"] = [0.0, 1.0]  # both endpoints clear, but the centres cross
+        result = assembly.check_pose(doc, assembly=spec, focus_mm=0)
+        self.assertLess(row(result["full_limits"], "SEAT_TO_SEAT")["value_mm"], 0)
+
+    def test_decimal_vertex_position_does_not_leave_an_air_gap_after_allowance(self):
+        doc = project()
+        doc["optical_models"][0]["model"]["surfaces"][1]["vertex_z_mm"] = "4.1"
+        doc["components"][2]["nominal_pose"]["position_mm"][2] = 4.4
+        spec = specification(doc, moving=["A", "B"], gap_allowance_mm=0.3)
+        for focus in (-0.137, 0, 0.1):
+            result = assembly.check_pose(doc, assembly=spec, focus_mm=focus)
+            self.assertEqual(result["outcome"], "PASS")
+            gap = result["full_limits"]["minimum_air_gap"]
+            self.assertEqual((gap["lower_mm"], gap["value_mm"], gap["outcome"]), (0, 0, "FAIL"))
+        from os_optics import optical_solids
+
+        if hasattr(optical_solids, "RimSpec"):
+            spec["rims"] = {"A": {"S2": {"outer_radius_mm": 10}}}
+            result = assembly.check_pose(doc, assembly=spec, focus_mm=0)
+            gap = result["full_limits"]["minimum_air_gap"]
+            self.assertEqual((gap["lower_mm"], gap["value_mm"], gap["outcome"]), (0, 0, "FAIL"))
+        doc["components"][1]["nominal_pose"]["position_mm"][0] = 0.01
+        spec = specification(doc, moving=["A", "B"], gap_allowance_mm=0.3)
+        result = assembly.check_pose(doc, assembly=spec, focus_mm=0.1)
+        # A decentered pair only provides a lower bound. It cannot witness a zero or prove a pass.
+        gap = result["full_limits"]["minimum_air_gap"]
+        self.assertEqual(gap["outcome"], "UNKNOWN")
+        self.assertIsNone(gap["value_mm"])
+        self.assertLessEqual(gap["lower_mm"], 0)
+
+    def test_hood_radial_stack_reaches_the_highest_point_of_either_cone(self):
+        doc = project()
+        for slope, inner, lip in ((1, 10.1, 1.5), (-1, 10.35, 1.7)):
+            hood = {"parts": ["A"], "opening_radius_mm": 10.3, "bore_radius_mm": 11, "lip_z_mm": lip,
+                    "radial_allowance_mm": 0.1, "slope": slope, "moving": True}
+            spec = specification(doc, moving=["B"], travel_mm=[-0.1, 0.1],
+                                 seats={"A": seat(inner_radius_mm=inner)}, hood=hood)
+            result = assembly.check_pose(doc, assembly=spec, focus_mm=-0.1)
+            self.assertEqual(row(result, "HOOD_TO_SEAT_LIP")["outcome"], "PASS")
+            limit = row(result["full_limits"], "HOOD_TO_SEAT_LIP")
+            self.assertEqual(limit["at_focus_mm"], 0.1)
+            self.assertEqual((limit["value_mm"], limit["outcome"]), (0, "FAIL"))
+
+    def test_hood_opening_over_the_seat_needs_radial_or_axial_clearance(self):
+        doc = project()
+        for lip, radial, axial, slope, moving, expected in (
+            (2, 0.2, 0, 0, False, "FAIL"), (2, 0.1, 0, 0, False, "FAIL"), (2, 0.09, 0, 0, False, "PASS"),
+            (1.69, 0.2, 0, 0, False, "PASS"), (1.7, 0.2, 0, 0, False, "FAIL"), (1.7, 0.2, 0, 0, True, "PASS"),
+            (1.6, 0.2, 0.1, 0, False, "FAIL"), (1.6, 0.2, 0, 1, False, "FAIL")
+        ):
+            hood = {"parts": ["A"], "opening_radius_mm": 10.5, "bore_radius_mm": 11, "lip_z_mm": lip,
+                    "radial_allowance_mm": radial, "axial_allowance_mm": axial, "slope": slope, "moving": moving}
+            spec = specification(doc, travel_mm=[-0.1, 0.1], seats={"A": seat()}, hood=hood)
+            with self.subTest(hood=hood):
+                result = assembly.check_pose(doc, assembly=spec, focus_mm=0.1)
+                self.assertEqual(result["outcome"], "PASS")
+                self.assertEqual(row(result, "HOOD_TO_SEAT_OPENING")["outcome"], "PASS")
+                self.assertEqual(row(result["full_limits"], "HOOD_TO_SEAT_OPENING")["outcome"], expected)
+                self.assertEqual(result["full_limits"]["outcome"], expected)
 
     def test_finite_annulus_sweeps_into_other_lens_even_with_positive_optical_gap(self):
         doc = project()

@@ -446,10 +446,10 @@ def pose_outcome(outcomes: Sequence[str]) -> str:
 def clearance_outcome(facts: Mapping[str, Any]) -> str:
     """Strict clearance. Only a nonpositive attained distance proves failure, never a loose lower bound."""
 
-    if facts.get("lower_mm") is not None and facts["lower_mm"] > 0:
-        return "PASS"
     if facts.get("value_mm") is not None and facts["value_mm"] <= 0:
         return "FAIL"
+    if facts.get("lower_mm") is not None and facts["lower_mm"] > 0:
+        return "PASS"
     return "UNKNOWN"
 
 

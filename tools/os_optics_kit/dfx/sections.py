@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import cached_property
 from typing import Any
 
@@ -16,6 +17,21 @@ from ..cad.lens_model import LensPart, LensSurface
 from . import interval as iv
 from . import surface_metrics as sm
 from . import thickness as th
+from .model import to_decimal
+
+
+def mm(value: float) -> Fraction:
+    """Preserve an input dimension's round-trip decimal through translations and allowance deductions."""
+
+    return Fraction(to_decimal(value))
+
+
+def enclosure(value: Fraction) -> iv.Interval:
+    """Adjacent floats bracketing an exact dimension, coincident for a representable value such as zero."""
+
+    nearest = float(value)
+    return iv.Interval(math.nextafter(nearest, -math.inf) if nearest > value else nearest,
+                       math.nextafter(nearest, math.inf) if nearest < value else nearest)
 
 
 @dataclass(frozen=True)
@@ -45,34 +61,50 @@ class Face:
             return "SHOULDER"
         return "BEVEL" if r > rim.bevel_start_mm else "PLATFORM"
 
-    def height(self, hi: float) -> Callable[[Any], Any]:
-        """Local z for point, interval or jet on one closed piece, identified by its upper end."""
+    def height(self, hi: float, *, relative: bool = False) -> Callable[[Any], Any]:
+        """Local z on one closed piece, optionally relative to the vertex for axial clearances.
+
+        Apply the same change of origin to every Engine knot, preserving the joins with the profile.
+        """
+
+        vertex = self.native.vertex_z
+
+        def level(z: float) -> Callable[[Any], Any]:
+            exact = Fraction(z) - Fraction(vertex) + (Fraction() if relative else mm(vertex))
+            point, bounds = float(exact), enclosure(exact)
+            return lambda r: point if isinstance(r, (float, int)) else bounds
 
         rim = self.rim
         if rim is None or hi <= rim.profile_stop_mm:
             sag = th.radial_sag(self.surface, hi)
-            return lambda r: self.native.vertex_z + sag(r)
+            if relative:
+                return sag
+            base = level(vertex)
+            return lambda r: base(r) + sag(r)
         if hi <= rim.platform_start_mm:
             arc = rim.shoulder
+            centre = level(arc.center_z_mm)
 
             def shoulder(r: Any) -> Any:
                 d = arc.center_r_mm - r
-                return arc.center_z_mm + arc.sign * iv.sqrt((arc.radius_mm - d) * (arc.radius_mm + d))
+                return centre(r) + arc.sign * iv.sqrt((arc.radius_mm - d) * (arc.radius_mm + d))
 
             return shoulder
+        platform = level(rim.platform_z_mm)
         if hi > rim.bevel_start_mm:
-            return lambda r: rim.platform_z_mm + rim.bevel_slope * (r - rim.bevel_start_mm)
-        return lambda r: th._const(rim.platform_z_mm, r)
+            return lambda r: platform(r) + rim.bevel_slope * (r - rim.bevel_start_mm)
+        return platform
 
 
-def _minimum(faces: Sequence[Face], start: float, stop: float, combine: Callable[..., Any]) -> th.Minimum:
+def _minimum(faces: Sequence[Face], start: float, stop: float, combine: Callable[..., Any], *,
+             relative: bool = False) -> th.Minimum:
     """Search each smooth piece, including both sides of every join."""
 
     cuts = sorted({x for face in faces for x in face.cuts if start < x < stop})
     pieces = list(zip([start, *cuts], [*cuts, stop]))
     functions = []
     for _, hi in pieces:
-        heights = tuple(face.height(hi) for face in faces)
+        heights = tuple(face.height(hi, relative=relative) for face in faces)
         functions.append(lambda r, heights=heights: combine(r, *(height(r) for height in heights)))
     found = th.radial_minimum(pieces, functions)
     r = found.r
@@ -111,6 +143,12 @@ class Section:
     @property
     def axial(self) -> bool:
         return self.placed.axis[:2] == (0.0, 0.0)
+
+    def datum(self, face: Face) -> Fraction:
+        """Design Z of the reference plane used by height(relative=True)."""
+
+        vertex = mm(face.native.vertex_z)
+        return mm(self.placed.position_mm[2]) + mm(self.placed.axis[2]) * vertex
 
     def wall(self) -> tuple[th.Minimum, th.Minimum]:
         """In the part frame, independent of tilt. Keep the unmodified DFM result for the nominal contour."""
@@ -164,43 +202,68 @@ class Section:
                 boxes.append((radial, axial))
         return boxes
 
-    def ring(self, inner: float, outer: float, low: float, high: float) -> dict[str, Any]:
+    def ring(self, inner: float, outer: float, low: Fraction, high: Fraction) -> dict[str, Any]:
         """Signed separation from a finite annular seat, possibly swept over relative axial travel."""
 
         if not self.axial or self.placed.position_mm[:2] != (0.0, 0.0):
-            bound = min(max((z - high).lo, (low - z).lo, (r - outer).lo, (inner - r).lo)
+            bottom, top = enclosure(low), enclosure(high)
+            inside, outside = enclosure(mm(inner)), enclosure(mm(outer))
+            bound = min(max((z - top).lo, (bottom - z).lo, (r - outside).lo, (inside - r).lo)
                         for r, z in self.envelopes)
             return {"method": "ANNULAR_BOUNDS", "lower_mm": bound if math.isfinite(bound) else None}
         if inner > self.radius:
-            return {"method": "RADIAL", "value_mm": inner - self.radius, "lower_mm": inner - self.radius}
+            gap = mm(inner) - mm(self.radius)
+            return {"method": "RADIAL", "value_mm": gap, "lower_mm": gap}
         faces = self.directed
-        origin = self.placed.position_mm[2]
+        low, high = low - self.datum(faces[1]), high - self.datum(faces[0])
+        bottom, top = enclosure(low), enclosure(high)
         direction = self.placed.axis[2]
 
         def distance(r: Any, front: Any, back: Any) -> Any:
-            return iv.fmax(origin + direction * front - high, low - (origin + direction * back))
+            lo, hi = (float(low), float(high)) if isinstance(r, (float, int)) else (bottom, top)
+            return iv.fmax(direction * front - hi, lo - direction * back)
 
-        return {"method": "AXIAL", **evidence(_minimum(faces, inner, min(outer, self.radius), distance), *faces)}
+        found = _minimum(faces, inner, min(outer, self.radius), distance, relative=True)
+        # Re-evaluate the witness before rounding the band ends. A rounded end alone can create a contact.
+        r = found.x_mm
+        start, stop = (Fraction(direction * face.height(r, relative=True)(r)) for face in faces)
+        return {"method": "AXIAL", **evidence(found, *faces), "value_mm": max(start - high, low - stop)}
 
     def lip(self, opening: float, z_mm: float, slope: float) -> dict[str, Any]:
         """Axial clearance to the rear surface of a front lip, a plane or cone about design Z."""
 
+        slope_bounds, opening_bounds = enclosure(mm(slope)), enclosure(mm(opening))
         if not self.axial or self.placed.position_mm[:2] != (0.0, 0.0):
-            bound = min(((z - (z_mm + slope * (r - opening))).lo for r, z in self.envelopes if r.hi >= opening),
-                        default=math.inf)
+            bound = min(((z - (z_mm + slope_bounds * (r - opening_bounds))).lo
+                         for r, z in self.envelopes if r.hi >= opening_bounds.lo), default=math.inf)
             if bound == math.inf:
-                return {"method": "RADIAL", "lower_mm": min((opening - r).lo for r, _ in self.envelopes)}
+                return {"method": "RADIAL", "lower_mm": min((opening_bounds - r).lo for r, _ in self.envelopes)}
             return {"method": "ANNULAR_BOUNDS", "lower_mm": bound if math.isfinite(bound) else None}
         if opening > self.radius:
             return {"reason": "NO_COMMON_RADII", "lower_mm": None}
         face = self.directed[0]
-        origin = self.placed.position_mm[2]
         direction = self.placed.axis[2]
 
         def clearance(r: Any, height: Any) -> Any:
-            return origin + direction * height - (z_mm + slope * (r - opening))
+            if isinstance(r, (float, int)):
+                return direction * height - slope * (r - opening)
+            return direction * height - slope_bounds * (r - opening_bounds)
 
-        return evidence(_minimum((face,), opening, self.radius, clearance), face)
+        found = _minimum((face,), opening, self.radius, clearance, relative=True)
+        r = found.x_mm
+        base = self.datum(face) - mm(z_mm)
+        point = base + Fraction(direction * face.height(r, relative=True)(r)) - mm(slope) * (mm(r) - mm(opening))
+        return _axial_evidence(found, base, point, face)
+
+
+def _axial_evidence(found: th.Minimum, base: Fraction, point: Fraction, *faces: Face) -> dict[str, Any]:
+    """Restore the vertex separation without rounding it against the next command or allowance."""
+
+    result = evidence(found, *faces)
+    if result["lower_mm"] is not None:
+        result["lower_mm"] = min(point, base + Fraction(found.bound))
+    result["value_mm"] = point
+    return result
 
 
 def axial_gap(first: Section, second: Section) -> dict[str, Any]:
@@ -226,10 +289,12 @@ def axial_gap(first: Section, second: Section) -> dict[str, Any]:
     stop = min(first.radius, second.radius)
 
     def gap(r: Any, rear: Any, front: Any) -> Any:
-        return (b.position_mm[2] + b.axis[2] * front) - (a.position_mm[2] + a.axis[2] * rear)
+        return b.axis[2] * front - a.axis[2] * rear
 
-    minimum = _minimum(faces, 0.0, stop, gap)
+    minimum = _minimum(faces, 0.0, stop, gap, relative=True)
     r = minimum.x_mm
-    points = [[p.position_mm[0] + r, p.position_mm[1], p.position_mm[2] + p.axis[2] * f.height(r)(r)]
-              for p, f in zip((a, b), faces)]
-    return {"method": "COAXIAL", "common_radius_mm": stop, "points_mm": points, **evidence(minimum, *faces)}
+    bases = first.datum(faces[0]), second.datum(faces[1])
+    points = [[p.position_mm[0] + r, p.position_mm[1], base + Fraction(p.axis[2] * f.height(r, relative=True)(r))]
+              for p, f, base in zip((a, b), faces, bases)]
+    facts = _axial_evidence(minimum, bases[1] - bases[0], points[1][2] - points[0][2], *faces)
+    return {"method": "COAXIAL", "common_radius_mm": stop, "points_mm": points, **facts}

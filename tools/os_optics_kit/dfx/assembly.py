@@ -10,6 +10,7 @@ import math
 import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from fractions import Fraction
 from itertools import combinations
 from typing import Any
 
@@ -19,8 +20,9 @@ from ..cad.lens_model import ElementProblem
 from . import dfa, dfm, evaluate, sections
 from . import profile as pf
 from . import surface_metrics as sm
-from .interval import Interval
+from .interval import sqrt
 from .model import Measurement
+from .sections import enclosure, mm
 
 _ROOT = {"project_hash", "travel_mm", "moving", "pairs", "gap_allowance_mm", "rims", "seats", "hood"}
 _SEAT = {"inner_radius_mm", "outer_radius_mm", "width_mm", "z_mm", "bond_width_mm"}
@@ -199,8 +201,45 @@ def _inspect(document: dict, assembly: Mapping[str, Any], rows: list[dict]) -> d
             continue
         if key in requested and with_rims is not None:
             body = with_rims(body, rims[key, None])
-        placed_body = solids.PlacedBody(body, item.position_mm, item.quaternion_wxyz)
+        # Inspect the posed Project above, but measure sections relative to each lens's Z origin. Adding
+        # the same command to two world coordinates before subtracting can change a zero gap's sign.
+        placed_body = solids.PlacedBody(body, (*item.position_mm[:2], 0.0), item.quaternion_wxyz)
         result[key] = sections.Section(part, placed_body)
+    return result
+
+
+def _margin(gap: Fraction, *, attained: bool = True) -> dict:
+    return {"lower_mm": gap, "value_mm": gap if attained else None}
+
+
+def _radial_margin(radius: Fraction, rim: dict, part: sections.Section) -> dict:
+    if not part.axial:
+        # A one-sided enclosure from the Engine must not shrink when read as a decimal.
+        upper = rim["radial_upper_mm"]
+        return _margin(radius - max(mm(upper), Fraction(upper)), attained=False)
+
+    # An untilted circle reaches its own radius plus its decentre. Preserve rational distances
+    # (including zero) exactly and bracket an irrational distance before subtracting allowances.
+    x, y = part.placed.position_mm[:2]
+    squared = mm(x) ** 2 + mm(y) ** 2
+    root = Fraction(math.isqrt(squared.numerator), math.isqrt(squared.denominator))
+    if root ** 2 == squared:
+        low = high = mm(part.radius) + root
+    else:
+        offset = sqrt(enclosure(squared))
+        low, high = mm(part.radius) + Fraction(offset.lo), mm(part.radius) + Fraction(offset.hi)
+    rim["radial_upper_mm"] = enclosure(high).hi
+    return {"lower_mm": radius - high, "value_mm": radius - low if rim["radial_exact"] else None}
+
+
+def _translated(facts: dict, shift: Fraction) -> dict:
+    """Round once, outwards, after combining the section evidence with all exact fixture terms."""
+
+    result = dict(facts)
+    if facts.get("lower_mm") is not None:
+        result["lower_mm"] = enclosure(Fraction(facts["lower_mm"]) + shift).lo
+    if facts.get("value_mm") is not None:
+        result["value_mm"] = enclosure(Fraction(facts["value_mm"]) + shift).hi
     return result
 
 
@@ -209,7 +248,8 @@ class _Checks:
 
     def __init__(self, assembly: Mapping[str, Any], focus: float) -> None:
         self.assembly = assembly
-        self.focus = focus
+        self.focus = mm(focus)
+        self.origins: dict[str, Fraction] = {}
         self.travel = assembly["travel_mm"]
         self.rows: list[dict] = []
         self.limits: list[dict] = []
@@ -229,105 +269,138 @@ class _Checks:
     def moving(self, key: str) -> int:
         return int(key in self.assembly["moving"])
 
-    def add(self, kind: str, subject: str | list[str], facts: dict, *, rate: int = 0,
-            allowance: float = 0.0, swept: dict | None = None) -> None:
-        """If a clearance is affine in command, its smallest value lies at an endpoint."""
+    def origin(self, key: str, command: Fraction) -> Fraction:
+        return self.origins[key] + self.moving(key) * command
 
-        row = {"kind": kind, "subject": subject}
-        self.rows.append({**row, **facts, "outcome": dfa.clearance_outcome(facts)})
-        limit = {**row, **(facts if swept is None else swept), "allowance_mm": allowance}
-        shift = Interval(0.0)
-        if rate:
-            endpoint = self.travel[0 if rate > 0 else 1]
+    def add(self, kind: str, subject: str | list[str], facts: dict, *, rate: int = 0,
+            offset: Fraction = Fraction(), allowance: float = 0.0, swept: dict | None = None) -> None:
+        """Evaluate affine clearances from the same local evidence at both commands."""
+
+        def at(data: dict, command: Fraction, deduction: float) -> dict:
+            row = _translated(data, offset + rate * command - mm(deduction))
+            if kind == "AIR_GAP" and isinstance(subject, list):
+                first, second = (self.origin(key, command) for key in subject)
+                if "points_mm" in data:
+                    row["points_mm"] = [[x, y, float(base + Fraction(z))]
+                                        for base, (x, y, z) in zip((first, second), data["points_mm"])]
+                if "negative_max_z" in data:
+                    row["negative_max_z"] = _translated(data["negative_max_z"], -first)
+                    row["min_z"] = _translated(data["min_z"], second)
+            return {"kind": kind, "subject": subject, **row, "outcome": dfa.clearance_outcome(row)}
+
+        self.rows.append(at(facts, self.focus, 0))
+        endpoint = self.travel[0 if rate > 0 else 1] if rate else None
+        limit = at(facts if swept is None else swept, self.focus if endpoint is None else mm(endpoint), allowance)
+        if endpoint is not None:
             limit["at_focus_mm"] = endpoint
-            shift = (Interval(endpoint) - self.focus) * rate
-            if "points_mm" in facts and isinstance(subject, list):
-                limit["points_mm"] = [[x, y, z + self.moving(key) * (endpoint - self.focus)]
-                                      for key, (x, y, z) in zip(subject, facts["points_mm"])]
-        if rate or allowance:
-            if limit.get("lower_mm") is not None:
-                limit["lower_mm"] = (Interval(limit["lower_mm"]) + shift - allowance).lo
-            if limit.get("value_mm") is not None:
-                limit["value_mm"] = (Interval(limit["value_mm"]) + shift - allowance).hi
-        limit["outcome"] = dfa.clearance_outcome(limit)
+        if "axial_allowance_mm" not in limit:
+            limit["allowance_mm"] = allowance
         self.limits.append(limit)
 
     def seat(self, key: str, seat: dict, parts: dict[str, sections.Section]) -> None:
         """A finite metal ring and a centred adhesive band on the side of its intended lens."""
 
-        z = seat["z_mm"] + self.focus * self.moving(key)
-        half = seat["width_mm"] / 2
+        z = mm(seat["z_mm"])
+        half = mm(seat["width_mm"]) / 2
         inner, outer = seat["inner_radius_mm"], seat["outer_radius_mm"]
-        band = (z - half, z + half)
         if key in parts:
             part = parts[key]
-            rim = _rim_section(part, band)
+            local = z - self.origins[key]
+            rim = _rim_section(part, (enclosure(local - half).lo, enclosure(local + half).hi))
             front, back = rim["front_z_mm"], rim["back_z_mm"]
             if part.placed.axis[2] < 0:
                 front, back = back, front
-            radial = inner - rim["radial_upper_mm"]
-            self.add("SEAT_RADIAL", key, {"lower_mm": radial, "value_mm": radial if rim["radial_exact"] else None,
-                                         "section": rim}, allowance=seat.get("radial_allowance_mm", 0.0))
-            bond = seat["bond_width_mm"] / 2
-            for side, value in (("front", z - bond - front[1]), ("back", back[0] - z - bond)):
-                self.add(f"BOND_{side.upper()}", key, {"lower_mm": value, "value_mm": value,
-                                                       "bond_band_mm": [z - bond, z + bond]},
+            # The band and its own lens move together. Only coordinates in the report need the command.
+            world = self.origin(key, self.focus)
+            for side in ("front", "back"):
+                rim[f"{side}_z_mm"] = [float(world + mm(v)) for v in rim[f"{side}_z_mm"]]
+                if (centre := rim.get(f"{side}_center_mm")) is not None:
+                    centre[2] = float(world + mm(centre[2]))
+            centre_z = local + world
+            rim["axial_band_mm"] = [float(centre_z - half), float(centre_z + half)]
+            if rim["radial_exact"]:
+                # The band sent to the Engine encloses the exact band. Confirm actual occupancy before
+                # treating a radial bound at an outward-rounded endpoint as a witness.
+                rim["radial_exact"] = max(mm(front[0]), local - half) <= min(mm(back[1]), local + half)
+            self.add("SEAT_RADIAL", key, {**_radial_margin(mm(inner), rim, part), "section": rim},
+                     allowance=seat.get("radial_allowance_mm", 0.0))
+            bond = mm(seat["bond_width_mm"]) / 2
+            band = [float(centre_z - bond), float(centre_z + bond)]
+            for side, value in (("front", local - bond - mm(front[1])), ("back", mm(back[0]) - local - bond)):
+                self.add(f"BOND_{side.upper()}", key, {**_margin(value), "bond_band_mm": band},
                          allowance=seat.get(f"{side}_allowance_mm", 0.0))
         for other, lens in parts.items():
             if key == other:
                 continue
             rate = self.moving(key) - self.moving(other)
-            offsets = [rate * (t - self.focus) for t in self.travel]
-            swept = (band[0] + min(offsets), band[1] + max(offsets))
-            self.add("SEAT_TO_LENS", [key, other], lens.ring(inner, outer, *band),
-                     swept=lens.ring(inner, outer, *swept) if rate else None)
+            relative = z - self.origins[other]
+            centre = relative + rate * self.focus
+            low, high = sorted(relative + rate * mm(t) for t in self.travel)
+            self.add("SEAT_TO_LENS", [key, other], lens.ring(inner, outer, centre - half, centre + half),
+                     swept=lens.ring(inner, outer, low - half, high + half) if rate else None)
 
     def adjacent_seats(self, first: str, second: str) -> None:
         """Two coaxial annuli. Relative travel sweeps the signed centre spacing over one closed interval."""
 
         a, b = (self.assembly["seats"][k] for k in (first, second))
-        radial = max(a["inner_radius_mm"] - b["outer_radius_mm"], b["inner_radius_mm"] - a["outer_radius_mm"])
-        half = (a["width_mm"] + b["width_mm"]) / 2
+        radial = max(mm(a["inner_radius_mm"]) - mm(b["outer_radius_mm"]),
+                     mm(b["inner_radius_mm"]) - mm(a["outer_radius_mm"]))
+        half = (mm(a["width_mm"]) + mm(b["width_mm"])) / 2
         rate = self.moving(first) - self.moving(second)
-        separation = a["z_mm"] - b["z_mm"]
-        low, high = sorted(separation + rate * t for t in self.travel)
-        closest = max(0.0, low, -high)
+        separation = mm(a["z_mm"]) - mm(b["z_mm"])
+        low, high = sorted(separation + rate * mm(t) for t in self.travel)
+        closest = max(Fraction(), low, -high)
         actual = max(radial, abs(separation + rate * self.focus) - half)
         worst = max(radial, closest - half)
-        self.add("SEAT_TO_SEAT", [first, second], {"lower_mm": actual, "value_mm": actual},
-                 swept={"lower_mm": worst, "value_mm": worst})
+        self.add("SEAT_TO_SEAT", [first, second], _margin(actual), swept=_margin(worst))
 
     def hood(self, key: str, hood: dict, part: sections.Section) -> None:
         """Wall of a through bore and the plane or conical rear face of a front lip."""
 
-        motion = int(hood.get("moving", False))
-        z = hood["lip_z_mm"] + motion * self.focus
+        rate = self.moving(key) - int(hood.get("moving", False))
+        z = mm(hood["lip_z_mm"])
+        bore, opening = mm(hood["bore_radius_mm"]), mm(hood["opening_radius_mm"])
+        radial_allowance = hood.get("radial_allowance_mm", 0.0)
+        axial_allowance = hood.get("axial_allowance_mm", 0.0)
         low, high = part.extreme(1).bound, -part.extreme(-1).bound
         rim = _rim_section(part, (low, high))
-        radial = hood["bore_radius_mm"] - rim["radial_upper_mm"]
-        self.add("HOOD_RADIAL", key, {"lower_mm": radial, "value_mm": radial if rim["radial_exact"] else None},
-                 allowance=hood.get("radial_allowance_mm", 0.0))
-        lip = part.lip(hood["opening_radius_mm"], z, hood.get("slope", 0.0))
+        self.add("HOOD_RADIAL", key, _radial_margin(bore, rim, part), allowance=radial_allowance)
+        lip = part.lip(hood["opening_radius_mm"], 0.0, hood.get("slope", 0.0))
         if lip.get("reason") == "NO_COMMON_RADII":
-            clearance = hood["opening_radius_mm"] - part.radius
-            lip = {"method": "RADIAL", "lower_mm": clearance, "value_mm": clearance}
-        rate = self.moving(key) - motion
+            lip = {"method": "RADIAL", **_margin(opening - mm(part.radius))}
         if lip.get("method") == "RADIAL":
-            self.add("HOOD_OPENING", key, lip, allowance=hood.get("radial_allowance_mm", 0.0))
+            self.add("HOOD_OPENING", key, lip, allowance=radial_allowance)
         else:
-            self.add("HOOD_LIP", key, lip, rate=rate, allowance=hood.get("axial_allowance_mm", 0.0))
+            self.add("HOOD_LIP", key, lip, offset=self.origins[key] - z, rate=rate, allowance=axial_allowance)
         seat = self.assembly.get("seats", {}).get(key)
-        if seat is not None:
-            gap = hood["bore_radius_mm"] - seat["outer_radius_mm"]
-            self.add("HOOD_TO_SEAT_RADIAL", key, {"lower_mm": gap, "value_mm": gap},
-                     allowance=hood.get("radial_allowance_mm", 0.0))
-            start = max(hood["opening_radius_mm"], seat["inner_radius_mm"])
-            if start <= seat["outer_radius_mm"]:
-                rear = max(z + hood.get("slope", 0.0) * (r - hood["opening_radius_mm"])
-                           for r in (start, seat["outer_radius_mm"]))
-                gap = seat["z_mm"] + self.focus * self.moving(key) - seat["width_mm"] / 2 - rear
-                self.add("HOOD_TO_SEAT_LIP", key, {"lower_mm": gap, "value_mm": gap},
-                         rate=rate, allowance=hood.get("axial_allowance_mm", 0.0))
+        if seat is None:
+            return
+        outer, inner = mm(seat["outer_radius_mm"]), mm(seat["inner_radius_mm"])
+        self.add("HOOD_TO_SEAT_RADIAL", key, _margin(bore - outer), allowance=radial_allowance)
+        if inner > bore:
+            return  # Entire seat outside the bore, already rejected by the wall check.
+        slope = mm(hood.get("slope", 0.0))
+        axial = mm(seat["z_mm"]) - mm(seat["width_mm"]) / 2 - z
+        # A radial stack can bring the seat under a previously clear lip, or expose a higher point
+        # of a cone. Bound every reachable radius on the lip, including the first point of contact.
+        radial = opening - outer
+        stack = mm(radial_allowance)
+        remaining = radial - stack
+        reachable = max(opening, inner - stack), min(bore, outer + stack)
+        rise = max(slope * (r - opening) for r in reachable) if remaining <= 0 else Fraction()
+        if radial <= 0:
+            nominal = max(slope * (r - opening) for r in (max(opening, inner), min(bore, outer)))
+            self.add("HOOD_TO_SEAT_LIP", key, _margin(axial - nominal), rate=rate, allowance=axial_allowance,
+                     swept={**_margin(axial - rise), "radial_allowance_mm": radial_allowance})
+        else:
+            endpoint = self.travel[0 if rate > 0 else 1]
+            worst_z = axial + rate * mm(endpoint) - mm(axial_allowance) - rise
+            worst = remaining if remaining > 0 else max(remaining, worst_z)
+            swept = {**_margin(worst), "radial_mm": float(remaining), "axial_mm": float(worst_z),
+                     "radial_allowance_mm": radial_allowance, "axial_allowance_mm": axial_allowance}
+            if rate:
+                swept["at_focus_mm"] = endpoint
+            self.add("HOOD_TO_SEAT_OPENING", key, _margin(radial), swept=swept)
 
 
 def _rim_section(part: sections.Section, band: tuple[float, float]) -> dict[str, Any]:
@@ -365,9 +438,10 @@ def check_pose(project: Mapping[str, Any], *, assembly: Mapping[str, Any], focus
     components = {c["instance_id"]: c for c in document["components"]}
     for key in _subjects(assembly) | set(assembly["moving"]):
         _require(key in components, f"missing component {key} in the actual Project")
+        pose = components[key]["nominal_pose"]
+        x, y, z = pose["position_mm"]
+        checks.origins[key] = mm(float(z))
         if checks.moving(key):
-            pose = components[key]["nominal_pose"]
-            x, y, z = pose["position_mm"]
             pose["position_mm"] = [x, y, _number(float(z) + focus, f"{key} displaced Z")]
     checks.rows.append({"kind": "TRAVEL", "value_mm": focus, "limits_mm": list(checks.travel),
                         "outcome": "PASS" if checks.travel[0] <= focus <= checks.travel[1] else "FAIL"})
@@ -391,13 +465,15 @@ def check_pose(project: Mapping[str, Any], *, assembly: Mapping[str, Any], focus
         if first in parts and second in parts:
             with checks.measuring("AIR_GAP", [first, second]):
                 checks.add("AIR_GAP", [first, second], sections.axial_gap(parts[first], parts[second]),
+                           offset=checks.origins[second] - checks.origins[first],
                            rate=checks.moving(second) - checks.moving(first),
                            allowance=assembly.get("gap_allowance_mm", 0.0))
     for key, seat in assembly.get("seats", {}).items():
         with checks.measuring("SEAT", key):
             checks.seat(key, seat, parts)
     for first, second in combinations(assembly.get("seats", {}), 2):
-        checks.adjacent_seats(first, second)
+        with checks.measuring("SEAT_TO_SEAT", [first, second]):
+            checks.adjacent_seats(first, second)
     if "hood" in assembly:
         hood = assembly["hood"]
         for key in hood["parts"]:
