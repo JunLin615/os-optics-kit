@@ -119,6 +119,29 @@ def test_no_gui_takeover_and_probe_before_loading(job, tmp_path, old, new, close
     assert (out / "closed").exists() == closed
 
 
+@pytest.mark.parametrize(("action", "missing", "code"), [
+    ("probe", "probe", "ZOS_PROBE_MISSING"), ("run", "readback", "ZOS_READBACK_MISSING"),
+])
+def test_zero_worker_exit_without_result_is_a_failed_job(job, tmp_path, capsys, action, missing, code):
+    stop = "print('open error')\nraise SystemExit(0)\n"
+    if action == "run":
+        stop = BRIDGE + "\ndef measure(system, settings):\n    " + stop.replace("\n", "\n    ")
+    bridge = tmp_path / "local.py"
+    bridge.write_text(stop, encoding="utf-8")
+    out = tmp_path / "job"
+    args = ["probe", "--code", job["code"]] if action == "probe" else ["run", str(tmp_path / "job.json")]
+    assert zos.main([*args, "--bridge", str(bridge), "--out", str(out)]) == 4
+    error = json.loads(capsys.readouterr().err)["error"]
+    log = out / "worker.log"
+    assert error["code"] == code and Path(error["worker_log"]) == log
+    assert "worker.log" in error["message"] and f"{missing}.json" in error["message"]
+    assert log.read_text().strip() == "open error" and not (out / f"{missing}.json").exists()
+    record = wc.read_json(error["record"])
+    assert record["status"] == "FAILED" and record["exit"] == 4 and record["worker_exit"] == 0
+    assert record["error"]["code"] == code and record["artifacts"]["worker.log"] == interop.sha256_file(log)
+    assert (out / "probe.json").exists() == (action == "run")
+
+
 def test_readback_and_timeout_are_failures_with_retained_artifacts(job, tmp_path, capsys):
     code = zos.main(["run", str(tmp_path / "job.json"), "--bridge", str(tmp_path / "local.py"),
                      "--out", str(tmp_path / "mismatch")])

@@ -15,6 +15,7 @@ import sys
 import time
 
 from . import _filelock, interop, workflow_common as wc
+from ._tempdir import private_mkdir
 from .zos import count, name, number
 
 
@@ -84,6 +85,18 @@ def _execute(out, timeout_s, request_sha256):
             _stop(process)
 
 
+def _worker_output(out, name, record_path):
+    """A native library can terminate the worker with exit zero before Python writes its result."""
+    path = out / f"{name}.json"
+    try:
+        return wc.read_json(path)
+    except FileNotFoundError:
+        log = out / "worker.log"
+        raise wc.WorkflowError(f"ZOS_{name.upper()}_MISSING",
+                               f"standalone worker exited with 0 without producing {path.name}. See {log}",
+                               record=record_path, worker_log=log, worker_exit=0) from None
+
+
 def _fingerprint(request):
     return sha256(json.dumps(request, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
@@ -131,7 +144,7 @@ def run(spec, root, bridge, out, *, replay=None, timeout_s=600, wait_s=600, prob
     out = Path(out)
     attempt, previous = _previous(Path(replay), request_hash, out) if replay else (1, None)
     try:
-        out.mkdir(mode=0o700, parents=True, exist_ok=False)
+        private_mkdir(out, parents=True)
     except FileExistsError:
         raise wc.WorkflowError("OUTPUT_EXISTS", f"{out} already exists") from None
     record_path = out / f"{code}.run.json"
@@ -151,16 +164,16 @@ def run(spec, root, bridge, out, *, replay=None, timeout_s=600, wait_s=600, prob
             wc.write_json_atomic(record_path, record)
             try:
                 exit_code = _execute(out, timeout_s, request_sha256)
-                record["exit"] = exit_code
+                record.update(worker_exit=exit_code, exit=exit_code)
                 if exit_code:
                     raise wc.WorkflowError("ZOS_FAILED", f"standalone worker exited with {exit_code}", record=record_path)
                 if _fingerprint(wc.read_json(out / "request.json")) != request_hash or any(
                     interop.sha256_file(out / key) != expected for key, expected in request["files"].items()
                 ):
                     raise wc.WorkflowError("ZOS_IDENTITY_CHANGED", "worker inputs changed during execution")
-                probe = wc.read_json(out / "probe.json")
+                probe = _worker_output(out, "probe", record_path)
                 if not probe_only:
-                    readback = wc.read_json(out / "readback.json")
+                    readback = _worker_output(out, "readback", record_path)
                     if _fingerprint(readback["settings"]) != _fingerprint(request["settings"]):
                         raise wc.WorkflowError("ZOS_READBACK_MISMATCH", "settings differ from the request",
                                                record=record_path)
