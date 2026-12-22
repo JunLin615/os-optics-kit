@@ -97,8 +97,9 @@ ambiguous or out-of-model curves cannot establish a pass. These are per-line res
 ## Joint decisions
 
 Add `compensation.assembly` to request the [assembly check](dfx.md) at each **actual** command. Its nominal
-Project hash must match. Use a single transform of exactly the `moving` IDs along design +Z. The independent
-full-travel limits remain separate. An optional inline `compensation.constraint_policy` checks the focused
+Project hash must match. Use a single transform of exactly the `moving` IDs along design +Z. Condition edits
+must leave each moving component at its as-built pose. Put its nominal travel in `nominal_focus_mm`.
+A source may move to set the object distance. The independent full-travel limits remain separate. An optional inline `compensation.constraint_policy` checks the focused
 Project. Only active acceptance rules enter the joint decision.
 
 `summary.json` and stdout record optical, mechanical, policy and joint counts in

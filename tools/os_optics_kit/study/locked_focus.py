@@ -150,6 +150,27 @@ def _condition_project(document, condition):
     return apply_edits(document, condition["ops"], validate=False)["project"]
 
 
+def _station(document, condition, plan):
+    """A station may move a source. The actuator's zero stays at the unit's as-built pose."""
+    project = _condition_project(document, condition)
+    if "assembly" in plan and condition["ops"]:
+        moving = set(plan["assembly"]["moving"])
+
+        def poses(doc):
+            out = {}
+            for part in doc["components"]:
+                if part["instance_id"] in moving:
+                    pose = part.get("nominal_pose") or {}
+                    out[part["instance_id"]] = (tuple(map(float, pose.get("position_mm", [0, 0, 0]))),
+                                                tuple(map(float, pose.get("quaternion_wxyz", [1, 0, 0, 0]))))
+            return out
+
+        if poses(document) != poses(project):
+            raise wc.WorkflowError("COMPENSATOR_OVERLAP", "condition edits change the moving assembly before focus",
+                                   condition=condition["name"], moving=sorted(moving))
+    return project
+
+
 def check_conditions(plan, base, samples):
     """A distance is evidence metadata. Require actual edits for different distances, and keep sampled errors."""
     if "imaging" in plan:
@@ -161,7 +182,7 @@ def check_conditions(plan, base, samples):
             raise wc.WorkflowError("SPEC_INVALID", f"compensation.imaging: {exc}") from None
     documents = {}
     for condition in plan["conditions"]:
-        project = _condition_project(base, condition)
+        project = _station(base, condition, plan)
         check = wc.check(project)
         if not check.get("ok"):
             raise wc.WorkflowError("SPEC_INVALID", f"condition {condition['name']!r} has an invalid Project",
@@ -175,7 +196,7 @@ def check_conditions(plan, base, samples):
             changed = cm._changed_fields(base, sample)
             if not changed:
                 continue
-            kept = cm._changed_fields(project, _condition_project(sample, condition))
+            kept = cm._changed_fields(project, _station(sample, condition, plan))
             if not set(changed) <= set(kept):
                 raise wc.WorkflowError("COMPENSATOR_OVERLAP", "condition edits overwrite a sampled perturbation",
                                        sample_id=sample_id, condition=condition["name"],
@@ -359,7 +380,7 @@ def evaluate(request, sample_dir, plan, *, run=None, limits=None, fixed_focus_mm
             return _measure(request, moved(focus), components, plan.get("imaging", {}), run, folder, limits, session)
 
         try:
-            project = _condition_project(request["project"], condition)
+            project = _station(request["project"], condition, plan)
             focus, solved = _select(condition, plan, measure, fixed_focus_mm, allow_off_grid)
             item.update(solve=solved, reason=solved["reason"])
             block["evaluations"] += solved["evaluations"]

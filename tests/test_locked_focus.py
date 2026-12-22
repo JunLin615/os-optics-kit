@@ -460,3 +460,40 @@ def test_discrete_focus_on_closed_assembly_limit_and_real_overtravel():
         unit = aggregate.joint_acceptance(_record(block), plan)
         assert unit["optical"] == "PASS"
         assert unit["joint"] == unit["mechanical"] == expected
+
+
+@ENGINE
+@pytest.mark.parametrize("pre_move", [
+    {"op": "transform", "selector": {"ids": ["A"]}, "translation_mm": [0, 0, 0.4]},
+    {"op": "set_component_pose", "instance_id": "A", "position_mm": [0, 0, 0.4]},
+])
+def test_condition_cannot_hide_assembly_travel_even_during_fixed_replay(pre_move):
+    doc, plan = _assembly_case(ops=[pre_move])
+    with pytest.raises(wc.WorkflowError, match="moving") as exc:
+        cm.check_documents(plan, doc, [])
+    assert exc.value.code == "COMPENSATOR_OVERLAP"
+    block = locked_focus.evaluate(dict(REQUEST, project=doc), None, plan, nominal_project=doc,
+                                  fixed_focus_mm={"near": 0}, run=lambda *_: pytest.fail("unexpected measurement"))
+    assert block["reason"]["code"] == "COMPENSATOR_OVERLAP"
+    assert block["conditions"][0]["focus_mm"] is None
+    assert aggregate.joint_acceptance(_record(block), plan)["joint"] == "UNKNOWN"
+
+
+@ENGINE
+def test_condition_keeps_as_built_error_and_allows_source_motion():
+    source = {"op": "transform", "selector": {"ids": ["SRC"]}, "translation_mm": [0, 0, -10]}
+    doc, plan = _assembly_case(ops=[source], nominal=0.1, offsets=[0.2])
+    sample = copy.deepcopy(doc)
+    sample["components"][1]["nominal_pose"]["position_mm"][2] = 0.05
+    cm.check_documents(plan, doc, [("s0001", sample)])
+    block = locked_focus.evaluate(dict(REQUEST, project=sample), None, plan, nominal_project=doc)
+    assert aggregate.joint_acceptance(_record(block), plan)["joint"] == "PASS"
+    item = block["conditions"][0]
+    assert item["assembly"]["minimum_air_gap"]["value_mm"] == pytest.approx(1 - 0.05 - 0.3)
+    # Resetting A to the nominal pose is a no-op on the nominal Project only.
+    plan["conditions"][0]["ops"].append({"op": "set_component_pose", "instance_id": "A", "position_mm": [0, 0, 0]})
+    with pytest.raises(wc.WorkflowError) as exc:
+        cm.check_documents(plan, doc, [("s0001", sample)])
+    assert exc.value.code == "COMPENSATOR_OVERLAP"
+    block = locked_focus.evaluate(dict(REQUEST, project=sample), None, plan, nominal_project=doc)
+    assert block["reason"]["code"] == "COMPENSATOR_OVERLAP"

@@ -93,7 +93,8 @@ os-optics-kit study aggregate units
 ## 联合判定
 
 声明 `compensation.assembly` 后，逐工况按**实际焦令**执行[装配检查](dfx.md)。标称 Project 的哈希必须一致。
-用一次沿设计坐标 +Z 的平移移动全部 `moving` 中的组件，且只移动这些组件。全行程最坏组合的结果单独保留。
+用一次沿设计坐标 +Z 的平移移动全部 `moving` 中的组件，且只移动这些组件。工况编辑可以移动光源设置物距，
+但必须保留运动组各组件装配后的位姿。标称行程写入 `nominal_focus_mm`。全行程最坏组合的结果单独保留。
 可选的内联 `compensation.constraint_policy` 检查已经锁焦的 Project。只有生效的验收规则参与联合判定。
 
 `summary.json` 和标准输出中的 `compensation.joint_acceptance` 分列光学、机械、策略和联合计数。
