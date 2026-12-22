@@ -51,7 +51,9 @@ COMPENSATED_EVALUATORS = {"run_project": "os_optics_kit.study.compensation:run_c
 EVALUATORS = {"run_project": DEFAULT_EVALUATOR, "session": SESSION_EVALUATOR}
 #: ``module:function`` of every built-in evaluator -> its mode.
 MODES = {DEFAULT_EVALUATOR: "run_project", SESSION_EVALUATOR: "session",
-         **{name: mode for mode, name in COMPENSATED_EVALUATORS.items()}}
+         **{name: mode for mode, name in COMPENSATED_EVALUATORS.items()},
+         "os_optics_kit.study.interventions:evaluate": "run_project",
+         "os_optics_kit.study.interventions:evaluate_session": "session"}
 #: What a session sample asks the Engine for (the plan adds beam trace, plane readings, ray paths, model scope).
 SESSION_OUTPUTS = ("requirements", "solid_check")
 #: Added for a design that states a power rating: its exposure warnings decide the status.

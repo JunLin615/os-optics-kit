@@ -5,6 +5,15 @@ Usage:
                             [--workers N|auto] [--resume] [--plan-only] [--time-limit-s S] [--max-memory-mib M]
                             [--ray-data full|summary]
 
+  os-optics-kit sensitivity GROUPS.json --intervene TOLERANCE_DIR --out NEW_STUDY_DIR
+
+With --intervene, reset complete error groups in each saved development sample. A GROUPS.json file may contain
+  {"groups": {"control": [], "decenter": ["dx", "dy"]}, "command_steps": {"refocus": {"value": 1, "unit": "um"}}}
+Use physical group IDs where declared, otherwise parameter names. Optional command_steps and command_bias
+apply to held commands. Optional local_sensitivity names a matching finite-difference study for a retrace check.
+The source supplies the Project, targets and evaluator. Read table.csv and summary.json for per-ID gains,
+losses and unresolved pairs (exit 2). There are no plots or report for this mode.
+
 SPEC.json (keys; quantities are a bare number in the stated unit or {"value": x, "unit": "u"}):
   {
     "base_project": "base.json",                 # relative to SPEC.json; --base overrides. Or, instead:
@@ -96,6 +105,7 @@ from .study import aggregate as agg, execute as ex, keep, options as opts, reque
 
 PROG = "os-optics-kit sensitivity"
 KIND = "opensci-example.sensitivity"
+INTERVENTION_KIND = "os-optics-kit.sensitivity-interventions"
 #: The nominal sample of a sensitivity or tolerance study (the one ``--keep-runs best`` keeps).
 NOMINAL_ID = "s0000"
 EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "INCOMPLETE": 2, **opts.EXIT_CODES}
@@ -1053,15 +1063,27 @@ def main(argv=None):
     def workflow():
         parser = wc.ArgumentParser(prog=PROG, description=__doc__,
                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-        parser.add_argument("spec", type=Path, help="Sensitivity spec JSON")
+        parser.add_argument("spec", type=Path, help="Sensitivity or intervention spec JSON")
         parser.add_argument("--out", type=Path, required=True, help="Study directory to create")
         parser.add_argument("--base", type=Path, help="Base Project JSON (overrides base_project / design)")
+        parser.add_argument("--intervene", type=Path, metavar="TOLERANCE_DIR",
+                            help="Reset groups in a saved development study and compare held and re-solved commands")
         parser.add_argument("--overwrite", action="store_true", help="Replace the files this command writes in --out")
         parser.add_argument("--no-plots", action="store_true", help="Do not write plots")
         parser.add_argument("--no-report", action="store_true", help="Do not write report/")
         opts.add_execution_options(parser)
         args = parser.parse_args(argv)
         spec = wc.read_json(args.spec)
+        if args.intervene is not None:
+            from .study import interventions, node
+
+            if args.base is not None:
+                raise wc.WorkflowError("BAD_ARGUMENT", "--intervene uses the saved nominal Project, omit --base")
+            result = interventions.run_interventions(spec, args.intervene, args.out, spec_dir=args.spec.parent,
+                                                     overwrite=args.overwrite, **opts.execution_arguments(args))
+            if result["status"] in opts.EXIT_CODES:
+                return result
+            return node.record_planned(args.out, interventions.compact(result))
         base = wc.read_json(args.base) if args.base else None
         summary = run_sensitivity(spec, args.out, base=base, base_path=args.base, spec_dir=args.spec.parent,
                                   overwrite=args.overwrite, plots=not args.no_plots, report=not args.no_report,

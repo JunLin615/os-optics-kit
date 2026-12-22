@@ -100,6 +100,10 @@ def _tool(kind):
     from . import sweep_parameters as sp
     from . import tolerance_study as ts
 
+    if kind == sa.INTERVENTION_KIND:
+        from .study import interventions
+
+        return interventions.aggregate, interventions.compact
     if kind == sp.KIND:
         return (lambda d, plots=None, report=None: sp.aggregate_sweep(d)), sp.compact
     if kind == sa.KIND:
