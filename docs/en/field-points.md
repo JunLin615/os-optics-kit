@@ -46,6 +46,67 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
   `os-optics-kit field`, `fans` and `mtf` read; it is a full run (minutes on a large
   lens).
 
+## Rigid focus at several distances
+
+```bash
+os-optics-kit field-points objective.json --source SRC --plane sensor --out table \
+    --image-heights-mm 0,1,2 --objective IRIS,L --focus-range-mm=-0.1,2 \
+    --focus-distances-mm 100,1000,5000,inf --focus-shifts-mm auto,auto,auto,0 --working-f
+```
+
+In this example the diaphragm `IRIS` and lens `L` move together toward the object for
+a positive shift. The first three rows solve for nominal focus. The last row measures
+the input position at infinity. Omit `--focus-shifts-mm` to solve every row. Use a
+centred, rotationally symmetric system along design +Z. List the entire moving front
+objective. Keep any fixed parallel cover in a separate component. The sensor pose
+remains unchanged. Measure each distance from the shifted first optical vertex,
+excluding a preceding diaphragm.
+
+Automatic focus minimizes axial geometric RMS radius. The Engine traces equal-area
+physical stop rings (`--focus-rings`, default 32 per line) weighted by spectral line
+powers. In air behind the objective and fixed parallel plates, each intercept changes
+linearly with shift. The weighted mean squared radius gives a quadratic with one
+stationary point. Fresh traces check the minimum and both sides at `--focus-check-mm`
+(default 0.001 mm) against its prediction. A clipped ring or an out-of-range or
+unverified minimum leaves the row incomplete. The checks concern the axial optical
+path. They do not certify mechanical clearance or continuous pupil transmission.
+
+Read `focus-table.json` for the distance, nominal shift, RMS radius, two-sided checks,
+travel span and links to each positioned Project and field report. The command
+re-aims the requested image heights together at that distance. A prescribed position
+has no minimum claim. Tolerance compensation stays separate in the tolerance study.
+
+A finite point at a zero-offset Gaussian waist defines the chief-ray geometry and
+the physical pupil trace. The Gaussian imaging grid there launches parallel rays.
+For such rows `spot.basis` is `GAUSSIAN_PROBE_ONLY`. Requested MTF samples remain
+unavailable with `FINITE_PUPIL_REQUIRED` and the table is incomplete. Read
+`nominal.rms_radius_mm` for the physical stop result.
+
+## Aperture measurements and sampled field
+
+`--working-f` works with a single state or a focus table. In `field-points.json` the
+`working_f` entry separates EFL divided by paraxial entrance diameter from the
+geometric working f-number, 1/(2 image-space NA). Trace both Y semi-diameters at
+the chief wavelength to twice the projected stop radius. Refine the first clear-to-
+blocked boundary and verify the surface sequence against the axial ray. A missing
+bracket, sampled hole or asymmetric result leaves the rim unresolved.
+`field_domain.samples` pairs the actual angle, image height and CRA. The `sampled_max_*`
+values include hits measured on a widened plane. The `in_aperture_max_*` values use only
+the samples within the original active area. Neither estimates a continuous limit. At infinity
+`distortion_pct` compares each chief ray on the paraxial focal plane with EFL tan(angle).
+`image_plane_distortion_pct` uses the measured height on the selected observation plane
+with that same reference and includes any defocus. Both give signed percentages.
+A finite conjugate uses the magnification comparison only.
+
+To compare saved axial EFNO samples add `--efno-csv rim.csv --efno-version VERSION
+--prescription-sha256 DIGEST --efno-wave-index 1 --efno-field-index 1`. Supply the
+external prescription digest, field and line mapping. Wave index zero leaves the
+external wavelength unspecified. The reader selects the same distance and nominal
+shift (zero in a standalone Project), preserves every sampling and readback, and
+reports successive changes separately from the geometric f-number. Missing sampling
+readbacks remain unverified. An unmatched operand leaves the report incomplete
+with an `efno_error` and preserves the native measurements.
+
 ## Method
 
 A field point is a copy of the reference source **turned** about a design-frame
@@ -56,7 +117,8 @@ which is the input (flattened) with its other sources and its targets removed;
 one evaluation and one imaging call cover them. Field points are not
 configurations: in a lens Project configurations are design states.
 
-- **Object conjugate** from the reference source's waist: within one Rayleigh range
+- **Object conjugate** follows a declared `FINITE` system aperture at zero waist
+  offset, with the object at the source origin. Otherwise, within one Rayleigh range
   of the source origin the rays leave nearly parallel, so the object is at
   infinity; a waist at least ten Rayleigh ranges upstream is a point object at the
   waist. Anything between is refused (`CONJUGATE_UNDETERMINED`). The numbers are in

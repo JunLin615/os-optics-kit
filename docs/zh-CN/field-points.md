@@ -35,6 +35,56 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
   另写出评估运行 `DIR/run`，供 `os-optics-kit field`、`fans` 和 `mtf` 读取；这是一次完整运行，
   大型镜头需要数分钟。
 
+## 多物距整镜调焦
+
+```bash
+os-optics-kit field-points objective.json --source SRC --plane sensor --out table \
+    --image-heights-mm 0,1,2 --objective IRIS,L --focus-range-mm=-0.1,2 \
+    --focus-distances-mm 100,1000,5000,inf --focus-shifts-mm auto,auto,auto,0 --working-f
+```
+
+例中光阑 `IRIS` 和镜头 `L` 同步移动，正值表示向物方前移。前三个物距自动求标称焦位，
+无穷远按输入工程的原焦位测量。省略 `--focus-shifts-mm` 时逐距自动求焦。适用对象为沿设计
+坐标系 +Z 方向的共轴旋转对称系统。`--objective` 应列出完整的前部运动组件，包括光阑。
+固定平行盖片要单列为独立组件。传感器位姿不变。物距从移动后的首个光学面顶点量起，
+若前方另有光阑则不计入量距基准。
+
+自动求焦以轴上几何光斑的均方根半径为目标。引擎在实光阑上按等面积中环瞄准，
+每条谱线默认 32 环，可用 `--focus-rings` 调整。各谱线按光源功率加权。
+镜组后方为空气及固定平行盖片时，截距随镜组位移线性变化，半径平方的加权平均值是
+位移的二次函数。求出驻点后，将该点及两侧各 `--focus-check-mm`（默认 0.001 mm）
+重新追迹，验证极小值和两侧差分。发生截光、预测点超出行程或复测未通过时，该行保留
+未完成状态。轴上采样无法保证机械净隙和连续瞳域通光。
+
+`focus-table.json` 给出各物距的标称位移、均方根半径、两侧复测、行程跨度和对应的
+工程与场点报告。每个物距下，所有目标像高共用同一焦位并重新瞄准。指定焦位只报告
+复测值，不宣称取得极小值。逐件补偿仍由公差研究处理。
+
+有限远物点位于零偏移高斯束腰时，几何主光线和实瞳追迹使用该物点，高斯成像网格
+却发射平行光。这类工况的 `spot.basis` 标为 `GAUSSIAN_PROBE_ONLY`。若请求 MTF，
+相应样本保留 `FINITE_PUPIL_REQUIRED` 原因，焦表标为未完成。
+实光阑采样的均方根半径请读取 `nominal.rms_radius_mm`。
+
+## 光圈和采样视场
+
+`--working-f` 可用于单个工况或整个焦表。`field-points.json` 的 `working_f`
+分别记录焦距与近轴入瞳直径之比，以及按像方数值孔径计算的实通工作 F 数
+`1/(2 NA)`。工具在主波长上沿 ±Y 方向追迹到近轴入瞳半径的两倍，细分首个
+由通到止的区间，并逐条核对轴上光线经过的表面顺序。未找到边界、采样发现通光
+间断或两侧不对称时，边缘读数保留为未确认。`field_domain.samples` 对应列出
+实测物方角、实际像高和主光线入射角。`sampled_max_*` 包含扩展观测面上的采样，
+`in_aperture_max_*` 限于原有有效区域。两者都只描述已测点。无穷远畸变以 `EFL tan(角度)` 为基准，分别比较
+近轴焦平面的主光线投影高度（`distortion_pct`）和传感器的实际像高
+（`image_plane_distortion_pct`）。两者均为带符号的百分数，后者含离焦影响。
+有限远只给出放大率比较。
+
+加入 `--efno-csv rim.csv --efno-version VERSION --prescription-sha256 DIGEST
+--efno-wave-index 1 --efno-field-index 1` 可并列读取外部轴上 EFNO 数据。需指定外部处方摘要、
+轴上场号和对应波长序号。序号零表示外部波长未指定。工具按物距和标称位移匹配
+读数，独立工程的位移取零。各档采样、实际回读值及相邻档差值独立保留。
+缺少回读时，采样标为未验证。找不到对应外部读数时，报告记录 `efno_error` 并标为
+不完整，仍保留原生追迹结果。
+
 ## 方法
 
 视场点是参考光源的一个副本：绕设计坐标系中横跨光束的轴（`参考轴 x 视场方向`）**转动**，并放置到
@@ -42,7 +92,8 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
 中的附加光源组件；该 Project 由输入（展开后）去掉其他光源和目标得到，一次评估和一次成像调用即可
 覆盖全部视场点。视场点不是配置：在镜头 Project 中，配置表示设计状态。
 
-- **物方共轭**由参考光源的束腰决定：束腰距光源原点在一个瑞利长度以内时，光线近乎平行出射，物在
+- **物方共轭**在系统孔径声明为 `FINITE` 且束腰偏移为零时取光源原点为物点。
+  其他情况由束腰决定。束腰距光源原点在一个瑞利长度以内时，光线近乎平行出射，物在
   无穷远；束腰在上游至少十个瑞利长度处时，物是位于束腰的点物。介于两者之间会被拒绝
   （`CONJUGATE_UNDETERMINED`）。具体数值见 `conditions.conjugate`。物在无穷远时给出物高会被拒绝
   （`OBJECT_AT_INFINITY`）。
