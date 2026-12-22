@@ -1183,6 +1183,10 @@ def _review_candidate(path, work, env, candidate, prediction, *, catalog=None):
     """Save the exact proposal before running it. Only the Engine's original requirements can qualify an edit."""
     from . import workflow_common as wc
 
+    # Compare the same Engine representation on both sides. A local Project
+    # may omit default target fields that project run writes out explicitly.
+    baseline_targets = wc.read_json(work / "run" / "project.json")["targets"]
+    baseline_catalog = wc.read_json(path / "expected.json")["catalog"]
     directory = work / "candidate"
     directory.mkdir()
     project, proposal, run = directory / "project.json", directory / "prediction.txt", directory / "run"
@@ -1208,9 +1212,9 @@ def _review_candidate(path, work, env, candidate, prediction, *, catalog=None):
     review.update(fields)
     if sha256_file(project) != review["project_sha256"] or sha256_file(proposal) != review["prediction_sha256"]:
         review["error"] = {"code": "PROPOSAL_CHANGED"}
-    elif wc.read_json(run / "project.json").get("targets") != wc.read_json(path / "project.json")["targets"]:
+    elif wc.read_json(run / "project.json").get("targets") != baseline_targets:
         review["reason"] = "TARGETS_CHANGED"
-    elif fields["identity"]["catalog_version"] != wc.read_json(path / "expected.json")["catalog"]:
+    elif fields["identity"]["catalog_version"] != baseline_catalog:
         review["reason"] = "CATALOG_CHANGED"
     elif fields["outcome"] != "PASS" or (fields["execution"] or {}).get("outcome") != "COMPLETED":
         review["reason"] = "REQUIREMENTS_NOT_MET"

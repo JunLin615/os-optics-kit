@@ -20,7 +20,8 @@ JSON 记录原生退出码和逐项目标判定。某些案例特意保留了未
 确需迁移案例时，在单独的检出副本中重绘视图并重新核验，保留原始记录供对照。
 
 检查改型时，增加 `--candidate candidate.json --prediction prediction.txt` 并指定新的 `--out`。原方复检一致后，
-工具先保存候选工程和预测，再运行候选。即使光斑缩小，质心仍可能越界。[操作示例](../../skills/optical-design/workflows/run-case/local.md)
+工具先保存候选工程和预测，再运行候选。比较目标时使用引擎为两次运行写出的目标定义，包含输入省略的默认值。
+即使光斑缩小，质心仍可能越界。[操作示例](../../skills/optical-design/workflows/run-case/local.md)
 演示了如何复查这类失败。整个过程保留原始案例。
 
 引擎复算工程。案例脚本、依赖外部许可的工具和历史实测记录需要单独核验。

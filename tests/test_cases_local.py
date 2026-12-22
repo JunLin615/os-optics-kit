@@ -133,10 +133,20 @@ def test_a_better_local_rms_cannot_overwrite_a_failed_centroid(local, tmp_path, 
 
 
 @pytest.mark.parametrize("change,decision", [("none", "REVIEW"), ("targets", "KEEP_BASELINE"),
+                                               ("threshold", "KEEP_BASELINE"), ("defaults", "REVIEW"),
                                                ("prediction", "KEEP_BASELINE"), ("partial", "KEEP_BASELINE")])
 def test_review_requires_the_frozen_proposal_and_same_targets(local, tmp_path, monkeypatch, change, decision):
+    baseline = wc.read_json(local / "project.json")
+    wc.write_json(tmp_path / "run/project.json", baseline)
+    if change == "defaults":
+        del baseline["targets"][0]["parameters"]
+        wc.write_json(local / "project.json", baseline)
+
     def simulate(project, destination, *args, **kwargs):
         document = wc.read_json(project)
+        document["targets"][0].setdefault("parameters", [])
+        if change == "threshold":
+            document["targets"][0]["maximum"] *= 2
         if change == "targets":
             document["targets"] = document["targets"][:-1]
         if change == "prediction":
@@ -154,7 +164,7 @@ def test_review_requires_the_frozen_proposal_and_same_targets(local, tmp_path, m
     assert result["decision"] == decision
     if change == "prediction":
         assert result["error"]["code"] == "PROPOSAL_CHANGED"
-    if change == "targets":
+    if change in ("targets", "threshold"):
         assert result["reason"] == "TARGETS_CHANGED"
 
 
@@ -173,6 +183,7 @@ def test_local_catalog_for_both_identity_checks(tmp_path, monkeypatch):
     catalog = wc.write_json(tmp_path / "catalog.json", mp.test_catalog([profile]))
     project = case / "project.json"
     document = wc.read_json(project)
+    del document["targets"][0]["parameters"]  # the Engine supplies the default in each saved run
     device = document["components"][1]
     del device["custom_part"], device["optical_model_id"], document["optical_models"]
     device["product"] = {"catalog_version": mp.TEST_CATALOG_VERSION, "optical_sku": mp.TEST_PRODUCTS[profile]}
@@ -188,6 +199,7 @@ def test_local_catalog_for_both_identity_checks(tmp_path, monkeypatch):
     entry = result["cases"][0]
     assert entry["baseline_result"] == result["status"] == "MATCH"
     assert entry["candidate"]["decision"] == "REVIEW"
+    assert entry["candidate"]["identity"]["input_hash"] == entry["identity"]["input_hash"]
     assert entry["candidate"]["identity"]["catalog_version"] == mp.TEST_CATALOG_VERSION
     assert entry["identity"]["catalog_version"] == mp.TEST_CATALOG_VERSION
     assert wc.freshness(project, entry["run"])["freshness"] != "CURRENT"

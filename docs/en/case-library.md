@@ -25,6 +25,7 @@ in a separate checkout and verify the case again. Keep the original records for 
 
 To test an edit, add `--candidate candidate.json --prediction prediction.txt` and choose a new `--out`.
 After the baseline matches, the verifier saves the proposed Project and prediction before the candidate run.
+It compares the targets written by the Engine for each run, including defaults omitted from either input.
 A smaller spot can still miss a centroid target. The [worked example](../../skills/optical-design/workflows/run-case/local.md)
 shows how to inspect that failure. Verification leaves the original case untouched.
 
