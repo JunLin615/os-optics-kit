@@ -35,7 +35,7 @@ ENTRY = ROOT / "skills" / "optical-design"
 PAGE = ENTRY / "workflows" / "lens-starting-point.md"
 SUBPAGES = ("brief.md", "example.md", "reference-layout.md", "start-design.md")
 SCRIPT = ROOT / "scripts" / "lens_workflow_smoke.py"
-#: the os-optics-lens subcommands the pages may quote: each was run while writing them (os-optics-lens main d65d5e20)
+#: the os-optics-lens subcommands the pages may quote: each was run while writing them (os-optics-lens main ea522ed6)
 LENS_SUBCOMMANDS = {"info", "facets", "fields", "search", "compare", "inspect", "project", "help"}
 SUBCOMMAND = re.compile(r"[a-z][a-z-]*")
 KIT_COMMAND = re.compile(r"^os-optics-kit\s+([a-z][a-z-]*)")
@@ -164,7 +164,8 @@ class LensWorkflowSmokeExpectations(unittest.TestCase):
     def test_a_moved_stable_fact_fails_by_name(self):
         moves = {"chosen.native_project_sha256": "0" * 64, "chosen.file_sha256": None,
                  "baseline.paraxial_efl_mm": 35.0045, "targets.focus_d": "UNMET", "targets.focus_d_value_mm": -0.06,
-                 "starting_point.chosen_listed": False, "chosen.revision": 2, "reference.revision": 3,
+                 "starting_point.chosen_listed": False, "chosen.revision": 2, "reference.revision": 2,
+                 "reference.entrance_pupil_f_number": 1.3034, "reference.native_project_sha256": "0" * 64,
                  "reference.publication": "US0000000A1", "reference.final_powered_vertex_to_sensor_mm": 18.77,
                  "chosen.provenance_type": "patent", "chosen.license_notices": ["LICENSE", "licenses/notice-01.txt"],
                  "lens.license_expression": None,
@@ -244,6 +245,7 @@ class LensWorkflowSmokeExpectations(unittest.TestCase):
         stable = self.smoke.STABLE
         self.assertEqual(record["record"], self.smoke.REFERENCE)
         self.assertEqual(record["revision"], stable["reference.revision"])
+        self.assertEqual(record["snapshot"], self.smoke.VOLATILE["lens_snapshot.id"])
         self.assertEqual(record["native_project_sha256"], self.smoke.REFERENCE_SHA256)
         rows = {row[0]: row[1:] for row in record["facts"]}
         for fact, (value, unit, basis, conditions) in rows.items():

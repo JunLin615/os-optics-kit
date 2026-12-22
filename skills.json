@@ -1049,13 +1049,13 @@
     },
     {
       "path": "workflows/lens-starting-point/example.md",
-      "sha256": "4a862cdc23a69c783b0da6a530e79b34af55f855a19fb08acd3a2868cb159f40",
+      "sha256": "0f1d65155ee9a7184c06c5027f9334f73a2ee20607eb72170dfc7b4a5743f2e9",
       "tokens": 897
     },
     {
       "path": "workflows/lens-starting-point/reference-layout.md",
-      "sha256": "7498247b39ec7f1b9ce0788ea2b6dbad6aab0d59a2aedd914e06490a11a4ea5d",
-      "tokens": 899
+      "sha256": "62b64b3b41d3564fa7c1b7e2930de06ccb1926b740d86dfa957a49415ef01702",
+      "tokens": 886
     },
     {
       "path": "workflows/lens-starting-point/start-design.md",
