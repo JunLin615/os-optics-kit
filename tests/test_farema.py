@@ -26,6 +26,7 @@ class ExperimentTests(TeamCase):
         super().setUp()
         self.enterContext(patch.dict(os.environ))
         os.environ.pop(farema.ENV, None)
+        os.environ.pop(farema.HOST_ENV, None)
 
     def choose(self, **values):
         os.environ[farema.ENV] = json.dumps(values)
@@ -58,6 +59,17 @@ class ExperimentTests(TeamCase):
                 self.refused("FAREMA_DISABLED", self.init)
                 self.assertFalse((self.ws / ".os-optics").exists())
         self.assertEqual(receipt["effective"], dict(default, mission_review="full_history"))
+
+    def test_host_snapshot_survives_a_filtered_shell_and_rejects_drift(self):
+        expected = self.choose(mission_review="full_history")
+        os.environ[farema.HOST_ENV] = json.dumps(expected["requested"])
+        self.assertEqual(farema.describe()["farema"], expected)
+        del os.environ[farema.ENV]
+        self.assertEqual(farema.describe()["source"], farema.HOST_ENV)
+        self.assertEqual(self.init()["farema"], expected)
+        os.environ[farema.ENV] = "{}"
+        self.refused("FAREMA_PROFILE_MISMATCH", api.review_start, "mission", workspace=self.ws)
+        self.refused("FAREMA_PROFILE_MISMATCH", design_mode.describe)
 
     def test_preview_is_read_only_and_independent_of_the_launch(self):
         active = self.choose(optical_review=False)

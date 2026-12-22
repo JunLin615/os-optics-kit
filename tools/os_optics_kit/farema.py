@@ -15,6 +15,7 @@ from pathlib import Path
 from . import workflow_common as wc
 
 ENV = "OS_OPTICS_FAREMA"
+HOST_ENV = "DSH_OSO_FAREMA"  # DSH permits only DSH_* keys in its per-execution shell contributors.
 SCHEMA = "os-optics.farema.v1"
 CHOICES = {"team_arch": ("off", "conventional_ma", "farema"),
            "mission_review": ("off", "full_history", "staged")}
@@ -136,13 +137,19 @@ def parse(raw: str) -> Policy:
 
 def resolve() -> Experiment:
     raw = os.environ.get(ENV)
+    host = os.environ.get(HOST_ENV)
+    if host is not None:
+        requested = parse(host)
+        if raw is not None and parse(raw) != requested:
+            raise wc.WorkflowError("FAREMA_PROFILE_MISMATCH", "the host assignment and process override disagree")
+        return Experiment(requested, True)
     return Experiment(Policy(), False) if raw is None else Experiment(parse(raw), True)
 
 
 def describe(config: str | None = None) -> dict:
     if config is None:
         trial = resolve()
-        source = ENV if trial.active else "default"
+        source = HOST_ENV if HOST_ENV in os.environ else ENV if trial.active else "default"
     else:
         try:
             data = Path(config).read_text(encoding="utf-8")
