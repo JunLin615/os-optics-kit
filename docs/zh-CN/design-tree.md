@@ -17,6 +17,8 @@ Project 并计算其哈希；`node --help` 以及每个子命令的 `--help` 不
 ```text
 os-optics-kit node commit P.json [--branch SOLUTION] [--parent REF|HEAD|none]... [-m MSG]
     [--metrics M.json | --run RUN_DIR] [--artifact ROLE=FILE]... [--expect-head ID] [--no-mark] [--mark delivery]
+    [--prescription FILE [--physical-parent SHA256]... [--architecture LABEL]]
+os-optics-kit node lineage
 os-optics-kit node status [--solution NAME]
 os-optics-kit node solution start NAME [--from REF|requirement] [--title T]
 os-optics-kit node solution list [--workspace DIR]
@@ -471,6 +473,24 @@ Project 的哈希时为 `METRICS_STALE`（原因 `PROJECT_CHANGED`）。单位�
 
 查看器还读取另外两个角色 `viewer_scene_json` 与 `viewer_snapshot_json`（均可为 `.gz` 文件），作为节点归档的查看器证据：
 `os-optics-kit view --tree` 在两个页面中展示设计树，并在 `/audit?node=<id>` 展示单个节点（见[查看器指南](viewer.md#设计树--tree)）。
+
+### 处方谱系
+
+`os-optics-kit node commit P.json --prescription original.dat --architecture doublet` 将原方字节作为附件归档，
+并把原方的 SHA-256 绑定到该节点。每个明确声明的物理母方使用一次 `--physical-parent SHA256`。
+`--parent REF` 仍表示 Project 的编辑父节点。共用 Project、架构标签相同或沿用某种方法都不会自动产生物理亲缘。
+可用 `--artifact note=notes.md` 一并保存声明依据。
+
+`os-optics-kit node lineage` 核对全部已存节点的归档字节。`files` 统计节点对原文件的引用次数，
+`unique_prescriptions` 统计不同字节摘要的数量，`architecture_labels` 只列显式标签。
+`unclassified` 和 `conflicting_labels` 分别列出待分类和标签冲突的摘要。找不到原方字节的母方标为 `missing`。
+`indexed` 只说明已收录对应字节。用 `node verify` 核对 Project 的编辑父节点和全部附件。
+`node diff A B` 分别给出 `prescriptions.same_bytes` 和 `same_project`，只有一方提供原文件时前者为 null。
+
+迁移本地记录前，可从 `os_optics_kit` 导入 `tree` 并调用 `tree.audit_prescriptions(records)`。
+每个原文件给一条字典，含 `path`、可选的预期 `sha256`、可选的 `architecture`，以及用 `parents` 表示的母方摘要列表。
+该只读清点按不同路径统计文件，核对提供的摘要，忽略旧评分等无关字段。只映射有据可查的物理亲缘。
+将选定原方和对应的原生 Project 一同提交，用[团队账本](design-team.md)记录可复用方法。
 
 ## 相对资源文件
 

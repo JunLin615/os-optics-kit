@@ -82,8 +82,9 @@ METRICS: tuple[MetricDef, ...] = (
     MetricDef(
         "edge_thickness_mm", FAMILY, LENS_ELEMENT, "mm", "Edge thickness",
         "Smallest glass thickness (axial distance between the surfaces, flat annuli beyond own edges included) on the "
-        "part outline; no chamfer or bevel is modelled. A rotationally symmetric round part: the thickness at the "
-        "outline radius (one point evaluation); otherwise the minimum along the outline. " + _THICKNESS_NOTE + " "
+        "part outline. The pose check includes any explicitly modelled rim. One evaluation at the outline radius "
+        "suffices for a rotationally symmetric round part. Other parts require a minimum along the outline. "
+        + _THICKNESS_NOTE + " "
         + _ELEMENT_NOTE, _ELEMENT_CONTEXT, (("location", "r_mm or x_mm/y_mm of the minimum"),)),
     MetricDef(
         "edge_thickness_oversize_mm", FAMILY, LENS_ELEMENT, "mm", "Edge thickness of the oversize blank",
@@ -288,6 +289,25 @@ def _m(metric_id: str, subject: Subject, state: str, context: dict[str, Any], *,
        details: dict[str, Any] | None = None) -> Measurement:
     return Measurement(metric_id, subject, state, value=value, reason=reason, message=message,
                        location=location or {}, context=context, details=details or {})
+
+
+def wall_measurements(part: LensPart, minimum: th.Minimum, edge: th.Minimum, *,
+                      outer_radius_mm: float, rims: dict[str, Any]) -> list[Measurement]:
+    """Apply the same thickness metrics to the finished contour selected by a pose check."""
+
+    context = _element_context(part)
+    if rims:
+        context["outline_diameter_mm"] = Decimal(str(outer_radius_mm)) * 2
+    subject = _element_subject(part.element_id)
+    result = []
+    for metric_id, name, found in (("min_thickness_mm", "Smallest glass thickness", minimum),
+                                   ("edge_thickness_mm", "Edge thickness", edge)):
+        measure = _thickness_measurement(metric_id, name, part, subject, context, found)
+        if rims:
+            measure.details.pop("notes", None)  # an explicit shoulder can replace the nominal flat hold
+            measure.details["rims"] = rims
+        result.append(measure)
+    return result
 
 
 def _element_measurements(part: LensPart) -> list[Measurement]:

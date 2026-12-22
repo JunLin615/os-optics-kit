@@ -325,6 +325,9 @@ def _surface(part: Any, surface: Any, index: int, row: dict, spec: Any, requirem
     _check(f"surfaces.{sid}.radius", row["radius_mm"], surface.radius_text, f"the radius of {sid} as")
     _check(f"surfaces.{sid}.clear_aperture_diameter", row["clear_semi_diameter_mm"],
            surface.clear_aperture.half_widths_text[0], f"the clear semi-diameter of {sid} as")
+    if "profile_semi_diameter_mm" in row:
+        _check(f"surfaces.{sid}.profile_semi_diameter_mm", row["profile_semi_diameter_mm"],
+               (surface.edge or part.outline).half_widths_text[0], f"the profile semi-diameter of {sid} as")
     at = f"{SURFACE_TABLE}:surfaces[{index}]"
     surface_spec = spec.surface(sid)
     surface_req = requirements.surface(sid)
@@ -379,11 +382,13 @@ def _material(part: Any, rows: list[dict], indices: tuple[int, int], table: dict
 
 def _element(part: Any, table: dict, indices: tuple[int, int], spec: Any, requirements: Any) -> dict:
     rows = table["surfaces"]
-    front, back = rows[indices[0]], rows[indices[1]]
+    front = rows[indices[0]]
     _check("centre_thickness", front["thickness_mm"], part.centre_thickness_text, "the centre thickness as")
-    outline_index = indices[0] if Decimal(front["mechanical_semi_diameter_mm"]) >= Decimal(
-        back["mechanical_semi_diameter_mm"]) else indices[1]
-    outline_semi = rows[outline_index]["mechanical_semi_diameter_mm"]
+    # A cemented face's mechanical envelope can include the larger neighbouring lens. This glass
+    # extends to the larger of its two profile radii. Older tables gave only mechanical radii.
+    outline_key = "profile_semi_diameter_mm" if "profile_semi_diameter_mm" in front else "mechanical_semi_diameter_mm"
+    outline_index = max(indices, key=lambda i: Decimal(rows[i][outline_key]))
+    outline_semi = rows[outline_index][outline_key]
     _check("outline_diameter", outline_semi, part.outline.half_widths_text[0], "the outline semi-diameter as")
     element: dict[str, Any] = {
         "element_id": part.element_id, "component": part.source.component_id, "glass_index": part.glass_index,
@@ -397,7 +402,7 @@ def _element(part: Any, table: dict, indices: tuple[int, int], spec: Any, requir
         "centre_thickness_tolerance": _tolerance_field(requirements.centre_thickness_tolerance),
         "edge_thickness": _field(_fixed(part.edge_thickness_mm()), "mm", None, f"{LENS_PART}:edge_thickness"),
         "outline_diameter": _field(_double(outline_semi), "mm", None,
-                                   f"{SURFACE_TABLE}:surfaces[{outline_index}].mechanical_semi_diameter_mm"),
+                                   f"{SURFACE_TABLE}:surfaces[{outline_index}].{outline_key}"),
         "outline_tolerance": _tolerance_field(requirements.outline_tolerance),
         "centering": _text_field(spec, "centering", spec.centering, iso=True),
         "surfaces": [_surface(part, surface, index, rows[index], spec, requirements)
@@ -487,6 +492,12 @@ def build_model(table: Any, parts: list, problems: list, lens_ids: frozenset, sp
                                           "listed under other_elements, without manufacturing fields"))
             continue
         surface_index = {rows[i]["element_surface"]: i for i in indices}
+        # A shared face spans both adjoining glass outlines, even when their diameters differ.
+        envelope: dict[str, Decimal] = {}
+        for part in component_parts:
+            for surface in part.surfaces:
+                sid = surface.surface_id
+                envelope[sid] = max(envelope.get(sid, Decimal(0)), Decimal(part.outline.half_widths_text[0]))
         for part in component_parts:
             spec = lens_spec.resolve(part, spec_doc)
             requirements = reqs.part_requirements(part, requirements_doc, spec_doc)
@@ -496,6 +507,11 @@ def build_model(table: Any, parts: list, problems: list, lens_ids: frozenset, sp
                                     f"{component}, not {part.front.surface_id} and {part.back.surface_id}")
                 pair = (surface_index[part.front.surface_id], surface_index[part.back.surface_id])
                 element = _element(part, data, pair, spec, requirements)
+                for i in pair:
+                    if "profile_semi_diameter_mm" in rows[i]:
+                        sid = rows[i]["element_surface"]
+                        _check(f"surfaces.{sid}.mechanical_diameter", rows[i]["mechanical_semi_diameter_mm"],
+                               envelope[sid], f"the mechanical semi-diameter of {sid} as")
             except _Mismatch as exc:
                 entries.append(_kit_entry("TABLE_PART_MISMATCH", "REFUSED", part.element_id, exc.field, str(exc)))
                 continue

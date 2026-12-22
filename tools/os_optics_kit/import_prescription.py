@@ -69,7 +69,54 @@ def _reader_reports_warnings() -> bool:
     return _reports_warnings(_reader()[1])
 
 
-def _import_project(source: Path, catalog, report: dict | None = None):
+def _inputs(catalog, agf_map, unknown_glass, require_full_rims):
+    """Check Engine support before an overwrite can remove earlier results."""
+    options = {}
+    if agf_map is not None:
+        if catalog is not None or unknown_glass not in (None, "refuse"):
+            raise wc.WorkflowError("OPTIONS_INVALID", "Use --agf-map alone or with --unknown-glass refuse. "
+                                   "State any explicit substitutions in the map.")
+        unknown_glass = "refuse"
+    if unknown_glass is not None:
+        options["unknown_glass"] = unknown_glass
+    if require_full_rims:
+        options["require_full_rims"] = True
+    if options:
+        prescription, reader = _reader()
+        try:
+            supported = inspect.signature(reader).parameters
+        except (TypeError, ValueError):
+            supported = {}
+        missing = options.keys() - supported.keys()
+        if missing:
+            raise wc.WorkflowError("ENGINE_UNSUPPORTED", "Install an Engine whose prescription reader supports "
+                                   + ", ".join(sorted(missing)) + ".")
+        if agf_map is not None:
+            from .prescription_inputs import agf_catalog
+
+            materials, inputs = agf_catalog(agf_map, prescription)
+            return materials, inputs, options
+    return _materials(catalog), (() if catalog is None else (catalog,)), options
+
+
+def _audit(project, report: dict) -> dict:
+    """An Engine that cannot extract one state must not imply it verified that state's prescription."""
+    prescription, _ = _reader()
+    identity = getattr(prescription, "prescription_identity", None)
+    states = [state.configuration_id for state in project.configurations or ()] or [None]
+    identities = []
+    for state in states:
+        entry = {"configuration_id": state, "prescription_hash": None}
+        if identity is not None:
+            try:
+                entry = identity(project, configuration_id=state)
+            except prescription.PrescriptionImportError as exc:
+                entry["problems"] = exc.as_dict()["problems"]
+        identities.append(entry)
+    return {"reader": report or None, "project_hash": project.content_hash(), "identities": identities}
+
+
+def _import_project(source: Path, catalog, report: dict | None = None, *, rx_focus=None, **options):
     """The Engine's import of ``source`` with materials already loaded (``catalog``: catalog or None).
 
     ``report`` is filled with the reader's own report when the installed Engine offers it (``read_prescription_project(
@@ -77,9 +124,13 @@ def _import_project(source: Path, catalog, report: dict | None = None):
     ``report`` untouched (``_reader_reports_warnings`` tells the two apart)."""
     prescription, reader = _reader()
     try:
+        if rx_focus is not None:
+            from .prescription_case import case_project
+
+            return case_project(source, rx_focus, report if report is not None else {}, **options)
         if report is not None and _reports_warnings(reader):
-            return reader(source, catalog=catalog, report=report)
-        return reader(source, catalog=catalog)
+            options["report"] = report
+        return reader(source, catalog=catalog, **options)
     except prescription.PrescriptionImportError as exc:
         error = exc.as_dict()
         raise wc.WorkflowError(error["code"], str(exc), source=str(source), problems=error["problems"]) from exc
@@ -154,18 +205,35 @@ def in_working_folder(default: Path) -> Path:
     return root / default.name
 
 
-def convert(source: Path, output: Path | None, *, catalog: Path | None = None, overwrite: bool = False) -> dict:
+def convert(source: Path, output: Path | None, *, catalog: Path | None = None, overwrite: bool = False,
+            audit: bool = False, agf_map: Path | None = None, unknown_glass: str | None = None,
+            require_full_rims: bool = False, rx_focus: str | None = None) -> dict:
     output = (output or in_working_folder(source.absolute().with_suffix(".project.json"))).absolute()
-    for path in (source,) if catalog is None else (source, catalog):
+    for path in (source, catalog, agf_map):
+        if path is None:
+            continue
         if not path.is_file():
             raise wc.WorkflowError("INPUT_NOT_FOUND", f"Input does not exist or is not a file: {path}")
         if output.exists() and path.samefile(output):
             raise wc.WorkflowError("OUTPUT_IS_INPUT", f"Choose an output different from the input file {path}.")
     if output.is_dir():
         raise wc.WorkflowError("OUTPUT_IS_DIRECTORY", f"Choose a Project file path for --out: {output} is a directory.")
-    project = _read_project(source, catalog)
+    if rx_focus is not None and (source.suffix.lower() != ".json" or catalog is not None or agf_map is not None
+                                 or unknown_glass is not None):
+        raise wc.WorkflowError("OPTIONS_INVALID", "--rx-focus requires a single JSON case with inline indices. "
+                               "Omit --catalog, --agf-map and --unknown-glass.")
+    reply: dict = {"status": "IMPORTED", "project": str(output), "next_command": ["os-optics", "project", "check", str(output)]}
+    if audit or agf_map is not None or unknown_glass is not None or require_full_rims or rx_focus is not None:
+        materials, inputs, options = _inputs(catalog, agf_map, unknown_glass, require_full_rims)
+        if output.exists() and any(path.samefile(output) for path in inputs):
+            raise wc.WorkflowError("OUTPUT_IS_INPUT", "Choose an output different from the material inputs.")
+        report: dict = {}
+        project = _import_project(source, materials, report, rx_focus=rx_focus, **options)
+        reply["audit"] = _audit(project, report)
+    else:
+        project = _read_project(source, catalog)
     _save_project(output, wc.json_text(project.payload()), overwrite)
-    return {"status": "IMPORTED", "project": str(output), "next_command": ["os-optics", "project", "check", str(output)]}
+    return reply
 
 
 def sources(directory: Path) -> list[Path]:
@@ -215,8 +283,9 @@ def _clash(source: Path, name: str, earlier: str) -> dict:
     return {"code": "TARGET_NAME_CLASH", "message": f"{taken}; rename one of them"}
 
 
-def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None = None,
-                      overwrite: bool = False) -> dict:
+def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None = None, overwrite: bool = False,
+                      audit: bool = False, agf_map: Path | None = None, unknown_glass: str | None = None,
+                      require_full_rims: bool = False) -> dict:
     """Import every prescription in ``source_dir`` into ``out_dir``, one Project per source, and keep going.
 
     A refused source is recorded in the report and in stdout, never as a command failure: the batch is worth
@@ -232,7 +301,7 @@ def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None =
     if not found:
         raise wc.WorkflowError("NO_SOURCES", f"No {' or '.join(SOURCE_SUFFIXES)} file in {source_dir}",
                                source_dir=str(source_dir), suffixes=list(SOURCE_SUFFIXES))
-    materials = _materials(catalog)  # once, before any work: a rejected catalog refuses the batch, not each source
+    materials, inputs, options = _inputs(catalog, agf_map, unknown_glass, require_full_rims)
     # Whether the reader says what it had to read differently: without it, no warning codes means "not reported".
     warnings_available = _reader_reports_warnings()
     produced = [re.compile(r".*" + re.escape(PROJECT_SUFFIX)), INDEX_NAME, REPORT_NAME]
@@ -247,7 +316,7 @@ def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None =
                 raise wc.WorkflowError("OUTPUT_EXISTS", f"{(out_dir / spelled[0]).as_posix()} is not an output of "
                                        f"this command, but this directory does not tell its name apart from {name}; "
                                        "rename it or choose another --out", out=out_dir.as_posix())
-    out_dir = wc.prepare_output(out_dir, overwrite, produced, keep=(source_dir, catalog))
+    out_dir = wc.prepare_output(out_dir, overwrite, produced, keep=(source_dir, *inputs))
 
     rows: list[dict] = []
     claimed: dict[str, str] = {}  # Project name -> the source it was published for
@@ -263,7 +332,8 @@ def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None =
             continue
         reader_report: dict = {}
         try:
-            project = _import_project(source, materials, reader_report)
+            project = _import_project(source, materials, reader_report, **options)
+            details = _audit(project, reader_report) if audit or options else None
         except wc.WorkflowError as exc:
             if exc.code == "ENGINE_UNSUPPORTED":
                 raise
@@ -295,6 +365,8 @@ def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None =
         if identity is not None:
             published[identity] = source.name
         row.update({"status": "IMPORTED", "project": name})
+        if details is not None:
+            row["audit"] = details
         # What the reader had to read differently to open the file: a warning is why a Project needs a look, and it is
         # the part of the outcome a refusal used to hide. [] is a reader that raised none; None, one that does not say.
         row["warnings"] = sorted({str(warning["code"]) for warning in reader_report.get("warnings") or ()
@@ -345,17 +417,31 @@ def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None =
 def main(argv=None) -> int:
     def workflow():
         parser = wc.ArgumentParser(prog="os-optics-kit import-prescription", description=__doc__)
-        parser.add_argument("source", type=Path, help="Source prescription (.zmx, .seq or .len), or a directory of them")
+        parser.add_argument("source", type=Path, help="Source prescription (.zmx, .seq or .len), a directory of "
+                                                      "them, or a camera JSON file with --rx-focus")
         parser.add_argument("--out", type=Path, help="Project JSON path (a file), or the output directory for a source "
                                                     "directory (default: <stem>.project.json beside the source, or "
                                                     "<directory>-projects beside it; bound to a design, in its "
                                                     "working folder when the source lies outside it)")
-        parser.add_argument("--catalog", type=Path, help="Public optical catalog JSON for material resolution (default: active catalog)")
+        catalogs = parser.add_mutually_exclusive_group()
+        catalogs.add_argument("--catalog", type=Path, help="Public catalog JSON (default: active catalog)")
+        catalogs.add_argument("--agf-map", type=Path, help="JSON map of local AGF files, checksums and material ids")
+        parser.add_argument("--unknown-glass", choices=("refuse", "substitute", "substitute_any_maker"),
+                            help="Engine material policy (default: Engine setting, refuse with --agf-map)")
+        parser.add_argument("--require-full-rims", action="store_true", help="Refuse unmodelled mechanical rims")
+        parser.add_argument("--audit", action="store_true", help="Include Engine report and identities when available "
+                            "(automatic for --agf-map, --unknown-glass, --require-full-rims and --rx-focus)")
+        parser.add_argument("--rx-focus", metavar="KEY", help="Adapt one five-line rx.json case at its exact focus "
+                            "key (inf or object distance in mm), verifying the native surface table")
         parser.add_argument("--overwrite", action="store_true", help="Replace an existing output after a successful import")
         args = parser.parse_args(argv)
+        options = dict(catalog=args.catalog, overwrite=args.overwrite, audit=args.audit, agf_map=args.agf_map,
+                       unknown_glass=args.unknown_glass, require_full_rims=args.require_full_rims)
         if args.source.is_dir():
+            if args.rx_focus is not None:
+                raise wc.WorkflowError("OPTIONS_INVALID", "--rx-focus requires a single JSON file.")
             out_dir = args.out or in_working_folder(args.source.absolute().with_name(f"{args.source.name}-projects"))
-            return convert_directory(args.source, out_dir, catalog=args.catalog, overwrite=args.overwrite)
-        return convert(args.source, args.out, catalog=args.catalog, overwrite=args.overwrite)
+            return convert_directory(args.source, out_dir, **options)
+        return convert(args.source, args.out, rx_focus=args.rx_focus, **options)
 
     return wc.emit(lambda: wc.refuse_denied_output(workflow), {"IMPORTED": 0, "INCOMPLETE": 2})

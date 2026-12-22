@@ -1,6 +1,9 @@
 """Assemble a factual report (report.md + report.json) from a sweep study or saved runs, without rerunning.
 
 Usage:
+  os-optics-kit report --evidence INDEX.csv [--bundle FILE.zip] [--out DIR]
+  os-optics-kit report --verify FILE.zip|EXTRACTED_DIR [--sha256 DIGEST]
+  os-optics-kit report [RUN_DIR ...] --radiometry FILE [--radiometry FILE] --disk-radius-mm R
   os-optics-kit report STUDY_DIR [--project CURRENT.json] [--plots PNG_OR_DIR ...] [--changes NEW.changes.json]
                        [--out DIR]
   os-optics-kit report RUN_DIR [RUN_DIR ...] [--project CURRENT.json] [--plots ...] [--changes ...] [--out DIR]
@@ -24,8 +27,11 @@ use paths relative to DIR. Stdout: one JSON document with the paths and counts. 
 from __future__ import annotations
 
 import argparse
+from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
+from . import report_evidence as evidence_tools
 from . import workflow_common as wc
 from .compare_runs import compare, study_freshness
 
@@ -74,28 +80,73 @@ def _table(header, rows):
     return lines
 
 
+def _check_study(study, summary):
+    """Check the saved population before emitting any fractions or naming a best sample."""
+    from .study.aggregate import counts, target_units
+
+    rows = summary["rows"]
+    calculated = counts(rows)
+    saved = summary["counts"]
+    if (any(saved.get(key) != calculated[key] for key in ("requested", "by_outcome", "by_execution"))
+            or any(saved.get(key, {}).get(part) != calculated[key][part]
+                   for key in ("pass_fraction", "pass_fraction_among_evaluable")
+                   for part in ("numerator", "denominator", "value"))):
+        raise wc.WorkflowError("STUDY_COUNTS", "summary counts or denominators differ from the sample rows")
+    by_id = {row["sample_id"]: row for row in rows}
+    base = (study.get("base_project") or {}).get("project_hash")
+    identity = summary.get("identity") or {}
+    if len(by_id) != len(rows) or identity.get("base_project_hash", base) != base:
+        raise wc.WorkflowError("STUDY_IDENTITY", "duplicate sample or different base Project in summary")
+    if identity.get("engine") != study.get("engine"):
+        raise wc.WorkflowError("STUDY_IDENTITY", "summary and study name different Engines")
+    if summary.get("targets", {}) != target_units(rows):
+        raise wc.WorkflowError("STUDY_IDENTITY", "summary target units differ from the sample rows")
+    if summary.get("feasible") is not None and summary["feasible"] != sum(r.get("feasible") is True for r in rows):
+        raise wc.WorkflowError("STUDY_COUNTS", "feasible count differs from the sample rows")
+    best = summary.get("best")
+    if best:
+        chosen = by_id.get(best["sample_id"], {})
+        objective = best.get("objective") or {}
+        params = best.get("parameters") or {}
+        if (chosen.get("outcome") != best["outcome"] or chosen.get("feasible") is False
+                or any(chosen.get(f"param:{k}") != p["value"] or chosen.get(f"param:{k}:unit") != p["unit"]
+                       for k, p in params.items())
+                or (objective and chosen.get(objective["column"]) != objective.get("value"))):
+            raise wc.WorkflowError("STUDY_IDENTITY", "best sample differs from the saved feasible row")
+
+
 def study_section(study_dir, out_dir, project=None):
+    from .study.report_records import checked_records
+
     study_dir = Path(study_dir)
     study = wc.read_json(study_dir / "study.json")
     summary = wc.read_json(study_dir / "summary.json")
-    rows = summary["rows"]
+    _check_study(study, summary)
+    normalized = study.get("normalized") or {}
     artifacts = [_artifact(study_dir / name, out_dir, role) for name, role in (
         ("study.json", "study"), ("summary.json", "summary"), ("table.csv", "table"))]
     samples = []
-    for row in rows:
+    for row, record, verification, binding in checked_records(study_dir, study, summary):
         sample_dir = study_dir / "samples" / row["sample_id"]
-        record = wc.read_json(sample_dir / "sample.json") if (sample_dir / "sample.json").is_file() else {}
         entry = {"sample_id": row["sample_id"], "outcome": row["outcome"], "status": row["status"],
+                 "state": record.get("state"), "verification": verification,
                  "parameters": record.get("parameters"), "targets": record.get("targets", []),
                  "execution": record.get("execution"), "requirements": record.get("requirements"),
                  "model_scope_issues": record.get("model_scope_issues", []),
                  "out_of_model_issues": record.get("out_of_model_issues", []), "warnings": record.get("warnings", []),
                  "error": record.get("error"), "identity": record.get("identity"),
                  "run_dir": None if row.get("run_dir") is None else wc.relative(study_dir / row["run_dir"], out_dir)}
-        for name, role in (("project.json", "sample project"), ("sample.json", "sample record"),
-                           ("run/manifest.json", "run manifest")):
-            if (sample_dir / name).is_file():
-                artifacts.append(_artifact(sample_dir / name, out_dir, f"{role} {row['sample_id']}"))
+        if binding:
+            entry["result_binding"] = binding
+        if record.get("project_file_sha256"):
+            project_item = _artifact(sample_dir / "project.json", out_dir, f"sample project {row['sample_id']}")
+            if project_item["sha256"] != record["project_file_sha256"]:
+                raise wc.WorkflowError("STUDY_IDENTITY", f"{row['sample_id']}: sample Project changed while reading")
+            artifacts.append(project_item)
+        if verification != "NOT_RUN":
+            artifacts.append(_artifact(sample_dir / "sample.json", out_dir, f"sample record {row['sample_id']}"))
+        if entry["run_dir"]:
+            artifacts.append(_artifact(sample_dir / "run/manifest.json", out_dir, f"run manifest {row['sample_id']}"))
         samples.append(entry)
     freshness = None
     if project is not None:  # one Project check for the study; the Engine's run freshness for a current sample
@@ -108,8 +159,10 @@ def study_section(study_dir, out_dir, project=None):
     if best is not None and freshness is not None and freshness["freshness"] == "HISTORICAL":
         best = {**best, "outcome_label": f"HISTORICAL {best['outcome']}"}
     return {"kind": "study", "study_dir": wc.relative(study_dir, out_dir),
-            "base_project": study.get("base_project"), "parameters": study["normalized"]["parameters"],
-            "selected_targets": study["normalized"].get("targets"), "constraints": summary["constraints"],
+            "base_project": study.get("base_project"),
+            "parameters": normalized.get("parameters", study.get("parameters")) or [],
+            "selected_targets": normalized.get("targets", summary.get("selected_targets")),
+            "constraints": summary["constraints"],
             "objective": summary["objective"], "budget": study.get("budget"), "stop_on": study.get("stop_on"),
             "counts": summary["counts"], "feasible": summary["feasible"], "best": best,
             "no_feasible": summary["no_feasible"], "stopped_by": summary.get("stopped_by"),
@@ -139,6 +192,8 @@ def _diagnostics(section):
             scope[code] = scope.get(code, 0) + 1
         for code in entry.get("warnings") or []:
             warnings[code] = warnings.get(code, 0) + 1
+        if (entry.get("result_binding") or {}).get("status") == "MISSING":
+            warnings["RESULT_BINDING_MISSING"] = warnings.get("RESULT_BINDING_MISSING", 0) + 1
         error = entry.get("error")
         if error:
             for problem in error.get("problems") or [{"code": error.get("code")}]:
@@ -155,27 +210,54 @@ def _diagnostics(section):
             "runs_not_verified": unverified}
 
 
-def build_report(paths, *, out_dir=None, project=None, plots=None, changes=None, sections=None, artifacts=None):
+def build_report(paths, *, out_dir=None, project=None, plots=None, changes=None, sections=None, artifacts=None,
+                 evidence=None, bundle=None, radiometry=None, disk_radius_mm=None):
     """Write report.md and report.json; returns the report document.
 
     ``sections``: extra report sections ``{"title": str, "lines": [Markdown lines]}`` placed after Diagnostics
     (links in the lines are relative to the report directory). ``artifacts``: extra files ``(path, role)`` listed,
-    with sha256, among the report's artifacts."""
+    with sha256, among the report's artifacts. An evidence CSV can stand alone or bind to run/sample labels.
+    Only an evidence-only report can be bundled. No run directory is copied."""
     from .study import progress
 
     paths = [Path(p) for p in paths]
-    if not paths:
-        raise wc.WorkflowError("BAD_ARGUMENT", "give a study directory or run directories")
+    if not paths and (not (evidence or radiometry) or project or changes):
+        raise wc.WorkflowError("BAD_ARGUMENT", "give a study, runs or saved evidence (project/changes need runs)")
+    if bool(radiometry) != (disk_radius_mm is not None):
+        raise wc.WorkflowError("BAD_ARGUMENT", "--radiometry and --disk-radius-mm go together")
+    if bundle and (not evidence or paths or radiometry or plots or sections or artifacts):
+        raise wc.WorkflowError("BAD_ARGUMENT", "--bundle takes only --evidence and optional --out")
+    if bundle and Path(bundle).exists():
+        raise wc.WorkflowError("OUTPUT_EXISTS", f"choose a new bundle path: {bundle}")
     for path in paths:  # a planned study not executed (or in part) names the command to run
         progress.require_results(path)
     study = len(paths) == 1 and _is_study(paths[0])
     if not study and any(_is_study(p) for p in paths):
         raise wc.WorkflowError("BAD_ARGUMENT", "give one study directory, or run directories only")
     out_dir = Path(out_dir) if out_dir else (paths[0] / "report" if study else Path("report"))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    section, found = study_section(paths[0], out_dir, project) if study else runs_section(paths, out_dir, project)
-    report = {"kind": "opensci-example.report", "generated": wc.utc_now(), "engine": wc.engine_identity(),
-              "catalog": wc.catalog_identity(), "section": section, "diagnostics": _diagnostics(section)}
+    if study and radiometry:
+        raise wc.WorkflowError("BAD_ARGUMENT", "--radiometry accepts saved runs or standalone files")
+    if paths:
+        section, found = study_section(paths[0], out_dir, project) if study else runs_section(paths, out_dir, project)
+    else:
+        section, found = {"kind": "artifacts", "runs": [], "targets": []}, []
+    report = {"kind": "opensci-example.report", "generated": wc.utc_now(),
+              "engine": wc.engine_identity() if paths else None, "catalog": wc.catalog_identity() if paths else None,
+              "section": section, "diagnostics": _diagnostics(section)}
+    if evidence:
+        prefix = "sample project " if study else "run project "
+        subjects = {a["role"][len(prefix):]: a["sha256"] for a in found if a["role"].startswith(prefix)}
+        for label in report["diagnostics"]["runs_not_verified"]:
+            subjects.pop(label, None)
+        report["evidence"], evidence_files = evidence_tools.collect(
+            evidence, out_dir, subjects=subjects if paths else None)
+        found.extend(evidence_files)
+    if radiometry:
+        from .light_report import add_light_diagnostics, light_report
+
+        report["radiometry"] = light_report(radiometry, disk_radius_mm, runs=section["runs"] if paths else None)
+        add_light_diagnostics(report["diagnostics"], report["radiometry"])
+        found.extend(_artifact(path, out_dir, f"radiometry {i}") for i, path in enumerate(radiometry, 1))
     if project is not None:
         found.append(_artifact(project, out_dir, "current project"))
         report["current_project"] = wc.relative(project, out_dir)
@@ -197,10 +279,17 @@ def build_report(paths, *, out_dir=None, project=None, plots=None, changes=None,
     report["plots"] = [_artifact(p, out_dir, "plot") for p in _plot_files(plots)]
     found.extend(report["plots"])
     report["artifacts"] = found
-    wc.write_json(out_dir / "report.json", report)
     text = "\n".join(render_markdown(report)) + "\n"
+    if evidence or radiometry:
+        outputs = ("report.json", "report.md")
+        wc.check_output(out_dir, True, outputs, keep=[out_dir / file["path"] for file in found])
+        if bundle and any(Path(bundle).resolve() == (out_dir / name).resolve() for name in outputs):
+            raise wc.WorkflowError("OUTPUT_EXISTS", "a report output conflicts with the bundle")
+    wc.write_json(out_dir / "report.json", report)
     with open(out_dir / "report.md", "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
+    if bundle:
+        report["bundle"] = {"path": Path(bundle).as_posix(), **evidence_tools.write_bundle(report, out_dir, bundle)}
     report["paths"] = {"markdown": (out_dir / "report.md").as_posix(), "json": (out_dir / "report.json").as_posix()}
     return report
 
@@ -210,7 +299,33 @@ def _target_cells(targets):
                      for t in targets) or "-"
 
 
-def render_markdown(report):
+def _text(value):
+    text = escape(value or "-").replace("[", "&#91;").replace("]", "&#93;").replace("|", "&#124;")
+    return text.replace("\n", " ").replace("\r", " ")
+
+
+def _link(name, label=None):
+    return f"[{_text(label or name)}]({quote(name)})"
+
+
+def _evidence_section(evidence):
+    counts = evidence["counts"]
+    parent = Path(evidence["index"]).parent
+    lines = ["## Evidence", "", f"{_link(evidence['index'])} covers {counts['items']} items, "
+             f"{counts['missing']} missing, {counts['sources']} distinct source files. "
+             "Assessments are copied from the index. Commands are recorded only.", ""]
+    fields = ["id", "subject", "metric", "stage", "grid", "cohort", "scope", "value", "unit", "status",
+              "assessment", "access", "command"]
+    rows = []
+    for item in evidence["items"]:
+        sources = " ".join(_link((parent / path).as_posix(), str(i)) for i, path in enumerate(item["sources"], 1))
+        cells = [_text(item.get(key)) for key in fields]
+        cells[1] = _link((parent / item["project"]).as_posix(), item["subject"])
+        rows.append([*cells, sources or "-"])
+    return lines + _table([*fields, "sources"], rows) + [""]
+
+
+def _result_sections(report):
     section = report["section"]
     lines = ["# OpenSci result report", "",
              f"Generated {report['generated']} with os-optics {report['engine']['engine_version']} "
@@ -224,7 +339,8 @@ def render_markdown(report):
             lines.append(f"Base project: {base.get('file') or '-'}, project hash `{base.get('project_hash')}`")
         lines.append("")
         lines += _table(["parameter", "unit", "values"], [
-            [p["name"], p["unit"] or "-", ", ".join(_fmt(v) for v in p["values"])] for p in section["parameters"]])
+            [p["name"], p.get("unit") or "-", ", ".join(_fmt(v) for v in p.get("values") or []) or "-"]
+            for p in section["parameters"]])
         lines += ["", f"Selected targets: {section['selected_targets'] or 'all'}; constraints: "
                       f"{wc.canonical_json(section['constraints'])}; objective: "
                       f"{wc.canonical_json(section['objective'])}; budget: "
@@ -285,15 +401,28 @@ def render_markdown(report):
                          f"{wc.canonical_json(section['no_feasible']['failed_constraints'])}.")
         lines.append(f"Feasible samples: {section['feasible']}.")
         lines.append("")
+        lines += ["SAVED_RUN compares the sample with a verified saved run. SESSION_ATTACHMENT checks a separate "
+                  "complete run attached to a selective evaluation. RECORD_ONLY checks the saved record against "
+                  "the summary. NOT_RUN marks a missing evaluation. No evaluations were rerun.", ""]
+        bindings = [sample["result_binding"]["status"] for sample in section["samples"] if "result_binding" in sample]
+        if bindings:
+            lines += [f"Samples with verified execution-time result bindings: {bindings.count('VERIFIED')}"
+                      f"/{len(bindings)}. A missing binding leaves the original measurements unconfirmed by this "
+                      "check, even when a saved run verifies.", ""]
         shown = section["samples"][:MAX_SAMPLE_ROWS]
         rows = []
         for s in shown:
             params = ", ".join(f"{k}={_fmt(v['value'])} {v['unit'] or ''}".strip()
                                for k, v in (s["parameters"] or {}).items())
             run = f"[run]({s['run_dir']})" if s["run_dir"] else "-"
-            rows.append([s["sample_id"], s.get("outcome_label", s["outcome"]), params, _target_cells(s["targets"]),
-                         (s["error"] or {}).get("code") or "-", run])
-        lines += _table(["sample", "outcome", "parameters", "targets (value unit status)", "error", "run"], rows)
+            verification = s["verification"]
+            if "result_binding" in s:
+                verification += f", binding {s['result_binding']['status']}"
+            rows.append([s["sample_id"], s.get("outcome_label", s["outcome"]), s.get("state"), params,
+                         _target_cells(s["targets"]),
+                         (s["error"] or {}).get("code") or "-", verification, run])
+        lines += _table(["sample", "outcome", "job state", "parameters", "targets (value unit status)", "error",
+                         "verification", "run"], rows)
         if len(section["samples"]) > MAX_SAMPLE_ROWS:
             lines.append(f"\n{len(section['samples']) - MAX_SAMPLE_ROWS} more samples in "
                          f"[table.csv]({section['study_dir']}/table.csv).")
@@ -319,6 +448,21 @@ def render_markdown(report):
     lines.append("- Runs whose files do not match their recorded hashes: "
                  + (", ".join(diag.get("runs_not_verified") or []) or "none"))
     lines.append("")
+    return lines
+
+
+def render_markdown(report):
+    section = report["section"]
+    if section["kind"] == "artifacts":
+        lines = ["# OpenSci result report", "", f"Generated {report['generated']} from supplied files.", ""]
+    else:
+        lines = _result_sections(report)
+    if "evidence" in report:
+        lines += _evidence_section(report["evidence"])
+    if "radiometry" in report:
+        from .light_report import render_light
+
+        lines += render_light(report["radiometry"]) + [""]
     for extra in report.get("sections") or []:
         lines += [f"## {extra['title']}", "", *extra["lines"], ""]
     if report.get("current_project") and section["kind"] == "study":
@@ -353,7 +497,7 @@ def render_markdown(report):
                 lines += [f"Vector version: [{plot['path']}]({plot['path']})", ""]
     lines += ["## Artifacts", ""]
     lines += _table(["role", "path", "sha256", "bytes"], [
-        [a["role"], f"[{a['path']}]({a['path']})", a["sha256"][:16], a["bytes"]] for a in report["artifacts"]])
+        [a["role"], _link(a["path"]), a["sha256"][:16], a["bytes"]] for a in report["artifacts"]])
     return lines
 
 
@@ -361,19 +505,34 @@ def main(argv=None):
     def workflow():
         parser = wc.ArgumentParser(prog=PROG, description=__doc__,
                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-        parser.add_argument("paths", nargs="+", type=Path, help="One study directory, or run directories")
+        parser.add_argument("paths", nargs="*", type=Path, help="One study directory, or run directories")
+        parser.add_argument("--evidence", type=Path, help="CSV with measured or missing items and source hashes")
+        parser.add_argument("--bundle", type=Path, help="New ZIP for standalone evidence and its declared files")
+        parser.add_argument("--verify", type=Path, help="Check a ZIP or its extracted directory without rerunning")
+        parser.add_argument("--sha256", help="Expected ZIP hash (extracted directory: report.json hash)")
+        parser.add_argument("--radiometry", action="append", type=Path, help="Saved radiometry file per run, in order")
+        parser.add_argument("--disk-radius-mm", type=float, help="Integration radius in mm for --radiometry")
         parser.add_argument("--project", type=Path, help="Current Project JSON for freshness")
         parser.add_argument("--plots", nargs="*", type=Path, help="Plot files or directories to link")
         parser.add_argument("--changes", type=Path, help="Change record of an edit (os-optics-kit edit)")
         parser.add_argument("--out", type=Path, help="Report directory")
         args = parser.parse_args(argv)
+        if args.verify:
+            if any(v is not None for k, v in vars(args).items() if k not in ("verify", "sha256", "paths")) or args.paths:
+                raise wc.WorkflowError("BAD_ARGUMENT", "--verify takes only an optional --sha256")
+            return evidence_tools.verify_bundle(args.verify, sha256=args.sha256)
+        if args.sha256 is not None:
+            raise wc.WorkflowError("BAD_ARGUMENT", "--sha256 needs --verify")
         report = build_report(args.paths, out_dir=args.out, project=args.project, plots=args.plots,
-                              changes=args.changes)
+                              changes=args.changes, evidence=args.evidence, bundle=args.bundle,
+                              radiometry=args.radiometry, disk_radius_mm=args.disk_radius_mm)
         section = report["section"]
         return {"status": "COMPLETED", "kind": section["kind"], "paths": report["paths"],
                 "counts": section.get("counts"), "best": section.get("best"),
                 "no_feasible": section.get("no_feasible"), "diagnostics": report["diagnostics"],
-                "artifacts": len(report["artifacts"]), "plots": len(report["plots"])}
+                "artifacts": len(report["artifacts"]), "plots": len(report["plots"]),
+                **({"evidence": report["evidence"]["counts"]} if "evidence" in report else {}),
+                **({"bundle": report["bundle"]} if "bundle" in report else {})}
 
     return wc.emit(lambda: wc.refuse_denied_output(workflow))
 

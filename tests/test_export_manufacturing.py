@@ -278,8 +278,9 @@ class ManufacturingTableTests(unittest.TestCase):
             # ET: the lens part's, to 1e-6 mm
             self.assertEqual(element["edge_thickness"]["value"], f"{part.edge_thickness_mm():.6f}")
             self.assertEqual(row["edge_thickness_mm"], element["edge_thickness"]["value"])
-            # mechanical (outline) diameter: the larger mechanical semi-diameter of the two surfaces, the part outline
-            semi = max(Decimal(front["mechanical_semi_diameter_mm"]), Decimal(back["mechanical_semi_diameter_mm"]))
+            # A glass outline spans the two profiles, even when a cemented neighbour is wider.
+            semi = max(Decimal(face.get("profile_semi_diameter_mm", face["mechanical_semi_diameter_mm"]))
+                       for face in (front, back))
             self.assertEqual(Decimal(element["outline_diameter"]["value"]), 2 * semi)
             self.assertEqual(Decimal(element["outline_diameter"]["value"]), 2 * Decimal(part.outline.half_widths_text[0]))
             # glass: as the surface table states it
@@ -320,6 +321,48 @@ class ManufacturingTableTests(unittest.TestCase):
         aspheric = [s for e in model["elements"] for s in e["surfaces"] if "asphere" in s]
         self.assertTrue(aspheric)
         self.assertTrue(all(s["asphere"]["value"]["coefficients_mm"] for s in aspheric))
+
+    def test_cemented_face_and_smaller_glass_have_distinct_diameters(self):
+        from os_optics.prescription import extract_surface_table
+
+        project = self.projects["zoom"]
+        table, _ = extract_surface_table(json.loads(project.read_text(encoding="utf-8")), configuration_id="config-2")
+        if "profile_semi_diameter_mm" not in table.as_dict()["surfaces"][0]:
+            self.skipTest("this Engine does not distinguish surface profiles from mechanical envelopes")
+        out = self.temp / "cemented"
+        code, reply, err = _export(project, out, "--configuration", "config-2")
+        self.assertEqual((code, err, reply["status"]), (0, "", "EXPORTED"))
+        model, _, _ = _read(out)
+        elements = {e["element_id"]: e for e in model["elements"]}
+        for lens, diameter, envelope in (("L1", 32.8, 34.95), ("L7", 10.7, 10.95)):
+            front, rear = elements[lens + ":G1"], elements[lens + ":G2"]
+            self.assertAlmostEqual(float(rear["outline_diameter"]["value"]), diameter)
+            self.assertTrue(rear["outline_diameter"]["source"].endswith(".profile_semi_diameter_mm"))
+            self.assertAlmostEqual(float(front["outline_diameter"]["value"]), envelope)
+            shared = rear["surfaces"][0]["mechanical_diameter"]
+            self.assertEqual(shared, front["surfaces"][1]["mechanical_diameter"])
+            self.assertAlmostEqual(float(shared["value"]), envelope)
+
+    def test_a_wrong_cemented_diameter_still_refuses_the_whole_table(self):
+        from os_optics.prescription import extract_surface_table
+
+        project = self.projects["zoom"]
+        table, entries = extract_surface_table(json.loads(project.read_text(encoding="utf-8")), configuration_id="config-2")
+        for key in ("profile_semi_diameter_mm", "mechanical_semi_diameter_mm"):
+            with self.subTest(key):
+                data = table.as_dict()
+                shared = next(s for s in data["surfaces"] if s["element"] == "L1" and s["element_surface"] == "S2")
+                if key not in shared:
+                    continue
+                shared[key] = "18"
+                out = self.temp / ("bad-" + key)
+                altered = SimpleNamespace(as_dict=lambda: data)
+                with patch.object(em, "_extractor", return_value=lambda *a, **kw: (altered, entries)):
+                    code, reply, err = _export(project, out, "--configuration", "config-2")
+                self.assertEqual((code, err, reply["status"]), (1, "", "REFUSED"))
+                self.assertIn("L1:G2", [e["where"] for e in reply["refused"]["shown"]
+                                        if e["code"] == "TABLE_PART_MISMATCH"])
+                self.assertEqual([p.name for p in out.iterdir()], ["loss-log.json"])
 
     def test_a_zoom_project_needs_its_configuration(self):
         code, reply, err = _export(self.projects["zoom"], self.temp / "zoom-none")

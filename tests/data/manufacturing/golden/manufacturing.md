@@ -27,7 +27,7 @@ Component `L1`, table surfaces 0, 1. Glass `HOYA_LAC7` (LAC7; catalog HOYA_LAC7,
 | centre_thickness | 1.106 | mm |  | surface_table:surfaces[0].thickness_mm |
 | centre_thickness_tolerance | +0.05/-0.05 | mm | ±0.05 | spec:defaults.centre_thickness_tolerance |
 | edge_thickness | 1.699703 | mm |  | lens_part:edge_thickness |
-| outline_diameter | 7.597245371742 | mm |  | surface_table:surfaces[0].mechanical_semi_diameter_mm |
+| outline_diameter | 7.597245371742 | mm |  | surface_table:surfaces[0].profile_semi_diameter_mm |
 | outline_tolerance | +0/-0.02 | mm | +0/-0.02 | spec:defaults.outline_tolerance |
 | centering | 4/ 2' |  | 4/ 2' | spec:defaults.centering |
 | surfaces.S1.radius | 15.387000000000000150869535 | mm | 15.387000000000000150869535 CX | surface_table:surfaces[0].radius_mm |
@@ -77,7 +77,7 @@ Component `L2`, table surfaces 2, 3. Glass `INFRARED_CAF2` (CAF2; catalog INFRAR
 | centre_thickness | 2.902 | mm |  | surface_table:surfaces[2].thickness_mm |
 | centre_thickness_tolerance | +0.02/-0.02 | mm | ±0.02 | requirements:parts.L2.centre_thickness_tolerance_mm |
 | edge_thickness | 0.767335 | mm |  | lens_part:edge_thickness |
-| outline_diameter | 8.043617104422 | mm |  | surface_table:surfaces[2].mechanical_semi_diameter_mm |
+| outline_diameter | 8.043617104422 | mm |  | surface_table:surfaces[2].profile_semi_diameter_mm |
 | outline_tolerance | +0/-0.02 | mm | +0/-0.02 | spec:defaults.outline_tolerance |
 | centering | 4/ 2' |  | 4/ 2' | spec:defaults.centering |
 | surfaces.S1.radius | 7.59600000000000041778 | mm | 7.59600000000000041778 CX | surface_table:surfaces[2].radius_mm |
@@ -127,7 +127,7 @@ Component `L3`, table surfaces 4, 5. Glass `HOYA_LAC7` (LAC7; catalog HOYA_LAC7,
 | centre_thickness | 1.091 | mm |  | surface_table:surfaces[4].thickness_mm |
 | centre_thickness_tolerance | +0.05/-0.05 | mm | ±0.05 | spec:defaults.centre_thickness_tolerance |
 | edge_thickness | 2.011069 | mm |  | lens_part:edge_thickness |
-| outline_diameter | 8.168534358102 | mm |  | surface_table:surfaces[4].mechanical_semi_diameter_mm |
+| outline_diameter | 8.168534358102 | mm |  | surface_table:surfaces[4].profile_semi_diameter_mm |
 | outline_tolerance | +0/-0.02 | mm | +0/-0.02 | spec:defaults.outline_tolerance |
 | centering | 4/ 2' |  | 4/ 2' | spec:defaults.centering |
 | surfaces.S1.radius | 407.06000000000000418539092 | mm | 407.06000000000000418539092 CX | surface_table:surfaces[4].radius_mm |
@@ -177,7 +177,7 @@ Component `L4`, table surfaces 6, 7. Glass `INFRARED_CAF2` (CAF2; catalog INFRAR
 | centre_thickness | 3.025 | mm |  | surface_table:surfaces[6].thickness_mm |
 | centre_thickness_tolerance | +0.05/-0.05 | mm | ±0.05 | spec:defaults.centre_thickness_tolerance |
 | edge_thickness | 1.246565 | mm |  | lens_part:edge_thickness |
-| outline_diameter | 8.606920255594 | mm |  | surface_table:surfaces[6].mechanical_semi_diameter_mm |
+| outline_diameter | 8.606920255594 | mm |  | surface_table:surfaces[6].profile_semi_diameter_mm |
 | outline_tolerance | +0/-0.02 | mm | +0/-0.02 | spec:defaults.outline_tolerance |
 | centering | 4/ 2' |  | 4/ 2' | spec:defaults.centering |
 | surfaces.S1.radius | 8.87600000000000012568416 | mm | 8.87600000000000012568416 CX | surface_table:surfaces[6].radius_mm |

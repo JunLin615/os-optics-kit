@@ -110,6 +110,31 @@ def collect(inputs: inp.Inputs, profile: pf.EffectiveProfile, families: Sequence
     return found
 
 
+def run_pose(args: Any) -> dict[str, Any]:
+    """One explicit command on a Project. No files written and no historical plan findings substituted."""
+
+    from ..cad import lens_source
+    from . import assembly, dfa
+
+    document, _, _ = lens_source._read_source(args.source)
+    if args.identity:
+        if args.focus_mm is not None or args.profile is not None or args.overlay:
+            raise wc.WorkflowError("BAD_ARGUMENT", "--identity takes only the Project")
+        digest = dfa.project_hash(document)
+        if digest is None:
+            raise wc.WorkflowError("PROJECT_INVALID", "the Engine could not read this Project")
+        return {"status": "SHOWN", "project_hash": digest,
+                "components": [c["instance_id"] for c in document["components"]]}
+    if args.focus_mm is None:
+        raise wc.WorkflowError("BAD_ARGUMENT", "--assembly needs the actual --focus-mm command")
+    try:
+        specification = json.loads(args.assembly.read_bytes(), object_pairs_hook=pf._no_duplicates)
+    except (OSError, ValueError) as exc:
+        raise wc.WorkflowError("ASSEMBLY_INVALID", f"cannot read {args.assembly.name}: {exc}") from None
+    profile = pf.load(args.profile, args.overlay) if args.profile is not None or args.overlay else None
+    return assembly.check_pose(document, assembly=specification, focus_mm=args.focus_mm, profile=profile)
+
+
 def run_check(args: Any) -> dict[str, Any]:
     families, families_default, selected_rules = parse_families(args.family, args.select)
     rules = [*_items(args.rule_ids), *selected_rules]

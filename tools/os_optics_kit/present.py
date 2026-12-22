@@ -16,7 +16,8 @@ presentation.json is the folder name (a folder named "run" takes its parent's na
 DIR/presentation.json: the theme, the sources (paths relative to the file) and default assets — a system view and
 the power distribution per run, a target chart for runs with targets, a curve per study target, and with several
 runs a target comparison and a side-by-side view; --animate adds an orbit and a playback of the first study.
-Edit the file or use --set, then build.
+Edit the file or use --set, then build. Plot types sections, lineage and mtf-envelope compare saved Projects,
+node log --graph snapshots and optical MTF tables (see present settings).
 
 build draws every asset into the specification's directory (or --out DIR2, which receives its own
 presentation.json): assets/<id>/ (image, vector formats, data, captions, provenance.json), previews/<id>.png,
@@ -72,6 +73,9 @@ class BuildContext:
         self._browser = browser
         self.quiet = quiet
         self._sources: dict[str, pres.Source] = {}
+        # Check the run bytes before a cached prescription plot can be reused.
+        self._verify_runs = {s for a in spec.get("assets", []) if a.get("enabled", True) and a.get("kind") == "plot"
+                             and a.get("type") in ("sections", "mtf-envelope") for s in references(a)[0]}
         self._built: dict[str, dict] = {}
         self._progress_mark: dict[str, int] = {}
 
@@ -95,7 +99,8 @@ class BuildContext:
                     "SOURCE_UNKNOWN", f"source {source_id!r} is not declared in presentation.json",
                     recovery=f"add sources.{source_id}.path or use one of {sorted(self.spec.get('sources') or {})}",
                     source=source_id)
-            self._sources[source_id] = pres.resolve_source(self.spec_dir, source_id, entry)
+            self._sources[source_id] = pres.resolve_source(self.spec_dir, source_id, entry,
+                                                           verify=source_id in self._verify_runs)
         return self._sources[source_id]
 
     def asset_dir(self, asset_id):
@@ -403,7 +408,10 @@ def _animation(asset, ctx):
 
 
 def _plot_types():
-    return {"sweep": build_plot_sweep, "power": build_plot_power, "targets": _targets_plot}
+    from . import prescription_figures
+
+    return {"sweep": build_plot_sweep, "power": build_plot_power, "targets": _targets_plot,
+            **dict.fromkeys(prescription_figures.PLOTS, prescription_figures.build)}
 
 
 def build_plot(asset, ctx):
@@ -434,7 +442,8 @@ def references(asset):
             for item in value:
                 walk(item, key)
         elif isinstance(value, str):
-            if key in ("source", "study", "sources", "framing_sources"):
+            if key in ("source", "study", "sources", "framing_sources") or (
+                    key == "table" and asset.get("type") == "mtf-envelope"):
                 sources.append(value)
             elif key in ("asset", "assets"):
                 assets.append(value)
@@ -529,10 +538,12 @@ def asset_fingerprint(asset, ctx, theme, identities, source_ids, asset_ids):
     a replayed file."""
     replayed = [wc.sha256_file(ctx.spec_dir / asset[key]) for key in ("sequence",)
                 if isinstance(asset.get(key), str) and (ctx.spec_dir / asset[key]).is_file()]
+    sources = ctx.spec.get("sources") or {}
+    # The source order determines each prescription's colour across section and MTF figures.
+    palette = list(sources) if asset.get("type") in ("sections", "mtf-envelope") else len(sources)
     return pres.fingerprint(asset, theme.summary(), theme.labels, identities,
                             [(ctx.built(a) or {}).get("fingerprint") for a in asset_ids],
-                                   {s: (ctx.spec.get("sources") or {}).get(s) for s in source_ids},
-                            len(ctx.spec.get("sources") or {}), replayed)
+                            {s: sources.get(s) for s in source_ids}, palette, replayed)
 
 
 def _draw(asset, ctx, theme, source_ids, asset_ids, entry, fingerprint):
@@ -657,7 +668,14 @@ def build(spec_path, *, settings=(), only=None, out_dir=None, gallery=True, brow
     ctx_spec = spec if in_place else rebase_sources(spec, spec_dir, out_dir)
     ctx = BuildContext(ctx_spec, out_dir, out_dir, browser=browser, quiet=quiet)
     declared = []
-    for source_id in ctx_spec.get("sources", {}):
+    for source_id, entry in ctx_spec.get("sources", {}).items():
+        # A plot source may sit next to presentation.json, never among files a build replaces or clears.
+        if entry.get("kind") in ("project", "node-log", "mtf"):
+            path = (out_dir / entry["path"]).resolve()
+            reserved = (pres.ASSETS_DIR, pres.PREVIEWS_DIR, ".cache", pres.SPEC_FILE, pres.MANIFEST_FILE,
+                        "index.html", "contact-sheet.png")
+            if any(path.is_relative_to((out_dir / name).resolve()) for name in reserved):
+                raise pres.PresentationError("OUTPUT_INVALID", f"source {source_id!r} overlaps generated files")
         try:
             declared.append(ctx.source(source_id))
         except pres.PresentationError:

@@ -92,12 +92,13 @@ class TeamStore:
     """The ``.os-optics/team`` folder of one workspace, or ``.os-optics/designs/<id>/team`` of the design the process
     is bound to (``design``; None: the workspace-wide store)."""
 
-    def __init__(self, workspace: str | os.PathLike | None = None):
+    def __init__(self, workspace: str | os.PathLike | None = None, *, review: str | None = None):
         binding = design_scope.current()
         self.workspace = find_workspace(workspace).resolve()
         self.design = binding.design if binding is not None else None
         self.root = (design_scope.design_dir(self.workspace, self.design) / TEAM_DIR if self.design
                      else self.workspace / STORE_DIR / TEAM_DIR)
+        design_scope.guard_review(self.root / "reviews" / review if review else None)
         self.journal = self.root / JOURNAL
         self.lock_path = self.root / "LOCK"
 

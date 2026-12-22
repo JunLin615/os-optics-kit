@@ -51,7 +51,9 @@ COMPENSATED_EVALUATORS = {"run_project": "os_optics_kit.study.compensation:run_c
 EVALUATORS = {"run_project": DEFAULT_EVALUATOR, "session": SESSION_EVALUATOR}
 #: ``module:function`` of every built-in evaluator -> its mode.
 MODES = {DEFAULT_EVALUATOR: "run_project", SESSION_EVALUATOR: "session",
-         **{name: mode for mode, name in COMPENSATED_EVALUATORS.items()}}
+         **{name: mode for mode, name in COMPENSATED_EVALUATORS.items()},
+         "os_optics_kit.study.interventions:evaluate": "run_project",
+         "os_optics_kit.study.interventions:evaluate_session": "session"}
 #: What a session sample asks the Engine for (the plan adds beam trace, plane readings, ray paths, model scope).
 SESSION_OUTPUTS = ("requirements", "solid_check")
 #: Added for a design that states a power rating: its exposure warnings decide the status.
@@ -219,22 +221,24 @@ def states_power_rating(evaluation):
     return any(part.power_ratings for part in evaluation.request.project.components)
 
 
-def run_session(request, sample_dir, limits=None):
+def run_session(request, sample_dir, limits=None, *, session=None, read_results=None):
     """Evaluate the request's Project with this process's ``EvaluationSession`` (module docstring) and return the
-    sample record; no run directory is written."""
+    sample record; no run directory is written. Internal probes can omit sample_dir for an in-memory
+    evaluation and supply a session and a callback reading additional measurements from its RunResults."""
     from os_optics.local import LocalRunError, load_project
     from os_optics.run_control import RunStopped
 
     limits = normalize_limits(limits)
     selected = request["selected_targets"]
-    sample_dir = Path(sample_dir)
-    sample_dir.mkdir(parents=True, exist_ok=True)
-    _clear_run(sample_dir)
+    if sample_dir is not None:
+        sample_dir = Path(sample_dir)
+        sample_dir.mkdir(parents=True, exist_ok=True)
+        _clear_run(sample_dir)
     started = time.monotonic()
     clock = time.perf_counter()
     stop = {"code": None}
     monitor = _monitor(limits, started, stop)
-    project_file = wc.write_json(sample_dir / "project.json", request["project"])
+    project_file = None if sample_dir is None else wc.write_json(sample_dir / "project.json", request["project"])
     try:
         project = load_project(json.loads(json.dumps(wc.json_safe(request["project"]))))
     except LocalRunError as exc:
@@ -245,7 +249,7 @@ def run_session(request, sample_dir, limits=None):
     record["identity"]["project_hash"] = project.content_hash()
     outputs = SESSION_OUTPUTS
     extended = []
-    session = worker_session()
+    session = worker_session() if session is None else session
     try:
         evaluation = session.evaluate(project, outputs=outputs, monitor=monitor)
         if evaluation.optical_solids is None or evaluation.optical_solids.valid:
@@ -278,6 +282,9 @@ def run_session(request, sample_dir, limits=None):
     if evaluation.optical_solids is not None and not evaluation.optical_solids.valid:
         # the record, and so the complete run, is refused for invalid optical solids: give the default evaluator's
         # refusal record (it refuses while lowering, before any trace)
+        if sample_dir is None:
+            return _finish(wc.error_record("run", "OPTICAL_SOLIDS_INVALID", [], selected=selected,
+                                           seconds=time.perf_counter() - clock), monitor, stop)
         record = wc.run_sample(request["project"], sample_dir, targets=selected, write_run=False, monitor=monitor)
         record["evaluation"] = {"evaluator": "session", "outputs": list(outputs), "extended": [], "complete": False,
                                 "not_computed": [], "fallback": "run_optical_project",
@@ -285,6 +292,8 @@ def run_session(request, sample_dir, limits=None):
         record["seconds"] = time.perf_counter() - clock
         return _finish(record, monitor, stop)
     record.update(wc.sample_from_evaluation(evaluation, selected, outputs=outputs, extended=extended))
+    if read_results is not None:
+        record["readings"] = read_results(evaluation.results())
     record["seconds"] = time.perf_counter() - clock
     return _finish(record, monitor, stop)
 

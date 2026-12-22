@@ -47,6 +47,21 @@ Development and release are separate tracks.
   and the release-baseline path of CI check published packages for that track. See
   [Merge features and publish a release](#merge-features-and-publish-a-release).
 
+### When a development build changes the input hash
+
+A new Engine request schema can change the input hashes of unchanged Projects before the package version
+changes. Build the Engine wheel from its merged commit and [verify the cases](#verify-against-a-local-engine-wheel).
+Check `baseline_checks.outcome` and `baseline_checks.image_run` separately. Regenerate each affected case with
+`os-optics-kit cases images NAME` in a checkout using that wheel. Omitting view options replays the original
+cameras, sections and sizes. That command keeps existing figures. Redraw them separately with the scripts
+named in `images.json` and [record any changed figures](case-format.md#updating-cases). Check the new image
+records with `os-optics-kit cases index --check` and `os-optics-kit cases verify --all`. Keep the recorded
+assessments when they still agree.
+
+Record the Engine commit and build identity in the Kit pull request. Leave `engine.verified_version` at the
+verified public release on this track. To reproduce an earlier release, use that Kit release's case files
+and its paired Engine. The two pairs can have the same package versions and different image run identities.
+
 ## Deterministic catalog snapshot
 
 Cases and catalog tests never use "whatever release is current". The runner prepares the snapshot in

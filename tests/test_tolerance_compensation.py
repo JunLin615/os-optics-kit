@@ -344,10 +344,10 @@ def test_set_compensator_on_a_perturbed_field_is_refused(monkeypatch):
 
 
 def test_compensator_nominal_that_changes_the_base_is_refused(monkeypatch):
-    from os_optics_kit import sensitivity_analysis as sa
+    from os_optics_kit.study import parameters as params
 
     _fake_fields(monkeypatch)
-    monkeypatch.setattr(sa, "base_nominal", lambda document, comp: document[comp["field"]])
+    monkeypatch.setattr(params, "base_nominal", lambda document, comp: document[comp["field"]])
     plan = _plan({"name": "waist_trim", "field": "waist", "mode": "set", "nominal": 520.0})
     with pytest.raises(wc.WorkflowError) as caught:
         cm.check_documents(plan, {"waist": 500.0}, [("s0001", {"waist": 500.0})])

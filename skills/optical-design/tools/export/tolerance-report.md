@@ -12,6 +12,10 @@ os-optics-kit export tolerance-report [PROJECT] --tolerance TOL_DIR [--sensitivi
 `PROJECT` defaults to the study's `samples/s0000/project.json`. A given Project must be the study's base Project
 (`PROJECT_MISMATCH`).
 
+Add `--pieces` for verified grouped samples, actual offsets, commands and field readings. See
+`tools/export/pieces.md` for holdouts and matching external trials. Locked-focus summaries keep optical,
+mechanical, policy and joint counts separate. Unknown decisions suppress the corresponding Wilson interval.
+
 ## Bindings
 
 A parameter or compensator may state `"binds": {"element", "surface", "field"}` in its spec. Otherwise the kit infers

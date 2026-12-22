@@ -20,6 +20,12 @@
 属于某个需求的 Project 完成一项研究后，在设计树中记为一个节点，而不是每个样本一个节点：命令的输出在 `node` 下
 给出它（[完成的运行自动成为节点](design-tree.md#完成的运行自动成为节点)）。
 
+### 选择研究方法
+
+- 规划[分组物理偏差](physical-tolerances.md)，按实物编号[锁定每个工况的调焦量](locked-focus.md)，再做[配对与独立留出复验](paired-tolerance.md)。
+- 用[分组干预](sensitivity-interventions.md)追查哪些偏差造成失效。用[温度研究](thermal-study.md)检查材料适用范围、结构变化和焦点漂移。
+- [约束策略](constraint-policy.md)指定哪些工艺检查只供诊断，哪些要进入搜索或逐件验收。
+
 ## 用多个工作进程运行研究
 
 ```bash
@@ -47,6 +53,34 @@ os-optics-kit sweep sweep.json --base project.json --out study --workers 4
 的工作进程会被终止（带补偿的公差样本最多进行 `compensation.max_evaluations + 2` 次引擎运行，按相应倍数的
 时间限制计算）。两种情况下样本都记为 `CANCELLED`，错误代码为 `RUN_STOPPED`，原因（`TIME_LIMIT`、
 `MEMORY_LIMIT`）作为问题代码。串行调度器没有其他抢占方式。
+
+## 读取命令和样本结果
+
+先用 `os-optics-kit study status study` 检查已有研究。对保留了运行目录的样本，可以继续用
+`os-optics-kit summary RUN` 和 `os-optics-kit view RUN --once` 检查。每条命令的 `exit_code`
+只表示本次进程的退出码。仅凭运行目录无法确定当初写出它的进程如何退出。
+
+- **研究。** `progress` 和 `execution.state` 描述整个批次。`states` 统计任务状态，`by_execution`
+  统计有记录的引擎执行情况，`outcomes` 统计样本的目标判定结果。任务可以是 `COMPLETED`，同时引擎拒算
+  （`RUN_REFUSED`），样本结果为 `ERROR` 且没有运行目录。请查看 `refusals.shown` 和
+  `samples/<sample_id>/sample.json` 中完整的 `error.problems`。简表中的 `execution.refused` 只计本次执行时规划器拒绝的样本。
+  `refusals.total` 统计当前所有样本记录中的规划器拒绝和引擎拒算，也包含复用的记录。
+  仅凭 `run_dir` 为空无法判定拒算，session 评估器可以算完但不保存运行目录。
+- **样本。** 候选研究输出统计所有拒算样本，包含前十行以外的样本。`table.csv` 和 `summary.json`
+  的每一行都保留 `state`、`refused`、`execution_outcome`、逐项目标状态和判定，以及按观测面 ID
+  记录的功率状态 `observation_power_states`。命令输出中的 `observations_by_power_state` 按所有样本
+  中的观测面计数。旧档案只能从保存了功率状态的目标行还原对应观测面，缺少记录的观测面不计数。
+- **单次运行。** `summary` 根据声明的目标和执行情况返回退出码。例如，三个几何目标都达成时，
+  `requirement_outcome` 可为 `PASS`，退出码为 0，同时 `status` 和观测面的 `quantity_state`
+  都为 `OUT_OF_MODEL_SCOPE`。请根据 `notices` 中列出的目标或观测面查看说明和问题代码。
+  如果旧运行缺少执行记录，`summary` 会提示 `EXECUTION_NOT_RECORDED` 并返回退出码 3。
+  各项目标判定原样保留。即使目标全部达成或未声明目标，`requirement_outcome` 也会标为 `UNKNOWN`。
+  使用以 W 为单位的功率时，核对 `power_complete` 和引擎给出的边界。上界缺失或为 null 时不可估算透过率。
+  `untraced_power_W` 和可选的 `untraced_power_parts` 仅供诊断。各项贡献可能重叠，合计可能超过输入功率。
+  不可将其与已追迹功率相加或视为损耗。系统账本守恒也不能证明观测面功率已知。
+- **查看器。** 即使只有未计算的预览或部分完成的运行，`view --once` 也可返回退出码 0 和
+  `scene_available: true`。使用数值前查看快照中的 `result_mode`、`execution`、`target_summary`、
+  `quantities` 和 `notices`。
 
 ## 中断、查看与续跑
 
@@ -78,6 +112,54 @@ os-optics-kit study run study --resume         # 只运行没有完成记录的�
 或目录版本规划的研究，`study run` 无论是否加 `--resume` 都会拒绝（`STUDY_IDENTITY_CHANGED` 指出变化的
 字段）：用其规划命令加 `--overwrite` 重新规划。
 
+续跑时，即使已有结果，工具也会核对磁盘请求与规划。内置评估器还会核对样本的 `project.json` 与请求内容，
+并在样本记录仍存在时比较文件摘要。对已保存的 `run_project` 结果，工具还会验证引擎文件清单，
+核对 Project 和引擎构建，并比较样本记录中的结果标识、结果类别和目标。补偿求解成功的样本还会核验补偿后的运行。
+缺少证据或文件损坏时，只重跑受影响的样本。会话记录、明确指定 `run_directory: false` 的请求、拒绝记录及自定义
+评估器仍按各自规则复用。会话附带的完整运行由 `--keep-runs` 单独核验。
+
+## 核算研究和外部作业成本
+
+```bash
+os-optics-kit study budget study --quota-core-min 30 --reserve-core-min 4
+os-optics-kit study budget --receipt serial.csv --quota-exclusive-min 10
+```
+
+第一条命令读取当前没有执行任务的研究目录。每次尝试按工作进程实际占用的评估秒数除以 60 折算核分钟。
+补偿求解中的试算只计一次，排队和启动进程的时间不计。多线程评估的进程占用时间与 CPU 时间可能有差别。
+日志保留失败、重试及 `--keep-runs` 额外完整运行的成本，复用结果不再计费。旧日志缺少计时时，工具从仍保存的
+样本及其最近一次附加完整运行中读取耗时，`worker.legacy_run_times` 给出采用该方式的次数。缺失的尝试编号
+计入 `worker.unmetered`。例如，只保留第 3 次尝试的计时时，仅计入本次耗时，前两次列为未计量。
+
+第二条命令读取串行作业 CSV。可将以下内容保存为 `serial.csv`。
+
+```csv
+code,category,start,end,exit,wall_s,cpu_s
+batch,wrapper,2025-01-01T10:00:00Z,2025-01-01T10:02:00Z,1,120,
+check,native,2025-01-01T10:00:30Z,2025-01-01T10:01:30Z,1,60,
+report,workflow,2025-01-01T10:02:00Z,2025-01-01T10:02:10Z,0,10,6
+```
+
+例中的检查失败，独占资源 1 分钟。包装进程不追加费用，报告用了 0.1 核分钟。`workflow` 只填独立流程的 CPU 秒数。
+`preparation` 仅按记录的 `cpu_s` 计费。`native`（也支持 `ZOS`）采用 `wall_s`。时间戳需含 UTC 偏移。
+同一份账单按一项独占资源核对时间重叠。若某项独占作业尚在运行，后续作业已开始，工具会拒绝该账单。
+
+可以同时提供研究目录和多个 `--receipt FILE`。单份 JSON 作业回执沿用相同字段，类别默认为 `native`。
+`attempt` 为正整数，默认 1。重试时保持 `code` 与 `request_hash` 不变，增加尝试编号。输入哈希应由作业执行方
+对输入和工况计算 SHA-256。同次尝试的重复快照只计一次。重试回执包含 `previous_record_sha256` 时，一并提供
+上次的 JSON 回执，工具会核对原文件字节。只提供 CSV 中的摘要无法完成核验。从 1 起缺失的尝试编号以及未能
+核验的前次回执列入 `unchecked_predecessors`。
+`--check-resume CODE SHA256` 在输入哈希缺失或不同时拒绝续接。
+回执文件本身的哈希不足以核对输入。检查结果为 `WAIT`、`RETRY` 或 `CHECK_OUTPUTS`。复用前还须通过原工具核验
+保存的输出。核算不会执行回执中的命令。
+
+`core` 合计工作进程等效核分钟和工作流 CPU 核分钟。`exclusive` 单列独占分钟。两个账户都区分已记账的
+`booked_min` 和预留的 `reserved_min`，以两者之和 `accounted_min` 抵扣调用方指定的可选配额。
+独占预留可用 `--reserve-exclusive-min` 指定。该命令只读核算。生成报告时退出码为 0，超额为 1，作业未结、
+缺少前次回执或工作进程缺少计时为 2，输入被拒绝为 4。Python 入口为 `os_optics_kit.study.study_budget`。
+
+## 读取进度和结果
+
 `study status` 报告 `progress`（`NOT_RUN`：没有样本有结果；`PARTIAL`；`EXECUTED`）和 `next` 命令。读取已保存
 研究的命令（`study aggregate`、`plot sweep`、`report`、`compare`、`present`）遇到没有可读结果的研究时以退出码 4
 拒绝，并把该命令作为 `next` 给出：
@@ -93,6 +175,12 @@ os-optics-kit study run study --resume         # 只运行没有完成记录的�
 `INCOMPLETE`，规划工具自身的状态记为 `analysis_status`，并给出没有结果的样本 `without_result` 和 `--resume`
 命令；在规划改变或新的执行开始之前，其他读取命令接受这份表格。`present build` 在使用该研究的素材上报告这些
 代码。失败、被拒绝、受时间或内存限制停止以及被 `stop_on` 停止的样本都算作有结果。
+
+## 物理误差分组
+
+同批材料、径向偏心限值或同一面的合成 PV 预算可用[物理分组](physical-tolerances.md)描述。
+`tolerance SPEC --replay-samples SOURCE --out NEW` 读取已存偏差并施加到兼容的设计，无需重新抽样。
+默认的独立抽样方式保留原有序列和文件格式。
 
 ## 带补偿的公差研究
 
@@ -120,6 +208,9 @@ os-optics-kit study run refocus-plan --evaluator os_optics_kit.study.compensatio
 它。使用 `--evaluator session` 时，求解在 `os_optics_kit.study.compensation:run_compensated_session` 中进行，它用[会话评估器](#会话评估器与保留的运行)评估每个装配后、求解过程中和补偿后的 Project。未经两者之一执行的样本报告为
 `NOT_EVALUATED`（`COMPENSATION_NOT_RUN`）。规格的键、求解器、检查和运行次数见
 `os-optics-kit skills show tolerance compensation.md`。
+
+若要为每件产品在各物距上分别锁焦，见[分工况锁焦与逐件验收](locked-focus.md)。
+可选的 `conditions` 模式将光学与装配结论分列，并按工况分别计算运行预算。
 
 ## 公差报告
 
@@ -232,7 +323,9 @@ os-optics project verify study/samples/s0002/run      # 最佳样本保留的运
 - **同样的记录。** 记录与运行的记录经由同一摘要构建（`summarize_results`，再 `sample_from_summary`），其 Project、
   输入和引擎构建哈希取自评估的标识，因此与运行的相同。它的 `result_hash` 是选择性结果的哈希，而不是完整运行的
   哈希。表格列 `result_hash`、`run_dir`、`seconds` 和 `execution`（及其 `compensated:*` 形式）以及
-  `budgets_exhausted` 取决于评估器；其他各列、结果计数和分析都相同。`budgets_exhausted` 只列出已计算部分耗尽的
+  `budgets_exhausted` 和 `observation_power_states` 取决于评估器。跳过 `plane_bounds` 的会话即使达成了
+  几何目标，观测面功率也可能为 `NOT_COMPUTED`。其他各列、结果计数和分析都相同。
+  `budgets_exhausted` 只列出已计算部分耗尽的
   预算：在 `run_project` 下只有 `evaluation.not_computed` 中的某项能力耗尽了某个预算时（例如未追迹光的探测停在
   `max_trace_steps`），会话的单元格为空，这并不说明该预算的情况。`execution_outcome` 相同，因为只有在两种评估器
   都计算的主追迹耗尽预算时，执行才是 `PARTIAL`。目标的平面功率上界 `power_upper_bound_W`（在记录和

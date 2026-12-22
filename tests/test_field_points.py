@@ -289,6 +289,22 @@ class RequestTests(unittest.TestCase):
             fp.spectral_lines({"spectral_density": {"line_count": 5}, "power_w": 1.0}, None)
         self.assertEqual(density.exception.code, "WAVELENGTHS_REQUIRED")
 
+    def test_power_follows_wavelength_even_when_the_lines_are_reordered(self):
+        declared = [{"wavelength_nm": w, "power_w": p} for w, p in [(486, 9), (546, 3), (656, 1)]]
+        model = {"spectral_lines": declared}
+        self.assertEqual(fp.spectral_lines(model, [656, 486 + fp.LINE_MATCH_NM / 2, 546]),
+                         [declared[2], declared[0], declared[1]])
+        self.assertEqual(fp.spectral_lines(model, [656, 486, 520]),
+                         [{"wavelength_nm": w, "power_w": 13 / 3} for w in [656, 486, 520]])
+
+    def test_ambiguous_line_selection_cannot_change_weights_or_choose_a_chief_ray_by_order(self):
+        delta = 0.75 * fp.LINE_MATCH_NM
+        lines = [{"wavelength_nm": 530 + k * delta, "power_w": p} for k, p in [(-1, 1), (1, 2)]]
+        with self.assertRaisesRegex(fp.FieldPointsError, "ambiguous"):
+            fp.spectral_lines({"spectral_lines": lines}, [530, 530 + 2 * delta])
+        with self.assertRaisesRegex(fp.FieldPointsError, "ambiguous"):
+            fp._lines_index(lines, 530)
+
     def test_sources_and_configurations_are_chosen_explicitly(self):
         two = {"components": [gaussian(), dict(gaussian(), instance_id="SRC2")]}
         with self.assertRaises(fp.FieldPointsError) as several:

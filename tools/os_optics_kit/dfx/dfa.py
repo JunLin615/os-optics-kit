@@ -9,10 +9,9 @@ read-only sources.
    ERROR); per compound unit (``OBJ``): members reaching outside its envelope (``MEMBER_OUTSIDE_ENVELOPE``) and other
    bodies inside it (``OPTICAL_BODIES_OVERLAP`` with ``other_region`` ``UNIT_ENVELOPE``). An
    ``OPTICAL_BODIES_CONTACT_UNDETERMINED`` finding (Engines that state it: tessellated facets whose chord deviation
-   leaves overlap and clearance open) makes the count an interval ``[n, n + 1]``, never a 0. Element findings
-   (``SAG_DOMAIN_INSIDE_OUTLINE``, ``SURFACES_INTERSECT``, ``KNIFE_EDGE``, ``EDGE_*``, ``MEDIUM_BOUNDARY_INCONSISTENT``)
-   concern one element's own glass: DFM's domain (``lens_source`` turns the errors into element problems), not counted
-   here.
+   leaves overlap and clearance open) makes the count an interval ``[n, n + 1]``, never a 0. Within a sequence,
+   ``SURFACES_INTERSECT`` on an AIR or VACUUM gap counts as overlap of its bounding faces. Findings about an
+   element's own glass belong to DFM.
 2. **An assembly plan revision** (``load_plan``; ``os-optics assembly plan``): the findings **recorded** in that
    revision. They are part of the revision document the plan's digest chain and ``verify`` cover, they need no catalog
    and they are deterministic; a fresh ``plan.check`` would depend on the mechanical catalog supplied now and is what
@@ -44,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import workflow_common as wc
+from ..cad import lens_source
 from .model import (
     BODY_PAIR, BOUNDED, EXACT, MISSING_INPUT, NOT_APPLICABLE, PLAN, PLAN_ITEM, UNIT, Measurement, MetricDef, Subject,
     number_text, to_decimal,
@@ -67,7 +67,7 @@ TOUCH = "OPTICAL_BODIES_TOUCH"
 OUTSIDE_ENVELOPE = "MEMBER_OUTSIDE_ENVELOPE"
 UNDETERMINED = "OPTICAL_BODIES_CONTACT_UNDETERMINED"
 UNIT_ENVELOPE = "UNIT_ENVELOPE"
-#: Findings about one element's own glass or model: DFM's domain, not an assembly fact.
+#: Element findings. SURFACES_INTERSECT on an internal AIR or VACUUM gap is an assembly finding.
 ELEMENT_CODES = frozenset({"SAG_DOMAIN_INSIDE_OUTLINE", "SURFACES_INTERSECT", "KNIFE_EDGE", "EDGE_THICKNESS_IMPLAUSIBLE",
                            "EDGE_FAR_BEYOND_CLEAR_APERTURE", "MEDIUM_BOUNDARY_INCONSISTENT"})
 
@@ -84,13 +84,13 @@ UNIT_INTRUSION = "unit_envelope_intrusion_count"
 SOLID_METRICS: tuple[MetricDef, ...] = (
     MetricDef(
         PAIR_OVERLAP, FAMILY, BODY_PAIR, "count", "Optical bodies sharing volume",
-        "Number of OPTICAL_BODIES_OVERLAP findings of the Engine's optical-solid check between two placed optical "
-        "bodies of the Project (shared volume deeper than the Engine's tolerance, 1e-6 mm: exact for two solids of "
-        "revolution on one axis, sampled and refined otherwise). An OPTICAL_BODIES_CONTACT_UNDETERMINED WARNING (the "
+        "Number of OPTICAL_BODIES_OVERLAP findings between placed optical bodies, or SURFACES_INTERSECT errors "
+        "on the two faces of an internal AIR or VACUUM gap (the Engine's tolerance is 1e-6 mm). "
+        "An OPTICAL_BODIES_CONTACT_UNDETERMINED WARNING (the "
         "bodies may overlap within the chord deviation of tessellated facets) and an unknown finding code naming the "
         "pair make the count BOUNDED [n, n + 1]. Pairs including a body the Engine has no solid for are "
         "NOT_APPLICABLE.",
-        (), (_COUNT, _INTERVAL, ("pairs", "every pair of placed bodies, members of compound units included"))),
+        (), (_COUNT, _INTERVAL, ("pairs", "placed body pairs and reported internal AIR or VACUUM gaps"))),
     MetricDef(
         PAIR_LIGHT_CONTACT, FAMILY, BODY_PAIR, "count", "Contact on the light path",
         "Number of OPTICAL_BODIES_TOUCH ERROR findings between two placed optical bodies: they meet where light "
@@ -435,6 +435,24 @@ def _location(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------------------------- solids measurements
 
+def pose_outcome(outcomes: Sequence[str]) -> str:
+    """An unresolved geometry never clears a pose. A witnessed failure takes priority."""
+
+    if "FAIL" in outcomes:
+        return "FAIL"
+    return "PASS" if outcomes and all(value == "PASS" for value in outcomes) else "UNKNOWN"
+
+
+def clearance_outcome(facts: Mapping[str, Any]) -> str:
+    """Strict clearance. Only a nonpositive attained distance proves failure, never a loose lower bound."""
+
+    if facts.get("value_mm") is not None and facts["value_mm"] <= 0:
+        return "FAIL"
+    if facts.get("lower_mm") is not None and facts["lower_mm"] > 0:
+        return "PASS"
+    return "UNKNOWN"
+
+
 def body_id(instance_id: Any, member_id: Any = None) -> str:
     """``L1`` for a component's body, ``OBJ/D2`` for member ``D2`` of the compound unit ``OBJ``."""
 
@@ -491,6 +509,13 @@ def solid_measurements(report: Mapping[str, Any] | None) -> list[Measurement]:
             bodies.append(body)
         if element.get("member_id") is not None and str(element.get("instance_id")) not in units:
             units.append(str(element.get("instance_id")))
+    # An internal gap has one instance ID. Keep it out of the Engine's placed-body pair count.
+    internal = {}
+    for key, gap in lens_source.solid_gaps(report).items():
+        if gap.get("medium") in lens_source.NON_GLASS_MEDIA:
+            instance, member, front, back = key
+            name = body_id(instance, member)
+            internal[key] = _Tally(_pair_subject(f"{name}/{front}", f"{name}/{back}")), gap
     pairs: dict[str, dict[str, _Tally]] = {PAIR_OVERLAP: {}, PAIR_LIGHT_CONTACT: {}}
     unit_tallies: dict[str, dict[str, _Tally]] = {UNIT_OUTSIDE: {}, UNIT_INTRUSION: {}}
     named: set[str] = set()
@@ -527,7 +552,12 @@ def solid_measurements(report: Mapping[str, Any] | None) -> list[Measurement]:
             tally.add(role, entry)
             continue
         if issue.get("other_instance_id") is None:
-            continue  # an element finding (ELEMENT_CODES or a future one): DFM's domain
+            if code == "SURFACES_INTERSECT" and severity == "ERROR":
+                key = (str(issue.get("instance_id")), issue.get("member_id"),
+                       str(issue.get("surface_id")), str(issue.get("other_surface_id")))
+                if key in internal:
+                    internal[key][0].add(COUNTED, dict(issue))
+            continue
         other = body_id(issue["other_instance_id"], issue.get("other_member_id"))
         named.update((own, other))
         for body in (own, other):
@@ -545,12 +575,15 @@ def solid_measurements(report: Mapping[str, Any] | None) -> list[Measurement]:
                 tally.unmapped |= code != UNDETERMINED and role == OPEN
                 tally.add(role, entry)
 
-    out: list[Measurement] = []
+    out = [tally.measurement(PAIR_OVERLAP, "an internal gap crossing", {"engine_gap": gap})
+           for tally, gap in internal.values()]
     pairs_checked = int(report.get("pairs_checked") or 0)
     scope, within = _pairs_known(bodies, pairs_checked, named)
     solid = {"pairs_checked": pairs_checked, "bodies": len(bodies)}
     for metric_id, what in ((PAIR_OVERLAP, "shared volume"), (PAIR_LIGHT_CONTACT, "contact on the light path")):
         if len(bodies) < 2:
+            if metric_id == PAIR_OVERLAP and internal:
+                continue
             out.append(Measurement(metric_id, Subject(BODY_PAIR, "project", label="the Project's optical bodies"),
                                    NOT_APPLICABLE, reason="NO_BODY_PAIR",
                                    message="The Project has fewer than two optical bodies: no pair to check.",

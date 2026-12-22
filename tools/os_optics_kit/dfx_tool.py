@@ -1,10 +1,11 @@
 """Opt-in design-for-manufacture (DFM), design-for-assembly (DFA) and design-for-test (DFT) screening of a Project
-against a capability profile. Read-only: inputs are never modified, and nothing else in the kit runs it.
+against a capability profile. All checks leave the inputs unchanged.
 
   os-optics-kit dfx check SOURCE [--family dfm,dfa,dft|all] [--rule ID] [--skip ID] [--lens ID]
                               [--plan PLAN_DIR] [--requirements REQ.json] [--spec SPEC.json]
                               [--profile NAME|FILE|DIR] [--overlay FILE|DIR] [--process ID]
                               [--out DIR] [--overwrite] [--fail-on none|warning|unknown|fail]
+  os-optics-kit dfx pose PROJECT.json --identity | --assembly A.json --focus-mm F [--profile NAME|FILE|DIR]
   os-optics-kit dfx rules list [--family F] | rules show RULE_ID | rules validate PACK.json|DIR
   os-optics-kit dfx profile validate NAME|FILE|DIR [--base NAME|FILE]
   os-optics-kit dfx profile show [--format json|md] [--out FILE]
@@ -51,7 +52,7 @@ def _profile_options(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = wc.ArgumentParser(prog="os-optics-kit dfx", description=__doc__,
                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{check,rules,profile,metrics}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{check,pose,rules,profile,metrics}")
 
     check = commands.add_parser("check", help="screen a Project and write dfx.json, dfx.md and dfx.csv",
                                 description="Screen a Project's lens elements, optical bodies and assembly plan "
@@ -89,6 +90,15 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--overwrite", action="store_true", help="replace an earlier report in --out")
     check.add_argument("--fail-on", choices=FAIL_ON, default="none", help="exit 1 when the worst selected status "
                        "reaches this level (default none: a written report exits 0)")
+
+    pose = commands.add_parser("pose", help="recheck named clearances at one signed focus command",
+                               description="Check finite rims, air gaps, seats and a hood against this Project.")
+    pose.add_argument("source", type=Path, metavar="PROJECT.json", help="Project before the focus command")
+    mode = pose.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--identity", action="store_true", help="show the Project hash for binding this assembly")
+    mode.add_argument("--assembly", type=Path, metavar="A.json", help="assembly inputs bound to this Project")
+    pose.add_argument("--focus-mm", type=float, help="actual displacement of the moving group along design +Z, in mm")
+    _profile_options(pose)
 
     rules = commands.add_parser("rules", help="list, show or validate rules", description="The profile's rules.")
     rule_commands = rules.add_subparsers(dest="rules_command", required=True, metavar="{list,show,validate}")
@@ -140,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "check":
             return command.run_check(args)
+        if args.command == "pose":
+            return command.run_pose(args)
         if args.command == "metrics":
             return command.metrics_list(args)
         if args.command == "rules":

@@ -6,10 +6,12 @@ A run whose files do not match their recorded hashes is summarized as stored: "i
 and the problems, and one JSON line {"warning": {"code": "RUN_INTEGRITY_FAILED", ...}} goes to stderr.
 Exit codes follow the os-optics requirements exit contract: 0 the run completed and every target is met, or none
 is declared; 1 an unmet target; 2 an indeterminate target or a target that does not apply; 3 a target reads a
-quantity outside its model, or the run did not complete (execution PARTIAL: a compute budget was reached); 4
+quantity outside its model, or completion is unconfirmed (execution PARTIAL or not recorded); 4
 invalid input or artifact, or a FAILED or CANCELLED run. requirement_outcome is the class of the declared targets'
 assessments; a PARTIAL run is never PASS or NOT_APPLICABLE (UNKNOWN when its targets are met or none is declared),
 and outcome.execution names the budgets it reached. The aggregate status is in "status".
+"exit_code" is this command's requirements exit. Check "observations" and "notices" separately for
+power limits, even with exit 0 and all declared targets met.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import json
 from pathlib import Path
 import sys
 
-from ._engine import dependency_error
+from ._engine import dependency_error, require_engine
 
 PROG = "os-optics-kit summary"
 
@@ -35,13 +37,24 @@ ERROR_EXIT = 4
 EXECUTION_INCOMPLETE_EXIT = 3
 
 
+def summary_execution(summary):
+    """A native result without recorded execution returns {}. None means the workflow has no run to grade."""
+    if "outcome" not in summary:
+        return None
+    return (summary["outcome"] or {}).get("execution") or {}
+
+
 def requirement_exit_code(label, execution=None, exit_codes=None):
     """Exit code of a run's class or status ``label`` (a key of ``exit_codes``, default ``EXIT_CODES``) under the
     os-optics ``requirements`` exit contract: ``EXECUTION_INCOMPLETE_EXIT`` when ``execution`` (the run's
-    ``outcome.execution``) is ``PARTIAL`` and the label is not an error, else the label's code."""
+    ``outcome.execution``) is partial or unrecorded. An error or a failed or cancelled run exits 4."""
     code = (exit_codes or EXIT_CODES)[label]
-    if code != ERROR_EXIT and isinstance(execution, dict) and execution.get("outcome") == "PARTIAL":
-        return EXECUTION_INCOMPLETE_EXIT
+    if isinstance(execution, dict):
+        state = execution.get("outcome")
+        if state in ("FAILED", "CANCELLED"):
+            return ERROR_EXIT
+        if code != ERROR_EXIT and state != "COMPLETED":
+            return EXECUTION_INCOMPLETE_EXIT
     return code
 
 
@@ -83,6 +96,40 @@ def error_document(exc):
     return dependency_error(exc) or {"code": getattr(exc, "code", None) or type(exc).__name__, "message": str(exc)}
 
 
+def _result_notices(targets, observations):
+    """Actions that remain relevant even for a completed run with all declared requirements met."""
+    notices = []
+
+    def note(code, message, key, ids, level="warning"):
+        if ids:
+            notices.append({"level": level, "code": code, "message": message, key: ids})
+
+    note("TARGETS_INDETERMINATE", "Check the indeterminate targets' messages and issue codes before grading them.",
+         "target_ids", [t["id"] for t in targets if t.get("assessment") == "INDETERMINATE"])
+    uncomputed, unbounded, limited, diagnostic = [], [], [], []
+    for row in observations:
+        plane = row["observation_id"]
+        state = row.get("quantity_state")
+        if state == "NOT_COMPUTED":
+            uncomputed.append(plane)
+        elif state != "NOT_APPLICABLE":
+            if row.get("power_upper_bound_W") is None:
+                unbounded.append(plane)
+            elif state not in ("KNOWN", "KNOWN_ZERO") or not row.get("power_complete"):
+                limited.append(plane)
+        if row.get("untraced_power_W"):
+            diagnostic.append(plane)
+    note("POWER_NOT_COMPUTED", "Request the plane power calculation before using these observations.",
+         "observation_ids", uncomputed)
+    note("POWER_NO_UPPER_BOUND", "No power upper bound is reported. Check each plane's quantity state and model "
+         "limits. Do not infer transmittance from these values.", "observation_ids", unbounded)
+    note("POWER_LIMITED", "Check each plane's quantity state and bounds. A reported power alone cannot establish "
+         "an exact transmittance.", "observation_ids", limited)
+    note("UNTRACED_POWER_DIAGNOSTIC", "Untraced power is diagnostic. Contributions can overlap and exceed input "
+         "power. Do not add them to the traced value or use them as losses.", "observation_ids", diagnostic, "info")
+    return notices
+
+
 def summarize_results(results, *, artifacts=None, details=False, status=None):
     """Return JSON-safe results using the public RunResults API; never simulate.
 
@@ -119,8 +166,12 @@ def summarize_results(results, *, artifacts=None, details=False, status=None):
         targets.append(row)
     from .workflow_common import requirement_outcome as settle
 
-    execution = (compact.get("outcome") or {}).get("execution") or {}
+    execution = summary_execution(compact) or {}
     requirement_outcome = settle(status, execution, compact["model_scope_issues"], targets)
+    notices = _result_notices(targets, quantities.values())
+    if not execution.get("outcome"):
+        notices.append({"level": "warning", "code": "EXECUTION_NOT_RECORDED",
+                        "message": "This result does not record execution. Completion cannot be confirmed."})
     from os_optics.results import ResultsError
 
     try:
@@ -131,9 +182,10 @@ def summarize_results(results, *, artifacts=None, details=False, status=None):
         power = {"available": False, "not_computed": True}
     summary = {
         "status": status,
-        "outcome": compact["outcome"],
+        "outcome": compact.get("outcome"),
         "requirement_outcome": requirement_outcome,
         "observations": list(quantities.values()),
+        "notices": notices,
         "in_model_scope": compact["in_model_scope"],
         "out_of_model_issues": compact["out_of_model_issues"],
         "engine_status": statuses["engine_status"],
@@ -170,18 +222,18 @@ def summarize_run(directory, *, details=False, verify=True):
     return summary
 
 
-def emit_cli(workflow, *, exit_status_key="requirement_outcome"):
-    """Emit JSON using the caller's declared outcome field for the exit code; for ``requirement_outcome`` a run whose
-    ``outcome.execution`` is PARTIAL exits ``EXECUTION_INCOMPLETE_EXIT`` (``requirement_exit_code``)."""
+def emit_cli(workflow, *, exit_status_key="requirement_outcome", include_exit_code=False):
+    """Emit JSON using the caller's declared outcome field. For a native result, partial or unrecorded execution
+    takes precedence over a target verdict (``requirement_exit_code``)."""
     try:
         with json_cli_stdout():
             summary = workflow()
         if exit_status_key == "requirement_outcome":
-            outcome = summary.get("outcome")
-            code = requirement_exit_code(summary[exit_status_key],
-                                         outcome.get("execution") if isinstance(outcome, dict) else None)
+            code = requirement_exit_code(summary[exit_status_key], summary_execution(summary))
         else:
             code = EXIT_CODES[summary[exit_status_key]]
+        if include_exit_code:
+            summary = {**summary, "exit_code": code}
         output = json.dumps(summary, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     except SystemExit as exc:  # --help
         return exit_status(exc)
@@ -198,6 +250,7 @@ def main(argv=None):
         parser.add_argument("directory", type=Path, help="Saved local run directory")
         parser.add_argument("--details", action="store_true", help="Include the complete power ledger")
         args = parser.parse_args(argv)
+        require_engine()
         summary = summarize_run(args.directory, details=args.details)
         integrity = summary["integrity"]
         if integrity["checked"] and not integrity["consistent"]:
@@ -206,7 +259,7 @@ def main(argv=None):
                              ensure_ascii=True, separators=(",", ":")), file=sys.stderr)
         return summary
 
-    return emit_cli(workflow)
+    return emit_cli(workflow, include_exit_code=True)
 
 
 if __name__ == "__main__":

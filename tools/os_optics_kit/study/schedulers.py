@@ -5,6 +5,8 @@ A scheduler is any object with::
     run(jobs, worker, *, on_result) -> None    # call worker(job) for every job; report each one
     cancel() -> None                           # stop handing out jobs; stop running ones at their next checkpoint
 
+Worker exceptions carry the worker's elapsed ``worker_s``. A lost process has no final measurement.
+
 A cancellation stays in force: a cancelled scheduler starts no job until ``reset()`` withdraws the cancellation.
 ``jobs`` is an iterator of small JSON-able dicts, pulled one at a time as capacity frees up (the executor stops
 yielding when a stop rule or a cancellation makes later jobs unnecessary). ``worker`` is a module-level function.
@@ -83,14 +85,17 @@ class SerialScheduler:
         previous = evaluators.set_cancel_event(self._event)
         try:
             for job in jobs:
+                started = time.perf_counter()
                 try:
                     result = worker(job)
                 except KeyboardInterrupt:
                     self.cancel()
-                    on_result(job, None, {"code": "INTERRUPTED", "message": "interrupted (Ctrl-C)"})
+                    on_result(job, None, {"code": "INTERRUPTED", "message": "interrupted (Ctrl-C)",
+                                          "worker_s": time.perf_counter() - started})
                     break
                 except Exception as exc:  # noqa: BLE001 - a failing job is reported, the next one still runs
-                    on_result(job, None, {"code": "WORKER_EXCEPTION", "message": f"{type(exc).__name__}: {exc}"})
+                    on_result(job, None, {"code": "WORKER_EXCEPTION", "message": f"{type(exc).__name__}: {exc}",
+                                          "worker_s": time.perf_counter() - started})
                 else:
                     on_result(job, result, None)
                 if self._event.is_set():  # cancelled during this job (cancel(), or Ctrl-C seen by the evaluator)
@@ -236,10 +241,11 @@ def _worker_main(conn, environment, cancel_event, warm):
             if message is None:
                 break
             function, job = message
+            started = time.perf_counter()
             try:
                 result = function(job)
             except Exception as exc:  # noqa: BLE001 - the job failed; the worker stays usable
-                conn.send(("error", f"{type(exc).__name__}: {exc}"))
+                conn.send(("error", f"{type(exc).__name__}: {exc}", time.perf_counter() - started))
             else:
                 conn.send(("result", result))
     except (EOFError, OSError, KeyboardInterrupt):
@@ -421,7 +427,7 @@ class ProcessScheduler:
                 if message[0] == "result":
                     on_result(job, message[1], None)
                 else:
-                    on_result(job, None, {"code": "WORKER_EXCEPTION", "message": message[1]})
+                    on_result(job, None, {"code": "WORKER_EXCEPTION", "message": message[1], "worker_s": message[2]})
 
     def _expire(self, busy, on_result):
         """Terminate the workers whose job passed ``job_timeout_s`` (the hard stop behind the per-run time limit)."""

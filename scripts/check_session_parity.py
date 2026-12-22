@@ -81,8 +81,10 @@ EXCLUDED = {
 #: table has no phases to tell those apart, so the column is compared on the records instead: ``record_differences``
 #: (``workflow_common.evaluator_differences``) compares the exhausted budgets without those only a not-computed
 #: capability exhausted. ``execution_outcome`` is not listed: PARTIAL means the primary trace, which every evaluator
-#: computes, exhausted a budget.
+#: computes, exhausted a budget. Plane power can be NOT_COMPUTED in a session. Compare it on the records,
+#: where the capabilities that ran are known.
 EVALUATOR_COLUMNS = frozenset({"result_hash", "run_dir", "seconds", "execution", "budgets_exhausted",
+                               "observation_power_states",
                                "compensated:result_hash", "compensated:run_dir"})
 #: summary.json keys (at any depth) that depend on the evaluator or on the run, not on the result.
 EVALUATOR_SUMMARY_KEYS = frozenset({"run_dir", "seconds", "power_upper_bound_W", "evaluation", "rows", "paths",

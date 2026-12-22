@@ -64,6 +64,11 @@ leaves these settings as they are (a description, whether a nominal was given or
 them. An evaluation interrupted after its as-built run is run again on resume: the saved as-built run directory alone
 is not the evaluator's result.
 
+For an explicit per-condition focus lock, set ``conditions`` and ``components`` instead of ``objective``. The
+as-built run remains the sample's top-level record. ``study.locked_focus`` scores focus components only and
+measures all components at the locked position. ``study.aggregate.joint_acceptance`` reduces these separate
+condition records, with no as-built fallback.
+
 ``SESSION_EVALUATOR`` (``run_compensated_session``, a tolerance study planned with ``--evaluator session``) makes
 the same three stages with ``evaluators.run_session``: no run directory, ``compensated:run_dir`` empty.
 """
@@ -109,7 +114,7 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
     """The validated compensation of a tolerance spec, or None when it is off (absent, ``enabled: false`` or
     ``enabled`` False here). ``document``: the base Project (nominals of set_* ops); ``targets``: target ids of the
     base Project; ``units``: ``{target id: unit}``; ``parameter_names``: tolerance parameter names (no clash)."""
-    from .. import sensitivity_analysis as sa
+    from . import parameters as params
 
     if raw is None or not enabled:
         return None
@@ -117,6 +122,8 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
         raise wc.WorkflowError("SPEC_INVALID", "compensation must be an object")
     known = {"enabled", "objective", "compensators", "max_evaluations", "max_sweeps", "cost_tolerance",
              "description"}
+    if "conditions" in raw:
+        known.update(("conditions", "components", "focus_offsets_mm", "imaging", "assembly", "constraint_policy"))
     unknown = sorted(set(raw) - known)
     if unknown:
         raise wc.WorkflowError("SPEC_INVALID", f"compensation: unknown keys {unknown}; known: {sorted(known)}")
@@ -125,8 +132,8 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
         raise wc.WorkflowError("SPEC_INVALID", "compensation.enabled must be true or false")
     if not flag:
         return None
-    objective = raw.get("objective")
-    if not isinstance(objective, list) or not objective:
+    objective = [] if "conditions" in raw else raw.get("objective")
+    if "conditions" not in raw and (not isinstance(objective, list) or not objective):
         raise wc.WorkflowError("SPEC_INVALID", "compensation.objective must list at least one target term")
     terms = []
     for index, term in enumerate(objective):
@@ -137,13 +144,13 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
             raise wc.WorkflowError("TARGET_UNKNOWN", f"compensation objective target {target_id!r} is not in the "
                                    f"base Project; known: {list(targets)}", unknown=[target_id], known=list(targets))
         unit = units.get(target_id)
-        goal = sa.quantity(term.get("goal", 0.0), unit, f"compensation.objective[{index}].goal")
+        goal = params.quantity(term.get("goal", 0.0), unit, f"compensation.objective[{index}].goal")
         if not math.isfinite(goal):
             raise wc.WorkflowError("SPEC_INVALID", f"compensation.objective[{index}].goal must be a finite number",
                                    target=target_id)
         if "scale" not in term:
             raise wc.WorkflowError("SPEC_INVALID", f"compensation.objective[{index}] needs a scale (target unit)")
-        scale = sa.quantity(term["scale"], unit, f"compensation.objective[{index}].scale")
+        scale = params.quantity(term["scale"], unit, f"compensation.objective[{index}].scale")
         if not scale > 0 or not math.isfinite(scale):
             raise wc.WorkflowError("SPEC_INVALID", f"compensation.objective[{index}].scale must be positive")
         terms.append({"target": target_id, "unit": unit, "goal": goal, "scale": scale})
@@ -154,8 +161,9 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
     for index, comp in enumerate(compensators):
         if not isinstance(comp, dict):
             raise wc.WorkflowError("SPEC_INVALID", f"compensation.compensators[{index}] must be an object")
-        common = sa.common_parameter({k: v for k, v in comp.items() if k not in ("bounds", "tolerance")}, index,
-                                     base=document)
+        common = params.common_parameter(
+            {k: v for k, v in comp.items() if k not in ("bounds", "tolerance")}, index, base=document,
+        )
         if common["name"] in names:
             raise wc.WorkflowError("SPEC_INVALID", f"compensator name {common['name']!r} is already used by a "
                                    "parameter or compensator")
@@ -163,12 +171,12 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
         bounds = comp.get("bounds")
         if not isinstance(bounds, list) or len(bounds) != 2:
             raise wc.WorkflowError("SPEC_INVALID", f"compensator {common['name']!r}: bounds must be [low, high]")
-        low = sa.quantity(bounds[0], common["unit"], f"compensator {common['name']} bounds[0]")
-        high = sa.quantity(bounds[1], common["unit"], f"compensator {common['name']} bounds[1]")
+        low = params.quantity(bounds[0], common["unit"], f"compensator {common['name']} bounds[0]")
+        high = params.quantity(bounds[1], common["unit"], f"compensator {common['name']} bounds[1]")
         if not low < 0.0 < high:
             raise wc.WorkflowError("SPEC_INVALID", f"compensator {common['name']!r}: bounds need low < 0 < high "
                                    "(offsets from the as-built state, which must lie strictly inside)")
-        tolerance = (sa.quantity(comp["tolerance"], common["unit"], f"compensator {common['name']} tolerance")
+        tolerance = (params.quantity(comp["tolerance"], common["unit"], f"compensator {common['name']} tolerance")
                      if "tolerance" in comp else (high - low) * 1e-3)
         if not tolerance > 0 or not math.isfinite(tolerance):
             raise wc.WorkflowError("SPEC_INVALID", f"compensator {common['name']!r}: tolerance must be positive")
@@ -176,10 +184,14 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
     cost_tolerance = raw.get("cost_tolerance", DEFAULTS["cost_tolerance"])
     if isinstance(cost_tolerance, bool) or not isinstance(cost_tolerance, (int, float)) or not cost_tolerance >= 0:
         raise wc.WorkflowError("SPEC_INVALID", "compensation.cost_tolerance must be a number >= 0")
-    return {"objective": terms, "compensators": out, "max_evaluations": _positive_int(raw, "max_evaluations"),
+    plan = {"objective": terms, "compensators": out, "max_evaluations": _positive_int(raw, "max_evaluations"),
             "max_sweeps": _positive_int(raw, "max_sweeps"), "cost_tolerance": float(cost_tolerance),
             "objective_definition": "sum over objective targets of ((value - goal) / scale)^2",
             "solver": "cyclic coordinate descent, golden-section line search within bounds, start at offset 0"}
+    if "conditions" in raw:
+        from . import locked_focus
+        return locked_focus.normalize(raw, plan, document, units)
+    return plan
 
 
 def describe(normalized):
@@ -191,7 +203,7 @@ def describe(normalized):
 def runs_max(plan, samples):
     """Most Engine runs of a compensated study: nominal, then per sample the as-built run, the trials and the
     compensated run."""
-    return 1 + samples * (plan["max_evaluations"] + 2)
+    return 1 + samples * engine_runs({PLAN_LABEL: plan})
 
 
 #: Keys of a normalized plan that decide a compensated result (``plan_identity``); the others are descriptions.
@@ -207,6 +219,9 @@ def plan_identity(plan):
     basis = {key: [{field: entry.get(field) for field in fields} for entry in plan[key]]
              for key, fields in IDENTITY_KEYS.items()}
     basis.update({key: plan[key] for key in ("max_evaluations", "max_sweeps", "cost_tolerance")})
+    if "conditions" in plan:
+        basis.update({key: plan[key] for key in ("conditions", "components", "focus_offsets_mm", "imaging",
+                                                "assembly", "constraint_policy", "acceptance_enabled") if key in plan})
     return wc.canonical_digest(basis)
 
 
@@ -215,7 +230,10 @@ def engine_runs(labels):
     then with a plan at most ``max_evaluations`` trials and the compensated run (the executor scales the worker's
     hard time stop by it)."""
     plan = (labels or {}).get(PLAN_LABEL)
-    return 1 if not isinstance(plan, dict) else 1 + int(plan.get("max_evaluations") or DEFAULTS["max_evaluations"]) + 1
+    if not isinstance(plan, dict):
+        return 1
+    trials = len(plan.get("focus_offsets_mm") or ()) or int(plan.get("max_evaluations") or DEFAULTS["max_evaluations"])
+    return 1 + (len(plan.get("conditions") or ()) or 1) * (trials + 1)
 
 
 # --------------------------------------------------------------------------------------------- plan-time checks
@@ -223,12 +241,18 @@ def engine_runs(labels):
 def _changed_fields(before, after):
     """``{field: (before, after)}`` of the numbers ``after`` changes beyond round-off (``SAME_FIELD_TOLERANCE``);
     ``{"document": ...}`` when the documents differ otherwise; ``{}`` for the same document."""
-    from .. import sensitivity_analysis as sa
+    from . import parameters as params
 
     if wc.canonical_digest(before) == wc.canonical_digest(after):
         return {}
-    fields = sa._written_fields(before, after, before)
+    fields = params._written_fields(before, after, before)
     if not fields:
+        # A zero transform may normalize numeric spelling (0 to 0.0, or an optical decimal "5.0" to "5").
+        # Compare the Engine's content identity before reporting a non-numeric change.
+        if before.get("schema") == after.get("schema") == "opensci.project":
+            digest = wc.check(before).get("project_hash")
+            if digest and digest == wc.check(after).get("project_hash"):
+                return {}
         return {"document": ("differs", "differs")}
     out = {}
     for key, (old, new, _unit) in fields.items():
@@ -245,8 +269,11 @@ def check_documents(plan, base, samples, parameters=()):
     ``base``: the base Project; ``samples``: ``[(sample_id, as-built Project)]`` (refused samples left out);
     ``parameters``: the normalized tolerance parameters (named in a ``COMPENSATOR_OVERLAP`` refusal). Raises
     ``SPEC_INVALID`` (ops refused at offset 0 or a bound), ``NOMINAL_MISMATCH`` or ``COMPENSATOR_OVERLAP``."""
-    from .. import sensitivity_analysis as sa
+    from . import parameters as params
 
+    if "conditions" in plan:
+        from . import locked_focus
+        locked_focus.check_conditions(plan, base, samples)
     compensators = plan["compensators"]
     for comp in compensators:
         for offset in (0.0, *comp["bounds"]):
@@ -267,7 +294,7 @@ def check_documents(plan, base, samples, parameters=()):
         for comp in compensators:
             if comp["name"] in mismatched:
                 try:
-                    base_values[comp["name"]] = sa.base_nominal(base, comp)
+                    base_values[comp["name"]] = params.base_nominal(base, comp)
                 except wc.WorkflowError as exc:
                     base_values[comp["name"]] = exc.details.get("base_values")
         raise wc.WorkflowError("NOMINAL_MISMATCH", "at offset 0 the ops of these compensators change the base "
@@ -299,17 +326,17 @@ def check_documents(plan, base, samples, parameters=()):
 
 def _parameter_fields(base, parameters):
     """``{parameter: [field]}`` of the fields each ops parameter writes (two probe offsets), for naming overlaps."""
-    from .. import sensitivity_analysis as sa
+    from . import parameters as params
 
     out = {}
     for parameter in parameters:
         if not parameter.get("ops"):
             continue
         written = set()
-        for probe in sa._PROBES:
+        for probe in params._PROBES:
             try:
-                written |= set(_changed_fields(base, sa.offset_document(base, [parameter],
-                                                                        {parameter["name"]: probe})))
+                edited = params.offset_document(base, [parameter], {parameter["name"]: probe})
+                written |= set(_changed_fields(base, edited))
             except wc.WorkflowError:
                 continue
         out[parameter["name"]] = sorted(written)
@@ -469,12 +496,12 @@ def _line_search(f, best, comp):
 
 def compensated_document(document, compensators, offsets):
     """The as-built ``document`` with every compensator's ops applied at nominal + offset."""
-    from .. import sensitivity_analysis as sa
+    from . import parameters as params
     from ..edit_project import apply_edits
 
     ops = []
     for comp in compensators:
-        ops.extend(sa.parameter_ops(comp, offsets.get(comp["name"], 0.0)))
+        ops.extend(params.parameter_ops(comp, offsets.get(comp["name"], 0.0)))
     return apply_edits(document, ops, validate=False)["project"]
 
 
@@ -498,6 +525,11 @@ def _stage_record(record, stage, sample_id, folder_name):
 def compensate(request, record, sample_dir, plan, run=None, limits=None):
     """The ``compensation`` block of an as-built ``record`` (module docstring); ``run(sub_request, folder, limits)``
     evaluates one Project (default ``evaluators.run_project``)."""
+    if "conditions" in plan:
+        from . import locked_focus
+        if (record.get("error") or {}).get("code") == "RUN_STOPPED":
+            return {"state": FAILED, "reason": record["error"], "conditions": [], "evaluations": 0}
+        return locked_focus.evaluate(request, sample_dir, plan, run=run, limits=limits)
     run = evaluators.run_project if run is None else run
     sample_dir = Path(sample_dir)
     for stale in ("compensation", "compensated"):  # files of an interrupted or superseded evaluation
@@ -611,6 +643,22 @@ def row_fields(record, plan):
         block = {"state": FAILED if refused else NOT_EVALUATED,
                  "reason": {"code": "AS_BUILT_ERROR" if refused else NOT_RUN_REASON}}
     reason = block.get("reason") or {}
+    if "conditions" in plan:
+        from .aggregate import joint_acceptance
+
+        unit = joint_acceptance(record, plan)
+        row = {"result_stage": "as_built", "compensation:state": block.get("state"),
+               "compensation:reason": reason.get("code"), "compensation:evaluations": block.get("evaluations"),
+               "joint:outcome": unit["joint"], "joint:optical": unit["optical"], "joint:mechanical": unit["mechanical"],
+               "joint:policy": unit["policy"], "joint:unknown_components": unit["unknown_components"]}
+        for condition in unit["conditions"]:
+            name = condition["name"]
+            row[f"focus:{name}:mm"] = condition["focus_mm"]
+            row[f"condition:{name}:execution"] = condition["execution_outcome"]
+            row[f"condition:{name}:optical"] = condition["optical"]
+            row[f"condition:{name}:mechanical"] = condition["mechanical"]
+            row[f"condition:{name}:joint"] = condition["joint"]
+        return row
     objective = block.get("objective") or {}
     row = {"result_stage": record.get("result_stage") or "as_built",
            "compensation:state": block.get("state"), "compensation:reason": reason.get("code"),
@@ -640,6 +688,16 @@ def _fmt(value):
 
 def report_lines(block, table):
     """Report lines of a summary's ``compensation`` block; ``table(header, rows)`` renders a markdown table."""
+    if "joint_acceptance" in block:
+        counts = block["joint_acceptance"]
+        grades = ("PASS", "FAIL", "UNKNOWN")
+        results = [[k, *[counts[k][g] for g in grades], block["requested"]]
+                   for k in ("optical", "mechanical", "policy", "joint") if counts[k] is not None]
+        return ["## Locked focus by condition", "", block["objective_definition"] + ".",
+                "Every requested sample stays in the denominator. A failure takes precedence over missing evidence.",
+                "The as-built result above is separate. No missing focus command is replaced with zero.", "",
+                *table(["check", *grades, "of"], results), "",
+                f"Required readings without an exact result: {counts['unknown_components']}.", ""]
     lines = ["## Compensation", "", f"Compensators: {'; '.join(describe(block))}. Objective: "
              f"{block['objective_definition']} over {', '.join(t['target'] for t in block['objective'])} (exact "
              f"values only). Solver: {block['solver']['solver']} (at most {block['solver']['max_evaluations']} "
@@ -701,6 +759,26 @@ def summarize(rows, plan, targets, units, nominal_row, next_command=None):
                     and improvement <= WORSE_TOLERANCE * max(1.0, abs(as_built))):
                 unimproved += 1
 
+    if "conditions" in plan:
+        def grades(key):
+            return {grade: sum(row[key] == grade for row in rows) for grade in ("PASS", "FAIL", "UNKNOWN")}
+
+        mechanical = "assembly" in plan
+        policy = plan.get("acceptance_enabled", False)
+        checks = {"optical": grades("joint:optical"), "mechanical": grades("joint:mechanical") if mechanical else None,
+                  "policy": grades("joint:policy") if policy else None,
+                  "joint": grades("joint:outcome") if mechanical or policy else None,
+                  "unknown_components": sum(row["joint:unknown_components"] for row in rows),
+                  "required_per_sample": len(plan["conditions"]) * sum(c["use"] != "diagnostic" for c in plan["components"])}
+        return {"mode": "locked_focus", "requested": total, "states": states, "failure_reasons": reasons,
+                "objective": plan["objective"], "objective_definition": plan["objective_definition"],
+                "compensators": plan["compensators"], "solver": plan["solver"], "runs_max": runs_max(plan, total),
+                "joint_acceptance": checks,
+                "conditions": [{"name": c["name"], "distance_mm": c["distance_mm"],
+                                "optical": grades(f"condition:{c['name']}:optical"),
+                                "joint": grades(f"condition:{c['name']}:joint") if mechanical or policy else None}
+                               for c in plan["conditions"]]}
+
     def outcomes(key, fallback=None):
         out = {o: 0 for o in wc.OUTCOMES}
         for row in rows:
@@ -754,6 +832,8 @@ def summarize(rows, plan, targets, units, nominal_row, next_command=None):
 
 def brief(block):
     """The bounded stdout part of a summary's ``compensation`` block (no per-target statistics)."""
+    if "joint_acceptance" in block:
+        return {k: block[k] for k in ("mode", "requested", "states", "failure_reasons", "runs_max", "joint_acceptance")}
     return {"stages": block["stages"], "objective_definition": block["objective_definition"],
             "objective": block["objective"], "compensators": block["compensators"], "runs_max": block["runs_max"],
             "states": block["states"], "failure_reasons": block["failure_reasons"],

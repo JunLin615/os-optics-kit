@@ -616,10 +616,13 @@ configurations run needs `--configuration ID` (`CONFIGURATION_REQUIRED` lists th
 an empty value has a status (`BEYOND_NYQUIST`, `OUT_OF_MODEL_SCOPE`, `UNKNOWN`, `ABSENT`;
 `NOT_CONVERGED` keeps the value). Set `fields` and `frequencies_cyc_per_mm` in the
 request: without them each line has its own axis and a clipped field is left out (listed
-in `not_analysed` as `OUTSIDE_ACTIVE_AREA`). Optical MTF per spectral line only: no pixel
-aperture, sampling or SFR, no polychromatic weighting, MTF(0) not renormalized, no
-PASS/FAIL. Read `lines[].tangential_status` / `sagittal_status` and `not_analysed` in
-`mtf.json`. See [MTF](en/mtf.md).
+in `not_analysed` as `OUTSIDE_ACTIVE_AREA`). Single-line MTF(0) retains the PSF window
+light share. If the Engine schema includes `polychromatic`, set `"polychromatic": true`
+for a separate `SRC#poly` result. The Engine sums complex OTFs normalized at zero
+frequency on the same image plane. Engine 0.18.0 from PyPI supports the individual lines
+only. Both modes report optical contrast without pixel aperture, sampling, SFR or pass/fail.
+Read `lines[].tangential_status`, `sagittal_status` and `not_analysed` in `mtf.json`.
+See [MTF](en/mtf.md).
 
 ## Field points from a Project
 

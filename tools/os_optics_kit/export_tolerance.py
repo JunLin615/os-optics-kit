@@ -5,6 +5,7 @@ Reads saved study outputs only; the Engine is never imported:
 * ``--tolerance DIR``: an aggregated ``os-optics-kit tolerance`` study (``study.json``, ``summary.json``; the nominal
   sample ``samples/s0000/sample.json`` gives the targets' bounds, ``samples/s0000/project.json`` the default Project);
 * ``--sensitivity DIR`` (optional): an aggregated ``os-optics-kit sensitivity`` study of the same base Project;
+* ``--pieces`` (optional): write verified physical samples, their perturbations and observations as CSV files;
 * ``PROJECT`` (optional): the study's base Project (its canonical digest must equal the one ``study.json`` records),
   read for the parameters' bindings and the list of what the study did not perturb.
 
@@ -209,6 +210,20 @@ def _counts(tolerance):
                  "summary.json compensation.states must map states to integer counts >= 0", path)
         _require(compensation.get("compensators") is None or isinstance(compensation.get("compensators"), list),
                  "summary.json compensation.compensators must be a list", path)
+        if compensation.get("mode") == "locked_focus":
+            acceptance = compensation.get("joint_acceptance")
+            requested = compensation.get("requested")
+            _require(isinstance(acceptance, dict) and isinstance(acceptance.get("optical"), dict)
+                     and _count(requested) and requested == counts["pass_fraction"]["denominator"],
+                     "invalid locked-focus sample count", path)
+            for key in ("optical", "mechanical", "policy", "joint"):
+                values = acceptance.get(key)
+                if values is not None:
+                    _require(isinstance(values, dict)
+                             and all(_count(values.get(k)) for k in ("PASS", "FAIL", "UNKNOWN"))
+                             and sum(values[k] for k in ("PASS", "FAIL", "UNKNOWN")) == requested,
+                             f"invalid locked-focus {key} counts", path)
+            return counts
         passes = ((compensation.get("compensated_or_as_built") or {}).get("by_outcome") or {}).get("PASS")
         requested = compensation.get("requested")
         if passes is not None or requested is not None:
@@ -539,6 +554,21 @@ def _yields(tolerance, log):
            "compensated": None, "compensated_reason": None, "reason": None}
     if compensation is None:
         out["compensated_reason"] = "the study declared no compensation (or ran with --no-compensation)"
+    elif compensation.get("mode") == "locked_focus":
+        out["compensated_reason"] = "see the separate locked-focus decisions across conditions"
+        out["locked_focus"] = {}
+        n = compensation["requested"]
+        for key in ("optical", "mechanical", "policy", "joint"):
+            counts = compensation["joint_acceptance"].get(key)
+            if counts is None:
+                continue
+            result = block(counts["PASS"], n, f"locked-focus {key} PASS / all requested samples")
+            result.update(failures=counts["FAIL"], unknown=counts["UNKNOWN"])
+            if counts["UNKNOWN"]:
+                result["wilson_95"] = None
+                log.add("YIELD_SAMPLES_NOT_EVALUABLE", "DEGRADED", "locked_focus", key,
+                        f"{counts['UNKNOWN']} unresolved decisions, no Wilson interval")
+            out["locked_focus"][key] = result
     else:
         fallback = (compensation.get("compensated_or_as_built") or {}).get("by_outcome") or {}
         requested = compensation.get("requested")
@@ -568,7 +598,12 @@ def _compensators(tolerance, project, log):
     for comp in block.get("compensators") or []:
         name = comp.get("name")
         bound = _bind({"name": name}, plan, project, log, "compensator")
-        values = [r.get(f"compensator:{name}") for r in solved]
+        if block.get("mode") == "locked_focus":
+            conditions = tolerance["study"]["normalized"]["compensation"]["conditions"]
+            values = [row[f"focus:{c['name']}:mm"] - c["nominal_focus_mm"] for row in summary["rows"]
+                      for c in conditions if _number(row.get(f"focus:{c['name']}:mm"))]
+        else:
+            values = [r.get(f"compensator:{name}") for r in solved]
         values = [float(v) for v in values if _number(v)]
         out.append({"name": name, "unit": comp.get("unit"), "nominal": comp.get("nominal"),
                     "bounds": comp.get("bounds"), "solver_tolerance": comp.get("tolerance"),
@@ -721,6 +756,16 @@ def markdown(report):
         lines += _table(["yield", "PASS", "samples", "fraction", "Wilson 95 % low", "Wilson 95 % high"], rows)
         if yields.get("compensated_reason"):
             lines += ["", f"Compensated yield: n/a ({yields['compensated_reason']})."]
+        if yields.get("locked_focus"):
+            lines += ["", "### Locked focus across conditions", ""]
+            lines += _table(["decision", "PASS", "FAIL", "UNKNOWN", "samples", "PASS fraction"],
+                            [[k, v["passes"], v["failures"], v["unknown"], v["samples"], v["fraction"]]
+                             for k, v in yields["locked_focus"].items()])
+    if report.get("pieces"):
+        pieces = report["pieces"]
+        lines += ["", "## Per-piece evidence", "",
+                  f"See {', '.join(pieces['files'])} for {pieces['count']} samples in the {pieces['cohort']} cohort.",
+                  f"External wizard averages cover {pieces['wizard_trials']} samples and have no effect on decisions."]
     lines += ["", "## Compensators", ""]
     comp = report["compensators"]
     if comp is None:
@@ -794,33 +839,53 @@ def build_report(tolerance, sensitivity, project, project_input, share):
         "the study declared no compensation (or ran with --no-compensation)",
         "not_simulated": not_simulated, "definitions": dict(DEFINITIONS),
     }
+    if "locked_focus" in yields:
+        report["definitions"]["yield"] = (
+            "PASS / requested for each locked-focus decision across all conditions. Unresolved decisions stay in "
+            "the denominator and preclude a Wilson interval. As-built counts are reported separately")
     return report, entries
 
 
 def export_tolerance_report(args):
-    from . import export_tool
+    from . import export_tool, export_tolerance_pieces as pieces
+    from .study.tolerance_results import check_grouped_summary
 
     out_dir = Path(args.out).absolute()
     tolerance_dir = Path(args.tolerance).absolute()
     sensitivity_dir = None if args.sensitivity is None else Path(args.sensitivity).absolute()
     if args.share is not None and not (math.isfinite(args.share) and 0.0 < args.share <= 1.0):
         raise wc.WorkflowError("BAD_ARGUMENT", f"--share must lie in (0, 1], got {args.share}")
-    keep = tuple(p for p in (args.project, tolerance_dir, sensitivity_dir) if p is not None)
-    wc.check_output(out_dir, args.overwrite, PRODUCED, keep=keep)
+    if not args.pieces and any((args.wizard_trials, args.commitment, args.commitment_sha256 is not None)):
+        raise wc.WorkflowError("BAD_ARGUMENT", "--wizard-trials and --commitment require --pieces")
+    if args.pieces and out_dir.resolve().is_relative_to(tolerance_dir.resolve()):
+        raise wc.WorkflowError("OUTPUT_IS_INPUT", "the per-piece exchange must be outside the source study")
+    keep = tuple(p for p in (args.project, tolerance_dir, sensitivity_dir, args.wizard_trials, args.commitment)
+                 if p is not None)
+    produced = PRODUCED + (pieces.FILES if args.pieces else ())
+    wc.check_output(out_dir, args.overwrite, produced, keep=keep)
     tolerance = _study(tolerance_dir, TOLERANCE_KIND, "--tolerance")
     _counts(tolerance)  # the yield's counts are input: invalid ones exit 4 before anything is written
+    if not args.pieces:  # --pieces checks totals against bound records, including the nominal, in pieces.tables
+        check_grouped_summary(tolerance["study"], tolerance["summary"])
     sensitivity = None if sensitivity_dir is None else _study(sensitivity_dir, SENSITIVITY_KIND, "--sensitivity")
     project, project_input = _project(args.project, tolerance)
     report, entries = build_report(tolerance, sensitivity, project, project_input, args.share)
+    tables = {}
+    if args.pieces:
+        report["pieces"], tables = pieces.tables(tolerance, args)
     json_text = wc.json_text(report)
     md_text = markdown(report)
-    out_dir = wc.prepare_output(out_dir, args.overwrite, PRODUCED, keep=keep)
+    out_dir = wc.prepare_output(out_dir, args.overwrite, produced, keep=keep)
     wc.write_text_atomic(out_dir / REPORT_JSON, json_text)
     wc.write_text_atomic(out_dir / REPORT_MD, md_text)
     files = {"report_json": {"name": REPORT_JSON, "sha256": wc.sha256_bytes(json_text.encode("utf-8")),
                              "bytes": len(json_text.encode("utf-8"))},
              "report_md": {"name": REPORT_MD, "sha256": wc.sha256_bytes(md_text.encode("utf-8")),
                            "bytes": len(md_text.encode("utf-8"))}}
+
+    for filename, (rows, columns) in tables.items():
+        path = wc.write_csv(out_dir / filename, rows, columns)
+        files[path.stem] = {"name": filename, "sha256": wc.sha256_file(path), "bytes": path.stat().st_size}
 
     def study_path(study):
         return None if study is None else {"path": study["dir"].as_posix(), "summary_sha256": study["summary_sha256"]}
@@ -841,7 +906,9 @@ def export_tolerance_report(args):
     return {
         "status": "REFUSED" if refused else "EXPORTED", "export_status": report["status"],
         "out": out_dir.as_posix(), "files": {"report_json": REPORT_JSON, "report_md": REPORT_MD,
-                                             "loss_log": LOSS_LOG_NAME},
+                                             "loss_log": LOSS_LOG_NAME,
+                                             **{Path(f).stem: f for f in tables}},
+        **({"locked_focus": report["yield"]["locked_focus"]} if "locked_focus" in report["yield"] else {}),
         "counts": report["counts"],
         "refused": wc.bounded([{"code": e["code"], "where": e["where"], "field": e["field"]} for e in refused], 10),
         "degraded": sorted({e["code"] for e in entries if e["status"] == "DEGRADED"}),
@@ -871,6 +938,10 @@ def add_parser(commands):
     parser.add_argument("--share", type=float, metavar="S",
                         help="the share of the squared margin an inverse tolerance uses, 0 < S <= 1 (default: 1/N "
                              "for the N parameters with a contribution)")
+    parser.add_argument("--pieces", action="store_true", help="export grouped physical samples and measurements")
+    parser.add_argument("--wizard-trials", type=Path, help="optional CSV of matching external per-piece averages")
+    parser.add_argument("--commitment", type=Path, help="verify a holdout study against the frozen inputs")
+    parser.add_argument("--commitment-sha256", help="expected digest from the original commitment")
     parser.add_argument("--out", type=Path, required=True, help="the output directory (new or empty, or --overwrite)")
     parser.add_argument("--overwrite", action="store_true", help="replace this command's outputs in --out")
     return parser
