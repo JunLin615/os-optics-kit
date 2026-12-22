@@ -49,7 +49,7 @@ Every channel is a nonempty list of parameters in the same unit. Every parameter
 independent PCG64 streams keyed by sampler version, cohort (development by default, or holdout), seed and id.
 --replay-samples DIR reuses a validated physical study's stored errors on a compatible design without drawing.
 
-Without physical_groups the parameters are independent. Sampling: numpy Generator(PCG64(seed)) draws one uniform number u in [0, 1) per
+The holdout cohort requires physical_groups. Without them the parameters are independent. Sampling: numpy Generator(PCG64(seed)) draws one uniform number u in [0, 1) per
 sample and parameter, row by row (sample 1 parameters 1..P, then sample 2, ...); uniform: low + (high - low) u;
 truncated normal: inverse CDF, mean_offset + sigma * Phi^-1(Phi(a) + (Phi(b) - Phi(a)) u) with a, b the standardized
 bounds (statistics.NormalDist), clipped to the bounds against round-off; bounds holding less than 1e-9 of the normal
@@ -221,6 +221,8 @@ def normalize_spec(spec, *, build=None, base=None, seed=None, samples=None, zero
     cohort = spec.get("cohort", "development")
     if cohort not in ("development", "holdout"):
         raise wc.WorkflowError("SPEC_INVALID", "cohort must be development or holdout")
+    if cohort == "holdout" and "physical_groups" not in spec:
+        raise wc.WorkflowError("SPEC_INVALID", "cohort holdout requires physical_groups to isolate its random streams")
     out, names = [], set()
     for index, parameter in enumerate(parameters):
         common = sa.common_parameter(parameter, index, build=build, base=None if nominals else base)
@@ -369,6 +371,7 @@ def _read_saved(study_dir, study, recorded):
     if study["kind"] != KIND or not normalized.get("physical_groups"):
         raise ValueError("expected a tolerance study with physical_groups")
     basis = groups.sampling_basis(normalized)
+    groups.validate_mappings(basis["groups"])
     digest = groups.basis_digest(basis)
     source = study["sampling_basis"]
     if (set(source) - {"version", "basis_sha256", "numpy_version", "replayed_from"} or

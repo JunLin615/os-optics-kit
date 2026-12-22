@@ -32,6 +32,10 @@ Keep `ops`, `nominal` and optional `binds` on parameters. Supply the distributio
 limit on each group. No capability table supplies a distribution. Without `physical_groups` the existing
 independent parameter distributions, draw order and CSV format apply.
 
+Bind a physical field only once. Use one relative transform with scale +1 per rigid axis. Give each
+axis of a distinct element its own parameter. Declared bindings must agree with inferable edits.
+Only physical groups support `holdout` streams.
+
 - `shared` takes `{"value":["nd1","nd2"]}` for one signed error, for example two lenses from one melt.
   A single name gives an independent scalar. Use a separate group for another material property.
 - `radial` takes `x` and `y` channels. The limit bounds the vector length. Uniform means uniform area.

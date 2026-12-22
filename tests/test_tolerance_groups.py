@@ -342,3 +342,100 @@ def test_aggregation_checks_frozen_identity_on_partial_and_finished_plans(tmp_pa
         wc.write_json(sample_file, record)
         with pytest.raises(wc.WorkflowError, match="frozen physical errors"):
             ts.aggregate_tolerance(tmp_path)
+
+
+def _duplicate_x():
+    spec = _engine_spec()
+    first = spec["parameters"][0]
+    first["name"] = "x1"
+    spec["parameters"].append({**deepcopy(first), "name": "x2"})
+    spec["physical_groups"][0].update(channels={"x": ["x1", "x2"], "y": ["y"]},
+                                      distribution={"kind": "uniform"})
+    return spec
+
+
+@requires_engine
+def test_repeated_radial_x_is_refused_before_writing_and_single_x_matches_actual_motion(tmp_path):
+    spec = _duplicate_x()
+    out = tmp_path / "invalid"
+    with pytest.raises(wc.WorkflowError, match="repeat physical field"):
+        ts.plan_tolerance(spec, out)
+    assert not out.exists()
+
+    spec["parameters"].pop()
+    spec["physical_groups"][0]["channels"]["x"].pop()
+    out = tmp_path / "plate"
+    ts.plan_tolerance(spec, out)
+    data = ts.read_physical_samples(out)
+
+    def position(sid):
+        project = wc.read_json(out / "requests" / f"{sid}.json")["project"]
+        return next(c for c in project["components"] if c["instance_id"] == "HWP")["nominal_pose"]["position_mm"]
+
+    nominal = position("s0000")
+    for row in data["samples"]:
+        actual = math.dist(nominal, position(row["sample_id"]))
+        assert actual == pytest.approx(row["amplitudes"]["plate"], abs=1e-15)
+        assert actual <= 0.005
+
+
+@pytest.mark.parametrize("case", ["same-op", "double-scale", "inverted", "cancel", "wrong-axis", "mixed", "absolute"])
+def test_rigid_parameters_cannot_disguise_a_different_motion(case):
+    spec = _engine_spec()
+    x = spec["parameters"][0]
+    op = x["ops"][0]
+    if case in ("same-op", "cancel"):
+        duplicate = deepcopy(op)
+        if case == "cancel":
+            duplicate["translation_mm"][0] = {"$value": {"scale": -1}}
+        x["ops"].append(duplicate)
+    elif case in ("double-scale", "inverted"):
+        op["translation_mm"][0] = {"$value": {"scale": 2 if case == "double-scale" else -1}}
+    elif case == "wrong-axis":
+        op["translation_mm"] = [0, "$value", 0]
+        x["binds"] = {"element": "HWP", "field": "decentre_x"}
+    elif case == "mixed":
+        op["translation_mm"] = ["$value", "$value", 0]
+    else:
+        x["ops"] = [{"op": "set_component_pose", "instance_id": "HWP", "position_mm": ["$value", 0, 0]}]
+    with pytest.raises(wc.WorkflowError) as caught:
+        ts.normalize_spec(spec)
+    assert caught.value.code == "SPEC_INVALID"
+
+
+def test_different_groups_cannot_drive_one_physical_field_twice():
+    spec = _duplicate_x()
+    spec["physical_groups"][0]["channels"]["x"].pop()
+    spec["physical_groups"].append(_group("additional", "shared", 0.003, {"value": ["x2"]}))
+    with pytest.raises(wc.WorkflowError, match="repeat physical field"):
+        ts.normalize_spec(spec)
+
+
+def test_one_channel_can_drive_two_distinct_elements():
+    spec = _duplicate_x()
+    second_x = spec["parameters"][-1]
+    second_y = {**deepcopy(spec["parameters"][1]), "name": "y2"}
+    spec["parameters"].append(second_y)
+    spec["physical_groups"][0]["channels"]["y"].append("y2")
+    for parameter in (second_x, second_y):
+        parameter["ops"][0].update(selector={"ids": ["other"]}, frame={"component": "other"})
+    assert len(ts.normalize_spec(spec)["physical_groups"][0]["mapping"]) == 4
+
+
+def test_single_surface_cannot_receive_two_quartic_errors_in_one_channel():
+    spec = _spec()
+    spec["parameters"].append({"name": "q2", "unit": "um"})
+    spec["physical_groups"][2]["channels"]["quartic"].append("q2")
+    for p in spec["parameters"]:
+        if p["name"] in ("q", "q2", "a", "b"):
+            p["binds"] = {"element": "L", "surface": "front", "field": p["name"]}
+    with pytest.raises(wc.WorkflowError, match="duplicate quartic channel"):
+        _normalize(spec)
+
+
+def test_independent_sampler_does_not_silently_use_development_stream_for_holdout():
+    spec = {"samples": 1, "seed": 3, "cohort": "holdout", "parameters": [
+        {"name": "x", "distribution": {"kind": "uniform", "low": -1, "high": 1}}]}
+    with pytest.raises(wc.WorkflowError, match="holdout requires physical_groups"):
+        _normalize(spec)
+    assert _normalize({**spec, "cohort": "development"}) == _normalize({k: v for k, v in spec.items() if k != "cohort"})

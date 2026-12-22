@@ -98,8 +98,14 @@ def bind_groups(groups, parameters, project):
             if name in edit_order:
                 member["edit_order"] = edit_order[name]
         group["mapping"] = mapping
-        if group["kind"] == "shared":
-            continue
+    validate_mappings(groups)
+
+
+def validate_mappings(groups):
+    """A physical field may be driven only once, including across groups and repeated channel members."""
+    occupied = {}
+    for group in groups:
+        mapping = group["mapping"]
         # When the members have known bindings, each group describes complete vectors or complete surfaces.
         # Builders with no op templates can still supply their own channel semantics.
         targets = {}
@@ -115,7 +121,16 @@ def bind_groups(groups, parameters, project):
                         tolerance_binds.TRANSLATION_FIELDS + tolerance_binds.ROTATION_FIELDS):
                     _require(field.endswith(f"_{channel}"), f"{name!r}: {field} conflicts with {channel} channel")
                     family = field[:-2]
-                targets[channel].add((bind["element"], bind["surface"], family))
+                field_key = tuple(bind[k] for k in tolerance_binds.BIND_KEYS)
+                _require(field_key not in occupied, f"parameters {occupied.get(field_key)!r} and {name!r} "
+                         f"repeat physical field {field_key!r}")
+                occupied[field_key] = name
+                if group["kind"] == "shared":
+                    continue
+                target = (bind["element"], bind["surface"], family)
+                _require(target not in targets[channel], f"physical group {group['id']!r}: "
+                         f"duplicate {channel} channel for {target!r}")
+                targets[channel].add(target)
         if all(m["binds"] is not None for m in mapping.values()):
             reference = next(iter(targets.values()))
             _require(all(t == reference for t in targets.values()),

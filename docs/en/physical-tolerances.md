@@ -70,6 +70,15 @@ count, reordering groups or changing a limit preserves the common dimensionless 
 and channels. Changing a limit changes the physical study. `--zero-tolerance` sets every applied limit to
 zero and retains the underlying standardized draws.
 
+### Protect the declared limits
+
+Each bound element, surface and field can occur only once in the study. A radial or surface channel
+can act on several distinct elements, once per element and surface. Use one relative transform per
+rigid axis with `$value` and scale +1. Repeating a move or scaling it would make the signed offset
+disagree with the actual motion. A full `set_component_pose` would overwrite the other radial axis.
+Any explicit `binds` must agree with a field the kit can infer from the edit. Independent sampling
+cannot isolate a `holdout` stream. Declare physical groups for that cohort.
+
 ## Audit what was applied
 
 - `sampling.json` records the law, limit, unit, channels, physical bindings, sampler and NumPy versions,

@@ -397,12 +397,43 @@ def binding(parameter, project=None, *, code="BINDS_INVALID"):
     return {"binds": inferred["binds"], "source": "inferred", "rule": inferred["rule"], "reason": None}
 
 
+def _check_physical_ops(parameter, project):
+    """A declared field cannot disguise a second edit or an amplified rigid motion."""
+    name, ops = parameter.get("name"), parameter.get("ops") or []
+    rigid = [op for op in ops if isinstance(op, dict) and op.get("op") in ("transform", "set_component_pose")]
+    inferred = infer(ops, project)
+    if parameter.get("binds") and inferred["binds"] and parameter["binds"] != inferred["binds"]:
+        raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: binds conflicts with the edited field",
+                               stated=parameter["binds"], inferred=inferred["binds"])
+    if not rigid:
+        return
+    if len(ops) != 1:
+        raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: use one rigid edit per physical parameter "
+                               "and put separate elements in the same channel")
+    op = rigid[0]
+    if op["op"] == "set_component_pose" and (parameter.get("distribution") or {}).get("group_kind") == "radial":
+        raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: set_component_pose overwrites the other "
+                               "radial component; use one relative transform per axis")
+    vector = op.get("translation_mm", op.get("position_mm")) or []
+    angle = (op.get("rotation") or {}).get("angle_deg") if isinstance(op.get("rotation"), dict) else None
+    values = [v for v in [*(vector if isinstance(vector, list) else []), angle] if is_placeholder(v)]
+    if len(values) != 1 or (project is not None and not inferred["binds"]):
+        raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: a physical rigid edit must move one "
+                               "element along or about one of its local axes", reason=inferred.get("reason"))
+    if isinstance(values[0], dict):
+        scale = (values[0][PLACEHOLDER] or {}).get("scale", 1)
+        if isinstance(scale, bool) or scale != 1:
+            raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: a physical rigid edit needs scale +1 "
+                                   "to preserve the signed channel offset")
+
+
 def physical_mapping(parameter, project=None):
     """Frame and edit identity of a physical error. Preserve the actual op, including its axis sign and pivot.
 
     A body-local error is the same perturbation even if a design moves the whole body. A design-frame or
     other-frame edit depends on the placement as well. Record that dependence explicitly for comparisons.
     """
+    _check_physical_ops(parameter, project)
     result = binding(parameter, project, code="SPEC_INVALID")
     binds = result["binds"]
     ops = parameter.get("ops") or []
