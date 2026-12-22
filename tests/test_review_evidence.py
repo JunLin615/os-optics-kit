@@ -7,12 +7,13 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from os_optics_kit import design_scope, node_tool, tree
+from os_optics_kit import design_scope, node_tool, requirement_tool, tree
 from os_optics_kit.team import api
 from os_optics_kit.team.store import TeamStore
 
+from tests import tree_fixtures as tf
 from tests.test_team import LEAD, TeamCase, staff
-from tests.workflow_fixtures import invoke
+from tests.workflow_fixtures import invoke, requires_engine
 
 
 class ReviewInputTests(TeamCase):
@@ -146,6 +147,76 @@ class ReviewInputTests(TeamCase):
             store.append({"type": "review", "action": "start", "id": "R5", "kind": "optical",
                           "dir": ".os-optics/team/reviews/R5", "sequence": 2})
         self.assertEqual(api.review_audit("R5", workspace=self.ws)["input_state"], "untracked")
+
+    @requires_engine
+    def test_checkout_changes_the_baseline_without_rewriting_the_signed_review(self):
+        project = tf.write_json(self.ws / "base.json", tf.radius_project(radius_mm=11.0))
+        other = tf.write_json(self.ws / "other.json", tf.radius_project(radius_mm=13.0))
+        old = tree.commit(str(other), message="13 mm", workspace=self.ws)
+        first = tree.commit(str(project), message="11 mm", workspace=self.ws)
+        latest = tree.commit(str(project), message="11 mm report", workspace=self.ws)
+        self.assertNotEqual(first["node_id"], latest["node_id"])
+        self.assertEqual(first["project_hash"], latest["project_hash"])
+        with self.as_agent("lead-1", **LEAD):
+            start = api.review_start("optical", inputs=self.blind, workspace=self.ws)
+        rid = start["id"]
+        with self.as_agent("st-1", **staff("st-1")):
+            api.review_submit(rid, self.first, stage="initial", workspace=self.ws)
+            api.review_history(rid, inputs=self.reveal, workspace=self.ws)
+            signed = api.review_submit(rid, self.last, stage="final", workspace=self.ws)
+        before = api.review_audit(rid, workspace=self.ws)
+
+        def check(ref, moves, changes):
+            tree.checkout(ref, self.ws / f"checkout-{moves}.json", workspace=self.ws)
+            facts, = api.status(workspace=self.ws)["observations"]["reviews"]
+            self.assertEqual((facts["commits_since_start"], facts["project_changes_since_start"]), (moves, changes))
+            self.assertEqual(facts["basis"], start["basis"])
+            self.assertEqual((facts["stage"], facts["independent"], facts["input_state"]), ("final", True, "unchanged"))
+            self.assertEqual(facts["final_scope_sha256"], signed["scope_sha256"])
+            self.assertEqual(api.review_audit(rid, workspace=self.ws), before)
+
+        check(first["node_id"], 1, 0)
+        check(old["node_id"], 2, 1)
+        check(latest["branch"], 3, 1)
+        check(latest["branch"], 3, 1)  # repeated checkout makes no new move
+
+    @requires_engine
+    def test_selected_solution_and_requirement_are_used_even_without_a_head_event(self):
+        project = tf.write_json(self.ws / "base.json", tf.radius_project(radius_mm=11.0))
+        other = tf.write_json(self.ws / "other.json", tf.radius_project(radius_mm=13.0))
+        base = tree.commit(str(project), message="base", workspace=self.ws)
+        alt = tree.commit(str(other), branch="alt", message="alternative", workspace=self.ws)
+        start = self.opened()
+        self.assertEqual(start["basis"]["node"], base["node_id"])
+        requirement_tool.use(base["requirement"], solution="alt", workspace=self.ws)
+        selected = self.opened()
+        self.assertFalse(selected["reused"])
+        self.assertEqual(selected["basis"]["node"], alt["node_id"])
+        first, second = api.status(workspace=self.ws)["observations"]["reviews"]
+        self.assertEqual((first["project_changes_since_start"], second["project_changes_since_start"]), (1, 0))
+        requirement_tool.new("second requirement", workspace=self.ws)
+        tree.commit(str(project), message="new baseline", workspace=self.ws)
+        _, changed = api.status(workspace=self.ws)["observations"]["reviews"]
+        self.assertEqual(changed["project_changes_since_start"], 1)
+
+    def test_pending_scope_and_changed_samples_do_not_expand_the_signed_inputs(self):
+        start = self.opened()
+        rid = start["id"]
+        initial = api.review_submit(rid, self.first, stage="initial", workspace=self.ws)
+        self.first.write_text("revised draft", encoding="utf-8")
+        api.review_history(rid, inputs=self.reveal, workspace=self.ws)
+        pending = api.review_audit(rid, compare=self.blind, workspace=self.ws)
+        self.assertEqual((pending["input_state"], pending["final_scope_sha256"]), ("pending", None))
+        self.assertEqual(pending["outside_scope"], ["raw/a.bin"])
+        self.assertEqual(pending["judgements"]["initial"]["sha256"], initial["sha256"])
+        self.assertEqual((self.ws / initial["file"]).read_bytes(), b"needs more samples\n")
+        (self.blind / "raw/a.bin").write_bytes(b"replacement sample")
+        signed = api.review_submit(rid, self.last, stage="final", workspace=self.ws)
+        result = api.review_audit(rid, compare=self.blind, workspace=self.ws)
+        self.assertEqual((result["input_state"], result["outside_scope"]), ("changed", ["raw/a.bin"]))
+        self.assertEqual(result["stages"], pending["stages"])
+        self.assertEqual(result["judgements"]["initial"], pending["judgements"]["initial"])
+        self.assertEqual(result["final_scope_sha256"], signed["scope_sha256"])
 
     def test_tree_moves_during_capture_count_against_the_review(self):
         state = {"branches": {}, "seq": 1, "commit_seqs": [1], "commit_branches": [(1, "s1")],
