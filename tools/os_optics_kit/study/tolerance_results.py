@@ -15,7 +15,7 @@ def _require(condition, what):
 
 
 def source_conditions(project):
-    """Map each nominal source ID to its pose, model, binding and parameter digest before manufacturing errors."""
+    """Map source IDs to pose, model, binding and parameter digests at the supplied stage."""
     keys = ("nominal_pose", "source_model", "product", "optical_model_id", "selected_parameters")
     models = {m["model_id"]: m for m in project.get("optical_models") or []}
     sources = {}
@@ -24,6 +24,34 @@ def source_conditions(project):
             settings = {key: c.get(key) for key in keys}
             settings["model"] = models.get(c.get("optical_model_id"))
             sources[c["instance_id"]] = wc.canonical_digest(wc.canonical_numbers(settings))
+    return sources
+
+
+def _sample_sources(project, record, plan):
+    """Compare only realized stages. A refused sample or missing measurement still has an unknown decision."""
+    if project is None:
+        return {}
+    sources = {"as_built": source_conditions(project)}
+    if not plan or not plan.get("conditions"):
+        return sources
+    conditions = {c["name"]: c for c in plan["conditions"]}
+    for item in (record.get("compensation") or {}).get("conditions", []):
+        name = item["name"]
+        station = item.get("sources_sha256")
+        optics = item.get("optics")
+        measured = (optics or {}).get("sources_sha256")
+        if optics and (station is None or measured is None):
+            # Older records can prove no change if the only edits explicitly translate non-source IDs.
+            selectors = [op.get("selector") or {} for op in plan["compensators"][0]["ops"]]
+            if conditions[name]["ops"] or not all(set(s) == {"ids"} and s["ids"]
+                                                  and sources["as_built"].keys().isdisjoint(s["ids"]) for s in selectors):
+                raise wc.WorkflowError("STUDY_UNVERIFIED",
+                                       f"{record['sample_id']}: missing source evidence for condition {name!r}")
+            station = measured = sources["as_built"]
+        if station is not None:
+            sources[f"condition:{name}"] = station
+        if measured is not None:
+            sources[f"measurement:{name}"] = measured
     return sources
 
 
@@ -186,7 +214,8 @@ def _piece(path, entry, draw, row, study, base, index, keep_details):
     decisions = {"as_built": replay["outcome"], "compensated": replay.get("compensated:outcome"),
                  "joint": replay.get("joint:outcome"),
                  **{key: replay.get(f"joint:{key}") for key in ("optical", "mechanical", "policy")}}
-    piece = {"identity": identity, "decisions": decisions}
+    piece = {"identity": identity, "decisions": decisions,
+             "sources": _sample_sources(request["project"], record, plan)}
     if keep_details:
         conditions = aggregate.joint_acceptance(record, plan)["conditions"] if plan and plan.get("conditions") else []
         piece.update(conditions=conditions, record=record, project=request["project"], draw=draw)

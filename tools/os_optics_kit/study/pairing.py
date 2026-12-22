@@ -81,6 +81,9 @@ def compare_paired(left, right, *, commitment=None, commitment_sha256=None, rech
         new = b["pieces"][sid]
         if old["identity"]["physical_sha256"] != new["identity"]["physical_sha256"]:
             raise wc.WorkflowError("PAIR_MISMATCH", f"{sid}: the realized perturbations differ")
+        for stage, sources in old["sources"].items():
+            if stage in new["sources"] and new["sources"][stage] != sources:
+                raise wc.WorkflowError("PAIR_MISMATCH", f"{sid}: the actual sources differ at {stage}")
         before, after = (item["decisions"][decision] or "UNKNOWN" for item in (old, new))
         pairs[sid] = {"sample_id": sid, "physical_sha256": old["identity"]["physical_sha256"],
                       "left_record_sha256": old["identity"]["record_sha256"],

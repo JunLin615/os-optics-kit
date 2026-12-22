@@ -11,7 +11,7 @@ from os_optics_kit.export_tolerance_pieces import _coordinates, _wizard_trials
 from os_optics_kit.study import aggregate, execute_study, result_binding, store
 from os_optics_kit.study.holdout import commit_holdout, verify_commitment
 from os_optics_kit.study.pairing import _diagnostic, compare_paired, paired_counts
-from os_optics_kit.study.tolerance_results import source_conditions
+from os_optics_kit.study.tolerance_results import _sample_sources, source_conditions
 from tests.test_cli import run_blocked
 from tests.workflow_fixtures import expander, invoke, requires_engine
 
@@ -24,6 +24,21 @@ def test_source_identity_is_numeric_and_includes_implicit_spectral_settings():
     assert source_conditions(wc.canonical_numbers(project)) == original
     source["source_model"]["wavelength_nm"] = 610
     assert source_conditions(project) != original
+
+
+def test_old_measurements_require_unambiguous_source_settings():
+    project = {"components": [{"instance_id": "SRC", "optical_role": "source"}]}
+    record = {"sample_id": "s0001", "compensation": {"conditions": [{"name": "near", "optics": {"readings": []}}]}}
+    op = {"op": "transform", "selector": {"ids": ["focus"]}}
+    plan = {"conditions": [{"name": "near", "ops": []}], "compensators": [{"ops": [op]}]}
+    sources = _sample_sources(project, record, plan)
+    assert sources["as_built"] == sources["condition:near"] == sources["measurement:near"]
+    for target in ({"ids": ["SRC"]}, {"all": True}):
+        with pytest.raises(wc.WorkflowError, match="missing source evidence"):
+            _sample_sources(project, record, {**plan, "compensators": [{"ops": [{**op, "selector": target}]}]})
+    plan["conditions"][0]["ops"] = [{"op": "set_source_model"}]
+    with pytest.raises(wc.WorkflowError, match="missing source evidence"):
+        _sample_sources(project, record, plan)
 
 
 def test_pair_decisions_by_id():
@@ -432,8 +447,7 @@ def test_classic_compensation_checks_the_actual_command_after_reaggregation(tmp_
     assert compare_paired(path, path)["primary"]["unknown"] == 0
 
 
-@requires_engine
-def test_locked_focus_export_keeps_commands_and_field_readings(tmp_path):
+def _focus_spec():
     spec = _spec()
     spec.update(cohort="development", samples=1, compensation={
         "compensators": [{"name": "focus", "unit": "mm", "bounds": [-1, 1], "ops": [
@@ -442,6 +456,46 @@ def test_locked_focus_export_keeps_commands_and_field_readings(tmp_path):
         "focus_offsets_mm": [0],
         "components": [{"target": "spot_radius", "use": "focus", "operator": "<", "threshold": 0.05,
                         "field": "axis", "azimuth_deg": 0}]})
+    return spec
+
+
+@requires_engine
+@pytest.mark.parametrize("frame,delta,mismatch", [
+    ({"component": "L1"}, [0.5, 0, 0], True),
+    ({"component": "L1"}, [0, 0, 0.5], False),
+    ("design", [0.5, 0, 0], False),
+])
+def test_focus_compares_the_actual_source_under_each_condition(tmp_path, frame, delta, mismatch):
+    spec = _focus_spec()
+    spec["compensation"]["conditions"][0]["ops"] = [
+        {"op": "transform", "selector": {"ids": ["SRC"]}, "frame": frame, "translation_mm": delta}]
+    projects = [expander(), expander()]
+    # Roll L1 a half turn around its axis. Only transverse translations in the L1 frame change direction.
+    projects[1]["components"][1]["nominal_pose"]["quaternion_wxyz"] = [-0.5, 0.5, -0.5, 0.5]
+    paths = [tmp_path / "left", tmp_path / "right"]
+    for i, (path, base) in enumerate(zip(paths, projects)):
+        tolerance_study.run_tolerance(spec, path, base=base, seed=91, evaluator="session", plots=False, report=False,
+                                     replay_samples=paths[0] if i else None)
+    seal = tmp_path / "seal.json"
+    holdout = {**spec, "cohort": "holdout"}
+    if mismatch:
+        with pytest.raises(wc.WorkflowError, match="source") as exc:
+            compare_paired(*paths)
+        assert exc.value.code == "PAIR_MISMATCH"
+        with pytest.raises(wc.WorkflowError, match="source") as exc:
+            commit_holdout(projects, holdout, [7], seal)
+        assert exc.value.code == "HOLDOUT_INVALID" and not seal.exists()
+    else:
+        assert commit_holdout(projects, holdout, [7], seal)["status"] == "COMPLETED"
+        result = run_blocked(["os_optics", "numpy"], "compare", *map(str, paths), "--paired", "--out",
+                             str(tmp_path / "paired"))
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)["primary"]["n"] == 1
+
+
+@requires_engine
+def test_locked_focus_export_keeps_commands_and_field_readings(tmp_path):
+    spec = _focus_spec()
     path = tmp_path / "sample"
     tolerance_study.run_tolerance(spec, path, base=expander(), seed=91, plots=False, report=False)
     out = tmp_path / "tables"

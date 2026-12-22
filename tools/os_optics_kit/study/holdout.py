@@ -17,8 +17,8 @@ def _check(condition, message):
 def commit_holdout(projects, spec, development_seeds, path):
     """Validate inputs without sampling. Acquire the new file exclusively before choosing a seed."""
     from .. import tolerance_groups
-    from . import compensation, parameters as params, tolerance_inputs
-    from .tolerance_results import decision_criteria
+    from . import compensation, locked_focus, parameters as params, tolerance_inputs
+    from .tolerance_results import decision_criteria, source_conditions
 
     _check(len(projects) == 2 and all(isinstance(p, dict) for p in projects), "give two Project documents")
     _check(isinstance(spec, dict) and spec.get("cohort") == "holdout" and spec.get("physical_groups")
@@ -36,8 +36,10 @@ def commit_holdout(projects, spec, development_seeds, path):
         tolerance_groups.check_assessment_ops([normalized["parameters"], plan])
         basis = tolerance_groups.sampling_basis(normalized)
         criteria = decision_criteria(project, selected, plan, normalized["value_use"])
-        identities.append((tolerance_groups.basis_digest(basis), wc.canonical_digest(criteria)))
-    _check(identities[0] == identities[1], "the two designs have different physical groups or acceptance rules")
+        sources = {c["name"]: source_conditions(locked_focus._condition_project(project, c))
+                   for c in (plan or {}).get("conditions", [])}
+        identities.append((tolerance_groups.basis_digest(basis), wc.canonical_digest(criteria), sources))
+    _check(identities[0] == identities[1], "the two designs differ in physical groups, sources or acceptance rules")
     frozen = {"projects": [wc.canonical_digest(p) for p in projects], "spec_sha256": wc.canonical_digest(spec),
               "samples": spec["samples"], "criteria_sha256": identities[0][1],
               "development_seeds": sorted(set(development_seeds)), "created": wc.utc_now()}

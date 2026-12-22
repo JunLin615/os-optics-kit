@@ -50,6 +50,13 @@ Use a base Project and parameter `ops` for paired comparison and `--pieces` in e
 `build(values)` callback replaces those edits. Its ordinary study and reports remain available. A
 successful `--verify-seed` confirms the draws alone and cannot establish how the callback applied them.
 
+A holdout commitment checks the nominal light sources after each locked-focus condition's edits.
+Comparison checks the actual sources on each as-built sample, after the condition edits and at the
+final focus. A move in another lens's frame is valid when the resulting sources still match. A roll
+of that lens can reverse a transverse move while leaving an axial move unchanged. Older measurements
+without source digests qualify only when the condition has no edits and the focus control explicitly
+selects non-source IDs. Otherwise repeat the study in a new directory with the original seed and spec.
+
 Each grouped evaluation saves `result_binding_sha256` over the request, Project file, Engine identity,
 observations, execution and compensation commands. Keep the original study files. For full runs, the manifest
 and core input and output files are also checked. Older records with no binding report `STUDY_UNVERIFIED`

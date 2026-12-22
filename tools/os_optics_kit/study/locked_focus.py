@@ -377,6 +377,8 @@ def evaluate(request, sample_dir, plan, *, run=None, limits=None, fixed_focus_mm
     standard target rows and optional MTF readings. No part of the study is resampled. Off-grid diagnostic
     adjustments require allow_off_grid=True when both executing and reading them.
     """
+    from .tolerance_results import source_conditions
+
     request_hash = request.get("request_hash")
     _require(isinstance(request_hash, str) and request_hash, "a locked measurement needs its study request hash")
     if fixed_focus_mm is not None:
@@ -407,13 +409,16 @@ def evaluate(request, sample_dir, plan, *, run=None, limits=None, fixed_focus_mm
             focus, solved = _select(condition, plan, measure, fixed_focus_mm, allow_off_grid)
             item.update(solve=solved, reason=solved["reason"])
             block["evaluations"] += solved["evaluations"]
+            # The same edit in a component frame can illuminate two designs from different directions.
+            item["sources_sha256"] = source_conditions(project)
             if focus is not None:
                 lock = aggregate.focus_lock(request["sample_id"], physical, condition, focus, request_hash=request_hash)
                 item["off_grid"] = not aggregate.command_allowed(focus, condition, plan)
                 focused = moved(focus)
                 final = _measure(request, focused, plan["components"], plan.get("imaging", {}), run, folder, limits,
                                  session)
-                item.update(state=cm.SOLVED, focus_mm=focus, optics={**final, "lock": lock})
+                item.update(state=cm.SOLVED, focus_mm=focus,
+                            optics={**final, "lock": lock, "sources_sha256": source_conditions(focused)})
                 if final["error"]:
                     item["reason"] = final["error"]
                 _checks(item, lock, project, focused, plan, nominal_project)
