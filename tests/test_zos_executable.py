@@ -155,3 +155,16 @@ def test_executable_is_windows_only_and_cannot_choose_other_input_types(native, 
     with pytest.raises(ValueError, match="bridge"):
         launch(native, tmp_path, probe=True)
     assert not native.calls
+
+
+@pytest.mark.parametrize("values", [
+    {"RELI": None, "unit": "1", "sampling_actual": 80, "zero_reported": False},
+    {"RELI": "UNKNOWN"}, {"RELI": False}, {"RELI": -.1}, {"RELI": .6, "unit": "%"},
+    {"RELI": .6, "zero_reported": True}, {"unit": "1", "sampling_actual": 80},
+])
+def test_metadata_and_invalid_reli_are_not_measurements(native, tmp_path, values):
+    native.readback["values"] = values
+    with pytest.raises(wc.WorkflowError) as exc:
+        launch(native, tmp_path)
+    assert exc.value.code == "ZOS_READBACK_INVALID"
+    assert wc.read_json(tmp_path / "current" / "readback.json")["values"] == values

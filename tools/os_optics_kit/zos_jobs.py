@@ -129,6 +129,18 @@ def _same_settings(expected, actual):
     return isinstance(expected, bool) == isinstance(actual, bool) and expected == actual
 
 
+def _has_measurements(values):
+    if not isinstance(values, dict):
+        return False
+    if "RELI" in values:
+        # A zero is a reading. Neither a missing result nor its metadata is one.
+        value = values["RELI"]
+        return (type(value) in (int, float) and value >= 0 and values.get("unit", "1") == "1"
+                and ("zero_reported" not in values or values["zero_reported"] is (value == 0)))
+    metadata = {"unit", "zero_reported", "sampling_actual"}
+    return any(key not in metadata and v not in (None, "", [], {}) for key, v in values.items())
+
+
 def _validate_outputs(out, request, record_path):
     """The same evidence is required from both the Python worker and a standalone executable."""
     probe = _worker_output(out, "probe", record_path)
@@ -145,9 +157,8 @@ def _validate_outputs(out, request, record_path):
     readback = _worker_output(out, "readback", record_path)
     if not _same_settings(request["settings"], readback.get("settings")):
         raise wc.WorkflowError("ZOS_READBACK_MISMATCH", "settings differ from the request", **details)
-    values = readback.get("values")
-    if not isinstance(values, dict) or not any(v not in (None, "", [], {}) for v in values.values()):
-        raise wc.WorkflowError("ZOS_READBACK_INVALID", "no measurements in readback.json", **details)
+    if not _has_measurements(readback.get("values")):
+        raise wc.WorkflowError("ZOS_READBACK_INVALID", "missing or invalid measurements in readback.json", **details)
     return probe
 
 

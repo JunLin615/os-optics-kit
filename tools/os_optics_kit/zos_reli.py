@@ -19,6 +19,11 @@ def _reading(row, waves, chief, file_index, line):
     wavelength = waves[chief - 1]["column"]
     actual = number(row.get("chief_y", row.get(f"chief{wavelength}")), "chief_y")
     target = number(row.get("target_mm") or actual, "target_mm")
+    sample = count(row.get("sampling", row.get("samp")), "sampling")
+    if "samp" in row and count(row["samp"], "samp") != sample:
+        raise ValueError("conflicting sampling requests in RELI row")
+    if f"chief{wavelength}" in row and abs(number(row[f"chief{wavelength}"], "chief height") - actual) > 1e-5:
+        raise ValueError("conflicting chief heights in RELI row")
     readings = [number(row[w["column"]], "RELI") for w in waves]
     if min(readings) < 0:
         raise ValueError("negative RELI reading")
@@ -31,7 +36,7 @@ def _reading(row, waves, chief, file_index, line):
     return dict(source=file_index, row=line, field_index=count(row["field"], "field"),
                 angle_deg=number(row["angle"], "angle"), chief_y_mm=actual, target_mm=target,
                 mapped=abs(target - actual) <= 1e-5,
-                sampling_requested=count(row.get("sampling", row.get("samp")), "sampling"),
+                sampling_requested=sample,
                 sampling_actual=count(row["sampling_actual"], "sampling_actual") if row.get("sampling_actual") else None,
                 zero_indices=zeros, values={**{w["column"]: v for w, v in zip(waves, readings)}, "weighted": weighted})
 
@@ -124,7 +129,8 @@ def reli(spec, root=Path(".")):
     legacy = []
     cases = set()
     for i, source in enumerate(sources):
-        if condition(source) != setup:
+        if (condition(source) != setup or ("waves" in source and spectrum(source) != waves)
+                or count(source.get("chief_wave_index", chief), "chief_wave_index") != chief):
             raise ValueError("RELI source identity mismatch")
         for line, row in enumerate(csv_rows(source_bytes(root, source)), 2):
             if "rx" in row and digest(row["rx"]) != setup["prescription_sha256"]:
@@ -133,16 +139,18 @@ def reli(spec, root=Path(".")):
                 cases.add(row["case"])
             if row.get("kind") == "axisEFNO":
                 continue
-            index = row.get("Wave", row.get("wave", row.get("wave_index", source.get("wave_index"))))
-            if index is not None and number(index, "wave index") != 0:
+            indices = [entry[key] for entry in (source, row) for key in ("Wave", "wave", "wave_index")
+                       if key in entry]
+            if any(number(index, "wave index") != 0 for index in indices):
                 raise ValueError("expected one explicit column per wavelength")
-            if "RELI" in row or "ri120" in row or index is not None:
+            if "RELI" in row or "ri120" in row or indices:
                 legacy.append(dict(source=i, row=line, raw=row))
                 continue
             if not all(w["column"] in row for w in waves):
                 raise ValueError("missing explicit RELI wavelength column")
-            if row.get("version", setup["version"]) != setup["version"]:
-                raise ValueError("CSV version mismatch")
+            if (condition({**setup, **row}) != setup
+                    or count(row.get("chief_wave_index", chief), "chief_wave_index") != chief):
+                raise ValueError("RELI CSV identity mismatch")
             rows.append(_reading(row, waves, chief, i, line))
     if len(cases) > 1:
         raise ValueError("mixed cases in RELI inputs")
@@ -153,7 +161,8 @@ def reli(spec, root=Path(".")):
                    legacy_rows=len(legacy), explicit_rows=len(rows),
                    sampling_changes=sum(r["sampling_actual"] not in (None, r["sampling_requested"]) for r in rows))
     complete = {"BELOW_AT_SAMPLES", "ABOVE_OR_EQUAL_AT_SAMPLES"}
-    status = "COMPLETED" if summary["primary"] in complete and summary["weighted"] in complete else "UNKNOWN"
+    summary["review_channels"] = [key for key, channel in channels.items() if channel["status"] not in complete]
+    status = "UNKNOWN" if summary["review_channels"] else "COMPLETED"
     return dict(status=status, summary=summary, operand="RELI", unit="1", condition=setup, sources=sources,
                 waves=waves, chief_wave_index=chief, sampling_requested=sample, heights_mm=heights, threshold=threshold,
                 readings=rows, channels=channels, legacy_wave_zero=legacy)
@@ -186,6 +195,7 @@ def proxy(spec, root=Path(".")):
 
     def settings_match(row):
         return (not any(key in row for key in ("wave", "Wave", "wave_index", "ri120", "RELI"))
+                and ("waves" not in row or spectrum(row) == waves)
                 and row.get("version") == version and row.get("sampling_requested") == sample
                 and row.get("proxy_version", reference["proxy_version"]) == reference["proxy_version"])
 

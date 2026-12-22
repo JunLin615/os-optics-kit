@@ -14,11 +14,19 @@ _S = re.compile(r"Sagittal|弧矢|矢状", re.I)
 _T = re.compile(r"Tangential|子午|切向", re.I)
 _WARNING = re.compile(r"warn|message|inaccurate|too low|inadequate|insufficient|警告|消息|太低|不准确|不足", re.I)
 _NUMBER = r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)"
-_FIELD = re.compile(r"(?:Field|视场)\s*[:：]\s*" + _NUMBER + r"\s*(mm|毫米|deg(?:rees)?|°|度)", re.I)
+_FIELD_UNIT = r"(mm|毫米|deg(?:rees)?|°|度)"
+_FIELD = re.compile(r"(?:Field|视场)\s*[:：]\s*" + _NUMBER + r"\s*" + _FIELD_UNIT, re.I)
+_FREQUENCY_AXIS = re.compile(r"(?:(?:Spatial\s+)?Frequency\b|空间频率)\s*", re.I)
 _MAX = re.compile(r"(?:Maximum\s+Y\s+Field|最大Y视场)\s*[:：]\s*" + _NUMBER, re.I)
 _FREQ = re.compile(r"(?:Data for )?(?:Spatial Frequency(?: Data)?|空间频率数据)\s*[:：]\s*" + _NUMBER, re.I)
-_BAND = re.compile(r"(?:数据|Data(?: for)?)\s+" + _NUMBER + r"\s*(?:到|to)\s*" + _NUMBER + r"\s*[μµu]m", re.I)
+_BAND = re.compile(r"(?:数据|Data(?: for)?)\s+" + _NUMBER + r"(?:\s*(?:到|to)\s*" + _NUMBER
+                   + r")?\s*([μµu]m|nm)\b", re.I)
 _UNITS = re.compile(r"(?:周期|cycles?|lp)\s*(?:每|/|per)\s*(?:mm|millimet(?:er|re)s?|毫米)\b", re.I)
+
+
+def _frequency_unit(text):
+    if not _UNITS.fullmatch(text.strip(" \t.。()（）[]")):
+        raise ValueError("expected spatial frequency in cycles/mm")
 
 
 def _tables(data, scan, expected, setup):
@@ -32,26 +40,36 @@ def _tables(data, scan, expected, setup):
             continue
         if match := _BAND.match(text):
             wavelengths = [w["wavelength_nm"] for w in setup["waves"]]
-            if any(abs(1000 * float(match[i]) - expected_nm) > .050001
-                   for i, expected_nm in enumerate((min(wavelengths), max(wavelengths)), 1)):
+            scale = 1 if match[3].lower() == "nm" else 1000
+            printed = (float(match[1]) * scale, float(match[2] or match[1]) * scale)
+            if any(abs(actual - expected_nm) > .050001
+                   for actual, expected_nm in zip(printed, (min(wavelengths), max(wavelengths)))):
                 raise ValueError("declared spectrum differs from printed wavelength range")
-        if re.match(r"(?:Spatial Frequency|空间频率)\s*[:：]", text, re.I) and not scan and not _UNITS.search(text):
-            raise ValueError("expected spatial frequency in cycles/mm")
         if _WARNING.search(text) and not re.match(r"(?:文件|File)\s*[:：]", text, re.I):
             warnings.append({"line": n, "text": text})
             continue
         if scan and (match := _MAX.match(text)):
+            unit = text[match.end():].strip(" \t.。")
+            if unit and (not re.fullmatch(_FIELD_UNIT, unit, re.I)
+                         or (unit.lower() in ("mm", "毫米")) != (setup["distance_mm"] != "inf")):
+                raise ValueError("maximum field unit mismatch")
             maximum = number(match[1], "maximum field")
             continue
         if match := (_FREQ if scan else _FIELD).match(text):
             if label:
                 raise ValueError("missing direction header")
-            if scan and not _UNITS.search(text):
-                raise ValueError("expected spatial frequency in cycles/mm")
+            if scan:
+                _frequency_unit(text[match.end():])
             label = match
             active = None
             continue
         s, t = _S.search(text), _T.search(text)
+        if not scan and (head := _FREQUENCY_AXIS.match(text)):
+            # Older exports put units in a separate line and repeat a bare axis in each table.
+            end = min(s.start(), t.start()) if s and t else len(text)
+            suffix = text[head.end():end].strip()
+            if suffix and (s and t or suffix[0] in ":：([（" or "/" in suffix):
+                _frequency_unit(suffix.lstrip(":："))
         if s and t:
             if not label or len(_S.findall(text)) != 1 or len(_T.findall(text)) != 1:
                 raise ValueError(f"ambiguous direction header at line {n}")
@@ -160,11 +178,23 @@ def _compare_engine(entry, setup, root, direct, frequencies):
     matches = [r for r in direct if all(math.isclose(r[k], v, abs_tol=1e-7) for k, v in field.items())]
     if not matches:
         raise ValueError("no direct FFT at this Engine field")
+    complete = identity["execution_outcome"] == "COMPLETED" and doc["execution"].get("complete", True) is True
+    issues = [issue for issue in doc.get("issues") or []
+              if issue.get("severity", issue.get("status")) in ("WARNING", "ERROR")]
     comparisons = []
     for direction in ir.DIRECTIONS:
         curve = ir.curve(doc, line, direction=direction)
         if curve["wavelength_nm"] != setup["waves"][0]["wavelength_nm"]:
             raise ValueError("Engine wavelength mismatch or absent line")
+        quantities = [q for q in doc["quantities"] if isinstance(q, dict)
+                      and q.get("quantity_id") == curve["quantity_id"]]
+        if len(quantities) != 1:
+            raise ValueError("ambiguous Engine MTF quantity")
+        observation = (quantities[0].get("scope") or {}).get("observation_id")
+        if identity["monitor"] and observation and observation != identity["monitor"]:
+            raise ValueError("Engine MTF observation differs from the imaging monitor")
+        if curve["unit"] not in (None, "1"):
+            raise ValueError("expected dimensionless Engine MTF")
         key = direction[0].upper()
         for frequency in frequencies:
             measured, state = ir.value_at(curve, frequency)
@@ -172,11 +202,12 @@ def _compare_engine(entry, setup, root, direct, frequencies):
                 if row["frequency_cyc_per_mm"] != frequency:
                     continue
                 comparable = (state == ir.KNOWN and curve["value_kind"] == "EXACT" and not row["warning"]
-                              and identity["execution_outcome"] == "COMPLETED" and measured is not None)
+                              and complete and not issues and measured is not None)
                 comparisons.append(dict(direction=direction, frequency_cyc_per_mm=frequency, source=row["source"],
                                         grid=row["grid"], engine_value=measured, engine_status=state, zos_value=row[key],
                                         zos_minus_engine=row[key] - measured if comparable else None))
-    return dict(identity=identity, sha256=entry["sha256"], line_id=line, field=field, comparisons=comparisons)
+    return dict(identity=identity, sha256=entry["sha256"], line_id=line, field=field, comparisons=comparisons,
+                execution_complete=complete, issues=issues)
 
 
 def mtf(spec, root=Path(".")):

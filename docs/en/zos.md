@@ -41,7 +41,14 @@ between the first and last required signed heights. No threshold result is infer
 the requested setting supplies the nominal minimum and largest rebound. Other requests can expose a change of
 side at a common height and angle. Equal values across requests do not establish convergence.
 
-A `Wave=0` row or an old `RELI` or `ri120` column is preserved as raw legacy evidence. No wavelength is inferred.
+Check `summary.review_channels` for wavelengths or the weighted mean that need review. A change of side
+at just one wavelength makes the audit `UNKNOWN` even if the weighted mean stays fixed. A measured value
+below the threshold can still give a completed audit. `sampling_changes` counts differences between the
+request and readback. A difference alone does not establish a measurement error.
+
+A `Wave=0` declaration on a source or row, or an old `RELI` or `ri120` column, marks raw legacy evidence.
+No wavelength is inferred. For explicit readings, any repeated spectrum, chief index, prescription digest,
+version, `distance_mm` or `focus_mm` must agree with the acquisition record.
 Adjacent reported zeros are grouped only at sampled positions. The arithmetic weighted result stays visible but
 a zero input calls for review. Physical irradiance requires an independent radiometric analysis.
 
@@ -89,11 +96,17 @@ inferred image height. `recheck_tolerance` defaults to 0.000001 object mm or deg
 offset, direction, grid and warning. Direct points outside the scan stay in the report and out of its minima.
 Missing requested frequencies, incomplete tables and conflicting identities are rejected.
 
+Use cycles/mm for both reports. Each scan frequency heading must carry the unit. The direct FFT may
+state it separately or in a column heading. Bare direct headings remain readable for older archives.
+Check the original export settings in that case. Printed wavelengths in µm or nm and any units on the
+maximum field must agree with the declared conditions.
+
 Optional `engine_lines` entries carry the same conditions, spectrum and chief index, plus `path` and `sha256` of
 a saved imaging analysis, `run_identity` (the Engine's `engine_input_hash` and `result_hash`), `line_id` and
 one `field` matching a direct point. Only a matching single wavelength is supported. The kit checks both Engine
 hashes, reads each direction at an actual sampled frequency and keeps the Engine's status. It omits differences
-on warned, incomplete, unknown or unconverged values.
+on warned, incomplete, unknown or unconverged values. The MTF must be dimensionless and a recorded
+observation must agree with the imaging monitor.
 
 ## Checking a local screening proxy
 
@@ -214,7 +227,10 @@ os-optics-kit zos run one-wave.json --bridge standalone_reli.py --out retry --re
 Supply only a trusted Python adapter. It runs with the account's permissions under `-I`. Keep all outputs
 private. A custom adapter exposes `connection()` and `measure(system, settings)`. The worker calls
 `CreateNewApplication()` on the connection. The measurement returns JSON containing `settings` read back
-from the system and nonempty `values`. The kit never loads an adapter named inside an archive.
+from the system and nonempty `values`. The Python worker checks the active model file before and after
+measurement. `values.RELI` must be a nonnegative JSON number. If supplied, `unit` must be `"1"` and
+`zero_reported` must agree with the reading. Metadata alone cannot supply a missing measurement.
+The kit never loads an adapter named inside an archive.
 
 Use only a standalone connection. The kit never attaches to a user window. The per-user file lock serializes
 cooperating kit jobs across processes. Other accounts, independent clients and detached applications are outside

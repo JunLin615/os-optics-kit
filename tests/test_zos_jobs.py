@@ -197,3 +197,17 @@ zos_jobs.run(wc.read_json("job.json"), Path.cwd(), Path("local.py"), "first", ti
     finally:
         (tmp_path / "release").touch()
         assert first.wait(timeout=20) == 0
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("mode = Path.cwd().name", "system.SystemFile = 'adapter.py'\n    mode = Path.cwd().name"),
+    ("return True", "return 'false'"),
+])
+def test_measurement_requires_a_loaded_and_unchanged_lens(job, tmp_path, old, new):
+    changed = BRIDGE.replace(old, new)
+    (tmp_path / "local.py").write_text(changed, encoding="utf-8")
+    with pytest.raises(wc.WorkflowError, match="exited"):
+        launch(tmp_path, job, "switched")
+    out = tmp_path / "switched"
+    assert (out / "closed").exists()
+    assert wc.read_json(out / "worker-1.run.json")["status"] == "FAILED"

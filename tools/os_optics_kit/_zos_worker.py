@@ -45,12 +45,14 @@ def _run():
         model = Path(request["model"]).resolve()
         loaded = system.LoadFile(str(model), False)
         message = (system.GetCurrentStatus() or "").strip()
-        if not loaded or message:
+        if loaded is not True or message:
             raise RuntimeError(f"optical system refused the model: {message or 'LoadFile returned false'}")
         if not system.SystemFile or not model.samefile(system.SystemFile):
             raise RuntimeError("system file differs from the staged model")
         result = bridge["measure"](system, request["settings"])
         _save("readback.json", result)
+        if not system.SystemFile or not model.samefile(system.SystemFile):
+            raise RuntimeError("system file changed during measurement")
         if not isinstance(result, dict) or not isinstance(result.get("settings"), dict) or not result.get("values"):
             raise ValueError("bridge did not return settings and measurements")
         if message := (system.GetCurrentStatus() or "").strip():
