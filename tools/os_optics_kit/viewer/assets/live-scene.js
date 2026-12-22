@@ -358,12 +358,12 @@
     '  vec3 col = uColor * vCol * k + mix(vec3(1.0), vCol, 0.5) * exp(-x * x * 40.0) * (pulse * 0.25 + head * 0.4) * uLevel * uCore * uWhite;',
     '  float f = fogK(vW) * uFade;',
     '  if (uPaper < 0.5 && uOcc > 0.0) {',
-    // a traced ray on the dark stage: its core also covers what is behind it (uOcc), so rays that overlap keep their
-    // own colour instead of adding up to white, and its brightness is limited with its hue kept; the halo still adds
-    // (the glow)
+    // Traced light uses premultiplied source-over. Leave enough coverage for the brightest emitted channel
+    // so that adding the glass or a neighbouring ray behind it cannot clip one channel and shift the hue.
     '    vec3 e = col * f;',
-    '    e /= max(1.0, max(e.r, max(e.g, e.b)));',
-    '    gl_FragColor = vec4(e, clamp(exp(-x * x * 18.0) * uCore * uLevel * 1.4, 0.0, 1.0) * uOcc * f);',
+    '    float peak = max(e.r, max(e.g, e.b));',
+    '    float cover = clamp(exp(-x * x * 18.0) * uCore * uLevel * 1.4, 0.0, 1.0) * uOcc * f;',
+    '    gl_FragColor = vec4(e / max(1.0, peak), max(cover, min(1.0, peak)));',
     '  } else gl_FragColor = lightOut(col * f, uColor * vCol, min(k * uInkK, uInkMax) * f);',
     '}'].join('\n');
 
