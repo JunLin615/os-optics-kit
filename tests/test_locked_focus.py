@@ -1,0 +1,292 @@
+"""Locked focus and per-unit acceptance, independently replayable from standard sample records."""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+from os_optics_kit import tolerance_study, workflow_common as wc
+from os_optics_kit.study import aggregate, compensation as cm, evaluators, locked_focus, store
+
+ROOT = Path(__file__).resolve().parents[1]
+ENGINE = pytest.mark.skipif(importlib.util.find_spec("os_optics") is None, reason="needs the Engine")
+COMP = {"name": "focus", "unit": "mm", "nominal": 0, "bounds": [-1, 1],
+        "ops": [{"op": "transform", "selector": {"ids": ["L1"]}, "translation_mm": [0, 0, "$value"]}]}
+REQUEST = {"sample_id": "s0001", "labels": {"physical_sha256": "a" * 64}, "project": {"perturbation": 0.2}}
+CONDITIONS = [{"name": "near", "distance_mm": 100, "nominal_focus_mm": 0.1},
+              {"name": "far", "distance_mm": 200, "nominal_focus_mm": -0.1}]
+COMPONENTS = [{"target": f"a{i}", "azimuth_deg": i * 45, "use": "focus" if i % 2 == 0 else "acceptance",
+               "operator": ">", "threshold": 0.15} for i in range(8)]
+
+
+def _plan(components=COMPONENTS, **settings):
+    units = {**{c["target"]: "1" for c in COMPONENTS}, "edge": "1"}
+    return cm.normalize({"compensators": [COMP], "conditions": CONDITIONS, "components": components,
+                         "focus_offsets_mm": [-0.2, 0, 0.2], **settings},
+                        document={}, targets=list(units), units=units, parameter_names=[])
+
+
+def _record(block):
+    return {"sample_id": REQUEST["sample_id"], **REQUEST["labels"], "compensation": block}
+
+
+@pytest.fixture
+def measure(monkeypatch):
+    """A common axial perturbation. Diagonals and an optional low edge reading would choose a different focus."""
+    calls = []
+
+    def condition(project, item):
+        assert project == REQUEST["project"]
+        return {**project, "name": item["name"]}
+
+    def run(request, folder, limits):
+        project = request["project"]
+        center = project["perturbation"] + (0.1 if project["name"] == "near" else -0.1)
+        z = project["focus"]
+        main = 0.22 - abs(z - center) / 2
+        other = 0.28 - abs(z - center + 0.4) / 4
+        calls.append((project["name"], z, tuple(request["selected_targets"])))
+        targets = {**{f"a{i}": main if i % 2 == 0 else other for i in range(8)}, "edge": other - 0.16}
+        return {"targets": [{"id": name, "unit": "1", "status": "PASS", "value": value, "quantity_state": "EXACT"}
+                            for name, value in targets.items()]}
+
+    monkeypatch.setattr(locked_focus, "_condition_project", condition)
+    monkeypatch.setattr(cm, "compensated_document", lambda project, comps, offsets: {**project, **offsets})
+    return run, calls
+
+
+def test_cardinals_select_once_per_condition_and_diagnostics_do_not_change_the_lock(measure):
+    run, calls = measure
+    plan = _plan()
+    block = locked_focus.evaluate(REQUEST, None, plan, run=run)
+    result = aggregate.joint_acceptance(_record(block), plan)
+    assert [c["focus_mm"] for c in result["conditions"]] == pytest.approx([0.3, 0.1])
+    assert result["required_components"] == 16 and result["optical"] == "PASS"
+    assert result["mechanical"] is result["joint"] is None
+    assert len(calls) == 8
+    for start in (0, 4):
+        assert all(c[2] == ("a0", "a2", "a4", "a6") for c in calls[start:start+3])
+        assert len(calls[start+3][2]) == 8 and calls[start+2][1] == calls[start+3][1]
+    assert cm.engine_runs({cm.PLAN_LABEL: plan}) == 9 and cm.runs_max(plan, 3) == 28
+
+    extended = _plan([*COMPONENTS, {"target": "edge", "use": "diagnostic"}])
+    diagnostic = locked_focus.evaluate(REQUEST, None, extended, run=run)
+    assert [x["solve"] for x in diagnostic["conditions"]] == [x["solve"] for x in block["conditions"]]
+    with_edge = aggregate.joint_acceptance(_record(diagnostic), extended)
+    for before, after in zip(result["conditions"], with_edge["conditions"]):
+        edge = after["components"].pop()
+        assert edge["value"] < 0.15 and edge["outcome"] is None
+        assert before == after
+    promoted = _plan([*COMPONENTS, {"target": "edge", "use": "focus", "operator": ">", "threshold": 0.15}])
+    moved = locked_focus.evaluate(REQUEST, None, promoted, run=run)
+    assert moved["conditions"][0]["focus_mm"] != block["conditions"][0]["focus_mm"]
+
+
+def test_fixed_commands_missing_duplicate_and_wrong_piece_are_not_zero_or_a_pass(measure):
+    run, calls = measure
+    plan = _plan()
+    block = locked_focus.evaluate(REQUEST, None, plan, run=run, fixed_focus_mm={"near": 0.3})
+    assert len(calls) == 1
+    assert block["conditions"][1]["focus_mm"] is None
+    unit = aggregate.joint_acceptance(_record(block), plan)
+    assert unit["optical"] == "UNKNOWN" and unit["unknown_components"] == 8
+    assert unit["conditions"][0]["optical"] == "PASS"
+    for key, value in [("sample_id", "s0002"), ("physical_sha256", "b" * 64), ("distance_mm", 200),
+                       ("focus_mm", None), ("focus_mm", 0), ("name", "far")]:
+        damaged = copy.deepcopy(block)
+        damaged["conditions"][0]["optics"]["lock"][key] = value
+        assert aggregate.joint_acceptance(_record(damaged), plan)["unknown_components"] == 16
+    duplicate = copy.deepcopy(block)
+    duplicate["conditions"].append(block["conditions"][0])
+    assert aggregate.joint_acceptance(_record(duplicate), plan)["unknown_components"] == 16
+    other = _plan(focus_offsets_mm=[0.1])
+    assert aggregate.joint_acceptance(_record(block), other)["unknown_components"] == 16
+    assert aggregate.joint_acceptance({}, plan)["unknown_components"] == 16
+
+
+def test_failure_precedes_unknown_even_at_strict_boundary_and_no_aggregation_work(monkeypatch, measure):
+    run, _ = measure
+    plan = _plan()
+    block = locked_focus.evaluate(REQUEST, None, plan, run=run)
+    record = _record(block)
+    rows = block["conditions"][0]["optics"]["readings"]
+    rows[0].update(value=0, value_kind="BOUNDED")
+    rows[1].update(value=0.15)
+    rows[2].update(unit="mm")
+    rows[3].update(value=float("nan"))
+    rows.append(rows[-1].copy())
+    monkeypatch.setattr(locked_focus, "evaluate", lambda *a: pytest.fail("must not solve"))
+    monkeypatch.setattr(tolerance_study, "draw_samples", lambda *a: pytest.fail("must not redraw"))
+    monkeypatch.setattr(evaluators, "run_session", lambda *a: pytest.fail("must not measure"))
+    unit = aggregate.joint_acceptance(record, plan)
+    assert unit["optical"] == "FAIL" and unit["unknown_components"] == 4
+    assert unit["conditions"][0]["components"][1]["margin"] == 0
+    rows[1]["value"] = 0.151
+    assert aggregate.joint_acceptance(record, plan)["optical"] == "UNKNOWN"
+    json.dumps(aggregate.joint_acceptance(record, plan), allow_nan=False)
+
+
+@pytest.mark.parametrize("op,passed", [("<", False), (">", False), ("<=", True), (">=", True)])
+def test_declared_comparator(op, passed):
+    term = dict(COMPONENTS[0], unit="1", operator=op)
+    reading = {"unit": "1", "value_kind": "EXACT", "value": 0.15}
+    assert aggregate.grade_component(term, reading)["outcome"] == ("PASS" if passed else "FAIL")
+
+
+def test_same_command_required_for_assembly_and_optics(measure):
+    run, _ = measure
+    plan = _plan()
+    block = locked_focus.evaluate(REQUEST, None, plan, run=run)
+    plan["assembly"] = {"moving": ["L1"]}
+    block["plan_sha256"] = cm.plan_identity(plan)
+    record = _record(block)
+    assert aggregate.joint_acceptance(record, plan)["joint"] == "UNKNOWN"
+    for condition in block["conditions"]:
+        condition["assembly"] = {"lock": condition["optics"]["lock"].copy(), "outcome": "PASS",
+                                 "full_limits": {"outcome": "FAIL"}}
+    assert aggregate.joint_acceptance(record, plan)["joint"] == "PASS"
+    block["conditions"][0]["assembly"]["lock"]["focus_mm"] = 0
+    assert aggregate.joint_acceptance(record, plan)["joint"] == "UNKNOWN"
+    block["conditions"][1]["assembly"]["outcome"] = "FAIL"
+    unit = aggregate.joint_acceptance(record, plan)
+    assert unit["mechanical"] == unit["joint"] == "FAIL" and unit["optical"] == "PASS"
+    assert cm.row_fields(record, plan)["joint:outcome"] == "FAIL"
+
+
+@pytest.mark.parametrize("change", [
+    {"conditions": []}, {"conditions": CONDITIONS * 2}, {"conditions": [{"name": "a", "distance_mm": 0}]},
+    {"components": COMPONENTS * 2}, {"components": [COMPONENTS[1]]},
+    {"components": [dict(COMPONENTS[0], use="diagnostic")]}, {"components": [dict(COMPONENTS[0], operator="=")]},
+    {"objective": [{"target": "a0", "scale": 1}]}, {"focus_offsets_mm": [0, 0]}, {"focus_offsets_mm": [False]},
+    {"max_evaluations": 2}, {"focus_offsets_mm": [1.1]}, {"compensators": [dict(COMP, unit="um")]},
+])
+def test_invalid_plan(change):
+    with pytest.raises(wc.WorkflowError):
+        _plan(**change)
+
+
+def _example():
+    spec = wc.read_json(ROOT / "cases/expansion-focus/studies/tolerance_expander_refocus.json")
+    spec.update(samples=1, max_evaluations=2)
+    plan = spec["compensation"]
+    del plan["objective"]
+    plan.update(components=[{"target": "spot_radius", "use": "focus", "operator": "<", "threshold": 0.1},
+                            {"target": "expanded_radius", "use": "acceptance", "operator": ">", "threshold": 0}],
+                focus_offsets_mm=[-0.1, 0, 0.1],
+                conditions=[CONDITIONS[0], {**CONDITIONS[1], "ops": [
+                    {"op": "transform", "selector": {"ids": ["SRC"]}, "translation_mm": [-100, 0, 0]}]}])
+    return spec
+
+
+@ENGINE
+def test_existing_tolerance_entry_and_pure_reaggregation(tmp_path, monkeypatch):
+    spec = _example()
+    study = tmp_path / "units"
+    summary = tolerance_study.run_tolerance(spec, study, plots=False, report=False, evaluator="session")
+    plan = store.read_study(study)["normalized"]["compensation"]
+    first = summary["rows"][0]
+    assert first["compensation:state"] == "SOLVED"
+    assert first["joint:optical"] == "PASS" and first["joint:outcome"] is None
+    assert first["focus:near:mm"] is not None and first["focus:far:mm"] is not None
+    block = summary["compensation"]
+    assert block["joint_acceptance"]["required_per_sample"] == 4
+    assert block["joint_acceptance"]["optical"] == {"PASS": 1, "FAIL": 0, "UNKNOWN": 0}
+    assert block["runs_max"] == 10
+    assert cm.brief(block)["joint_acceptance"] == block["joint_acceptance"]
+    assert tolerance_study.report_lines(summary)
+    path = store.sample_path(study, first["sample_id"])
+    saved = path.read_bytes()
+    record = json.loads(saved)
+    assert aggregate.joint_acceptance(record, plan)["optical"] == "PASS"
+    monkeypatch.setattr(locked_focus, "evaluate", lambda *a, **kw: pytest.fail("must not solve"))
+    monkeypatch.setattr(tolerance_study, "draw_samples", lambda *a: pytest.fail("must not redraw"))
+    replay = tolerance_study.aggregate_tolerance(study, plots=False, report=False)
+    assert replay["compensation"] == block and path.read_bytes() == saved
+    path.unlink()
+    partial = tolerance_study.aggregate_tolerance(study, plots=False, report=False)
+    assert partial["compensation"]["joint_acceptance"]["optical"]["UNKNOWN"] == 1
+    assert partial["rows"][0]["joint:unknown_components"] == 4
+
+
+@ENGINE
+def test_same_distance_metadata_cannot_substitute_for_different_project_edits(tmp_path):
+    spec = _example()
+    spec["compensation"]["conditions"] = CONDITIONS
+    with pytest.raises(wc.WorkflowError, match="different distances"):
+        tolerance_study.plan_tolerance(spec, tmp_path / "refused")
+
+
+@ENGINE
+def test_engine_line_selection_is_in_memory_and_preserves_imaging_scope(tmp_path, monkeypatch):
+    from os_optics.local import EvaluationSession
+
+    document = wc.read_json(ROOT / "cases/achromatic-imaging/project.json")
+    ops = [{"op": "transform", "selector": {"ids": ["image"]}, "translation_mm": ["$value", 0, 0]}]
+    line = {"observation": "image", "frequency_cyc_per_mm": 20, "source_id": "SRC", "wavelength_nm": 587.5618}
+    raw = {"compensators": [dict(COMP, ops=ops)], "conditions": [CONDITIONS[0]], "focus_offsets_mm": [0],
+           "components": [{"target": "tan", "use": "focus", "operator": ">", "threshold": 0.5,
+                           "mtf": dict(line, direction="tangential")},
+                          {"target": "sag", "use": "acceptance", "operator": ">", "threshold": 0.5,
+                           "mtf": dict(line, direction="sagittal")}],
+           "imaging": {"launch_grid": 48, "psf_half_width_um": 80, "psf_samples": 128}}
+    raw["conditions"] = [dict(CONDITIONS[0], nominal_focus_mm=0)]
+    monkeypatch.chdir(tmp_path)
+    request = {**REQUEST, "project": document}
+    session = EvaluationSession()
+    for diffraction, expected in ((True, "PASS"), (False, "UNKNOWN")):
+        raw["imaging"]["diffraction"] = diffraction
+        plan = cm.normalize(raw, document=document, targets=[], units={}, parameter_names=[])
+        block = locked_focus.evaluate(request, None, plan, session=session, fixed_focus_mm={"near": 0})
+        result = aggregate.joint_acceptance(_record(block), plan)
+        assert result["optical"] == expected
+        if diffraction:
+            readings = block["conditions"][0]["optics"]["readings"]
+            assert {r["quantity_id"] for r in readings} == {"SRC#1.mtf_tangential", "SRC#1.mtf_sagittal"}
+            assert all(r["value_kind"] == "EXACT" and r["value"] > 0.5 for r in readings)
+    assert not list(tmp_path.iterdir())
+
+
+def test_continuous_selection_preserves_the_sign_of_the_margin(measure):
+    run, calls = measure
+    plan = _plan()
+    del plan["focus_offsets_mm"]
+    block = locked_focus.evaluate(REQUEST, None, plan, run=run)
+    assert block["state"] == cm.SOLVED
+    assert [item["focus_mm"] for item in block["conditions"]] == pytest.approx([0.3, 0.1], abs=0.002)
+    assert block["evaluations"] == len(calls) - 2
+
+
+def test_planned_physical_identity_and_sample_id_are_required(monkeypatch, measure, tmp_path):
+    run, _ = measure
+    plan = _plan()
+    block = locked_focus.evaluate(REQUEST, None, plan, run=run)
+    record = dict(_record(block), request_hash="hash")
+    entry = {"sample_id": REQUEST["sample_id"], "request_hash": "hash",
+             "labels": {"compensation_plan": plan, **REQUEST["labels"]}}
+    monkeypatch.setattr(store, "read_record", lambda *_: record)
+    assert aggregate.collect_records(tmp_path, [entry])[0][1] is record
+    for key, value in (("sample_id", "other"), ("physical_sha256", "wrong")):
+        original = record[key]
+        record[key] = value
+        stored = aggregate.collect_records(tmp_path, [entry])[0][1]
+        assert stored["state"] == "NOT_RUN"
+        assert aggregate.joint_acceptance(stored, plan)["optical"] == "UNKNOWN"
+        record[key] = original
+
+
+def test_stopped_probe_never_falls_back_to_a_previous_command(measure):
+    plan = _plan()
+    calls = []
+
+    def stopped(*args):
+        calls.append(1)
+        return {"error": {"code": "RUN_STOPPED"}}
+
+    block = locked_focus.evaluate(REQUEST, None, plan, run=stopped)
+    assert len(calls) == 1
+    assert block["state"] == cm.FAILED and block["reason"]["code"] == "RUN_STOPPED"
+    assert aggregate.joint_acceptance(_record(block), plan)["unknown_components"] == 16

@@ -17,6 +17,7 @@ result_hash, engine_build_id, catalog_version, run_dir`` (study-relative) and ``
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from .. import workflow_common as wc
@@ -33,7 +34,12 @@ def collect_records(study_dir, entries=None):
     out = []
     for entry in entries:
         record = store.read_record(study_dir, entry["sample_id"])
-        if record is None or record.get("request_hash") != entry["request_hash"]:
+        labels = entry.get("labels") or {}
+        plan = labels.get("compensation_plan")
+        wrong_unit = (isinstance(plan, dict) and "conditions" in plan and record is not None
+                      and (record.get("sample_id") != entry["sample_id"]
+                           or record.get("physical_sha256") != labels.get("physical_sha256")))
+        if wrong_unit or record is None or record.get("request_hash") != entry["request_hash"]:
             record = wc.error_record("not_run", "NOT_RUN", [{"code": "NOT_RUN", "message": "no record for the "
                                                                      "planned request of this sample"}])
             record.update({"sample_id": entry["sample_id"], **(entry.get("labels") or {}),
@@ -248,3 +254,106 @@ def aggregate_generic(study_dir, *, plots=False, report=False):
     }
     write_summary(study_dir, summary)
     return summary
+
+
+# --------------------------------------------------------------------------------------------- locked-focus acceptance
+
+def _all_pass(outcomes):
+    """Three-valued AND. A known violation survives any missing evidence, including a missing condition."""
+    states = set(outcomes)
+    return "FAIL" if "FAIL" in states else "PASS" if states == {"PASS"} else "UNKNOWN"
+
+
+def _unique_by(rows, key):
+    """Ambiguous evidence is missing evidence. Never let the last duplicate win."""
+    out = {}
+    for row in rows or []:
+        if isinstance(row, dict) and isinstance(row.get(key), str):
+            name = row[key]
+            out[name] = row if name not in out else None
+    return out
+
+
+def focus_lock(sample_id, physical_sha256, condition, focus_mm):
+    """The common identity on a locked optical reading and each separately supplied check."""
+    return {"sample_id": sample_id, "physical_sha256": physical_sha256, "name": condition["name"],
+            "distance_mm": condition["distance_mm"], "focus_mm": focus_mm}
+
+
+def _finite(value):
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def grade_component(component, reading):
+    """Grade one named component by its declared operator, in its original unit. Preserve qualified numbers."""
+    reading = reading or {}
+    value = reading.get("value")
+    kind = reading.get("value_kind") if _finite(value) else "NO_VALUE"
+    if reading and reading.get("unit") != component["unit"]:
+        kind = "UNIT_MISMATCH"
+    out = {**component, "value": value if _finite(value) else None, "value_kind": kind or "UNDECIDED",
+           "margin": None, "outcome": None, "reason": reading.get("reason")}
+    if component["use"] == "diagnostic":
+        return out
+    out["outcome"] = "UNKNOWN"
+    if kind == "EXACT":
+        op = component["operator"]
+        margin = (value - component["threshold"]) * (1 if op in (">", ">=") else -1)
+        if _finite(margin):
+            passed = margin > 0 if op in ("<", ">") else margin >= 0
+            out.update(outcome="PASS" if passed else "FAIL", margin=margin)
+    return out
+
+
+def joint_acceptance(record, plan):
+    """Derive one unit's verdicts from saved evidence alone, using the normalized compensation plan.
+
+    Require the same sample, physical draw, condition and *actual* focus on each evidence block. Missing,
+    duplicate, unqualified or mismatched evidence stays UNKNOWN. A check that was never requested is None.
+    """
+    from .compensation import plan_identity
+
+    sample_id, physical = record.get("sample_id"), record.get("physical_sha256")
+    block = record.get("compensation") if isinstance(record.get("compensation"), dict) else {}
+    saved = _unique_by(block.get("conditions"), "name") if block.get("plan_sha256") == plan_identity(plan) else {}
+    mechanical, policy = "assembly" in plan, plan.get("acceptance_enabled", False)
+    low, high = plan["compensators"][0]["bounds"]
+    conditions = []
+    for condition in plan["conditions"]:
+        item = saved.get(condition["name"]) or {}
+        focus = item.get("focus_mm")
+        nominal = condition["nominal_focus_mm"]
+        valid = (isinstance(sample_id, str) and bool(sample_id) and item.get("state") == "SOLVED"
+                 and item.get("distance_mm") == condition["distance_mm"]
+                 and _finite(focus) and nominal + low <= focus <= nominal + high)
+        lock = focus_lock(sample_id, physical, condition, focus if valid else None)
+
+        def evidence(key):
+            data = item.get(key)
+            if not valid or not isinstance(data, dict) or data.get("lock") != lock or data.get("error"):
+                return {}
+            if not _finite(data["lock"].get("focus_mm")) or not _finite(data["lock"].get("distance_mm")):
+                return {}
+            if "focus_mm" in data and (not _finite(data["focus_mm"]) or data["focus_mm"] != focus):
+                return {}
+            return data
+
+        def check(key):
+            outcome = evidence(key).get("outcome")
+            return outcome if outcome in ("PASS", "FAIL") else "UNKNOWN"
+
+        readings = _unique_by(evidence("optics").get("readings"), "target")
+        components = [grade_component(c, readings.get(c["target"])) for c in plan["components"]]
+        optical = _all_pass(c["outcome"] for c in components if c["use"] != "diagnostic")
+        assembly = check("assembly") if mechanical else None
+        acceptance = check("constraint_policy") if policy else None
+        joint = _all_pass(s for s in (optical, assembly, acceptance) if s) if mechanical or policy else None
+        conditions.append({**lock, "optical": optical, "mechanical": assembly, "policy": acceptance,
+                           "joint": joint, "components": components,
+                           "unknown_components": sum(c["outcome"] == "UNKNOWN" for c in components)})
+    states = {key: _all_pass(c[key] for c in conditions) if enabled else None
+              for key, enabled in (("optical", True), ("mechanical", mechanical), ("policy", policy),
+                                   ("joint", mechanical or policy))}
+    return {"sample_id": sample_id, "physical_sha256": physical, "conditions": conditions, **states,
+            "required_components": len(conditions) * sum(c["use"] != "diagnostic" for c in plan["components"]),
+            "unknown_components": sum(c["unknown_components"] for c in conditions)}
