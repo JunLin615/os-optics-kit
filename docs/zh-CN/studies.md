@@ -20,6 +20,12 @@
 属于某个需求的 Project 完成一项研究后，在设计树中记为一个节点，而不是每个样本一个节点：命令的输出在 `node` 下
 给出它（[完成的运行自动成为节点](design-tree.md#完成的运行自动成为节点)）。
 
+### 选择研究方法
+
+- 规划[分组物理偏差](physical-tolerances.md)，按实物编号[锁定每个工况的调焦量](locked-focus.md)，再做[配对与独立留出复验](paired-tolerance.md)。
+- 用[分组干预](sensitivity-interventions.md)追查哪些偏差造成失效。用[温度研究](thermal-study.md)检查材料适用范围、结构变化和焦点漂移。
+- [约束策略](constraint-policy.md)指定哪些工艺检查只供诊断，哪些要进入搜索或逐件验收。
+
 ## 用多个工作进程运行研究
 
 ```bash

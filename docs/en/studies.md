@@ -22,6 +22,14 @@ A finished study of a Project that belongs to a requirement is recorded in the d
 node per sample: the command's output names it under `node`
 ([finished runs become nodes](design-tree.md#finished-runs-become-nodes)).
 
+### Choose a study
+
+- Plan [grouped physical errors](physical-tolerances.md), [lock focus by unit and condition](locked-focus.md)
+  and [compare paired units or an independent holdout](paired-tolerance.md).
+- Use [group interventions](sensitivity-interventions.md) to investigate failures. Use a
+  [thermal study](thermal-study.md) to check material ranges, expansion and focus drift.
+- A [constraint policy](constraint-policy.md) assigns manufacturing checks to diagnosis, search or final acceptance.
+
 ## Run a study with several workers
 
 ```bash

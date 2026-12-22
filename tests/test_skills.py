@@ -189,7 +189,8 @@ class RepositorySkillsTests(unittest.TestCase):
                                  (f"tools/{name}.md", "tool", f"os-optics-kit {name}"))
                 self.assertLessEqual(item["tokens"], 900)
                 self.assertLessEqual(len(item["description"]), 300)
-        self.assertEqual(by_name["tolerance"]["pages"], ["tools/tolerance/compensation.md"])
+        self.assertEqual(by_name["tolerance"]["pages"],
+                         ["tools/tolerance/compensation.md", "tools/tolerance/physical-groups.md"])
 
     def test_template_is_well_formed(self):
         self.assertEqual(skills.check_template((ROOT / skills.TEMPLATE).read_text(encoding="utf-8")), [])

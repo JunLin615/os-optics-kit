@@ -84,12 +84,12 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "field_points",
         "turned-source field points of a Project: chief-ray hit, angle and MTF at a fixed plane",
     ),
-    "architecture": ("architecture", "build and recover lens starting points under a first-order budget"),
-    "zos": ("zos", "audit saved OpticStudio illumination and MTF reports or run a local bridge"),
     "optimize": (
         "optimize",
         "bounded optimization of a Project from a JSON spec, with history and the best feasible Project",
     ),
+    "architecture": ("architecture", "build and recover lens starting points under a first-order budget"),
+    "zos": ("zos", "audit saved OpticStudio illumination and MTF reports or run a local bridge"),
     "zoom": ("zoom_study", "two moving groups' positions per focal length with the focus held on a fixed image plane"),
     "render": (
         "render_views",

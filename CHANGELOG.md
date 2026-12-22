@@ -5,6 +5,32 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
+## Unreleased
+
+- Start or adapt a lens with [architecture](docs/en/lens-starts.md) and follow the donor, edits and recovery
+  attempts in the design tree. [Import a prescription](docs/en/prescription-import.md) with a material map and
+  inspect the saved Project, the optical prescription identity and any mechanical losses.
+- Compare focus across distances at actual image heights and report aperture measurements separately in
+  [field-points](docs/en/field-points.md). Read spectral and polychromatic [MTF](docs/en/mtf.md) curves.
+  Compare edge illumination and absolute light collection in reports. The optional [ZOS](docs/en/zos.md)
+  workflow checks existing measurements offline or uses an explicitly supplied standalone adapter.
+- [Check a lens at an assembly position](docs/en/dfx.md), keep full travel and clearance limits separate,
+  and [choose which checks affect a design](docs/en/constraint-policy.md). The default optimization has
+  no new manufacturing thresholds. The optional [robust objective](docs/en/optimize.md) uses a fixed set
+  of development samples and records candidate rechecks.
+- Replay [physical tolerance groups](docs/en/physical-tolerances.md), lock [one focus per unit and condition](docs/en/locked-focus.md)
+  and inspect paired gains, losses and unresolved samples with [compare](docs/en/paired-tolerance.md).
+  Investigate [group effects](docs/en/sensitivity-interventions.md) and plan [temperature studies](docs/en/thermal-study.md).
+- [Studies](docs/en/studies.md) check saved runs against their requests on resume, distinguish command exits
+  from sample and target outcomes, and account for resource usage and retries. Summaries and the viewer keep
+  unavailable power readings explicit. Windows descriptor readers retry short sharing conflicts.
+- Preserve the evidence behind design methods and reviews. Reports can verify a portable evidence package.
+  Case proposals retain failed predictions. [Presentations](docs/en/presentation.md) can show recorded
+  ancestry, same-scale sections and measured curve envelopes.
+
+Some measurements require matching capabilities in the installed Engine. The commands describe missing
+support or unavailable values. Existing offline workflows do not require commercial software.
+
 ## 0.9.0
 
 Released 2026-12-22. Kit requires `os-optics>=0.18,<0.19`, verified with os-optics 0.18.0 and catalog release
