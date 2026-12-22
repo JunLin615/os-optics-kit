@@ -199,6 +199,42 @@ class ReviewInputTests(TeamCase):
         _, changed = api.status(workspace=self.ws)["observations"]["reviews"]
         self.assertEqual(changed["project_changes_since_start"], 1)
 
+    @requires_engine
+    def test_only_the_active_line_changes_the_baseline(self):
+        project = tf.write_json(self.ws / "base.json", tf.radius_project(radius_mm=11.0))
+        other = tf.write_json(self.ws / "other.json", tf.radius_project(radius_mm=13.0))
+        base = tree.commit(str(project), message="base", workspace=self.ws)
+        start = self.opened()
+        tree.commit(str(other), branch="alt", message="unused branch", workspace=self.ws)
+        self.assertTrue(self.opened()["reused"])
+        tree.checkout("alt", self.ws / "active.json", workspace=self.ws)
+        row, = api.status(workspace=self.ws)["observations"]["reviews"]
+        self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (1, 1))
+        tree.checkout(base["node_id"], self.ws / "detached.json", workspace=self.ws)
+        tree.commit(str(project), branch="background", message="unrelated edit", workspace=self.ws)
+        row, = api.status(workspace=self.ws)["observations"]["reviews"]
+        self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (2, 1))
+        # A commit to the selected solution actually reattaches HEAD. Count that event exactly once.
+        tree.commit(str(project), branch="alt", message="reattach", workspace=self.ws)
+        row, = api.status(workspace=self.ws)["observations"]["reviews"]
+        self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (3, 1))
+        self.assertNotEqual(self.opened()["id"], start["id"])
+
+    @requires_engine
+    def test_identical_projects_in_separate_requirements_do_not_share_a_pending_review(self):
+        project = tf.write_json(self.ws / "base.json", tf.radius_project())
+        tree.commit(str(project), message="same", workspace=self.ws)
+        first = self.opened()
+        requirement_tool.new("different requirement", workspace=self.ws)
+        tree.commit(str(project), message="same", workspace=self.ws)
+        second = self.opened()
+        self.assertEqual(first["basis"]["project_hash"], second["basis"]["project_hash"])
+        self.assertNotEqual(second["id"], first["id"])
+        self.assertFalse(second["reused"])
+        old, current = api.status(workspace=self.ws)["observations"]["reviews"]
+        self.assertEqual((old["commits_since_start"], old["project_changes_since_start"]), (1, None))
+        self.assertEqual((current["commits_since_start"], current["project_changes_since_start"]), (0, 0))
+
     def test_pending_scope_and_changed_samples_do_not_expand_the_signed_inputs(self):
         start = self.opened()
         rid = start["id"]

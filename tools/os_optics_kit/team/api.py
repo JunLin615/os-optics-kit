@@ -270,11 +270,11 @@ def _tree_store(team: TeamStore):
     tree). Never creates or refuses anything: the caller checks ``version_path``."""
     from ..tree import store as tree_store
 
-    design = team.design
-    if not design:
-        chosen = design_scope.read_current(team.workspace)
-        design = chosen["requirement"] if chosen is not None else None
-    return tree_store.TreeStore(team.workspace, design=design)
+    chosen = design_scope.read_current(team.workspace) if not team.design else None
+    store = tree_store.TreeStore(team.workspace, design=chosen["requirement"] if chosen else team.design)
+    if chosen:
+        store.solution = chosen["solution"]
+    return store
 
 
 def _tree(team: TeamStore) -> dict:
@@ -283,6 +283,7 @@ def _tree(team: TeamStore) -> dict:
     out: dict = {"branches": {}, "commits": 0, "seq": 0}
     try:
         store = _tree_store(team)
+        out["requirement"] = store.design
         if not store.version_path.is_file():
             return out
         events = store.read_events(0)
@@ -291,12 +292,10 @@ def _tree(team: TeamStore) -> dict:
     out["seq"] = max((e.get("seq", 0) for e in events), default=0)
     out["commit_seqs"] = [e["seq"] for e in events if e.get("type") == "commit"]
     out["commits"] = len(out["commit_seqs"])
-    #: ``(seq, branch)`` of every change of a branch's version: each commit, and each move of a branch to another node
-    #: (``node ref``: a roll-back or a fast-forward is another version under review too); and HEAD's branch (the
-    #: baseline a review basis without a branch names)
-    out["commit_branches"] = [(e["seq"], e.get("branch")) for e in events if e.get("type") in ("commit", "ref")]
-    #: ``{seq: hash}``: the Project hash of the node each of those changes put on its branch (the commit's recorded
-    #: hash, else the node's own; None when neither can be read)
+    # An explicit checkout changes the reviewed baseline without creating a new commit.
+    versions = [e for e in events if e.get("type") in ("commit", "ref", "head")]
+    out["versions"] = versions
+    out["commit_branches"] = [(e["seq"], e.get("branch")) for e in versions if e["type"] != "head"]
     hashes: dict[str, Any] = {}
 
     def node_hash(event: dict) -> Any:
@@ -313,11 +312,14 @@ def _tree(team: TeamStore) -> dict:
                 hashes[node_id] = None
         return hashes[node_id]
 
-    out["commit_projects"] = {e["seq"]: node_hash(e) for e in events if e.get("type") in ("commit", "ref")}
+    from ..tree.api import _head
+
+    out["commit_projects"] = {e["seq"]: node_hash(e) for e in versions}
     try:
-        out["head_branch"] = store.head()[0]
+        branch, node = _head(store)
+        out.update(head_branch=branch, head_node=node, head_project=node_hash({"node_id": node}))
     except (wc.WorkflowError, OSError, ValueError):
-        out["head_branch"] = None
+        out["head_unreadable"] = True
     for branch, node_id in store.branches().items():
         info: dict = {"node_id": node_id}
         try:
@@ -339,11 +341,13 @@ def _basis(team: TeamStore) -> dict:
     the tree store without verification, like ``_tree``."""
     binding = design_scope.current()
     branch = binding.variant if binding is not None else None
+    from ..tree.api import _head
+
     node = project_hash = None
     try:
         store = _tree_store(team)
         if store.version_path.is_file():
-            node = store.read_ref(branch) if branch else store.head()[1]
+            node = store.read_ref(branch) if branch else _head(store)[1]
             if node is not None:
                 value = store.read_node(node)["identity"]["project"]["hash"]
                 project_hash = value if isinstance(value, str) else None
@@ -352,18 +356,57 @@ def _basis(team: TeamStore) -> dict:
     return {"branch": branch, "node": node, "project_hash": project_hash}
 
 
-def _basis_branch(review: dict, tree: dict) -> Any:
-    """The branch whose commits count against ``review`` (``ANY_BRANCH``: every commit, a review recorded before review
-    bases, or a baseline basis while the tree's HEAD is detached)."""
+def _selection(tree: dict, basis: dict) -> dict | None:
+    """A workspace solution may be selected without moving the tree's symbolic HEAD."""
+    if basis["branch"] is not None or tree.get("requirement") is None:
+        return None
+    return {"requirement": tree["requirement"], "solution": tree.get("head_branch")}
+
+
+def _review_versions(review: dict, tree: dict) -> list[str | None]:
+    """Projects on the reviewed line since capture. A checkout counts only for baseline reviews."""
+    seq = review["tree_seq"]
     basis = review.get("basis")
+    hashes = tree.get("commit_projects", {})
     if not isinstance(basis, dict):
-        return ANY_BRANCH
-    branch = basis.get("branch") or tree.get("head_branch")
-    return branch if isinstance(branch, str) else ANY_BRANCH
+        return [hashes.get(s) for s in tree.get("commit_seqs", []) if s > seq]
+    branch = basis.get("branch")
+    if branch is not None:
+        return [hashes.get(s) for s, name in tree.get("commit_branches", []) if s > seq and name == branch]
 
+    versions = [e for e in tree.get("versions", []) if e["seq"] > seq]
+    saved = review["packets"].get("initial", {}).get("selection")
+    node = basis.get("node")
+    if saved is not None and saved.get("requirement") != tree.get("requirement"):
+        # Different journals have independent sequence numbers. An identical prescription cannot
+        # establish that a review concerned this requirement.
+        current = tree.get("head_project")
+        return [current if current != basis.get("project_hash") else None]
+    prefix = "ref: refs/heads/"
+    active = tree.get("head_branch")
+    if saved is not None:
+        active = saved["solution"]
+    elif node is not None:
+        # A legacy review did not pin the selected solution. The first checkout records its prior HEAD.
+        first = next((e for e in versions if e["type"] == "head"), None)
+        if first:
+            old = first.get("old") or ""
+            active = old[len(prefix):] if old.startswith(prefix) else None
 
-#: ``_basis_branch``: no branch scope (count every commit of the tree)
-ANY_BRANCH = object()
+    found: list[str | None] = []
+    for event in versions:
+        if event["type"] == "head":
+            new = event.get("new") or ""
+            active = new[len(prefix):] if new.startswith(prefix) else None
+        elif event.get("branch") != active or active is None:
+            continue
+        node = event.get("node_id") or event.get("new")
+        found.append(hashes.get(event["seq"]))
+    # Changing the current solution can leave no event in this tree. Compare the actual selection
+    # once, so a normal checkout isn't counted twice and a detached HEAD ignores unrelated commits.
+    if tree.get("head_unreadable") or node != tree.get("head_node") or active != tree.get("head_branch"):
+        found.append(tree.get("head_project"))
+    return found
 
 
 # ------------------------------------------------------------------------------------------------- init and ledger
@@ -926,13 +969,17 @@ def review_start(kind: str, *, focus: str | None = None, inputs: str | Path | No
         # A review of another working copy or project version (``basis``) is another question: never reused.
         here = _conversation(host_actor())
         # The tree has its own lock. Count moves during capture too, especially when copying large review inputs.
-        tree_seq = _tree(store)["seq"]
+        tree = _tree(store)
+        tree_seq = tree["seq"]
         basis = _basis(store)
+        selection = _selection(tree, basis)
         source = review_evidence.inputs_at(store, inputs)
         for review in state["reviews"].values():
             if (review["kind"] == kind and review.get("focus") == focus and review["initial"] is None
                     and review["final"] is None and _conversation(review.get("started_by")) == here
-                    and review.get("basis") == basis
+                    and review.get("basis") == basis and not tree.get("head_unreadable")
+                    and review["packets"].get("initial", {}).get("selection") == selection
+                    and not _review_versions(review, tree)
                     and review["packets"].get("initial", {}).get("source") == source
                     and not _mandate_changes(state, review["started_seq"])):
                 review_evidence.require_intact(store, review)
@@ -957,6 +1004,8 @@ def review_start(kind: str, *, focus: str | None = None, inputs: str | Path | No
                  "the team's records (the final judgement is refused until you have read them), compare, and submit "
                  "`--stage final FILE`. Do all three yourself: the record shows who submitted each stage.\n")
         packet = review_evidence.freeze(store, folder, "initial", text, source, scoped=source is not None)
+        if selection is not None:
+            packet["selection"] = selection
         record = store.append({"type": "review", "action": "start", "id": rid, "kind": kind, "dir": store.rel(folder),
                                "packet": packet,
                                "tree_seq": tree_seq, "sequence": REVIEW_SEQUENCE, "basis": basis,
@@ -1088,25 +1137,16 @@ def status(*, workspace=None) -> dict:
     state = fold(events)
     tree = _tree(store)
     commits = tree.get("commit_seqs", [])
-    commit_branches = tree.get("commit_branches", [])
 
-    def changes(seq: int, branch: Any = ANY_BRANCH) -> list[int]:
-        if branch is ANY_BRANCH:
-            return [s for s in commits if s > seq]
-        return [s for s, b in commit_branches if s > seq and b == branch]
+    def since(seq: int) -> int:
+        return sum(s > seq for s in commits)
 
-    def since(seq: int, branch: Any = ANY_BRANCH) -> int:
-        return len(changes(seq, branch))
-
-    def project_changes(review: dict, branch: Any) -> int | None:
-        """How many of the changes ``since`` counts put a Project other than the reviewed one (``basis``) on the
-        branch; null when the basis has no Project hash or a change's Project cannot be read."""
+    def project_changes(review: dict, found: list[str | None]) -> int | None:
         basis = review.get("basis")
         reviewed = basis.get("project_hash") if isinstance(basis, dict) else None
-        if not isinstance(reviewed, str):
+        if not isinstance(reviewed, str) or any(h is None for h in found):
             return None
-        found = [tree.get("commit_projects", {}).get(s) for s in changes(review["tree_seq"], branch)]
-        return None if any(h is None for h in found) else sum(1 for h in found if h != reviewed)
+        return sum(h != reviewed for h in found)
 
     last = {kind: None for kind in REVIEW_KINDS}
     for review in state["reviews"].values():
@@ -1128,10 +1168,10 @@ def status(*, workspace=None) -> dict:
                                                                           "constraint", "criterion")},
         "open_tasks": sorted(t["name"] for t in state["tasks"].values() if t["status"] == "open"),
         "ledger": {k: len(_current(state, (k,))) for k in KINDS if _current(state, (k,))},
-        "reviews": [_review_facts(review, since(review["tree_seq"], branch), written=written,
+        "reviews": [_review_facts(review, len(versions), written=written,
                                   mandate_changes=_mandate_changes(state, review["started_seq"]),
-                                  project_changes=project_changes(review, branch))
-                    for review in state["reviews"].values() for branch in (_basis_branch(review, tree),)],
+                                  project_changes=project_changes(review, versions))
+                    for review in state["reviews"].values() for versions in (_review_versions(review, tree),)],
     }
     notes = []
     for facts in observations["reviews"]:
