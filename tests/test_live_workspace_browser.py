@@ -1105,7 +1105,10 @@ def test_workspace_and_presentation_read_at_the_workbench_panes(tmp_path):
                     s.send({"type": "os-optics.layout", "layout": "presentation"})
                     s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'",
                                               timeout=5000)
+                    # Measure the columns at HOME. A directed close-up intentionally fades their labels out.
+                    s.frame.evaluate("() => window.__live.setCamera('wide')")
                     s.settle("lens")
+                    s.frame.wait_for_function(_HOME_JS, timeout=10000)
                     s.page.wait_for_timeout(600)
                     pr = s.frame.evaluate(_PRES_JS)
                     assert not pr["brand"], (where, "brand corner shown")
