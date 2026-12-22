@@ -197,3 +197,58 @@ def test_binding_protects_record_even_without_run(tmp_path):
     with pytest.raises(wc.WorkflowError) as error:
         br.build_report([tmp_path])
     assert error.value.code == "STUDY_UNVERIFIED"
+
+
+def test_pre_diagnostics_archive_verifies_existing_fields_without_upgrading(archive):
+    summary = wc.read_json(archive / "summary.json")
+    added = {"state", "refused", "observation_power_states"}
+    added.update(key for key in summary["columns"] if key.endswith(":issue_codes"))
+    summary["columns"] = [key for key in summary["columns"] if key not in added]
+    for row in summary["rows"]:
+        for key in added:
+            row.pop(key, None)
+        path = archive / "samples" / row["sample_id"] / "sample.json"
+        record = wc.read_json(path)
+        record.pop("observation_power_states")
+        wc.write_json(path, record)
+    wc.write_csv(archive / "table.csv", summary["rows"], summary["columns"])
+    wc.write_json(archive / "summary.json", summary)
+    before = path.read_bytes()
+    report = br.build_report([archive], evidence=index(archive))
+    assert [s["verification"] for s in report["section"]["samples"]] == ["SAVED_RUN"] * 2
+    assert path.read_bytes() == before
+
+    # The older record kept this fact, so it must agree with the saved run.
+    record["targets"][0]["observation_power_state"] = "NOT_COMPUTED"
+    wc.write_json(path, record)
+    with pytest.raises(wc.WorkflowError, match="saved run and sample differ at targets"):
+        br.build_report([archive])
+
+
+@pytest.mark.parametrize("key", ["state", "refused", "observation_power_states", "target:spot_radius:issue_codes"])
+def test_missing_diagnostic_in_current_summary_is_not_legacy(archive, key):
+    summary = wc.read_json(archive / "summary.json")
+    del summary["rows"][0][key]
+    wc.write_csv(archive / "table.csv", summary["rows"], summary["columns"])
+    wc.write_json(archive / "summary.json", summary)
+    with pytest.raises(wc.WorkflowError, match="summary and sample differ"):
+        br.build_report([archive])
+
+
+def test_changed_plane_states_must_match_saved_run(archive):
+    path = archive / "samples" / "s0001" / "sample.json"
+    record = wc.read_json(path)
+    record["observation_power_states"] = {}
+    wc.write_json(path, record)
+    study.aggregate_generic(archive)
+    with pytest.raises(wc.WorkflowError, match="saved run and sample differ at observation_power_states"):
+        br.build_report([archive])
+
+
+def test_current_header_cannot_hide_diagnostics(archive):
+    summary = wc.read_json(archive / "summary.json")
+    summary["columns"].remove("target:spot_radius:issue_codes")
+    wc.write_csv(archive / "table.csv", summary["rows"], summary["columns"])
+    wc.write_json(archive / "summary.json", summary)
+    with pytest.raises(wc.WorkflowError, match="table columns"):
+        br.build_report([archive])

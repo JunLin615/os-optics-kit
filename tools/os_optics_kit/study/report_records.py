@@ -12,7 +12,16 @@ def _different(sample_id, detail):
     raise wc.WorkflowError("STUDY_IDENTITY", f"{sample_id}: {detail}", sample_id=sample_id)
 
 
-def _check_row(study_dir, study, row, record):
+# A pre-diagnostics table omitted this entire group of columns. Recognize it by its
+# header, never by a missing cell in a current row. Both versions use study schema 1.
+_STATUS_COLUMNS = {"state", "refused", "observation_power_states"}
+
+
+def _diagnostic(key):
+    return key in _STATUS_COLUMNS or (key.startswith("target:") and key.endswith(":issue_codes"))
+
+
+def _check_row(study_dir, study, row, record, *, legacy):
     """Use the aggregation rule, including record_outcome and the target quantity/assessment columns."""
     sid = row["sample_id"]
     try:
@@ -31,6 +40,8 @@ def _check_row(study_dir, study, row, record):
             or len(targets) != len(set(targets))):
         _different(sid, "inconsistent sample id, outcome or target ids")
     for key, value in rebuilt.items():
+        if legacy and key not in row and _diagnostic(key):
+            continue
         if key != "seconds" and (key not in row or row[key] != value):
             _different(sid, f"summary and sample differ at {key}")
     if any(key.startswith("target:") and key not in rebuilt for key in row):
@@ -60,7 +71,7 @@ def _check_project(folder, record, request, mode):
             _different(sid, "sample Project differs from the result identity")
 
 
-def _check_result(folder, record, request):
+def _check_result(folder, record, request, *, legacy):
     """A kept complete run is an attachment, distinct from a session's selective evaluation."""
     sid = record["sample_id"]
     selected = record.get("selected_targets")
@@ -81,6 +92,10 @@ def _check_result(folder, record, request):
         return "SESSION_ATTACHMENT"
     _, fields = wc.read_saved_run(folder / "run", selected, require_integrity=True)
     for key, value in fields.items():
+        # Archived samples still have the target-level power facts. Check every
+        # recorded field and leave an absent full plane map absent.
+        if legacy and key == "observation_power_states" and key not in record:
+            continue
         if key != "run_dir" and record.get(key) != value:
             _different(sid, f"saved run and sample differ at {key}")
     return "SAVED_RUN"
@@ -102,7 +117,7 @@ def _check_binding(folder, request, record):
     return {"status": "VERIFIED", "sha256": record[result_binding.KEY]}
 
 
-def _read_record(study_dir, plan, sid):
+def _read_record(study_dir, plan, sid, *, legacy):
     folder = store.sample_dir(study_dir, sid)
     request = store.read_request(study_dir, sid) if plan else None
     if plan and store.plan_entry(request) != plan[sid]:
@@ -118,14 +133,14 @@ def _read_record(study_dir, plan, sid):
                     or any(record.get(k) != v for k, v in request["labels"].items())):
         _different(sid, "sample request or labels differ from plan")
     binding = _check_binding(folder, request, record)
-    return record, _check_result(folder, record, request), binding
+    return record, _check_result(folder, record, request, legacy=legacy), binding
 
 
-def _nominal_row(study_dir, study, summary, plan):
+def _nominal_row(study_dir, study, summary, plan, *, legacy):
     """Tolerance tables include a nominal row outside the sampled denominator."""
     nominal = summary["nominal"]
     sid = nominal["sample_id"]
-    record, _, _ = _read_record(study_dir, plan, sid)
+    record, _, _ = _read_record(study_dir, plan, sid, legacy=legacy)
     parameters = study["normalized"]["parameters"]
     zero = {p["name"]: 0.0 for p in parameters}
     row = aggregate.row_from_record(sid, zero, parameters, record, study_dir)
@@ -172,10 +187,17 @@ def checked_records(study_dir, study, summary):
         plan = {entry["sample_id"]: entry for entry in entries}
         if ([nominal, *rows] if separate else rows) != list(plan):
             raise wc.WorkflowError("STUDY_IDENTITY", "summary samples differ from plan order")
-    _check_table(study_dir, summary, _nominal_row(study_dir, study, summary, plan) if separate else None)
+    columns = set(summary["columns"])
+    if any(not columns.issuperset(row) for row in summary["rows"]):
+        raise wc.WorkflowError("STUDY_IDENTITY", "table columns omit fields from summary rows")
+    legacy = not any(_diagnostic(key) for key in columns)
+    if not legacy and not _STATUS_COLUMNS <= columns:
+        raise wc.WorkflowError("STUDY_IDENTITY", "incomplete sample diagnostics in table columns")
+    nominal_row = _nominal_row(study_dir, study, summary, plan, legacy=legacy) if separate else None
+    _check_table(study_dir, summary, nominal_row)
     for row in summary["rows"]:
-        record, verification, binding = _read_record(study_dir, plan, row["sample_id"])
-        _check_row(study_dir, study, row, record)
+        record, verification, binding = _read_record(study_dir, plan, row["sample_id"], legacy=legacy)
+        _check_row(study_dir, study, row, record, legacy=legacy)
         if binding and any(k in row and row[k] != record.get(k) for k in ("physical_sha256", "standard_sha256", "cohort")):
             _different(row["sample_id"], "grouped sample identifiers differ from the summary")
         yield row, record, verification, binding
