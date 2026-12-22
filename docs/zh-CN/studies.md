@@ -73,6 +73,8 @@ os-optics-kit sweep sweep.json --base project.json --out study --workers 4
 - **单次运行。** `summary` 根据声明的目标和执行情况返回退出码。例如，三个几何目标都达成时，
   `requirement_outcome` 可为 `PASS`，退出码为 0，同时 `status` 和观测面的 `quantity_state`
   都为 `OUT_OF_MODEL_SCOPE`。请根据 `notices` 中列出的目标或观测面查看说明和问题代码。
+  如果旧运行缺少执行记录，`summary` 会提示 `EXECUTION_NOT_RECORDED` 并返回退出码 3。
+  各项目标判定原样保留。即使目标全部达成或未声明目标，`requirement_outcome` 也会标为 `UNKNOWN`。
   使用以 W 为单位的功率时，核对 `power_complete` 和引擎给出的边界。上界缺失或为 null 时不可估算透过率。
   `untraced_power_W` 和可选的 `untraced_power_parts` 仅供诊断。各项贡献可能重叠，合计可能超过输入功率。
   不可将其与已追迹功率相加或视为损耗。系统账本守恒也不能证明观测面功率已知。

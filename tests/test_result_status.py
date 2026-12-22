@@ -160,6 +160,44 @@ def test_met_geometry_does_not_validate_power(monkeypatch):
         assert record["observation_power_states"] == {"image": "OUT_OF_MODEL_SCOPE", "aux": "NOT_COMPUTED"}
 
 
+def test_viewer_preview_keeps_relative_tolerances_in_target_units():
+    from os_optics_kit.viewer.snapshot import _uncomputed_targets
+
+    targets = [
+        {"target_id": "radius", "target_value": 1.5, "tolerance_rel": 0.02, "unit": "mm"},
+        {"target_id": "shift", "target_value": -2, "tolerance_rel": 0.1, "tolerance_abs": 0.1, "unit": "mm"},
+        {"target_id": "power", "target_value": 0.001, "tolerance_rel": 0.1, "tolerance_abs": 0.0002, "unit": "W"},
+        {"target_id": "dark", "target_value": 0, "tolerance_rel": 0.05, "unit": "W"},
+    ]
+    rows, _ = _uncomputed_targets({"targets": targets}, "NOT_COMPUTED")
+    for target, row, tolerance in zip(targets, rows, (0.03, 0.2, 0.0002, 0)):
+        assert row["bounds"]["tolerance"] == tolerance
+        assert row["bounds"]["tolerance_rel"] == target["tolerance_rel"]
+        assert row["unit"] == target["unit"]
+        assert row["value"] is None and row["assessment"] is None
+
+
+@requires_engine
+def test_viewer_keeps_legacy_target_assessments_without_claiming_completion(tmp_path, monkeypatch):
+    from os_optics.results import RunResults
+    from tests.test_viewer import _run_project
+    from tests.workflow_fixtures import expander
+
+    run = _run_project(expander(), tmp_path / "run")
+    current = RunResults.targets
+    monkeypatch.setattr(RunResults, "targets", lambda self: {k: v for k, v in current(self).items() if k != "outcome"})
+    code, summary, err = invoke(rs.main, [str(run)])
+    assert (code, summary["exit_code"], err) == (3, 3, "")
+    code, payload, err = invoke(viewer_tool.main, [str(run), "--once"])
+    assert (code, payload["scene_available"], err) == (0, True, "")
+    snap = payload["snapshot"]
+    assert snap["execution"].get("outcome") is None
+    assert snap["target_summary"]["requirement_outcome"] == summary["requirement_outcome"] == "UNKNOWN"
+    assert snap["target_summary"]["met"] == [t["id"] for t in summary["targets"] if t["assessment"] == "MET"]
+    assert len(snap["target_summary"]["met"]) == 3
+    assert any(n["code"] == "EXECUTION_NOT_RECORDED" for n in snap["notices"])
+
+
 @requires_engine
 def test_scene_available_even_when_summary_exits_partial(tmp_path):
     from tests.test_viewer import _partial_project, _run_project, _write_json

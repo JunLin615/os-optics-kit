@@ -1467,6 +1467,16 @@ def _uncomputed_targets(document: dict[str, Any], status_label: str) -> tuple[li
             for k in ("minimum", "maximum", "target_value", "tolerance", "tolerance_abs", "tolerance_rel")
             if raw.get(k) is not None
         }
+        # Preview Projects declare relative tolerances. The table uses the absolute tolerance in the
+        # target's unit, as on a computed row. Keep both original declarations alongside it.
+        if "tolerance_rel" in bounds and "tolerance" not in bounds:
+            value = _finite_float(bounds.get("target_value"))
+            relative = _finite_float(bounds["tolerance_rel"])
+            absolute = _finite_float(bounds.get("tolerance_abs", 0))
+            if value is not None and relative is not None and absolute is not None:
+                tolerance = max(absolute, abs(value) * relative)
+                if math.isfinite(tolerance):
+                    bounds["tolerance"] = tolerance
         targets.append({
             "target_id": raw.get("target_id"),
             "metric": raw.get("metric"),
@@ -1772,6 +1782,10 @@ def _build_computed_run_snapshot(
         for row in kit_summary["targets"]
     ]
     req_outcome = (compact_targets.get("outcome") or {}).get("requirements") or {}
+    if not req_outcome:
+        # Older results can still report individual assessments without an execution/requirements block.
+        req_outcome = {key: [row["target_id"] for row in target_rows if row.get("assessment") == key.upper()]
+                       for key in ("met", "unmet", "indeterminate", "not_applicable")}
     target_summary = {
         "declared": bool(req_outcome.get("declared", bool(target_rows))),
         "counts": dict(compact_targets.get("counts") or {}),

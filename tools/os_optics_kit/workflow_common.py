@@ -51,6 +51,7 @@ import uuid
 from .result_summary import ArgumentParser  # noqa: F401 - the tools' parser (usage errors exit 4)
 from .result_summary import EXIT_CODES, ERROR_EXIT, error_document, exit_status, json_cli_stdout, summarize_results
 from .result_summary import EXECUTION_INCOMPLETE_EXIT, requirement_exit_code  # noqa: F401 - used by the tools
+from .result_summary import summary_execution
 
 OUTCOMES = ("ERROR", "OUT_OF_MODEL", "UNKNOWN", "FAIL", "PASS", "NOT_APPLICABLE")
 #: Exit codes of the workflow tools: the run statuses of result_summary plus the study / edit outcomes.
@@ -623,12 +624,12 @@ def requirement_outcome(status, execution, model_scope_issues, targets, selected
     but ``UNKNOWN``, as under the Engine's ``requirements`` exit contract, while an unmet or out-of-model selected
     target keeps ``FAIL`` / ``OUT_OF_MODEL``. What a reached budget left undecided is ``INDETERMINATE`` on the
     targets it affects; ``execution`` stays beside the class, and ``requirement_exit_code`` gives every ``PARTIAL``
-    run exit 3."""
+    run exit 3. An empty execution record also leaves completion unconfirmed. None means no run was supplied."""
     state = (execution or {}).get("outcome")
     if state in ("FAILED", "CANCELLED"):
         return "ERROR"
     outcome = classify(status, model_scope_issues, targets, selected, out_of_model_issues)
-    if state == "PARTIAL" and outcome in ("PASS", "NOT_APPLICABLE"):
+    if execution is not None and state != "COMPLETED" and outcome in ("PASS", "NOT_APPLICABLE"):
         return "UNKNOWN"
     return outcome
 
@@ -875,7 +876,7 @@ def sample_from_summary(summary, selected=None):
                 seen.add(key)
                 out_of_model.append({"code": code, "status": "OUT_OF_MODEL_SCOPE", "location": key[1]})
     status = summary["status"]
-    execution = (summary.get("outcome") or {}).get("execution")
+    execution = summary_execution(summary)
     return {
         "outcome": requirement_outcome(status, execution, scope, targets, selected, out_of_model),
         "status": status, "engine_status": summary.get("engine_status"),

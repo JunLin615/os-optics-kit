@@ -6,7 +6,7 @@ A run whose files do not match their recorded hashes is summarized as stored: "i
 and the problems, and one JSON line {"warning": {"code": "RUN_INTEGRITY_FAILED", ...}} goes to stderr.
 Exit codes follow the os-optics requirements exit contract: 0 the run completed and every target is met, or none
 is declared; 1 an unmet target; 2 an indeterminate target or a target that does not apply; 3 a target reads a
-quantity outside its model, or the run did not complete (execution PARTIAL: a compute budget was reached); 4
+quantity outside its model, or completion is unconfirmed (execution PARTIAL or not recorded); 4
 invalid input or artifact, or a FAILED or CANCELLED run. requirement_outcome is the class of the declared targets'
 assessments; a PARTIAL run is never PASS or NOT_APPLICABLE (UNKNOWN when its targets are met or none is declared),
 and outcome.execution names the budgets it reached. The aggregate status is in "status".
@@ -23,7 +23,7 @@ import json
 from pathlib import Path
 import sys
 
-from ._engine import dependency_error
+from ._engine import dependency_error, require_engine
 
 PROG = "os-optics-kit summary"
 
@@ -37,13 +37,24 @@ ERROR_EXIT = 4
 EXECUTION_INCOMPLETE_EXIT = 3
 
 
+def summary_execution(summary):
+    """A native result without recorded execution returns {}. None means the workflow has no run to grade."""
+    if "outcome" not in summary:
+        return None
+    return (summary["outcome"] or {}).get("execution") or {}
+
+
 def requirement_exit_code(label, execution=None, exit_codes=None):
     """Exit code of a run's class or status ``label`` (a key of ``exit_codes``, default ``EXIT_CODES``) under the
     os-optics ``requirements`` exit contract: ``EXECUTION_INCOMPLETE_EXIT`` when ``execution`` (the run's
-    ``outcome.execution``) is ``PARTIAL`` and the label is not an error, else the label's code."""
+    ``outcome.execution``) is partial or unrecorded. An error or a failed or cancelled run exits 4."""
     code = (exit_codes or EXIT_CODES)[label]
-    if code != ERROR_EXIT and isinstance(execution, dict) and execution.get("outcome") == "PARTIAL":
-        return EXECUTION_INCOMPLETE_EXIT
+    if isinstance(execution, dict):
+        state = execution.get("outcome")
+        if state in ("FAILED", "CANCELLED"):
+            return ERROR_EXIT
+        if code != ERROR_EXIT and state != "COMPLETED":
+            return EXECUTION_INCOMPLETE_EXIT
     return code
 
 
@@ -155,8 +166,12 @@ def summarize_results(results, *, artifacts=None, details=False, status=None):
         targets.append(row)
     from .workflow_common import requirement_outcome as settle
 
-    execution = (compact.get("outcome") or {}).get("execution") or {}
+    execution = summary_execution(compact) or {}
     requirement_outcome = settle(status, execution, compact["model_scope_issues"], targets)
+    notices = _result_notices(targets, quantities.values())
+    if not execution.get("outcome"):
+        notices.append({"level": "warning", "code": "EXECUTION_NOT_RECORDED",
+                        "message": "This result does not record execution. Completion cannot be confirmed."})
     from os_optics.results import ResultsError
 
     try:
@@ -167,10 +182,10 @@ def summarize_results(results, *, artifacts=None, details=False, status=None):
         power = {"available": False, "not_computed": True}
     summary = {
         "status": status,
-        "outcome": compact["outcome"],
+        "outcome": compact.get("outcome"),
         "requirement_outcome": requirement_outcome,
         "observations": list(quantities.values()),
-        "notices": _result_notices(targets, quantities.values()),
+        "notices": notices,
         "in_model_scope": compact["in_model_scope"],
         "out_of_model_issues": compact["out_of_model_issues"],
         "engine_status": statuses["engine_status"],
@@ -208,15 +223,13 @@ def summarize_run(directory, *, details=False, verify=True):
 
 
 def emit_cli(workflow, *, exit_status_key="requirement_outcome", include_exit_code=False):
-    """Emit JSON using the caller's declared outcome field for the exit code; for ``requirement_outcome`` a run whose
-    ``outcome.execution`` is PARTIAL exits ``EXECUTION_INCOMPLETE_EXIT`` (``requirement_exit_code``)."""
+    """Emit JSON using the caller's declared outcome field. For a native result, partial or unrecorded execution
+    takes precedence over a target verdict (``requirement_exit_code``)."""
     try:
         with json_cli_stdout():
             summary = workflow()
         if exit_status_key == "requirement_outcome":
-            outcome = summary.get("outcome")
-            code = requirement_exit_code(summary[exit_status_key],
-                                         outcome.get("execution") if isinstance(outcome, dict) else None)
+            code = requirement_exit_code(summary[exit_status_key], summary_execution(summary))
         else:
             code = EXIT_CODES[summary[exit_status_key]]
         if include_exit_code:
@@ -237,6 +250,7 @@ def main(argv=None):
         parser.add_argument("directory", type=Path, help="Saved local run directory")
         parser.add_argument("--details", action="store_true", help="Include the complete power ledger")
         args = parser.parse_args(argv)
+        require_engine()
         summary = summarize_run(args.directory, details=args.details)
         integrity = summary["integrity"]
         if integrity["checked"] and not integrity["consistent"]:

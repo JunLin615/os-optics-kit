@@ -128,6 +128,7 @@
       partialLabel: "Partial",
       partialSub: "Budget reached",
       failedLabel: "Failed",
+      notRecorded: "Not recorded",
       targetsCountSub: "{n} targets",
       inScope: "In model scope",
       outOfScope: "Out of model scope",
@@ -317,6 +318,7 @@
       partialLabel: "部分完成",
       partialSub: "触及计算预算",
       failedLabel: "执行失败",
+      notRecorded: "未记录",
       targetsCountSub: "共 {n} 项指标",
       inScope: "模型范围内",
       outOfScope: "超出模型范围",
@@ -454,6 +456,7 @@
         EXECUTION_PARTIAL: "本次仿真触发了计算预算上限（{reasons}），部分观测物理量或目标指标处于有界/待定状态。",
         RUN_INTEGRITY_FAILED: "运行目录中的文件与 manifest 校验哈希不一致，结果可能不完整或被改动。",
         OUT_OF_MODEL_SCOPE: "部分元件或目标超出了当前引擎声明的光学模型适用范围。",
+        EXECUTION_NOT_RECORDED: "这份结果未记录执行状态，无法确认计算是否完成。",
         TARGETS_INDETERMINATE: "以下目标尚无法判定，请查看目标说明和问题代码。",
         POWER_NOT_COMPUTED: "以下观测面的功率尚未计算，请先请求功率计算。",
         POWER_NO_UPPER_BOUND: "以下观测面未报告功率上界，请核对物理量状态和模型适用范围，不可据此估算透过率。",
@@ -945,8 +948,8 @@
         execTone = "warn";
         execSub = exec.in_model_scope === false ? t("outOfScope") : t("partialSub");
       } else {
-        execVal = exec.outcome || t("failedLabel");
-        execTone = "err";
+        execVal = exec.outcome === "FAILED" ? t("failedLabel") : (exec.outcome || t("notRecorded"));
+        execTone = exec.outcome ? "err" : "warn";
         execSub = exec.in_model_scope === false ? t("outOfScope") : t("inScope");
       }
     }
@@ -1231,7 +1234,7 @@
       tr.appendChild(h("td", "mono", q.observation_id || "—"));
 
       var tdState = document.createElement("td");
-      var qState = q.quantity_state || q.status || "UNCOMPUTED";
+      var qState = q.quantity_state || (snap.is_computed_result ? "UNKNOWN" : "UNCOMPUTED");
       tdState.appendChild(h("span", "pill " + qtyStateTone(qState), qtyStateLabel(qState)));
       if (q.message) tdState.title = q.message;
       tr.appendChild(tdState);

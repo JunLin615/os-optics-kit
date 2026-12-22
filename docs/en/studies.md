@@ -82,6 +82,8 @@ and `os-optics-kit view RUN --once` for a saved sample's run directory. Each com
 - **Run.** `summary` exits according to declared requirements and execution. For example, three met geometry
   targets can give `requirement_outcome: PASS` and exit 0 while `status` and an observation's `quantity_state`
   are `OUT_OF_MODEL_SCOPE`. Read `notices` and the named targets' or planes' messages and issue codes.
+  If an older run has no execution record, `summary` exits 3 with `EXECUTION_NOT_RECORDED`. It preserves
+  the target assessments but reports `UNKNOWN` when all targets were met or none were declared.
   For power in watts, check `power_complete` and the reported bounds. If the upper bound is missing or null,
   do not infer transmittance. `untraced_power_W` and the optional `untraced_power_parts` are diagnostics.
   Contributions can overlap and exceed input power. Never add the diagnostic to traced power or use it as
