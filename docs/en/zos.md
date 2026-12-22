@@ -159,6 +159,48 @@ sampling request. The fraction is in `values.RELI`. The operand does not report 
 `sampling_actual` remains null. A returned zero calls for investigation. The adapter never saves the model
 or edits its merit function. The worker calls `CloseApplication()` in a `finally` block for standalone sessions.
 
+### Windows .NET Framework example
+
+For installations with the 64-bit .NET Framework compiler, copy [standalone_reli.cs](../examples/zos/standalone_reli.cs)
+and your own text ZMX into a new private folder. The example uses the installed API assemblies directly. It has
+been exercised on one licensed Windows installation reporting build `190513`. The Python adapter above depends
+on local Python.NET and API compatibility. If the worker exits without returning evidence, the job fails even
+when the process exit code is zero.
+
+```powershell
+$env:OS_OPTICS_ZOS_DIR = (Resolve-Path -LiteralPath (Read-Host 'Trusted OpticStudio directory')).Path
+$zos = $env:OS_OPTICS_ZOS_DIR
+$csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if (Test-Path .\StandaloneReli.exe) { throw 'Use a fresh directory' }
+& $csc /nologo /warnaserror+ /platform:x64 "/r:$zos\ZOSAPI.dll" "/r:$zos\ZOSAPI_Interfaces.dll" `
+    /r:System.Web.Extensions.dll /out:StandaloneReli.exe standalone_reli.cs
+if ($LASTEXITCODE -ne 0) { throw 'Check the local SDK and assembly paths' }
+os-optics-kit zos probe --bridge .\StandaloneReli.exe --out native-check --timeout-s 120
+if ($LASTEXITCODE -ne 0) { throw 'Inspect native-check before continuing' }
+$build = (Get-Content -LiteralPath native-check/probe.json -Raw | ConvertFrom-Json).version
+```
+
+Use the `$job` block above with the build just read, your filename and your wave and angular field. Write
+`one-wave.json` as shown there. Use the same executable for measurement and any replay.
+
+```powershell
+os-optics-kit zos run one-wave.json --bridge .\StandaloneReli.exe --out native-first --timeout-s 300
+```
+
+This sample accepts a single sequential configuration in text `.zmx` with angular fields, `FTYP` and a numbered
+`WAVM` row. Export such a copy separately if needed. Wavelengths are read in µm and compared in nm. The sample
+checks the requested row against the active count before reading the matching `WLEN` operand in its second
+integer column. An out-of-range request can otherwise return the last wavelength on the tested installation.
+It also verifies both coordinates of the active field before calling `RELI`. The readback records the requested
+sampling and leaves the actual sampling unknown. A completed run establishes a native operand reading for
+those conditions. It does not measure independent physical irradiance.
+
+Only select an executable you built or reviewed. The kit copies it into the private job directory as `adapter.exe`
+and supplies the SHA-256 of `request.json` as one argument. A custom worker must verify its inputs, open a new
+standalone instance, close it, and return the same probe and readback records as the Python worker. The job
+directory is a staging area with the caller's permissions. Keep installed dependencies and catalogs trusted
+and versioned separately. Do not distribute the local binaries, models or worker logs.
+
 ### Failure records and retries
 
 Inspect `worker.log`, `probe.json` and any `readback.json` before retrying. A probe can fail before an application

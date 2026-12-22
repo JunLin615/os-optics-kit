@@ -146,6 +146,43 @@ os-optics-kit zos run one-wave.json --bridge standalone_reli.py --out first --wa
 `values.RELI` 是以小数表示的相对照度。该操作数没有返回实际采样值，`sampling_actual` 留空。
 报零需要另行核查。适配器不保存模型、不修改评价函数，作业进程在 `finally` 中调用 `CloseApplication()` 关闭独立实例。
 
+### Windows 上的 .NET Framework 示例
+
+如果已安装 64 位 .NET Framework 编译器，请把 [standalone_reli.cs](../examples/zos/standalone_reli.cs)
+和自己的文本 ZMX 复制到新的私有目录。该示例直接使用本机 API 程序集，已在一台授权版本读回值为
+`190513` 的 Windows 设备上实测。上面的 Python 示例取决于本机 Python.NET 与 API 的兼容性。
+进程即使返回零，只要缺少所需的探测或测量记录，作业仍会失败。
+
+```powershell
+$env:OS_OPTICS_ZOS_DIR = (Resolve-Path -LiteralPath (Read-Host 'Trusted OpticStudio directory')).Path
+$zos = $env:OS_OPTICS_ZOS_DIR
+$csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if (Test-Path .\StandaloneReli.exe) { throw 'Use a fresh directory' }
+& $csc /nologo /warnaserror+ /platform:x64 "/r:$zos\ZOSAPI.dll" "/r:$zos\ZOSAPI_Interfaces.dll" `
+    /r:System.Web.Extensions.dll /out:StandaloneReli.exe standalone_reli.cs
+if ($LASTEXITCODE -ne 0) { throw 'Check the local SDK and assembly paths' }
+os-optics-kit zos probe --bridge .\StandaloneReli.exe --out native-check --timeout-s 120
+if ($LASTEXITCODE -ne 0) { throw 'Inspect native-check before continuing' }
+$build = (Get-Content -LiteralPath native-check/probe.json -Raw | ConvertFrom-Json).version
+```
+
+沿用上文 `$job` 代码块，将刚读回的构建号、模型文件名、波长及角视场写入 `one-wave.json`。
+测量和重放应使用同一可执行文件。
+
+```powershell
+os-optics-kit zos run one-wave.json --bridge .\StandaloneReli.exe --out native-first --timeout-s 300
+```
+
+示例适用于单配置顺序模式的文本 `.zmx` 文件，要求使用角视场并包含 `FTYP` 和对应序号的 `WAVM`。
+必要时先单独导出副本。程序以 µm 读取波长，换算到 nm 后比对。实测环境中，请求越界序号可能返回最后一条波长，
+因此先按处方有效行数检查序号，再用 `WLEN` 的第二个整数参数指定波长，核对当前模型中的实际值。
+程序还会核对所选角视场的两个坐标，再调用 `RELI`。回执记录请求采样值，实际采样保持未知。
+完成只说明在所列条件下读到了原生操作数。相对照度的独立物理积分需另做验证。
+
+只选择自行编译或已审查的可执行文件。Kit 将它复制为私有作业目录中的 `adapter.exe`，唯一的命令行参数是
+`request.json` 的 SHA-256。自定义进程应核验输入，新开并关闭独立实例，返回与 Python 进程相同的探测及读回记录。
+作业目录只用来暂存输入输出，程序具有当前账户的权限。另行管理所用依赖和材料库版本，勿分发本机二进制文件、处方及进程日志。
+
 ### 失败留档和重试
 
 重试前先检查 `worker.log`、`probe.json` 和已有的 `readback.json`。若探测在建立连接前失败，
