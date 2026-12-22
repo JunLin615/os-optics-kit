@@ -529,3 +529,59 @@ def test_archive_reader_rejects_criterion_edits_before_exposing_physical_samples
     with pytest.raises(wc.WorkflowError, match="set_target") as caught:
         ts.read_physical_samples(tmp_path)
     assert caught.value.code == "SAMPLES_INVALID"
+
+
+@pytest.mark.parametrize(("maximum", "omit_parameters"), [(20, False), (20, True), ("20.0", True)])
+@requires_engine
+@requires_numpy
+def test_grouped_transform_keeps_engine_normalized_assessment(tmp_path, maximum, omit_parameters):
+    from tests import dfx_fixtures_dfa as fx
+
+    project = fx.touching_project()
+    project["components"][2]["nominal_pose"]["position_mm"][2] = 6.0  # leave a real air gap
+    target = {"target_id": "spot", "metric": "spot_rms_mm", "observation_id": "image",
+              "maximum": maximum, "unit": "mm", "wavelength_nm": 587.5618}
+    if not omit_parameters:
+        target["parameters"] = []
+    project["targets"] = [target]
+    spec = {"seed": 17, "samples": 2,
+            "parameters": [{"name": "dx", "unit": "mm", "ops": [
+                {"op": "transform", "selector": {"ids": ["B"]}, "frame": {"component": "B"},
+                 "translation_mm": ["$value", 0, 0]}]}],
+            "physical_groups": [_group("dx", "shared", 0.005, {"value": ["dx"]})]}
+    ts.plan_tolerance(spec, tmp_path, base=project)
+    request = wc.read_json(tmp_path / "requests" / "s0001.json")
+    assert request["project"]["targets"] == [{**target, "maximum": 20.0, "parameters": []}]
+    assert groups.assessment_fields(request["project"]) == groups.assessment_fields(project)
+    assert ts.verify_samples(tmp_path)["status"] == "REPRODUCED"
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ({"maximum": 1}, {"maximum": True}),
+    ({"minimum": False}, {"minimum": 0.0}),
+    ({"maximum": "20"}, {"maximum": 20.0000001}),
+    ({"wavelength_nm": 550}, {"wavelength_nm": 551}),
+    ({"parameters": [{"key": "mode", "value": "20"}]}, {"parameters": [{"key": "mode", "value": 20}]}),
+    ({"parameters": [{"key": "mode", "value": 1}]}, {"parameters": [{"key": "mode", "value": True}]}),
+])
+def test_assessment_does_not_coerce_booleans_or_string_parameters_or_round_limits(before, after):
+    with pytest.raises(wc.WorkflowError, match="targets"):
+        groups.check_assessment({"targets": [before]}, {"targets": [after]}, "s0001")
+
+
+@pytest.mark.parametrize("changed", [True, "1", 1.0, 2])
+def test_assessment_budget_limits_are_strict_integers(changed):
+    with pytest.raises(wc.WorkflowError, match="compute_budget"):
+        groups.check_assessment({"compute_budget": {"max_paths": 1}},
+                                {"compute_budget": {"max_paths": changed}}, "s0001")
+
+
+def test_assessment_defaults_and_sorted_metric_parameters_do_not_change_the_project():
+    before = {"targets": [{"minimum": None, "wavelength_nm": "550", "parameters": [
+        {"key": "z", "value": 1}, {"key": "a", "value": "1"}]}], "compute_budget": {"max_paths": None}}
+    original = deepcopy(before)
+    after = {"targets": [{"wavelength_nm": 550.0, "parameters": [
+        {"key": "a", "value": "1"}, {"key": "z", "value": 1.0}]}]}
+    groups.check_assessment(before, after, "s0001")
+    groups.check_assessment({}, {"targets": [], "compute_budget": {}}, "s0001")
+    assert before == original

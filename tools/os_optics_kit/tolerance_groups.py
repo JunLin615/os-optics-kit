@@ -38,12 +38,51 @@ def check_assessment_ops(items, *, code="SPEC_INVALID"):
         check_assessment_ops(item, code=code)
 
 
+_TARGET_NUMBERS = ("minimum", "maximum", "target_value", "tolerance_abs", "tolerance_rel",
+                   "wavelength_nm", "wavelength_nm_b")
+
+
+def _assessment_target(target):
+    if not isinstance(target, dict):
+        return target
+    # Project target bounds and wavelengths are floats. A metric parameter, however, may be a string.
+    result = {key: value for key, value in target.items() if value is not None or key == "parameters"}
+    for key in _TARGET_NUMBERS:
+        value = result.get(key)
+        if isinstance(value, str):
+            try:
+                number = float(value)
+            except ValueError:
+                continue
+            if math.isfinite(number):
+                result[key] = number
+    parameters = result.setdefault("parameters", [])
+    if isinstance(parameters, (list, tuple)) and all(isinstance(p, dict) for p in parameters):
+        result["parameters"] = sorted(parameters, key=lambda p: str(p.get("key")))
+    return wc.canonical_numbers(result)
+
+
+def assessment_fields(project):
+    """Project fields after the editor's numeric and default normalization, also usable offline.
+
+    Compare their canonical JSON, since Python equality alone treats True as 1. Budget limits are strict integers.
+    """
+    targets = project.get("targets", [])
+    if isinstance(targets, (list, tuple)):
+        targets = [_assessment_target(item) for item in targets]
+    budget = project.get("compute_budget")
+    if isinstance(budget, dict):
+        budget = {key: value for key, value in budget.items() if value is not None} or None
+    return {"targets": targets, "compute_budget": budget}
+
+
 def check_assessment(nominal, project, sample_id):
     """Compare the actual as-built Project as well. A custom builder need not use declarative ops."""
     if project is None:  # a refused request has no Project and is never evaluated
         return
-    for key in ("targets", "compute_budget"):
-        if wc.canonical_json(nominal.get(key)) != wc.canonical_json(project.get(key)):
+    before, after = assessment_fields(nominal), assessment_fields(project)
+    for key in before:
+        if wc.canonical_json(before[key]) != wc.canonical_json(after[key]):
             raise wc.WorkflowError("SPEC_INVALID", f"physical sample {sample_id!r} changes {key} from nominal",
                                    sample_id=sample_id, field=key)
 
