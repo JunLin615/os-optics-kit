@@ -144,7 +144,7 @@ def test_review_requires_the_frozen_proposal_and_same_targets(local, tmp_path, m
         wc.write_json(destination / "project.json", document)
         return 0, {"status": "PASS"}, ""
 
-    def measured(project, run):
+    def measured(project, run, *, catalog=None):
         return {"identity": {"catalog_version": None}, "outcome": "PASS",
                 "execution": {"outcome": "PARTIAL" if change == "partial" else "COMPLETED"}}
 
@@ -156,3 +156,38 @@ def test_review_requires_the_frozen_proposal_and_same_targets(local, tmp_path, m
         assert result["error"]["code"] == "PROPOSAL_CHANGED"
     if change == "targets":
         assert result["reason"] == "TARGETS_CHANGED"
+
+
+@pytest.mark.skipif(find_spec("os_optics") is None, reason="needs a native catalog run")
+def test_local_catalog_for_both_identity_checks(tmp_path, monkeypatch):
+    """A synthetic, pinned device is available only through --catalog, never in the default store."""
+    from os_optics_kit import modulator_place as mp
+
+    monkeypatch.setenv("OPENSCI_CATALOG_DIR", str(tmp_path / "empty"))
+    monkeypatch.setenv("OPENSCI_CATALOG_CHECK_INTERVAL", "0")
+    name = "dmd-diffraction-orders"
+    root = tmp_path / "cases"
+    (tmp_path / "pyproject.toml").touch()
+    case = shutil.copytree(Path(__file__).resolve().parents[1] / "cases" / name, root / name)
+    profile = "dmd-1920x1080-7.56um"
+    catalog = wc.write_json(tmp_path / "catalog.json", mp.test_catalog([profile]))
+    project = case / "project.json"
+    document = wc.read_json(project)
+    device = document["components"][1]
+    del device["custom_part"], device["optical_model_id"], document["optical_models"]
+    device["product"] = {"catalog_version": mp.TEST_CATALOG_VERSION, "optical_sku": mp.TEST_PRODUCTS[profile]}
+    project.write_text(cases.normalized_json(document), encoding="utf-8", newline="\n")
+    meta = case / "CASE.md"
+    text = meta.read_text(encoding="utf-8").replace("catalog: none", "catalog: " + mp.TEST_CATALOG_VERSION)
+    meta.write_text(text, encoding="utf-8")
+    expected = case / "expected.json"
+    wc.write_json(expected, {**wc.read_json(expected), "catalog": mp.TEST_CATALOG_VERSION})
+    cases.render_case_images(name, root=root, catalog=catalog)
+
+    result = cases.verify([], local=case, out=tmp_path / "out", catalog=catalog, candidate=project, prediction=meta)
+    entry = result["cases"][0]
+    assert entry["baseline_result"] == result["status"] == "MATCH"
+    assert entry["candidate"]["decision"] == "REVIEW"
+    assert entry["candidate"]["identity"]["catalog_version"] == mp.TEST_CATALOG_VERSION
+    assert entry["identity"]["catalog_version"] == mp.TEST_CATALOG_VERSION
+    assert wc.freshness(project, entry["run"])["freshness"] != "CURRENT"

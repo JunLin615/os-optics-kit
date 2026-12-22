@@ -1024,10 +1024,11 @@ def evaluator_differences(a, b, *, not_computed=()):
 
 # --------------------------------------------------------------------------------------------- freshness
 
-def freshness(project, run_dir, *, verify=True):
+def freshness(project, run_dir, *, verify=True, catalog=None):
     """Whether the saved run in ``run_dir`` is CURRENT for ``project`` (a document or a path), by the Engine's rule
     (``os_optics.local.freshness.run_freshness``). Different Engine builds alone do not make matching runs historical.
 
+    Pass ``catalog`` when the run used an explicit release outside the default catalog store.
     With ``verify`` (the default) the Engine also checks the run's files against their recorded hashes
     (``integrity``). A run whose files do not verify is ``HISTORICAL`` with the reason ``RUN_UNVERIFIED`` and its
     ``problems``, whatever its hashes say: its stored outcome is not the one the run wrote, so no reader may take
@@ -1039,7 +1040,7 @@ def freshness(project, run_dir, *, verify=True):
 
     document = read_json(project) if isinstance(project, (str, Path)) else project
     where = Path(run_dir).as_posix() if isinstance(run_dir, (str, os.PathLike)) else None
-    result = {"run_dir": where, **run_freshness(document, run_dir, verify=bool(verify))}
+    result = {"run_dir": where, **run_freshness(document, run_dir, verify=bool(verify), catalog=catalog)}
     integrity = result.get("integrity") or {}
     if integrity.get("checked") and not integrity.get("consistent"):
         result["freshness"] = "HISTORICAL"

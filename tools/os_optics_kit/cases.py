@@ -1164,19 +1164,22 @@ def _local_name(path):
     return meta["name"]
 
 
-def _verified_measurements(project, run):
+def _verified_measurements(project, run, *, catalog=None):
     """Read the Engine's own checked result, with the same target values and diagnostics for both designs."""
     from . import workflow_common as wc
 
     _, fields = wc.read_saved_run(run, require_integrity=True)
-    fresh = wc.freshness(project, run, verify=False)
+    # The CLI ran in a private catalog store. Pass the same release to the in-process check
+    # only when this run used it. Catalog-free Projects require no release.
+    source = catalog if fields["identity"]["catalog_version"] is not None else None
+    fresh = wc.freshness(project, run, verify=False, catalog=source)
     if fresh["freshness"] != "CURRENT":
         raise wc.WorkflowError("CASE_IDENTITY", "run does not match the supplied Project", freshness=fresh)
     return {k: fields[k] for k in ("identity", "outcome", "execution", "targets", "warnings",
                                     "model_scope_issues", "out_of_model_issues")}
 
 
-def _review_candidate(path, work, env, candidate, prediction):
+def _review_candidate(path, work, env, candidate, prediction, *, catalog=None):
     """Save the exact proposal before running it. Only the Engine's original requirements can qualify an edit."""
     from . import workflow_common as wc
 
@@ -1198,7 +1201,7 @@ def _review_candidate(path, work, env, candidate, prediction):
                            "problems": (summary or {}).get("problems")}
         return review
     try:
-        fields = _verified_measurements(project, run)
+        fields = _verified_measurements(project, run, catalog=catalog)
     except wc.WorkflowError as exc:
         review["error"] = exc.as_dict()
         return review
@@ -1257,7 +1260,7 @@ def verify(names, *, out=None, catalog=None, root=None, update_expected=False, o
             entry["project_sha256"] = sha256_file(local / "project.json")
             if entry["result"] == "MATCH":
                 try:
-                    entry.update(_verified_measurements(local / "project.json", entry["run"]))
+                    entry.update(_verified_measurements(local / "project.json", entry["run"], catalog=catalog))
                 except wc.WorkflowError as exc:
                     entry.update(result="ERROR", error=exc.as_dict())
             if candidate is not None:
@@ -1265,7 +1268,7 @@ def verify(names, *, out=None, catalog=None, root=None, update_expected=False, o
                 if entry["result"] != "MATCH":
                     entry["candidate"] = {"decision": "NOT_RUN", "reason": "BASELINE_NOT_REPRODUCED"}
                 else:
-                    review = _review_candidate(local, out / name, env, candidate, prediction)
+                    review = _review_candidate(local, out / name, env, candidate, prediction, catalog=catalog)
                     entry["candidate"] = review
                     if review["decision"] == "KEEP_BASELINE":
                         entry["result"] = "ERROR" if "error" in review else "MISMATCH"

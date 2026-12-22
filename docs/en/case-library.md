@@ -12,7 +12,8 @@ with its English and Chinese label. The exact file rules are in the [case format
 
 `os-optics-kit cases verify --local lab/achromatic-imaging --out original` checks a clean copy against its
 recorded files and reruns it with the installed Engine. A renamed directory is fine. Use a writable output
-outside the copy. Catalog cases need the correct installed release or `--catalog FILE`. The JSON records the
+outside the copy. Catalog cases need the correct installed release or `--catalog FILE`. The supplied file is
+used for both runs and both identity checks, leaving the default store unchanged. The JSON records the
 native exit code and target assessments. A matching baseline can include an intentionally unmet target.
 
 For a completed comparison, `baseline_checks.outcome` compares execution, target assessments and the catalog.
