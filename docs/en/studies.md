@@ -107,6 +107,13 @@ with status `INCOMPLETE`, the planning tool's status as `analysis_status`, the s
 `present build` reports these codes on the assets that use the study. A failed, refused, time- or memory-limited
 or `stop_on`-stopped sample counts as a result.
 
+## Physical error groups
+
+Use [physical groups](physical-tolerances.md) for shared material properties, a radial decentring limit
+or a combined surface PV budget. `tolerance SPEC --replay-samples SOURCE --out NEW` applies the saved
+errors to a compatible design without drawing. The default independent sampler keeps its sequence and
+file format.
+
 ## Tolerance studies with compensation
 
 A tolerance spec may declare `compensation`: compensators (each a set of edit ops with `"$value"`, a unit, a nominal

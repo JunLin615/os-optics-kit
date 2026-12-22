@@ -220,6 +220,10 @@ def test_replay_refuses_overlapping_paths_and_mismatches_before_any_write(tmp_pa
         variant["physical_groups"][0].update(change)
         with pytest.raises(wc.WorkflowError, match="replay requires"):
             ts.draw_tolerance(variant, out, replay_samples=source)
+    reordered = deepcopy(spec)
+    reordered["parameters"].reverse()
+    with pytest.raises(wc.WorkflowError, match="replay requires"):
+        ts.draw_tolerance(reordered, out, replay_samples=source)
     assert not out.exists()
     assert ts.verify_samples(source)["status"] == "REPRODUCED"
 
@@ -231,6 +235,8 @@ def test_tampered_inputs_coordinates_and_rehashed_csv_are_detected(tmp_path):
     study = wc.read_json(tmp_path / "study.json")
     metadata = wc.read_json(tmp_path / "sampling.json")
     for change in (
+        lambda d: d.update(seed=19),
+        lambda d: d["installed_catalog"].update(catalog_version="unexpected"),
         lambda d: d["base_project"].update(document_sha256="a" * 64),
         lambda d: d["normalized"]["physical_groups"][0]["mapping"]["x"]["pose"]["position_mm"].__setitem__(2, 9.0),
         lambda d: d["spec"]["physical_groups"][0].update(limit=0.001),
@@ -283,3 +289,56 @@ def test_legacy_independent_bytes_and_redraw_without_engine(tmp_path):
     wc.write_json(tmp_path / "study.json", {"spec": spec, "normalized": norm, "options": {
         "seed": 7, "samples": 3, "zero_tolerance": False, "build_function": "builder"}})
     assert ts.verify_samples(tmp_path)["status"] == "REPRODUCED"
+
+
+def test_physical_channels_are_bound_to_one_surface_and_owner():
+    surface = _spec()["physical_groups"][2]
+    parameters = [{"name": name, "unit": "um", "binds": {"element": "L", "surface": "A", "field": name}}
+                  for name in ("q", "a", "b")]
+    spec = {"seed": 17, "samples": 1, "parameters": parameters, "physical_groups": [surface]}
+    project = {"components": [{"instance_id": "L", "optical_model_id": "m",
+                               "nominal_pose": {"position_mm": [1.0, 2.0, 3.0]}}],
+               "optical_models": [{"model_id": "m", "model": {"surfaces": [
+                   {"surface_id": "A", "vertex_z_mm": 4.0}, {"surface_id": "B", "vertex_z_mm": 5.0}]}}]}
+    mapped = _normalize(spec, base=project)["physical_groups"][0]["mapping"]["q"]
+    assert mapped["binds"] == {"element": "L", "surface": "A", "field": "q"}
+    assert mapped["pose"] == {"position_mm": [1.0, 2.0, 3.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0],
+                              "surface_vertex_z_mm": 4.0}
+    parameters[2]["binds"]["surface"] = "B"
+    with pytest.raises(wc.WorkflowError, match="same elements and surfaces"):
+        _normalize(spec, base=project)
+
+
+@requires_numpy
+def test_external_frame_changes_break_identity_but_do_not_redraw_the_standard_errors():
+    spec = _engine_spec()
+    base = {"components": [{"instance_id": "HWP", "nominal_pose": {"position_mm": [0.0, 0.0, 0.0]}},
+                           {"instance_id": "frame", "nominal_pose": {"position_mm": [1.0, 2.0, 3.0]}}]}
+    for parameter in spec["parameters"]:
+        parameter["nominal"] = 0.0
+        parameter["ops"][0]["frame"] = {"component": "frame"}
+    first = ts.draw_physical_samples(ts.normalize_spec(spec, base=base))
+    base["components"][1]["nominal_pose"]["quaternion_wxyz"] = [0, 0, 0, 1]
+    second = ts.draw_physical_samples(ts.normalize_spec(spec, base=base))
+    comparison = ts.compare_physical_samples(first, second)
+    assert comparison["all_z_exact"] and not comparison["pairable"]
+    assert comparison["different_groups"] == comparison["different_coordinates"] == ["plate"]
+
+
+@requires_engine
+def test_aggregation_checks_frozen_identity_on_partial_and_finished_plans(tmp_path):
+    spec = _engine_spec()
+    ts.plan_tolerance(spec, tmp_path, plots=False, report=False)
+    partial = ts.aggregate_tolerance(tmp_path)
+    assert partial["counts"]["by_outcome"]["ERROR"] == 2
+    ts.run_tolerance(spec, tmp_path, resume=True, report=False, plots=False)
+    sample_file = tmp_path / "samples" / "s0001" / "sample.json"
+    original = wc.read_json(sample_file)
+    for change in (lambda r: r.update(physical_sha256="0" * 64),
+                   lambda r: r["parameters"]["x"].update(offset=999.0),
+                   lambda r: r["parameters"]["x"].update(unit="deg")):
+        record = deepcopy(original)
+        change(record)
+        wc.write_json(sample_file, record)
+        with pytest.raises(wc.WorkflowError, match="frozen physical errors"):
+            ts.aggregate_tolerance(tmp_path)

@@ -94,6 +94,12 @@ os-optics-kit study run study --resume         # 只运行没有完成记录的�
 命令；在规划改变或新的执行开始之前，其他读取命令接受这份表格。`present build` 在使用该研究的素材上报告这些
 代码。失败、被拒绝、受时间或内存限制停止以及被 `stop_on` 停止的样本都算作有结果。
 
+## 物理误差分组
+
+同批材料、径向偏心限值或同一面的合成 PV 预算可用[物理分组](physical-tolerances.md)描述。
+`tolerance SPEC --replay-samples SOURCE --out NEW` 读取已存偏差并施加到兼容的设计，无需重新抽样。
+默认的独立抽样方式保留原有序列和文件格式。
+
 ## 带补偿的公差研究
 
 公差规格可以声明 `compensation`：若干补偿器（每个是一组带 `"$value"` 的编辑操作，以及单位、标称值和边界）和一个

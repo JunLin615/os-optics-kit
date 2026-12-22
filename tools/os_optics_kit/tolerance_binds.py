@@ -429,6 +429,9 @@ def physical_mapping(parameter, project=None):
         # A rotation in another element's frame also depends on that frame's pose.
         frames = [op.get(key) for op in ops if isinstance(op, dict) for key in ("frame", "pivot")]
         elements = _elements(project)
-        mapping["reference_poses"] = {f["component"]: _pose(elements.get(f["component"])) for f in frames
-                                      if isinstance(f, dict) and isinstance(f.get("component"), str)}
+        ids = {f["component"] for f in frames if isinstance(f, dict) and isinstance(f.get("component"), str)}
+        for op in ops:
+            if isinstance(op, dict) and isinstance(op.get("selector"), dict):
+                ids.update(i for i in (op["selector"].get("ids") or []) if isinstance(i, str))
+        mapping["reference_poses"] = {i: wc.json_safe(_pose(elements.get(i))) for i in sorted(ids)}
     return mapping

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from statistics import NormalDist
+import sys
 
 from . import sensitivity_analysis as sa, tolerance_binds, workflow_common as wc
 
@@ -30,7 +31,7 @@ def _law(raw, label):
     _require(set(raw) == {"kind", "truncate_sigma"} and raw["kind"] == "normal",
              f"{label}: distribution must be uniform or normal with truncate_sigma")
     k = raw["truncate_sigma"]
-    _require(isinstance(k, (int, float)) and not isinstance(k, bool) and 0 < k and math.isfinite(k),
+    _require(isinstance(k, (int, float)) and not isinstance(k, bool) and 0 < k <= sys.float_info.max,
              f"{label}: truncate_sigma must be a positive finite number")
     _require(2 * _NORMAL.cdf(k) - 1 >= 1e-9, f"{label}: too little mass within truncate_sigma")
     return {"kind": "normal", "truncate_sigma": float(k)}
@@ -88,16 +89,37 @@ def normalize(raw_groups, parameters, *, cohort, zero_tolerance, base):
 def bind_groups(groups, parameters, project):
     """Attach local error coordinates and templates to each channel's physical target."""
     by_name = {p["name"]: p for p in parameters}
+    # Non-commuting edits (notably rigid rotations) must replay in the same order as the source.
+    edit_order = {p["name"]: i for i, p in enumerate(parameters) if p["ops"]}
     for group in groups:
         mapping = {name: tolerance_binds.physical_mapping(by_name[name], project)
                    for names in group["channels"].values() for name in names}
+        for name, member in mapping.items():
+            if name in edit_order:
+                member["edit_order"] = edit_order[name]
         group["mapping"] = mapping
-        if group["kind"] == "radial":
-            for channel, names in group["channels"].items():
-                for name in names:
-                    field = (mapping[name]["binds"] or {}).get("field")
-                    if field in tolerance_binds.TRANSLATION_FIELDS + tolerance_binds.ROTATION_FIELDS:
-                        _require(field.endswith(f"_{channel}"), f"{name!r}: {field} conflicts with {channel} channel")
+        if group["kind"] == "shared":
+            continue
+        # When the members have known bindings, each group describes complete vectors or complete surfaces.
+        # Builders with no op templates can still supply their own channel semantics.
+        targets = {}
+        for channel, names in group["channels"].items():
+            targets[channel] = set()
+            for name in names:
+                bind = mapping[name]["binds"]
+                if bind is None:
+                    continue
+                field = bind["field"]
+                family = None
+                if group["kind"] == "radial" and field in (
+                        tolerance_binds.TRANSLATION_FIELDS + tolerance_binds.ROTATION_FIELDS):
+                    _require(field.endswith(f"_{channel}"), f"{name!r}: {field} conflicts with {channel} channel")
+                    family = field[:-2]
+                targets[channel].add((bind["element"], bind["surface"], family))
+        if all(m["binds"] is not None for m in mapping.values()):
+            reference = next(iter(targets.values()))
+            _require(all(t == reference for t in targets.values()),
+                     f"physical group {group['id']!r}: channels must bind the same elements and surfaces")
 
 
 def surface_pv(quartic, astig_0, astig_45):
@@ -154,6 +176,12 @@ def _streams(groups, count, seed, cohort):
         yield g, rng.random((count, len(CHANNELS[g["kind"]])))
 
 
+def _standard_rows(groups, count, seed, cohort):
+    streams = list(_streams(groups, count, seed, cohort))
+    for i in range(count):
+        yield f"s{i + 1:04d}", {g["id"]: _standard(g["kind"], g["distribution"], u[i]) for g, u in streams}
+
+
 def draw_offsets(parameters, count, seed):
     """Convenience path for callers of draw_samples(parameters, count, seed)."""
     groups = {}
@@ -161,13 +189,13 @@ def draw_offsets(parameters, count, seed):
         d = p["distribution"]
         groups[d["group"]] = {"id": d["group"], "kind": d["group_kind"], "distribution": d["law"]}
     cohort = parameters[0]["distribution"]["cohort"]
-    streams = list(_streams(groups.values(), count, seed, cohort))
     result = []
-    for i in range(count):
-        z = {g["id"]: _standard(g["kind"], g["distribution"], u[i]) for g, u in streams}
-        offsets = {p["name"]: z[d["group"]][d["channel"]] * d["limit"]
-                   for p in parameters for d in [p["distribution"]]}
-        result.append((f"s{i + 1:04d}", offsets))
+    for sid, z in _standard_rows(groups.values(), count, seed, cohort):
+        offsets = {}
+        for p in parameters:
+            d = p["distribution"]
+            offsets[p["name"]] = z[d["group"]][d["channel"]] * d["limit"]
+        result.append((sid, offsets))
     return result
 
 
@@ -219,12 +247,13 @@ def draw_physical_samples(normalized):
         raise wc.WorkflowError("SPEC_INVALID", "physical sampling requires physical_groups")
     basis = sampling_basis(normalized)
     digest, count = basis_digest(basis), normalized["samples"]
-    streams = list(_streams(basis["groups"], count, basis["seed"], basis["cohort"]))
-    rows = []
-    for i in range(count):
-        z = {g["id"]: _standard(g["kind"], g["distribution"], u[i]) for g, u in streams}
-        rows.append(sample_record(basis["groups"], digest, f"s{i + 1:04d}", z))
+    standard = _standard_rows(basis["groups"], count, basis["seed"], basis["cohort"])
+    rows = [sample_record(basis["groups"], digest, sid, z) for sid, z in standard]
     return {**basis, "basis_sha256": digest, "numpy_version": np.__version__, "samples": rows}
+
+
+def _coordinates(group):
+    return {name: (member["pose"], member.get("reference_poses")) for name, member in group["mapping"].items()}
 
 
 def compare_physical_samples(left, right):
@@ -234,9 +263,7 @@ def compare_physical_samples(left, right):
     different_limits = [gid for gid in common if a[gid]["limit"] != b[gid]["limit"]]
     different_groups = [gid for gid in common
                         if _error_basis(a[gid]) != _error_basis({**b[gid], "limit": a[gid]["limit"]})]
-    different_coordinates = [gid for gid in common if
-                             {n: m["pose"] for n, m in a[gid]["mapping"].items()} !=
-                             {n: m["pose"] for n, m in b[gid]["mapping"].items()}]
+    different_coordinates = [gid for gid in common if _coordinates(a[gid]) != _coordinates(b[gid])]
     x, y = ({s["sample_id"]: s for s in data["samples"]} for data in (left, right))
     both = sorted(x.keys() & y.keys())
     different_standard = [gid for gid in common if any(x[s]["standard"][gid] != y[s]["standard"][gid] for s in both)]
@@ -245,6 +272,9 @@ def compare_physical_samples(left, right):
         or x[sid]["offsets"] != y[sid]["offsets"] or x[sid]["standard"] != y[sid]["standard"]})
     metadata = [key for key in ("version", "numpy_version", "seed", "cohort", "zero_tolerance")
                 if left[key] != right[key]]
+    same_input = None
+    if left.get("input_sha256") and right.get("input_sha256"):
+        same_input = left["input_sha256"] == right["input_sha256"]
     pairable = (bool(common and both) and a.keys() == b.keys() and not metadata and not different_groups and
                 not different_limits and not mismatched_ids and len(x) == len(left["samples"]) and
                 len(y) == len(right["samples"]))
@@ -254,5 +284,4 @@ def compare_physical_samples(left, right):
             "different_metadata": metadata, "mismatched_ids": mismatched_ids,
             "common_samples": len(both), "different_standard": different_standard,
             "all_z_exact": bool(common and both) and not different_standard,
-            "same_input": left.get("input_sha256") == right.get("input_sha256") if
-            left.get("input_sha256") and right.get("input_sha256") else None}
+            "same_input": same_input}

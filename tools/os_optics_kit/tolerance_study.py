@@ -199,6 +199,8 @@ def _distribution(parameter, raw, zero_tolerance):
 def describe_distribution(parameter):
     d, unit = parameter["distribution"], parameter["unit"] or ""
     low, high = d["bounds"]
+    if d["kind"] == "physical":
+        return parameter["description"]
     if d["kind"] == "uniform":
         text = f"uniform({low:.6g}, {high:.6g}) {unit}"
     else:
@@ -288,32 +290,36 @@ def draw_samples(parameters, count, seed):
 
 def samples_columns(parameters):
     columns = ["sample_id"]
-    if parameters and parameters[0]["distribution"]["kind"] == "physical":
+    if parameters and parameters[0].get("distribution", {}).get("kind") == "physical":
         columns += ["standard", "amplitudes", "standard_sha256", "physical_sha256"]
     for p in parameters:
         columns += [f"offset:{p['name']}", f"value:{p['name']}", f"unit:{p['name']}"]
     return columns
 
 
+def _sample_row(parameters, sample_id, offsets, physical=None):
+    row = {"sample_id": sample_id}
+    if physical is not None:
+        row.update({k: physical[k] for k in ("standard", "amplitudes", "standard_sha256", "physical_sha256")})
+    for p in parameters:
+        row[f"offset:{p['name']}"] = offsets[p["name"]]
+        row[f"value:{p['name']}"] = p["nominal"] + offsets[p["name"]]
+        row[f"unit:{p['name']}"] = p["unit"]
+    return row
+
+
 def samples_rows(parameters, drawn, physical=None):
-    rows = []
-    for index, (sample_id, offsets) in enumerate(drawn):
-        row = {"sample_id": sample_id}
-        if physical is not None:
-            sample = physical["samples"][index]
-            row.update({k: sample[k] for k in ("standard", "amplitudes", "standard_sha256", "physical_sha256")})
-        for p in parameters:
-            row[f"offset:{p['name']}"] = offsets[p["name"]]
-            row[f"value:{p['name']}"] = p["nominal"] + offsets[p["name"]]
-            row[f"unit:{p['name']}"] = p["unit"]
-        rows.append(row)
-    return rows
+    return [_sample_row(parameters, sid, offsets, None if physical is None else physical["samples"][index])
+            for index, (sid, offsets) in enumerate(drawn)]
 
 
 def write_samples(study_dir, normalized, drawn, physical=None):
     """samples.csv and sampling.json (written before any run); returns the samples.csv sha256."""
     parameters = normalized["parameters"]
-    path = wc.write_csv(Path(study_dir) / "samples.csv", samples_rows(parameters, drawn, physical), samples_columns(parameters))
+    if normalized.get("physical_groups") and physical is None:
+        raise wc.WorkflowError("SAMPLES_INVALID", "a grouped archive needs the original dimensionless draws")
+    path = wc.write_csv(Path(study_dir) / "samples.csv", samples_rows(parameters, drawn, physical),
+                        samples_columns(parameters))
     digest = wc.sha256_file(path)
     wc.write_json(Path(study_dir) / "sampling.json", sampling_record(normalized, digest, physical))
     return digest
@@ -353,7 +359,8 @@ def sampling_record(normalized, digest, physical=None):
 
 def _input_digest(study):
     # Execution timestamps, completed sample counts and study directory are deliberately outside the input.
-    keys = ("kind", "spec", "options", "base_project", "normalized", "engine", "sampling", "sampling_basis")
+    keys = ("kind", "spec", "options", "seed", "base_project", "normalized", "engine", "installed_catalog",
+            "sampling", "sampling_basis")
     return wc.canonical_digest({key: study[key] for key in keys})
 
 
@@ -364,8 +371,9 @@ def _read_saved(study_dir, study, recorded):
     basis = groups.sampling_basis(normalized)
     digest = groups.basis_digest(basis)
     source = study["sampling_basis"]
-    if (source["version"] != groups.VERSION or source["basis_sha256"] != digest or
-            source.get("input_sha256") is not None or not isinstance(source["numpy_version"], str)):
+    if (set(source) - {"version", "basis_sha256", "numpy_version", "replayed_from"} or
+            source["version"] != groups.VERSION or source["basis_sha256"] != digest or
+            not isinstance(source["numpy_version"], str) or not source["numpy_version"]):
         raise ValueError("unsupported physical sampler or invalid group identity")
     physical = {**basis, **source, "input_sha256": _input_digest(study)}
     path = study_dir / "samples.csv"
@@ -381,7 +389,7 @@ def _read_saved(study_dir, study, recorded):
         for index, row in enumerate(reader, 1):
             sid = f"s{index:04d}"
             sample = groups.sample_record(basis["groups"], digest, sid, json.loads(row["standard"]))
-            expected_row = samples_rows(parameters, [(sid, sample["offsets"])], {"samples": [sample]})[0]
+            expected_row = _sample_row(parameters, sid, sample["offsets"], sample)
             if row != {k: wc.csv_cell(v) for k, v in expected_row.items()}:
                 raise ValueError(f"{sid}: recorded offsets, values, units or identities disagree")
             rows.append(sample)
@@ -444,7 +452,7 @@ def verify_samples(study_dir):
                                 build=(lambda values: None) if options.get("build_function") else None)
     saved = wc.sha256_file(study_dir / "samples.csv")
     recorded = wc.read_json(study_dir / "sampling.json").get("samples_csv_sha256")
-    result = {"seed": normalized["seed"], "samples": normalized["samples"], "generator": study.get("sampling", GENERATOR),
+    result = {"seed": normalized["seed"], "samples": normalized["samples"], "generator": _generator(normalized),
               "samples_csv_sha256": saved, "recorded_sha256": recorded, "study_dir": study_dir.as_posix()}
     if "physical_groups" in normalized:
         try:
@@ -462,7 +470,9 @@ def verify_samples(study_dir):
         drawn = draw_samples(normalized["parameters"], normalized["samples"], normalized["seed"])
         redrawn = _redrawn_digest(normalized["parameters"], drawn)
     same = redrawn == saved == recorded
-    return {"status": "REPRODUCED" if same else "MISMATCH", **result, "redrawn_sha256": redrawn}
+    return {"status": "REPRODUCED" if same else "MISMATCH", "seed": normalized["seed"],
+            "samples": normalized["samples"], "generator": _generator(normalized), "redrawn_sha256": redrawn,
+            "samples_csv_sha256": saved, "recorded_sha256": recorded, "study_dir": study_dir.as_posix()}
 
 
 # --------------------------------------------------------------------------------------------- statistics
@@ -691,6 +701,18 @@ def run_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spe
                       keep_runs=keep_rule)
 
 
+def _labels_match(sample, entry, record, parameters, cohort):
+    """Check the execution labels, including a NOT_RUN record synthesized from the plan."""
+    offsets = sample["offsets"]
+    expected = {p["name"]: {"value": p["nominal"] + offsets[p["name"]], "offset": offsets[p["name"]],
+                            "unit": p["unit"]} for p in parameters}
+    for labels in (entry.get("labels") or {}, record):
+        if (labels.get("cohort") != cohort or labels.get("physical_sha256") != sample["physical_sha256"]
+                or labels.get("standard_sha256") != sample["standard_sha256"] or labels.get("parameters") != expected):
+            return False
+    return record.get("sample_id") == sample["sample_id"]
+
+
 def aggregate_tolerance(study_dir, *, plots=None, report=None):
     """Counts, target distributions, ``table.csv``, ``summary.json`` and (as planned, or as given) plots and report
     from the saved samples of a tolerance study; no Engine run."""
@@ -704,6 +726,9 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
     units = study["analysis"]["target_units"]
     sampling = wc.read_json(study_dir / "sampling.json")
     digest = sampling.get("samples_csv_sha256")
+    physical = None
+    if normalized.get("physical_groups"):
+        physical = {s["sample_id"]: s for s in read_physical_samples(study_dir)["samples"]}
     zero = {p["name"]: 0.0 for p in parameters}
     plan = normalized.get("compensation")
     nominal, nominal_row, rows, offsets_by_sample = None, None, [], []
@@ -716,13 +741,18 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
         offsets = agg.parameter_values(record, parameters, "offset")
         offsets_by_sample.append(offsets)
         row = agg.row_from_record(sample_id, offsets, parameters, record, study_dir)
-        if normalized.get("physical_groups"):
-            row.update({k: record.get(k) for k in ("physical_sha256", "standard_sha256", "cohort")})
+        if physical is not None:
+            sample = physical.pop(sample_id, None)
+            if not sample or not _labels_match(sample, entry, record, parameters, normalized["cohort"]):
+                raise wc.WorkflowError("SAMPLES_INVALID", f"{sample_id}: record disagrees with frozen physical errors")
+            row.update({k: record[k] for k in ("physical_sha256", "standard_sha256", "cohort")})
         for p in parameters:
             row[f"param:{p['name']}:value"] = p["nominal"] + offsets[p["name"]]
         if plan is not None:
             row.update(comp_mod.row_fields(record, plan))
         rows.append(row)
+    if physical:
+        raise wc.WorkflowError("SAMPLES_INVALID", "the plan omits physical samples", missing=sorted(physical))
     if plan is not None:
         nominal_row["result_stage"] = "nominal"
     sweep.select_best(rows, [{"outcome": ["PASS"]}], None)
